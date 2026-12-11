@@ -8,6 +8,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -97,7 +98,7 @@ func TestMatchOrderSkip_RejectsKindInternal(t *testing.T) {
 	t.Parallel()
 
 	internalReason := commonpb.ErrorReason_ERROR_REASON_INVALID_EXECUTION_PLAN
-	require.Equal(t, domain.KindInternal, domain.KindForReason(internalReason),
+	require.Equal(t, ledgerproto.KindInternal, domain.KindForReason(internalReason),
 		"this test assumes INVALID_EXECUTION_PLAN classifies as KindInternal")
 
 	order := &raftcmdpb.Order{
@@ -144,7 +145,7 @@ func TestMatchOrderSkip_UnspecifiedReason(t *testing.T) {
 type unknownReasonErr struct{}
 
 func (unknownReasonErr) Error() string { return "unknown" }
-func (unknownReasonErr) Kind() domain.ErrorKind {
+func (unknownReasonErr) Kind() ledgerproto.ErrorKind {
 	return domain.KindForReason(domain.ReasonCode("THIS_IS_NOT_A_KNOWN_REASON"))
 }
 func (unknownReasonErr) Reason() string                           { return "THIS_IS_NOT_A_KNOWN_REASON" }

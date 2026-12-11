@@ -976,7 +976,7 @@ func TestWriteBulkResponse_WithErrors(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// TestWriteBulkResponse_KindDispatch enumerates every domain.ErrorKind and
+// TestWriteBulkResponse_KindDispatch enumerates every ledgerproto.ErrorKind and
 // asserts the per-element status maps to the corresponding top-level status
 // under continueOnFailure=true — pinning that infrastructure/retryable
 // Describables (KindInternal, KindUnavailable, KindResourceExhausted) surface

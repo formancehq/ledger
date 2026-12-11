@@ -66,8 +66,9 @@ accounting rule. Only the policy committed at apply determines the outcome.
 ## Where the limits are enforced
 
 **Public admission** validates metadata shape, including key characters and
-NUL restrictions, during order conversion. It prepares coverage and submits the
-ordinary business proposal without deciding mutable cluster-policy ceilings.
+NUL restrictions, through `Order.ValidateInput` and its domain-registered
+custom handler. It prepares coverage and submits the ordinary business proposal
+without deciding mutable cluster-policy ceilings.
 The existing FSM handlers evaluate them after idempotency lookup. This covers
 HTTP, public gRPC and bulk, which converge on `requestsToOrders`. Fresh policy
 refusals are audited; retained outcomes replay even after tightening. See

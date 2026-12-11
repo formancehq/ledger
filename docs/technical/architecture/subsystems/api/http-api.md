@@ -718,7 +718,7 @@ so a layer commits only to what it can actually honour (EN-2081):
 
 | Interface | Adds | Who implements it | What an adapter does with it |
 |---|---|---|---|
-| `Classifiable` | `Kind() ErrorKind` | anything that names no business outcome — the gRPC envelope guard, the admission idempotency-key and checkpoint-order guards, the read path's prepared-query argument checks | selects the status code; sends no `ErrorInfo` and no `errorCode` beyond the coarse kind-level one (a bulk element answers the generic `ERROR`) |
+| `Classifiable` | `Kind() proto.ErrorKind` (`internal/proto`) | anything that names no business outcome — the gRPC envelope guard, the admission idempotency-key and checkpoint-order guards, the read path's prepared-query argument checks | selects the status code; sends no `ErrorInfo` and no `errorCode` beyond the coarse kind-level one (a bulk element answers the generic `ERROR`) |
 | `Describable` | `Reason() string` | every domain business error | adds the `ErrorInfo` / `errorCode` clients pattern-match on |
 | `SerializableError` | `FailureDetails()` | audited FSM rejections | supplies the typed details persisted in the audit chain and idempotency registry |
 
@@ -795,7 +795,7 @@ type-owned public presentation. Recognized internal failures retain their
 status and reason; unmapped errors, invalid wire pairs and panics retain the
 generic correlation-ID response.
 
-`apierr` imports `internal/domain` and nothing else, so HTTP reads a decoded
+`apierr` imports `internal/domain` and the shared error kind from `internal/proto`, so HTTP reads a decoded
 failure without linking any gRPC detail. The reverse direction is a layering
 violation: no package under `internal/domain`, `internal/application/admission`,
 `internal/infra/state`, `internal/infra/plan` or `internal/infra/preload` may

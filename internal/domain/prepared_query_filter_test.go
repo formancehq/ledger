@@ -452,6 +452,7 @@ func TestValidateFilterForTargetStillAcceptsLogIdWithoutCondition(t *testing.T) 
 	f := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_LogId{LogId: &commonpb.LogIdCondition{}}}
 	require.NoError(t, domain.ValidateFilterForTarget(f, commonpb.QueryTarget_QUERY_TARGET_LOGS))
 	require.ErrorContains(t, domain.ValidateFilterAdmissionShape(f), "logId condition has no value")
+	require.ErrorContains(t, f.ValidateInput(), "logId condition has no value")
 }
 
 // TestValidateFilterAdmissionShapeAcceptsUnboundedRanges pins that a range set

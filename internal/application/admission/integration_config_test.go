@@ -1,6 +1,7 @@
 package admission
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -8,9 +9,25 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/health"
+	validationproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
+
+func TestSinkConfigGeneratedOneofPresence(t *testing.T) {
+	t.Parallel()
+	config := &commonpb.SinkConfig{Name: "events"}
+	err := config.ValidateInput()
+	var fieldErr *validationproto.FieldError
+	require.ErrorAs(t, err, &fieldErr)
+	require.Equal(t, "type", fieldErr.Path)
+	require.Equal(t, "required_oneof", fieldErr.Rule)
+	require.Equal(t, "SINK_CONFIG_INCOMPLETE", fieldErr.Code)
+	require.True(t, errors.Is(err, validationCode("SINK_CONFIG_INCOMPLETE")))
+
+	config.Type = &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{}}
+	require.NoError(t, config.ValidateInput())
+}
 
 func TestAdmissionRejectsInvalidIntegrationConfigBeforeProposal(t *testing.T) {
 	t.Parallel()
@@ -60,7 +77,7 @@ func TestAdmissionRejectsInvalidIntegrationConfigBeforeProposal(t *testing.T) {
 			_, err := a.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", tc.request))
 			var business *domain.BusinessError
 			require.ErrorAs(t, err, &business)
-			require.Equal(t, domain.KindValidation, business.Kind())
+			require.Equal(t, validationproto.KindValidation, business.Kind())
 			require.Equal(t, domain.ErrReasonValidation, business.Reason())
 			message, facts, overridden := domain.PublicErrorDetails(business)
 			require.True(t, overridden)

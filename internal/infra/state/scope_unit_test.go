@@ -9,6 +9,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -25,7 +26,7 @@ func TestErrCoverageMiss_Describable(t *testing.T) {
 		RaftIndex:    42,
 	}
 
-	require.Equal(t, domain.KindInternal, miss.Kind())
+	require.Equal(t, ledgerproto.KindInternal, miss.Kind())
 	require.Equal(t, domain.ErrReasonCoverageMiss, miss.Reason())
 
 	require.Equal(t, "ledgers", miss.Attribute)

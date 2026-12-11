@@ -6464,65 +6464,86 @@ var File_raft_cmd_proto protoreflect.FileDescriptor
 
 const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
-	"\x0eraft_cmd.proto\x12\x04raft\x1a\fcommon.proto\x1a\x0fsignature.proto\"\xc3\x01\n" +
-	"\x05Order\x12>\n" +
-	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
-	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
-	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
+	"\x0eraft_cmd.proto\x12\x04raft\x1a\fcommon.proto\x1a\x0fsignature.proto\"\xa3\x02\n" +
+	"\x05Order\x12D\n" +
+	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderB\x04\xe8\xd6\"\x01H\x00R\fledgerScoped\x12D\n" +
+	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderB\x04\xe8\xd6\"\x01H\x00R\fsystemScoped\x122\n" +
+	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnical:R\xfa\xd6\"\x14order_metadata_shape\x82\xd7\"6\n" +
+	"\x1erequest contains invalid UTF-8\x12\x12ORDER_INVALID_UTF8p\x01B\x06\n" +
 	"\x04type\"\xfb\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x124\n" +
 	"\x16inputs_resolution_hash\x18\x02 \x01(\fR\x14inputsResolutionHash\x12/\n" +
 	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
 	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\x12+\n" +
-	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpoints\"\xda\x06\n" +
-	"\x11LedgerScopedOrder\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12.\n" +
-	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderH\x00R\x05apply\x12>\n" +
-	"\rcreate_ledger\x18\x03 \x01(\v2\x17.raft.CreateLedgerOrderH\x00R\fcreateLedger\x12>\n" +
+	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpoints\"\xfd\t\n" +
+	"\x11LedgerScopedOrder\x12\xdf\x02\n" +
+	"\x06ledger\x18\x01 \x01(\tB\xc6\x02\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01\xda\xd6\"V\n" +
+	"&ledger name must match [a-zA-Z0-9._:-]\x12\x18LEDGER_NAME_INVALID_CHAR:\x12^[a-zA-Z0-9._:-]*$\xda\xd6\"H\n" +
+	".ledger name exceeds maximum length of 64 bytes\x12\x14LEDGER_NAME_TOO_LONG(@\xda\xd6\"g\n" +
+	":ledger names \"_\" and \"_system\" are reserved for system use\x12\x1bLEDGER_NAME_RESERVED_PREFIXJ\f\n" +
+	"\x01_\n" +
+	"\a_systemR\x06ledger\x124\n" +
+	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderB\x04\xe8\xd6\"\x01H\x00R\x05apply\x12D\n" +
+	"\rcreate_ledger\x18\x03 \x01(\v2\x17.raft.CreateLedgerOrderB\x04\xe8\xd6\"\x01H\x00R\fcreateLedger\x12>\n" +
 	"\rdelete_ledger\x18\x04 \x01(\v2\x17.raft.DeleteLedgerOrderH\x00R\fdeleteLedger\x12>\n" +
 	"\rmirror_ingest\x18\x05 \x01(\v2\x17.raft.MirrorIngestOrderH\x00R\fmirrorIngest\x12A\n" +
 	"\x0epromote_ledger\x18\x06 \x01(\v2\x18.raft.PromoteLedgerOrderH\x00R\rpromoteLedger\x12Q\n" +
 	"\x14save_ledger_metadata\x18\a \x01(\v2\x1d.raft.SaveLedgerMetadataOrderH\x00R\x12saveLedgerMetadata\x12W\n" +
 	"\x16delete_ledger_metadata\x18\b \x01(\v2\x1f.raft.DeleteLedgerMetadataOrderH\x00R\x14deleteLedgerMetadata\x12A\n" +
-	"\x0esave_numscript\x18\t \x01(\v2\x18.raft.SaveNumscriptOrderH\x00R\rsaveNumscript\x12T\n" +
+	"\x0esave_numscript\x18\t \x01(\v2\x18.raft.SaveNumscriptOrderH\x00R\rsaveNumscript\x12Z\n" +
 	"\x15create_prepared_query\x18\n" +
-	" \x01(\v2\x1e.raft.CreatePreparedQueryOrderH\x00R\x13createPreparedQuery\x12T\n" +
-	"\x15update_prepared_query\x18\v \x01(\v2\x1e.raft.UpdatePreparedQueryOrderH\x00R\x13updatePreparedQuery\x12T\n" +
-	"\x15delete_prepared_query\x18\f \x01(\v2\x1e.raft.DeletePreparedQueryOrderH\x00R\x13deletePreparedQueryB\t\n" +
-	"\apayload\"\xd9\a\n" +
-	"\x11SystemScopedOrder\x12Q\n" +
-	"\x14register_signing_key\x18\x01 \x01(\v2\x1d.raft.RegisterSigningKeyOrderH\x00R\x12registerSigningKey\x12K\n" +
+	" \x01(\v2\x1e.raft.CreatePreparedQueryOrderB\x04\xe8\xd6\"\x01H\x00R\x13createPreparedQuery\x12Z\n" +
+	"\x15update_prepared_query\x18\v \x01(\v2\x1e.raft.UpdatePreparedQueryOrderB\x04\xe8\xd6\"\x01H\x00R\x13updatePreparedQuery\x12Z\n" +
+	"\x15delete_prepared_query\x18\f \x01(\v2\x1e.raft.DeletePreparedQueryOrderB\x04\xe8\xd6\"\x01H\x00R\x13deletePreparedQueryBD\n" +
+	"\apayload\x129\xe2\xd6\"5\n" +
+	"\x19order payload is required\x12\x16ORDER_PAYLOAD_REQUIRED\x18\x01\"\xeb\a\n" +
+	"\x11SystemScopedOrder\x12W\n" +
+	"\x14register_signing_key\x18\x01 \x01(\v2\x1d.raft.RegisterSigningKeyOrderB\x04\xe8\xd6\"\x01H\x00R\x12registerSigningKey\x12K\n" +
 	"\x12revoke_signing_key\x18\x02 \x01(\v2\x1b.raft.RevokeSigningKeyOrderH\x00R\x10revokeSigningKey\x12K\n" +
-	"\x12set_signing_config\x18\x03 \x01(\v2\x1b.raft.SetSigningConfigOrderH\x00R\x10setSigningConfig\x12B\n" +
-	"\x0fadd_events_sink\x18\x04 \x01(\v2\x18.raft.AddEventsSinkOrderH\x00R\raddEventsSink\x12K\n" +
+	"\x12set_signing_config\x18\x03 \x01(\v2\x1b.raft.SetSigningConfigOrderH\x00R\x10setSigningConfig\x12H\n" +
+	"\x0fadd_events_sink\x18\x04 \x01(\v2\x18.raft.AddEventsSinkOrderB\x04\xe8\xd6\"\x01H\x00R\raddEventsSink\x12K\n" +
 	"\x12remove_events_sink\x18\x05 \x01(\v2\x1b.raft.RemoveEventsSinkOrderH\x00R\x10removeEventsSink\x12Q\n" +
 	"\x14set_maintenance_mode\x18\x06 \x01(\v2\x1d.raft.SetMaintenanceModeOrderH\x00R\x12setMaintenanceMode\x12Z\n" +
 	"\x17create_query_checkpoint\x18\a \x01(\v2 .raft.CreateQueryCheckpointOrderH\x00R\x15createQueryCheckpoint\x12Z\n" +
-	"\x17delete_query_checkpoint\x18\b \x01(\v2 .raft.DeleteQueryCheckpointOrderH\x00R\x15deleteQueryCheckpoint\x12j\n" +
-	"\x1dset_query_checkpoint_schedule\x18\t \x01(\v2%.raft.SetQueryCheckpointScheduleOrderH\x00R\x1asetQueryCheckpointSchedule\x12s\n" +
+	"\x17delete_query_checkpoint\x18\b \x01(\v2 .raft.DeleteQueryCheckpointOrderH\x00R\x15deleteQueryCheckpoint\x12p\n" +
+	"\x1dset_query_checkpoint_schedule\x18\t \x01(\v2%.raft.SetQueryCheckpointScheduleOrderB\x04\xe8\xd6\"\x01H\x00R\x1asetQueryCheckpointSchedule\x12s\n" +
 	" delete_query_checkpoint_schedule\x18\n" +
 	" \x01(\v2(.raft.DeleteQueryCheckpointScheduleOrderH\x00R\x1ddeleteQueryCheckpointSchedule\x12O\n" +
 	"\x12set_cluster_policy\x18\v \x01(\v2\x1b.raft.SetClusterPolicyOrderB\x02\x18\x01H\x00R\x10setClusterPolicyB\t\n" +
-	"\apayload\"G\n" +
-	"\x18CreatePreparedQueryOrder\x12+\n" +
-	"\x05query\x18\x01 \x01(\v2\x15.common.PreparedQueryR\x05query\"\x98\x01\n" +
-	"\x18UpdatePreparedQueryOrder\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12+\n" +
-	"\x06filter\x18\x02 \x01(\v2\x13.common.QueryFilterR\x06filter\x120\n" +
-	"\x06target\x18\x04 \x01(\x0e2\x13.common.QueryTargetH\x00R\x06target\x88\x01\x01B\t\n" +
-	"\a_target\".\n" +
-	"\x18DeletePreparedQueryOrder\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"@\n" +
-	"\x12AddEventsSinkOrder\x12*\n" +
-	"\x06config\x18\x01 \x01(\v2\x12.common.SinkConfigR\x06config\"P\n" +
+	"\apayload\"\x90\x01\n" +
+	"\x18CreatePreparedQueryOrder\x12t\n" +
+	"\x05query\x18\x01 \x01(\v2\x15.common.PreparedQueryBG\xda\xd6\"?\n" +
+	"\"prepared query payload is required\x12\x17PREPARED_QUERY_REQUIRED\x18\x01\xe8\xd6\"\x01R\x05query\"\x9c\x05\n" +
+	"\x18UpdatePreparedQueryOrder\x12\xad\x02\n" +
+	"\x04name\x18\x01 \x01(\tB\x98\x02\xda\xd6\"A\n" +
+	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01\xda\xd6\"q\n" +
+	"Cprepared query name must contain only printable ASCII (0x20–0x7E)\x12 PREPARED_QUERY_NAME_INVALID_CHAR:\b^[ -~]*$\xda\xd6\"Z\n" +
+	"7prepared query name exceeds maximum length of 256 bytes\x12\x1cPREPARED_QUERY_NAME_TOO_LONG(\x80\x02R\x04name\x121\n" +
+	"\x06filter\x18\x02 \x01(\v2\x13.common.QueryFilterB\x04\xe8\xd6\"\x01R\x06filter\x12\xef\x01\n" +
+	"\x06target\x18\x04 \x01(\x0e2\x13.common.QueryTargetB\xbc\x01\xda\xd6\"\xb7\x01\n" +
+	"Kprepared query target is not supported (use ACCOUNTS, TRANSACTIONS or LOGS)\x12!PREPARED_QUERY_TARGET_UNSUPPORTEDbE\n" +
+	"\x15QUERY_TARGET_ACCOUNTS\n" +
+	"\x19QUERY_TARGET_TRANSACTIONS\n" +
+	"\x11QUERY_TARGET_LOGSH\x00R\x06target\x88\x01\x01: \xfa\xd6\"\x1cupdate_prepared_query_targetB\t\n" +
+	"\a_target\"\xca\x02\n" +
+	"\x18DeletePreparedQueryOrder\x12\xad\x02\n" +
+	"\x04name\x18\x01 \x01(\tB\x98\x02\xda\xd6\"A\n" +
+	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01\xda\xd6\"q\n" +
+	"Cprepared query name must contain only printable ASCII (0x20–0x7E)\x12 PREPARED_QUERY_NAME_INVALID_CHAR:\b^[ -~]*$\xda\xd6\"Z\n" +
+	"7prepared query name exceeds maximum length of 256 bytes\x12\x1cPREPARED_QUERY_NAME_TOO_LONG(\x80\x02R\x04name\"\x8e\x01\n" +
+	"\x12AddEventsSinkOrder\x12x\n" +
+	"\x06config\x18\x01 \x01(\v2\x12.common.SinkConfigBL\xda\xd6\"D\n" +
+	"(sink name and one sink type are required\x12\x16SINK_CONFIG_INCOMPLETE\x18\x01\xe8\xd6\"\x01R\x06config\"P\n" +
 	"\x15RemoveEventsSinkOrder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
-	"\rcontroller_id\x18\x02 \x01(\tR\fcontrollerId\"\xa7\x01\n" +
+	"\rcontroller_id\x18\x02 \x01(\tR\fcontrollerId\"\x86\x02\n" +
 	"\x17RegisterSigningKeyOrder\x12\x15\n" +
-	"\x06key_id\x18\x01 \x01(\tR\x05keyId\x12\x1d\n" +
+	"\x06key_id\x18\x01 \x01(\tR\x05keyId\x12|\n" +
 	"\n" +
-	"public_key\x18\x02 \x01(\fR\tpublicKey\x12\"\n" +
+	"public_key\x18\x02 \x01(\fB]\xda\xd6\"Y\n" +
+	"9signing key public_key must be exactly 32 bytes (Ed25519)\x12\x1aSIGNING_KEY_INVALID_LENGTH0 R\tpublicKey\x12\"\n" +
 	"\rparent_key_id\x18\x03 \x01(\tR\vparentKeyId\x122\n" +
 	"\talgorithm\x18\x04 \x01(\x0e2\x14.signature.AlgorithmR\talgorithm\"H\n" +
 	"\x15RevokeSigningKeyOrder\x12\x15\n" +
@@ -6548,15 +6569,18 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x03 \x01(\v2\x11.common.TimestampR\tcreatedAt\x12#\n" +
 	"\rapplied_index\x18\x04 \x01(\x06R\fappliedIndex\x120\n" +
-	"\x14restored_from_backup\x18\x05 \x01(\bR\x12restoredFromBackup\"5\n" +
-	"\x1fSetQueryCheckpointScheduleOrder\x12\x12\n" +
-	"\x04cron\x18\x01 \x01(\tR\x04cron\"$\n" +
-	"\"DeleteQueryCheckpointScheduleOrder\"\xdd\x04\n" +
+	"\x14restored_from_backup\x18\x05 \x01(\bR\x12restoredFromBackup\"\x88\x01\n" +
+	"\x1fSetQueryCheckpointScheduleOrder\x12e\n" +
+	"\x04cron\x18\x01 \x01(\tBQ\xda\xd6\"M\n" +
+	"\x17invalid cron expression\x12\x17INVALID_CRON_EXPRESSIONZ\x17INVALID_CRON_EXPRESSIONh\x01R\x04cron\"$\n" +
+	"\"DeleteQueryCheckpointScheduleOrder\"\xc1\x06\n" +
 	"\x11CreateLedgerOrder\x12J\n" +
 	"\x0einitial_schema\x18\x01 \x03(\v2#.common.SetMetadataFieldTypeCommandR\rinitialSchema\x12&\n" +
-	"\x04mode\x18\x02 \x01(\x0e2\x12.common.LedgerModeR\x04mode\x12?\n" +
-	"\rmirror_source\x18\x03 \x01(\v2\x1a.common.MirrorSourceConfigR\fmirrorSource\x12N\n" +
-	"\raccount_types\x18\x04 \x03(\v2).raft.CreateLedgerOrder.AccountTypesEntryR\faccountTypes\x12V\n" +
+	"\x04mode\x18\x02 \x01(\x0e2\x12.common.LedgerModeR\x04mode\x12E\n" +
+	"\rmirror_source\x18\x03 \x01(\v2\x1a.common.MirrorSourceConfigB\x04\xe8\xd6\"\x01R\fmirrorSource\x12\x8a\x02\n" +
+	"\raccount_types\x18\x04 \x03(\v2).raft.CreateLedgerOrder.AccountTypesEntryB\xb9\x01\xe8\xd6\"\x01\xf2\xd6\"W\n" +
+	"1invalid pattern \"\": account type name is required\x12\x0fINVALID_PATTERNZ\x0fINVALID_PATTERN \x01\xf2\xd6\"V\n" +
+	"5account type name exceeds maximum length of 256 bytes\x12\x1aACCOUNT_TYPE_NAME_TOO_LONG(\x80\x02R\faccountTypes\x12V\n" +
 	"\x18default_enforcement_mode\x18\x05 \x01(\x0e2\x1c.common.ChartEnforcementModeR\x16defaultEnforcementMode\x12A\n" +
 	"\bmetadata\x18\x06 \x03(\v2%.raft.CreateLedgerOrder.MetadataEntryR\bmetadata\x1aT\n" +
 	"\x11AccountTypesEntry\x12\x10\n" +
@@ -6564,7 +6588,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x13.common.AccountTypeR\x05value:\x028\x01\x1aR\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
-	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"?\n" +
+	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01:\x1f\xfa\xd6\"\x1bcreate_ledger_mirror_source\"?\n" +
 	"\x11MirrorIngestOrder\x12*\n" +
 	"\x05entry\x18\x01 \x01(\v2\x14.raft.MirrorLogEntryR\x05entry\"\xc4\x03\n" +
 	"\x0eMirrorLogEntry\x12\x1a\n" +
@@ -6610,32 +6634,35 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x06target\x18\x01 \x01(\v2\x0e.common.TargetR\x06target\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\"\x14\n" +
 	"\x12PromoteLedgerOrder\"\x13\n" +
-	"\x11DeleteLedgerOrder\"\x84\b\n" +
-	"\x10LedgerApplyOrder\x12M\n" +
-	"\x12create_transaction\x18\x01 \x01(\v2\x1c.raft.CreateTransactionOrderH\x00R\x11createTransaction\x12<\n" +
-	"\fadd_metadata\x18\x02 \x01(\v2\x17.raft.SaveMetadataOrderH\x00R\vaddMetadata\x12M\n" +
-	"\x12revert_transaction\x18\x03 \x01(\v2\x1c.raft.RevertTransactionOrderH\x00R\x11revertTransaction\x12D\n" +
-	"\x0fdelete_metadata\x18\x04 \x01(\v2\x19.raft.DeleteMetadataOrderH\x00R\x0edeleteMetadata\x12X\n" +
+	"\x11DeleteLedgerOrder\"\x8b\t\n" +
+	"\x10LedgerApplyOrder\x12S\n" +
+	"\x12create_transaction\x18\x01 \x01(\v2\x1c.raft.CreateTransactionOrderB\x04\xe8\xd6\"\x01H\x00R\x11createTransaction\x12B\n" +
+	"\fadd_metadata\x18\x02 \x01(\v2\x17.raft.SaveMetadataOrderB\x04\xe8\xd6\"\x01H\x00R\vaddMetadata\x12M\n" +
+	"\x12revert_transaction\x18\x03 \x01(\v2\x1c.raft.RevertTransactionOrderH\x00R\x11revertTransaction\x12J\n" +
+	"\x0fdelete_metadata\x18\x04 \x01(\v2\x19.raft.DeleteMetadataOrderB\x04\xe8\xd6\"\x01H\x00R\x0edeleteMetadata\x12X\n" +
 	"\x17set_metadata_field_type\x18\x05 \x01(\v2\x1f.raft.SetMetadataFieldTypeOrderH\x00R\x14setMetadataFieldType\x12a\n" +
-	"\x1aremove_metadata_field_type\x18\x06 \x01(\v2\".raft.RemoveMetadataFieldTypeOrderH\x00R\x17removeMetadataFieldType\x12;\n" +
-	"\fcreate_index\x18\a \x01(\v2\x16.raft.CreateIndexOrderH\x00R\vcreateIndex\x125\n" +
+	"\x1aremove_metadata_field_type\x18\x06 \x01(\v2\".raft.RemoveMetadataFieldTypeOrderH\x00R\x17removeMetadataFieldType\x12A\n" +
+	"\fcreate_index\x18\a \x01(\v2\x16.raft.CreateIndexOrderB\x04\xe8\xd6\"\x01H\x00R\vcreateIndex\x125\n" +
 	"\n" +
-	"drop_index\x18\b \x01(\v2\x14.raft.DropIndexOrderH\x00R\tdropIndex\x12E\n" +
-	"\x10add_account_type\x18\t \x01(\v2\x19.raft.AddAccountTypeOrderH\x00R\x0eaddAccountType\x12N\n" +
+	"drop_index\x18\b \x01(\v2\x14.raft.DropIndexOrderH\x00R\tdropIndex\x12K\n" +
+	"\x10add_account_type\x18\t \x01(\v2\x19.raft.AddAccountTypeOrderB\x04\xe8\xd6\"\x01H\x00R\x0eaddAccountType\x12T\n" +
 	"\x13remove_account_type\x18\n" +
-	" \x01(\v2\x1c.raft.RemoveAccountTypeOrderH\x00R\x11removeAccountType\x12p\n" +
-	"\x1fupdate_default_enforcement_mode\x18\v \x01(\v2'.raft.UpdateDefaultEnforcementModeOrderH\x00R\x1cupdateDefaultEnforcementMode\x12J\n" +
-	"\x11execute_numscript\x18\r \x01(\v2\x1b.raft.ExecuteNumscriptOrderH\x00R\x10executeNumscript\x12@\n" +
-	"\x11skippable_reasons\x18\f \x03(\x0e2\x13.common.ErrorReasonR\x10skippableReasonsB\x06\n" +
-	"\x04data\"3\n" +
-	"\x10CreateIndexOrder\x12\x1f\n" +
-	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\"1\n" +
+	" \x01(\v2\x1c.raft.RemoveAccountTypeOrderB\x04\xe8\xd6\"\x01H\x00R\x11removeAccountType\x12p\n" +
+	"\x1fupdate_default_enforcement_mode\x18\v \x01(\v2'.raft.UpdateDefaultEnforcementModeOrderH\x00R\x1cupdateDefaultEnforcementMode\x12P\n" +
+	"\x11execute_numscript\x18\r \x01(\v2\x1b.raft.ExecuteNumscriptOrderB\x04\xe8\xd6\"\x01H\x00R\x10executeNumscript\x12@\n" +
+	"\x11skippable_reasons\x18\f \x03(\x0e2\x13.common.ErrorReasonR\x10skippableReasons:\x18\xfa\xd6\"\x14ledger_apply_contentBI\n" +
+	"\x04data\x12A\xe2\xd6\"=\n" +
+	"\x1eapply order action is required\x12\x19APPLY_ORDER_DATA_REQUIRED\x18\x01\"\xc3\x01\n" +
+	"\x10CreateIndexOrder\x12\xae\x01\n" +
+	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDB\x8c\x01\xda\xd6\"\x83\x01\n" +
+	"eindex target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)\x12\x18INDEX_TARGET_UNSUPPORTED\x18\x01\xe8\xd6\"\x01R\x02id\"1\n" +
 	"\x0eDropIndexOrder\x12\x1f\n" +
-	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\"M\n" +
-	"\x13AddAccountTypeOrder\x126\n" +
-	"\faccount_type\x18\x01 \x01(\v2\x13.common.AccountTypeR\vaccountType\",\n" +
-	"\x16RemoveAccountTypeOrder\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"l\n" +
+	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\"S\n" +
+	"\x13AddAccountTypeOrder\x12<\n" +
+	"\faccount_type\x18\x01 \x01(\v2\x13.common.AccountTypeB\x04\xe8\xd6\"\x01R\vaccountType\"\x88\x01\n" +
+	"\x16RemoveAccountTypeOrder\x12n\n" +
+	"\x04name\x18\x01 \x01(\tBZ\xda\xd6\"V\n" +
+	"5account type name exceeds maximum length of 256 bytes\x12\x1aACCOUNT_TYPE_NAME_TOO_LONG(\x80\x02R\x04name\"l\n" +
 	"!UpdateDefaultEnforcementModeOrder\x12G\n" +
 	"\x10enforcement_mode\x18\x01 \x01(\x0e2\x1c.common.ChartEnforcementModeR\x0fenforcementMode\"\x8c\x01\n" +
 	"\x19SetMetadataFieldTypeOrder\x123\n" +
@@ -6646,14 +6673,19 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x1cRemoveMetadataFieldTypeOrder\x123\n" +
 	"\vtarget_type\x18\x01 \x01(\x0e2\x12.common.TargetTypeR\n" +
 	"targetType\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\"\xf0\x04\n" +
-	"\x16CreateTransactionOrder\x12+\n" +
-	"\bpostings\x18\x01 \x03(\v2\x0f.common.PostingR\bpostings\x12&\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\"\x88\b\n" +
+	"\x16CreateTransactionOrder\x121\n" +
+	"\bpostings\x18\x01 \x03(\v2\x0f.common.PostingB\x04\xe8\xd6\"\x01R\bpostings\x12&\n" +
 	"\x06script\x18\x02 \x01(\v2\x0e.common.ScriptR\x06script\x12/\n" +
-	"\ttimestamp\x18\x03 \x01(\v2\x11.common.TimestampR\ttimestamp\x12\x1c\n" +
-	"\treference\x18\x04 \x01(\tR\treference\x12F\n" +
-	"\bmetadata\x18\x05 \x03(\v2*.raft.CreateTransactionOrder.MetadataEntryR\bmetadata\x12\\\n" +
-	"\x10account_metadata\x18\x06 \x03(\v21.raft.CreateTransactionOrder.AccountMetadataEntryR\x0faccountMetadata\x12\x14\n" +
+	"\ttimestamp\x18\x03 \x01(\v2\x11.common.TimestampR\ttimestamp\x12\x81\x01\n" +
+	"\treference\x18\x04 \x01(\tBc\xda\xd6\"_\n" +
+	":transaction reference exceeds maximum length of 4096 bytes\x12\x1eTRANSACTION_REFERENCE_TOO_LONG(\x80 R\treference\x12F\n" +
+	"\bmetadata\x18\x05 \x03(\v2*.raft.CreateTransactionOrder.MetadataEntryR\bmetadata\x12\x87\x03\n" +
+	"\x10account_metadata\x18\x06 \x03(\v21.raft.CreateTransactionOrder.AccountMetadataEntryB\xa8\x02\xf2\xd6\"0\n" +
+	"\x15account address empty\x12\x15ACCOUNT_ADDRESS_EMPTY \x01\xf2\xd6\"7\n" +
+	"\x18account address too long\x12\x18ACCOUNT_ADDRESS_TOO_LONG(\x80\x02\xf2\xd6\"O\n" +
+	"\x1caccount address invalid char\x12\x1cACCOUNT_ADDRESS_INVALID_CHAR:\x11^[a-zA-Z0-9:_-]+$\xf2\xd6\"b\n" +
+	"\x1daccount address empty segment\x12\x1dACCOUNT_ADDRESS_EMPTY_SEGMENT:\"^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$R\x0faccountMetadata\x12\x14\n" +
 	"\x05force\x18\a \x01(\bR\x05force\x12I\n" +
 	"\x13numscript_reference\x18\b \x01(\v2\x18.raft.NumscriptReferenceR\x12numscriptReference\x1aR\n" +
 	"\rMetadataEntry\x12\x10\n" +
@@ -6661,29 +6693,35 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\x1aW\n" +
 	"\x14AccountMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12)\n" +
-	"\x05value\x18\x02 \x01(\v2\x13.common.MetadataMapR\x05value:\x028\x01\"\xaa\x04\n" +
+	"\x05value\x18\x02 \x01(\v2\x13.common.MetadataMapR\x05value:\x028\x01\"\xbc\a\n" +
 	"\x15ExecuteNumscriptOrder\x12&\n" +
 	"\x06script\x18\x01 \x01(\v2\x0e.common.ScriptR\x06script\x12I\n" +
 	"\x13numscript_reference\x18\x02 \x01(\v2\x18.raft.NumscriptReferenceR\x12numscriptReference\x12/\n" +
 	"\ttimestamp\x18\x03 \x01(\v2\x11.common.TimestampR\ttimestamp\x12E\n" +
-	"\bmetadata\x18\x04 \x03(\v2).raft.ExecuteNumscriptOrder.MetadataEntryR\bmetadata\x12[\n" +
-	"\x10account_metadata\x18\x05 \x03(\v20.raft.ExecuteNumscriptOrder.AccountMetadataEntryR\x0faccountMetadata\x12\x1c\n" +
-	"\treference\x18\x06 \x01(\tR\treference\x1aR\n" +
+	"\bmetadata\x18\x04 \x03(\v2).raft.ExecuteNumscriptOrder.MetadataEntryR\bmetadata\x12\x86\x03\n" +
+	"\x10account_metadata\x18\x05 \x03(\v20.raft.ExecuteNumscriptOrder.AccountMetadataEntryB\xa8\x02\xf2\xd6\"0\n" +
+	"\x15account address empty\x12\x15ACCOUNT_ADDRESS_EMPTY \x01\xf2\xd6\"7\n" +
+	"\x18account address too long\x12\x18ACCOUNT_ADDRESS_TOO_LONG(\x80\x02\xf2\xd6\"O\n" +
+	"\x1caccount address invalid char\x12\x1cACCOUNT_ADDRESS_INVALID_CHAR:\x11^[a-zA-Z0-9:_-]+$\xf2\xd6\"b\n" +
+	"\x1daccount address empty segment\x12\x1dACCOUNT_ADDRESS_EMPTY_SEGMENT:\"^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$R\x0faccountMetadata\x12\x81\x01\n" +
+	"\treference\x18\x06 \x01(\tBc\xda\xd6\"_\n" +
+	":transaction reference exceeds maximum length of 4096 bytes\x12\x1eTRANSACTION_REFERENCE_TOO_LONG(\x80 R\treference\x1aR\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
 	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\x1aW\n" +
 	"\x14AccountMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12)\n" +
-	"\x05value\x18\x02 \x01(\v2\x13.common.MetadataMapR\x05value:\x028\x01\"\xb3\x01\n" +
+	"\x05value\x18\x02 \x01(\v2\x13.common.MetadataMapR\x05value:\x028\x01\"\xbd\x02\n" +
 	"\x12NumscriptReference\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\x126\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\xa1\x01\n" +
+	"\aversion\x18\x02 \x01(\tB\x86\x01\xda\xd6\"\x81\x01\n" +
+	"Ginvalid numscript version: must be semver (major.minor.patch) or latest\x12\x19NUMSCRIPT_INVALID_VERSIONZ\x19NUMSCRIPT_INVALID_VERSIONP\x01R\aversion\x126\n" +
 	"\x04vars\x18\x03 \x03(\v2\".raft.NumscriptReference.VarsEntryR\x04vars\x1a7\n" +
 	"\tVarsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd2\x01\n" +
-	"\x11SaveMetadataOrder\x12&\n" +
-	"\x06target\x18\x01 \x01(\v2\x0e.common.TargetR\x06target\x12A\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd8\x01\n" +
+	"\x11SaveMetadataOrder\x12,\n" +
+	"\x06target\x18\x01 \x01(\v2\x0e.common.TargetB\x04\xe8\xd6\"\x01R\x06target\x12A\n" +
 	"\bmetadata\x18\x02 \x03(\v2%.raft.SaveMetadataOrder.MetadataEntryR\bmetadata\x1aR\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
@@ -6695,9 +6733,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\bmetadata\x18\x04 \x03(\v2*.raft.RevertTransactionOrder.MetadataEntryR\bmetadata\x1aR\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
-	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"O\n" +
-	"\x13DeleteMetadataOrder\x12&\n" +
-	"\x06target\x18\x01 \x01(\v2\x0e.common.TargetR\x06target\x12\x10\n" +
+	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"U\n" +
+	"\x13DeleteMetadataOrder\x12,\n" +
+	"\x06target\x18\x01 \x01(\v2\x0e.common.TargetB\x04\xe8\xd6\"\x01R\x06target\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\"\xb6\x01\n" +
 	"\x17SaveLedgerMetadataOrder\x12G\n" +
 	"\bmetadata\x18\x01 \x03(\v2+.raft.SaveLedgerMetadataOrder.MetadataEntryR\bmetadata\x1aR\n" +

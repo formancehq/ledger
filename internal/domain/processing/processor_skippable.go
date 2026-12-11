@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -26,7 +27,7 @@ func orderSkippableReasons(order *raftcmdpb.Order) []commonpb.ErrorReason {
 // the failure (wrapped appropriately for the order type) and true. Otherwise
 // it returns (nil, false) and ProcessOrders propagates the original error.
 //
-// Structural reasons (domain.KindInternal) are never honoured here even if
+// Structural reasons (ledgerproto.KindInternal) are never honoured here even if
 // admission failed to strip them from the list — defense in depth.
 //
 // Mutation safety: the rollback of mutations made by a skipped order is the
@@ -52,7 +53,7 @@ func matchOrderSkip(order *raftcmdpb.Order, err domain.Describable) (*commonpb.L
 		return nil, false
 	}
 
-	if domain.KindForReason(target) == domain.KindInternal {
+	if domain.KindForReason(target) == ledgerproto.KindInternal {
 		return nil, false
 	}
 

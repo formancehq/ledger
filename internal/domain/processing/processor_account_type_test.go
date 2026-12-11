@@ -8,6 +8,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -40,7 +41,7 @@ func TestProcessRemoveAccountType_EmptyNameRejectedAsValidation(t *testing.T) {
 
 	// Guard the invariant the fix relies on: INVALID_PATTERN is a
 	// non-skippable kind, so the failure can never become an OrderSkippedLog.
-	require.Equal(t, domain.KindValidation, domain.KindForReason(domain.ReasonCode(describable.Reason())))
+	require.Equal(t, ledgerproto.KindValidation, domain.KindForReason(domain.ReasonCode(describable.Reason())))
 }
 
 // TestProcessAddAccountType_ConflictSelectionDeterministic pins EN-1521: when a

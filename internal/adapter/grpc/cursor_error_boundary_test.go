@@ -19,8 +19,8 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/adapter/apierr"
 	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
-	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
@@ -78,7 +78,7 @@ func TestForwardedCursorPreservesCanceledLedgerStatus(t *testing.T) {
 					return
 				}
 
-				want := apierr.Descriptor{Kind: domain.KindInternal, Reason: reason, Message: message, Facts: metadata}
+				want := apierr.Descriptor{Kind: ledgerproto.KindInternal, Reason: reason, Message: message, Facts: metadata}
 				// Once the actual wire failure has arrived, caller teardown
 				// must not turn the already-decoded business failure into EOF.
 				cancel()

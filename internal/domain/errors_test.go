@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -25,7 +26,7 @@ func TestBusinessError(t *testing.T) {
 	require.Equal(t, "ledger does not exist: missing", bErr.Error())
 	require.ErrorIs(t, bErr, inner)
 	require.Equal(t, inner, bErr.Unwrap())
-	require.Equal(t, KindNotFound, bErr.Kind())
+	require.Equal(t, ledgerproto.KindNotFound, bErr.Kind())
 	require.Equal(t, ErrReasonLedgerNotFound, bErr.Reason())
 	// BusinessError is a carrier. The inner facts still reach the API edge
 	// through the presentation helper, and errors.As reaches the inner type.
@@ -465,7 +466,7 @@ func TestEveryDomainErrorImplementsDescribable(t *testing.T) {
 				name := typeSpec.Name.Name
 
 				// Match Err<UpperCase>... (typed errors) or err<lowercase>...
-				// (unexported sentinel helpers). Skip "ErrorKind",
+				// (unexported sentinel helpers). Skip "proto.ErrorKind",
 				// "Describable", "BusinessError", and validationSentinel
 				// (covered by name='validationSentinel' below).
 				switch {
@@ -555,9 +556,9 @@ func TestWriteGateErrorsDescribable(t *testing.T) {
 
 	// Kind is derived from the reason via the KindForReason switch (master's
 	// single source of truth), not declared per type — read it through Kind().
-	require.Equal(t, KindResourceExhausted, ErrWritesBlockedDiskFull.Kind())
+	require.Equal(t, ledgerproto.KindResourceExhausted, ErrWritesBlockedDiskFull.Kind())
 	require.Equal(t, ErrReasonWritesBlockedDiskFull, ErrWritesBlockedDiskFull.Reason())
-	require.Equal(t, KindUnavailable, ErrWritesBlockedClockSkew.Kind())
+	require.Equal(t, ledgerproto.KindUnavailable, ErrWritesBlockedClockSkew.Kind())
 	require.Equal(t, ErrReasonWritesBlockedClockSkew, ErrWritesBlockedClockSkew.Reason())
 
 	wrapped := fmt.Errorf("admission: %w", ErrWritesBlockedDiskFull)

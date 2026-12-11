@@ -22,6 +22,36 @@ context, lets the controller close its cursors and read handle, and returns the
 send error. No result event is sent after that failure. This changes only the
 failure path; successful events and the protobuf contract are unchanged.
 
+Read RPCs that previously checked `ledger == ""` now call the generated
+`ValidateInput` method on their request at the same point. An empty ledger
+still returns `ErrLedgerNameRequired` for those RPCs. Generated validation also
+rejects an empty ledger for `GetNumscript`, `ListNumscripts`,
+`ListNumscriptVersions`, and `GetTemplateUsage`, and an empty script name for
+`GetNumscript`, `ListNumscriptVersions`, and `GetTemplateUsage`. These inputs
+previously reached the read controller and could return not-found or an empty
+result. See the
+[Numscript read contract](../scripting/numscript-library.md#concepts).
+`GetAccount` also rejects an empty address. These input checks do not run
+during Raft apply or replay.
+Metadata-schema status and prepared-query list reads now reject an empty
+ledger. Prepared-query execution also rejects an empty ledger or query name.
+These requests previously reached the read controller and could return
+not-found; valid requests are unchanged.
+
+`GetIndex` and `GetIndexEntryStatus` require an index ID. Their empty ledger
+continues to address bucket-scoped indexes.
+
+The cluster drain RPCs use generated validation for both an empty epoch and the
+128-byte maximum, retaining the existing `InvalidArgument` status and message.
+Leadership transfer uses generated validation
+for a zero transferee ID; zero in cluster-state requests remains meaningful.
+
+New explicit postings with an empty source, destination or asset, or with an
+invalid address or asset shape, are rejected during admission with the existing
+validation reason. They no longer create an audited FSM refusal. Postings
+produced by Numscript continue through FSM validation and retain an audited
+failure when invalid. Previously committed orders retain their replay behavior.
+
 ### Restore-mode service lifetime
 
 `RestoreService.StartDownloadBackup` deliberately detaches the transfer from
@@ -242,6 +272,7 @@ fmt.Printf("Ledger: %s, Created: %v\n", ledger.Name, ledger.CreatedAt)
 ### GetAccount
 
 Retrieves an account with its volumes.
+An empty `address` is rejected as invalid input before reading the store.
 
 ```go
 account, err := client.GetAccount(ctx, &servicepb.GetAccountRequest{
@@ -268,6 +299,10 @@ the HTTP projection emits the same values as JSON strings.
 ### GetTransaction
 
 Retrieves a transaction by ID.
+An ID of 0 remains valid input: mirror ingestion preserves the source
+transaction ID, which can be zero. A missing transaction, including ID 0 when
+none is stored, returns not-found. The protobuf wire format and service
+protocol revision are unchanged.
 
 ```go
 resp, err := client.GetTransaction(ctx, &servicepb.GetTransactionRequest{

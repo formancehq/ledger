@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
 // TestDescribe_LocalDescribableClassifiesFromItsReason pins the local
@@ -21,7 +22,7 @@ func TestDescribe_LocalDescribableClassifiesFromItsReason(t *testing.T) {
 
 	d, ok := Describe(err)
 	require.True(t, ok)
-	require.Equal(t, domain.KindConflict, d.Kind)
+	require.Equal(t, ledgerproto.KindConflict, d.Kind)
 	require.Equal(t, domain.ErrReasonLedgerDeleted, d.Reason)
 	require.Equal(t, "ledger deleted: name=\"foo\"", d.Message)
 	require.Equal(t, domain.FailureFactsOf(err).Facts, d.Facts)
@@ -36,7 +37,7 @@ func TestDescribe_BusinessErrorUnwraps(t *testing.T) {
 
 	d, ok := Describe(&domain.BusinessError{Err: inner})
 	require.True(t, ok)
-	require.Equal(t, domain.KindPrecondition, d.Kind)
+	require.Equal(t, ledgerproto.KindPrecondition, d.Kind)
 	require.Equal(t, domain.ErrReasonInsufficientFunds, d.Reason)
 }
 
@@ -50,13 +51,13 @@ func TestDescribe_RemoteKeepsTheKindItCarries(t *testing.T) {
 
 	const unknownReason = "SOME_REASON_FROM_A_NEWER_SERVER"
 
-	require.Equal(t, domain.KindInternal,
+	require.Equal(t, ledgerproto.KindInternal,
 		domain.KindForReason(domain.ReasonCode(unknownReason)),
 		"precondition: re-deriving this reason must collapse to KindInternal, "+
 			"otherwise the test cannot distinguish the two branches")
 
 	remote := &Remote{
-		KindValue:   domain.KindAlreadyExists,
+		KindValue:   ledgerproto.KindAlreadyExists,
 		ReasonValue: unknownReason,
 		Msg:         "something conflicted",
 		Meta:        map[string]string{"name": "foo"},
@@ -64,7 +65,7 @@ func TestDescribe_RemoteKeepsTheKindItCarries(t *testing.T) {
 
 	d, ok := Describe(remote)
 	require.True(t, ok)
-	require.Equal(t, domain.KindAlreadyExists, d.Kind, "the carried kind must win")
+	require.Equal(t, ledgerproto.KindAlreadyExists, d.Kind, "the carried kind must win")
 	require.Equal(t, unknownReason, d.Reason)
 	require.Equal(t, "something conflicted", d.Message)
 	require.Equal(t, map[string]string{"name": "foo"}, d.Facts)
@@ -77,14 +78,14 @@ func TestDescribe_RemoteIsFoundThroughAWrapper(t *testing.T) {
 	t.Parallel()
 
 	remote := &Remote{
-		KindValue:   domain.KindConflict,
+		KindValue:   ledgerproto.KindConflict,
 		ReasonValue: domain.ErrReasonLedgerDeleted,
 		Msg:         "ledger deleted: foo",
 	}
 
 	d, ok := Describe(fmt.Errorf("forwarding to leader: %w", remote))
 	require.True(t, ok)
-	require.Equal(t, domain.KindConflict, d.Kind)
+	require.Equal(t, ledgerproto.KindConflict, d.Kind)
 }
 
 // TestDescribe_RemoteWinsOverTheDescribableBranch pins the branch order. A
@@ -97,22 +98,22 @@ func TestDescribe_RemoteWinsOverTheDescribableBranch(t *testing.T) {
 	// not something a real sender would do; it is here so the two branches
 	// answer differently and the assertion can tell them apart.
 	remote := &Remote{
-		KindValue:   domain.KindAlreadyExists,
+		KindValue:   ledgerproto.KindAlreadyExists,
 		ReasonValue: domain.ErrReasonLedgerDeleted,
 		Msg:         "ledger deleted: foo",
 	}
 
-	require.Equal(t, domain.KindConflict,
+	require.Equal(t, ledgerproto.KindConflict,
 		domain.KindForReason(domain.ReasonCode(remote.Reason())),
 		"precondition: re-deriving from the reason would answer KindConflict here")
 
 	d, ok := Describe(remote)
 	require.True(t, ok)
-	require.Equal(t, domain.KindAlreadyExists, d.Kind)
+	require.Equal(t, ledgerproto.KindAlreadyExists, d.Kind)
 
 	// Remote.Kind() carries the same wire classification, so even a consumer
 	// that reads it as a plain Describable no longer loses it.
-	require.Equal(t, domain.KindAlreadyExists, remote.Kind())
+	require.Equal(t, ledgerproto.KindAlreadyExists, remote.Kind())
 }
 
 // TestDescribe_UnrecognisedError: an infrastructure failure has no business
@@ -165,7 +166,7 @@ func TestRemote_SatisfiesDescribable(t *testing.T) {
 	t.Parallel()
 
 	var d domain.Describable = &Remote{
-		KindValue:   domain.KindConflict,
+		KindValue:   ledgerproto.KindConflict,
 		ReasonValue: domain.ErrReasonLedgerDeleted,
 		Msg:         "ledger deleted: foo",
 		Meta:        map[string]string{"name": "foo"},
@@ -173,7 +174,7 @@ func TestRemote_SatisfiesDescribable(t *testing.T) {
 
 	require.Equal(t, domain.ErrReasonLedgerDeleted, d.Reason())
 	require.Equal(t, "ledger deleted: foo", d.Error())
-	require.Equal(t, domain.KindConflict, d.Kind())
+	require.Equal(t, ledgerproto.KindConflict, d.Kind())
 	require.Equal(t, map[string]string{"name": "foo"}, d.(*Remote).Meta)
 }
 
@@ -218,7 +219,7 @@ func TestDescribe_RemoteNeedsNoPublicSelection(t *testing.T) {
 	t.Parallel()
 
 	d, ok := Describe(&Remote{
-		KindValue:   domain.KindInternal,
+		KindValue:   ledgerproto.KindInternal,
 		ReasonValue: domain.ErrReasonIndexInconsistent,
 		Msg:         "index is inconsistent",
 	})

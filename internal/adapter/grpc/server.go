@@ -43,6 +43,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -719,7 +720,7 @@ func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) er
 	// status code needs; the Reason and its metadata are read there only from
 	// the errors that own a public wire contract.
 	if c, ok := errors.AsType[domain.Classifiable](err); ok {
-		if c.Kind() == domain.KindInternal {
+		if c.Kind() == ledgerproto.KindInternal {
 			recordGRPCInternalError(ctx, logger, err)
 		}
 

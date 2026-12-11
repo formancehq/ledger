@@ -9,6 +9,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/adapter/apierr"
 	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
 const errorDomain = "ledger"
@@ -38,8 +39,8 @@ func maintenanceRetryPushback(err error) metadata.MD {
 // whole contract.
 type validationError struct{ msg string }
 
-func (e *validationError) Error() string        { return e.msg }
-func (*validationError) Kind() domain.ErrorKind { return domain.KindValidation }
+func (e *validationError) Error() string             { return e.msg }
+func (*validationError) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 // errEnvelopesRequired guards Apply against an empty batch. "Envelope" is a
 // servicepb transport carrier (a signed/unsigned request wrapper), not a

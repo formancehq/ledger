@@ -56,8 +56,8 @@ func TestAdmit_CreateLedgerNamesForEventRouting(t *testing.T) {
 		err  error
 	}{
 		{"", domain.ErrLedgerNameRequired},
-		{"_", ErrLedgerNameReservedPrefix},
-		{"_system", ErrLedgerNameReservedPrefix},
+		{"_", validationCode("LEDGER_NAME_RESERVED_PREFIX")},
+		{"_system", validationCode("LEDGER_NAME_RESERVED_PREFIX")},
 		{"a b", domain.ErrLedgerNameInvalidChar},
 		{"a\x00b", domain.ErrLedgerNameInvalidChar},
 	} {

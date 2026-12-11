@@ -68,8 +68,9 @@ func (x *GetClusterStateRequest) GetNodeId() uint64 {
 }
 
 type BeginDrainRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Epoch         string                 `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"` // Stable operator-generated ID for retry after timeout.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable operator-generated ID for retry after timeout.
+	Epoch         string `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -164,8 +165,9 @@ func (x *BeginDrainResponse) GetMembers() []uint64 {
 }
 
 type EndDrainRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Epoch         string                 `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"` // Must match the active drain epoch.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Must match the active drain epoch.
+	Epoch         string `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3053,14 +3055,18 @@ const file_cluster_proto_rawDesc = "" +
 	"\n" +
 	"\rcluster.proto\x12\acluster\x1a\fcommon.proto\"1\n" +
 	"\x16GetClusterStateRequest\x12\x17\n" +
-	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\")\n" +
-	"\x11BeginDrainRequest\x12\x14\n" +
-	"\x05epoch\x18\x01 \x01(\tR\x05epoch\"W\n" +
+	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\"\xb6\x01\n" +
+	"\x11BeginDrainRequest\x12\xa0\x01\n" +
+	"\x05epoch\x18\x01 \x01(\tB\x89\x01\xda\xd6\"@\n" +
+	"'drain epoch must contain 1 to 128 bytes\x12\x13DRAIN_EPOCH_INVALID \x01\xda\xd6\"A\n" +
+	"'drain epoch must contain 1 to 128 bytes\x12\x13DRAIN_EPOCH_INVALID(\x80\x01R\x05epoch\"W\n" +
 	"\x12BeginDrainResponse\x12!\n" +
 	"\fcutoff_index\x18\x01 \x01(\x06R\vcutoffIndex\x12\x18\n" +
-	"\amembers\x18\x02 \x03(\x04R\amembers:\x04\xd8\xd5\"\x01\"'\n" +
-	"\x0fEndDrainRequest\x12\x14\n" +
-	"\x05epoch\x18\x01 \x01(\tR\x05epoch\"W\n" +
+	"\amembers\x18\x02 \x03(\x04R\amembers:\x04\xd8\xd5\"\x01\"\xb4\x01\n" +
+	"\x0fEndDrainRequest\x12\xa0\x01\n" +
+	"\x05epoch\x18\x01 \x01(\tB\x89\x01\xda\xd6\"@\n" +
+	"'drain epoch must contain 1 to 128 bytes\x12\x13DRAIN_EPOCH_INVALID \x01\xda\xd6\"A\n" +
+	"'drain epoch must contain 1 to 128 bytes\x12\x13DRAIN_EPOCH_INVALID(\x80\x01R\x05epoch\"W\n" +
 	"\x10EndDrainResponse\x12#\n" +
 	"\rrelease_index\x18\x01 \x01(\x06R\freleaseIndex\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\x04R\amembers:\x04\xd8\xd5\"\x01\"\x17\n" +
@@ -3138,10 +3144,11 @@ const file_cluster_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12%\n" +
 	"\x0ebytes_received\x18\x02 \x01(\x06R\rbytesReceived\x12\x1f\n" +
 	"\vbytes_total\x18\x03 \x01(\x06R\n" +
-	"bytesTotal:\x04\xd8\xd5\"\x01\";\n" +
-	"\x19TransferLeadershipRequest\x12\x1e\n" +
+	"bytesTotal:\x04\xd8\xd5\"\x01\"\x85\x01\n" +
+	"\x19TransferLeadershipRequest\x12h\n" +
 	"\n" +
-	"transferee\x18\x01 \x01(\x04R\n" +
+	"transferee\x18\x01 \x01(\x04BH\xda\xd6\"D\n" +
+	"#transferee node ID must be non-zero\x12\x1bTRANSFEREE_NODE_ID_REQUIRED \x01R\n" +
 	"transferee\";\n" +
 	"\x1aTransferLeadershipResponse\x12\x1d\n" +
 	"\n" +

@@ -9,6 +9,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
 const signingErrorDomain = "ledger.signing"
@@ -71,12 +72,12 @@ func localSigningReason(err error) (string, bool) {
 // signingFailure exposes only a coarse class and the signing reason, never
 // peer diagnostic text. reconstructedError retains the original status.
 type signingFailure struct {
-	kind   domain.ErrorKind
+	kind   ledgerproto.ErrorKind
 	reason string
 }
 
-func (e *signingFailure) Error() string          { return domain.PublicKindMessage(e.kind) }
-func (e *signingFailure) Kind() domain.ErrorKind { return e.kind }
+func (e *signingFailure) Error() string               { return domain.PublicKindMessage(e.kind) }
+func (e *signingFailure) Kind() ledgerproto.ErrorKind { return e.kind }
 
 func decodeSigningStatus(st *status.Status) error {
 	details := st.Details()
@@ -90,11 +91,11 @@ func decodeSigningStatus(st *status.Status) error {
 	switch reason := info.GetReason(); reason {
 	case SigningReasonMissingSignature:
 		if st.Code() == codes.Unauthenticated {
-			return &signingFailure{kind: domain.KindUnauthenticated, reason: reason}
+			return &signingFailure{kind: ledgerproto.KindUnauthenticated, reason: reason}
 		}
 	case SigningReasonInvalidSignature, SigningReasonUnknownKeyID:
 		if st.Code() == codes.PermissionDenied {
-			return &signingFailure{kind: domain.KindPermissionDenied, reason: reason}
+			return &signingFailure{kind: ledgerproto.KindPermissionDenied, reason: reason}
 		}
 	}
 

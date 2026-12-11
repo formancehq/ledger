@@ -1,6 +1,6 @@
 set dotenv-load
 
-pre-commit: check-markdown-links doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: check-markdown-links doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-ledger-validate-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
 
 # Check local Markdown links and heading anchors without network access.
@@ -547,10 +547,10 @@ generate-proto:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "Generating gRPC code from proto files..."
-    rm -f internal/proto/rafttransportpb/*.pb.go internal/proto/commonpb/*.pb.go internal/proto/servicepb/*.pb.go internal/proto/raftcmdpb/*.pb.go internal/proto/snapshotpb/*.pb.go internal/proto/clusterpb/*.pb.go internal/proto/clusterbootstrappb/*.pb.go internal/proto/auditpb/*.pb.go internal/proto/signaturepb/*.pb.go internal/proto/eventspb/*.pb.go internal/proto/restorepb/*.pb.go internal/proto/proposalpb/*.pb.go || true
+    rm -f internal/proto/input_validation_errors.pb.go internal/proto/rafttransportpb/*.pb.go internal/proto/commonpb/*.pb.go internal/proto/servicepb/*.pb.go internal/proto/raftcmdpb/*.pb.go internal/proto/snapshotpb/*.pb.go internal/proto/clusterpb/*.pb.go internal/proto/clusterbootstrappb/*.pb.go internal/proto/auditpb/*.pb.go internal/proto/signaturepb/*.pb.go internal/proto/eventspb/*.pb.go internal/proto/restorepb/*.pb.go internal/proto/proposalpb/*.pb.go || true
     mkdir -p build internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb internal/proto/proposalpb
     pids=()
-    for plugin in protoc-gen-dethash protoc-gen-reader protoc-gen-skippable protoc-gen-queryfilter-validity protoc-gen-ledger-log-category protoc-gen-ledger-json protoc-gen-rpcauth; do
+    for plugin in protoc-gen-dethash protoc-gen-reader protoc-gen-skippable protoc-gen-queryfilter-validity protoc-gen-ledger-log-category protoc-gen-ledger-json protoc-gen-rpcauth protoc-gen-ledger-validate; do
         (cd "tools/$plugin" && go build -o "../../build/$plugin" .) &
         pids+=($!)
     done
@@ -599,6 +599,9 @@ generate-proto:
         --plugin=protoc-gen-rpcauth=build/protoc-gen-rpcauth \
         --rpcauth_out=. \
         --rpcauth_opt=module=github.com/formancehq/ledger/v3 \
+        --plugin=protoc-gen-ledger-validate=build/protoc-gen-ledger-validate \
+        --ledger-validate_out=. \
+        --ledger-validate_opt=module=github.com/formancehq/ledger/v3 \
         -I misc/proto \
         misc/proto/raft_transport.proto \
         misc/proto/common.proto \
@@ -620,6 +623,9 @@ test-rpcauth-generator:
 
 test-reader-generator:
     go -C tools/protoc-gen-reader test -race ./...
+
+test-ledger-validate-generator:
+    go -C tools/protoc-gen-ledger-validate test -race ./...
 
 # Initial-layout conventions for new protobuf types via the buf check plugin
 # in tools/buf-plugin-ledger; existing types retain their published numbers.

@@ -3392,9 +3392,10 @@ paths:
         The body is a direct SinkConfig in protobuf JSON form, without a config
         wrapper. A non-empty name and exactly one sink type are required.
         Unknown fields, malformed protobuf JSON and multiple oneof members are
-        rejected with `INVALID_REQUEST`. Sink-specific connection settings and
-        credentials are not validated by business admission; successful creation
-        does not guarantee that the sink can connect or publish events.
+        rejected with `INVALID_REQUEST`. Malformed NATS and ClickHouse URL syntax
+        is rejected by admission with `VALIDATION` (400). Connection reachability
+        and credentials are not verified; successful creation does not guarantee
+        that the sink can connect or publish events.
         `batchSize` above 100000 returns `SINK_BATCH_SIZE_TOO_LARGE` (400).
         An existing name returns `SINK_ALREADY_EXISTS` (409).
       operationId: v3AddEventsSink

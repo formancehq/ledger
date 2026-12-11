@@ -37,13 +37,18 @@ admission refusals, including `MIRROR` creation without a source. Adapter
 tests cover lexical round-tripping, complete-body
 validation and the size boundary. The common admission rules affect new
 requests only; do not replay historical records under the new validators.
+The final converted-order gate is beside `requestToOrder` in
+`internal/application/admission/admission.go`; its generated UTF-8 guard calls
+`internal/proto/input_utf8.go`, while custom validator registration remains in
+`input_validators.go`.
 
 ## Evidence contract
 
 For a new transaction, exercise the registered HTTP create route, atomic HTTP
 Apply and service gRPC Apply. A missing posting amount must fail before Raft,
-including when an earlier order in the batch is valid. On the transaction
-route, JSON `null` reaches the same presence validation; atomic HTTP Apply's
+including when an earlier order in the batch is valid. The presence rule
+comes from `internal/proto/commonpb/common_ledger_validate.pb.go`. On the
+transaction route, JSON `null` reaches the same presence validation; atomic HTTP Apply's
 strict decoder rejects `null` earlier. Check the resulting validation response,
 no new transaction or audit log, and successful reuse of the unconsumed key
 with a corrected posting. Numeric and decimal-string HTTP zero and a present
@@ -421,7 +426,9 @@ Trace POST and DELETE under `/v3/_/events-sinks` through the registered
 `ledger:WriteOps` route guards and unsigned Apply requests. POST accepts a
 direct protobuf JSON configuration with a name and one sink variant; verify
 full-body limits, strict JSON decoding and field preservation for all five
-variants. Its default acknowledgement includes only the committed name; compact mode
+variants. Trace the generated order validation in
+`internal/proto/raftcmdpb/raft_cmd_ledger_validate.pb.go` at shared admission.
+Its default acknowledgement includes only the committed name; compact mode
 returns only the global sequence. GET retains
 its existing envelope and config/status shape. DELETE decodes the path segment
 once and forwards optional `controllerId` exactly as a gRPC removal

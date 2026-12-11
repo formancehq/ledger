@@ -3,15 +3,20 @@ package grpc
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	ggrpc "google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
+	validationproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
@@ -134,4 +139,108 @@ func TestTransferLeadershipRejectsZeroAndUnknownLeader(t *testing.T) {
 	response, err = impl.TransferLeadership(context.Background(), &clusterpb.TransferLeadershipRequest{Transferee: 1<<32 + 1})
 	require.Nil(t, response)
 	require.ErrorIs(t, err, commonpb.ErrNoLeader)
+}
+
+func TestTransferLeadershipZeroReturnsValidationStatus(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := ggrpc.NewServer(ggrpc.UnaryInterceptor(errorConversionInterceptor(testLogger())))
+	clusterpb.RegisterClusterServiceServer(server, &ClusterServiceServerImpl{})
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Stop()
+		require.NoError(t, <-done)
+	})
+	conn, err := ggrpc.NewClient(listener.Addr().String(), ggrpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+
+	_, err = clusterpb.NewClusterServiceClient(conn).TransferLeadership(t.Context(), &clusterpb.TransferLeadershipRequest{})
+	require.Error(t, err)
+	st := status.Convert(err)
+	require.Equal(t, codes.InvalidArgument, st.Code())
+	require.Equal(t, "transferee node ID must be non-zero", st.Message())
+	require.Len(t, st.Details(), 1)
+	info, ok := st.Details()[0].(*errdetails.ErrorInfo)
+	require.True(t, ok)
+	require.Equal(t, "VALIDATION", info.GetReason())
+}
+
+func TestDrainRejectsMissingAndOversizedEpoch(t *testing.T) {
+	t.Parallel()
+	impl := &ClusterServiceServerImpl{}
+	for _, tt := range []struct {
+		name string
+		call func(string) error
+	}{
+		{"begin", func(epoch string) error {
+			_, err := impl.BeginDrain(context.Background(), &clusterpb.BeginDrainRequest{Epoch: epoch})
+
+			return err
+		}},
+		{"end", func(epoch string) error {
+			_, err := impl.EndDrain(context.Background(), &clusterpb.EndDrainRequest{Epoch: epoch})
+
+			return err
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			for _, epoch := range []string{"", strings.Repeat("e", 129)} {
+				err := tt.call(epoch)
+				require.Equal(t, codes.InvalidArgument, status.Code(err))
+				require.EqualError(t, err, "rpc error: code = InvalidArgument desc = drain epoch must contain 1 to 128 bytes")
+			}
+		})
+	}
+}
+
+func TestDrainEpochGeneratedValidationBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, message := range []struct {
+		name string
+		make func(string) interface {
+			ValidateInput() validationproto.ValidationError
+		}
+	}{
+		{"begin", func(epoch string) interface {
+			ValidateInput() validationproto.ValidationError
+		} {
+			return &clusterpb.BeginDrainRequest{Epoch: epoch}
+		}},
+		{"end", func(epoch string) interface {
+			ValidateInput() validationproto.ValidationError
+		} {
+			return &clusterpb.EndDrainRequest{Epoch: epoch}
+		}},
+	} {
+		t.Run(message.name, func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range []struct {
+				epoch string
+				rule  string
+			}{
+				{"", "non_zero"},
+				{"e", ""},
+				{strings.Repeat("e", 128), ""},
+				{strings.Repeat("e", 129), "max_bytes"},
+				{strings.Repeat("é", 64), ""},
+				{strings.Repeat("é", 65), "max_bytes"},
+			} {
+				err := message.make(tc.epoch).ValidateInput()
+				if tc.rule == "" {
+					require.NoError(t, err)
+
+					continue
+				}
+				var fieldError *validationproto.FieldError
+				require.ErrorAs(t, err, &fieldError)
+				require.Equal(t, "epoch", fieldError.Path)
+				require.Equal(t, tc.rule, fieldError.Rule)
+				require.Equal(t, "DRAIN_EPOCH_INVALID", fieldError.Code)
+			}
+		})
+	}
 }

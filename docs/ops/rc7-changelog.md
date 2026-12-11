@@ -26,3 +26,23 @@
   previously treated command success as a completed backup must add `--sync`
   or poll status. The operator's BackupRun Jobs use `--sync`.
 - The gRPC protocol revision stays at 40.
+
+## Request validation
+
+Generated protobuf validation tightens the HTTP and gRPC request contracts.
+
+- Some gRPC reads with missing inputs now fail with a validation error. Clients
+  that sent an empty ledger, script name, query name, account address, or index
+  ID to probe for a resource may receive an error instead of not-found or an
+  empty result. A zero leadership transferee ID returns `InvalidArgument`.
+  The affected methods are listed in the [gRPC API guide](../technical/architecture/subsystems/api/grpc-api.md).
+- New writes with malformed explicit postings, invalid connector URL forms,
+  or other invalid order fields can fail at admission, before consensus.
+  Clients still receive a validation error. When admission replaces an FSM
+  refusal, there is no audit entry for the rejected request. See the
+  [admission validation rules](../technical/architecture/subsystems/admission/validation.md)
+  for the affected inputs and error codes.
+
+Existing clients can still call the same RPCs and decode their responses.
+The gRPC protocol revision remains 40. These checks apply to new requests.
+The validation runs on new input before Raft and does not change replay.

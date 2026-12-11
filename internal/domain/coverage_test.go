@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/ledger/v3/internal/proto"
 )
 
 // stubDescribable is a minimal Describable used to build error chains without
@@ -15,10 +17,10 @@ type stubDescribable struct {
 	msg    string
 }
 
-func (s *stubDescribable) Error() string     { return s.msg }
-func (s *stubDescribable) Kind() ErrorKind   { return KindForReason(ReasonCode(s.reason)) }
-func (s *stubDescribable) Reason() string    { return s.reason }
-func (*stubDescribable) UncommittedFailure() {}
+func (s *stubDescribable) Error() string         { return s.msg }
+func (s *stubDescribable) Kind() proto.ErrorKind { return KindForReason(ReasonCode(s.reason)) }
+func (s *stubDescribable) Reason() string        { return s.reason }
+func (*stubDescribable) UncommittedFailure()     {}
 
 func TestCoverageContractViolation(t *testing.T) {
 	t.Parallel()
