@@ -69,6 +69,12 @@ func predatesRC7Storage(v rcVersion) bool {
 		v.version.Patch() == 0 && v.ordinal < 7
 }
 
+func pinnedVersionTag(value string) bool {
+	version, err := semver.StrictNewVersion(strings.TrimPrefix(value, "v"))
+
+	return err == nil && "v"+version.String() == value
+}
+
 func ledgerImageTag(sts *appsv1.StatefulSet) (string, error) {
 	return ledgerContainerTag(sts.Spec.Template.Spec.Containers)
 }
