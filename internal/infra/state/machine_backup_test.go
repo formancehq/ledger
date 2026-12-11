@@ -138,24 +138,24 @@ func TestApplyBackupOrder_RejectsBusyDestination(t *testing.T) {
 	// First Start succeeds and lands on the active map.
 	batch1 := store.OpenWriteSession()
 
-	require.NoError(t, fsm.applyBackupOrder(batch1, 1_000, &raftcmdpb.BackupOrder{
+	require.NoError(t, fsm.applyBackupOrderWithPhysicalExclusion(batch1, 1_000, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 			JobId:       42,
 			Destination: dst,
 		}},
-	}), "first Start must not return a rejection")
+	}, false), "first Start must not return a rejection")
 	require.NoError(t, batch1.Commit())
 
 	// Second Start against the same destination surfaces ErrBackupInProgress
 	// via the error return — machine.applyProposal converts it to
 	// ApplyResult.Error so the proposer learns about it.
 	batch2 := store.OpenWriteSession()
-	err := fsm.applyBackupOrder(batch2, 1_100, &raftcmdpb.BackupOrder{
+	err := fsm.applyBackupOrderWithPhysicalExclusion(batch2, 1_100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 			JobId:       43,
 			Destination: dst,
 		}},
-	})
+	}, false)
 	require.ErrorIs(t, err, ErrBackupInProgress)
 	_ = batch2.Cancel()
 }
@@ -211,11 +211,11 @@ func TestApplyBackupOrder_UnknownJobReturnsNotFound(t *testing.T) {
 	batch := store.OpenWriteSession()
 	defer func() { _ = batch.Cancel() }()
 
-	err := fsm.applyBackupOrder(batch, 1, &raftcmdpb.BackupOrder{
+	err := fsm.applyBackupOrderWithPhysicalExclusion(batch, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{
 			JobId: 99,
 		}},
-	})
+	}, false)
 	require.ErrorIs(t, err, ErrBackupJobNotFound)
 }
 
@@ -239,20 +239,20 @@ func TestApplyBackupOrder_HistoryEntryWrittenOnComplete(t *testing.T) {
 	}
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, fsm.applyBackupOrder(batch, 1_000, &raftcmdpb.BackupOrder{
+	require.NoError(t, fsm.applyBackupOrderWithPhysicalExclusion(batch, 1_000, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 			JobId:       7,
 			Destination: dst,
 		}},
-	}))
+	}, false))
 
-	require.NoError(t, fsm.applyBackupOrder(batch, 2_500, &raftcmdpb.BackupOrder{
+	require.NoError(t, fsm.applyBackupOrderWithPhysicalExclusion(batch, 2_500, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{
 			JobId:             7,
 			LastLogSequence:   42,
 			LastAuditSequence: 24,
 		}},
-	}))
+	}, false))
 	require.NoError(t, batch.Commit())
 
 	// Active slot is free: a fresh Start for the same destination must
@@ -288,7 +288,7 @@ func TestApplyBackupOrder_NilOpFailsLoudly(t *testing.T) {
 	batch := store.OpenWriteSession()
 	defer func() { _ = batch.Cancel() }()
 
-	err := fsm.applyBackupOrder(batch, 1, &raftcmdpb.BackupOrder{})
+	err := fsm.applyBackupOrderWithPhysicalExclusion(batch, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{}, false)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invariant")
 }

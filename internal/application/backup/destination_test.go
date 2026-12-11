@@ -449,7 +449,7 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 			}
 			t.Logf("second backup error=%v, storage calls=%d, final manifest missing objects=%d", secondErr, secondCalls, missing)
 			require.ErrorIs(t, secondErr, state.ErrBackupInProgress)
-			require.Zero(t, secondCalls, "rejected writer must not upload, publish or prune")
+			require.Zero(t, secondCalls, "rejected writer must not access the destination")
 			require.Zero(t, missing)
 			_, err = orchestrator.RunFull(t.Context(), second, secondStorage, nil)
 			require.NoError(t, err, "the destination must be reusable after completion")

@@ -157,6 +157,30 @@ func TestRunFull_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellatio
 	require.ErrorIs(t, <-done, state.ErrBackupInProgress)
 }
 
+func TestRunFull_DoesNotReuseReadinessAcrossLeadershipGeneration(t *testing.T) {
+	t.Parallel()
+	proposer := NewMockProposer(gomock.NewController(t))
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
+		func(ctx context.Context, _ *raftcmdpb.Proposal) error {
+			return ctx.Err()
+		},
+	)
+	o := newOrchestrator(proposer, nil)
+	ctrl := gomock.NewController(t)
+	storage := &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
+	storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
+		func(context.Context, string) (io.ReadCloser, string, error) {
+			o.OnLeadershipChange(false)
+			o.OnLeadershipChange(true)
+
+			return nil, "", backup.ErrFileNotFound
+		},
+	)
+
+	_, err := o.RunFull(t.Context(), testDestination(), storage, nil)
+	require.ErrorIs(t, err, context.Canceled, "Start must remain bound to the generation whose readiness was checked")
+}
+
 func TestLeadershipCancellationDoesNotWaitForDestinationAdmission(t *testing.T) {
 	t.Parallel()
 	o := newOrchestrator(nil, nil)

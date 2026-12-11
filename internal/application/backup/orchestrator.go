@@ -391,6 +391,12 @@ func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context
 	leaderCtx := o.leaderCtx
 	o.mu.Unlock()
 
+	return o.runContextForGeneration(ctx, leaderCtx)
+}
+
+// runContextForGeneration binds this attempt to the leader generation that
+// passed readiness, even if leadership changes while admission reads state.
+func (o *Orchestrator) runContextForGeneration(ctx context.Context, leaderCtx context.Context) (context.Context, context.CancelFunc, context.Context) {
 	runCtx, cancel := context.WithCancel(ctx)
 
 	go func() {
@@ -522,21 +528,25 @@ func (o *Orchestrator) runFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
 
-	return o.runFullOnceWithStart(ctx, dst, storage, conditional, previous, version, executor, credentials, onStarted)
+	return o.runFullOnceWithStart(ctx, generation, dst, storage, conditional, previous, version, executor, credentials, onStarted)
 }
 
 func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
-	return o.runFullOnceWithStart(ctx, dst, storage, conditional, previous, version, executor, credentials, nil)
+	o.mu.Lock()
+	generation := o.leaderCtx
+	o.mu.Unlock()
+
+	return o.runFullOnceWithStart(ctx, generation, dst, storage, conditional, previous, version, executor, credentials, nil)
 }
 
-func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
+func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, generation context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
 	jobID := commands.GenerateRandomID()
 
 	// Wrap the caller's ctx so leadership loss cancels the upload
 	// mid-flight — the S3 SDK respects ctx and aborts in-flight
 	// requests, so the second-writer race after a leadership transfer
 	// closes deterministically.
-	runCtx, cancelRun, generation := o.runContext(ctx)
+	runCtx, cancelRun, generation := o.runContextForGeneration(ctx, generation)
 	defer func() { cancelRun() }()
 
 	// Register BEFORE proposing Start so the cleanup tick — which can
@@ -587,7 +597,7 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.
 		// A disconnected client may lose its response, but the committed job
 		// still runs and remains subject to leadership cancellation.
 		cancelRun()
-		runCtx, cancelRun, generation = o.runContext(context.Background())
+		runCtx, cancelRun, generation = o.runContextForGeneration(context.Background(), generation)
 	}
 	if err := o.proposeAndWait(generation, start); err != nil {
 		return nil, &backupStartFailure{cause: err}
