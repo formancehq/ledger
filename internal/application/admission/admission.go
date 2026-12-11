@@ -779,84 +779,9 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != ""); err != nil {
 		return prepared, err
 	}
-	if err := a.addAccountTypeReclassificationNeeds(ctx, prepared); err != nil {
-		return prepared, err
-	}
 	stopScripts()
 
 	return prepared, nil
-}
-
-// addAccountTypeReclassificationNeeds binds type changes to the incarnations
-// they could expose to an EPHEMERAL pattern in the predecessor snapshot.
-// The scan result rides in OrderTechnical and each identity is preloaded for
-// the order's gated apply-time check. Plan.Build enforces the final aggregate
-// coverage cap before the proposal can enter Raft.
-func (a *Admission) addAccountTypeReclassificationNeeds(ctx context.Context, prepared *preparedBatchOrders) error {
-	var scan *dal.ReadHandle
-	var scanHorizon uint64
-	defer func() {
-		if scan != nil {
-			_ = scan.Close()
-		}
-	}()
-	for i, order := range prepared.orders {
-		ls := order.GetLedgerScoped()
-		if ls == nil {
-			continue
-		}
-		pattern := ls.GetApply().GetAddAccountType().GetAccountType()
-		remove := ls.GetApply().GetRemoveAccountType()
-		if remove == nil && (pattern == nil || pattern.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL) {
-			continue
-		}
-		if scan == nil {
-			var err error
-			scan, err = a.store.NewReadHandle()
-			if err != nil {
-				return fmt.Errorf("opening account type reclassification snapshot: %w", err)
-			}
-			scanHorizon, err = query.ReadLastAppliedIndex(scan)
-			if err != nil {
-				return fmt.Errorf("reading account type reclassification horizon: %w", err)
-			}
-		}
-		orderTechnical(order).AccountTypeReclassificationHorizon = scanHorizon
-		var include func(string) bool
-		if remove != nil {
-			info, err := query.GetLedgerByName(ctx, scan, ls.GetLedger())
-			if errors.Is(err, domain.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			pattern, include = attributes.AccountTypeRemovalScan(info.GetAccountTypes(), remove.GetName())
-			if pattern == nil {
-				continue
-			}
-		}
-		// Reads and skipped orders can declare account coverage without
-		// opening an incarnation. ensureAccountIncarnations handles actual
-		// staged writes under the final chart, including same-proposal births.
-		accounts, err := a.builder.ScanAccountTypeReclassification(ctx, scan, ls.GetLedger(), pattern, include)
-		if err != nil {
-			return fmt.Errorf("scanning account type reclassification: %w", err)
-		}
-		for _, account := range accounts {
-			orderTechnical(order).AccountTypeReclassificationCandidates = append(
-				orderTechnical(order).AccountTypeReclassificationCandidates,
-				&raftcmdpb.AccountTypeReclassificationCandidate{
-					Address: account.Key.Account, BirthSequence: account.BirthSequence, LiveVolumeCount: account.LiveVolumeCount,
-				},
-			)
-			canonical := account.Key.Bytes()
-			prepared.perOrder[i].Add(dal.SubAttrAccountIncarnation, canonical)
-			prepared.needs.Add(dal.SubAttrAccountIncarnation, canonical)
-		}
-	}
-
-	return nil
 }
 
 func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, prepared *preparedBatchOrders) (*raftcmdpb.Proposal, *plan.BuildResult, error) {

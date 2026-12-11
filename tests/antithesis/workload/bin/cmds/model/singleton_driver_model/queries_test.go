@@ -951,7 +951,7 @@ func TestVolumeComparisons_RejectDuplicateRows(t *testing.T) {
 		"the second copy is never read, so it must not be tolerated")
 }
 
-func TestMatchTxAddress_ResidentPurgedCell(t *testing.T) {
+func TestMatchTxAddress_PurgedCellKeepsHistory(t *testing.T) {
 	t.Parallel()
 	for _, residency := range []string{"metadata", "asset", "color"} {
 		t.Run(residency, func(t *testing.T) {
@@ -973,7 +973,7 @@ func TestMatchTxAddress_ResidentPurgedCell(t *testing.T) {
 			}})
 			require.True(t, res.OK)
 			ls := res.State.Ledger("L")
-			require.True(t, ls.HasAccount("e:1"))
+			require.Equal(t, residency != "metadata", ls.HasAccount("e:1"), "metadata alone cannot keep an ephemeral lifetime alive")
 			for _, prefix := range []bool{false, true} {
 				for _, role := range []commonpb.AddressRole{commonpb.AddressRole_ADDRESS_ROLE_ANY, commonpb.AddressRole_ADDRESS_ROLE_SOURCE, commonpb.AddressRole_ADDRESS_ROLE_DESTINATION} {
 					filter := filterAddrExactRole("e:1", role)
@@ -984,6 +984,9 @@ func TestMatchTxAddress_ResidentPurgedCell(t *testing.T) {
 						want := role == commonpb.AddressRole_ADDRESS_ROLE_ANY ||
 							(offset == 0 && role == commonpb.AddressRole_ADDRESS_ROLE_DESTINATION) ||
 							(offset == 1 && role == commonpb.AddressRole_ADDRESS_ROLE_SOURCE)
+						// Prefix expansion enumerates current accounts, while
+						// exact address history survives terminal closure.
+						want = want && (!prefix || residency != "metadata")
 						require.Equal(t, want, matchTxAddress(ls, filter.GetAddress(), ls.Txs().Get(firstNew+offset)), "prefix=%v role=%v transaction=%d", prefix, role, firstNew+offset+1)
 					}
 				}

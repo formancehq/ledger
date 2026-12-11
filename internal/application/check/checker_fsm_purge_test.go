@@ -154,9 +154,6 @@ func applyFSMPurgeProposalResult(
 		if createIndex := order.GetLedgerScoped().GetApply().GetCreateIndex(); createIndex != nil {
 			add(dal.SubAttrIndex, domain.IndexKey{LedgerName: ledger, Canonical: indexes.Canonical(createIndex.GetId())}.Bytes())
 		}
-		for _, candidate := range order.GetTechnical().GetAccountTypeReclassificationCandidates() {
-			add(dal.SubAttrAccountIncarnation, (domain.AccountKey{LedgerName: ledger, Account: candidate.GetAddress()}).Bytes())
-		}
 
 		create := order.GetLedgerScoped().GetApply().GetCreateTransaction()
 		if create == nil {
@@ -346,7 +343,7 @@ func fsmPurgeTransactionOrder(source, destination, reference string) *raftcmdpb.
 	}}
 }
 
-func setupFSMTypeAdditionPurgingNormalAccount(t *testing.T) (*state.Machine, *dal.Store, *attributes.Attributes, domain.AccountKey) {
+func setupFSMTypeAdditionRetainingNormalAccount(t *testing.T) (*state.Machine, *dal.Store, *attributes.Attributes, domain.AccountKey) {
 	t.Helper()
 	machine, store, attrs := newFSMPurgeMachine(t)
 	create := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
@@ -366,13 +363,11 @@ func setupFSMTypeAdditionPurgingNormalAccount(t *testing.T) (*state.Machine, *da
 				Name: "clearing", Pattern: "t-13:{sub}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
 			}}},
 		}},
-	}}, Technical: &raftcmdpb.OrderTechnical{AccountTypeReclassificationHorizon: 3,
-		AccountTypeReclassificationCandidates: []*raftcmdpb.AccountTypeReclassificationCandidate{{Address: account.Account, BirthSequence: prior.GetBirthSequence(), LiveVolumeCount: 0}},
-	}}
+	}}}
 	applyFSMPurgeProposal(t, machine, store, attrs, 4, addType)
 	closed, err := attrs.AccountIncarnation.Get(store, account.Bytes())
 	require.NoError(t, err)
-	require.Nil(t, closed)
+	require.True(t, prior.EqualVT(closed))
 	config := store.OpenWriteSession()
 	require.NoError(t, config.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
 	require.NoError(t, config.Commit())
@@ -380,9 +375,9 @@ func setupFSMTypeAdditionPurgingNormalAccount(t *testing.T) (*state.Machine, *da
 	return machine, store, attrs, account
 }
 
-func TestCheckerFSMTypeAdditionClosesUntouchedZeroLiveAccount(t *testing.T) {
+func TestCheckerFSMTypeAdditionRetainsUntouchedZeroLiveAccount(t *testing.T) {
 	t.Parallel()
-	_, store, attrs, account := setupFSMTypeAdditionPurgingNormalAccount(t)
+	_, store, attrs, account := setupFSMTypeAdditionRetainingNormalAccount(t)
 	var findings []*servicepb.CheckStoreError
 	require.NoError(t, NewChecker(store, attrs, logging.Testing()).Check(t.Context(), func(event *servicepb.CheckStoreEvent) {
 		if finding := event.GetError(); finding != nil {
@@ -395,8 +390,8 @@ func TestCheckerFSMTypeAdditionClosesUntouchedZeroLiveAccount(t *testing.T) {
 	log, err := query.ReadLogBySequence(t.Context(), handle, 4)
 	require.NoError(t, err)
 	require.NoError(t, handle.Close())
-	require.Equal(t, []string{account.Account}, log.GetPayload().GetApply().GetLog().GetPurgedAccounts())
-	log.GetPayload().GetApply().GetLog().PurgedAccounts = nil
+	require.Empty(t, log.GetPayload().GetApply().GetLog().GetPurgedAccounts())
+	log.GetPayload().GetApply().GetLog().PurgedAccounts = []string{account.Account}
 	batch := store.OpenWriteSession()
 	logKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(4).Build()
 	require.NoError(t, batch.SetProto(logKey, log))
@@ -411,20 +406,37 @@ func TestCheckerFSMTypeAdditionClosesUntouchedZeroLiveAccount(t *testing.T) {
 	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, findings[len(findings)-1].GetErrorType())
 }
 
-func TestCheckerFSMTypeAdditionResetsRefundedVolumeHistory(t *testing.T) {
+func TestCheckerFSMTypeAdditionRetainsRefundedVolumeHistory(t *testing.T) {
 	t.Parallel()
-	machine, store, attrs, account := setupFSMTypeAdditionPurgingNormalAccount(t)
+	machine, store, attrs, account := setupFSMTypeAdditionRetainingNormalAccount(t)
 	applyFSMPurgeProposal(t, machine, store, attrs, 5, fsmPurgeTransactionOrder("world", account.Account, "refund"))
 
 	volume, err := attrs.Volume.Get(store, domain.NewVolumeKey(account.LedgerName, account.Account, "USD", "").Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, volume)
-	require.Equal(t, uint64(5), volume.GetInput().GetV0())
-	require.Zero(t, volume.GetOutput().GetV0())
+	require.Equal(t, uint64(10), volume.GetInput().GetV0())
+	require.Equal(t, uint64(5), volume.GetOutput().GetV0())
+	applyFSMPurgeProposal(t, machine, store, attrs, 6, fsmPurgeTransactionOrder(account.Account, "world", "drain-again"))
+	volume, err = attrs.Volume.Get(store, domain.NewVolumeKey(account.LedgerName, account.Account, "USD", "").Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, volume)
+	require.Equal(t, uint64(10), volume.GetInput().GetV0())
+	require.Equal(t, uint64(10), volume.GetOutput().GetV0())
+	retained, err := attrs.AccountIncarnation.Get(store, account.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, retained)
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, retained.GetPersistence())
+
+	// The same chart still closes an account created after the type addition.
+	applyFSMPurgeProposal(t, machine, store, attrs, 7, fsmPurgeTransactionOrder("world", "t-13:new", "fund-new"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 8, fsmPurgeTransactionOrder("t-13:new", "world", "drain-new"))
+	closed, err := attrs.AccountIncarnation.Get(store, (domain.AccountKey{LedgerName: "ledger", Account: "t-13:new"}).Bytes())
+	require.NoError(t, err)
+	require.Nil(t, closed)
 	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
 }
 
-func TestCheckerFSMTypeRemovalPurgesExposedZeroLiveAccount(t *testing.T) {
+func TestCheckerFSMTypeRemovalRetainsExposedNormalAccounts(t *testing.T) {
 	t.Parallel()
 	machine, store, attrs := newFSMPurgeMachine(t)
 	const ledger, drained, funded = "ledger", "clearing:usd:drained", "clearing:usd:funded"
@@ -468,37 +480,30 @@ func TestCheckerFSMTypeRemovalPurgesExposedZeroLiveAccount(t *testing.T) {
 				}},
 			},
 		},
-		Technical: &raftcmdpb.OrderTechnical{
-			AccountTypeReclassificationHorizon: 3,
-			AccountTypeReclassificationCandidates: []*raftcmdpb.AccountTypeReclassificationCandidate{
-				{Address: drained, BirthSequence: zero.GetBirthSequence()},
-				{Address: funded, BirthSequence: live.GetBirthSequence(), LiveVolumeCount: 1},
-			},
-		},
 	})
 	closed, err := attrs.AccountIncarnation.Get(store, drainedKey.Bytes())
 	require.NoError(t, err)
-	require.Nil(t, closed)
+	require.True(t, zero.EqualVT(closed))
 	volume, err := attrs.Volume.Get(store, drainedVolume.Bytes())
 	require.NoError(t, err)
-	require.Nil(t, volume)
+	require.NotNil(t, volume)
 	metadata, err := attrs.Metadata.Get(store, drainedMetadata.Bytes())
 	require.NoError(t, err)
-	require.Nil(t, metadata)
+	require.Equal(t, "old", metadata.GetStringValue())
 	held, err := attrs.AccountIncarnation.Get(store, fundedKey.Bytes())
 	require.NoError(t, err)
 	require.Equal(t, live.GetBirthSequence(), held.GetBirthSequence())
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, held.GetPersistence())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, held.GetPersistence())
 	require.Equal(t, uint64(1), held.GetLiveVolumeCount())
 
 	applyFSMPurgeProposal(t, machine, store, attrs, 5, fsmPurgeTransactionOrder("world", drained, "refund"))
 	volume, err = attrs.Volume.Get(store, drainedVolume.Bytes())
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), volume.GetInput().GetV0())
-	require.Zero(t, volume.GetOutput().GetV0())
+	require.Equal(t, uint64(10), volume.GetInput().GetV0())
+	require.Equal(t, uint64(5), volume.GetOutput().GetV0())
 	reborn, err := attrs.AccountIncarnation.Get(store, drainedKey.Bytes())
 	require.NoError(t, err)
-	require.Greater(t, reborn.GetBirthSequence(), zero.GetBirthSequence())
+	require.Equal(t, zero.GetBirthSequence(), reborn.GetBirthSequence())
 
 	config := store.OpenWriteSession()
 	require.NoError(t, config.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{
@@ -680,7 +685,7 @@ func TestCheckerFSMTransientOwnerFollowsFinalMetadata(t *testing.T) {
 	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
 }
 
-func TestCheckerFSMReclassificationFollowsFinalChart(t *testing.T) {
+func TestCheckerFSMTypeChangesPreserveExistingLifetime(t *testing.T) {
 	t.Parallel()
 	machine, store, attrs := newFSMPurgeMachine(t)
 	const ledger = "ledger"
@@ -704,11 +709,6 @@ func TestCheckerFSMReclassificationFollowsFinalChart(t *testing.T) {
 		}}}
 	}
 	broad := add("broad", "clearing:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL)
-	broad.Technical = &raftcmdpb.OrderTechnical{AccountTypeReclassificationHorizon: 2,
-		AccountTypeReclassificationCandidates: []*raftcmdpb.AccountTypeReclassificationCandidate{{
-			Address: account.Account, BirthSequence: before.GetBirthSequence(), LiveVolumeCount: before.GetLiveVolumeCount(),
-		}},
-	}
 	specific := add("specific", account.Account, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL)
 	applyFSMPurgeProposal(t, machine, store, attrs, 3, broad, specific)
 	actual, err := attrs.AccountIncarnation.Get(store, account.Bytes())

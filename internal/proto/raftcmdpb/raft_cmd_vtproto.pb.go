@@ -67,7 +67,6 @@ func (m *OrderTechnical) CloneVT() *OrderTechnical {
 	}
 	r := new(OrderTechnical)
 	r.PreloadUnavailable = m.PreloadUnavailable
-	r.AccountTypeReclassificationHorizon = m.AccountTypeReclassificationHorizon
 	if rhs := m.CoverageBits; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -92,13 +91,6 @@ func (m *OrderTechnical) CloneVT() *OrderTechnical {
 		}
 		r.InputCheckpoints = tmpContainer
 	}
-	if rhs := m.AccountTypeReclassificationCandidates; rhs != nil {
-		tmpContainer := make([]*AccountTypeReclassificationCandidate, len(rhs))
-		for k, v := range rhs {
-			tmpContainer[k] = v.CloneVT()
-		}
-		r.AccountTypeReclassificationCandidates = tmpContainer
-	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -107,25 +99,6 @@ func (m *OrderTechnical) CloneVT() *OrderTechnical {
 }
 
 func (m *OrderTechnical) CloneMessageVT() proto.Message {
-	return m.CloneVT()
-}
-
-func (m *AccountTypeReclassificationCandidate) CloneVT() *AccountTypeReclassificationCandidate {
-	if m == nil {
-		return (*AccountTypeReclassificationCandidate)(nil)
-	}
-	r := new(AccountTypeReclassificationCandidate)
-	r.Address = m.Address
-	r.BirthSequence = m.BirthSequence
-	r.LiveVolumeCount = m.LiveVolumeCount
-	if len(m.unknownFields) > 0 {
-		r.unknownFields = make([]byte, len(m.unknownFields))
-		copy(r.unknownFields, m.unknownFields)
-	}
-	return r
-}
-
-func (m *AccountTypeReclassificationCandidate) CloneMessageVT() proto.Message {
 	return m.CloneVT()
 }
 
@@ -2561,56 +2534,11 @@ func (this *OrderTechnical) EqualVT(that *OrderTechnical) bool {
 			return false
 		}
 	}
-	if len(this.AccountTypeReclassificationCandidates) != len(that.AccountTypeReclassificationCandidates) {
-		return false
-	}
-	for i, vx := range this.AccountTypeReclassificationCandidates {
-		vy := that.AccountTypeReclassificationCandidates[i]
-		if p, q := vx, vy; p != q {
-			if p == nil {
-				p = &AccountTypeReclassificationCandidate{}
-			}
-			if q == nil {
-				q = &AccountTypeReclassificationCandidate{}
-			}
-			if !p.EqualVT(q) {
-				return false
-			}
-		}
-	}
-	if this.AccountTypeReclassificationHorizon != that.AccountTypeReclassificationHorizon {
-		return false
-	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
 func (this *OrderTechnical) EqualMessageVT(thatMsg proto.Message) bool {
 	that, ok := thatMsg.(*OrderTechnical)
-	if !ok {
-		return false
-	}
-	return this.EqualVT(that)
-}
-func (this *AccountTypeReclassificationCandidate) EqualVT(that *AccountTypeReclassificationCandidate) bool {
-	if this == that {
-		return true
-	} else if this == nil || that == nil {
-		return false
-	}
-	if this.Address != that.Address {
-		return false
-	}
-	if this.BirthSequence != that.BirthSequence {
-		return false
-	}
-	if this.LiveVolumeCount != that.LiveVolumeCount {
-		return false
-	}
-	return string(this.unknownFields) == string(that.unknownFields)
-}
-
-func (this *AccountTypeReclassificationCandidate) EqualMessageVT(thatMsg proto.Message) bool {
-	that, ok := thatMsg.(*AccountTypeReclassificationCandidate)
 	if !ok {
 		return false
 	}
@@ -6743,24 +6671,6 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if m.AccountTypeReclassificationHorizon != 0 {
-		i -= 8
-		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.AccountTypeReclassificationHorizon))
-		i--
-		dAtA[i] = 0x39
-	}
-	if len(m.AccountTypeReclassificationCandidates) > 0 {
-		for iNdEx := len(m.AccountTypeReclassificationCandidates) - 1; iNdEx >= 0; iNdEx-- {
-			size, err := m.AccountTypeReclassificationCandidates[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
-			if err != nil {
-				return 0, err
-			}
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
-			dAtA[i] = 0x32
-		}
-	}
 	if len(m.InputCheckpoints) > 0 {
 		for iNdEx := len(m.InputCheckpoints) - 1; iNdEx >= 0; iNdEx-- {
 			i -= len(m.InputCheckpoints[iNdEx])
@@ -6798,58 +6708,6 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.CoverageBits)
 		copy(dAtA[i:], m.CoverageBits)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.CoverageBits)))
-		i--
-		dAtA[i] = 0xa
-	}
-	return len(dAtA) - i, nil
-}
-
-func (m *AccountTypeReclassificationCandidate) MarshalVT() (dAtA []byte, err error) {
-	if m == nil {
-		return nil, nil
-	}
-	size := m.SizeVT()
-	dAtA = make([]byte, size)
-	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
-	if err != nil {
-		return nil, err
-	}
-	return dAtA[:n], nil
-}
-
-func (m *AccountTypeReclassificationCandidate) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *AccountTypeReclassificationCandidate) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	if m == nil {
-		return 0, nil
-	}
-	i := len(dAtA)
-	_ = i
-	var l int
-	_ = l
-	if m.unknownFields != nil {
-		i -= len(m.unknownFields)
-		copy(dAtA[i:], m.unknownFields)
-	}
-	if m.LiveVolumeCount != 0 {
-		i -= 8
-		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.LiveVolumeCount))
-		i--
-		dAtA[i] = 0x19
-	}
-	if m.BirthSequence != 0 {
-		i -= 8
-		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.BirthSequence))
-		i--
-		dAtA[i] = 0x11
-	}
-	if len(m.Address) > 0 {
-		i -= len(m.Address)
-		copy(dAtA[i:], m.Address)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.Address)))
 		i--
 		dAtA[i] = 0xa
 	}
@@ -12979,35 +12837,6 @@ func (m *OrderTechnical) SizeVT() (n int) {
 			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 		}
 	}
-	if len(m.AccountTypeReclassificationCandidates) > 0 {
-		for _, e := range m.AccountTypeReclassificationCandidates {
-			l = e.SizeVT()
-			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-		}
-	}
-	if m.AccountTypeReclassificationHorizon != 0 {
-		n += 9
-	}
-	n += len(m.unknownFields)
-	return n
-}
-
-func (m *AccountTypeReclassificationCandidate) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	l = len(m.Address)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	if m.BirthSequence != 0 {
-		n += 9
-	}
-	if m.LiveVolumeCount != 0 {
-		n += 9
-	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -15906,153 +15735,6 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 			m.InputCheckpoints = append(m.InputCheckpoints, make([]byte, postIndex-iNdEx))
 			copy(m.InputCheckpoints[len(m.InputCheckpoints)-1], dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 6:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field AccountTypeReclassificationCandidates", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.AccountTypeReclassificationCandidates = append(m.AccountTypeReclassificationCandidates, &AccountTypeReclassificationCandidate{})
-			if err := m.AccountTypeReclassificationCandidates[len(m.AccountTypeReclassificationCandidates)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
-			}
-			iNdEx = postIndex
-		case 7:
-			if wireType != 1 {
-				return fmt.Errorf("proto: wrong wireType = %d for field AccountTypeReclassificationHorizon", wireType)
-			}
-			m.AccountTypeReclassificationHorizon = 0
-			if (iNdEx + 8) > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.AccountTypeReclassificationHorizon = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
-			iNdEx += 8
-		default:
-			iNdEx = preIndex
-			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
-			if err != nil {
-				return err
-			}
-			if (skippy < 0) || (iNdEx+skippy) < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if (iNdEx + skippy) > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
-			iNdEx += skippy
-		}
-	}
-
-	if iNdEx > l {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
-}
-func (m *AccountTypeReclassificationCandidate) UnmarshalVT(dAtA []byte) error {
-	l := len(dAtA)
-	iNdEx := 0
-	for iNdEx < l {
-		preIndex := iNdEx
-		var wire uint64
-		for shift := uint(0); ; shift += 7 {
-			if shift >= 64 {
-				return protohelpers.ErrIntOverflow
-			}
-			if iNdEx >= l {
-				return io.ErrUnexpectedEOF
-			}
-			b := dAtA[iNdEx]
-			iNdEx++
-			wire |= uint64(b&0x7F) << shift
-			if b < 0x80 {
-				break
-			}
-		}
-		fieldNum := int32(wire >> 3)
-		wireType := int(wire & 0x7)
-		if wireType == 4 {
-			return fmt.Errorf("proto: AccountTypeReclassificationCandidate: wiretype end group for non-group")
-		}
-		if fieldNum <= 0 {
-			return fmt.Errorf("proto: AccountTypeReclassificationCandidate: illegal tag %d (wire type %d)", fieldNum, wire)
-		}
-		switch fieldNum {
-		case 1:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Address", wireType)
-			}
-			var stringLen uint64
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.Address = string(dAtA[iNdEx:postIndex])
-			iNdEx = postIndex
-		case 2:
-			if wireType != 1 {
-				return fmt.Errorf("proto: wrong wireType = %d for field BirthSequence", wireType)
-			}
-			m.BirthSequence = 0
-			if (iNdEx + 8) > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.BirthSequence = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
-			iNdEx += 8
-		case 3:
-			if wireType != 1 {
-				return fmt.Errorf("proto: wrong wireType = %d for field LiveVolumeCount", wireType)
-			}
-			m.LiveVolumeCount = 0
-			if (iNdEx + 8) > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.LiveVolumeCount = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
-			iNdEx += 8
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

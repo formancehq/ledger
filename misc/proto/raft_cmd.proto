@@ -91,20 +91,8 @@ message OrderTechnical {
   // compares each checkpoint before following a dependent read; older orders
   // retain their aggregate hash comparison.
   repeated bytes input_checkpoints = 5;
-  // Existing account lifetimes that may become EPHEMERAL when the winning
-  // account type changes. Apply checks each identity through coverage and
-  // uses the final staged chart before closing zero-live accounts.
-  repeated AccountTypeReclassificationCandidate account_type_reclassification_candidates = 6;
-  // Last applied Raft index in the same Pebble snapshot as the candidate
-  // scan. Apply requires this to equal its immediate predecessor index.
-  fixed64 account_type_reclassification_horizon = 7;
-}
-
-// Technical scan evidence for one existing account lifetime.
-message AccountTypeReclassificationCandidate {
-  string address = 1;
-  fixed64 birth_sequence = 2;
-  fixed64 live_volume_count = 3;
+  reserved 6, 7;
+  reserved "account_type_reclassification_candidates", "account_type_reclassification_horizon";
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a

@@ -126,8 +126,6 @@ type OrderTechnicalReader interface {
 	GetPreloadUnavailable() bool
 	GetRevertTargetDigest() []byte
 	GetInputCheckpoints() [][]byte
-	GetAccountTypeReclassificationCandidates() AccountTypeReclassificationCandidateListReader
-	GetAccountTypeReclassificationHorizon() uint64
 	Mutate() *OrderTechnical
 }
 
@@ -159,14 +157,6 @@ func (r *orderTechnicalReadonly) GetInputCheckpoints() [][]byte {
 		out[i] = bytes.Clone(b)
 	}
 	return out
-}
-
-func (r *orderTechnicalReadonly) GetAccountTypeReclassificationCandidates() AccountTypeReclassificationCandidateListReader {
-	return NewAccountTypeReclassificationCandidateListReader((*OrderTechnical)(r).GetAccountTypeReclassificationCandidates())
-}
-
-func (r *orderTechnicalReadonly) GetAccountTypeReclassificationHorizon() uint64 {
-	return (*OrderTechnical)(r).GetAccountTypeReclassificationHorizon()
 }
 
 func (r *orderTechnicalReadonly) Mutate() *OrderTechnical {
@@ -221,83 +211,6 @@ func (l orderTechnicalListReadonly) Range(yield func(int, OrderTechnicalReader) 
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewOrderTechnicalListReader(s []*OrderTechnical) OrderTechnicalListReader {
 	return orderTechnicalListReadonly(s)
-}
-
-// AccountTypeReclassificationCandidateReader provides read-only access to AccountTypeReclassificationCandidate.
-// Call Mutate() to obtain a mutable clone.
-type AccountTypeReclassificationCandidateReader interface {
-	GetAddress() string
-	GetBirthSequence() uint64
-	GetLiveVolumeCount() uint64
-	Mutate() *AccountTypeReclassificationCandidate
-}
-
-type accountTypeReclassificationCandidateReadonly AccountTypeReclassificationCandidate
-
-func (r *accountTypeReclassificationCandidateReadonly) GetAddress() string {
-	return (*AccountTypeReclassificationCandidate)(r).GetAddress()
-}
-
-func (r *accountTypeReclassificationCandidateReadonly) GetBirthSequence() uint64 {
-	return (*AccountTypeReclassificationCandidate)(r).GetBirthSequence()
-}
-
-func (r *accountTypeReclassificationCandidateReadonly) GetLiveVolumeCount() uint64 {
-	return (*AccountTypeReclassificationCandidate)(r).GetLiveVolumeCount()
-}
-
-func (r *accountTypeReclassificationCandidateReadonly) Mutate() *AccountTypeReclassificationCandidate {
-	return (*AccountTypeReclassificationCandidate)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this AccountTypeReclassificationCandidate.
-func (m *AccountTypeReclassificationCandidate) AsReader() AccountTypeReclassificationCandidateReader {
-	if m == nil {
-		return nil
-	}
-	return (*accountTypeReclassificationCandidateReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this AccountTypeReclassificationCandidate.
-func (m *AccountTypeReclassificationCandidate) Mutate() *AccountTypeReclassificationCandidate {
-	return m.CloneVT()
-}
-
-// AccountTypeReclassificationCandidateListReader provides read-only iteration over []*AccountTypeReclassificationCandidate.
-type AccountTypeReclassificationCandidateListReader interface {
-	Len() int
-	Get(i int) AccountTypeReclassificationCandidateReader
-	Range(yield func(int, AccountTypeReclassificationCandidateReader) bool)
-}
-
-type accountTypeReclassificationCandidateListReadonly []*AccountTypeReclassificationCandidate
-
-func (l accountTypeReclassificationCandidateListReadonly) Len() int { return len(l) }
-
-func (l accountTypeReclassificationCandidateListReadonly) Get(i int) AccountTypeReclassificationCandidateReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l accountTypeReclassificationCandidateListReadonly) Range(yield func(int, AccountTypeReclassificationCandidateReader) bool) {
-	for i, v := range l {
-		var r AccountTypeReclassificationCandidateReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewAccountTypeReclassificationCandidateListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewAccountTypeReclassificationCandidateListReader(s []*AccountTypeReclassificationCandidate) AccountTypeReclassificationCandidateListReader {
-	return accountTypeReclassificationCandidateListReadonly(s)
 }
 
 // LedgerScopedOrderReader provides read-only access to LedgerScopedOrder.

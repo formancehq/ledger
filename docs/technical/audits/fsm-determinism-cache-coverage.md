@@ -643,10 +643,16 @@ assets and colors with the final proposal write set. Include metadata-only
 writes, same-proposal birth and closure, partial drains, rejected/skipped
 orders, and re-funding after closure. The cache and primary-store deletion must
 be one deterministic transition; FSM apply may not scan Pebble to discover
-metadata or volume keys. For an account-type change, require admission's
-candidate enumeration to be bound to the exact predecessor applied index and
-reject an oversized plan before Raft submission. Inspect a concurrent account
-birth between scan and proposal as the negative control. Remove a
-more-specific NORMAL type to expose an EPHEMERAL fallback, then compare the
-closed zero-balance account with funded and still-NORMAL siblings. Checker
-detection and checkpoint retention belong to their own audit domains.
+metadata or volume keys. Add an EPHEMERAL type or remove a more-specific NORMAL
+type to expose an EPHEMERAL fallback. Require existing NORMAL
+incarnations to retain their persistence and current state, including after
+later funding, draining and metadata writes. A newly opened matching account
+must still close at zero live cells. Account-type admission must not enumerate
+stored incarnations or grow its plan with matching account cardinality.
+Checker detection and checkpoint retention belong to their own audit domains.
+
+The model oracle in `tests/oracle/` tracks account persistence in a persistent,
+fingerprinted map. Its state forks must preserve metadata-only NORMAL births,
+final-proposal chart selection, terminal cleanup and later births without
+sharing mutable lifetime state. The deterministic account-lifetime tests cover
+these boundaries independently of a stochastic model run.

@@ -126,3 +126,8 @@ production entry point, compare source and destination values and historical
 transactions, exercise future admission, and run `CheckStore`. A clean checker
 verdict supports but does not replace the direct parity comparison; verifier
 blind spots belong to `integrity-verifier-soundness`.
+
+An EPHEMERAL chart change leaves older NORMAL incarnations intact,
+including after later writes. Capture that change and a later normal-account
+drain in the second checkpoint. Restore and compare the retained incarnation,
+zero-balance cells and metadata alongside a new ephemeral account's closure.

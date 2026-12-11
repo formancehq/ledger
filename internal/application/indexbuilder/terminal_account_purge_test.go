@@ -128,7 +128,7 @@ func TestTerminalAccountPurgeGenericReplayMetadataOnly(t *testing.T) {
 	require.Empty(t, metadataMembersAtPin(t, b, newPrefix, 20))
 }
 
-func TestTerminalAccountPurgeMetadataBackfillAfterReclassification(t *testing.T) {
+func TestTerminalAccountPurgeMetadataBackfillAfterClosure(t *testing.T) {
 	t.Parallel()
 	b := newTestBuilderWithStore(t)
 	const ledger, account, key = "test", "clearing:a", "status"
@@ -137,12 +137,7 @@ func TestTerminalAccountPurgeMetadataBackfillAfterReclassification(t *testing.T)
 	persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
 
 	writeLogToFSM(t, b, makeSavedAccountMetadataLog(1, ledger, account, key, "old"))
-	purge := ledgerPayloadLog(2, ledger, 2, &commonpb.LedgerLogPayload_AddedAccountType{
-		AddedAccountType: &commonpb.AddedAccountTypeLog{AccountType: &commonpb.AccountType{
-			Name: "clearing", Pattern: "clearing:{id}",
-			Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-		}},
-	}, 20)
+	purge := makeSavedAccountMetadataLog(2, ledger, account, key, "closing")
 	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{account}
 	writeLogToFSM(t, b, purge)
 

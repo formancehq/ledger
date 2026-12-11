@@ -1,11 +1,9 @@
 package state
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -19,7 +17,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -221,9 +218,6 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	if incarnationErr := buffer.ensureAccountIncarnations(scope, result.MinLogSequence); incarnationErr != nil {
 		return nil, fmt.Errorf("opening audited account incarnations: %w", incarnationErr)
 	}
-	if err := r.reclassifyAccounts(scope, result.CreatedLogs); err != nil {
-		return nil, fmt.Errorf("reclassifying audited account incarnations: %w", err)
-	}
 
 	batch := r.store.OpenWriteSession()
 	defer func() { _ = batch.Cancel() }()
@@ -241,69 +235,4 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	}
 
 	return logs, nil
-}
-
-// reclassifyAccounts derives candidates from replayed chart changes and the
-// isolated store, since admission's scan and horizon are absent from the
-// audit orders. Actual writes in this proposal were already classified.
-func (r *AuditReplayer) reclassifyAccounts(scope *auditReplayScope, logs []*commonpb.Log) error {
-	var reader *dal.ReadHandle
-	defer func() {
-		if reader != nil {
-			_ = reader.Close()
-		}
-	}()
-	var candidates []accountReclassification
-	seen := make(map[domain.AccountKey]struct{})
-	staged := scope.Derived.AccountIncarnations.DirtyValues()
-	for _, log := range logs {
-		apply := log.GetPayload().GetApply()
-		if slices.Contains(scope.deletedLedgers, apply.GetLedgerName()) {
-			continue
-		}
-		data := apply.GetLog().GetData()
-		pattern := data.GetAddedAccountType().GetAccountType()
-		removed := data.GetRemovedAccountType()
-		if removed == nil && (pattern == nil || pattern.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL) {
-			continue
-		}
-		if reader == nil {
-			var err error
-			reader, err = r.store.NewReadHandle()
-			if err != nil {
-				return fmt.Errorf("opening reclassification snapshot: %w", err)
-			}
-		}
-
-		var include func(string) bool
-		if removed != nil {
-			info, err := query.GetLedgerByName(context.Background(), reader, apply.GetLedgerName())
-			if errors.Is(err, domain.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			pattern, include = attributes.AccountTypeRemovalScan(info.GetAccountTypes(), removed.GetName())
-		}
-
-		if err := attributes.ScanAccountTypeReclassification(context.Background(), reader, apply.GetLedgerName(), pattern, include, func(key domain.AccountKey, row *commonpb.AccountIncarnation) error {
-			if _, touched := staged[key]; touched {
-				return nil
-			}
-			if _, duplicate := seen[key]; !duplicate {
-				seen[key] = struct{}{}
-				candidates = append(candidates, accountReclassification{key: key, row: row})
-			}
-
-			return nil
-		}); err != nil {
-			return err
-		}
-	}
-	if err := scope.stageAccountTypeReclassifications(scope, candidates); err != nil {
-		return err
-	}
-
-	return nil
 }

@@ -405,8 +405,12 @@ items and logs through account-type changes, volume transitions and
 `purged_accounts`. It must derive birth sequence, persistence, dates, persisted
 and live cell counts, closure and later re-funding without taking expected
 values from the primary incarnation row under test. Compare expected and stored
-rows in both directions. The audit log's purge addresses are evidence to
-verify, not authority to assume that the projection was deleted correctly.
+rows in both directions. An EPHEMERAL chart change must not convert an older
+NORMAL incarnation, including on later writes. Compare retained normal
+zero-balance cells and metadata with a newly opened ephemeral account that
+closes normally. A forged purge signal for the older account must fail.
+The audit log's purge addresses are evidence to verify, not authority to assume
+that the projection was deleted correctly.
 
 Start with a healthy accepted fund, metadata write, partial drain, terminal
 drain and re-fund. On isolated copies, alter one incarnation field, delete or

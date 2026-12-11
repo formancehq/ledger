@@ -295,3 +295,8 @@ with incompatible format refuses the query. Record main pin, read-store
 certificate, format marker and exact event keys. Primary-store purge and
 checkpoint retention belong to the FSM and persistence domains; this domain
 owns peer projection certification and served membership.
+
+Adding an EPHEMERAL type or removing a more-specific type must not emit a purge
+for an older NORMAL incarnation. Compare current account metadata and
+has-asset membership before the chart change and after later normal-account
+writes. Use a newly opened matching ephemeral account as the closure control.

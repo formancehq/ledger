@@ -260,12 +260,11 @@ Apply: account-type add/remove, metadata-field-type set/remove, default
 enforcement-mode set, and prepared-query update/delete. This matches the
 existing batch idempotency behavior of other v3 HTTP writes.
 
-Adding an EPHEMERAL type or removing a more-specific type can make existing
-accounts EPHEMERAL. Affected accounts whose persisted balances are already
-zero close in the same atomic proposal. Admission scans existing lifetimes at
-a committed predecessor horizon, and a stale scan is retryable. Admission
-rejects the request before Raft submission if the execution plan exceeds
-the configured entry limit (4096 by default).
+Adding an EPHEMERAL type or removing a more-specific type does not convert
+existing NORMAL incarnations or remove their current state. Later writes
+retain that persistence when the chart matches EPHEMERAL. Newly opened
+incarnations use the proposal's final account-type chart. Account-type
+admission does not scan existing incarnations.
 
 ### LedgerInfo reads (EN-2780 / EN-1635)
 

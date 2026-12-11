@@ -66,7 +66,7 @@ func TestMetadataOnlyEphemeralIncarnationClosesAtProposalEnd(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrNotFound)
 }
 
-func TestNormalZeroVolumeRetainsRowUntilEphemeralReclassification(t *testing.T) {
+func TestNormalZeroVolumeRetainsRow(t *testing.T) {
 	t.Parallel()
 	machine, _, _ := newTestMachine(t)
 	b := machine.writeSet
@@ -86,13 +86,6 @@ func TestNormalZeroVolumeRetainsRowUntilEphemeralReclassification(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), row.GetVolumeCount())
 	require.Zero(t, row.GetLiveVolumeCount())
-
-	reclassified := row.CloneVT()
-	reclassified.Persistence = commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
-	b.Derived.AccountIncarnations.Put(key, reclassified)
-	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{}))
-	_, err = b.Derived.AccountIncarnations.Get(key)
-	require.ErrorIs(t, err, domain.ErrNotFound)
 }
 
 func TestEnsureAccountIncarnationsCreatesOnePerPersistentAccount(t *testing.T) {
