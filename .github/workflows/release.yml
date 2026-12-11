@@ -35,6 +35,18 @@ jobs:
             echo "Unexpected release tag: $version" >&2
             exit 1
           fi
+          if ! nix develop .#ci --command bash -s -- "$version" <<'CHECK_MODULES'; then
+          set -euo pipefail
+          go mod edit -json | jq -e --arg version "$1" '
+            [.Require[] | select(
+              .Path == "github.com/formancehq/ledger/pkg/client/v3" or
+              .Path == "github.com/formancehq/ledger/pkg/proto/v3"
+            ) | .Version] == [$version, $version]
+          ' >/dev/null
+          CHECK_MODULES
+            echo "Root go.mod must pin both public modules to $version before creating the release tag." >&2
+            exit 1
+          fi
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -109,7 +121,12 @@ jobs:
           nix develop .#ci --command go -C pkg/client/v3 mod tidy
           git add pkg/client/v3/go.mod pkg/client/v3/go.sum
 
+          open_pr="$(nix develop .#release --command gh pr list --repo "$GITHUB_REPOSITORY" --base "$base_branch" --head "$branch" --state open --json number --jq '.[].number')"
           if git diff --cached --quiet; then
+            if [[ -n "$open_pr" ]]; then
+              echo "Publication PR #${open_pr} is ready for ${version}"
+              exit 0
+            fi
             # A no-op dependency update still needs a merge event to trigger
             # publication. The empty commit is also safe to retry.
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
@@ -120,8 +137,8 @@ jobs:
           fi
           git push --set-upstream origin "$branch"
 
-          if [[ -z "$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$base_branch" --head "$branch" --state open --json number --jq '.[].number')" ]]; then
-            gh pr create \
+          if [[ -z "$open_pr" ]]; then
+            nix develop .#release --command gh pr create \
               --repo "$GITHUB_REPOSITORY" \
               --base "$base_branch" \
               --head "$branch" \
