@@ -35,6 +35,14 @@ executes both. A tooling change must not suppress the selected package tests.
 When the diff selects the full fallback, verify that it runs both the root-module and
 `scripts` module race suites.
 
+Run the focused selector with the completion builtin `compgen` unavailable.
+Confirm that the selected package reaches `go test -race` and that a failing
+test prevents a successful validation verdict.
+
+Verify that an ordinary agent push runs PR validation in the publishing
+worktree. Confirm that a failing validator or normalization that changes the
+worktree blocks the push.
+
 Fail `git diff` and `git ls-files` independently after each emits paths.
 The selector must propagate the Git exit status and stop before it lists or
 runs any gates. A partial path listing does not establish test reachability.
