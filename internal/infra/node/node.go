@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -85,8 +86,18 @@ var (
 	// ErrCannotRemoveSelf is returned when trying to remove the leader node itself.
 	ErrCannotRemoveSelf = errors.New("cannot remove the leader node; transfer leadership first")
 
-	// ErrNodeNotInCluster is returned when trying to remove a node that is not a cluster member.
+	// ErrNodeNotInCluster is returned when an operation targets a node that is
+	// not a cluster member. RemoveNode and ForceRemoveNode do not return it:
+	// they verify the absence and succeed.
 	ErrNodeNotInCluster = errors.New("node is not a member of the cluster")
+
+	// ErrForceRemovePendingConfChange is returned by RemoveNode and
+	// ForceRemoveNode when the leader's log holds an unapplied ConfChange that
+	// adds or promotes the target. Force removal bypasses the log, so that entry
+	// could commit afterwards and re-add the node it just removed; for an absent
+	// target, reporting it removed would let the caller delete a node that is
+	// about to join.
+	ErrForceRemovePendingConfChange = errors.New("an unapplied configuration change targets this node")
 
 	// ErrNodeRemoved is returned by AddLearner / JoinAsLearner when the
 	// (nodeID, instance_id) tuple is present in the removed-member
@@ -374,6 +385,14 @@ type Node struct {
 
 	readies         chan raft.Ready
 	readyTerminated chan readyResult
+	// readyEntriesInFlight holds the entries of the Ready handed to
+	// processReadies until finishReady runs, which is after processReady has
+	// appended them to the WAL. confChangeAwaitingReady records that RawNode
+	// may hold a ConfChange entry that no Ready has carried yet. Together with
+	// the WAL they let ForceRemoveNode see the leader's whole log tail; see
+	// forceRemoveConflict. Only the orchestrate goroutine touches either.
+	readyEntriesInFlight    []*raftpb.Entry
+	confChangeAwaitingReady bool
 	// localResponseCh receives MsgStorageAppendResp / MsgStorageApplyResp
 	// messages (and any msgsAfterAppend responses they carry) produced by the
 	// async-storage path. The orchestrate goroutine drains it and Step()s each
@@ -471,6 +490,7 @@ type Node struct {
 	readyWaitDurationHistogram        metric.Float64Histogram
 	readyTerminatedWaitHistogram      metric.Float64Histogram
 	readIndexDurationHistogram        metric.Float64Histogram
+	forceRemoveScanDurationHistogram  metric.Float64Histogram
 }
 
 // ProposalAdmission is the authoritative admission check applied immediately
@@ -716,7 +736,7 @@ func NewNode(
 	// writes self for Bootstrap/Restore, but the restart branch never
 	// did — that's the gap the previous bootstrap hook used to cover
 	// before transport wiring moved into Membership.
-	if err := membership.Register(cfg.NodeID, cfg.AdvertiseAddr, cfg.ServiceAdvertiseAddr, cfg.InstanceID, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
+	if err := membership.Register(cfg.NodeID, cfg.AdvertiseAddr, cfg.ServiceAdvertiseAddr, cfg.InstanceID, slices.Clone(cfg.AdvertisedCapabilities)); err != nil {
 		return nil, fmt.Errorf("refreshing self in peer store: %w", err)
 	}
 
@@ -859,6 +879,15 @@ func NewNode(
 		panic(err)
 	}
 
+	node.forceRemoveScanDurationHistogram, err = meter.Float64Histogram(
+		"raft.force_remove.conflict_scan.duration",
+		metric.WithDescription("Time a node removal spends checking the unapplied Raft log tail in one orchestrate pass"),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		panic(err)
+	}
+
 	// The persisted cluster config (including its cache epoch), rather than
 	// mutable learner/voter membership, proves that this member has a usable
 	// join state. Raft may promote a learner before its first checkpoint sync;
@@ -885,6 +914,15 @@ func NewNode(
 		// Skipped when the store is not up to date: SynchronizeWithLeader
 		// will install a leader checkpoint and OnSnapshotInstalled will
 		// rehydrate then.
+		//
+		// Replay can also rewrite the row of a node that ConfState no
+		// longer contains: a refresh committed after ForceRemoveNode removed
+		// its target, possibly with a new instance ID. Drop such rows of
+		// removed nodes before Rehydrate loads Pebble into the cache and
+		// transport.
+		if err := membership.DropRemovedPeersAbsentFrom(initialConfState, applier.replayedAdditions); err != nil {
+			return nil, fmt.Errorf("dropping replayed rows of removed peers: %w", err)
+		}
 		if err := membership.Rehydrate(); err != nil {
 			return nil, fmt.Errorf("rehydrating membership after replay: %w", err)
 		}
@@ -1748,6 +1786,8 @@ func (node *Node) collectReadyConfChanges(rd raft.Ready, result *readyResult) er
 // and post-processing. Must be called from the orchestrate goroutine.
 func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 	rd := result.rd
+	// processReady appended these entries to the WAL before returning.
+	node.readyEntriesInFlight = nil
 
 	// etcd/raft pauses replication to a peer while its Progress is in
 	// StateSnapshot. It leaves that state only on MsgSnapStatus (raised by
@@ -1804,6 +1844,14 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 			case raftpb.ConfChangeAddNode, raftpb.ConfChangeAddLearnerNode, raftpb.ConfChangeUpdateNode:
 				if ctx == nil {
 					return fmt.Errorf("invariant: committed registration for node %d has no identity context", nodeID)
+				}
+				if t == raftpb.ConfChangeUpdateNode && !confStateHasMember(node.confState.Load(), nodeID) {
+					// A refresh that committed after ForceRemoveNode removed
+					// the node. Raft ignores it; keep the dead peer out of the
+					// cache and transport. FSM apply still writes its row,
+					// which startup drops through ReconcileAgainstConfState,
+					// or DropRemovedPeersAbsentFrom when WAL replay rewrites it.
+					return nil
 				}
 				if err := node.membership.Set(nodeID, ctx.RaftAddress, ctx.ServiceAddress, ctx.InstanceID, ctx.Capabilities); err != nil {
 					return fmt.Errorf("invariant: applying membership cache update: %w", err)
@@ -2106,6 +2154,10 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 				}).Debugf("Stepping MsgApp/MsgSnap while Ready in flight")
 			}
 
+			if msgType == raftpb.MsgApp && entriesContainConfChange(msg.GetEntries()) {
+				node.confChangeAwaitingReady = true
+			}
+
 			err := node.rawNode.Step(msg)
 			if err != nil {
 				if errors.Is(err, raft.ErrStepPeerNotFound) {
@@ -2133,7 +2185,7 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 
 			processingTick.Stop()
 
-			node.readies <- node.rawNode.Ready()
+			node.emitReady()
 		}
 	}
 
@@ -2243,7 +2295,7 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 					// Step()-ed back through localResponseCh.
 
 					if node.rawNode.HasReady() {
-						node.readies <- node.rawNode.Ready()
+						node.emitReady()
 					} else {
 						processingTick.Reset(processingTickInterval)
 
@@ -2258,7 +2310,7 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 
 					processingTick.Stop()
 
-					node.readies <- node.rawNode.Ready()
+					node.emitReady()
 				case <-stop:
 					node.logger.Infof("Stopping readyLoop as context was cancelled")
 					node.applier.Interrupt()
@@ -2303,6 +2355,38 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 			}
 		}
 	}
+}
+
+// emitReady hands the next Ready to processReadies. The caller has already
+// set readyTerminated. Must be called from the orchestrate goroutine.
+func (node *Node) emitReady() {
+	rd := node.rawNode.Ready()
+	node.readyEntriesInFlight = rd.Entries
+	// A Ready carries every entry RawNode has not handed out yet.
+	node.confChangeAwaitingReady = false
+	node.readies <- rd
+}
+
+// proposeConfChange proposes cc and records that its entry is not yet visible
+// to forceRemoveConflict. Must be called from the orchestrate goroutine.
+func (node *Node) proposeConfChange(cc raftpb.ConfChangeI) error {
+	node.confChangeAwaitingReady = true
+
+	return node.rawNode.ProposeConfChange(cc)
+}
+
+func confStateHasMember(cs *raftpb.ConfState, nodeID uint64) bool {
+	return slices.Contains(cs.GetVoters(), nodeID) || slices.Contains(cs.GetLearners(), nodeID)
+}
+
+func entriesContainConfChange(entries []*raftpb.Entry) bool {
+	for _, entry := range entries {
+		if entry.GetType() == raftpb.EntryConfChange || entry.GetType() == raftpb.EntryConfChangeV2 {
+			return true
+		}
+	}
+
+	return false
 }
 
 // recordRaftApplied publishes the highest apply cursor acknowledged by
@@ -3104,7 +3188,11 @@ func (node *Node) proposeConfChangeAndWait(
 // instance identities checked before proposing live in the store, and a leader
 // elected while its store is behind its Raft log (see shouldTickRaft) restores
 // them only once its FSM has caught up. ForceRemoveNode does not pass through
-// here and keeps working without a quorum.
+// here and keeps working without a quorum: it cancels the change in progress
+// with membership.ErrConfChangePreempted instead of waiting for its commit. The
+// preempted entry stays in the log and may commit as soon as force removal
+// shrinks the voter set; ForceRemoveNode refuses to remove a node that such an
+// entry would add or promote.
 //
 // Every successful return is gated on the correlated entry's durable local FSM
 // application while confChangeMu is still held. The future in finishReady
@@ -3124,13 +3212,54 @@ func (node *Node) retryConfChange(
 	proposeFn func() error,
 	postApplyFn func(ctx context.Context, committedIndex uint64) error,
 ) error {
+	return node.retryConfChangeThen(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn, nil)
+}
+
+// retryConfChangeThen is retryConfChange with an onAbsent hook. When proposeFn
+// returns ErrNodeNotInCluster, a non-nil onAbsent replaces that error and runs
+// while confChangeMu is still held.
+func (node *Node) retryConfChangeThen(
+	ctx context.Context,
+	proposalID string,
+	nodeID uint64,
+	name string,
+	expectedTypes []raftpb.ConfChangeType,
+	proposeFn func() error,
+	postApplyFn func(ctx context.Context, committedIndex uint64) error,
+	onAbsent func(ctx context.Context) error,
+) error {
 	if err := node.WaitLeaderReady(ctx); err != nil {
 		return err
 	}
 
-	node.confChangeMu.Lock()
-	defer node.confChangeMu.Unlock()
+	// The change cannot commit without a quorum, so ForceRemoveNode may cancel
+	// it to restore one; see membership.Coordinator.
+	callerCtx := ctx
+	ctx, unlock := node.confChangeMu.LockPreemptible(callerCtx)
+	defer unlock()
 
+	err := node.retryConfChangeLocked(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn)
+	if onAbsent != nil && errors.Is(err, ErrNodeNotInCluster) {
+		err = onAbsent(ctx)
+	}
+	if err != nil && callerCtx.Err() == nil && errors.Is(context.Cause(ctx), membership.ErrConfChangePreempted) {
+		return fmt.Errorf("%s: %w: %w", name, membership.ErrConfChangePreempted, err)
+	}
+
+	return err
+}
+
+// retryConfChangeLocked runs the retryConfChange proposal loop while the caller
+// holds confChangeMu.
+func (node *Node) retryConfChangeLocked(
+	ctx context.Context,
+	proposalID string,
+	nodeID uint64,
+	name string,
+	expectedTypes []raftpb.ConfChangeType,
+	proposeFn func() error,
+	postApplyFn func(ctx context.Context, committedIndex uint64) error,
+) error {
 	// The timer retries proposals that Raft may have dropped, not the logical
 	// operation. Keep its waiter even after finishReady consumes the map entry
 	// and while WAL persistence still delays resolution of the original future.
@@ -3258,26 +3387,37 @@ func (node *Node) AddLearner(ctx context.Context, nodeID uint64, raftAddr, servi
 // WithStableDrainMembership serializes a drain capability preflight and its
 // marker with external Raft membership changes. The callback must not call a
 // membership operation, which would acquire confChangeMu again.
-func (node *Node) WithStableDrainMembership(ctx context.Context, fn func() error) error {
-	for !node.confChangeMu.TryLock() {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	defer node.confChangeMu.Unlock()
-	if err := ctx.Err(); err != nil {
+//
+// The barrier below and the callback's preflight can wait as long as a quorum
+// loss, so ForceRemoveNode may preempt them: fn runs under a context it
+// cancels. fn passes lock to BeginDrain or EndDrain, which call Submit right
+// before proposing the marker and Release once it is queued. From then on
+// the queued marker fences consensus-based membership changes
+// (drainActiveOrPending), so the marker's consensus wait does not block
+// ForceRemoveNode when the quorum is lost. When Submit fails, the marker is
+// not proposed.
+func (node *Node) WithStableDrainMembership(ctx context.Context, fn func(ctx context.Context, lock *membership.SubmitLock) error) error {
+	lock, err := node.confChangeMu.LockPreemptibleUntilSubmit(ctx)
+	if err != nil {
 		return err
+	}
+	defer lock.Close()
+	holderCtx := lock.Context()
+	if err := holderCtx.Err(); err != nil {
+		return membership.PreemptionError(ctx, holderCtx, err)
 	}
 	// A caller can cancel after a ConfChange was accepted but before it
 	// applied, releasing confChangeMu. This ordered empty entry settles any
 	// such earlier change before the capability snapshot is taken.
-	if err := node.waitForPriorMembership(ctx); err != nil {
-		return err
+	if err := node.waitForPriorMembership(holderCtx); err != nil {
+		return membership.PreemptionError(ctx, holderCtx, err)
 	}
 
-	return fn()
+	if err := fn(holderCtx, lock); err != nil {
+		return membership.PreemptionError(ctx, holderCtx, err)
+	}
+
+	return nil
 }
 
 // MembershipCoordinator returns the shared guard for membership changes and
@@ -3358,7 +3498,7 @@ func (node *Node) RefreshMembership(ctx context.Context, nodeID uint64, raftAddr
 			return ErrNodeRemoved
 		}
 
-		return node.rawNode.ProposeConfChange(&raftpb.ConfChangeV2{
+		return node.proposeConfChange(&raftpb.ConfChangeV2{
 			Changes: []*raftpb.ConfChangeSingle{{
 				Type:   new(raftpb.ConfChangeUpdateNode),
 				NodeId: new(nodeID),
@@ -3466,7 +3606,7 @@ func (node *Node) addLearnerWithCapabilities(ctx context.Context, nodeID uint64,
 					return domain.ErrMaintenanceMode
 				}
 
-				return node.rawNode.ProposeConfChange(&raftpb.ConfChangeV2{
+				return node.proposeConfChange(&raftpb.ConfChangeV2{
 					Changes: []*raftpb.ConfChangeSingle{{
 						Type:   new(raftpb.ConfChangeUpdateNode),
 						NodeId: new(nodeID),
@@ -3479,7 +3619,7 @@ func (node *Node) addLearnerWithCapabilities(ctx context.Context, nodeID uint64,
 			return domain.ErrMaintenanceMode
 		}
 
-		return node.rawNode.ProposeConfChange(&raftpb.ConfChangeV2{
+		return node.proposeConfChange(&raftpb.ConfChangeV2{
 			Changes: []*raftpb.ConfChangeSingle{{
 				Type:   new(raftpb.ConfChangeAddLearnerNode),
 				NodeId: new(nodeID),
@@ -3528,7 +3668,7 @@ func (node *Node) PromoteLearner(ctx context.Context, nodeID uint64) error {
 			return err
 		}
 
-		return node.rawNode.ProposeConfChange(&raftpb.ConfChangeV2{
+		return node.proposeConfChange(&raftpb.ConfChangeV2{
 			Changes: []*raftpb.ConfChangeSingle{{
 				Type:   new(raftpb.ConfChangeAddNode),
 				NodeId: new(nodeID),
@@ -3617,7 +3757,7 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 			return fmt.Errorf("marshaling remove-node context for %d: %w", nodeID, err)
 		}
 
-		return node.rawNode.ProposeConfChange(&raftpb.ConfChangeV2{
+		return node.proposeConfChange(&raftpb.ConfChangeV2{
 			Changes: []*raftpb.ConfChangeSingle{{
 				Type:   new(raftpb.ConfChangeRemoveNode),
 				NodeId: new(nodeID),
@@ -3636,7 +3776,13 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		return node.waitForRemovalApplied(ctx, nodeID, capturedInstanceID, committedIndex)
 	}
 
-	return node.retryConfChange(
+	// An absent target is already removed once no unapplied entry would add
+	// it; a node that is still joining must not be reported removed.
+	onAbsent := func(ctx context.Context) error {
+		return node.confirmRemovedLocked(ctx, nodeID)
+	}
+
+	return node.retryConfChangeThen(
 		ctx,
 		proposalID,
 		nodeID,
@@ -3644,6 +3790,7 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		[]raftpb.ConfChangeType{raftpb.ConfChangeRemoveNode},
 		proposeFn,
 		postApplyFn,
+		onAbsent,
 	)
 }
 
@@ -3843,10 +3990,158 @@ func (node *Node) isRemovalPending(nodeID uint64, instanceID []byte) bool {
 // before the StatefulSet shrinks. Followers converge via the next snapshot.
 //
 // Must be called on the leader.
+//
+// A consensus-based membership change waiting for a lost quorum would hold
+// confChangeMu forever, so this call cancels it rather than waiting for it.
+// It still waits for a pending cluster policy apply.
+//
+// Cancelling a change does not remove its entry from the log. Shrinking the
+// voter set can make the leader alone a quorum, so that entry may commit
+// right after this call. The call therefore refuses with
+// ErrForceRemovePendingConfChange while an unapplied entry would add or
+// promote nodeID; see forceRemoveConflict.
+//
+// A node absent from the configuration is already removed: the call returns
+// nil without any mutation once the same scan finds no unapplied entry that
+// would add it.
 func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
-	node.confChangeMu.Lock()
+	if err := node.confChangeMu.LockPreempting(ctx); err != nil {
+		return err
+	}
 	defer node.confChangeMu.Unlock()
 
+	var scan forceRemoveScan
+
+	return scanLogTail(ctx, func() error {
+		return node.forceRemoveLocked(ctx, nodeID, &scan)
+	})
+}
+
+// scanLogTail calls pass until it stops returning errForceRemoveScanIncomplete
+// or errForceRemoveLogUnsettled. Each pass runs one bounded orchestrate
+// command; a pass that finds a ConfChange not yet carried by a Ready waits
+// forceRemoveSettlePollInterval before the next.
+func scanLogTail(ctx context.Context, pass func() error) error {
+	for {
+		err := pass()
+		if errors.Is(err, errForceRemoveScanIncomplete) {
+			// Each pass reads a bounded part of the log tail so the Raft
+			// loop keeps running; the next pass resumes after it.
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+
+			continue
+		}
+		if !errors.Is(err, errForceRemoveLogUnsettled) {
+			return err
+		}
+
+		// A ConfChange is still waiting for its Ready. The next Ready carries
+		// it to the WAL within a processing tick.
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(forceRemoveSettlePollInterval):
+		}
+	}
+}
+
+// confirmRemovedLocked verifies that nodeID is absent from the Raft
+// configuration and that no unapplied entry would add it, while the caller
+// holds confChangeMu. It returns ErrForceRemovePendingConfChange otherwise.
+//
+// A local check alone could come from a partitioned former leader whose peers
+// have since added the node, so a clean first check is confirmed by a quorum
+// ReadIndex. The call then waits for the read index and every entry committed
+// at the first check to apply locally, so a removal that committed just before
+// has written its tombstone, and checks again on the confirmed log. A pending
+// addition fails fast in the first check, even without a quorum.
+func (node *Node) confirmRemovedLocked(ctx context.Context, nodeID uint64) error {
+	var scan forceRemoveScan
+	check := func() (uint64, error) {
+		var committed uint64
+		err := scanLogTail(ctx, func() error {
+			return node.execClusterCommand(ctx, true, func() error {
+				status := node.rawNode.Status()
+				if status.RaftState != raft.StateLeader {
+					return ErrNotLeader
+				}
+				if err := node.forceRemoveConflict(nodeID, status.GetTerm(), &scan); err != nil {
+					return err
+				}
+				if _, ok := status.Progress[nodeID]; ok {
+					return fmt.Errorf("%w: node %d joined the configuration while its removal was checked; retry",
+						ErrForceRemovePendingConfChange, nodeID)
+				}
+				committed = status.GetCommit()
+
+				return nil
+			})
+		})
+
+		return committed, err
+	}
+
+	committed, err := check()
+	if err != nil {
+		return err
+	}
+	readIndex, err := node.ReadIndex(ctx)
+	if err != nil {
+		return fmt.Errorf("confirming leadership before reporting node %d removed: %w", nodeID, err)
+	}
+	if err := node.fsm.WaitForApplied(ctx, max(committed, readIndex)); err != nil {
+		return fmt.Errorf("waiting for committed membership changes to apply: %w", err)
+	}
+	_, err = check()
+
+	return err
+}
+
+// forceRemoveSettlePollInterval paces ForceRemoveNode while a proposed
+// ConfChange has not reached a Ready yet.
+const forceRemoveSettlePollInterval = 10 * time.Millisecond
+
+// forceRemoveScanBatchBytes bounds each batch of forceRemoveConflict: one WAL
+// read, or one slice of the in-flight Ready by payload bytes.
+const forceRemoveScanBatchBytes = 4 << 20
+
+// forceRemoveScanBatchEntries bounds a slice of the in-flight Ready by entry
+// count. Checking an in-flight entry costs a type check, plus a decode for a
+// ConfChange, so a Ready of many small entries is bounded by count.
+const forceRemoveScanBatchEntries = 1 << 14
+
+// forceRemoveScanBatchesPerPass bounds the batches of one forceRemoveConflict
+// call, WAL reads and in-flight Ready slices together, and so the time it
+// holds the orchestrate goroutine: at most about 16 MiB of WAL entries, or
+// 64Ki in-flight entries.
+const forceRemoveScanBatchesPerPass = 4
+
+// errForceRemoveScanIncomplete means the pass reached its read budget before
+// the end of the log tail; ForceRemoveNode calls again to resume the scan.
+var errForceRemoveScanIncomplete = errors.New("raft log tail scan incomplete")
+
+// forceRemoveScan carries the progress of the log tail scan across the
+// orchestrate passes of one ForceRemoveNode call. Entries below next were
+// checked during term. A leader only appends to its log during its term, so
+// they are rescanned only after a term change.
+type forceRemoveScan struct {
+	term uint64
+	next uint64
+	// batches, batchBytes and batchEntries override
+	// forceRemoveScanBatchesPerPass, forceRemoveScanBatchBytes and
+	// forceRemoveScanBatchEntries in tests.
+	batches      int
+	batchBytes   uint64
+	batchEntries int
+}
+
+// errForceRemoveLogUnsettled means part of the leader's log tail is not
+// readable yet; ForceRemoveNode retries.
+var errForceRemoveLogUnsettled = errors.New("raft log tail not yet handed to storage")
+
+func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *forceRemoveScan) error {
 	return node.execClusterCommand(ctx, true, func() error {
 		status := node.rawNode.Status()
 		if status.RaftState != raft.StateLeader {
@@ -3857,8 +4152,13 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 			return ErrCannotRemoveSelf
 		}
 
+		if err := node.forceRemoveConflict(nodeID, status.GetTerm(), scan); err != nil {
+			return err
+		}
+
 		if _, ok := status.Progress[nodeID]; !ok {
-			return ErrNodeNotInCluster
+			// Already absent, and no unapplied entry would add it.
+			return nil
 		}
 
 		// Look up the target peer's identity before applying the
@@ -3930,6 +4230,147 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 
 		return nil
 	})
+}
+
+// forceRemoveConflict rejects a force removal of nodeID while an unapplied
+// ConfChange entry would add or promote it. Such an entry could commit once
+// force removal shrinks the voter set and put the node back into the Raft
+// configuration. The check cannot be made at apply time instead: the
+// force-removal tombstone is local to the leader until a snapshot carries it,
+// so followers would apply the same entry differently.
+//
+// Other changes targeting nodeID stay allowed. A late RemoveNode is ignored by
+// Raft for an absent member, and its tombstone fences the same identity. A
+// late UpdateNode leaves the Raft configuration unchanged; it only rewrites the
+// peer row, which finishReady keeps out of the cache and transport and startup
+// drops through ReconcileAgainstConfState, or DropRemovedPeersAbsentFrom when
+// WAL replay rewrites it. Refusing it could block recovery
+// forever: a voter refreshes its own row after a restart, and when that voter
+// is needed for the quorum no other removal lets the refresh commit.
+//
+// It scans the whole unapplied log tail: the WAL from the Raft applied index,
+// which follows FSM application, plus the entries of the Ready being
+// persisted. It returns errForceRemoveLogUnsettled while RawNode may hold a
+// ConfChange no Ready has carried. One call checks at most
+// forceRemoveScanBatchesPerPass batches, WAL reads and slices of the
+// in-flight Ready together; when the budget runs out it records the next
+// index to check in scan and returns errForceRemoveScanIncomplete. A leader
+// only appends to its log within a term, so the index cursor covers both
+// sources. Only
+// the call that reaches the end of the log returns nil, so the caller writes
+// its intent in that same orchestrate pass. Must be called from the
+// orchestrate goroutine.
+func (node *Node) forceRemoveConflict(nodeID, term uint64, scan *forceRemoveScan) error {
+	if node.confChangeAwaitingReady {
+		return errForceRemoveLogUnsettled
+	}
+	if node.forceRemoveScanDurationHistogram != nil {
+		start := time.Now()
+		defer func() {
+			node.forceRemoveScanDurationHistogram.Record(context.Background(), time.Since(start).Seconds())
+		}()
+	}
+	if scan.term != term {
+		scan.term = term
+		scan.next = 0
+	}
+	batches := scan.batches
+	if batches <= 0 {
+		batches = forceRemoveScanBatchesPerPass
+	}
+	batchBytes := scan.batchBytes
+	if batchBytes == 0 {
+		batchBytes = forceRemoveScanBatchBytes
+	}
+	batchEntries := scan.batchEntries
+	if batchEntries <= 0 {
+		batchEntries = forceRemoveScanBatchEntries
+	}
+
+	first, err := node.wal.FirstIndex()
+	if err != nil {
+		return fmt.Errorf("reading raft log start: %w", err)
+	}
+	last, err := node.wal.LastIndex()
+	if err != nil {
+		return fmt.Errorf("reading raft log end: %w", err)
+	}
+	for lo := max(first, node.lastRaftApplied.Load()+1, scan.next); lo <= last; batches-- {
+		if batches == 0 {
+			scan.next = lo
+
+			return errForceRemoveScanIncomplete
+		}
+		entries, err := node.wal.Entries(lo, last+1, batchBytes)
+		if err != nil {
+			return fmt.Errorf("reading raft log [%d, %d]: %w", lo, last, err)
+		}
+		if len(entries) == 0 {
+			return fmt.Errorf("invariant: raft log returned no entries for [%d, %d]", lo, last)
+		}
+		if err := checkForceRemoveConflict(entries, nodeID); err != nil {
+			return err
+		}
+		lo = entries[len(entries)-1].GetIndex() + 1
+	}
+	scan.next = max(scan.next, last+1)
+
+	// The Ready being persisted may hold entries the WAL does not return yet.
+	inFlight := node.readyEntriesInFlight
+	i, _ := slices.BinarySearchFunc(inFlight, max(scan.next, node.lastRaftApplied.Load()+1), func(entry *raftpb.Entry, index uint64) int {
+		return cmp.Compare(entry.GetIndex(), index)
+	})
+	for i < len(inFlight) {
+		if batches == 0 {
+			scan.next = inFlight[i].GetIndex()
+
+			return errForceRemoveScanIncomplete
+		}
+		end, size := i, uint64(0)
+		for end < len(inFlight) && end-i < batchEntries && (end == i || size+uint64(len(inFlight[end].GetData())) <= batchBytes) {
+			size += uint64(len(inFlight[end].GetData()))
+			end++
+		}
+		if err := checkForceRemoveConflict(inFlight[i:end], nodeID); err != nil {
+			return err
+		}
+		i = end
+		batches--
+	}
+	if len(inFlight) > 0 {
+		scan.next = max(scan.next, inFlight[len(inFlight)-1].GetIndex()+1)
+	}
+
+	return nil
+}
+
+// checkForceRemoveConflict returns ErrForceRemovePendingConfChange when an
+// entry adds or promotes nodeID.
+func checkForceRemoveConflict(entries []*raftpb.Entry, nodeID uint64) error {
+	for _, entry := range entries {
+		cc, ok, err := membership.UnmarshalConfChangeV2(entry)
+		if err != nil {
+			return fmt.Errorf("decoding raft log entry %d: %w", entry.GetIndex(), err)
+		}
+		if !ok {
+			continue
+		}
+		for _, change := range cc.GetChanges() {
+			if change.GetNodeId() != nodeID {
+				continue
+			}
+			if change.GetType() != raftpb.ConfChangeAddNode && change.GetType() != raftpb.ConfChangeAddLearnerNode {
+				continue
+			}
+
+			return fmt.Errorf(
+				"%w: %s of node %d at log index %d; force-remove the other unreachable voters so it can commit and apply, then retry",
+				ErrForceRemovePendingConfChange, change.GetType(), nodeID, entry.GetIndex(),
+			)
+		}
+	}
+
+	return nil
 }
 
 // checkAndPromoteLearners checks all learner nodes and promotes those that are
@@ -4045,7 +4486,7 @@ func (node *Node) checkAndPromoteLearners() error {
 				},
 			}
 
-			err = node.rawNode.ProposeConfChange(cc)
+			err = node.proposeConfChange(cc)
 			if err != nil {
 				node.logger.WithFields(map[string]any{
 					"node_id": id,
@@ -4118,7 +4559,7 @@ func registerInitialPeers(m *membership.Membership, cfg NodeConfig, includeSelf 
 		peers = append(peers, membership.InitialPeer{
 			NodeID: cfg.NodeID, RaftAddress: cfg.AdvertiseAddr,
 			ServiceAddress: cfg.ServiceAdvertiseAddr, InstanceID: cfg.InstanceID,
-			Capabilities: capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+			Capabilities: slices.Clone(cfg.AdvertisedCapabilities),
 		})
 	}
 

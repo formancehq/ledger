@@ -161,63 +161,16 @@ func (al *AttributeLoader[T]) Release(key attributes.U128) {
 
 // Loaders groups all attribute loaders by type.
 type Loaders struct {
-	Volumes           *AttributeLoader[*raftcmdpb.VolumePair]
-	References        *AttributeLoader[*commonpb.TransactionReferenceValue]
-	Ledgers           *AttributeLoader[*ledgerpb.LedgerInfo]
-	Boundaries        *AttributeLoader[*raftcmdpb.LedgerBoundaries]
-	SinkConfigs       *AttributeLoader[*ledgerpb.SinkConfig]
-	AccountMetadata   *AttributeLoader[*ledgerpb.MetadataValue]
-	NumscriptVersions *AttributeLoader[*commonpb.NumscriptVersionValue]
-	Transactions      *AttributeLoader[*commonpb.TransactionState]
-	NumscriptContents *AttributeLoader[*ledgerpb.NumscriptInfo]
-	PreparedQueries   *AttributeLoader[*ledgerpb.PreparedQuery]
-	LedgerMetadata    *AttributeLoader[*ledgerpb.MetadataValue]
-	Indexes           *AttributeLoader[*ledgerpb.Index]
-}
-
-// NewLoaders creates a new Loaders instance with all attribute loaders initialized.
-func NewLoaders() *Loaders {
-	return &Loaders{
-		Volumes:           NewAttributeLoader[*raftcmdpb.VolumePair](),
-		References:        NewAttributeLoader[*commonpb.TransactionReferenceValue](),
-		Ledgers:           NewAttributeLoader[*ledgerpb.LedgerInfo](),
-		Boundaries:        NewAttributeLoader[*raftcmdpb.LedgerBoundaries](),
-		SinkConfigs:       NewAttributeLoader[*ledgerpb.SinkConfig](),
-		AccountMetadata:   NewAttributeLoader[*ledgerpb.MetadataValue](),
-		NumscriptVersions: NewAttributeLoader[*commonpb.NumscriptVersionValue](),
-		Transactions:      NewAttributeLoader[*commonpb.TransactionState](),
-		NumscriptContents: NewAttributeLoader[*ledgerpb.NumscriptInfo](),
-		PreparedQueries:   NewAttributeLoader[*ledgerpb.PreparedQuery](),
-		LedgerMetadata:    NewAttributeLoader[*ledgerpb.MetadataValue](),
-		Indexes:           NewAttributeLoader[*ledgerpb.Index](),
-	}
-}
-
-// LoaderOps is the non-generic interface satisfied by every AttributeLoader[T].
-// It captures the Release operation needed by CleanupToken.
-type LoaderOps interface {
-	Release(attributes.U128)
-}
-
-// TrackedLoader pairs a loader with the keys that were loaded through it.
-type TrackedLoader struct {
-	Loader LoaderOps
-	Keys   []attributes.U128
-}
-
-// CleanupToken tracks which keys were loaded for each attribute type.
-// Used to clean up loaded entries after a command is applied. Tracked is
-// exposed so callers in other packages (notably plan.Builder) can
-// append entries directly; Release walks the slice in order.
-type CleanupToken struct {
-	Tracked []TrackedLoader
-}
-
-// Release cleans up all tracked keys from their respective loaders.
-func (t *CleanupToken) Release() {
-	for i := range t.Tracked {
-		for _, key := range t.Tracked[i].Keys {
-			t.Tracked[i].Loader.Release(key)
-		}
-	}
-}
+		Volumes:             NewAttributeLoader[*raftcmdpb.VolumePair](),
+		References:          NewAttributeLoader[*commonpb.TransactionReferenceValue](),
+		Ledgers:             NewAttributeLoader[*ledgerpb.LedgerInfo](),
+		Boundaries:          NewAttributeLoader[*raftcmdpb.LedgerBoundaries](),
+		SinkConfigs:         NewAttributeLoader[*ledgerpb.SinkConfig](),
+		AccountMetadata:     NewAttributeLoader[*ledgerpb.MetadataValue](),
+		NumscriptVersions:   NewAttributeLoader[*commonpb.NumscriptVersionValue](),
+		Transactions:        NewAttributeLoader[*commonpb.TransactionState](),
+		NumscriptContents:   NewAttributeLoader[*ledgerpb.NumscriptInfo](),
+		PreparedQueries:     NewAttributeLoader[*ledgerpb.PreparedQuery](),
+		LedgerMetadata:      NewAttributeLoader[*ledgerpb.MetadataValue](),
+		Indexes:             NewAttributeLoader[*ledgerpb.Index](),
+		AccountIncarnations: NewAttributeLoader[*commonpb.AccountIncarnation](),

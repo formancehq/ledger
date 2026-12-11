@@ -1507,6 +1507,8 @@ func (x *CheckStoreError) MarshalJSON() ([]byte, error) {
 				return "CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH"
 			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH:
 				return "CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH"
+			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH:
+				return "CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH"
 			default:
 				return int32(x.ErrorType)
 			}

@@ -501,6 +501,56 @@ func TestPRValidationRejectsCommittedWhitespaceInCleanWorktree(t *testing.T) {
 	require.Equal(t, 23, exitStatus)
 }
 
+func TestPRValidationRunsSelectedRaceTestWithoutCompgen(t *testing.T) {
+	t.Parallel()
+
+	repository := t.TempDir()
+	runGit(t, repository, "init")
+	runGit(t, repository, "-c", "user.name=Agent Check PR Test", "-c", "user.email=agent-check-pr@example.com", "commit", "--allow-empty", "-m", "base")
+	baseSHA := runGitOutput(t, repository, "rev-parse", "HEAD")
+	writeTestFile(t, repository, "internal/infra/cache/cache_test.go")
+
+	fixture := t.TempDir()
+	script, err := os.ReadFile(selectorPath(t))
+	require.NoError(t, err)
+	selector := filepath.Join(fixture, "agent-check-pr")
+	require.NoError(t, os.WriteFile(selector, script, 0o755)) // #nosec G703 -- The test copies the selector to its temporary directory.
+	// Stub the gates outside the test's scope and record the actual Go dispatch.
+	for _, name := range []string{"ai-bugfix-gate", "agent-check", "agent-just"} {
+		require.NoError(t, os.WriteFile(filepath.Join(fixture, name), []byte("exit 0\n"), 0o644))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(fixture, "agent-cache-contract"), []byte("managed_go_cache_valid() { return 0; }\nvalidation_tmpdir_valid() { return 0; }\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(fixture, "go"), []byte("#!/usr/bin/env bash\nprintf 'go %s\\n' \"$*\"\nexit 23\n"), 0o755))
+	cacheRoot, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	command := exec.Command("bash", "-c", `
+		enable -n compgen 2>/dev/null || true
+		if command -v compgen >/dev/null; then exit 24; fi
+		selector=$1
+		shift
+		source "$selector"
+	`, "_", selector)
+	command.Dir = repository
+	command.Env = testenv.Environment(
+		"AI_REVIEW_BASE_SHA="+baseSHA,
+		"VALIDATION_RUN_DIR="+fixture,
+		"LEDGER_AGENT_CHECK_IN_NIX=1",
+		"LEDGER_AI_CACHE_ROOT="+cacheRoot,
+		"GOMODCACHE="+filepath.Join(cacheRoot, "go-mod"),
+		"GOPATH="+filepath.Join(cacheRoot, "go-path"),
+		"XDG_CACHE_HOME="+filepath.Join(cacheRoot, "xdg"),
+		"GOLANGCI_LINT_CACHE="+filepath.Join(cacheRoot, "golangci-lint"),
+		"PATH="+fixture+string(os.PathListSeparator)+os.Getenv("PATH"),
+	)
+	output, err := command.CombinedOutput()
+	require.Contains(t, string(output), "go test -race ./internal/infra/cache -timeout 10m")
+	var exitError *exec.ExitError
+	require.ErrorAs(t, err, &exitError, "%s", output)
+	require.Equal(t, 23, exitError.ExitCode())
+	require.NotContains(t, string(output), "agent-check-pr: PASS")
+}
+
 func runSelectorList(t *testing.T, repository string, environment []string) (string, string) {
 	t.Helper()
 

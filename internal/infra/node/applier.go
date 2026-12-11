@@ -20,6 +20,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
@@ -82,6 +83,12 @@ type SnapshotMembership interface {
 // It runs as a dedicated goroutine, decoupling WAL writes (processReadies)
 // from FSM application so they can overlap across consecutive Ready cycles.
 type Applier struct {
+	// replayedAdditions holds the nodes that an AddNode or AddLearnerNode
+	// in the committed WAL entries replayed at startup registered. NewNode
+	// reads it after recoverAndReplay to tell a replayed addition from a
+	// replayed refresh of a removed node.
+	replayedAdditions map[uint64]struct{}
+
 	fsm                     *state.Machine
 	recovery                *state.Recovery
 	synchronizer            *state.Synchronizer
@@ -2044,6 +2051,22 @@ func (a *Applier) replayWAL(ctx context.Context, afterIndex uint64) error {
 
 	if len(entries) == 0 {
 		return nil
+	}
+
+	a.replayedAdditions = make(map[uint64]struct{})
+	for _, entry := range entries {
+		cc, ok, err := membership.UnmarshalConfChangeV2(entry)
+		if err != nil {
+			return fmt.Errorf("decoding replayed raft log entry %d: %w", entry.GetIndex(), err)
+		}
+		if !ok {
+			continue
+		}
+		for _, change := range cc.GetChanges() {
+			if change.GetType() == raftpb.ConfChangeAddNode || change.GetType() == raftpb.ConfChangeAddLearnerNode {
+				a.replayedAdditions[change.GetNodeId()] = struct{}{}
+			}
+		}
 	}
 
 	replayStart := time.Now()

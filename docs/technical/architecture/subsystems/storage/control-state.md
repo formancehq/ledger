@@ -118,8 +118,8 @@ A submitted proposal's outcome is never retried by this path.
 
 ## Durability and migration
 
-The current binary requires storage schema 4 for its algorithm-bound signing
-rows and signed audit hash preimage. On an existing store, boot checks the
+The current binary requires storage schema 4 for account incarnations,
+algorithm-bound signing rows, and the signed audit hash preimage. On an existing store, boot checks the
 persisted schema before changing configuration or recovering state. Versions
 0–3 fail closed without a migration. A fresh store writes the schema-4 anchor
 and initial control state in one batch, then synchronizes the WAL before

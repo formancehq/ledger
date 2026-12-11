@@ -105,6 +105,12 @@ Idempotency coverage uses its documented dedicated channel rather than an
 attribute slot. Non-cache committed state can have another scoped contract; do
 not force it into this matrix, but verify that its access remains deterministic.
 
+Incarnation validation derives the affected accounts from the staged write
+set after transient-volume validation. An empty set of incarnation
+declarations must still reject a proposal with account writes when those
+writes require incarnation coverage. Compare this case with a fully covered
+proposal and verify that rejection leaves no business effects or audit entry.
+
 ### Declarations derived from a read, not from the request
 
 Step 1 is correct by construction only when the producer declares keys it can

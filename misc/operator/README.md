@@ -4,9 +4,9 @@ Kubernetes operator for deploying and managing high-availability [Formance Ledge
 
 The embedded operator requires a complete StatefulSet stop when an image
 upgrade crosses one of its listed release boundaries (`mandatoryStopVersions`).
-The signing schema-4 boundary is different: RC.7 requires a fresh cluster, so
-the controller rejects an RC.6-to-RC.7 image update on an existing StatefulSet
-before changing resources. See the [schema-4 boundary](../../docs/ops/upgrades.md#signing-schema-4-boundary-next-rc).
+RC.7 requires a fresh cluster for account incarnations, signing, and backup. The
+controller rejects an image update from an earlier RC to schema 4 before
+changing resources. See the [schema-4 boundary](../../docs/ops/upgrades.md#signing-schema-4-boundary-next-rc).
 The [server upgrade guide](../../docs/ops/upgrades.md#release-requirement-from-v300-rc1)
 lists each boundary and why it needs a stop. At such a boundary the operator
 uses the drain barrier to stop writes and wait for durable replication,
@@ -17,11 +17,6 @@ for preflight, recovery and rollback limits. Other adjacent data-preserving RC
 upgrades roll. The same guide names the transitions that also need a maintenance
 barrier.
 
-If RC.7 uses the [fresh-storage cutover](../../docs/ops/upgrades.md#one-time-compatibility-break-in-rc7),
-stop the RC.6 cluster and start RC.7 on fresh volumes through that procedure.
-Before release, verify that an ordinary image upgrade cannot start RC.7 on
-the retained RC.6 volumes.
-
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
 and existing server flags. Activation is automatic after all members advertise
@@ -30,9 +25,8 @@ closes when a volume's schema migration commits, not when a capability activates
 
 RC.6 to RC.7 also crosses a mandatory stop boundary for checkpoint-based
 Numscript input validation: no RC.6 voter may coexist with an RC.7 voter.
-The signing schema-4 change makes the selected RC.7 procedure a fresh-storage
-cutover, not a stopped restart on the existing data and WAL volumes. Retain
-those RC.6 volumes only for rollback.
+The RC.7 procedure starts the new cluster on fresh data and WAL volumes.
+Retain the RC.6 volumes for rollback.
 
 ## Overview
 
@@ -71,8 +65,26 @@ The operator first updates the StatefulSet template while retaining the current
 replica count, then transfers leadership to node 1 (pod-0). Pod health selects
 only the removal mode: crashed or missing Pods use the existing force-removal
 path first. Other Pods, including Pending or running Pods without a crash
-indicator, use normal consensus removal in descending ordinal order. Before
-**each** removal it queries structured
+indicator, use normal consensus removal in descending ordinal order.
+
+When pod-0 runs `v3.0.0-rc.7` or later, or any image that is not a published
+release tag (a development build, an opaque tag or a digest), the operator
+calls `remove-node` for every removed ordinal and relies only on its result. The server succeeds when
+the node is absent and no unapplied configuration change would add it, and
+fails with `FailedPrecondition` while one would, for example a learner addition
+waiting for the quorum that the crashed voters hold. Crashed nodes whose
+removal fails are retried once after the other crashed nodes are removed; any
+remaining failure keeps replicas and PVCs and requeues. A status read alone
+could report such a node absent and let its addition commit after its Pod is
+deleted. The operator returns an error, and retries on the next reconcile,
+when it cannot read pod-0 to select the mode. Neither mode fences a Pending
+Pod that first joins after its removal is verified and before the replica
+count is reduced. A development build that predates this verification fails
+the removal of an absent node, so its scale-down keeps replicas and PVCs until
+pod-0 runs a newer image.
+
+With a pod-0 image tagged with a published release older than `v3.0.0-rc.7`,
+before **each** removal the operator queries structured
 `ledgerctl cluster status --json` and requires a leader response. Force removal
 uses `--node-id 1` to read the retained leader's local membership without a
 quorum-backed route. An already-absent node is not removed again. A present node
