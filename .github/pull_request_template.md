@@ -43,7 +43,7 @@ For significant decisions, state what observable evidence proves the requirement
 
 ## Architecture / behavior impact
 
-<!-- N/A if none. Otherwise call out persisted state, FSM/Raft, API, storage, compatibility, or operational impact. -->
+<!-- N/A if none. Otherwise call out persisted state, FSM/Raft, API, storage, compatibility, or operational impact. Name the source updated for each changed contract and explain any separate migration or recovery guidance. For an existing docs correction, cite the affected revision and evidence of the behavior already present. See docs/technical/contributing/documentation.md. -->
 
 N/A
 

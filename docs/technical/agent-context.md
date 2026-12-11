@@ -12,7 +12,7 @@ Use documentation according to this order:
 4. `docs/sales/**` — product-facing material; useful for product context, **not** an engineering specification.
 5. `docs/drafts/**` — experimental/future designs; **non-authoritative unless the task explicitly targets that RFC/design**.
 
-When current code and authoritative documentation disagree, stop treating the documentation as proof of behavior. Inspect the implementation and flag the documentation drift as part of the task.
+When current code and authoritative documentation disagree, inspect the implementation and apply the [documentation repair procedure](contributing/documentation.md#repair-existing-drift).
 
 `docs/technical/agent-reference-legacy.md` is a temporary snapshot of the former monolithic `AGENTS.md`. It exists to preserve details during the context refactor. It is not required reading and must not override current subsystem documentation.
 
@@ -32,17 +32,17 @@ When current code and authoritative documentation disagree, stop treating the do
 | `internal/storage/readstore/**`, `internal/application/indexbuilder/**` | `docs/technical/architecture/subsystems/indexer/`, `docs/technical/architecture/subsystems/read-path/` |
 | `internal/storage/usagestore/**` | relevant usage-builder/subsystem docs plus `docs/technical/architecture/audit-vs-technical-state.md` when integrity/rebuild semantics change |
 | `internal/application/ctrl/**`, `internal/query/**` | `docs/technical/architecture/subsystems/read-path/` |
-| `internal/adapter/grpc/**` | `docs/technical/architecture/subsystems/api/`, `docs/technical/contributing/api-comparison.md` |
-| `internal/adapter/apierr/**`, `internal/adapter/grpcerr/**` | `docs/technical/architecture/subsystems/api/http-api.md` (the error boundary contract, the two classification axes, and the reason/wire-code mismatch policy), `docs/technical/contributing/api-comparison.md` |
+| `internal/adapter/grpc/**` | `docs/technical/architecture/subsystems/api/` and [API documentation ownership](#api-changes) |
+| `internal/adapter/apierr/**`, `internal/adapter/grpcerr/**` | `docs/technical/architecture/subsystems/api/http-api.md` (the error boundary contract, the two classification axes, and the reason/wire-code mismatch policy) |
 | Snapshot transfer (`internal/adapter/grpc/file_streaming.go`, `internal/adapter/grpc/server_snapshot.go`, `internal/application/ctrl/file_fetcher.go`, `internal/application/ctrl/file_receiver.go`, `internal/application/ctrl/snapshot_fetcher.go`) | `docs/technical/architecture/subsystems/storage/follower-sync.md`, `docs/technical/contributing/testing.md`; also read `docs/technical/architecture/subsystems/api/auth.md` when changing the RPC trust boundary |
-| `internal/adapter/http/**`, `openapi.yml` | `docs/technical/architecture/subsystems/api/`, `docs/technical/contributing/api-comparison.md` |
+| `internal/adapter/http/**`, `openapi.yml` | `docs/technical/architecture/subsystems/api/` and [API documentation ownership](#api-changes) |
 | `internal/infra/node/**`, `internal/infra/transport/**`, `internal/infra/membership/**` | `docs/technical/architecture/subsystems/consensus/` |
 | `internal/infra/capabilities/**`, adding a `CapabilityID` | `docs/technical/architecture/subsystems/consensus/capabilities.md`; allocate a new ID by its [Allocating an ID](architecture/subsystems/consensus/capabilities.md#allocating-an-id) rule |
 | `internal/infra/backup/**`, `internal/application/backup/**` | `docs/technical/architecture/subsystems/backup/`, `docs/ops/backup-restore.md` |
 | `internal/application/events/**`, `internal/application/mirror/**` | `docs/technical/architecture/subsystems/events-mirror/` |
 | Numscript runtime/library | `docs/technical/architecture/subsystems/scripting/`, `docs/technical/contributing/numscript.md` |
 | `misc/proto/**`, generated protobuf code | `docs/technical/contributing/protobuf.md` |
-| `cmd/ledgerctl/**` | `docs/ops/cli.md`, `docs/technical/contributing/conventions.md` |
+| `cmd/ledgerctl/**` | [CLI documentation ownership](#cli-changes), `docs/technical/contributing/conventions.md` |
 | `internal/bootstrap/**` | `docs/technical/architecture/overview.md`, relevant subsystem docs, and `docs/ops/deployment.md` for persisted/config behavior |
 | tests only | `docs/technical/contributing/testing.md` plus the subsystem documentation for the behavior under test |
 | contributor/build tooling | `docs/technical/contributing/getting-started.md`, `docs/technical/contributing/development.md`, `docs/technical/contributing/conventions.md`, `docs/technical/contributing/local-validation.md` as relevant |
@@ -182,14 +182,13 @@ Load the subsystem documentation for the behavior changed by the PR, but do not 
 
 ### API changes
 
-Read the API subsystem docs and update the compatibility/spec material required by `AGENTS.md`:
-
-- `docs/technical/contributing/api-comparison.md`
-- `openapi.yml` for HTTP surface changes
+Read the API subsystem docs and apply the HTTP, gRPC, and migration rows in the
+[documentation ownership table](contributing/documentation.md#choose-the-owning-source).
 
 ### CLI changes
 
-Read `docs/ops/cli.md` and keep it synchronized with flags/commands/behavior.
+Read the relevant part of `docs/ops/cli.md` and apply the CLI rows in the
+[documentation ownership table](contributing/documentation.md#choose-the-owning-source).
 
 ### Protocol Buffers
 

@@ -2,6 +2,10 @@
 
 `ledgerctl` is the command-line client for interacting with Ledger v3 servers via gRPC.
 
+Run `ledgerctl <command> --help` for syntax, aliases, flags, and defaults in your
+installed version. The [prepared query guide](#queries) uses that help as its
+flag reference and documents examples and behavior here.
+
 The separate [`kubectl ledger` plugin](../../misc/operator/README.md#kubectl-plugin)
 manages Kubernetes Cluster resources. When `kubectl ledger create` omits
 `--set image.tag`, the Cluster inherits the Ledger image tag configured on its
@@ -218,7 +222,7 @@ ledgerctl ledgers list
 
 Every `ledgerctl` invocation is instrumented with OpenTelemetry. Each command opens a root span named after the command path (e.g. `ledgerctl transactions get`), and every gRPC call to the server is recorded as a child span. The W3C `traceparent` header is always propagated to the server, so the server-side spans join the same trace — this happens regardless of whether spans are exported, giving a single connected trace per invocation.
 
-Tracing is configured through the standard [OpenTelemetry SDK environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), with the ledger server's go-libs variables as a fallback inside a ledger pod (see below). There are no `ledgerctl`-specific flags. Spans are only **exported** to a backend when an OTLP endpoint is configured; without one, the CLI never attempts a connection, so default usage is unaffected.
+Tracing uses the standard [OpenTelemetry SDK environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/) and can fall back to the Ledger server's tracing settings inside a pod. By default, `ledgerctl` exports spans only when an endpoint is configured.
 
 | Environment variable | Default | Description |
 |----------------------|---------|-------------|
@@ -226,7 +230,7 @@ Tracing is configured through the standard [OpenTelemetry SDK environment variab
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` | Transport: `grpc` or `http/protobuf`. `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` takes precedence for traces. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | | Extra headers sent to the collector (e.g. auth tokens). |
 | `OTEL_EXPORTER_OTLP_INSECURE` | `false` | Disable TLS for the OTLP connection. |
-| `OTEL_TRACES_EXPORTER` | | Set to `otlp` to force export, or `none` to disable. Only `otlp` and `none` are supported. |
+| `OTEL_TRACES_EXPORTER` | | Set to `otlp` to enable export even without a configured endpoint, in which case the SDK default applies. Set to `none` to disable export. Pod fallback settings still apply. |
 | `OTEL_SERVICE_NAME` | `ledgerctl` | Service name reported on spans. |
 | `OTEL_RESOURCE_ATTRIBUTES` | | Extra resource attributes (e.g. `deployment.environment=prod`). |
 | `OTEL_SDK_DISABLED` | `false` | Set to `true` to disable tracing entirely (no spans, no propagation). |
@@ -342,7 +346,7 @@ neither `--page-size` nor `--cursor` is set:
 | Group | Commands | Default behaviour |
 |---|---|---|
 | Interactive page walk | `accounts list`, `transactions list` | Prompt between pages on terminal stdin. On non-terminal stdin, print the first page and cursor hints, then stop. Use `--all` to fetch every page in scripts. |
-| Drain-by-default | `ledgers list`, `numscripts list`, `queries list`, `signing keys list` | Follow the trailer chain to the end and print every page in one shot. Set `--page-size` or `--cursor` to request a single page and print its cursor hints. |
+| Drain-by-default | `ledgers list`, `numscripts list`, `signing keys list` | Follow the trailer chain to the end and print every page in one shot. Set `--page-size` or `--cursor` to request a single page and print its cursor hints. |
 | Single-page-only | `audit list`, `logs list` | Always print one page and its page hints, even with no flags set. Resume with `--cursor <token>`. These resources commonly hold tens of thousands of rows; defaulting to a single page avoids accidentally streaming the whole history. |
 
 All groups expose `--page-size` and `--cursor`; the flagless behavior differs.
@@ -3776,7 +3780,8 @@ cat transfer.num | ledgerctl numscripts save transfer --ledger myledger --versio
 
 Manage prepared queries — named, parameterized query templates stored in the primary store.
 
-**Aliases:** `query`, `pq`
+Run `ledgerctl queries --help` for subcommands or `ledgerctl queries <command> --help`
+for aliases, flags, and defaults in your installed build.
 
 #### queries create
 
@@ -3786,17 +3791,9 @@ Create a named prepared query for a ledger.
 ledgerctl queries create <name> --ledger <ledger-name> [flags]
 ```
 
-**Flags:**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--target` | `accounts` | Query target: `accounts`, `transactions`, or `logs` |
-| `--filter` | | Filter expression: the textual grammar or the structured JSON `QueryFilter` DSL (same dual-format input as the list commands). See [Filter fields by target](#filter-fields-by-target) |
-| `--timeout` | `10s` | Request timeout |
-
 **Behavior:**
-- Submits a `create_prepared_query` action through `BucketService.Apply`, so the batch honours `--signing-key` like any other write
+- Supports `--signing-key` like other write commands
+- Accepts textual and structured JSON filters. See [Filter fields by target](#filter-fields-by-target)
 - Omitting `--filter` creates a query that matches every entity in its target. A `--filter` that is set but empty or whitespace-only is refused, like `queries update`
 - Parameter names (`$name`, or `{"$param": "name"}` in JSON) must match `[a-zA-Z_][a-zA-Z0-9_]*`; filter keywords such as `$address` are accepted
 
@@ -3823,8 +3820,6 @@ ledgerctl queries create by-tier --ledger my-ledger --target accounts --filter "
 
 List all prepared queries for a ledger.
 
-**Aliases:** `ls`, `l`
-
 ```bash
 ledgerctl queries list --ledger <ledger-name> [flags]
 ```
@@ -3849,8 +3844,6 @@ ledgerctl queries update <name> --ledger <ledger-name> --target <target> [--filt
 
 Delete a prepared query.
 
-**Aliases:** `rm`
-
 ```bash
 ledgerctl queries delete <name> --ledger <ledger-name> [flags]
 ```
@@ -3859,29 +3852,15 @@ ledgerctl queries delete <name> --ledger <ledger-name> [flags]
 
 Execute a prepared query and display results.
 
-**Aliases:** `exec`, `run`
-
 ```bash
 ledgerctl queries execute <name> --ledger <ledger-name> [flags]
 ```
-
-**Flags:**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--param` | | Query parameter as `key=value` (repeatable) |
-| `--page-size` | `10` | Number of results per page |
-| `--mode` | `list` | Query mode: `list` or `aggregate` |
-| `--reverse` | `false` | List results in descending order. Rejected in `aggregate` mode |
-| `--all` | `false` | Fetch every page and print all results at once, without the interactive prompt. List mode only |
-| `--analyze` | `false` | Display the query profile: server-side phase timing (prepare/execute/barrier/deliver) plus iterator stats |
-| `--timeout` | `10s` | Request timeout, applied to each page request |
 
 **Behavior:**
 - List results for accounts, transactions, and logs appear in the selected human, JSON, or YAML output format
 - In list mode without `--all`, the CLI prints one page and asks before it loads the next one. With `--json` or `--yaml`, it prints only the first page
 - With `--all`, the CLI sends one request per page of `--page-size` results. It follows the response cursor until the server reports no more results, then prints every result in one table or one JSON/YAML array
+- `--timeout` applies to each page request
 - With `--all --analyze`, the profile shown is the profile of the last page request
 
 **Examples:**

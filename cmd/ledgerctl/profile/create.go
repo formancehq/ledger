@@ -29,7 +29,7 @@ Use --use to activate it immediately even when other profiles already exist.`,
 	cmd.Flags().String("tls-server-name", "", "Hostname to verify against the server certificate SANs, overriding the --server host")
 	cmd.Flags().String("signing-key", "", "Path to Ed25519 private key file for request signing")
 	cmd.Flags().String("signing-key-id", "", "Key ID for request signatures")
-	cmd.Flags().String("response-verify-key", "", "Path to Ed25519 seed file for verifying server response signatures")
+	cmd.Flags().String("response-verify-key", "", "Path to Ed25519 public key file for verifying server response signatures")
 	cmd.Flags().Bool("use", false, "Set this profile as the active profile")
 	_ = cmd.MarkFlagRequired("server")
 

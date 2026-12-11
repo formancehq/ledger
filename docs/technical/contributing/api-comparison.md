@@ -1,12 +1,13 @@
 # API Comparison: ledger vs github.com/formancehq/ledger
 
-This document compares the POC's API with the original Formance ledger API and documents missing features.
+This document tracks API differences and migration steps from Ledger v2 to v3.
+For the current API, use the [HTTP contract](../architecture/subsystems/api/http-api.md),
+[OpenAPI](../../../openapi.yml), and the [gRPC contract](../architecture/subsystems/api/grpc-api.md).
 
-> **URL prefix.** All business endpoints in this POC are served under the
+> **URL prefix.** All v3 business endpoints are served under the
 > `/v3` prefix (e.g. `POST /v3/{ledgerName}/transactions`). Ops endpoints
 > (`/health`, `/livez`, `/readyz`, `/clusterz`, `/_info`, `/debug/pprof`) are
-> intentionally unversioned. The original ledger's `/v2` is **not** preserved
-> by this POC — there is no compatibility shim.
+> intentionally unversioned. Ledger v3 does not serve the original `/v2` API.
 
 Every `/v3` operation rejects unknown query parameter names with HTTP 400
 `INVALID_REQUEST` before execution. The removed account `prefix` and transaction
@@ -1690,7 +1691,7 @@ is not a valid position for the endpoint, is `InvalidArgument` over gRPC and
 
 | Surface | Request | Response |
 |---------|---------|----------|
-| HTTP lists: `GET /v3/` (ledgers), `/v3/{ledgerName}/accounts`, `/transactions`, `/logs`, `/numscripts`, `/v3/_/audit-entries`, `/v3/_/signing-keys` | `pageSize` (default 100, clamped to 1000), `cursor`, `reverse=true` | `{"data": [...], "next": "<token>", "previous": "<token>", "hasMore": <bool>}`; `next` and `previous` omitted when there is no such page, `hasMore` set iff `next` is |
+| [HTTP paged lists](../architecture/subsystems/api/http-api.md#paged-list) | See the HTTP contract for supported routes, parameters, and limits | Pass `next` or `previous` back as `cursor` |
 | gRPC paged list RPCs: `ListLedgers`, `ListAccounts`, `ListTransactions`, `ListLogs`, `ListNumscripts`, `ListAuditEntries`, `ListSigningKeys` | `ListOptions.page_size`, `cursor`, `reverse` | `x-next-cursor` and `x-previous-cursor` trailers |
 | Prepared-query execution (`LIST` mode), both transports | `pageSize` (zero/absent defaults to 100, clamped to 1000), `cursor`, `reverse`; a supplied HTTP `pageSize` query parameter overrides the body, including empty/zero | `cursor.pageSize` reports the effective size; `cursor.next`, `cursor.previous`, `cursor.hasMore` |
 | Index inspection (`distinctValues` / `facets`), both transports | `pageSize`, `cursor` | `nextCursor` / `previousCursor` (gRPC `next_cursor` / `previous_cursor`), `hasMore` |
