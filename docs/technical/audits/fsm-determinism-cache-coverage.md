@@ -26,6 +26,10 @@ from the audit chain.
 
 ## Equivalence oracle
 
+Binding the wire oracle requires both the private state schemas in
+`misc/proto/internal_state.proto` and the shared message readers and marshalers
+in `pkg/proto/v3/ledgerpb`.
+
 Evaluate one transition as a tuple:
 
 ```text

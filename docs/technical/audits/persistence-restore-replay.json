@@ -25,6 +25,7 @@
     "misc/proto/restore.proto",
     "misc/proto/raft_cmd.proto",
     "misc/proto/common.proto",
+    "misc/proto/internal_state.proto",
     "misc/proto/signature.proto",
     "tests/antithesis/**",
     "tests/oracle/**",

@@ -83,6 +83,9 @@ root cause across multiple affected passes or callers.
 
 ## Production source map
 
+Read public audit and signature message codecs in `pkg/proto/v3/ledgerpb`
+when tracing the bytes passed to integrity checks.
+
 | Boundary | Sources and required evidence |
 | --- | --- |
 | Pass selection and verdict | `internal/application/check/checker.go`: trace `Check`, every comparison and early exit. Inventory current calls, not a frozen count from the documentation table. `Check` returns execution errors and emits corruption through its callback; progress and a nil return are not alone a healthy verdict. |

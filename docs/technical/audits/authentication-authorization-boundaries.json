@@ -15,6 +15,8 @@
     "internal/proto/servicepb/**",
     "internal/proto/clusterpb/**",
     "internal/proto/commonpb/**",
+    "pkg/proto/v3/ledgerpb/*_rpc_auth_policy.pb.go",
+    "pkg/client/v3/grpc/protocol.go",
     "internal/proto/restorepb/**",
     "internal/proto/rafttransportpb/**",
     "internal/proto/snapshotpb/**",

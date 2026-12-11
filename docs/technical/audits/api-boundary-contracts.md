@@ -226,6 +226,10 @@ helper-only probe cannot prove routed SDK preservation.
 
 ## Protobuf tooling at the API boundary
 
+Trace shared message codecs under `pkg/proto/v3` and public transport under
+`pkg/client/v3/grpc`. The E2E client harness connects to the in-process Ledger
+server using the public stubs and compiled protocol option.
+
 The scope includes `tools/protoc-gen-reader/**`,
 `tools/protoc-gen-queryfilter-validity/**` and `tools/buf-plugin-ledger/**`,
 including their module inputs and fixtures. `misc/proto/buf.yaml`,

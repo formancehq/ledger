@@ -29,6 +29,7 @@
     "misc/proto/signature.proto",
     "internal/proto/auditpb/**",
     "internal/proto/servicepb/**",
+    "pkg/proto/v3/ledgerpb/**",
     "tests/e2e/business/**",
     "tests/e2e/cluster/**",
     "internal/query/query_checkpoint.go",

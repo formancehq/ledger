@@ -10,7 +10,7 @@
     "internal/application/indexbuilder/**",
     "tools/protoc-gen-ledger-log-category/**",
     "misc/proto/common.proto",
-    "internal/proto/commonpb/common_ledger_log_category*.go",
+    "pkg/proto/v3/ledgerpb/common_ledger_log_category*.go",
     "internal/application/auditindexer/**",
     "internal/application/usagebuilder/**",
     "internal/infra/node/read_index.go",

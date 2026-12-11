@@ -16,6 +16,8 @@
     "internal/pkg/vtmarshal/**",
     "misc/proto/raft_cmd.proto",
     "misc/proto/common.proto",
+    "misc/proto/internal_state.proto",
+    "pkg/proto/v3/ledgerpb/**",
     "tests/oracle/**",
     "tests/e2e/cluster/**",
     "tests/antithesis/**",
@@ -28,7 +30,7 @@
     "internal/proto/commonpb/**",
     "internal/proto/raftcmdpb/**",
     "internal/proto/auditpb/**",
-    "internal/proto/servicepb/bucket_skippable.pb.go",
+    "pkg/proto/v3/ledgerpb/bucket_skippable.pb.go",
     "misc/proto/bucket.proto",
     "internal/proto/**/*reader*.go",
     "internal/domain/accounttype/**"
