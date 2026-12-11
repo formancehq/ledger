@@ -28,10 +28,15 @@ func (e *ErrClusterPolicyRevisionConflict) PublicFailureFacts() FailureFacts {
 }
 
 func (e *ErrExecutionPlanTooLarge) PublicFailureFacts() FailureFacts {
-	return NewFailureFacts(ErrReasonExecutionPlanTooLarge, ErrReasonExecutionPlanTooLarge, map[string]string{
-		"size":  strconv.FormatUint(uint64(e.Size), 10),  // #nosec G115 -- Size and limit are nonnegative byte counts in this error.
-		"limit": strconv.FormatUint(uint64(e.Limit), 10), // #nosec G115 -- Size and limit are nonnegative byte counts in this error.
-	})
+	facts := map[string]string{
+		"size":  strconv.Itoa(e.Size),
+		"limit": strconv.Itoa(e.Limit),
+	}
+	if e.Unit != "" {
+		facts["unit"] = e.Unit
+	}
+
+	return NewFailureFacts(ErrReasonExecutionPlanTooLarge, ErrReasonExecutionPlanTooLarge, facts)
 }
 
 // Technical errors can retain useful public context without acquiring a

@@ -257,13 +257,6 @@ func TestAuditOrderType(t *testing.T) {
 			want: "delete_query_checkpoint_schedule",
 		},
 		{
-			name: "set cluster policy",
-			order: &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{
-				SystemScoped: &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_SetClusterPolicy{}},
-			}},
-			want: "set_cluster_policy",
-		},
-		{
 			name:  "nil order",
 			order: nil,
 			want:  "unknown",

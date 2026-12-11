@@ -22,6 +22,15 @@ func TestConfigureSASL_Empty(t *testing.T) {
 	err := configureSASL(saramaCfg, KafkaSinkConfig{SASLMechanism: ""})
 	require.NoError(t, err)
 	require.False(t, saramaCfg.Net.SASL.Enable)
+	require.Equal(t, 1<<20, saramaCfg.Producer.MaxMessageBytes)
+}
+
+func TestNewKafkaProducerConfig_MaxMessageBytes(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := newKafkaProducerConfig(KafkaSinkConfig{MaxMessageBytes: 4 << 20})
+	require.NoError(t, err)
+	require.Equal(t, 4<<20, cfg.Producer.MaxMessageBytes)
 }
 
 func TestConfigureSASL_Plain(t *testing.T) {
@@ -192,7 +201,7 @@ func TestKafkaSinkPublishSanitizesDeliveryError(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, sink.Close()) })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	err := sink.Publish(ctx, []*eventspb.Event{{LogSequence: 42}})
+	err := sink.Publish(ctx, testAuditEvents(&eventspb.Event{LogSequence: 42}))
 	require.Error(t, err)
 	require.NoError(t, ctx.Err(), "test must observe the producer failure, not a timeout")
 	var failures sarama.ProducerErrors

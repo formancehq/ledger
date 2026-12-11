@@ -100,7 +100,7 @@ func (w *Worker) Run(ctx context.Context) {
 }
 
 func assignedRemoteJob(job *raftcmdpb.BackupJob, nodeID uint64) bool {
-	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL || !job.GetRemoteExecution() || job.GetExecutorNodeId() != nodeID {
+	if !job.GetRemoteExecution() || job.GetExecutorNodeId() != nodeID {
 		return false
 	}
 

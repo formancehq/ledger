@@ -26,7 +26,6 @@ spec:
     memTableSize: 32Mi
     cacheSize: 64Mi
     targetFileSize: 32Mi
-    maxCheckpoints: 2
 
   # Bloom filters: reduced from defaults (100M) — antithesis is not a large-scale workload.
   bloom:
@@ -49,6 +48,10 @@ spec:
       memory: 512Mi
     limits:
       memory: 2Gi
+
+  experimental:
+    - storeCheck
+    - bloom
 
   # Extra env vars not yet in the CRD spec.
   extraEnv:

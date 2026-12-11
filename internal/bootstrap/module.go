@@ -34,7 +34,6 @@ import (
 	grpcadp "github.com/formancehq/ledger/v3/internal/adapter/grpc"
 	httpcompat "github.com/formancehq/ledger/v3/internal/adapter/http"
 	"github.com/formancehq/ledger/v3/internal/application/admission"
-	"github.com/formancehq/ledger/v3/internal/application/auditindexer"
 	backupapp "github.com/formancehq/ledger/v3/internal/application/backup"
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/application/events"
@@ -85,10 +84,6 @@ import (
 // It is used to decide whether a joining node needs to register as a learner.
 type walFreshStart bool
 
-func publishCapabilityGate(membership *raftmembership.Membership, policy *commonpb.ClusterPolicy) error {
-	return membership.SetCapabilityGate(capabilities.MembershipRequiredIDs(policy))
-}
-
 // nodeProvideResult groups the outputs of the Node provider so we can also
 // expose the WAL-fresh-start indicator through the fx dependency graph.
 type nodeProvideResult struct {
@@ -118,43 +113,13 @@ func newClusterPolicyReconciler(admission ctrl.Admission, store *dal.Store, buil
 		if !raftNode.IsLeader() {
 			return
 		}
-		if policy, err := query.ReadClusterPolicy(store); err == nil {
-			if err := raftNode.SetCapabilityGate(capabilities.MembershipRequiredIDs(policy)); err != nil {
-				logger.WithFields(map[string]any{"error": err}).Errorf("Invalid capability gate in committed cluster policy")
-
-				return
-			}
-		}
 		if err := proposeAuditKeyIfNeeded(ctx, raftNode, builder, store); err != nil {
 			logger.WithFields(map[string]any{"error": err}).Errorf("Audit key initialization failed; will retry")
 
 			return
 		}
 		reconcileClusterPolicy(ctx, admission, store, cfg, raftNode.IsLeader, logger)
-		proposeClusterConfigIfNeeded(ctx, raftNode, builder, store, cfg, logger)
 	}, clusterPolicyReconcileInterval)
-}
-
-func newCapabilityActivationReconciler(admission *admission.Admission, store *dal.Store, raftNode *node.Node, logger logging.Logger) *capabilityActivationReconciler {
-	return &capabilityActivationReconciler{reconciler.New(func(ctx context.Context) {
-		ctx = internalauth.WithSystemActor(ctx, commands.ComponentClusterPolicy)
-		if !raftNode.IsLeader() {
-			return
-		}
-		// A refresh needs quorum and holds confChangeMu while retrying. Bound
-		// this background attempt so force-removal can acquire the same lock
-		// after quorum is lost; the reconciler retries on its next tick.
-		refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		if err := raftNode.RefreshSelfMembership(refreshCtx, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
-			logger.WithFields(map[string]any{"error": err}).Errorf("Capability evidence refresh failed; activation will retry")
-
-			return
-		}
-		if err := activateReadyCapabilities(ctx, admission.AdmitCapabilityTransition, store, raftNode.IsLeader, raftNode.CapabilityMembers, capabilities.SupportedIDs()); err != nil {
-			logger.WithFields(map[string]any{"error": err}).Errorf("Capability activation failed; will retry from committed policy")
-		}
-	}, clusterPolicyReconcileInterval)}
 }
 
 func Module() fx.Option {
@@ -274,21 +239,15 @@ func Module() fx.Option {
 			// — applier, node, background workers — observes the FSM at its
 			// recovered state. NewMachine deliberately skips this step so it does
 			// not perform any Pebble read itself.
-			func(machine *state.Machine, store *dal.Store, membership *raftmembership.Membership) (*state.Recovery, error) {
-				recovery := state.NewRecovery(machine, store, state.WithStateRecovered(func(recovered *state.FSMState) error {
-					if err := capabilities.ValidateSupportedActive(recovered.ClusterPolicy, capabilities.SupportedIDs()); err != nil {
-						return err
-					}
-
-					return publishCapabilityGate(membership, recovered.ClusterPolicy)
-				}))
+			func(machine *state.Machine, store *dal.Store) (*state.Recovery, error) {
+				recovery := state.NewRecovery(machine, store)
 				if err := recovery.RecoverState(); err != nil {
 					return nil, fmt.Errorf("recovering FSM state at boot: %w", err)
 				}
 
 				return recovery, nil
 			},
-			// Synchronizer owns the IncomingRestoreFactory (prepare/activate/restore
+			// Synchronizer owns the IncomingRestoreFactory (prepare/install/cleanup
 			// sequence) and coordinates follower-sync from a leader checkpoint.
 			func(machine *state.Machine, recovery *state.Recovery, store *dal.Store) *state.Synchronizer {
 				return state.NewSynchronizer(machine, recovery, dal.NewIncomingRestoreFactory(store))
@@ -308,11 +267,11 @@ func Module() fx.Option {
 				appCfg Config,
 				logger logging.Logger,
 			) (*raftmembership.Membership, error) {
-				policyProvider := func() (*commonpb.ClusterPolicy, error) {
-					return query.ReadClusterPolicy(durableStore)
+				policyProvider := func() (*commonpb.CapabilityState, error) {
+					return query.ReadCapabilityState(durableStore)
 				}
 
-				return raftmembership.NewMembershipWithServicePort(peerStore, defaultTransport, servicePool, cfg.NodeID, cfg.AdvertiseAddr, appCfg.PeerServiceAdvertiseAddr(), appCfg.PeerGRPCPort(), cfg.InstanceID, logger, policyProvider)
+				return raftmembership.NewMembership(peerStore, defaultTransport, servicePool, cfg.NodeID, cfg.AdvertiseAddr, appCfg.PeerServiceAdvertiseAddr(), cfg.InstanceID, logger, policyProvider)
 			}, fx.ParamTags(``, ``, `name:"service"`, ``, ``, ``, ``)),
 			// Provide events.Proposer from the Raft node (used by event emitter to replicate cursor).
 			// Events go through Builder.Run, which already holds the IndexTracker
@@ -375,17 +334,12 @@ func Module() fx.Option {
 					"", // Audit key is loaded from replicated state during recovery.
 					cfg.NumscriptCacheSize,
 					func(entry *raftpb.Entry, session *dal.WriteSession) error {
-						var policy *commonpb.ClusterPolicy
+						var policy *commonpb.CapabilityState
 						if machine != nil {
-							policy = machine.ClusterPolicy()
+							policy = machine.CapabilityState()
 						}
 
 						return membership.WriteConfChange(entry, session, policy)
-					},
-					func(policy *commonpb.ClusterPolicy) {
-						if err := publishCapabilityGate(membership, policy); err != nil {
-							logger.WithFields(map[string]any{"error": err}).Errorf("Publishing committed capability policy failed")
-						}
 					},
 				)
 				if err != nil {
@@ -417,6 +371,7 @@ func Module() fx.Option {
 					LocalResponses node.LocalResponses
 				},
 			) (nodeProvideResult, error) {
+				params.NodeConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 				// Check WAL emptiness before NewNode writes the initial snapshot.
 				snapshot, err := params.WAL.Snapshot()
 				if err != nil {
@@ -432,23 +387,6 @@ func Module() fx.Option {
 					"snapshotTerm":  snapshot.GetMetadata().GetTerm(),
 				}).Infof("WAL fresh start detection")
 
-				var raftNode *node.Node
-				proposalAdmission := func(_ context.Context, proposal *node.Proposal) error {
-					policy, err := query.ReadClusterPolicy(params.Store)
-					if err != nil {
-						return fmt.Errorf("reading cluster capability policy before Raft proposal: %w", err)
-					}
-					if raftNode == nil {
-						return errors.New("raft proposal gate is not initialized")
-					}
-					// Take one immutable membership snapshot for both policy checks.  The
-					// gate runs under the serialized proposal/index boundary; taking two
-					// snapshots here needlessly doubles lock, map-copy and allocation cost.
-					members := raftNode.CapabilityMembers()
-
-					return validateProposalCapabilityAdmission(policy, proposal, members, raftNode.GetNodeID())
-				}
-
 				n, err := node.NewNode(
 					params.NodeConfig,
 					params.Transport,
@@ -461,12 +399,10 @@ func Module() fx.Option {
 					params.Synchronizer,
 					params.Membership,
 					params.LocalResponses,
-					node.WithProposalAdmission(proposalAdmission),
 				)
 				if err != nil {
 					return nodeProvideResult{}, err
 				}
-				raftNode = n
 
 				return nodeProvideResult{Node: n, FreshStart: freshStart}, nil
 			},
@@ -553,7 +489,7 @@ func Module() fx.Option {
 				return sensitive.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 			},
 			fx.Annotate(func(cfg Config, logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, ss *state.SharedState, respSigner *signing.ResponseSigner, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service) servicepb.BucketServiceServer {
-				return grpcadp.NewBucketServiceServer(logger, c, localCtrl, s, rs, attrs, ss, respSigner, cfg.QueryProfileThreshold, cfg.ClusterID, meterProvider, n, servicePool, info, redactor)
+				return grpcadp.NewBucketServiceServer(logger, c, localCtrl, s, rs, attrs, ss, respSigner, cfg.QueryProfileThreshold, cfg.ClusterID, meterProvider, n, servicePool, info, redactor, cfg.ExperimentalStoreCheck)
 			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, ``, ``, ``, `name:"service"`, ``, ``)),
 			func(cfg Config, logger logging.Logger, s *dal.Store, applier *node.Applier) snapshotpb.SnapshotServiceServer {
 				return grpcadp.NewSnapshotServiceServer(logger, s, cfg.SnapshotSyncConfig.SessionTTL, applier)
@@ -583,10 +519,13 @@ func Module() fx.Option {
 				return backupapp.NewCredentialCipher(cfg.BackupCredentialsKey)
 			},
 			func(builder *plan.Builder, n *node.Node, store *dal.Store, fsm *state.Machine, cfg Config, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Orchestrator {
-				return backupapp.NewOrchestrator(
+				orchestrator := backupapp.NewOrchestrator(
 					newBackupProposer(builder, n), store, logger, n.GetNodeID(),
 					backupapp.NewExecutorRegistry(), fsm.Registry.BackupJobs, n.MemberIDs, credentialCipher,
 				)
+				orchestrator.SetLeaderReadyWaiter(n.WaitLeaderReady)
+
+				return orchestrator
 			},
 			func(n *node.Node, fsm *state.Machine, store *dal.Store, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Worker {
 				return backupapp.NewWorker(fsm.Registry.BackupJobs, n, fsm, store, logger, n.GetNodeID(), credentialCipher)
@@ -597,7 +536,7 @@ func Module() fx.Option {
 			fx.Annotate(func(n *node.Node, raftTransport *node.DefaultTransport, servicePool *transport.ConnectionPool, collector *diskusage.Collector, store *dal.Store, c *cache.Cache, ss *state.SharedState, ib *indexbuilder.Builder, rs *readstore.Store, ms *membership.Service, bo *backupapp.Orchestrator, logger logging.Logger, cfg Config, info version.Info) clusterpb.ClusterServiceServer {
 				return grpcadp.NewClusterServiceServer(n, raftTransport, servicePool, collector, store, c, ss, ib, rs, ms, bo, logger,
 					cfg.RaftConfig.AdvertiseAddr,
-					cfg.ServiceAdvertiseAddr(),
+					cfg.PeerServiceAdvertiseAddr(),
 					cfg.ClusterID,
 					info,
 				)
@@ -646,19 +585,12 @@ func Module() fx.Option {
 
 				return readstore.New(dir, logger, cfg.ReadIndexConfig.PebbleConfig)
 			},
-			// Index builder — tails the Raft log to populate the read index
+			// One builder folds business and audit search indexes together.
 			func(store *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *indexbuilder.Builder {
-				return indexbuilder.NewBuilder(store, rs, attrs, logger, meterProvider.Meter("index.builder"), cfg.ReadIndexConfig.BatchSize)
-			},
-			// Audit indexer — tails the Audit zone to populate the readstore audit index.
-			func(store *dal.Store, rs *readstore.Store, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *auditindexer.Indexer {
-				return auditindexer.New(
-					auditindexer.Config{
-						BatchSize: cfg.AuditIndexConfig.BatchSize,
-						Disabled:  cfg.AuditIndexConfig.Disabled,
-					},
-					store, rs, logger, meterProvider.Meter("audit.index"),
-				)
+				builder := indexbuilder.NewBuilder(store, rs, attrs, logger, meterProvider.Meter("index.builder"), cfg.ReadIndexConfig.BatchSize)
+				builder.ConfigureAuditSearch(cfg.AuditIndexConfig.BatchSize)
+
+				return builder
 			},
 			// Usage store (Pebble) — dedicated secondary store for the
 			// usagebuilder projections. Kept physically separate from the
@@ -695,15 +627,11 @@ func Module() fx.Option {
 				ks *keystore.KeyStore,
 				ss *state.SharedState,
 				attrs *attributes.Attributes,
-				rs *readstore.Store,
-				authCfg internalauth.AuthConfig,
 			) *admission.Admission {
 				var opts []func(*admission.Admission)
 				if cfg.AdmissionMetrics {
 					opts = append(opts, admission.WithMetrics())
 				}
-
-				opts = append(opts, admission.WithAuditProjectionState(rs.AuditProjectionState))
 
 				return admission.NewAdmission(
 					store,
@@ -778,7 +706,6 @@ func Module() fx.Option {
 			},
 			func(service *admission.Admission) ctrl.Admission { return service },
 			newClusterPolicyReconciler,
-			newCapabilityActivationReconciler,
 		),
 		fx.Decorate(func(
 			params struct {
@@ -1076,10 +1003,8 @@ func Module() fx.Option {
 						handleLeadershipChangeEvent(e, eventsManager, mirrorManager, logger)
 					case node.LeaderReadyEvent:
 						healthChecker.OnLeaderReady()
-						// Recorded before the cluster-config proposal, which
-						// can block on its own commit.
+						// Record the ready generation before starting background work.
 						handleLeaderReadyEvent(eventsManager, mirrorManager, logger)
-						proposeClusterConfigIfNeeded(e.Context, n, builder, store, cfg, logger)
 					default:
 						logger.Errorf("Unknown observer event type: %T", event)
 					}
@@ -1180,9 +1105,6 @@ func Module() fx.Option {
 			func(lc fx.Lifecycle, reconciler *reconciler.Reconciler) {
 				lc.Append(worker.FxHook(reconciler))
 			},
-			func(lc fx.Lifecycle, activation *capabilityActivationReconciler) {
-				lc.Append(worker.FxHook(activation))
-			},
 			func(lc fx.Lifecycle, cfg Config, logger logging.Logger, raftNode *node.Node, store *dal.Store, machine *state.Machine, builder *plan.Builder) {
 				if cfg.IdempotencyEvictionInterval > 0 {
 					scheduler := state.NewIdempotencyEvictionScheduler(
@@ -1272,10 +1194,6 @@ func Module() fx.Option {
 				indexBuilder.SetNotifications(notifications)
 				lc.Append(worker.FxHook(indexBuilder))
 			}, fx.ParamTags(``, ``, `name:"index"`)),
-			// Start and stop the audit indexer.
-			func(lc fx.Lifecycle, auditIndexer *auditindexer.Indexer) {
-				lc.Append(worker.FxHook(auditIndexer))
-			},
 			// Start and stop the usage builder. Notifications are already
 			// wired at construction time (constructor injection), so this
 			// hook only needs the lifecycle wiring.
@@ -1284,70 +1202,6 @@ func Module() fx.Option {
 			},
 		),
 	)
-}
-
-// validateProposalCapabilityAdmission is the production proposal gate shared
-// by every Node.Propose caller. The proposal carries typed declarations derived
-// from the final command, while policy and membership are the committed
-// snapshots captured at the serialized admission boundary.
-func validateProposalCapabilityAdmission(policy *commonpb.ClusterPolicy, proposal *node.Proposal, members []capabilities.Member, self uint64) error {
-	return validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, self, capabilities.SupportedIDs())
-}
-
-func validateProposalCapabilityAdmissionWithSupported(policy *commonpb.ClusterPolicy, proposal *node.Proposal, members []capabilities.Member, self uint64, supported []capabilities.CapabilityID) error {
-	if proposal == nil {
-		return errors.New("raft proposal gate received a nil proposal")
-	}
-
-	if err := capabilities.ValidateActive(
-		supported,
-		proposal.ActivePolicyCapabilities(),
-		members,
-	); err != nil {
-		return err
-	}
-
-	state := capabilities.FromPolicy(policy)
-	if err := state.Validate(); err != nil {
-		return err
-	}
-	if proposal.HasBusinessOrders() {
-		ready, err := capabilities.Ready(supported, members)
-		if err != nil {
-			return err
-		}
-		for _, id := range ready {
-			if !state.Activations[id] {
-				return fmt.Errorf("%w: ready capability %d has not committed", capabilities.ErrActivationPending, id)
-			}
-		}
-	}
-	decision := capabilities.Evaluate(state, proposal.RequiredCapabilities(), false, members)
-	if !decision.Allowed {
-		// After a restore, the capability reconciler commits this node's own
-		// evidence shortly after it wins leadership.
-		if capabilities.Evaluate(state, proposal.RequiredCapabilities(), false, withSelfEvidence(members, self, supported)).Allowed {
-			return fmt.Errorf("%w: node %d has not committed its capability evidence", capabilities.ErrActivationPending, self)
-		}
-
-		return fmt.Errorf("%w: %s", capabilities.ErrCapabilityUnsupported, decision.Reason)
-	}
-
-	return nil
-}
-
-// withSelfEvidence returns members with self advertising the evidence that
-// RefreshSelfMembership commits for it.
-func withSelfEvidence(members []capabilities.Member, self uint64, supported []capabilities.CapabilityID) []capabilities.Member {
-	result := slices.Clone(members)
-	for i := range result {
-		if result[i].NodeID == self {
-			result[i].Reachable = true
-			result[i].Capabilities = supported
-		}
-	}
-
-	return result
 }
 
 // JoinAuthError is returned when a joining node is rejected by the target
@@ -1530,6 +1384,7 @@ func registerMetricsLifecycle(lc fx.Lifecycle, name string, register func() (met
 func joinPreflightHook(cfg Config, logger logging.Logger) fx.Hook {
 	return fx.Hook{
 		OnStart: func(ctx context.Context) error {
+			cfg.RaftConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 			logger.WithFields(map[string]any{
 				"nodeID":         cfg.RaftConfig.NodeID,
 				"raftAddress":    cfg.RaftConfig.AdvertiseAddr,
@@ -1568,6 +1423,7 @@ func membershipRefreshHook(cfg Config, membership *raftmembership.Membership, lo
 
 	return fx.Hook{
 		OnStart: func(ctx context.Context) error {
+			cfg.RaftConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 			cfg.RaftConfig.Peers = recoveredRefreshPeers(cfg.RaftConfig.NodeID, membership.PeerAddresses())
 			if len(cfg.RaftConfig.Peers) == 0 {
 				return nil // A single-member cluster has no remote membership to refresh.
@@ -1582,7 +1438,7 @@ func membershipRefreshHook(cfg Config, membership *raftmembership.Membership, lo
 			// permanent rejection (for example a removed incarnation or invalid
 			// identity) must abort startup rather than letting stale WAL membership
 			// evidence escape into the cluster. Transient connectivity failures
-			// (including Unavailable) and rolling-upgrade compatibility responses
+			// (including Unavailable)
 			// are handed to the background retry loop; permanent rejections remain
 			// startup failures.
 			err := tryRefreshMembershipForStartup(ctx, cfg, cfg.TLSConfig, logger)
@@ -1597,9 +1453,8 @@ func membershipRefreshHook(cfg Config, membership *raftmembership.Membership, lo
 			cancel = refreshCancel
 			go func() {
 				if err := tryRefreshMembership(refreshCtx, cfg, cfg.TLSConfig, logger); err != nil {
-					// TODO(rc.3): remove this compatibility fallback once every
-					// supported peer implements RefreshMembership. The leader-side
-					// reconciler keeps retrying transient evidence until convergence.
+					// The leader-side reconciler keeps retrying transient evidence
+					// until convergence.
 					logger.WithFields(map[string]any{"error": err}).Errorf("Membership capability refresh failed; continuing with conservative evidence")
 				}
 			}()
@@ -1684,7 +1539,7 @@ func tryAddLearner(ctx context.Context, cfg Config, tlsCfg TLSConfig, logger log
 		RaftAddress:    cfg.RaftConfig.AdvertiseAddr,
 		ServiceAddress: cfg.PeerServiceAdvertiseAddr(),
 		InstanceId:     instanceID,
-		Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+		Capabilities:   slices.Clone(cfg.RaftConfig.AdvertisedCapabilities),
 	}
 
 	dialPeer, err := newMembershipPeerDialer(cfg, tlsCfg)
@@ -1868,7 +1723,7 @@ func tryRefreshMembershipOnce(ctx context.Context, cfg Config, tlsCfg TLSConfig,
 		RaftAddress:    cfg.RaftConfig.AdvertiseAddr,
 		ServiceAddress: cfg.PeerServiceAdvertiseAddr(),
 		InstanceId:     instanceID,
-		Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+		Capabilities:   slices.Clone(cfg.RaftConfig.AdvertisedCapabilities),
 	}
 
 	dialPeer, err := newMembershipPeerDialer(cfg, tlsCfg)
@@ -1926,12 +1781,7 @@ func isRetryableMembershipRefreshError(err error) bool {
 		return true
 	}
 
-	// TODO(rc.3): remove this compatibility retry once every supported peer
-	// implements RefreshMembership. During the rc.1/rc.2 rolling upgrade, an
-	// older peer returns Unimplemented rather than Unavailable for this newly
-	// introduced RPC; treating it as transient lets the node keep trying newer
-	// peers without making the startup hook fail immediately.
-	return st.Code() == codes.Unimplemented
+	return false
 }
 
 // isStaleRaftProgress reports whether a FailedPrecondition status carries the
@@ -1991,78 +1841,6 @@ func generateAuditKey() ([]byte, error) {
 	}
 
 	return key, nil
-}
-
-// proposeClusterConfigIfNeeded reads the persisted cluster state from Pebble
-// and proposes an update if the CLI-desired config differs. Called when the
-// node becomes leader and on each leader reconciliation tick until the unified
-// configuration capability is active. An activation fences in-flight updates.
-// TODO(next RC): Revisit this legacy proposal path only after every supported
-// direct rolling-upgrade source can activate UnifiedClusterConfig without it.
-func proposeClusterConfigIfNeeded(parent context.Context, n plan.Proposer, builder *plan.Builder, store *dal.Store, cfg Config, logger logging.Logger) {
-	policy, err := query.ReadClusterPolicy(store)
-	if err != nil {
-		logger.WithFields(map[string]any{"error": err}).Errorf("Reading cluster policy before legacy config reconciliation")
-
-		return
-	}
-	if capabilities.UnifiedClusterConfigActive(policy) {
-		return
-	}
-	clusterState, err := query.ReadClusterState(store)
-	if err != nil {
-		logger.WithFields(map[string]any{"error": err}).Errorf("Reading cluster config for reconciliation")
-
-		return
-	}
-
-	// Resolve local sentinels before replication, just as cache construction does.
-	cfg.RaftConfig.SetDefaults()
-
-	// Clone before mutating: cfg.BloomConfig is the process-wide fx-provided
-	// message, and LeaderReadyEvent can be dispatched concurrently (the
-	// observer dispatches inline, and a leadership gain spawns an unguarded
-	// goroutine per gain). Writing through the shared pointer races other
-	// deliveries and would let a concurrent write land between the vtproto
-	// SizeVT/MarshalToSizedBufferVT passes of the proposal below.
-	desiredCfg := cfg.BloomConfig.CloneVT()
-	desiredCfg.RotationThreshold = cfg.RaftConfig.RotationThreshold
-
-	if clusterState != nil {
-		persistedCfg := clusterState.GetConfig()
-
-		if persistedCfg.GetRotationThreshold() == desiredCfg.GetRotationThreshold() &&
-			persistedCfg.GetHashAlgorithm() == desiredCfg.GetHashAlgorithm() &&
-			bloom.BloomConfigEqual(persistedCfg, desiredCfg) {
-			return
-		}
-	}
-
-	logger.Infof("Proposing legacy cluster config update")
-
-	proposal := commands.NewTechnicalCommand()
-	proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-	proposal.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
-		Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{ClusterConfig: desiredCfg},
-	}}
-
-	// Keep the proposal bounded during normal operation, but cancel it as soon
-	// as this readiness generation ends. Shutdown and leadership loss join
-	// the synchronous observer, even if Raft can no longer apply the proposal.
-	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
-	defer cancel()
-
-	// applyClusterConfig reads cache-level configuration (Cache.GenerationThreshold,
-	// Cache.Epoch) but no keyed Registry.X.Get; no preload needed.
-	operations := []plan.WriteOperation{{
-		Target: &proposal.GetBatch().GetTechnicalUpdates()[0].CoverageBits,
-	}}
-
-	if err := proposeTechnical(ctx, builder, n, proposal, operations); err != nil {
-		logger.WithFields(map[string]any{
-			"error": err,
-		}).Errorf("Failed to propose cluster config update")
-	}
 }
 
 // clusterPolicyReconcileInterval is how often the leader re-checks the applied
@@ -2140,16 +1918,6 @@ func sameClusterPolicyConfiguration(a, b *commonpb.ClusterPolicy) bool {
 	right := b.CloneVT()
 	left.Revision = 0
 	right.Revision = 0
-	left.CapabilityActivations = nil
-	right.CapabilityActivations = nil
-	// Older committed policies lack this additive field. Zero has the same
-	// semantics as the default until a higher policy revision sets a limit.
-	if left.GetBackupHistoryLimit() == 0 {
-		left.BackupHistoryLimit = state.DefaultBackupHistoryLimit
-	}
-	if right.GetBackupHistoryLimit() == 0 {
-		right.BackupHistoryLimit = state.DefaultBackupHistoryLimit
-	}
 
 	return left.EqualVT(right)
 }

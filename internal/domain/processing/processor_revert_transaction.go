@@ -1,13 +1,12 @@
 package processing
 
 import (
-	"bytes"
 	"errors"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -96,7 +95,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// transaction with no state, or with no postings, is a broken projection and
 	// must keep surfacing as such rather than being softened into a retryable
 	// mismatch.
-	if err := checkRevertTargetObservation(ledger, order.GetTransactionId(), originalPostings, ctx); err != nil {
+	if err := checkRevertTargetObservation(txKey, originalPostings, ctx); err != nil {
 		return nil, err
 	}
 
@@ -106,10 +105,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// (account, asset, color) on the way out, so they must return under the same bucket.
 	revertPostings := make([]*commonpb.Posting, len(originalPostings))
 	for i, originalPosting := range originalPostings {
-		index := i
-		if ctx.hasCapability(capabilities.RevertReversePostingOrder) {
-			index = len(originalPostings) - 1 - i
-		}
+		index := len(originalPostings) - 1 - i
 		revertPostings[index] = &commonpb.Posting{
 			Source:      originalPosting.GetDestination(),
 			Destination: originalPosting.GetSource(),
@@ -189,7 +185,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 
 	// Post-commit volumes are part of every persisted transaction: compute
 	// them unconditionally from the volume state after the compensating
-	// postings applied (before any proposal-level ephemeral purge). The
+	// postings applied (before proposal-level persistence handling). The
 	// compensating transaction carries its own post-revert snapshot; the
 	// original keeps its creation-time snapshot untouched.
 	postCommitVolumes, pcvErr := buildPostCommitVolumes(s, ledger, revertPostings)
@@ -243,35 +239,31 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 //   - the target is created by this batch → the whole batch is rejected, so the
 //     create never lands and re-admitting the identical batch reproduces the
 //     same observation forever. Reject permanently instead.
-//
-// A revert order with no digest is not tolerated. Admission is the only producer
-// of one (mirror reverts have their own handler), and it binds the observation
-// unconditionally, so an empty digest is a malformed proposal rather than an
-// older wire format. The v3.0.0-rc.1 baseline requires the digest; later
-// releases must preserve or migrate committed orders that contain it.
-// Accepting it would silently disable the check and let the stale-target path
-// reach applyPosting again. A missing batch transaction-id horizon is refused
-// the same way, for the same reason: without it the two causes cannot be told
-// apart, and defaulting to the retryable one would re-create the re-admit loop
-// this classification exists to prevent.
 func checkRevertTargetObservation(
-	ledger string,
-	transactionID uint64,
+	key domain.TransactionKey,
 	originalPostings []*commonpb.Posting,
 	ctx *Context,
 ) domain.Describable {
-	expected := ctx.RevertTargetDigest
-	if len(expected) == 0 {
+	if ctx.auditReplay {
+		return nil
+	}
+	journal := ctx.preparation.reads
+	if journal == nil {
 		return &domain.ErrInvalidExecutionPlan{
-			Reason_: "revert order carries no target observation digest",
+			Reason_: "revert order carries no target preparation journal",
 		}
 	}
 
-	if bytes.Equal(expected, domain.RevertTargetDigest(originalPostings, true)) {
-		return nil
+	read, err := journal.Begin(attrcode.Transaction, key)
+	if err != nil {
+		return err
+	}
+	observed := read.ObserveRevertTarget(originalPostings, true)
+	if observed == nil {
+		return journal.Complete()
 	}
 
-	initial, ok := ctx.batchInitialNextTxID[ledger]
+	initial, ok := ctx.batchInitialNextTxID[key.LedgerName]
 	if !ok {
 		// processApply records the horizon for every ledger it touches before
 		// dispatching, so a revert cannot reach here without one. Falling
@@ -283,8 +275,8 @@ func checkRevertTargetObservation(
 		}
 	}
 
-	if transactionID >= initial {
-		return &domain.ErrRevertTargetCreatedInBatch{TransactionID: transactionID}
+	if key.ID >= initial {
+		return &domain.ErrRevertTargetCreatedInBatch{TransactionID: key.ID}
 	}
 
 	return domain.ErrStaleInputsResolution

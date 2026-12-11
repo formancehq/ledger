@@ -25,8 +25,7 @@ func TestPrepareEntries_RejectsCheckpointMidProposal(t *testing.T) {
 
 	// Forge a proposal with a checkpoint trigger followed by another order.
 	bad := &raftcmdpb.Proposal{
-		Id: 99,
-		Orders: []*raftcmdpb.Order{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{
 			{Type: &raftcmdpb.Order_SystemScoped{
 				SystemScoped: &raftcmdpb.SystemScopedOrder{
 					Payload: &raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint{
@@ -35,7 +34,8 @@ func TestPrepareEntries_RejectsCheckpointMidProposal(t *testing.T) {
 				},
 			}},
 			createLedgerOrder("ledger-b"),
-		},
+		}}},
+		Id:   99,
 		Date: makeProposal(99).GetDate(),
 	}
 

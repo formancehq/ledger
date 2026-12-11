@@ -89,13 +89,13 @@ func TestDatabricksSequenceRangeThroughDatabaseSQL(t *testing.T) {
 			t.Parallel()
 			conn := &sequenceConn{}
 			sink := newSequenceSink(t, conn)
-			require.NoError(t, sink.Publish(t.Context(), []*eventspb.Event{{LogSequence: sequence}}))
+			require.NoError(t, sink.Publish(t.Context(), testAuditEvents(&eventspb.Event{LogSequence: sequence})))
 			require.Equal(t, 1, conn.call)
 			require.Contains(t, conn.query, "CAST(? AS DECIMAL(20,0))")
 			require.Equal(t, strconv.FormatUint(sequence, 10), conn.args[0].Value)
 		})
 	}
-	require.Contains(t, DatabricksCreateTableDDL("main.default.events"), "log_sequence DECIMAL(20,0)")
+	require.Contains(t, DatabricksCreateTableDDL("main.default.events"), "audit_sequence DECIMAL(20,0)")
 }
 
 func TestDatabricksPublicationFailureDoesNotAdvanceCursor(t *testing.T) {
@@ -108,7 +108,6 @@ func TestDatabricksPublicationFailureDoesNotAdvanceCursor(t *testing.T) {
 		func(_ context.Context, proposal *node.Proposal) (*futures.Future[state.ApplyResult], error) {
 			var decoded raftcmdpb.Proposal
 			require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
-			require.Empty(t, decoded.GetTechnicalUpdates())
 			updates := decoded.GetBatch().GetTechnicalUpdates()
 			require.Len(t, updates, 1)
 			sinkUpdate := updates[0].GetEventsSink()
@@ -122,7 +121,7 @@ func TestDatabricksPublicationFailureDoesNotAdvanceCursor(t *testing.T) {
 	builder, store := newTestBuilder(t)
 	emitter := NewEmitter(store, sink, "test", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
 	sequence := uint64(math.MaxInt64) + 1
-	err := emitter.publishBatch(t.Context(), []*eventspb.Event{{LogSequence: sequence}})
+	err := emitter.publishBatch(t.Context(), testAuditEvents(&eventspb.Event{LogSequence: sequence}), sequence)
 	require.ErrorIs(t, err, cause)
 	require.Equal(t, 1, conn.call)
 	require.Equal(t, strconv.FormatUint(sequence, 10), conn.args[0].Value)

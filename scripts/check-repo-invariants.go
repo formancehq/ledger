@@ -328,19 +328,22 @@ func checkGoSource(path string, source []byte) ([]finding, error) {
 				return nil, fmt.Errorf("decoding import %q: %w", spec.Path.Value, err)
 			}
 
-			if importPath != apierrPackage {
-				continue
+			if importPath == apierrPackage {
+				findings = append(findings, goFinding(fileSet, path, spec.Path.Pos(),
+					"the business core must not import "+apierrPackage+
+						"; a failure decoded from a peer is an adapter-boundary representation and"+
+						" must never be raised by admission, the FSM or order processing, nor persisted,"+
+						" frozen, audited or hashed"))
 			}
 
-			findings = append(findings, goFinding(
-				fileSet,
-				path,
-				spec.Path.Pos(),
-				"the business core must not import "+apierrPackage+
-					"; a failure decoded from a peer is an adapter-boundary representation and"+
-					" must never be raised by admission, the FSM or order processing, nor persisted,"+
-					" frozen, audited or hashed",
-			))
+			if !checkSleep && strings.HasPrefix(path, "internal/application/admission/") {
+				switch strings.TrimPrefix(importPath, "github.com/formancehq/ledger/v3/") {
+				case "internal/storage/readstore", "internal/storage/usagestore",
+					"internal/application/indexbuilder", "internal/application/usagebuilder":
+					findings = append(findings, goFinding(fileSet, path, spec.Path.Pos(),
+						"admission must not depend on derived stores or their builders"))
+				}
+			}
 		}
 	}
 

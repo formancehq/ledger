@@ -129,17 +129,13 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 	}, nil
 }
 
-// isMirrorSafeApply returns true if the apply order is safe to execute on a
-// mirror-mode ledger. Schema operations (set/remove metadata field type and
-// their associated conversion lifecycle) only affect local configuration and
-// do not cause drift with the mirror source.
 func isMirrorSafeApply(apply *raftcmdpb.LedgerApplyOrder) bool {
 	switch apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_SetMetadataFieldType,
+	case *raftcmdpb.LedgerApplyOrder_AddAccountType,
+		*raftcmdpb.LedgerApplyOrder_SetMetadataFieldType,
 		*raftcmdpb.LedgerApplyOrder_RemoveMetadataFieldType,
 		*raftcmdpb.LedgerApplyOrder_CreateIndex,
 		*raftcmdpb.LedgerApplyOrder_DropIndex,
-		*raftcmdpb.LedgerApplyOrder_AddAccountType,
 		*raftcmdpb.LedgerApplyOrder_RemoveAccountType,
 		*raftcmdpb.LedgerApplyOrder_UpdateDefaultEnforcementMode:
 		return true

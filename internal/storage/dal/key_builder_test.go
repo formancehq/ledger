@@ -46,6 +46,30 @@ func TestKeyBuilder_PutByte(t *testing.T) {
 	require.Equal(t, []byte{0xFF}, key)
 }
 
+func TestKeyBuilder_InitialBucketPrefixesHistoryKey(t *testing.T) {
+	t.Parallel()
+
+	key := NewKeyBuilder().PutDefaultBucketZonePrefix(BucketZoneHistory, SubHistoryLog).PutUint64(42).Build()
+	require.Equal(t, []byte{0x09, 0, 0, 0, 0, 0, 0, 0, 0, 0x04, 0x01, 0, 0, 0, 0, 0, 0, 0, 42}, key)
+}
+
+func TestKeyBuilder_BucketKeyRangesAreDisjoint(t *testing.T) {
+	t.Parallel()
+
+	const firstID, secondID = 255, 256
+	firstPrefix := NewKeyBuilder().PutBucketPrefix(firstID).Build()
+	firstUpperBound := PrefixUpperBound(firstPrefix)
+	secondPrefix := NewKeyBuilder().PutBucketPrefix(secondID).Build()
+	firstKey := NewKeyBuilder().PutBucketZonePrefix(firstID, BucketZoneHistory, SubHistoryLog).PutUint64(42).Build()
+	secondKey := NewKeyBuilder().PutBucketZonePrefix(secondID, BucketZoneHistory, SubHistoryLog).PutUint64(42).Build()
+
+	require.Equal(t, []byte{0x09, 0, 0, 0, 0, 0, 0, 0, 255}, firstPrefix)
+	require.True(t, bytes.HasPrefix(firstKey, firstPrefix))
+	require.True(t, bytes.HasPrefix(secondKey, secondPrefix))
+	require.Negative(t, bytes.Compare(firstKey, firstUpperBound))
+	require.Negative(t, bytes.Compare(firstUpperBound, secondKey))
+}
+
 func TestKeyBuilder_PutBytes(t *testing.T) {
 	t.Parallel()
 
@@ -129,4 +153,39 @@ func TestKeyBuilder_KeyOrdering(t *testing.T) {
 
 	require.Negative(t, bytes.Compare(key1, key2), "key1 should sort before key2")
 	require.Negative(t, bytes.Compare(key2, key3), "key2 should sort before key3")
+}
+
+func TestDefaultBucketRangeKeepsOtherScopes(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	bucketKey := DefaultBucketKey(BucketZoneSettings, SubBucketSigningConfig)
+	otherBucket := NewKeyBuilder().PutBucketZonePrefix(1, BucketZoneSettings, SubBucketSigningConfig).Build()
+	preserved := [][]byte{
+		otherBucket,
+		{ZoneClusterRetained, SubGlobClusterConfig},
+		{ZoneClusterPersistent, SubGlobLastAppliedIndex},
+		{ZoneClusterTransient, SubTransientBackupJob},
+	}
+
+	batch := s.OpenWriteSession()
+	require.NoError(t, batch.SetBytes(bucketKey, []byte("default")))
+	for _, key := range preserved {
+		require.NoError(t, batch.SetBytes(key, []byte("preserved")))
+	}
+	require.NoError(t, batch.Commit())
+
+	prefix := AppendBucketPrefix(nil, InitialBucketID)
+	batch = s.OpenWriteSession()
+	require.NoError(t, batch.DeleteRangeNoSync(prefix, PrefixUpperBound(prefix)))
+	require.NoError(t, batch.Commit())
+
+	value, err := GetValue(s, bucketKey)
+	require.NoError(t, err)
+	require.Nil(t, value)
+	for _, key := range preserved {
+		value, err := GetValue(s, key)
+		require.NoError(t, err)
+		require.Equal(t, []byte("preserved"), value, "key %x", key)
+	}
 }

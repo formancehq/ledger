@@ -1,169 +1,127 @@
-# Log Integrity and Correctness
+# Verify Ledger integrity
 
-This document describes the mechanisms ensuring the integrity and immutability of the ledger's log chain.
+Ledger combines checks during Raft apply with an on-demand store checker.
+These checks answer different questions: apply-time checks detect accounting
+inconsistencies as entries execute; the store checker compares persisted
+history and projections at a fixed point in time.
 
-## Audit Hash Chaining
+<a id="store-integrity-check"></a>
 
-Integrity verification uses a **batch-level hash chain on audit entries** rather than per-log hashing. Each audit entry (one per Raft proposal) is cryptographically chained to its predecessor, providing tamper detection and ordering proof at the proposal level.
+## Enable the experimental store checker
 
-For the full specification — hash formula, header and per-item binary spec, algorithm selection, state persistence, failure isolation, and the companion-stream cardinality (`AuditEntry` / `AuditItem` / `AppliedProposal` / `Log`) — see [`docs/technical/architecture/subsystems/checker/audit-chain.md`](../technical/architecture/subsystems/checker/audit-chain.md). The verification passes that keep every projection honest against the chain live in [`checker.md`](../technical/architecture/subsystems/checker/checker.md).
+The store checker is experimental in RC.7 and disabled by default. To run a
+check, restart the target server with `--experimental-store-check` or
+`EXPERIMENTAL_STORE_CHECK=true`. Each node logs its effective setting at normal
+startup as `Experimental store checker configuration` with an `enabled` field.
 
-## Double-Entry Invariant Check
+For an Operator-managed Cluster, add `storeCheck` to `spec.experimental`
+and wait for the Pods to roll out.
 
-A defensive check is performed at `Merge()` time in the `WriteSet` layer to verify the fundamental accounting invariant: **the sum of all input deltas must equal the sum of all output deltas**.
+```yaml
+spec:
+  experimental:
+    - storeCheck
+```
 
-### Rationale
+If a development manifest already sets `EXPERIMENTAL_STORE_CHECK` in
+`spec.extraEnv`, remove that entry in the same edit. The Operator reserves
+the variable for the experimental feature list. Remove `storeCheck` from the
+list to disable the checker on the next rollout.
 
-Every posting moves the same amount from a source account (increases output) to a destination account (increases input). If these totals ever diverge, it means money was created or destroyed — a critical bug in the processing logic.
+Target the enabled node directly when only some nodes have opted in. With
+authorization enabled, the RPC requires `ledger:ReadOps` through the
+`OPS_READ` policy. A disabled node returns gRPC `FailedPrecondition` before
+opening a snapshot or replay store. After the check, remove the opt-in and
+restart the server or wait for the Operator rollout.
 
-### How It Works
+## Run a store check
 
-After merging both Input and Output volume updates, the check:
-
-1. Computes the **net delta** for each volume update by comparing `New` vs `Old` values from the `DerivedKeyStore`
-2. Sums all input deltas and all output deltas independently
-3. Returns an error if the sums differ
-
-The delta computation handles absolute `Known` values by subtracting the old value from the new value.
-
-### When It Triggers
-
-This check runs on every successful proposal merge, before any state is committed to storage. A violation would prevent the batch from being committed, stopping the node rather than persisting corrupted data.
-
-## Store Integrity Check
-
-The `store check` command performs a comprehensive offline verification of the entire store. It replays all logs from the beginning and compares the derived state against the actual stored values.
-
-### Verification Process
-
-The check runs in three passes:
-
-**Pass 1 — Log replay and state verification:**
-
-For each log from sequence 1 to the last sequence:
-
-1. **Sequence continuity**: Verifies that no log sequence numbers are missing (gaps)
-2. **State replay**: Replays each log payload to build expected state:
-   - `CreateLedger` logs register ledger name-to-ID mappings
-   - `CreatedTransaction` logs accumulate expected input/output volumes per account/asset, and track account metadata set during the transaction
-   - `RevertedTransaction` logs accumulate reversed posting volumes
-   - `SavedMetadata` logs track expected metadata values per account/key
-   - `DeletedMetadata` logs mark metadata as deleted
-
-**Pass 2 — Volume comparison:**
-
-For each account/asset pair encountered during replay, the checker compares the expected cumulative input and output volumes against the actual values computed from the attribute store. Any mismatch is reported as a `VOLUME_MISMATCH` error.
-
-**Pass 3 — Metadata comparison:**
-
-For each account metadata key/value encountered during replay (excluding deleted keys), the checker compares the expected value against the actual value from the attribute store. Any mismatch is reported as a `METADATA_MISMATCH` error.
-
-### Error Types
-
-| Error Type | Description |
-|------------|-------------|
-| `HASH_MISMATCH` | Audit entry hash does not match recomputed hash (corruption or tampering) |
-| `SEQUENCE_GAP` | A log sequence number is missing |
-| `VOLUME_MISMATCH` | Account input or output volume does not match log replay |
-| `METADATA_MISMATCH` | Account metadata value does not match log replay |
-| `UNKNOWN_LEDGER` | A log references a ledger not created by any prior log |
-| `TRANSACTION_UPDATE_MISMATCH` | Transaction updates in Pebble do not match log replay |
-
-### CLI Usage
+`ledgerctl store check` connects to a running server over gRPC. It is not an
+offline database tool and does not repair data.
 
 ```bash
-# Interactive check with progress spinner
+# Human-readable progress and findings
 ledgerctl store check
 
-# Machine-readable JSON output
+# Structured result for automation
 ledgerctl store check --json
+
+# Allow more time for a large store
+ledgerctl store check --timeout 30m --json
 ```
 
-### gRPC API
+Use the connection, authentication, and signing settings required by your
+cluster. See the [CLI guide](cli.md) and `ledgerctl store check --help` for
+connection and output flags.
 
-The check is exposed as a server-streaming RPC:
+The checker pins a snapshot of the primary store, verifies the audit chain,
+replays business history, compares persisted projections, and checks account
+incarnations when applicable. Writes committed after that snapshot are outside
+that run. Findings stream from `BucketService.CheckStore`; progress reports
+count logs, not the work remaining in every verification phase.
 
-```protobuf
-rpc CheckStore(CheckStoreRequest) returns (stream CheckStoreEvent);
-```
+In JSON or YAML output, inspect `valid`, `errorCount`, and `errors`. Structured
+output currently returns successfully after encoding even when findings exist;
+automation must check `valid`, rather than treating a zero process exit status
+as proof of integrity. Human-readable output returns an error when findings
+exist. Transport, timeout, or execution failures also prevent a completed check.
 
-Events are streamed in real-time:
-- `CheckStoreProgress` events report the number of logs checked vs total
-- `CheckStoreError` events report each integrity error as it is found
+A large check may consume substantial memory and time. After restoring a backup,
+run the checker after normal startup and before opening client traffic. Backup
+creation, restore finalization, and offline bootstrap do not run it automatically.
+A failed check does not undo a restore.
 
-### Implementation
+## What the checker verifies
 
-The checker (`internal/application/check/checker.go`) takes a `*data.Store` and `*attributes.Attributes` as input. It reads logs sequentially from the store, replays them to build expected state in memory, then queries the attribute stores for actual values.
+The primary-store checks cover the audit chain, log identity and continuity,
+and business projections such as account volumes and metadata, transaction
+state, ledger policy, signing state, indexes, allocation boundaries, Numscript
+library state, and query-checkpoint controls. The precise passes, error types,
+and incomplete-history rules belong to the
+[checker contract](../technical/architecture/subsystems/checker/checker.md).
 
-Progress events are emitted every 100 logs and at the end of the replay.
+A successful check has limits:
 
-## Hybrid Logical Clock (HLC)
+- It checks one primary-store snapshot, not agreement between replicas.
+- Secondary read indexes and usage stores are outside its scope.
+- Some primary-store projections have documented integrity gaps or operational
+  exemptions. See the [checker scope](../technical/architecture/subsystems/checker/README.md).
+- A broken or incomplete audit chain can prevent dependent comparisons. Read
+  every finding; the absence of a particular mismatch does not establish that
+  its comparison completed.
 
-A Hybrid Logical Clock ensures that all timestamps produced by the FSM are **strictly monotonically increasing**, regardless of clock skew between Raft nodes. This is critical because the leader can change at any time, and the new leader's physical clock may be behind the previous leader's clock.
+Preserve the findings and relevant backup before investigating. Do not edit the
+live database to make an error disappear.
 
-### Problem
+## Audit hash chaining
 
-Without an HLC, when the leader changes:
+Audit entries bind proposals and their outcomes into a hash chain. The default
+BLAKE3 algorithm uses a persisted audit key that travels with restored history.
+XXH3 is a non-cryptographic alternative and does not provide the same tamper
+resistance. Hash chaining is not an external attestation against an attacker
+who can replace both stored history and its local trust material. See the
+[audit-chain contract](../technical/architecture/subsystems/checker/audit-chain.md)
+for the exact hash inputs and trust boundary.
 
-1. Leader A proposes entries with timestamp `T=1000`
-2. Leader B takes over, but its clock reads `T=950`
-3. Leader B's proposals would get timestamps **earlier** than Leader A's, breaking monotonicity
+## Apply-time accounting checks
 
-This can lead to logs and transactions with out-of-order timestamps, violating the expected temporal ordering.
+`WriteSet.Merge()` checks that input and output volume deltas balance before
+committing the prepared batch. A failure stops apply rather than accepting an
+unbalanced update. [Sentinel mode](sentinel-mode.md) adds monotonicity,
+posting/delta, post-commit volume, and aggregate-balance assertions. Its
+post-commit failures occur after writes are durable and do not roll them back.
 
-### Algorithm
+These checks complement the store checker; they do not replace backup recovery
+exercises or replica-consistency monitoring.
 
-The HLC is computed in the FSM during `applyProposal()`:
+## Timestamp ordering
 
-```
-effectiveDate = max(proposalDate, lastAppliedTimestamp + 1)
-```
+The FSM advances a hybrid logical clock for processed proposals using the
+larger of the proposal date and the previous timestamp plus one microsecond.
+Logs produced within a single proposal share its effective date; distinct logs
+are therefore not guaranteed to have strictly increasing timestamps. The FSM
+persists its timestamp alongside apply progress and restores it during recovery.
 
-Since timestamps are stored as `uint64` microseconds since epoch, `+1` represents a 1-microsecond increment.
-
-More precisely:
-
-```go
-if proposalDate > lastAppliedTimestamp {
-    lastAppliedTimestamp = proposalDate
-} else {
-    lastAppliedTimestamp++
-}
-```
-
-This guarantees `timestamp(entry N+1) > timestamp(entry N)` for all entries.
-
-### Why at the FSM Level
-
-The HLC is implemented in the FSM (not in the admission layer) for several reasons:
-
-1. **Deterministic**: All nodes (leader + followers) compute the same effective timestamp for each entry
-2. **No leader-change handling needed**: The FSM state persists the last applied timestamp; a new leader automatically benefits from the HLC state
-3. **Minimal surface area**: Only the FSM and persistence layer are affected; admission and processor remain untouched
-
-### State Persistence
-
-The `lastAppliedTimestamp` is maintained as volatile state in the `Machine` (FSM). It is:
-
-- **Persisted to disk** via `SetLastAppliedTimestamp()` in every `ApplyEntries()` batch, alongside the Raft applied index
-- **Loaded at startup** from the data store via `GetLastAppliedTimestamp()`
-- **Included in Raft snapshots** via the `last_applied_timestamp` field in `MemorySnapshot`
-- **Restored** when a node installs a snapshot from the leader
-
-See [Hybrid Logical Clock Architecture](../technical/architecture/subsystems/consensus/hybrid-logical-clock.md) for a detailed technical description.
-
-### Clock Skew Check
-
-As a complementary safety mechanism, the `HealthChecker` periodically queries each peer's physical clock via the `GetNodeTime` gRPC RPC. If the absolute skew between any two nodes exceeds the configured threshold (`--health-clock-skew-threshold`, default 500ms), the cluster is marked unhealthy and the admission layer rejects new write operations. This ensures operators are alerted to NTP issues before the HLC has to compensate excessively, which would degrade timestamp quality.
-
-See [Clock Skew Check](../technical/architecture/subsystems/consensus/hybrid-logical-clock.md#clock-skew-check) for details.
-
-## Integrity Guarantees
-
-1. **Tamper detection**: With BLAKE3 (default), modifying any historical audit entry or its covered logs invalidates all subsequent hashes and an attacker cannot forge a valid chain. With XXH3, corruption is detected but a motivated attacker with direct storage access could theoretically construct collisions
-2. **Ordering proof**: The audit hash chain proves the exact ordering of all proposals (and their logs)
-3. **Determinism**: Given the same initial state and the same sequence of operations, the exact same audit hash chain is produced
-4. **Crash recovery**: The audit hash chain survives node restarts — recovered from the last audit entry in Pebble
-5. **Double-entry balance**: Every merge verifies that the sum of inputs equals the sum of outputs, catching any accounting inconsistency before it is persisted
-6. **Full store verification**: The `store check` command validates the entire log sequence and all derived data (volumes, metadata) against the source of truth (logs)
-7. **Timestamp monotonicity**: The Hybrid Logical Clock guarantees that every log has a strictly increasing timestamp, even across leader changes and clock skew
+Peer clock-skew health checks complement this ordering by detecting unhealthy
+physical-clock drift. See the [HLC contract](../technical/architecture/subsystems/consensus/hybrid-logical-clock.md)
+for persistence, configuration, and health-check behavior.

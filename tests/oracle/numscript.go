@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -15,16 +16,16 @@ import (
 	numscript "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgernumscript "github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/pkg/semver"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
-// The model runs scripts on numscript's tree-walking interpreter while the
-// server runs the compiled VM, so every committed script is a differential
-// check of the two engines. Everything around the run — reference resolution,
-// admission's classification of failures, the FSM's conversion of the result —
-// mirrors the server step for step.
+// The model runs scripts on the numscript library's compiled VM, the engine the
+// server runs. Everything around the run — reference resolution, admission's
+// classification of failures, the FSM's conversion of the result — is derived
+// from the API contract rather than taken from the server's wrapper.
 
 // NumscriptKey identifies one stored library version.
 type NumscriptKey struct {
@@ -45,6 +46,13 @@ func (numscriptKeyComparer) Compare(a, b NumscriptKey) int {
 func numscriptTerm(k NumscriptKey, content string) Digest {
 	t := newTerm("NS")
 	t.str(k.Name, k.Version, content)
+
+	return t.sum()
+}
+
+func numscriptDescriptionTerm(k NumscriptKey, description string) Digest {
+	t := newTerm("NSD")
+	t.str(k.Name, k.Version, description)
 
 	return t.sum()
 }
@@ -84,6 +92,13 @@ func (s LedgerState) NumscriptContent(name, version string) (string, bool) {
 	return s.numscripts.Get(NumscriptKey{Name: name, Version: version})
 }
 
+// NumscriptDescription returns the description saved with one exact version.
+func (s LedgerState) NumscriptDescription(name, version string) string {
+	description, _ := s.numscriptDescriptions.Get(NumscriptKey{Name: name, Version: version})
+
+	return description
+}
+
 // Numscripts returns every stored library version.
 func (s LedgerState) Numscripts() map[NumscriptKey]string {
 	out := maps.Collect(s.numscripts.All())
@@ -91,49 +106,75 @@ func (s LedgerState) Numscripts() map[NumscriptKey]string {
 	return out
 }
 
-// savePayloadReason is the part of processSaveNumscript that runs before the
-// ledger is loaded: name, content, parse, then version syntax. Empty when the
-// payload is valid.
-func savePayloadReason(req *servicepb.SaveNumscriptRequest) string {
+// savePayloadRejection is the part of processSaveNumscript that runs before
+// the ledger is loaded: name, content, description, parse, then version syntax.
+// Nil when the payload is valid.
+func savePayloadRejection(req *servicepb.SaveNumscriptRequest) *rejection {
 	if err := domain.ValidateNumscriptName(req.GetName()); err != nil {
-		return err.Reason()
+		return refuseValidator(err)
 	}
 
 	if req.GetContent() == "" {
-		return domain.ErrNumscriptContentRequired.Reason()
+		return refuse("NUMSCRIPT_CONTENT_REQUIRED", nil)
+	}
+
+	if r := descriptionRejection(req.GetDescription()); r != nil {
+		return r
 	}
 
 	if parsed := parseScript(req.GetContent()); parsed.parseErr {
-		return domain.ErrReasonNumscriptParseError
+		return refuse("NUMSCRIPT_PARSE_ERROR", nil)
 	}
 
 	if _, err := semver.Parse(req.GetVersion()); err != nil {
-		return domain.ErrReasonNumscriptInvalidVersion
+		return refuse("NUMSCRIPT_INVALID_VERSION", map[string]string{"version": req.GetVersion()})
 	}
 
-	return ""
+	return nil
 }
 
 // applySaveNumscript mirrors processSaveNumscript: the payload checks, then
 // immutability of the version.
 func (s *LedgerState) applySaveNumscript(req *servicepb.SaveNumscriptRequest) OrderResult {
-	if reason := savePayloadReason(req); reason != "" {
-		return OrderResult{Reason: reason}
+	if r := savePayloadRejection(req); r != nil {
+		return r.order()
 	}
 
 	key := NumscriptKey{Name: req.GetName(), Version: req.GetVersion()}
 	if s.numscripts.Has(key) {
-		return OrderResult{Reason: domain.ErrReasonNumscriptVersionAlreadyExists}
+		return refuse("NUMSCRIPT_VERSION_ALREADY_EXISTS", map[string]string{"name": key.Name, "version": key.Version}).order()
 	}
 
 	s.numscripts = s.numscripts.Set(key, req.GetContent())
+	if req.GetDescription() != "" {
+		s.numscriptDescriptions = s.numscriptDescriptions.Set(key, req.GetDescription())
+	}
 
 	return OrderResult{OK: true, SavedNumscript: &commonpb.NumscriptInfo{
-		Name:    req.GetName(),
-		Content: req.GetContent(),
-		Version: req.GetVersion(),
-		Ledger:  req.GetLedger(),
+		Name:        req.GetName(),
+		Content:     req.GetContent(),
+		Version:     req.GetVersion(),
+		Ledger:      req.GetLedger(),
+		Description: req.GetDescription(),
 	}}
+}
+
+// descriptionRejection holds a numscript description to the documented
+// contract: at most 1024 bytes, and no control character other than newline
+// and tab (C0, DEL and C1 are refused).
+func descriptionRejection(description string) *rejection {
+	if len(description) > 1024 {
+		return refuse("NUMSCRIPT_DESCRIPTION_TOO_LONG", nil)
+	}
+
+	for _, r := range description {
+		control := r < 0x20 || (r >= 0x7f && r <= 0x9f)
+		if control && r != '\n' && r != '\t' {
+			return refuse("NUMSCRIPT_DESCRIPTION_INVALID_CHAR", nil)
+		}
+	}
+
+	return nil
 }
 
 // parsedScript is one script text's parse and compile, which depend on the text
@@ -144,7 +185,8 @@ type parsedScript struct {
 
 	compileOnce sync.Once
 	encoder     numscript.VarsEncoder
-	compileErr  bool
+	program     numscript.CompiledProgram
+	compileErr  error
 }
 
 const parsedScriptCacheCap = 4096
@@ -173,33 +215,108 @@ func parseScript(text string) *parsedScript {
 	return p
 }
 
-// compiles reports whether admission's compile (the VM compiler, then the vars
-// encoding against the program's layout) accepts the script with vars.
-func (p *parsedScript) compiles(vars map[string]string) bool {
+func (p *parsedScript) compileSource() error {
 	p.compileOnce.Do(func() {
-		encoder, _, err := p.result.Compile()
-		p.encoder, p.compileErr = encoder, err != nil
+		p.encoder, p.program, p.compileErr = ledgernumscript.CompileForLedger(p.result)
 	})
 
-	if p.compileErr {
-		return false
+	return p.compileErr
+}
+
+// compileScript compiles a script's text once and binds an order's
+// variables, refusing as the API contract names each compiler finding.
+func (p *parsedScript) compileScript(vars map[string]string) (numscript.Vars, numscript.CompiledProgram, *rejection) {
+	if err := p.compileSource(); err != nil {
+		return numscript.Vars{}, numscript.CompiledProgram{}, compileRejection(err)
 	}
 
-	_, err := p.encoder.Encode(vars)
+	encoded, err := p.encoder.Encode(vars)
+	if err == nil {
+		return encoded, p.program, nil
+	}
 
-	return err == nil
+	// A variable the order does not supply fails the run, not the compile.
+	if missing, ok := errors.AsType[numscript.CompilerMissingVariable](err); ok {
+		return numscript.Vars{}, numscript.CompiledProgram{}, refuse("NUMSCRIPT_MISSING_VARIABLE", map[string]string{"name": missing.Name})
+	}
+
+	return numscript.Vars{}, numscript.CompiledProgram{}, compileRejection(err)
+}
+
+// compileRejection names a compiler finding by its FailureDetails variant. A
+// denied scaling or scoped feature is the matching unsupported-feature
+// refusal; a capacity bound or a finding with no variant is the bare compile
+// reason.
+func compileRejection(err error) *rejection {
+	if denied, ok := errors.AsType[numscript.CompilerDeniedFeature](err); ok {
+		switch denied.FlagName {
+		case "experimental-asset-scaling":
+			return refuse("NUMSCRIPT_SCALING_UNSUPPORTED", nil)
+		case "experimental-scoped-function":
+			return refuse("SCOPED_BALANCE_UNSUPPORTED", nil)
+		}
+	}
+
+	if e, ok := errors.AsType[numscript.CompilerTypeError](err); ok {
+		switch kind := e.Kind.(type) {
+		case numscript.TypecheckTypeMismatch:
+			return refuse("NUMSCRIPT_COMPILE_TYPE_MISMATCH", map[string]string{"expected": kind.Expected, "got": kind.Got})
+		case numscript.TypecheckUnboundVariable:
+			return refuse("NUMSCRIPT_COMPILE_UNBOUND_VARIABLE", map[string]string{"name": kind.Name, "type": kind.Type})
+		case numscript.TypecheckInvalidType:
+			return refuse("NUMSCRIPT_COMPILE_INVALID_TYPE", map[string]string{"name": kind.Name})
+		case numscript.TypecheckBadArity:
+			return refuse("NUMSCRIPT_COMPILE_BAD_ARITY", map[string]string{"expected": strconv.Itoa(kind.Expected), "actual": strconv.Itoa(kind.Actual)})
+		case numscript.TypecheckUnknownFunction:
+			return refuse("NUMSCRIPT_COMPILE_UNKNOWN_FUNCTION", map[string]string{"name": kind.Name, "wrongContext": kind.WrongContext})
+		case numscript.TypecheckDuplicateVariable:
+			return refuse("NUMSCRIPT_COMPILE_DUPLICATE_VARIABLE", map[string]string{"name": kind.Name})
+		}
+	}
+
+	switch {
+	case isErrorType[numscript.CompilerInvalidUncappedSource](err):
+		return refuse("NUMSCRIPT_COMPILE_INVALID_UNCAPPED_SOURCE", nil)
+	case isErrorType[numscript.CompilerDuplicateRemaining](err):
+		return refuse("NUMSCRIPT_COMPILE_DUPLICATE_REMAINING", nil)
+	case isErrorType[numscript.CompilerInvalidMetaPosition](err):
+		return refuse("NUMSCRIPT_COMPILE_INVALID_META_POSITION", nil)
+	case isErrorType[numscript.CompilerCannotStoreScopedAccountInMeta](err):
+		return refuse("NUMSCRIPT_COMPILE_CANNOT_STORE_SCOPED_ACCOUNT", nil)
+	}
+
+	if e, ok := errors.AsType[numscript.CompilerCannotCastToString](err); ok {
+		return refuse("NUMSCRIPT_COMPILE_CANNOT_CAST_TO_STRING", map[string]string{"type": e.Type})
+	}
+	if e, ok := errors.AsType[numscript.CompilerExperimentalFeature](err); ok {
+		if e.FlagName == "experimental-asset-scaling" {
+			return refuse("NUMSCRIPT_SCALING_UNSUPPORTED", nil)
+		}
+
+		return refuse("NUMSCRIPT_COMPILE_EXPERIMENTAL_FEATURE", map[string]string{"flagName": e.FlagName})
+	}
+	if e, ok := errors.AsType[numscript.CompilerInvalidFeature](err); ok {
+		return refuse("NUMSCRIPT_COMPILE_INVALID_FEATURE", map[string]string{"feature": e.Feature})
+	}
+	if e, ok := errors.AsType[numscript.CompilerFeatureNotImplemented](err); ok && e.Feature == "scaling" {
+		return refuse("NUMSCRIPT_SCALING_UNSUPPORTED", nil)
+	}
+	if e, ok := errors.AsType[numscript.CompilerMissingVariable](err); ok {
+		return refuse("NUMSCRIPT_COMPILE_MISSING_VARIABLE", map[string]string{"name": e.Name})
+	}
+	if e, ok := errors.AsType[numscript.CompilerInvalidVariableValue](err); ok {
+		return refuse("NUMSCRIPT_COMPILE_INVALID_VARIABLE_VALUE", map[string]string{"name": e.Name, "type": e.Type})
+	}
+
+	return refuseTechnical(domain.ErrReasonNumscriptCompileError)
 }
 
 // scriptStore serves the ledger's balances and account metadata to the
-// interpreter the way the server's numscript.Store serves its ValueSource:
-// balance = input - output per (account, asset, color), every balance
-// 2^256 under force, scope-qualified reads refused. readAttempted mirrors
-// RecordingStore.MutableReadAttempted.
+// VM through the same logical reads as the server, including preceding balance changes in the batch.
 type scriptStore struct {
-	s             *LedgerState
-	deltas        admissionDeltas
-	force         bool
-	readAttempted bool
+	s      *LedgerState
+	deltas admissionDeltas
+	force  bool
 }
 
 // admissionDeltas is the net balance change the batch's earlier orders leave on
@@ -228,10 +345,6 @@ func (d admissionDeltas) fold(postings []*commonpb.Posting) {
 }
 
 func (st *scriptStore) GetBalances(_ context.Context, q numscript.BalanceQuery) (numscript.Balances, error) {
-	if !st.force {
-		st.readAttempted = true
-	}
-
 	out := make(numscript.Balances, 0, len(q))
 	for _, item := range q {
 		if item.Scope != "" {
@@ -261,8 +374,6 @@ func (st *scriptStore) GetBalances(_ context.Context, q numscript.BalanceQuery) 
 }
 
 func (st *scriptStore) GetAccountsMetadata(_ context.Context, q numscript.MetadataQuery) (numscript.AccountsMetadata, error) {
-	st.readAttempted = true
-
 	var out numscript.AccountsMetadata
 	for _, item := range q {
 		if item.Scope != "" {
@@ -284,6 +395,25 @@ func (st *scriptStore) GetAccountsMetadata(_ context.Context, q numscript.Metada
 	}
 
 	return out, nil
+}
+
+// GetBalance and GetMetadata serve the VM.
+func (st *scriptStore) GetBalance(ctx context.Context, account, scope, asset, color string) (*big.Int, error) {
+	rows, err := st.GetBalances(ctx, numscript.BalanceQuery{{Account: account, Scope: scope, Asset: asset, Color: color}})
+	if err != nil {
+		return nil, err
+	}
+
+	return rows[0].Amount, nil
+}
+
+func (st *scriptStore) GetMetadata(ctx context.Context, account, scope, key string) (string, bool, error) {
+	rows, err := st.GetAccountsMetadata(ctx, numscript.MetadataQuery{{Account: account, Scope: scope, Keys: []string{key}}})
+	if err != nil || len(rows) == 0 {
+		return "", false, err
+	}
+
+	return rows[0].Value, true, nil
 }
 
 // saveOverlay is admission's in-batch view of the saves ahead of an order
@@ -325,13 +455,15 @@ func greaterSemver(a, b string) bool {
 	return av.Compare(bv) > 0
 }
 
-// scriptOf returns the script a create runs and the reference selector it came
-// through ("" for an inline script). ok is false for a postings create. ov is
-// admission's view of the batch's earlier saves; nil in the FSM, which reads
-// the library as committed so far.
-func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveOverlay) (text string, vars map[string]string, selector string, reason string, ok bool) {
+// scriptOf returns the script a create runs and the library version its
+// reference resolves to ("" for an inline script or a missing reference). ok is
+// false for a postings create. ov is admission's view of the batch's earlier
+// saves; nil in the FSM, which reads the library as committed so far.
+func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveOverlay) (text string, vars map[string]string, version string, missing *rejection, ok bool) {
 	if ref := ct.GetScriptReference(); ref != nil && ref.GetName() != "" {
-		name, version := ref.GetName(), ref.GetVersion()
+		name := ref.GetName()
+
+		version = ref.GetVersion()
 		if version == "latest" {
 			version = s.NumscriptLatest(name)
 			if ov != nil {
@@ -341,7 +473,7 @@ func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveO
 			}
 
 			if version == "" {
-				return "", nil, ref.GetVersion(), domain.ErrReasonNumscriptNotFound, true
+				return "", nil, "", refuse("NUMSCRIPT_NOT_FOUND", map[string]string{"name": name}), true
 			}
 		}
 
@@ -353,17 +485,27 @@ func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveO
 		}
 
 		if !found {
-			return "", nil, ref.GetVersion(), domain.ErrReasonNumscriptNotFound, true
+			return "", nil, "", refuse("NUMSCRIPT_VERSION_NOT_FOUND", map[string]string{"name": name, "version": version}), true
 		}
 
-		return content, ref.GetVars(), ref.GetVersion(), "", true
+		return content, ref.GetVars(), version, nil, true
 	}
 
 	if script := ct.GetScript(); script.GetPlain() != "" {
-		return script.GetPlain(), script.GetVars(), "", "", true
+		return script.GetPlain(), script.GetVars(), "", nil, true
 	}
 
-	return "", nil, "", "", false
+	return "", nil, "", nil, false
+}
+
+// skipsOnReference reports whether the FSM can skip the order on its
+// transaction reference: a create that carries one and whitelists
+// TRANSACTION_REFERENCE_CONFLICT.
+func skipsOnReference(req *servicepb.Request) bool {
+	apply := req.GetApply()
+
+	return CreateOf(req).GetReference() != "" &&
+		slices.Contains(apply.GetSkippableReasons(), domain.ReasonCode(domain.ErrReasonTransactionReferenceConflict))
 }
 
 // IsScripted reports whether a create runs a script, inline or by reference.
@@ -371,58 +513,48 @@ func IsScripted(ct *servicepb.CreateTransactionPayload) bool {
 	return ct.GetScriptReference() != nil || ct.GetScript().GetPlain() != ""
 }
 
-// scriptAdmission is admission's verdict on one scripted create in state s
-// (resolveScriptsAndEnrichNeeds then classifyResolutionFailure): "" lets it
-// through, forwarded marks it preload_unavailable, anything else rejects the
-// batch. The workload always sends an idempotency key, so the keyed branches of
-// the classification are the only ones modelled.
-func (s *LedgerState) scriptAdmission(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas) (reason string, forwarded bool) {
-	text, vars, selector, reason, _ := s.scriptOf(ct, ov)
-	if reason != "" {
-		return reason, false
-	}
+// scriptPlan records a static planning verdict, nil when planning passed, and
+// the selected library version.
+type scriptPlan struct {
+	rejection *rejection
+	version   string
+}
 
-	latest := selector == "latest"
-
-	// A freezable failure terminates, except under a "latest" selector, whose
-	// keyed retry might replay a version that once succeeded.
-	freezable := func(reason string) (string, bool) {
-		if latest {
-			return "", true
-		}
-
-		return reason, false
-	}
+// planScript models static validation before the VM can read business state.
+func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *saveOverlay) scriptPlan {
+	text, vars, version, _, _ := s.scriptOf(ct, ov)
 
 	parsed := parseScript(text)
 	if parsed.parseErr {
-		return freezable(domain.ErrReasonNumscriptParseError)
+		return scriptPlan{rejection: refuse("NUMSCRIPT_PARSE_ERROR", nil), version: version}
 	}
 
-	store := &scriptStore{s: s, deltas: deltas, force: ct.GetForce()}
-	if _, err := parsed.result.ResolveDependencies(context.Background(), vars, store); err != nil {
-		var described domain.SerializableError
-		switch {
-		case errors.Is(err, numscript.ErrScalingNotSupported):
-			return freezable(domain.ErrNumscriptScalingUnsupported.Reason())
-		case errors.As(err, &described) && domain.IsFreezableFailure(described.Kind()):
-			return freezable(described.Reason())
-		case store.readAttempted || latest:
-			// A script-caused failure is a precondition, but one raised after a
-			// mutable read is forwarded under a key like any state-dependent one.
-			return "", true
-		case isScriptError(err):
-			return domain.ErrReasonNumscriptExecutionError, false
-		default:
-			return domain.ErrReasonNumscriptRuntime, false
-		}
+	if _, _, r := parsed.compileScript(vars); r != nil {
+		return scriptPlan{rejection: r, version: version}
 	}
 
-	if !parsed.compiles(vars) {
-		return freezable(domain.ErrReasonNumscriptCompileError)
+	// VM business failures are evaluated at apply on the current inputs.
+	return scriptPlan{version: version}
+}
+
+// replan is the FSM's verdict on an order admission forwarded with a planning
+// failure, once its reference check passed: reproduce the compile verdict
+// for the same selected version or return a retryable stale rejection. A
+// changed library selector is stale before any re-planning.
+func (s *LedgerState) replan(ct *servicepb.CreateTransactionPayload, admitted scriptPlan) *rejection {
+	stale := refuseTechnical(domain.ErrStaleInputsResolution.Reason())
+
+	_, _, version, missing, _ := s.scriptOf(ct, nil)
+	if missing != nil || version != admitted.version {
+		return stale
 	}
 
-	return "", false
+	plan := s.planScript(ct, nil)
+	if !plan.rejection.equal(admitted.rejection) {
+		return stale
+	}
+
+	return plan.rejection
 }
 
 // scriptProduct is what a committed script hands processCreateTransaction.
@@ -436,37 +568,38 @@ type scriptProduct struct {
 // volumes, mirroring numscriptPostingProducer.produce: the run, then per posting
 // the scope, sign and width checks and the overflow-checked volume update, then
 // the script's metadata validation.
-func (s *LedgerState) produceScript(ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool) (scriptProduct, map[VolumeKey]VolumePair, string) {
-	return s.produceScriptWith(ct, nil, nil, touched)
+func (s *LedgerState) produceScript(ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool) (scriptProduct, map[VolumeKey]VolumePair, *rejection) {
+	return s.produceScriptWith(ct, nil, nil, touched, nil)
 }
 
 // produceScriptWith is produceScript resolving a reference through ov too. With
 // deltas set it is admission's run: balances read through the batch's exact
 // effects and the FSM's volume guards do not apply, since admission folds a
 // script's postings whether or not the FSM would accept them.
-func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas, touched map[VolumeKey]bool) (scriptProduct, map[VolumeKey]VolumePair, string) {
-	text, vars, _, reason, _ := s.scriptOf(ct, ov)
-	if reason != "" {
-		return scriptProduct{}, nil, reason
+func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas, touched map[VolumeKey]bool, inspect func(*scriptStore)) (scriptProduct, map[VolumeKey]VolumePair, *rejection) {
+	text, vars, _, missing, _ := s.scriptOf(ct, ov)
+	if missing != nil {
+		return scriptProduct{}, nil, missing
 	}
 
 	store := &scriptStore{s: s, deltas: deltas, force: ct.GetForce()}
+	if inspect != nil {
+		inspect(store)
+	}
 
-	result, runErr := parseScript(text).result.Run(context.Background(), vars, store)
+	parsed := parseScript(text)
+	if parsed.parseErr {
+		return scriptProduct{}, nil, refuse("NUMSCRIPT_PARSE_ERROR", nil)
+	}
+
+	encoded, program, compileFailure := parsed.compileScript(vars)
+	if compileFailure != nil {
+		return scriptProduct{}, nil, compileFailure
+	}
+
+	result, runErr := numscript.ExecVm(context.Background(), numscript.NewVm(program), &encoded, store)
 	if runErr != nil {
-		if _, ok := errors.AsType[numscript.MissingFundsErr](runErr); ok {
-			return scriptProduct{}, nil, domain.ErrReasonInsufficientFunds
-		}
-
-		if isScriptError(runErr) {
-			return scriptProduct{}, nil, domain.ErrReasonNumscriptExecutionError
-		}
-
-		if described, ok := errors.AsType[domain.SerializableError](runErr); ok {
-			return scriptProduct{}, nil, described.Reason()
-		}
-
-		return scriptProduct{}, nil, domain.ErrReasonNumscriptRuntime
+		return scriptProduct{}, nil, vmRejection(runErr)
 	}
 
 	pcv := map[VolumeKey]VolumePair{}
@@ -474,16 +607,17 @@ func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, 
 
 	for i, p := range result.Postings {
 		if p.SourceScope != "" || p.DestinationScope != "" {
-			return scriptProduct{}, nil, domain.ErrScopedBalanceUnsupported.Reason()
+			return scriptProduct{}, nil, refuse("SCOPED_BALANCE_UNSUPPORTED", nil)
 		}
 
+		postingFacts := map[string]string{"postingIndex": strconv.Itoa(i), "amount": p.Amount.String()}
 		if p.Amount.Sign() < 0 {
-			return scriptProduct{}, nil, domain.ErrReasonNumscriptExecutionError
+			return scriptProduct{}, nil, refuse("NUMSCRIPT_POSTING_NEGATIVE_AMOUNT", postingFacts)
 		}
 
 		var amt uint256.Int
 		if amt.SetFromBig(p.Amount) {
-			return scriptProduct{}, nil, domain.ErrReasonNumscriptExecutionError
+			return scriptProduct{}, nil, refuse("NUMSCRIPT_POSTING_AMOUNT_OVERFLOW", postingFacts)
 		}
 
 		posting := &commonpb.Posting{
@@ -495,28 +629,28 @@ func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, 
 		}
 		postings[i] = posting
 
-		// The interpreter decided funding; the FSM only guards the counters.
+		// The VM decided funding; the FSM only guards the counters.
 		if deltas != nil {
 			continue
 		}
 
-		if _, reason := s.applyPostingsInto(pcv, []*commonpb.Posting{posting}, true, touched); reason != "" {
-			return scriptProduct{}, nil, reason
+		if _, r := s.applyPostingsInto(pcv, []*commonpb.Posting{posting}, true, touched); r != nil {
+			return scriptProduct{}, nil, r
 		}
 	}
 
 	var accountMeta map[string]map[string]*commonpb.MetadataValue
 	for _, row := range result.AccountsMetadata {
 		if row.Scope != "" {
-			return scriptProduct{}, nil, domain.ErrScopedBalanceUnsupported.Reason()
+			return scriptProduct{}, nil, refuse("SCOPED_BALANCE_UNSUPPORTED", nil)
 		}
 
 		if err := domain.ValidateMetadataKey(row.Key); err != nil {
-			return scriptProduct{}, nil, err.Reason()
+			return scriptProduct{}, nil, accountMetadataRejection(row.Account, row.Key, err)
 		}
 
 		if err := domain.ValidateMetadataString(row.Key, row.Value); err != nil {
-			return scriptProduct{}, nil, err.Reason()
+			return scriptProduct{}, nil, accountMetadataRejection(row.Account, row.Key, err)
 		}
 
 		if accountMeta == nil {
@@ -533,11 +667,11 @@ func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, 
 	var txMeta map[string]*commonpb.MetadataValue
 	for _, key := range slices.Sorted(maps.Keys(result.Metadata)) {
 		if err := domain.ValidateMetadataKey(key); err != nil {
-			return scriptProduct{}, nil, err.Reason()
+			return scriptProduct{}, nil, refuseValidator(err)
 		}
 
 		if err := domain.ValidateMetadataString(key, result.Metadata[key]); err != nil {
-			return scriptProduct{}, nil, err.Reason()
+			return scriptProduct{}, nil, refuseValidator(err)
 		}
 
 		if txMeta == nil {
@@ -547,12 +681,12 @@ func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, 
 		txMeta[key] = commonpb.NewStringValue(result.Metadata[key])
 	}
 
-	return scriptProduct{postings: postings, txMeta: txMeta, accountMeta: accountMeta}, pcv, ""
+	return scriptProduct{postings: postings, txMeta: txMeta, accountMeta: accountMeta}, pcv, nil
 }
 
 // validatePostingFields mirrors processCreateTransaction's validatePostings,
 // which covers script-resolved addresses and assets.
-func validatePostingFields(postings []*commonpb.Posting) string {
+func validatePostingFields(postings []*commonpb.Posting) *rejection {
 	for _, p := range postings {
 		for _, err := range []domain.SerializableError{
 			domain.ValidateAccountAddress(p.GetSource()),
@@ -561,12 +695,12 @@ func validatePostingFields(postings []*commonpb.Posting) string {
 			domain.ValidateColor(p.GetColor()),
 		} {
 			if err != nil {
-				return err.Reason()
+				return refuseValidator(err)
 			}
 		}
 	}
 
-	return ""
+	return nil
 }
 
 // mergeScriptMetadata layers the caller's metadata over the script's: the caller
@@ -609,9 +743,9 @@ func mergeScriptMetadata(ct *servicepb.CreateTransactionPayload, product scriptP
 // createContentReason mirrors admission's validateOrderContent: a create needs
 // exactly one content source, and an executable reference names "latest" or a
 // full semver.
-func createContentReason(ct *servicepb.CreateTransactionPayload) string {
+func createContentRejection(ct *servicepb.CreateTransactionPayload) *rejection {
 	if ct == nil {
-		return ""
+		return nil
 	}
 
 	hasPostings := len(ct.GetPostings()) > 0
@@ -621,28 +755,35 @@ func createContentReason(ct *servicepb.CreateTransactionPayload) string {
 
 	switch {
 	case hasPostings && (hasInline || refPresent):
-		return domain.ErrPostingsAndScriptConflict.Reason()
+		return refuse("POSTINGS_AND_SCRIPT_CONFLICT", nil)
 	case !hasPostings && !hasInline && !refValid:
-		return domain.ErrEmptyTransaction.Reason()
+		return refuse("EMPTY_TRANSACTION", nil)
 	}
 
 	if refValid {
 		if v := ct.GetScriptReference().GetVersion(); v != "latest" {
 			if _, err := semver.Parse(v); err != nil {
-				return domain.ErrReasonNumscriptInvalidVersion
+				return refuse("NUMSCRIPT_INVALID_VERSION", map[string]string{"version": v})
 			}
 		}
 	}
 
-	return ""
+	return nil
 }
 
 // admitScripts runs admission's script pass over a bulk that passed the
 // structural gates (resolveScriptsAndEnrichNeeds): each scripted create, in
 // order, is resolved against the pre-batch state plus the effects of the
 // orders before it, and either rejects the batch or is forwarded to fail in
-// the FSM with PRELOAD_UNAVAILABLE. An order admission predicts the FSM will
-// skip is not resolved and contributes nothing.
+// the FSM with PRELOAD_UNAVAILABLE. An order whose reference is missing is not
+// resolved and contributes nothing.
+//
+// A create the FSM can skip on its reference is planned whatever admission
+// predicts, and its planning failure is never refused: it is handed to the
+// FSM, which skips the order or re-plans it. So is the planning failure of a
+// library reference, whose content is stored state: the key may hold an
+// outcome frozen while the version was missing. An order admission predicts
+// the FSM will skip contributes nothing.
 //
 // The effects are admission's, not the FSM's: a create's postings, the account
 // metadata it carries and its reference fold in whether or not the FSM would
@@ -655,28 +796,80 @@ func createContentReason(ct *servicepb.CreateTransactionPayload) string {
 // The admitting node reads the state it has applied so far, so a verdict may
 // be older than the state the FSM applies the bulk on.
 type Admission struct {
-	forwarded map[int]bool
-	reason    string
+	forwarded      map[int]bool
+	replanned      map[int]scriptPlan
+	latestVersions map[int]string
+	// absent holds the orders whose library reference admission found
+	// missing: nothing of their script was planned.
+	absent    map[int]bool
+	rejection *rejection
 }
 
 // Key identifies the verdict, so equal verdicts reached on different bases
 // collapse.
 func (a Admission) Key() string {
-	return a.reason + "|" + fmt.Sprint(slices.Sorted(maps.Keys(a.forwarded)))
+	var key strings.Builder
+	key.WriteString(a.rejection.key() + "|" + fmt.Sprint(slices.Sorted(maps.Keys(a.forwarded))))
+	key.WriteString("|" + fmt.Sprint(slices.Sorted(maps.Keys(a.absent))))
+	for _, i := range slices.Sorted(maps.Keys(a.replanned)) {
+		fmt.Fprintf(&key, "|%d:%s:%s", i, a.replanned[i].rejection.key(), a.replanned[i].version)
+	}
+
+	for _, i := range slices.Sorted(maps.Keys(a.latestVersions)) {
+		fmt.Fprintf(&key, "|latest:%d:%s", i, a.latestVersions[i])
+	}
+
+	return key.String()
 }
 
 // Admit runs the admission pass on g.
 func (g GlobalState) Admit(bulk Bulk) Admission {
-	forwarded, reason := g.admitScripts(bulk)
-
-	return Admission{forwarded: forwarded, reason: reason}
+	return g.admitScripts(bulk, nil)
 }
 
-func (g GlobalState) admitScripts(bulk Bulk) (forwarded map[int]bool, reason string) {
+func staticScriptFailure(bulk Bulk) *rejection {
+	keyed := bulk.IdempotencyKey != "" || bulk.HasEphemeralIdempotencyKey
+	for _, req := range bulk.Requests {
+		if save := req.GetSaveNumscript(); save != nil {
+			if save.GetContent() != "" {
+				parsed := parseScript(save.GetContent())
+				if !parsed.parseErr {
+					if err := parsed.compileSource(); err != nil {
+						return compileRejection(err)
+					}
+				}
+			}
+
+			continue
+		}
+
+		ct := CreateOf(req)
+		script := ct.GetScript()
+		if script.GetPlain() == "" || ct.GetScriptReference() != nil ||
+			len(ct.GetPostings()) != 0 || (keyed && skipsOnReference(req)) {
+			continue
+		}
+		parsed := parseScript(script.GetPlain())
+		if parsed.parseErr {
+			return refuse("NUMSCRIPT_PARSE_ERROR", nil)
+		}
+		if _, _, r := parsed.compileScript(script.GetVars()); r != nil {
+			return r
+		}
+	}
+
+	return nil
+}
+
+func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admission Admission) {
 	if !slices.ContainsFunc(bulk.Requests, func(req *servicepb.Request) bool {
-		return IsScripted(req.GetApply().GetAction().GetCreateTransaction())
+		return req.GetSaveNumscript() != nil || IsScripted(CreateOf(req))
 	}) {
-		return nil, ""
+		return Admission{}
+	}
+
+	if r := staticScriptFailure(bulk); r != nil {
+		return Admission{rejection: r}
 	}
 
 	scratch := g.clone()
@@ -714,30 +907,59 @@ func (g GlobalState) admitScripts(bulk Bulk) (forwarded map[int]bool, reason str
 		}
 
 		switch a := apply.GetAction().GetData().(type) {
-		case *servicepb.LedgerAction_CreateTransaction:
-			ct := a.CreateTransaction
-			if ref := ct.GetReference(); ref != "" && ls.txByRef.Has(ref) && skippable(domain.ErrReasonTransactionReferenceConflict) {
-				continue
-			}
+		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
+			ct := CreateOf(req)
+			skipsOnReference := skipsOnReference(req)
+			skipPredicted := skipsOnReference && ls.txByRef.Has(ct.GetReference())
 
 			if IsScripted(ct) {
-				reason, fwd := ls.scriptAdmission(ct, overlays[name], deltas[name])
-				if reason != "" {
-					return nil, reason
-				}
-
-				if fwd {
-					if forwarded == nil {
-						forwarded = map[int]bool{}
+				// A missing reference is the FSM's to refuse; admission plans
+				// nothing else for the order and binds the absence to it.
+				if _, _, _, missing, _ := ls.scriptOf(ct, overlays[name]); missing != nil {
+					if admission.absent == nil {
+						admission.absent = map[int]bool{}
 					}
 
-					forwarded[i] = true
+					admission.absent[i] = true
 
 					continue
 				}
 
-				ls.foldScriptEffects(ct, overlays[name], deltas[name])
+				plan := ls.planScript(ct, overlays[name])
+
+				switch {
+				case plan.rejection == nil:
+				case skipPredicted || skipsOnReference || ct.GetScriptReference() != nil:
+					if admission.replanned == nil {
+						admission.replanned = map[int]scriptPlan{}
+					}
+
+					admission.replanned[i] = plan
+
+					continue
+				default:
+					return Admission{rejection: plan.rejection}
+				}
+
+				if ct.GetScriptReference().GetVersion() == "latest" {
+					if admission.latestVersions == nil {
+						admission.latestVersions = map[int]string{}
+					}
+					admission.latestVersions[i] = plan.version
+				}
+
+				if skipPredicted {
+					continue
+				}
+
+				if !ls.foldScriptEffects(ct, overlays[name], deltas[name], inspect) {
+					continue
+				}
 			} else {
+				if skipPredicted {
+					continue
+				}
+
 				deltas[name].fold(ct.GetPostings())
 			}
 
@@ -795,16 +1017,16 @@ func (g GlobalState) admitScripts(bulk Bulk) (forwarded map[int]bool, reason str
 		scratch.ledgers[name] = ls
 	}
 
-	return forwarded, ""
+	return admission
 }
 
 // foldScriptEffects folds what a script's admission-time run produces: its
 // postings into deltas and the account metadata it sets into s. A run that
 // fails folds nothing.
-func (s *LedgerState) foldScriptEffects(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas) {
-	product, _, reason := s.produceScriptWith(ct, ov, deltas, map[VolumeKey]bool{})
-	if reason != "" {
-		return
+func (s *LedgerState) foldScriptEffects(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas, inspect func(*scriptStore)) bool {
+	product, _, r := s.produceScriptWith(ct, ov, deltas, map[VolumeKey]bool{}, inspect)
+	if r != nil {
+		return false
 	}
 
 	deltas.fold(product.postings)
@@ -813,43 +1035,62 @@ func (s *LedgerState) foldScriptEffects(ct *servicepb.CreateTransactionPayload, 
 			s.metadata = s.metadata.Set(MetaKey{Address: account, Key: key}, val)
 		}
 	}
+
+	return true
 }
 
-// isScriptError reports whether an interpreter error is a failure the script
-// caused — its text, its vars, or the balances and metadata it read — which the
-// server reports as NUMSCRIPT_EXECUTION_ERROR (convertNumscriptError,
-// convertVMError). Library defects stay NUMSCRIPT_RUNTIME.
-func isScriptError(err error) bool {
-	return isErrorType[numscript.NegativeAmountErr](err) ||
-		isErrorType[numscript.MissingVariableErr](err) ||
-		isErrorType[numscript.InvalidAccountName](err) ||
-		isErrorType[numscript.InvalidAsset](err) ||
-		isErrorType[numscript.InvalidColor](err) ||
-		isErrorType[numscript.InvalidScope](err) ||
-		isErrorType[numscript.InvalidMonetaryLiteral](err) ||
-		isErrorType[numscript.InvalidNumberLiteral](err) ||
-		isErrorType[numscript.BadPortionParsingErr](err) ||
-		isErrorType[numscript.MismatchedCurrencyError](err) ||
-		isErrorType[numscript.DivideByZero](err) ||
-		isErrorType[numscript.TypeError](err) ||
-		isErrorType[numscript.MetadataNotFound](err) ||
-		isErrorType[numscript.NegativeBalanceError](err) ||
-		isErrorType[numscript.InvalidAllotmentSum](err) ||
-		isErrorType[numscript.NegativePortion](err) ||
-		isErrorType[numscript.InvalidRemainingAllotment](err) ||
-		isErrorType[numscript.InvalidAllotmentInSendAll](err) ||
-		isErrorType[numscript.InvalidUnboundedInSendAll](err) ||
-		isErrorType[numscript.InvalidUnboundedAddressInScalingAddress](err) ||
-		isErrorType[numscript.InvalidNestedMeta](err) ||
-		isErrorType[numscript.CannotCastToString](err) ||
-		isErrorType[numscript.CannotCastScopedAccountToString](err) ||
-		isErrorType[numscript.CannotStoreScopedAccountInMeta](err) ||
-		isErrorType[numscript.UnboundVariableErr](err) ||
-		isErrorType[numscript.UnboundFunctionErr](err) ||
-		isErrorType[numscript.BadArityErr](err) ||
-		isErrorType[numscript.InvalidTypeErr](err) ||
-		isErrorType[numscript.ExperimentalFeature](err) ||
-		isErrorType[numscript.InvalidFeature](err)
+// vmRejection names a failed VM run by its FailureDetails variant: missing
+// funds, a failure the script itself caused, or a typed refusal a store read
+// raised. A runtime fault (malformed bytecode, an untyped store error) has no
+// variant.
+func vmRejection(err error) *rejection {
+	if e, ok := errors.AsType[numscript.VmMissingFundsError](err); ok {
+		return refuse("NUMSCRIPT_INSUFFICIENT_FUNDS", map[string]string{"asset": e.Asset, "amount": e.Needed.String(), "balance": e.Got.String()})
+	}
+	if e, ok := errors.AsType[numscript.VmNegativeAmountError](err); ok {
+		return refuse("NUMSCRIPT_NEGATIVE_AMOUNT", map[string]string{"amount": e.Amount.String()})
+	}
+	if e, ok := errors.AsType[numscript.VmNegativeBalanceError](err); ok {
+		return refuse("NUMSCRIPT_NEGATIVE_BALANCE", map[string]string{"account": e.Account, "amount": e.Amount.String()})
+	}
+	if e, ok := errors.AsType[numscript.VmAssetMismatchError](err); ok {
+		return refuse("NUMSCRIPT_ASSET_MISMATCH", map[string]string{"expected": e.Expected, "got": e.Got})
+	}
+	if e, ok := errors.AsType[numscript.VmInvalidAllotmentSum](err); ok {
+		return refuse("NUMSCRIPT_INVALID_ALLOTMENT_SUM", map[string]string{"actualSum": e.ActualSum.String()})
+	}
+	if e, ok := errors.AsType[numscript.VmNegativePortionError](err); ok {
+		return refuse("NUMSCRIPT_NEGATIVE_PORTION", map[string]string{"portion": e.Portion.String()})
+	}
+	if e, ok := errors.AsType[numscript.VmDivideByZeroError](err); ok {
+		return refuse("NUMSCRIPT_DIVIDE_BY_ZERO_WITH_NUMERATOR", map[string]string{"numerator": e.Numerator.String()})
+	}
+	if e, ok := errors.AsType[numscript.VmInvalidAccountName](err); ok {
+		return refuse("NUMSCRIPT_INVALID_ACCOUNT_NAME", map[string]string{"name": e.Name})
+	}
+	if e, ok := errors.AsType[numscript.VmInvalidColor](err); ok {
+		return refuse("NUMSCRIPT_INVALID_COLOR", map[string]string{"color": e.Color})
+	}
+	if e, ok := errors.AsType[numscript.VmInvalidScope](err); ok {
+		return refuse("NUMSCRIPT_INVALID_SCOPE", map[string]string{"scope": e.Scope})
+	}
+	if e, ok := errors.AsType[numscript.VmCannotCastScopedAccountToString](err); ok {
+		return refuse("NUMSCRIPT_CANNOT_CAST_SCOPED_ACCOUNT", map[string]string{"account": e.Account, "scope": e.Scope})
+	}
+	if e, ok := errors.AsType[numscript.VmInvalidUncappedSource](err); ok {
+		return refuse("NUMSCRIPT_INVALID_UNCAPPED_SOURCE", map[string]string{"account": e.Account})
+	}
+	if e, ok := errors.AsType[numscript.VmMetadataNotFoundError](err); ok {
+		return refuse("NUMSCRIPT_METADATA_NOT_FOUND", map[string]string{"account": e.Account, "key": e.Key})
+	}
+	if e, ok := errors.AsType[numscript.VmBadMetaValueError](err); ok {
+		return refuse("NUMSCRIPT_BAD_META_VALUE", map[string]string{"account": e.Account, "key": e.Key})
+	}
+	if described, ok := errors.AsType[domain.SerializableError](err); ok {
+		return refuseValidator(described)
+	}
+
+	return refuseTechnical(domain.ErrReasonNumscriptRuntime)
 }
 
 func isErrorType[T error](err error) bool {
@@ -904,11 +1145,41 @@ func (s LedgerState) NumscriptSelect(name, selector string) (version, content st
 	return version, content, ok
 }
 
-// TemplateUsage counts the committed creates that ran a version of name.
+// scriptRun is one committed script execution as template usage folds it: the
+// library name it ran and its timestamp, nil while server-stamped and unlearned.
+type scriptRun struct {
+	template  string
+	timestamp *commonpb.Timestamp
+}
+
+// scriptRuns lists, in log order, every committed execution of a library
+// script: the transactions that ran one, and the metadata-only executions,
+// whose timestamp falls back to their log's date.
+func (s LedgerState) scriptRuns() []scriptRun {
+	var out []scriptRun
+	for i := range s.logs.Len() {
+		rec := s.logs.Get(i)
+		switch {
+		case rec.kind == "account_metadata_updated":
+			ts := rec.timestamp
+			if ts == nil {
+				ts = rec.date
+			}
+			out = append(out, scriptRun{template: rec.template, timestamp: ts})
+		case rec.txID != 0:
+			tx := s.txs.Get(int(rec.txID - 1))
+			out = append(out, scriptRun{template: tx.template, timestamp: tx.timestamp})
+		}
+	}
+
+	return out
+}
+
+// TemplateUsage counts the committed executions that ran a version of name.
 func (s LedgerState) TemplateUsage(name string) uint64 {
 	var n uint64
-	for i := range s.txs.Len() {
-		if s.txs.Get(i).template == name {
+	for _, run := range s.scriptRuns() {
+		if run.template == name {
 			n++
 		}
 	}
@@ -916,25 +1187,40 @@ func (s LedgerState) TemplateUsage(name string) uint64 {
 	return n
 }
 
-// TemplateLastUsed returns the greatest timestamp among the first count creates
-// that ran name, in log order: the last_used of a usage counter that folded
-// them. exact is false when one of them has a server-stamped timestamp the
-// model has not learned yet; latest is then only a lower bound, nil when no
+// MetadataOnlyExecutions counts the committed executions that wrote account
+// metadata alone.
+func (s LedgerState) MetadataOnlyExecutions() uint64 {
+	var n uint64
+	for i := range s.logs.Len() {
+		if s.logs.Get(i).kind == "account_metadata_updated" {
+			n++
+		}
+	}
+
+	return n
+}
+
+// TemplateLastUsed returns the greatest timestamp among the first count
+// executions that ran name, in log order: the last_used of a usage counter that
+// folded them. exact is false when one of them has a server-stamped timestamp
+// the model has not learned yet; latest is then only a lower bound, nil when no
 // timestamp is known.
 func (s LedgerState) TemplateLastUsed(name string, count uint64) (latest *commonpb.Timestamp, exact bool) {
 	exact = true
-	for i := 0; i < s.txs.Len() && count > 0; i++ {
-		rec := s.txs.Get(i)
-		if rec.template != name {
+	for _, run := range s.scriptRuns() {
+		if count == 0 {
+			break
+		}
+		if run.template != name {
 			continue
 		}
 		count--
 
 		switch {
-		case rec.timestamp == nil:
+		case run.timestamp == nil:
 			exact = false
-		case latest == nil || rec.timestamp.GetData() > latest.GetData():
-			latest = rec.timestamp
+		case latest == nil || run.timestamp.GetData() > latest.GetData():
+			latest = run.timestamp
 		}
 	}
 

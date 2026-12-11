@@ -13,4 +13,8 @@ import "github.com/formancehq/ledger/v3/internal/proto/servicepb"
 type Bulk struct {
 	Requests       []*servicepb.Request
 	IdempotencyKey string
+
+	// The driver supplies a fresh wire key for transport retries. Model the
+	// keyed admission path without retaining a result the driver never reuses.
+	HasEphemeralIdempotencyKey bool
 }

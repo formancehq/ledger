@@ -437,9 +437,10 @@ compile: …` or `persisted asset mappings do not compile: …` as the sync erro
 and ingests nothing.
 
 **Fixing a stalled mirror.** Mirror source configuration is immutable, so
-mappings cannot be added to an existing mirror. Delete the mirror ledger and
-recreate it with the needed `asset_mappings` or `drop` rules; it re-ingests the
-source from the first log.
+mappings cannot be added to an existing mirror. Create a replacement mirror under a new ledger name with the needed
+`asset_mappings` or `drop` rules; it re-ingests the source from the first log.
+A deleted ledger name remains tombstoned and cannot be reused. Retire the old
+mirror once the replacement and cutover are verified.
 
 ## The Raft command
 
@@ -463,14 +464,14 @@ The error report marks the status as needing a clear *before* it proposes, not a
 
 ## Storage layout
 
-`internal/query/mirror.go` — reporting keys under the per-ledger zone:
+The mirror reporting keys use `BucketZonePerLedger` (`0x03`) inside the
+bucket envelope. RC.7 uses bucket ID zero for `default`. The ledger name
+in both keys is a 64-byte, zero-padded field.
 
-| Key prefix | Content | Read helper |
-|------------|---------|-------------|
-| `[ZonePerLedger][SubPLMirrorStatus][ledger]` | Persisted last error. | `ReadMirrorStatus` |
-| `[ZonePerLedger][SubPLMirrorSourceHead][ledger]` | `uint64` — latest count observed from source. | `ReadMirrorSourceHead` |
-
-Sub-prefix `0x05` under this zone is **reserved and unused**: it formerly held a `MirrorCursor` row, removed in EN-1513.
+| Physical key | Content | Read helper |
+|--------------|---------|-------------|
+| `[0x09][bucketID BE8][0x03][0x04][ledger 64B]` | Persisted last error (`SubPLMirrorStatus`). | `ReadMirrorStatus` |
+| `[0x09][bucketID BE8][0x03][0x03][ledger 64B]` | Latest count observed from the source as a big-endian `uint64` (`SubPLMirrorSourceHead`). | `ReadMirrorSourceHead` |
 
 The ingestion position is not stored here. It lives on the per-ledger `LedgerBoundaries` record as `last_mirror_v2_log_id`, which `ReadMirrorSyncProgress` derives the reported `cursor`, `FOLLOWING` state, and `remaining_logs` from. It is **monotone** by design: the FSM only ever advances it by one contiguous source log at a time, so it never moves backwards even if the source is reconfigured.
 
@@ -513,9 +514,26 @@ fixed at ledger creation.
 
 Creation in `MIRROR` mode requires a source configuration. To create a `NORMAL` ledger, omit the source. Both REST and gRPC enforce this in admission before persisting a ledger. This applies to fresh submissions and retries of a formerly accepted invalid shape; already committed entries still replay.
 
+## Client writes on a mirror ledger
+
+The source owns a mirror ledger's business data. A client may change only local
+configuration that mirror ingestion never reads. Ingestion reads the ledger
+mode, its boundaries, volumes, transaction state, account metadata and the
+cluster metadata limits. Promotion lifts these restrictions.
+
+| Request | On a mirror ledger | Why |
+|---------|--------------------|-----|
+| CreateTransaction, ExecuteNumscript, RevertTransaction, SaveMetadata, DeleteMetadata (account or transaction) | Refused with `LEDGER_IN_MIRROR_MODE` | Business data would diverge from the source. |
+| AddAccountType, RemoveAccountType | Accepted | Ingestion bypasses chart validation. |
+| SetDefaultEnforcementMode | Accepted | Ingestion bypasses chart enforcement. |
+| SetMetadataFieldType, RemoveMetadataFieldType, CreateIndex, DropIndex | Accepted | They affect local reads and indexes only. |
+| SaveLedgerMetadata, DeleteLedgerMetadata | Accepted | Ingestion never reads ledger metadata. |
+| SaveNumscript | Accepted | Ingestion never executes library scripts. Executing one is a refused business write. |
+| CreatePreparedQuery, UpdatePreparedQuery, DeletePreparedQuery | Accepted | Prepared queries are read definitions. |
+
 ## Declaring indexes on a mirror ledger (operator)
 
-A mirror ledger is read-only to clients, but index create/drop is explicitly allowed on it (`isMirrorSafeApply` whitelists `CreateIndex`/`DropIndex`), so a mirror can carry the same query indexes as its source. Because mirror ledgers are typically provisioned entirely through the Kubernetes operator's `Ledger` CRD, the CRD exposes a declarative `spec.indexes` block so the index set is part of the same GitOps manifest:
+A mirror ledger accepts index create/drop (see [client writes](#client-writes-on-a-mirror-ledger)), so a mirror can carry the same query indexes as its source. Because mirror ledgers are typically provisioned entirely through the Kubernetes operator's `Ledger` CRD, the CRD exposes a declarative `spec.indexes` block so the index set is part of the same GitOps manifest:
 
 ```yaml
 apiVersion: ledger.formance.com/v1alpha1
@@ -538,11 +556,11 @@ Separate ledger and index creation calls allow the mirror worker to ingest histo
 
 For initial provisioning, the operator calls `ledgerctl ledgers create` with all desired indexes (`--index`) and their metadata schema (`--schema`). The CLI sends one existing `ApplyBatch`: `CreateLedger(initialSchema, mirrorSource)` followed by every `CreateIndex`. The mirror manager can discover the ledger after apply, but no ingestion can commit between these orders. The indexbuilder therefore sees EMPTY when folding each initial index, on leaders and followers alike, and activates it without historical backfill (EN-2070). Invalid initial declarations reject the whole batch.
 
-The creation batch uses an idempotency key derived from the Kubernetes object UID and generation. After an exec timeout or failed status write, an identical retry recovers the original success within the server's retention window. Only a successful creation response records initial index ownership. `AlreadyExists` alone never adopts external indexes; after a generation change or retention expiry, ambiguous ownership remains conservative.
+The creation batch uses an idempotency key derived from the Kubernetes object UID and generation; batches with initial owner-stamped indexes append an owner-version suffix. After an exec timeout or failed status write, an identical retry can recover the original success within the server retention window. New initial indexes carry the Ledger CR UID in `controller_id`; the RC.7 fresh-volume cutover does not carry older ownerless rows forward. `AlreadyExists` alone never adopts external indexes.
 
 Later index changes still use `indexes create` / `indexes drop` / `ledgers set-metadata-type` over pod-exec. An index added after ingestion may legitimately need a backfill. Key semantics (see `misc/operator/internal/controller/ledger_index_reconcile.go`):
 
-- **Audit attribution.** The operator reconstructs `status.appliedIndexes` from singleton creations identified by the CR UID in audit idempotency keys and matched to the current index creation date. Existing external indexes and unrepresentable index kinds are not adopted. Manage operator-created indexes through the spec: manual replacement after verification but before an unconditional drop is an accepted race. See [the attribution contract](../indexer/operator-ownership.md).
+- **Ownership attribution.** The operator reconstructs `status.appliedIndexes` from current registry rows stamped with its Ledger CR UID. Existing external indexes and unrepresentable index kinds are not adopted. Manage operator-created indexes through the spec: manual replacement after verification but before an unconditional drop is an accepted race. See [the attribution contract](../indexer/operator-ownership.md).
 - **Unmanaged by default.** Omitting `spec.indexes` (nil) means the operator never lists, creates, or drops indexes on the ledger. A present-but-empty `indexes: {}` means "managed with zero indexes" — it drops only the indexes the operator previously created.
 - **Mutable, unlike the ledger itself.** `spec.indexes` is excluded from the immutability spec-hash, so editing it reconciles instead of raising `SpecDrifted`. Convergence is reported via the `IndexesSynced` status condition.
 - **Metadata schema is reconciled too.** A metadata index requires its field to be declared in the schema first, so initial provisioning passes it in `--schema`; for later additions the operator issues `ledgers set-metadata-type` before creating the index — and re-issues it when the declared `type` changes (which the server treats as a schema change that bumps the index forward-encoding version).
@@ -553,7 +571,7 @@ This applies to any mode; it is documented here because mirror ledgers are the p
 
 | Trigger | Worker behaviour |
 |---------|------------------|
-| Manual delete | Manager stops the worker on reconcile. The status / source-head rows remain in Pebble until the covering cleanup purge runs. |
+| Manual delete | Manager stops the worker on reconcile. The deletion apply range-deletes status/source-head rows along with ledger data. |
 | Source unreachable | `FetchLogs` returns an error → the worker writes the error into `MirrorStatus` via a small technical-update proposal, then retries with exponential backoff (`worker.go:253-275`). |
 | Translation error (e.g. malformed v2 log) | Same path — error persisted, batch is **not** advanced, retried until the operator intervenes or the source heals. |
 | Promotion | Manager stops the worker. The boundary's `last_mirror_v2_log_id` is preserved for audit. |
@@ -564,7 +582,7 @@ There is no automatic "skip the broken log" mode. Operators investigate, fix the
 ## Performance notes
 
 - **Async prefetch**: the next batch is fetched from the source while the previous batch is still applying through Raft + FSM. This overlaps source latency with consensus latency.
-- **Coverage pre-declaration**: the worker pre-computes the per-order `plan.Coverage` for the whole batch in one pass (`extractMirrorNeeds`, `worker.go:710-800`), so the per-proposal preload work is amortised.
+- **Coverage pre-declaration**: the worker computes per-order `plan.Coverage` for the whole batch in one pass (`extractMirrorNeeds`). The `MirrorIngest` payload keys use the same application helper as admission; the worker adds the ledger and boundary wrapper keys and the `MirrorSync` technical-update key separately. The per-proposal preload work is amortised.
 - **Single-writer on the live path**: `last_mirror_v2_log_id` is only ever written by the FSM applying a `MirrorIngestOrder`, so there is no contention to manage. A checkpoint restore copies the persisted mark while no worker or FSM is running (EN-1776).
 
 ## What the mirror does not do

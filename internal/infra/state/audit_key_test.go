@@ -15,16 +15,17 @@ func TestAuditKeyInitializationFirstCommitWinsAndSurvivesRecovery(t *testing.T) 
 	t.Parallel()
 	machine, store, _ := newTestMachine(t)
 	clearBatch := store.OpenWriteSession()
-	require.NoError(t, clearBatch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+	require.NoError(t, clearBatch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
 	require.NoError(t, clearBatch.Commit())
 	machine.State.AuditKey = ""
 	machine.State.HashGenerator = nil
 	first := []byte("fedcba9876543210fedcba9876543210")
 	second := []byte("abcdef0123456789abcdef0123456789")
 	for i, key := range [][]byte{first, second} {
-		proposal := &raftcmdpb.Proposal{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
-			Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: key},
-		}}}
+		proposal := &raftcmdpb.Proposal{
+			Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
+				Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: key},
+			}}}}}
 		_, err := machine.ApplyEntries(context.Background(), store, makeEntry(t, uint64(i+1), proposal))
 		require.NoError(t, err)
 	}
@@ -44,13 +45,14 @@ func TestAuditKeySameCommittedProposalOnTwoNodes(t *testing.T) {
 	for range 2 {
 		machine, store, _ := newTestMachine(t)
 		clearBatch := store.OpenWriteSession()
-		require.NoError(t, clearBatch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+		require.NoError(t, clearBatch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
 		require.NoError(t, clearBatch.Commit())
 		machine.State.AuditKey = ""
 		machine.State.HashGenerator = nil
-		proposal := &raftcmdpb.Proposal{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
-			Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: key},
-		}}}
+		proposal := &raftcmdpb.Proposal{
+			Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
+				Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: key},
+			}}}}}
 		_, err := machine.ApplyEntries(context.Background(), store, makeEntry(t, 1, proposal))
 		require.NoError(t, err)
 		stored, err := query.ReadAuditKey(store)
@@ -81,9 +83,9 @@ func TestAuditKeyRecoveryFailsClosed(t *testing.T) {
 			require.NoError(t, err)
 			batch := store.OpenWriteSession()
 			if tc.value == nil {
-				require.NoError(t, batch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+				require.NoError(t, batch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
 			} else {
-				require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, tc.value))
+				require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), tc.value))
 			}
 			require.NoError(t, batch.Commit())
 			err = NewRecovery(machine, store).RecoverState()
@@ -98,7 +100,7 @@ func TestAuditKeyMalformedBeforeFirstAudit(t *testing.T) {
 	t.Parallel()
 	store := newTestStore(t)
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("bad")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("bad")))
 	require.NoError(t, batch.Commit())
 	_, err := query.ReadAuditKey(store)
 	require.ErrorContains(t, err, "invalid audit key length")

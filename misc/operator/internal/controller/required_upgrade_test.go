@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +23,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	clientgotesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -32,13 +34,51 @@ import (
 
 var testStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6", "v3.0.0-rc.7"}
 
+func TestCrossesFreshStorageBoundary(t *testing.T) {
+	t.Parallel()
+	require.True(t, crossesFreshStorageBoundary("v3.0.0-rc.6", "v3.0.0-rc.7"))
+	require.True(t, crossesFreshStorageBoundary("v3.0.0-rc.6", "v3.0.0-rc.7.dev.1.gabcdef0"))
+	require.True(t, crossesFreshStorageBoundary("v3.0.0-rc.4", "v3.0.0-rc.7"))
+	require.False(t, crossesFreshStorageBoundary("v3.0.0-rc.7", "v3.0.0-rc.8"))
+	require.False(t, crossesFreshStorageBoundary("v3.0.0-rc.5", "v3.0.0-rc.6"))
+	require.False(t, crossesFreshStorageBoundary("v3.0.0-rc.5", "latest"))
+}
+
+func TestPersistedUpgradeCannotResumeAcrossFreshStorageBoundary(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{"v3.0.0-rc.7", "v3.0.0-rc.7.dev.1.gabcdef0"} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			cluster := newMinimalCluster()
+			cluster.Spec.Image.Tag = target
+			cluster.Status.Upgrade = &ledgerv1alpha1.ClusterUpgradeStatus{
+				Source: "v3.0.0-rc.6", Target: target, Phase: "Adopting",
+			}
+			proceed, _, err := (&stoppedUpgradeReconciler{}).reconcile(t.Context(), cluster, nil, stoppedUpgradeClaimLifecycle{})
+			require.False(t, proceed)
+			require.ErrorContains(t, err, "requires new WAL and data volumes")
+		})
+	}
+}
+
+func TestFirstReconciliationRejectsRC7DevelopmentImageOnExistingVolumes(t *testing.T) {
+	t.Parallel()
+	cluster := newMinimalCluster()
+	cluster.Spec.Image.Tag = "v3.0.0-rc.7.dev.1.gabcdef0"
+	sts := rcStatefulSet("ledger:v3.0.0-rc.6", true)
+	proceed, _, err := (&ClusterReconciler{stopVersions: testStopVersions}).reconcileRequiredUpgrade(t.Context(), cluster, sts)
+	require.False(t, proceed)
+	require.ErrorContains(t, err, "requires new WAL and data volumes")
+	require.Nil(t, cluster.Status.Upgrade)
+}
+
 func TestMandatoryStopVersionBoundary(t *testing.T) {
 	t.Parallel()
 	require.False(t, requiresStoppedUpgrade("v3.0.0-rc.2", "v3.0.0-rc.3", mandatoryStopVersions), "rc.3 must remain rolling")
 	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.3", "v3.0.0-rc.4", mandatoryStopVersions), "rc.4 must stop rc.3 voters before emitting payloads")
 	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.4", "v3.0.0-rc.5", mandatoryStopVersions), "rc.5 must stop rc.4 voters before peer port, schema, controls, aggregate and forwarded-order apply changes")
 	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.5", "v3.0.0-rc.6", mandatoryStopVersions), "rc.6 must stop older restore-mode servers before removing ValidateRestore")
-	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.6", "v3.0.0-rc.7", mandatoryStopVersions), "rc.7 must stop rc.6 voters before checkpoint orders are proposed")
+	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.6", "v3.0.0-rc.7", mandatoryStopVersions), "rc.7 requires fresh storage before checkpoint orders or index controller identities are proposed")
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.2", "latest", mandatoryStopVersions), "a moving tag could cross the rc.4 boundary")
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.3", "latest", mandatoryStopVersions))
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.4", "latest", mandatoryStopVersions), "a moving tag could cross the rc.5 boundary")
@@ -157,6 +197,115 @@ func TestStoppedUpgradeRepairsDependenciesBeforeWorkloadGate(t *testing.T) {
 	_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 	require.ErrorContains(t, err, "source StatefulSet disappeared before drain preflight")
 	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: authKeysConfigMapName(cluster.Name), Namespace: cluster.Namespace}, &corev1.ConfigMap{}))
+}
+
+// rc5OperatorCredentialScopes is the operator Credentials scope list that
+// ledger-operator v3.0.0-rc.5 wrote. An rc.5 server rejects any token that
+// claims a scope outside this allowlist for the operator key, including the
+// ledger:ReadIndexes and ledger:WriteIndexes scopes added later.
+var rc5OperatorCredentialScopes = []string{
+	"ledger:ReadLedger",
+	"ledger:ReadAudit",
+	"ledger:ReadAccount",
+	"ledger:WriteLedger",
+	"ledger:WriteMetadata",
+	"ledger:ReadOps",
+	"ledger:WriteOps",
+	"ledger:ReadCluster",
+	"ledger:WriteCluster",
+}
+
+// A Cluster held by the stop gate must still converge its operator
+// Credentials. Before this ordering, the gate returned first and the
+// Credentials kept the source release's scopes for the whole upgrade.
+func TestStoppedUpgradeConvergesOperatorCredentialsBeforeWorkloadGate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cluster := newMinimalCluster()
+	cluster.UID = types.UID("cluster-uid")
+	cluster.Spec.Image.Tag = "v3.0.0-rc.6"
+	cluster.Spec.TLS = &ledgerv1alpha1.TLSConfig{Enabled: true}
+	cluster.Spec.Auth = &ledgerv1alpha1.AuthorizationConfig{Enabled: new(true)}
+	cluster.Spec.Replicas = new(int32(1))
+	applyDefaults(cluster)
+	cluster.Labels = map[string]string{labelOperatorCredential: operatorCredentialsSelectorValue(cluster)}
+	cluster.Status.Upgrade = &ledgerv1alpha1.ClusterUpgradeStatus{
+		Source: "v3.0.0-rc.5", Target: cluster.Spec.Image.Tag,
+		StatefulSetUID: "old-sts", TargetSpecHash: computePodSpecHash(&cluster.Spec, false),
+		ExpectedReplicas: 1, DrainEpoch: "upgrade-epoch", Phase: "Preflighting",
+	}
+	rc5Credentials := &ledgerv1alpha1.Credentials{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        operatorCredentialsName(cluster),
+			Labels:      map[string]string{labelManagedBy: "ledger-operator", labelOperatorCredential: operatorCredentialsSelectorValue(cluster)},
+			Annotations: map[string]string{annotationOperatorCluster: cluster.Namespace + "/" + cluster.Name},
+		},
+		Spec: ledgerv1alpha1.CredentialsSpec{
+			Scopes:   slices.Clone(rc5OperatorCredentialScopes),
+			Selector: metav1.LabelSelector{MatchLabels: map[string]string{labelOperatorCredential: operatorCredentialsSelectorValue(cluster)}},
+		},
+	}
+	scheme := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(cluster).WithObjects(cluster, rc5Credentials).Build()
+	r := &ClusterReconciler{Client: c, Scheme: scheme, OperatorVersion: "v3.0.0-rc.6"}
+
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}})
+	require.ErrorContains(t, err, "source StatefulSet disappeared before drain preflight", "the stop gate must still hold the workload")
+
+	credentials := &ledgerv1alpha1.Credentials{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: operatorCredentialsName(cluster)}, credentials))
+	require.Equal(t, operatorCredentialScopes, credentials.Spec.Scopes)
+	require.True(t, apierrors.IsNotFound(c.Get(ctx, types.NamespacedName{Name: resourceName(cluster.Name), Namespace: cluster.Namespace}, &appsv1.StatefulSet{})))
+}
+
+// A Credentials refresh failure before the stop gate must not stall an
+// in-progress upgrade: the gate still runs and the Credentials stay untouched.
+func TestStoppedUpgradeGateRunsWhenOperatorCredentialsRefreshFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cluster := newMinimalCluster()
+	cluster.UID = types.UID("cluster-uid")
+	cluster.Spec.Image.Tag = "v3.0.0-rc.6"
+	cluster.Spec.TLS = &ledgerv1alpha1.TLSConfig{Enabled: true}
+	cluster.Spec.Auth = &ledgerv1alpha1.AuthorizationConfig{Enabled: new(true)}
+	cluster.Spec.Replicas = new(int32(1))
+	applyDefaults(cluster)
+	cluster.Labels = map[string]string{labelOperatorCredential: operatorCredentialsSelectorValue(cluster)}
+	cluster.Status.Upgrade = &ledgerv1alpha1.ClusterUpgradeStatus{
+		Source: "v3.0.0-rc.5", Target: cluster.Spec.Image.Tag,
+		StatefulSetUID: "old-sts", TargetSpecHash: computePodSpecHash(&cluster.Spec, false),
+		ExpectedReplicas: 1, DrainEpoch: "upgrade-epoch", Phase: "Preflighting",
+	}
+	// Same name, but not owned by this Cluster: the refresh fails every time.
+	foreignCredentials := &ledgerv1alpha1.Credentials{
+		ObjectMeta: metav1.ObjectMeta{Name: operatorCredentialsName(cluster)},
+		Spec: ledgerv1alpha1.CredentialsSpec{
+			Scopes:   slices.Clone(rc5OperatorCredentialScopes),
+			Selector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "other"}},
+		},
+	}
+	scheme := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(cluster).WithObjects(cluster, foreignCredentials).Build()
+	recorder := record.NewFakeRecorder(8)
+	r := &ClusterReconciler{Client: c, Scheme: scheme, OperatorVersion: "v3.0.0-rc.6", Recorder: recorder}
+
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}})
+	require.ErrorContains(t, err, "source StatefulSet disappeared before drain preflight", "the stop gate must run despite the Credentials error")
+	require.NotContains(t, err.Error(), "not owned by Cluster")
+	select {
+	case event := <-recorder.Events:
+		require.Contains(t, event, "OperatorCredentialsRefreshFailed")
+	default:
+		t.Fatal("the Credentials refresh failure emitted no event")
+	}
+
+	credentials := &ledgerv1alpha1.Credentials{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: operatorCredentialsName(cluster)}, credentials))
+	require.Equal(t, rc5OperatorCredentialScopes, credentials.Spec.Scopes, "a foreign Credentials must not be rewritten")
 }
 
 func TestStoppedUpgradeRejectsUnidentifiedSource(t *testing.T) {
@@ -318,12 +467,18 @@ func TestStoppedUpgradeWaitsForOldPodsAndRetainsClaim(t *testing.T) {
 		require.Same(t, r.Clientset, clients)
 		cmd := command[len(command)-1]
 		commands = append(commands, cmd)
+		// Source Pods loaded their key allowlist at startup, possibly from
+		// the rc.5 operator Credentials. A token that claims any later scope
+		// fails the drain preflight and deadlocks the upgrade.
+		requireTokenScopesWithin(t, cmd, rc5OperatorCredentialScopes)
 		switch {
 		case strings.Contains(cmd, "'begin-drain'"):
+			require.Equal(t, []string{"ledger:WriteCluster"}, tokenScopes(t, cmd))
 			drained = true
 
 			return &execResult{Stdout: `{"cutoffIndex":"12","members":["1"]}`}, nil
 		case strings.Contains(cmd, "'end-drain'"):
+			require.Equal(t, []string{"ledger:WriteCluster"}, tokenScopes(t, cmd))
 			if !drained && !released {
 				return nil, errors.New("drain was not active")
 			}
@@ -331,6 +486,7 @@ func TestStoppedUpgradeWaitsForOldPodsAndRetainsClaim(t *testing.T) {
 
 			return &execResult{Stdout: `{"releaseIndex":"13","members":["1"]}`}, nil
 		case strings.Contains(cmd, "'drain-status'"):
+			require.Equal(t, []string{"ledger:ReadCluster"}, tokenScopes(t, cmd))
 			epoch, index, releaseIndex, persisted := "", "0", "0", "11"
 			if drained {
 				epoch, index = cluster.Status.Upgrade.DrainEpoch, "12"
@@ -342,8 +498,9 @@ func TestStoppedUpgradeWaitsForOldPodsAndRetainsClaim(t *testing.T) {
 				persisted = "13"
 			}
 
-			return &execResult{Stdout: fmt.Sprintf(`{"localNode":"1","supportsDrain":true,"supportsRelease":true,"drainEpoch":%q,"drainIndex":%q,"releaseIndex":%q,"lastPersistedIndex":%q,"syncStatus":"normal"}`, epoch, index, releaseIndex, persisted)}, nil
+			return &execResult{Stdout: fmt.Sprintf(`{"localNode":"1","drainEpoch":%q,"drainIndex":%q,"releaseIndex":%q,"lastPersistedIndex":%q,"syncStatus":"normal"}`, epoch, index, releaseIndex, persisted)}, nil
 		case strings.Contains(cmd, "'cluster' 'status'"):
+			require.Equal(t, []string{"ledger:ReadCluster"}, tokenScopes(t, cmd))
 			epoch, index := "", "0"
 			if drained {
 				epoch, index = cluster.Status.Upgrade.DrainEpoch, "12"
@@ -663,7 +820,10 @@ func TestStoppedUpgradeUsesLiveGRPCPort(t *testing.T) {
 	live, err := drainClusterFromWorkload(cluster, sts)
 	require.NoError(t, err)
 	actor.exec = exec
-	_, err = actor.upgradeDrainCluster(live, sts).run(t.Context(), 0, "cluster", "status", "--json")
+	_, err = actor.upgradeDrainCluster(live, sts).run(t.Context(), 0, ledgerctlInvocation{
+		Args:   []string{"cluster", "status", "--json"},
+		Scopes: []string{"ledger:ReadCluster"},
+	})
 	require.NoError(t, err)
 }
 

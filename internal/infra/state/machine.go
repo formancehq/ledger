@@ -3,6 +3,7 @@ package state
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -23,12 +24,10 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -161,14 +160,8 @@ type Machine struct {
 	// cluster membership atomic with FSM state and makes the spool/WAL
 	// replay path naturally idempotent — every replay of the entry
 	// re-asserts the membership row. EN-1413.
-	confChangeHandler             func(entry *raftpb.Entry, session *dal.WriteSession) error
-	capabilityPolicyCommitHandler func(*commonpb.ClusterPolicy)
+	confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error
 }
-
-// NoopCapabilityPolicyCommitHandler is an explicit dependency for callers
-// that do not maintain an in-memory membership gate (for example replay and
-// isolated FSM tests). Production bootstrap injects the membership publisher.
-func NoopCapabilityPolicyCommitHandler(*commonpb.ClusterPolicy) {}
 
 // NewMachine constructs the hot-path FSM. It composes pre-built sub-objects
 // (Registry, CacheSnapshotter) so the constructor reads no Pebble and keeps
@@ -180,11 +173,7 @@ func NoopCapabilityPolicyCommitHandler(*commonpb.ClusterPolicy) {}
 // confChangeHandler is invoked from PrepareEntries for every
 // EntryConfChange* in the in-flight batch (see the field comment on
 // Machine). Must be non-nil.
-func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error, capabilityPolicyCommitHandler func(*commonpb.ClusterPolicy)) (*Machine, error) {
-	if capabilityPolicyCommitHandler == nil {
-		return nil, errors.New("capability policy commit handler is required")
-	}
-
+func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error) (*Machine, error) {
 	sentinelMode := sentinel.IsEnabled()
 	// raft.* metrics describe the consensus engine and follow the
 	// upstream etcd-raft naming convention; numscript.* metrics are
@@ -259,7 +248,6 @@ func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter
 		bloomRebuildCh:                 make(chan string, 1),
 		auditHashBuf:                   make([]byte, 0, 4096),
 		confChangeHandler:              confChangeHandler,
-		capabilityPolicyCommitHandler:  capabilityPolicyCommitHandler,
 	}
 	fsm.appliedCond = sync.NewCond(&fsm.appliedMu)
 	fsm.cacheSnapshotter = cacheSnapshotter
@@ -336,6 +324,14 @@ func (fsm *Machine) ClusterPolicy() *commonpb.ClusterPolicy {
 	}
 
 	return fsm.State.ClusterPolicy.CloneVT()
+}
+
+func (fsm *Machine) CapabilityState() *commonpb.CapabilityState {
+	if fsm.State.CapabilityState == nil {
+		return nil
+	}
+
+	return fsm.State.CapabilityState.CloneVT()
 }
 
 // RestoreState atomically replaces the FSM-level state. The intended callers
@@ -732,7 +728,7 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 			} else {
 				fsm.sentinelTracer.RecordApplied(
 					result.ledgerNames, len(result.createdLogs),
-					len(result.volumeUpdates), len(result.purgedVolumeKeys),
+					len(result.volumeUpdates),
 				)
 			}
 		}
@@ -822,9 +818,6 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 		bloomReplacementEpoch: bloomReplacementEpoch,
 		entryCount:            len(decoded),
 	}
-	if fsm.State.ClusterPolicy != nil {
-		pb.capabilityPolicy = fsm.State.ClusterPolicy.CloneVT()
-	}
 
 	// Capture sentinel data before releasing the lock.
 	if fsm.sentinelMode {
@@ -832,13 +825,6 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 		pb.sentinelUpdates = deduplicateVolumeUpdates(ret.Results)
 		pb.sentinelLedgerNames, pb.sentinelDeletedLedgerNames = collectSentinelLedgerNames(ret.Results)
 		pb.sentinelTracer = fsm.sentinelTracer
-	}
-
-	// Capture query checkpoint deletions.
-	for _, r := range ret.Results {
-		if cpID := r.QueryCheckpointDeleted; cpID > 0 {
-			pb.checkpointDeletes = append(pb.checkpointDeletes, cpID)
-		}
 	}
 
 	return pb, nil
@@ -864,9 +850,6 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	pb.batch = nil // committed, prevent double-close
 	if pb.bloomReplacement {
 		fsm.BloomFilters.ConfirmPersistedReplacement(pb.bloomReplacementEpoch)
-	}
-	if fsm.capabilityPolicyCommitHandler != nil && pb.capabilityPolicy != nil {
-		fsm.capabilityPolicyCommitHandler(pb.capabilityPolicy)
 	}
 
 	fsm.batchCommitHistogram.Record(ctx, time.Since(commitStart).Seconds())
@@ -958,8 +941,10 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	}
 
 	// Dispatch post-commit side effects using captured data.
-	for _, cpID := range pb.checkpointDeletes {
-		fsm.deleteQueryCheckpointFiles(cpID)
+	for _, result := range pb.Result.Results {
+		for _, cpID := range result.queryCheckpointDeletes {
+			fsm.deleteQueryCheckpointFiles(cpID)
+		}
 	}
 
 	fsm.notifier.NotifyLogsCommitted(pb.lastSequenceID)
@@ -1379,6 +1364,15 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		return result, nil
 	}
 
+	planLimit := proposal.GetBatch().GetPlanLimitExceeded()
+	if planLimit != nil && (proposal.GetIdempotency().GetKey() == "" ||
+		len(proposals.BatchOrders(proposal)) == 0 || len(proposals.TechnicalUpdates(proposal)) != 0 ||
+		len(proposal.GetExecutionPlan().GetAttributes()) != 0) {
+		result.Error = &domain.BusinessError{Err: &domain.ErrInvalidExecutionPlan{Reason_: "invalid plan-limit batch"}}
+
+		return result, nil
+	}
+
 	// Preload is a no-op when the proposal carries no ExecutionPlan.
 	genByte := byte(fsm.Registry.Cache.CurrentGeneration() % 2)
 	if err := fsm.Preload(proposal.GetExecutionPlan(), batch, genByte); err != nil {
@@ -1405,11 +1399,8 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	fsm.writeSet.Reset(proposal.GetDate())
 	buffer := fsm.writeSet
 
-	// scopeFactory is the Scope factory used by both ProcessOrders (one scope
-	// per order, narrowed by Order.coverage_bits) and applyTechnicalUpdates
-	// (one scope per TechnicalUpdate, narrowed by tu.coverage_bits). The
-	// post-orders ValidateTransientVolumes uses scopeFactory(nil, nil) — full
-	// proposal coverage — since the validation is cross-order by nature.
+	// Orders and technical updates use their declared coverage; account-date
+	// maintenance uses the union of the proposal's declared attributes.
 	scopeFactory := NewScopeFactory(buffer, proposal.GetExecutionPlan(), fsm.logger, fsm.preloadMissCounter, raftIndex)
 
 	// Native policy controls are operational consensus state: no business log,
@@ -1420,14 +1411,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	case *raftcmdpb.Proposal_SetClusterPolicy:
 		controlErr = fsm.processor.ProcessClusterPolicy(control.SetClusterPolicy, scopeFactory)
 	case *raftcmdpb.Proposal_CapabilityActivation:
-		switch {
-		case control.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) && fsm.State.ClusterPolicy.GetRevision() == 0:
-			controlErr = &domain.ErrClusterPolicyInvalid{Detail: "unified cluster configuration requires a committed policy"}
-		case control.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) && fsm.State.LastClusterConfig == nil:
-			controlErr = &domain.ErrClusterPolicyInvalid{Detail: "unified cluster configuration requires a committed legacy config"}
-		default:
-			controlErr = fsm.processor.ProcessCapabilityTransition(control.CapabilityActivation, scopeFactory)
-		}
+		controlErr = fsm.processor.ProcessCapabilityTransition(control.CapabilityActivation, scopeFactory)
 	default:
 		isControl = false
 	}
@@ -1439,21 +1423,6 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		}
 		if err := buffer.Merge(batch, nil); err != nil {
 			return nil, fmt.Errorf("merging cluster policy: %w", err)
-		}
-		// Activation is ordered after the legacy configuration entry on every
-		// voter. Import that value into the existing policy revision, so the
-		// upgrade itself does not consume an operator revision.
-		// TODO(next RC): Remove this import only with a tested migration for
-		// released states and a direct rolling path from every supported RC.
-		if activation, ok := proposal.GetPayload().(*raftcmdpb.Proposal_CapabilityActivation); ok &&
-			activation.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) &&
-			!fsm.State.ClusterPolicy.GetTechnicalConfigPresent() {
-			imported := fsm.State.ClusterPolicy.CloneVT()
-			imported.SetTechnicalConfig(fsm.State.LastClusterConfig)
-			if err := SaveClusterPolicy(batch, imported); err != nil {
-				return nil, fmt.Errorf("importing cluster config into policy: %w", err)
-			}
-			fsm.State.UpdateClusterPolicy(imported)
 		}
 		if control, ok := proposal.GetPayload().(*raftcmdpb.Proposal_SetClusterPolicy); ok &&
 			control.SetClusterPolicy.GetPolicy().GetTechnicalConfigPresent() &&
@@ -1583,7 +1552,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	var (
 		proposalHash []byte
-		logs         []*raftcmdpb.CreatedLogOrReference
+		replayedLogs []*raftcmdpb.CreatedLogOrReference
 		err          domain.Describable
 		replayed     bool
 	)
@@ -1617,9 +1586,9 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 				}
 			default:
 				replayed = true
-				logs = make([]*raftcmdpb.CreatedLogOrReference, stored.GetLogCount())
-				for i := range logs {
-					logs[i] = &raftcmdpb.CreatedLogOrReference{
+				replayedLogs = make([]*raftcmdpb.CreatedLogOrReference, stored.GetLogCount())
+				for i := range replayedLogs {
+					replayedLogs[i] = &raftcmdpb.CreatedLogOrReference{
 						Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{
 							ReferenceSequence: stored.GetFirstLogSequence() + uint64(i),
 						},
@@ -1640,30 +1609,46 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		if err != nil {
 			result.Error = &domain.BusinessError{Err: err}
 		} else {
-			result.Logs = logs
+			result.Logs = replayedLogs
 		}
 
 		return result, nil
 	}
 
-	// Process the proposal unless the dedup gate rejected it as a conflict
-	// (err set). Handlers see the gated Scope facade for state reads/writes;
-	// cross-order signals (schedule, sink config, cleanup, ...) are derived
-	// from the per-order log payloads via
-	// WriteSet.Absorb. OrdersResult carries the per-order log slice plus the
-	// derivations (createdLogs filter, min/max sequence) so applyProposal
-	// never re-walks `logs` to rebuild them.
+	// A key conflict skips order execution and goes through the same rejection
+	// path as a handler or proposal-wide validation failure.
 	var ordersResult *processing.OrdersResult
 	if err == nil {
-		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer, proposal.GetRequiredCapabilities())
-		if ordersResult != nil {
-			logs = ordersResult.Logs
+		if planLimit != nil {
+			err = domain.ExecutionPlanLimitVerdict(planLimit)
+		} else {
+			ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
 		}
 	}
-	// A rejected internal proposal has no committed business verdict. Discard
-	// the staged WriteSet and let the caller retry after its producer is fixed.
-	// The error type owns this disposition; successes still take the normal
-	// audited path, including historical cluster-policy orders.
+
+	auditLabel := "failure"
+	if err == nil {
+		// Account dates depend on the complete proposal. Their reads use
+		// the proposal-wide coverage scope.
+		validateScope, scopeErr := scopeFactory.NewProposalScope()
+		if scopeErr != nil {
+			// Preload already validated this plan. A disagreement is fatal.
+			assert.Unreachable("proposal scope construction failed after successful Preload", map[string]any{
+				"raftIndex":  raftIndex,
+				"proposalID": proposal.GetId(),
+				"error":      scopeErr.Error(),
+			})
+
+			return nil, fmt.Errorf("invariant: proposal scope construction failed after Preload (raft index %d, proposal %d): %w",
+				raftIndex, proposal.GetId(), scopeErr)
+		}
+
+		auditLabel = "account dates failure"
+		err = buffer.ensureAccountIncarnations(validateScope)
+	}
+
+	// An uncommitted rejection discards the staged WriteSet and restores the
+	// clock. It has no audit entry or frozen idempotency outcome.
 	if _, uncommitted := errors.AsType[domain.UncommittedFailure](err); uncommitted {
 		fsm.State.LastAppliedTimestamp = previousTimestamp
 		result.Error = &domain.BusinessError{Err: err}
@@ -1671,39 +1656,33 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		return result, nil
 	}
 
-	// Pre-marshal each order once. The same byte slices are (a) bound in
-	// the audit hash chain via buildPerItemPayload and (b) persisted to
-	// AuditItem.SerializedOrder, so verifiers re-hash the exact bytes
-	// captured at apply time instead of re-marshalling an Order proto.
-	// This decouples chain verification from vtprotobuf and from the
-	// Order proto schema.
+	// Capture each order before Merge. The hash and stored AuditItem share
+	// these exact bytes, independent of how a verifier marshals the order.
 	serializedOrders := marshalOrdersForAudit(orders)
 
 	// Hash and persist the same serialized order bytes for both outcomes.
-	writeAuditEntry := func(entry *auditpb.AuditEntry, logs []*raftcmdpb.CreatedLogOrReference, label string) error {
-		return fsm.writeProposalAuditEntry(batch, proposal, effectiveDate, idempotencyExpiresAt, serializedOrders, entry, logs, label)
+	writeAuditEntry := func(record *auditpb.AuditEntry, logs []*raftcmdpb.CreatedLogOrReference, label string) error {
+		return fsm.writeProposalAuditEntry(batch, proposal, effectiveDate, idempotencyExpiresAt, serializedOrders, record, logs, label)
 	}
 
 	if err != nil {
-		// FAILURE: write audit entry and return business error. Uncommitted
-		// failures returned above; every remaining failure is an audited
-		// business rejection by contract.
 		audited, ok := errors.AsType[domain.SerializableError](err)
 		if !ok {
-			assert.Unreachable("non-auditable order failure reached the audit path", map[string]any{
+			assert.Unreachable("non-auditable proposal failure reached the audit path", map[string]any{
 				"raftIndex":  raftIndex,
 				"proposalID": proposal.GetId(),
 				"reason":     err.Reason(),
+				"stage":      auditLabel,
 			})
 
-			return nil, fmt.Errorf("invariant: order failure %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
-				err.Reason(), raftIndex, proposal.GetId(), err)
+			return nil, fmt.Errorf("invariant: %s %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
+				auditLabel, err.Reason(), raftIndex, proposal.GetId(), err)
 		}
 
-		failureEntry := auditpb.AuditEntryFromVTPool()
-		failureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
-		appendErr := writeAuditEntry(failureEntry, nil, "failure")
-		failureEntry.ReturnToVTPool()
+		entry := auditpb.AuditEntryFromVTPool()
+		entry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
+		appendErr := writeAuditEntry(entry, nil, auditLabel)
+		entry.ReturnToVTPool()
 		if appendErr != nil {
 			return nil, appendErr
 		}
@@ -1718,89 +1697,20 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		return result, nil
 	}
 
-	// ValidateTransientVolumes runs after the per-order RestrictTo passes
-	// ProcessOrders ran with per-order scopes; the proposal `scope` itself
-	// was never narrowed, so the cross-order ledger probe below goes
-	// through the proposal-wide coverage the proposer shipped.
-	//
-	// Validate transient volumes have zero balance. This is a business
-	// error (rejected proposal), not a fatal FSM error, so it must be
-	// checked before Commit.
-	validateScope, scopeErr := scopeFactory.NewProposalScope()
-	if scopeErr != nil {
-		// Impossible after a successful Preload. Preload already ran
-		// validatePlan over every AttributeCoverage in this immutable
-		// ExecutionPlan (machine.go Preload), and applyAllPlans re-runs the
-		// SAME check on the SAME plan. A failure here means pre-validation
-		// and scope construction have diverged — an FSM invariant violation,
-		// never a business outcome. Fail loudly: write no audit failure,
-		// freeze no idempotency outcome, return no soft ApplyResult. The
-		// caller cancels the Pebble batch and propagates, so nothing commits.
-		assert.Unreachable("proposal scope construction failed after successful Preload", map[string]any{
-			"raftIndex":  raftIndex,
-			"proposalID": proposal.GetId(),
-			"error":      scopeErr.Error(),
-		})
-
-		return nil, fmt.Errorf("invariant: proposal scope construction failed after Preload (raft index %d, proposal %d): %w",
-			raftIndex, proposal.GetId(), scopeErr)
-	}
-
-	transientErr := buffer.ValidateTransientVolumes(validateScope)
-
-	if err := transientErr; err != nil {
-		if _, uncommitted := errors.AsType[domain.UncommittedFailure](err); uncommitted {
-			fsm.State.LastAppliedTimestamp = previousTimestamp
-			result.Error = &domain.BusinessError{Err: err}
-
-			return result, nil
-		}
-		audited, ok := errors.AsType[domain.SerializableError](err)
-		if !ok {
-			assert.Unreachable("non-auditable transient validation failure reached the audit path", map[string]any{
-				"raftIndex":  raftIndex,
-				"proposalID": proposal.GetId(),
-				"reason":     err.Reason(),
-			})
-
-			return nil, fmt.Errorf("invariant: transient validation failure %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
-				err.Reason(), raftIndex, proposal.GetId(), err)
-		}
-
-		transientFailureEntry := auditpb.AuditEntryFromVTPool()
-		transientFailureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
-		appendErr := writeAuditEntry(transientFailureEntry, nil, "transient validation failure")
-		transientFailureEntry.ReturnToVTPool()
-		if appendErr != nil {
-			return nil, appendErr
-		}
-
-		if recErr := fsm.recordIdempotencyFailure(batch, idempotencyKey, proposalHash, audited, effectiveDate.GetData(), idempotencyExpiresAt); recErr != nil {
-			return nil, recErr
-		}
-
-		result.Error = &domain.BusinessError{Err: err}
-		result.AuditEntryWritten = true
-
-		return result, nil
-	}
-
+	logs := ordersResult.Logs
 	// Commit the successful overlay to the cache and Pebble batch, then
-	// append the audit and AppliedProposal records in key order.
+	// append the audit record and its items in key order.
 	sinkConfigChanged := buffer.SinkConfigChanged()
 	mirrorConfigChanged := buffer.MirrorConfigChanged()
 
-	// Merge consumes the per-order log slice (CreatedLog or ReferenceSequence)
-	// so it can inject Log.purged_volumes using per-order tracking before
-	// AppendLogs runs.
-	if err := buffer.Merge(batch, logs); err != nil {
+	// Merge finalizes each log before writing it and hashing the same bytes
+	// into the effects preimage. Response logs retain their coordinates.
+	digest := sha256.New()
+	if err := buffer.merge(batch, logs, digest); err != nil {
 		return nil, err
 	}
 
-	// CreatedLogs is accumulated during ProcessOrders' single pass — no
-	// second walk over `logs` is needed.
 	createdLogs := ordersResult.CreatedLogs
-
 	// Freeze the proposal's success outcome under its idempotency key so a
 	// duplicate replays the same committed logs instead of re-executing.
 	// Sequences are contiguous, so (first, count) reconstructs every reference.
@@ -1827,7 +1737,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Cross-check: volume deltas must match postings in the committed logs.
 	if fsm.sentinelMode {
-		if err := verifyVolumeDeltasMatchPostings(buffer.AllVolumeUpdates(), createdLogs); err != nil {
+		if err := verifyVolumeDeltasMatchPostings(buffer.VolumeUpdates(), createdLogs); err != nil {
 			return nil, fmt.Errorf("volume delta/posting cross-check failed at raft index %d: %w", raftIndex, err)
 		}
 	}
@@ -1843,60 +1753,27 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	minLogSeq, maxLogSeq := ordersResult.MinLogSequence, ordersResult.MaxLogSequence
 
 	auditSuccess := &auditpb.AuditSuccess{
-		MinLogSequence: minLogSeq,
-		MaxLogSequence: maxLogSeq,
+		MinLogSequence:  minLogSeq,
+		MaxLogSequence:  maxLogSeq,
+		NewVolumeCounts: buffer.NewVolumeCounts(),
 	}
 
-	// SUCCESS: write the audit entry first (advances State + writes audit
-	// + audit items to the batch), then write the AppliedProposal record
-	// (SubHistoryAppliedProposal = 0x04, after the audit entries at 0x02 /
-	// 0x03 so the ZoneHistory Pebble writes stay monotonically increasing
-	// on the sub-prefix dimension — preferred by the memtable skiplist).
-	//
-	// `auditEntry.GetSequence()` is set by writeAuditEntry to the
-	// peeked NextAuditSequenceID, preserving the 1:1
-	// AppliedProposal.sequence == AuditEntry.sequence invariant on the
-	// success path. Failure paths write no AppliedProposal — the
-	// sequence space has gaps that index builder cursors tolerate.
-	//
-	// Write-failure convention applies here too: if appendAppliedProposal
-	// returns an error, the audit state has already advanced in-memory
-	// (see writeAuditEntry). The convention is to let that error
-	// propagate out of Run() and crash the process; a restart reloads
-	// from Pebble and Raft redelivers. Tracked for hardening in EN-1330.
 	auditEntry := auditpb.AuditEntryFromVTPool()
 	auditEntry.Outcome = &auditpb.AuditEntry_Success{Success: auditSuccess}
+	if len(createdLogs) != 0 {
+		auditEntry.EffectsHash = digest.Sum(nil)
+	}
 	appendErr := writeAuditEntry(auditEntry, logs, "success")
-	auditSequence := auditEntry.GetSequence()
 	auditEntry.ReturnToVTPool()
 	if appendErr != nil {
 		return nil, appendErr
 	}
 
-	applied := proposalpb.AppliedProposalFromVTPool()
-	applied.Sequence = auditSequence
-	applied.MinLogSequence = minLogSeq
-	applied.MaxLogSequence = maxLogSeq
-	if tv := buffer.TransientVolumes(); len(tv) > 0 {
-		applied.TransientVolumes = make(map[string]*proposalpb.TouchedVolumeList, len(tv))
-		for ledgerName, volumes := range tv {
-			applied.TransientVolumes[ledgerName] = &proposalpb.TouchedVolumeList{Volumes: volumes}
-		}
-	}
-	appendErr = appendAppliedProposal(batch, applied)
-	applied.ReturnToVTPool()
-	if appendErr != nil {
-		return nil, fmt.Errorf("appending applied proposal: %w", appendErr)
-	}
-
 	fsm.logsAppendedCounter.Add(ctx, int64(len(createdLogs)))
 
-	// Detect query checkpoint create/delete for gating.
-	// The processor that created / deleted the checkpoint also emits the id;
-	// previously this was reconstructed by walking pendingQueryCheckpointSaves
-	// and proposals.BatchOrders(proposal).
+	// A creation triggers a checkpoint barrier. Deletions use the same staged
+	// IDs that Merge removed from the registry.
 	queryCheckpointCreated := buffer.QueryCheckpointCreated()
-	queryCheckpointDeleted := buffer.QueryCheckpointDeleted()
 
 	return &ApplyResult{
 		ProposalID:             proposal.GetId(),
@@ -1905,9 +1782,8 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		SinkConfigChanged:      sinkConfigChanged,
 		MirrorConfigChanged:    mirrorConfigChanged,
 		QueryCheckpointCreated: queryCheckpointCreated,
-		QueryCheckpointDeleted: queryCheckpointDeleted,
-		volumeUpdates:          buffer.KeptVolumeUpdates(),
-		purgedVolumeKeys:       buffer.PurgedVolumeKeys(),
+		queryCheckpointDeletes: buffer.snapshotQueryCheckpointDeletes(),
+		volumeUpdates:          buffer.VolumeUpdates(),
 		deletedLedgerNames:     buffer.DeletedLedgerNames(),
 		createdLogs:            createdLogs,
 		ledgerNames:            ledgerNames,
@@ -1953,7 +1829,10 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	entry.Signature = proposal.GetSignature()
 	entry.RequiredCapabilities = slices.Clone(proposal.GetRequiredCapabilities())
 
-	items := buildAuditItems(serializedOrders, logs)
+	items, err := buildAuditItems(serializedOrders, logs)
+	if err != nil {
+		return fmt.Errorf("building audit items for %s: %w", label, err)
+	}
 
 	// Hash pre-image: [header_payload || per_item_0 || ... ||
 	// per_item_N-1] hashed alongside lastAuditHash. The verifier
@@ -1961,6 +1840,7 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	// AuditItem fields via the same builders — never marshalling
 	// anything, and never relying on a separately-persisted blob
 	// (so a tampered typed field is structurally detectable).
+
 	headerPayload, headerErr := BuildHashedHeaderPayload(entry)
 	if headerErr != nil {
 		return fmt.Errorf("building hashed header for %s: %w", label, headerErr)
@@ -2000,7 +1880,7 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	// defence-in-depth backstop.
 	entry.Items = nil
 
-	if appendErr := appendAuditEntries(batch, entry); appendErr != nil {
+	if appendErr := persistAuditEntry(batch, entry); appendErr != nil {
 		return fmt.Errorf("appending audit entry for %s: %w", label, appendErr)
 	}
 
@@ -2159,7 +2039,6 @@ type PreparedBatch struct {
 	mirrorConfigChanged   bool
 	bloomReplacement      bool
 	bloomReplacementEpoch uint64
-	checkpointDeletes     []uint64
 
 	// Sentinel data (captured during prepare, validated after commit).
 	sentinelMode               bool
@@ -2167,7 +2046,6 @@ type PreparedBatch struct {
 	sentinelLedgerNames        []string
 	sentinelDeletedLedgerNames map[string]struct{}
 	sentinelTracer             *SentinelTracer
-	capabilityPolicy           *commonpb.ClusterPolicy
 
 	entryCount int
 }
@@ -2202,15 +2080,13 @@ type ApplyResult struct {
 	// physical Pebble checkpoints before continuing with remaining entries.
 	QueryCheckpointCreated uint64
 
-	// QueryCheckpointDeleted holds the checkpoint ID when a DeleteQueryCheckpoint
-	// order was processed. Signals ApplyEntries to clean up physical files after commit.
-	QueryCheckpointDeleted uint64
+	// queryCheckpointDeletes owns the registry deletions to clean up after commit.
+	queryCheckpointDeletes []uint64
 
 	// volumeUpdates and createdLogs are captured for post-commit verification.
 	// Not exported because they are only used internally by ApplyEntries.
 	volumeUpdates      []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
-	purgedVolumeKeys   []domain.VolumeKey // keys removed by ephemeral purge
-	deletedLedgerNames []string           // ledgers removed by successful deletion cascades
+	deletedLedgerNames []string // ledgers removed by successful deletion cascades
 	createdLogs        []*commonpb.Log
 	ledgerNames        []string // ledger names touched by this proposal (for post-commit balance check)
 

@@ -1,10 +1,62 @@
 # Persistence, checkpoint restore, and replay evidence contract
 
+The destination-alias regression in
+`internal/application/backup/destination_test.go` pauses a real checkpoint
+runner after manifest publication and races a second endpoint spelling against
+it. Verify the referenced objects and their hashes, not just successful jobs.
+Destination reservation and inherited-job exclusion belong to
+`concurrency-lifecycle-shutdown`. From the RC.7 fresh-storage cutover, every
+Start also checks active destinations during FSM apply. The test
+`TestApplyEntries_BackupRejectsEquivalentDestinations` verifies that the FSM
+rejects a case-equivalent Start and accepts an independent destination.
+Active and history rows retain their job keys. Publication records use the
+physical destination identity. Run `TestRunBackup_EndpointAliasesSharePublicationVersion`
+to verify that successive checkpoints using spellings A, B and A advance the
+ETag, retain restorable bytes and recover one current publication record for
+both spellings. A fenced failure updates that same record.
+
 This is the companion to
 [`persistence-restore-replay.json`](./persistence-restore-replay.json).
 The audit covers primary-store durability, backup publication, cross-cluster
 checkpoint restore, and committed-history replay. It does not turn an audit run
 into permission to modify code, tickets, or GitHub state.
+
+Use the second complete checkpoint after a meaningful mutation to confirm
+that audit records retain their new volume counts and the authenticated
+effects digest and that each log retains its own row. Read every log of a
+multi-log proposal by its global sequence key and compare its date and
+payload with the source. Verify the effects digest on the destination. Run the checker
+before admitting new work into the restored history.
+Verify that controller-stamped index creations before and after the first
+checkpoint retain their controller IDs in both the registry and audited
+creation orders after restoring the second checkpoint.
+
+For recovery, give the final log an explicit sequence below its key. Verify
+that recovery rejects the row before swapping the FSM state or deriving a
+next sequence that would reuse the committed key.
+
+### Local checkpoint lifecycle
+
+Raft maintenance advances the Raft snapshot without creating a numbered
+Pebble checkpoint. Reopen healthy local state from `live/` and the retained
+WALs. Follower installation
+publishes and synchronizes the replacement `live/` before discarding the
+rollback copy. It releases its temporary transfer directory when the attempt
+returns. Install two successive donor images and verify each transfer is
+released, no numbered checkpoint is allocated, and the live store exposes
+each image. On fetch failure, verify transfer cleanup without installation.
+
+After a finalized backup restore, verify startup durably initializes the Raft
+snapshot before deleting `checkpoints/0` and consumes `RESTORED` last. Restart
+with the snapshot already published and with the seed respectively present and
+absent. Both restarts must clear the marker and preserve the restored live data.
+
+## Main-store ownership
+
+The bucket envelope bounds one physical key range. Verify that a range deletion
+in an isolated fixture leaves another bucket and the cluster's configuration,
+applied index and backup state intact. This is a key-layout check. Prove
+checkpoint restore parity separately through the production restore path.
 
 ## Evidence boundary
 
@@ -30,22 +82,31 @@ invented transaction, reference, or next-ID advance. Run `CheckStore` and a
 subsequent admitted scripted operation. `TestBackup_NumscriptRestoreParity`
 exercises this composition.
 
-Both gRPC restore and offline bootstrap reject unversioned manifests, unsupported
-versions, and legacy fields such as exports or a policy sidecar. Staging reset, path containment, file
+RC.7 backup manifests require `formatVersion: 2`. Both gRPC restore and
+offline bootstrap reject older manifests, including those with exports or a
+separate cluster-policy override. A new backup also refuses to overwrite an
+older destination manifest. Staging reset, path containment, file
 size/hash validation, source persisted-config presence, and failure residue
 remain part of the restore contract. Neither entry point runs Checker before
 activation. Operators may run `CheckStore` after normal startup and before
-opening client traffic. Audit parity evidence still runs `CheckStore` as an
-independent oracle; it is not an activation gate.
-RC.7 removes the incremental Raft backup order and its replay path.
+opening client traffic by explicitly enabling the checker on the restored
+node. Audit parity evidence uses a successful, finding-free `CheckStore` run
+as an independent oracle after activation. RC.7 starts with fresh Raft
+and data volumes and does not apply earlier RC incremental backup orders or
+recover their post-checkpoint deltas. Earlier artifacts require the matching
+older binary and volumes. Old export objects remain untouched by RC.7 backup
+pruning.
 The audit must still prove current checkpoint restore parity and that both
 entry points fail closed on the unsupported manifest.
 
-After unified cluster-configuration activation, the checkpoint must carry the
+In the RC.7 epoch, the checkpoint must carry the
 revisioned flat technical fields in `ClusterPolicy` and the derived `PersistedClusterState` row
 together. Recovery checks equality before swapping FSM state. Restore a second
 checkpoint taken after a policy revision that changes technical settings, then
 compare the policy, derived row, cache threshold and Bloom shape on the target.
+Also commit a capability activation before a later policy revision, take a
+second checkpoint, and compare the restored independent CapabilityState row
+with the source. A policy update must neither erase nor recreate activations.
 
 ## State classification
 
@@ -67,7 +128,7 @@ admission or query behavior when a wrong restored value could remain latent.
 
 ### Signing-key format and recovery
 
-Every signing key uses the `SubGlobSigningKey` row, which frames the algorithm,
+Every signing key uses the `SubBucketSigningKey` row, which frames the algorithm,
 complete public key and parent key ID. The audit must compare all three fields,
 including the full key bytes. Current admission accepts only Ed25519; a test
 may apply a synthetic nonzero-algorithm order through the FSM to exercise the
@@ -85,7 +146,7 @@ unsupported algorithms remain unavailable for new admission.
 
 Committed-history replay binds the algorithm number in every signed audit
 entry's sub-payload, including zero for Ed25519. Compare source and restored
-audit evidence under that single schema-4 preimage. An older persisted store
+audit evidence under that single schema-5 preimage. An older persisted store
 must be rejected at boot without rewriting its key rows or audit history, and
 restore finalization must reject its checkpoint before preparation or publication.
 Normal startup must also reject a finalized restore with a missing

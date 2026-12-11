@@ -65,7 +65,7 @@ func TestListLogsRejectsLedgerDeletedDuringAlignment(t *testing.T) {
 	}
 	batch := b.pebbleStore.OpenWriteSession()
 	require.NoError(t, state.SaveLedger(batch, ledger, &commonpb.LedgerInfo{Name: ledger}))
-	require.NoError(t, state.AppendLogs(batch, logs))
+	require.NoError(t, appendAuditedTestLogs(batch, logs))
 	require.NoError(t, state.SetAppliedIndex(batch, 4))
 	require.NoError(t, batch.Commit())
 	foldCursor, err := b.processLogs(t.Context(), 0, time.Time{})
@@ -134,7 +134,7 @@ func TestListLogsRejectsLedgerDeletedDuringAlignment(t *testing.T) {
 	batch = b.pebbleStore.OpenWriteSession()
 	require.NoError(t, state.SaveLedger(batch, ledger, &commonpb.LedgerInfo{Name: ledger, DeletedAt: &commonpb.Timestamp{Data: 6}}))
 	require.NoError(t, state.DeleteLedgerData(batch, ledger))
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{
+	require.NoError(t, appendAuditedTestLogs(batch, []*commonpb.Log{{
 		Sequence: 5,
 		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeleteLedger{
 			DeleteLedger: &commonpb.DeletedLedgerLog{Name: ledger},

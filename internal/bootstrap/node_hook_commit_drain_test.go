@@ -169,7 +169,7 @@ func newHookCommitDrainNode(t *testing.T, notifier state.Notifier, options ...no
 	meter := meters.Meter("hook-commit-drain")
 	store := newTestStore(t)
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, batch.Commit())
 	w, err := wal.New(t.TempDir(), logger, meter)
 	require.NoError(t, err)
@@ -185,7 +185,7 @@ func newHookCommitDrainNode(t *testing.T, notifier state.Notifier, options ...no
 	registry := state.NewStateRegistry(cacheStore, attributes.New())
 	machine, err := state.NewMachine(logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store,
 		dal.NewSentinelFactory(store, false), meters, nil, state.NewSharedState(), notifier, nil, "hook-drain", 0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+		func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 	require.NoError(t, err)
 	t.Cleanup(machine.Close)
 	recovery := state.NewRecovery(machine, store)

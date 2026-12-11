@@ -91,7 +91,7 @@ func WriteRestoredMarker(dataDir string, marker RestoredMarker) (bool, error) {
 	return true, nil
 }
 
-// RemoveRestoredMarker removes the RESTORED marker file from the data directory.
+// RemoveRestoredMarker durably removes the RESTORED marker.
 func RemoveRestoredMarker(dataDir string) error {
 	markerPath := filepath.Join(dataDir, restoredMarkerFile)
 
@@ -100,5 +100,5 @@ func RemoveRestoredMarker(dataDir string) error {
 		return fmt.Errorf("removing restored marker: %w", err)
 	}
 
-	return nil
+	return dal.FsyncDir(dataDir)
 }

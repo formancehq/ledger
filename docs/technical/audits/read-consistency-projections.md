@@ -18,6 +18,7 @@ stale. A response body without these coordinates is insufficient evidence.
 | Raft barrier `R` | The commit index returned by `ReadIndex` and awaited by the FSM. It is an admission floor, not a projection cursor. |
 | Main horizon `H` | `internal/query/aligned_snapshot.go` reads `LastAppliedIndex` from the `dal.ReadHandle` used for main-store leaves and enrichment. It must satisfy `H >= R` when `R` exists and remain fixed while projections catch up. |
 | Native sequence | The main handle's log/audit sequence used for target-specific trimming and history leases. It differs from the Raft index because an entry may emit no native item. |
+| Native history pin | Read the last log or audit sequence from its validated key in the pinned snapshot. Use a large final proposal to verify that taking the pin performs no audit record lookup. |
 | Projection position | The readstore Raft certificate, audit-index progress, or usage progress read from the immutable peer-store snapshot supplying values. Record source cursor separately from Raft certification. |
 | Served index state | Index identity, target/field, `CurrentVersion`, pending version, and readiness from the pinned read-store view. A registry version does not select the local query keyspace. |
 | Checkpoint identity | Checkpoint id, declared boundary, main/read directories, frozen certificates, ready marker, and acquisition lifetime. Live and checkpoint stores are not interchangeable evidence. |
@@ -65,7 +66,8 @@ when target-specific gates project it back to the main pin:
 
 - transaction and log membership use `query.MainHorizonKeep`;
 - account metadata and has-asset membership resolve events at the pin;
-- folded account membership retains the documented purged-address exception;
+- account-asset cells retain membership after draining; reclamation preserves
+  their latest `ADD` while respecting admissible pins;
 - schema and `IndexVersionState` come from their owning pinned views.
 
 The read store may be ahead of the main store after a crash: both commit
@@ -75,24 +77,6 @@ read-store cursor; an older main view would turn a ledger or index the read
 store already saw deleted into an obligation no later log can resolve. See
 `TestWorkerBootsAfterLeaderSyncRestoresMainStoreBehindReadStore` in
 `internal/application/indexbuilder/resync_boot_test.go`.
-
-For account-asset membership, test the overlap between live folding and
-historical backfill. Seed a touch at sequence 5, create the index on a
-non-empty ledger, and fold a later live touch at sequence 10 before backfill
-reaches 5. The writer must retain both ADD event keys; direct read-store
-resolution at pin 5 must find the earlier event. A query pinned before
-`CreateIndex` cannot use that index even if the touch predates its creation.
-Membership is per held cell: an evicted cell resolves to DEL without hiding
-another color of the same account, and an EPHEMERAL cell funded and drained in
-one proposal resolves exactly as when the drain comes in a later proposal. A
-read store without the account-asset format marker must be rebuilt at boot
-before any `has asset` read is served, and a frozen checkpoint without the
-marker must refuse `has asset`. See
-`TestAccountAssetBackfillRepairsLaterLiveFirstTouch`,
-`TestAccountAssetMembershipFollowsHeldCells`,
-`TestNewUpgradesAccountAssetFormat`,
-`TestBootRebuildsAccountAssetIndexAfterFormatUpgrade` and
-`TestCompile_AccountHasAsset_RefusesUnmarkedReadIndex` for regression seams.
 
 ### Generated history classification and readiness
 
@@ -133,6 +117,18 @@ or dynamic fault campaign is launched by this maintenance change.
 
 ### Audit and usage projections
 
+Audit indexes are optional bucket declarations. A fresh bucket has none.
+Compare the registry at the pinned primary view with the field incarnation
+and certificate in the peer snapshot. Require `INDEX_NOT_FOUND` for absent
+declarations and `INDEX_BUILDING` for fields still building, including in
+empty ranges and AND/OR branches. Build two fields over existing history,
+interrupt one backfill, and check that the other keeps serving. Append audit
+entries between bounded backfill batches and verify that the field certifies
+its original target while the business cursor continues to advance. Exercise
+drop and recreation across query checkpoint publication and second-backup restore.
+Unfiltered and sequence-only reads stay on the primary audit. See
+[audit indexes](../architecture/subsystems/indexer/audit-indexes.md).
+
 Audit-index and usagebuilder paths enter scope when their values are served.
 Establish their documented freshness promise before judging lag. Usage is
 asynchronous, provides snapshots for coherent multi-counter reads, and rebuilds
@@ -155,11 +151,71 @@ state and must be rebuilt or removed. Opening re-validates that the frozen read
 projection certifies the main horizon. A frozen mismatch is an error because it
 cannot catch up.
 
+Observe the same read-store snapshot for the business audit cursor, log
+watermark, pending action, and projection rows. Force an error after staging
+the first log in a multi-log entry, then retry. An audited refusal must move
+the business audit cursor without moving the log watermark. Interrupt after
+committing a whole entry ending in checkpoint creation. Boot must find the
+pending action and retry without folding the entry again. While it is
+pending, a missing marker must not cause an early terminal Apply result.
+
+Test cancellation and a storage read error while obtaining audited logs.
+The joint fold and pending checkpoint actions must remain eligible for retry.
+A missing log or invalid committed payload must fail the joint projection.
+For usage, remove one referenced log from a multi-log entry and verify that
+the counters and cursor stay at the prior batch. Restore the log and retry
+the whole pending batch.
+For ledger deletion, also verify that a missing log or a log with the wrong
+type or ledger leaves the existing counters and cursor intact. A retry with
+the matching deletion log clears the counters and advances the cursor.
+For audit item reads, inject an iterator error after one valid item. Verify
+that neither the cursor nor the counters advance, then retry with a complete
+scan. Indexes based on items and audit detail also require the ordered item
+list to match the entry's declared order count.
+
+Audit-search writes for serving fields share the business projection batch
+and resume cursor. An error in that batch leaves both at their earlier
+committed position. Use `TestAuditCheckpointCertificationPinsPrimaryFiles`
+to request deletion after the builder opens the frozen primary store. The
+files must stay available through certification and disappear after the lease
+is released. Check that Raft-only progress past capture preserves
+complete frozen field rows and certifies the copy at the checkpoint horizon
+when the field incarnation and audit sequence match. Use an audit history
+larger than the checkpoint's backfill batch. A frozen field that exceeds the
+synchronous backfill budget leaves the checkpoint without `.ready` and releases the business
+cursor. Verify that the temporary copy is removed, later business entries
+fold and a fresh Apply reports a committed but unavailable checkpoint.
+A keyed replay exposes the historical outcome, and historical reads still
+require both certified snapshots.
+
+In the parallel workload, verify that the exact committed response releases
+the checkpoint identified in its error details and leaves other owners'
+checkpoints alone. In the singleton model, verify that replay uses the same
+request and idempotency key and that the recovered logs advance the model in
+commit order. An unrelated precondition still follows the failure path.
+
+A follower can inherit the creation log and registry row from a donor snapshot
+without running local main capture. To prove a missed capture, observe the
+live primary snapshot strictly past the creation's same-cluster Raft index
+and check the marker after that observation. At equality the applier can
+still be capturing. For a terminal readiness result, verify deletion with
+fresh primary evidence after the marker checks. A deletion committed between
+the initial registry check and marker cleanup supersedes the failure.
+
 Deletion may block new acquisitions but must preserve both components until an
 existing reader releases them. Evidence must name the filesystem phase, marker,
-registry state, lease, and both horizons. Durable cross-cluster reconstruction
-of a checkpoint declaration belongs to `persistence-restore-replay`; coherent
-publication of the materialized pair belongs here.
+registry state, lease, and both horizons. Run
+`TestQueryCheckpointDeletionCleanup` with the read index idle. Use
+`TestProcessLogsRetriesFailedCheckpointDeletionAfterRestart` to verify that an
+immediate filesystem error retains the pending deletion and that replay
+removes the files before later entries fold. Compare two deletions in one
+proposal with two entries sharing one Pebble commit. In the
+pipelined case, prepare another deletion before committing the first batch and
+require each commit to clean up exactly its own directories. A rejected
+proposal must preserve both the registry and the directories. Durable
+cross-cluster reconstruction of a checkpoint declaration belongs to
+`persistence-restore-replay`; coherent publication of the materialized pair
+belongs here.
 
 ## Direct, prepared, and neighboring domains
 
@@ -244,25 +300,6 @@ See [LedgerInfo](../architecture/subsystems/api/ledger-info.md).
 
 ## Historical transaction address projection
 
-Current account memberships and immutable transaction mappings have different
-lifetimes. Live folding, generic replay and fast postings backfill exclude
-from both every TRANSIENT cell that has no persisted row when the proposal
-touches it: one never persisted, or one already drained and purged. A cell
-persisted before its account type became TRANSIENT follows the EPHEMERAL rule
-only while that row exists: it is indexed in both and stays a has-asset member
-until drained, and later proposals touching the purged cell are excluded
-again. Purged/ephemeral cells end current has-asset membership (a DEL event)
-but keep the transaction mappings already written.
-Exercise draining, same-log net-zero and compensating transactions, including
-partial asset/color purges and an account funded before it was retyped to
-TRANSIENT, then drained and touched again, with independent expected role
-mappings.
-TRANSIENT negative controls must use source and destination addresses with no
-persisted cell at that point and no valid postings sharing their
-historical or has-asset keys. Keep a valid colored
-posting on an otherwise excluded address as a positive control in each mode.
-This contract does not require complete current-account lifecycle cleanup.
-
 For previously omitted mappings, seed non-empty READY indexes and drive supported
 drop/recreate/backfill. Require all configured affected role buckets, retained
 valid rows, failure without cursor advancement, successful retry and readiness
@@ -272,7 +309,13 @@ query-semantic-equivalence owns exact-versus-prefix predicate selection once
 index population and the query horizon are established. See the operational
 repair procedure in `docs/ops/upgrades.md`.
 
-The nonempty second-checkpoint-after-purge fixture in
+The nonempty second checkpoint fixture in
 `internal/infra/backup/historical_address_restore_test.go` also checks fresh
 read-store reconstruction against independently expected historical role IDs.
 Persistence-restore-replay owns the primary restore and retained-history evidence.
+
+## Retained volume count evidence
+
+Usage volume counts fold AuditSuccess.new_volume_counts exactly once per successful audit sequence, after order dispatch, with ledger deletion resetting the counters. Count new merged account/asset/color keys using Old.IsDefined at FSM commit; existing zero-balance cells do not count again. No public log tuple list or per-order deduplication supplies this projection. Preserve replay from an empty usage store and rollback-to-checkpoint cursor reset.
+
+Pair initial creation with repeated writes to one cell, distinct colors, a drain and refund, and ledger deletion. Read the committed audit source and the rebuilt usage counter; mutate the audit count with its hash unchanged and require a hash mismatch. Checkpoint restore preserves the count source with the complete audit history.

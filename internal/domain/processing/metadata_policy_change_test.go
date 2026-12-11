@@ -26,12 +26,12 @@ func metadataPolicyChangeOrder(kind string) *raftcmdpb.Order {
 		// target; apply rejects one that does not. Match the state the fixture
 		// serves below so the order reaches the metadata check under test.
 		technical = &raftcmdpb.OrderTechnical{
-			RevertTargetDigest: domain.RevertTargetDigest([]*commonpb.Posting{{
+			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: scoped.GetLedger(), ID: 3}, []*commonpb.Posting{{
 				Source:      "world",
 				Destination: "users:alice",
 				Asset:       "USD",
 				Amount:      commonpb.NewUint256FromUint64(1),
-			}}, true),
+			}}, true)},
 		}
 	default:
 		target := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "users:alice"}}}
@@ -100,7 +100,7 @@ func TestProcessOrdersMetadataPolicyTightenedAfterAdmission(t *testing.T) {
 				processor, err := NewRequestProcessor(nil, 0)
 				require.NoError(t, err)
 				// No sink or mutation expectations: rejection must occur before either.
-				result, processErr := processor.ProcessOrders(orders, mockFactory(scope), NewMockSignalSink(ctrl), nil)
+				result, processErr := processor.ProcessOrders(orders, mockFactory(scope), NewMockSignalSink(ctrl))
 				require.Nil(t, result)
 				var exceeded *domain.ErrMetadataLimitExceeded
 				require.ErrorAs(t, processErr, &exceeded)
@@ -142,7 +142,7 @@ func TestProcessOrdersSavedMetadataExactCommandBoundary(t *testing.T) {
 	require.NoError(t, err)
 	orders := []*raftcmdpb.Order{metadataPolicyChangeOrder("account"), metadataPolicyChangeOrder("account")}
 	before := HashOrders(orders)
-	result, processErr := processor.ProcessOrders(orders, mockFactory(scope), sink, nil)
+	result, processErr := processor.ProcessOrders(orders, mockFactory(scope), sink)
 	require.Nil(t, processErr)
 	require.Len(t, result.CreatedLogs, 2)
 	require.Equal(t, 2, writes)

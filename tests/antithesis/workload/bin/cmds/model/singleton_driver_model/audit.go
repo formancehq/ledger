@@ -174,6 +174,17 @@ func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb
 		return
 	}
 
+	if ttl, known := c.idempotencyTTL(ctx, client); known {
+		for _, e := range entries {
+			if why := auditExpiryViolation(e, ttl); why != "" {
+				details["entry"], details["why"] = describeAuditEntry(e), why
+				assert.Unreachable("singleton_driver_model: audit entry idempotency expiry is not its TTL", details)
+
+				return
+			}
+		}
+	}
+
 	if entry, why, checked := c.auditIdempotencyViolation(entries); why != "" {
 		details["entry"], details["why"] = entry, why
 		assert.Unreachable("singleton_driver_model: audit entry names the wrong batch key", details)
@@ -213,22 +224,25 @@ type auditEntry struct {
 	timestamp  uint64   // unix microseconds
 	subject    string   // caller subject; empty when unauthenticated or system-initiated
 	idemKey    string   // batch dedup key, as the entry carries it
+	idemExpiry uint64   // the key's expires_at, zero without a key
 	ledgers    []string // as served, ascending
 	orderCount uint32
 	failed     bool
 	reason     string   // failure only, in the domain's vocabulary
+	details    string   // failure only, canonicalFailureDetails of the served details
 	minLog     uint64   // success only
 	maxLog     uint64   // success only
 	itemSeqs   []uint64 // success only, one per order on direct reads; absent on list pages
 }
 
-func auditEntryOf(e *auditpb.AuditEntry) auditEntry {
+func auditEntryOf(e *auditpb.AuditEntryView) auditEntry {
 	out := auditEntry{
 		seq:        e.GetSequence(),
 		proposalID: e.GetProposalId(),
 		timestamp:  e.GetTimestamp().GetData(),
 		subject:    e.GetCallerSnapshot().GetAuthenticated().GetIdentity().GetSubject(),
 		idemKey:    e.GetIdempotency().GetKey(),
+		idemExpiry: e.GetIdempotency().GetExpiresAt(),
 		ledgers:    slices.Sorted(slices.Values(e.GetLedgers())),
 		orderCount: e.GetOrderCount(),
 	}
@@ -236,6 +250,7 @@ func auditEntryOf(e *auditpb.AuditEntry) auditEntry {
 	if f := e.GetFailure(); f != nil {
 		out.failed = true
 		out.reason = strings.TrimPrefix(f.GetReason().String(), "ERROR_REASON_")
+		out.details = canonicalFailureDetails(f.GetDetails())
 
 		return out
 	}
@@ -552,8 +567,10 @@ func (c *Checker) bulksOutstandingAt(maxTicket uint64) bool {
 // rejectionExplains reports whether a recorded, model-explained rejection has
 // this entry's ledgers, order count and reason. Caller holds c.mu.
 func (c *Checker) rejectionExplains(e auditEntry) bool {
-	shape := rejectedBulk{ledgers: strings.Join(e.ledgers, ","), orders: e.orderCount, reason: e.reason}
+	shape := rejectedBulk{ledgers: strings.Join(e.ledgers, ","), orders: e.orderCount, reason: e.reason, details: e.details}
 	if _, ok := c.rejections[shape]; ok {
+		emitCoverage(e.details != "", coverageAuditDetailsMessage, internal.Details{"reason": e.reason})
+
 		return true
 	}
 
@@ -782,6 +799,7 @@ func committedOrderTypes(e auditEntry, logs map[uint64]committedLog) map[string]
 // tokens for the orders this workload sends.
 var auditOrderTypeOfKind = map[string]string{
 	"created_transaction":              "create_transaction",
+	"executed_numscript":               "execute_numscript",
 	"reverted_transaction":             "revert_transaction",
 	"saved_metadata":                   "add_metadata",
 	"deleted_metadata":                 "delete_metadata",
@@ -800,7 +818,7 @@ var auditOrderTypeOfKind = map[string]string{
 // auditOrderTypes are the tokens a filter may ask for: every kind this
 // workload commits plus the two ledger-metadata orders.
 var auditOrderTypes = []string{
-	"create_transaction", "revert_transaction", "add_metadata", "delete_metadata",
+	"create_transaction", "execute_numscript", "revert_transaction", "add_metadata", "delete_metadata",
 	"set_metadata_field_type", "remove_metadata_field_type", "create_index", "drop_index",
 	"add_account_type", "remove_account_type", "update_default_enforcement_mode",
 	"save_ledger_metadata", "delete_ledger_metadata", "save_numscript",
@@ -981,6 +999,47 @@ func (c *Checker) auditIdempotencyViolation(entries []auditEntry) (entry, why st
 	}
 
 	return "", "", checked
+}
+
+// auditExpiryViolation holds a keyed entry's expires_at to the policy: its own
+// timestamp plus the TTL, saturating, or zero when keys never expire. An entry
+// without a key carries no expiry.
+func auditExpiryViolation(e auditEntry, ttl uint64) string {
+	want := uint64(0)
+	if e.idemKey != "" && ttl != 0 {
+		want = e.timestamp + ttl
+		if want < e.timestamp {
+			want = math.MaxUint64
+		}
+	}
+
+	if e.idemExpiry != want {
+		return fmt.Sprintf("expires_at %d, want %d (timestamp %d, ttl %d)", e.idemExpiry, want, e.timestamp, ttl)
+	}
+
+	return ""
+}
+
+// idempotencyTTL learns the cluster policy's idempotency TTL once, from
+// Discovery. known is false until a Discovery call has answered.
+func (c *Checker) idempotencyTTL(ctx context.Context, client servicepb.BucketServiceClient) (ttl uint64, known bool) {
+	c.mu.Lock()
+	ttl, known = c.idemTTL, c.idemTTLKnown
+	c.mu.Unlock()
+	if known {
+		return ttl, true
+	}
+
+	resp, err := client.Discovery(ctx, &servicepb.DiscoveryRequest{})
+	if err != nil || resp.GetClusterPolicy() == nil {
+		return 0, false
+	}
+
+	c.mu.Lock()
+	c.idemTTL, c.idemTTLKnown = resp.GetClusterPolicy().GetIdempotencyTtlMicros(), true
+	c.mu.Unlock()
+
+	return resp.GetClusterPolicy().GetIdempotencyTtlMicros(), true
 }
 
 // firstNonZero is the smallest non-zero sequence a committed bulk was assigned,
@@ -1321,6 +1380,18 @@ func runAuditEntryRead(src *generation.Source, ctx context.Context, client servi
 		})
 
 		return
+	}
+
+	if ttl, known := c.idempotencyTTL(ctx, client); known {
+		if why := auditExpiryViolation(e, ttl); why != "" {
+			assert.Unreachable("singleton_driver_model: audit entry idempotency expiry is not its TTL", internal.Details{
+				"sequence": seq,
+				"entry":    describeAuditEntry(e),
+				"why":      why,
+			})
+
+			return
+		}
 	}
 
 	if verdict := c.validateAuditEntry(maxTicket, e); verdict.finding != "" {

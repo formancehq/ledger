@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math/big"
 	"math/bits"
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/cockroachdb/pebble/v2"
 	"google.golang.org/protobuf/proto"
@@ -20,13 +20,13 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/attribution"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	domainreplay "github.com/formancehq/ledger/v3/internal/domain/replay"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/infra/incarnationprojection"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
@@ -67,7 +67,7 @@ func NewChecker(store *dal.Store, attrs *attributes.Attributes, logger logging.L
 // invisible to the one pass built to see planted rows, the twin of the reserved
 // sequence 0 the log loop reports below. See dal.PrefixUpperBound.
 func logPrefixUpperBound() []byte {
-	return dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog)
+	return dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryLog)
 }
 
 // readHighestLogKey returns the greatest Log KEY sequence in the store, or 0
@@ -75,7 +75,7 @@ func logPrefixUpperBound() []byte {
 // field — see the head comment in pinCheckSnapshot.
 func readHighestLogKey(reader dal.PebbleReader) (uint64, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryLog},
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryLog),
 		UpperBound: logPrefixUpperBound(),
 	})
 	if err != nil {
@@ -88,24 +88,20 @@ func readHighestLogKey(reader dal.PebbleReader) (uint64, error) {
 		return 0, iter.Error()
 	}
 
-	return binary.BigEndian.Uint64(iter.Key()[2:10]), nil
+	key := dal.StripBucketPrefix(iter.Key())
+	if len(key) != 10 {
+		return 0, fmt.Errorf("malformed log key of %d bytes", len(key))
+	}
+
+	return binary.BigEndian.Uint64(key[2:]), nil
 }
 
-// auditComparableLog removes fields that cannot be reproduced from the
-// chain-bound business order. Post-processing projections injected by
-// WriteSet.Merge are checked independently by the exclusion/usage passes.
-// Query-checkpoint applied_index is Raft execution metadata: it is deliberately
-// excluded from AuditItem.serialized_order, so audit replay has no trustworthy
-// value to compare it with. Its consistency with the checkpoint projection is
-// checked separately by compareQueryCheckpoints.
+// auditComparableLog removes technical fields that cannot be reproduced from
+// the chain-bound business order. Query-checkpoint applied_index is Raft execution metadata and is
+// checked separately against the checkpoint projection.
 func auditComparableLog(log *commonpb.Log, sequence uint64) *commonpb.Log {
 	ret := log.CloneVT()
 	ret.Sequence = sequence
-	if apply := ret.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
-		apply.Log.PurgedVolumes = nil
-		apply.Log.NewKeptVolumes = nil
-		apply.Log.EphemeralVolumes = nil
-	}
 	if cp := ret.GetPayload().GetCreatedQueryCheckpoint(); cp != nil {
 		cp.AppliedIndex = 0
 	}
@@ -181,7 +177,21 @@ func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStore
 		return err
 	}
 
-	return c.compareProjections(ctx, snap, storedMaxLogSeq, chainBound, folds, state, callback)
+	if err := c.compareProjections(ctx, snap, storedMaxLogSeq, chainBound, folds, state, callback); err != nil {
+		return err
+	}
+	// An incomplete audit chain cannot authenticate a reconstructed projection.
+	if !auditExpected.boundaries.complete {
+		return nil
+	}
+	err = incarnationprojection.Verify(ctx, snap, c.logger)
+	if mismatch, ok := errors.AsType[*incarnationprojection.ProjectionMismatch](err); ok {
+		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, mismatch.Error(), 0, "", "", ""))
+
+		return nil
+	}
+
+	return err
 }
 
 // checkReplayState contains the audit-derived projections produced by the single
@@ -189,7 +199,6 @@ func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStore
 type checkReplayState struct {
 	replay                  *replayStore
 	observed                storedLogObservations
-	excluded                excludedVolumesSet
 	knownLedgers            map[string]struct{}
 	ledgerRevertedTxIDs     map[string]*bitset.Bitset
 	expectedIndexes         map[domain.IndexKey]*commonpb.Index
@@ -213,18 +222,8 @@ func (c *Checker) pinCheckSnapshot() (*dal.ReadHandle, uint64, error) {
 		return nil, 0, fmt.Errorf("creating read snapshot: %w", err)
 	}
 
-	// The store head, read off the Pebble KEY of the last Log row rather than
-	// off the value's `sequence` field (query.ReadLastSequence). ONE head, used
-	// for progress sizing and the audit-derived bound comparison below.
-	//
-	// The value's field is not hash-bound, and editing it is itself a reported
-	// finding (CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH), so a head taken
-	// from it could be moved by the same edit this run is meant to catch — it
-	// would move the progress total. The bound therefore sits on the key.
-	//
-	// Read here rather than accumulated in the log loop below because progress
-	// needs the total before the first row is read. `snap` is a pinned
-	// snapshot, so this read and the loop see the same rows and cannot disagree.
+	// The last log key supplies the progress total and the stored side of
+	// the audit-derived bound comparison. Both scans use this pinned snapshot.
 	storedMaxLogSeq, err := readHighestLogKey(snap)
 	if err != nil {
 		_ = snap.Close()
@@ -280,12 +279,6 @@ func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, c
 func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay *replayStore, storedMaxLogSeq uint64, auditExpected *auditVerification, chainBound *chainBoundState, bounds *logBoundsVerifier, callback func(*servicepb.CheckStoreEvent)) (*checkReplayState, error) {
 	expectedSkippable := auditExpected.skippable
 
-	proposalBoundaries, err := c.newProposalBoundaryReader(ctx, snap)
-	if err != nil {
-		return nil, fmt.Errorf("reading proposal log boundaries: %w", err)
-	}
-	defer func() { _ = proposalBoundaries.Close() }()
-
 	// State tracked during log replay
 	var (
 		// Audit-derived set of live ledgers (CreateLedger seen, no later
@@ -295,12 +288,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		// Per-ledger reversion tracking using bitsets (1 bit per tx ID)
 		ledgerKnownTxIDs    = make(map[string]*bitset.Bitset)
 		ledgerRevertedTxIDs = make(map[string]*bitset.Bitset)
-		// Per-ledger account types, updated as AddAccountType/RemoveAccountType
-		// logs replay. Drives the
-		// ephemeral-purge simulation and is verified against the stored
-		// LedgerInfo.AccountTypes in compareAccountTypes.
-		rawLedgerTypes     = make(map[string]map[string]*commonpb.AccountType)
-		ledgerAccountTypes = make(map[string][]accounttype.CompiledType)
 		// Expected SubAttrIndex registry state: advanced by the replayed
 		// CreateIndex / DropIndex / RemovedMetadataFieldType / DeleteLedger
 		// logs. The checker compares this against the stored projection in
@@ -323,55 +310,9 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		queryCheckpointSchedule string
 	)
 
-	// excluded is built incrementally as SimulateEphemeralPurge decides to
-	// delete a (ledger, account, asset) volume during replay. Deriving the
-	// set this way binds it to the audit hash chain via the orders the
-	// replay consumes — a tampered AppliedProposal.TransientVolumes or
-	// LedgerLog.PurgedVolumes record cannot influence the integrity check.
-	excluded := excludedVolumesSet{}
-	exclusionCollector := func(ledger, account, asset, color string) {
-		set, exists := excluded[ledger]
-		if !exists {
-			set = make(map[domain.AccountAssetKey]struct{})
-			excluded[ledger] = set
-		}
-		set[domain.AccountAssetKey{Account: account, Asset: asset, Color: color}] = struct{}{}
-	}
-
-	// stored mirrors `excluded` but is built from the Pebble projections
-	// (LedgerLog.PurgedVolumes per log + AppliedProposal.TransientVolumes
-	// per proposal). It is compared to `excluded` at the end of replay so
-	// any corruption of those records — which the index builder consumes
-	// directly — surfaces as EXCLUSION_RECORD_MISMATCH instead of going
-	// silent. The audit hash chain protects the orders this comparison
-	// indirectly relies on, so a tampered cache cannot make a corrupted
-	// state look consistent.
-	stored := excludedVolumesSet{}
-	addStored := func(ledger, account, asset, color string) {
-		set, exists := stored[ledger]
-		if !exists {
-			set = make(map[domain.AccountAssetKey]struct{})
-			stored[ledger] = set
-		}
-		set[domain.AccountAssetKey{Account: account, Asset: asset, Color: color}] = struct{}{}
-	}
-
-	nextProposalEnd, hasProposalEnd, err := proposalBoundaries.Next()
-	if err != nil {
-		return nil, fmt.Errorf("reading first proposal log boundary: %w", err)
-	}
-
-	var ephemeralPurgeBuffer *domainreplay.EphemeralPurgeBuffer
-	if hasProposalEnd {
-		ephemeralPurgeBuffer = domainreplay.NewEphemeralPurgeBuffer()
-	}
-
 	var replayWriter domainreplay.Writer = replay
 	// Pass 1: Single forward iterator over all logs.
-	logIter, err := snap.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryLog},
-		UpperBound: logPrefixUpperBound(),
-	})
+	logIter, err := query.ReadLogsSinceRaw(ctx, snap, 0)
 	if err != nil {
 		return nil, fmt.Errorf("creating log iterator: %w", err)
 	}
@@ -381,9 +322,8 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	expectedSeq := uint64(1)
 
 	// What the loop measures about the stored rows, for logBoundsVerifier.compare
-	// below. Every field is read off the Pebble key and recorded BEFORE the
-	// row's value is examined, so a row skipped as LOG_SEQUENCE_MISMATCH still
-	// counts as a position the store occupies.
+	// below. Each sequence is obtained from its primary log key,
+	// independently of the payload.
 	//
 	// highestKey is filled in from the pre-loop read rather than accumulated:
 	// same pinned snapshot, same bounds, so the two cannot disagree, and
@@ -412,8 +352,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			return nil, ctx.Err()
 		}
 
-		// Extract sequence from key: [ZoneHistory(1)][SubHistoryLog(1)][sequence(8)]
-		seq := binary.BigEndian.Uint64(logIter.Key()[2:10])
+		seq := logIter.Sequence()
 
 		// Rows above the bound are COUNTED, not measured by the width of the
 		// interval they sit in: a sparse injection occupies a wide range with
@@ -446,17 +385,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				"log sequence 0 has no audited origin: audited log sequences form an interval "+
 					"starting at 1, so a log at sequence 0 was allocated by no proposal",
 				seq, "", "", ""))
-		}
-
-		for ephemeralPurgeBuffer != nil && hasProposalEnd && seq > nextProposalEnd {
-			if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
-				return nil, fmt.Errorf("flushing replay ephemeral purge at missing log boundary %d: %w", nextProposalEnd, err)
-			}
-
-			nextProposalEnd, hasProposalEnd, err = proposalBoundaries.Next()
-			if err != nil {
-				return nil, fmt.Errorf("reading next proposal log boundary: %w", err)
-			}
 		}
 
 		// 1. Detect gaps. Reported as one event per contiguous RUN, not one per
@@ -501,31 +429,16 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			expectedSeq = nextExpectedSeq
 		}
 
-		value, err := logIter.ValueAndErr()
-		if err != nil {
-			return nil, fmt.Errorf("reading log %d value: %w", seq, err)
-		}
-
 		log := &commonpb.Log{}
-		if err := log.UnmarshalVT(value); err != nil {
-			return nil, fmt.Errorf("unmarshaling log %d: %w", seq, err)
+		if err := logIter.DecodeLog(log); err != nil {
+			return nil, fmt.Errorf("reading log %d value: %w", seq, err)
 		}
 		storedLog := log
 
-		// A Log row states its own sequence twice: in the Pebble key and in the
-		// value's `sequence` field. Nothing binds the two — Log rows are not
-		// part of the audit hash chain — and query.ReadLastSequence reads the
-		// field off the last row, so editing that one field moves the head the
-		// whole run is sized against. That is why the divergence is reported,
-		// and why logBoundsVerifier derives the stored head from the KEY.
-		//
-		// The row is still replayed, under its key sequence. The field is not an
-		// input to replay: every consumer below takes the key-derived `seq`. And
-		// no Log row is hash-bound, so a divergent `sequence` field is evidence
-		// that one field was edited, not evidence that the payload is
-		// untrustworthy — skipping the row would suppress the elision check and
-		// emit a cascade of volume, boundary and transaction findings that
-		// misdescribe a store whose log is present and readable.
+		// The lookup key and its resolved log must agree on sequence. The
+		// embedded log is hash-bound; the secondary lookup key is not. Use
+		// the key's sequence for the row inventory and report disagreement
+		// separately from the independently replayed content check.
 		if log.GetSequence() != seq {
 			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH,
 				fmt.Sprintf("log at key sequence %d carries sequence %d in its stored value", seq, log.GetSequence()),
@@ -547,18 +460,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			log = auditReplayLogWithExecutionMetadata(expectedLog, storedLog)
 		}
 
-		// Exclusion annotations are themselves stored projections. Collect them
-		// from the actual row before the audit-derived replacement above is replayed.
-		if apply := storedLog.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
-			ledgerName := apply.GetLedgerName()
-			for _, v := range apply.GetLog().GetPurgedVolumes() {
-				addStored(ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor())
-			}
-			for _, v := range apply.GetLog().GetEphemeralVolumes() {
-				addStored(ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor())
-			}
-		}
-
 		// Hash chain verification is now done via audit entries (see audit hash pass below).
 
 		// 2. Replay log to update expected state
@@ -569,14 +470,11 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				if payload.CreateLedger != nil {
 					name := payload.CreateLedger.GetName()
 					knownLedgers[name] = struct{}{}
-					seedAccountTypes(rawLedgerTypes, ledgerAccountTypes, name, payload.CreateLedger.GetAccountTypes())
 				}
 			case *commonpb.LogPayload_DeleteLedger:
 				if payload.DeleteLedger != nil {
 					name := payload.DeleteLedger.GetName()
 					delete(knownLedgers, name)
-					delete(rawLedgerTypes, name)
-					delete(ledgerAccountTypes, name)
 
 					// DeleteLedger physically purges the ledger's rows in the
 					// same apply (WriteSet.Merge phase 4) — mirror it on the
@@ -613,6 +511,13 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				queryCheckpointSchedule = payload.SetQueryCheckpointSchedule.GetCron()
 			case *commonpb.LogPayload_DeleteQueryCheckpointSchedule:
 				queryCheckpointSchedule = ""
+			case *commonpb.LogPayload_CreateBucketIndex:
+				id := payload.CreateBucketIndex.GetId()
+				expectedIndexes[indexes.KeyFor("", id)] = &commonpb.Index{
+					Id: id, CreatedAt: auditExpected.bucketIndexCreatedAt[seq],
+				}
+			case *commonpb.LogPayload_DropBucketIndex:
+				delete(expectedIndexes, indexes.KeyFor("", payload.DropBucketIndex.GetId()))
 			case *commonpb.LogPayload_Apply:
 				if payload.Apply != nil {
 					ledgerName := payload.Apply.GetLedgerName()
@@ -628,23 +533,13 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 					if payload.Apply.GetLog() != nil && payload.Apply.GetLog().GetData() != nil {
 						verifySavedMetadataAgainstAuditedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), chainBound, callback)
 
-						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, payload.Apply.GetLog().GetData(), payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+						data := payload.Apply.GetLog().GetData()
+						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, data, payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter); err != nil {
 							return nil, fmt.Errorf("replaying log %d: %w", seq, err)
 						}
 
-						// Verify the transaction's post-commit volume snapshot
-						// against the replay state NOW: ReplayLedgerLog has applied
-						// this entry's postings but the buffered ephemeral purge only
-						// flushes at the proposal boundary below, so the replay holds
-						// the exact pre-purge state the FSM captured. The buffered
-						// path is active whenever any transaction exists (every apply
-						// has a successful audit entry → a proposal boundary → a
-						// non-nil buffer); the guard keeps the single-log inline-purge
-						// fallback (post-purge state) from producing false mismatches.
-						if ephemeralPurgeBuffer != nil {
-							if err := compareTransactionPostCommitVolumes(ledgerName, seq, payload.Apply.GetLog().GetData(), replay, callback); err != nil {
-								return nil, fmt.Errorf("verifying post-commit volumes for log %d: %w", seq, err)
-							}
+						if err := compareTransactionPostCommitVolumes(ledgerName, seq, payload.Apply.GetLog().GetData(), replay, callback); err != nil {
+							return nil, fmt.Errorf("verifying post-commit volumes for log %d: %w", seq, err)
 						}
 
 						// Index registry derivation: every CreateIndex /
@@ -667,7 +562,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 									LedgerName: ledgerName,
 									Canonical:  indexes.Canonical(id),
 								}
-								expectedIndexes[key] = &commonpb.Index{Id: id, Ledger: ledgerName}
+								expectedIndexes[key] = &commonpb.Index{Id: id, Ledger: ledgerName, ControllerId: d.CreateIndex.GetControllerId()}
 							}
 						case *commonpb.LedgerLogPayload_DropIndex:
 							if id := d.DropIndex.GetId(); id != nil {
@@ -694,15 +589,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						checkReversionInvariants(ledgerName, seq, payload.Apply.GetLog().GetData(), ledgerKnownTxIDs, ledgerRevertedTxIDs, callback)
 
 						verifySkippedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), expectedSkippable, chainBound, callback)
-
-						// Accumulate the LedgerLog eviction lists (draining
-						// = PurgedVolumes, pure ephemeral = EphemeralVolumes)
-						// into the stored projection while we have the log
-						// in hand; AppliedProposal.TransientVolumes is added
-						// in a single pass below. Both eviction lists share
-						// the same "excluded from normal state" semantics
-						// — the split exists to compact log payloads on
-						// ephemeral-heavy workloads (EN-1422).
 					}
 				}
 			}
@@ -713,17 +599,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		// well-formed Apply branch above — non-Apply payloads, nil
 		// Apply.Log, or nil Data — where verifySkippedOrder is unreachable.
 		dispatchElisionCheck(seq, log, expectedSkippable, chainBound, callback)
-
-		if ephemeralPurgeBuffer != nil && hasProposalEnd && seq == nextProposalEnd {
-			if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
-				return nil, fmt.Errorf("flushing replay ephemeral purge at log %d: %w", seq, err)
-			}
-
-			nextProposalEnd, hasProposalEnd, err = proposalBoundaries.Next()
-			if err != nil {
-				return nil, fmt.Errorf("reading next proposal log boundary: %w", err)
-			}
-		}
 
 		// Emit progress periodically. The run's final position is emitted after
 		// the loop, so there is no `seq == storedMaxLogSeq` case here — it would
@@ -765,33 +640,8 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		})
 	}
 
-	if ephemeralPurgeBuffer != nil {
-		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
-			return nil, fmt.Errorf("flushing final replay ephemeral purge: %w", err)
-		}
-	}
-
-	// Pull the AppliedProposal.TransientVolumes side of the stored
-	// projection. Combined with the LedgerLog.PurgedVolumes already
-	// accumulated above, `stored` now represents the full per-ledger
-	// exclusion set the index builder will consume.
-	if err := c.collectStoredTransientVolumes(ctx, snap, addStored); err != nil {
-		return nil, fmt.Errorf("reading applied proposals for exclusion check: %w", err)
-	}
-
-	// Compare the stored projection against the replay-derived ground
-	// truth. Mismatches indicate either:
-	//   - a corrupted AppliedProposal / LedgerLog record (tampering or
-	//     hardware fault on the projection caches), or
-	//   - an FSM bug emitting projections that disagree with what
-	//     SimulateEphemeralPurge / partitionVolumes would produce for
-	//     the same orders.
-	// Both turn into spurious index entries downstream, so we surface
-	// them via EXCLUSION_RECORD_MISMATCH for human review.
-	compareExclusionProjections(stored, excluded, callback)
-
 	return &checkReplayState{
-		replay: replay, observed: observed, excluded: excluded,
+		replay: replay, observed: observed,
 		knownLedgers: knownLedgers, ledgerRevertedTxIDs: ledgerRevertedTxIDs,
 		expectedIndexes:         expectedIndexes,
 		deletedInReplay:         deletedInReplay,
@@ -808,7 +658,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader, storedMaxLogSeq uint64, chainBound *chainBoundState, folds chainVerifierFolds, state *checkReplayState, callback func(*servicepb.CheckStoreEvent)) error {
 	replay := state.replay
 	observed := state.observed
-	excluded := state.excluded
 	knownLedgers := state.knownLedgers
 	ledgerRevertedTxIDs := state.ledgerRevertedTxIDs
 	expectedIndexes := state.expectedIndexes
@@ -816,9 +665,7 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 	derivedLiveCheckpoints := state.derivedLiveCheckpoints
 	signing, bounds := folds.signing, folds.bounds
 
-	// Comparison passes: expected = replayed state. A cell SimulateEphemeralPurge
-	// deleted from the replay store must be absent from the live store too.
-	c.compareVolumes(ctx, snap, replay, excluded, callback)
+	c.compareVolumes(ctx, snap, replay, callback)
 	c.compareMetadata(ctx, snap, replay, callback)
 	// A truncated audit fold yields no updated_at expectation past the break.
 	_, auditComplete := bounds.auditedBound()
@@ -876,7 +723,7 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 	state.numscripts.compare(snap, c.attrs, deletedInReplay, callback)
 
 	// Cluster-global too. Over a store with no logs derivedLiveCheckpoints is
-	// empty and every stored SubGlobQueryCheckpoint row is therefore unaudited;
+	// empty and every stored SubBucketQueryCheckpoint row is therefore unaudited;
 	// diffing against the empty derived set reports it, where skipping would
 	// load the injected row into LiveQueryCheckpointIDs unchecked (EN-1515).
 	if err := c.compareQueryCheckpoints(snap, derivedLiveCheckpoints, callback); err != nil {
@@ -912,87 +759,6 @@ func (c *Checker) compareQueryCheckpointControls(reader dal.PebbleReader, expect
 	}
 
 	return nil
-}
-
-// collectStoredTransientVolumes walks the AppliedProposal stream and feeds
-// every (ledger, account, asset, color) declared in TransientVolumes into
-// the addStored callback. Paired with the LedgerLog.PurgedVolumes captured
-// during the replay loop, this builds the "stored" projection the checker
-// compares against the audit-derived ground truth.
-func (c *Checker) collectStoredTransientVolumes(
-	ctx context.Context,
-	reader dal.PebbleReader,
-	addStored func(ledger, account, asset, color string),
-) error {
-	proposals, err := query.ReadAppliedProposals(ctx, reader, nil)
-	if err != nil {
-		return fmt.Errorf("reading applied proposals: %w", err)
-	}
-
-	defer func() { _ = proposals.Close() }()
-
-	for {
-		entry, err := proposals.Next()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-
-			return fmt.Errorf("reading applied proposal: %w", err)
-		}
-
-		for ledgerName, volumeList := range entry.GetTransientVolumes() {
-			for _, v := range volumeList.GetVolumes() {
-				addStored(ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor())
-			}
-		}
-	}
-}
-
-// compareExclusionProjections emits one EXCLUSION_RECORD_MISMATCH event
-// per (ledger, account, asset) tuple that appears in `stored` but not in
-// `derived` (corruption / spurious record) and per tuple that appears in
-// `derived` but not in `stored` (missing record). Identical sets emit
-// nothing. The comparison is symmetric difference rather than equality so
-// the report tells the operator exactly where the divergence is.
-//
-// Known limitation (tracked in EN-1329): the comparison is currently
-// ledger-wide. Tampering that MOVES a record between two logs (for
-// PurgedVolumes) or between two proposals (for TransientVolumes) of the
-// same ledger cancels out in the union and is not detected here. Per-log
-// / per-proposal scoping would require threading log_seq through the
-// replay-time ephemeralPurgeBuffer collector — a substantial refactor
-// of internal/domain/replay/replay.go that is deferred for now.
-func compareExclusionProjections(stored, derived excludedVolumesSet, callback func(*servicepb.CheckStoreEvent)) {
-	for ledger, set := range stored {
-		ref := derived[ledger]
-		for vk := range set {
-			if _, ok := ref[vk]; ok {
-				continue
-			}
-
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH,
-				fmt.Sprintf("exclusion record for %q/%q exists in projections (AppliedProposal/LedgerLog) but not in the replay-derived set", vk.Account, vk.Asset),
-				0, ledger, vk.Account, vk.Asset,
-			))
-		}
-	}
-
-	for ledger, set := range derived {
-		ref := stored[ledger]
-		for vk := range set {
-			if _, ok := ref[vk]; ok {
-				continue
-			}
-
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH,
-				fmt.Sprintf("replay-derived exclusion for %q/%q is missing from projections (AppliedProposal/LedgerLog)", vk.Account, vk.Asset),
-				0, ledger, vk.Account, vk.Asset,
-			))
-		}
-	}
 }
 
 // compareIndexesScope carries the stored projection under judgement plus the
@@ -1084,10 +850,9 @@ func (c *Checker) compareIndexes(
 			continue
 		}
 
-		// Bucket-scoped entries are produced by future audit-chain
-		// producers (#436); skip them here so this pass never emits a
-		// false positive on the reserved slot.
-		if key.LedgerName == "" {
+		// Legacy reservations for other bucket index families have no audited
+		// producer. Audit index declarations do.
+		if key.LedgerName == "" && !strings.HasPrefix(key.Canonical, "audit:") {
 			continue
 		}
 
@@ -1132,6 +897,26 @@ func (c *Checker) compareIndexes(
 				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
 				fmt.Sprintf("Index entry for ledger %q id %q: stored Id diverges from audit-derived",
 					key.LedgerName, key.Canonical),
+				0, key.LedgerName, "", "",
+			))
+		}
+
+		if expectedAt := exp.GetCreatedAt(); expectedAt != nil {
+			storedAt := stored.GetCreatedAt()
+			if storedAt == nil || storedAt.GetData() != expectedAt.GetData() {
+				callback(errorEvent(
+					servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
+					fmt.Sprintf("Index entry for ledger %q id %q: stored CreatedAt=%d (present=%t) diverges from audit-derived CreatedAt=%d",
+						key.LedgerName, key.Canonical, storedAt.GetData(), storedAt != nil, expectedAt.GetData()),
+					0, key.LedgerName, "", "",
+				))
+			}
+		}
+
+		if stored.GetControllerId() != exp.GetControllerId() {
+			callback(errorEvent(
+				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
+				fmt.Sprintf("Index entry for ledger %q id %q: stored ControllerId diverges from audit-derived", key.LedgerName, key.Canonical),
 				0, key.LedgerName, "", "",
 			))
 		}
@@ -1283,7 +1068,7 @@ func (c *Checker) compareMirrorV2LogID(reader dal.PebbleReader, chainBound *chai
 }
 
 // compareQueryCheckpoints verifies the live query-checkpoint rows stored in the
-// primary store (ZoneGlobal/SubGlobQueryCheckpoint) against `derived`, the live
+// primary store (BucketZoneSettings/SubBucketQueryCheckpoint) against `derived`, the live
 // set re-derived from the CreatedQueryCheckpoint / DeletedQueryCheckpoint
 // logs. It emits
 // CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH on:
@@ -1372,27 +1157,7 @@ func (c *Checker) compareNumscripts(
 	p.compare(reader, c.attrs, deletedInReplay, callback)
 }
 
-// excludedVolumesSet maps ledger name to the (account, asset, color) cells
-// SimulateEphemeralPurge deleted from the replay store. It is populated
-// incrementally by the replay-time exclusionCollector in Check() — i.e.
-// derived from the audit log (the only hash-chain-bound source) — and is
-// compared against the AppliedProposal.TransientVolumes and
-// LedgerLog.PurgedVolumes projections by compareExclusionProjections. Those
-// projections are never consulted as an oracle: they are caches for the
-// index builder and cannot be trusted by the integrity checker.
-type excludedVolumesSet map[string]map[domain.AccountAssetKey]struct{}
-
-func (e excludedVolumesSet) contains(key domain.VolumeKey) bool {
-	_, has := e[key.LedgerName][domain.AccountAssetKey{Account: key.Account, Asset: key.Asset, Color: key.Color}]
-
-	return has
-}
-
-// compareVolumes compares the replayed volumes with the live rows. A key absent
-// on either side counts as zero, so values alone cannot tell an absent cell
-// from a persisted zero row; a cell in `excluded` with no replay delta was
-// purged and never re-funded, and any live row for it is reported.
-func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, replay *replayStore, excluded excludedVolumesSet, callback func(*servicepb.CheckStoreEvent)) int {
+func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, replay *replayStore, callback func(*servicepb.CheckStoreEvent)) int {
 	errorCount := 0
 
 	// Collect live volumes
@@ -1498,19 +1263,6 @@ func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, r
 				fmt.Sprintf("unparseable volume projection key %x: %v", key, err), 0, "", "", ""))
 
 			errorCount++
-
-			continue
-		}
-
-		if replayDeltas[key] == nil && excluded.contains(vk) {
-			if actual := liveVolumes[key]; actual != nil {
-				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-					fmt.Sprintf("volume row survives replay purge for %s/%s: got %s/%s",
-						vk.Account, vk.Asset, actual.GetInput().ToBigInt().String(), actual.GetOutput().ToBigInt().String()),
-					0, vk.LedgerName, vk.Account, vk.Asset))
-
-				errorCount++
-			}
 
 			continue
 		}
@@ -1914,21 +1666,6 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 	return errorCount
 }
 
-// compareTransactionPostCommitVolumes verifies the immutable post-commit
-// volume snapshot stored on a created or reverted Transaction (invariant #8:
-// the Transaction is a projection of the audited order, so the checker must
-// re-derive it). The FSM captures the snapshot right after the transaction's
-// postings apply and BEFORE the proposal's ephemeral purge, which is exactly
-// the replay state at this call site (the buffered purge has not yet flushed).
-//
-// The snapshot must hold exactly one row per unique (account, asset, color)
-// tuple the postings touch, each equal to the replayed cumulative volume at
-// this sequence, mirroring compareVolumes.
-//
-// A missing, extra, duplicated, unparsable, or divergent row is tampering (or
-// an FSM projection bug) and emits CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH.
-// Returns a non-nil error only on a replay-store read failure (checker
-// infrastructure fault), which the caller surfaces as fatal.
 func compareTransactionPostCommitVolumes(
 	ledgerName string,
 	seq uint64,
@@ -2118,9 +1855,11 @@ type auditVerification struct {
 	boundaries auditBoundaryExpectation
 	skippable  map[uint64]*expectedSkippableOrder
 	logs       map[uint64]*commonpb.Log
+	// Log rows carry no date. Bucket index creation identity comes from the
+	// chain-verified audit entry that produced the corresponding log.
+	bucketIndexCreatedAt map[uint64]*commonpb.Timestamp
 	// transactionUpdatedAt is the updated_at each log's chain-bound order
 	// stamps on the existing transaction it changes, keyed by log sequence.
-	// Only orders marked with capability TransactionUpdatedAt stamp one.
 	transactionUpdatedAt map[uint64]*commonpb.Timestamp
 }
 
@@ -2138,6 +1877,8 @@ func (c *Checker) verifyAuditHashChain(
 	}
 
 	defer func() { _ = auditCursor.Close() }()
+	auditLogs := query.NewAuditLogReader(reader)
+	defer func() { _ = auditLogs.Close() }()
 
 	replayer, err := state.NewAuditReplayer(c.logger, auditKey)
 	if err != nil {
@@ -2165,7 +1906,11 @@ func (c *Checker) verifyAuditHashChain(
 		// every stored outcome is fabricated and must be reported.
 		hasVerifiedRange = true
 	)
-	result := &auditVerification{skippable: expectedSkippable, logs: expectedLogs, transactionUpdatedAt: make(map[uint64]*commonpb.Timestamp)}
+	result := &auditVerification{
+		skippable: expectedSkippable, logs: expectedLogs,
+		bucketIndexCreatedAt: make(map[uint64]*commonpb.Timestamp),
+		transactionUpdatedAt: make(map[uint64]*commonpb.Timestamp),
+	}
 
 	for {
 		entry, err := auditCursor.Next()
@@ -2304,6 +2049,29 @@ func (c *Checker) verifyAuditHashChain(
 			return result, nil
 		}
 
+		// The authenticated header still establishes the log bound if a
+		// projection row is missing. The log walk reports missing rows
+		// against that bound. Report integrity failures without truncating it.
+		// Operational read errors leave the verification incomplete.
+		success := entry.GetSuccess()
+		first, last := success.GetMinLogSequence(), success.GetMaxLogSequence()
+		if (first == 0 && last == 0) || (first != 0 && first <= last) {
+			var missing *query.MissingAuditLogError
+			if err := auditLogs.Verify(ctx, entry); err != nil && !errors.As(err, &missing) {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if !errors.Is(err, query.ErrAuditLogIntegrity) {
+					return nil, fmt.Errorf("verifying committed effects for audit entry %d: %w", entry.GetSequence(), err)
+				}
+				callback(errorEvent(
+					servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH,
+					fmt.Sprintf("audit entry %d: %v", entry.GetSequence(), err),
+					logSequenceFromAuditEntry(entry), "", "", "",
+				))
+			}
+		}
+
 		lastHash = entry.GetHash()
 		checked++
 
@@ -2330,16 +2098,7 @@ func (c *Checker) verifyAuditHashChain(
 			}
 		}
 
-		// Per-order skippable_reasons whitelist + chain-bound references
-		// re-derived from each chain-verified order. Each fresh item carries
-		// its own LogSequence, set by buildAuditItems from the order's fresh
-		// CreatedLog. On CURRENT stores a replay writes NO audit entry (see
-		// state.machine's `if replayed { return }`), so every item is a fresh
-		// apply. On UPGRADED stores, legacy pre-f9ee1e829 entries can carry
-		// per-order replay REFERENCE items whose LogSequence points at an
-		// earlier entry's log; collectExpectedSkippable filters those out via
-		// the success [Min,Max] range so each referenced log is folded once.
-		// Failure-side entries get LogSequence=0 and contribute nothing.
+		// Derive the skip whitelist and replay state from chain-verified orders.
 		if success := entry.GetSuccess(); success != nil {
 			// Widen the expected log bound with this entry's fresh-log range,
 			// before anything below can fail: the range is a property of the
@@ -2372,7 +2131,7 @@ func (c *Checker) verifyAuditHashChain(
 				orders[i] = order
 			}
 			if replaySound {
-				logs, replayErr := replayer.Replay(entry.GetTimestamp(), orders, entry.GetRequiredCapabilities()...)
+				logs, replayErr := replayer.Replay(entry.GetTimestamp(), orders)
 				if replayErr != nil {
 					return nil, fmt.Errorf("replaying chain-verified audit entry %d: %w", entry.GetSequence(), replayErr)
 				}
@@ -2382,6 +2141,9 @@ func (c *Checker) verifyAuditHashChain(
 						return nil, fmt.Errorf("invariant: audit replay produced duplicate log sequence %d", log.GetSequence())
 					}
 					expectedLogs[log.GetSequence()] = log
+					if log.GetPayload().GetCreateBucketIndex() != nil {
+						result.bucketIndexCreatedAt[log.GetSequence()] = entry.GetTimestamp()
+					}
 				}
 			} else {
 				// An incomplete replay cannot substantiate final ledger policy.
@@ -2389,33 +2151,11 @@ func (c *Checker) verifyAuditHashChain(
 				markUnreplayedExecutionMetadata(items, decoded, chainBound)
 			}
 
-			if slices.Contains(entry.GetRequiredCapabilities(), uint32(capabilities.TransactionUpdatedAt)) {
-				collectTransactionUpdatedAt(items, decoded, success, entry.GetTimestamp(), result.transactionUpdatedAt)
-			}
+			collectTransactionUpdatedAt(items, decoded, success, entry.GetTimestamp(), result.transactionUpdatedAt)
 
-			// Fold signing orders from this successful entry, over the SAME fresh-log
-			// window collectExpectedSkippable uses. AuditSuccess.{Min,Max}LogSequence
-			// are computed only over freshly-created logs, never over reference
-			// sequences, so `min <= logSeq <= max` admits exactly this entry's own
-			// logs and excludes a legacy pre-f9ee1e829 per-order REFERENCE item
-			// pointing back at a log an earlier entry already folded. (A pure-replay
-			// entry has min==max==0, so every nonzero logSeq falls outside and is
-			// skipped.)
-			//
-			// The window is load-bearing, not defensive tidiness: register(K) at log
-			// 5, revoke(K) at log 10, then a legacy reference item pointing back at
-			// log 5 would re-apply the register AFTER the revoke, put K back in the
-			// expected set and report a false SIGNING_KEY_MISMATCH against a healthy
-			// store. Idempotence does not save it — the orders are individually
-			// idempotent, but replaying one out of order is not.
-			//
-			// Duplicate-sequence items need no dedup here, unlike the nextTxID fold:
-			// two items sharing a LogSequence inside [Min,Max] carry the same order,
-			// and register (upsert), revoke (delete) and setConfig (assign) all reach
-			// the same state applied twice.
-			// One entry is one proposal, which is the boundary the FSM's notion of
-			// "committed" is defined against (WriteSet.Reset runs once per proposal).
-			// The signing cascade needs it to reproduce GetSigningKeyChildren.
+			// Fold orders that produced logs within the entry's verified range.
+			// The range check above reports invalid item positions; this guard
+			// keeps an invalid item from contaminating the comparison.
 			for i, item := range items {
 				logSeq := item.GetLogSequence()
 				if logSeq == 0 {
@@ -2735,7 +2475,7 @@ func newChainBoundState() *chainBoundState {
 	}
 }
 
-// collectTransactionUpdatedAt records, for each fresh log of a marked entry,
+// collectTransactionUpdatedAt records, for each fresh log,
 // the updated_at its order stamps on the existing transaction it changes: the
 // proposal date for a native order and the source v2 log date for a mirror
 // ingest.
@@ -2902,18 +2642,8 @@ func collectExpectedSkippable(
 	// applies its own, so a compacted slice would not line up.
 	decoded := make([]*raftcmdpb.Order, len(items))
 
-	// Legacy per-order idempotency (pre-f9ee1e829) could produce TWO items
-	// carrying the SAME LogSequence WITHIN this entry's fresh [Min,Max]
-	// range: two identical per-order requests sharing an idempotency key in
-	// one proposal, where the first created log N + stored the key and the
-	// second observed the key and emitted ReferenceSequence=N. Both items
-	// then have LogSequence=N inside [Min,Max], so the range guard below
-	// admits both. Folding N twice double-bumps nextTxID and duplicates the
-	// metadata timeline for that log — a forged METADATA_NOT_FOUND on a
-	// mis-attributed tx id would then slip through. Each fresh log must be
-	// folded EXACTLY ONCE per entry, so track the sequences already folded
-	// here and skip repeats. (Post-f9ee1e829 stores never persist such
-	// duplicate-sequence items, so this set stays a singleton for them.)
+	// The range verifier reports duplicate item positions. Fold at most one
+	// item per position so a corrupt row cannot advance this counter twice.
 	foldedLogSeqs := make(map[uint64]struct{}, len(items))
 
 	for i, item := range items {
@@ -2927,7 +2657,7 @@ func collectExpectedSkippable(
 		}
 
 		// Recorded before every filter below: the skips that follow are this
-		// function's own concerns (failure-side items, legacy out-of-range
+		// function's own concerns (failure-side items, invalid out-of-range
 		// references, duplicate sequences), and a caller applying different
 		// filters still needs the order.
 		decoded[i] = order
@@ -2939,38 +2669,11 @@ func collectExpectedSkippable(
 			continue
 		}
 
-		// Upgrade-compat guard for LEGACY idempotency-replay items. Before
-		// idempotency moved to per-batch keying (state commit f9ee1e829),
-		// ProcessOrders emitted a per-order ReferenceSequence for an
-		// idempotent replay, buildAuditItems persisted that referenced
-		// sequence into AuditItem.LogSequence, and the success path STILL
-		// wrote an audit entry. So an upgraded store can hold chain-verified
-		// AuditItems whose LogSequence is a back-reference to a log created by
-		// an EARLIER entry — NOT a fresh log of this entry. The original entry
-		// already folded that order into nextTxID + the metadata timeline;
-		// re-folding the replay reference here would double-count the counter
-		// and re-seed the timeline, letting a forged METADATA_NOT_FOUND on the
-		// real tx id slip through (post-f9ee1e829 stores never persist such
-		// items, so this is dead for them — see the AuditItem.log_sequence
-		// proto contract "Zero if the order was an idempotent replay").
-		//
-		// Discriminant: AuditSuccess.{Min,Max}LogSequence are computed ONLY
-		// over freshly-created logs (IncrementNextSequenceID), never over
-		// reference sequences — true in both the old and current processors.
-		// So a fresh log of THIS entry always satisfies min <= logSeq <= max
-		// (min is the first fresh seq, always > 0 when any fresh log exists),
-		// while a legacy replay reference (to an earlier log) falls below min.
-		// A pure-replay entry has min==max==0, so every nonzero logSeq is
-		// > max and skipped. Fold each referenced log exactly once — at its
-		// own originating entry — by skipping out-of-range items here.
+		// The range verifier reports positions outside the fresh-log window.
 		if logSeq < minLogSeq || logSeq > maxLogSeq {
 			continue
 		}
 
-		// Fold each in-range log sequence exactly once per entry (see the
-		// foldedLogSeqs comment above): a legacy dup-key replay item shares
-		// LogSequence=N with the fresh apply of the same log, and re-folding
-		// N would double-count nextTxID and duplicate the metadata timeline.
 		if _, folded := foldedLogSeqs[logSeq]; folded {
 			continue
 		}
@@ -4179,9 +3882,8 @@ func dispatchElisionCheck(
 // into skip AND the chain shows the skip condition was met) but the stored
 // LedgerLog projection says otherwise (typically a forged CreatedTransaction).
 //
-// Without this check a tamperer could elide a skip and convince downstream
-// readers a transaction landed when the FSM actually rolled it back: the
-// LedgerLog is a projection of the audit chain, not hash-bound itself.
+// The effects digest authenticates the committed log. This replay check
+// verifies that the committed result agrees with the accepted order.
 //
 // Once we see a prior claim (`firstSeenSeq < seq`), the elision is
 // positively proven by the hash-chained audit range.
@@ -4370,8 +4072,8 @@ func (c *Checker) compareIdempotencyOutcomes(
 	callback func(*servicepb.CheckStoreEvent),
 ) error {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys},
-		UpperBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys + 1},
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys),
+		UpperBound: dal.DefaultBucketKey(dal.BucketZoneIdempotency, dal.SubIdempKeys+1),
 	})
 	if err != nil {
 		return fmt.Errorf("scanning idempotency keys: %w", err)
@@ -4380,7 +4082,7 @@ func (c *Checker) compareIdempotencyOutcomes(
 	defer func() { _ = iter.Close() }()
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
+		key := dal.StripBucketPrefix(iter.Key())
 		if len(key) != 2+16 {
 			callback(errorEvent(
 				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH,
@@ -4496,56 +4198,6 @@ func metadataEqual(a, b map[string]string) bool {
 	return true
 }
 
-type proposalBoundaryReader struct {
-	auditCursor cursor.Cursor[*auditpb.AuditEntry]
-	tracker     *domainreplay.ProposalBoundaryTracker
-}
-
-func (c *Checker) newProposalBoundaryReader(
-	ctx context.Context,
-	reader dal.PebbleReader,
-) (*proposalBoundaryReader, error) {
-	auditCursor, err := query.ReadAuditEntries(ctx, reader, nil)
-	if err != nil {
-		return nil, fmt.Errorf("reading audit entries: %w", err)
-	}
-
-	return &proposalBoundaryReader{
-		auditCursor: auditCursor,
-		tracker:     domainreplay.NewProposalBoundaryTracker(0),
-	}, nil
-}
-
-func (r *proposalBoundaryReader) Next() (uint64, bool, error) {
-	for {
-		entry, err := r.auditCursor.Next()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return 0, false, nil
-			}
-
-			return 0, false, fmt.Errorf("reading audit entry: %w", err)
-		}
-
-		success := entry.GetSuccess()
-		if success == nil || success.GetMaxLogSequence() == 0 {
-			continue
-		}
-
-		if boundary, ok := r.tracker.Accept(success.GetMaxLogSequence()); ok {
-			return boundary, true, nil
-		}
-	}
-}
-
-func (r *proposalBoundaryReader) Close() error {
-	if r == nil || r.auditCursor == nil {
-		return nil
-	}
-
-	return r.auditCursor.Close()
-}
-
 // logSequenceFromAuditEntry extracts a representative log sequence from an
 // audit entry for error reporting. Returns 0 for failure entries.
 func logSequenceFromAuditEntry(entry *auditpb.AuditEntry) uint64 {
@@ -4590,23 +4242,6 @@ func (c *Checker) compareSchema(ctx context.Context, reader dal.PebbleReader, ex
 	}
 
 	return nil
-}
-
-// seedAccountTypes installs a ledger's initial account types into both the raw
-// map (verified against the stored LedgerInfo in compareAccountTypes) and the
-// compiled map (drives the ephemeral-purge simulation). The raw map is copied
-// so the replay's add/remove mutations don't touch the source. Serves the types
-// carried by CreateLedger.
-func seedAccountTypes(raw map[string]map[string]*commonpb.AccountType, compiled map[string][]accounttype.CompiledType, ledger string, types map[string]*commonpb.AccountType) {
-	if len(types) == 0 {
-		return
-	}
-
-	cloned := make(map[string]*commonpb.AccountType, len(types))
-	maps.Copy(cloned, types)
-
-	raw[ledger] = cloned
-	compiled[ledger] = accounttype.CompileTypes(cloned)
 }
 
 // compareAccountTypes verifies each ledger's stored account types
@@ -4775,7 +4410,7 @@ func errorEventWithTx(errorType servicepb.CheckStoreErrorType, message, ledger s
 }
 
 // compareReversions verifies the persisted reversion bitsets
-// (ZonePerLedger/SubPLReversions) — the projection the FSM's already-reverted
+// (BucketZonePerLedger/SubPLReversions) — the projection the FSM's already-reverted
 // gate reads — against the reverted-transaction set derived from the audit's
 // replayed RevertedTransaction logs. That derivation is complete over the
 // whole history, so the comparison is exact equality both ways: a bit the audit

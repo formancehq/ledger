@@ -123,8 +123,7 @@ type ReadIndexConfig struct {
 
 // AuditIndexConfig holds configuration for the audit secondary index worker.
 type AuditIndexConfig struct {
-	BatchSize int  // audit entries per Pebble batch (0 = default 1000)
-	Disabled  bool // ops kill switch
+	BatchSize int // audit entries per Pebble batch (0 = default 1000)
 }
 
 // SnapshotSyncConfig holds configuration for the session-based snapshot sync protocol.
@@ -207,6 +206,8 @@ type Config struct {
 	BloomConfig                 *commonpb.ClusterConfig
 	IdempotencyTTL              time.Duration
 	IdempotencyEvictionInterval time.Duration
+	// ExperimentalStoreCheck enables on-demand integrity checks through the local gRPC service.
+	ExperimentalStoreCheck bool
 	// ClusterPolicyRevision is the desired revision of the replicated cluster
 	// policy. The leader-side reconciler proposes the policy when it exceeds the
 	// applied revision. Node-local for now; PR4 derives it from the operator

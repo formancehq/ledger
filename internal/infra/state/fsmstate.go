@@ -56,14 +56,14 @@ type FSMState struct {
 	QueryCheckpointSchedule string
 
 	// LiveQueryCheckpointIDs is the set of query-checkpoint IDs currently live,
-	// recovered by scanning the SubGlobQueryCheckpoint rows at boot and updated
+	// recovered by scanning the SubBucketQueryCheckpoint rows at boot and updated
 	// by the create/delete handlers. The FSM reads it to enforce the policy cap
 	// and reject deletes of non-live IDs deterministically, without a Pebble read
 	// on the apply path.
 	LiveQueryCheckpointIDs map[uint64]struct{}
 
 	// Last cluster config applied + derived hash generator. Persisted under
-	// ZoneGlobal so it survives restarts.
+	// ZoneClusterRetained so it survives restarts.
 	LastClusterConfig *commonpb.ClusterConfig
 	HashGenerator     processing.HashGenerator
 
@@ -74,10 +74,12 @@ type FSMState struct {
 	CacheEpoch uint64
 
 	// ClusterPolicy is the applied Raft-replicated cluster policy. Persisted
-	// under ZoneGlobal so it survives restarts and rides inside snapshots and
+	// under ZoneClusterRetained so it survives restarts and rides inside snapshots and
 	// backups. Never nil: NewFSMState seeds the revision-0 default so the apply
 	// path and the readiness gate can read it before any policy is committed.
 	ClusterPolicy *commonpb.ClusterPolicy
+	// CapabilityState is independently replicated and does not consume a policy revision.
+	CapabilityState *commonpb.CapabilityState
 
 	// AuditKey is the once-committed secret shared by Raft replicas and
 	// restored with the audit history. Empty only before initialization.
@@ -93,6 +95,7 @@ func NewFSMState(auditKey string) *FSMState {
 		NextLedgerID:           1,
 		AuditKey:               auditKey,
 		ClusterPolicy:          &commonpb.ClusterPolicy{},
+		CapabilityState:        &commonpb.CapabilityState{},
 		LiveQueryCheckpointIDs: map[uint64]struct{}{},
 	}
 	if auditKey != "" {
@@ -301,6 +304,13 @@ func LoadFSMStateFromStore(reader dal.RecoveryReader, handle *dal.ReadHandle) (*
 	if clusterPolicy != nil {
 		s.ClusterPolicy = clusterPolicy
 	}
+	capabilityState, err := query.ReadCapabilityState(reader)
+	if err != nil {
+		return nil, fmt.Errorf("reading capability state: %w", err)
+	}
+	if capabilityState != nil {
+		s.CapabilityState = capabilityState
+	}
 
 	return s, nil
 }
@@ -314,8 +324,10 @@ func verifyAuditKeyAgainstGenesis(handle *dal.ReadHandle, auditKey string) error
 	if err != nil {
 		return fmt.Errorf("reading first audit entry: %w", err)
 	}
-	if entry == nil {
-		return errors.New("first audit entry is missing")
+	logs := query.NewAuditLogReader(handle)
+	defer func() { _ = logs.Close() }()
+	if err := logs.Verify(context.Background(), entry); err != nil {
+		return fmt.Errorf("verifying first audit effects: %w", err)
 	}
 	items, err := query.ReadAuditItems(context.Background(), handle, 1)
 	if err != nil {

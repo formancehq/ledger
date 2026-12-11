@@ -113,7 +113,7 @@ func (s *replayStore) deleteKey(key []byte) error {
 // deleteLedgerData removes every replay row scoped to the ledger, mirroring
 // the live apply's same-apply purge (state.DeleteLedgerData): after a
 // replayed DeleteLedger the expected projections must be as empty as the
-// store. All four prefixes use ledger-scoped canonical keys that start with
+// store. All replay prefixes use ledger-scoped canonical keys that start with
 // the fixed-size padded name block. Range tombstones are safe over the
 // transaction MERGE keys: operands below are shadowed, and any post-recreate
 // write starts with the absolute txOpCreate operand, so no fold ever needs a
@@ -155,7 +155,11 @@ func (s *replayStore) AddVolumeDelta(canonicalKey []byte, inputDelta, outputDelt
 		return fmt.Errorf("marshaling volume delta: %w", err)
 	}
 
-	return s.db.Merge(key, data, pebble.NoSync)
+	if err := s.db.Merge(key, data, pebble.NoSync); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // getVolume reads the current accumulated volume for a canonical key.
@@ -186,7 +190,11 @@ func (s *replayStore) GetVolume(canonicalKey []byte) (*raftcmdpb.VolumePair, err
 func (s *replayStore) DeleteVolume(canonicalKey []byte) error {
 	key := replayKey(replayPrefixVolume, canonicalKey)
 
-	return s.deleteKey(key)
+	if err := s.deleteKey(key); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // moveVolume transfers accumulated volume from oldKey to newKey:

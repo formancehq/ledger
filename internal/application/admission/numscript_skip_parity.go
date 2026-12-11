@@ -15,7 +15,7 @@ import (
 // sub-processor returns a whitelisted skippable error (matchOrderSkip), leaving
 // no balance / metadata / reference / reverted trace for later orders. If
 // admission folded that skipped order's effects into batchEffects anyway, a
-// later Numscript's inputs_resolution_hash would embed phantom predecessor
+// later Numscript would bind phantom predecessor
 // effects and be rejected STALE_INPUTS_RESOLUTION forever.
 //
 // The prediction is a PURE function of the order plus the resolved batch state
@@ -47,25 +47,13 @@ func (a *Admission) predictOrderSkip(order *raftcmdpb.Order, ledgerName string, 
 	}
 
 	switch data := order.GetLedgerScoped().GetApply().GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		ref := data.CreateTransaction.GetReference()
-		if ref == "" {
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction, *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		apply := order.GetLedgerScoped().GetApply()
+		if !skipsOnReferenceConflict(apply) {
 			return false, nil
 		}
 
-		if !slices.Contains(allowed, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT) {
-			return false, nil
-		}
-
-		return a.referenceExists(ledgerName, ref, effects)
-
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		ref := data.ExecuteNumscript.GetReference()
-		if ref == "" || !slices.Contains(allowed, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT) {
-			return false, nil
-		}
-
-		return a.referenceExists(ledgerName, ref, effects)
+		return a.referenceExists(ledgerName, transactionReference(apply), effects)
 
 	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
 		if !slices.Contains(allowed, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED) {
@@ -90,6 +78,26 @@ func (a *Admission) predictOrderSkip(order *raftcmdpb.Order, ledgerName string, 
 
 	default:
 		return false, nil
+	}
+}
+
+// skipsOnReferenceConflict reports whether the FSM can skip this order on its
+// transaction reference, which it checks before it looks at the script: a
+// CreateTransaction or ExecuteNumscript that carries a reference and
+// whitelists TRANSACTION_REFERENCE_CONFLICT.
+func skipsOnReferenceConflict(apply *raftcmdpb.LedgerApplyOrder) bool {
+	return transactionReference(apply) != "" &&
+		slices.Contains(apply.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
+}
+
+func transactionReference(apply *raftcmdpb.LedgerApplyOrder) string {
+	switch data := apply.GetData().(type) {
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+		return data.CreateTransaction.GetReference()
+	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		return data.ExecuteNumscript.GetReference()
+	default:
+		return ""
 	}
 }
 

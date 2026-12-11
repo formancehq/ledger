@@ -143,6 +143,7 @@ func runIndexList(src *generation.Source, ctx context.Context, client servicepb.
 	}
 
 	served := make(map[string]bool, len(entries))
+	versions := make(map[string]uint32, len(entries))
 
 	for _, idx := range entries {
 		if idx.GetId() == nil || idx.GetLedger() != ledger {
@@ -166,10 +167,11 @@ func runIndexList(src *generation.Source, ctx context.Context, client servicepb.
 		}
 
 		served[canonical] = true
+		versions[canonical] = idx.GetForwardEncodingVersion()
 	}
 
 	if c.matchesModel(maxTicket, "INDEXLIST", func(base oracle.GlobalState) bool {
-		return indexSetEqual(base.Ledger(ledger), served)
+		return indexSetEqual(base.Ledger(ledger), served) && indexVersionsEqual(base.Ledger(ledger), versions)
 	}) {
 		// Coverage: a registry listing matched the model's declared set.
 		assert.Reachable("singleton_driver_model: index listing validated", internal.Details{
@@ -201,6 +203,18 @@ func indexSetEqual(ls oracle.LedgerState, served map[string]bool) bool {
 	}
 
 	return declared == len(served)
+}
+
+// indexVersionsEqual reports whether every served forward_encoding_version is
+// the base's.
+func indexVersionsEqual(ls oracle.LedgerState, served map[string]uint32) bool {
+	for canonical, version := range served {
+		if want, ok := ls.IndexVersion(canonical); !ok || want != version {
+			return false
+		}
+	}
+
+	return true
 }
 
 // runIndexListFleet streams the registry across the whole bucket, in one of the
@@ -368,7 +382,7 @@ func runIndexGet(src *generation.Source, ctx context.Context, client servicepb.B
 		return
 	}
 
-	if c.validateIndexPresence(maxTicket, "GetIndex", ledger, canonical, found) {
+	if c.validateIndexPresence(maxTicket, "GetIndex", ledger, canonical, found, idx.GetForwardEncodingVersion()) {
 		// Coverage: a registry point read agreed with the model on presence.
 		assert.Reachable("singleton_driver_model: index lookup validated", internal.Details{
 			"ledger": ledger,
@@ -456,7 +470,7 @@ func runIndexEntryStatus(src *generation.Source, ctx context.Context, client ser
 		return
 	}
 
-	if c.validateIndexPresence(maxTicket, "GetIndexEntryStatus", ledger, canonical, found) {
+	if c.validateIndexPresence(maxTicket, "GetIndexEntryStatus", ledger, canonical, found, entry.GetIndex().GetForwardEncodingVersion()) {
 		// Coverage: a status view agreed with the model on presence.
 		assert.Reachable("singleton_driver_model: index status validated", internal.Details{
 			"ledger": ledger,
@@ -519,11 +533,19 @@ func (c *Checker) classifyIndexLookup(rpc, ledger, canonical string, absent bool
 // bases. Both directions are findings: an entry served for an index no base
 // declares is a projection row the log stream never authorised, and a NotFound
 // for one every base declares is a row the registry lost.
-func (c *Checker) validateIndexPresence(maxTicket uint64, rpc, ledger, canonical string, found bool) bool {
+//
+// version is the served forward_encoding_version, held to the base's when the
+// read found the index.
+func (c *Checker) validateIndexPresence(maxTicket uint64, rpc, ledger, canonical string, found bool, version uint32) bool {
 	if c.matchesModel(maxTicket, "INDEXPRESENCE", func(base oracle.GlobalState) bool {
 		exists, _ := base.Ledger(ledger).IndexState(canonical)
+		if !found {
+			return !exists
+		}
 
-		return exists == found
+		want, _ := base.Ledger(ledger).IndexVersion(canonical)
+
+		return exists && want == version
 	}) {
 		return true
 	}
@@ -533,6 +555,7 @@ func (c *Checker) validateIndexPresence(maxTicket uint64, rpc, ledger, canonical
 		"ledger":       ledger,
 		"index":        canonical,
 		"servedFound":  found,
+		"version":      version,
 		"modelIndexes": c.modelIndexList(ledger),
 		"foldDiag":     c.foldDiag(maxTicket),
 	})

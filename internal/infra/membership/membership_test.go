@@ -106,18 +106,6 @@ func newTestPeerStore(t *testing.T) *PeerStore {
 	return NewPeerStore(store)
 }
 
-func putLegacyPeer(t *testing.T, ps *PeerStore, nodeID uint64, raftAddr, serviceAddr string, instanceID []byte) {
-	t.Helper()
-	session := ps.store.OpenWriteSession()
-	require.NoError(t, session.SetProto(peerKey(nodeID), &raftcmdpb.PeerAddress{
-		NodeId:         nodeID,
-		RaftAddress:    raftAddr,
-		ServiceAddress: serviceAddr,
-		InstanceId:     instanceID,
-	}))
-	require.NoError(t, session.Commit())
-}
-
 // testSelfNodeID / testSelfRaftAddr / testSelfServiceAddr identify the
 // synthetic "self" used by Membership tests. Kept far away from the
 // peer IDs the tests exercise (1, 2, 3, 7, ...) so a `self.NodeID`
@@ -161,96 +149,20 @@ func TestPeerStore_PutLoadAll(t *testing.T) {
 	require.Equal(t, ConfChangeContext{RaftAddress: "pod-2:7777", ServiceAddress: "pod-2:8888", InstanceID: fixedInstanceID(3)}, peers[3])
 }
 
-func TestMembership_MigratesLegacyServicePortsOnce(t *testing.T) {
-	t.Parallel()
-
-	ps := newTestPeerStore(t)
-	// Operator-managed members share the source public port.
-	require.NoError(t, ps.Put(1, "pod-0:7777", "pod-0:8888", fixedInstanceID(1), []uint32{7}))
-	putLegacyPeer(t, ps, 2, "pod-1:7777", "pod-1:8888", fixedInstanceID(2))
-
-	m, err := NewMembershipWithServicePort(
-		ps,
-		noopTransport{},
-		noopPool{},
-		testSelfNodeID,
-		testSelfRaftAddr,
-		testSelfServiceAddr,
-		9999,
-		fixedInstanceID(0x42),
-		logging.Testing(),
-		NoopClusterPolicyProvider,
-	)
-	require.NoError(t, err)
-	require.Equal(t, "pod-0:9999", m.PeerAddresses()[1].ServiceAddress)
-	require.Equal(t, []uint32{7}, m.PeerAddresses()[1].Capabilities)
-	require.Equal(t, "pod-1:9999", m.PeerAddresses()[2].ServiceAddress)
-
-	legacy, err := ps.LoadAll()
-	require.NoError(t, err)
-	require.Equal(t, "pod-0:8888", legacy[1].ServiceAddress)
-	require.Equal(t, "pod-1:8888", legacy[2].ServiceAddress)
-	require.NoError(t, m.Rehydrate())
-
-	legacy, err = ps.LoadAll()
-	require.NoError(t, err)
-	require.Equal(t, "pod-0:9999", legacy[1].ServiceAddress)
-	require.Equal(t, []uint32{7}, legacy[1].Capabilities)
-	require.Equal(t, "pod-1:9999", legacy[2].ServiceAddress)
-
-	// New rows written after the one-shot migration are already in the peer
-	// format and are not touched by a later rehydrate.
-	require.NoError(t, ps.Put(3, "pod-2:7777", "pod-2:3333", fixedInstanceID(3), nil))
-	require.NoError(t, m.Rehydrate())
-	legacy, err = ps.LoadAll()
-	require.NoError(t, err)
-	require.Equal(t, "pod-2:3333", legacy[3].ServiceAddress)
-
-	// Once the store-level format is current, later writes are not migrated.
-	require.NoError(t, ps.Put(1, "pod-0:7777", "pod-0:1111", fixedInstanceID(1), nil))
-	require.NoError(t, ps.Put(2, "pod-1:7777", "pod-1:2222", fixedInstanceID(2), nil))
-	require.NoError(t, m.Rehydrate())
-	require.Equal(t, "pod-0:1111", m.PeerAddresses()[1].ServiceAddress)
-	require.Equal(t, "pod-1:2222", m.PeerAddresses()[2].ServiceAddress)
-
-	_, err = NewMembershipWithServicePort(
-		ps,
-		noopTransport{},
-		noopPool{},
-		testSelfNodeID,
-		testSelfRaftAddr,
-		testSelfServiceAddr,
-		9999,
-		fixedInstanceID(0x42),
-		logging.Testing(),
-		NoopClusterPolicyProvider,
-	)
-	require.NoError(t, err)
-
-	current, err := ps.LoadAll()
-	require.NoError(t, err)
-	require.Equal(t, "pod-0:1111", current[1].ServiceAddress)
-	require.Equal(t, "pod-1:2222", current[2].ServiceAddress)
-}
-
 func TestMembership_PreservesCurrentPeerPortsOnStartup(t *testing.T) {
 	t.Parallel()
 
 	ps := newTestPeerStore(t)
 	require.NoError(t, ps.Put(1, "pod-0:7777", "pod-0:8891", fixedInstanceID(1), nil))
 	require.NoError(t, ps.Put(2, "pod-1:7777", "pod-1:8892", fixedInstanceID(2), nil))
-	session := ps.store.OpenWriteSession()
-	require.NoError(t, session.SetBytes(membershipFormatKey, membershipFormatRevisionBytes(membershipFormatRevisionPeerPort)))
-	require.NoError(t, session.Commit())
 
-	m, err := NewMembershipWithServicePort(
+	m, err := NewMembership(
 		ps,
 		noopTransport{},
 		noopPool{},
 		testSelfNodeID,
 		testSelfRaftAddr,
 		testSelfServiceAddr,
-		9999,
 		fixedInstanceID(0x42),
 		logging.Testing(),
 		NoopClusterPolicyProvider,
@@ -261,61 +173,17 @@ func TestMembership_PreservesCurrentPeerPortsOnStartup(t *testing.T) {
 	assert.Equal(t, "pod-1:8892", m.PeerAddresses()[2].ServiceAddress)
 }
 
-func TestMembership_MigratesLegacyPortsWithRefreshedSelf(t *testing.T) {
-	t.Parallel()
-
-	ps := newTestPeerStore(t)
-	putLegacyPeer(t, ps, 1, "localhost:7777", "localhost:8888", fixedInstanceID(1))
-	// The second member has the same public port, as in the supported
-	// Operator-managed source cluster.
-	putLegacyPeer(t, ps, 2, "localhost:7778", "localhost:8888", fixedInstanceID(2))
-	putLegacyPeer(t, ps, testSelfNodeID, testSelfRaftAddr, "localhost:9999", fixedInstanceID(0x42))
-
-	m, err := NewMembershipWithServicePort(
-		ps,
-		noopTransport{},
-		noopPool{},
-		testSelfNodeID,
-		testSelfRaftAddr,
-		"localhost:9999",
-		9999,
-		fixedInstanceID(0x42),
-		logging.Testing(),
-		NoopClusterPolicyProvider,
-	)
-	require.NoError(t, err)
-	require.Equal(t, "localhost:9999", m.PeerAddresses()[1].ServiceAddress)
-	require.Equal(t, "localhost:9999", m.PeerAddresses()[2].ServiceAddress)
-	require.NoError(t, m.Rehydrate())
-	revision, err := ps.membershipFormatRevision()
-	require.NoError(t, err)
-	require.Equal(t, membershipFormatRevisionPeerPort, revision)
-	addresses, err := ps.LoadAll()
-	require.NoError(t, err)
-	require.Equal(t, "localhost:9999", addresses[1].ServiceAddress)
-	require.Equal(t, "localhost:9999", addresses[2].ServiceAddress)
-	require.Equal(t, "localhost:9999", addresses[testSelfNodeID].ServiceAddress)
-	restarted, err := NewMembershipWithServicePort(ps, noopTransport{}, noopPool{}, testSelfNodeID,
-		testSelfRaftAddr, "localhost:9999", 9999, fixedInstanceID(0x42), logging.Testing(), NoopClusterPolicyProvider)
-	require.NoError(t, err)
-	require.Equal(t, "localhost:9999", restarted.PeerAddresses()[2].ServiceAddress)
-}
-
 func TestMembership_FreshNodePreservesDistinctPeerPorts(t *testing.T) {
 	t.Parallel()
-	// Native-format rows are never rewritten. This is not an upgrade fixture.
+	// Peer rows retain their explicit service ports across rehydration.
 	ps := newTestPeerStore(t)
-	m, err := NewMembershipWithServicePort(ps, noopTransport{}, noopPool{}, testSelfNodeID,
-		testSelfRaftAddr, "localhost:9999", 9999, fixedInstanceID(0x42), logging.Testing(), NoopClusterPolicyProvider)
+	m, err := NewMembership(ps, noopTransport{}, noopPool{}, testSelfNodeID,
+		testSelfRaftAddr, "localhost:9999", fixedInstanceID(0x42), logging.Testing(), NoopClusterPolicyProvider)
 	require.NoError(t, err)
-	require.NoError(t, m.MarkNativeFormat())
 	require.NoError(t, ps.Put(1, "localhost:7777", "localhost:9999", fixedInstanceID(1), nil))
 	require.NoError(t, ps.Put(2, "localhost:7778", "localhost:9998", fixedInstanceID(2), nil))
 	require.NoError(t, m.Rehydrate())
 	require.Equal(t, "localhost:9998", m.PeerAddresses()[2].ServiceAddress)
-	revision, err := ps.membershipFormatRevision()
-	require.NoError(t, err)
-	require.Equal(t, membershipFormatRevisionPeerPort, revision)
 }
 
 func TestPeerStore_RejectsInvalidInstanceID(t *testing.T) {
@@ -603,7 +471,7 @@ func TestMembership_OnSnapshotInstalled(t *testing.T) {
 	require.Equal(t, "new:1", got[1].RaftAddress)
 	require.Equal(t, "new:3", got[3].RaftAddress)
 	require.Equal(t, testSelfRaftAddr, got[testSelfNodeID].RaftAddress, "self must be re-upserted with local truth")
-	require.Empty(t, got[testSelfNodeID].Capabilities, "self evidence must reflect the running binary after snapshot restore")
+	require.Empty(t, got[testSelfNodeID].Capabilities, "snapshot refresh must not add capability evidence without a committed membership change")
 	require.NotContains(t, got, uint64(7))
 }
 
@@ -643,12 +511,12 @@ func TestMembershipLocalRefreshCannotAddCapabilityEvidence(t *testing.T) {
 
 func TestMembershipOnSnapshotInstalledRejectsUnsupportedActiveCapability(t *testing.T) {
 	ps := newTestPeerStore(t)
-	provider := func() (*commonpb.ClusterPolicy, error) {
-		return &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 99, Active: true}}}, nil
+	provider := func() (*commonpb.CapabilityState, error) {
+		return &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}}}, nil
 	}
 	m, err := NewMembership(ps, noopTransport{}, noopPool{}, testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), logging.Testing(), provider)
 	require.NoError(t, err)
-	require.PanicsWithError(t, "snapshot requires unsupported capability: active capability 99 is not supported by this binary", m.OnSnapshotInstalled)
+	require.PanicsWithError(t, "snapshot requires unsupported capability: active capability 7 is not supported by this binary", m.OnSnapshotInstalled)
 }
 
 func TestMembership_SnapshotDonorCandidates(t *testing.T) {
@@ -1031,4 +899,61 @@ func TestWalkConfChangeContexts_MultiRemoveAllowed(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []uint64{1, 2}, seen)
+}
+
+// TestMembership_DropRemovedPeersAbsentFrom pins the post-replay cleanup. WAL
+// replay writes peer rows through FSM apply without touching the cache, so the
+// boot-time reconcile cannot see them. A replayed refresh of a force-removed
+// node must be dropped before Rehydrate, even when it changed the instance ID;
+// a replayed addition whose ConfState update was lost in a crash must be kept,
+// even for a node removed earlier under another identity.
+func TestMembership_DropRemovedPeersAbsentFrom(t *testing.T) {
+	t.Parallel()
+
+	ps := newTestPeerStore(t)
+	require.NoError(t, ps.Put(7, "self:1", "self:2", fixedInstanceID(7), nil))
+	require.NoError(t, ps.Put(1, "voter1:1", "voter1:2", fixedInstanceID(1), nil))
+	m, err := NewMembership(ps, noopTransport{}, noopPool{}, 7, "self:1", "self:2", fixedInstanceID(7), logging.Testing(), NoopClusterPolicyProvider)
+	require.NoError(t, err)
+	m.Start()
+
+	// Nodes 2, 4 and 5 were force-removed: tombstone written, row deleted.
+	for _, id := range []uint64{2, 4, 5} {
+		require.NoError(t, ps.Put(id, "dead:1", "dead:2", fixedInstanceID(byte(id)), nil))
+		require.NoError(t, m.UnregisterAndBlacklist(id, fixedInstanceID(byte(id)), 1))
+	}
+	cs := &raftpb.ConfState{Voters: []uint64{1, 7}}
+	freshIdentity := func(id uint64) []byte {
+		instance := fixedInstanceID(byte(id))
+		instance[0] ^= 0xff
+
+		return instance
+	}
+
+	// Replay rewrites:
+	// - node 2's row with its removed identity (late refresh);
+	// - node 4's row with a new identity (late refresh that changed it);
+	// - node 5's row with a new identity, from a committed re-addition whose
+	//   ConfState update was lost;
+	// - node 3's row, a committed learner addition whose ConfState update
+	//   was lost.
+	require.NoError(t, ps.Put(2, "dead:3", "dead:4", fixedInstanceID(2), nil))
+	require.NoError(t, ps.Put(4, "dead:3", "dead:4", freshIdentity(4), nil))
+	require.NoError(t, ps.Put(5, "readded:1", "readded:2", freshIdentity(5), nil))
+	require.NoError(t, ps.Put(3, "learner:1", "learner:2", fixedInstanceID(3), nil))
+
+	replayedAdditions := map[uint64]struct{}{3: {}, 5: {}}
+	require.NoError(t, m.DropRemovedPeersAbsentFrom(cs, replayedAdditions))
+	require.NoError(t, m.Rehydrate())
+
+	got := m.PeerAddresses()
+	require.NotContains(t, got, uint64(2), "a replayed row of a removed identity must not be rehydrated")
+	require.NotContains(t, got, uint64(4), "a replayed refresh of a removed node must not be rehydrated under a new identity")
+	require.Contains(t, got, uint64(5), "a replayed re-addition under a new identity is not stale")
+	require.Contains(t, got, uint64(3), "a row without a tombstone may be a committed addition")
+	require.Contains(t, got, uint64(1))
+	rows, err := ps.LoadAll()
+	require.NoError(t, err)
+	require.NotContains(t, rows, uint64(2))
+	require.NotContains(t, rows, uint64(4))
 }

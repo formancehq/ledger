@@ -67,7 +67,18 @@ generated descriptors and authoritative documentation at the audited SHA.
 | H — Completeness and non-reversibility | The preparation base's `Config.redactedCopy`, JSON/YAML marshalers and redaction regression tests demonstrate value/pointer and absent/present requirements. The same deny-by-default principle must cover every registered variant and actual encoder. | Omission, a fixed placeholder or a presence boolean may be valid. Secret-dependent public lengths, prefixes, encodings or guessable digests are disclosures when they materially reveal the value; internal rollout hashes are not public output by default. |
 | I — Root-cause ownership | Assign the finding to the earliest component that wrongly serializes, retains in public state or passes the secret into an unsafe diagnostic. Later transports are evidence, not duplicate causes. | Auth decisions, filesystem containment, general API parity and event delivery have dedicated manifests. Cross-domain paths are valid evidence but must not multiply one defect into several findings. |
 
-Outbound event checks use credential-bearing created-ledger logs. Encode the projected event as JSON and protobuf, require raw and encoded canary absence while retaining event type, sequence, ledger name and safe mirror fields, and compare the original committed log before and after projection. Sink-configuration logs map to an unspecified event type and must be filtered before publication; they are not a redaction oracle. Trace HTTP, NATS and Kafka publication from the shared event constructor; ClickHouse and Databricks use their reduced analytical projection. Event acknowledgement and cursor movement remain owned by the event-delivery domain.
+Check outbound audit envelopes containing credential-bearing created-ledger
+and added-sink configuration logs. An unfiltered sink includes configuration
+logs. A filtered sink can also include them when another log in the same
+proposal matches. Serialize the complete projected envelope as JSON and
+protobuf. Require raw and encoded canary absence while retaining the audit and
+log sequences, safe mirror fields, and safe sink identity and connection
+fields. Compare the original committed logs before and after projection. Use
+`TestAuditDeliverySelectsEntireProposalAndProjectsItems` for the unfiltered delivery
+path. Trace HTTP, NATS, Kafka, ClickHouse, and Databricks from the shared event
+constructor. The analytical sinks store the complete redacted envelope as
+JSON. Event acknowledgement and cursor movement belong to the event-delivery
+domain.
 
 ### Historical audit and log read oracle (EN-1634)
 
@@ -85,13 +96,11 @@ The production controller regressions in
 `internal/application/ctrl/historical_secret_projection_test.go` cover point
 reads, `ListLogs` with an unknown-field canary, and both direct and
 indexed/checkpoint audit-list branches. Require
-credential absence, omission of signatures when their payload changes, and
-unchanged authoritative store bytes. Registered transport paths remain separate
-audit checks; a controller test alone does not prove
-every serializer. Unknown protobuf fields are removed from public projections
-and can change serialized evidence and signatures even without an annotated
-credential. Do not treat projected bytes as hash or signature preimages; the
-checker and restore must consume the authoritative form.
+credential absence, omission of serialized orders and cryptographic proof for
+every audit entry, and unchanged authoritative store bytes. Public items
+expose only the order position and associated log sequence. Verify each
+registered serializer separately. Public projections remove unknown protobuf
+fields. The checker and restore consume authoritative audit records.
 
 ### Operator backup credential oracle (EN-2060)
 
@@ -313,7 +322,7 @@ and let the challenge pass reject duplicate ownership.
 
 ## EN-2479 audit-key secret boundary
 
-Classify `SubGlobAuditKey` and `TechnicalUpdate_AuditKey` as secret material.
+Classify `SubBucketAuditKey` and `TechnicalUpdate_AuditKey` as secret material.
 Authorized readers are Raft replicas and backup operators; a plaintext
 checkpoint necessarily exposes the key, so backup access control is part of
 the design rather than a redaction promise. Public `ClusterConfig`, service

@@ -577,7 +577,7 @@ func TestInitIndexConfig_PurgesOrphanVersionsOnBoot(t *testing.T) {
 
 	// FSM-side LedgerInfo + bucket-scoped Index entry declare the
 	// index so loadIndexRegistry registers it (the orphan sweep skips
-	// unknown indexes). LedgerInfo lives under ZoneGlobal+SubGlobLedgerInfo
+	// unknown indexes). LedgerInfo lives under BucketZoneSettings+SubBucketLedgerInfo
 	// (state.SaveLedger); the Index row lives in the bucket-scoped
 	// SubAttrIndex zone (registry).
 	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, key)
@@ -624,7 +624,7 @@ func TestAccountAssetEventCommitRestartsCompletedGCCycle(t *testing.T) {
 	batch := b.readStore.NewBatch()
 	b.initBatch(batch)
 	b.wb.SetEventSequence(5) // late historical backfill after the first GC pass
-	require.NoError(t, b.wb.WriteAccountByAssetIndex(b.kb, "test", "accounts:a", "", "USD", 2, readstore.IndexEventAdd))
+	require.NoError(t, b.wb.WriteAccountByAssetIndex(b.kb, "test", "accounts:a", "", "USD", 2))
 	require.NoError(t, b.flushWriteBatch())
 	require.Equal(t, uint64(1), b.eventGCWriteEpoch[readstore.PrefixAccountByAsset])
 	b.runEventGC(20)

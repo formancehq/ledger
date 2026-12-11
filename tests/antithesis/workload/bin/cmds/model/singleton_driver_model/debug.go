@@ -102,6 +102,8 @@ func requestKinds(b oracle.Bulk) string {
 				if oracle.IsScripted(r.GetApply().GetAction().GetCreateTransaction()) {
 					parts[i] = "txScript"
 				}
+			case *servicepb.LedgerAction_ExecuteNumscript:
+				parts[i] = "execute"
 			case *servicepb.LedgerAction_AddMetadata:
 				parts[i] = "addMeta"
 			case *servicepb.LedgerAction_DeleteMetadata:
@@ -355,7 +357,7 @@ func (c *Checker) modelLedgerMetaDump(ledger string) string {
 }
 
 // modelChartDump renders the committed model's account-type chart as sorted
-// "name=pattern|persistence" entries, for a chart-divergence finding. Acquires c.mu.
+// "name=pattern" entries, for a chart-divergence finding. Acquires c.mu.
 func (c *Checker) modelChartDump(ledger string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -364,7 +366,7 @@ func (c *Checker) modelChartDump(ledger string) string {
 
 	var parts []string
 	for name, t := range ls.Types().All() {
-		parts = append(parts, fmt.Sprintf("%s=%s|%d", name, t.Pattern, t.Persistence))
+		parts = append(parts, fmt.Sprintf("%s=%s", name, t.Pattern))
 	}
 	sort.Strings(parts)
 
@@ -376,7 +378,7 @@ func (c *Checker) modelChartDump(ledger string) string {
 func renderChart(types map[string]*commonpb.AccountType) string {
 	var parts []string
 	for name, t := range types {
-		parts = append(parts, fmt.Sprintf("%s=%s|%d", name, t.GetPattern(), t.GetPersistence()))
+		parts = append(parts, fmt.Sprintf("%s=%s|%s", name, t.GetPattern(), oracle.RenderSegmentTypes(t.GetSegmentTypes())))
 	}
 	sort.Strings(parts)
 

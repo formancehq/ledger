@@ -14,13 +14,11 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 |----|------|--------|-----------------|
 | `0x01` | `CounterPosting` | `Transaction.Postings` (`CreatedTransaction`) + `RevertTransaction.Postings` (`RevertedTransaction`) | `+len(Postings)` per applicable log |
 | `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
-| `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` with a non-empty `Script.Plain` or a non-nil `NumscriptReference` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
+| `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
-| `0x05` | `CounterEphemeralEvicted` | `len(LedgerLog.EphemeralVolumes)` per log — the pure-ephemeral tuples (new + purged same log) | `+len(EphemeralVolumes)` |
-| `0x06` | `CounterTransientUsed` | `len(AppliedProposal.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
-| `0x07` | `CounterVolume` | `len(LedgerLog.NewKeptVolumes) − len(LedgerLog.PurgedVolumes)` per log | net change in live volume-key cardinality |
+| `0x07` | `CounterVolume` | `AuditSuccess.new_volume_counts` per ledger | net change in live volume-key cardinality |
 
-Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
+Missing keys read as `0`. Counter increments use unsigned arithmetic with checked addition both during batch accumulation and against the stored baseline. Overflow fails the batch without advancing its cursor or publishing partial counter changes.
 
 ## Template Usage
 
@@ -30,66 +28,23 @@ Per-Numscript-template records live under a separate key shape:
 [usagestore prefix][ledger 64B][template_name]  → TemplateUsage { fixed64 count; Timestamp last_used }
 ```
 
-Populated when a `CreateTransactionOrder` carries a non-nil `NumscriptReference`. `last_used` is the order's `Timestamp` (deterministic — same on every replica). Multiple invocations in the same batch fold via max on `last_used` and sum on `count`.
+Populated when a successful `CreateTransactionOrder` or `ExecuteNumscriptOrder`
+carries a library reference. `last_used` uses the caller-supplied timestamp when
+present, otherwise the effective transaction timestamp or metadata-only log date
+(deterministic on every replica). Multiple invocations in the same batch fold via max on `last_used` and sum on `count`.
 
 Read path: `GET /v3/{ledger}/numscripts/{name}/usage` (`internal/adapter/http/handlers_get_numscript_usage.go`) — returns the persisted `TemplateUsage` proto or a zero-valued one when the template has never been invoked (not a 404).
 
 ## The Log-Payload Contract
 
-Six of the seven counters plus template usage need FSM-side annotations on the log or the audit chain. Two categories:
+The counters plus template usage need FSM-side annotations on the log or the audit chain. Two categories:
 
-- **Straight from the raw order** (posting, revert, numscript-exec, reference, template usage): no FSM enrichment needed — the fields are already on `raftcmdpb.CreateTransactionOrder` / `RevertTransactionOrder`, which the usagebuilder unmarshalls from `AuditItem.SerializedOrder`.
-- **Volume annotations on the log** (ephemeral evicted, volume count): the FSM computes three DISJOINT per-log lists during `WriteSet.Merge` and injects them into the `LedgerLog` message.
+- **From orders and their produced logs** (posting, revert, numscript-exec, reference, template usage): the order supplies intent such as library references; the produced log supplies resolved postings, success/skip classification, and fallback dates. Scripted posting counts cannot be derived from raw orders alone.
+- **New volume counts on audit success**: during `WriteSet.Merge`, the FSM counts final merged volume updates whose preloaded `Old.IsDefined()` is false. Each full account/asset/color key occurs once in those updates. Existing cells, including zero balances, contribute nothing. Deleted ledgers contribute no new cells.
 
-### `LedgerLog` volume annotations
+`AuditSuccess.new_volume_counts` carries one `(ledger, count)` per nonzero ledger count, sorted by ledger name for deterministic replicas. The canonical audit header binds these counts into the audit chain. The usage builder folds these counts once per successful audit entry after its orders; ledger deletion resets the ledger's counters. It needs no per-order volume tracking or tuple deduplication.
 
-`misc/proto/common.proto` — three disjoint fields on `LedgerLog`:
-
-```protobuf
-message LedgerLog {
-  LedgerLogPayload data       = 1;
-  Timestamp        date       = 2;
-  fixed64          id         = 3;
-  repeated TouchedVolume purged_volumes    = 4;  // DRAINING only
-  repeated TouchedVolume new_kept_volumes  = 5;  // new + survives
-  repeated TouchedVolume ephemeral_volumes = 6;  // new + purged same log
-}
-```
-
-The three sets partition every volume update the log touched into DISJOINT categories:
-
-| Category | Prior value | Post-commit state | Field |
-|----------|-------------|-------------------|-------|
-| Draining | defined in Pebble | evicted (zero balance) | `purged_volumes` |
-| New + kept | undefined/tombstoned | persisted | `new_kept_volumes` |
-| Pure ephemeral | undefined/tombstoned | evicted (zero balance) | `ephemeral_volumes` |
-| Normal update | defined, including `{0, 0}` | still persisted (updated value) | (none — no annotation needed) |
-| Transient | any | never persisted | (none — carried on `AppliedProposal.TransientVolumes` at batch level) |
-
-### Why disjoint (and not overlapping)
-
-An earlier encoding included ephemeral tuples in BOTH `purged_volumes` (as "evicted") and `new_volumes` (as "newly created"). Every ephemeral (account, asset, color) tuple paid its wire cost twice. On workloads with high ephemeral throughput (payout fan-out, escrow pass-throughs — 100+ ephemeral accounts per transaction is normal), the doubling adds a few MB/s of WAL / audit-chain growth for no functional benefit — the ephemeral net delta on `VolumeCount` is +0.
-
-The disjoint encoding pays exactly `len(ephemeral)` per log instead of `2 × len(ephemeral)`. The three lists are still complete: consumers that need "everything evicted from Pebble" take the union (see [indexer consumer](#indexer-consumer)); the volume-count formula becomes clean subtraction (`new_kept − purged`) with ephemeral contributing zero.
-
-### FSM emission
-
-`internal/infra/state/write_set.go` computes the three sets during `Merge`:
-
-1. `partitionVolumes(volumeUpdates)` (existing) yields `partResult.{kept, purged, transient}`.
-2. `splitPurged(partResult.purged)` (new, in `write_set_new_volumes.go`) partitions `purged` further into:
-   - **ephemeral**: `!Old.IsDefined()` — the key had no prior persisted state, was touched, immediately purged.
-   - **draining**: `Old.IsDefined()` — it had a prior persisted value, reached zero balance, and was evicted.
-3. `makeNewKeptKeySet(partResult.kept)` (new) yields the subset of `kept` where `!Old.IsDefined()` — the same defined-versus-tombstoned distinction — i.e. new persistent volumes.
-4. `buildTouchedByLog(volumes.Slots(), setX)` (new, generalised from the previous `buildPurgedByLog`) intersects the per-order touched-volume tracking with each of the three sets to produce the per-log annotation lists. Deduplication + deterministic sort by (account, asset, color) keeps the log payload byte-identical across nodes.
-
-The three lists are injected into each `LedgerLog` inside the same `createdLogs` build loop that also injects `purged_volumes`. Note the audit hash chain does **not** cover `LedgerLog` content — it binds the audit header plus each item's order index, log sequence, and serialized order (see [Checker consumer](#checker-consumer) for what this means for tamper detection of the derived counters).
-
-### The preload contract this depends on
-
-The classification "new vs existing" is decided by the preloaded prior value at merge time. `Update.Old.IsDefined()` distinguishes a persisted row, including a legitimate `{0, 0}` row, from a fresh or deliberately purged cell. Purge/transient paths retain a cache tombstone rather than a live zero value: admission still sees a cache hit, while FSM reads normalize the tombstone to `ErrNotFound` and `readVolumeOrZero` synthesizes the zero balance. This distinction survives account-type changes and cache snapshot/restore without adding a parallel persistence signal. It is safe **because volume and ledger-type preloads are structurally required by the FSM**; the contract is documented as invariants #6 and #9 in AGENTS.md.
-
-The comparable metadata preload was removed opportunistically once the indexer no longer needed it — the corresponding `MetadataCount` counter had to be dropped (see the EN-1420 commit) because `Old.IsDefined()` no longer distinguished "new key" from "overwrite" on the metadata merge. The volume analog holds because the FSM cannot function without those old values.
+Checkpoint backups preserve these counts with audit history. An empty usage store rebuilds them from that history; a restored primary whose head precedes the usage cursor resets and replays the usage store. The volume preload contract remains mandatory to distinguish new cells from existing cells.
 
 ## Usagestore Layout
 
@@ -105,30 +60,17 @@ Full keyspace conventions in `internal/storage/usagestore/keys.go`. The `[ledger
 
 ### API — `GetLedgerStats` reader
 
-`internal/application/ctrl/controller_default.go` — opens a single `usagestore.Snapshot` and routes all seven counter Gets through it. See [usagebuilder.md § Snapshot on the reader side](usagebuilder.md#snapshot-on-the-reader-side).
+`internal/application/ctrl/controller_default.go` — opens a single `usagestore.Snapshot` and routes all five counter Gets through it. See [usagebuilder.md § Snapshot on the reader side](usagebuilder.md#snapshot-on-the-reader-side).
 
 ### API — template usage endpoint
 
 `internal/adapter/http/handlers_get_numscript_usage.go` → `ctrl.Controller.GetTemplateUsage` → `usagestore.GetTemplateUsage`. Single point-read against the live store (no snapshot needed for a single-value query).
 
-### Indexer consumer
-
-`internal/application/indexbuilder/applied_proposal_sync.go`'s `extractPurgedVolumes` returns the UNION of `LedgerLog.PurgedVolumes ∪ LedgerLog.EphemeralVolumes` because both categories share the same downstream treatment (Pebble entry gone → skip acct→tx mapping). The protowire fast path (`protowire_postings.go`) parses field 6 alongside field 4 and exposes `GetEphemeralVolumes` on `parsedLog`.
-
-### Checker consumer
-
-`compareExclusionProjections` (`internal/application/check/checker.go`) accumulates `PurgedVolumes` and `EphemeralVolumes` from every log into the stored projection set, then compares against the exclusion set derived by replaying the audit chain (`AppliedProposal.TransientVolumes` union). Both eviction lists have identical semantics for the checker — the split is a pure log-payload compaction, not an invariant change. This pass verifies the exclusion projection *in the primary store* — the set the indexbuilder consumes.
-
 ### Why the usagestore counters are not a checker target (design decision, not a gap)
 
-The checker (invariant #8) verifies projections persisted **in the primary Pebble store** — the store it operates on: `Volume`, `Metadata`, `Transaction`, `Reference`, `Boundary`, idempotency outcomes, the index registry, and the exclusion projection above. The usagestore is a **distinct, peer secondary Pebble instance** (`<data-dir>/usage/`) holding a *derived cache* of counters, rebuilt from the permanent audit chain by the boot/tick fold. The fold resumes from the last explicitly flushed cursor; an empty or wiped store replays from audit sequence 0. If a primary restore leaves the usage cursor ahead of the new audit head, the builder automatically performs a durably flushed `usagestore.Reset()` before replaying from zero. Its authoritativeness is explicitly bounded by "eventually consistent with the FSM".
+The checker (invariant #8) verifies projections persisted **in the primary Pebble store** — the store it operates on: `Volume`, `Metadata`, `Transaction`, `Reference`, `Boundary`, idempotency outcomes, the index registry,. The usagestore is a **distinct, peer secondary Pebble instance** (`<data-dir>/usage/`) holding a *derived cache* of counters, rebuilt from the permanent audit chain by the boot/tick fold. The fold resumes from the last explicitly flushed cursor; an empty or wiped store replays from audit sequence 0. If a primary restore leaves the usage cursor ahead of the new audit head, the builder automatically performs a durably flushed `usagestore.Reset()` before replaying from zero. Its authoritativeness is explicitly bounded by "eventually consistent with the FSM".
 
-Consequently, the three volume-annotation categories are deliberately **not** given a dedicated usagestore checker pass:
-
-- `NewKeptVolumes` has **no** primary-store consumer — it feeds only `CounterVolume` in the usagestore.
-- The primary-store-relevant signal, the exclusion set `PurgedVolumes ∪ EphemeralVolumes` consumed by the indexbuilder, **is** already verified by `compareExclusionProjections` above. The indexbuilder consumes the union and is indifferent to the Purged-vs-Ephemeral split, so the union is the correct verification granularity for the primary store.
-
-Corruption of a usagestore counter is therefore a *rebuild*, not an integrity incident: the recovery contract is "drop and replay from the audit chain", and the audit chain itself **is** cryptographically verified (`verifyAuditHashChain`). Serving a derived, rebuildable value through `GetLedgerStats` / `GetTemplateUsage` does not make it authoritative primary-store state. Extending audit-derived tamper coverage to the usagestore counters (which would require threading a new-volume collector through the shared `internal/domain/replay` package, also used by backup restore) is a separately-scoped effort tracked under EN-1422 — not a prerequisite for this subsystem.
+The audit-success counts are protected by audit-chain verification. The checker does not open or compare the separate usagestore; corrupted counters require dropping and rebuilding that peer projection from audit history.
 
 ## Metrics
 

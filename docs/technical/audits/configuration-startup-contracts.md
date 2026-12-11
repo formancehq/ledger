@@ -44,16 +44,28 @@ inspect. From `v3.0.0-rc.1` onward, assess whether the target release needs a
 tested migration from the preceding release.
 
 The current layout relocates the persisted-config anchor to
-`ZoneClusterPersistent`. The loader checks the old physical `ZoneGlobal` anchor
+`ZoneClusterPersistent`. The loader checks the old physical `ZoneClusterRetained` anchor
 before reading the new one and rejects that prior layout before first-boot
 identity persistence. Test both physical keys and the unsafe-override path;
 the old probe is a rejection guard, not a compatibility read path.
 
-TTL and the query-checkpoint limit use committed `ClusterPolicy`; node-local
-flags describe desired values. Before unified configuration activation,
-cache/bloom settings use the legacy replicated `ClusterConfig` handoff. After
-activation, the committed policy contains these settings at one monotonic
-revision and the old row is a derived compatibility projection. The older
+Verify that the server flag and environment binding for the experimental
+store checker default to disabled, that normal startup logs the effective
+setting on the node, and that Operator opt-in uses
+the `storeCheck` entry in `spec.experimental`. Run `TestBuildEnvVars_ExperimentalStoreCheck`
+and `TestValidateExtraEnv` for rendering and rejection of the reserved
+environment variable in `spec.extraEnv`. The setting is local to the checker
+RPC. Run `TestLoadConfig_ExperimentalStoreCheck` and
+`TestLoadConfigBloomDisabledByDefault` for the startup defaults. Application
+Bloom sizing is configured per attribute type. Check that the Operator emits
+the configured sizing only when `spec.experimental` contains `bloom`. Exercise
+enable and disable transitions in `TestClusterPolicyRevisionAdmission`,
+including rejection without a revision increase.
+
+TTL, the query-checkpoint limit, and cache/bloom settings use committed
+`ClusterPolicy`; node-local flags describe desired values. The policy has one
+monotonic revision, and the persisted cluster-state row is derived from it.
+No RC.6-to-RC.7 activation handoff or old-volume replay is supported. The older
 admission-only checkpoint-limit
 example in section 3.4 must be read alongside the specific section 3.6 policy
 contract and current code. Historical deployment snippets likewise may use an
@@ -72,11 +84,11 @@ Preserve the shared Bloom message and caller-owned raw configuration.
 
 Use the bootstrap proposal-default regressions and the server subprocess
 restart regression as distinct evidence. The latter must observe a full
-persisted ClusterConfig, rather than the RPC's cache-only fallback, before
-stopping and restarting against the same storage. This proves prevention for
-new entries; it does not prove replay recovery of a historical committed zero.
-Keep that recovery limitation and mixed-version leader restrictions explicit
-in the cluster operations guidance.
+persisted RC.7 policy and derived cluster-state row before stopping and
+restarting against the same storage. This proves current-epoch recovery; it
+does not establish recovery from an earlier RC volume. Keep the fresh-storage
+boundary explicit in the cluster operations guidance; do not require old
+leaders to keep a positive threshold during an unsupported mixed-RC cutover.
 
 ## Raft processing interval evidence
 

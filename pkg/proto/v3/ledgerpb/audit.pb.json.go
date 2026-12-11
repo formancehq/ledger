@@ -149,11 +149,13 @@ func (x *AuditItem) MarshalJSON() ([]byte, error) {
 // an all-idempotent success indistinguishable from one whose range was dropped.
 func (x *AuditSuccess) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&struct {
-		MinLogSequence uint64 `json:"minLogSequence"`
-		MaxLogSequence uint64 `json:"maxLogSequence"`
+		MinLogSequence  uint64            `json:"minLogSequence"`
+		MaxLogSequence  uint64            `json:"maxLogSequence"`
+		NewVolumeCounts []*NewVolumeCount `json:"newVolumeCounts,omitempty"`
 	}{
-		MinLogSequence: x.GetMinLogSequence(),
-		MaxLogSequence: x.GetMaxLogSequence(),
+		MinLogSequence:  x.GetMinLogSequence(),
+		MaxLogSequence:  x.GetMaxLogSequence(),
+		NewVolumeCounts: x.GetNewVolumeCounts(),
 	})
 }
 

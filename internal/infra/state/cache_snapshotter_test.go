@@ -258,7 +258,7 @@ func persistGeneration(s *CacheSnapshotter, batch *dal.WriteSession, genByte byt
 	}
 
 	if err := batch.SetProto(
-		[]byte{dal.ZoneCache, genByte, dal.SubCacheGenMeta},
+		dal.DefaultBucketKey(dal.BucketZoneCache, genByte, dal.SubCacheGenMeta),
 		&raftcmdpb.CacheGenerationMeta{BaseIndex: baseIndex},
 	); err != nil {
 		return fmt.Errorf("writing gen meta: %w", err)
@@ -290,8 +290,8 @@ func persistToStore(s *CacheSnapshotter, sessions dal.WriteSessionFactory) error
 	}
 
 	if err := batch.DeleteRangeNoSync(
-		[]byte{dal.ZoneCache},
-		[]byte{dal.ZoneCache, dal.SubCacheMeta, 0x01},
+		dal.DefaultBucketKey(dal.BucketZoneCache),
+		dal.DefaultBucketKey(dal.BucketZoneCache, dal.SubCacheMeta, 0x01),
 	); err != nil {
 		return fmt.Errorf("clearing cache snapshot range: %w", err)
 	}
@@ -309,7 +309,7 @@ func persistToStore(s *CacheSnapshotter, sessions dal.WriteSessionFactory) error
 	}
 
 	if err := batch.SetProto(
-		[]byte{dal.ZoneCache, dal.SubCacheMeta},
+		dal.DefaultBucketKey(dal.BucketZoneCache, dal.SubCacheMeta),
 		&raftcmdpb.CacheSnapshotMeta{
 			CurrentGeneration: s.registry.Cache.CurrentGeneration(),
 		},
@@ -734,10 +734,10 @@ func TestCacheSnapshotter_RestorePreRotation(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	// Sanity: no meta keys written.
-	_, _, err = dataStore.Get([]byte{dal.ZoneCache, dal.SubCacheMeta})
+	_, _, err = dataStore.Get(dal.DefaultBucketKey(dal.BucketZoneCache, dal.SubCacheMeta))
 	require.Error(t, err, "CacheMetaKey must be absent pre-rotation")
 
-	_, _, err = dataStore.Get([]byte{dal.ZoneCache, genByte, dal.SubCacheGenMeta})
+	_, _, err = dataStore.Get(dal.DefaultBucketKey(dal.BucketZoneCache, genByte, dal.SubCacheGenMeta))
 	require.Error(t, err, "CacheGenMeta must be absent pre-rotation")
 
 	// Recovery must pick up the entries despite the missing sentinels.
@@ -787,22 +787,6 @@ func TestCacheSnapshotter_MachineIntegration(t *testing.T) {
 	require.Equal(t, int64(100), restored.Data.GetInput().ToBigInt().Int64())
 }
 
-// TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart drives the full
-// EN-1242 cycle end-to-end with a real Pebble store under the lazy-tombstone model:
-//
-//  1. Put a metadata key — mem gen0 + disk gen0 byte = live.
-//  2. Rotate the cache (mem) and writeCacheRotation (disk) — the live row
-//     migrates: mem gen1 holds it, gen0 is empty; disk's old gen0 byte now
-//     plays gen1, and the new gen0 byte was purged.
-//  3. FSM-apply batch: KeyStore.Tombstone (via a Gen0 tombstone Put)
-//     lazy-fabricates a gen0 tombstone from Gen1's tag — no separate
-//     MirrorTouch pass needed. writeCacheTombstone writes the tombstone to
-//     disk gen0 byte.
-//  4. Reset memory and RestoreFromStore — exactly as a crashed node does.
-//  5. Verify: mem gen0 = tombstone, mem gen1 = unchanged live row (carried
-//     over from the rotation step), and Get returns ErrNotFound. Cache and
-//     disk are byte-equivalent for the same applied index (invariant #1).
-//  6. Another rotation purges the stale gen1 row everywhere.
 func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	t.Parallel()
 
@@ -889,8 +873,6 @@ func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	_, _, err = ks.Get(canonical)
 	require.ErrorIs(t, err, domain.ErrNotFound, "Get must surface ErrNotFound after restart")
 
-	// Step 6: Next rotation must purge the stale Gen1 live row both in memory
-	// and on disk; only the tombstone migrates into the new Gen1.
 	registry.Cache.LedgerMetadata.Rotate()
 	postRotateGen := newGen + 1
 	registry.Cache.SetCurrentGeneration(postRotateGen)
@@ -912,9 +894,6 @@ func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	require.True(t, ok, "post-rotation Gen1 must keep the tombstone")
 	require.True(t, postRotateMemGen1.Deleted)
 
-	// And on disk: the byte that was previously Gen1 (carrying the live row)
-	// is now Gen0 and was purged by writeCacheRotation; the byte that was
-	// previously Gen0 (carrying the tombstone) is now Gen1.
 	registry.Cache.Reset()
 	require.NoError(t, snapshotter.RestoreFromStore(dataStore))
 
@@ -1063,7 +1042,7 @@ func TestCacheSnapshotter_EN1527_RestoreRejectsWrongLengthCacheKey(t *testing.T)
 	gen0Byte := byte(registry.Cache.CurrentGeneration() % 2)
 
 	// Valid prefix + 16-byte U128 + one trailing byte → 20-byte key (want 19).
-	key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrBoundary}
+	key := dal.DefaultBucketKey(dal.BucketZoneCache, gen0Byte, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 	key = append(key, 0xFF)
 
@@ -1088,7 +1067,7 @@ func TestCacheSnapshotter_EN1377_RestoreRejectsShortValue(t *testing.T) {
 	u128 := attributes.HashU128([]byte("corrupt:short-value"))
 	gen0Byte := byte(registry.Cache.CurrentGeneration() % 2)
 
-	key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrBoundary}
+	key := dal.DefaultBucketKey(dal.BucketZoneCache, gen0Byte, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 
 	// Write a value that is shorter than the lean header (8-byte tag + 1-byte flag).
@@ -1116,7 +1095,7 @@ func TestCacheSnapshotter_EN1377_RestoreRejectsTombstoneWithPayload(t *testing.T
 	u128 := attributes.HashU128([]byte("corrupt:tombstone-with-payload"))
 	gen0Byte := byte(registry.Cache.CurrentGeneration() % 2)
 
-	key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrBoundary}
+	key := dal.DefaultBucketKey(dal.BucketZoneCache, gen0Byte, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 
 	// Header (9 bytes) with tombstone flag, plus stray trailing bytes.
@@ -1145,7 +1124,7 @@ func TestCacheSnapshotter_EN1377_RestoreRejectsUnknownFlagByte(t *testing.T) {
 	u128 := attributes.HashU128([]byte("corrupt:unknown-flag"))
 	gen0Byte := byte(registry.Cache.CurrentGeneration() % 2)
 
-	key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrBoundary}
+	key := dal.DefaultBucketKey(dal.BucketZoneCache, gen0Byte, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 
 	// Header-shaped value (9 bytes) but with an out-of-range flag byte.
@@ -1177,7 +1156,7 @@ func TestCacheSnapshotter_EN1527_RestoreRejectsUnknownAttributeType(t *testing.T
 
 	// 0x7F is not a registered SubAttr* slot code; the key is otherwise a
 	// well-formed [zone][gen][type][U128] shape.
-	key := []byte{dal.ZoneCache, gen0Byte, 0x7F}
+	key := dal.DefaultBucketKey(dal.BucketZoneCache, gen0Byte, 0x7F)
 	key = append(key, u128[:]...)
 
 	value := make([]byte, cacheValueHeaderLen)
@@ -1207,7 +1186,7 @@ func TestCacheSnapshotter_EN1527_RestoreRejectsUnknownGenerationByte(t *testing.
 	// Live gens are 0 and 1 (currentGeneration == 0); 0x05 is neither.
 	require.Equal(t, uint64(0), registry.Cache.CurrentGeneration())
 
-	key := []byte{dal.ZoneCache, 0x05, dal.SubAttrBoundary}
+	key := dal.DefaultBucketKey(dal.BucketZoneCache, 0x05, dal.SubAttrBoundary)
 	key = append(key, u128[:]...)
 
 	value := make([]byte, cacheValueHeaderLen)

@@ -2,9 +2,9 @@
 
 ## Overview
 
-Request signing is what makes a Ledger v3 batch **tamper-evident end-to-end**: the client signs the exact bytes it submits, the server verifies them without re-serialising, and the resulting log entries carry the original signature into the audit trail. Response signing does the symmetric thing on the way back: the server signs the committed logs so clients can audit them after the fact.
+Request signing is what makes a Ledger v3 batch **tamper-evident end-to-end**: the client signs the exact bytes it submits, the server verifies them without re-serialising, and the audit entry retains the original signed batch. Response signing does the symmetric thing on the way back: the server signs the committed logs so clients can audit them after the fact.
 
-Signing is **optional by default** and can be made mandatory cluster-wide via `signing require`. When mandatory, unsigned batches are rejected at admission, except for the narrow cases below (bootstrap registration, maintenance mode, and leader-internal proposals). Operations documentation lives in [`docs/ops/signing.md`](../../../../ops/signing.md) and the maintenance-mode interaction is covered in [`docs/ops/maintenance-mode.md`](../../../../ops/maintenance-mode.md); this page covers the architecture.
+Signing is **optional by default** and can be made mandatory cluster-wide via `signing require`. When mandatory, unsigned batches are rejected at admission, except for the narrow cases below (bootstrap registration and leader-internal proposals). Operations documentation lives in [`docs/ops/signing.md`](../../../../ops/signing.md) and the maintenance-mode interaction is covered in [`docs/ops/maintenance-mode.md`](../../../../ops/maintenance-mode.md); this page covers the architecture.
 
 ## Algorithm
 
@@ -25,7 +25,7 @@ another algorithm will require its key provisioning and CLI representation.
 
 Admission rejects an unsupported key-registration algorithm before Raft. Request verification rejects an unsupported envelope algorithm before checking the signature. The public Apply handler rejects an unsupported response algorithm before execution. A client asking for a future algorithm must also require a signed response and verify the returned envelope's algorithm. There is no fallback from an unsupported algorithm to Ed25519.
 
-This signing format requires a stopped upgrade to a fresh schema-4 store. An
+This signing format requires a stopped upgrade to a fresh schema-5 store. An
 older server cannot be used to negotiate algorithm support, and no nonzero
 algorithm is enabled by this change. Future algorithms require their own
 verifier and deterministic apply behavior across every voter before admission.
@@ -41,13 +41,13 @@ algorithm rather than relying on the header as proof of negotiation.
 A future client registering a nonzero-algorithm key should check the returned
 `RegisteredSigningKeyLog.algorithm` before trusting the registration. The same
 rule applies to requested response algorithms. Current admission rejects every
-nonzero registration algorithm. Once `StrictSigningKeyCreate` is active, Raft
-apply rejects registration of any active key ID, regardless of algorithm,
-including a duplicate staged earlier in the same batch. A durable historical
-key-ID reuse fence is required if key IDs must remain unique after revocation.
+nonzero registration algorithm. From the first RC.7 order, Raft apply rejects
+registration of any active key ID, regardless of algorithm, including a
+duplicate staged earlier in the same batch. A durable historical key-ID reuse
+fence is required if key IDs must remain unique after revocation.
 
 This change does **not** enable another algorithm. Every key, including Ed25519,
-uses `SubGlobSigningKey` with a versioned, length-framed algorithm, complete
+uses `SubBucketSigningKey` with a versioned, length-framed algorithm, complete
 public key and parent ID. Recovery and listing read only this format, retain
 unknown algorithm bytes without authorizing their use, and report malformed
 rows to the checker. The checker compares algorithm and bytes against audited
@@ -61,8 +61,8 @@ marker. Registrations retain their public key and algorithm in the audit log
 after revocation. Verifiers must retain each algorithm's verification
 implementation for the full audit retention period of this schema.
 
-Schema 4 rejects older stores at boot without migrating or rewriting them. An
-older binary also rejects schema 4, so rollback on the same volumes is not
+Schema 5 rejects older stores at boot without migrating or rewriting them. An
+older binary also rejects schema 5, so rollback on the same volumes is not
 supported. A future nonzero algorithm still needs its verifier and signer,
 client/SDK/CLI support, key provisioning, a consensus-safe rollout boundary,
 and size, latency and retention benchmarks.
@@ -157,10 +157,12 @@ For every log that ends up in the response, the server signs a `Log` derived fro
 ### Server side
 
 ```go
-func Verify(pubkey []byte, payload []byte, sig []byte) error
+func Verify(sr *signaturepb.SignedApplyBatch, publicKey []byte) error
 ```
 
-Source: `internal/domain/crypto/signing/signing.go`. The function checks `len(payload) > 0`, `len(sig) == 64`, then calls `ed25519.Verify(pubkey, payload, sig)`. No re-serialisation, no field-by-field validation — only the raw payload signed by the client.
+Source: `internal/domain/crypto/signing/signing.go`. The function selects the envelope's algorithm verifier, checks nonempty
+payload and valid public-key/signature lengths, then verifies the exact payload
+bytes (Ed25519 currently). No re-serialisation, no field-by-field validation — only the raw payload signed by the client.
 
 Verification happens in the admission stage, **before** the proposal reaches Raft (`resolveBatch()` in `internal/application/admission/admission.go`). Doing it here is a deliberate DoS-rejection point: invalid signatures cost the cluster nothing more than a public-key lookup + an Ed25519 verify.
 
@@ -178,14 +180,19 @@ The client batch signature is not copied into each `Log` row. A `Log.response_si
 
 ### Storage
 
-Public keys and signing config live under Pebble zone `Global`:
+RC.7 stores public keys and signing configuration in `BucketZoneSettings`
+(`0x06`) of the default bucket. The physical key starts with
+`[0x09][bucketID BE8]`, where `default` has bucket ID zero.
 
-| Sub | Content |
-|-----|---------|
-| `SubGlobSigningKey` | Versioned algorithm, complete public key and parent per active key ID. |
-| `SubGlobSigningConfig` | Cluster-wide `require_signatures` flag. |
+| Sub-prefix | Content |
+|------------|---------|
+| `SubBucketSigningKey` (`0x04`) | Versioned algorithm, complete public key and parent per active key ID. |
+| `SubBucketSigningConfig` (`0x05`) | The bucket's `require_signatures` flag. |
 
-An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during admission. Recovery reads the single key prefix; checkpoint-only cross-cluster restore carries its rows and audit history.
+An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during
+admission. Recovery reads the bucket settings keys. Checkpoint restore
+preserves the signing rows and audit history. See the [physical signing key
+layouts](../checker/checker.md#signing-keys-and-signing-config).
 
 ### Lifecycle
 
@@ -193,20 +200,21 @@ Keys are managed by Raft-replicated orders (`processor_signing.go`):
 
 | Order | Effect |
 |-------|--------|
-| `RegisterSigningKey` | Register a new public key. Its parent is the **signer of the registration request**. Capability-marked orders reject an existing ID; historical unmarked orders replay as upserts. |
+| `RegisterSigningKey` | Register a new public key. Its parent is the **signer of the registration request**. RC.7 rejects an existing ID, including pending additions in the same proposal. |
 | `RevokeSigningKey` | Revoke a key, and with `cascade` every key descended from it (BFS over the parent relation). |
-| `SetSigningConfig` | Cluster-wide flags such as `require_signatures`. |
+| `SetSigningConfig` | Update the default bucket's `require_signatures` flag. |
 
 The **first** `RegisterSigningKey` is the bootstrap: it has no parent because no signing key exists yet to authorise it. `authorizeUnsignedBatch()` in admission allows that single unsigned bootstrap to land. Every subsequent registration must be signed by an existing key.
 
-After `StrictSigningKeyCreate` activates, admission marks each
-registration proposal. At Raft apply, its registrations reject an ID already present in
-the committed key store or staged earlier in the same batch with typed
-`SIGNING_KEY_ALREADY_EXISTS` (`AlreadyExists` / HTTP 409). The rejection leaves
-the public key, parent, signing authority and success log unchanged. Revoking
-an ID first permits registering it again. Idempotent retries replay their
-recorded result before execution. Historical unmarked orders keep upsert
-semantics on WAL and audit replay, including a changed parent. See
+RC.7 enforces strict creation on every registration at Raft apply.
+An ID already present in the committed key store or staged earlier in the
+same batch yields `SIGNING_KEY_ALREADY_EXISTS` (`AlreadyExists` / HTTP 409).
+The existing registration stays valid. To replace key material or change the
+parent, revoke the ID first, then register it with a valid signer. Idempotent
+retries replay their recorded result before execution. Earlier releases
+supported upserts for unmarked registrations. The
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7)
+starts a new Raft and audit history. See
 [Cascade and the effective parent](#cascade-and-the-effective-parent).
 
 ### Cascade and the effective parent
@@ -218,7 +226,7 @@ Which keys are descendants is decided by the **effective** parent relation: the 
 Two consequences inside a single signed batch, both following from "the last registration decides":
 
 - A key revoked earlier in the batch and then **re-registered** under the revoke target **is** cascaded. The registration supersedes the removal, so the key is back in the subtree when the cascade runs.
-- In historical unmarked batches, a key **reassigned** earlier in the batch is cascaded according to its new parent. Reassignment removes the old edge, but a parent inside the revoked subtree still carries the cascade to it.
+- A key revoked and then **registered under a new parent** is cascaded if the new parent is inside the subtree. A parent outside the subtree leaves the key outside the cascade.
 
 Since the parent is the batch signer, reassignment means submitting the registration in a batch signed by the intended new parent, and an empty parent is reachable only for the unsigned bootstrap registration — once any key exists, `authorizeUnsignedBatch` rejects unsigned registration, so every registration is signed and therefore parented. The FSM still handles an empty `ParentKeyId` deterministically: recovery rebuilds roots from parent-less persisted rows.
 
@@ -226,7 +234,7 @@ A batch boundary does not change either answer: the same ordered operations prod
 
 Revocation's only persistent representation is **row absence** — the stored row carries no revoked flag — so a cascade that misses a key leaves a fully working credential behind. Signature verification looks the requested key ID up in the `KeyStore` and verifies against that key's own public key; it never walks up to the parent, so revoking a parent does not by itself disable a surviving child.
 
-The parent graph is not validated: registration shape-checks the two key IDs and never confirms the parent exists, so `register a under b` followed by `register b under a` is accepted end to end and makes the graph cyclic. The cascade walk carries a visited set for that reason — it runs inside Raft apply, where a non-terminating walk would wedge every replica at once and replay on every restart. A cycle is an operator mistake, not a supported topology.
+Registration validates the shape of the two key IDs. Revoking a key and registering it under a surviving descendant can create a cycle. The cascade walk carries a visited set for that reason — it runs inside Raft apply, where a non-terminating walk would wedge every replica at once and replay on every restart. A cycle is an operator mistake, not a supported topology.
 
 The audit-side re-derivation in `check.signingVerifier` folds the same orders in the same sequence and walks the same relation, so it reaches the same descendant set without reproducing any batch-local bookkeeping. It never reads `cascaded_key_ids` off the log — re-deriving the cascade is the point of the pass, and trusting the recorded list would let a tampered projection justify itself.
 
@@ -234,7 +242,14 @@ Because registrations and revocations go through Raft, key changes are subject t
 
 ### Maintenance mode interaction
 
-When signing is required and the operator needs to register a fresh key without an existing signer (e.g. all parents revoked), the cluster can be put into maintenance mode. In maintenance, admission rejects every client request type *except* `SetMaintenanceMode`; the separate leader-internal cluster-policy reconciliation path remains allowed. `authorizeUnsignedBatch()` is allowed to admit an unsigned registration on the way out. See `docs/ops/maintenance-mode.md`.
+Maintenance permits only maintenance-toggle client requests; it does not
+provide an unsigned signing-management recovery bypass. Existing signing keys
+still require signatures for registration, revocation and configuration changes,
+even when ordinary request signing is optional. When there are no keys and no
+undecodable signing rows, bootstrap registration may be unsigned regardless of
+`require_signatures`, but it must occur outside maintenance. Corrupt key rows
+close that bootstrap exception and require recovery of valid signing state.
+See [maintenance mode](../../../../ops/maintenance-mode.md).
 
 ### Leader-internal proposals
 
@@ -255,6 +270,6 @@ The signed payload is the published protobuf `ApplyBatch` format, not a Go-speci
 | Symptom | Cause |
 |---------|-------|
 | `ErrInvalidSignature` returned at admission | Wrong key ID, tampered payload, or wrong private key. |
-| Bootstrap registration rejected | `RequireSignatures()` is true and there is no parent key — solution is the maintenance-mode workaround above. |
-| Client cannot verify a stored log | Server's response key has rotated; client must refresh via the Discovery RPC or the `--response-verify-key` flag. |
-| Audit chain hash mismatch on entries with valid `Log.Signature` | Log entry tampered after the fact — caught by the checker, not by signature verification (the signature still verifies; the hash chain doesn't). |
+| Bootstrap registration rejected | Existing or undecodable signing rows close unsigned bootstrap; maintenance also blocks registration. |
+| Client cannot verify a retained response | Retain the original trusted response public key and envelope; Discovery only describes current keys and cannot retroactively authenticate an old response. |
+| Audit hash mismatch with a valid client batch signature | The batch proof does not authenticate the complete audit header and chain. Investigate audit history; stored logs are separately compared with audit-derived execution. |

@@ -18,7 +18,6 @@ if [[ "$remote" == -* || "$branch" == -* || "$branch" == +* ]] || ! git check-re
 fi
 
 root=$(git rev-parse --show-toplevel)
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$root"
 current_branch=$(git branch --show-current)
 if [[ "$current_branch" != "$branch" ]]; then
@@ -98,18 +97,7 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 
 head=$(git rev-parse HEAD)
-reused_receipt=false
-if [[ "${LEDGER_AGENT_PUSH_FORCE_VALIDATE:-0}" != "1" && -f "$SCRIPT_DIR/agent-cache-contract" ]]; then
-    source "$SCRIPT_DIR/agent-cache-contract"
-    receipt_cache_root=${LEDGER_AI_CACHE_ROOT:-${HOME:-}/.cache/ledger-ai}
-    if [[ -n "$receipt_cache_root" ]] && check_validation_receipt "$receipt_cache_root" "$root" "$SCRIPT_DIR" "$head" "$AI_REVIEW_BASE_SHA"; then
-        reused_receipt=true
-        echo "==> agent-push: reusing verified agent-check-pr receipt for ${head:0:7} (base ${AI_REVIEW_BASE_SHA:0:7})" >&2
-    fi
-fi
-if [[ "$reused_receipt" != true ]]; then
-    AI_REVIEW_BASE_SHA="$AI_REVIEW_BASE_SHA" bash scripts/agent-check-pr
-fi
+AI_REVIEW_BASE_SHA="$AI_REVIEW_BASE_SHA" bash scripts/agent-check-pr
 
 if [[ "$(git rev-parse HEAD)" != "$head" ]]; then
     echo "agent-push: HEAD changed during validation" >&2

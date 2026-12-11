@@ -2,7 +2,7 @@
 
 ## Overview
 
-Indexed entity-list reads go through four stages: a **Raft `ReadIndex`** barrier
+Indexed entity-list reads combine: a **Raft `ReadIndex`** barrier
 for linearizability, a fixed main-store horizon, per-projection **Raft progress**
 waits, coordinated **Pebble snapshots**, and a **composable iterator pipeline**.
 The result is streamed back through gRPC with cursor-based pagination. Point
@@ -46,7 +46,7 @@ sequenceDiagram
 
 ## Entry points
 
-`internal/adapter/grpc/server_bucket.go` — every read RPC:
+Representative read entry points in `internal/adapter/grpc/server_bucket.go`:
 
 | RPC | Server method (line) | Controller method |
 |-----|----------------------|-------------------|
@@ -116,7 +116,7 @@ was used.
 
 ## Linearizability — `ReadIndex`
 
-`internal/infra/node/read_index.go:101` — `ReadIndexAndWait(ctx)`:
+`internal/infra/node/read_index.go` — `ReadIndexAndWait(ctx)`:
 
 1. Call `node.ReadIndex(ctx)` — Raft sends a heartbeat round-trip to confirm quorum and returns the current commit index.
 2. `fsm.WaitForApplied(commitIndex)` — block until the local FSM has applied every entry up to that commit index.
@@ -197,11 +197,11 @@ applies to the `ListAccounts` and `ListTransactions` paths.
 
 ## The generic list pipeline
 
-`internal/application/ctrl/list_entities.go:57` — `listEntities[T]` is the shared dispatcher for everything that returns a page of entities:
+`internal/application/ctrl/list_entities.go` — `listEntities[T]` is the shared dispatcher for everything that returns a page of entities:
 
 1. Resolve the ledger (`query.GetLedgerByName`) and its declared-metadata schema (so filter conditions can be typed).
-2. Compile the filter (if any) into an iterator tree (`internal/query/compile.go:90`).
-3. Build the leaf iterators against the read store at the version returned by `SnapshotVersionResolver` (so an index undergoing rewrite still serves under `v_current`).
+2. Compile the filter (if any) into an iterator tree (`internal/query/compile.go`).
+3. Build the leaf iterators against the read store at the version returned by the pin-aware `PinnedVersionResolver` (so an index undergoing rewrite still serves under `v_current`).
 4. Apply the cursor — position iterators strictly past the resume key, in the read direction the transport resolved with `Cursor.ReadReverse`.
 5. Read up to `pageSize + 1` entities; the +1 is the *peek* that lets the streamer detect whether more pages exist without advertising a phantom page.
 6. Enrich each candidate entity with its volumes / metadata / transaction body from the main store.
@@ -213,11 +213,11 @@ applies to the `ListAccounts` and `ListTransactions` paths.
 
 | Operator | File | Purpose |
 |----------|------|---------|
-| `PebbleAccountIterator`, `PebbleReverseTxIterator`, `LedgerLogIterator`, `PrefixIterator`/`ReversePrefixIterator`, … | `iterator_*.go` | Leaf scans over one read-store prefix. Direction-specific: a Pebble cursor walked `First`/`Next` is not the one walked `Last`/`Prev`. |
+| `PebbleAccountIterator`, `PebbleReverseTxIterator`, `LedgerLogIterator`, `PrefixIterator`/`ReversePrefixIterator`, … | `iterator_*.go` | Leaf scans over one main-store or read-store prefix. Direction-specific: a Pebble cursor walked `First`/`Next` is not the one walked `Last`/`Prev`. |
 | `BoundedEntityIterator` with `LedgerLogRangeIterator`/`PebbleTxRangeIterator` wrappers | `iterator_bounded_entity.go` | Streams fixed-width entity ranges without materialization, enforcing key shape and half-open bounds. |
 | `AndIterator[D]` | `combinator_and.go` | Merge-intersect of sorted child iterators. |
 | `OrIterator[D]` | `combinator_or.go` | Merge-union. |
-| `NotIterator[D]` | `combinator_not.go` | Difference against the entity-existence index (`0x02`). |
+| `NotIterator[D]` | `combinator_not.go` | Difference against the target universe (main-store accounts/transactions or projected ledger logs). |
 | `FilterIterator[D]` | `combinator_filter.go` | Predicate wrapper (for example the main-store horizon trim). |
 | `SliceIterator[D]` | `combinator_slice.go` | Borrowed view over an already sorted, materialized result. |
 | address-prefix iterator | `iterator_pebble.go` | Leaf scan with a chart-of-accounts prefix predicate. |
@@ -235,14 +235,10 @@ The filter compiler turns a `QueryFilter` proto into a tree of these. `Seek` is 
 
 ### Current accounts and historical address matches
 
-An exact address filter on TRANSACTIONS reads the selected ANY, SOURCE or
-DESTINATION mapping even when the account has no remaining primary-store
-volume or metadata attributes. These mappings describe historical postings,
-so purging an EPHEMERAL account's volume cells does not remove its funding or
-draining transactions from exact address search. Both hardcoded and
-parameterized exact matches follow this rule in either sort direction. The
-normal index readiness, projection alignment and main-store horizon gates
-still apply.
+Exact TRANSACTIONS address filters read historical ANY, SOURCE or DESTINATION
+mappings independently of current account attributes. Literal and parameterized
+matches follow this rule in both directions, subject to normal index readiness,
+projection alignment and main-store horizon gates.
 
 Exact address filters on ACCOUNTS continue checking current primary-store
 attributes. Prefix address filters on either target enumerate current accounts
@@ -411,8 +407,8 @@ snapshot remain unchanged.
 |---------|-------|
 | gRPC entry + auth | `internal/adapter/grpc/server_bucket.go` |
 | Controller read methods | `internal/application/ctrl/controller_default.go` |
-| `ReadIndexAndWait` | `internal/infra/node/read_index.go:101` |
-| Generic list | `internal/application/ctrl/list_entities.go:57` |
+| `ReadIndexAndWait` | `internal/infra/node/read_index.go` |
+| Generic list | `internal/application/ctrl/list_entities.go` |
 | Filter compile (both directions) | `internal/query/compile.go` |
 | Directional leaves | `internal/query/leaves.go` |
 | Iterator algebra | `internal/storage/readstore/iterator_*.go` |

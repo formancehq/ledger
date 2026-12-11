@@ -8,6 +8,14 @@ guarantee.
 
 ## Ownership model
 
+Backup destination admission owns a local reservation from before Start through
+the attempt's return, not a mutex held across waits. The case-folded physical
+identity also checks restored active FSM jobs; their persisted keys
+must not change. `internal/application/backup/destination_test.go` supplies
+barriers before Start and after manifest publication, rejection with no storage
+access, verified manifest objects and retry after release. Paths and IPv6 zone
+identifiers remain distinct. Keep existing FSM-rejection recovery triggers.
+
 The manifest's first invariant is the canonical authority-token inventory. Do
 not extend that inventory only in this explanatory table. Do not use
 "generation" as a generic synonym for freshness; establish the specific token
@@ -18,12 +26,11 @@ that authorizes each operation:
 | Fx process lifetime | bootstrap hooks, HTTP/gRPC servers, stores, metrics registrations, health workers | Failed start unwinds only acquired resources. Stop rejects new work, unregisters callbacks and joins owned goroutines before dependencies close. An expired graceful HTTP drain cancels request contexts, closes active transports and joins handlers; a timed-out outer Fx call alone is not proof that a hook or worker has exited. |
 | Node run generation | `Node.Run`, `Applier`, transport, maintenance and FSM tasks | The persistent stop request is published once. Commit drain and child joins complete before node-owned storage or transport can close. After the ready processor exits, cancel and join the final leader-ready waiter and synchronous callback before FSM cleanup or Run completion, including task failure and prior leadership loss. |
 | Ordered leadership generation | node observer, event and mirror managers, backup orchestrator, leader-only reconcilers | The transition is recorded synchronously in observer order. Work that captured generation N cannot install or remove generation N+1 resources; Stop advances a terminal generation. |
-
 | Replicated resource identity | named sink configuration, mirror ledger incarnation/source, backup job and destination | Replacement invalidates old local ownership even if a human-readable name is reused. The successor resumes only from the replicated cursor/state promised by that subsystem. |
 | Local resource-entry identity | optional-TLS peer connection and its monitor | A monitor revalidates the exact entry under the mutation lock before restarting or deleting it; a reused peer ID does not authorize mutation of its replacement. |
 | Pending index version | index backfill/rewrite version for one ledger incarnation and canonical index identity | Completion publishes its cursor or served-version switch only while that complete identity remains current. |
 | Task invocation | bloom snapshot/epoch and cache snapshot invocation | Completion publishes only while the captured filter snapshot remains current. Interrupt joins before replacement publication. |
-| Durable cursor | indexbuilder, auditindexer, usagebuilder and tail workers | Process Stop joins the fold. Restart resumes from the subsystem's atomic durable cursor contract; leadership alone does not restart per-replica workers. |
+| Durable cursor | indexbuilder (business and audit search), usagebuilder and tail workers | Process Stop joins the fold. Restart resumes from the subsystem's atomic durable cursor contract; leadership alone does not restart per-replica workers. |
 | Request or session context | snapshot, restore, file stream, read lease and query checkpoint | Cancellation and completion converge on exactly-once release and cannot publish partial or superseded output. |
 | Snapshot preparation identity and floor | follower `NodeId`, requested `MinAppliedIndex`, preparation state and session ownership | Only an identified retry whose requested floor is covered may join. A higher floor waits for completion and starts a new preparation; an empty identity never joins. The single Pebble checkpoint slot is acquired before creation, queued cancellation discards the owner, and a live waiter may replace it without inheriting the canceled context. Manifest completion remains owned until its session is published or cleaned up. |
 | Admission request and proposal future | admission read handles, proposal guards and any request-scoped lifecycle lock | A request owns only the work it declared. Release every lifecycle lock before waiting for the proposal future. Never retain that lock through FSM application. The proposal guard is released when `Propose` returns; read handles close at their owning boundary. |

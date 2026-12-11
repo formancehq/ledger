@@ -3,28 +3,36 @@ package state
 import (
 	"encoding/binary"
 	"fmt"
+	"hash"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// AppendLogs appends system logs to the batch.
+// AppendLogs writes one deterministic value per log. The key supplies the sequence.
 func AppendLogs(b *dal.WriteSession, logs []*commonpb.Log) error {
+	return appendLogRows(b, logs, nil)
+}
+
+func appendLogRows(b *dal.WriteSession, logs []*commonpb.Log, digest hash.Hash) error {
 	for _, log := range logs {
 		b.KeyBuilder.
-			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
+			PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).
 			PutUint64(log.GetSequence())
 
 		key := b.KeyBuilder.Consume()
 
-		if err := b.SetProto(key, log); err != nil {
+		value := b.MarshalProtoDeterministic(log.WithoutSequence())
+		if err := b.SetBytes(key, value); err != nil {
 			return fmt.Errorf("inserting system log: %w", err)
+		}
+		if digest != nil {
+			auditpb.AppendLogToDigest(digest, value)
 		}
 	}
 
@@ -43,7 +51,7 @@ func AppendLogs(b *dal.WriteSession, logs []*commonpb.Log) error {
 // Merge path, the log-replayed name during a rebuild.
 func SaveLedger(b *dal.WriteSession, name string, info *commonpb.LedgerInfo) error {
 	b.KeyBuilder.
-		PutZonePrefix(dal.ZoneGlobal, dal.SubGlobLedgerInfo).
+		PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketLedgerInfo).
 		PutLedgerName(name)
 
 	err := b.SetProto(b.KeyBuilder.Consume(), info)
@@ -56,75 +64,29 @@ func SaveLedger(b *dal.WriteSession, name string, info *commonpb.LedgerInfo) err
 
 // StoreNextLedgerID persists the next ledger ID counter to Pebble.
 func StoreNextLedgerID(b *dal.WriteSession, nextID uint32) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobNextLedgerID)
-
 	var buf [4]byte
 	binary.BigEndian.PutUint32(buf[:], nextID)
 
-	return b.SetBytes(b.KeyBuilder.Consume(), buf[:])
+	return b.SetBytes([]byte{dal.ZoneClusterRetained, dal.SubGlobNextLedgerID}, buf[:])
 }
 
-// appendAuditEntries appends audit entries to the batch.
-//
-// AuditEntry is the unit of the audit hash chain, so its persisted bytes
-// are marshalled deterministically (MarshalDeterministicVT sorts the
-// AuditFailure.context map keys). The hash chain itself is independent —
-// it consumes BuildHashedHeaderPayload, which already canonicalises field
-// order — but locking down on-disk byte order on the hash carrier itself
-// is defence in depth: a cross-node byte compare on the audit stream
-// now functions, and a future tool that reasons about the audit stream
-// in bytes does not have to redo the canonicalisation. Log, AuditItem
-// (no maps), and AppliedProposal stay on the non-deterministic
-// SetProto path — they are not in the chain.
-//
-// SetProtoDeterministic reuses the session's marshal buffer, so each
-// proposal pays one slice grow at most for the audit entry payload.
-func appendAuditEntries(b *dal.WriteSession, entries ...*auditpb.AuditEntry) error {
-	for _, entry := range entries {
-		b.KeyBuilder.
-			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
-			PutUint64(entry.GetSequence())
-
-		if err := b.SetProtoDeterministic(b.KeyBuilder.Consume(), entry); err != nil {
-			return fmt.Errorf("inserting audit entry: %w", err)
-		}
-	}
-
-	return nil
-}
-
-// appendAppliedProposal writes a Proposal side-effect record to the batch.
-// Key format: [ZoneHistory][SubHistoryAppliedProposal][sequence BE 8]. Called only
-// on the success path; failed proposals do not emit one so the index builder
-// can rely on a 1:1 mapping with AuditEntry on the success path.
-//
-// AppliedProposal carries a map (TransientVolumes) so two nodes will
-// persist byte-divergent Cold-zone entries for the same proposal. This
-// matches the existing Cold-zone contract: Log payloads (metadata maps,
-// etc.) and AuditEntry (AuditFailure.context map) are also marshalled
-// non-deterministically via SetProto. Cross-node authenticity goes
-// through the audit hash chain, not byte equality of Cold-zone keys.
-// Locking AppliedProposal alone behind MarshalDeterministicVT would
-// create a two-speed standard without buying anything as long as the
-// other Cold-zone writes stay non-deterministic.
-func appendAppliedProposal(b *dal.WriteSession, applied *proposalpb.AppliedProposal) error {
-	b.KeyBuilder.
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).
-		PutUint64(applied.GetSequence())
-
-	if err := b.SetProto(b.KeyBuilder.Consume(), applied); err != nil {
-		return fmt.Errorf("inserting applied proposal entry: %w", err)
+// persistAuditEntry persists the authenticated header and committed effects
+// together using the primary session's deterministic marshal buffer.
+func persistAuditEntry(b *dal.WriteSession, entry *auditpb.AuditEntry) error {
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence())
+	if err := b.SetProtoDeterministic(b.KeyBuilder.Consume(), entry); err != nil {
+		return fmt.Errorf("inserting audit entry: %w", err)
 	}
 
 	return nil
 }
 
 // AppendAuditItems appends per-order audit items to the batch.
-// Key format: [ZoneHistory][SubHistoryAuditItem][audit_sequence BE 8][order_index BE 4].
+// Key format: [BucketZoneHistory][SubHistoryAuditItem][audit_sequence BE 8][order_index BE 4].
 func appendAuditItems(b *dal.WriteSession, auditSequence uint64, items ...*auditpb.AuditItem) error {
 	for _, item := range items {
 		b.KeyBuilder.
-			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+			PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 			PutUint64(auditSequence).
 			PutUint32(item.GetOrderIndex())
 
@@ -144,7 +106,7 @@ func SaveSigningKey(b *dal.WriteSession, keyID string, key keystore.PublicKey, p
 	if err != nil {
 		return fmt.Errorf("encoding signing key: %w", err)
 	}
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKey).PutString(keyID)
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSigningKey).PutString(keyID)
 	if err := b.SetBytes(b.KeyBuilder.Consume(), value); err != nil {
 		return fmt.Errorf("saving signing key: %w", err)
 	}
@@ -155,7 +117,7 @@ func SaveSigningKey(b *dal.WriteSession, keyID string, key keystore.PublicKey, p
 // DeleteSigningKey removes a signing key from the batch.
 func DeleteSigningKey(b *dal.WriteSession, keyID string) error {
 	b.KeyBuilder.
-		PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKey).
+		PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSigningKey).
 		PutString(keyID)
 
 	err := b.DeleteKey(b.KeyBuilder.Consume())
@@ -173,7 +135,7 @@ func SaveSigningConfig(b *dal.WriteSession, requireSignatures bool) error {
 		value[0] = 0x01
 	}
 
-	err := b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobSigningConfig}, value)
+	err := b.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketSigningConfig), value)
 	if err != nil {
 		return fmt.Errorf("saving signing config: %w", err)
 	}
@@ -188,7 +150,7 @@ func SaveMaintenanceMode(b *dal.WriteSession, enabled bool) error {
 		value[0] = 0x01
 	}
 
-	err := b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobMaintenanceMode}, value)
+	err := b.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketMaintenanceMode), value)
 	if err != nil {
 		return fmt.Errorf("saving maintenance mode: %w", err)
 	}
@@ -198,27 +160,22 @@ func SaveMaintenanceMode(b *dal.WriteSession, enabled bool) error {
 
 // SaveClusterState stores the persisted cluster state in the batch.
 func saveClusterState(b *dal.WriteSession, state *commonpb.PersistedClusterState) error {
-	return b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, state)
+	return b.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig}, state)
 }
 
-// SaveClusterPolicy atomically saves the existing policy and detached capabilities.
-// The assembled message is a compatibility view, not another stored authority.
+// SaveClusterPolicy saves only revisioned configuration. Capability state has
+// its own replicated lifecycle and is written by SaveCapabilityState.
 func SaveClusterPolicy(b *dal.WriteSession, policy *commonpb.ClusterPolicy) error {
-	configuration := policy.CloneVT()
-	configuration.CapabilityActivations = nil
-	if err := b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, configuration); err != nil {
-		return err
-	}
-	if err := b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobCapabilityState}, &commonpb.CapabilityState{Activations: policy.GetCapabilityActivations()}); err != nil {
-		return err
-	}
+	return b.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy}, policy)
+}
 
-	return nil
+func SaveCapabilityState(b *dal.WriteSession, state *commonpb.CapabilityState) error {
+	return b.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobCapabilityState}, state)
 }
 
 // SaveQueryCheckpointSchedule stores the query checkpoint schedule cron expression in the batch.
 func SaveQueryCheckpointSchedule(b *dal.WriteSession, cron string) error {
-	err := b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobQueryCheckpointSchedule}, []byte(cron))
+	err := b.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketQueryCheckpointSchedule), []byte(cron))
 	if err != nil {
 		return fmt.Errorf("saving query checkpoint schedule: %w", err)
 	}
@@ -228,7 +185,7 @@ func SaveQueryCheckpointSchedule(b *dal.WriteSession, cron string) error {
 
 // DeleteQueryCheckpointScheduleFromBatch removes the query checkpoint schedule from the batch.
 func DeleteQueryCheckpointScheduleFromBatch(b *dal.WriteSession) error {
-	err := b.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobQueryCheckpointSchedule})
+	err := b.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketQueryCheckpointSchedule))
 	if err != nil {
 		return fmt.Errorf("deleting query checkpoint schedule: %w", err)
 	}
@@ -239,7 +196,7 @@ func DeleteQueryCheckpointScheduleFromBatch(b *dal.WriteSession) error {
 // SaveReversionWord writes a single bitset word for a ledger.
 // Key: [0x03][0x01][ledgerName padded 64B][wordIndex BE 8 bytes] → [uint64 LE 8 bytes].
 func SaveReversionWord(b *dal.WriteSession, ledgerName string, wordIndex uint64, value uint64) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZonePerLedger, dal.SubPLReversions).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZonePerLedger, dal.SubPLReversions).
 		PutLedgerNameFixed(ledgerName).
 		PutUint64(wordIndex)
 
@@ -252,8 +209,8 @@ func SaveReversionWord(b *dal.WriteSession, ledgerName string, wordIndex uint64,
 
 // DeleteReversionsByLedger removes all reversion words for a ledger.
 func DeleteReversionsByLedger(b *dal.WriteSession, ledgerName string) error {
-	start := buildLedgerScopedPrefix(dal.ZonePerLedger, dal.SubPLReversions, ledgerName)
-	end := buildLedgerScopedPrefixSuccessor(dal.ZonePerLedger, dal.SubPLReversions, ledgerName)
+	start := buildLedgerScopedPrefix(dal.BucketZonePerLedger, dal.SubPLReversions, ledgerName)
+	end := buildLedgerScopedPrefixSuccessor(dal.BucketZonePerLedger, dal.SubPLReversions, ledgerName)
 
 	return b.DeleteRangeNoSync(start, end)
 }
@@ -268,7 +225,7 @@ func buildLedgerScopedPrefix(zone, sub byte, ledgerName string) []byte {
 
 	copy(out[2:], ledgerName)
 
-	return out
+	return dal.DefaultBucketKey(out...)
 }
 
 // buildLedgerScopedPrefixSuccessor returns the immediate successor of
@@ -287,7 +244,7 @@ func buildLedgerScopedPrefixSuccessor(zone, sub byte, ledgerName string) []byte 
 // The ledger no longer lives on the PreparedQuery value itself, so it is
 // encoded in the canonical attribute key provided by the caller.
 func SavePreparedQuery(b *dal.WriteSession, ledger string, pq *commonpb.PreparedQuery) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZoneAttributes, dal.SubAttrPreparedQuery).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneAttributes, dal.SubAttrPreparedQuery).
 		PutBytes(domain.PreparedQueryKey{LedgerName: ledger, Name: pq.GetName()}.Bytes())
 
 	err := b.SetProto(b.KeyBuilder.Consume(), pq)
@@ -301,7 +258,7 @@ func SavePreparedQuery(b *dal.WriteSession, ledger string, pq *commonpb.Prepared
 // DeletePreparedQuery removes a prepared query from the canonical attributes
 // zone. Restore replay uses the same durable key layout as the live writer.
 func DeletePreparedQuery(b *dal.WriteSession, ledger, name string) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZoneAttributes, dal.SubAttrPreparedQuery).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneAttributes, dal.SubAttrPreparedQuery).
 		PutBytes(domain.PreparedQueryKey{LedgerName: ledger, Name: name}.Bytes())
 
 	if err := b.DeleteKey(b.KeyBuilder.Consume()); err != nil {
@@ -313,7 +270,7 @@ func DeletePreparedQuery(b *dal.WriteSession, ledger, name string) error {
 
 // SaveQueryCheckpoint stores a query checkpoint state in the batch (Raft-replicated).
 func SaveQueryCheckpoint(b *dal.WriteSession, cp *raftcmdpb.QueryCheckpointState) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobQueryCheckpoint).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint).
 		PutUint64(cp.GetCheckpointId())
 
 	err := b.SetProto(b.KeyBuilder.Consume(), cp)
@@ -326,7 +283,7 @@ func SaveQueryCheckpoint(b *dal.WriteSession, cp *raftcmdpb.QueryCheckpointState
 
 // DeleteQueryCheckpointFromBatch removes a query checkpoint from the batch (Raft-replicated).
 func DeleteQueryCheckpointFromBatch(b *dal.WriteSession, checkpointID uint64) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobQueryCheckpoint).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint).
 		PutUint64(checkpointID)
 
 	err := b.DeleteKey(b.KeyBuilder.Consume())
@@ -342,7 +299,7 @@ func StoreNextQueryCheckpointID(b *dal.WriteSession, id uint64) error {
 	value := make([]byte, 8)
 	binary.BigEndian.PutUint64(value, id)
 
-	err := b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobNextQueryCheckpointID}, value)
+	err := b.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketNextQueryCheckpointID), value)
 	if err != nil {
 		return fmt.Errorf("storing next query checkpoint ID: %w", err)
 	}
@@ -352,7 +309,7 @@ func StoreNextQueryCheckpointID(b *dal.WriteSession, id uint64) error {
 
 // SetSinkCursor writes a per-sink events cursor to the batch (Raft-replicated).
 func SetSinkCursor(b *dal.WriteSession, sinkName string, sequence uint64) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkCursor).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkCursor).
 		PutString(sinkName)
 
 	var buf [8]byte
@@ -368,7 +325,7 @@ func SetSinkCursor(b *dal.WriteSession, sinkName string, sequence uint64) error 
 
 // SetSinkStatus writes a per-sink status to the batch (Raft-replicated).
 func SetSinkStatus(b *dal.WriteSession, status *commonpb.SinkStatus) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkStatus).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkStatus).
 		PutString(status.GetSinkName())
 
 	err := b.SetProto(b.KeyBuilder.Consume(), status)
@@ -381,7 +338,7 @@ func SetSinkStatus(b *dal.WriteSession, status *commonpb.SinkStatus) error {
 
 // ClearSinkStatus removes a per-sink status from the batch.
 func ClearSinkStatus(b *dal.WriteSession, sinkName string) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkStatus).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkStatus).
 		PutString(sinkName)
 
 	err := b.DeleteKey(b.KeyBuilder.Consume())
@@ -394,7 +351,7 @@ func ClearSinkStatus(b *dal.WriteSession, sinkName string) error {
 
 // SetMirrorSourceHead writes the latest known v2 source log count to the batch (Raft-replicated).
 func SetMirrorSourceHead(b *dal.WriteSession, ledgerName string, count uint64) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZonePerLedger, dal.SubPLMirrorSourceHead).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZonePerLedger, dal.SubPLMirrorSourceHead).
 		PutLedgerNameFixed(ledgerName)
 
 	var buf [8]byte
@@ -410,7 +367,7 @@ func SetMirrorSourceHead(b *dal.WriteSession, ledgerName string, count uint64) e
 
 // SetMirrorStatus writes a per-ledger mirror sync error to the batch.
 func SetMirrorStatus(b *dal.WriteSession, ledgerName string, syncErr *commonpb.MirrorSyncError) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZonePerLedger, dal.SubPLMirrorStatus).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZonePerLedger, dal.SubPLMirrorStatus).
 		PutLedgerNameFixed(ledgerName)
 
 	err := b.SetProto(b.KeyBuilder.Consume(), syncErr)
@@ -423,7 +380,7 @@ func SetMirrorStatus(b *dal.WriteSession, ledgerName string, syncErr *commonpb.M
 
 // ClearMirrorStatus removes a per-ledger mirror sync error from the batch.
 func clearMirrorStatus(b *dal.WriteSession, ledgerName string) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZonePerLedger, dal.SubPLMirrorStatus).
+	b.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZonePerLedger, dal.SubPLMirrorStatus).
 		PutLedgerNameFixed(ledgerName)
 
 	err := b.DeleteKey(b.KeyBuilder.Consume())
@@ -448,7 +405,7 @@ func StoreLastAppliedTimestamp(b *dal.WriteSession, timestamp uint64) error {
 	value := make([]byte, 8)
 	binary.BigEndian.PutUint64(value, timestamp)
 
-	return b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobLastAppliedTimestamp}, value)
+	return b.SetBytes([]byte{dal.ZoneClusterRetained, dal.SubGlobLastAppliedTimestamp}, value)
 }
 
 // setLastIdempotencyEvictionCutoff writes the eviction high-water cutoff to the
@@ -457,7 +414,7 @@ func setLastIdempotencyEvictionCutoff(b *dal.WriteSession, cutoffMicros uint64) 
 	value := make([]byte, 8)
 	binary.BigEndian.PutUint64(value, cutoffMicros)
 
-	return b.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobLastIdempotencyEvictionCutoff}, value)
+	return b.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketLastIdempotencyEvictionCutoff), value)
 }
 
 // ledgerScopedAttrTypes lists attribute types that use ledger-scoped canonical keys
@@ -474,7 +431,7 @@ func setLastIdempotencyEvictionCutoff(b *dal.WriteSession, cutoffMicros uint64) 
 // unreachable from a non-empty ledger name's range. processDeleteLedger also
 // clears the cache-resident entries up-front for immediate visibility; without
 // the Pebble-level range delete here, entries evicted from the cache before
-// deletion would survive the purge (PR #453 review).
+// deletion would survive the purge.
 var ledgerScopedAttrTypes = []byte{
 	dal.SubAttrVolume,
 	dal.SubAttrMetadata,
@@ -485,6 +442,7 @@ var ledgerScopedAttrTypes = []byte{
 	dal.SubAttrNumscriptContent,
 	dal.SubAttrPreparedQuery,
 	dal.SubAttrIndex,
+	dal.SubAttrAccountIncarnation,
 }
 
 // DeleteLedgerData removes all per-ledger data from Pebble for the given ledger.
@@ -499,8 +457,8 @@ var ledgerScopedAttrTypes = []byte{
 func DeleteLedgerData(b *dal.WriteSession, ledgerName string) error {
 	// Per-type range deletes: [0xF1][attrType][ledgerName padded] -> successor.
 	for _, attrType := range ledgerScopedAttrTypes {
-		start := buildLedgerScopedPrefix(dal.ZoneAttributes, attrType, ledgerName)
-		end := buildLedgerScopedPrefixSuccessor(dal.ZoneAttributes, attrType, ledgerName)
+		start := buildLedgerScopedPrefix(dal.BucketZoneAttributes, attrType, ledgerName)
+		end := buildLedgerScopedPrefixSuccessor(dal.BucketZoneAttributes, attrType, ledgerName)
 
 		if err := b.DeleteRange(start, end, nil); err != nil {
 			return fmt.Errorf("deleting ledger attributes (type=0x%02x) for ledger %q: %w", attrType, ledgerName, err)
@@ -509,8 +467,8 @@ func DeleteLedgerData(b *dal.WriteSession, ledgerName string) error {
 
 	// Range delete for per-ledger system keys scoped by [zone][sub][ledgerName padded].
 	for _, sub := range []byte{dal.SubPLPreparedQuery, dal.SubPLReversions} {
-		start := buildLedgerScopedPrefix(dal.ZonePerLedger, sub, ledgerName)
-		end := buildLedgerScopedPrefixSuccessor(dal.ZonePerLedger, sub, ledgerName)
+		start := buildLedgerScopedPrefix(dal.BucketZonePerLedger, sub, ledgerName)
+		end := buildLedgerScopedPrefixSuccessor(dal.BucketZonePerLedger, sub, ledgerName)
 
 		if err := b.DeleteRange(start, end, nil); err != nil {
 			return fmt.Errorf("deleting per-ledger keys sub=0x%02x for ledger %q: %w", sub, ledgerName, err)
@@ -519,7 +477,7 @@ func DeleteLedgerData(b *dal.WriteSession, ledgerName string) error {
 
 	// Point deletes for per-ledger keys (keyed by [zone][sub][ledgerName padded]).
 	for _, sub := range []byte{dal.SubPLMirrorSourceHead, dal.SubPLMirrorStatus} {
-		key := buildLedgerScopedPrefix(dal.ZonePerLedger, sub, ledgerName)
+		key := buildLedgerScopedPrefix(dal.BucketZonePerLedger, sub, ledgerName)
 
 		if err := b.DeleteKey(key); err != nil {
 			return fmt.Errorf("deleting key sub=0x%02x for ledger %q: %w", sub, ledgerName, err)

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -27,7 +28,7 @@ func newLogDB(t *testing.T) *pebble.DB {
 
 func putLog(t *testing.T, db *pebble.DB, keySeq uint64, log *commonpb.Log) {
 	t.Helper()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(keySeq).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(keySeq).Build()
 	value, err := log.MarshalVT()
 	require.NoError(t, err)
 	require.NoError(t, db.Set(key, value, pebble.Sync))
@@ -88,6 +89,29 @@ func TestDigestRangeCanonicalAndResultSensitive(t *testing.T) {
 	single, err := digestDB(t, left, 1, 1)
 	require.NoError(t, err)
 	require.NotEqual(t, leftDigest.Hash, single.Hash)
+}
+
+func TestDigestRangeRestoresSequenceFromLogKey(t *testing.T) {
+	t.Parallel()
+	explicit, implicit := newLogDB(t), newLogDB(t)
+	for seq := uint64(1); seq <= 6; seq++ {
+		log := ledgerLog(seq, strconv.FormatUint(seq, 10))
+		putLog(t, explicit, seq, log)
+		putLog(t, implicit, seq, log.WithoutSequence())
+	}
+
+	want, err := digestDB(t, explicit, 2, 5)
+	require.NoError(t, err)
+	got, err := digestDB(t, implicit, 2, 5)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(3).Build()
+	require.NoError(t, implicit.Delete(key, pebble.Sync))
+	_, err = digestDB(t, implicit, 2, 5)
+	var missing *MissingLogError
+	require.ErrorAs(t, err, &missing)
+	require.EqualValues(t, 3, missing.Sequence)
 }
 
 func TestDigestRangeRejectsHolesAndCorruptSequence(t *testing.T) {
@@ -152,7 +176,7 @@ func BenchmarkDigestRange(b *testing.B) {
 			batch := db.NewBatch()
 			defer func() { _ = batch.Close() }() // Benchmark cleanup.
 			for seq := uint64(1); seq <= count; seq++ {
-				key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+				key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
 				value, err := ledgerLog(seq, "result").MarshalVT()
 				if err != nil {
 					b.Fatal(err)

@@ -15,11 +15,11 @@ import (
 func TestCheckerFSMRejectsMalformedMetadataKey(t *testing.T) {
 	t.Parallel()
 
-	machine, store, attrs := newFSMPurgeMachine(t)
-	applyFSMPurgeProposal(t, machine, store, attrs, 1, createLedgerOrder("main"))
-	applyFSMPurgeProposal(t, machine, store, attrs, 2,
+	machine, store, attrs := newFSMMachine(t)
+	applyFSMProposal(t, machine, store, attrs, 1, createLedgerOrder("main"))
+	applyFSMProposal(t, machine, store, attrs, 2,
 		saveAccountMetadataOrder("main", "users:001", map[string]string{"status": "approved"}))
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "healthy control must have no corruption events")
+	require.Empty(t, runFSMCheck(t, store, attrs), "healthy control must have no corruption events")
 
 	// Retain every legitimate row and its audit/log witnesses. Only add a
 	// surplus row with a valid protobuf value and no account/key separator.
@@ -32,10 +32,10 @@ func TestCheckerFSMRejectsMalformedMetadataKey(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())
 
-	findings := runFSMPurgeCheck(t, store, attrs)
+	findings := runFSMCheck(t, store, attrs)
 	require.Len(t, findings, 1)
 	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH, findings[0].GetErrorType())
-	require.Contains(t, findings[0].GetMessage(), fmt.Sprintf("unparseable metadata projection key %x:", key))
+	require.Contains(t, findings[0].GetMessage(), fmt.Sprintf("unparseable metadata projection key %x:", key)) // codespell:ignore unparseable
 	require.Contains(t, findings[0].GetMessage(), "missing account/key separator")
 	require.Empty(t, findings[0].GetLedger())
 	require.Empty(t, findings[0].GetAccount())
@@ -44,11 +44,11 @@ func TestCheckerFSMRejectsMalformedMetadataKey(t *testing.T) {
 func TestCheckerFSMRejectsMalformedTransactionKey(t *testing.T) {
 	t.Parallel()
 
-	machine, store, attrs := newFSMPurgeMachine(t)
-	applyFSMPurgeProposal(t, machine, store, attrs, 1, createLedgerOrder("main"))
-	applyFSMPurgeProposal(t, machine, store, attrs, 2,
+	machine, store, attrs := newFSMMachine(t)
+	applyFSMProposal(t, machine, store, attrs, 1, createLedgerOrder("main"))
+	applyFSMProposal(t, machine, store, attrs, 2,
 		createTransactionOrder("main", true, newPosting("world", "users:001", "USD", 100)))
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "healthy control must have no corruption events")
+	require.Empty(t, runFSMCheck(t, store, attrs), "healthy control must have no corruption events")
 
 	// Keep the valid ledger prefix and transaction ID width, but corrupt the
 	// separator. The valid transaction and its audit/log witnesses stay intact.
@@ -60,10 +60,10 @@ func TestCheckerFSMRejectsMalformedTransactionKey(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())
 
-	findings := runFSMPurgeCheck(t, store, attrs)
+	findings := runFSMCheck(t, store, attrs)
 	require.Len(t, findings, 1)
 	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH, findings[0].GetErrorType())
-	require.Contains(t, findings[0].GetMessage(), fmt.Sprintf("unparseable transaction projection key %x:", key))
+	require.Contains(t, findings[0].GetMessage(), fmt.Sprintf("unparseable transaction projection key %x:", key)) // codespell:ignore unparseable
 	require.Contains(t, findings[0].GetMessage(), "expected separator")
 	require.Empty(t, findings[0].GetLedger())
 	require.Zero(t, findings[0].GetTransactionId())

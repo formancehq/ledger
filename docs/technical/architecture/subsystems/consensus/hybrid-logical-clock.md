@@ -2,7 +2,11 @@
 
 ## Overview
 
-The ledger uses a Hybrid Logical Clock (HLC) to guarantee that all timestamps in the system are **strictly monotonically increasing**. This is essential for a distributed system built on Raft consensus, where the leader can change at any time and different nodes may have different physical clocks.
+The ledger uses a Hybrid Logical Clock (HLC) to order the effective timestamps
+of audited business proposals. This does not order every timestamp in the
+system: logs in one proposal share its effective date, and clients may supply
+transaction effective dates independently. Technical-only controls and
+proposals returning without audit capture do not advance the business HLC. This is essential for a distributed system built on Raft consensus, where the leader can change at any time and different nodes may have different physical clocks.
 
 ## Problem Statement
 
@@ -98,7 +102,7 @@ FSM.applyProposal()
     |
     +-- writeSet = NewWriteSet(fsm)
     |       |
-    |       +-- All logs created by the processor use effectiveDate
+    |       +-- Logs use effectiveDate; transaction effective dates may be caller-supplied
     |
     v
 Logs and state persisted with monotonic timestamps
@@ -108,16 +112,18 @@ Logs and state persisted with monotonic timestamps
 
 The `State.LastAppliedTimestamp` is persisted through three mechanisms:
 
-1. **Per-batch persistence**: Written to PebbleDB in the same atomic batch as the applied index. Key: `[0x06][0x02]` (`ZoneGlobal` + `SubGlobLastAppliedTimestamp`). This ensures the timestamp survives node restarts.
+1. **Per-batch persistence**: Written to PebbleDB in the same atomic batch as the applied index. Key: `[0x06][0x02]` (`ZoneClusterRetained` + `SubGlobLastAppliedTimestamp`). This ensures the timestamp survives node restarts.
 
-2. **Snapshot inclusion**: Included in the `PreviewRestoreResponse` protobuf (field `last_applied_timestamp = 2` in `misc/proto/restore.proto`). This ensures the timestamp is correctly transferred during Raft snapshot installation.
+2. **Checkpoint transfer**: The persisted row travels with the complete Pebble
+   checkpoint. `PreviewRestoreResponse.last_applied_timestamp` reports backup
+   restore information; it is not the Raft snapshot payload.
 
 3. **Startup recovery**: Loaded from PebbleDB by `LoadFSMStateFromStore` and atomically installed into `Machine.State` by `Recovery.RecoverState()` (build-and-swap), alongside the last applied index.
 
 ### Storage Format
 
 ```
-Key:   [0x06][0x02]              (2-byte prefix: ZoneGlobal + SubGlobLastAppliedTimestamp)
+Key:   [0x06][0x02]              (2-byte prefix: ZoneClusterRetained + SubGlobLastAppliedTimestamp)
 Value: [uint64 big-endian]       (8 bytes, microseconds since epoch)
 ```
 
@@ -125,7 +131,8 @@ Value: [uint64 big-endian]       (8 bytes, microseconds since epoch)
 
 ### Strict Monotonicity
 
-For any two proposals P1 and P2 where P1 is applied before P2:
+For two distinct audited business proposals P1 and P2, with P1 applied before
+P2 and no `uint64` overflow:
 
 ```
 effectiveDate(P2) > effectiveDate(P1)
@@ -151,9 +158,9 @@ After a crash and restart:
 2. This is the timestamp from the last committed batch
 3. New entries will have timestamps strictly greater than this value
 
-If the node installs a Raft snapshot:
-1. `State.LastAppliedTimestamp` is restored from the `MemorySnapshot`
-2. The node continues with correct HLC state from the snapshot point
+When a node installs a Raft snapshot, `Synchronizer.InstallSnapshot` updates
+snapshot bookkeeping. If its main store is behind, it fetches a Pebble
+checkpoint; recovery reloads the HLC from that installed store before replay.
 
 ### Clock Skew Tolerance
 
@@ -202,6 +209,6 @@ Tests are located in `internal/infra/state/machine_hlc_test.go`:
 | `internal/infra/state/fsmstate.go` | `FSMState.LastAppliedTimestamp` field, `AdvanceHLC()` method (monotonicity rule) |
 | `internal/infra/state/machine.go` | Integration in `applyProposal()` and `ApplyEntries()`, snapshot handling |
 | `internal/query/config.go` | `ReadLastAppliedTimestamp()` for reading from PebbleDB |
-| `internal/infra/state/batch.go` | `SetLastAppliedTimestamp()` for writing to PebbleDB |
+| `internal/infra/state/batch.go` | `StoreLastAppliedTimestamp()` for writing to PebbleDB |
 | `misc/proto/restore.proto` | `last_applied_timestamp` field in `PreviewRestoreResponse` |
 | `internal/infra/state/machine_hlc_test.go` | Unit and integration tests |

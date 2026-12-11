@@ -10,7 +10,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
 )
 
@@ -105,21 +104,6 @@ func TestGlobalState_LifecyclePromotion(t *testing.T) {
 	twice := promoted.State.Apply(bulkOf(promote))
 	require.Equal(t, domain.ErrReasonLedgerNotInMirrorMode, twice.Reason)
 	require.True(t, promoted.State.Apply(bulkOf(oracletest.TxReq("world", "a:1", "USD", 5))).OK)
-}
-
-func TestMirrorSafeRequestAllowsMaintenanceConfiguration(t *testing.T) {
-	t.Parallel()
-
-	for _, req := range []*servicepb.Request{
-		oracletest.SetFieldTypeReq(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "region", commonpb.MetadataType_METADATA_TYPE_STRING),
-		oracletest.RemoveFieldTypeReq(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "region"),
-		oracletest.CreateIndexReq(nil),
-		oracletest.DropIndexReq(nil),
-		actions.SaveLedgerMetadataAction("L", map[string]string{"region": "eu"}),
-		actions.DeleteLedgerMetadataAction("L", "region"),
-	} {
-		require.True(t, mirrorSafeRequest(req), "%T must be mirror-safe", req.GetApply().GetAction().GetData())
-	}
 }
 
 func TestGlobalState_RejectsPromotionOfDeletedMirrorLedger(t *testing.T) {
@@ -332,19 +316,6 @@ func TestGlobalState_TombstoneMetadataIsRejected(t *testing.T) {
 		require.Equal(t, domain.ErrReasonLedgerDeleted, result.Reason)
 		require.Equal(t, state.Fingerprint(), result.State.Fingerprint())
 	}
-}
-
-func TestGlobalState_DeletionDoesNotBypassTransientValidation(t *testing.T) {
-	t.Parallel()
-	base := NewGlobalState().Apply(bulkOf(createLifecycleLedger(commonpb.LedgerMode_LEDGER_MODE_NORMAL))).State
-	result := base.Apply(bulkOf(
-		oracletest.AddTypeReqP("temp", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
-		oracletest.TxReq("world", "temp:1", "USD/2", 1),
-		&servicepb.Request{Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: "L"}}},
-	))
-	require.False(t, result.OK)
-	require.Equal(t, domain.ErrReasonTransientAccountNonZero, result.Reason)
-	require.Equal(t, base.Fingerprint(), result.State.Fingerprint())
 }
 
 func TestGlobalState_LifecycleCreationMetadata(t *testing.T) {

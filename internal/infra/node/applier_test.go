@@ -49,7 +49,7 @@ func newNoopNotifier(t *testing.T) *MockNotifier {
 func seedApplierAuditKey(t *testing.T, store *dal.Store) {
 	t.Helper()
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, batch.Commit())
 }
 
@@ -166,8 +166,7 @@ func newTestApplierSetupWithHandlers(t *testing.T, sink LocalResponses, notifier
 	fsm, err := state.NewMachine(
 		logger, nodeRegistry, nodeSnapshotter, pebbleStore, dal.NewSentinelFactory(pebbleStore, false), meterProvider,
 		nil, sharedState, notifier, nil, "test-cluster", 0,
-		handler,
-		state.NoopCapabilityPolicyCommitHandler)
+		handler)
 	require.NoError(t, err)
 
 	recovery := state.NewRecovery(fsm, pebbleStore)

@@ -26,6 +26,8 @@ func TestAdmitQueryCheckpointSchedule(t *testing.T) {
 		{cron: "@every -1h", invalidDetails: "schedule interval must be positive"},
 		{cron: "TZ=UTC @every 0s", invalidDetails: "schedule interval must be positive"},
 		{cron: "CRON_TZ=UTC @every -1h", invalidDetails: "schedule interval must be positive"},
+		{cron: "TZ=Invalid/Zone @every 0s", invalidDetails: "the only supported time zone prefix is TZ=UTC or CRON_TZ=UTC followed by a space"},
+		{cron: "TZ=UTC", invalidDetails: "the only supported time zone prefix is TZ=UTC or CRON_TZ=UTC followed by a space"},
 		{cron: "0 0 * * *"},
 		{cron: "0 0 29 2 *"},
 		{cron: "0 0 31 2 MON"},
@@ -33,7 +35,6 @@ func TestAdmitQueryCheckpointSchedule(t *testing.T) {
 		{cron: "@every 1h"},
 		{cron: "@every 500ms"},
 		{cron: "TZ=UTC @every 1h"},
-		{cron: "TZ=Invalid/Zone @every 0s"},
 		{cron: "not-a-cron"},
 		{cron: ""},
 	} {

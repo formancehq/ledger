@@ -15,6 +15,6 @@ const (
 // ledgerctlExecOutput runs a ledgerctl command inside pod-0 of the Cluster.
 // Like LedgerReconciler.ledgerctlExecOutput, it execs only into a pod-0
 // controlled by the Cluster's own StatefulSet.
-func (r *ClusterReconciler) ledgerctlExecOutput(ctx context.Context, cluster *ledgerv1alpha1.Cluster, grpcPort int32, args ...string) (string, error) {
-	return execLedgerctlOutput(ctx, r.Client, r.Config, r.Clientset, podExec, cluster, grpcPort, args...)
+func (r *ClusterReconciler) ledgerctlExecOutput(ctx context.Context, cluster *ledgerv1alpha1.Cluster, grpcPort int32, invocation ledgerctlInvocation) (string, error) {
+	return execLedgerctlOutput(ctx, r.Client, r.Config, r.Clientset, podExec, cluster, grpcPort, invocation)
 }

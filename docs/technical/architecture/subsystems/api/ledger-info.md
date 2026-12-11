@@ -20,10 +20,9 @@ RFC3339. Metadata reuses the typed metadata value contract. Schema maps use
 `accountFields`, `transactionFields`, `ledgerFields` and short `type` tokens,
 including the default `string` declaration.
 
-Mode is always `NORMAL` or `MIRROR`. Default enforcement is always `STRICT` or
-`AUDIT`. Account types use `NORMAL`, `EPHEMERAL` or `TRANSIENT` persistence and
-the same REST segment discriminators as account-type reads: `regex`, `uuid`,
-`uint64`, `bytes`; null denotes an unconstrained non-empty segment.
+Mode is `NORMAL` or `MIRROR`; default enforcement is `STRICT` or `AUDIT`.
+Account types expose name, pattern and segment constraints (`regex`, `uuid`,
+`uint64`, `bytes`); null denotes an unconstrained non-empty segment.
 
 Mirror progress always contains `state` (`SYNCING` or `FOLLOWING`), `cursor`,
 `sourceLogCount` and `remainingLogs`, including zero values. Each counter is a
@@ -76,7 +75,9 @@ The original object, nested maps/slices and stored bytes remain unchanged.
 Do not apply this projection to controller/worker configuration, persistence,
 accepted orders, signed bytes, or audit-chain material. This change does not
 close EN-1634 (historical audit/log credentials) or EN-1632 (sink read boundaries).
-Service protocol revision 27 identifies the changed external gRPC read semantics.
+The external gRPC projection was introduced before the first RC at protocol
+revision 27. The [service protocol contract](protocol-compatibility.md) owns the
+current revision and upgrade rules.
 
 ## Snapshot and cost boundary
 

@@ -2,12 +2,11 @@
 
 package cluster
 
-import "time"
-
 import (
 	"context"
 	"fmt"
 	"math/big"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -15,7 +14,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterbootstrappb"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
@@ -149,7 +147,7 @@ var _ = Describe("Remove node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(Succeed())
 
@@ -262,14 +260,6 @@ var _ = Describe("Remove node", func() {
 		It("should restore quorum by force-removing both stopped followers", func() {
 			lid := *leaderID
 
-			// Activation holds the membership coordinator until its proposal applies.
-			// Finish it while the cluster still has quorum before stopping voters.
-			Eventually(func(g Gomega) {
-				response, err := servers[lid-1].Client.Discovery(ctx, &servicepb.DiscoveryRequest{})
-				g.Expect(err).To(Succeed())
-				g.Expect(capabilities.ActiveIDs(response.GetClusterPolicy())).To(ConsistOf(capabilities.IDsAsUint32(capabilities.SupportedIDs())))
-			}).Within(30 * time.Second).Should(Succeed())
-
 			// Stop both followers
 			var followerIDs []uint64
 			for _, srv := range servers {
@@ -280,7 +270,10 @@ var _ = Describe("Remove node", func() {
 			}
 			Expect(followerIDs).To(HaveLen(2))
 
-			// Force-remove both stopped followers
+			// Force-remove both stopped followers. The deadline turns a hang into
+			// a failure here instead of consuming the suite timeout. No
+			// membership change is pending at this point. Concurrent membership
+			// waits and late commits are covered by the force-removal tests in internal/infra/node.
 			for _, fid := range followerIDs {
 				removeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				_, err := servers[lid-1].ClusterClient.RemoveNode(removeCtx, &clusterpb.RemoveNodeRequest{
@@ -339,13 +332,18 @@ var _ = Describe("Remove node", func() {
 			Expect(err).To(HaveOccurred())
 		})
 
-		It("should reject force-removing a non-existent node", func() {
+		// An absent node with no pending addition is already removed: the
+		// call succeeds without changing the membership.
+		It("should succeed without change when force-removing a non-existent node", func() {
 			lid := *leaderID
 			_, err := servers[lid-1].ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{
 				NodeId: 99,
 				Force:  true,
 			})
-			Expect(err).To(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred())
+			state, err := servers[lid-1].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(state.GetNodes()).To(HaveLen(countInstances))
 		})
 
 		It("should reject force-removing with zero node ID", func() {
@@ -381,12 +379,15 @@ var _ = Describe("Remove node", func() {
 			Expect(err).To(HaveOccurred())
 		})
 
-		It("should reject removing a node that is not in the cluster", func() {
+		It("should succeed without change when removing a node that is not in the cluster", func() {
 			lid := *leaderID
 			_, err := servers[lid-1].ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{
 				NodeId: 99,
 			})
-			Expect(err).To(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred())
+			state, err := servers[lid-1].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(state.GetNodes()).To(HaveLen(countInstances))
 		})
 
 		It("should reject removing with zero node ID", func() {
@@ -408,7 +409,7 @@ var _ = Describe("Remove node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(Succeed())
 			waitForLearner(servers[lid-1].ClusterClient, lid, 6)

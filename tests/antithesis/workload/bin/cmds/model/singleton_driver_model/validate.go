@@ -73,6 +73,7 @@ func isSuccessfulBusinessWrite(req *servicepb.Request, log *commonpb.Log) bool {
 
 	switch action.GetData().(type) {
 	case *servicepb.LedgerAction_CreateTransaction,
+		*servicepb.LedgerAction_ExecuteNumscript,
 		*servicepb.LedgerAction_RevertTransaction,
 		*servicepb.LedgerAction_AddMetadata,
 		*servicepb.LedgerAction_DeleteMetadata:
@@ -271,7 +272,8 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 			continue
 		}
 
-		if order.Revert != nil {
+		switch {
+		case order.Revert != nil:
 			rt := data.GetRevertedTransaction()
 			revTx := rt.GetRevertTransaction()
 
@@ -306,9 +308,9 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 			}
 			// The revert transaction's metadata is verified by reading its log
 			// entry back (validateTransactionRead), not at commit.
-		} else if order.TxID != 0 {
+		case order.TxID != 0:
 			tx := data.GetCreatedTransaction().GetTransaction()
-			ct := req.GetApply().GetAction().GetCreateTransaction()
+			ct := oracle.CreateOf(req)
 
 			if tx.GetId() != order.TxID {
 				assert.Unreachable("singleton_driver_model: transaction id mismatch", internal.Details{
@@ -357,6 +359,20 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 			}
 
 			noteScriptCommit(bulk, i, ct, order)
+		case order.MetadataOnly:
+			updated := data.GetAccountMetadataUpdated()
+			if updated == nil || !accountMetaMapEqual(order.AccountMetadata, updated.GetAccountMetadata()) {
+				assert.Unreachable("singleton_driver_model: metadata-only execution response mismatch", internal.Details{
+					"ledger":   oracle.LedgerOf(req),
+					"model":    len(order.AccountMetadata),
+					"returned": len(updated.GetAccountMetadata()),
+					"kind":     serverLogKind(logs[i]),
+				})
+
+				return
+			}
+
+			emitCoverage(true, coverageMetadataOnlyMessage, internal.Details{"ledger": oracle.LedgerOf(req)})
 		}
 
 		// DeleteMetadata (account or transaction) echoes the deleted target and key
@@ -524,14 +540,17 @@ func learnTxStamps(gs *oracle.GlobalState, bulk oracle.Bulk, logs []*commonpb.Lo
 // Because failedBulk is applied fresh on each base, its own requests can never
 // "explain" its own rejection. Caller holds c.mu.
 func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqErr error) {
-	var reason string
+	var (
+		reason  string
+		details *commonpb.FailureDetails
+	)
 
 	matched := false
 	c.admittedBases(maxTicket, failedBulk, func(base oracle.GlobalState, verdicts []oracle.Admission) bool {
 		for _, verdict := range verdicts {
 			res := base.ApplyAdmitted(failedBulk, verdict)
-			if !res.OK && internal.HasErrorReason(reqErr, res.Reason) {
-				reason = res.Reason
+			if !res.OK && internal.HasErrorReason(reqErr, res.Reason) && failureFactsMatch(reqErr, res.Details) {
+				reason, details = res.Reason, res.Details
 				matched = true
 
 				return true
@@ -556,7 +575,8 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 		}
 		invalidOptIn := reason == domain.ErrReasonValidation && bulkHasInvalidSkippableReason(failedBulk)
 		emitCoverage(invalidOptIn, invalidSkipCoverageMessage, nil)
-		c.recordRejection(failedBulk, reason)
+		c.recordRejection(failedBulk, reason, details)
+		emitCoverage(details != nil, coverageFailureFactsMessage, internal.Details{"reason": reason})
 		// Coverage: each deliberately-triggered rejection branch must actually be
 		// exercised — if one stops firing, the generator has stopped emitting that
 		// shape and the branch is no longer tested.
@@ -617,6 +637,20 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 	})
 }
 
+// failureFactsMatch reports whether a rejection's ErrorInfo metadata is the
+// facts of the predicted details. Without predicted details only the reason is
+// judged.
+func failureFactsMatch(err error, details *commonpb.FailureDetails) bool {
+	if details == nil {
+		return true
+	}
+
+	served, ok := internal.ErrorFacts(err)
+	want := commonpb.FailureDetailsFacts(details)
+
+	return ok && len(served) == len(want) && maps.Equal(served, want)
+}
+
 // validateEmptyCommit handles a successful Apply that returned no committed log
 // (no sequenced entry). This is always a finding: the server assigns a log
 // sequence to every committed order — transaction or chart op (ProcessOrders) —
@@ -674,26 +708,38 @@ func liveLedgerState(base oracle.GlobalState, ledger string) (oracle.LedgerState
 // is legal iff some candidate base holds both the picked (gotIn, gotOut, found)
 // volume cell and exactly the server's metadata for the address. Both must hold
 // on the SAME base — the read is one atomic snapshot.
-func (c *Checker) validateAccountRead(maxTicket uint64, ledger, addr, asset string, serverVols map[assetColor]oracle.VolumePair, wellFormed bool, serverMeta map[string]*commonpb.MetadataValue, found, collapsed bool) {
+//
+// A served account also carries its lifetime's dates (accountDatesMatch); a
+// NotFound carries none to check.
+func (c *Checker) validateAccountRead(maxTicket uint64, ledger, addr, asset string, serverVols map[assetColor]oracle.VolumePair, wellFormed bool, serverMeta map[string]*commonpb.MetadataValue, found, collapsed bool, acct *commonpb.Account) {
 	if wellFormed && c.matchesModel(maxTicket, "READ", func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return !found
 		}
+		if found && !accountDatesMatch(ls.Incarnation(addr), acct) {
+			return false
+		}
 
 		return accountVolumesMatch(ls, addr, serverVols, collapsed) && metadataMatches(ls, addr, serverMeta)
 	}) {
+		if found {
+			c.observeAccountDates(maxTicket, ledger, acct)
+		}
+
 		return
 	}
 
 	assert.Unreachable("singleton_driver_model: account read outside model", internal.Details{
-		"ledger":     ledger,
-		"address":    addr,
-		"asset":      asset,
-		"serverVols": renderVolumeSet(serverVols),
-		"wellFormed": wellFormed,
-		"serverMeta": renderMetaMap(serverMeta),
-		"modelMeta":  c.modelAccountMetaDump(ledger, addr),
+		"ledger":      ledger,
+		"address":     addr,
+		"asset":       asset,
+		"serverVols":  renderVolumeSet(serverVols),
+		"wellFormed":  wellFormed,
+		"serverMeta":  renderMetaMap(serverMeta),
+		"modelMeta":   c.modelAccountMetaDump(ledger, addr),
+		"serverDates": renderAccountDates(acct),
+		"modelLife":   c.modelIncarnationDump(ledger, addr),
 	})
 }
 
@@ -812,7 +858,7 @@ func (c *Checker) validateLedgerNotFound(maxTicket uint64, ledger, operation str
 }
 
 // chartMatches reports whether ls's chart equals the server's account types
-// exactly — same names, patterns, and persistence.
+// exactly — same names, patterns, and segment constraints.
 func chartMatches(ls oracle.LedgerState, serverTypes map[string]*commonpb.AccountType) bool {
 	if ls.Types().Len() != len(serverTypes) {
 		return false
@@ -820,7 +866,8 @@ func chartMatches(ls oracle.LedgerState, serverTypes map[string]*commonpb.Accoun
 
 	for name, t := range ls.Types().All() {
 		st, ok := serverTypes[name]
-		if !ok || st.GetPattern() != t.Pattern || st.GetPersistence() != t.Persistence {
+		if !ok || st.GetPattern() != t.Pattern ||
+			!oracle.SegmentTypesEqual(st.GetSegmentTypes(), t.SegmentTypes) {
 			return false
 		}
 	}
@@ -945,7 +992,7 @@ func responseMetaEffect(req *servicepb.Request, log *commonpb.Log) (saved map[st
 	case *servicepb.Request_Apply:
 		data := log.GetPayload().GetApply().GetLog().GetData()
 		switch r.Apply.GetAction().GetData().(type) {
-		case *servicepb.LedgerAction_CreateTransaction:
+		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
 			return data.GetCreatedTransaction().GetTransaction().GetMetadata()
 		case *servicepb.LedgerAction_AddMetadata:
 			return data.GetSavedMetadata().GetMetadata()

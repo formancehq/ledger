@@ -128,7 +128,7 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 	runCmd.Flags().Int("raft-max-inflight-msgs", 0, "Maximum number of in-flight messages (0 = use default 256)")
 	runCmd.Flags().Duration("raft-tick-interval", 100*time.Millisecond, "Interval between Raft ticks (0 = use default 100ms; at least 10ns when processing interval is 0)")
 	runCmd.Flags().Uint64("raft-compaction-margin", 1000, "Minimum log entries between snapshots (0 = use default 1000)")
-	runCmd.Flags().Duration("maintenance-interval", 30*time.Second, "Interval for background WAL snapshot + Pebble checkpoint (0 = use default 30s)")
+	runCmd.Flags().Duration("maintenance-interval", 30*time.Second, "Interval for Raft WAL snapshots and compaction (0 = use default 30s)")
 	runCmd.Flags().Int("raft-propose-queue-capacity", 0, "Capacity of the propose queue (0 = use default 100)")
 	runCmd.Flags().IntSlice("raft-transport-reception-queues", []int{}, "Comma-separated list of reception queue capacities per priority (e.g., \"10,512,512,512,128\")")
 	runCmd.Flags().IntSlice("raft-transport-send-queues", []int{}, "Comma-separated list of send queue capacities per priority (e.g., \"10,512,512,512,128\")")
@@ -142,7 +142,6 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 	// DAL-specific Pebble flags
 	bytesize.ByteSizeVar(runCmd, new(bytesize.ByteSize), "pebble-wal-bytes-per-sync", 0, "Pebble WAL bytes written before sync (default: 1Mi)")
 	runCmd.Flags().Duration("pebble-wal-min-sync-interval", 0, "Pebble minimum interval between WAL syncs (default: 0, immediate sync)")
-	runCmd.Flags().Int("pebble-max-checkpoints", dal.DefaultConfig().MaxCheckpoints, "Maximum number of Pebble checkpoints to keep (default: 10)")
 	runCmd.Flags().String("pebble-wal-failover-dir", "", "Secondary WAL directory for automatic failover on primary disk latency spikes (disabled if empty)")
 	// Value separation flags
 	runCmd.Flags().Bool("pebble-value-separation", false, "Enable value separation (large values stored in blob files)")
@@ -244,7 +243,8 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 
 	// Audit index configuration
 	runCmd.Flags().Int("audit-index-batch-size", 0, "Audit entries per Pebble batch commit (0 = default 1000)")
-	runCmd.Flags().Bool("disable-audit-index", false, "Disable the audit secondary index worker")
+
+	runCmd.Flags().Bool("experimental-store-check", false, "Enable the experimental store checker RPC on this node")
 
 	// Query profiling
 	runCmd.Flags().Duration("query-profile-threshold", 10*time.Millisecond, "Log and emit OTel attributes for reads whose total server-side handling (excluding the caller-requested read barrier) exceeds this duration; 0 disables")
@@ -300,6 +300,10 @@ func runServer(cmd *cobra.Command, bindings network.Bindings) error {
 		logger.Infof("GOMAXPROCS=%d NumCPU=%d GOMEMLIMIT=off", runtime.GOMAXPROCS(0), runtime.NumCPU())
 	} else {
 		logger.Infof("GOMAXPROCS=%d NumCPU=%d GOMEMLIMIT=%dMiB", runtime.GOMAXPROCS(0), runtime.NumCPU(), memlimit/(1024*1024))
+	}
+
+	if !cfg.Restore {
+		logger.WithFields(map[string]any{"enabled": cfg.ExperimentalStoreCheck}).Infof("Experimental store checker configuration")
 	}
 
 	logMemoryEstimate(logger, cfg, memlimit)
@@ -692,6 +696,7 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 
 	// Sentinel mode
 	cfg.SentinelMode = getBool("sentinel-mode", false)
+	cfg.ExperimentalStoreCheck = getBool("experimental-store-check", false)
 
 	// Background checkpoint interval
 	// Bloom filter per-type config
@@ -717,10 +722,8 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 
 	// Audit index configuration
 	auditBatchSize, _ := cmd.Flags().GetInt("audit-index-batch-size")
-	auditDisabled, _ := cmd.Flags().GetBool("disable-audit-index")
 	cfg.AuditIndexConfig = bootstrap.AuditIndexConfig{
 		BatchSize: auditBatchSize,
-		Disabled:  auditDisabled,
 	}
 
 	// Query profiling
@@ -1060,7 +1063,6 @@ func loadPebbleConfig(cmd *cobra.Command) dal.Config {
 
 	cfg.WALBytesPerSync = getByteSize("pebble-wal-bytes-per-sync", cfg.WALBytesPerSync)
 	cfg.WALMinSyncInterval = getDuration("pebble-wal-min-sync-interval", cfg.WALMinSyncInterval)
-	cfg.MaxCheckpoints = getInt("pebble-max-checkpoints", cfg.MaxCheckpoints)
 
 	if dir, _ := cmd.Flags().GetString("pebble-wal-failover-dir"); dir != "" {
 		cfg.WALFailoverDir = dir
@@ -1108,11 +1110,11 @@ func registerBloomFlags(cmd *cobra.Command) {
 	for _, name := range bloomFlagNames {
 		cmd.Flags().Uint(
 			fmt.Sprintf("bloom-%s-expected-keys", name), 0,
-			fmt.Sprintf("Expected unique keys for %s bloom filter (0 = disable this type)", name),
+			fmt.Sprintf("Expected unique keys for the experimental %s Bloom filter (0 = disabled; positive = opt in)", name),
 		)
 		cmd.Flags().Float64(
 			fmt.Sprintf("bloom-%s-fp-rate", name), 0,
-			fmt.Sprintf("False positive rate for %s bloom filter (finite, > 0 and < 1; 0 = use 0.01 when enabled)", name),
+			fmt.Sprintf("False positive rate for the experimental %s Bloom filter (finite, > 0 and < 1; 0 = use 0.01 when enabled)", name),
 		)
 	}
 }

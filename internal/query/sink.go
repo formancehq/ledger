@@ -8,11 +8,11 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// ReadSinkCursor returns the last successfully emitted log sequence for a named sink from the given reader.
+// ReadSinkCursor returns the last consumed audit sequence for a named sink from the given reader.
 // Returns 0 if no cursor has been persisted yet.
 func ReadSinkCursor(reader dal.PebbleGetter, sinkName string) (uint64, error) {
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkCursor).
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkCursor).
 		PutString(sinkName)
 
 	v, err := dal.ReadUint64(reader, kb.Build(), 0)
@@ -25,7 +25,7 @@ func ReadSinkCursor(reader dal.PebbleGetter, sinkName string) (uint64, error) {
 
 // ReadAllSinkStatuses returns all persisted sink statuses from the given reader.
 func ReadAllSinkStatuses(reader dal.PebbleReader) ([]*commonpb.SinkStatus, error) {
-	statuses, err := dal.CollectZone[*commonpb.SinkStatus](reader, dal.ZoneGlobal, dal.SubGlobSinkStatus)
+	statuses, err := dal.CollectProtoPrefix[*commonpb.SinkStatus](reader, dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketSinkStatus))
 	if err != nil {
 		return nil, fmt.Errorf("reading sink statuses: %w", err)
 	}
@@ -35,8 +35,8 @@ func ReadAllSinkStatuses(reader dal.PebbleReader) ([]*commonpb.SinkStatus, error
 
 // BuildSinkStatuses returns the per-sink status view exposed by the
 // events-sinks read endpoints: one entry per configured sink in `sinks`,
-// carrying its persisted error status (SubGlobSinkStatus), if any, and its
-// last-emitted cursor (SubGlobSinkCursor). Removing a sink keeps its
+// carrying its persisted error status (SubBucketSinkStatus), if any, and its
+// last-emitted cursor (SubBucketSinkCursor). Removing a sink keeps its
 // per-name status and cursor keys, so persisted statuses of sinks absent from
 // `sinks` are omitted. Callers pass a single reader (ideally one snapshot) so
 // statuses, cursors and the configs are read from one consistent point in

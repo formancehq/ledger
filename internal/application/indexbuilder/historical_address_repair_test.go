@@ -11,6 +11,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -36,7 +37,7 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 			t.Run(tc.name+"/"+route, func(t *testing.T) {
 				t.Parallel()
 				b := newTestBuilderWithStore(t)
-				const ledger, address = "repair", "payments:ephemeral"
+				const ledger, address = "repair", "payments:account"
 				id := indexes.TxBuiltinID(tc.index)
 				canonical := indexes.Canonical(id)
 				seedCachedLedgerHistory(b, ledger, ledgerHistoryNonEmpty)
@@ -47,21 +48,14 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				drain := makeCreatedTxLog(2, ledger, 11, []*commonpb.Posting{
 					{Source: address, Destination: "merchant", Asset: "USD/2"},
 				})
-				drain.GetPayload().GetApply().GetLog().PurgedVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
 				netZero := makeCreatedTxLog(3, ledger, 12, []*commonpb.Posting{
 					{Source: "world", Destination: address, Asset: "USD/2"},
 					{Source: address, Destination: "merchant", Asset: "USD/2"},
 				})
-				netZero.GetPayload().GetApply().GetLog().EphemeralVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
 				for _, log := range []*commonpb.Log{fund, drain, netZero} {
 					writeLogToFSM(t, b, log)
-					if log.GetSequence() < 3 {
-						writeAppliedProposalToFSM(t, b, log.GetSequence(), log.GetSequence(), log.GetSequence())
-					}
 				}
 
-				// Simulate the deployed READY projection, retaining a valid row while
-				// omitting the pure-ephemeral transaction in every role bucket.
 				cfg := b.getOrCreateLedgerConfig(ledger)
 				cfg.byCanonical[canonical] = &commonpb.Index{Id: id, Ledger: ledger}
 				ready := readstore.IndexVersionState{CurrentVersion: 1, HighWater: 1}
@@ -95,6 +89,14 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				require.Equal(t, uint32(2), pending)
 				require.Len(t, b.backfillTasks, 1)
 
+				// Leave the log key in place while dropping its audit effects.
+				key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(3).Build()
+				session := b.pebbleStore.OpenWriteSession()
+				require.NoError(t, session.SetProto(key, &auditpb.AuditEntry{
+					Sequence: 3, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: 3, MaxLogSequence: 3}},
+				}))
+				require.NoError(t, session.Commit())
+
 				// Missing proposal evidence after valid historical rows must reject the
 				// whole batch. Neither rows nor its resume cursor may advance, so the
 				// repaired evidence can be retried without skipping the missing rows.
@@ -103,11 +105,15 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				if route == "generic" {
 					process = b.processBackfill
 				}
+				corruptKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(3).Build()
+				corrupt := b.pebbleStore.OpenWriteSession()
+				require.NoError(t, corrupt.SetBytes(corruptKey, []byte{0x80}))
+				require.NoError(t, corrupt.Commit())
 				err = process(context.Background(), make(chan struct{}), task, time.Now().Add(time.Second))
-				require.ErrorContains(t, err, "applied proposal cursor failed")
+				require.ErrorContains(t, err, "committed effects digest mismatch")
 				require.Zero(t, task.cursor)
 				require.Equal(t, []uint64{tc.retained}, historicalRepairIDs(t, b, tc.prefix, ledger, address))
-				writeAppliedProposalToFSM(t, b, 3, 3, 3)
+				writeLogToFSM(t, b, netZero)
 				if route == "generic" {
 					require.NoError(t, process(context.Background(), make(chan struct{}), task, time.Now().Add(time.Second)))
 					require.Equal(t, uint64(3), task.cursor)
@@ -147,13 +153,13 @@ func historicalRepairReaderIDs(t *testing.T, reader dal.PebbleReader, bucket byt
 }
 
 // The real live fold commits mappings and progress together even when one
-// applied proposal contains a funding/draining pair for a purged account.
-func TestHistoricalAddressLiveFoldPreservesPurgedHistory(t *testing.T) {
+// applied proposal contains a funding/draining pair for an account.
+func TestHistoricalAddressLiveFoldPreservesDrainedAccountHistory(t *testing.T) {
 	t.Parallel()
 	b := newTestBuilderWithStore(t)
 	b.notifications = signal.NewNotifications()
 	b.batchSize = DefaultBatchSize
-	const ledger, address = "live", "payments:ephemeral"
+	const ledger, address = "live", "payments:account"
 	persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
 	for _, index := range []commonpb.TransactionBuiltinIndex{
 		commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS,
@@ -166,10 +172,9 @@ func TestHistoricalAddressLiveFoldPreservesPurgedHistory(t *testing.T) {
 	}
 	fund := makeCreatedTxLog(1, ledger, 10, []*commonpb.Posting{{Source: "world", Destination: address, Asset: "USD/2"}})
 	drain := makeCreatedTxLog(2, ledger, 11, []*commonpb.Posting{{Source: address, Destination: "merchant", Asset: "USD/2"}})
-	drain.GetPayload().GetApply().GetLog().PurgedVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
 	writeLogToFSM(t, b, fund)
 	writeLogToFSM(t, b, drain)
-	writeAppliedProposalToFSM(t, b, 1, 1, 2)
+
 	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), cursor)

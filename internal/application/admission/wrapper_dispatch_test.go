@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -96,6 +97,9 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 					AccountKey: domain.AccountKey{LedgerName: wrapperTestLedger, Account: "world"},
 					Asset:      "USD",
 				}.Bytes()))
+				require.True(t, n.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{
+					LedgerName: wrapperTestLedger, Account: "world",
+				}.Bytes()))
 				require.True(t, n.Has(dal.SubAttrVolume, domain.VolumeKey{
 					AccountKey: domain.AccountKey{LedgerName: wrapperTestLedger, Account: "user:alice"},
 					Asset:      "USD",
@@ -115,7 +119,7 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 						Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{
 							SavedMetadata: &raftcmdpb.MirrorSavedMetadata{
 								Target: &commonpb.Target{Target: &commonpb.Target_Account{
-									Account: &commonpb.TargetAccount{Addr: "user:bob"},
+									Account: &commonpb.TargetAccount{Addr: "world"},
 								}},
 								Metadata: map[string]*commonpb.MetadataValue{
 									"score": {Type: &commonpb.MetadataValue_IntValue{IntValue: 42}},
@@ -127,8 +131,11 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 			},
 			assert: func(t *testing.T, n *plan.Coverage) {
 				require.True(t, n.Has(dal.SubAttrMetadata, domain.MetadataKey{
-					AccountKey: domain.AccountKey{LedgerName: wrapperTestLedger, Account: "user:bob"},
+					AccountKey: domain.AccountKey{LedgerName: wrapperTestLedger, Account: "world"},
 					Key:        "score",
+				}.Bytes()))
+				require.True(t, n.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{
+					LedgerName: wrapperTestLedger, Account: "world",
 				}.Bytes()))
 			},
 		},
@@ -375,6 +382,9 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 					AccountKey: domain.AccountKey{LedgerName: wrapperTestLedger, Account: "user:fran"},
 					Key:        "badge",
 				}.Bytes()))
+				require.True(t, n.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{
+					LedgerName: wrapperTestLedger, Account: "user:fran",
+				}.Bytes()))
 			},
 		},
 		{
@@ -393,6 +403,7 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 			},
 			assert: func(t *testing.T, n *plan.Coverage) {
 				require.True(t, n.Has(dal.SubAttrTransaction, domain.TransactionKey{LedgerName: wrapperTestLedger, ID: 17}.Bytes()))
+				require.Empty(t, n.Attributes[dal.SubAttrAccountIncarnation])
 			},
 		},
 		{
@@ -416,6 +427,9 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 				require.True(t, n.Has(dal.SubAttrMetadata, domain.MetadataKey{
 					AccountKey: domain.AccountKey{LedgerName: wrapperTestLedger, Account: "user:gina"},
 					Key:        "badge",
+				}.Bytes()))
+				require.True(t, n.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{
+					LedgerName: wrapperTestLedger, Account: "user:gina",
 				}.Bytes()))
 			},
 		},
@@ -456,12 +470,9 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 	}
 }
 
-// TestExtractSystemScopedNeeds_OnlySinkConfigsContribute pins the contract
-// that, of all system-scoped payloads, only sink-config writes contribute
-// preload keys. Every other variant is intentionally a no-op (no cache
-// preload required), so the test sweeps each variant and asserts the Coverage
-// stays empty.
-func TestExtractSystemScopedNeeds_OnlySinkConfigsContribute(t *testing.T) {
+// TestExtractSystemScopedNeeds pins exact preload keys for the system-scoped
+// variants that consult or change cached attributes.
+func TestExtractSystemScopedNeeds(t *testing.T) {
 	t.Parallel()
 
 	t.Run("add_events_sink", func(t *testing.T) {
@@ -485,6 +496,25 @@ func TestExtractSystemScopedNeeds_OnlySinkConfigsContribute(t *testing.T) {
 		})
 		require.True(t, needs.Has(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: "kafka-main"}.Bytes()))
 	})
+
+	auditID := indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_TIMESTAMP)
+	for name, order := range map[string]*raftcmdpb.SystemScopedOrder{
+		"create_bucket_index": {Payload: &raftcmdpb.SystemScopedOrder_CreateBucketIndex{
+			CreateBucketIndex: &raftcmdpb.CreateIndexOrder{Id: auditID},
+		}},
+		"drop_bucket_index": {Payload: &raftcmdpb.SystemScopedOrder_DropBucketIndex{
+			DropBucketIndex: &raftcmdpb.DropIndexOrder{Id: auditID},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			needs := plan.NewCoverage()
+			extractSystemScopedNeeds(needs, order)
+			require.True(t, needs.Has(dal.SubAttrIndex, indexes.KeyFor("", auditID).Bytes()))
+			require.Equal(t, 1, needs.Count(dal.SubAttrIndex))
+			require.Zero(t, needs.Count(dal.SubAttrLedger))
+		})
+	}
 
 	noOpVariants := []struct {
 		name    string

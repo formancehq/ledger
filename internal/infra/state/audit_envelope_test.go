@@ -389,7 +389,11 @@ func goldenBuildHeader(e *auditpb.AuditEntry) []byte {
 	switch out := e.GetOutcome().(type) {
 	case *auditpb.AuditEntry_Success:
 		buf = append(buf, 0x00) // outcome_tag = success
-		buf = goldenLenBytes(buf, goldenBuildSuccess(out.Success))
+		success := goldenBuildSuccess(out.Success)
+		if len(e.GetEffectsHash()) != 0 {
+			success = goldenLenBytes(success, e.GetEffectsHash())
+		}
+		buf = goldenLenBytes(buf, success)
 	case *auditpb.AuditEntry_Failure:
 		buf = append(buf, 0x01) // outcome_tag = failure
 		buf = goldenLenBytes(buf, goldenBuildFailure(out.Failure))
@@ -458,6 +462,11 @@ func goldenBuildSuccess(s *auditpb.AuditSuccess) []byte {
 	var buf []byte
 	buf = goldenU64(buf, s.GetMinLogSequence())
 	buf = goldenU64(buf, s.GetMaxLogSequence())
+
+	for _, count := range s.GetNewVolumeCounts() {
+		buf = goldenLenString(buf, count.GetLedger())
+		buf = goldenU64(buf, count.GetCount())
+	}
 
 	return buf
 }

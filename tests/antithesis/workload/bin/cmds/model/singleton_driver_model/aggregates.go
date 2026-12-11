@@ -195,8 +195,8 @@ func addAgg(sums map[assetColor]*aggPair, key assetColor, in, out *uint256.Int) 
 // per-(asset, color) sums the way the server's result stage does: precisions
 // of one base merged under the highest seen with lower amounts rescaled, then
 // colors summed into the uncolored bucket, each when asked. Stored zero cells
-// contribute buckets too: zero postings create normal volume cells, while
-// oracle.purgeZeroBalance removes purged cells from Volumes entirely.
+// contribute buckets too: zero postings create volume cells, and draining
+// a cell retains its cumulative input and output.
 func modelAggregate(ls oracle.LedgerState, filter *commonpb.QueryFilter, opts aggOptions) map[assetColor]*aggPair {
 	return aggregateFold(ls, filter, opts, nil)
 }

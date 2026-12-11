@@ -17,66 +17,6 @@ import (
 	gomock "go.uber.org/mock/gomock"
 )
 
-// MockOrderTagger is a mock of OrderTagger interface.
-type MockOrderTagger struct {
-	ctrl     *gomock.Controller
-	recorder *MockOrderTaggerMockRecorder
-	isgomock struct{}
-}
-
-// MockOrderTaggerMockRecorder is the mock recorder for MockOrderTagger.
-type MockOrderTaggerMockRecorder struct {
-	mock *MockOrderTagger
-}
-
-// NewMockOrderTagger creates a new mock instance.
-func NewMockOrderTagger(ctrl *gomock.Controller) *MockOrderTagger {
-	mock := &MockOrderTagger{ctrl: ctrl}
-	mock.recorder = &MockOrderTaggerMockRecorder{mock}
-	return mock
-}
-
-// EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockOrderTagger) EXPECT() *MockOrderTaggerMockRecorder {
-	return m.recorder
-}
-
-// BeginOrder mocks base method.
-func (m *MockOrderTagger) BeginOrder(orderIndex int) {
-	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "BeginOrder", orderIndex)
-}
-
-// BeginOrder indicates an expected call of BeginOrder.
-func (mr *MockOrderTaggerMockRecorder) BeginOrder(orderIndex any) *MockOrderTaggerBeginOrderCall {
-	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BeginOrder", reflect.TypeOf((*MockOrderTagger)(nil).BeginOrder), orderIndex)
-	return &MockOrderTaggerBeginOrderCall{Call: call}
-}
-
-// MockOrderTaggerBeginOrderCall wrap *gomock.Call
-type MockOrderTaggerBeginOrderCall struct {
-	*gomock.Call
-}
-
-// Return rewrite *gomock.Call.Return
-func (c *MockOrderTaggerBeginOrderCall) Return() *MockOrderTaggerBeginOrderCall {
-	c.Call = c.Call.Return()
-	return c
-}
-
-// Do rewrite *gomock.Call.Do
-func (c *MockOrderTaggerBeginOrderCall) Do(f func(int)) *MockOrderTaggerBeginOrderCall {
-	c.Call = c.Call.Do(f)
-	return c
-}
-
-// DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockOrderTaggerBeginOrderCall) DoAndReturn(f func(int)) *MockOrderTaggerBeginOrderCall {
-	c.Call = c.Call.DoAndReturn(f)
-	return c
-}
-
 // MockScope is a mock of Scope interface.
 type MockScope struct {
 	ctrl     *gomock.Controller
@@ -283,6 +223,44 @@ func (c *MockScopeDeleteQueryCheckpointCall) Do(f func(uint64)) *MockScopeDelete
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
 func (c *MockScopeDeleteQueryCheckpointCall) DoAndReturn(f func(uint64)) *MockScopeDeleteQueryCheckpointCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// GetCapabilityState mocks base method.
+func (m *MockScope) GetCapabilityState() *commonpb.CapabilityState {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetCapabilityState")
+	ret0, _ := ret[0].(*commonpb.CapabilityState)
+	return ret0
+}
+
+// GetCapabilityState indicates an expected call of GetCapabilityState.
+func (mr *MockScopeMockRecorder) GetCapabilityState() *MockScopeGetCapabilityStateCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCapabilityState", reflect.TypeOf((*MockScope)(nil).GetCapabilityState))
+	return &MockScopeGetCapabilityStateCall{Call: call}
+}
+
+// MockScopeGetCapabilityStateCall wrap *gomock.Call
+type MockScopeGetCapabilityStateCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockScopeGetCapabilityStateCall) Return(arg0 *commonpb.CapabilityState) *MockScopeGetCapabilityStateCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockScopeGetCapabilityStateCall) Do(f func() *commonpb.CapabilityState) *MockScopeGetCapabilityStateCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockScopeGetCapabilityStateCall) DoAndReturn(f func() *commonpb.CapabilityState) *MockScopeGetCapabilityStateCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -937,6 +915,44 @@ func (c *MockScopeIndexesCall) DoAndReturn(f func() Accessor[domain.IndexKey, *c
 	return c
 }
 
+// IsCovered mocks base method.
+func (m *MockScope) IsCovered(kind byte, key CoverageKey) bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IsCovered", kind, key)
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// IsCovered indicates an expected call of IsCovered.
+func (mr *MockScopeMockRecorder) IsCovered(kind, key any) *MockScopeIsCoveredCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsCovered", reflect.TypeOf((*MockScope)(nil).IsCovered), kind, key)
+	return &MockScopeIsCoveredCall{Call: call}
+}
+
+// MockScopeIsCoveredCall wrap *gomock.Call
+type MockScopeIsCoveredCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockScopeIsCoveredCall) Return(arg0 bool) *MockScopeIsCoveredCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockScopeIsCoveredCall) Do(f func(byte, CoverageKey) bool) *MockScopeIsCoveredCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockScopeIsCoveredCall) DoAndReturn(f func(byte, CoverageKey) bool) *MockScopeIsCoveredCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // LedgerMetadata mocks base method.
 func (m *MockScope) LedgerMetadata() Accessor[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader] {
 	m.ctrl.T.Helper()
@@ -1349,6 +1365,42 @@ func (c *MockScopeSaveQueryCheckpointCall) DoAndReturn(f func(*raftcmdpb.QueryCh
 	return c
 }
 
+// SetCapabilityState mocks base method.
+func (m *MockScope) SetCapabilityState(state *commonpb.CapabilityState) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetCapabilityState", state)
+}
+
+// SetCapabilityState indicates an expected call of SetCapabilityState.
+func (mr *MockScopeMockRecorder) SetCapabilityState(state any) *MockScopeSetCapabilityStateCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetCapabilityState", reflect.TypeOf((*MockScope)(nil).SetCapabilityState), state)
+	return &MockScopeSetCapabilityStateCall{Call: call}
+}
+
+// MockScopeSetCapabilityStateCall wrap *gomock.Call
+type MockScopeSetCapabilityStateCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockScopeSetCapabilityStateCall) Return() *MockScopeSetCapabilityStateCall {
+	c.Call = c.Call.Return()
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockScopeSetCapabilityStateCall) Do(f func(*commonpb.CapabilityState)) *MockScopeSetCapabilityStateCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockScopeSetCapabilityStateCall) DoAndReturn(f func(*commonpb.CapabilityState)) *MockScopeSetCapabilityStateCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // SetClusterPolicy mocks base method.
 func (m *MockScope) SetClusterPolicy(policy *commonpb.ClusterPolicy) {
 	m.ctrl.T.Helper()
@@ -1603,68 +1655,6 @@ func (c *MockScopeVolumesCall) Do(f func() Accessor[domain.VolumeKey, *raftcmdpb
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
 func (c *MockScopeVolumesCall) DoAndReturn(f func() Accessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]) *MockScopeVolumesCall {
-	c.Call = c.Call.DoAndReturn(f)
-	return c
-}
-
-// MockCoverageKey is a mock of CoverageKey interface.
-type MockCoverageKey struct {
-	ctrl     *gomock.Controller
-	recorder *MockCoverageKeyMockRecorder
-	isgomock struct{}
-}
-
-// MockCoverageKeyMockRecorder is the mock recorder for MockCoverageKey.
-type MockCoverageKeyMockRecorder struct {
-	mock *MockCoverageKey
-}
-
-// NewMockCoverageKey creates a new mock instance.
-func NewMockCoverageKey(ctrl *gomock.Controller) *MockCoverageKey {
-	mock := &MockCoverageKey{ctrl: ctrl}
-	mock.recorder = &MockCoverageKeyMockRecorder{mock}
-	return mock
-}
-
-// EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockCoverageKey) EXPECT() *MockCoverageKeyMockRecorder {
-	return m.recorder
-}
-
-// AppendBytes mocks base method.
-func (m *MockCoverageKey) AppendBytes(dst []byte) []byte {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AppendBytes", dst)
-	ret0, _ := ret[0].([]byte)
-	return ret0
-}
-
-// AppendBytes indicates an expected call of AppendBytes.
-func (mr *MockCoverageKeyMockRecorder) AppendBytes(dst any) *MockCoverageKeyAppendBytesCall {
-	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AppendBytes", reflect.TypeOf((*MockCoverageKey)(nil).AppendBytes), dst)
-	return &MockCoverageKeyAppendBytesCall{Call: call}
-}
-
-// MockCoverageKeyAppendBytesCall wrap *gomock.Call
-type MockCoverageKeyAppendBytesCall struct {
-	*gomock.Call
-}
-
-// Return rewrite *gomock.Call.Return
-func (c *MockCoverageKeyAppendBytesCall) Return(arg0 []byte) *MockCoverageKeyAppendBytesCall {
-	c.Call = c.Call.Return(arg0)
-	return c
-}
-
-// Do rewrite *gomock.Call.Do
-func (c *MockCoverageKeyAppendBytesCall) Do(f func([]byte) []byte) *MockCoverageKeyAppendBytesCall {
-	c.Call = c.Call.Do(f)
-	return c
-}
-
-// DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockCoverageKeyAppendBytesCall) DoAndReturn(f func([]byte) []byte) *MockCoverageKeyAppendBytesCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

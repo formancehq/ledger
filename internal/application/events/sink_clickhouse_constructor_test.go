@@ -125,7 +125,7 @@ func TestClickHouseSinkPublishSanitizesDriverError(t *testing.T) {
 		table:  "ledger_events",
 		errors: newSinkErrorSanitizer([]string{"clickhouse://user:warehouse-secret@warehouse.example"}),
 	}
-	err := sink.Publish(t.Context(), []*eventspb.Event{{LogSequence: 42}})
+	err := sink.Publish(t.Context(), testAuditEvents(&eventspb.Event{LogSequence: 42}))
 	require.Error(t, err)
 	require.ErrorIs(t, err, cause)
 	require.Contains(t, err.Error(), "preparing ClickHouse batch")

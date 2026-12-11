@@ -1,5 +1,10 @@
 # Preserve existing ClickHouse account metadata
 
+This procedure applies to historical per-log event tables. RC.7 uses the
+separate audit-envelope table described in the
+[event sink contract](../technical/architecture/subsystems/events-mirror/events.md#analytical-sink-details).
+
+
 The event sink now creates `data.accountMetadata` as
 `Map(String, Map(String, String))`, matching account address → metadata key →
 string value. Existing tables retain their old `Map(String, String)` hint:
@@ -47,7 +52,7 @@ SET output_format_json_quote_64bit_integers = 0;
 SET date_time_input_format = 'best_effort';
 ```
 
-Create a new table using the target binary's `ClickHouseCreateTableDDL`, with a
+Create a new table using the nested analytical schema from the pre-RC.7 release, with a
 fresh destination name such as `ledger_events_nested`. For the default schema,
 use the existing `SHOW CREATE TABLE` output, change the table name and change
 only `accountMetadata Map(String, String)` to
@@ -85,7 +90,7 @@ for unrepresentable values.
 From the repository root, use the pinned Go environment to convert the export:
 
 ```bash
-nix develop --command go -C scripts run ./clickhouse-account-metadata < legacy.jsonl > nested.jsonl
+bash scripts/agent-validation-env --ephemeral nix develop --command go -C scripts run ./clickhouse-account-metadata < legacy.jsonl > nested.jsonl
 ```
 
 Continue only if the command exits successfully. Retain both files for

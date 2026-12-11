@@ -13,8 +13,6 @@ type ledgerStatsJSON struct {
 	ReferenceCount          uint64 `json:"referenceCount"`
 	PostingCount            uint64 `json:"postingCount"`
 	LogCount                uint64 `json:"logCount"`
-	EphemeralEvictedCount   uint64 `json:"ephemeralEvictedCount"`
-	TransientUsedCount      uint64 `json:"transientUsedCount"`
 	RevertCount             uint64 `json:"revertCount"`
 	NumscriptExecutionCount uint64 `json:"numscriptExecutionCount"`
 }
@@ -26,8 +24,6 @@ func toLedgerStatsJSON(stats *commonpb.LedgerStats) *ledgerStatsJSON {
 		ReferenceCount:          stats.GetReferenceCount(),
 		PostingCount:            stats.GetPostingCount(),
 		LogCount:                stats.GetLogCount(),
-		EphemeralEvictedCount:   stats.GetEphemeralEvictedCount(),
-		TransientUsedCount:      stats.GetTransientUsedCount(),
 		RevertCount:             stats.GetRevertCount(),
 		NumscriptExecutionCount: stats.GetNumscriptExecutionCount(),
 	}

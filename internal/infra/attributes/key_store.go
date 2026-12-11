@@ -217,6 +217,7 @@ type DerivedKeyStore[K Key, T any] struct {
 	values    map[K]T
 	deletions map[K]struct{}
 	scratch   []byte // reusable buffer for Get — single-goroutine use only
+
 }
 
 func (s *DerivedKeyStore[K, T]) Put(canonical K, value T) {
@@ -320,6 +321,12 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 // DirtyValues returns the uncommitted local values written during the current batch.
 func (s *DerivedKeyStore[K, T]) DirtyValues() map[K]T {
 	return s.values
+}
+
+// DirtyDeletions returns keys deleted during the current batch. A key written
+// and then deleted appears here only, so callers observe the final write set.
+func (s *DerivedKeyStore[K, T]) DirtyDeletions() map[K]struct{} {
+	return s.deletions
 }
 
 // Parent returns the read-side parent of this overlay. May be a *KeyStore

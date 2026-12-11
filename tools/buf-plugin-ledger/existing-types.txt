@@ -11,8 +11,6 @@ cluster.CompactPrimaryRequest
 cluster.CompactPrimaryResponse
 cluster.CompactSecondaryRequest
 cluster.CompactSecondaryResponse
-cluster.CreateCheckpointRequest
-cluster.CreateCheckpointResponse
 cluster.DiskUsage
 cluster.GetClusterStateRequest
 cluster.GetDiskUsageRequest
@@ -20,8 +18,6 @@ cluster.GetNodeTimeRequest
 cluster.GetQueryCheckpointInfoRequest
 cluster.GetQueryCheckpointScheduleRequest
 cluster.GetQueryCheckpointScheduleResponse
-cluster.IncrementalBackupRequest
-cluster.IncrementalBackupResponse
 cluster.IndexProgress
 cluster.ListQueryCheckpointsRequest
 cluster.ListQueryCheckpointsResponse
@@ -66,7 +62,6 @@ common.AccountTypeHasAccountsDetails
 common.AccountTypeNameTooLongDetails
 common.AccountTypeNotFoundDetails
 common.AccountTypePatternTooLongDetails
-common.AccountTypePersistence
 common.AccountVolume
 common.AddedAccountTypeLog
 common.AddedEventsSinkLog
@@ -378,7 +373,6 @@ common.TransactionReferenceValue
 common.TransactionState
 common.TransactionState.MetadataEntry
 common.TransactionTargetMissingDetails
-common.TransientAccountNonZeroDetails
 common.UUIDConstraint
 common.Uint256
 common.Uint64Constraint
@@ -533,8 +527,6 @@ ledger.TemporalStats
 ledger.UpdatePreparedQueryRequest
 ledger.WALMetrics
 proposal.AppliedProposal
-proposal.AppliedProposal.TransientVolumesEntry
-proposal.TouchedVolumeList
 raft.AddAccountTypeOrder
 raft.AddEventsSinkOrder
 raft.AttributeCoverage
@@ -571,7 +563,6 @@ raft.DropIndexOrder
 raft.EventsSinkUpdate
 raft.ExecutionPlan
 raft.IdempotencyEviction
-raft.IncrementalBackupOrder
 raft.LedgerApplyOrder
 raft.LedgerBoundaries
 raft.LedgerScopedOrder

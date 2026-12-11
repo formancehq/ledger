@@ -17,7 +17,7 @@ the remaining RCs keep the revision shipped with RC.7. Data-preserving RC
 upgrades normally roll. A data-preserving upgrade that crosses a boundary
 listed by the operator follows the stopped procedure in
 [server upgrades](upgrades.md#operator-required-stopped-restart), which lists
-each boundary. If RC.7 discards RC.6 state, follow the
+each boundary. RC.7 requires the
 [fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7).
 The protocol match alone
 does not prove that Raft apply and persisted data remain compatible. See the
@@ -28,17 +28,18 @@ and [server upgrades](upgrades.md) for the required validation.
 
 ### Prerequisites
 
-- Go 1.27+
-- Just (command runner)
-- Optional: Nix with Flakes
+For a prebuilt release, extract `ledger-server` from the archive for your
+platform as described in [installation](cli.md#download-a-prebuilt-binary).
+The server is published for Linux and macOS; Windows archives contain client
+tools only.
+
+For source builds, use the repository's pinned Nix development environment;
+see [contributor setup](../technical/contributing/getting-started.md).
 
 ### Starting a Single Node (Bootstrap)
 
 ```bash
-just run
-
-# or manually
-go run . run \
+ledger-server run \
   --node-id 1 \
   --cluster-id local-dev \
   --bind-addr 127.0.0.1:7777 \
@@ -49,6 +50,12 @@ go run . run \
   --bootstrap
 ```
 
+From a source checkout, the equivalent local development recipe is:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just run
+```
+
 The `--cluster-id` value identifies the cluster and is persisted in the data directory. The `--bootstrap` flag initializes a new single-node cluster. It must be used only on the first node and only on the first start.
 
 ### Command Structure
@@ -56,16 +63,20 @@ The `--cluster-id` value identifies the cluster and is persisted in the data dir
 The CLI uses a subcommand structure:
 
 ```bash
-ledger run [flags]
+ledger-server run [flags]
 ```
 
-Capability activation is automatic, not deployment configuration. For the
-stopped RC.4 to RC.5 upgrade, keep the existing flags. The independent worker
-activates capabilities after all voters and learners commit support evidence.
-Business admission waits from that readiness point until activation commits,
-including after drain release; ordinary configuration updates can still proceed.
-This mechanism does not register any business capability by itself. See
+The RC.4–RC.6 upgrade procedure used an automatic capability activation worker
+after all voters and learners committed support evidence. Business admission
+then waited for activation to commit. This is historical behavior, not an RC.7
+deployment step; see the
 [activation and rollback limits](upgrades.md#configuration-and-capability-state).
+
+Fresh RC.7 clusters apply the current business rules to new orders without
+capability activation or an activation-related admission wait. The capability
+framework remains available for future transitions. Follow the
+[RC.7 fresh-storage cutover](upgrades.md#rc7-incompatible-epoch-exception)
+when moving from an earlier release candidate.
 
 Available flags for `run`:
 - `--node-id`: Numeric node ID for this instance (must be non-zero)
@@ -127,7 +138,7 @@ Explicit zero retains each flag's documented sentinel meaning, including the
 1 MiB default for `--raft-max-size-per-msg=0`. Individual consumers may impose
 smaller limits.
 
-Enabled bloom filters require a finite false-positive rate strictly between
+Enabled experimental application Bloom filters require a finite false-positive rate strictly between
 `0` and `1`. Direct server flags normalize rate `0` to `0.01`; setting expected
 keys to `0` disables that filter and ignores its rate. Invalid enabled rates
 fail startup validation before filter construction. The operator rejects
@@ -178,7 +189,7 @@ operator that ignores suspension is unsafe until the cluster is Running again.
 
 ### Operator Installation
 
-The Ledger operator manages the full lifecycle of Ledger clusters via a `Ledger` custom resource.
+The Ledger operator manages the lifecycle of Ledger clusters through the `Cluster` custom resource.
 
 ```bash
 # The chart installs the CRDs through its ledger-operator-crds dependency
@@ -193,33 +204,21 @@ helm install ledger-operator misc/operator/helm/operator \
 
 ### Creating a Ledger Cluster
 
-Create a `Ledger` custom resource:
+Create a `Cluster` custom resource in the namespace watched by the operator.
+Use the Ledger release tag selected during operator installation. Leave network
+and Raft settings at their defaults unless the deployment needs overrides.
 
 ```yaml
 apiVersion: ledger.formance.com/v1alpha1
-kind: Ledger
+kind: Cluster
 metadata:
   name: my-ledger
   namespace: ledger
 spec:
   replicas: 3  # Must be odd for Raft
-  grpcPeerPort: 8889
   image:
     repository: ghcr.io/formancehq/ledger
     tag: v3.0.0-rc.1
-  bindAddr: "0.0.0.0:7777"
-  grpcPort: 8888
-  httpPort: 9000
-  dataDir: "/data/app"
-  walDir: "/data/raft"
-  raft:
-    maintenanceInterval: "30s"
-    compactionMargin: 1000
-    electionTick: 10
-    heartbeatTick: 1
-    maxSizePerMsg: 1048576
-    maxInflightMsgs: 256
-    tickInterval: "100ms"
 ```
 
 The operator creates and manages all sub-resources: StatefulSet, Services, Ingresses, ServiceAccount, PDB, etc.
@@ -229,7 +228,7 @@ volume can normally start with a PVC or `hostPath`. **RC.7 requires PVCs
 for a fresh operator-managed Cluster.** Without a StatefulSet or a Pod already
 running the requested image, the operator cannot determine whether the
 `hostPath` directories contain earlier state. Follow the
-[RC.7 backup cutover procedure](upgrades.md#rc7-backup-cutover).
+[RC.7 backup cutover procedure](upgrades.md#rc7-incompatible-epoch-exception).
 
 The Cluster CRD rejects switching backends or changing an existing `hostPath.path`,
 including while a drain is active or alongside an image update. The operator
@@ -297,7 +296,7 @@ that value. It remains stable across reconciliations, operator and pod restarts,
 and scaling. An explicitly configured ID is honored. Reusing existing storage
 with a different ID fails the normal persisted-configuration check; set the
 original ID when reattaching data. A new Cluster with fresh storage gets a new
-ID even if its name is reused. Direct `ledger run` still requires `--cluster-id`.
+ID even if its name is reused. Direct `ledger-server run` still requires `--cluster-id`.
 
 ### Main Configuration
 
@@ -1257,7 +1256,7 @@ Before opening the WAL, startup validates the persisted `INSTANCE_ID`. If any du
 
 The server persists critical configuration parameters in Pebble under `ZoneClusterPersistent` at key `{0x08, 0x0C}` (`ZoneClusterPersistent`, `SubGlobPersistedConfig`; see the [storage key definitions](../../internal/storage/dal/store.go)) on first boot and validates them on every subsequent boot. This prevents silent data corruption from accidentally changing critical parameters between restarts.
 
-RC.7 writes `storage-schema-version: 4` on fresh volumes. It refuses the
+RC.7 writes `storage-schema-version: 5` on fresh volumes. It refuses the
 schema 2 and 3 volumes used by earlier RCs, even when a mutable image tag
 such as `latest` hides the binary change or the operator is bypassed. The
 check cannot be overridden with `--unsafe-skip-config-validation`.
@@ -1288,71 +1287,52 @@ the audit key. Its rotation is not an implicit configuration change.
 - **First boot**: No persisted config exists -- current config is saved (no error)
 - **Restore flow**: Validation is skipped in restore mode (`--restore`)
 - **Prior-layout persisted config**: The old `{0x06, 0x0C}` anchor is always rejected; upgrading such a store is not treated as first boot
-- **Schema version mismatch**: Always fatal regardless of `--unsafe-skip-config-validation`, because data corruption is certain
+- **Schema version mismatch**: Always fatal regardless of `--unsafe-skip-config-validation`, because the persisted representation is not supported by this binary
 - **Cluster policy without metadata limits**: The committed policy carries the metadata size ceilings the server enforces on every write path. A leader's reconciler proposes a new policy only when `--cluster-policy-revision` exceeds the applied revision, so a policy committed without the ceilings cannot be repaired at the same revision. The node refuses to start and names the remedy — raise `--cluster-policy-revision`. Zero is never treated as "unlimited". See the [metadata size limits contract](../technical/architecture/subsystems/admission/metadata-limits.md)
 
 #### Override
 
-Use `--unsafe-skip-config-validation` to bypass safety checks for `node-id` and `cluster-id` mismatches and overwrite the persisted config. **Use only for intentional migrations.** Note that `storage-schema-version` mismatches and a cluster policy missing its metadata size limits are never bypassable. See [CLI Reference](./cli.md) for flag documentation.
+Use `--unsafe-skip-config-validation` to bypass safety checks for `node-id` and `cluster-id` mismatches and overwrite the persisted config. Use only within an explicitly validated recovery procedure: the flag does not migrate Raft membership or make existing node data portable to another cluster. For cross-cluster recovery, use [backup and restore](backup-restore.md) with fresh data and WAL paths. Note that `storage-schema-version` mismatches and a cluster policy missing its metadata size limits are never bypassable. See [CLI Reference](./cli.md) for flag documentation.
 
-### Upgrading from pre-#400 clusters
+<a id="upgrading-from-pre-400-clusters"></a>
 
-This refactor changes two things that are not backward-compatible with persisted state from older binaries:
+### Development-era storage formats
 
-- The **attribute hash scheme** moves from seeded XXH3 (`DefaultSeeds`) to unseeded XXH3. Persisted cache U128 keys (zone `0xFF`) and persisted bloom blocks were computed under the old hash, so they no longer match the IDs the new binary computes for the same canonical inputs.
-- The **audit hash chain** moves from an unkeyed hash to one keyed by a value derived from the immutable `cluster-id` (`processing.HashGenerator`). Audit entries written by the old binary become unverifiable under the new scheme.
-
-This change predates `v3.0.0-rc.1`. No migration was provided for clusters from
-that development period. **Their only supported upgrade path was a full data wipe**:
-
-1. Drain the cluster.
-2. Delete the Pebble data directory on every node.
-3. Redeploy with the new binary and restore from your source-of-truth state (e.g. replay logs from a trusted upstream).
-
-Trying to keep existing Pebble data and upgrade in-place is **unsafe**:
-
-- The cache zone `0xFF` produces no correctness issue on its own (zombies miss → fall through to zone `0xF1` keyed by canonical bytes), but stays bloated with unreachable entries until gen0 → gen1 rotation evicts them.
-- Persisted bloom blocks are loaded as-is by `cache_snapshotter.restoreBloomFilters` with no scheme-change detection. Lookups under the new hash produce systematic false negatives → `preload/resolve.go` injects a zero balance for accounts that actually have one → silent corruption replicated via Raft.
-- The audit checker will report `HASH_MISMATCH` on every pre-upgrade entry.
-
-Mixed-binary rolling upgrades are **not supported** across this change. Stop all nodes before deploying the new binary.
+Formats from development builds before `v3.0.0-rc.1` are outside the supported
+persisted-state baseline. Historical hash layouts, storage zones, and protocol
+revisions are not migration instructions for a released cluster. For supported
+release transitions, use the [upgrade guide](upgrades.md), including the explicit
+RC.7 fresh-storage cutover. Never discard an existing cluster's data as an
+implicit startup or upgrade step.
 
 ### Upgrading across an FSM error-identity change
 
-`buildAuditFailurePayload` folds the reason and code derived from a failure's selected `FailureDetails` arm, plus sorted fact keys and values, into the audit hash pre-image. A wording change to a rendered error message does not change the hash. A change to the arm's reason annotation, code, or facts can make two binaries compute different `AuditEntry.Hash` values for the same Raft entry. `HashVersion` identifies the hash algorithm only; it does not identify failure-projection semantics. Before revision 30 the hash also included the diagnostic message and context.
+An FSM failure's reason, code, and stable facts contribute to its audited
+identity. Changing those values can make two binaries compute different audit
+bytes for the same committed entry. Changing only presentation wording does
+not change that identity. The hash algorithm identifier does not version the
+failure semantics.
 
-This is a standing rule rather than a per-change note. Whenever a release changes an FSM-emitted error's identity:
-
-- **Mixed-binary rolling upgrades are not supported across that change.** Restart every node onto the new binary. Note that the Kubernetes operator performs a *rolling* update by default (a pod-template spec-hash annotation drives it), so this constraint has to be applied deliberately — it is not the default behaviour. A failure of the affected class applied while the cluster straddles two builds diverges the audit chain at that index. `ledgerctl check` does not surface that: `Checker.verifyAuditHashChain` recomputes each hash from the entries the replica itself stored, so a chain that diverged from its peers at apply time is still internally consistent and still verifies clean. Detecting the divergence means comparing audit entries across replicas.
-- **No data wipe is required for identity-only changes that preserve the persisted representation**, unlike the pre-#400 upgrade above. Existing entries then stay verifiable byte-for-byte. This guarantee does not apply to revisions 30 or 32, which change the encoded failure and skipped-order fields. For revision 32, drain the cluster, wipe each node's Pebble data, and rebuild from a trusted source using the revision-32 format; a revision-31 backup cannot be restored into revision 32.
-
-Changes in this release line that fall under the rule:
-
-| Change | What shifts in the hash pre-image | Exposure |
-|--------|-----------------------------------|----------|
-| EN-1558 (`e43016439`) | `marshalOrdersForAudit` hashes business-intent bytes instead of the whole order | every order |
-| EN-1536 (`8b24ee535`) | `buildAuditFailure` resolves the outermost `Describable` instead of `errors.As`-unwrapping, and takes `Message` from `d.Error()` — reason, message and context can all shift for a wrapped failure | any wrapped FSM failure |
-| EN-1379 | a preload coverage miss stops being flattened into `ERROR_REASON_STORAGE_OPERATION_FAILED` and surfaces as `ERROR_REASON_COVERAGE_MISS`, with `attribute`, `canonicalHex`, `idHex`, `raftIndex` intact | coverage misses only — themselves admission-contract violations that must never fire (invariant #7), so in a healthy cluster the window is empty |
-
-**Revision 30 required a state replacement for any development cluster with pre-30 data.** It replaced persisted audit failure `message/context`, idempotency failure `message/metadata`, and skipped-order `context` with `reason/code/facts`. The protocol revision changed, but `storage-schema-version` did not reject the old records at startup. A coordinated restart alone could not convert those records or make their old audit hashes verifiable under the new pre-image. Before the first RC, there was no in-place migration: drain and stop every node, discard the old Pebble and Raft state (including pre-30 snapshots), bootstrap a fresh revision-30 cluster, and rebuild business state from a trusted external source through the new binary. Do not restore a pre-30 Ledger backup into it. If the state cannot be rebuilt, keep the pre-30 deployment until a migration path exists. For upgrades from `v3.0.0-rc.1` onward, follow the [release migration requirement](upgrades.md#release-requirement-from-v300-rc1).
-
-Mixed binaries that disagree on the failure-facts schema still require a coordinated restart after the replacement. Revision 30 removes presentation wording from that schema, reducing the changes that can affect future entries in the chain.
+An upgrade must keep voters deterministic while they coexist and preserve the
+ability to replay supported persisted history. A simultaneous restart alone
+does not prove this: retained Raft entries and audited history may still be
+processed by the new binary. Follow the [release upgrade requirements](upgrades.md#release-requirement-from-v300-rc1)
+and document the migration or explicit compatibility boundary for the change.
 
 ### Upgrading across an FSM outcome change
 
-A related but heavier case: a release that makes the FSM *reject* an order it used to accept. For representation-preserving identity changes, the rule above assumes both binaries fail the order and only disagree on how they label the failure. An outcome change breaks that assumption — the two binaries disagree on whether anything happened at all.
+Changing whether an order succeeds can change its logs, projections, and
+sequence allocation. Voters that apply the same entry differently can diverge
+even if they subsequently run the same binary. A rollout must prevent this
+mixed-semantics execution and account for retained-entry and audit replay.
 
-An accepted order writes its rows, returns a log payload, and consumes a global log sequence; a rejected one does none of the three (`processing.RequestProcessor.ProcessOrders` skips the whole block on a nil payload). So for one and the same committed Raft entry inside a mixed-binary window, the old binary appends a log and mutates state while the new binary records only an audit failure. Every later log on the old node then carries a sequence number one higher than on the new node, and the rows the old node wrote exist nowhere else.
-
-- **Mixed-binary rolling upgrades are not supported across that change**, for the reason above and one further one.
-- **A replica that straddled the window cannot be repaired by restarting it onto the new binary.** Its divergence is in the state store and the log stream, not only in the audit hash, so it has to be resynchronised from the leader (`state.Synchronizer.SynchronizeWithLeader` installs a leader checkpoint).
-- **`ledgerctl check` does not detect this.** `Checker.verifyAuditHashChain` recomputes each hash from the entries that replica itself stored; it never re-executes a handler and never compares one replica against another. Both sides of an outcome divergence therefore hold an internally consistent chain and both report clean. A passing `check` is not evidence that no divergence occurred — finding one means comparing log sequences and audit entries across replicas.
-
-Changes in this release line that fall under this rule:
-
-| Change | Outcome that flips | Exposure |
-|--------|--------------------|----------|
-| EN-2045 | `SaveLedgerMetadata`, `DeleteLedgerMetadata`, `SaveNumscript`, the prepared-query create/update/delete and `PromoteLedger` applied to a soft-deleted ledger stop succeeding and become an `ERROR_REASON_LEDGER_DELETED` failure | writes aimed at a tombstoned ledger, which a healthy client does not issue |
+The [store checker](correctness.md) verifies one local snapshot, including audit
+replay and projection comparisons. It does not compare replicas. A passing
+local check is not proof that all nodes applied the same history; use the
+[log-integrity observer](../technical/architecture/subsystems/consensus/log-integrity.md)
+with its documented limits, and investigate any suspected divergence before
+resuming traffic. Use the owning release's recovery procedure rather than
+editing persisted state or assuming a restart repairs it.
 
 ### Numscript library upgrades
 
@@ -1386,35 +1366,29 @@ pushes to `release/v3.0`; a clean cluster restart with reset state was the
 supported boundary for such a change. For data-preserving RC upgrades, a
 replicated semantic version boundary must cover in-flight Raft entries and
 audit replay. A full stop alone leaves those replay requirements in place.
-If RC.7 uses the [fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7),
-stop every source node before starting RC.7 on fresh volumes. That path
-discards the source state and has no source WAL or audit replay requirement.
+For [RC.7](upgrades.md#one-time-compatibility-break-in-rc7), stop every source
+node before starting the new cluster on fresh volumes. The new cluster starts
+without source state and has no source WAL or audit replay requirement.
 
 ### Audit hash keying — threat model
 
-The audit hash chain (`processing.HashGenerator`) is keyed by a value derived from the immutable `cluster-id`. This is **defense in depth against offline grinding from outside the cluster boundary**, not a tamper-evidence guarantee against an attacker with persisted-store access.
+Audit hashes use a key derived from a once-committed random audit secret,
+independent of the operational `cluster-id`. The secret is persisted with the
+history and retained through backup and restore, including restores into a
+cluster with a different ID. It is not part of the public `ClusterConfig`.
 
-What the keying protects against:
-
-- An external actor with public-API access (or read access to canonical inputs like account names, metadata keys, references) cannot grind XXH3 collisions to fabricate audit entries that hash identically to legitimate ones — they would first need to learn the `cluster-id`, which is not exposed on public surfaces.
-
-What the keying does **not** protect against:
-
-- An attacker who has obtained the persisted Pebble store (a leaked backup, a compromised node, a malicious operator) can read the `cluster-id` directly from `PersistedConfig` and recompute the entire chain after modifying orders. The keying buys nothing in that scenario.
-
-If true tamper-evidence is required (e.g., regulated audit log integrity, third-party verification of leaked backups), configure the cluster's `HashAlgorithm` to `BLAKE3` instead of `XXH3`. BLAKE3 is collision-resistant by construction, so an attacker cannot replace orders with crafted inputs that hash to the same value — but the chain itself can still be replayed from any tampered point onward unless the key is moved to an out-of-store trust anchor (HSM, environment variable, external secret). That move is out of scope for this PoC.
+BLAKE3 is the default cryptographic hash. XXH3 is a non-cryptographic option for
+corruption detection and must not be used as evidence of cryptographic tamper
+resistance. Neither option provides an external trust anchor against an
+attacker who can replace both the persisted history and its local key material.
+See the [audit-chain threat model](../technical/architecture/subsystems/checker/audit-chain.md#tampering-model--what-the-chain-detects)
+for the exact guarantees and verification boundary.
 
 ## Scaling
 
 ### Horizontal Scaling
 
-To add nodes to the cluster, update the `replicas` field in the Ledger CR:
-
-```bash
-kubectl patch ledgers.ledger.formance.com my-ledger --type=merge -p '{"spec":{"replicas":5}}'
-```
-
-**Important** : The number of nodes must remain odd to avoid ties during votes.
+See [Scaling](cluster-operations.md#scaling) for how to add nodes to an operator-managed cluster.
 
 ### Vertical Scaling
 
@@ -1476,11 +1450,11 @@ for the failure and recovery contract.
 
 ### Cluster State Verification
 
-```bash
-curl http://localhost:9000/cluster/state
-```
+Use [`ledgerctl cluster status`](cli.md#cluster-status) to inspect Raft membership. Use the [health checks](#health-checks) to monitor availability.
 
 ### Backup
+
+Use the [checkpoint backup procedure](backup-restore.md#backup). An archive of the Raft directory is not a Ledger backup.
 
 #### Backup node affinity
 
@@ -1534,23 +1508,12 @@ S3 and Azure backup objects are not pruned. Budget object storage for
 superseded checkpoints and orphaned uploads. After the RC.7 fresh-storage
 cutover, rollback to a binary without this backup protocol is unsupported;
 a forward fix is required if the new path fails. Manifests without
-`formatVersion: 1` are rejected by
+`formatVersion: 2` are rejected by
 the new reader; use a new destination namespace after the storage break.
-
-#### Raft Data Backup
-
-```bash
-# Kubernetes
-kubectl exec -it ledger-0 -- tar czf /tmp/backup.tar.gz /data/raft
-kubectl cp ledger-0:/tmp/backup.tar.gz ./backup.tar.gz
-```
 
 ### Restoration
 
-1. Stop the cluster
-2. Restore data from backup
-3. Restart the cluster
-4. Verify the state with `/cluster/state`
+Follow the [restore procedure](backup-restore.md#restore), then run the [post-restore integrity checks](backup-restore.md#post-restore-checking).
 
 ## Security
 
@@ -1817,3 +1780,10 @@ To deepen your understanding:
 2. [Consensus Raft](../technical/architecture/subsystems/consensus/raft-consensus.md) - Optimize Raft parameters
 3. [Storage and Persistence](../technical/architecture/subsystems/storage/storage.md) - Configure storage
 4. [Metrics](./monitoring.md) - Available application metrics
+
+## Audit secondary indexes
+
+A new bucket starts without audit secondary indexes. Create each field that
+clients need with `ledgerctl indexes create --type audit:<field>`. A single
+creation applies to the whole bucket. Replicas backfill locally. See the
+[audit index contract](../technical/architecture/subsystems/indexer/audit-indexes.md).

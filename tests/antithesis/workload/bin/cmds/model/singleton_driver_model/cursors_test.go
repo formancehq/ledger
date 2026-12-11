@@ -8,6 +8,7 @@ import (
 	"hegel.dev/go/hegel"
 
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
+	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/generation"
 )
@@ -101,4 +102,28 @@ func TestQueryPageSize_RollsTheSubstitutedShapes(t *testing.T) {
 		require.Positive(t, defaulted, "the server default is never left to the server")
 		require.Positive(t, clamped, "the server maximum is never exceeded")
 	}, hegel.WithTestCases(1), hegel.WithDatabase(""), hegel.WithBackend(hegel.BackendURandom))
+}
+
+func TestCursorLinksLegal(t *testing.T) {
+	t.Parallel()
+
+	tok := func(c pagecursor.Cursor) string { return c.Encode() }
+	back := func(key string) string { return tok(pagecursor.Cursor{Key: key, Back: true}) }
+	fwd := func(key string) string { return tok(pagecursor.Cursor{Key: key}) }
+
+	// Forward pages.
+	require.True(t, cursorLinksLegal("", false, "1", "3", 3, fwd("3"), ""))
+	require.False(t, cursorLinksLegal("", false, "1", "3", 3, fwd("3"), back("1")), "a first page links nowhere back")
+	require.True(t, cursorLinksLegal("5", false, "6", "8", 3, "", back("6")))
+	require.False(t, cursorLinksLegal("5", false, "6", "8", 3, "", back("8")), "back past the first row, not the last")
+	require.True(t, cursorLinksLegal("5", false, "", "", 0, "", back("")))
+	require.False(t, cursorLinksLegal("5", false, "", "", 0, "", ""))
+
+	// Back pages.
+	require.True(t, cursorLinksLegal("5", true, "2", "4", 3, fwd("4"), back("2")))
+	require.True(t, cursorLinksLegal("5", true, "2", "4", 3, fwd("4"), ""))
+	require.False(t, cursorLinksLegal("5", true, "2", "4", 3, fwd("2"), ""), "forward past the last row")
+	require.True(t, cursorLinksLegal("5", true, "", "", 0, fwd(""), ""))
+	require.False(t, cursorLinksLegal("5", true, "", "", 0, fwd(""), back("")), "an empty page links nowhere back")
+	require.True(t, cursorLinksLegal("", true, "7", "9", 3, "", back("7")), "the last page links nowhere forward")
 }

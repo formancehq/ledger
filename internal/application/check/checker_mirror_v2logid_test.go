@@ -176,11 +176,6 @@ func TestCompareMirrorV2LogID_AbsentRowFlagged(t *testing.T) {
 	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH, got[0].GetErrorType())
 }
 
-// TestCompareMirrorV2LogID_DeletedMirrorLedgerNotFlagged pins that a LEGITIMATELY
-// DELETED mirror ledger — audited ingests (max > 0), a DeleteLedger log in the
-// verified range, and its boundary row removed by WriteSet.Absorb — is NOT
-// flagged. Without the deleted-ledger exclusion the absent-row branch would
-// false-positive on a healthy deletion (NumaryBot checker.go:979).
 func TestCompareMirrorV2LogID_DeletedMirrorLedgerNotFlagged(t *testing.T) {
 	t.Parallel()
 

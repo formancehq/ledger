@@ -65,7 +65,7 @@ func recoveredAuditKeyMachine(t *testing.T, store *dal.Store) *state.Machine {
 	registry := state.NewStateRegistry(c, attributes.New())
 	m, err := state.NewMachine(logging.Testing(), registry, state.NewCacheSnapshotter(logging.Testing(), registry, nil), store,
 		dal.NewSentinelFactory(store, false), meter, keystore.NewKeyStore(), state.NewSharedState(),
-		creationTestNotifier{}, nil, "", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+		creationTestNotifier{}, nil, "", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 	require.NoError(t, err)
 	require.NoError(t, state.NewRecovery(m, store).RecoverState())
 
@@ -95,7 +95,10 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 	require.NoError(t, sourceStore.Flush())
 	_, err = RunBackup(ctx, logging.Testing(), sourceStore, storage, "cluster-a", "audit-key-full-a")
 	require.NoError(t, err)
-	applySigningEntry(t, source, sourceStore, 2, signingRegisterOrder("after", make([]byte, 32), ""))
+	applySigningEntry(t, source, sourceStore, 2,
+		signingRegisterOrder("after", make([]byte, 32), ""),
+		signingRegisterOrder("after-also", make([]byte, 32), ""),
+	)
 	require.NoError(t, sourceStore.Flush())
 	second, err := RunBackup(ctx, logging.Testing(), sourceStore, storage, "cluster-a", "audit-key-second-a")
 	require.NoError(t, err)
@@ -104,9 +107,38 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 	require.NoError(t, err)
 
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
+	postMutation, err := query.ReadAuditEntry(ctx, restored, 2)
+	require.NoError(t, err)
+	restoredHandle, err := restored.NewReadHandle()
+	require.NoError(t, err)
+	auditLogs := query.NewAuditLogReader(restoredHandle)
+	logs, err := auditLogs.Read(ctx, postMutation)
+	require.NoError(t, auditLogs.Close())
+	require.NoError(t, err)
+	require.Len(t, logs, 2)
+	sourceHandle, err := sourceStore.NewReadHandle()
+	require.NoError(t, err)
+	for _, log := range logs {
+		sourceLog, err := query.ReadLogBySequence(ctx, sourceHandle, log.GetSequence())
+		require.NoError(t, err)
+		require.True(t, sourceLog.EqualVT(log), "the second backup restores every committed log")
+		logKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
+		stored, err := dal.ReadProto[*commonpb.Log](restoredHandle, logKey)
+		require.NoError(t, err)
+		require.NotNil(t, stored)
+		require.Zero(t, stored.GetSequence())
+		require.True(t, log.WithoutSequence().EqualVT(stored))
+		resolvedLog, err := query.ReadLogBySequence(ctx, restoredHandle, log.GetSequence())
+		require.NoError(t, err)
+		require.True(t, resolvedLog.EqualVT(log))
+	}
+	require.NoError(t, sourceHandle.Close())
+	require.NoError(t, restoredHandle.Close())
+	require.Equal(t, logs[0].GetSequence(), postMutation.GetSuccess().GetMinLogSequence())
+	require.Equal(t, logs[1].GetSequence(), postMutation.GetSuccess().GetMaxLogSequence())
 	for seq := uint64(1); seq <= 2; seq++ {
 		for _, sub := range []byte{dal.SubHistoryAudit, dal.SubHistoryAuditItem} {
-			key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(seq).Build()
+			key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, sub).PutUint64(seq).Build()
 			if sub == dal.SubHistoryAuditItem {
 				key = append(key, 0, 0, 0, 0)
 			}
@@ -118,9 +150,11 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 		}
 	}
 	require.NoError(t, attributes.PrepareForBackup(restored))
-	config := &commonpb.PersistedConfig{NodeId: 1, ClusterId: "cluster-b", StorageSchemaVersion: 2}
+	config := &commonpb.PersistedConfig{NodeId: 1, ClusterId: "cluster-b", StorageSchemaVersion: dal.CurrentStorageSchemaVersion}
 	batch := restored.OpenWriteSession()
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, config))
+	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{}))
+	require.NoError(t, state.SaveCapabilityState(batch, &commonpb.CapabilityState{}))
 	require.NoError(t, batch.Commit())
 	keyB, err := query.ReadAuditKey(restored)
 	require.NoError(t, err)

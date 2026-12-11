@@ -27,14 +27,21 @@ func newTestStore(t testing.TB) *usagestore.Store {
 
 // BenchmarkStoreFlushCadence compares the L0/compaction work created by
 // flushing every simulated second with the production 30-second cadence. Each
-// operation models five minutes at 100 active ledgers, updating all seven
+// operation models five minutes at 100 active ledgers, updating all five
 // counters and the progress cursor once per second.
 func BenchmarkStoreFlushCadence(b *testing.B) {
 	const (
 		simulatedSeconds = 5 * 60
 		ledgerCount      = 100
-		counterCount     = 7
 	)
+
+	counters := []byte{
+		usagestore.CounterPosting,
+		usagestore.CounterRevert,
+		usagestore.CounterNumscriptExecution,
+		usagestore.CounterReference,
+		usagestore.CounterVolume,
+	}
 
 	for _, flushEvery := range []int{1, 30} {
 		b.Run(fmt.Sprintf("flush_every_%02ds", flushEvery), func(b *testing.B) {
@@ -47,8 +54,8 @@ func BenchmarkStoreFlushCadence(b *testing.B) {
 					batch := s.NewBatch()
 					for ledgerIndex := range ledgerCount {
 						ledger := fmt.Sprintf("ledger-%03d", ledgerIndex)
-						for counterID := 1; counterID <= counterCount; counterID++ {
-							require.NoError(b, s.PutCounter(batch, ledger, byte(counterID), uint64(iteration*simulatedSeconds+second)))
+						for _, counterID := range counters {
+							require.NoError(b, s.PutCounter(batch, ledger, counterID, uint64(iteration*simulatedSeconds+second)))
 						}
 					}
 					require.NoError(b, s.WriteProgress(batch, uint64(iteration*simulatedSeconds+second)))

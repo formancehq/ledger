@@ -115,7 +115,7 @@ wait_statefulset() {
 }
 pvc_ids() {
   k get pvc -o json | jq -r --arg name "$statefulset" \
-    '.items[] | select(.metadata.name | contains($name)) | .metadata.name + " " + .metadata.uid' | sort
+    '.items[] | select(.metadata.name | test("^(wal|data)-" + $name + "-[0-9]+$")) | .metadata.name + " " + .metadata.uid' | sort
 }
 record_raft() {
   local phase="$1" ordinal
@@ -306,7 +306,8 @@ done
 }
 
 patch="$(jq -n --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" \
-  '{spec:{image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}')"
+  '{spec:{image:{repository:$repository,tag:$tag,pullPolicy:"Never"},
+     experimental:["storeCheck"]}}')"
 k patch cluster "$cluster" --type=merge -p "$patch"
 echo "requested operator rollout $source_image -> $target_image"
 

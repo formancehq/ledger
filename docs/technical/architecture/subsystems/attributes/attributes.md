@@ -5,7 +5,7 @@
 Attributes are key-value pairs that track the state of the ledger system. All attributes use a unified storage and caching model based on **generation-based caching** and **preloading** to ensure deterministic FSM execution across all Raft nodes.
 
 All attributes share:
-- **U128 hash-based keys** for efficient storage and lookup
+- **U128 hash-based cache keys** with canonical keys for primary-store lookup
 - **Tag-based collision detection** (64-bit secondary hash)
 - **Generation cache** (gen0/gen1) for fast access
 - **AttributeLoader** for coordinated concurrent loads
@@ -19,21 +19,21 @@ See [Deterministic FSM](../fsm/deterministic-fsm.md) for details on the caching 
 
 | Attribute | Key | Value | Scope | Behavior |
 |-----------|-----|-------|-------|----------|
-| **Volumes** | ledgerID/account/asset | `VolumePair` (Input + Output) | Per-ledger | Last-write-wins (absolute values) |
-| **Account Metadata** | ledgerID/account/key | `MetadataValue` | Per-ledger | Last-write-wins |
-| **Ledger Metadata** | ledgerID/key | `MetadataValue` | Per-ledger | Last-write-wins |
-| **Reversions** | ledgerID + txID | `bit` | Per-ledger | In-memory bitset, persisted per-word in Pebble zone `0x03` |
-| **Transaction References** | ledgerID/reference | `uint64` (txID) | Per-ledger | Immutable once set |
+| **Volumes** | ledger name/account/asset/color | `VolumePair` (Input + Output) | Per-ledger | Last-write-wins (absolute values) |
+| **Account Metadata** | ledger name/account/key | `MetadataValue` | Per-ledger | Last-write-wins |
+| **Ledger Metadata** | ledger name/key | `MetadataValue` | Per-ledger | Last-write-wins |
+| **Reversions** | ledger name + txID | `bit` | Per-ledger | In-memory bitset, persisted per-word in Pebble zone `0x03` |
+| **Transaction References** | ledger name/reference | `uint64` (txID) | Per-ledger | Immutable once set |
 | **Ledgers** | ledger name | `LedgerInfo` | System-wide | Last-write-wins |
 | **Boundaries** | ledger name | `LedgerBoundaries` | Per-ledger | Last-write-wins |
 
 ## Volumes (Input/Output)
 
-Track funds flow for each account and asset combination. Volumes are always preloaded with absolute Known values (both sources and destinations) before processing.
+Track funds flow for each `(account, asset, color)` combination. Volumes are always preloaded with absolute Known values (both sources and destinations) before processing.
 
 | Property | Description |
 |----------|-------------|
-| **Key** | `VolumeKey` = ledger ID (uint32) + account address + asset |
+| **Key** | `VolumeKey` = fixed-width ledger name + account address + color + asset |
 | **Value** | `VolumePair` (Input + Output as Uint256) |
 | **Computation** | Last-write-wins (latest absolute value) |
 | **Balance** | `Input - Output` |
@@ -57,8 +57,8 @@ Key-value metadata attached to accounts.
 
 | Property | Description |
 |----------|-------------|
-| **Key** | `MetadataKey` = ledger ID (uint32) + account address + metadata key |
-| **Value** | `MetadataValue` (string) |
+| **Key** | `MetadataKey` = fixed-width ledger name + account address + metadata key |
+| **Value** | typed scalar `MetadataValue` |
 | **Computation** | Last-write-wins |
 
 **Example:**
@@ -78,8 +78,8 @@ Key-value metadata attached to ledgers.
 
 | Property | Description |
 |----------|-------------|
-| **Key** | `LedgerMetadataKey` = ledger ID (uint32) + metadata key |
-| **Value** | `MetadataValue` (string) |
+| **Key** | `LedgerMetadataKey` = fixed-width ledger name + metadata key |
+| **Value** | typed scalar `MetadataValue` |
 | **Computation** | Last-write-wins |
 
 **Example:**
@@ -96,12 +96,12 @@ Value: "production"
 
 Track whether a transaction has been reverted using an **in-memory bitset** (`ReversionBitset`).
 
-Unlike other attributes, reversions are **not** stored as Pebble attributes under zone `0x01`. Instead, each ledger maintains a `[]uint64` bitset where bit N indicates whether transaction N has been reverted. Reversion words are persisted to Pebble under zone `0x03` (Per-Ledger) with key format `[0x03][0x01][ledgerName padded 64B][wordIndex BE 8 bytes]` via the `SaveReversionWord` function in `internal/infra/state/batch.go`.
+Unlike other attributes, reversions are **not** stored as Pebble attributes under zone `0x01`. Instead, each ledger maintains a `[]uint64` bitset where bit N indicates whether transaction N has been reverted. Reversion words are persisted to Pebble under zone `0x03` (Per-Ledger) with key format `[0x09][bucketID BE8][0x03][0x01][ledgerName padded 64B][wordIndex BE 8 bytes]` via the `SaveReversionWord` function in `internal/infra/state/batch.go`.
 
 | Property | Description |
 |----------|-------------|
 | **In-memory** | `map[string]*bitset.Bitset` -- one bitset per ledger, keyed by ledger name (from `internal/pkg/bitset/bitset.go`) |
-| **Pebble persistence** | Per-word in zone `0x03` (`ZonePerLedger` + `SubPLReversions`), key: `[0x03][0x01][ledgerName padded 64B][wordIndex BE 8]`, value: `[uint64 LE 8]` |
+| **Pebble persistence** | Per-word in zone `0x03` (`BucketZonePerLedger` + `SubPLReversions`), key: `[0x09][bucketID BE8][0x03][0x01][ledgerName padded 64B][wordIndex BE 8]`, value: `[uint64 LE 8]` |
 | **Lookup** | O(1) -- `words[txID/64] & (1 << (txID%64))` |
 | **Memory** | 1 bit per transaction (vs ~82 bytes per entry with the old KeyStore approach) |
 | **Restore** | Reconstructed from Pebble via `ReadReversions` (`internal/query/reversions.go`) on startup or snapshot restore |
@@ -129,7 +129,7 @@ Map unique references to transaction IDs within a ledger.
 
 | Property | Description |
 |----------|-------------|
-| **Key** | `TransactionReferenceKey` = ledger ID + reference string |
+| **Key** | `TransactionReferenceKey` = fixed-width ledger name + reference string |
 | **Value** | `uint64` (transaction ID) |
 | **Computation** | Immutable (first value wins) |
 | **Scope** | Per-ledger |
@@ -172,15 +172,16 @@ Track per-ledger boundaries (next log ID, next transaction ID).
 
 ### Key Structure
 
-All attributes use a unified key format in PebbleDB:
+All attributes use a unified key format in PebbleDB. RC.7 uses bucket ID zero for `default`.
 
-```
-[ZoneAttributes][attrType][canonical key bytes]
+```text
+[0x09][bucketID BE8][BucketZoneAttributes][attrType][canonical key bytes]
 ```
 
 | Component | Size | Description |
 |-----------|------|-------------|
-| `ZoneAttributes` | 1 byte | Zone prefix (`0x01`) for all attributes |
+| Bucket envelope | 9 bytes | `0x09` followed by the 8-byte big-endian bucket ID |
+| `BucketZoneAttributes` | 1 byte | Zone prefix (`0x01`) for all attributes |
 | `attrType` | 1 byte | Identifies attribute type (see table below) |
 | `canonical key bytes` | variable | Domain-specific key (e.g., ledger + account + asset for volumes) |
 
@@ -188,7 +189,7 @@ Each canonical key has exactly one Pebble entry, overwritten in place via `Set`.
 
 ### Attribute Sub-Prefixes
 
-All attributes are stored under the `ZoneAttributes` (`0x01`) zone. Each attribute type uses a sequential sub-prefix byte:
+All attributes are stored under the `BucketZoneAttributes` (`0x01`) zone. Each attribute type uses a sequential sub-prefix byte:
 
 | Attribute | Sub-Prefix | Hex |
 |-----------|------------|-----|
@@ -203,8 +204,10 @@ All attributes are stored under the `ZoneAttributes` (`0x01`) zone. Each attribu
 | Numscript Versions | `SubAttrNumscriptVersion` | `0x09` |
 | Numscript Contents | `SubAttrNumscriptContent` | `0x0A` |
 | Prepared Queries | `SubAttrPreparedQuery` | `0x0B` |
+| Index registry | `SubAttrIndex` | `0x0C` |
+| Account incarnations | `SubAttrAccountIncarnation` | `0x0D` |
 
-> **Note:** Reversions are stored in-memory as a `bitset.Bitset` and are **not** stored as Pebble attributes in zone `0x01`. They are persisted per-word in zone `0x03` (`ZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble on startup via `ReadReversions`. Idempotency keys have their own dedicated zone (`0x05`), not stored as attributes.
+> **Note:** Reversions are stored in-memory as a `bitset.Bitset` and are **not** stored as Pebble attributes in zone `0x01`. They are persisted per-word in zone `0x03` (`BucketZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble on startup via `ReadReversions`. Idempotency keys have their own dedicated zone (`0x05`), not stored as attributes.
 
 ### Value Reads
 
@@ -212,7 +215,7 @@ Each canonical key has at most one Pebble entry. Reading a value is a simple poi
 
 ## Listing Attribute Keys
 
-The `List` method iterates over actual attribute entries in PebbleDB (prefix scan) and extracts unique canonical keys by stripping the 2-byte prefix (`[ZoneAttributes][attrType]`) from each Pebble key.
+The `List` method iterates over actual attribute entries in PebbleDB (prefix scan) and extracts unique canonical keys by removing the 11-byte header from each Pebble key. The header includes the bucket envelope, the attribute zone, and the attribute type.
 
 This enables:
 - Listing all accounts with volumes

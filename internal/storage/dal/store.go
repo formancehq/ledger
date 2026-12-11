@@ -1,6 +1,7 @@
 package dal
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -35,7 +36,7 @@ const (
 	liveDir = "live"
 	// liveStagingDir is where RestoreCheckpoint builds the new database
 	// before publishing it. Hard-link, pebble.Open, persisted-config
-	// rewrite, flush, and re-checkpoint all happen inside `live.staging/`.
+	// rewrite, and flush all happen inside `live.staging/`.
 	// Only once every post-open step succeeds do we `rename(live.staging,
 	// live)` — that rename is the single atomic commit point of the
 	// restore. Until it happens, `live/` does not exist, so a crash
@@ -52,47 +53,67 @@ const (
 	liveDiscardDir          = "live.discard"
 	checkpointsDir          = "checkpoints"
 	temporaryCheckpointsDir = "tmp"
-	// incomingCheckpointDir sits at the dataDir top level (sibling of
-	// checkpointsDir) so that checkpointsDir contains only numbered
-	// checkpoint dirs. Same filesystem → ActivateIncomingRestore's
-	// Rename(incoming, checkpoints/<id>) stays atomic.
+	// incomingCheckpointDir holds only the current follower transfer.
 	incomingCheckpointDir = "incoming-checkpoint"
 )
 
-// ScanLatestCheckpointID scans the checkpoints directory and returns the highest
-// numeric checkpoint ID found and whether any checkpoint exists.
-func ScanLatestCheckpointID(dataDir string) (latestID uint64, found bool, err error) {
-	dir := filepath.Join(dataDir, checkpointsDir)
-
-	entries, err := os.ReadDir(dir)
+// RestoreSeedExists reports whether restore finalization placed checkpoints/0.
+func RestoreSeedExists(dataDir string) (bool, error) {
+	entries, err := os.ReadDir(filepath.Join(dataDir, checkpointsDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return 0, false, nil
-		}
-
-		return 0, false, fmt.Errorf("reading checkpoints directory: %w", err)
+		return false, fmt.Errorf("reading checkpoints directory: %w", err)
 	}
 
+	var found bool
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-
-		id, err := strconv.ParseUint(entry.Name(), 10, 64)
-		if err != nil {
-			// Defensive: no producer writes non-numeric children to
-			// checkpointsDir, but tolerate foreign artifacts (.DS_Store,
-			// editor scratch files) instead of failing boot.
-			continue
-		}
-
-		if !found || id > latestID {
-			latestID = id
+		if entry.Name() == "0" {
+			if !entry.IsDir() {
+				return false, errors.New("restore seed checkpoints/0 is not a directory")
+			}
 			found = true
+
+			continue
+		}
+		if _, err := strconv.ParseUint(entry.Name(), 10, 64); err == nil {
+			return false, fmt.Errorf("unexpected checkpoints already exist in %s", dataDir)
 		}
 	}
 
-	return latestID, found, nil
+	return found, nil
+}
+
+// RemoveRestoreSeed releases the staging image after live and its Raft boundary
+// are durable. A previously removed seed is valid on a retry.
+func (s *Store) RemoveRestoreSeed() error {
+	root, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return fmt.Errorf("opening data directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := root.RemoveAll(filepath.Join(checkpointsDir, "0")); err != nil {
+		return fmt.Errorf("removing checkpoints/0: %w", err)
+	}
+
+	checkpoints, err := root.Open(checkpointsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("opening checkpoints directory: %w", err)
+	}
+	defer func() { _ = checkpoints.Close() }()
+
+	if runtime.GOOS != "windows" {
+		if err := checkpoints.Sync(); err != nil {
+			return fmt.Errorf("syncing checkpoints directory: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // PendingRestoreCheckpoint reports whether normal startup would seed the live
@@ -107,9 +128,7 @@ func PendingRestoreCheckpoint(dataDir string) (bool, error) {
 		}
 	}
 
-	id, found, err := ScanLatestCheckpointID(dataDir)
-
-	return found && id == 0, err
+	return RestoreSeedExists(dataDir)
 }
 
 // ValidateFreshRestoreTarget reports whether dataDir is safe to restore into,
@@ -135,17 +154,13 @@ func ValidateFreshRestoreTarget(dataDir string) error {
 		}
 	}
 
-	latestID, hasCheckpoint, err := ScanLatestCheckpointID(dataDir)
+	hasCheckpoint, err := RestoreSeedExists(dataDir)
 	if err != nil {
 		return fmt.Errorf("scanning data directory: %w", err)
 	}
 
 	if !hasCheckpoint {
 		return nil
-	}
-
-	if latestID != 0 {
-		return fmt.Errorf("restore requires a fresh data directory: checkpoints already exist in %s", dataDir)
 	}
 
 	if err := os.RemoveAll(filepath.Join(dataDir, checkpointsDir)); err != nil {
@@ -160,14 +175,11 @@ func ValidateFreshRestoreTarget(dataDir string) error {
 type Store struct {
 	dbMu              sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
 	incarnationMu     sync.Mutex   // serializes first creation of the local SST namespace ID
-	snapshotMu        sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
+	incomingRestoreMu sync.Mutex   // owns incoming-checkpoint through transfer and installation
 	db                *pebble.DB
 	opts              *pebble.Options
 	logger            logging.Logger
 	dataDir           string
-	currentCheckPoint uint64
-	oldestCheckpoint  uint64
-	maxCheckpoints    int
 	stallState        *WriteStallState
 	iopsCounters      *IOPSCounters
 	sstPrehasher      *sstPrehasher
@@ -209,190 +221,8 @@ func (s *Store) IsWriteStalled() bool {
 	return s.stallState.IsStalled()
 }
 
-// Key prefixes for Pebble storage. Every key starts with a 2-byte prefix:
-// [zone_byte][sub_prefix_byte][...payload...].
-//
-// Zone bytes (first byte of every key):
-//
-//	0x01  Attributes   — derived data (volumes, metadata, transactions, ...).
-//	0x02  Cache        — in-memory cache snapshot persisted before checkpoints.
-//	0x03  Per-ledger   — per-ledger config/state (prepared queries, reversions, mirror).
-//	0x04  History            — permanent history (logs, audit entries/items, applied proposals).
-//	0x05  Idempotency        — TTL-managed idempotency keys (evicted by Raft command).
-//	0x06  Global             — state retained across a cross-cluster restore.
-//	0x07  ClusterTransient   — FSM-tracked state that has no meaning after restore (backup jobs, future ephemeral state).
-//	0x08  ClusterPersistent  — durable node/cluster-local state, discarded on cross-cluster restore.
-//	0x09..0xFF                — reserved for future zones.
-
-// Zone bytes — first byte of every Pebble key.
-const (
-	ZoneAttributes  byte = 0x01
-	ZoneCache       byte = 0x02
-	ZonePerLedger   byte = 0x03
-	ZoneHistory     byte = 0x04
-	ZoneIdempotency byte = 0x05
-	ZoneGlobal      byte = 0x06
-	// ZoneClusterTransient holds FSM state that is meaningful only inside
-	// the current cluster's process lifetime. Survives snapshot/restore
-	// WITHIN the same cluster (so a follower catching up via
-	// InstallSnapshot rebuilds the right in-memory view), but is wiped at
-	// FinalizeRestore on the receiving cluster — otherwise a backup taken
-	// while a job was RUNNING would carry that entry into the restored
-	// cluster, locking the destination forever.
-	//
-	// New writers in this zone must accept that their data does not
-	// survive a cross-cluster restore. Everything operator-facing
-	// (cluster config, signing keys, …) stays in
-	// ZoneGlobal.
-	ZoneClusterTransient byte = 0x07
-	// ZoneClusterPersistent survives ordinary restarts and in-cluster snapshot
-	// installation, but is discarded as a whole on cross-cluster restore.
-	ZoneClusterPersistent byte = 0x08
-)
-
-// Attribute sub-prefixes (zone 0x01), ordered by hot-path write frequency.
-const (
-	SubAttrVolume           byte = 0x01
-	SubAttrMetadata         byte = 0x02
-	SubAttrTransaction      byte = 0x03
-	SubAttrLedger           byte = 0x04
-	SubAttrBoundary         byte = 0x05
-	SubAttrReference        byte = 0x06
-	SubAttrLedgerMetadata   byte = 0x07
-	SubAttrSinkConfig       byte = 0x08
-	SubAttrNumscriptVersion byte = 0x09
-	SubAttrNumscriptContent byte = 0x0A
-	SubAttrPreparedQuery    byte = 0x0B
-	SubAttrIndex            byte = 0x0C
-)
-
-// Cache sub-prefixes (zone 0x02).
-// Attribute entries reuse SubAttr* codes: [ZoneCache][gen][SubAttr*][U128].
-const (
-	SubCacheGenMeta byte = 0x00 // [ZoneCache][gen][SubCacheGenMeta] → CacheGenerationMeta
-	SubCacheMeta    byte = 0xFF // [ZoneCache][SubCacheMeta] → CacheSnapshotMeta (global)
-)
-
-// Per-ledger sub-prefixes (zone 0x03).
-const (
-	SubPLReversions       byte = 0x01
-	SubPLPreparedQuery    byte = 0x02
-	SubPLMirrorSourceHead byte = 0x03
-	SubPLMirrorStatus     byte = 0x04
-)
-
-// History sub-prefixes (zone 0x04).
-const (
-	SubHistoryLog             byte = 0x01
-	SubHistoryAudit           byte = 0x02
-	SubHistoryAuditItem       byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
-	SubHistoryAppliedProposal byte = 0x04 // [ZoneHistory][SubHistoryAppliedProposal][applied_proposal_seq BE 8] → AppliedProposal
-)
-
-// Idempotency sub-prefixes (zone 0x05).
-const (
-	SubIdempKeys    byte = 0x01
-	SubIdempTimeIdx byte = 0x02
-)
-
-// Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
-// retained; the zone byte determines their restore lifetime.
-// CurrentStorageSchemaVersion fences the signing-key row, audit hash, and
-// removed incremental backup Raft order from earlier RC volumes.
-const CurrentStorageSchemaVersion uint32 = 4
-
-const (
-	SubGlobLastAppliedIndex     byte = 0x01
-	SubGlobLastAppliedTimestamp byte = 0x02
-	SubGlobLedgerInfo           byte = 0x03
-	// SubGlobSigningKey stores one length-framed algorithm, public key and parent.
-	SubGlobSigningKey            byte = 0x04
-	SubGlobSigningConfig         byte = 0x05
-	SubGlobSinkCursor            byte = 0x06
-	SubGlobEventsConfig          byte = 0x07
-	SubGlobSinkStatus            byte = 0x08
-	SubGlobMaintenanceMode       byte = 0x09
-	SubGlobQueryCheckpoint       byte = 0x0A
-	SubGlobNextQueryCheckpointID byte = 0x0B
-	// SubGlobPersistedConfig is the boot-validation anchor in
-	// ZoneClusterPersistent. Boot explicitly detects the old ZoneGlobal anchor
-	// and rejects old schema stores before interpreting other keys.
-	SubGlobPersistedConfig         byte = 0x0C
-	SubGlobQueryCheckpointSchedule byte = 0x0D
-	SubGlobClusterConfig           byte = 0x0E
-	SubGlobBloom                   byte = 0x0F
-	SubGlobNextLedgerID            byte = 0x10
-	// SubGlobPeers stores Raft cluster membership (one entry per voter or
-	// learner): [ZoneClusterPersistent][SubGlobPeers][node_id BE 8] → raftcmdpb.PeerAddress.
-	// Mutations are driven by the Raft ConfChange apply path; the node
-	// reloads from this prefix at boot so the bootstrap voter and every
-	// other peer survive restarts without relying on the WAL snapshot
-	// payload (EN-1413).
-	SubGlobPeers byte = 0x11
-	// SubGlobRemovedMembers stores the removed-member registry (EN-1045):
-	// [ZoneClusterPersistent][SubGlobRemovedMembers][node_id BE 8][instance_id 16] →
-	// raftcmdpb.RemovedMemberEntry. Written atomically with the peer row
-	// delete on ConfChangeRemoveNode (consensus and force paths), read by
-	// JoinAsLearner admission and checkAndPromoteLearners to prevent a
-	// still-alive removed pod from rejoining and being auto-promoted. See
-	// docs/technical/architecture/subsystems/consensus/removed-member-registry.md.
-	SubGlobRemovedMembers byte = 0x12
-	// SubGlobClusterPolicy keeps flag-derived configuration at its original key.
-	// Schema-3 startup extracts embedded capabilities to SubGlobCapabilityState.
-	SubGlobClusterPolicy byte = 0x13
-	// SubGlobLastIdempotencyEvictionCutoff stores the monotonic high-water scan
-	// horizon of every applied IdempotencyEviction: [ZoneGlobal][…] → uint64 BE
-	// (wall-clock microseconds — the leader's eviction cutoff, not an HLC
-	// timestamp). It marks how far the leader has scanned, not a frontier below
-	// which every outcome is evicted (a tick's scan is batch-bounded). The preload
-	// re-injection gate reads it — not the wall-clock-lagging HLC — as a skip hint;
-	// correctness rests on the in-memory map, not on this cutoff being exact.
-	SubGlobLastIdempotencyEvictionCutoff byte = 0x14
-	// SubGlobAuditKey is the once-initialized Raft-replicated secret used to
-	// authenticate audit history. It is part of checkpoints, unlike the
-	// operational cluster identity removed during restore preparation.
-	SubGlobAuditKey byte = 0x15
-	// SubGlobBloomProjectionSeal proves that persisted Bloom blocks were built
-	// from a complete scan. It lives outside SubGlobBloom so the prior binary's
-	// block reader ignores it during rollback.
-	SubGlobBloomProjectionSeal byte = 0x16
-	// SubGlobMembershipFormat stores the format revision for the persisted
-	// cluster membership directory.
-	SubGlobMembershipFormat byte = 0x17
-	SubGlobCapabilityState  byte = 0x18
-	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
-	// an unlogged force removal mutates Raft membership.
-	SubGlobForceRemoveIntent byte = 0x19
-)
-
-// ClusterTransient sub-prefixes (zone 0x07).
-const (
-	// SubTransientBackupJob holds active backup jobs keyed by
-	// destination_key. The destination_key is canonicalised so two
-	// requests targeting byte-equal destinations land on the same slot
-	// (mutual exclusion).
-	// [ZoneClusterTransient][SubTransientBackupJob][destination_key] → BackupJob proto.
-	SubTransientBackupJob byte = 0x01
-	// SubTransientBackupJobHistory keeps terminal backup records
-	// (Complete / Fail). Sorted by completion applied-index so callers
-	// can read the most recent N entries in O(1) seek; the destination
-	// key suffix breaks ties when two jobs terminate at the same applied
-	// index.
-	// [ZoneClusterTransient][SubTransientBackupJobHistory][completed_at_index BE 8][destination_key] → BackupJob proto.
-	SubTransientBackupJobHistory byte = 0x02
-	// SubTransientDrainState is the first Raft-ordered shutdown barrier.
-	// It survives in-cluster recovery/snapshot sync and is cleared when a
-	// backup is restored into a different cluster.
-	SubTransientDrainState byte = 0x03
-	// Published checkpoint metadata is technical cluster state. It is removed
-	// by cross-cluster restore, unlike the checkpoint's business data.
-	SubTransientBackupPublishedDestination byte = 0x04
-	// 0x05 was used for the duplicate per-node backup publication record.
-)
-
 // ---------------------------------------------------------------------------
-// Legacy constants — kept as aliases for backward compatibility in call sites.
-// New code should use Zone* / SubAttr* / SubCache* directly.
+// Canonical key encoding constants.
 // ---------------------------------------------------------------------------
 
 // Canonical key separators used inside attribute canonical keys
@@ -444,18 +274,6 @@ func PrefixUpperBound(prefix []byte) []byte {
 	}
 
 	return nil
-}
-
-// ZonePrefixUpperBound returns the exclusive upper bound covering every key
-// under the two-byte [zone][sub] prefix — the two-byte convenience form of
-// PrefixUpperBound, and the bound every sequence-keyed zone scan wants.
-//
-// A two-byte successor sorts strictly below every key in the next sub-prefix,
-// all of which carry a suffix, so the bound admits the whole prefix and nothing
-// beyond it. Carries into zone when sub is 0xFF, and returns nil ("no upper
-// bound") when both are.
-func ZonePrefixUpperBound(zone, sub byte) []byte {
-	return PrefixUpperBound([]byte{zone, sub})
 }
 
 // NewStore creates a new Store instance.
@@ -570,39 +388,20 @@ func newStore(dataDir string, logger logging.Logger, meter metric.Meter, cfg Con
 		return nil, fmt.Errorf("reconciling live directory after restore: %w", err)
 	}
 
-	// With incremental 0xFF cache persistence, the live/ directory is always
-	// up-to-date after each Pebble batch commit. On restart we open it directly
-	// — no checkpoint hard-linking needed. Checkpoints are only used for
-	// follower sync (SynchronizeWithLeader) and as a safety fallback.
-	//
-	// Special case: after a restore/bootstrap, live/ does not exist but a
-	// checkpoint does. In that case, hard-link the checkpoint to live/.
-	_, liveDirErr := os.Stat(liveDir)
-
-	// Scan the checkpoints directory to find the latest checkpoint ID.
-	// The ID is derived from the highest-numbered directory in checkpoints/.
-	latestCheckpointID, hasCheckpoint, err := ScanLatestCheckpointID(dataDir)
-	if err != nil {
-		return nil, fmt.Errorf("scanning checkpoints: %w", err)
-	}
-
-	if liveDirErr != nil {
-		// live/ does not exist. Check if a checkpoint exists (restore/bootstrap path).
-		// Gate on hasCheckpoint, not latestCheckpointID > 0: a restore writes the
-		// base checkpoint as ID 0, which must still be adopted here.
-		if hasCheckpoint {
-			checkpointPath := filepath.Join(dataDir, checkpointsDir, strconv.FormatUint(latestCheckpointID, 10))
-
-			logger.Infof("No live directory found, restoring from checkpoint %d", latestCheckpointID)
-
-			if err = HardLink(checkpointPath, liveDir); err != nil {
-				return nil, fmt.Errorf("hard linking checkpoint to live directory: %w", err)
-			}
-		} else {
-			logger.Infof("No live directory found, creating new database in %s", liveDir)
+	// Normal restarts reopen live/. A finalized restore seeds a fresh live/
+	// from checkpoints/0 after bootstrap has validated the RESTORED marker.
+	if _, err := os.Stat(liveDir); errors.Is(err, os.ErrNotExist) {
+		found, err := RestoreSeedExists(dataDir)
+		if err != nil {
+			return nil, err
 		}
-	} else {
-		logger.Infof("Opening existing database from %s", liveDir)
+		if found {
+			if err := HardLink(filepath.Join(dataDir, checkpointsDir, "0"), liveDir); err != nil {
+				return nil, fmt.Errorf("installing restore seed: %w", err)
+			}
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("checking live directory: %w", err)
 	}
 
 	openStart := time.Now()
@@ -636,23 +435,10 @@ func newStore(dataDir string, logger logging.Logger, meter metric.Meter, cfg Con
 		"totalLevelsSizeHuman":   humanize.IBytes(m.DiskSpaceUsage()),
 	}).Infof("Pebble database opened — LSM state")
 
-	// Calculate the oldest checkpoint that should exist
-	// based on latest checkpoint and max checkpoints configuration
-	var oldestCheckpoint uint64
-	if cfg.MaxCheckpoints >= 0 {
-		keep := uint64(cfg.MaxCheckpoints)
-		if latestCheckpointID >= keep {
-			oldestCheckpoint = latestCheckpointID - keep + 1
-		}
-	}
-
 	store := &Store{
 		opts:                    opts,
 		logger:                  logger.WithField("cmp", "pebble"),
 		dataDir:                 dataDir,
-		currentCheckPoint:       latestCheckpointID,
-		oldestCheckpoint:        oldestCheckpoint,
-		maxCheckpoints:          cfg.MaxCheckpoints,
 		stallState:              stallState,
 		iopsCounters:            iopsCounters,
 		sstPrehasher:            sstPrehasher,
@@ -754,29 +540,27 @@ func (s *Store) SyncWAL() error {
 	return db.LogData(nil, &pebble.WriteOptions{Sync: true})
 }
 
-// WarmSystemKeys preloads the system/config key zones into Pebble's block
-// cache. This covers [0xE0, 0xF1) and [0xF2, 0xFF) — everything except the
-// bulky attributes zone (0xF1) which contains volumes and metadata. This is
-// fast (few keys) and should run synchronously before NewMachine so that FSM
-// startup reads hit warm cache.
+// WarmSystemKeys preloads system and configuration keys into Pebble's block
+// cache before FSM startup.
 func (s *Store) WarmSystemKeys() {
 	s.logger.Infof("Starting system key warmup...")
 
 	start := time.Now()
 	db := s.getDB()
 
-	ranges := [][2]byte{
-		{ZonePerLedger, ZonePerLedger + 1},                 // zone 0x03 (per-ledger system keys)
-		{ZoneGlobal, ZoneGlobal + 1},                       // zone 0x06 (global system keys)
-		{ZoneClusterPersistent, ZoneClusterPersistent + 1}, // zone 0x08 (local durable keys)
+	prefixes := [][]byte{
+		DefaultBucketKey(BucketZonePerLedger),
+		{ZoneClusterRetained},
+		DefaultBucketKey(BucketZoneSettings),
+		{ZoneClusterPersistent},
 	}
 
 	var totalKeys int64
 
-	for _, r := range ranges {
+	for _, prefix := range prefixes {
 		rangeStart := time.Now()
 
-		keys, err := s.warmRange(db, r[0], r[1])
+		keys, err := s.warmRange(db, prefix, PrefixUpperBound(prefix))
 		if err != nil {
 			s.logger.WithFields(map[string]any{"error": err}).
 				Errorf("System key warmup failed")
@@ -786,7 +570,7 @@ func (s *Store) WarmSystemKeys() {
 
 		totalKeys += keys
 		s.logger.WithFields(map[string]any{
-			"range":    fmt.Sprintf("[0x%02X, 0x%02X)", r[0], r[1]),
+			"range":    hex.EncodeToString(prefix),
 			"keys":     keys,
 			"duration": time.Since(rangeStart).String(),
 		}).Infof("System key warmup range done")
@@ -798,16 +582,15 @@ func (s *Store) WarmSystemKeys() {
 	}).Infof("System key warmup complete")
 }
 
-// WarmBlockCache iterates the attributes zone [ZoneAttributes, ZoneAttributes+1) to preload
-// Pebble's block cache. This is the heavyweight warmup (volumes, metadata,
-// etc.) and should run in the background after servers are listening.
+// WarmBlockCache preloads the bucket's attributes into Pebble's block cache.
+// It should run in the background after servers are listening.
 func (s *Store) WarmBlockCache() {
 	start := time.Now()
 
 	s.dbMu.RLock()
 	db := s.getDB()
 
-	keys, err := s.warmRange(db, ZoneAttributes, ZoneAttributes+1)
+	keys, err := s.warmRange(db, DefaultBucketKey(BucketZoneAttributes), PrefixUpperBound(DefaultBucketKey(BucketZoneAttributes)))
 	s.dbMu.RUnlock()
 	if err != nil {
 		s.logger.WithFields(map[string]any{"error": err}).
@@ -826,10 +609,10 @@ func (s *Store) WarmBlockCache() {
 }
 
 // warmRange iterates [lower, upper) reading every value to populate the block cache.
-func (s *Store) warmRange(db *pebble.DB, lower, upper byte) (int64, error) {
+func (s *Store) warmRange(db *pebble.DB, lower, upper []byte) (int64, error) {
 	iter, err := db.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{lower},
-		UpperBound: []byte{upper},
+		LowerBound: lower,
+		UpperBound: upper,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("creating warmup iterator [0x%02X, 0x%02X): %w", lower, upper, err)
@@ -910,145 +693,8 @@ func (s *Store) Close() error {
 	return nil
 }
 
-// CreateSnapshot creates a new checkpoint of the database and returns the checkpoint ID.
-// snapshotMu serializes concurrent calls (FSM triggerSnapshot vs gRPC CreateCheckpoint).
-// dbMu is held as RLock only — checkpoint creation doesn't need to exclude readers.
-func (s *Store) CreateSnapshot() (uint64, error) {
-	s.snapshotMu.Lock()
-	defer s.snapshotMu.Unlock()
-
-	s.dbMu.RLock()
-	defer s.dbMu.RUnlock()
-
-	db := s.getDB()
-	if db == nil {
-		return 0, ErrStoreClosed
-	}
-
-	snapshotStart := time.Now()
-
-	s.logger.Infof("Creating snapshot")
-
-	newCheckpointID := s.currentCheckPoint + 1
-
-	checkpointDir := filepath.Join(s.dataDir, "checkpoints", strconv.FormatUint(newCheckpointID, 10))
-	if err := os.RemoveAll(checkpointDir); err != nil {
-		return 0, fmt.Errorf("removing checkpoint directory: %w", err)
-	}
-
-	removeOldDone := time.Now()
-
-	if err := db.Checkpoint(checkpointDir, pebble.WithFlushedWAL()); err != nil {
-		return 0, fmt.Errorf("creating checkpoint: %w", err)
-	}
-
-	pebbleCheckpointDone := time.Now()
-
-	// Clean up old checkpoints beyond the configured maximum
-	// Note: it can fail, leaving old checkpoints on disk
-	// this is not critical, but we should fix it eventually
-	if err := s.cleanupOldCheckpoints(); err != nil {
-		s.logger.WithFields(map[string]any{"error": err}).Infof("Failed to cleanup old checkpoints")
-	}
-
-	s.logger.WithFields(map[string]any{
-		"checkpoint":       newCheckpointID,
-		"total":            time.Since(snapshotStart).String(),
-		"removeOld":        removeOldDone.Sub(snapshotStart).String(),
-		"pebbleCheckpoint": pebbleCheckpointDone.Sub(removeOldDone).String(),
-		"cleanup":          time.Since(pebbleCheckpointDone).String(),
-	}).Infof("Snapshot created")
-	s.currentCheckPoint = newCheckpointID
-
-	return newCheckpointID, nil
-}
-
-// cleanupOldCheckpoints removes every checkpoint dir whose ID falls below
-// (currentCheckPoint + 1) - maxCheckpoints + 1. It scans the checkpoints
-// directory on disk rather than iterating from an in-memory tracker so it
-// also reclaims fossil checkpoints left by a previous crash that fall
-// outside the running tracker's window (see EN-1409). Each non-graceful
-// exit otherwise preserves the live checkpoint set as untouchable orphans,
-// permanently leaking `maxCheckpoints * checkpoint_size` per crash.
-//
-// Non-numeric children are skipped defensively (no producer writes them
-// after the layout split that moved follower-sync staging out of
-// checkpointsDir); only numeric dirs are considered checkpoints.
-func (s *Store) cleanupOldCheckpoints() error {
-	newCheckpoint := s.currentCheckPoint + 1
-
-	// If we haven't reached maxCheckpoints yet there's nothing to keep
-	// below 0; skip the scan.
-	if s.maxCheckpoints < 0 {
-		// Preserve the existing no-pruning behavior for negative configuration.
-		return nil
-	}
-	keep := uint64(s.maxCheckpoints)
-	if newCheckpoint < keep {
-		return nil
-	}
-
-	oldestToKeep := newCheckpoint - keep + 1
-	checkpointsPath := filepath.Join(s.dataDir, checkpointsDir)
-
-	// cleanupOldCheckpoints runs only after CreateSnapshot's db.Checkpoint()
-	// has succeeded, which (re)creates the checkpoints/ parent — so ENOENT
-	// here would signal filesystem tampering or a broken invariant, not a
-	// benign empty state. Per CLAUDE.md invariant #7, surface it loudly.
-	entries, err := os.ReadDir(checkpointsPath)
-	if err != nil {
-		return fmt.Errorf("listing checkpoints directory: %w", err)
-	}
-
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-
-		id, err := strconv.ParseUint(entry.Name(), 10, 64)
-		if err != nil {
-			continue // defensive: see ScanLatestCheckpointID
-		}
-
-		if id >= oldestToKeep {
-			continue
-		}
-
-		if err := os.RemoveAll(filepath.Join(checkpointsPath, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("removing old checkpoint %d: %w", id, err)
-		}
-	}
-
-	// Tracker is informational only after this change, but keep it
-	// consistent with the new floor so external readers don't drift.
-	s.oldestCheckpoint = oldestToKeep
-
-	return nil
-}
-
-// GetCheckpointPath returns the filesystem path for a given checkpoint ID.
-// Returns an error if the checkpoint does not exist.
-func (s *Store) GetCheckpointPath(checkpointID uint64) (string, error) {
-	path := filepath.Join(s.dataDir, checkpointsDir, strconv.FormatUint(checkpointID, 10))
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return "", fmt.Errorf("checkpoint %d not found", checkpointID)
-		}
-
-		return "", fmt.Errorf("checking checkpoint %d: %w", checkpointID, err)
-	}
-
-	return path, nil
-}
-
-// GetCurrentCheckpointID returns the current checkpoint ID.
-func (s *Store) GetCurrentCheckpointID() uint64 {
-	return s.currentCheckPoint
-}
-
 // CreateTemporaryCheckpoint creates a Pebble checkpoint in the tmp/<name> directory.
-// Unlike CreateSnapshot, this does not modify currentCheckPoint,
-// or interfere with the Raft snapshot lifecycle in any way.
+// It leaves the Raft snapshot lifecycle independent.
 // The caller must call RemoveTemporaryCheckpoint when the checkpoint is no longer needed.
 func (s *Store) CreateTemporaryCheckpoint(name string) (string, error) {
 	path := filepath.Join(s.dataDir, temporaryCheckpointsDir, name)
@@ -1319,53 +965,18 @@ func (s *Store) cleanupTemporaryCheckpoints() {
 }
 
 // cleanupIncomingRestore removes the incoming restore directory on startup.
-// A partial incoming checkpoint can be left if the node crashed during follower sync
-// (between PrepareIncomingRestore and RestoreCheckpoint). It is safe to delete.
-//
-// Also drops the legacy path (dataDir/checkpoints/incoming) used by older
-// builds that placed staging inside checkpointsDir; migration is one-way
-// because the dir is always volatile staging.
+// Once the installer returns, or after a restart, no transfer uses this directory.
 func (s *Store) cleanupIncomingRestore() {
-	paths := []string{
-		filepath.Join(s.dataDir, incomingCheckpointDir),
-		filepath.Join(s.dataDir, checkpointsDir, "incoming"),
-	}
-
-	for _, path := range paths {
-		if err := os.RemoveAll(path); err != nil {
-			s.logger.WithFields(map[string]any{
-				"path":  path,
-				"error": err,
-			}).Errorf("Failed to clean up incoming restore directory")
-		}
+	path := filepath.Join(s.dataDir, incomingCheckpointDir)
+	if err := os.RemoveAll(path); err != nil {
+		s.logger.WithFields(map[string]any{
+			"path":  path,
+			"error": err,
+		}).Errorf("Failed to clean up incoming restore directory")
 	}
 }
 
-// PrepareCheckpointRestore prepares a directory for restoring a checkpoint from a remote peer.
-// It returns the path to the directory where the checkpoint should be extracted.
-func (s *Store) PrepareCheckpointRestore(checkpointID uint64) (string, error) {
-	checkpointDir := filepath.Join(s.dataDir, checkpointsDir, strconv.FormatUint(checkpointID, 10))
-
-	// Remove any existing directory at this path
-	err := os.RemoveAll(checkpointDir)
-	if err != nil {
-		return "", fmt.Errorf("removing existing checkpoint directory: %w", err)
-	}
-
-	// Create the directory
-	err = os.MkdirAll(checkpointDir, 0o750)
-	if err != nil {
-		return "", fmt.Errorf("creating checkpoint directory: %w", err)
-	}
-
-	return checkpointDir, nil
-}
-
-// PrepareIncomingRestore creates a staging directory for an incoming checkpoint
-// from a leader. The directory lives outside checkpointsDir so that
-// checkpointsDir holds only numbered checkpoints and the staging path cannot
-// collide with the numbered checkpoints created by CreateSnapshot or the
-// background checkpoint goroutine.
+// PrepareIncomingRestore creates a temporary staging directory for a peer image.
 func (s *Store) PrepareIncomingRestore() (string, error) {
 	dir := filepath.Join(s.dataDir, incomingCheckpointDir)
 
@@ -1378,40 +989,6 @@ func (s *Store) PrepareIncomingRestore() (string, error) {
 	}
 
 	return dir, nil
-}
-
-// ActivateIncomingRestore moves the incoming checkpoint to a numbered slot
-// and returns the assigned checkpoint ID. It holds snapshotMu briefly to
-// reserve the ID, preventing collision with the background checkpoint goroutine.
-func (s *Store) ActivateIncomingRestore() (uint64, error) {
-	s.snapshotMu.Lock()
-	defer s.snapshotMu.Unlock()
-
-	newID := s.currentCheckPoint + 1
-	incomingDir := filepath.Join(s.dataDir, incomingCheckpointDir)
-	targetParent := filepath.Join(s.dataDir, checkpointsDir)
-	targetDir := filepath.Join(targetParent, strconv.FormatUint(newID, 10))
-
-	// Ensure the checkpoints parent exists. Before the staging-dir split it
-	// was created as a side effect of PrepareIncomingRestore; now staging
-	// lives elsewhere and the parent may not exist on a freshly initialised
-	// follower whose first checkpoint comes from the leader.
-	if err := os.MkdirAll(targetParent, 0o750); err != nil {
-		return 0, fmt.Errorf("creating checkpoints directory: %w", err)
-	}
-
-	if err := os.RemoveAll(targetDir); err != nil {
-		return 0, fmt.Errorf("removing target checkpoint directory: %w", err)
-	}
-
-	if err := os.Rename(incomingDir, targetDir); err != nil {
-		return 0, fmt.Errorf("moving incoming checkpoint to %d: %w", newID, err)
-	}
-
-	// Reserve the ID so the background goroutine skips it.
-	s.currentCheckPoint = newID
-
-	return newID, nil
 }
 
 // reconcileLiveAfterRestore observes the live/, live.staging/ and
@@ -1512,7 +1089,7 @@ func reconcileLiveAfterRestore(dataDir string, logger logging.Logger) error {
 	return nil
 }
 
-// RestoreCheckpoint restores the database from a checkpoint using a
+// restoreCheckpoint restores the database from a checkpoint using a
 // staging directory + atomic publish so that any failure leaves the
 // original live directory recoverable AND so that a crash anywhere
 // during the build is unambiguous on the next boot.
@@ -1524,8 +1101,8 @@ func reconcileLiveAfterRestore(dataDir string, logger logging.Logger) error {
 //  3. Close the live DB and rename live/ -> live.discard/ (atomic, O(1)).
 //  4. Hard-link the checkpoint into a fresh live.staging/.
 //  5. Open live.staging/ as a Pebble DB.
-//  6. Re-write the preserved config, flush, and re-checkpoint.
-//  7. rename live.staging/ -> live/. THIS is the atomic commit point.
+//  6. Re-write and flush preserved config.
+//  7. Rename live.staging/ to live/ and sync the parent directory.
 //  8. Remove live.discard/.
 //
 // The split between steps 3-6 (build under staging) and step 7 (publish)
@@ -1549,15 +1126,12 @@ func reconcileLiveAfterRestore(dataDir string, logger logging.Logger) error {
 // reconcileLiveAfterRestore) and reverts to the pre-restore live. If
 // the process dies between steps 7 and 8, `live/` is present and stale
 // `live.discard/` is on disk; boot drops the discard.
-func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
+func (s *Store) restoreCheckpoint(checkpointDir string) error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
 
-	checkpointDir := filepath.Join(s.dataDir, checkpointsDir, strconv.FormatUint(checkpointID, 10))
-
-	// Verify the checkpoint exists
 	if _, err := os.Stat(checkpointDir); err != nil {
-		return fmt.Errorf("checkpoint %d not found: %w", checkpointID, err)
+		return fmt.Errorf("opening checkpoint directory: %w", err)
 	}
 	// The replacement may carry the same SST numbers as this node's previous
 	// DB but completely different bytes. Invalidate its Raft hash inventory
@@ -1691,8 +1265,7 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 
 	s.db = newDB
 
-	// Step 6: re-write this node's persisted config and re-checkpoint
-	// (still inside the staging directory).
+	// Step 6: re-write this node's persisted config in the staging database.
 	if preservedConfig != nil {
 		if err := newDB.Set([]byte{ZoneClusterPersistent, SubGlobPersistedConfig}, preservedConfig, pebble.Sync); err != nil {
 			return rollback(fmt.Errorf("re-writing persisted config after checkpoint restore: %w", err))
@@ -1700,14 +1273,6 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 
 		if err := newDB.Flush(); err != nil {
 			return rollback(fmt.Errorf("flushing persisted config after checkpoint restore: %w", err))
-		}
-
-		if err := os.RemoveAll(checkpointDir); err != nil {
-			return rollback(fmt.Errorf("removing old checkpoint dir for re-checkpoint: %w", err))
-		}
-
-		if err := newDB.Checkpoint(checkpointDir); err != nil {
-			return rollback(fmt.Errorf("re-creating checkpoint with preserved config: %w", err))
 		}
 	}
 
@@ -1722,8 +1287,8 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	// point — it is cheap (warm OS cache, no compactions) and only
 	// happens once per restore.
 	if closeErr := CloseSafe(newDB.Close); closeErr != nil {
-		// Same Pebble v2.1.x caveat as above: log and continue. The on-
-		// disk state is durable (Flush + Checkpoint above already synced).
+		// Same Pebble v2.1.x caveat as above: log and continue because
+		// the persisted configuration was already synced and flushed.
 		s.logger.WithFields(map[string]any{
 			"error": closeErr,
 		}).Errorf("Error closing staging DB before publish rename (continuing)")
@@ -1731,25 +1296,31 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 
 	s.db = nil
 
+	if err := fsyncDir(stagingDirectory); err != nil {
+		return rollback(fmt.Errorf("syncing live.staging before publication: %w", err))
+	}
+
 	if err := os.Rename(stagingDirectory, liveDirectory); err != nil {
 		return rollback(fmt.Errorf("publishing live.staging to live: %w", err))
 	}
 
-	// Restore committed — past this point any failure is non-fatal for
-	// correctness; the worst case is a stale live.discard/ that boot
-	// will sweep up.
+	// Keep the rollback directory until the live rename is durable.
+	publishErr := fsyncDir(s.dataDir)
 
 	s.opts.FileCache = nil
 
 	publishedDB, err := pebble.Open(liveDirectory, s.opts)
 	if err != nil {
-		// We renamed staging to live so the new state is durable, but
-		// we cannot reopen it in-process. Surface the error; the next
-		// boot will open live/ normally.
-		return fmt.Errorf("reopening published live directory after restore: %w", err)
+		return errors.Join(
+			fmt.Errorf("reopening published live directory after restore: %w", err),
+			publishErr,
+		)
 	}
 
 	s.db = publishedDB
+	if publishErr != nil {
+		return fmt.Errorf("syncing published live directory: %w", publishErr)
+	}
 
 	// Step 8: drop the rollback target.
 	if err := os.RemoveAll(discardDirectory); err != nil {
@@ -1760,13 +1331,7 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 		}).Errorf("Removing live.discard directory after successful restore (will be cleaned up on next boot)")
 	}
 
-	// Update internal state
-	s.currentCheckPoint = checkpointID
-	s.oldestCheckpoint = checkpointID
-
-	s.logger.WithFields(map[string]any{
-		"checkpointId": checkpointID,
-	}).Infof("Database restored from checkpoint")
+	s.logger.Infof("Database restored from checkpoint")
 
 	return nil
 }
@@ -1800,9 +1365,22 @@ func WithResetFunc(fn func(proto.Message)) ProtoCursorOption {
 	return func(c *protoCursorConfig) { c.resetFunc = fn }
 }
 
+type protoIterator interface {
+	First() bool
+	Next() bool
+	Error() error
+	Close() error
+}
+
+type protoValueIterator interface {
+	protoIterator
+	ValueAndErr() ([]byte, error)
+}
+
 // ProtoCursor implements Cursor[T] for Pebble where T is a proto.Message pointer.
 type ProtoCursor[T proto.Message] struct {
-	iter      *pebble.Iterator
+	iter      protoIterator
+	decode    func(T) error
 	started   bool
 	elemTyp   reflect.Type
 	reuse     bool
@@ -1811,7 +1389,29 @@ type ProtoCursor[T proto.Message] struct {
 	item      T // reused when reuse=true
 }
 
-func NewProtoCursor[T proto.Message](iter *pebble.Iterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
+func NewProtoCursor[T proto.Message](iter protoValueIterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
+	return NewDecodedProtoCursor(iter, func(item T) error {
+		value, err := iter.ValueAndErr()
+		if err != nil {
+			return fmt.Errorf("reading value: %w", err)
+		}
+		// Fast path: vtprotobuf UnmarshalVT avoids reflection-based decoding.
+		if vu, ok := any(item).(vtUnmarshaler); ok {
+			err = vu.UnmarshalVT(value)
+		} else {
+			err = proto.Unmarshal(value, item)
+		}
+		if err != nil {
+			return fmt.Errorf("unmarshaling: %w", err)
+		}
+
+		return nil
+	}, opts...)
+}
+
+// NewDecodedProtoCursor decodes the positioned iterator value directly into
+// the result message, including any fields stored outside the value itself.
+func NewDecodedProtoCursor[T proto.Message](iter protoIterator, decode func(T) error, opts ...ProtoCursorOption) *ProtoCursor[T] {
 	var cfg protoCursorConfig
 	for _, o := range opts {
 		o(&cfg)
@@ -1821,6 +1421,7 @@ func NewProtoCursor[T proto.Message](iter *pebble.Iterator, opts ...ProtoCursorO
 
 	return &ProtoCursor[T]{
 		iter:      iter,
+		decode:    decode,
 		elemTyp:   reflect.TypeOf(zero).Elem(),
 		reuse:     cfg.reuse,
 		resetFunc: cfg.resetFunc,
@@ -1849,11 +1450,6 @@ func (c *ProtoCursor[T]) Next() (T, error) {
 		return zero, io.EOF
 	}
 
-	value, err := c.iter.ValueAndErr()
-	if err != nil {
-		return zero, fmt.Errorf("reading value: %w", err)
-	}
-
 	var item T
 	if c.reuse && c.hasItem {
 		if c.resetFunc != nil {
@@ -1870,13 +1466,8 @@ func (c *ProtoCursor[T]) Next() (T, error) {
 		}
 	}
 
-	// Fast path: vtprotobuf UnmarshalVT avoids reflection-based decoding.
-	if vu, ok := any(item).(vtUnmarshaler); ok {
-		if err := vu.UnmarshalVT(value); err != nil {
-			return zero, fmt.Errorf("unmarshaling: %w", err)
-		}
-	} else if err := proto.Unmarshal(value, item); err != nil {
-		return zero, fmt.Errorf("unmarshaling: %w", err)
+	if err := c.decode(item); err != nil {
+		return zero, err
 	}
 
 	return item, nil
@@ -1915,12 +1506,9 @@ func ReadProto[T proto.Message](reader PebbleGetter, key []byte) (T, error) {
 	return msg, nil
 }
 
-// ScanZone returns a ProtoCursor over all entries in a [zone][sub] prefix range.
-func ScanZone[T proto.Message](reader PebbleReader, zone, sub byte, opts ...ProtoCursorOption) (*ProtoCursor[T], error) {
-	lowerBound := []byte{zone, sub}
-	upperBound := ZonePrefixUpperBound(zone, sub)
-
-	iter, err := NewBoundedIter(reader, lowerBound, upperBound)
+// ScanProtoPrefix returns a ProtoCursor over entries under a physical key prefix.
+func ScanProtoPrefix[T proto.Message](reader PebbleReader, prefix []byte, opts ...ProtoCursorOption) (*ProtoCursor[T], error) {
+	iter, err := NewBoundedIter(reader, prefix, PrefixUpperBound(prefix))
 	if err != nil {
 		return nil, err
 	}
@@ -1928,9 +1516,9 @@ func ScanZone[T proto.Message](reader PebbleReader, zone, sub byte, opts ...Prot
 	return NewProtoCursor[T](iter, opts...), nil
 }
 
-// CollectZone scans a [zone][sub] range and returns all proto entries as a slice.
-func CollectZone[T proto.Message](reader PebbleReader, zone, sub byte) ([]T, error) {
-	c, err := ScanZone[T](reader, zone, sub)
+// CollectProtoPrefix returns the proto entries under a physical key prefix.
+func CollectProtoPrefix[T proto.Message](reader PebbleReader, prefix []byte) ([]T, error) {
+	c, err := ScanProtoPrefix[T](reader, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -1938,23 +1526,18 @@ func CollectZone[T proto.Message](reader PebbleReader, zone, sub byte) ([]T, err
 	return cursor.Collect[T](c)
 }
 
-// ReadLastEntry reads the last entry in a [zone][sub] prefix range using iter.Last().
+// ReadLastInPrefix reads the last entry under a physical key prefix.
 // Returns the zero value of T if no entries exist.
-func ReadLastEntry[T proto.Message](reader PebbleReader, zone, sub byte) (T, error) {
+func ReadLastInPrefix[T proto.Message](reader PebbleReader, prefix []byte) (T, error) {
 	var zero T
-
-	kb := NewKeyBuilder()
-	kb.PutZonePrefix(zone, sub)
-	lowerBound := kb.Snapshot()
-	kb.Reset()
 
 	// Bound by the next sub-prefix, not by a synthetic MaxUint64 key. Pebble's
 	// upper bound is exclusive, so [zone][sub][MaxUint64] must remain visible:
 	// recovery uses it to detect and reject an exhausted persisted sequence
 	// instead of falling back to a lower/reusable next value (EN-1860).
-	upperBound := ZonePrefixUpperBound(zone, sub)
+	upperBound := PrefixUpperBound(prefix)
 
-	iter, err := NewBoundedIter(reader, lowerBound, upperBound)
+	iter, err := NewBoundedIter(reader, prefix, upperBound)
 	if err != nil {
 		return zero, err
 	}

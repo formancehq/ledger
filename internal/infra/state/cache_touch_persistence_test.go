@@ -179,7 +179,7 @@ func TestPreload_IdempotencyOnlyProposalAppliesKeys(t *testing.T) {
 
 	const gen0Byte byte = 0
 
-	value := &commonpb.IdempotencyKeyValue{FirstLogSequence: 42, LogCount: 1, Hash: []byte("h"), HashVersion: 1, CreatedAt: 1700000000}
+	value := &commonpb.IdempotencyKeyValue{FirstLogSequence: 42, LogCount: 1, Hash: []byte("h"), CreatedAt: 1700000000}
 
 	executionPlan := &raftcmdpb.ExecutionPlan{
 		LastPersistedIndex: machine.Registry.Cache.BaseIndex.Gen0,
@@ -265,7 +265,7 @@ func TestPreload_FullPreloadSkipsWhenGen0HasFreshValue(t *testing.T) {
 	require.Equal(t, freshInfo.GetContent(), got.Data.GetContent(),
 		"in-memory gen0 must not be overwritten with stale preload")
 
-	gen0Key := []byte{dal.ZoneCache, gen0Byte, dal.SubAttrNumscriptContent}
+	gen0Key := dal.DefaultBucketKey(dal.BucketZoneCache, gen0Byte, dal.SubAttrNumscriptContent)
 	gen0Key = append(gen0Key, hash[:]...)
 	val, closer, err := dataStore.Get(gen0Key)
 	require.NoError(t, err)
@@ -276,7 +276,7 @@ func TestPreload_FullPreloadSkipsWhenGen0HasFreshValue(t *testing.T) {
 	require.Equal(t, freshBytes, val[cacheValueHeaderLen:],
 		"0xFF gen0 row must not be clobbered with stale preload value")
 
-	gen1Key := []byte{dal.ZoneCache, gen1Byte, dal.SubAttrNumscriptContent}
+	gen1Key := dal.DefaultBucketKey(dal.BucketZoneCache, gen1Byte, dal.SubAttrNumscriptContent)
 	gen1Key = append(gen1Key, hash[:]...)
 	gen1Val, gen1Closer, err := dataStore.Get(gen1Key)
 	require.NoError(t, err, "0xFF gen1 row should still be populated from the preload")
@@ -337,7 +337,7 @@ func TestPreload_FullPreloadIsPersistedToCacheZone(t *testing.T) {
 	require.Equal(t, scriptInfo.GetContent(), gotGen1.Data.GetContent())
 
 	for _, b := range []byte{gen0Byte, gen1Byte} {
-		key := []byte{dal.ZoneCache, b, dal.SubAttrNumscriptContent}
+		key := dal.DefaultBucketKey(dal.BucketZoneCache, b, dal.SubAttrNumscriptContent)
 		key = append(key, hash[:]...)
 
 		val, closer, getErr := dataStore.Get(key)
@@ -357,4 +357,37 @@ func TestPreload_FullPreloadIsPersistedToCacheZone(t *testing.T) {
 	restoredGen1, ok := registry.Cache.NumscriptContents.Gen1().Get(hash)
 	require.True(t, ok, "gen1 must hold the value after restore")
 	require.Equal(t, scriptInfo.GetContent(), restoredGen1.Data.GetContent())
+}
+
+func TestPreload_InvalidAccountSeedLeavesEarlierStateUnchanged(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []byte{dal.SubAttrVolume, dal.SubAttrMetadata} {
+		t.Run(fmt.Sprintf("kind-%x", kind), func(t *testing.T) {
+			t.Parallel()
+			machine, store, _ := newTestMachine(t)
+			firstID, firstTag := attributes.MakeKey(domain.LedgerKey{Name: "first"}.Bytes())
+			badID, badTag := attributes.MakeKey([]byte("invalid-account-seed"))
+			raw, err := (&commonpb.LedgerInfo{Name: "first"}).MarshalVT()
+			require.NoError(t, err)
+			plan := &raftcmdpb.ExecutionPlan{
+				LastPersistedIndex: machine.Registry.Cache.BaseIndex.Gen0,
+				IdempotencyKeys:    []*raftcmdpb.ReloadIdempotencyKey{{Key: "must-stay-absent", Value: &commonpb.IdempotencyKeyValue{FirstLogSequence: 1}}},
+				Attributes: []*raftcmdpb.AttributeCoverage{
+					{Id: &raftcmdpb.AttributeID{Id: firstID[:], Tag: firstTag}, AttrCode: uint32(dal.SubAttrLedger), Value: &raftcmdpb.AttributeValue{RawValue: raw}},
+					{Id: &raftcmdpb.AttributeID{Id: badID[:], Tag: badTag}, AttrCode: uint32(kind), Value: &raftcmdpb.AttributeValue{RawValue: []byte{0xff}}},
+				},
+			}
+			batch := store.OpenWriteSession()
+			defer func() { _ = batch.Cancel() }()
+			var invalid *domain.ErrInvalidExecutionPlan
+			require.ErrorAs(t, machine.Preload(plan, batch, 0), &invalid)
+			require.Contains(t, invalid.Reason_, "plans[1]: invalid preload")
+			_, present := machine.Registry.Cache.Ledgers.Gen0().Get(firstID)
+			require.False(t, present)
+			_, present = machine.Registry.Cache.Ledgers.Gen1().Get(firstID)
+			require.False(t, present)
+			_, present = machine.Registry.Idempotency.Get("must-stay-absent")
+			require.False(t, present)
+		})
+	}
 }

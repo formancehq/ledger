@@ -31,7 +31,7 @@ import (
 
 // numscriptNames is the library's name pool: small, so saves pile versions onto
 // the same names and collide on existing ones.
-var numscriptNames = []string{"ns0", "ns1", "ns2", "ns3", "ns4"}
+var numscriptNames = []string{"ns0", "ns1", "ns2", "ns3"}
 
 // scriptCatalog remembers, per script text, what the generator produced it
 // from — its runtime vars and the accounts it was drawn over — so a later
@@ -91,14 +91,15 @@ func rollNumscriptBulk(src *generation.Source) bool {
 func generateNumscriptBulk(src *generation.Source, g oracle.GlobalState, ledger string) []*servicepb.Request {
 	ls := g.Ledger(ledger)
 
-	switch generation.Choice(src, indexPool(10)) {
+	switch generation.Choice(src, indexPool(11)) {
 	case 0, 1, 2, 3:
 		gen, accounts := generateScript(src)
+		create := maybeExecute(src, scriptedCreate(src, ledger, inlineScript(src, gen), accounts))
 
-		return append(seedScriptInputs(src, ledger, ls, gen), maybeAddSkippableReason(src, ls, scriptedCreate(src, ledger, inlineScript(src, gen), accounts)))
+		return append(seedScriptInputs(src, ledger, ls, gen), maybeAddSkippableReason(src, ls, create))
 	case 4, 5:
 		if req := referenceCreate(src, ledger, ls); req != nil {
-			return []*servicepb.Request{maybeAddSkippableReason(src, ls, req)}
+			return []*servicepb.Request{maybeAddSkippableReason(src, ls, maybeExecute(src, req))}
 		}
 
 		return nil
@@ -116,7 +117,9 @@ func generateNumscriptBulk(src *generation.Source, g oracle.GlobalState, ledger 
 			ref.Vars = e.vars
 		}
 
-		return []*servicepb.Request{save, scriptedCreate(src, ledger, ref, nil)}
+		return []*servicepb.Request{save, maybeExecute(src, scriptedCreate(src, ledger, ref, nil))}
+	case 8:
+		return []*servicepb.Request{maybeAddSkippableReason(src, ls, metadataOnlyExecute(src, ledger))}
 	default:
 		return []*servicepb.Request{malformedScriptCreate(src, ledger)}
 	}
@@ -272,6 +275,74 @@ func scriptedCreate(src *generation.Source, ledger string, script any, accounts 
 	return applyCreate(ledger, payload)
 }
 
+// maybeExecute sends a quarter of scripted creates as ExecuteNumscript, which
+// runs the same script with no postings and no force.
+func maybeExecute(src *generation.Source, req *servicepb.Request) *servicepb.Request {
+	ct := req.GetApply().GetAction().GetCreateTransaction()
+	if ct == nil || len(ct.GetPostings()) > 0 || !oneIn(src, 4) {
+		return req
+	}
+
+	return applyExecute(req.GetApply().GetLedger(), &servicepb.ExecuteNumscriptPayload{
+		Script:          ct.GetScript(),
+		ScriptReference: ct.GetScriptReference(),
+		Timestamp:       ct.GetTimestamp(),
+		Metadata:        ct.GetMetadata(),
+		AccountMetadata: ct.GetAccountMetadata(),
+		Reference:       ct.GetReference(),
+	})
+}
+
+// metadataOnlyExecute runs a script that writes account metadata and moves no
+// money. Sometimes it also sets transaction metadata or carries a reference,
+// both refused on that path, names no script, or names a script and a
+// reference at once.
+func metadataOnlyExecute(src *generation.Source, ledger string) *servicepb.Request {
+	accounts := scriptAccounts(src)[:1+src.Intn(3)]
+
+	var body strings.Builder
+	body.WriteString("vars {\n")
+	vars := map[string]string{}
+	for i, account := range accounts {
+		fmt.Fprintf(&body, "\taccount $a%d\n", i)
+		vars[fmt.Sprintf("a%d", i)] = account
+	}
+	body.WriteString("}\n")
+	for i := range accounts {
+		fmt.Fprintf(&body, "set_account_meta($a%d, \"k%d\", \"script\")\n", i, src.Intn(5))
+	}
+	if oneIn(src, 8) {
+		body.WriteString("set_tx_meta(\"t\", \"script\")\n")
+	}
+
+	ex := &servicepb.ExecuteNumscriptPayload{Script: &commonpb.Script{Plain: body.String(), Vars: vars}}
+	if oneIn(src, 4) {
+		ex.AccountMetadata = map[string]*commonpb.MetadataMap{generation.Choice(src, accounts): {Values: scriptMetaMap(src)}}
+	}
+	if oneIn(src, 8) {
+		ex.Metadata = scriptMetaMap(src)
+	}
+	if oneIn(src, 8) {
+		ex.Reference = txRef()
+	}
+
+	switch src.Intn(16) {
+	case 0:
+		ex.Script = &commonpb.Script{}
+	case 1:
+		ex.ScriptReference = &servicepb.ScriptReference{Name: generation.Choice(src, numscriptNames), Version: "latest"}
+	}
+
+	return applyExecute(ledger, ex)
+}
+
+func applyExecute(ledger string, payload *servicepb.ExecuteNumscriptPayload) *servicepb.Request {
+	return &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: ledger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{ExecuteNumscript: payload}},
+	}}}
+}
+
 func scriptMetaMap(src *generation.Source) map[string]*commonpb.MetadataValue {
 	md := randomMetaMap(src)
 	md[fmt.Sprintf("k%d", src.Intn(5))] = commonpb.NewStringValue("caller")
@@ -331,7 +402,8 @@ func storedVersions(ls oracle.LedgerState, name string) []string {
 
 // saveNumscript saves a version of a pool name: usually the next one past the
 // latest, else an out-of-order or an existing one (VERSION_ALREADY_EXISTS), and
-// rarely a malformed version, an empty or garbled content, or a bad name.
+// rarely a malformed version, an empty or garbled content, a bad name, or a
+// description over the length limit or carrying a control character.
 func saveNumscript(src *generation.Source, ledger string, ls oracle.LedgerState) *servicepb.Request {
 	name := generation.Choice(src, numscriptNames)
 	if oneIn(src, 32) {
@@ -350,11 +422,31 @@ func saveNumscript(src *generation.Source, ledger string, ls oracle.LedgerState)
 	}
 
 	return &servicepb.Request{Type: &servicepb.Request_SaveNumscript{SaveNumscript: &servicepb.SaveNumscriptRequest{
-		Ledger:  ledger,
-		Name:    name,
-		Version: saveVersion(src, ls, name),
-		Content: content,
+		Ledger:      ledger,
+		Name:        name,
+		Version:     saveVersion(src, ls, name),
+		Content:     content,
+		Description: numscriptDescription(src),
 	}}}
+}
+
+// numscriptDescription is usually empty or a short line, sometimes multi-line
+// (newline and tab are allowed), at the 1024-byte limit, or, 2 times in 16, one
+// of the invalid forms: one byte over the limit, a C0 control, DEL, or a C1
+// control.
+func numscriptDescription(src *generation.Source) string {
+	switch src.Intn(16) {
+	case 0, 1, 2, 3, 4, 5, 6, 7, 8:
+		return ""
+	case 9, 10, 11:
+		return generation.Choice(src, []string{"fee split", "payout", "Répartition"})
+	case 12:
+		return "line one\n\tline two"
+	case 13:
+		return strings.Repeat("d", 1024)
+	default:
+		return generation.Choice(src, []string{strings.Repeat("d", 1025), "bad\x01description", "bad\x7fdescription", "bad\u0085description"})
+	}
 }
 
 func saveVersion(src *generation.Source, ls oracle.LedgerState, name string) string {
@@ -424,7 +516,8 @@ func validateSavedNumscriptLog(expected *commonpb.NumscriptInfo, payload *common
 	}
 
 	if got.GetName() != expected.GetName() || got.GetVersion() != expected.GetVersion() ||
-		got.GetContent() != expected.GetContent() || got.GetLedger() != expected.GetLedger() {
+		got.GetContent() != expected.GetContent() || got.GetLedger() != expected.GetLedger() ||
+		got.GetDescription() != expected.GetDescription() {
 		return fmt.Errorf("saved numscript log %s@%s on %s does not match the save of %s@%s on %s",
 			got.GetName(), got.GetVersion(), got.GetLedger(), expected.GetName(), expected.GetVersion(), expected.GetLedger())
 	}
@@ -434,7 +527,7 @@ func validateSavedNumscriptLog(expected *commonpb.NumscriptInfo, payload *common
 
 // scriptText is the script a create runs in g, for diagnostics.
 func scriptText(g oracle.GlobalState, req *servicepb.Request) string {
-	ct := req.GetApply().GetAction().GetCreateTransaction()
+	ct := oracle.CreateOf(req)
 	if ref := ct.GetScriptReference(); ref != nil {
 		ls := g.Ledger(req.GetApply().GetLedger())
 		version := ref.GetVersion()

@@ -13,7 +13,6 @@ type drainNodeStatus struct {
 	DrainEpoch         string
 	DrainIndex         uint64
 	ReleaseIndex       uint64
-	SupportsRelease    bool
 	LastPersistedIndex uint64
 	SyncStatus         string
 }
@@ -58,8 +57,8 @@ func preflightDrain(ctx context.Context, cluster drainReleaseCluster) error {
 		if err != nil {
 			return fmt.Errorf("checking drain support of node %d: %w", id, err)
 		}
-		if status.NodeID != id || !status.SupportsRelease {
-			return fmt.Errorf("node %d has not confirmed drain release support", id)
+		if status.NodeID != id {
+			return fmt.Errorf("node %d reported an unexpected node ID", id)
 		}
 	}
 
@@ -128,7 +127,7 @@ func ensureDrainReleased(ctx context.Context, cluster drainReleaseCluster, epoch
 		if err != nil {
 			return false, fmt.Errorf("reading release status of node %d: %w", id, err)
 		}
-		if status.NodeID != id || !status.SupportsRelease || status.DrainEpoch != "" || status.DrainIndex != 0 || status.ReleaseIndex != decision.Index {
+		if status.NodeID != id || status.DrainEpoch != "" || status.DrainIndex != 0 || status.ReleaseIndex != decision.Index {
 			return false, fmt.Errorf("node %d has not applied the expected drain release", id)
 		}
 		if status.SyncStatus != "normal" || status.LastPersistedIndex < decision.Index {

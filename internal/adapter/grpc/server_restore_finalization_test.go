@@ -55,10 +55,9 @@ func requirePublishedRestore(t *testing.T, server *RestoreServiceServerImpl) {
 	require.NotNil(t, marker)
 	require.EqualValues(t, 1, marker.LastAppliedIndex)
 	require.EqualValues(t, dal.CurrentStorageSchemaVersion, marker.StorageSchemaVersion)
-	checkpointID, found, err := dal.ScanLatestCheckpointID(server.dataDir)
+	found, err := dal.RestoreSeedExists(server.dataDir)
 	require.NoError(t, err)
 	require.True(t, found, "normal startup must discover the published checkpoint")
-	require.Zero(t, checkpointID)
 
 	checkpoint := filepath.Join(server.dataDir, "checkpoints", "0")
 	store, err := dal.OpenDirect(checkpoint, noopLogger{})
@@ -362,8 +361,8 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 	source, err := dal.OpenDirect(filepath.Join(t.TempDir(), "source"), noopLogger{})
 	require.NoError(t, err)
 	writeHistory := func(batch *dal.WriteSession, seq uint64, name string, id uint32) {
-		logKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
-		auditKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(seq).Build()
+		logKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+		auditKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(seq).Build()
 		require.NoError(t, batch.SetProto(logKey, &commonpb.Log{
 			Sequence: seq,
 			Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
@@ -428,8 +427,8 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 		require.Equal(t, name, info.GetName())
 	}
 	for _, seq := range []uint64{1, 2} {
-		logKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
-		auditKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(seq).Build()
+		logKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+		auditKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(seq).Build()
 		log, readErr := dal.ReadProto[*commonpb.Log](checkpoint, logKey)
 		require.NoError(t, readErr)
 		require.Equal(t, seq, log.GetSequence())

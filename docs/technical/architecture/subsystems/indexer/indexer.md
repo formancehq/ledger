@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **indexer** (`internal/application/indexbuilder`) is the background goroutine that turns committed audit logs into the inverted, queryable keyspaces consumed by the read API. It runs on every node — leader and followers alike — and is intentionally **decoupled from the FSM hot path**: the FSM commits the main store + audit log, then signals the indexer; the indexer reads from its own Pebble read handle and writes to the **read store**, a separate Pebble database with WAL disabled.
+The **indexer** (`internal/application/indexbuilder`) is the background goroutine that turns committed business logs into the inverted, queryable keyspaces consumed by the read API. It runs on every node — leader and followers alike — and is intentionally **decoupled from the FSM hot path**: the FSM commits the main store + audit log, then signals the indexer; the indexer reads from its own Pebble read handle and writes to the **read store**, a separate Pebble database with WAL disabled.
 
 This page covers the pipeline mechanics. For the **what** of indexes (definition proto, version state, on-demand statistics, checker coverage), see [indexes.md](indexes.md).
 
@@ -23,10 +23,11 @@ flowchart LR
 | 100 ms fallback ticker | `time.NewTicker(100 * time.Millisecond)` in `Builder.loop()`. Guarantees progress even if the signal layer is starved. |
 | Cancellation | `ctx.Done()` (wired through `worker.Worker`). |
 
-The ticker is intentional: an indexer that wakes only on signal would stall on signal-channel loss or under heavy GC pressure. The 100 ms cap bounds query-staleness even in the worst case.
+The ticker is intentional: an indexer that wakes only on signal would stall on signal-channel loss or under heavy GC pressure. The ticker provides another scheduling opportunity; it does not bound
+projection lag or query latency when folding, I/O, backfill, or retries take longer.
 
 Event-history GC uses the same wakes but is edge-triggered rather than periodic.
-Each metadata (`0x01`), entity-exists (`0x02`), and account-asset (`0x0C`) zone records the stable
+Each metadata (`0x01`), entity-exists (`0x02`), account-asset (`0x0C`) zone records the stable
 `(lease-bounded watermark, committed write epoch)` tuple covered by its last
 complete traversal. Once all zones complete, idle ticks perform no event-zone
 iteration until the watermark advances or a successfully committed batch adds
@@ -43,9 +44,9 @@ On `Start()`, the builder runs a boot prologue (`bootInit`) that rebuilds the in
 
 1. Pins one read-store snapshot and reads the main progress cursor, every durable per-ledger `EMPTY`/`NON_EMPTY` history byte (`SubInternalLedgerHistory`), and all `IndexVersionState` entries from that same view.
 2. Rebuilds the index-config cache (`initIndexConfig`) at that recovered cursor. Ledger history seeds the historical ledgers; active version identities restore their dispatch entries, even when a newer main-store snapshot already contains their drop or ledger deletion. Current versions are live; pending-only versions resume historical backfills; current plus pending resumes a reverse-map schema rewrite with the persisted type binding and task cursor. Tombstones retain their version allocation high-water mark without activating an index. The main snapshot supplies bucket-scoped declarations and replay obligations: a registry row without a local active version must be resolved by its `CreatedIndexLog`, and a historical ledger already absent from main must reach `DeleteLedger`. That snapshot must contain every log up to the recovered cursor. Both stores commit with `pebble.NoSync` and lose unsynced writes independently on a crash, so the main store can reopen behind the read store; on an out-of-sync restart the builder also starts before follower sync installs the leader's checkpoint. Init then returns a retryable error rather than deriving obligations for a ledger or index the read store has already seen deleted, which no later log could resolve. Init resets its builder-local state, so retry cannot duplicate tasks.
-3. Reads AppliedProposal progress and the last-known Pebble sequence — see [Progress Cursors](#progress-cursors).
+3. Loads the business audit cursor and pending checkpoint position from the same read-store snapshot, then samples the last-known primary log sequence for metrics. See [Progress Cursors](#progress-cursors).
 
-`bootInit` is wrapped in `worker.RetryWithBackoff` (100 ms → 10 s). A transient Pebble / read-store failure at boot must **not** advance the persisted cursor against an incomplete config, so boot retries until it succeeds or shutdown is requested. Durable tracker corruption and history/config invariant violations are terminal instead: the retry loop stops, the read projection is marked failed, gRPC health becomes `NOT_SERVING`, and projection waiters return `ErrReadProjectionFailed`. The config rebuild (including a main store still behind the read-store cursor), `LastIndexedSequence`, and the Pebble read-handle open otherwise remain retryable; the AppliedProposal-progress and last-sequence reads stay best-effort. After the retry returns, a `ctx.Err()` check distinguishes "init succeeded" from "shutdown requested" so the loop never processes logs against a failed init.
+`bootInit` is wrapped in `worker.RetryWithBackoff` (100 ms → 10 s). A transient Pebble / read-store failure at boot must **not** advance the persisted cursor against an incomplete config, so boot retries until it succeeds or shutdown is requested. Durable tracker corruption and history/config invariant violations are terminal instead: the retry loop stops, the read projection is marked failed, gRPC health becomes `NOT_SERVING`, and projection waiters return `ErrReadProjectionFailed`. The config rebuild (including a main store still behind the read-store cursor), `LastIndexedSequence`, and the Pebble read-handle open otherwise remain retryable; the last-sequence read for metrics stays best-effort. After the retry returns, a `ctx.Err()` check distinguishes "init succeeded" from "shutdown requested" so the loop never processes logs against a failed init.
 
 Only once boot init succeeds does the builder perform an **initial catch-up pass** with a larger batch size, stripping locally unbuilt indexes from the dispatch set so partially built keyspaces do not receive ordinary live writes before backfill resumes. At the first clean EOF it validates that every registry row was resolved, every expected ledger deletion was replayed, and every active ledger has a coherent history byte.
 
@@ -57,67 +58,43 @@ the drop. That certificate must already cover the pre-drop index rows. Restoring
 dispatch from the durable read-store cursor preserves this completeness without
 changing the reader's fixed horizon or readiness checks.
 
-## `processLogs` — Two-Pass Commit
+## Business projection fold
 
-```mermaid
-flowchart TB
-    A[Open Pebble read handle on MainStore] --> B[Pass 1: iterate logs from cursor]
-    B --> C{Dispatch handler}
-    C -->|CreatedTransaction| H1[indexCreatedTransaction]
-    C -->|RevertedTransaction| H2[indexRevertedTransaction]
-    C -->|SavedMetadata| H3[indexSavedMetadata]
-    C -->|AccountMetadataUpdated| H3
-    C -->|DeletedMetadata| H4[indexDeletedMetadata]
-    C -->|SetMetadataFieldType| H5[addSchemaRewriteTask]
-    C -->|CreateIndex / DropIndex| H6[config mutation]
-    H1 & H2 & H3 & H4 --> WB[Buffer writes into WriteBatch]
-    H5 & H6 --> WB
-    WB --> D{Checkpoint action pending?}
-    D -->|yes| G[Commit projection batch<br/>without progress cursor]
-    G --> H[Run checkpoint filesystem action]
-    H --> I[Commit progress cursor separately]
-    D -->|no| J{Index writes or<br/>fixed target reached?}
-    J -->|yes| E[Pass 2: write progress cursor +<br/>commit batch to ReadStore]
-    J -->|no| F[Defer progress write to next committed batch]
-```
+The builder samples the audit head, log head, and Raft applied index from one
+primary snapshot. It resumes after the last folded audit entry. Each successful
+audit record declares an inclusive range of independently keyed logs and
+binds the committed log payloads. The builder reads the range from the
+same snapshot and verifies its digest before folding it. The raw postings
+backfill extracts its required wire fields directly from those log values.
+Audited refusals and successes without new logs move the audit cursor without
+moving the log watermark. A gap, inconsistent range, or invalid log payload stops the fold
+before certification. Cancellation ends the pass. A storage read error leaves
+the pending work eligible for retry.
 
-`internal/application/indexbuilder/process_logs.go` owns the fold and progress
-commits; `process_logs_checkpoint.go` owns checkpoint provenance,
-materialization, and deletion; `process_logs_indexing.go` owns payload dispatch
-and index handlers.
+A Pebble batch contains only complete audit entries. The configured batch
+size is a soft limit so a single proposal can exceed it. The batch commits
+the business rows, audit-search rows, ledger history and version changes,
+shared audit cursor, and log watermark together. A failure writing audit
+search keeps the whole entry pending, including its business changes. The log watermark bounds reader lookups,
+backfills, and event reclamation. The builder always resumes by audit
+sequence. Time-budget yields retain the fixed target so commits that arrived
+after that target stay in the next pass. After covering the target's audit
+and log heads, the builder publishes its Raft certificate. Raft can advance
+without producing an audit entry, in which case a standalone commit publishes
+the certificate.
 
-### Pass 1 — iterate + dispatch
+An entry with checkpoint actions ends the fold batch. A live creation can
+publish its intermediate Raft certificate with that batch. The commit
+records the starting log of the pending filesystem work, and the builder
+then executes the actions through the committed log watermark. A second
+commit clears this position after completion or after a decision to abandon
+certification. A retry rereads the actions without folding the entry again.
+Later projection writes, backfills, promotions, and event reclamation stay
+behind the pending boundary. See [query checkpoints](../read-path/query-checkpoints.md).
 
-- Opens a Pebble snapshot on the **main store** (`query.ReadLogsSince(ctx, handle, cursor, ...)`) so the native sequence and Raft horizon are captured atomically.
-- Iterates committed logs starting at `cursor + 1`.
-- For each log entry, calls `b.indexPayload(kb, cfg, ledger, payload, excludedVolumes)`, which switches on the payload type and dispatches to the matching handler.
-- Handlers buffer their key/value writes into a single `readstore.WriteBatch` (`b.wb`) that wraps an underlying `dal.WriteSession`; they never `Commit()` themselves.
-- An `AppliedProposal` cursor is advanced in lock-step so the next pass can filter transient-account postings deterministically.
-
-### Pass 2 — commit (or skip)
-
-- When a batch without a checkpoint action is committed, the progress cursor is **written into the same batch** as its index writes. A crash mid-pass cannot leave progress ahead of the data.
-- If a batch has no index writes, has not reached the fixed native target, and has no checkpoint action, its Pebble batch is skipped. The progress cursor is persisted with the next committed batch or in one dedicated batch at loop exit. This coalesces progress writes across empty batches.
-- Query-checkpoint create/delete operations force a batch boundary so the checkpoint state is never persisted across two passes.
-- A continuation retains the first main-store snapshot's native and Raft target.
-  Its consumed native frontier bounds each batch, including empty batches whose
-  progress write is coalesced. Logs committed after that target wait for a new
-  pass. A checkpoint log is carried into its own batch. Its projection batch
-  commits first, then the filesystem create/delete action runs, then a separate
-  progress batch moves the durable cursor past that log. Failure before the last
-  commit leaves the cursor before the checkpoint log for retry; a ready
-  directory makes a repeated materialization harmless. Restored checkpoints
-  and checkpoints already deleted in the fixed snapshot wait for the full
-  destination Raft target before certification.
-- A run of batches without projection writes commits native and
-  AppliedProposal progress once at exit. It includes the Raft certificate only
-  after reaching the fixed native target. When Raft advances without a native
-  log, the builder commits the certificate alone after reaching that target.
-- `WriteBatch` records which event zones actually received an event-key put.
-  The builder snapshots that mask before commit and advances the corresponding
-  in-memory GC write epochs only after `Flush` succeeds. Failed, cancelled,
-  no-op, progress-only, range-delete-only and switch-only batches therefore do
-  not publish event work that was not committed.
+`WriteBatch` records which event zones receive event-key puts. The builder
+advances their GC write epochs after a successful flush. Cancelled or failed
+batches leave those epochs unchanged.
 
 The tracker, index config, version cache, task lists, and expected ledger deletions mutate optimistically so
 later logs in the same fold see one coherent state. Their durable tracker,
@@ -137,48 +114,16 @@ At `CreateIndex`, `EMPTY` promotes a fresh version directly (`current > 0`, `pen
 
 ### Current account cells and historical transaction addresses
 
-Users must be able to discover a transaction by the exact posting address after
-an EPHEMERAL cell disappears from current account storage, while `has asset`
-lists only accounts that still hold a cell. Each log therefore classifies the
-cells its postings touch into two sets, keyed by account, asset and color: the
-proposal's TRANSIENT cells and the log's evicted (purged or ephemeral) cells.
-TRANSIENT cells produce no has-asset event and no address mapping; a cell
-persisted before its account type became TRANSIENT is kept or purged like an
-EPHEMERAL cell instead. Evicted cells keep their ANY, SOURCE and DESTINATION
-mappings and record a has-asset `DEL`;
-every other cell records a has-asset `ADD`. The shared posting writer applies
-this in live folding and both backfill engines. Cached proposal TRANSIENT sets
-remain immutable.
-
-The FSM decides eviction once a proposal commits and stamps it on every log of
-the proposal that touched the cell, so a cell funded and drained inside one
-proposal records only `DEL` events, exactly as when the drain comes in a later
-proposal: membership does not depend on how orders were grouped.
-
-The account-by-asset index (`0x0C`) stores append-only cell events keyed by
-ledger, asset base, precision, account, color, and fold sequence (see
-[read-store event keys](../read-path/readstore-event-keys.md)). The writer
-deduplicates identical events within a batch and never probes committed
-membership. A late historical backfill can append an earlier sequence after a
-live fold; readers resolve the latest event of each cell at or below their pin.
-The event GC uses the same lease watermark and committed-write epoch as metadata
-events and reclaims evicted cells whole. Ledger deletion range-deletes the
-entire zone. A read store written before per-cell events lacks the format
-marker; `readstore.New` deletes the zone and returns every live account-asset
-index to an initial build, which boot then backfills.
-
-The work stays linear in posting count, with constant-time membership probes and
-at most four historical puts per posting (two ANY, one SOURCE, one DESTINATION)
-before duplicate-key coalescing. Purged EPHEMERAL postings now incur their
-legitimate historical puts. Exclusion construction uses space proportional to
-the proposal's transient cells plus the log's evicted cells; no account scan or
-FSM-path read is added. Exact address lookup retains the existing materialized
-union cost, proportional to matching transaction IDs, rather than page size.
+Postings emit `ADD` events for account-by-asset membership. Volume cells remain
+present after draining to zero, whether funding and draining occur in one
+proposal or separate proposals. Current account membership therefore retains
+those cells; historical transaction-address mappings retain every posting
+address as well.
 
 Index writes and cursor/progress publication retain the existing batch order
 and rollback contract. Previously omitted rows require explicit repair; see
 [Upgrades](../../../../ops/upgrades.md#repairing-historical-transaction-address-indexes).
-Current-account cleanup remains a separate lifecycle contract. Exact historical
+Ledger deletion clears current account membership. Exact historical
 matching and prefixes over current accounts are documented in the
 [query pipeline](../read-path/query-pipeline.md).
 
@@ -190,7 +135,7 @@ matching and prefixes over current accounts are documented in the
 | `RevertedTransaction` | `indexRevertedTransaction` | Inverse adjustments to the postings mappings; the revert link is kept (not deleted) so revert lookups stay queryable. Metadata on the newly minted revert transaction uses the insert-known-absent path. |
 | `SavedMetadata` | `indexSavedMetadata` → `dualWriteMetadataIndex` | New `(value, entity)` row in the metadata index, plus a reverse-map row for later schema rewrites. |
 | `AccountMetadataUpdated` | `indexSavedMetadata` for each account | Each account's updated metadata follows the same metadata-index and reverse-map path as `SavedMetadata`. Both live indexing and historical backfill dispatch this `HISTORY` payload; it creates no transaction index rows. |
-| `DeletedMetadata` | `indexDeletedMetadata` → `dualDeleteMetadataEntry` | Removes the metadata index row and the reverse-map row. |
+| `DeletedMetadata` | `indexDeletedMetadata` → `dualDeleteMetadataEntry` | Appends deletion events for the old metadata value and existence membership, and removes the reverse-map row. |
 | `SetMetadataFieldType` | `addSchemaRewriteTask` | Schedules a deferred rewrite that re-encodes the existing values under a new type tag (see [Changing a Metadata Key's Type](#changing-a-metadata-keys-type-setmetadatafieldtype)). |
 | `CreateIndex` / `DropIndex` | `handleCreatedIndexLog` / `handleDroppedIndexLog` | Mutates the in-memory config and per-replica version state. `DropIndex` tombstones the state so `HighWater` survives, cancels local work, and purges all metadata-index forward (`0x01`), existence (`0x02`), and reverse-map (`0x03`) rows in the same fold batch. |
 
@@ -252,22 +197,29 @@ The read store partitions its keyspace by a single leading byte:
 | `0x09` | Per-ledger logs | dedicated |
 | `0x0A` | Per-ledger log date index | dedicated |
 | `0x0B` | Transaction inserted-at index | dedicated |
+| `0x0C` | Account-by-asset cell events | `AccountByAssetEventKey` |
+| `0x0D` | Transaction reverted-at index | dedicated |
 | `0xFE` | Internal | sub-prefix below |
 
 Internal sub-prefixes (`0xFE` + 1 B):
 
 | Sub | Purpose | Helper |
 |-----|---------|--------|
-| `0x01` | Last-indexed log sequence (main progress cursor) | `ProgressKey` |
-| `0x02` | Last-indexed AppliedProposal sequence | `AppliedProposalProgressKey` |
+| `0x01` | Last-indexed log sequence (watermark) | `ProgressKey` |
 | `0x03` | Backfill cursors (per index) | `BackfillCursorKey` |
 | `0x04` | Per-replica `IndexVersionState` (per index) | `IndexVersionStateKey` |
+| `0x05` | Audit secondary index entries | audit field key builders |
+| `0x07` | Normal read projection Raft certificate | `ReadRaftProgressKey` |
+| `0x08` | Audit projection Raft certificate | `AuditRaftProgressKey` |
 | `0x09` | Per-ledger `EMPTY`/`NON_EMPTY` history tracker | `LedgerHistoryStateKey` |
+| `0x0C` | Local progress for each declared audit index | `ReadAuditFieldState` |
+| `0x0D` | Business audit resume position | `BusinessAuditProgressKey` |
+| `0x0E` | First pending checkpoint action's log sequence | `ReadPendingCheckpointLogFrom` |
 
 ### The versioned metadata-index key
 
 ```
-[0x01] [ledger 64B] [ns:] [metadataKey \x00] [version 4B BE] [typedValue] [entityID] \x00 [raftSeq 8B BE] [op 1B]
+[0x01] [ledger 64B] [ns:] [metadataKey \x00] [version 4B BE] [typedValue] [entityID] \x00 [logSeq 8B BE] [op 1B]
 ```
 
 The `\x00 + sequence + op` tail makes the limb an append-only event log: a
@@ -276,7 +228,7 @@ the membership that held at its pinned sequence. See
 [readstore-event-keys.md](../read-path/readstore-event-keys.md) for the
 resolution and reclamation rules.
 
-`ledger` is fixed-width (`dal.LedgerNameFixedSize` = 64B, zero-padded). `ns:` is the entity namespace — currently `"a:"` for accounts and `"t:"` for transactions; not a fixed width, but always followed by `\x00` after `metadataKey`.
+`ledger` is fixed-width (`dal.LedgerNameFixedSize` = 64B, zero-padded). `ns:` is the two-byte entity namespace — `"a:"` for accounts and `"t:"` for transactions — followed by the NUL-terminated metadata key.
 
 Two adjacent versions share the same prefix up to the `version` field, so a single Pebble `DeleteRange` over `MetadataIndexPrefixV(..., v)` cleanly drops a whole version in one operation (used by GC after an atomic switch).
 
@@ -316,7 +268,10 @@ lost per-entity write locality remains measurable. This format change preceded
 | `B` | bool | one byte |
 | `N` | null | original raw string + `\x00` terminator — preserved so a re-encoded null row keeps its source value visible through `NullValue.Original` (`encoding.go:73-81`) |
 
-`DecodeValue` reads the tag and dispatches. The `SetMetadataFieldType` rewrite path is the *only* place where two different tags coexist for the same `(entity, metadataKey)` — and only briefly, across `v_current` / `v_pending`.
+`DecodeValue` reads the tag and dispatches. A schema rewrite can encode the same raw value under different tags in
+`v_current` and `v_pending`. Event history can also retain earlier typed
+values and null-conversion results; readers resolve membership at their pin
+rather than treating every retained tag as currently live.
 
 ## Progress Cursors
 
@@ -325,21 +280,23 @@ Native fold cursors and causal certificates live under the internal prefix:
 | Cursor | Key | Encoding |
 |--------|-----|----------|
 | Main log progress | `[0xFE][0x01]` | `uint64` big-endian — the highest log sequence whose effects are fully written to the read store. |
-| AppliedProposal progress | `[0xFE][0x02]` | `uint64` big-endian — paired cursor used for transient-account filtering. |
-| Audit native progress | `[0xFE][0x06]` | `uint64` big-endian — highest audit sequence folded. |
+| Shared audit progress | `[0xFE][0x0D]` | `uint64` big-endian — last audit entry completely folded by the index builder. |
+| Pending checkpoint log | `[0xFE][0x0E]` | `uint64` big-endian — start of filesystem work in the last fold batch. The key is absent once the work concludes. |
 | Read projection Raft progress | `[0xFE][0x07]` | `uint64` big-endian — fixed main-store applied index fully covered by the normal read projection. |
+| Audit field state | `[0xFE][0x0C][field]` | Creation HLC, audit cursor, and Raft certificate as three big-endian uint64 values. |
 | Audit projection Raft progress | `[0xFE][0x08]` | `uint64` big-endian — fixed main-store applied index fully covered by the audit projection. |
 
-Native cursors resume folds and preserve the event-history/trimming contract.
-They are not interchangeable with Raft certificates: an applied entry can emit
-zero, one, or several native records. Each indexer captures one fixed main-store
-snapshot and its applied index `H`. Intermediate batches may advance only the
-native cursor. The target-completing batch writes its final projection changes,
-native cursor, and Raft certificate `H` atomically. If the bounded snapshot has
-no native work, a standalone certificate write records `H`. `NotifyProgress()`
-wakes readers waiting for either certificate.
+The shared cursor resumes the fold. The log watermark preserves the
+event-history and trimming contract. A Raft entry can advance its certificate
+without emitting an audited outcome. The target-completing batch writes both
+certificates at `H` when audit search is enabled. If the bounded snapshot has
+no native work, a standalone commit publishes them. `NotifyProgress()` wakes
+readers waiting for either certificate.
 
 ### Audit secondary index
+
+See [audit indexes](audit-indexes.md) for bucket declarations, query
+availability, and per-field replay.
 
 The audit index is a rebuildable, per-replica read-store projection. String
 keys use `[0xFE][0x05][field][value\x00][audit sequence BE8]`; exact lookup
@@ -351,11 +308,14 @@ never fall back to a full audit-zone predicate scan.
 `idempotency_key` is projected from the hash-bound
 `AuditEntry.idempotency.key`. The expiring main-store deduplication row is not
 an index source: after its TTL expires, a later proposal may legitimately reuse
-the same key, and every matching audit sequence remains searchable. Rebuild
-drops the local index and replays the authoritative audit zone, including after
-checkpoint restore. Until that rebuild reaches and
-certifies the fixed main-store horizon, dependent reads fail explicitly rather
-than reporting a false absence.
+the same key, and every matching audit sequence remains searchable. The shared
+worker stages rows and progress for already-serving audit fields in the
+business fold. A new field backfills in bounded batches through that worker,
+using a per-field cursor up to the shared audit boundary. An offline search
+rebuild resets the field state and audit certificate with the keyspace
+deletion, then certifies coverage through the fixed primary snapshot. It
+leaves the shared business cursor unchanged. Primary audit scans remain
+available during search repair.
 
 ## Backfill — Atomic Switch
 
@@ -363,12 +323,12 @@ Two distinct backfill paths share the same atomic-switch primitive:
 
 | Path | When | Cursor |
 |------|------|--------|
-| Index backfill | `CreateIndex` for a new index, or a fresh replica catching up | A log-sequence cursor (replay history from 0 to head). |
+| Index backfill | `CreateIndex` for a new index, or a fresh replica catching up | An audit-sequence cursor and a log watermark, committed with the pending index rows. |
 | Schema rewrite | `SetMetadataFieldType` for an existing index | A reverse-map cursor (iterate live entities, re-encode under the new type tag). |
 
 **Index backfill** (a `CreateIndex` on a `NON_EMPTY` ledger): the builder allocates `pending = HighWater + 1`, keeps `Current = 0`, and queries return `ErrIndexBuilding` until the switch — there is no served `v_current` yet. `effectiveCurrentVersion` maps `0 → pending` for live writes, so the dual-write call site degenerates to a single write in the pending version, which is also where the backfill replays history. No real dual-write occurs.
 
-Both generic and posting/address backfills still scan the global log from their persisted cursor and filter foreign ledgers after reading each entry. EN-1771 removes that cost entirely for `EMPTY` ledgers; genuine late indexes on `NON_EMPTY` ledgers retain `O(global log entries traversed)` decompression/read cost per index, per replica. Redesigning log locality is outside this mechanism.
+Both generic and posting/address backfills scan the primary audit from their persisted audit sequence. Each batch processes complete entries and persists the last audit sequence and log watermark with the index rows. Refusals advance only the audit sequence. The posting path reads only its required wire fields from the individual log rows. Each genuine late index on a `NON_EMPTY` ledger scans bucket-wide audit history, including entries without logs.
 
 **Schema rewrite** (`SetMetadataFieldType` on an already-built index): the builder preserves `Current = N` and allocates `Pending = max(Current, Pending, HighWater) + 1`. In steady state that is `N+1`; repeated retypes keep climbing rather than reusing an abandoned version. Queries continue to serve `v_current = N` while live writes are dual-written to both keyspaces (see [Dual-write while a rewrite is in flight](#dual-write-while-a-rewrite-is-in-flight)), and the rewrite scan re-encodes pre-existing rows into `v_pending`.
 
@@ -376,7 +336,7 @@ Both generic and posting/address backfills still scan the global log from their 
 
 The two paths use the **same** switch primitive but write **different** batches.
 
-**Index backfill path** (`internal/application/indexbuilder/backfill.go:1197+`, `completeBackfill`). There is no `v_old` keyspace to reclaim — the index has never been served before, the previous "version" is the empty sentinel `v=0`. The batch performs a single operation:
+**Index backfill path** (`internal/application/indexbuilder/backfill.go`, `completeBackfill`). There is no `v_old` keyspace to reclaim — the index has never been served before, the previous "version" is the empty sentinel `v=0`. The batch performs a single operation:
 
 1. `WriteIndexVersionState(batch, ledger, canonicalID, {Current: pending, Pending: 0, CurrentType: PendingType})` — flips the served version and promotes the pending type binding with it.
 2. `batch.Commit()`.
@@ -390,7 +350,43 @@ No `gcVersionAt` call is needed (and none is made — see the explicit comment i
 
 The old keyspace stays on disk, named by `Previous*`, and is reclaimed later by `retirePrevious` (below): `gcVersionAt(batch, old)` — `DeleteRange` over `MetadataIndexPrefixV(..., old)`, `EntityExistsKey…PrefixV(..., old)`, and `ReverseMapVersionPrefix(..., old)` — in the same batch that zeroes `Previous*`, so there is no instant at which a query could resolve the retained version and find its keys gone.
 
-**Both paths flush the read store after the commit, and the promotion is not served until that flush completes.** The read store has no WAL, so the committed switch lives only in the memtable until Pebble flushes it; a hard kill in that window reopens the store at the pre-switch state. Unlike a fold-inline transition (born-empty initial version, drop tombstone), a switch is not re-ordered by the fold cursor after a rewind — the fold catches up while the rewrite or backfill is redone, so the node would serve the superseded binding at states where it had already served the promoted one. The order on every promotion path is: `writePromotion` writes the promoted state into the batch; `commitPromotion` marks the promoted version in flight in the read store and then commits the batch — the mark immediately precedes the commit, so no reader can observe a committed switch and serve it; `finishPromotion` publishes the state to the builder's cache, queues the retirement of the replaced version (rewrite paths), and calls `readstore.Store.FlushPromotions`, which flushes Pebble and releases the mark. While the mark is up, `PinnedVersionResolver` (and `InspectIndex` through it) serves the version the switch replaced: a rewrite switch retains it in the state (`IndexVersionState.Previous*` — version, binding, activation, and the fold cursor at the switch as the last log its keyspace received) and leaves its keyspace on disk, so a read the promoted version cannot yet serve — the flush is pending, or the read is pinned below the promoted version's activation — gets the replaced version under its own binding, exactly as during the rewrite. A creation promotion (`completeBackfill`) has no replaced version and reads as `INDEX_BUILDING` while in flight, as it did throughout the backfill; the status endpoints (`GetIndexStatus`, `GetIndexEntryStatus`) report `current_version` without either gate. Marks are keyed by version, so a snapshot taken before the commit resolves the standing version unaffected. The mark's lifecycle follows the commit, not the flush: a commit that fails withdraws its mark (`commitPromotion`), a batch released before its commit never carried one (`discardBatch`), while a flush that fails after a successful commit leaves the promotion committed and cached, keeps the mark, and is logged — the replaced version keeps serving, and `flushPromotions`, run at the top of every steady-state loop wake, re-attempts the flush until one succeeds (a live Pebble store retries a failed memtable flush internally and returns only on success, so no such error is expected; the path exists so a returned error can never strand a committed promotion). The replaced version is retired by `retirePrevious`, run after every flush attempt over every state with `Previous*` set: once the promotion is flushed and no live read lease (`LeaseRegistry.AnyLiveIn`) sits in `[PreviousActivationSequence, ActivationSequence)` — the only positions the resolver can still serve from the replaced version; a lease below is refused it, one at or above is served the promoted version — one batch zeroes the `Previous*` fields and range-deletes the replaced keyspace, so a snapshot sees the retained version with its rows or neither. Leases are bucket-wide, not per ledger: any long-lived read in the bucket reserved in that window holds the retirement, and with it the next switch on that key (`promotionBlocked` defers a switch while an earlier promotion is unflushed or its replaced version is retained, so at most one version is retained per index). Retirement is not flushed: a kill before Pebble's next flush reopens with the version retained and the first loop wake retires it; `purgeOrphanVersions` treats a retained version as live. A drop or ledger delete purges the retained keyspace with the rest. A tick with no mark pending triggers no flush, so ordinary ticks pay nothing; a promotion itself flushes synchronously on the builder goroutine, so the fold batch after it — and the Raft certificate it publishes — waits for that flush.
+**Both paths flush the read store after committing; a promotion is not
+servable until that flush completes.** With no read-store WAL, an unflushed
+switch can disappear on a hard kill. Unlike transitions made inline by the
+fold, backfill and rewrite promotions are not reconstructed merely by catching
+the fold cursor up. Serving a promotion before flushing could therefore expose
+one binding before a crash and its predecessor afterward.
+
+Promotion follows this order:
+
+1. `writePromotion` stages the promoted state.
+2. `commitPromotion` marks the new version in flight immediately before
+   committing, preventing readers from serving an unflushed switch.
+3. `finishPromotion` updates the builder cache, queues predecessor retirement,
+   and calls `Store.FlushPromotions` to flush Pebble and release the mark.
+
+During the mark, a rewrite may serve its retained `Previous*` version when that
+version's activation and valid-through bounds cover the read pin. An initial
+build has no predecessor and returns `INDEX_BUILDING`. A snapshot from before
+the switch still resolves its standing version. Status endpoints report the
+stored `current_version` without these serving gates.
+
+A failed commit withdraws its mark. A failed flush after a successful commit
+keeps the mark and retained predecessor; `flushPromotions` retries on later
+loop wakes. A mark-free tick performs no flush. Promotion flushing runs on the
+builder goroutine, so later fold work and its Raft certificate wait for it.
+
+After a successful flush, `retirePrevious` waits until no bucket-wide read
+lease lies in `[PreviousActivationSequence, ActivationSequence)`. It then
+clears `Previous*` and range-deletes the old keyspace in one batch: a snapshot
+sees both the retained state and its rows, or neither. A long-lived read can
+hold retirement and defer the next switch on that index; at most one
+predecessor is retained. Drops and ledger deletion purge retained rows too.
+
+Retirement itself is not flushed. A crash can restore the retained state,
+which boot queues for retirement again; `purgeOrphanVersions` treats that
+predecessor as live. Promotion marks are process-local: after reopening, the
+store contains only flushed state, so no mark needs restoration.
 
 ### Deferred switch (`scanComplete` gate)
 
@@ -402,9 +398,9 @@ Re-typing a metadata key (e.g. `category: string → int`) is the most subtle pa
 
 ### Order flow
 
-1. **Admission** receives a `SetMetadataFieldTypeRequest` and emits a `SetMetadataFieldTypeOrder(target, key, type)` (`internal/application/admission/admission.go:1391-1405`). The admission layer preloads the matching `MetadataID` registry slot so the FSM can update an attached index deterministically (`admission.go:995-1002`). **There is no pre-validation of value convertibility** — admission only validates the metadata key shape via `ValidateMetadataKey`.
+1. **Admission** receives a `SetMetadataFieldTypeRequest` and emits a `SetMetadataFieldTypeOrder(target, key, type)` (`internal/application/admission/admission.go`). The admission layer preloads the matching `MetadataID` registry slot so the FSM can update an attached index deterministically (`admission.go:995-1002`). **There is no pre-validation of value convertibility** — admission only validates the metadata key shape via `ValidateMetadataKey`.
 2. **FSM apply** updates the per-ledger schema in `LedgerInfo` and emits a `SetMetadataFieldType` audit log. The corresponding `Index.forward_encoding_version` is bumped (cluster-wide).
-3. **Indexer**, on the next tick, sees the log in `processLogs` and dispatches to `addSchemaRewriteTask` (`internal/application/indexbuilder/backfill.go:247+`). Two transitions happen in the same Pebble batch as the indexer's progress write:
+3. **Indexer**, on the next tick, sees the log in `processLogs` and dispatches to `addSchemaRewriteTask` (`internal/application/indexbuilder/backfill.go`). Two transitions happen in the same Pebble batch as the indexer's progress write:
    - `bumpPendingVersion(ledger, indexID)` — sets `IndexVersionState.PendingVersion = max(pending, current, highWater) + 1`, advances `HighWater` to the same value, binds `PendingType` to the retype's target, and persists it. In steady state this is `current + 1`; the maximum matters after abandoned work or a prior incarnation, where the version must keep climbing rather than be recycled.
    - A `schemaRewriteTask` is registered in memory with the target type, an empty reverse-map cursor, and `requiredIndexedSeq = 0`. The gate watermark is **not** sampled at task creation — it is sampled per batch later, see [below](#atomic-switch--and-why-it-is-gated).
 
@@ -415,7 +411,7 @@ Re-typing a metadata key (e.g. `category: string → int`) is the most subtle pa
 The implementation keeps the phases explicit: `openSchemaRewriteSnapshots` pairs the read-store and FSM views and samples the FSM watermark; `scanSchemaRewrite` walks the cursor-bounded range; `rewriteSchemaEntry` updates one pending row; `commitSchemaRewriteScan` commits pending rows and cursor, optionally with the gated promotion. A completed scan waiting on either gate uses `tryCommitScanCompleteSwitch` on a later tick without resampling the FSM.
 
 1. **Iterate the reverse map** for exactly `(ledger, namespace, key, v_current)` between the persisted cursor and the `ReverseMapVersionPrefix` upper bound (`backfill.go`). The iterator runs on a read-store snapshot taken at the start of the batch, so unrelated fields and versions are never visited. `v_pending` lives outside the iterator range and continues to receive live dual-writes.
-2. **Fetch the raw value** from the FSM-side canonical attribute store (`fetchStoredMetadataValue`) — *not* from the forward index, not from a log. This is the load-bearing design choice: the FSM is the source of truth for stored values, so the rewrite is a pure function of stored state and is safe to cancel-and-restart on a new `SetMetadataFieldType`. **Convert** through `commonpb.ConvertMetadataValue` to the new type. Notable behaviour: **conversion failures silently downgrade to `NullValue`** with the original payload preserved in `value.Original` (`internal/proto/commonpb/metadata_convert.go:221-260`). There is no error returned, no `LastError` set on the `Index` — a "category" field that was numeric strings retyped to `int` will lose its non-numeric rows to `null`. This is a known limitation of the current path.
+2. **Fetch the raw value** from the FSM-side canonical attribute store (`fetchStoredMetadataValue`) — *not* from the forward index, not from a log. This is the load-bearing design choice: the FSM is the source of truth for stored values, so the rewrite is a pure function of stored state and is safe to cancel-and-restart on a new `SetMetadataFieldType`. **Convert** through `commonpb.ConvertMetadataValue` to the new type. Notable behaviour: **conversion failures silently downgrade to `NullValue`** with the original payload preserved in `value.Original` (`internal/proto/commonpb/metadata_convert.go`). There is no error returned, no `LastError` set on the `Index` — a "category" field that was numeric strings retyped to `int` will lose its non-numeric rows to `null`. This is a known limitation of the current path.
 3. **Write to `v_pending`** via `ReplaceMetadataIndexV` (`backfill.go`): delete any prior `v_pending` forward-index + existence keys for that entity, write the new ones, update the reverse-map row at the pending version.
 4. **Persist the cursor** in the same batch as the writes, so a crash resumes from exactly the same reverse-map position.
 
@@ -514,7 +510,7 @@ This is by design: a cluster-wide `IndexReady` would force the slowest replica t
 |---------|-----------|------|
 | Wake-up | `signal.LogCommitted` + 100 ms ticker | `builder.go` |
 | Atomicity | Two-pass commit: writes + progress cursor in one Pebble batch | `process_logs.go` |
-| Cost control | Empty-batch elision — skip fsync when nothing to write | `process_logs.go` |
+| Cost control | Empty-batch elision — avoid unnecessary read-store batch commits | `process_logs.go` |
 | Live dual-write | `v_current` + `v_pending` while a rewrite is in flight | `dualWriteMetadataIndex` |
 | Atomic switch | Single batch: `CurrentVersion ← Pending`, old version retained as `Previous*`; `retirePrevious` GCs it after the flush and lease gate | `backfill.go`, `builder.go` |
 | Deferred switch | `scanComplete` flag + `tryCommitScanCompleteSwitch` gate | `backfill.go` |

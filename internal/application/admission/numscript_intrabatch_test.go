@@ -2,13 +2,16 @@ package admission
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -117,19 +120,14 @@ func writeVolume(t *testing.T, admission *Admission, ledger, account, asset stri
 	require.NoError(t, batch.Commit())
 }
 
-func resolveHashFor(t *testing.T, admission *Admission, overlay *bulkOverlay, orders []*raftcmdpb.Order, idx int) []byte {
+func resolveJournalFor(t *testing.T, admission *Admission, overlay *bulkOverlay, orders []*raftcmdpb.Order, idx int) [][]byte {
 	t.Helper()
 
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
 
-	checkpoints := orders[idx].GetTechnical().GetInputCheckpoints()
-	if len(checkpoints) == 0 {
-		return nil
-	}
-
-	return checkpoints[len(checkpoints)-1]
+	return orders[idx].GetTechnical().GetPreparationReadJournal().GetReads()
 }
 
 func TestResolveScripts_MetadataRedirectSecondAdmission(t *testing.T) {
@@ -149,8 +147,11 @@ send [USD/2 100] (source = $src destination = @merchant)`
 		needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 		require.NoError(t, err)
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
-		require.NotEmpty(t, order.GetTechnical().GetInputCheckpoints())
+		require.NotEmpty(t, order.GetTechnical().GetPreparationReadJournal().GetReads())
 		require.True(t, needs.Has(dal.SubAttrVolume, domain.NewVolumeKey(testLedgerName, account, "USD/2", "").Bytes()))
+		config := domain.AccountKey{LedgerName: testLedgerName, Account: "config"}.Bytes()
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, config), "read-only meta() must cover its account incarnation")
+		require.True(t, perOrder[0].Has(dal.SubAttrAccountIncarnation, config), "the metadata reader's order must cover its account incarnation")
 
 		return order
 	}
@@ -158,17 +159,17 @@ send [USD/2 100] (source = $src destination = @merchant)`
 	first := prepare("treasury")
 	writeAccountMetadata(t, admission, testLedgerName, "config", "payout_account", commonpb.NewStringValue("reserve"))
 	second := prepare("reserve")
-	require.NotEqual(t, first.GetTechnical().GetInputCheckpoints(), second.GetTechnical().GetInputCheckpoints())
+	require.NotEqual(t, first.GetTechnical().GetPreparationReadJournal().GetReads(), second.GetTechnical().GetPreparationReadJournal().GetReads())
 }
 
 // TestResolveScripts_IntraBatchBalanceDependency pins EN-1406 P1-1: within one
 // atomic batch, an order whose balance() depends on an EARLIER order in the same
 // batch must resolve against that earlier order's effect. Admission layers the
 // preceding order's net balance delta into the value source, so the dependent
-// order's resolution hash matches the state the FSM will see (the FSM applies
+// order's preparation journal matches the state the FSM will see (the FSM applies
 // batch orders sequentially against a mutated WriteSet). Without the fix the
 // dependent order resolves against the pre-batch snapshot (source balance 0) and
-// the hash diverges from the FSM's — a permanent STALE_INPUTS_RESOLUTION.
+// the journal diverges from the FSM's — a permanent STALE_INPUTS_RESOLUTION.
 func TestResolveScripts_IntraBatchBalanceDependency(t *testing.T) {
 	t.Parallel()
 
@@ -186,17 +187,17 @@ send $all (source = @bulk:source destination = @bulk:dest)
 
 	storeBatch := createTestStore(t)
 	admissionBatch, _ := createTestAdmission(t, storeBatch)
-	batchHash := resolveHashFor(t, admissionBatch, newBulkOverlay(), batch, 1)
-	require.NotEmpty(t, batchHash, "order 1 reads a balance, so it must carry a resolution hash")
+	batchReads := resolveJournalFor(t, admissionBatch, newBulkOverlay(), batch, 1)
+	require.NotEmpty(t, batchReads, "order 1 reads a balance, so it must carry a preparation journal")
 
 	// Reference: the same order 1 resolved standalone against a store where
-	// bulk:source ALREADY holds 100 (the post-order-0 state). Its hash is what
-	// the FSM will compute once order 0 has applied. The intra-batch hash must
+	// bulk:source ALREADY holds 100 (the post-order-0 state). Its journal is what
+	// the FSM will compute once order 0 has applied. The intra-batch journal must
 	// equal this — proving admission resolved order 1 against order 0's effect.
 	storeRef := createTestStore(t)
 	admissionRef, _ := createTestAdmission(t, storeRef)
 	writeVolume(t, admissionRef, testLedgerName, "bulk:source", "USD/2", 100, 0)
-	refHash := resolveHashFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
+	referenceReads := resolveJournalFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, `
 vars {
   monetary $all = balance(@bulk:source, USD/2)
@@ -205,15 +206,15 @@ send $all (source = @bulk:source destination = @bulk:dest)
 `),
 	}, 0)
 
-	require.Equal(t, refHash, batchHash,
-		"the dependent order's resolution hash must reflect the preceding batch order's deposit")
+	require.Equal(t, referenceReads, batchReads,
+		"the dependent order's preparation journal must reflect the preceding batch order's deposit")
 
 	// Sanity: resolving the dependent order alone against an EMPTY store (source
-	// balance 0) yields a different hash — confirming the overlay actually moved
+	// balance 0) yields a different journal — confirming the overlay actually moved
 	// the resolved balance.
 	storeEmpty := createTestStore(t)
 	admissionEmpty, _ := createTestAdmission(t, storeEmpty)
-	emptyHash := resolveHashFor(t, admissionEmpty, newBulkOverlay(), []*raftcmdpb.Order{
+	emptyReads := resolveJournalFor(t, admissionEmpty, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, `
 vars {
   monetary $all = balance(@bulk:source, USD/2)
@@ -221,8 +222,8 @@ vars {
 send $all (source = @bulk:source destination = @bulk:dest)
 `),
 	}, 0)
-	require.NotEqual(t, emptyHash, batchHash,
-		"without the deposit the resolved balance (0) differs, so the hash must differ")
+	require.NotEqual(t, emptyReads, batchReads,
+		"without the deposit the resolved balance (0) differs, so the journal must differ")
 }
 
 // TestResolveScripts_IntraBatchMetadataDependency pins the same for metadata: an
@@ -258,11 +259,29 @@ send [USD/2 5] (source = @world destination = $dst)
 		"meta()-resolved destination from an earlier batch order must be discovered")
 }
 
+func TestResolveScripts_CoversMetadataTargetOutsidePostings(t *testing.T) {
+	t.Parallel()
+	order := scriptOrder(testLedgerName, `
+set_account_meta(@meta:only, "owner", "alice")
+send [USD/2 1] (source = @world destination = @posting:only)
+`)
+	store := createTestStore(t)
+	admission, _ := createTestAdmission(t, store)
+	orders := []*raftcmdpb.Order{order}
+	overlay := newBulkOverlay()
+	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
+	require.NoError(t, err)
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
+	key := domain.AccountKey{LedgerName: testLedgerName, Account: "meta:only"}.Bytes()
+	require.True(t, needs.Has(dal.SubAttrAccountIncarnation, key))
+	require.True(t, perOrder[0].Has(dal.SubAttrAccountIncarnation, key))
+}
+
 // TestResolveScripts_IntraBatchRevertBalanceDependency pins that a preceding
 // RevertTransaction's balance effect is folded into the overlay (flemzord P1
 // follow-up). A revert applies the original postings reversed, so a later
 // balance() on a reverted account must resolve against the post-revert balance,
-// not the pre-batch snapshot — otherwise the hash diverges from the FSM's and
+// not the pre-batch snapshot — otherwise the journal diverges from the FSM's and
 // the dependent order is permanently rejected as STALE_INPUTS_RESOLUTION.
 func TestResolveScripts_IntraBatchRevertBalanceDependency(t *testing.T) {
 	t.Parallel()
@@ -285,8 +304,8 @@ send $all (source = @rev:acct destination = @rev:dest)
 	storeBatch := createTestStore(t)
 	admissionBatch, _ := createTestAdmission(t, storeBatch)
 	writeVolume(t, admissionBatch, testLedgerName, "rev:acct", "USD/2", 250, 0)
-	batchHash := resolveHashFor(t, admissionBatch, overlay, batch, 1)
-	require.NotEmpty(t, batchHash, "order 1 reads a balance, so it must carry a resolution hash")
+	batchReads := resolveJournalFor(t, admissionBatch, overlay, batch, 1)
+	require.NotEmpty(t, batchReads, "order 1 reads a balance, so it must carry a preparation journal")
 
 	// Reference: order 1 resolved standalone against a store where rev:acct
 	// already holds the post-revert 150. This is the state the FSM sees once the
@@ -294,7 +313,7 @@ send $all (source = @rev:acct destination = @rev:dest)
 	storeRef := createTestStore(t)
 	admissionRef, _ := createTestAdmission(t, storeRef)
 	writeVolume(t, admissionRef, testLedgerName, "rev:acct", "USD/2", 150, 0)
-	refHash := resolveHashFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
+	referenceReads := resolveJournalFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, `
 vars {
   monetary $all = balance(@rev:acct, USD/2)
@@ -303,14 +322,14 @@ send $all (source = @rev:acct destination = @rev:dest)
 `),
 	}, 0)
 
-	require.Equal(t, refHash, batchHash,
-		"the dependent order's hash must reflect the preceding revert's balance effect (150)")
+	require.Equal(t, referenceReads, batchReads,
+		"the dependent order's journal must reflect the preceding revert's balance effect (150)")
 
 	// Sanity: resolving against the un-reverted pre-batch balance (250) differs.
 	storePre := createTestStore(t)
 	admissionPre, _ := createTestAdmission(t, storePre)
 	writeVolume(t, admissionPre, testLedgerName, "rev:acct", "USD/2", 250, 0)
-	preHash := resolveHashFor(t, admissionPre, newBulkOverlay(), []*raftcmdpb.Order{
+	preRevertReads := resolveJournalFor(t, admissionPre, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, `
 vars {
   monetary $all = balance(@rev:acct, USD/2)
@@ -318,8 +337,8 @@ vars {
 send $all (source = @rev:acct destination = @rev:dest)
 `),
 	}, 0)
-	require.NotEqual(t, preHash, batchHash,
-		"without folding the revert, the resolved balance (250) differs, so the hash must differ")
+	require.NotEqual(t, preRevertReads, batchReads,
+		"without folding the revert, the resolved balance (250) differs, so the journal must differ")
 }
 
 // TestResolveScripts_IntraBatchAddMetadataDependency pins that a preceding
@@ -385,7 +404,7 @@ send [USD/2 1] (source = @world destination = $dst)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), okBatch, okOverlay, needs, perOrder, false))
 
 	// A preceding DeleteMetadata tombstones the key: the dependent meta() now
-	// resolves absent and discovery fails.
+	// resolves absent and the FSM owns the failure.
 	delBatch := []*raftcmdpb.Order{
 		deleteAccountMetaOrder(testLedgerName, "dm:cfg", "dest"),
 		scriptOrder(testLedgerName, `
@@ -400,10 +419,17 @@ send [USD/2 1] (source = @world destination = $dst)
 	require.NoError(t, err)
 
 	err = admission.resolveScriptsAndEnrichNeeds(context.Background(), delBatch, delOverlay, needs, perOrder, false)
-	require.Error(t, err, "a preceding same-batch delete must make the dependent meta() resolve absent and fail discovery")
-
-	var businessErr *domain.BusinessError
-	require.ErrorAs(t, err, &businessErr)
+	require.NoError(t, err)
+	wire := delBatch[1].GetTechnical().GetPreparationReadJournal()
+	require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, wire.GetOutcome())
+	journal := domain.VerifyPreparationReadsStrictly(wire.GetReads())
+	read, err := journal.Begin(dal.SubAttrMetadata, domain.MetadataKey{
+		AccountKey: domain.AccountKey{LedgerName: testLedgerName, Account: "dm:cfg"},
+		Key:        "dest",
+	})
+	require.NoError(t, err)
+	require.NoError(t, read.Observe("", false))
+	require.NoError(t, journal.Complete())
 }
 
 // TestResolveScripts_IntraBatchNumscriptExactReference pins that an exact-semver
@@ -441,6 +467,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 		"the exact content key must be covered")
 
 	require.Equal(t, "1.0.0", createTxOf(batch[0]).GetNumscriptReference().GetVersion())
+	require.Len(t, batch[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 
 	// Same reference, no same-bulk save: nothing to resolve from either source.
 	bare := []*raftcmdpb.Order{referenceOrder(testLedgerName, "pay", "1.0.0")}
@@ -448,8 +475,111 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 	needs, perOrder, err = admission.extractPreloadNeeds(context.Background(), bare, bareOverlay)
 	require.NoError(t, err)
 
-	err = admission.resolveScriptsAndEnrichNeeds(context.Background(), bare, bareOverlay, needs, perOrder, false)
+	// The FSM owns that refusal: the order is forwarded with the content key
+	// covered so apply resolves it as absent.
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), bare, bareOverlay, needs, perOrder, false))
+	require.True(t, needs.Has(dal.SubAttrNumscriptContent,
+		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes()))
+	require.False(t, needs.Has(dal.SubAttrVolume, destKey.Bytes()), "an unresolved script has no dependencies to plan")
+	require.Len(t, bare[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+	require.Equal(t, "1.0.0", createTxOf(bare[0]).GetNumscriptReference().GetVersion())
+}
 
-	var notFound *domain.ErrNumscriptNotFound
-	require.ErrorAs(t, err, &notFound, "an exact reference with no persisted or in-bulk save must be NUMSCRIPT_NOT_FOUND")
+// TestResolveScripts_ReferenceSeesOnlyEarlierSaves pins that a reference
+// resolves against the saves before it in the batch, as the FSM applies them: a
+// later save must not hide the absence the order is bound to.
+func TestResolveScripts_ReferenceSeesOnlyEarlierSaves(t *testing.T) {
+	t.Parallel()
+
+	contentKey := domain.NumscriptEntryKey{LedgerName: numscriptReplayLedger, Name: "pay", Version: "1.0.0"}.Bytes()
+	pointerKey := domain.NumscriptVersionKey{LedgerName: numscriptReplayLedger, Name: "pay"}.Bytes()
+	destKey := domain.NewVolumeKey(numscriptReplayLedger, "alice", "USD/2", "")
+
+	for _, tc := range []struct {
+		name      string
+		selector  string
+		saveFirst bool
+	}{
+		{name: "exact after save", selector: "1.0.0", saveFirst: true},
+		{name: "latest after save", selector: "latest", saveFirst: true},
+		{name: "exact before save", selector: "1.0.0"},
+		{name: "latest before save", selector: "latest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			admission, _ := createTestAdmission(t, createTestStore(t))
+			requests, refIdx := []*servicepb.Request{numscriptReplayReference("pay", tc.selector), numscriptReplaySave("pay", "1.0.0")}, 0
+			if tc.saveFirst {
+				requests, refIdx = []*servicepb.Request{numscriptReplaySave("pay", "1.0.0"), numscriptReplayReference("pay", tc.selector)}, 1
+			}
+
+			batch, overlay, err := admission.requestsToOrders(t.Context(), requests, nil)
+			require.NoError(t, err)
+			needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), batch, overlay)
+			require.NoError(t, err)
+			require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), batch, overlay, needs, perOrder, false))
+
+			require.Equal(t, tc.saveFirst || tc.selector != "latest", perOrder[refIdx].Has(dal.SubAttrNumscriptContent, contentKey))
+			require.Equal(t, tc.selector == "latest", perOrder[refIdx].Has(dal.SubAttrNumscriptVersion, pointerKey))
+			journal := batch[refIdx].GetTechnical().GetPreparationReadJournal()
+			if tc.saveFirst {
+				readCount := 1
+				if tc.selector == "latest" {
+					readCount++
+				}
+				require.Len(t, journal.GetReads(), readCount)
+			} else {
+				require.Len(t, journal.GetReads(), 1)
+			}
+			require.Equal(t, tc.saveFirst, needs.Has(dal.SubAttrVolume, destKey.Bytes()),
+				"only a reference after the save plans its content")
+		})
+	}
+}
+
+// TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads pins the exact
+// coverage a forwarded unresolved reference carries for each selector, keyed or
+// not, the key it expects absent, and that it reaches the FSM without inline
+// content or a preload marker.
+func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) {
+	t.Parallel()
+
+	for _, version := range []string{"1.0.0", "latest"} {
+		for _, keyed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/keyed=%t", version, keyed), func(t *testing.T) {
+				t.Parallel()
+
+				store := createTestStore(t)
+				admission, _ := createTestAdmission(t, store)
+				batch := []*raftcmdpb.Order{referenceOrder(testLedgerName, "missing", version)}
+				overlay := newBulkOverlay()
+				needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), batch, overlay)
+				require.NoError(t, err)
+				require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, keyed))
+
+				pointerKey := domain.NumscriptVersionKey{LedgerName: testLedgerName, Name: "missing"}.Bytes()
+				contentKey := domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "missing", Version: version}.Bytes()
+				for _, coverage := range []*plan.Coverage{needs, perOrder[0]} {
+					require.Equal(t, version == "latest", coverage.Has(dal.SubAttrNumscriptVersion, pointerKey))
+					require.Equal(t, version != "latest", coverage.Has(dal.SubAttrNumscriptContent, contentKey))
+				}
+
+				createTx := createTxOf(batch[0])
+				require.Equal(t, version, createTx.GetNumscriptReference().GetVersion())
+				require.Nil(t, createTx.GetScript())
+				journal := domain.VerifyPreparationReadsStrictly(batch[0].GetTechnical().GetPreparationReadJournal().GetReads())
+				var read domain.PreparationRead
+				if version == "latest" {
+					read, err = journal.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: testLedgerName, Name: "missing"})
+				} else {
+					read, err = journal.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "missing", Version: version})
+				}
+				require.NoError(t, err)
+				require.NoError(t, read.Observe("", false))
+				require.NoError(t, journal.Complete())
+				require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, batch[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
+			})
+		}
+	}
 }

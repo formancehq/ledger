@@ -134,6 +134,31 @@ func (c *NumscriptCache) GetOrParse(script string) (numscriptlib.ParseResult, do
 	return c.GetOrParseHashed(HashScript(script), script)
 }
 
+// ValidateSaveCompilation checks the compiler policy without binding request
+// arguments. The save processor keeps ownership of the syntax verdict.
+func (c *NumscriptCache) ValidateSaveCompilation(script string) domain.Describable {
+	if script == "" {
+		return nil
+	}
+
+	entry := c.getOrParseEntry(script)
+	if entry.script.err != nil {
+		return nil
+	}
+
+	_, err := entry.compileParsed()
+
+	return err
+}
+
+// CompileForLedger applies Ledger's static feature policy to Numscript source.
+func CompileForLedger(parsed numscriptlib.ParseResult) (numscriptlib.VarsEncoder, numscriptlib.CompiledProgram, error) {
+	return parsed.CompileWithDeniedFeatures(nil, map[string]struct{}{
+		"experimental-asset-scaling":   {},
+		"experimental-scoped-function": {},
+	})
+}
+
 // GetOrParseHashed is GetOrParse for a caller that already holds
 // HashScript(script), so the text is not hashed twice. hash must be exactly
 // HashScript(script): the cache is keyed by it, and a mismatched hash would
@@ -233,7 +258,7 @@ func (e *lruEntry) compileParsed() (program *compiledProgram, err domain.Describ
 			}
 		}()
 
-		varsEncoder, program, err := e.script.program.Compile()
+		varsEncoder, program, err := CompileForLedger(e.script.program)
 		if err != nil {
 			e.compileErr = mapCompilerError(err)
 

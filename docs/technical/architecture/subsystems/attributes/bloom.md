@@ -8,9 +8,15 @@ The bloom filter is a **preload-time performance optimisation** that materially 
 
 Source: `internal/infra/bloom/bloom.go`.
 
+In RC.7, application Bloom filters are experimental and disabled by default.
+Operators opt in per type with a positive `expectedKeys`. See the
+[revision and sizing procedure](../../../../ops/deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
+
 ## Per-attribute filters
 
-There are **12 independent filters**, one per attribute kind — the same kinds the [coverage gate](../fsm/coverage-gate.md) enumerates:
+There are **12 configured filters** for the attribute kinds below. The
+[coverage gate](../fsm/coverage-gate.md) additionally includes account
+incarnations; that kind does not have a configured Bloom slot:
 
 ```
 Volume, Metadata, Reference, Ledger, Boundary, Transaction,
@@ -72,11 +78,12 @@ There is **no preload-time `Add`**. `MirrorPreload` writes to the cache and Pebb
 
 ### Persistence
 
-Dirty blocks are flushed to Pebble at cache rotations:
+Dirty blocks are flushed to Pebble at cache rotations. Changes between
+rotations remain recoverable from the canonical cache slots:
 
 - Key layout: `[ZoneClusterPersistent][SubGlobBloom][attrCode][blockIdx 8B BE]`.
 - `PersistDirtyBlocks()` (`bloom.go:113-131`) iterates dirty blocks and queues writes into the FSM batch — so the bloom flush is atomic with the rest of the batch's effects.
-- A complete projection carries a seal at `[ZoneClusterPersistent][SubGlobBloomProjectionSeal]`, outside the block namespace so an older binary can still read the blocks after rollback. The seal records the durable applied Raft index. The first rotation after a full attribute scan replaces the old Bloom namespace and writes the seal in the same batch. Further rotations in that prepared batch flush only dirty blocks for the same rebuild epoch. A separate prepared batch repeats the complete replacement until an earlier replacement commits, because its commit may still be pending. Every later applied batch advances the seal alongside `LastAppliedIndex` while the filter is ready; rotations also persist dirty blocks. A committed Bloom configuration change deletes both the blocks and the seal.
+- A complete projection carries a seal at `[ZoneClusterPersistent][SubGlobBloomProjectionSeal]`, outside the block namespace so an older binary can still read the blocks after rollback. The seal records the durable applied Raft index. The first rotation after a full attribute scan replaces the old Bloom namespace and writes the seal in the same batch. Further rotations in that prepared batch flush only dirty blocks for the same rebuild epoch. A separate prepared batch repeats the complete replacement until an earlier replacement commits, because its commit may still be pending. Every later ready applied batch advances the seal alongside `LastAppliedIndex`; canonical cache slots retain changes since the last rotation, and rotations flush all dirty blocks. A committed Bloom configuration change deletes both the blocks and the seal.
 - On boot, blocks with a seal matching the durable applied index are restored synchronously and merged via OR. Missing or stale seals require a full attribute scan. This catches writes by an older binary with Bloom locally disabled after a rollback: it advances `LastAppliedIndex` but cannot advance the seal.
 
 ### Boot path — populate from the attribute store
@@ -91,7 +98,7 @@ publishes a not-ready snapshot before a full population; admission then reads
 Pebble until the rebuild completes. Local Bloom settings are only desired
 values used by the leader's cluster-config reconciler.
 
-`PopulateFromStore()` (`bloom.go:536`) scans the attribute zones at boot and re-adds every key to the relevant filter. This handles three cases:
+`PopulateFromStore()` (`bloom.go:536`) scans the attribute zones at boot and re-adds every key to the relevant filter. This handles these cases:
 
 1. The node has never run before (no persisted bloom rows).
 2. A snapshot was installed — the bloom rows from the donor node may not match this node's view.
@@ -106,7 +113,7 @@ Follower synchronization pauses Bloom background work before replacing Pebble so
 
 `RestoreFromStore()` then chooses one of two paths while the snapshotter is paused:
 
-- persisted compatible, sealed blocks are restored synchronously and cache generations are replayed before readiness is republished;
+- persisted compatible, sealed blocks are restored synchronously and canonical cache slots are replayed before readiness is republished;
 - missing blocks, unsealed or stale legacy blocks, or configuration drift request a full population. The request is recorded without retaining a Pebble reader on `CacheSnapshotter`.
 
 `Synchronizer` always resumes through `Recovery`, including on error paths. On success, `Recovery` supplies its reader and starts any deferred full population. Until that scan completes, readiness stays false and admission falls back to Pebble, preventing a ready-but-stale follower filter from producing false negatives.
@@ -117,10 +124,20 @@ The attribute cache rotates Gen0 → Gen1 → discard at every `--cache-rotation
 
 The mechanism:
 
-1. **Before commit**: `PersistDirtyBlocks()` runs in the same batch as the FSM writes. Any add made during this Raft index is persisted before the batch commits. After a legacy scan, the first rotation writes all nonzero blocks and the seal together. Later rotations within that batch write only newly dirty blocks; a second prepared batch still writes the full projection until the first commits. While the sealed filter stays ready, each applied batch advances the seal with its durable Raft index.
-2. **After rotation**: `replayBloomFromCache()` (`cache_snapshotter.go:706-727`) walks Gen0 + Gen1 and re-adds every live key to the bloom. This guarantees the filter is a superset of the cache — `MayContain == false` implies the key is truly absent.
+1. **Before commit**: `PersistDirtyBlocks()` runs at rotations in the same batch as the FSM writes. Canonical cache slots retain replay coverage for changes between rotations. After a legacy scan, the first rotation writes all nonzero blocks and the seal together. Later rotations within that batch write only newly dirty blocks; a second prepared batch still writes the full projection until the first commits. While the sealed filter stays ready, each applied batch advances the seal with its durable Raft index.
+2. **Before publishing readiness**: `replayBloomFromCache()` walks Gen0 + Gen1 and reconstructs canonical Bloom membership before publishing readiness.
 
 The "bloom must follow rotations strictly" rule appears in [CLAUDE.md invariant #5](../../../../../AGENTS.md): never delete cache entries outside of rotations. Adding a one-off `Remove` operation to the bloom would break the prediction primitive (false negatives are not recoverable in a standard bloom).
+
+The FSM adds canonical membership in memory while applying proposals. At cache
+rotation it stages dirty blocks in the same Pebble batch as the cache rotation;
+at the end of a ready batch it stages the applied-index seal. Commit makes the
+cache slots, any staged blocks, and the seal durable together. On restart,
+canonical Gen0 and Gen1 cache slots reconstruct membership added since the last
+block flush before readiness is published. A preparation or commit failure
+remains fatal: memory may be ahead, but no newer durable seal certifies the
+uncommitted batch. A rebuild epoch is acknowledged only after commit. No
+storage read enters apply.
 
 ## Metrics
 
@@ -137,6 +154,8 @@ A rising `false_positives / lookups` ratio (above ~1%) is the usual operator tri
 
 ## What the bloom does not do
 
-- **It is not a tombstone source.** `MayContain == false` means "never inserted", which for a monotone bloom is equivalent to "key has never been written". It cannot represent "key was deleted" because the filter doesn't support deletion.
+- **It is not a tombstone source.** For a ready, complete filter, `MayContain == false` proves the key is absent
+  from the installed attribute store. It does not prove a key has never existed: a
+  full rebuild scans current rows and may forget keys deleted before the scan. It cannot represent "key was deleted" because the filter doesn't support deletion.
 - **It does not gate the FSM.** The coverage gate (`Scope.GetX`) is the structural apply-time guarantee, while the bloom only optimises the preload-time loader. This does not make Bloom readiness optional: publishing an incomplete filter as ready can suppress a required Pebble preload and produce an incorrect business result. A not-ready filter is always safe because admission ignores it.
 - **It is not consulted on the apply path.** The FSM holds a `*dal.WriteSession` with no read methods — see [invariant #3](../../../../../AGENTS.md). Bloom is preload-only.

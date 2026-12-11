@@ -144,25 +144,11 @@ lint:
     if [[ "${LEDGER_SKIP_TESTIFY_CALLBACKS:-0}" != "1" ]]; then
         bash scripts/check-repo-invariants --testify-callbacks
     fi
-    logs=$(mktemp -d)
-    trap 'rm -rf "$logs"' EXIT
+    # Each linter uses the runner's CPUs. Run modules in sequence so they do
+    # not compete for CPU and memory on the 4-vCPU Dirty runner.
     status=0
-    run_lint() {
-        just --no-dotenv --justfile "{{justfile()}}" --working-directory "$PWD" "$1"
-    }
-    LEDGER_SKIP_TESTIFY_CALLBACKS=1 run_lint lint-root >"$logs/root.log" 2>&1 &
-    pid_root=$!
-    run_lint lint-scripts >"$logs/scripts.log" 2>&1 &
-    pid_scripts=$!
-    run_lint lint-operator >"$logs/operator.log" 2>&1 &
-    pid_operator=$!
-    run_lint lint-workload >"$logs/workload.log" 2>&1 &
-    pid_workload=$!
-    for item in "root:$pid_root" "scripts:$pid_scripts" "operator:$pid_operator" "workload:$pid_workload"; do
-        name=${item%%:*}
-        pid=${item#*:}
-        wait "$pid" || status=1
-        cat "$logs/$name.log"
+    for recipe in lint-root lint-scripts lint-operator lint-workload; do
+        LEDGER_SKIP_TESTIFY_CALLBACKS=1 just --no-dotenv --justfile "{{justfile()}}" --working-directory "$PWD" "$recipe" || status=1
     done
     exit "$status"
 

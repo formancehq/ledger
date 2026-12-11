@@ -43,8 +43,7 @@ vertically and optimize the workload before considering more voters.
 
 The in-repository operator targets development and testing; the supported
 production installation is the Formance Stack Operator. When using the
-in-repository operator, use its current `Cluster` resource, not the legacy
-`Ledger` cluster examples that remain elsewhere in the documentation. It
+in-repository operator, use its `Cluster` resource. It
 always sets the StatefulSet PVC retention policy, which requires the
 [`StatefulSetAutoDeletePVC` feature](https://kubernetes.io/blog/2023/05/04/kubernetes-1-27-statefulset-pvc-auto-deletion-beta/)
 (enabled by default since Kubernetes 1.27,
@@ -237,7 +236,7 @@ compression to L4-L5, and spends more CPU on L6, where most long-lived data
 normally resides. Keep this default until measurements identify CPU, storage
 capacity, or storage bandwidth as the limiting resource.
 
-| Profile | Behavior with the currently pinned Pebble 2.1.4 | Workload fit | Main cost |
+| Profile | Behavior with the Pebble fork pinned in `go.mod` | Workload fit | Main cost |
 |---------|-------------------------------------------------|--------------|-----------|
 | `none` | Stores blocks without block compression | Only after profiling proves that even the compression attempt is material and the data is already incompressible | Maximum disk footprint, read I/O, backup size, and compaction I/O |
 | `snappy` | Attempts Snappy for data, values, indexes, filters, and metadata, retaining blocks uncompressed when reduction is insufficient | Predictable low-CPU compatibility profile | Usually a lower compression ratio than adaptive profiles |
@@ -286,8 +285,8 @@ Ledger has two different Bloom-filter layers:
   a request reaches the database and have no customer-facing sizing flag.
 - Ledger's application Bloom filters sit before Pebble in the shared
   execution-plan preload resolver used by admission, mirror, and other
-  proposal producers. They are optional and configured independently for each
-  attribute type with `expectedKeys` and `fpRate`. A definite absence avoids
+  proposal producers. In RC.7 they are experimental and opt-in per attribute
+  type through a positive `expectedKeys`. A definite absence avoids
   the Pebble lookup entirely.
 
 The application filters are useful only when all of the following are true:
@@ -346,6 +345,8 @@ volume keys and 250,000 metadata keys; it adds roughly 25% headroom:
 
 ```yaml
 spec:
+  experimental:
+    - bloom
   bloom:
     volumes:
       expectedKeys: 32000000
@@ -355,12 +356,22 @@ spec:
       fpRate: "0.01"
 ```
 
-Leave every other type omitted, which is equivalent to `expectedKeys: 0`.
-Changing any one setting purges the persisted Bloom namespace, rebuilds all
+The Operator uses sizing from `spec.bloom` when `spec.experimental` contains
+`bloom`. Leave every other type omitted, which is equivalent to
+`expectedKeys: 0`. To enable, disable, or resize application filters on an
+existing Cluster, increase `spec.clusterPolicyRevision` in the same update.
+Remove `bloom` from the list to disable all configured filters. For a direct deployment,
+roll the new settings and a higher `--cluster-policy-revision` to the nodes.
+Wait for the leader to commit the new revision. The replicated policy is
+the effective configuration. To disable a type, set its size to zero or omit
+it from the new desired configuration and apply another higher revision.
+
+An applied change purges the persisted Bloom namespace, rebuilds all
 enabled application filters from a full attribute scan, and temporarily sets
 the global `bloom.ready` gauge to `0`. While it is not ready, preload
 resolution safely falls back to Pebble reads. Roll out one sizing change at a
-time and wait for every node to report ready before judging performance.
+time and wait for every node to report ready before judging performance with
+filters enabled. If all filters are disabled, the gauge remains at `0`.
 
 Validate ratios per attribute `type`. Validate `bloom.ready` globally for the
 whole filter set:

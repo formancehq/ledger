@@ -10,20 +10,23 @@ Use documentation according to this order:
 2. `docs/technical/**` — authoritative engineering architecture and contributor documentation.
 3. `docs/ops/**` — authoritative operational behavior and CLI/deployment documentation.
 4. `docs/sales/**` — product-facing material; useful for product context, **not** an engineering specification.
-5. `docs/drafts/**` — experimental/future designs; **non-authoritative unless the task explicitly targets that RFC/design**.
 
-When current code and authoritative documentation disagree, stop treating the documentation as proof of behavior. Inspect the implementation and flag the documentation drift as part of the task.
-
-`docs/technical/agent-reference-legacy.md` is a temporary snapshot of the former monolithic `AGENTS.md`. It exists to preserve details during the context refactor. It is not required reading and must not override current subsystem documentation.
+When current code and authoritative documentation disagree, inspect the implementation and apply the [documentation repair procedure](contributing/documentation.md#repair-existing-drift).
 
 ## Routing by code area
 
+Read every file and section named in each matching row. A directory in a row
+means: read its `README.md`, then only the files that README links for the
+contract you change. A file path means that file; a `#section` link means that
+section. Subsystem folders hold 25–270 KB each, so
+reading a whole folder is the exception and needs a reason specific to the task.
+
 | Code / change area | Read before editing |
 |---|---|
-| `internal/application/admission/**` | `docs/technical/architecture/subsystems/admission/`, `docs/technical/architecture/subsystems/fsm/` when proposal coverage/order semantics are involved |
+| `internal/application/admission/**` | `docs/technical/architecture/subsystems/admission/`, `docs/technical/architecture/subsystems/fsm/` when proposal coverage/order semantics are involved; `docs/technical/architecture/subsystems/admission/admission-terminal-verdicts.md` before adding, moving or reordering any check that returns an error before propose |
 | `internal/domain/processing/**` | `docs/technical/architecture/subsystems/fsm/`; this package executes business orders on the FSM path, so determinism, coverage/preload, cache, rollback/skip, and order-immutability rules apply |
-| `internal/infra/state/**` | `docs/technical/architecture/subsystems/fsm/`, especially deterministic FSM / coverage / preload docs |
-| `internal/infra/plan/**`, `internal/infra/preload/**` | `docs/technical/architecture/subsystems/fsm/` |
+| `internal/infra/state/**` | `docs/technical/architecture/subsystems/fsm/`, especially deterministic FSM / coverage / preload docs; `docs/technical/architecture/subsystems/attributes/` |
+| `internal/infra/plan/**`, `internal/infra/preload/**` | `docs/technical/architecture/subsystems/fsm/`, `docs/technical/architecture/subsystems/attributes/` (preload trusts Bloom negatives and cache readiness) |
 | `internal/infra/cache/**`, `internal/infra/attributes/**`, `internal/infra/bloom/**` | `docs/technical/architecture/subsystems/attributes/` and relevant FSM docs |
 | `internal/application/check/**`, `internal/domain/replay/**` | `docs/technical/architecture/subsystems/checker/`, `docs/technical/architecture/audit-vs-technical-state.md` |
 | `internal/domain/crypto/signing/**`, response signing and CLI verification | `docs/technical/architecture/subsystems/admission/signing.md`, `docs/ops/signing.md`; `docs/technical/audits/signed-response-integrity.md` for response authenticity |
@@ -32,17 +35,17 @@ When current code and authoritative documentation disagree, stop treating the do
 | `internal/storage/readstore/**`, `internal/application/indexbuilder/**` | `docs/technical/architecture/subsystems/indexer/`, `docs/technical/architecture/subsystems/read-path/` |
 | `internal/storage/usagestore/**` | relevant usage-builder/subsystem docs plus `docs/technical/architecture/audit-vs-technical-state.md` when integrity/rebuild semantics change |
 | `internal/application/ctrl/**`, `internal/query/**` | `docs/technical/architecture/subsystems/read-path/` |
-| `internal/adapter/grpc/**` | `docs/technical/architecture/subsystems/api/`, `docs/technical/contributing/api-comparison.md` |
-| `internal/adapter/apierr/**`, `internal/adapter/grpcerr/**` | `docs/technical/architecture/subsystems/api/http-api.md` (the error boundary contract, the two classification axes, and the reason/wire-code mismatch policy), `docs/technical/contributing/api-comparison.md` |
+| `internal/adapter/grpc/**` | `docs/technical/architecture/subsystems/api/` and [API documentation ownership](#api-changes) |
+| `internal/adapter/apierr/**`, `internal/adapter/grpcerr/**` | `docs/technical/architecture/subsystems/api/http-api.md` (the error boundary contract, the two classification axes, and the reason/wire-code mismatch policy) |
 | Snapshot transfer (`internal/adapter/grpc/file_streaming.go`, `internal/adapter/grpc/server_snapshot.go`, `internal/application/ctrl/file_fetcher.go`, `internal/application/ctrl/file_receiver.go`, `internal/application/ctrl/snapshot_fetcher.go`) | `docs/technical/architecture/subsystems/storage/follower-sync.md`, `docs/technical/contributing/testing.md`; also read `docs/technical/architecture/subsystems/api/auth.md` when changing the RPC trust boundary |
-| `internal/adapter/http/**`, `openapi.yml` | `docs/technical/architecture/subsystems/api/`, `docs/technical/contributing/api-comparison.md` |
+| `internal/adapter/http/**`, `openapi.yml` | `docs/technical/architecture/subsystems/api/` and [API documentation ownership](#api-changes) |
 | `internal/infra/node/**`, `internal/infra/transport/**`, `internal/infra/membership/**` | `docs/technical/architecture/subsystems/consensus/` |
 | `internal/infra/capabilities/**`, adding a `CapabilityID` | `docs/technical/architecture/subsystems/consensus/capabilities.md`; allocate a new ID by its [Allocating an ID](architecture/subsystems/consensus/capabilities.md#allocating-an-id) rule |
 | `internal/infra/backup/**`, `internal/application/backup/**` | `docs/technical/architecture/subsystems/backup/`, `docs/ops/backup-restore.md` |
 | `internal/application/events/**`, `internal/application/mirror/**` | `docs/technical/architecture/subsystems/events-mirror/` |
 | Numscript runtime/library | `docs/technical/architecture/subsystems/scripting/`, `docs/technical/contributing/numscript.md` |
 | `misc/proto/**`, generated protobuf code | `docs/technical/contributing/protobuf.md` |
-| `cmd/ledgerctl/**` | `docs/ops/cli.md`, `docs/technical/contributing/conventions.md` |
+| `cmd/ledgerctl/**` | [CLI documentation ownership](#cli-changes), `docs/technical/contributing/conventions.md` |
 | `internal/bootstrap/**` | `docs/technical/architecture/overview.md`, relevant subsystem docs, and `docs/ops/deployment.md` for persisted/config behavior |
 | tests only | `docs/technical/contributing/testing.md` plus the subsystem documentation for the behavior under test |
 | contributor/build tooling | `docs/technical/contributing/getting-started.md`, `docs/technical/contributing/development.md`, `docs/technical/contributing/conventions.md`, `docs/technical/contributing/local-validation.md` as relevant |
@@ -168,28 +171,36 @@ findings. Review and merge the quality contract before its first pilot pass.
 
 ### Audit contract maintenance
 
-When authoring or reviewing a change, use the code-area and task-type routing in this document to identify the affected subsystem contracts, then inspect the matching manifests and companion documents under `docs/technical/audits/`. Read the canonical trigger list and decision rules in `docs/technical/contributing/ai-audit.md` before editing an audit contract.
+A manifest under `docs/technical/audits/` is a candidate when the change:
 
-When a canonical maintenance trigger in `docs/technical/contributing/ai-audit.md` fires, the same PR must update both the manifest and its companion document, creating the companion if it is missing. Record no artificial manifest edit when the routed review establishes that the audit contract is unaffected. When a change reveals a new durable, reusable correctness domain, create the manifest and companion for review and merge first; run the audit only in a separate follow-up task against the resulting clean commit.
+- touches a path matched by its `paths` globs;
+- touches a document or directory listed in its `related_docs`; or
+- changes an invariant, evidence rule, or ownership boundary the domain owns,
+  even outside both lists.
+
+For each candidate, read its manifest and companion document, then apply the
+trigger list in
+[`ai-audit.md`](contributing/ai-audit.md#maintaining-audit-contracts). When a
+trigger fires, the same PR updates both the manifest and its companion,
+creating the companion if it is missing. A match alone is not a trigger:
+record no edit when the domain's contract is unaffected. A change with no
+candidate skips this check.
+
+When a change reveals a new durable, reusable correctness domain, create the manifest and companion for review and merge first; run the audit only in a separate follow-up task against the resulting clean commit.
 
 ### AI final review
 
-Read `docs/technical/contributing/ai-review.md` before reviewing a pull request or fixes to previous findings.
-
-For a significant technical decision, also read `docs/technical/contributing/product-technical-traceability.md` and use the documented need/requirement as review intent. If that chain is missing or conflicting, do not infer it from implementation details; surface a human-decision question.
-
-Load the subsystem documentation for the behavior changed by the PR, but do not preload unrelated documentation. Findings must follow the review contract: concrete evidence, explicit severity and blocking status, no style-only noise, and a compressed final decision. After fixes, start a fresh invocation against the new exact candidate.
+Read `docs/technical/contributing/ai-review.md` before reviewing a pull request or fixes to previous findings. Its [review context](contributing/ai-review.md#review-context) section bounds what a review loads and how follow-up rounds are scoped.
 
 ### API changes
 
-Read the API subsystem docs and update the compatibility/spec material required by `AGENTS.md`:
-
-- `docs/technical/contributing/api-comparison.md`
-- `openapi.yml` for HTTP surface changes
+Read the API subsystem docs and apply the HTTP, gRPC, and migration rows in the
+[documentation ownership table](contributing/documentation.md#choose-the-owning-source).
 
 ### CLI changes
 
-Read `docs/ops/cli.md` and keep it synchronized with flags/commands/behavior.
+Read the relevant part of `docs/ops/cli.md` and apply the CLI rows in the
+[documentation ownership table](contributing/documentation.md#choose-the-owning-source).
 
 ### Protocol Buffers
 

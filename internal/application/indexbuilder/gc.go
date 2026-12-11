@@ -195,7 +195,7 @@ func (b *Builder) gcEventZone(zone byte, resume []byte, watermark uint64, budget
 
 func (b *Builder) eventGCCycle(zone byte) *eventGCCycleState {
 	if b.eventGCCycles == nil {
-		b.eventGCCycles = make(map[byte]*eventGCCycleState, 3)
+		b.eventGCCycles = make(map[byte]*eventGCCycleState, 4)
 	}
 
 	state := b.eventGCCycles[zone]
@@ -218,7 +218,7 @@ func (b *Builder) flushWriteBatch() error {
 	}
 
 	if b.eventGCWriteEpoch == nil {
-		b.eventGCWriteEpoch = make(map[byte]uint64, 3)
+		b.eventGCWriteEpoch = make(map[byte]uint64, 4)
 	}
 
 	for _, zone := range []byte{readstore.PrefixMetadataIndex, readstore.PrefixEntityExists, readstore.PrefixAccountByAsset} {

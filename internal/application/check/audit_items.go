@@ -27,8 +27,8 @@ func (c *Checker) verifyAuditItems(ctx context.Context, reader dal.PebbleReader,
 		return err
 	}
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryAuditItem},
-		UpperBound: dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryAuditItem),
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryAuditItem),
+		UpperBound: dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryAuditItem),
 	})
 	if err != nil {
 		return fmt.Errorf("creating audit item membership iterator: %w", err)
@@ -45,7 +45,7 @@ func (c *Checker) verifyAuditItems(ctx context.Context, reader dal.PebbleReader,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		key := iter.Key()
+		key := dal.StripBucketPrefix(iter.Key())
 		var problem string
 		if len(key) != 14 {
 			problem = "invalid physical key length"

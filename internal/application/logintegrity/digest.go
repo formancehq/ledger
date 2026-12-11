@@ -9,6 +9,7 @@ import (
 	"github.com/zeebo/xxh3"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -43,8 +44,8 @@ func (e *MissingLogError) Error() string {
 // is authoritative here: a corrupt value must not make the node appear behind.
 func LastLogSequence(reader dal.PebbleReader) (uint64, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryLog},
-		UpperBound: dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog),
+		LowerBound: dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryLog),
+		UpperBound: dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryLog),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("opening last log iterator: %w", err)
@@ -57,7 +58,7 @@ func LastLogSequence(reader dal.PebbleReader) (uint64, error) {
 	if !iter.Last() {
 		return 0, iter.Error()
 	}
-	key := iter.Key()
+	key := dal.StripBucketPrefix(iter.Key())
 	if len(key) != 10 {
 		return 0, fmt.Errorf("malformed last log key of %d bytes", len(key))
 	}
@@ -66,18 +67,14 @@ func LastLogSequence(reader dal.PebbleReader) (uint64, error) {
 }
 
 // DigestRange hashes the canonical, persisted Log values for [first, last].
-// It reads only the history-log zone through the caller's pinned reader. The
+// It resolves log references through the caller's pinned primary reader. The
 // result is comparable across nodes at the same durable Raft horizon.
 func DigestRange(ctx context.Context, reader dal.PebbleReader, first, last uint64) (RangeDigest, error) {
 	if first == 0 || last < first || last-first >= MaxRangeEntries {
 		return RangeDigest{}, fmt.Errorf("invalid log digest range [%d,%d]: require 1 <= first <= last and at most %d entries", first, last, MaxRangeEntries)
 	}
 
-	start := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(first).Build()
-	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: start,
-		UpperBound: dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog),
-	})
+	iter, err := query.ReadLogsSinceRaw(ctx, reader, first-1)
 	if err != nil {
 		return RangeDigest{}, fmt.Errorf("opening log digest iterator: %w", err)
 	}
@@ -108,18 +105,13 @@ func DigestRange(ctx context.Context, reader dal.PebbleReader, first, last uint6
 			return RangeDigest{}, &MissingLogError{Sequence: seq}
 		}
 
-		key := iter.Key()
-		if len(key) != 10 {
-			return RangeDigest{}, fmt.Errorf("malformed log key of %d bytes at sequence %d", len(key), seq)
-		}
-		keySeq := binary.BigEndian.Uint64(key[2:])
-		if keySeq != seq {
+		if iter.Sequence() != seq {
 			return RangeDigest{}, &MissingLogError{Sequence: seq}
 		}
 
-		log := new(commonpb.Log)
-		if err := log.UnmarshalVT(iter.Value()); err != nil {
-			return RangeDigest{}, fmt.Errorf("decoding log %d: %w", seq, err)
+		log := &commonpb.Log{}
+		if err := iter.DecodeLog(log); err != nil {
+			return RangeDigest{}, fmt.Errorf("resolving log %d: %w", seq, err)
 		}
 		if log.GetSequence() != seq {
 			return RangeDigest{}, fmt.Errorf("log at key %d carries sequence %d", seq, log.GetSequence())

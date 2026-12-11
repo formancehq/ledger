@@ -1,4 +1,4 @@
-# RFC: Deterministic FSM Cache + Preload (Raft Ledger + Pebble)
+# Deterministic FSM cache and preload
 
 **Status:** Implemented
 **Scope:** Raft FSM apply determinism, cache strategy, admission + Preload, AttributeLoader for concurrent loads, storage layout, snapshots, backpressure
@@ -39,13 +39,13 @@ During in-flight replication/apply:
 
 ### 1.2 Workload patterns
 
-- **Hot accounts:** frequently reused (wallets, clearing accounts)  
+- **Hot accounts:** frequently reused (wallets, clearing accounts)
   → should remain in RAM nearly always.
 
-- **Cold / one-shot accounts:** touched once (or twice) then never again  
+- **Cold / one-shot accounts:** touched once (or twice) then never again
   → often absent from RAM, but must not degrade apply correctness.
 
-- **Mixed:** a few hot accounts + many cold accounts  
+- **Mixed:** a few hot accounts + many cold accounts
   → this is the primary motivation for deterministic cache + Preload to avoid Pebble Get storms and follower divergence.
 
 ---
@@ -56,7 +56,7 @@ During in-flight replication/apply:
 
 - **Deterministic apply:** every committed Raft entry is applicable on every node.
 - **Checks on all nodes:** invariants like `balance >= threshold` run during apply on every node.
-- **Apply is RAM-only:** no blocking I/O in `Apply()`.
+- **Business reads are RAM-only:** no Pebble reads in order execution; the apply pipeline still stages and commits writes.
 
 ### 2.2 Non-goals
 
@@ -80,14 +80,14 @@ The **FSM** is the deterministic state transition function:
 
 - deterministic
 - single-threaded in order
-- no blocking I/O in `Apply()`
+- no Pebble reads in business processing
 
 ### 3.2 Admission
 
 **Admission** is the leader-side phase executed before proposing an entry to Raft.
 
 - runs on a parallel path (not in the apply loop)
-- uses optimistic, fine-grained locking (per-account locks, canonical ordering)
+- resolves inputs optimistically, then serializes final proposal submission through the proposal guard
 - builds and embeds Preload to guarantee apply determinism
 
 ### 3.3 Preload
@@ -128,6 +128,8 @@ entries must use the same filter shape when they write that projection.
 An admission-only policy can therefore behave differently as leadership moves between differently configured nodes. During a rolling upgrade, an old leader may accept a request that an upgraded leader would reject, or the reverse. This is an availability/admission difference, not replicated-state divergence: once the command is committed, the FSM applies it without consulting the local policy.
 
 For example, a node-local limit on live query checkpoints may reject `CreateQueryCheckpoint` before proposal. A committed `CreateQueryCheckpoint` must remain unconditional with respect to that limit in the FSM. Moving the check into apply would let the same Raft entry succeed on one node and fail on another.
+
+Validation libraries can read node-local state implicitly. Time zone lookup reads the installed tzdata and the `ZONEINFO` environment variable, so apply must not accept an input whose validity depends on it. Admission rejects query checkpoint cron expressions with a time zone prefix other than UTC for this reason; see [query checkpoints](../read-path/query-checkpoints.md#time-zone-prefix).
 
 Admission-side count checks are soft unless the admission path also serializes or reserves the constrained resource. Two concurrent requests can both observe `count = limit - 1`, both be proposed, and leave the live count above the configured limit until an item is deleted. If that overshoot is operationally acceptable, document it as a deliberate consequence of the design. If the limit must be strict, use an explicit leader-side serialization/reservation design or a replicated protocol whose rollout semantics have been reviewed; do not quietly turn a local setting into an FSM input.
 
@@ -184,17 +186,17 @@ keeps retry, replay, and restart behavior deterministic (EN-1860).
 
 ### 3.6 Raft-replicated cluster policy
 
-When a setting must influence FSM apply identically on every node — not merely gate admission — it cannot stay node-local. The **cluster policy** (`ClusterPolicy`) is the Raft-replicated home for such settings: metadata ceilings, the idempotency TTL and the query-checkpoint limit. It is a single global row (`ZoneGlobal` / `SubGlobClusterPolicy`) carried in `FSMState`, so it rides inside snapshots and cold backups and has an explicit [operational exemption](../../audit-vs-technical-state.md#operational-cluster-policy) from business-audit verification.
+When a setting must influence FSM apply identically on every node — not merely gate admission — it cannot stay node-local. The **cluster policy** (`ClusterPolicy`) is the Raft-replicated home for such settings: metadata ceilings, the idempotency TTL and the query-checkpoint limit. It is a single global row (`ZoneClusterRetained` / `SubGlobClusterPolicy`) carried in `FSMState`, so it rides inside snapshots and cold backups and has an explicit [operational exemption](../../audit-vs-technical-state.md#operational-cluster-policy) from business-audit verification.
 
 The idempotency TTL is applied without ever re-reading the policy in the expiry check: each apply freezes the outcome's absolute `expires_at` once, as `created_at + IdempotencyTtlMicros` from the policy committed *before* that proposal, and stores it on the outcome (and chain-binds it in the audit header). Every later decision reads only committed state — `IsExpired` and the leader eviction scan compare the stored `expires_at` against the HLC / the eviction cutoff — so a node whose desired TTL differs (mid-rollout, or misconfigured) cannot diverge a committed outcome's lifetime. Reading the live policy TTL inside the expiry check instead would let two nodes disagree on whether the same committed outcome is still live (EN-1797).
 
-The preload re-injection gate is the one place that must not use the HLC. An `IdempotencyEviction` is a technical-only proposal, so it never advances `LastAppliedTimestamp`; on an idle cluster the HLC lags the eviction's wall-clock cutoff, and a proposal whose plan predates the eviction would re-inject the already-removed outcome into the cache (map ahead of Pebble). The gate therefore consults a separate committed high-water mark, `FSMState.LastIdempotencyEvictionCutoff` (advanced by `applyIdempotencyEviction`, persisted at `ZoneGlobal`/`SubGlobLastIdempotencyEvictionCutoff`): the gate skips re-injecting any outcome whose `expires_at` is at or below it. This cutoff is a scan horizon, not a proof that every such outcome is already gone — a tick that finds more than `maxEvictionBatchSize` expired entries advances it to the full wall-clock now while removing only the first batch, leaving the rest live below the cutoff until a later tick. Correctness rests on the map-superset invariant, not on the cutoff being exact: a still-live outcome is always present in the in-memory map (eviction removes its map and Pebble entries in one atomic batch; restart and snapshot restore rebuild the map from Pebble), so skipping its re-injection is a no-op. Because the cutoff is committed FSM state, replay and snapshot restore reach the same decision on every node.
+The preload re-injection gate is the one place that must not use the HLC. An `IdempotencyEviction` is a technical-only proposal, so it never advances `LastAppliedTimestamp`; on an idle cluster the HLC lags the eviction's wall-clock cutoff, and a proposal whose plan predates the eviction would re-inject the already-removed outcome into the cache (map ahead of Pebble). The gate therefore consults a separate committed high-water mark, `FSMState.LastIdempotencyEvictionCutoff` (advanced by `applyIdempotencyEviction`, persisted at `ZoneClusterRetained`/`SubBucketLastIdempotencyEvictionCutoff`): the gate skips re-injecting any outcome whose `expires_at` is at or below it. This cutoff is a scan horizon, not a proof that every such outcome is already gone — a tick that finds more than `maxEvictionBatchSize` expired entries advances it to the full wall-clock now while removing only the first batch, leaving the rest live below the cutoff until a later tick. Correctness rests on the map-superset invariant, not on the cutoff being exact: a still-live outcome is always present in the in-memory map (eviction removes its map and Pebble entries in one atomic batch; restart and snapshot restore rebuild the map from Pebble), so skipping its re-injection is a no-op. Because the cutoff is committed FSM state, replay and snapshot restore reach the same decision on every node.
 
 Every policy carries a monotonic `revision`. Node-local configuration still names the *desired* policy — the admission-side use the boundary permits — but the FSM alone decides whether a committed update applies, purely from committed state (`FSMState.ClusterPolicy`) and the committed proposal:
 
 | Committed revision vs applied | FSM outcome |
 |-------------------------------|-------------|
-| Higher | Apply the new policy without business log or audit. Historical orders retain `SetClusterPolicyLog`. |
+| Higher | Apply the new policy without business log or audit. |
 | Equal, identical payload | Idempotent no-op (no log). |
 | Equal, different payload | Rejected `CLUSTER_POLICY_REVISION_CONFLICT`: the control plane assigned one revision to two policies. |
 | Lower | Rejected `STALE_CLUSTER_POLICY`: a newer policy already won. |
@@ -293,16 +295,18 @@ Volume@apply(i) = absolute VolumePair in cache (seeded from Preload@B(i) if not 
 
 ### 6.1 Contents
 
-A Raft entry includes:
+The proposal carries `ExecutionPlan` attribute coverage, optional serialized
+seeds, cache epoch, generation boundary, and a separate idempotency reload
+channel. It does not carry the former `preload_volumes`/`preload_meta` fields.
+See [preload.md](preload.md#the-executionplan-handoff) for the current schema.
 
-- `preload_index = B(i)` (canonical boundary for this entry)
-- `preload_volumes[acct]` (absolute `VolumePair {input, output}` at `preload_index`)
-- optional `preload_meta[acct]` (metadata required for decisions)
-- optionally: additional base material needed for deterministic script execution
+### 6.2 Why an older seed can be safe
 
-### 6.2 Why “older volume” is OK
-
-Preload is a consistent snapshot at boundary `B(i)`. All nodes will apply the same Raft entries after `B(i)` in the same order, updating volumes in place identically, producing identical final state.
+A seed is used only under the generation, cache-epoch, and predicted-index
+checks. It is not a request to overwrite a newer visible cached value.
+Admission reads current local state; it does not reconstruct a historical
+Pebble snapshot exactly at `B(i)`. The boundary governs loader/cache reuse,
+and committed intervening writes remain represented in the deterministic cache.
 
 ---
 
@@ -312,77 +316,53 @@ Admission must ensure that the entry is applyable everywhere.
 
 ### 7.1 Parallel path and locking
 
-Admission runs outside FSM apply:
-
-- It may lock accounts to avoid race conditions between concurrent requests.
-- Locking is optimistic:
-  - fine-grained locks per account
-  - canonical ordering to avoid deadlocks
-  - short duration
-- Admission must not block global FSM state.
+Admission prepares requests concurrently outside FSM apply. Attribute loaders
+single-flight duplicate reads; the proposal guard serializes final index
+allocation and submission. A generation-boundary shift can require rebuilding
+the preload plan. This is not a per-account lock protocol. See
+[preload.md](preload.md#predictedindex-and-the-proposal-guard).
 
 ### 7.2 Numscript requirements
 
 To decide Preload correctly, Admission needs **ahead-of-time** information about which accounts require base values and metadata.
 
-The dependency discovery uses the upstream **`ResolveDependencies`** API via `DiscoverNumscriptDependencies` (in `internal/domain/processing/numscript/discover.go`). It replaces the previous emulation-based approach (the old `emulate.go` / `discoveryStore` that returned infinite balances and rejected `meta()`): var origins and posting selectors are resolved against a real `ValueSource` reading the admission-time Pebble snapshot, so `meta()` is honoured, every `oneof` branch is explored, and multiple `send` blocks are supported.
+Admission runs one Numscript VM simulation against the batch overlay.
+The VM reads balances and metadata through a recording value source.
+The VM reads and the volume reads needed to apply postings determine which
+values must be available in memory. The simulation also supplies the balance
+deltas and metadata writes needed to prepare later orders.
 
-#### 7.2.1 Discovery Approach
-
-`DiscoverNumscriptDependencies` wraps the resolved values in a `CheckpointStore` over a `numscript.Store`-backed `ValueSource`:
-
-- `Balance(account, asset)` returns the `(input − output)` balance from the snapshot (a fresh account resolves to zero). Under `force`, the store short-circuits to `MaxForceBalance` (`2^256`) so bounded sources still resolve without reading real balances.
-- `Metadata(account, key)` returns the verbatim stored value and a presence flag; `meta()` reads are recorded, not rejected.
-- Color/scope-qualified balance/metadata queries are **rejected** (`domain.ErrColoredBalanceUnsupported`) — Ledger volumes have no color/scope dimension, so serving a per-color view would double-count one underlying volume.
-- Every distinct value read joins a sorted new-key batch chained to the preceding eight-byte XXH3 checkpoint; the FSM compares checkpoints during re-resolution and rejects with `domain.ErrStaleInputsResolution` if a bound input changed before a dependent read.
-
-```go
-func DiscoverNumscriptDependencies(
-    cache *NumscriptCache,
-    script string,
-    vars map[string]string,
-    ledgerName string,
-    source ValueSource,
-    force bool,
-) (*DiscoveryResult, error)
-```
-
-The `DiscoveryResult` contains:
-- `ReadVolumes`: `(account, asset)` balances resolution consulted (bounded sources, capped/allotment amounts, `balance()`/`overdraft()` in vars or selectors);
-- `WriteVolumes`: `(account, asset)` pairs the script credits or debits (sources — including unbounded ones — and destinations); a key can be in both;
-- `ReadMetadata`: `(account, key)` entries `meta()` consulted;
-- `WriteMetadata`: `(account, key)` entries `set_account_meta` writes;
-- `Checkpoints`: chained distinct-input digests, empty for a fully static script that read no balance or metadata;
-- `NetBalanceDeltas` / `MetadataWrites`: the script's would-be effects, used to layer an earlier order's writes into a later same-batch order's resolution (EN-1406 P1-1, intra-batch effect accumulation — see the Numscript contributing doc).
-
-Admission preloads the union of `ReadVolumes` and `WriteVolumes` (and `ReadMetadata`/`WriteMetadata`) so the FSM apply path reads and mutates every touched key from cache.
+Ledger denies the scope construct during compilation. Scope-qualified reads
+and effects also fail at runtime. Balances are keyed by color. With `force`, the VM returns the
+synthetic maximum balance and continues to read real metadata. For
+`EXECUTION_READY`, apply uses current covered inputs. The
+[ordered preparation reads contract](preload.md#ordered-preparation-reads)
+defines the checks for posting volumes and account-metadata assignments.
 
 ### 7.3 Deterministic Preload decision rule
 
 For each account with volume or metadata needs:
 
-- if it is not guaranteed in `Cache(nextIndex)` (i.e., outside `gen0 ∪ gen1` at `nextIndex`)  
+- if it is not guaranteed in `Cache(nextIndex)` (i.e., outside `gen0 ∪ gen1` at `nextIndex`)
   → include the required volumes/metadata in Preload.
 
 This rule is deterministic (index-based) and must not depend on best-effort caches.
 
-### 7.4 Admission algorithm (recommended)
+### 7.4 Admission algorithm
 
-1) Extract accounts and their requirements from Numscript analysis  
-2) Sort accounts canonically and lock them  
-3) Read `nextIndex` (serialize via an append mutex if needed)  
-4) Compute `B(nextIndex)` and cache-guaranteed set `Cache(nextIndex)`  
-5) For each account outside cache with volume or metadata needs:
-   - read absolute value from Pebble (`Get` on canonical key) for required assets/keys  
-6) Propose Raft entry embedding:
-   - `preload_index = B(nextIndex)`
-   - `preload_payload` for required accounts (volumes per asset, metadata per key)
+1. Extract per-order coverage and discover script dependencies.
+2. Resolve cache misses through typed loaders and Pebble reads.
+3. Build the aggregate execution plan and per-operation coverage bitsets.
+4. Marshal outside the proposal guard, then acquire the guard and revalidate
+   the generation boundary; rebuild when needed.
+5. Stamp the predicted Raft index and submit under the guard.
 
 ### 7.5 Admission invariants
 
-- Apply must never need `Pebble.Get()`
-- required base/meta must be available in RAM (`gen0/gen1`) or in Preload
-- otherwise: invariant violation `MISSING_PRELOAD` (bug)
+Business processing reads only the keys declared in coverage. Missing
+coverage is an uncommitted `COVERAGE_MISS`, not a definitive business rejection.
+Malformed plans and stale observations follow their separate rejection paths.
+See [coverage-gate.md](coverage-gate.md).
 
 ### 7.6 Concurrent Load Coordination (AttributeLoader)
 
@@ -420,6 +400,7 @@ type AttributeLoader[T any] struct {
 
 type loadedEntry[T any] struct {
     boundary uint64  // Boundary at which value was computed
+    cacheEpoch uint64 // Cache reset epoch
     value    T
 }
 ```
@@ -480,17 +461,11 @@ FSM Apply is deterministic and RAM-only.
 
 ### 8.1 Apply checks
 
-For each account requiring base/meta:
-
-1. If present in RAM → OK  
-2. Else must exist in Preload → materialize it in RAM  
-3. Else → invariant violation (`MISSING_PRELOAD`)
-
-Then:
-
-- execute checks (`balance >= threshold`, etc.)
-- update absolute volumes in place (increase Output for sources, Input for destinations)
-- touch accounts into `gen0`
+The FSM first checks staleness and validates the execution plan before seeding
+cache generations. Each order then reads through its narrowed coverage gate,
+executes deterministic business checks, and stages absolute updates in the
+WriteSet. Merge publishes cache mutations and stages Pebble writes only after
+order processing and proposal-wide checks succeed.
 
 ### 8.2 Rejections
 
@@ -523,19 +498,14 @@ Snapshots are not synchronized across nodes. We do not force snapshots at genera
 
 Therefore, replay alone cannot reconstruct the same working set reliably.
 
-### 10.1 Snapshot content (robust)
+### 10.1 Checkpoint contents and recovery
 
-Include:
-
-- `K`
-- `currentGen`
-- `gen0` and `gen1` (presence, and values if materialized)
-- other FSM state required for deterministic continuation
-
-Restore:
-
-- restore `gen0/gen1`
-- resume replay from `lastIncludedIndex + 1`
+Cache generations are mirrored in the main store's `BucketZoneCache`. A complete
+Pebble checkpoint carries those rows and the persisted FSM state. Raft snapshot
+installation itself updates the snapshot frontier; if the main store is behind,
+the node fetches a peer checkpoint and reconstructs its cache from that store
+before replay. It does not deserialize a `MemorySnapshot` containing the maps.
+See [follower synchronization](../storage/follower-sync.md).
 
 ---
 
@@ -596,16 +566,11 @@ Each canonical key has exactly one Pebble entry, overwritten in place. Reads are
 
 ---
 
-## 13. Future optimization: internal compact account IDs
+## 13. Compact cache identifiers
 
-Account IDs may be long strings (e.g. 64 chars). This increases RAM/snapshot overhead.
-
-Future improvement:
-
-- introduce internal `accountKey = hash128(accountID)` (or assigned compact ID)
-- reduce map/set overhead in `gen0/gen1` and snapshots
-
-Collision mitigation options are out-of-scope here but should be considered in implementation.
+Cache keys already use a 128-bit identifier with a separate collision tag.
+Canonical keys remain available for persisted attribute lookup. See
+[key hashing](../attributes/key-hashing.md) for the implemented representation.
 
 ---
 
@@ -651,12 +616,12 @@ owned by the applier. Every write goes through `Machine.CommitPreparedBatch`,
 which `runCommitter` calls sequentially — one batch in flight at any time.
 
 To preserve this invariant in the presence of orders that require a Pebble
-**physical checkpoint** to be created (currently `CreateQueryCheckpoint` and
+**physical checkpoint** to be created (currently `CreateQueryCheckpoint`),
 we enforce:
 
 1. **Admission constraint.** A `raftcmdpb.Proposal` may carry N orders, but
-   if any order is a checkpoint trigger (`CreateQueryCheckpoint` or
-   it **must be the last order** in `proposal.Orders`.
+   if any order is a checkpoint trigger (`CreateQueryCheckpoint`),
+   it **must be the last order** in the execution batch.
    `internal/application/admission` rejects bulk requests that violate this
    with `ErrCheckpointOrderNotLast`.
 
@@ -691,17 +656,11 @@ preparation because that change resets the cache. The next sub-batch then uses
 the new threshold. A configuration update that retains the threshold keeps
 the normal pipelined path.
 
-The sentinel's expected-volume reduction follows the durable batch's lifecycle
-order: a successful `WriteSet` deletion cascade invalidates that ledger's
-updates from earlier results and the same result (the cascade is staged after
-projection writes). Ephemeral purges invalidate individual keys; surviving
-keys retain their latest expected values. `ApplyResult` owns a copy of the
-deleted ledger names because the next proposal reuses the `WriteSet` backing
-array. Rejected proposals supply no successful deletion cascade.
-The post-commit aggregate scan also requires a successfully deleted ledger to
-have no volume rows. This catches a partial cascade whose remaining volumes
-are balanced, including when deletion is the only order in a batch. A residual
-row also emits a dedicated Antithesis safety property before the fatal error.
+The sentinel reduces expected volume updates in durable batch order, keeping the
+latest value per key. A successful ledger deletion invalidates earlier and
+same-result updates; `ApplyResult` owns its deleted-ledger list independently
+of reused WriteSet arrays. Rejected deletions invalidate nothing. After commit,
+a deleted ledger must have no residual rows, even balanced ones.
 
 `PrepareEntries` mutates the in-memory FSM, stages writes and captures these
 expectations. `CommitPreparedBatch` commits first, then verifies the pinned
@@ -722,13 +681,10 @@ have a posting; a balanced but unexplained debit/credit pair fails. Unchanged
 touches and undefined `Old` values (zero baseline) remain valid. These checks
 impose no nonnegative balance requirement on forced transfers or world funding.
 
-`WriteSet.Merge` drains the overlay into the cache before its conservation
-checks. It retains the logical updates before transient cache resets and
-ephemeral purges, so those lifecycle effects cannot masquerade as negative
-posting deltas. The ordinary conservation check covers all updates; the
-sentinel also checks the persisted partition, excluding transient updates.
-Merge failures remain fatal to the applier: the cache may already be mutated,
-while the uncommitted Pebble batch is discarded.
+`WriteSet.Merge` drains the overlay into the cache before conservation checks.
+It retains all logical volume updates for conservation checks and post-commit
+verification. Merge failures remain fatal: the cache may already be
+mutated while the uncommitted Pebble batch is discarded.
 
 After commit, the sentinel compares retained values against its pinned snapshot
 and checks aggregate conservation. Across entries in one apply batch, it keeps
@@ -754,9 +710,9 @@ satisfy it.
 
 - Deterministic cache uses `gen0/gen1`, derived only from Raft index.
 - Admission (leader, parallel) builds Preload aligned to canonical boundary `B(i)`.
-- Apply is RAM-only and enforces checks on every node deterministically.
-- Preload may include an "older" volume at `B(i)`; subsequent applies update absolute volumes in place, ensuring correctness.
-- Snapshots are not aligned across nodes → snapshot must embed `gen0 + gen1`.
+- Business reads are RAM-only; the apply pipeline stages and commits durable writes.
+- Seed safety depends on generation, epoch, predicted-index checks and newer cached values; admission does not fetch historical values exactly at `B(i)`.
+- Pebble checkpoints preserve mirrored cache generations; Raft snapshot metadata alone does not carry the cache maps.
 - Pebble stores one entry per canonical key (last-write-wins, overwritten in place).
 - The applier waits for the preceding Pebble commit before a cache rotation or threshold-changing reset, so evicted values are durable when admission reads them.
 - Checkpoint-triggering orders are always the last in their proposal AND the last in their PrepareEntries slice, keeping `runCommitter` the sole writer to the main store.

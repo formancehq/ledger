@@ -8,7 +8,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -54,7 +53,7 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 				if fsm.State.NextAuditSequenceID != 1 {
 					return fmt.Errorf("technical_updates[%d]: audit key initialized after audit history", i)
 				}
-				if err := batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, kind.AuditKey); err != nil {
+				if err := batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), kind.AuditKey); err != nil {
 					return fmt.Errorf("persisting audit key: %w", err)
 				}
 				fsm.State.InstallAuditKey(kind.AuditKey)
@@ -99,19 +98,6 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 				fsm.State.DrainState = released
 				fsm.sharedState.SetDrainReleased(raftIndex)
 			}
-		case *raftcmdpb.TechnicalUpdate_ClusterConfig:
-			// TODO(next RC): Keep decoding and fencing released Raft entries
-			// until replay and direct rolling upgrades from every supported RC
-			// are covered by a tested migration or compatibility proof.
-			// A proposal admitted just before activation may be ordered after it.
-			// Once the unified policy owns configuration, this legacy update is
-			// inert so it cannot undo a later revision.
-			if capabilities.UnifiedClusterConfigActive(fsm.State.ClusterPolicy) {
-				continue
-			}
-			if err := fsm.applyClusterConfig(batch, raftIndex, kind.ClusterConfig); err != nil {
-				return fmt.Errorf("applying technical_updates[%d] cluster config: %w", i, err)
-			}
 		case *raftcmdpb.TechnicalUpdate_EventsSink:
 			if err := fsm.applyEventsSinkUpdate(batch, kind.EventsSink); err != nil {
 				return fmt.Errorf("applying technical_updates[%d] events sink update: %w", i, err)
@@ -131,9 +117,6 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 		default:
 			// Unknown technical updates violate the committed proposal
 			// contract and must surface rather than silently diverge.
-			// An old IndexReady payload at field 8 now decodes as AuditKey
-			// and is rejected by its length check, unless it happens to
-			// contain exactly 32 bytes. Mixed revisions are unsupported.
 			return fmt.Errorf("technical_updates[%d]: unsupported kind %T", i, kind)
 		}
 	}
@@ -171,8 +154,8 @@ func (fsm *Machine) applyClusterConfig(batch *dal.WriteSession, raftIndex uint64
 		// separately using the same pattern as writeCacheRotation.
 		for _, genByte := range []byte{0, 1} {
 			if err := batch.DeleteRangeNoSync(
-				[]byte{dal.ZoneCache, genByte},
-				[]byte{dal.ZoneCache, genByte + 1},
+				dal.DefaultBucketKey(dal.BucketZoneCache, genByte),
+				dal.DefaultBucketKey(dal.BucketZoneCache, genByte+1),
 			); err != nil {
 				return fmt.Errorf("purging cache gen %d: %w", genByte, err)
 			}
@@ -192,21 +175,21 @@ func (fsm *Machine) applyClusterConfig(batch *dal.WriteSession, raftIndex uint64
 		gen1Byte := byte((postResetGen + 1) % 2)
 
 		if err := batch.SetProto(
-			[]byte{dal.ZoneCache, dal.SubCacheMeta},
+			dal.DefaultBucketKey(dal.BucketZoneCache, dal.SubCacheMeta),
 			&raftcmdpb.CacheSnapshotMeta{CurrentGeneration: postResetGen},
 		); err != nil {
 			return fmt.Errorf("persisting cache snapshot meta: %w", err)
 		}
 
 		if err := batch.SetProto(
-			[]byte{dal.ZoneCache, gen0Byte, dal.SubCacheGenMeta},
+			dal.DefaultBucketKey(dal.BucketZoneCache, gen0Byte, dal.SubCacheGenMeta),
 			&raftcmdpb.CacheGenerationMeta{BaseIndex: fsm.Registry.Cache.BaseIndex.Gen0},
 		); err != nil {
 			return fmt.Errorf("persisting gen0 meta: %w", err)
 		}
 
 		if err := batch.SetProto(
-			[]byte{dal.ZoneCache, gen1Byte, dal.SubCacheGenMeta},
+			dal.DefaultBucketKey(dal.BucketZoneCache, gen1Byte, dal.SubCacheGenMeta),
 			&raftcmdpb.CacheGenerationMeta{BaseIndex: fsm.Registry.Cache.BaseIndex.Gen1},
 		); err != nil {
 			return fmt.Errorf("persisting gen1 meta: %w", err)
@@ -293,7 +276,7 @@ func (fsm *Machine) applyEventsSinkUpdate(batch *dal.WriteSession, update *raftc
 // since EN-1513 that lives solely in LedgerBoundaries.last_mirror_v2_log_id,
 // advanced by the order-apply path (processMirrorIngest). The actual Pebble
 // writes happen later in buffer.Merge, which only runs when ProcessOrders +
-// ValidateTransientVolumes succeed. This gating matters because the mirror
+// account-date maintenance succeed. This gating matters because the mirror
 // worker bundles ingest orders + this TU in a single proposal (see
 // internal/application/mirror/worker.go): without queuing through the
 // WriteSet, a business-rejected order would leave the reported source head
@@ -302,24 +285,27 @@ func (fsm *Machine) applyEventsSinkUpdate(batch *dal.WriteSession, update *raftc
 //
 // No log entry is produced.
 func (fsm *Machine) applyMirrorSyncUpdate(scope processing.Scope, buffer *WriteSet, update *raftcmdpb.MirrorSyncUpdate) error {
-	// Load through the gated Scope purely as an existence check: a stale
-	// update for a deleted ledger is skipped. The write below keys off the
-	// envelope, so the loaded projection is intentionally discarded.
-	_, err := scope.Ledgers().Get(domain.LedgerKey{Name: update.GetLedgerName()})
+	// Load through the gated Scope to skip stale updates for missing or
+	// deleted ledgers. Deletion retains LedgerInfo as a tombstone.
+	ledger, err := scope.Ledgers().Get(domain.LedgerKey{Name: update.GetLedgerName()})
 	if errors.Is(err, domain.ErrNotFound) {
-		return nil // ledger may have been deleted — stale update, skip
+		return nil // ledger never existed; skip the update
 	}
 
 	if err != nil {
 		return fmt.Errorf("loading ledger for mirror sync update: %w", err)
 	}
 
+	if ledger.GetDeletedAt() != nil {
+		return nil
+	}
+
 	buffer.QueueMirrorSync(MirrorSyncWrite{
 		// Key the write off the command envelope, not the loaded
 		// projection: a divergent LedgerInfo.name must never redirect the
 		// mirror status write to another ledger's keys. The load above
-		// still gates on the envelope key and preserves the ErrNotFound
-		// stale-update skip.
+		// still gates on the envelope key and skips missing or deleted
+		// ledgers.
 		LedgerName:     update.GetLedgerName(),
 		SourceLogCount: update.GetSourceLogCount(),
 		ClearError:     update.GetClearError(),

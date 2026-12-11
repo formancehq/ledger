@@ -47,7 +47,6 @@ func TestBackup_HistoricalAddressSearchAfterSecondCheckpoint(t *testing.T) {
 				MetadataMaxEntityBytes: domain.DefaultMetadataMaxEntityBytes, MetadataMaxCommandBytes: domain.DefaultMetadataMaxCommandBytes,
 			})
 			source.apply(actions.CreateLedgerAction(ledger, nil),
-				actions.AddEphemeralAccountTypeAction(ledger, "clearing", "clearing:{id}"),
 				actions.CreateAddressIndexAction(ledger, commonpb.AddressRole_ADDRESS_ROLE_ANY),
 				actions.CreateAddressIndexAction(ledger, commonpb.AddressRole_ADDRESS_ROLE_SOURCE),
 				actions.CreateAddressIndexAction(ledger, commonpb.AddressRole_ADDRESS_ROLE_DESTINATION))
@@ -66,8 +65,7 @@ func TestBackup_HistoricalAddressSearchAfterSecondCheckpoint(t *testing.T) {
 			_, err = RunBackup(ctx, logging.Testing(), sourceStore, storage, bucket, "full")
 			require.NoError(t, err)
 
-			// The post-checkpoint drain removes the final volume cell. Transaction
-			// history must remain searchable with or without retained metadata.
+			// The post-checkpoint drain retains current state and transaction history.
 			source.apply(actions.CreateTransactionAction(ledger, []*commonpb.Posting{
 				actions.NewPosting(address, "world", big.NewInt(100), "USD"),
 			}, nil, nil))
@@ -89,14 +87,14 @@ func TestBackup_HistoricalAddressSearchAfterSecondCheckpoint(t *testing.T) {
 				t.Run(pair.name, func(t *testing.T) {
 					volume, err := attributes.New().Volume.Get(pair.store, volumeKey.Bytes())
 					require.NoError(t, err)
-					require.Nil(t, volume, "the post-checkpoint purge must remove the checkpoint volume")
+					require.NotNil(t, volume)
+					require.Equal(t, volume.GetInput(), volume.GetOutput())
 					metadata, err := attributes.New().Metadata.Get(pair.store, domain.MetadataKey{AccountKey: volumeKey.AccountKey, Key: "owner"}.Bytes())
 					require.NoError(t, err)
 					if withMetadata {
-						require.NotNil(t, metadata, "the checkpoint metadata must survive the drain and second checkpoint")
-						require.Equal(t, "customer", metadata.GetStringValue())
+						require.NotNil(t, metadata)
 					} else {
-						require.Nil(t, metadata, "the drained account must lack current attributes")
+						require.Nil(t, metadata)
 					}
 					rs := buildHistoricalAddressProjection(t, pair.store, ledger)
 					for _, reverse := range []bool{false, true} {

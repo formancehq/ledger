@@ -3,7 +3,6 @@ package dal
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -31,8 +30,8 @@ func TestRestoreCheckpoint_RollsBackWhenReopenFails(t *testing.T) {
 	require.NoError(t, batch.SetBytes([]byte("pre-restore"), []byte("survives-rollback")))
 	require.NoError(t, batch.Commit())
 
-	checkpointID, err := s.CreateSnapshot()
-	require.NoError(t, err)
+	checkpointDir := filepath.Join(t.TempDir(), "checkpoint")
+	require.NoError(t, s.Checkpoint(checkpointDir))
 
 	// Add more post-checkpoint data so a successful restore would lose it.
 	postBatch := s.OpenWriteSession()
@@ -46,8 +45,6 @@ func TestRestoreCheckpoint_RollsBackWhenReopenFails(t *testing.T) {
 	// hard-linked Pebble files. Replace the OPTIONS-* file in the
 	// checkpoint with garbage; Pebble refuses to open with an
 	// unparseable OPTIONS file.
-	checkpointDir := filepath.Join(s.DataDir(), checkpointsDir, strconv.FormatUint(checkpointID, 10))
-
 	entries, err := os.ReadDir(checkpointDir)
 	require.NoError(t, err)
 
@@ -66,7 +63,7 @@ func TestRestoreCheckpoint_RollsBackWhenReopenFails(t *testing.T) {
 	require.True(t, corrupted, "test setup: did not find an OPTIONS-* file to corrupt")
 
 	// Attempt the restore — it must fail.
-	restoreErr := s.RestoreCheckpoint(checkpointID)
+	restoreErr := s.restoreCheckpoint(checkpointDir)
 	require.Error(t, restoreErr, "restore must fail after we corrupted the checkpoint OPTIONS file")
 
 	// Now the regression check: the store must still be usable, and the

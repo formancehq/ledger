@@ -148,7 +148,14 @@ func buildBackupJob(
 	if backup.Spec.Timeout != nil && backup.Spec.Timeout.Duration > 0 {
 		args = append(args, "--timeout", backup.Spec.Timeout.Duration.String())
 	}
-	cmd := ledgerctlCommand(backupServerAddr(ls), tlsMode, args...)
+	// --sync starts the backup, then reads its status until completion.
+	cmd, err := ledgerctlCommand(backupServerAddr(ls), tlsMode, ledgerctlInvocation{
+		Args:   args,
+		Scopes: []string{"ledger:WriteCluster", "ledger:ReadCluster"},
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	env := []corev1.EnvVar{
 		{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{

@@ -29,18 +29,14 @@ func (e *ConfigMismatchError) Error() string {
 // LoadPersistedConfig reads the persisted configuration from Pebble.
 // Returns nil if no configuration has been persisted yet (first boot).
 func LoadPersistedConfig(reader dal.PebbleGetter) (*commonpb.PersistedConfig, error) {
-	// Earlier development layouts stored this anchor in ZoneGlobal. Reject it
+	// Earlier development layouts stored this anchor in ZoneClusterRetained. Reject it
 	// even if a current anchor also exists: a mixed layout is not a first
 	// boot and must never be interpreted as a valid current store.
-	legacy, legacyCloser, legacyErr := reader.Get([]byte{dal.ZoneGlobal, dal.SubGlobPersistedConfig})
+	_, legacyCloser, legacyErr := reader.Get([]byte{dal.ZoneClusterRetained, dal.SubGlobPersistedConfig})
 	if legacyErr == nil {
 		defer func() { _ = legacyCloser.Close() }()
-		old := &commonpb.PersistedConfig{}
-		if unmarshalErr := proto.Unmarshal(legacy, old); unmarshalErr != nil {
-			return nil, fmt.Errorf("unmarshaling prior-schema persisted config: %w", unmarshalErr)
-		}
 
-		return nil, &SchemaVersionError{Persisted: old.GetStorageSchemaVersion(), Current: CurrentStorageSchemaVersion}
+		return nil, &SchemaVersionError{Persisted: 0, Current: CurrentStorageSchemaVersion}
 	}
 	if !errors.Is(legacyErr, pebble.ErrNotFound) {
 		return nil, fmt.Errorf("checking prior-schema persisted config: %w", legacyErr)

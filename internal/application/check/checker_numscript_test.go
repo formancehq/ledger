@@ -272,18 +272,19 @@ func TestCheckerNumscript_CoordinatedLogAndContentTamper(t *testing.T) {
 	info := forgedLog.GetPayload().GetSavedNumscript().GetInfo()
 	info.Content = "send [USD 999] (source = @world destination = @evil)"
 	batch := e.store.OpenWriteSession()
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(forgedLog.GetSequence()).Build()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(forgedLog.GetSequence()).Build()
 	require.NoError(t, batch.SetProto(key, forgedLog))
 	require.NoError(t, batch.Commit())
 	tamperNumscriptContent(t, e, info)
 
 	got := collectCheckErrors(t, e.store, e.attrs)
-	require.Len(t, got, 2)
-	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH, got[0].GetErrorType())
-	require.Equal(t, forgedLog.GetSequence(), got[0].GetLogSequence())
-	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH, got[1].GetErrorType())
-	require.Equal(t, "main", got[1].GetLedger())
-	require.Equal(t, `numscript "pay"@"1.0.0" for ledger "main": stored entry diverges from the audit-derived NumscriptInfo`, got[1].GetMessage())
+	require.Len(t, got, 3)
+	require.Contains(t, got[0].GetMessage(), "committed effects digest mismatch")
+	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH, got[1].GetErrorType())
+	require.Equal(t, forgedLog.GetSequence(), got[1].GetLogSequence())
+	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH, got[2].GetErrorType())
+	require.Equal(t, "main", got[2].GetLedger())
+	require.Equal(t, `numscript "pay"@"1.0.0" for ledger "main": stored entry diverges from the audit-derived NumscriptInfo`, got[2].GetMessage())
 }
 
 func TestCompareNumscripts_ExplicitExpectations(t *testing.T) {

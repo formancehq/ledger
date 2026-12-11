@@ -15,13 +15,16 @@ func (s *Server) handleDropIndex(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.dropIndex(w, r, ledgerName)
+}
 
+func (s *Server) dropIndex(w http.ResponseWriter, r *http.Request, ledgerName string) {
 	canonical, ok := requireCanonicalID(w, r)
 	if !ok {
 		return
 	}
 
-	id, err := indexes.ParseCanonical(canonical)
+	id, err := indexes.ParseName(canonical)
 	if err != nil {
 		writeBadRequest(w, "INVALID_REQUEST", err)
 

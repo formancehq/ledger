@@ -1540,7 +1540,7 @@ func TestValidateOrder_PreparedQueryRejectsLogIdWithoutCondition(t *testing.T) {
 
 		update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
-				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter},
+				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter, Target: commonpb.QueryTarget_QUERY_TARGET_LOGS},
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(update), "logId condition has no value", "update %s", name)
@@ -1586,7 +1586,7 @@ func TestValidateOrder_PreparedQueryRejectsNonTextualParamName(t *testing.T) {
 
 		update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
-				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter},
+				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter, Target: commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS},
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(update), "must be an identifier", "update %s", name)
@@ -1628,8 +1628,42 @@ func TestValidateOrder_PreparedQueryAcceptsKeywordParamName(t *testing.T) {
 
 	update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 		Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
-			UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter},
+			UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter, Target: commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS},
 		},
 	}}}
 	require.NoError(t, validateOrder(update))
+}
+
+func TestValidateOrder_AccountTypesInEachLedgerMode(t *testing.T) {
+	t.Parallel()
+
+	source := &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Http{
+		Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "http://v2:3068"},
+	}}
+	for _, tt := range []struct {
+		name string
+		mode commonpb.LedgerMode
+	}{
+		{"mirror ledger", commonpb.LedgerMode_LEDGER_MODE_MIRROR},
+		{"normal ledger", commonpb.LedgerMode_LEDGER_MODE_NORMAL},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			create := &raftcmdpb.CreateLedgerOrder{
+				Mode: tt.mode,
+				AccountTypes: map[string]*commonpb.AccountType{
+					"users":    {Pattern: "users:{id}"},
+					"clearing": {Pattern: "clearing:{id}"},
+				},
+			}
+			if tt.mode == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+				create.MirrorSource = source
+			}
+			err := validateOrder(&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger:  "default",
+				Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: create},
+			}}})
+			require.NoError(t, err)
+		})
+	}
 }

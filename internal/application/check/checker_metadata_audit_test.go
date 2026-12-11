@@ -37,7 +37,8 @@ func TestCheck_SavedMetadataUsesAuditedOrderAsAuthority(t *testing.T) {
 
 		errors, terminalErr := runMetadataAuditCheck(engine)
 		require.NoError(t, terminalErr)
-		require.Len(t, errors, 2)
+		require.Len(t, errors, 3)
+		require.Len(t, errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH), 1)
 		logErrors := errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH)
 		require.Len(t, logErrors, 1)
 		metadataErrors := errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH)
@@ -77,7 +78,8 @@ func TestCheck_SavedMetadataUsesAuditedOrderAsAuthority(t *testing.T) {
 
 			errors, terminalErr := runMetadataAuditCheck(engine)
 			require.NoError(t, terminalErr)
-			require.Len(t, errors, 2)
+			require.Len(t, errors, 3)
+			require.Len(t, errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH), 1)
 			logErrors := errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH)
 			require.Len(t, logErrors, 1)
 			metadataErrors := errorsOfType(errors, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH)
@@ -95,7 +97,7 @@ func auditedMetadataValue(t *testing.T, engine *testEngine, auditSequence uint64
 	defer func() { require.NoError(t, snap.Close()) }()
 
 	itemKey := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 		PutUint64(auditSequence).
 		PutUint32(0).
 		Build()
@@ -177,7 +179,7 @@ func tamperSavedMetadata(t *testing.T, engine *testEngine, log *commonpb.Log, le
 	if rewriteLog {
 		forgedLog := log.CloneVT()
 		forgedLog.GetPayload().GetApply().GetLog().GetData().GetSavedMetadata().Metadata[key] = tampered
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
 		require.NoError(t, batch.SetProto(key, forgedLog))
 	}
 

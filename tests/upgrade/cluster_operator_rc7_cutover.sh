@@ -87,6 +87,7 @@ jq -n --arg name "$cluster" --arg id "$target_cluster_id" \
   --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" '
   {apiVersion:"ledger.formance.com/v1alpha1",kind:"Cluster",metadata:{name:$name},
    spec:{clusterID:$id,replicas:3,image:{repository:$repository,tag:$tag,pullPolicy:"Never"},
+     experimental:["storeCheck"],
      persistence:{retentionPolicy:{whenScaled:"Retain",whenDeleted:"Retain"}}}}' | k_target apply -f -
 deadline=$(( $(date +%s) + 120 ))
 until k_target get statefulset "$statefulset" >/dev/null 2>&1; do
@@ -94,15 +95,20 @@ until k_target get statefulset "$statefulset" >/dev/null 2>&1; do
   sleep 2
 done
 k_target rollout status "statefulset/$statefulset" --timeout=10m
-target_pvcs="$(k_target get pvc -o json | jq -r --arg name "$statefulset" \
-  '.items[] | select(.metadata.name | contains($name)) | .metadata.name + " " + .metadata.uid' | sort)"
-[ "$(wc -l <<< "$target_pvcs" | tr -d ' ')" -ge 3 ] || { echo 'target PVCs were not created' >&2; exit 1; }
-while read -r claim uid; do
-  source_uid="$(awk -v name="$claim" '$1 == name {print $2}' <<< "$before_pvcs")"
-  [ -n "$source_uid" ] && [ "$uid" != "$source_uid" ] || {
-    echo "target PVC $claim did not have a new identity" >&2; exit 1;
-  }
-done <<< "$target_pvcs"
+[ "$(k_target get cluster "$cluster" -o jsonpath='{.spec.clusterID}')" = "$target_cluster_id" ]
+target_pvcs="$(
+  for ordinal in 0 1 2; do
+    for volume in data wal; do
+      claim="$volume-$statefulset-$ordinal"
+      uid="$(k_target get pvc "$claim" -o jsonpath='{.metadata.uid}')"
+      source_uid="$(awk -v name="$claim" '$1 == name {print $2}' <<< "$before_pvcs")"
+      [ -n "$uid" ] && [ -n "$source_uid" ] && [ "$uid" != "$source_uid" ] || {
+        echo "target PVC $claim did not have a new identity" >&2; exit 1;
+      }
+      printf '%s %s\n' "$claim" "$uid"
+    done
+  done
+)"
 [ "$(pvc_ids)" = "$before_pvcs" ] || { echo 'target creation touched source PVCs' >&2; exit 1; }
 for ordinal in 0 1 2; do
   pod_json="$(k_target get pod "$(pod "$ordinal")" -o json)"
@@ -116,6 +122,9 @@ target_cli() {
   k_target exec "$(pod "$ordinal")" -c ledger -- /bin/sh -c \
     'exec /app/ledgerctl "$@" --server 127.0.0.1:8888 --insecure --auth-token "$CLUSTER_SECRET"' sh "$@"
 }
+for ordinal in 0 1 2; do
+  target_cli "$ordinal" ledgers list --json | jq -e --arg name "$ledger" 'has($name) | not' >/dev/null
+done
 target_cli 0 ledgers create "$ledger" --idempotency-key "cutover-$ledger"
 target_cli 0 transactions create --ledger "$ledger" --posting world,bank,50,USD --reference after-cutover
 target_account="$(target_cli 0 accounts get bank --ledger "$ledger" --json | jq -cS '{address,volumes,metadata}')"
@@ -172,6 +181,7 @@ jq -n --arg name "$cluster" --arg id "$target_cluster_id" \
   --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" '
   {apiVersion:"ledger.formance.com/v1alpha1",kind:"Cluster",metadata:{name:$name},
    spec:{clusterID:$id,replicas:1,restore:true,
+     experimental:["storeCheck"],
      image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}' | k_restore apply -f -
 deadline=$(( $(date +%s) + 120 ))
 until k_restore get pod "$(pod 0)" -o json 2>/dev/null | jq -e '
@@ -204,6 +214,8 @@ restored="$(restore_cli accounts get bank --ledger "$ledger" --json | jq -cS '{a
 [ "$restored" = "$target_account" ] || { echo 'RC.7 backup restore changed committed data' >&2; exit 1; }
 restore_cli store check
 [ "$(pvc_ids)" = "$before_pvcs" ] || { echo 'cutover altered source PVCs' >&2; exit 1; }
+k get pods -l "app.kubernetes.io/instance=$cluster" -o json |
+  jq -e '.items | length == 0' >/dev/null
 printf 'restoredAccount=%s\nsourcePVCsAfterCutover:\n%s\nPASS: RC.6 source stopped; RC.7 started on new PVCs and backup restored\n' \
   "$restored" "$(pvc_ids)" >> "$cutover_evidence"
 # The release workflow already uploads chainsaw.log. Include the identity and

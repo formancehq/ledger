@@ -75,6 +75,11 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderSigningKey(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
+	// Runs before the cron parser, which panics on a time zone prefix without a
+	// following space.
+	if err := validateOrderQueryCheckpointSchedule(order); err != nil {
+		return &domain.BusinessError{Err: err}
+	}
 	if scheduleOrder := order.GetSystemScoped().GetSetQueryCheckpointSchedule(); scheduleOrder != nil {
 		schedule, err := processing.CronParser.Parse(scheduleOrder.GetCron())
 		if err == nil && processing.NonPositiveCronInterval(scheduleOrder.GetCron()) {
@@ -379,17 +384,28 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 // account_builtin:ACCT_BUILTIN_INDEX_UNSPECIFIED, log_builtin:...UNSPECIFIED),
 // so this gate covers every index kind via indexes.Supported.
 func validateOrderCreateIndex(order *raftcmdpb.Order) domain.Describable {
+	switch op := order.GetSystemScoped().GetPayload().(type) {
+	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
+		if !indexes.SupportsAuditField(op.CreateBucketIndex.GetId().GetAudit()) {
+			return ErrIndexTargetUnsupported
+		}
+	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
+		if !indexes.SupportsAuditField(op.DropBucketIndex.GetId().GetAudit()) {
+			return ErrIndexTargetUnsupported
+		}
+	}
+
 	apply, ok := order.GetLedgerScoped().GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
 	if !ok {
 		return nil
 	}
 
 	ci, ok := apply.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_CreateIndex)
-	if !ok {
-		return nil
+	if ok && (!indexes.Supported(ci.CreateIndex.GetId()) ||
+		indexes.SupportsAuditField(ci.CreateIndex.GetId().GetAudit())) {
+		return ErrIndexTargetUnsupported
 	}
-
-	if !indexes.Supported(ci.CreateIndex.GetId()) {
+	if _, audit := apply.Apply.GetDropIndex().GetId().GetKind().(*commonpb.IndexID_Audit); audit {
 		return ErrIndexTargetUnsupported
 	}
 
@@ -435,15 +451,11 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			return err
 		}
 
-		// New requests have an explicit target. Keep the nil path for historical
-		// targetless orders, whose stored target the FSM validates during replay.
-		if p.UpdatePreparedQuery.Target != nil {
-			if !domain.IsPreparedQueryExecutableTarget(p.UpdatePreparedQuery.GetTarget()) {
-				return domain.ErrPreparedQueryTargetUnsupported
-			}
-			if err := domain.ValidateFilterForTarget(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget()); err != nil {
-				return err
-			}
+		if !domain.IsPreparedQueryExecutableTarget(p.UpdatePreparedQuery.GetTarget()) {
+			return domain.ErrPreparedQueryTargetUnsupported
+		}
+		if err := domain.ValidateFilterForTarget(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget()); err != nil {
+			return err
 		}
 
 		return domain.ValidateFilterAdmissionShape(p.UpdatePreparedQuery.GetFilter())

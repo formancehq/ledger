@@ -2,7 +2,7 @@
 
 The protocol names the signing algorithm explicitly. Ed25519 is currently the only supported value, including for newly registered keys. The zero value selects Ed25519. An unsupported request or key-registration algorithm is rejected; it is never interpreted as Ed25519. A client that requests a future response algorithm must verify the returned algorithm before consuming the response.
 
-The server stores every key and audit proof in an algorithm-bound format in preparation for a later algorithm. No operator setting enables another algorithm today. Schema 4 requires a fresh store and rejects all earlier persisted schema versions; existing volumes, checkpoints and audit proofs cannot be carried forward. Upgrade every voter at a stopped boundary. Rollback on schema-4 volumes is unsupported. After an algorithm is implemented, deploy its readers and verifiers to every voter before admitting its first key or signature. Keep the Ed25519 response signer configured for clients that use it.
+The server stores every key and audit proof in an algorithm-bound format in preparation for a later algorithm. No operator setting enables another algorithm today. Schema 5 requires a fresh store and rejects all earlier persisted schema versions; existing volumes, checkpoints and audit proofs cannot be carried forward. Upgrade every voter at a stopped boundary. Rollback on schema-5 volumes is unsupported. After an algorithm is implemented, deploy its readers and verifiers to every voter before admitting its first key or signature. Keep the Ed25519 response signer configured for clients that use it.
 
 The ledger supports Ed25519 signing in two directions:
 
@@ -292,7 +292,12 @@ Keys form a **parent-child hierarchy**. When a new key is registered by signing 
 
 The parent relationship is:
 - **Automatic**: deduced from the signature used to register the key (no explicit parameter needed)
-- **Fixed while registered**: after the `StrictSigningKeyCreate` capability activates, registering an existing ID returns `SIGNING_KEY_ALREADY_EXISTS` and preserves its public key and parent. To reuse an ID or change its key material or parent, revoke it first, then register it again with a valid signer. Historical unmarked registrations replay as upserts, including their original parent changes
+- **Fixed while registered**: from the first RC.7 order, registering an existing
+  ID returns `SIGNING_KEY_ALREADY_EXISTS` and preserves its public key and parent.
+  To reuse an ID or change its key material or parent, revoke it first, then
+  register it again with a valid signer. See the
+  [RC.7 fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7)
+  for the boundary with earlier releases.
 - **Persisted**: stored in Pebble alongside the public key and restored on startup
 
 ### Cascade Revocation
@@ -317,7 +322,7 @@ With `--cascade`, revoking a root key revokes the entire subtree under it. Other
 
 A cascade removes every key that is a descendant of the target **at the moment the revoke is applied**, using each key's current parent — the one its most recent registration assigned.
 
-After `StrictSigningKeyCreate` activates, registration can follow a revocation of the same ID in one signed batch. Registration of an ID that still exists fails. Historical unmarked batches can also upsert an existing ID. The ordered operations determine which keys exist and where they sit when a cascade runs:
+In RC.7, registration can follow a revocation of the same ID in one signed batch. Registration of an ID that still exists fails. The ordered operations determine which keys exist and where they sit when a cascade runs:
 
 | Earlier in the same batch | `revoke --cascade parent` |
 |---|---|
@@ -338,7 +343,7 @@ Note that the new parent is never chosen explicitly — it is always the key tha
 
 #### Cycles
 
-Historical unmarked upserts or a strict revoke-then-register sequence can create a cycle by reparenting a key under one of its descendants. A cascade over such a graph still terminates and revokes each key in the cycle exactly once — but a cycle is an operator mistake, not a supported topology: `signing keys list` shows the parent of every key, and the graph should be a forest.
+Revoking a key and registering it under a surviving descendant can create a cycle. A cascade over such a graph still terminates and revokes each key in the cycle exactly once — but a cycle is an operator mistake, not a supported topology: `signing keys list` shows the parent of every key, and the graph should be a forest.
 
 ### Listing Keys
 
@@ -396,7 +401,7 @@ The same signature is shared by every log the batch commits. An auditor with the
 
 Signature verification is performed in the **Admission layer** (before Raft consensus), not in the FSM. This is deliberate:
 
-- **Valid signatures**: the cryptographic proof is propagated through Proposal → Log → AuditEntry. The original stored `SignedApplyBatch.payload` and signature remain verifiable; public historical reads of projected credential-bearing entries do not expose that original proof.
+- **Valid signatures**: the original `SignedApplyBatch` remains verifiable in the stored audit entry. The [public audit view](../technical/architecture/subsystems/api/historical-secret-projection.md) exposes the signing key ID.
 - **Invalid/missing signatures**: rejected immediately in Admission. These failures do **not** appear in the replicated audit log because no Proposal is created.
 
 Moving verification into the FSM was considered but rejected for two reasons:
@@ -526,7 +531,7 @@ ledgerctl signing generate-key ./response-keys
 2. Start the server with the response signing key:
 
 ```bash
-ledger run --response-signing-key ./response-keys/seed.hex [other flags...]
+ledger-server run --response-signing-key ./response-keys/seed.hex [other flags...]
 ```
 
 3. The server will sign every `Log` in `ApplyResponse` messages. The key ID (SHA256 fingerprint of the public key) is included in each signature.

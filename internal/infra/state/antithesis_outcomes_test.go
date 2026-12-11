@@ -51,8 +51,7 @@ func TestAntithesisStateEmission(t *testing.T) {
 		{"valid deltas match", "TestVerifyVolumeDeltasMatchPostingsValidScenarios", "volume delta matches posting quantities", false, false},
 		{"valid deltas explained", "TestVerifyVolumeDeltasMatchPostingsValidScenarios", "nonzero volume delta is explained by postings", false, false},
 		{"all updates unbalanced", "TestWriteSetMergeRejectsUnbalancedVolumeUpdate", "all volume updates conserve double entry", false, true},
-		{"persisted updates unbalanced", "TestWriteSetMergeRejectsUnbalancedPersistedVolumeUpdate", "persisted volume updates conserve double entry", false, true},
-		{"logical updates balanced", "TestWriteSetMergeRejectsUnbalancedPersistedVolumeUpdate", "all volume updates conserve double entry", false, false},
+		{"volume updates balanced", "TestWriteSetMergePersistsEveryBalancedVolumeUpdate", "all volume updates conserve double entry", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -130,7 +129,7 @@ func TestPreparedBatchOutcomeFacts(t *testing.T) {
 	// the pipelined applier can. Neither fact set may follow the live WriteSet.
 	revertProposal := makeProposal(3, revertObservedTransactionOrder("outcomes", txID, created.GetPostings()))
 	revertProposal.ExecutionPlan.Attributes = append(revertProposal.ExecutionPlan.Attributes,
-		buildVolumePreloads([]*raftcmdpb.Order{proposal.GetOrders()[0]})...)
+		buildVolumePreloads([]*raftcmdpb.Order{proposal.GetBatch().GetOrders()[0]})...)
 	second, err := fsm.PrepareEntries(ctx, store, makeEntry(t, 3, revertProposal))
 	require.NoError(t, err)
 	defer second.Close()

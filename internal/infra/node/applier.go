@@ -20,11 +20,10 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
-	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/pkg/worker"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/spool"
@@ -82,6 +81,12 @@ type SnapshotMembership interface {
 // It runs as a dedicated goroutine, decoupling WAL writes (processReadies)
 // from FSM application so they can overlap across consecutive Ready cycles.
 type Applier struct {
+	// replayedAdditions holds the nodes that an AddNode or AddLearnerNode
+	// in the committed WAL entries replayed at startup registered. NewNode
+	// reads it after recoverAndReplay to tell a replayed addition from a
+	// replayed refresh of a removed node.
+	replayedAdditions map[uint64]struct{}
+
 	fsm                     *state.Machine
 	recovery                *state.Recovery
 	synchronizer            *state.Synchronizer
@@ -1155,6 +1160,13 @@ func (a *Applier) startSyncSnapshot(ctx context.Context, leader uint64) {
 
 		a.syncProgress.Store(nil)
 
+		// A donor snapshot can end at a query checkpoint's creation without
+		// including its local directory. Recover that exact primary image
+		// while the applier is still gated, before replay advances the store.
+		if err := recoverQueryCheckpointMainStores(a.store, a.logger, syncedIndex); err != nil {
+			return maintenanceTaskResult{}, fmt.Errorf("recovering query checkpoints after follower sync: %w", err)
+		}
+
 		// The snapshot membership hook is deliberately NOT fired here.
 		// The outer maintenance wrapper fires it AFTER replaySpool so
 		// any post-snapshot ConfChange sitting in the spool has landed
@@ -1715,19 +1727,9 @@ func findApplyBoundaryDecoded(decoded []state.DecodedEntry, threshold uint64) in
 }
 
 func changesRotationThreshold(decoded state.DecodedEntry, threshold uint64) bool {
-	if decoded.Proposal == nil {
-		return false
-	}
-	if policy := decoded.Proposal.GetSetClusterPolicy().GetPolicy(); policy.GetTechnicalConfigPresent() && policy.GetRotationThreshold() != threshold {
-		return true
-	}
-	for _, update := range proposals.TechnicalUpdates(decoded.Proposal) {
-		if config, ok := update.GetKind().(*raftcmdpb.TechnicalUpdate_ClusterConfig); ok && config.ClusterConfig.GetRotationThreshold() != threshold {
-			return true
-		}
-	}
+	policy := decoded.Proposal.GetSetClusterPolicy().GetPolicy()
 
-	return false
+	return policy.GetTechnicalConfigPresent() && policy.GetRotationThreshold() != threshold
 }
 
 // maintenanceTask is the body of a gated maintenance task. It receives the
@@ -2044,6 +2046,22 @@ func (a *Applier) replayWAL(ctx context.Context, afterIndex uint64) error {
 
 	if len(entries) == 0 {
 		return nil
+	}
+
+	a.replayedAdditions = make(map[uint64]struct{})
+	for _, entry := range entries {
+		cc, ok, err := membership.UnmarshalConfChangeV2(entry)
+		if err != nil {
+			return fmt.Errorf("decoding replayed raft log entry %d: %w", entry.GetIndex(), err)
+		}
+		if !ok {
+			continue
+		}
+		for _, change := range cc.GetChanges() {
+			if change.GetType() == raftpb.ConfChangeAddNode || change.GetType() == raftpb.ConfChangeAddLearnerNode {
+				a.replayedAdditions[change.GetNodeId()] = struct{}{}
+			}
+		}
 	}
 
 	replayStart := time.Now()

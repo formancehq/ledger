@@ -31,6 +31,13 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
+func seedClusterState(t *testing.T, store *dal.Store, cfg *commonpb.ClusterConfig) {
+	t.Helper()
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig}, &commonpb.PersistedClusterState{Config: cfg}))
+	require.NoError(t, batch.Commit())
+}
+
 // The joining listener must remain closed through the actual production
 // preflight. Committed registration has to retain a retry owner even though
 // optional TLS cannot yet establish a TCP connection to the learner.
@@ -149,7 +156,7 @@ func newJoinRecoveryNode(t *testing.T, id uint64, addr string, peers []node.Peer
 	registry := state.NewStateRegistry(cacheStore, attributes.New())
 	machine, err := state.NewMachine(logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store, dal.NewSentinelFactory(store, false), meters, nil, state.NewSharedState(), signal.NewNotifications(), nil, "join-recovery", 0, func(entry *raftpb.Entry, session *dal.WriteSession) error {
 		return member.WriteConfChange(entry, session)
-	}, state.NoopCapabilityPolicyCommitHandler)
+	})
 	require.NoError(t, err)
 	t.Cleanup(machine.Close)
 	recovery := state.NewRecovery(machine, store)

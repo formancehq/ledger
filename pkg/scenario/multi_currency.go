@@ -127,7 +127,7 @@ func MultiCurrencySetupActions() []*servicepb.Request {
 	return []*servicepb.Request{
 		actions.CreateLedgerAction(MultiCurrencyLedger, nil),
 		actions.AddAccountTypeAction(MultiCurrencyLedger, "treasury", "treasury:{currency}"),
-		actions.AddEphemeralAccountTypeAction(MultiCurrencyLedger, "fx-clearing", "fx:clearing"),
+		actions.AddAccountTypeAction(MultiCurrencyLedger, "fx-clearing", "fx:clearing"),
 		actions.AddAccountTypeAction(MultiCurrencyLedger, "vendor", "vendor:{name}"),
 		actions.SaveNumscriptWithVersionAction(MultiCurrencyLedger, "fund_account", `vars {
   account $account

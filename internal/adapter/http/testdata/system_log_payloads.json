@@ -120,9 +120,6 @@
   "deletedLedgerMetadata": {
     "deletedLedgerMetadata": {}
   },
-  "setClusterPolicy": {
-    "setClusterPolicy": {}
-  },
   "applyMetadata": {
     "apply": {
       "ledgerName": "test-ledger",
@@ -141,6 +138,8 @@
       }
     }
   },
+  "createBucketIndex": {"createBucketIndex": {}},
+  "dropBucketIndex": {"dropBucketIndex": {}},
   "futureVariant": {
     "futureVariant": {
       "nested": {

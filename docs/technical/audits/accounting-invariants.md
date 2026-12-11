@@ -28,9 +28,9 @@ posting, replay, aggregate and model helpers. It must keep full transaction
 fingerprints: id, effective timestamp, ordered postings, metadata, reference,
 reversion links and outcome. A successful revert creates a new transaction whose
 postings exchange every source and destination of the immutable target while
-preserving amount, asset and color. A new proposal declaring `RevertReversePostingOrder` traverses the target
-postings from last to first; a historical proposal without it retains the target
-sequence during replay. Check the source floor after each compensating posting,
+preserving amount, asset and color. An RC.7 proposal traverses the target
+postings from last to first even without capability 3, including during audit
+replay. Check the source floor after each compensating posting,
 including a chained non-forced case and a spent-destination control. A skipped or rejected order contributes no
 successful transaction or volume delta.
 
@@ -98,12 +98,6 @@ entities were selected, wrong counter arithmetic, volume annotation or amount
 belongs here. Always record the source audit horizon and projection cursor so a
 timing race cannot masquerade as a financial discrepancy.
 
-Zero-volume lifecycle needs explicit classification. Persistent, draining,
-new-kept, ephemeral and transient cells have different storage and annotation
-paths. The independent oracle retains the arithmetic value and separately models
-whether the row should exist. Missing a deliberately purged zero row is not lost
-money; keeping a wrong non-zero value or computing the wrong derived count is.
-
 ## Ownership and exclusions
 
 Assign one root cause by the violated contract and required correction. Shared
@@ -144,7 +138,7 @@ Useful scenario families are:
 - pinned-horizon comparison of independent fold, primary projections, checker
   replay and authoritative reads, followed by current secondary projection
   comparison after an exact progress barrier;
-- zero-volume persistent/draining/ephemeral/transient transitions and ledger
+- zero-balance volume retention, re-funding and ledger
   deletion, with row existence separated from arithmetic value.
 
 Reject or re-route a candidate when the alleged imbalance comes from comparing

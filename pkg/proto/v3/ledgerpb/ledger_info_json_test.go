@@ -15,7 +15,7 @@ func TestLedgerInfoJSONNormalDefaults(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.JSONEq(t, `{"name":"normal","mode":"NORMAL","defaultEnforcementMode":"STRICT",
-		"accountTypes":{"users":{"name":"users","pattern":"users:{id}","persistence":"NORMAL",
+		"accountTypes":{"users":{"name":"users","pattern":"users:{id}",
 		"segmentTypes":{"id":{"type":"uuid"}}}}}`, string(data))
 }
 
@@ -25,7 +25,7 @@ func TestLedgerInfoJSONMetadataSchemaAndSegmentConstraints(t *testing.T) {
 			"owner": {}, "active": {Type: MetadataType_METADATA_TYPE_BOOL},
 		}},
 		AccountTypes: map[string]*AccountType{"accounts": {Name: "accounts", Pattern: "accounts:{id}",
-			Persistence: AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, SegmentTypes: map[string]*SegmentType{
+			SegmentTypes: map[string]*SegmentType{
 				"regex":  {Constraint: &SegmentType_Regex{Regex: "[a-z]+"}},
 				"uuid":   {Constraint: &SegmentType_Uuid{Uuid: &UUIDConstraint{}}},
 				"uint64": {Constraint: &SegmentType_Uint64{Uint64: &Uint64Constraint{}}},
@@ -38,7 +38,7 @@ func TestLedgerInfoJSONMetadataSchemaAndSegmentConstraints(t *testing.T) {
 	var got map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(data, &got))
 	require.JSONEq(t, `{"ledgerFields":{"owner":{"type":"string"},"active":{"type":"bool"}}}`, string(got["metadataSchema"]))
-	require.JSONEq(t, `{"accounts":{"name":"accounts","pattern":"accounts:{id}","persistence":"TRANSIENT",
+	require.JSONEq(t, `{"accounts":{"name":"accounts","pattern":"accounts:{id}",
 		"segmentTypes":{"regex":{"type":"regex","regex":"[a-z]+"},"uuid":{"type":"uuid"},"uint64":{"type":"uint64"},"bytes":{"type":"bytes"},"any":null}}}`, string(got["accountTypes"]))
 	require.Equal(t, `"AUDIT"`, string(got["defaultEnforcementMode"]))
 }
@@ -48,7 +48,6 @@ func TestLedgerInfoJSONPropagatesInvalidValues(t *testing.T) {
 		{Name: "bad", Mode: LedgerMode(999)},
 		{Name: "bad", DefaultEnforcementMode: ChartEnforcementMode(999)},
 		{Name: "bad", MirrorSyncProgress: &MirrorSyncProgress{State: MirrorSyncState(999)}},
-		{Name: "bad", AccountTypes: map[string]*AccountType{"bad": {Persistence: AccountTypePersistence(999)}}},
 		{Name: "bad", MirrorSource: &MirrorSourceConfig{LedgerName: "\xff"}},
 		{Name: "bad", MetadataSchema: &MetadataSchema{LedgerFields: map[string]*MetadataFieldSchema{"bad": {Type: MetadataType(999)}}}},
 	} {
@@ -84,15 +83,4 @@ func TestLedgerInfoJSONMirrorProgress(t *testing.T) {
 			require.JSONEq(t, `{"active":true,"owner":"customer"}`, string(got["metadata"]))
 		})
 	}
-}
-
-func TestSetClusterPolicyLogJSONProjectsNestedPolicy(t *testing.T) {
-	data, err := json.Marshal(&SetClusterPolicyLog{Policy: &ClusterPolicy{
-		Revision:                7,
-		IdempotencyTtlMicros:    86_400_000_000,
-		MetadataMaxKeyBytes:     256,
-		MetadataMaxCommandBytes: 16_384,
-	}})
-	require.NoError(t, err)
-	require.JSONEq(t, `{"policy":{"revision":7,"idempotencyTtlMicros":86400000000,"queryCheckpointLimit":0,"metadataMaxEntriesPerEntity":0,"metadataMaxKeyBytes":256,"metadataMaxValueBytes":0,"metadataMaxEntityBytes":0,"metadataMaxCommandBytes":16384,"capabilityActivations":[],"technicalConfigPresent":false,"rotationThreshold":0,"hashAlgorithm":"HASH_ALGORITHM_BLAKE3","backupHistoryLimit":0}}`, string(data))
 }

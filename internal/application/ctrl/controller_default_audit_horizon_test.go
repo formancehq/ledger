@@ -32,7 +32,7 @@ func TestListAuditEntriesTrimsProjectionAheadOfMainSnapshot(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	mainBatch := store.OpenWriteSession()
-	mainKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
+	mainKey := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
 	require.NoError(t, mainBatch.SetProto(mainKey, &auditpb.AuditEntry{
 		Sequence: 1,
 		Outcome:  &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}},

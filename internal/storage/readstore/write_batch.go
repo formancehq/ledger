@@ -271,20 +271,14 @@ func (wb *WriteBatch) WriteDestinationAccountTxMapping(kb *dal.KeyBuilder, ledge
 	return wb.put(key, nil)
 }
 
-// WriteAccountByAssetIndex appends an ADD (cell held) or DEL (cell evicted)
-// event for one (account, asset, color) volume cell at the declared sequence.
-// Historical backfill may append an earlier sequence after a live fold; event
-// resolution at the pin handles either write order without a committed Get.
-func (wb *WriteBatch) WriteAccountByAssetIndex(kb *dal.KeyBuilder, ledgerName, account, color, assetBase string, precision uint8, op byte) error {
-	if !validEventOp(op) {
-		return fmt.Errorf("invariant: account-by-asset event op %#x", op)
-	}
+// WriteAccountByAssetIndex appends an ADD event for a retained volume cell.
+func (wb *WriteBatch) WriteAccountByAssetIndex(kb *dal.KeyBuilder, ledgerName, account, color, assetBase string, precision uint8) error {
 	seq, err := wb.eventSequence()
 	if err != nil {
 		return err
 	}
 
-	key := AccountByAssetEventKey(kb, ledgerName, assetBase, precision, account, color, seq, op)
+	key := AccountByAssetEventKey(kb, ledgerName, assetBase, precision, account, color, seq, IndexEventAdd)
 	if err := wb.put(key, nil); err != nil {
 		return err
 	}

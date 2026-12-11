@@ -11,12 +11,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/pkg/actions"
-	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
@@ -24,6 +18,12 @@ import (
 
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 )
 
@@ -39,6 +39,50 @@ func withQueryCheckpointLimit(n uint64) testservice.InstrumentationFunc {
 }
 
 var _ = Describe("Query Checkpoints", func() {
+	It("commits a scheduled query checkpoint with no declared audit indexes", func() {
+		ctx, node := testutil.SetupSingleNode()
+		_, err := node.Client.Apply(ctx, servicepb.UnsignedApplyRequest("", setQueryCheckpointScheduleAction("@every 1s")))
+		Expect(err).To(Succeed())
+
+		Eventually(func(g Gomega) {
+			checkpoints, err := node.ClusterClient.ListQueryCheckpoints(ctx, &clusterpb.ListQueryCheckpointsRequest{})
+			g.Expect(err).To(Succeed())
+			g.Expect(checkpoints.GetCheckpoints()).NotTo(BeEmpty())
+		}).WithTimeout(5 * time.Second).Should(Succeed())
+	})
+
+	It("commits an atomic batch with a query checkpoint with no declared audit indexes", func() {
+		ctx, node := testutil.SetupSingleNode()
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		const ledger = "checkpoint-without-audit-index"
+		req := servicepb.UnsignedApplyRequest("checkpoint-without-audit-index",
+			actions.CreateLedgerAction(ledger, nil), actions.CreateQueryCheckpointAction())
+
+		first, err := node.Client.Apply(ctx, req)
+		Expect(err).To(Succeed())
+		Expect(first.GetLogs()).To(HaveLen(2))
+
+		// A repeated key recovers both logs from the original commit. A fresh
+		// execution would hit ledger-already-exists before the checkpoint.
+		replayed, err := node.Client.Apply(ctx, req)
+		Expect(err).To(Succeed())
+		Expect(replayed.GetLogs()).To(HaveLen(2))
+		Expect(replayed.GetLogs()[0].GetPayload().GetCreateLedger()).NotTo(BeNil())
+		id, _, ok := actions.GetCreatedQueryCheckpoint(replayed)
+		Expect(ok).To(BeTrue())
+		Expect(id).To(Equal(uint64(1)))
+
+		checkpoints, err := node.ClusterClient.ListQueryCheckpoints(ctx, &clusterpb.ListQueryCheckpointsRequest{})
+		Expect(err).To(Succeed())
+		Expect(checkpoints.GetCheckpoints()).To(HaveLen(1))
+
+		_, err = node.Client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: ledger, Read: &commonpb.ReadOptions{CheckpointId: id}})
+		Expect(err).To(Succeed())
+
+		_, err = node.Client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: ledger})
+		Expect(err).To(Succeed())
+	})
 
 	Context("Create, query, and delete checkpoints", Ordered, func() {
 		var (

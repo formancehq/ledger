@@ -51,7 +51,7 @@ func TestCheckAuditItemPhysicalIdentity(t *testing.T) {
 }
 
 func auditItemTestKey(sequence uint64, index uint32) []byte {
-	return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(sequence).PutUint32(index).Build()
+	return dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).PutUint64(sequence).PutUint32(index).Build()
 }
 
 func TestVerifyAuditItemsStructuralCases(t *testing.T) {
@@ -71,7 +71,7 @@ func TestVerifyAuditItemsStructuralCases(t *testing.T) {
 		{name: "zero parent", key: auditItemTestKey(0, 0), item: &auditpb.AuditItem{}, want: "reserved parent sequence zero"},
 		{name: "parent identity", key: auditItemTestKey(7, 0), item: &auditpb.AuditItem{}, parentKey: 7, parent: &auditpb.AuditEntry{Sequence: 8}, want: "parent key and payload sequence differ"},
 		{name: "item index", key: auditItemTestKey(7, 3), item: &auditpb.AuditItem{OrderIndex: 2}, parentKey: 7, parent: &auditpb.AuditEntry{Sequence: 7}, want: "physical order index and item order index differ"},
-		{name: "bare prefix", key: []byte{dal.ZoneHistory, dal.SubHistoryAuditItem}, item: &auditpb.AuditItem{}, want: "invalid physical key length"},
+		{name: "bare prefix", key: dal.DefaultBucketKey(dal.BucketZoneHistory, dal.SubHistoryAuditItem), item: &auditpb.AuditItem{}, want: "invalid physical key length"},
 		{name: "short key", key: auditItemTestKey(7, 0)[:13], item: &auditpb.AuditItem{}, want: "invalid physical key length"},
 		{name: "long key", key: append(auditItemTestKey(7, 0), 0), item: &auditpb.AuditItem{}, want: "invalid physical key length"},
 		{name: "large key diagnostic", key: append(auditItemTestKey(7, 0), make([]byte, 10000)...), item: &auditpb.AuditItem{}, want: "invalid physical key length"},
@@ -203,7 +203,7 @@ func (r *auditItemsTestReader) NewIter(options *pebble.IterOptions) (*pebble.Ite
 }
 
 func auditParentTestKey(sequence uint64) []byte {
-	return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
+	return dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
 }
 
 func runAuditItemsTest(ctx context.Context, reader dal.PebbleReader) ([]*servicepb.CheckStoreError, error) {

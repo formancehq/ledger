@@ -12,17 +12,19 @@ The manifest adds scope and evidence requirements to the native deep-audit
 workflow. It does not change product behavior, add a runner, or authorize an
 audit before this contract has been reviewed and merged.
 
-For `StrictAccountTypes`, compare marked and unmarked CreateTransaction proposals with
-the same untyped account metadata. The marked proposal must reject the smallest
-unmatched address in STRICT mode before metadata writes, including when
-Numscript produced the metadata. The unmarked historical proposal must keep
-its accepted result during checker replay after activation. AUDIT mode keeps
-accepting the same metadata.
+In RC.7, STRICT account types reject the smallest unmatched address before
+transaction account-metadata writes, including Numscript-produced metadata.
+AUDIT mode accepts the same metadata. Compare FSM apply with checker replay
+on RC.7 orders; no earlier RC proposal is replayed into this epoch.
 
-For `TransactionUpdatedAt`, apply the same transaction metadata save, metadata delete
-and revert with and without the marker. Only the marked orders may write
-`TransactionState.updated_at`, and the checker must re-derive the same value
-from the audit chain.
+The supported RC.6-to-RC.7 boundary is enforced by the operator: it rejects
+an upgrade on retained WAL/data claims and requires a separate RC.7 cluster
+with fresh volumes. A manually introduced older voter is unsupported; this
+audit does not require an additional Raft admission gate for that case.
+
+For `TransactionState.updated_at`, apply transaction metadata save, metadata
+delete and revert through native and mirror paths. Each RC.7 order writes the
+documented date, and the checker must re-derive it from the audit chain.
 
 ## Equivalence oracle
 
@@ -60,23 +62,18 @@ authoritative output.
 
 ## Declaration-to-enforcement proof
 
-For signing-key strict creation, proposal capability `StrictSigningKeyCreate` is both the apply
-semantic input and the admission gate. It is selected from committed policy
-during preparation, as for `StrictAccountTypes`.
+For signing-key strict creation, RC.7 applies the strict rule unconditionally.
 The signing key store is committed FSM state, while pending updates are folded
-in proposal order. Compare marked duplicate failures across replicas, old
-unmarked upsert replay, revocation followed by registration, and the absence
+in proposal order. Compare duplicate failures across replicas,
+revocation followed by registration, and the absence
 of any key/parent/authority mutation on failure. This key-store lookup is a
 dedicated `processing.Scope` operation, not a cache-keyed attribute read.
 
-For reverse-order reverts, proposal capability `RevertReversePostingOrder` selects the posting
-sequence during apply and audit replay. Compare a marked chained revert with
-an unmarked historical revert at the same committed inputs: marked proposals
-reverse the original sequence as well as each posting's direction, while
-unmarked proposals retain the original sequence. Verify that an upgraded
-leader cannot submit a marked revert while an older member lacks support,
-and that activation does not reinterpret an already committed unmarked revert
-or its keyed audit result.
+For reverse-order reverts, RC.7 reverses the original posting sequence and
+each posting's direction. Compare apply and checker replay of the same RC.7
+chained revert, including its keyed audit result. The capability framework
+remains available for future transitions; no current business rule depends on
+an active capability.
 
 Every cache-keyed read needs a complete chain at the audited SHA:
 
@@ -101,6 +98,45 @@ not by itself a confirmed defect: demonstrate a reachable operation and the
 incorrect rejection, mutation, or cross-node result. Conversely, one passing
 test cannot prove registry exhaustiveness.
 
+For `PreparationReadJournal`, compare the exact logical sequence across
+replicas with different local histories, including repeated balance reads and
+`latest` resolution. Selector observations and deferred planning are strict.
+For a prepared VM, check that changed inputs can change postings and continue
+on covered paths, an unexpected uncovered access retries before lookup, and a
+matching journal call still hits the coverage gate when its key is missing.
+For the branch-change and re-admission case, use
+`TestPreparationReadJournalRetriesUncoveredOneofFallback` in
+`internal/application/admission/preparation_reads_test.go`. It applies a debit
+after admission and before the scripted proposal applies. With fallback
+coverage the original proposal commits. Without fallback coverage it returns
+`STALE_INPUTS_RESOLUTION` before audit or key retention. Re-admission with the
+same key commits the fallback posting once and a later retry replays it.
+The Antithesis transaction oracle does not verify this coverage boundary.
+
+Verify that posting volumes use one coverage entry per distinct key. With
+matching VM observations, an undeclared volume read reaches the coverage
+gate. After a changed VM input, an uncovered volume causes a retry before
+lookup. Repeat at least 8,192 postings over the same volume keys after one
+metadata read and check that the journal holds just that read.
+
+With an empty VM trace and valid incarnation coverage, an account-metadata
+assignment can stage its new value without metadata-key coverage. A later
+`meta()` must have coverage in its own order, including for a value staged
+earlier in the batch. With journaled VM reads, check that a missing declared
+metadata destination yields `COVERAGE_MISS` with matching inputs. If an input
+changes and redirects a script-generated assignment outside its prepared
+coverage, check that it requests re-admission.
+Inject a transient read failure during VM simulation. The incomplete trace
+must use the preparation-gap path. Check that the retained outcome and an
+eligible reference skip take precedence.
+Check that retries and reference
+skips complete before any journal read. Check malformed journal entries and
+that an early business verdict does not require the journal to be consumed.
+An unresolved selector also carries a
+journal. Verify that apply consumes it through the final absence before
+auditing a refusal. In one batch, a skipped unresolved selector before a save
+and a later reference after the save must each see the correct library state.
+
 Idempotency coverage uses its documented dedicated channel rather than an
 attribute slot. Non-cache committed state can have another scoped contract; do
 not force it into this matrix, but verify that its access remains deterministic.
@@ -123,17 +159,20 @@ observation into the proposal, the handler re-derives it from a key it is
 reads — not that the gate catches it afterwards. Reaching the gate for this cause
 is itself the finding, because the gate's documented meaning is an admission bug.
 
-The ordering half of that chain holds for a revert's always-declared target
-and for Numscript's chained eight-byte XXH3-128 checkpoints of distinct
-typed inputs. ADR 0005 records the accepted collision tradeoff. Admission
-stores a new checkpoint only when a query batch discovers a key; apply compares
-new checkpoints and checks repeated values before re-resolution can follow
-changed metadata to an undeclared key. A shifted value must be retryable; a
-matching checkpoint prefix followed by an undeclared read must remain fatal. Older
-committed orders retain their aggregate-hash behavior on replay. Exercise both
-paths, repeated and batched reads, and a
-successful second admission; see
-[preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
+Check that a revert's always-declared journaled target retries on a changed
+value. For Numscript, exercise a changed VM input that redirects a posting
+to a new destination, including when the VM never loads that balance.
+A matching journal entry must reach the coverage gate in both successful and
+deferred preparation. Use the same canonical key bytes for two attributes
+and verify that their codes distinguish the journal entries. Change an
+unrelated VM input and omit coverage for an
+earlier predicted posting volume or metadata destination. Its output fingerprint
+still identifies an admission omission, so apply reports `COVERAGE_MISS`.
+Exercise repeated calls at constant coverage, exhaustion of the per-order and
+per-batch recording budgets, and rejection of an oversized proposal before
+Raft. Exercise a successful second admission, and deferred planning after
+idempotency and reference checks. The RC.7 wire fixture must
+pin the compact OrderTechnical tags independently of the serializers.
 
 The comparison also sits behind, not in front of, the handler's existing checks
 on the same dependency. A revert whose target is unknown, already reverted, or
@@ -175,7 +214,18 @@ initial cache histories, but their own durability defects belong to adjacent
 domains. This audit owns the defect when the next committed apply fails to
 normalize or safely tolerate an otherwise valid local history.
 
+For persisted volume convergence, use the `TestCacheDivergence` scenarios.
+Require seeded volume rows in the default bucket, use the complete encoded
+volume bounds, and check iterator errors before comparing both replicas.
+Use `TestCacheCoherenceAfterRestart` to compare active in-memory volume keys
+with the physical cache mirror in both directions after accepted writes and
+cache rotations.
+
 ### Bloom projection provenance and commit boundary
+
+Canonical cache IDs must reconstruct canonical Bloom membership at recovery.
+Compare restored values after rotation and restart against original totals and
+metadata, rather than treating readiness alone as proof of coverage.
 
 Treat persisted Bloom blocks as a complete projection only when the projection
 seal matches the durable applied index and the committed filter shape. A missing
@@ -201,16 +251,15 @@ for bounded batch growth and pipelined replacement. These are focused entry
 points; compare the actual projection bytes and restore behavior when claiming
 a broader cache convergence result.
 
-## Post-commit lifecycle expectations
+The model test's Bloom policy cycle is the end-to-end check for rebuilds under
+live writes: it commits a new Bloom setting and policy revision while the driver
+keeps writing, so a rebuilt filter that misses an account write still awaiting
+commit surfaces as a volume or metadata read the oracle refutes. Its coverage
+probe proves the committed policy changed; it does not prove the race window
+between a write and the rebuild was hit, which stays an Antithesis
+exploration result.
 
-The volume sentinel must reduce successful effects in commit order. A ledger
-deletion invalidates earlier and same-proposal updates because its cascade is
-staged after projection writes. Ephemeral purges invalidate individual keys;
-unrelated ledgers and later surviving updates retain their exact expected
-values. Captured deletion names must not alias the next proposal's reused
-`WriteSet` slice, and rejected orders must not be treated as deletion effects.
-The aggregate scan must reject any volume rows left by a successful deletion,
-even when those rows balance or the deletion is the only order in its batch.
+## Post-commit lifecycle expectations
 
 Use `TestDeleteLedgerSentinel*` in state and node as focused entry points:
 require successful same-proposal, multi-entry and separate-batch deletion,
@@ -291,14 +340,19 @@ prove that its branch is contractually impossible or that it leaves a divergent
 or falsely successful result. Assertions must uniquely identify the intended
 failure branch.
 
-A forwarded order (`OrderTechnical.preload_unavailable`) is one such failure
-prefix. Order processing fails it at its own position, before scope
-construction, overlay allocation and the skip matcher, so the earlier orders'
-staged writes form the discarded prefix and no skip whitelist can convert the
-gap into a skip log. The flag is committed order bytes, so every replica fails
-at the same position. Order processing returns `Describable`; the apply path
-tests `UncommittedFailure` first and treats any remaining failure that is not
-`SerializableError` as an invariant violation rather than an audited outcome.
+A completed `meta()` lookup can produce an audited VM refusal when the
+value is absent or invalid for the declared type.
+
+A forwarded order carries `PRELOAD_UNAVAILABLE` in its journal. The FSM first
+checks for a retained idempotency outcome. If order processing reaches the
+forwarded order and it is eligible for a transaction-reference skip, the
+handler checks the ledger and reference before deciding the preparation gap.
+An eligible reference conflict produces a skip log. If the order reaches the
+gap, it returns an uncommitted refusal at that batch position and apply
+discards the earlier staged writes. The skip matcher never converts
+`PRELOAD_UNAVAILABLE` itself into a skip log. Order processing returns
+`Describable`. Apply handles `UncommittedFailure` first and requires
+`SerializableError` for an audited failure.
 
 ## Numscript VM execution state
 
@@ -441,9 +495,9 @@ or residual risk rather than duplicating its finding.
   subsequent deterministic transition must still agree.
 - Apply-time writes to a `dal.WriteSession` are allowed. Apply-time reads from
   the main store are not.
-- Coverage misses are documented deterministic business rejections of malformed
-  plans, not proof that replicas diverged. Investigate their producer and
-  mutation ordering before assigning severity.
+- Coverage misses are deterministic internal `UncommittedFailure` rejections,
+  not audited business outcomes or proof that replicas diverged. Investigate
+  their producer and mutation ordering before assigning severity.
 - The domain does not require compatibility with formats before
   `v3.0.0-rc.1`. Compare released binaries against the documented upgrade path;
   compare mixed binaries only when the target release supports a rolling upgrade.
@@ -510,17 +564,24 @@ are outside FSM determinism and belong to the runtime and persistence audits.
 Compare identical marker, duplicate, post-cutoff order and release proposals
 on equivalent FSMs with cold and recovered state. Verify decision bytes, applied
 indexes and business/audit effects, then repeat across the supported rolling
-upgrade boundary. Preflight must reject an old member that cannot decode or
-apply these entries; the Raft audit owns that cluster admission gate.
+upgrade boundary. The RC.7 drain preflight checks peer reachability and node
+identity. The operator owns the fresh-volume RC.6-to-RC.7 boundary.
 
 ## Prepared-query target updates (EN-2601)
 
-An explicit `UpdatePreparedQueryOrder.target` changes the stored target and
-filter in one covered FSM mutation. The audit log carries both target values.
-An old order without the optional field retains its stored target and produces
-the historical filter-only log, including during audit replay. Compare the
-same committed order across voters at a supported upgrade boundary; target
-changes must not be admitted while old and new processors can coexist.
+`UpdatePreparedQueryOrder.target` changes the stored target and filter in one
+covered FSM mutation. The audit log carries both target values. RC.7 does not
+replay pre-cutover orders. Compare log bytes and target and filter readback
+after replay of the same RC.7 order on equivalent FSMs.
+
+## Query checkpoint schedule time zones
+
+`SetQueryCheckpointSchedule` apply parses the committed cron. A `TZ=` or
+`CRON_TZ=` zone resolves through node-local tzdata and `ZONEINFO`, so admission
+accepts only `UTC` followed by a space. The check ships with the RC.7
+fresh-storage cutover, so every committed schedule passed it. Report any path
+that commits a schedule with another zone, and any other apply
+path whose validity depends on a library's implicit node-local lookup.
 
 ## Transaction account metadata address failures
 
@@ -588,11 +649,12 @@ module boundaries and pinned tooling preserved; a native audit never edits the
 tracked checkout. Record unexecuted checks as plans and unavailable evidence as
 residual risk.
 
-For a generator change affecting a released format, retain nonempty intent and
-audit fixtures from the preceding supported RC with their recorded bytes and
-hashes. Candidate-generated expectations cannot prove historical compatibility.
-Verify old/new interpretation during supported mixed-version apply, preserve
-existing history, and record unavailable release fixtures as residual risk.
+For a generator change affecting an RC.7 or later released format, retain
+nonempty intent and audit fixtures from the preceding supported RC with their
+recorded bytes and hashes. Candidate-generated expectations cannot prove
+historical compatibility. Verify old/new interpretation during supported
+mixed-version apply after RC.7 and record unavailable release fixtures as
+residual risk. RC.6-to-RC.7 is an explicit fresh-storage boundary.
 
 These paths extend the existing determinism and immutable-order contract.
 `api-boundary-contracts` owns published wire compatibility, projection fidelity
@@ -623,3 +685,12 @@ the borrowed traversal allocation assertion and allocation benchmarks.
 selected nil constraints, empty regex versus unset, and sorted error selection.
 These facade changes must not alter wire encoding, persisted state, raw FSM
 dispatch, coverage, or the existing proposal cutover boundary.
+
+## Account retention evidence
+
+The model oracle in `tests/oracle/` applies the final chart only to accounts
+written by the successful proposal. Its state forks must preserve untouched
+current state while later writes apply the current account type without deleting
+volumes or unrelated metadata. Deterministic account-retention tests cover
+type-only preservation, final-chart selection and metadata retention independently
+of a stochastic run.

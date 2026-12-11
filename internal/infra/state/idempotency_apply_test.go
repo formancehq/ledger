@@ -3,17 +3,14 @@ package state
 import (
 	"context"
 	"errors"
-	"io"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // idempotencyTestPolicy builds a committed cluster policy for the apply tests:
@@ -39,7 +36,7 @@ func TestApplyProposal_PreloadUnavailableIsNotAuditedOrFrozen(t *testing.T) {
 	keyed := func(id uint64, unavailable bool) *raftcmdpb.Proposal {
 		order := createLedgerOrder("preload-probe")
 		if unavailable {
-			order.Technical = &raftcmdpb.OrderTechnical{PreloadUnavailable: true}
+			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
 		}
 		proposal := makeProposal(id, order)
 		proposal.Idempotency = &commonpb.Idempotency{Key: "preload-key"}
@@ -125,7 +122,10 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 	require.Nil(t, r.Results[0].Logs[0].GetCreatedLog(), "duplicate must not create a new log")
 	require.Equal(t, firstSeq, r.Results[0].Logs[0].GetReferenceSequence(),
 		"duplicate replays the original log sequence")
-	replayedLog, err := query.ReadLogBySequence(ctx, dataStore, r.Results[0].Logs[0].GetReferenceSequence())
+	handle, err := dataStore.NewReadHandle()
+	require.NoError(t, err)
+	replayedLog, err := query.ReadLogBySequence(ctx, handle, r.Results[0].Logs[0].GetReferenceSequence())
+	require.NoError(t, handle.Close())
 	require.NoError(t, err)
 	require.Equal(t, firstTransaction.GetId(), replayedLog.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId(),
 		"resolving the replay returns the original transaction identity")
@@ -186,8 +186,7 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 
 // TestApplyProposal_AuditEntryCarriesIdentity asserts the FSM records the batch
 // idempotency key on the AuditEntry (the hash-chain-bound, batch-level home for
-// identity), not on the committed logs, and that the AppliedProposal projection
-// covers the produced log range.
+// identity) and that the same entry covers the produced log range.
 func TestApplyProposal_AuditEntryCarriesIdentity(t *testing.T) {
 	t.Parallel()
 
@@ -210,20 +209,12 @@ func TestApplyProposal_AuditEntryCarriesIdentity(t *testing.T) {
 
 	logSeq := r.Results[0].Logs[0].GetCreatedLog().GetSequence()
 
-	aps := readAppliedProposals(t, ctx, dataStore)
-	require.NotEmpty(t, aps)
-
-	last := aps[len(aps)-1]
-	require.GreaterOrEqual(t, logSeq, last.GetMinLogSequence())
-	require.LessOrEqual(t, logSeq, last.GetMaxLogSequence())
-
-	var keyed string
-	for _, e := range listAuditEntries(t, dataStore, 0) {
-		if e.GetSequence() == last.GetSequence() {
-			keyed = e.GetIdempotency().GetKey()
-		}
-	}
-	require.Equal(t, "batch-key", keyed, "batch key bound into the AuditEntry hash chain")
+	entries := listAuditEntries(t, dataStore, 0)
+	require.NotEmpty(t, entries)
+	last := entries[len(entries)-1]
+	require.GreaterOrEqual(t, logSeq, last.GetSuccess().GetMinLogSequence())
+	require.LessOrEqual(t, logSeq, last.GetSuccess().GetMaxLogSequence())
+	require.Equal(t, "batch-key", last.GetIdempotency().GetKey(), "batch key bound into the AuditEntry hash chain")
 }
 
 // TestApplyProposal_FreezesExpiryFromClusterPolicy asserts the FSM stamps each
@@ -453,34 +444,6 @@ func TestPreload_DoesNotResurrectEvictedOutcome(t *testing.T) {
 	require.NoError(t, machine.Preload(livePlan, preloadBatch, 0))
 	_, inMap = machine.Registry.Idempotency.Get(liveKey)
 	require.True(t, inMap, "an outcome above the eviction cutoff is still re-injected")
-}
-
-func readAppliedProposals(t *testing.T, ctx context.Context, store *dal.Store) []*proposalpb.AppliedProposal {
-	t.Helper()
-
-	handle, err := store.NewDirectReadHandle()
-	require.NoError(t, err)
-
-	defer func() { _ = handle.Close() }()
-
-	c, err := query.ReadAppliedProposals(ctx, handle, nil)
-	require.NoError(t, err)
-
-	defer func() { _ = c.Close() }()
-
-	var out []*proposalpb.AppliedProposal
-
-	for {
-		ap, err := c.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-
-		require.NoError(t, err)
-		out = append(out, ap)
-	}
-
-	return out
 }
 
 // TestApplyProposal_ReplayDoesNotExtendAuditChain asserts that replaying a
@@ -801,7 +764,7 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 
 	forwarded := func() *raftcmdpb.Order {
 		order := createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 1))
-		order.Technical = &raftcmdpb.OrderTechnical{PreloadUnavailable: true}
+		order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
 
 		return order
 	}

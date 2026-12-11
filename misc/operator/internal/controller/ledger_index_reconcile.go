@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/google/uuid"
@@ -12,6 +14,12 @@ import (
 
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
 )
+
+type indexOwnershipUnavailableError struct{ canonical string }
+
+func (e *indexOwnershipUnavailableError) Error() string {
+	return fmt.Sprintf("ownership unavailable for existing index %s: registry row is not owned by this Ledger CR", e.canonical)
+}
 
 // handleIndexReconcile runs index reconciliation for a Ready ledger and folds
 // the outcome into the IndexesSynced condition and the returned result.
@@ -29,10 +37,14 @@ func (r *LedgerReconciler) handleIndexReconcile(ctx context.Context, ledger *led
 
 	synced, err := r.reconcileIndexes(ctx, ledger, cluster, grpcPort)
 	if err != nil {
+		reason := "Error"
+		if _, ok := errors.AsType[*indexOwnershipUnavailableError](err); ok {
+			reason = "OwnershipUnavailable"
+		}
 		meta.SetStatusCondition(&ledger.Status.Conditions, metav1.Condition{
 			Type:               conditionIndexesSynced,
 			Status:             metav1.ConditionFalse,
-			Reason:             "Error",
+			Reason:             reason,
 			Message:            err.Error(),
 			ObservedGeneration: ledger.Generation,
 		})
@@ -46,7 +58,7 @@ func (r *LedgerReconciler) handleIndexReconcile(ctx context.Context, ledger *led
 			Type:               conditionIndexesSynced,
 			Status:             metav1.ConditionFalse,
 			Reason:             "InProgress",
-			Message:            "index set changed; awaiting convergence",
+			Message:            "index set changed or ownership attribution pending; awaiting convergence",
 			ObservedGeneration: ledger.Generation,
 		})
 
@@ -82,17 +94,17 @@ func (r *LedgerReconciler) handleIndexReconcile(ctx context.Context, ledger *led
 // Each ledgerctl invocation runs under its own exec timeout (ledgerExecTimeout)
 // since the reconcile issues several sequential commands.
 func (r *LedgerReconciler) reconcileIndexes(ctx context.Context, ledger *ledgerv1alpha1.Ledger, cluster *ledgerv1alpha1.Cluster, grpcPort int32) (bool, error) {
-	exec := func(args ...string) (string, error) {
+	exec := func(invocation ledgerctlInvocation) (string, error) {
 		execCtx, cancel := context.WithTimeout(ctx, ledgerExecTimeout)
 		defer cancel()
 
-		return r.ledgerctlExecOutput(execCtx, cluster, grpcPort, args...)
+		return r.ledgerctlExecOutput(execCtx, cluster, grpcPort, invocation)
 	}
 
 	return reconcileIndexesWithExec(ctx, ledger, exec)
 }
 
-func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger, exec func(...string) (string, error)) (bool, error) {
+func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger, exec func(ledgerctlInvocation) (string, error)) (bool, error) {
 	log := ctrl.LoggerFrom(ctx)
 	ledgerName := ledger.Spec.Name
 
@@ -101,7 +113,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	}
 	creationPrefix := "ledger-operator/index/" + string(ledger.UID) + "/"
 	var createdOK, droppedOK []managedIndex
-	// Status is an observation reconstructed from the audit, never authority.
+	// Status is an observation reconstructed from the registry, never authority.
 	var applied []string
 	defer func() {
 		ledger.Status.AppliedIndexes = nextAppliedIndexes(applied, indexDiff{toCreate: createdOK, toDrop: droppedOK})
@@ -109,7 +121,13 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 
 	desired := desiredIndexes(ledger.Spec.Indexes)
 
-	listOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json")
+	listIndexes := ledgerctlInvocation{
+		Args:   []string{"indexes", "list", "--ledger", ledgerName, "--json", "--consistency", "linearizable"},
+		Scopes: []string{"ledger:ReadIndexes"},
+		// ListIndexes, then GetIndexStatus.
+		PreIndexScopes: []string{"ledger:ReadLedger", "ledger:ReadOps"},
+	}
+	listOut, err := exec(listIndexes)
 	if err != nil {
 		return false, err
 	}
@@ -119,7 +137,9 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		return false, err
 	}
 
-	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix)
+	listOwnedIndexes := listIndexes
+	listOwnedIndexes.Args = append(slices.Clone(listIndexes.Args), "--controller-id", string(ledger.UID))
+	attributedOut, err := exec(listOwnedIndexes)
 	if err != nil {
 		return false, err
 	}
@@ -131,11 +151,16 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		applied = append(applied, canonical)
 	}
 	sort.Strings(applied)
+	for _, mi := range desired {
+		if actual[mi.canonical] && !attributed[mi.canonical] {
+			return false, &indexOwnershipUnavailableError{canonical: mi.canonical}
+		}
+	}
 
 	changed := false
 
 	// Reconcile metadata schema first: a metadata index requires its field to
-	// be declared in the schema, and a type change must re-declare it. Fetch
+	// be declared in the schema, and a type change must redeclare it. Fetch
 	// the schema once, lazily, only when a metadata index is desired.
 	var schema *schemaStatus
 	for _, mi := range desired {
@@ -144,7 +169,10 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		}
 
 		if schema == nil {
-			schemaOut, schemaErr := exec("ledgers", "get-schema", "--json", "--", ledgerName)
+			schemaOut, schemaErr := exec(ledgerctlInvocation{
+				Args:   []string{"ledgers", "get-schema", "--json", "--", ledgerName},
+				Scopes: []string{"ledger:ReadAccount"},
+			})
 			if schemaErr != nil {
 				return false, schemaErr
 			}
@@ -156,7 +184,10 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		}
 
 		if metadataFieldNeedsUpdate(schema, mi) {
-			if _, setErr := exec(mi.setMetadataTypeArgs(ledgerName)...); setErr != nil {
+			if _, setErr := exec(ledgerctlInvocation{
+				Args:   mi.setMetadataTypeArgs(ledgerName),
+				Scopes: []string{"ledger:WriteMetadata"},
+			}); setErr != nil {
 				return false, setErr
 			}
 
@@ -169,7 +200,11 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	diff := diffIndexes(desired, actual, applied)
 
 	for _, mi := range diff.toCreate {
-		if _, createErr := exec(append(mi.createArgs(ledgerName), "--idempotency-key", creationPrefix+uuid.NewString())...); createErr != nil {
+		if _, createErr := exec(ledgerctlInvocation{
+			Args:           append(mi.createArgs(ledgerName), "--controller-id", string(ledger.UID), "--idempotency-key", creationPrefix+uuid.NewString()),
+			Scopes:         []string{"ledger:WriteIndexes"},
+			PreIndexScopes: []string{"ledger:WriteLedger"},
+		}); createErr != nil {
 			return false, createErr
 		}
 
@@ -178,15 +213,44 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		changed = true
 	}
 
+	var freshActual, freshAttributed map[string]bool
+	if len(diff.toDrop) != 0 {
+		freshOut, listErr := exec(listIndexes)
+		if listErr != nil {
+			return false, listErr
+		}
+		freshActual, err = parseActualIndexes(freshOut)
+		if err != nil {
+			return false, err
+		}
+		freshAttributedOut, listErr := exec(listOwnedIndexes)
+		if listErr != nil {
+			return false, listErr
+		}
+		freshAttributed, err = parseActualIndexes(freshAttributedOut)
+		if err != nil {
+			return false, err
+		}
+	}
+
 	for _, mi := range diff.toDrop {
+		if !freshAttributed[mi.canonical] {
+			applied = slices.DeleteFunc(applied, func(canonical string) bool { return canonical == mi.canonical })
+
+			return false, nil
+		}
 		// Attribution was checked against the current creation in Ledger. A manual
 		// replacement after that check can race this unguarded drop; operator-managed
 		// indexes must only be changed through the Kubernetes declaration.
 		// Issue a drop command only for indexes still present; ones already
 		// gone out-of-band need no command but must still be relinquished from
 		// ownership below so a later external recreate is not mistaken as ours.
-		if actual[mi.canonical] {
-			if _, dropErr := exec(mi.dropArgs(ledgerName)...); dropErr != nil && !isLedgerNotFound(dropErr) {
+		if freshActual[mi.canonical] {
+			if _, dropErr := exec(ledgerctlInvocation{
+				Args:           mi.dropArgs(ledgerName),
+				Scopes:         []string{"ledger:WriteIndexes"},
+				PreIndexScopes: []string{"ledger:WriteLedger"},
+			}); dropErr != nil && !isLedgerNotFound(dropErr) {
 				return false, dropErr
 			}
 
@@ -197,9 +261,6 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		droppedOK = append(droppedOK, mi)
 	}
 
-	// ledger.Status.AppliedIndexes is written by the deferred func above from
-	// createdOK/droppedOK, so partial progress on an error path is still
-	// recorded. A desired index already present without matching creation audit
-	// evidence is not adopted. The next pass reconstructs attribution again.
+	// Status is rebuilt from current registry ownership on every pass.
 	return !changed, nil
 }

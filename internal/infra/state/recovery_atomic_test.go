@@ -118,3 +118,17 @@ func TestRecoverStateRejectsPersistedExhaustedSequencesAtomically(t *testing.T) 
 		})
 	}
 }
+
+func TestRecoverStateRejectsMismatchedLastLogSequence(t *testing.T) {
+	t.Parallel()
+	machine, store, _ := newTestMachine(t)
+	before := machine.State
+	batch := store.OpenWriteSession()
+	key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(30).Build()
+	require.NoError(t, batch.SetProto(key, &commonpb.Log{Sequence: 29}))
+	require.NoError(t, batch.Commit())
+
+	err := NewRecovery(machine, store).RecoverState()
+	require.ErrorContains(t, err, "log at key 30 carries sequence 29")
+	require.Same(t, before, machine.State)
+}

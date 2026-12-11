@@ -144,7 +144,7 @@ func TestSetSinkCursor(t *testing.T) {
 
 	// Read back via direct key access
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkCursor).PutString("my-sink")
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkCursor).PutString("my-sink")
 	val, closer, err := s.Get(kb.Build())
 	require.NoError(t, err)
 
@@ -168,7 +168,7 @@ func TestSetSinkStatus(t *testing.T) {
 
 	// Verify by reading back
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkStatus).PutString("test-sink")
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkStatus).PutString("test-sink")
 	val, closer, err := s.Get(kb.Build())
 	require.NoError(t, err)
 
@@ -197,7 +197,7 @@ func TestClearSinkStatus(t *testing.T) {
 
 	// Verify it's gone
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSinkStatus).PutString("clear-me")
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketSinkStatus).PutString("clear-me")
 	_, _, err := s.Get(kb.Build())
 	require.ErrorIs(t, err, pebble.ErrNotFound)
 }
@@ -421,4 +421,55 @@ func TestReadAuditEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(42), entry.GetSequence())
 	require.Equal(t, uint64(100), entry.GetProposalId())
+}
+
+func appendAuditEntries(b *dal.WriteSession, entries ...*auditpb.AuditEntry) error {
+	for _, entry := range entries {
+		if err := persistAuditEntry(b, entry); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// TestDefaultBucketPhysicalKeys exercises the production batch writers and
+// inspects the actual on-disk keys independently of the schema helpers.
+func TestDefaultBucketPhysicalKeys(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	batch := s.OpenWriteSession()
+	require.NoError(t, SaveLedger(batch, "default-ledger", &commonpb.LedgerInfo{Name: "default-ledger"}))
+	require.NoError(t, AppendLogs(batch, []*commonpb.Log{{Sequence: 1}}))
+	require.NoError(t, appendAuditEntries(batch, &auditpb.AuditEntry{Sequence: 1}))
+	require.NoError(t, SaveIdempotencyKey(batch, "key", &commonpb.IdempotencyKeyValue{FirstLogSequence: 1}))
+	require.NoError(t, StoreNextLedgerID(batch, 2))
+	attrs := attributes.New()
+	canonical := domain.LedgerMetadataKey{LedgerName: "default-ledger", Key: "team"}.Bytes()
+	_, err := attrs.LedgerMetadata.Set(batch, canonical, commonpb.NewStringValue("payments"))
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+
+	envelope := []byte{0x09, 0, 0, 0, 0, 0, 0, 0, 0}
+	keys := [][]byte{
+		append([]byte{0x06, 0x03}, "default-ledger\x00"...),
+		{0x04, 0x01, 0, 0, 0, 0, 0, 0, 0, 1},
+		{0x04, 0x02, 0, 0, 0, 0, 0, 0, 0, 1},
+		append([]byte{0x05, 0x01}, HashIdempotencyKey("key").Bytes()...),
+		append([]byte{dal.BucketZoneAttributes, dal.SubAttrLedgerMetadata}, canonical...),
+	}
+	for _, body := range keys {
+		value, err := dal.GetValue(s, append(append([]byte(nil), envelope...), body...))
+		require.NoError(t, err)
+		require.NotNil(t, value, "prefixed row %x", body)
+
+		value, err = dal.GetValue(s, body)
+		require.NoError(t, err)
+		require.Nil(t, value, "unprefixed row %x", body)
+	}
+
+	value, err := dal.GetValue(s, []byte{0x06, 0x10})
+	require.NoError(t, err)
+	require.Equal(t, []byte{0, 0, 0, 2}, value)
 }

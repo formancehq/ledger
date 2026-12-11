@@ -11,16 +11,10 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
+
+	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
 )
 
-// buildLedger applies reqs as one committed bulk on an empty-chart ledger "L"
-// and returns its state. An empty chart disables account-type enforcement, so
-// transactions to arbitrary addresses commit and populate volumes.
-//
-// One bulk is the default because the fixtures are written against end-of-bulk
-// semantics — a shared proposal date, and ephemeral cells judged once at the end
-// of the bulk. A fixture that reverts a transaction the same bulk creates must
-// use buildLedgerSeparateBulks instead.
 func buildLedger(t *testing.T, reqs ...*servicepb.Request) oracle.LedgerState {
 	t.Helper()
 
@@ -246,6 +240,9 @@ func TestAccountPageMatches_JudgesTheResumeToken(t *testing.T) {
 				Asset:   "USD",
 				Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal(input), Output: commonpb.MustBigUintFromDecimal(output)},
 			}},
+			InsertionDate: stamp(1),
+			UpdatedAt:     stamp(1),
+			FirstUsage:    stamp(1),
 		}
 	}
 
@@ -315,14 +312,6 @@ func buildGlobal(t *testing.T, reqs ...*servicepb.Request) oracle.GlobalState {
 	return res.State
 }
 
-// buildGlobalSeparateBulks commits each request as its own bulk — the global
-// counterpart of buildLedgerSeparateBulks, and reserved for the same reason.
-//
-// Splitting is not free: end-of-bulk semantics stop applying. Each request gets
-// its own proposal date, and an ephemeral cell washed back to zero across two
-// bulks is indexed by the first and then only dropped from the query universe by
-// the second, which is a different mechanism (TestMatchTxAddress_UniverseDrop).
-// Do not move a fixture here to make it pass.
 func buildGlobalSeparateBulks(t *testing.T, reqs ...*servicepb.Request) oracle.GlobalState {
 	t.Helper()
 
@@ -497,96 +486,6 @@ func TestTxWindowMatches_OptionalRows(t *testing.T) {
 }
 
 // --- Phase 4: address-on-transactions ---------------------------------------
-
-func TestMatchTxAddress_RolesAndExclusions(t *testing.T) {
-	t.Parallel()
-
-	// One bulk washes an EPHEMERAL cell to zero. Its historical role mappings
-	// survive, so exact queries still find both transactions after full purge.
-	gs := buildGlobal(t,
-		oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
-		oracletest.AddTypeReqP("a", commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL),
-		oracletest.TxReqL("L", "world", "e:1", "USD", 5),
-		oracletest.TxReqL("L", "e:1", "world", "USD", 5),
-		oracletest.TxReqL("L", "world", "a:1", "USD", 7),
-	)
-	ls := gs.Ledger("L")
-	txs := ls.Txs()
-	require.Equal(t, 3, txs.Len())
-
-	anyRole := commonpb.AddressRole_ADDRESS_ROLE_ANY
-	src := commonpb.AddressRole_ADDRESS_ROLE_SOURCE
-	dst := commonpb.AddressRole_ADDRESS_ROLE_DESTINATION
-
-	addr := func(f *commonpb.QueryFilter) *commonpb.AddressMatch {
-		return f.GetFilter().(*commonpb.QueryFilter_Address).Address
-	}
-
-	// Preserve historical memberships even though the account disappears. The
-	// predicate assertions independently protect exact lookup after full purge.
-	require.Equal(t, oracle.AddrIndexedDestination, txs.Get(int(0)).IndexedAddrs()["e:1"])
-	require.Equal(t, oracle.AddrIndexedSource, txs.Get(int(1)).IndexedAddrs()["e:1"])
-	require.False(t, ls.HasAccount("e:1"))
-	for offset := range 2 {
-		for _, role := range []commonpb.AddressRole{anyRole, src, dst} {
-			want := role == anyRole || (offset == 0 && role == dst) || (offset == 1 && role == src)
-			require.Equal(t, want, matchTxAddress(ls, addr(filterAddrExactRole("e:1", role)), txs.Get(offset)))
-			require.False(t, matchTxAddress(ls, addr(filterAddrPrefixRole("e:", role)), txs.Get(offset)))
-			require.False(t, matchAccountFilterIn(ls, filterAddrExactRole("e:1", role), "e:1", ls.HasAccount("e:1")))
-		}
-	}
-
-	// world's side of the wash is a kept NORMAL cell — still indexed.
-	require.True(t, matchTxAddress(ls, addr(filterAddrExactRole("world", src)), txs.Get(int(0))))
-	require.True(t, matchTxAddress(ls, addr(filterAddrExactRole("world", dst)), txs.Get(int(1))))
-
-	// Role bits on the funding tx: world is the source, a:1 the destination.
-	require.True(t, matchTxAddress(ls, addr(filterAddrExactRole("a:1", anyRole)), txs.Get(int(2))))
-	require.True(t, matchTxAddress(ls, addr(filterAddrExactRole("a:1", dst)), txs.Get(int(2))))
-	require.False(t, matchTxAddress(ls, addr(filterAddrExactRole("a:1", src)), txs.Get(int(2))))
-	require.True(t, matchTxAddress(ls, addr(filterAddrPrefixRole("a:", dst)), txs.Get(int(2))))
-	require.False(t, matchTxAddress(ls, addr(filterAddrPrefixRole("b:", anyRole)), txs.Get(int(2))))
-}
-
-func TestMatchTxAddress_UniverseDrop(t *testing.T) {
-	t.Parallel()
-
-	// Bulk 1 funds ephemeral e:1 (non-zero at end of bulk → kept and indexed).
-	res1 := oracle.NewGlobalState().Apply(oracle.Bulk{Requests: []*servicepb.Request{
-		oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
-		oracletest.TxReqL("L", "world", "e:1", "USD", 5),
-	}})
-	require.True(t, res1.OK)
-
-	ls1 := res1.State.Ledger("L")
-	exact := func(a string) *commonpb.AddressMatch {
-		return filterAddrExactRole(a, commonpb.AddressRole_ADDRESS_ROLE_ANY).GetFilter().(*commonpb.QueryFilter_Address).Address
-	}
-	require.True(t, matchTxAddress(ls1, exact("e:1"), ls1.Txs().Get(int(0))))
-
-	// Bulk 2 drains it to zero: the cell is purged, dropping e:1 from the V+M
-	// universe. Historical exact transaction matches survive, while prefixes
-	// and account queries still depend on current account membership.
-	res2 := res1.State.Apply(oracle.Bulk{Requests: []*servicepb.Request{
-		oracletest.TxReqL("L", "e:1", "world", "USD", 5),
-	}})
-	require.True(t, res2.OK)
-
-	ls2 := res2.State.Ledger("L")
-	rec := ls2.Txs().Get(int(0))
-	require.NotZero(t, rec.IndexedAddrs()["e:1"], "membership itself is monotone")
-	require.False(t, ls2.HasAccount("e:1"))
-	for _, role := range []commonpb.AddressRole{commonpb.AddressRole_ADDRESS_ROLE_ANY, commonpb.AddressRole_ADDRESS_ROLE_SOURCE, commonpb.AddressRole_ADDRESS_ROLE_DESTINATION} {
-		for offset := range 2 {
-			want := role == commonpb.AddressRole_ADDRESS_ROLE_ANY ||
-				(offset == 0 && role == commonpb.AddressRole_ADDRESS_ROLE_DESTINATION) ||
-				(offset == 1 && role == commonpb.AddressRole_ADDRESS_ROLE_SOURCE)
-			require.Equal(t, want, matchTxAddress(ls2, filterAddrExactRole("e:1", role).GetAddress(), ls2.Txs().Get(offset)))
-			require.False(t, matchTxAddress(ls2, filterAddrPrefixRole("e:", role).GetAddress(), ls2.Txs().Get(offset)))
-		}
-	}
-	require.False(t, matchAccountFilterIn(ls2, filterAddrExactRole("e:1", commonpb.AddressRole_ADDRESS_ROLE_ANY), "e:1", ls2.HasAccount("e:1")))
-}
 
 func TestNeededIndexCanonicals_AddressRoles(t *testing.T) {
 	t.Parallel()
@@ -847,9 +746,9 @@ func TestTxRecordMatches_ComparesPostingColour(t *testing.T) {
 	)), "dropping the colour claims the uncolored bucket moved")
 }
 
-// assembleAccount never stamps these, so the oracle pins them absent rather
-// than waving through whatever a future change starts sending.
-func TestAccountMatches_RejectsUnmodelledTimestamps(t *testing.T) {
+// An account written by one bulk serves equal insertion and update dates;
+// firstUsage is present with them, in any order.
+func TestAccountMatches_DatesFollowTheLifetime(t *testing.T) {
 	t.Parallel()
 
 	ls := buildGlobal(t, oracletest.TxReqL("L", "world", "acc:1", "USD", 5)).Ledger("L")
@@ -860,15 +759,23 @@ func TestAccountMatches_RejectsUnmodelledTimestamps(t *testing.T) {
 			Volumes: []*commonpb.AccountVolume{
 				{Asset: "USD", Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal("5"), Output: commonpb.MustBigUintFromDecimal("0"), Balance: commonpb.MustSignedBigIntFromDecimal("5")}},
 			},
+			InsertionDate: stamp(2),
+			UpdatedAt:     stamp(2),
+			FirstUsage:    stamp(1),
 		}
 	}
 
 	require.True(t, accountMatches(ls, "acc:1", base()))
+	later := base()
+	later.FirstUsage = stamp(9)
+	require.True(t, accountMatches(ls, "acc:1", later), "firstUsage is unordered with the other dates")
 
 	for name, mutate := range map[string]func(*commonpb.Account){
-		"first_usage":    func(a *commonpb.Account) { a.FirstUsage = stamp(1) },
-		"insertion_date": func(a *commonpb.Account) { a.InsertionDate = stamp(1) },
-		"updated_at":     func(a *commonpb.Account) { a.UpdatedAt = stamp(1) },
+		"no_first_usage":    func(a *commonpb.Account) { a.FirstUsage = nil },
+		"no_insertion_date": func(a *commonpb.Account) { a.InsertionDate = nil },
+		"no_updated_at":     func(a *commonpb.Account) { a.UpdatedAt = nil },
+		"no_dates":          func(a *commonpb.Account) { a.InsertionDate, a.UpdatedAt, a.FirstUsage = nil, nil, nil },
+		"updated_moved":     func(a *commonpb.Account) { a.UpdatedAt = stamp(3) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -880,8 +787,23 @@ func TestAccountMatches_RejectsUnmodelledTimestamps(t *testing.T) {
 	}
 }
 
-// Buckets are compared one for one: a colour the model does not hold is a
-// fabricated row, and a colour it does hold must come back under that colour.
+func TestAccountDatesMatch(t *testing.T) {
+	t.Parallel()
+
+	written := func(writes uint64) oracle.Incarnation {
+		return oracle.Incarnation{Writes: writes}
+	}
+	dates := func(inserted, updated uint64) *commonpb.Account {
+		return &commonpb.Account{InsertionDate: stamp(inserted), UpdatedAt: stamp(updated), FirstUsage: stamp(1)}
+	}
+
+	require.True(t, accountDatesMatch(oracle.Incarnation{}, &commonpb.Account{}), "an account without a lifetime serves no dates")
+	require.False(t, accountDatesMatch(oracle.Incarnation{}, dates(1, 1)))
+	require.True(t, accountDatesMatch(written(2), dates(1, 2)))
+	require.False(t, accountDatesMatch(written(2), dates(1, 1)), "a second writing bulk moves updatedAt")
+	require.False(t, accountDatesMatch(written(2), dates(2, 1)))
+}
+
 func TestAccountMatches_SegregatesColourBuckets(t *testing.T) {
 	t.Parallel()
 
@@ -901,7 +823,7 @@ func TestAccountMatches_SegregatesColourBuckets(t *testing.T) {
 		}
 	}
 	account := func(vols ...*commonpb.AccountVolume) *commonpb.Account {
-		return &commonpb.Account{Address: "acc:1", Volumes: vols}
+		return &commonpb.Account{Address: "acc:1", Volumes: vols, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
 	}
 
 	require.True(t, accountMatches(ls, "acc:1", account(bucket("", "5", "5"), bucket("GRANTS", "7", "7"))))
@@ -933,7 +855,7 @@ func TestVolumeComparisons_RejectDuplicateRows(t *testing.T) {
 		}
 	}
 
-	acct := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{usd("5", "0", "5")}}
+	acct := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{usd("5", "0", "5")}, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
 	require.True(t, accountMatches(ls, "acc:1", acct))
 
 	acct.Volumes = append(acct.Volumes, usd("5", "0", "5"))
@@ -951,43 +873,40 @@ func TestVolumeComparisons_RejectDuplicateRows(t *testing.T) {
 		"the second copy is never read, so it must not be tolerated")
 }
 
-func TestMatchTxAddress_ResidentPurgedCell(t *testing.T) {
+func TestObserveAccountDates(t *testing.T) {
 	t.Parallel()
-	for _, residency := range []string{"metadata", "asset", "color"} {
-		t.Run(residency, func(t *testing.T) {
-			t.Parallel()
-			setup := []*servicepb.Request{oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL)}
-			switch residency {
-			case "metadata":
-				setup = append(setup, oracletest.AddAccountMetaReq("e:1", "resident", &commonpb.MetadataValue{Type: &commonpb.MetadataValue_BoolValue{BoolValue: true}}))
-			case "asset":
-				setup = append(setup, oracletest.TxReqL("L", "world", "e:1", "EUR", 7))
-			case "color":
-				setup = append(setup, oracletest.TxReqColoredL("L", "world", "e:1", "USD", "blue", 7))
-			}
-			gs := buildGlobal(t, setup...)
-			firstNew := gs.Ledger("L").Txs().Len()
-			res := gs.Apply(oracle.Bulk{Requests: []*servicepb.Request{
-				oracletest.TxReqL("L", "world", "e:1", "USD", 5),
-				oracletest.TxReqL("L", "e:1", "world", "USD", 5),
-			}})
-			require.True(t, res.OK)
-			ls := res.State.Ledger("L")
-			require.True(t, ls.HasAccount("e:1"))
-			for _, prefix := range []bool{false, true} {
-				for _, role := range []commonpb.AddressRole{commonpb.AddressRole_ADDRESS_ROLE_ANY, commonpb.AddressRole_ADDRESS_ROLE_SOURCE, commonpb.AddressRole_ADDRESS_ROLE_DESTINATION} {
-					filter := filterAddrExactRole("e:1", role)
-					if prefix {
-						filter = filterAddrPrefixRole("e:", role)
-					}
-					for offset := range 2 {
-						want := role == commonpb.AddressRole_ADDRESS_ROLE_ANY ||
-							(offset == 0 && role == commonpb.AddressRole_ADDRESS_ROLE_DESTINATION) ||
-							(offset == 1 && role == commonpb.AddressRole_ADDRESS_ROLE_SOURCE)
-						require.Equal(t, want, matchTxAddress(ls, filter.GetAddress(), ls.Txs().Get(firstNew+offset)), "prefix=%v role=%v transaction=%d", prefix, role, firstNew+offset+1)
-					}
-				}
-			}
-		})
+
+	datesFinding := func(c *Checker, maxTicket uint64, ledger string, acct *commonpb.Account) internal.Details {
+		details, _ := c.observeAccountDatesLocked(maxTicket, ledger, acct)
+
+		return details
 	}
+	served := func(addr string, inserted, updated uint64) *commonpb.Account {
+		return &commonpb.Account{Address: addr, InsertionDate: stamp(inserted), UpdatedAt: stamp(updated), FirstUsage: stamp(1)}
+	}
+	apply := func(c *Checker, reqs ...*servicepb.Request) {
+		res := c.modelState.Apply(oracle.Bulk{Requests: reqs})
+		require.True(t, res.OK, res.Reason)
+		c.modelState = res.State
+	}
+	meta := func(v string) *servicepb.Request {
+		return oracletest.AddAccountMetaReq("e:1", "k", commonpb.NewStringValue(v))
+	}
+
+	c := NewChecker([]string{"L"}, nil)
+	apply(c, oracletest.AddTypeReq("e"), oracletest.TxReq("world", "e:1", "USD", 5))
+	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)))
+	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)))
+	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 11, 11)), "insertionDate is fixed for a lifetime")
+	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 10, 12)), "the same write count serves the same updatedAt")
+
+	apply(c, meta("a"))
+	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)), "a later writing bulk moves updatedAt")
+	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 10, 20)))
+
+	c.inflight[1] = oracle.Bulk{Requests: []*servicepb.Request{oracletest.TxReq("world", "e:2", "USD", 1), oracletest.AddTypeReq("x")}}
+	require.NotNil(t, datesFinding(c, 1, "L", served("e:1", 1, 1)), "a bulk that cannot write the account leaves its lifetime known")
+	c.inflight[2] = oracle.Bulk{Requests: []*servicepb.Request{meta("c")}}
+	require.Nil(t, datesFinding(c, 2, "L", served("e:1", 1, 1)), "a bulk that may write the account leaves its lifetime unknown")
+	require.NotNil(t, datesFinding(c, 1, "L", served("e:1", 1, 1)), "a bulk dispatched after the read cannot precede it")
 }

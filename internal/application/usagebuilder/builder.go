@@ -8,7 +8,7 @@
 // cursor=0 on demand.
 //
 // The subsystem reads from the audit chain (AuditEntry + AuditItem in
-// ZoneHistory) rather than the log stream because the audit item carries the
+// BucketZoneHistory) rather than the log stream because the audit item carries the
 // raw serialized order — the only place where the Numscript reference
 // survives past apply (the log's CreatedTransaction payload does not).
 // For posting/revert counts, we fetch the specific log referenced by
@@ -41,7 +41,7 @@ import (
 const DefaultBatchSize = 200
 
 // TickInterval is the steady-state polling interval. Same rationale as the
-// audit indexer: the audit sequence advances on every proposal (including
+// index builder: the audit sequence advances on every proposal (including
 // failures that emit no log), so a ticker is what guarantees pickup.
 const TickInterval = 100 * time.Millisecond
 

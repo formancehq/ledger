@@ -59,7 +59,7 @@ func mirrorLedgerInfo(name, baseURL string) *commonpb.LedgerInfo {
 }
 
 // saveLedgerInfo persists a LedgerInfo where reconcile looks for it. Note this
-// is ZoneGlobal/SubGlobLedgerInfo (what query.ReadLedgers scans), NOT the
+// is BucketZoneSettings/SubBucketLedgerInfo (what query.ReadLedgers scans), NOT the
 // SubAttrLedger attribute row.
 func saveLedgerInfo(t *testing.T, store *dal.Store, info *commonpb.LedgerInfo) {
 	t.Helper()

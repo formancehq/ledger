@@ -6,7 +6,9 @@ Everything you need to deploy, monitor, and operate a Ledger v3 cluster.
 
 | Goal | Document |
 |------|----------|
-| Deploy and size a cluster | [deployment-profiles.md](./deployment-profiles.md) |
+| Run a local node | [Local deployment](./deployment.md#local-deployment) |
+| Deploy on Kubernetes | [Kubernetes deployment with operator](./deployment.md#kubernetes-deployment-with-operator) |
+| Choose a topology and size a cluster | [deployment-profiles.md](./deployment-profiles.md) |
 | Plan HA, multi-region placement, and disaster recovery | [availability-and-recovery.md](./availability-and-recovery.md) |
 | Use the CLI (`ledgerctl`) | [cli.md](./cli.md) |
 | Monitor my cluster | [monitoring.md](./monitoring.md) |

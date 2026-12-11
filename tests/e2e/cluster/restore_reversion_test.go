@@ -32,7 +32,7 @@ import (
 // This suite pins the reversion-state loss the model test surfaced (a revert
 // the model knew was already applied got re-attempted after a restore). The
 // FSM's already-reverted gate reads the per-ledger reversion bitset
-// (ZonePerLedger/SubPLReversions), which only the FSM hot path persists; the
+// (BucketZonePerLedger/SubPLReversions), which only the FSM hot path persists; the
 // checkpoint restore must retain both the per-transaction
 // RevertedByTransaction markers and the bitset — otherwise
 // a revert committed after the first checkpoint is forgotten by the gate, and a
@@ -347,7 +347,7 @@ var _ = Describe("Restore reversion bitset", Ordered, func() {
 				Debug:     testutil.Debug,
 				Output:    GinkgoWriter,
 			})
-			instruments = append(instruments, testserver.WithBootstrap())
+			instruments = append(instruments, testserver.WithBootstrap(), testserver.WithExperimentalStoreCheck())
 
 			server = lease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(instruments...))
 			Expect(server.Start(ctx)).To(Succeed())

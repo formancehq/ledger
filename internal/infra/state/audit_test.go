@@ -5,9 +5,12 @@ import (
 	"errors"
 	"io"
 	"math"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
@@ -19,9 +22,19 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
+func TestBuildAuditItemsRejectsReplayedLogReference(t *testing.T) {
+	t.Parallel()
+
+	items, err := buildAuditItems([][]byte{[]byte("order")}, []*raftcmdpb.CreatedLogOrReference{
+		{Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{ReferenceSequence: 7}},
+	})
+	require.ErrorContains(t, err, "replayed log reference at audit item 0")
+	require.Nil(t, items)
+}
+
 // An old leader can carry an opaque selector into Raft without declaring the
-// new capability. Every voter must retain the released audit preimage for it.
-func TestApplyUnmarkedSignedEnvelopeKeepsLegacyAuditHash(t *testing.T) {
+// new capability. The signed envelope is still bound, as are the RC.7 effects.
+func TestApplyUnmarkedSignedEnvelopeBindsCommittedEffects(t *testing.T) {
 	t.Parallel()
 	machine, store, _ := newTestMachine(t)
 	proposal := makeProposal(1, createLedgerOrder("legacy-selector"))
@@ -39,6 +52,11 @@ func TestApplyUnmarkedSignedEnvelopeKeepsLegacyAuditHash(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, entry.GetRequiredCapabilities())
 	require.Equal(t, signaturepb.Algorithm(1), entry.GetSignature().GetAlgorithm())
+	auditLogs := query.NewAuditLogReader(handle)
+	defer func() { require.NoError(t, auditLogs.Close()) }()
+	logs, err := auditLogs.Read(t.Context(), entry)
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
 	header, err := BuildHashedHeaderPayload(entry)
 	require.NoError(t, err)
 	require.Equal(t, goldenBuildHeader(entry), header)
@@ -53,6 +71,56 @@ func TestApplyUnmarkedSignedEnvelopeKeepsLegacyAuditHash(t *testing.T) {
 	require.Equal(t, expectedHash, entry.GetHash())
 	recovered := recoverMachineOnStore(t, store)
 	require.Equal(t, expectedHash, recovered.State.LastAuditHash)
+}
+
+func TestApplyPersistsOneRowPerLog(t *testing.T) {
+	t.Parallel()
+	machine, store, _ := newTestMachine(t)
+	ledger := "compact-audit"
+	created, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
+	require.NoError(t, err)
+	require.NoError(t, created.Results[0].Error)
+	require.NoError(t, store.Checkpoint(filepath.Join(t.TempDir(), "first")))
+	proposal := makeProposal(2,
+		createTransactionOrder(ledger, true, newPosting("world", "first", "USD", 10)),
+		createTransactionOrder(ledger, true, newPosting("world", "second", "USD", 20)),
+	)
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	checkpoint := filepath.Join(t.TempDir(), "second")
+	require.NoError(t, store.Checkpoint(checkpoint))
+	restored, err := dal.OpenDirect(checkpoint, logging.Testing())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, restored.Close()) })
+	handle, err := restored.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
+	record, err := query.ReadAuditEntry(t.Context(), handle, 2)
+	require.NoError(t, err)
+	auditLogs := query.NewAuditLogReader(handle)
+	defer func() { require.NoError(t, auditLogs.Close()) }()
+	verified, err := auditLogs.Read(t.Context(), record)
+	require.NoError(t, err)
+	require.Len(t, verified, 2)
+	first := record.GetSuccess().GetMinLogSequence()
+	require.EqualValues(t, 2, first)
+	for i, expected := range verified {
+		sequence := first + uint64(i)
+		key := dal.NewKeyBuilder().PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
+		stored, err := dal.ReadProto[*commonpb.Log](handle, key)
+		require.NoError(t, err)
+		require.NotNil(t, stored)
+		require.Zero(t, stored.GetSequence())
+		require.True(t, record.GetTimestamp().EqualVT(stored.GetPayload().GetApply().GetLog().GetDate()))
+
+		log, err := query.ReadLogBySequence(t.Context(), handle, sequence)
+		require.NoError(t, err)
+		responseLog := result.Results[0].Logs[i].GetCreatedLog()
+		require.Equal(t, sequence, responseLog.GetSequence())
+		require.True(t, responseLog.EqualVT(log))
+		require.True(t, responseLog.EqualVT(expected))
+	}
 }
 
 func TestApplyProposalPersistsRequiredCapabilities(t *testing.T) {

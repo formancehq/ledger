@@ -112,11 +112,6 @@ func (x *DeleteLedgerRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func (x *DeleteLedgerResponse) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-	}{})
-}
-
 func (x *ListLedgersRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		Options any `json:"options,omitempty,omitzero"`
@@ -1507,6 +1502,8 @@ func (x *CheckStoreError) MarshalJSON() ([]byte, error) {
 				return "CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH"
 			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH:
 				return "CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH"
+			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH:
+				return "CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH"
 			default:
 				return int32(x.ErrorType)
 			}

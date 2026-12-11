@@ -70,3 +70,58 @@ finalize_step
 		})
 	}
 }
+
+// TestRestoreBackupGuardClassifiesOutput pins the pre-teardown backup guard:
+// a completed checkpoint with files proceeds to teardown, unreadable output is
+// an ordinary failed cycle, and a parsed result without files (the started-only
+// output of a backup run without --sync) is reported as an invariant.
+func TestRestoreBackupGuardClassifiesOutput(t *testing.T) {
+	t.Parallel()
+
+	script, err := filepath.Abs(filepath.Join("workload", "restore-orchestrator.sh"))
+	require.NoError(t, err)
+	require.FileExists(t, script)
+
+	for _, tc := range []struct {
+		name        string
+		output      string
+		wantFailure string
+	}{
+		{name: "completed with files", output: `{"filesUploaded":0,"totalFiles":8}`, wantFailure: "teardown"},
+		{name: "started only", output: `{"jobId":7,"backupId":42}`, wantFailure: "invariant: completed checkpoint backup reported no files: "},
+		{name: "unreadable", output: `{"totalFi`, wantFailure: "err"},
+		{name: "empty", output: ``, wantFailure: "err"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			probe := `
+source "$RESTORE_SCRIPT"
+BACKUP_OUT=$(mktemp)
+trap 'rm -f "$BACKUP_OUT" "$BACKUP_OUT.err"' EXIT
+exec_ledgerctl() {
+  case "$*" in *" --sync"*) ;; *) echo "backup without --sync: $*" >&2; return 1 ;; esac
+  printf '%s' "$BACKUP_JSON"
+}
+exec 3>&1
+teardown_cluster() { printf 'teardown' >&3; exit 0; }
+CYCLE_FAILURE=err
+do_one_restore >/dev/null && exit 1
+printf '%s' "$CYCLE_FAILURE"
+`
+			cmd := exec.Command("bash", "-c", probe)
+			cmd.Env = append(cmd.Environ(),
+				"MODEL_RESTORE_REQ=/tmp/restore-request",
+				"MODEL_RESTORE_RESP=/tmp/restore-response",
+				"RESTORE_SCRIPT="+script,
+				"BACKUP_JSON="+tc.output,
+			)
+			out, err := cmd.Output()
+			require.NoError(t, err)
+			require.Contains(t, string(out), tc.wantFailure)
+			if tc.wantFailure == "err" {
+				require.Equal(t, "err", string(out))
+			}
+		})
+	}
+}

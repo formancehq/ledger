@@ -9,6 +9,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
 )
@@ -85,33 +86,6 @@ func TestCandidateBases_FoldsInflight(t *testing.T) {
 	require.Len(t, collectBases(c), 2)
 }
 
-// Pending bulks may only appear as an ordered prefix, never reordered. P1
-// declares type a as EPHEMERAL; P2 funds then drains a:1 (net zero). In commit
-// order P1→P2 the cell is EPHEMERAL with a zero balance, so it's purged and a:1
-// is absent in every legal state. The reversed P2→P1 would commit a:1 while
-// untyped (no purge) and leave it present — a state the server is never in.
-// The pinned prefix must never produce it.
-func TestCandidateBases_PinsPendingOrder(t *testing.T) {
-	t.Parallel()
-
-	c := NewChecker([]string{"L"}, nil)
-	p1 := bulkOf(oracletest.AddTypeReqP("a", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))
-	p2 := bulkOf(oracletest.TxReq("world", "a:1", "USD", 5), oracletest.TxReq("a:1", "world", "USD", 5))
-	c.pending = []*pendingObservation{
-		{minSeq: 1, obs: observation{bulk: p1}},
-		{minSeq: 3, obs: observation{bulk: p2}},
-	}
-
-	for _, b := range collectBases(c) {
-		_, present := b.Ledger("L").Volumes().Get(oracle.VolumeKey{Address: "a:1", Asset: "USD"})
-		require.False(t, present, "a:1 must be absent in every candidate base (reordered prefix is illegal)")
-	}
-}
-
-// The general search makes self-explanation structurally impossible: a
-// lone AddAccountType(T) returning AlreadyExists is "explained" only when a
-// concurrent in-flight bulk actually adds T. With no such bulk, the model
-// predicts success on the only candidate base, so the failure is a finding.
 func TestModelFailure_NoSelfExplanation(t *testing.T) {
 	t.Parallel()
 
@@ -169,17 +143,14 @@ func TestCandidateBasesCompletesAtInflightBound(t *testing.T) {
 	require.Equal(t, 109601, visited)
 }
 
-// A delete committed between a scripted create's admission and its apply.
-// Admission saw the live ledger — the reference existed, so the skip applied
-// and nothing was resolved — and the FSM refused the order on the deleted one.
-// No single base gives that pair: on the deleted base the purged ledger makes
-// admission forward the script instead, so the verdict must come from the
-// base before the delete.
+// A delete commits between a scripted create's admission and apply. The
+// ledger check precedes VM execution even when admission saw the live ledger
+// and prepared the script using metadata that the delete has since purged.
 func TestValidateFailure_AdmissionOlderThanApply(t *testing.T) {
 	t.Parallel()
 
 	c := NewChecker([]string{"L"}, nil)
-	committed := c.modelState.Apply(bulkOf(oracletest.TxReqRefL("L", "R", "world", "a", "USD", 10)))
+	committed := c.modelState.Apply(bulkOf(oracletest.AddAccountMetaReq("cfg:1", "dst", commonpb.NewStringValue("a"))))
 	require.True(t, committed.OK, committed.Reason)
 	c.modelState = committed.State
 
@@ -188,10 +159,8 @@ func TestValidateFailure_AdmissionOlderThanApply(t *testing.T) {
 	}})
 
 	scripted := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
-		Ledger:           "L",
-		SkippableReasons: []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT},
+		Ledger: "L",
 		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
-			Reference: "R",
 			Script: &commonpb.Script{Plain: `vars {
 	account $dst = meta(@cfg:1, "dst")
 }
@@ -203,9 +172,46 @@ send [USD 1] (
 	}}}
 	failed := bulkOf(scripted)
 
-	deletedBase := c.modelState.Apply(c.inflight[1]).State
-	require.Equal(t, domain.ErrReasonPreloadUnavailable, deletedBase.Apply(failed).Reason)
+	live := c.modelState.Apply(failed)
+	require.True(t, live.OK, live.Reason)
 
-	c.validateFailure(1, failed, reasonErr(t, codes.FailedPrecondition, domain.ErrReasonLedgerDeleted))
-	require.Contains(t, c.rejections, rejectedBulk{ledgers: "L", orders: 1, reason: domain.ErrReasonLedgerDeleted})
+	admitted := c.modelState.Admit(failed)
+	deletedBase := c.modelState.Apply(c.inflight[1]).State
+	require.Equal(t, domain.ErrReasonLedgerDeleted, deletedBase.ApplyAdmitted(failed, admitted).Reason)
+	require.Equal(t, domain.ErrReasonLedgerDeleted, deletedBase.Apply(failed).Reason)
+
+	deleted := commonpb.MustFailureDetails("LEDGER_DELETED", map[string]string{"name": "L"})
+	c.validateFailure(1, failed, failureErr(t, codes.FailedPrecondition, deleted))
+	require.Contains(t, c.rejections, rejectedBulk{ledgers: "L", orders: 1, reason: domain.ErrReasonLedgerDeleted, details: canonicalFailureDetails(deleted)})
+}
+
+func TestValidateFailure_UsesEarlierLatestSelectorVerdict(t *testing.T) {
+	t.Parallel()
+
+	const first = "send [USD 1] (source = @world destination = @first)"
+	const second = "send [USD 1] (source = @world destination = @second)"
+	c := NewChecker([]string{"L"}, nil)
+	saved := c.modelState.Apply(bulkOf(actions.SaveNumscriptWithVersionAction("L", "pay", first, "1.0.0")))
+	require.True(t, saved.OK, saved.Reason)
+	c.modelState = saved.State
+	c.inflight[1] = bulkOf(actions.SaveNumscriptWithVersionAction("L", "pay", second, "2.0.0"))
+
+	request := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: "L",
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{
+			CreateTransaction: &servicepb.CreateTransactionPayload{
+				ScriptReference: &servicepb.ScriptReference{Name: "pay", Version: "latest"},
+			},
+		}},
+	}}}
+	bulk := bulkOf(request)
+	newer := c.modelState.Apply(c.inflight[1])
+	require.True(t, newer.OK, newer.Reason)
+	require.True(t, c.modelState.Apply(bulk).OK)
+	require.True(t, newer.State.Apply(bulk).OK)
+	stale := domain.ErrStaleInputsResolution.Reason()
+	require.Equal(t, stale, newer.State.ApplyAdmitted(bulk, c.modelState.Admit(bulk)).Reason)
+
+	c.validateFailure(1, bulk, reasonErr(t, codes.Unavailable, stale))
+	require.Contains(t, c.rejections, rejectedBulk{ledgers: "L", orders: 1, reason: stale})
 }

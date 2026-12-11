@@ -63,7 +63,7 @@ func (*ErrCoverageMiss) PublicDetails() (string, map[string]string, bool) {
 //
 // One gatedScope is allocated per proposal and reused across the
 // sequential applyTechnicalUpdates → ProcessOrders →
-// ValidateTransientVolumes phases. NewScope truncates the slots in
+// account-date maintenance phases. NewScope truncates the slots in
 // place and re-applies the plans selected by coverage_bits; the slots'
 // backing arrays survive across calls, so steady-state runs allocate
 // nothing in the gate path. The FSM apply loop is strictly sequential
@@ -75,7 +75,7 @@ func (*ErrCoverageMiss) PublicDetails() (string, map[string]string, bool) {
 // declared, so order N's reconfigured scope cannot read keys declared
 // by order M. Empty bits admit no plan; the only way to obtain a
 // proposal-wide scope (admit every declared plan) is the separate
-// NewProposalScope entry point, used only by ValidateTransientVolumes.
+// NewProposalScope entry point, used only by account-date maintenance.
 type gatedScope struct {
 	*WriteSet // embedded: implicit forward for every engine method we don't override
 
@@ -214,8 +214,10 @@ func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, c
 			b &= b - 1
 
 			plan := plans[bit]
-			slot := coverageSlotIndex[byte(plan.GetAttrCode())] // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
-			coverage[slot] = append(coverage[slot], attributes.U128FromBytes(plan.GetId().GetId()))
+			code := byte(plan.GetAttrCode()) // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
+			id := attributes.U128FromBytes(plan.GetId().GetId())
+			slot := coverageSlotIndex[code]
+			coverage[slot] = append(coverage[slot], id)
 		}
 	}
 
@@ -224,7 +226,7 @@ func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, c
 
 // applyAllPlans admits every plan in the slice (proposal-wide scope).
 // Used by NewProposalScope for cross-order checks such as
-// ValidateTransientVolumes that must reach into any ledger the proposal
+// account-date maintenance that must reach into any ledger the proposal
 // may have touched.
 //
 // Returns *ErrInvalidExecutionPlan when a plan declares an attr_code
@@ -263,7 +265,7 @@ func applyAllPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage
 // reconfigures coverage in-place and returns the same pointer.
 //
 // Callers within applyProposal — applyTechnicalUpdates, ProcessOrders,
-// then ValidateTransientVolumes — invoke NewScope sequentially, finishing
+// then account-date maintenance — invoke NewScope sequentially, finishing
 // with the returned scope before requesting another one. A single
 // gatedScope per proposal therefore suffices; the previous coverage is
 // overwritten on each call, and the slots' backing arrays live across
@@ -287,7 +289,6 @@ func NewScopeFactory(
 		miss:      missCounter,
 		raftIndex: raftIndex,
 	}
-
 	g.gatedLedgers = newGatedAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](inner.ledgers, g, dal.SubAttrLedger)
 	g.gatedBoundaries = newGatedAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader](inner.boundaries, g, dal.SubAttrBoundary)
 	g.gatedVolumes = newGatedAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](inner.volumes, g, dal.SubAttrVolume)
@@ -326,7 +327,7 @@ func (g *gatedScope) NewScope(coverageBits []byte) (processing.Scope, error) {
 }
 
 // NewProposalScope reconfigures the scope to admit every AttributeCoverage
-// the proposal declared. Used by ValidateTransientVolumes and other
+// the proposal declared. Used by account-date maintenance and other
 // cross-order checks that must reach into any ledger the proposal may
 // have touched.
 func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
@@ -338,7 +339,7 @@ func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
 }
 
 // CheckCoverage exposes the gate for paths that bypass the engine's
-// overlay reads. ValidateTransientVolumes uses it before a direct
+// overlay reads. account-date maintenance uses it before a direct
 // Derived.Volumes.Parent().GetKey to keep the coverage invariant.
 //
 // The key's canonical bytes are built into g.scratch — a single
@@ -349,19 +350,30 @@ func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
 // retains a reference past the return, so overwriting the scratch on
 // the next call is safe.
 func (g *gatedScope) CheckCoverage(kind byte, key processing.CoverageKey) error {
+	if covered, id := g.covers(kind, key); !covered {
+		return g.coverageMiss(kind, g.scratch, id)
+	}
+
+	return nil
+}
+
+func (g *gatedScope) IsCovered(kind byte, key processing.CoverageKey) bool {
+	covered, _ := g.covers(kind, key)
+
+	return covered
+}
+
+// covers leaves the key's canonical bytes in g.scratch for miss reporting.
+func (g *gatedScope) covers(kind byte, key processing.CoverageKey) (bool, attributes.U128) {
 	g.scratch = key.AppendBytes(g.scratch[:0])
 
 	id, _ := attributes.MakeKey(g.scratch)
 	slot := coverageSlotIndex[kind]
 	if slot < 0 {
-		return g.coverageMiss(kind, g.scratch, id)
+		return false, id
 	}
 
-	if slices.Contains(g.coverage[slot], id) {
-		return nil
-	}
-
-	return g.coverageMiss(kind, g.scratch, id)
+	return slices.Contains(g.coverage[slot], id), id
 }
 
 func (g *gatedScope) coverageMiss(kind byte, canonical []byte, id attributes.U128) *ErrCoverageMiss {
@@ -422,6 +434,8 @@ func kindLabel(kind byte) string {
 		return "ledger_metadata"
 	case dal.SubAttrIndex:
 		return "indexes"
+	case dal.SubAttrAccountIncarnation:
+		return "account_incarnations"
 	default:
 		return fmt.Sprintf("unknown(0x%02x)", kind)
 	}
@@ -444,6 +458,7 @@ var cacheAttrKinds = [...]byte{
 	dal.SubAttrPreparedQuery,
 	dal.SubAttrLedgerMetadata,
 	dal.SubAttrIndex,
+	dal.SubAttrAccountIncarnation,
 }
 
 // coverageSlots holds one slice of declared U128 ids per gated

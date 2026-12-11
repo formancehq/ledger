@@ -2,7 +2,12 @@ package dal
 
 import "encoding/binary"
 
-// KeyBuilder constructs Pebble and Pebble keys by appending typed components
+// InitialBucketID identifies the default bucket in the main store.
+const InitialBucketID uint64 = 0
+
+const BucketPrefixSize = 9
+
+// KeyBuilder constructs Pebble keys by appending typed components
 // into a reusable byte slice. All write methods return *KeyBuilder for chaining.
 type KeyBuilder struct {
 	buf []byte
@@ -27,11 +32,24 @@ func (kb *KeyBuilder) PutByte(value byte) *KeyBuilder {
 	return kb
 }
 
-// PutZonePrefix appends a 2-byte zone-prefixed key header [zone][sub].
-func (kb *KeyBuilder) PutZonePrefix(zone, sub byte) *KeyBuilder {
+// PutBucketPrefix appends [ZoneBucket][bucketID BE8].
+func (kb *KeyBuilder) PutBucketPrefix(bucketID uint64) *KeyBuilder {
+	kb.buf = AppendBucketPrefix(kb.buf, bucketID)
+
+	return kb
+}
+
+// PutBucketZonePrefix appends a bucket envelope and its zone header.
+func (kb *KeyBuilder) PutBucketZonePrefix(bucketID uint64, zone, sub byte) *KeyBuilder {
+	kb.PutBucketPrefix(bucketID)
 	kb.buf = append(kb.buf, zone, sub)
 
 	return kb
+}
+
+// PutDefaultBucketZonePrefix appends a zone header inside the default bucket.
+func (kb *KeyBuilder) PutDefaultBucketZonePrefix(zone, sub byte) *KeyBuilder {
+	return kb.PutBucketZonePrefix(InitialBucketID, zone, sub)
 }
 
 // PutBytes appends raw bytes.

@@ -1,7 +1,6 @@
 package state
 
 import (
-	"errors"
 	"fmt"
 	"os"
 
@@ -34,6 +33,7 @@ type auditReplayScopeFactory struct{ scope processing.Scope }
 type auditReplayScope struct{ *WriteSet }
 
 func (s *auditReplayScope) CheckCoverage(byte, processing.CoverageKey) error { return nil }
+func (s *auditReplayScope) IsCovered(byte, processing.CoverageKey) bool      { return true }
 func (s *auditReplayScope) ForOrder(_, _ []byte) processing.Scope            { return s }
 
 func (f auditReplayScopeFactory) NewScope(_ []byte) (processing.Scope, error) {
@@ -95,7 +95,7 @@ func NewAuditReplayer(logger logging.Logger, auditKey string) (*AuditReplayer, e
 		nil,
 		auditKey,
 		0,
-		func(_ *raftpb.Entry, _ *dal.WriteSession) error { return nil }, NoopCapabilityPolicyCommitHandler,
+		func(_ *raftpb.Entry, _ *dal.WriteSession) error { return nil },
 	)
 	if err != nil {
 		_ = store.Close()
@@ -171,46 +171,20 @@ func (r *AuditReplayer) LedgerBoundaries() (map[string]*raftcmdpb.LedgerBoundari
 
 // Replay applies one successful audited proposal and returns the exact logs
 // produced by the canonical request processor. Call proposals in audit order.
-func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order, requiredCapabilities ...uint32) ([]*commonpb.Log, error) {
+func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order) ([]*commonpb.Log, error) {
 	buffer := r.machine.writeSet
 	buffer.Reset(at)
-
-	// Admission-only technical fields are outside the order's logical identity,
-	// and older audit rows predate some of them. Reconstruct a missing revert
-	// observation from the audit-derived replay state so the current processor
-	// can execute the historical business order.
-	for _, order := range orders {
-		ls := order.GetLedgerScoped()
-		revert := ls.GetApply().GetRevertTransaction()
-		if revert == nil || len(order.GetTechnical().GetRevertTargetDigest()) != 0 {
-			continue
-		}
-		stored, err := buffer.TransactionStates().Get(domain.TransactionKey{
-			LedgerName: ls.GetLedger(),
-			ID:         revert.GetTransactionId(),
-		})
-		if err != nil && !errors.Is(err, domain.ErrNotFound) {
-			return nil, fmt.Errorf("reading audit replay revert target: %w", err)
-		}
-		if order.GetTechnical() == nil {
-			order.Technical = &raftcmdpb.OrderTechnical{}
-		}
-		var postings []*commonpb.Posting
-		if stored != nil {
-			postings = stored.Mutate().GetPostings()
-		}
-		order.Technical.RevertTargetDigest = domain.RevertTargetDigest(postings, stored != nil)
-	}
 
 	scope := &auditReplayScope{WriteSet: buffer}
 	var result *processing.OrdersResult
 	var processErr domain.Describable
-	result, processErr = r.machine.processor.ProcessAuditedOrders(orders, auditReplayScopeFactory{scope: scope}, buffer, requiredCapabilities)
+	result, processErr = r.machine.processor.ProcessAuditedOrders(orders, auditReplayScopeFactory{scope: scope}, buffer)
 	if processErr != nil {
 		return nil, fmt.Errorf("processing audited orders: %w", processErr)
 	}
-	if validateErr := buffer.ValidateTransientVolumes(scope); validateErr != nil {
-		return nil, fmt.Errorf("validating audited transient volumes: %w", validateErr)
+
+	if incarnationErr := buffer.ensureAccountIncarnations(scope); incarnationErr != nil {
+		return nil, fmt.Errorf("opening audited account incarnations: %w", incarnationErr)
 	}
 
 	batch := r.store.OpenWriteSession()

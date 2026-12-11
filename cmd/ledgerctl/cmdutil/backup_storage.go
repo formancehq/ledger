@@ -13,7 +13,7 @@ import (
 
 // AddBackupStorageFlags registers the shared backup storage flags (driver +
 // per-provider credentials) on cmd. Commands that target a backup backend
-// (backup, incremental backup, restore download, bootstrap) all use the same
+// (backup, restore download, bootstrap) all use the same
 // set, so they share this registration and BackupStorageFromFlags /
 // BackupStorageConfigFromFlags to read it back.
 func AddBackupStorageFlags(cmd *cobra.Command) {

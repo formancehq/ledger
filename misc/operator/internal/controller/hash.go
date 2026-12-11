@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -25,6 +26,8 @@ func computeSpecHash(spec *ledgerv1alpha1.ClusterSpec) string {
 func computePodSpecHash(spec *ledgerv1alpha1.ClusterSpec, omitClaimSettings bool) string {
 	// Copy the spec and nil out fields that should not trigger a rolling update.
 	cp := *spec
+	// Experimental is a set. Hash a sorted copy so reordering alone cannot roll Pods.
+	cp.Experimental = slices.Sorted(slices.Values(spec.Experimental))
 
 	// Replicas: changing count only adds/removes pods; existing pods don't need restart.
 	cp.Replicas = nil

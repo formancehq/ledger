@@ -50,7 +50,7 @@ func TestPrefixUpperBound_DoesNotAliasInput(t *testing.T) {
 	require.Equal(t, []byte{0x04, 0x01}, prefix, "the prefix must not be mutated")
 }
 
-func TestZonePrefixUpperBound(t *testing.T) {
+func TestDefaultBucketZoneUpperBound(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -59,38 +59,38 @@ func TestZonePrefixUpperBound(t *testing.T) {
 		sub  byte
 		want []byte
 	}{
-		{"history log", ZoneHistory, SubHistoryLog, []byte{ZoneHistory, SubHistoryAudit}},
-		{"history audit", ZoneHistory, SubHistoryAudit, []byte{ZoneHistory, SubHistoryAuditItem}},
-		{"sub 0xFF carries into the zone", 0x04, 0xFF, []byte{0x05}},
-		{"both 0xFF has no successor", 0xFF, 0xFF, nil},
+		{"history log", BucketZoneHistory, SubHistoryLog, DefaultBucketKey(BucketZoneHistory, SubHistoryAudit)},
+		{"history audit", BucketZoneHistory, SubHistoryAudit, DefaultBucketKey(BucketZoneHistory, SubHistoryAuditItem)},
+		{"sub 0xFF carries into the zone", 0x04, 0xFF, DefaultBucketKey(BucketZoneIdempotency)},
+		{"overflow ends at the next bucket", 0xFF, 0xFF, AppendBucketPrefix(nil, InitialBucketID+1)},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			require.Equal(t, tc.want, ZonePrefixUpperBound(tc.zone, tc.sub))
+			require.Equal(t, tc.want, DefaultBucketZoneUpperBound(tc.zone, tc.sub))
 		})
 	}
 }
 
-// TestZonePrefixUpperBound_IncludesMaxUint64Suffix is the regression this helper
+// TestDefaultBucketZoneUpperBound_IncludesMaxUint64Suffix is the regression this helper
 // exists for. Pebble's iterator upper bound is EXCLUSIVE, so the bound this
 // codebase used to build — the two-byte prefix followed by an eight-byte 0xFF
 // run — is byte-identical to the key whose sequence suffix is math.MaxUint64 and
 // silently drops exactly that row. Every sequence-keyed scan in the store was
 // blind to it.
-func TestZonePrefixUpperBound_IncludesMaxUint64Suffix(t *testing.T) {
+func TestDefaultBucketZoneUpperBound_IncludesMaxUint64Suffix(t *testing.T) {
 	t.Parallel()
 
 	s := newTestStore(t)
 
 	key := func(sequence uint64) []byte {
 		out := make([]byte, 10)
-		out[0], out[1] = ZoneHistory, SubHistoryLog
+		out[0], out[1] = BucketZoneHistory, SubHistoryLog
 		binary.BigEndian.PutUint64(out[2:], sequence)
 
-		return out
+		return DefaultBucketKey(out...)
 	}
 
 	batch := s.OpenWriteSession()
@@ -107,28 +107,28 @@ func TestZonePrefixUpperBound_IncludesMaxUint64Suffix(t *testing.T) {
 	defer func() { _ = handle.Close() }()
 
 	t.Run("the old 0xFF-run bound drops the row", func(t *testing.T) {
-		legacy := append(append([]byte{}, ZoneHistory, SubHistoryLog),
+		legacy := append(DefaultBucketKey(BucketZoneHistory, SubHistoryLog),
 			0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF)
 
-		iter, err := NewBoundedIter(handle, []byte{ZoneHistory, SubHistoryLog}, legacy)
+		iter, err := NewBoundedIter(handle, DefaultBucketKey(BucketZoneHistory, SubHistoryLog), legacy)
 		require.NoError(t, err)
 
 		defer func() { _ = iter.Close() }()
 
 		require.True(t, iter.Last())
-		require.EqualValues(t, 1, binary.BigEndian.Uint64(iter.Key()[2:10]),
+		require.EqualValues(t, 1, binary.BigEndian.Uint64(StripBucketPrefix(iter.Key())[2:10]),
 			"this is the bug: the highest row reads as 1, not MaxUint64")
 	})
 
-	t.Run("ReadLastEntry sees it", func(t *testing.T) {
-		last, err := ReadLastEntry[*commonpb.Log](handle, ZoneHistory, SubHistoryLog)
+	t.Run("ReadLastInPrefix sees it", func(t *testing.T) {
+		last, err := ReadLastInPrefix[*commonpb.Log](handle, DefaultBucketKey(BucketZoneHistory, SubHistoryLog))
 		require.NoError(t, err)
 		require.NotNil(t, last)
 		require.EqualValues(t, uint64(math.MaxUint64), last.GetSequence())
 	})
 
-	t.Run("ScanZone sees it", func(t *testing.T) {
-		logs, err := CollectZone[*commonpb.Log](handle, ZoneHistory, SubHistoryLog)
+	t.Run("ScanProtoPrefix sees it", func(t *testing.T) {
+		logs, err := CollectProtoPrefix[*commonpb.Log](handle, DefaultBucketKey(BucketZoneHistory, SubHistoryLog))
 		require.NoError(t, err)
 		require.Len(t, logs, 2)
 		require.EqualValues(t, uint64(math.MaxUint64), logs[1].GetSequence())

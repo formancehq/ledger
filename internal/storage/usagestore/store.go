@@ -19,8 +19,7 @@ import (
 
 // DefaultConfig returns the default Pebble configuration for the usage store.
 // Reuses the same tunables type as the primary store (pebblecfg.Config).
-// Sized smaller than the read index: the usage store holds O(ledgers × templates)
-// entries plus a handful of per-ledger counters, so it never grows large.
+// Holds per-template usage, per-ledger counters and per-account volume counts.
 func DefaultConfig() pebblecfg.Config {
 	return pebblecfg.Config{
 		MemTableSize:                16 << 20, // 16MB
@@ -104,11 +103,13 @@ func New(dir string, logger logging.Logger, cfg pebblecfg.Config) (*Store, error
 		"totalLevelsSize": m.DiskSpaceUsage(),
 	}).Infof("Pebble usage store opened — LSM state")
 
-	return &Store{
+	store := &Store{
 		db:     db,
 		logger: logger.WithFields(map[string]any{"cmp": "usage-store"}),
 		dir:    dir,
-	}, nil
+	}
+
+	return store, nil
 }
 
 // OpenReadOnly opens a Pebble usage store at dirPath in read-only mode.
@@ -203,14 +204,14 @@ func (s *Store) WriteProgress(batch *dal.WriteSession, sequence uint64) error {
 	return batch.SetBytes(ProgressKey(), buf[:])
 }
 
-// Reset wipes every projection row (all per-template usage records and all
-// per-ledger counters) and clears the persisted progress cursor, so the next
+// Reset wipes every projection row (template usage, per-ledger counters and
+// per-account volume counts) and clears the persisted progress cursor, so the next
 // boot replays from audit sequence 0. It is a full-rebuild primitive used when
 // the primary store was restored below the usage cursor. The permanent audit
 // history is the complete reconstruction source.
 //
-// The two ledger-scoped prefixes (PrefixTemplate 0x01, PrefixCounter 0x02) are
-// contiguous, so one DeleteRange over [0x01, 0x03) covers both; the internal
+// The ledger-scoped prefixes are contiguous, so one DeleteRange over
+// [0x01, 0x03) covers them all; the internal
 // progress key ([0xFE][0x01]) is deleted point-wise. Rows and cursor are wiped
 // in a single Pebble batch and flushed before return. The batch commit makes
 // the reset atomically visible; the flush makes that atomic state durable

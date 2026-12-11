@@ -92,7 +92,9 @@ fi
 	require.Equal(t, initialRemote, run(t, remote, nil, "git", "rev-parse", "refs/heads/chore/ci-local-format-parity"))
 
 	_, err = runResult(repo, append(baseEnv, "VALIDATOR_MODE=fail"), "bash", "scripts/agent-push", "origin", "chore/ci-local-format-parity")
-	require.Error(t, err)
+	var validationError *exec.ExitError
+	require.ErrorAs(t, err, &validationError)
+	require.Equal(t, 17, validationError.ExitCode())
 	require.Equal(t, initialRemote, run(t, remote, nil, "git", "rev-parse", "refs/heads/chore/ci-local-format-parity"))
 
 	output, err = runResult(repo, append(baseEnv, "VALIDATOR_MODE=dirty"), "bash", "scripts/agent-push", "origin", "chore/ci-local-format-parity")
@@ -234,113 +236,6 @@ fi
 	output, err = push(baseEnv)
 	require.Error(t, err)
 	require.Contains(t, output, "exists without an open PR")
-}
-
-func TestAgentPushReusesFreshReceiptAndInvalidatesOnChange(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	repo := filepath.Join(dir, "repo")
-	remote := filepath.Join(dir, "remote.git")
-	cacheRoot := filepath.Join(dir, "cache")
-	require.NoError(t, os.MkdirAll(repo, 0o755))
-	require.NoError(t, os.MkdirAll(cacheRoot, 0o755))
-	run(t, dir, nil, "git", "init", "--bare", remote)
-	run(t, repo, nil, "git", "init", "-b", "feat/receipt-test")
-	run(t, repo, nil, "git", "config", "user.name", "Agent Push Test")
-	run(t, repo, nil, "git", "config", "user.email", "agent-push@example.com")
-	run(t, repo, nil, "git", "remote", "add", "origin", remote)
-
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, "scripts"), 0o755))
-	for _, name := range []string{"agent-push", "agent-cache-contract"} {
-		data, err := os.ReadFile(filepath.Join("..", name))
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(repo, "scripts", name), data, 0o755)) // #nosec G703 -- Fixed fixture path inside t.TempDir().
-	}
-	for _, name := range []string{"flake.nix", "flake.lock", "justfile", ".golangci.yaml", "scripts/agent-check", "scripts/agent-check-full"} {
-		require.NoError(t, os.WriteFile(filepath.Join(repo, name), []byte(name+"\n"), 0o644))
-	}
-	validatorRuns := filepath.Join(dir, "validator-runs")
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "scripts", "agent-check-pr"), []byte(`#!/usr/bin/env bash
-set -euo pipefail
-echo run >> "$VALIDATOR_RUNS_LOG"
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-cache-contract"
-write_validation_receipt "$LEDGER_AI_CACHE_ROOT" "$(git rev-parse --show-toplevel)" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" "$(git rev-parse HEAD)" "$AI_REVIEW_BASE_SHA"
-`), 0o755))
-
-	run(t, repo, nil, "git", "add", ".")
-	run(t, repo, nil, "git", "commit", "-m", "base")
-	base := run(t, repo, nil, "git", "rev-parse", "HEAD")
-	run(t, repo, nil, "git", "push", "origin", "HEAD:refs/heads/feat/receipt-test")
-
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("v1\n"), 0o644))
-	run(t, repo, nil, "git", "add", "tracked.txt")
-	run(t, repo, nil, "git", "commit", "-m", "v1")
-
-	bin := filepath.Join(dir, "bin")
-	require.NoError(t, os.Mkdir(bin, 0o755))
-	ghScript := `#!/usr/bin/env bash
-set -euo pipefail
-if [[ ${1:-} == repo && ${2:-} == view ]]; then
-    printf '%s\n' test/origin
-elif [[ ${1:-} == pr && ${2:-} == list ]]; then
-    printf '%s\t%s\t%s\t%s\n' test/origin feat/receipt-test main "$EXPECTED_PR_BASE"
-else
-    exit 1
-fi
-`
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte(ghScript), 0o755))
-
-	env := []string{
-		"AI_REVIEW_BASE_SHA=" + base,
-		"EXPECTED_PR_BASE=" + base,
-		"LEDGER_AI_CACHE_ROOT=" + cacheRoot,
-		"VALIDATOR_RUNS_LOG=" + validatorRuns,
-		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-	}
-
-	// First push has no receipt yet: validator runs once and records a receipt.
-	run(t, repo, env, "bash", "scripts/agent-push", "origin", "feat/receipt-test")
-	runs, err := os.ReadFile(validatorRuns)
-	require.NoError(t, err)
-	require.Equal(t, 1, strings.Count(string(runs), "run\n"))
-
-	// Second push on the exact same clean HEAD + base reuses the receipt.
-	output := run(t, repo, env, "bash", "scripts/agent-push", "origin", "feat/receipt-test")
-	require.Contains(t, output, "reusing verified agent-check-pr receipt")
-	runs, err = os.ReadFile(validatorRuns)
-	require.NoError(t, err)
-	require.Equal(t, 1, strings.Count(string(runs), "run\n"))
-
-	// Force flag bypasses the receipt.
-	run(t, repo, append(env, "LEDGER_AGENT_PUSH_FORCE_VALIDATE=1"), "bash", "scripts/agent-push", "origin", "feat/receipt-test")
-	runs, err = os.ReadFile(validatorRuns)
-	require.NoError(t, err)
-	require.Equal(t, 2, strings.Count(string(runs), "run\n"))
-
-	// A new commit invalidates the receipt and triggers validation again.
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("v2\n"), 0o644))
-	run(t, repo, nil, "git", "add", "tracked.txt")
-	run(t, repo, nil, "git", "commit", "-m", "v2")
-	run(t, repo, env, "bash", "scripts/agent-push", "origin", "feat/receipt-test")
-	runs, err = os.ReadFile(validatorRuns)
-	require.NoError(t, err)
-	require.Equal(t, 3, strings.Count(string(runs), "run\n"))
-
-	// A receipt produced with reduced-scope settings (e.g. MAX_EXAMPLES=1) must
-	// not be reused by a subsequent default push.
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("v3\n"), 0o644))
-	run(t, repo, nil, "git", "add", "tracked.txt")
-	run(t, repo, nil, "git", "commit", "-m", "v3")
-	run(t, repo, append(env, "MAX_EXAMPLES=1"), "bash", "scripts/agent-check-pr")
-	runs, err = os.ReadFile(validatorRuns)
-	require.NoError(t, err)
-	require.Equal(t, 4, strings.Count(string(runs), "run\n"))
-
-	run(t, repo, env, "bash", "scripts/agent-push", "origin", "feat/receipt-test")
-	runs, err = os.ReadFile(validatorRuns)
-	require.NoError(t, err)
-	require.Equal(t, 5, strings.Count(string(runs), "run\n"))
 }
 
 func TestCurrentNixShellMatchesRejectsFlakeNixDrift(t *testing.T) {

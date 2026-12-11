@@ -53,6 +53,11 @@ func maybeAddSkippableReason(src *generation.Source, ls oracle.LedgerState, req 
 	if !ok {
 		return req
 	}
+	if execute := req.GetApply().GetAction().GetExecuteNumscript(); execute != nil {
+		if ref, _, ok := pickTxRef(ls); ok && generation.Choice(src, []uint8{0, 1}) == 0 {
+			execute.Reference = ref
+		}
+	}
 	if create := req.GetApply().GetAction().GetCreateTransaction(); create != nil {
 		// Ordinary creates carry a globally-unique reference, so opting one into
 		// REFERENCE_CONFLICT without rebinding the reference asks for a skip the
@@ -88,7 +93,7 @@ func generatedSkippableReason(req *servicepb.Request) (commonpb.ErrorReason, boo
 func allowedSkippableReason(req *servicepb.Request) (commonpb.ErrorReason, bool) {
 	action := req.GetApply().GetAction()
 	switch action.GetData().(type) {
-	case *servicepb.LedgerAction_CreateTransaction:
+	case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
 		return commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT, true
 	case *servicepb.LedgerAction_RevertTransaction:
 		return commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED, true

@@ -31,10 +31,9 @@ const (
 	// PrefixInternal groups all non-ledger-scoped keys under a single prefix
 	// so that Comparer.Split can treat them uniformly (full key = prefix).
 	// New internal keys should be added as sub-prefixes here.
-	PrefixInternal                     byte = 0xFE
-	SubInternalProgress                byte = 0x01 // [0xFE][0x01] — last indexed log sequence
-	SubInternalAppliedProposalProgress byte = 0x02 // [0xFE][0x02] — last consumed AppliedProposal sequence
-	SubInternalBackfill                byte = 0x03 // [0xFE][0x03][ledgerName padded 64B][kind][...] — backfill cursors
+	PrefixInternal      byte = 0xFE
+	SubInternalProgress byte = 0x01 // [0xFE][0x01] — last indexed log sequence
+	SubInternalBackfill byte = 0x03 // [0xFE][0x03][ledgerName padded 64B][kind][...] — backfill cursors
 	// SubInternalIndexVersion stores the per-replica (current_version,
 	// pending_version, rewrite_progress) for each indexed metadata
 	// field. Key shape: [0xFE][0x04][ledgerName padded 64B][indexID canonical].
@@ -43,9 +42,6 @@ const (
 	// SubInternalAuditIndex is the keyspace for the audit secondary index.
 	// Layout: [PrefixInternal][SubInternalAuditIndex][AuditField][value][audit_seq BE8] -> ∅.
 	SubInternalAuditIndex byte = 0x05
-	// SubInternalAuditProgress holds the per-replica audit indexing cursor.
-	// Layout: [PrefixInternal][SubInternalAuditProgress] -> last_indexed_audit_sequence BE8.
-	SubInternalAuditProgress byte = 0x06
 	// SubInternalReadRaftProgress certifies that the normal read projection has
 	// folded every native log visible at the associated Raft applied index.
 	SubInternalReadRaftProgress byte = 0x07
@@ -56,15 +52,14 @@ const (
 	// EMPTY/NON_EMPTY history classification for the current incarnation.
 	// Layout: [0xFE][0x09][ledgerName padded 64B] -> state byte.
 	SubInternalLedgerHistory byte = 0x09
-	// SubInternalAccountAssetFormat records the account-by-asset key format
-	// the 0x0C zone holds. Layout: [0xFE][0x0A] -> format byte.
-	SubInternalAccountAssetFormat byte = 0x0A
+	// SubInternalAuditFieldState records local progress for one declared audit index.
+	SubInternalAuditFieldState byte = 0x0C
+	// SubInternalBusinessAuditProgress is the business projection resume cursor.
+	SubInternalBusinessAuditProgress byte = 0x0D
+	// SubInternalPendingCheckpointLog marks the first unfinished filesystem
+	// action in the most recently committed business projection batch.
+	SubInternalPendingCheckpointLog byte = 0x0E
 )
-
-// AccountAssetFormatCells is the account-by-asset format keyed by volume cell:
-// one ADD/DEL event group per (account, color). A store without this marker
-// predates it and holds per-account touch rows.
-const AccountAssetFormatCells byte = 1
 
 // AuditField discriminates the indexed field within the audit-index keyspace.
 const (
@@ -675,26 +670,9 @@ func BackfillBuiltinKey(ledgerName string, kind, builtin byte) []byte {
 	return append(key, kind, builtin)
 }
 
-// AccountAssetFormatKey returns the key of the account-by-asset format marker.
-//
-//	[0xFE][0x0A]
-func AccountAssetFormatKey() []byte {
-	return []byte{PrefixInternal, SubInternalAccountAssetFormat}
-}
-
-// AppliedProposalProgressKey returns the full key for the AppliedProposal
-// sync progress entry.
-//
-//	[0xFE][0x02]
-func AppliedProposalProgressKey() []byte {
-	return []byte{PrefixInternal, SubInternalAppliedProposalProgress}
-}
-
-// AuditProgressKey returns the full key for the audit indexing cursor.
-//
-//	[0xFE][0x06]
-func AuditProgressKey() []byte {
-	return []byte{PrefixInternal, SubInternalAuditProgress}
+// BusinessAuditProgressKey stores the last completely folded audit entry.
+func BusinessAuditProgressKey() []byte {
+	return []byte{PrefixInternal, SubInternalBusinessAuditProgress}
 }
 
 // ReadRaftProgressKey returns the causal progress key for the normal indexes.

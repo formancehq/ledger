@@ -41,6 +41,14 @@ func compileScript(entry *lruEntry, vars map[string]string) (out *CompiledScript
 
 	encodedVars, encErr := compiled.varsEncoder.Encode(vars)
 	if encErr != nil {
+		if missing, ok := errors.AsType[numscriptlib.CompilerMissingVariable](encErr); ok {
+			return nil, domain.NewNumscriptExecution(encErr.Error(), &commonpb.FailureDetails{
+				Kind: &commonpb.FailureDetails_NumscriptMissingVariable{
+					NumscriptMissingVariable: &commonpb.NumscriptMissingVariableDetails{Name: new(missing.Name)},
+				},
+			})
+		}
+
 		return nil, mapCompilerError(encErr)
 	}
 
@@ -51,10 +59,10 @@ func compileScript(entry *lruEntry, vars map[string]string) (out *CompiledScript
 	}, nil
 }
 
-// compileFromText compiles script and vars from business input. Admission,
+// CompileFromText compiles script and vars from business input. Admission,
 // FSM apply, and audit replay use the same compiler. Agreement across binary
 // versions still requires stable script semantics (see docs/ops/deployment.md).
-func compileFromText(cache *NumscriptCache, script string, vars map[string]string) (*CompiledScript, domain.Describable) {
+func CompileFromText(cache *NumscriptCache, script string, vars map[string]string) (*CompiledScript, domain.Describable) {
 	entry := cache.getOrParseEntry(script)
 	if entry.script.err != nil {
 		return nil, entry.script.err
@@ -86,11 +94,9 @@ func safeExecVM(vm *numscriptlib.Vm, vars *numscriptlib.Vars, store *VMStore) (r
 	return result, convertVMError(execErr)
 }
 
-// NewVMStore adapts a ValueSource to the numscript VM's Store interface, the
-// per-key counterpart of the resolver-facing Store built by NewStore: same
-// ValueSource, same force semantics (unlimited balances, real metadata), same
-// scope rejection — a scope view of (account, asset) would collapse onto the
-// single volume (EN-1406 P1-2), and account metadata has no scope dimension.
+// NewVMStore adapts a ValueSource to the Numscript VM's store. Force mode
+// supplies unlimited balances and reads stored metadata normally. Both
+// balances and account metadata use Ledger keys without a scope dimension.
 func NewVMStore(source ValueSource, force bool) *VMStore {
 	return &VMStore{source: source, force: force}
 }
@@ -156,7 +162,7 @@ func SafeExecCompiled(cache *NumscriptCache, compiled *CompiledScript, store *VM
 // path. The program is cached for later orders; cache state affects only
 // performance. Cross-version agreement requires stable script semantics.
 func SafeExecFromText(cache *NumscriptCache, script string, scriptVars map[string]string, store *VMStore) (numscriptlib.ExecutionResult, domain.Describable) {
-	compiled, compileErr := compileFromText(cache, script, scriptVars)
+	compiled, compileErr := CompileFromText(cache, script, scriptVars)
 	if compileErr != nil {
 		return numscriptlib.ExecutionResult{}, compileErr
 	}

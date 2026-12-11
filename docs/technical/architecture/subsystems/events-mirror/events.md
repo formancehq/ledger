@@ -1,137 +1,32 @@
 # Event System Specification
 
-This document specifies the event system for Ledger v3, providing at-least-once delivery of domain events derived from the global log.
-
-## Overview
-
-The event system emits domain events for every mutation committed to the ledger. Events are **derived from the global log** (not published inline during the write path), ensuring at-least-once delivery with no event loss across restarts or leader changes.
-
-### Design Principles
-
-1. **At-least-once delivery**: Every committed log produces exactly one event. After crashes or leader changes, events may be re-delivered but never lost.
-2. **Ordered**: Events are emitted in global log sequence order. Consumers can rely on the `sequence` field for ordering and deduplication.
-3. **Leader-only**: Only the Raft leader emits events, avoiding duplicates across cluster nodes.
-4. **Decoupled from write path**: Event emission does not block or slow down the Raft consensus/apply path.
-5. **Configurable format**: Event payloads are serialized as JSON or Protobuf, configured per-sink.
+The sink streams committed audit entries, including their logs, in audit
+sequence order. Only the Raft leader publishes. The FSM commits audit history
+before any external publication. Configure JSON or Protobuf on the sink;
+analytical sinks store JSON.
 
 ## Event Types
 
-Events map directly to the global log payload types:
-
-| Event Type | Trigger | Log Payload |
-|---|---|---|
-| `COMMITTED_TRANSACTION` | Transaction created | `CreatedTransaction` |
-| `REVERTED_TRANSACTION` | Transaction reverted | `RevertedTransaction` |
-| `SAVED_METADATA` | Metadata saved on account or transaction | `SavedMetadata` |
-| `ACCOUNT_METADATA_UPDATED` | Numscript updates account metadata without creating a transaction | `AccountMetadataUpdated` |
-| `DELETED_METADATA` | Metadata key deleted | `DeletedMetadata` |
-| `CREATED_LEDGER` | Ledger created | `CreatedLedgerLog` |
-| `DELETED_LEDGER` | Ledger deleted | `DeletedLedgerLog` |
-| `SKIPPED_ORDER` | Batch order skipped on a whitelisted business failure (`skippable_reasons`) | `OrderSkippedLog` (carries `skippedReason`, `skippedCode`, and `skippedFacts`) |
-
-### Compatibility with Reference Implementation
-
-The event types align with `github.com/formancehq/ledger` where applicable:
-
-| Reference Event | v3 Event | Notes |
-|---|---|---|
-| `COMMITTED_TRANSACTIONS` | `COMMITTED_TRANSACTION` | Singular (one event per log) |
-| `SAVED_METADATA` | `SAVED_METADATA` | Identical semantics |
-| _(none)_ | `ACCOUNT_METADATA_UPDATED` | New event for metadata-only Numscript execution; it has no single target |
-| `REVERTED_TRANSACTION` | `REVERTED_TRANSACTION` | Identical semantics |
-| `DELETED_METADATA` | `DELETED_METADATA` | Identical semantics |
-| `INSERTED_SCHEMA` | `CREATED_LEDGER` | Renamed (no schema concept in v3) |
-| _(none)_ | `DELETED_LEDGER` | New in v3 |
+`eventTypes` selects whole proposals. When a list is configured, any committed
+log with a corresponding type selects the audit envelope, including its other
+logs and audit items. When the list is empty, the sink receives all committed
+audit entries, including refusals and successes without logs. A refusal has no
+log type and therefore does not match an explicit allow-list. The existing
+selector values describe transaction, ledger, metadata and skipped-order log
+variants.
 
 ## Event Structure
 
-### Envelope
+The RC.7 envelope has `app: "ledger"`, `version: "1"`, `audit` and `logs`.
+The audit header contains `sequence`, `timestamp`, the outcome, caller
+attribution, idempotency and [public per-order summaries](../api/historical-secret-projection.md). Logs remain in their committed
+order with their own log sequences. An envelope with no committed logs uses
+`logs: []` in JSON. Protobuf consumers decode `events.AuditEvent` with its `AuditEntryView` payload.
 
-Every event shares a common envelope:
-
-```protobuf
-message Event {
-  EventType type = 1;                // Event type enum
-  string ledger = 2;                 // Ledger name (empty for system events like CREATED_LEDGER)
-  common.Timestamp date = 3;         // Event timestamp (HLC)
-  fixed64 log_sequence = 4;          // Global log sequence (monotonic, unique)
-  common.Log log = 5;                // Public projection of log entry with payload
-  string app = 6;                    // Stable producer identifier: "ledger"
-  string version = 7;                // Event envelope generation: "v3"
-}
-```
-
-The event carries the `Log` entry, which contains the typed payload (transaction, metadata change, etc.) in its `LedgerLogPayload` oneof. Created-ledger events use a detached public projection: annotated mirror credentials are masked and unknown protobuf fields are removed. The committed log remains unchanged. Consumers retain the event type, sequence, and non-sensitive payload fields, but must not use a created-ledger event as an exact copy of the audit log.
-
-For mirror-ledger creation, PostgreSQL DSN passwords, HTTP source URL credentials, OAuth client secrets, and token-endpoint credentials are redacted in both JSON and protobuf events. Sink-configuration logs have no event type and are not published. This changes observable created-ledger event payload values while retaining existing protobuf field numbers and types; no service protocol revision or persisted-state migration is needed. Deployments that previously published created-ledger events should assess already delivered credentials in downstream retention and rotate affected secrets as appropriate.
-
-`SAVED_METADATA` retains its target-scoped payload. A metadata-only Numscript
-execution emits `ACCOUNT_METADATA_UPDATED` instead: its log payload contains an
-account-address-to-metadata map and no single target or transaction ID. Its
-analytical projection has no `targetType` or `targetId`. Event-type allow-lists
-must include `ACCOUNT_METADATA_UPDATED` to receive these events; selecting only
-`SAVED_METADATA` does not include them.
-
-`app` and `version` are routing and decoding metadata for broker consumers. Ledger v2's `publish.EventMessage` constructors emitted `app="ledger"` and `version="v2"`; the v3 envelope preserves the producer identity and reports its distinct contract as `version="v3"`. The emitter sets both fields before any sink-specific serialization, so NATS and Kafka publish the same values in JSON and Protobuf formats.
-
-### JSON Format
-
-When `format=json` in the events config, the event is serialized as JSON via `internal/adapter/json` (sonic), which honors each proto type's hand-written `MarshalJSON` rather than protobuf reflection — see [Response serialization](../api/http-api.md#response-serialization) for the encoder rule. Property names follow protobuf JSON mapping conventions (camelCase):
-
-```json
-{
-  "app": "ledger",
-  "version": "v3",
-  "type": "COMMITTED_TRANSACTION",
-  "ledger": "orders",
-  "date": "2026-02-18T10:30:00.000Z",
-  "logSequence": 42,
-  "log": {
-    "sequence": 42,
-    "payload": {
-      "apply": {
-        "ledgerName": "orders",
-        "log": {
-          "type": "NEW_TRANSACTION",
-          "data": {
-            "transaction": {
-              "id": 7,
-              "postings": [
-                {
-                  "source": "world",
-                  "destination": "user:123",
-                  "amount": 1000,
-                  "asset": "USD/2",
-                  "color": ""
-                }
-              ],
-              "metadata": {},
-              "timestamp": "2026-02-18T10:30:00.000Z",
-              "reference": "order-456",
-              "reverted": false
-            }
-          },
-          "date": "2026-02-18T10:30:00.000Z",
-          "id": 12
-        }
-      }
-    }
-  }
-}
-```
-
-The nested ledger-log JSON follows the same
-[output contract](../api/http-api.md#ledger-log-json-output) as HTTP log
-responses, prepared-query `logData`, and `ledgerctl` JSON/YAML output. Each
-ledger-log variant has a distinct `type`, and `data` holds the payload directly,
-as in v2. Metadata logs use `targetType` and `targetId`. The enclosing v3 event
-and global-log structures shown above remain present. The ClickHouse and
-Databricks sinks use their separate analytical JSON projection; the Protobuf
-format uses binary protobuf encoding.
-
-### Protobuf Format
-
-When `format=protobuf` in the events config, the event is serialized as binary protobuf using vtprotobuf (`MarshalVT`) for zero-allocation performance. Consumers must use the `Event` proto definition to deserialize.
+The sink uses the same sensitive projection as the audit API, including its
+handling of credentials in serialized orders and signed payloads. The
+projection masks the outbound copy and retains the original audit chain in
+storage. See [sensitive projection](../api/sensitive-projection.md).
 
 ## Architecture
 
@@ -140,14 +35,14 @@ When `format=protobuf` in the events config, the event is serialized as binary p
 The event system consists of two main components in `internal/application/events/`:
 
 - **Manager**: Manages the lifecycle of **one Emitter per named sink** based on the Raft-replicated per-sink configurations. It reconciles state on leadership changes and config updates, and fans out log notifications to all active emitters.
-- **Emitter**: Tails the global log from PebbleDB, converts logs to events, publishes them to its associated sink, and advances its per-sink cursor via Raft. On publish failure, it reports the error via Raft so it is visible cluster-wide.
+- **Emitter**: Tails primary audit entries from PebbleDB, projects each entry and its logs, publishes them to its associated sink, and advances its per-sink cursor via Raft. On publish failure, it reports the error via Raft so it is visible cluster-wide.
 
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
 │                          Raft Node (Leader)                            │
 ├───────────────────────────────────────────────────────────────────────┤
 │                                                                        │
-│  AddEventsSink ───► Raft ──► FSM ──► PebbleDB ([0x01][0x08][name])     │
+│  AddEventsSink ───► Raft ──► FSM ──► SinkConfig in PebbleDB             │
 │                                  │                                     │
 │                          config change signal                          │
 │                                  ▼                                     │
@@ -164,8 +59,8 @@ The event system consists of two main components in `internal/application/events
 │                     ▼                 ▼                                 │
 │              ┌────────────────────┐  ┌────────────────────┐              │
 │              │ Emitter "a"        │  │ Emitter "b"        │  ...        │
-│              │ cursor: [06][08]   │  │ cursor: [06][08]   │              │
-│              │ status: [06][0A]   │  │ status: [06][0A]   │              │
+│              │ cursor: [06][06]   │  │ cursor: [06][06]   │              │
+│              │ status: [06][08]   │  │ status: [06][08]   │              │
 │              └──────────┬─────────┘  └──────────┬─────────┘              │
 │                     ▼                 ▼                                 │
 │              ┌────────────┐    ┌────────────┐                          │
@@ -179,18 +74,19 @@ Each emitter tracks its own cursor and error status independently. A failing sin
 
 ### Per-Sink Cursor Persistence
 
-Each sink has its own cursor (last processed log sequence) stored in PebbleDB under a dedicated key prefix and **replicated via Raft**. The emitter advances it after successful publication of selected events or after processing logs that produce no event for this sink. After publishing a batch, it proposes a lightweight Raft command (a `Proposal` with `EventsSinkUpdate`) to advance the cursor and optionally clear any previous error. The FSM writes the cursor to the PebbleDB batch alongside normal state, ensuring all nodes share the same per-sink cursor positions. A nonzero cursor alone does not prove that the sink has published an event.
+Each sink has its own cursor (last processed audit sequence) stored in PebbleDB under a dedicated key prefix and **replicated via Raft**. The emitter advances it after all selected envelopes in the scanned interval are acknowledged. A scan containing only filtered audit entries can advance the cursor without publishing. After publishing a batch, it proposes a lightweight Raft command (a `Proposal` with `EventsSinkUpdate`) to advance the cursor and optionally clear any previous error. The FSM writes the cursor to the PebbleDB batch alongside normal state, ensuring all nodes share the same per-sink cursor positions. A nonzero cursor alone does not prove that the sink has published an event.
 
 This ensures:
 
 - **Crash recovery**: On restart, each emitter resumes from its own last persisted cursor.
 - **Leader change**: A new leader reads the Raft-replicated per-sink cursors and only emits events beyond them.
 - **Independent progress**: A slow or failing sink does not block other sinks from advancing.
-- **At-least-once**: Since the cursor is advanced after sink acknowledgment, a crash between publish and cursor commit may re-emit a small number of events (bounded by batch size).
+- **At-least-once**: Since the cursor is advanced after sink acknowledgment, a crash between publish and cursor commit can redeliver the acknowledged envelopes. Repeated failures or unknown cursor-update outcomes can cause repeated delivery.
 
-Key formats:
-- Per-sink cursor: `[0x06][0x08][sink_name]` (`ZoneGlobal` + `SubGlobSinkCursor`) → `uint64` (big-endian encoded sequence)
-- Per-sink error status: `[0x06][0x0A][sink_name]` (`ZoneGlobal` + `SubGlobSinkStatus`) → `SinkStatus` protobuf
+Physical cursor and status keys start with the bucket envelope. RC.7 uses bucket ID zero for `default`.
+
+- Per-sink cursor: `[0x09][bucketID BE8][0x06][0x06][sink_name]` (`BucketZoneSettings` + `SubBucketSinkCursor`) → `uint64` (big-endian encoded sequence)
+- Per-sink error status: `[0x09][bucketID BE8][0x06][0x08][sink_name]` (`BucketZoneSettings` + `SubBucketSinkStatus`) → `SinkStatus` protobuf
 
 ### Sink Error Status
 
@@ -199,18 +95,18 @@ that cannot connect can otherwise appear healthy indefinitely at cursor zero.
 The status is operational consensus state; its Raft update does not affect
 business orders or the deterministic FSM apply path.
 
-When a sink fails to be constructed or its emitter cannot complete startup, the leader's Manager reports a `sink startup: ` error via Raft with its occurrence time. It compares the current replicated message before proposing so unchanged retries do not add another log entry. Before deciding whether to report or clear a startup error, the Manager waits for an empty technical update to apply; this orders the status read after previously accepted updates whose callers stopped waiting. A delivery error remains authoritative until successful publication; a new startup failure is logged but does not replace it. After a successful start, the Manager clears only an observed startup error and holds the emitter until the clear applies. Publish failures are reported by the emitter through the same `EventsSinkUpdate` technical update. The FSM stores a `SinkStatus` protobuf under `[0x06][0x0A][sink_name]` (`ZoneGlobal` + `SubGlobSinkStatus`); a successful publish clears its error.
+When a sink fails to be constructed or its emitter cannot complete startup, the leader's Manager reports a `sink startup: ` error via Raft with its occurrence time. It compares the current replicated message before proposing so unchanged retries do not add another log entry. Before deciding whether to report or clear a startup error, the Manager waits for an empty technical update to apply; this orders the status read after previously accepted updates whose callers stopped waiting. A delivery error remains authoritative until successful publication; a new startup failure is logged but does not replace it. After a successful start, the Manager clears only an observed startup error and holds the emitter until the clear applies. Publish failures are reported by the emitter through the same `EventsSinkUpdate` technical update. The FSM stores the `SinkStatus` in the bucket. A successful publish clears the error.
 
 Startup status proposals have a bounded wait and are canceled when the captured
 leadership generation ends. The Manager holds a newly started emitter before
 delivery until any prior startup error has been cleared.
 
-The `GetEventsSinks` gRPC endpoint returns all sink configs and exactly one status per configured sink, allowing operators to monitor sink health cluster-wide. Removing a sink deletes only its config: its per-name cursor and error status keys remain in `ZoneGlobal`, and the read view omits them while no sink of that name is configured. A sink added again under the same name resumes from the retained cursor and reports the retained error status until a successful publication clears it; a successful start also clears a retained startup error. A configured sink with cursor zero and no error is pending delivery; an error takes precedence over that pending state. A nonzero cursor with no error indicates log-processing progress without a recorded failure. It does not establish external delivery: internal or filtered logs can advance the cursor without a `Publish` call.
+The `GetEventsSinks` gRPC endpoint returns all sink configs and exactly one status per configured sink, allowing operators to monitor sink health cluster-wide. Removing a sink deletes only its config: its per-name cursor and error status keys remain in `BucketZoneSettings`, and the read view omits them while no sink of that name is configured. A sink added again under the same name resumes from the retained cursor and reports the retained error status until a successful publication clears it; a successful start also clears a retained startup error. A configured sink with cursor zero and no error is pending delivery; an error takes precedence over that pending state. A nonzero cursor with no error indicates audit scan progress without a recorded failure. A filtered-only scan can advance the cursor without a `Publish` call.
 
 ```protobuf
 message SinkStatus {
   string sink_name = 1;
-  fixed64 cursor = 2;        // Last processed log sequence
+  fixed64 cursor = 2;        // Last processed audit sequence
   SinkError error = 3;       // Most recent error (nil = healthy)
 }
 
@@ -242,11 +138,11 @@ classification; callers publish `Error()`, not an unwrapped raw cause.
 
 To minimize latency, the FSM notifies the `EventEmitter` via a Go channel after applying entries. The emitter:
 
-1. Receives notification that new logs are available
-2. Reads logs from PebbleDB starting at `cursor + 1`
-3. Converts each log to an event
-4. Publishes to the sink
-5. Advances the cursor
+1. Receives notification that committed audit history has advanced
+2. Scans audit entries after the sink cursor and loads their committed logs
+3. Selects complete proposals and builds the corresponding audit envelopes
+4. Publishes selected envelopes to the sink
+5. Advances the cursor to the last scanned audit sequence after successful publication or a filtered-only scan
 
 If no notification arrives (e.g., after restart), the emitter polls at a configurable interval as fallback.
 
@@ -263,55 +159,17 @@ This is managed via the existing `SoftState` leader detection in the Raft node, 
 
 ### Emitter Delivery Flow
 
-```mermaid
-sequenceDiagram
-    participant FSM as FSM (Leader)
-    participant Mgr as Manager
-    participant E as Emitter
-    participant Sink as External Sink
-    participant Raft as Raft
-
-    Note over Mgr: On leadership change
-    Mgr->>Mgr: reconcile() — start/stop emitters<br/>based on Raft-replicated sink configs
-
-    FSM->>Mgr: NotifyLogsCommitted(lastSeq)
-    Mgr->>E: signal (non-blocking)
-
-    E->>E: ReadLogsSince(cursor)
-    E->>E: Filter by event types, batch by size
-    E->>Sink: Publish(events)
-
-    alt Success
-        E->>Raft: proposeSinkUpdate(cursor, clearError)
-        Raft->>FSM: Persist cursor at {0x06, 0x08}
-    else Failure
-        E->>Raft: reportError(message, timestamp)
-        Raft->>FSM: Persist error at {0x06, 0x0A}
-        E->>E: Retry with backoff
-    end
-```
-
-The Manager reconciles emitter lifecycles on leadership changes and config updates. Each emitter independently tails the log, publishes to its sink, and advances its cursor via Raft. Failed publishes are recorded as sink errors in Pebble (visible via `GetEventsSinks`), and the emitter retries with exponential backoff.
-
-If a sink cannot be constructed or its emitter cannot read its persisted cursor
-at startup, the leader keeps the Raft-replicated configuration unchanged, reports
-the startup error via Raft, and retries startup after a bounded delay.
-Constructor failures therefore recover
-without another configuration write or leadership transition when an external
-dependency becomes available. Retry wake-ups are deduplicated per sink and are
-canceled with the Manager lifecycle; followers never start a sink. Constructors
-must release resources acquired by a failed attempt because the Manager may
-retry them repeatedly.
-
-Leadership callbacks do not own reconciliation goroutines. Bootstrap records
-each transition inline, preserving Raft observer order, while the Manager's
-existing loop owns the slow Pebble scan and worker mutations. A monotonically
-increasing generation fences a scan or startup that was superseded before it
-could retain a sink. The Manager records which generation owns the active
-emitter set, so a complete leadership loss and regain recycles it even when the
-buffered notification coalesces both transitions. `Stop` closes the leadership
-gate before draining the loop so a late transition cannot recreate emitters
-during Fx teardown.
+The emitter opens a primary snapshot and scans a bounded batch of complete
+audit records after its durable cursor. It verifies the sequence and effects,
+selects whole propositions, and loads their audit items before serialization.
+It releases the snapshot before network publication. When the sink acknowledges
+the batch, the emitter proposes one Raft update for the last scanned audit
+sequence and clears the delivery error. Filtered entries advance only with the
+successful batch, or in a filtered-only batch. A failed scan or publish retains
+the preceding acknowledged position. A partial external delivery can cause
+redelivery of the entire attempted batch. A destination must accept the full encoded size of an audit envelope.
+An oversized entry leaves the cursor before it and blocks later delivery on
+that sink until its destination can accept the envelope.
 
 ### Sink initialization and cancellation
 
@@ -353,7 +211,7 @@ type Sink interface {
     // Publish sends events to the external system.
     // Returns an error if any event could not be delivered.
     // Events are provided in sequence order.
-    Publish(ctx context.Context, events []*eventspb.Event) error
+    Publish(ctx context.Context, events []*eventspb.AuditEvent) error
 
     // Close releases resources held by the sink.
     Close() error
@@ -364,23 +222,67 @@ type Sink interface {
 
 The emitter batches events for efficiency:
 
-- **Max batch size**: Configurable (default: 64 events)
+- **Max batch size**: Configurable (default: 64 audit entries)
 - **Max batch delay**: Configurable (default: 10ms)
-- **Flush triggers**: Batch full, delay expired, or shutdown signal
+- **Flush triggers**: Batch size reached or the current audit scan ends; `BatchDelay` controls fallback polling between scans
 
-The cursor is advanced only after the entire batch is successfully published to the sink.
+A batch that selects envelopes advances the cursor after the sink acknowledges all of them.
 
 ### Sink Implementations
 
 | Sink | Config Value | Description |
 |---|---|---|
 | **NATS JetStream** | `nats` | Publishes to NATS JetStream for durable consumption. Requires `url` and `topic`. |
-| **ClickHouse** | `clickhouse` | Inserts events into a ClickHouse table for analytics. Requires `dsn`. Optional `table` (default: `ledger_events`). Uses experimental JSON type with Variant support. Always uses ClickHouse-native JSON format (ignores `format` setting). Table uses `ReplacingMergeTree` keyed on `(ledger, log_sequence)`: because delivery is at-least-once, a redelivered batch produces byte-identical duplicate rows that this engine collapses on background merges. Dedup is eventual, so exact queries must use `FINAL` or `GROUP BY`. |
-| **Kafka** | `kafka` | Publishes to Apache Kafka topics. Requires `brokers` and `topic`. Optional TLS and SASL authentication (PLAIN, SCRAM-SHA-256, SCRAM-SHA-512). `Publish` waits for every message in the batch to be acknowledged before the cursor advances. The producer uses `acks=all`, so the partition leader acknowledges a record only once every replica currently in the in-sync replica set (ISR) has it, and the idempotent producer with one in-flight request per broker so internal retries neither duplicate nor reorder records within a partition. Messages are keyed by ledger name. Brokers must run Kafka 2.1 or later: the producer pins protocol version 2.1, and the sink is tested against Kafka 3.6; where broker ACLs are enforced, clusters before Kafka 2.8 also require the `IdempotentWrite` cluster permission for the sink principal. The producer settings alone do not make an acknowledged record survive a leader failover: `min.insync.replicas` is the minimum ISR size the broker requires to accept an `acks=all` write, not the number of acknowledgements, and with its default of 1 the ISR can shrink to the leader alone, which then acknowledges records no other replica holds. For acknowledged records to survive the loss of a broker, give the topic a replication factor of at least 3, set `min.insync.replicas` to at least 2 (writes then fail rather than succeed on a single replica), and keep `unclean.leader.election.enable=false` (the default) so an out-of-sync replica cannot become leader. |
+| **ClickHouse** | `clickhouse` | Inserts events into a ClickHouse table for analytics. Requires `dsn`. Optional `table` (default: `ledger_audit_events`). Stores exact audit-envelope JSON as text. `ReplacingMergeTree` groups rows by audit sequence; deduplication is eventual, so exact queries use `FINAL` or `GROUP BY`. |
+| **Kafka** | `kafka` | Publishes to Apache Kafka topics. Requires `brokers` and `topic`. Optional TLS and SASL authentication (PLAIN, SCRAM-SHA-256, SCRAM-SHA-512). `Publish` waits for every message in the batch to be acknowledged before the cursor advances. The producer uses `acks=all`, so the partition leader acknowledges a record only once every replica currently in the in-sync replica set (ISR) has it, and the idempotent producer with one in-flight request per broker so internal retries neither duplicate nor reorder records within a partition. Messages use the constant key `ledger`. Brokers must run Kafka 2.1 or later: the producer pins protocol version 2.1, and the sink is tested against Kafka 3.6; where broker ACLs are enforced, clusters before Kafka 2.8 also require the `IdempotentWrite` cluster permission for the sink principal. The producer settings alone do not make an acknowledged record survive a leader failover: `min.insync.replicas` is the minimum ISR size the broker requires to accept an `acks=all` write, not the number of acknowledgements, and with its default of 1 the ISR can shrink to the leader alone, which then acknowledges records no other replica holds. For acknowledged records to survive the loss of a broker, give the topic a replication factor of at least 3, set `min.insync.replicas` to at least 2 (writes then fail rather than succeed on a single replica), and keep `unclean.leader.election.enable=false` (the default) so an out-of-sync replica cannot become leader. |
 | **HTTP Webhooks** | `http` | Sends individual HTTP POST requests per event. Requires `endpoint` URL. Optional `secret` for HMAC-SHA256 request signing (`X-Webhook-Signature` header). |
 | **Databricks** | `databricks` | Inserts events into a Databricks SQL Warehouse table via Unity Catalog. Requires `server_hostname`, `http_path`, `catalog`, `schema`, `table`, and exactly one auth method (`token` for a Personal Access Token, or `oauth_m2m` with `client_id`/`client_secret` for OAuth M2M / service principal). |
 
 New sink types can be added by implementing the `Sink` interface and adding a variant to `SinkConfig.oneof type`.
+
+### Kafka message size
+
+Ledger sends one Kafka record per selected audit entry, including every log
+in that entry. Set `kafka.maxMessageBytes` on the sink configuration or
+`--kafka-max-message-bytes` in ledgerctl. The unit is bytes. Omit the setting
+or use `0` for Sarama's 1 MiB default (1,048,576 bytes). An explicit value
+must be below Sarama's 100 MiB request limit. Ledger reports an invalid size
+as a sink startup error.
+
+Size the producer for the largest complete envelope after JSON or Protobuf
+encoding. Allow room for the key, headers, and record overhead. Set the topic's
+`max.message.bytes` above the producer limit to allow for Kafka record-batch
+overhead. The broker's `message.max.bytes` supplies the default for topics
+without an override. Check any managed-service cap and the broker's
+`socket.request.max.bytes`, which applies to the whole request.
+
+For example, set a 4 MiB producer limit and a 5 MiB limit on an existing topic.
+
+```bash
+kafka-configs.sh --bootstrap-server kafka:9092 --alter \
+  --entity-type topics --entity-name ledger-events \
+  --add-config max.message.bytes=5242880
+
+ledgerctl events add-sink --name streaming --kafka-brokers kafka:9092 \
+  --kafka-topic ledger-events --kafka-max-message-bytes 4194304
+```
+
+Review replica fetch settings (`replica.fetch.max.bytes`,
+`replica.fetch.response.max.bytes`) and consumer fetch settings
+(`max.partition.fetch.bytes`, `fetch.max.bytes`) for the larger batches.
+These are fetch sizing controls. Kafka can exceed them for the first
+record batch to allow progress. Verify delivery and consumption with a
+representative large audit event.
+See the Apache Kafka [topic](https://kafka.apache.org/37/configuration/topic-level-configs/),
+[broker](https://kafka.apache.org/37/configuration/broker-configs/), and
+[consumer](https://kafka.apache.org/37/configuration/consumer-configs/) settings.
+
+When either side rejects a record, the sink keeps its previous cursor and
+retries. Later entries remain pending until publication succeeds.
+To change the producer limit on an existing sink, remove its configuration and
+add it again with the same name and destination, preserving the other settings
+and controller ownership if applicable. Ledger retains the cursor by sink name,
+so delivery resumes after the last persisted audit sequence for that sink.
 
 ### HTTP acknowledgement and redirects
 
@@ -405,71 +307,17 @@ of the whole batch advances that cursor and clears the prior error.
 
 ### Topic/Subject Mapping
 
-Events are published to a configurable topic/subject per sink type:
+NATS uses `{topic}.audit`. Kafka uses the configured topic, a stable producer
+key `ledger`, and the `event_version` header. HTTP publishes to its configured
+URL. The analytical sinks insert one row per envelope with an exact
+`audit_sequence`, the audited date, and the complete JSON in `data`. Store a
+bucket's stream in its own table. ClickHouse deduplicates by audit sequence using
+`ReplacingMergeTree`; use `FINAL` when a query requires immediate deduplication.
 
-- **NATS**: Configurable via `topic` field in `NatsSinkConfig`.
-- **Kafka**: Configurable via `topic` field in `KafkaSinkConfig`.
-- **HTTP**: Events are sent to the configured `endpoint` URL.
-- **ClickHouse**: Events are inserted into the configured `table`.
-- **Databricks**: Events are inserted into the configured `catalog.schema.table`.
+### NATS audit routing
 
-Databricks stores `log_sequence` as `DECIMAL(20,0)`, an exact numeric type that
-holds the full admitted global-log sequence range (`0` through `MaxUint64-1`).
-The sink binds the unsigned sequence as base-10 text and explicitly casts it to
-`DECIMAL(20,0)` in the `INSERT`; binding a high-bit `uint64` directly is rejected
-by `database/sql` before the warehouse sees it. Query it as a decimal value,
-for example `SELECT log_sequence FROM catalog.schema.table ORDER BY log_sequence`.
-Consumers using a signed 64-bit client type must scan or stringify the decimal
-instead of converting it to `BIGINT` or floating point.
-
-`CREATE TABLE IF NOT EXISTS` does not alter an existing Databricks sink table.
-Before upgrading a sink whose `log_sequence` column is `BIGINT`, widen that
-column to `DECIMAL(20,0)` while preserving its rows; see the upgrade procedure
-in [the CLI guide](../../../../ops/cli.md#databricks-sequence-column-upgrade).
-The sink continues to deliver at least once and advances its cursor only after
-a successful insert, so an incompatible table retains the cursor and retries.
-
-### NATS ledger-name routing
-
-Every admitted ledger name must route without blocking later selected events.
-NATS subjects use `{topic}.{ledgerToken}.{lowercaseEventType}`. The ledger token
-replaces every `.` with `%2E` (and every literal `%` with `%25` before escaping
-points). An empty event ledger uses `_system`; the exact ledger names `_`
-and `_system` are rejected at admission. Other admitted characters (`a-z`, `A-Z`, `0-9`,
-`_`, `:`, `-`) are preserved. Decode percent escapes once to recover a non-system
-ledger name. The event payload always retains the original name.
-
-| Event ledger | Subject with topic `events` and type `CREATED_LEDGER` |
-| --- | --- |
-| `orders` | `events.orders.created_ledger` |
-| `a..b` | `events.a%2E%2Eb.created_ledger` |
-| `.orders` | `events.%2Eorders.created_ledger` |
-| `orders.` | `events.orders%2E.created_ledger` |
-| `a.b` | `events.a%2Eb.created_ledger` |
-| `_systemx` | `events._systemx.created_ledger` |
-| empty | `events._system.created_ledger` |
-
-This representation is injective over admitted names and the empty sentinel:
-percent is not an admitted name character, every dot becomes an escape within
-one nonempty token, and the sentinel is disjoint from real names. Escaping
-percent explicitly also prevents escape collisions if such a value reaches the
-transport. Raw interpolation was rejected because leading, trailing and repeated
-dots create empty tokens and block JetStream acknowledgement even with a stream
-capturing `events.>`. Banning dotted names would unnecessarily limit every
-transport; encoding every name with base64 would change ordinary-name routing.
-
-Consumers, stream filters and subject permissions must use the encoded token for
-dotted names. Existing filters using dotted names
-as a hierarchy must be updated: `events.a.*.created_ledger` does not select the
-ledger `a.b`; use `events.a%2Eb.created_ledger`. `events.*.created_ledger` now
-matches exactly one ledger token, and `events.>` continues to capture all events.
-This routing contract was set before `v3.0.0-rc.1`; no old-subject dual publication or
-fallback is provided. The configured topic remains the operator's subject prefix.
-
-Publication still waits for each JetStream acknowledgement. On failure, the
-emitter retains the pending batch's cursor, reports the error and retries;
-other named sinks advance independently. This change does not alter persisted
-state, audit payloads, FSM application or checkpoint restore behavior.
+Publish audit envelopes to `{topic}.audit`. A proposal can include multiple
+ledgers. Configure stream filters and publish permissions for that audit subject.
 
 ## Configuration
 
@@ -495,7 +343,7 @@ message SinkConfig {
     DatabricksSinkConfig databricks = 6; // Databricks SQL Warehouse sink
   }
   string format = 7;                     // "json" or "protobuf" (default: "json")
-  int32 batch_size = 8;                  // Max events per batch (default: 64)
+  int32 batch_size = 8;                  // Max audit entries per scan (default: 64)
   int64 batch_delay_ms = 9;              // Max delay before flush in ms (default: 10)
   repeated EventType event_types = 10;   // Empty = all events (default)
   string controller_id = 11;             // Opaque EventSink CR UID; empty for manual sinks
@@ -508,7 +356,7 @@ message NatsSinkConfig {
 
 message ClickHouseSinkConfig {
   string dsn = 1;                // e.g. "clickhouse://user:pass@host:9000/db"
-  string table = 2;              // Table name (default: "ledger_events")
+  string table = 2;              // Table name (default: "ledger_audit_events")
 }
 
 message KafkaSinkConfig {
@@ -518,6 +366,7 @@ message KafkaSinkConfig {
   string sasl_mechanism = 4;     // SASL mechanism: "", "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512"
   string sasl_username = 5;
   string sasl_password = 6;
+  uint32 max_message_bytes = 7; // Producer record limit in bytes (0 uses 1 MiB)
 }
 
 message HttpSinkConfig {
@@ -530,10 +379,10 @@ message DatabricksSinkConfig {
   string http_path = 2;          // SQL Warehouse HTTP path (e.g. "/sql/1.0/warehouses/abc123")
   string catalog = 4;            // Unity Catalog name (e.g. "main")
   string schema = 5;             // Schema name (e.g. "default")
-  string table = 6;              // Table name (default: "ledger_events")
+  string table = 6;              // Table name (default: "ledger_audit_events")
   int32 port = 7;                // Port number (default: 443)
   oneof auth {                   // Exactly one auth method must be set
-    string token = 3;                  // Personal Access Token (PAT)
+    string token = 7;                  // Personal Access Token (PAT)
     DatabricksOAuthM2M oauth_m2m = 8;  // OAuth M2M / service principal
   }
 }
@@ -544,7 +393,7 @@ message DatabricksOAuthM2M {
 }
 ```
 
-Each `SinkConfig` carries its own `format`, `batch_size`, `batch_delay_ms`, and `event_types` — there is no global events config. `controller_id` stores the opaque identity of the EventSink CR that created the sink; manually added sinks leave it empty. The Manager creates **one Emitter per named sink**, each with its own cursor (`[0x06][0x08][name]`) and status (`[0x06][0x0A][name]`). Sinks progress independently — a failing sink does not block others. New sink types can be added as additional variants in the `SinkConfig.oneof type`.
+Each `SinkConfig` carries its own `format`, `batch_size`, `batch_delay_ms`, and `event_types` — there is no global events config. `controller_id` stores the opaque identity of the EventSink CR that created the sink; manually added sinks leave it empty. The Manager creates **one Emitter per named sink**, each with its own cursor (`[0x09][bucketID BE8][0x06][0x06][name]`) and status (`[0x09][bucketID BE8][0x06][0x08][name]`). Sinks progress independently — a failing sink does not block others. New sink types can be added as additional variants in the `SinkConfig.oneof type`.
 
 #### Adding and Removing Sinks
 
@@ -626,14 +475,13 @@ When Ledger lists an owned configuration without a corresponding sink status,
 establish delivery health.
 
 NATS JetStream provisioning remains external to Ledger. A stream must already
-capture `<topic>.>` (Ledger publishes to
-`<topic>.<ledger>.<event-type-lowercase>`), and any Kubernetes NetworkPolicy must permit
+capture `<topic>.audit`, and any Kubernetes NetworkPolicy must permit
 egress from Ledger pods to the NATS service. Additional sink types can extend
 the CRD without changing the runtime ownership model.
 
 #### Config Persistence
 
-Each sink config is stored in PebbleDB under key `[0x01][0x08][canonical_key]` (`ZoneAttributes` + `SubAttrSinkConfig`) and replicated via Raft. Sink configs follow the same **admission preload** pattern as other attributes (volumes, ledgers, etc.): they are cached in the dual-generation `AttributeCache` and preloaded from PebbleDB on demand by the admission layer when not guaranteed in cache. This avoids PebbleDB reads on the FSM hot path. On cache generation rotation, evicted sink configs are re-preloaded when next needed.
+Each sink config is stored in PebbleDB under key `[0x09][bucketID BE8][0x01][0x08][canonical_key]` (`BucketZoneAttributes` + `SubAttrSinkConfig`) and replicated via Raft. Sink configs follow the same **admission preload** pattern as other attributes (volumes, ledgers, etc.): they are cached in the dual-generation `AttributeCache` and preloaded from PebbleDB on demand by the admission layer when not guaranteed in cache. This avoids PebbleDB reads on the FSM hot path. On cache generation rotation, evicted sink configs are re-preloaded when next needed.
 
 The `Manager` component watches for config changes via a channel from the FSM and reconciles the emitters/sinks accordingly.
 
@@ -641,54 +489,23 @@ The `Manager` component watches for config changes via a channel from the FSM an
 
 ```
 Client → gRPC Apply(AddEventsSinkRequest) → Admission → Raft consensus
-  → FSM Apply → WriteSet.Merge() → PebbleDB ([0x01][0x08][canonical_key])
+  → FSM Apply → WriteSet.Merge() → PebbleDB ([0x09][bucketID BE8][0x01][0x08][canonical_key])
   → config change signal → Manager.reconcile()
   → Start/Stop Emitter + Sink
 
 Client → gRPC Apply(RemoveEventsSinkRequest) → Admission → Raft consensus
-  → FSM Apply → WriteSet.Merge() → PebbleDB (delete [0x01][0x08][canonical_key])
+  → FSM Apply → WriteSet.Merge() → PebbleDB (delete [0x09][bucketID BE8][0x01][0x08][canonical_key])
   → config change signal → Manager.reconcile()
   → Tear down Emitter + Sink
 ```
 
 ## At-Least-Once Guarantee
 
-### How It Works
-
-```
-                     Committed Log (PebbleDB)
-                     ┌─────────────────────────────────────┐
-                     │ seq=1 │ seq=2 │ seq=3 │ seq=4 │ ... │
-                     └───────────────┬─────────────────────┘
-                                     │
-            Cursor (persisted) ──►   │ seq=2
-                                     │
-                           ┌─────────┴─────────┐
-                           │  EventEmitter      │
-                           │  reads seq=3,4,... │
-                           │  publishes batch   │
-                           │  advances cursor   │
-                           └─────────┬──────────┘
-                                     │
-                                     ▼
-                              Sink (NATS/Kafka/HTTP/ClickHouse/Databricks)
-```
-
-1. **Normal operation**: Emitter tails the log, publishes events, advances cursor via Raft.
-2. **Crash before cursor advance**: On restart, emitter replays from old cursor → at most one batch re-delivered (at-least-once).
-3. **Leader change**: New leader reads the Raft-replicated cursor and resumes from where the old leader left off, avoiding re-emission of the entire history.
-
-### Consumer Deduplication
-
-Consumers should use the `sequence` field for idempotent processing:
-
-```
-if event.sequence <= lastProcessedSequence {
-    skip  // Already processed
-}
-```
-
-The global sequence is monotonically increasing and unique, making it a natural deduplication key.
+The emitter persists the per-sink audit cursor through Raft after the remote sink
+acknowledges the envelopes. A crash or leadership change between external
+delivery and cursor commit can redeliver the batch. Consumers should deduplicate
+on the stream identity and `audit.sequence`. On leadership takeover, the new
+emitter resumes from the stored audit sequence.
 
 ## Integration Points
 
@@ -708,7 +525,7 @@ if eventsConfigChanged {
 }
 ```
 
-The FSM emits to a single `Notifier` interface; the bootstrap layer wires a `signal.FanOut` that dispatches to three independent `*signal.Notifications` instances: `events`, `mirror`, and `index`. The `signal.Notifications` struct is created independently (no dependency on Node or Manager) to break the fx circular dependency between the Node (which contains the FSM) and the Manager (which needs the Node as a Proposer).
+The FSM emits to a single `Notifier` interface; the bootstrap layer wires a `signal.FanOut` that dispatches to four independent `*signal.Notifications` instances: `events`, `mirror`, `index`, and `usage`. The `signal.Notifications` struct is created independently (no dependency on Node or Manager) to break the fx circular dependency between the Node (which contains the FSM) and the Manager (which needs the Node as a Proposer).
 
 ### fx Integration
 
@@ -725,14 +542,14 @@ fx.Invoke(func(lc fx.Lifecycle, manager *events.Manager) {
 })
 ```
 
-Named fx tags (`name:"events"` / `name:"mirror"` / `name:"index"`) disambiguate the three `*signal.Notifications` instances without requiring wrapper types. The Manager only activates emitters when the node becomes leader AND at least one sink is configured.
+Named fx tags (`name:"events"` / `name:"mirror"` / `name:"index"` / `name:"usage"`) disambiguate the four `*signal.Notifications` instances without requiring wrapper types. The Manager only activates emitters when the node becomes leader AND at least one sink is configured.
 
 ## Package Structure
 
 ```
 internal/application/events/
   manager.go                            # Manager: one emitter per named sink, lifecycle, smart reconcile
-  emitter.go                            # Emitter: tails log, converts, publishes, per-sink cursor
+  emitter.go                            # Emitter: scans audit entries, publishes envelopes, advances per-sink cursor
   sink.go                               # Sink interface definition
   sink_nats.go                          # NATS JetStream sink
   sink_clickhouse.go                    # ClickHouse analytics sink
@@ -745,7 +562,7 @@ internal/application/events/
   manager_test.go                       # Manager lifecycle and config change tests
   emitter_test.go                       # Emitter lifecycle tests
   emitter_integration_test.go           # Emitter integration tests with PebbleDB
-  event_test.go                         # LogToEvent + serialization tests
+  audit_delivery_test.go                # Whole-proposal selection and audit-envelope tests
   sink_nats_integration_test.go         # NATS sink integration tests
   sink_clickhouse_integration_test.go   # ClickHouse sink integration tests
   sink_kafka_integration_test.go        # Kafka sink integration tests
@@ -757,21 +574,16 @@ internal/proto/eventspb/                # Generated protobuf code
 
 ## Observability
 
-### Metrics
+### Status and logging
 
-| Metric | Type | Description |
-|---|---|---|
-| `ledger.events.emitted` | Counter | Total events emitted (by type) |
-| `ledger.events.errors` | Counter | Total emission errors (by sink) |
-| `ledger.events.lag` | Gauge | Sequence lag (head - cursor) |
-| `ledger.events.batch_size` | Histogram | Events per batch |
-| `ledger.events.latency` | Histogram | Time from log commit to event emission |
+`GetEventsSinks` returns each configured sink's replicated cursor and error.
+Compare each cursor with the latest audit sequence to assess scan lag. A
+filtered-only scan can advance the cursor without publishing an envelope.
+The current emitter does not register the formerly documented
+`ledger.events.*` counters or histograms.
 
-### Logging
-
-- `INFO`: Emitter started/stopped, cursor position on startup
-- `WARN`: Sink publish error (will retry)
-- `DEBUG`: Each batch published (sequence range, count)
+Emitter startup/shutdown and publish failures are logged. Successful batch
+publication is logged at trace level with the count and last sequence.
 
 ## Sequence Diagram: Normal Flow
 
@@ -790,20 +602,20 @@ sequenceDiagram
     API->>Admission: Admit()
     Admission->>Raft: Propose
     Raft->>FSM: Apply entry
-    FSM->>PebbleDB: Commit batch (log seq=42)
+    FSM->>PebbleDB: Commit batch (audit seq=42)
     FSM->>Emitter: notify (channel)
     FSM-->>Admission: Future resolves (log)
     Admission-->>API: Log
     API-->>Client: Response
 
     Note over Emitter: Async, non-blocking
-    Emitter->>PebbleDB: Read logs since cursor (seq=41)
+    Emitter->>PebbleDB: Read audit entries after cursor (seq=41)
     PebbleDB-->>Emitter: [Log seq=42]
-    Emitter->>Emitter: Convert to Event
-    Emitter->>Sink: Publish([Event seq=42])
+    Emitter->>Emitter: Project audit entry and its logs
+    Emitter->>Sink: Publish([AuditEvent seq=42])
     Sink-->>Emitter: ACK
     Emitter->>Raft: Propose EventsSinkUpdate(cursor=42, clear_error)
-    Raft->>FSM: Apply → PebbleDB [0x06][0x08][sink_name] = 42
+    Raft->>FSM: Apply → PebbleDB [0x09][bucketID BE8][0x06][0x06][sink_name] = 42
 ```
 
 ## Sequence Diagram: Crash Recovery
@@ -818,14 +630,14 @@ sequenceDiagram
     Emitter->>PebbleDB: Read cursor
     PebbleDB-->>Emitter: cursor = seq=40
 
-    Emitter->>PebbleDB: Read logs since seq=40
+    Emitter->>PebbleDB: Read audit entries after seq=40
     PebbleDB-->>Emitter: [Log seq=41, seq=42, seq=43]
 
     Note over Emitter: Re-emit (at-least-once)
-    Emitter->>Sink: Publish([Event seq=41, 42, 43])
+    Emitter->>Sink: Publish([AuditEvent seq=41, 42, 43])
     Sink-->>Emitter: ACK
     Emitter->>Raft: Propose EventsSinkUpdate(cursor=43, clear_error)
-    Raft->>FSM: Apply → PebbleDB [0x06][0x08][sink_name] = 43
+    Raft->>FSM: Apply → PebbleDB [0x09][bucketID BE8][0x06][0x06][sink_name] = 43
 
     Note over Emitter: Switch to live tailing mode
 ```
@@ -833,71 +645,23 @@ sequenceDiagram
 ## Future Considerations
 
 - **Exactly-once semantics**: Could be achieved with transactional sinks (e.g., Kafka transactions) combined with the sequence-based deduplication.
-- **Event filtering**: Allow consumers to subscribe to specific event types or ledgers.
+- **Ledger-level filtering**: Per-sink event-type filtering already exists; ledger selection would need a separate contract.
 - **Event replay API**: A gRPC endpoint to replay events from a given sequence (useful for bootstrapping new consumers).
 - **Backpressure**: If the sink is slow, the emitter should apply backpressure (bounded buffer) rather than consuming unbounded memory.
 
 ### HTTP Webhook Details
 
-The HTTP sink sends each event as an individual HTTP POST request with the following headers:
+A request contains one audit envelope. In addition to its content type, the
+request carries `X-Event-Version` and `X-Audit-Sequence`. A configured HMAC
+signs the exact outgoing request body in `X-Webhook-Signature`.
 
-| Header | Description |
-|---|---|
-| `Content-Type` | `application/json` or `application/protobuf` depending on format setting |
-| `X-Event-Type` | Event type (e.g. `committed_transaction`) |
-| `X-Ledger` | Ledger name |
-| `X-Log-Sequence` | Global log sequence number |
-| `X-Webhook-Signature` | `sha256=<hex>` HMAC-SHA256 signature (only when `secret` is configured) |
+### Analytical sink details
 
-### ClickHouse Sink Details
-
-The ClickHouse sink auto-creates the target table using the experimental JSON type with Variant support (ClickHouse 24.x-25.x compatibility). The `format` setting is ignored — events are always inserted as ClickHouse-native JSON for optimal query performance.
-
-Committed transactions preserve account metadata as account address → metadata
-key → string value. The typed JSON hint is
-`accountMetadata Map(String, Map(String, String))`, so queries such as
-`data.accountMetadata['users:001']['name']` return the metadata value directly.
-This matches the shared analytical projection; encoding each account's map as
-a JSON string would lose its queryable structure. Ordinary transaction metadata
-and metadata-update events retain their separate `Map(String, String)` fields.
-
-Live native inserts quote only `transaction.postings[].amount` and
-`revertTransaction.postings[].amount` as decimal strings. On ClickHouse
-24.10.2.80 with simdjson enabled, unquoted amounts above UInt64 are rejected
-while parsing the JSON document, before the UInt256 hint is applied. Quoting
-preserves the full supported amount range in numeric UInt256 subcolumns; the
-shared analytical projection and Databricks amounts remain JSON numbers.
-Both sinks build the same typed projection. ClickHouse serializes it once with
-a call-scoped `encoding/json/v2` marshaler for `*big.Int`, which occurs only in
-posting amounts; v1 compatibility options preserve the other JSON fields.
-Databricks keeps its ordinary numeric encoding. This preserves unrelated
-numeric values, metadata and the source event, with work proportional to event
-size and no cross-event state or additional network calls.
-
-A rejected `Send` returns before cursor advancement. After repairing delivery,
-keep the same sink name and retained cursor so pending events can resume;
-successful publication clears the error with the cursor update. No Ledger data
-migration, protocol revision change or customer table alteration is required
-for this transport fix. The destination must already declare UInt256 amount
-hints. This does not repair previously stored external rows.
-
-Existing tables are unchanged by `CREATE TABLE IF NOT EXISTS`. Tables created
-with the former flat account-metadata hint require the explicit, non-destructive
-[ClickHouse table migration](../../../../ops/clickhouse-account-metadata.md)
-before delivery resumes. The sink does not automatically alter customer-owned
-tables. The migration exports rows, converts metadata with the raw-token Go
-converter, and imports only after conversion succeeds. Typed UInt256 posting
-amounts travel as quoted decimal strings to bypass ClickHouse 24.x's generic
-JSON number parser, then recover their numeric types through the destination
-hints. No generic JSON extraction runs on the full event. This changes the
-external analytical schema only; Ledger persisted
-business data, audit history, Raft entries, and protocol revision are unchanged.
-
-NATS diagnostic credential extraction follows the driver's whitespace and
-implicit-scheme handling. ClickHouse diagnostics also register decoded
-`http_proxy` URLs, including malformed proxies whose parse errors are embedded
-as plain text by the driver. These adaptations happen before constructor errors
-can reach the manager.
+The default destination table is `ledger_audit_events`. ClickHouse stores the
+envelope in a String column and Databricks stores it in a STRING column. This
+retains the exact JSON representation, including posting amounts beyond UInt64.
+Databricks binds the audit sequence as decimal text and casts it to
+`DECIMAL(20,0)` to cover the full unsigned sequence range.
 
 ## Sink connection URL admission
 

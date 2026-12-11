@@ -12,9 +12,10 @@
 #                and retries transients forever. This exercises leadership
 #                changes / recovery -- a lost-committed-state or double-apply
 #                bug surfaces as a model finding. Each killed node stays down
-#                DEAD_TIME seconds with a low snapshot threshold, so it rejoins
-#                via a snapshot install (not log replay) -- exercising snapshot
-#                transfer + follower restore.
+#                DEAD_TIME seconds on average with a low snapshot threshold, so
+#                a long outage rejoins via a snapshot install -- exercising
+#                snapshot transfer + follower restore -- and a short one via
+#                log replay.
 #
 # A "finding" is a failed antithesis assertion (a hit Unreachable, or an
 # Always/Sometimes whose condition was false), no verified model outcome, a
@@ -33,7 +34,10 @@
 #   RESTART_INTERVAL  seconds to soak between restarts, N>1 only; 0 disables restarts (default: 15)
 #   RECOVER_TIMEOUT   seconds to wait for N-voter recovery after a restart, N>1 only (default: 90)
 #   RESTORE_INTERVAL  seconds between backup/restore cycles, --restore only (default: 45)
-#   DEAD_TIME             seconds a killed node stays down, N>1 only (default: 30)
+#   BLOOM_INTERVAL    seconds between Bloom policy changes, each a rolling restart onto a new
+#                     Bloom setting and policy revision; 0 disables them (default: 60)
+#   DEAD_TIME             mean seconds a killed node stays down, drawn uniformly from
+#                         [DEAD_TIME/3, 2*DEAD_TIME-DEAD_TIME/3], N>1 only (default: 15)
 #   COMPACTION_MARGIN     raft log entries between snapshots; low forces snapshot recovery (default: 200)
 #   MAINTENANCE_INTERVAL  background WAL snapshot + checkpoint cadence (default: 10s)
 #   MODEL_LEDGERS     logical ledgers (default: driver default)
@@ -95,19 +99,22 @@ fi
 
 RESTART_INTERVAL="${RESTART_INTERVAL:-15}"
 RECOVER_TIMEOUT="${RECOVER_TIMEOUT:-90}"
-# A killed node stays down DEAD_TIME seconds (N>1). Combined with a low
-# COMPACTION_MARGIN and a short MAINTENANCE_INTERVAL, the leader snapshots and
-# compacts its Raft log past the dead node's last index during the outage, so
-# the node must rejoin via a snapshot install -- exercising the snapshot fetcher
-# / follower restore path -- instead of plain log replay. COMPACTION_MARGIN 200
-# matches the Antithesis runs.
-DEAD_TIME="${DEAD_TIME:-30}"
+BLOOM_INTERVAL="${BLOOM_INTERVAL:-60}"
+# A killed node stays down DEAD_TIME seconds on average (N>1). Combined with a
+# low COMPACTION_MARGIN and a short MAINTENANCE_INTERVAL, the leader snapshots
+# and compacts its Raft log past the dead node's last index during a long
+# outage, so the node must rejoin via a snapshot install -- exercising the
+# snapshot fetcher / follower restore path; a short outage rejoins by log
+# replay. COMPACTION_MARGIN 200 matches the Antithesis runs.
+DEAD_TIME="${DEAD_TIME:-15}"
 COMPACTION_MARGIN="${COMPACTION_MARGIN:-200}"
 MAINTENANCE_INTERVAL="${MAINTENANCE_INTERVAL:-10s}"
 # WAL/data disk-usage guard (fraction). A blocked write is retried forever, so a
 # host above the guard wedges the whole run; the guard is a production concern,
 # not this runner's.
 HEALTH_THRESHOLD="${HEALTH_THRESHOLD:-0.95}"
+# Every node must share it before a backup with explicit S3 credentials starts.
+BACKUP_CREDENTIALS_KEY="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 CLUSTER_ID="model-test-cluster"
 # Fail-fast (on by default): stop the run the moment a finding appears instead
 # of running out the clock. Set to 0/off to run the full duration, or to a
@@ -147,6 +154,21 @@ RECOVERY_FAILED=0
 DRIVER_EXITED_EARLY=0
 RESTORE_CYCLES=0
 RESTORE_FAILED_CYCLES=0
+BLOOM_CYCLES=0
+BLOOM_FAILED_CYCLES=0
+
+# --- Bloom policy (every node's flags) --------------------------------------
+# The nodes start with the Antithesis cluster's filters. A Bloom request
+# changes one setting and bumps the revision, then restarts every node onto
+# them; the leader then commits the new policy and every node rebuilds.
+BLOOM_REQ="$WORKDIR/bloom.req"
+BLOOM_RESP="$WORKDIR/bloom.resp"
+POLICY_REVISION=1
+BLOOM_CATEGORIES="volumes metadata references transactions"
+BLOOM_KEYS_volumes=1000000 BLOOM_RATE_volumes=0.01
+BLOOM_KEYS_metadata=1000000 BLOOM_RATE_metadata=0.01
+BLOOM_KEYS_references=1000000 BLOOM_RATE_references=0.01
+BLOOM_KEYS_transactions=0 BLOOM_RATE_transactions=0.01
 
 # --- Restore cycle (single-node, --restore) -------------------------------
 RESTORE_REQ="$WORKDIR/restore.req"
@@ -216,16 +238,20 @@ stop_minio() { docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1; }
 do_one_restore() {
 	local srv="127.0.0.1:${GRPC_PORTS[0]}" out
 	out="$("$LEDGERCTL_BIN" store backup --insecure --server "$srv" \
-		"${S3_FLAGS[@]}" --json --timeout 120s 2>&1)" \
+		"${S3_FLAGS[@]}" --sync --json --timeout 120s 2>&1)" \
 		|| { log "restore: backup failed: $(printf '%s' "$out" | tail -1)"; return 1; }
 
 	# A successful checkpoint can reuse every existing object. Require a
 	# nonempty manifest, not a nonzero upload count.
 	if command -v jq >/dev/null 2>&1; then
 		local files
-		files="$(printf '%s' "$out" | jq -r '.totalFiles // 0' 2>/dev/null)"
-		if [ "${files:-0}" = 0 ]; then
-			log "restore: backup manifest has no checkpoint files; skipping"
+		if ! files="$(printf '%s' "$out" | jq -r '.totalFiles // 0' 2>/dev/null)" || [ -z "$files" ]; then
+			log "restore: backup output is unreadable: $(printf '%s' "$out" | tail -1)"
+			return 1
+		fi
+		if [ "$files" = 0 ]; then
+			CYCLE_FAILURE="invariant: completed checkpoint backup reported no files: $(printf '%s' "$out" | head -c 300 | tr '\n' ' ')"
+			log "restore: $CYCLE_FAILURE"
 			return 1
 		fi
 	fi
@@ -262,12 +288,54 @@ service_restore_request() {
 	mv "$RESTORE_REQ" "$RESTORE_REQ.claimed" 2>/dev/null || return 0
 	rm -f "$RESTORE_REQ.claimed"
 	log "restore: cycle requested"
+	CYCLE_FAILURE=err
 	if do_one_restore; then
 		RESTORE_CYCLES=$(( RESTORE_CYCLES + 1 ))
 		printf 'ok\n' >"$RESTORE_RESP"
 	else
 		RESTORE_FAILED_CYCLES=$(( RESTORE_FAILED_CYCLES + 1 ))
-		printf 'err\n' >"$RESTORE_RESP"
+		printf '%s\n' "$CYCLE_FAILURE" >"$RESTORE_RESP"
+	fi
+}
+
+# service_bloom_request handles one pending Bloom request, if any: it applies
+# the setting with the next policy revision and restarts every node onto it,
+# one at a time so a quorum stays up. Runs in the main shell for the same
+# reason as service_restore_request.
+service_bloom_request() {
+	[ "$BLOOM_INTERVAL" -gt 0 ] || return 0
+	mv "$BLOOM_REQ" "$BLOOM_REQ.claimed" 2>/dev/null || return 0
+	local kind category keys rate i log_offset ok=1
+	read -r kind category keys rate < "$BLOOM_REQ.claimed"
+	rm -f "$BLOOM_REQ.claimed" "$BLOOM_RESP"
+	case " $BLOOM_CATEGORIES " in *" $category "*) ;; *) kind="" ;; esac
+	if [ "$kind" != bloom ] || [ -z "$rate" ]; then
+		printf 'invariant: malformed bloom request\n' >"$BLOOM_RESP"
+		BLOOM_FAILED_CYCLES=$(( BLOOM_FAILED_CYCLES + 1 ))
+		return 0
+	fi
+	printf -v "BLOOM_KEYS_$category" '%s' "$keys"
+	printf -v "BLOOM_RATE_$category" '%s' "$rate"
+	POLICY_REVISION=$(( POLICY_REVISION + 1 ))
+	log "bloom: $category expectedKeys=$keys fpRate=$rate at revision $POLICY_REVISION; restarting every node"
+	for (( i = 0; i < NODES; i++ )); do
+		log_offset=$(wc -c < "${SERVER_LOGS[$i]}" 2>/dev/null || echo 0)
+		kill -9 "${SERVER_PIDS[$i]}" 2>/dev/null; wait "${SERVER_PIDS[$i]}" 2>/dev/null; SERVER_PIDS[$i]=""
+		start_node "$i" rejoin
+		if [ "$NODES" -gt 1 ]; then
+			{ wait_node_replicating "$i" "$RECOVER_TIMEOUT" && wait_healthy "$RECOVER_TIMEOUT"; } ||
+				{ ok=0; RECOVERY_FAILED=1; break; }
+		else
+			wait_leader 0 "$log_offset" || { ok=0; break; }
+		fi
+	done
+	if [ "$ok" = 1 ]; then
+		BLOOM_CYCLES=$(( BLOOM_CYCLES + 1 ))
+		printf 'ok %s\n' "$POLICY_REVISION" >"$BLOOM_RESP"
+	else
+		log "bloom: the cluster did not come back after the restart"
+		BLOOM_FAILED_CYCLES=$(( BLOOM_FAILED_CYCLES + 1 ))
+		printf 'err\n' >"$BLOOM_RESP"
 	fi
 }
 
@@ -285,13 +353,17 @@ fi
 # which serves peer discovery) | rejoin (restart from persisted state -- no
 # --bootstrap, no --join).
 start_node() {
-	local i="$1" mode="$2"
-	local flags=()
+	local i="$1" mode="$2" category keys rate
+	local flags=( --cluster-policy-revision "$POLICY_REVISION" )
 	case "$mode" in
 		bootstrap) flags+=( --bootstrap ) ;;
 		join)      flags+=( --join "127.0.0.1:${RAFT_PORTS[0]}" ) ;;
 		rejoin)    ;;
 	esac
+	for category in $BLOOM_CATEGORIES; do
+		keys="BLOOM_KEYS_$category"; rate="BLOOM_RATE_$category"
+		[ "${!keys}" -gt 0 ] && flags+=( --bloom-"$category"-expected-keys "${!keys}" --bloom-"$category"-fp-rate "${!rate}" )
+	done
 	"$SERVER_BIN" run \
 		--node-id "$(( i + 1 ))" \
 		--cluster-id "$CLUSTER_ID" \
@@ -306,6 +378,7 @@ start_node() {
 		--maintenance-interval "$MAINTENANCE_INTERVAL" \
 		--health-wal-threshold "$HEALTH_THRESHOLD" \
 		--health-data-threshold "$HEALTH_THRESHOLD" \
+		--backup-credentials-key "$BACKUP_CREDENTIALS_KEY" \
 		${flags[@]+"${flags[@]}"} \
 		>> "${SERVER_LOGS[$i]}" 2>&1 &
 	SERVER_PIDS[$i]=$!
@@ -362,6 +435,23 @@ wait_healthy() {
 	while [ "$(date +%s)" -lt "$deadline" ]; do
 		read -r leader voters < <(cluster_health)
 		if [ "${leader:-0}" != "0" ] && [ "${voters:-0}" -eq "$NODES" ]; then return 0; fi
+		sleep 1
+	done
+	return 1
+}
+
+# Wait until node $1 serves requests and the leader replicates to it in
+# steady state, bounded by $2 seconds. A killed node stays a voter, so
+# wait_healthy alone can pass before its replacement has rejoined.
+wait_node_replicating() {
+	local i="$1" timeout="${2:-$RECOVER_TIMEOUT}" deadline out
+	deadline=$(( $(date +%s) + timeout ))
+	while [ "$(date +%s)" -lt "$deadline" ]; do
+		out="$("$LEDGERCTL_BIN" cluster status --insecure \
+			--server "127.0.0.1:${GRPC_PORTS[$i]}" --json --timeout 3s 2>/dev/null)" &&
+			printf '%s' "$out" | jq -e --argjson id "$(( i + 1 ))" \
+				'.nodes[]? | select(.id == $id) | .progress | .state == "Replicate" and .recentActive' \
+				>/dev/null 2>&1 && return 0
 		sleep 1
 	done
 	return 1
@@ -536,6 +626,10 @@ RESTORE_REQ_ENV="" RESTORE_RESP_ENV="" RESTORE_INTERVAL_ENV=""
 if [ "$RESTORE" = 1 ]; then
 	RESTORE_REQ_ENV="$RESTORE_REQ"; RESTORE_RESP_ENV="$RESTORE_RESP"; RESTORE_INTERVAL_ENV="$RESTORE_INTERVAL"
 fi
+BLOOM_REQ_ENV="" BLOOM_RESP_ENV="" BLOOM_INTERVAL_ENV=""
+if [ "$BLOOM_INTERVAL" -gt 0 ]; then
+	BLOOM_REQ_ENV="$BLOOM_REQ"; BLOOM_RESP_ENV="$BLOOM_RESP"; BLOOM_INTERVAL_ENV="$BLOOM_INTERVAL"
+fi
 # The supervisor records termination while the main shell may be blocked in a
 # restart/recovery cycle beyond the requested duration. Keep the real child PID
 # for cleanup; the FIFO makes this handoff blocking rather than a polling race.
@@ -559,6 +653,9 @@ exec 5<> "$driver_pid_pipe" || exit 2
 	MODEL_RESTORE_REQ="$RESTORE_REQ_ENV" \
 	MODEL_RESTORE_RESP="$RESTORE_RESP_ENV" \
 	MODEL_RESTORE_INTERVAL="$RESTORE_INTERVAL_ENV" \
+	MODEL_BLOOM_REQ="$BLOOM_REQ_ENV" \
+	MODEL_BLOOM_RESP="$BLOOM_RESP_ENV" \
+	MODEL_BLOOM_INTERVAL="$BLOOM_INTERVAL_ENV" \
 		"$DRIVER_BIN" 5>&- > "$DRIVER_LOG" 2>&1 &
 	child=$!
 	printf '%s\n' "$child" >&5
@@ -595,11 +692,13 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 		kill -9 "${SERVER_PIDS[$i]}" 2>/dev/null
 		wait "${SERVER_PIDS[$i]}" 2>/dev/null
 		SERVER_PIDS[$i]=""
-		# Stay down long enough for the leader to compact its log past this
-		# node's last index (the driver keeps writing on the surviving quorum),
-		# forcing a snapshot install on rejoin rather than log replay.
-		log "cycle $cycle: node $(( i + 1 )) down for ${DEAD_TIME}s"
-		sleep "$DEAD_TIME"
+		# A long outage lets the leader compact its log past this node's last
+		# index (the driver keeps writing on the surviving quorum), forcing a
+		# snapshot install on rejoin; a short one rejoins by log replay.
+		dead_min=$(( DEAD_TIME / 3 ))
+		dead_for=$(( dead_min + RANDOM % (2 * (DEAD_TIME - dead_min) + 1) ))
+		log "cycle $cycle: node $(( i + 1 )) down for ${dead_for}s"
+		sleep "$dead_for"
 		log "cycle $cycle: restarting node $(( i + 1 ))"
 		start_node "$i" rejoin
 		if wait_healthy "$RECOVER_TIMEOUT"; then
@@ -615,6 +714,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 	fi
 
 	service_restore_request
+	service_bloom_request
 	sleep 1
 done
 
@@ -651,6 +751,7 @@ echo "================= model test report ================="
 log "topology: $NODES node(s)"
 [ "$NODES" -gt 1 ] && log "restart cycles completed: $cycle"
 [ "$RESTORE" = 1 ] && log "restore cycles completed: $RESTORE_CYCLES ($RESTORE_FAILED_CYCLES failed)"
+[ "$BLOOM_INTERVAL" -gt 0 ] && log "bloom policy changes completed: $BLOOM_CYCLES ($BLOOM_FAILED_CYCLES failed)"
 
 findings=0
 

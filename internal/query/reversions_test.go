@@ -26,7 +26,7 @@ func seedReversions(t *testing.T, s *dal.Store, ledger string, ids ...uint64) {
 			continue
 		}
 
-		sess.KeyBuilder.PutZonePrefix(dal.ZonePerLedger, dal.SubPLReversions).
+		sess.KeyBuilder.PutDefaultBucketZonePrefix(dal.BucketZonePerLedger, dal.SubPLReversions).
 			PutLedgerNameFixed(ledger).
 			PutUint64(uint64(wordIndex))
 

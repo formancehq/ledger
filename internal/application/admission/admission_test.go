@@ -65,6 +65,7 @@ func commitClusterPolicy(t *testing.T, store *dal.Store, revision uint64) {
 		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
 	}))
+	require.NoError(t, state.SaveCapabilityState(batch, &commonpb.CapabilityState{}))
 	require.NoError(t, batch.Commit())
 }
 
@@ -90,7 +91,7 @@ func createTestStoreWithoutPolicy(t *testing.T) *dal.Store {
 		CreatedAt: commonpb.NewTimestamp(time.Now()),
 	}
 	batch := s.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte("0123456789abcdef0123456789abcdef")))
 	require.NoError(t, state.SaveLedger(batch, info.GetName(), info))
 	_, err = testAttrs.Ledger.Set(batch, domain.LedgerKey{Name: testLedgerName}.Bytes(), info)
 	require.NoError(t, err)
@@ -133,6 +134,17 @@ func createTestAdmission(t *testing.T, store *dal.Store) (*Admission, *attribute
 
 func attributedTestContext(ctx context.Context) context.Context {
 	return internalauth.WithSystemActor(ctx, commands.ComponentClusterPolicy)
+}
+
+func TestAccountNeedsAlwaysIncludeIncarnation(t *testing.T) {
+	t.Parallel()
+	account := domain.AccountKey{LedgerName: testLedgerName, Account: "user:alice"}.Bytes()
+	needs := plan.NewCoverage()
+	addVolumeNeed(needs, testLedgerName, "user:alice", "USD", "")
+	addAccountMetadataNeed(needs, testLedgerName, "user:alice", "status")
+	require.True(t, needs.Has(dal.SubAttrAccountIncarnation, account))
+	require.Equal(t, 1, needs.Count(dal.SubAttrVolume))
+	require.Equal(t, 1, needs.Count(dal.SubAttrMetadata))
 }
 
 func TestExtractNeededVolumes(t *testing.T) {
@@ -185,6 +197,8 @@ func TestExtractNeededVolumes(t *testing.T) {
 
 		require.True(t, needs.Has(dal.SubAttrVolume, worldKey.Bytes()), "should have world volume key")
 		require.True(t, needs.Has(dal.SubAttrVolume, aliceKey.Bytes()), "should have alice volume key")
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: "test-ledger", Account: "world"}.Bytes()))
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: "test-ledger", Account: "user:alice"}.Bytes()))
 	})
 
 	t.Run("extracts volumes for revert transaction", func(t *testing.T) {
@@ -910,9 +924,9 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, order.GetLedgerScoped().GetApply().GetRevertTransaction())
 
-		require.Equal(t, domain.RevertTargetDigest(nil, false), order.GetTechnical().GetRevertTargetDigest(),
+		require.Equal(t, domain.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, nil, false), order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an absent target must be bound as absent, not left empty")
-		require.NotEmpty(t, order.GetTechnical().GetRevertTargetDigest(),
+		require.NotEmpty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an empty digest disables the apply-time check entirely")
 	})
 
@@ -943,7 +957,7 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 
 		order, err := admission.requestToOrder(t.Context(), request, nil, newBulkOverlay())
 		require.NoError(t, err)
-		require.Empty(t, order.GetTechnical().GetRevertTargetDigest())
+		require.Empty(t, order.GetTechnical().GetPreparationReadJournal().GetReads())
 	})
 
 	t.Run("rejects a revert order whose target observation was never recorded", func(t *testing.T) {
@@ -960,11 +974,11 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 			},
 		}
 
-		err := bindRevertTargetDigest(order, testLedgerName, applyOrder, newBulkOverlay())
+		err := bindRevertTargetRead(order, testLedgerName, applyOrder, newBulkOverlay())
 
 		require.ErrorContains(t, err, "invariant:")
-		require.ErrorContains(t, err, "revert order reached digest binding without a recorded target observation")
-		require.Empty(t, order.GetTechnical().GetRevertTargetDigest(),
+		require.ErrorContains(t, err, "revert order reached journal binding without a recorded target observation")
+		require.Empty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"the order must be rejected, not stamped with a digest for a lookup that never happened")
 	})
 }
@@ -976,6 +990,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
 		admission, _ := createTestAdmission(t, store)
+		writeVolume(t, admission, testLedgerName, "users:alice", "USD/2", 1000, 0)
 
 		orders := []*raftcmdpb.Order{
 			{
@@ -1239,18 +1254,12 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		require.Zero(t, needs.Count(dal.SubAttrVolume))
 	})
 
-	t.Run("forwards discovery failure (marks preload_unavailable) when an idempotency key is present", func(t *testing.T) {
+	t.Run("covers a completed missing metadata read with an idempotency key", func(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
 		admission, _ := createTestAdmission(t, store)
 
-		// A STATE-DEPENDENT failure: meta(@cfg,"dest") attempts a metadata read and
-		// then fails because the key is absent against current state. That is
-		// exactly the class an idempotency key must still forward (EN-1557): the
-		// batch may be a replay of a frozen outcome, so admission marks the order
-		// preload_unavailable and forwards it for the FSM to decide. (A deterministic
-		// no-read failure — e.g. undeclared $amount — now terminates instead; see
-		// TestForwardOrFail_ProvenanceClassification.)
+		// The completed metadata read is covered even though the VM fails.
 		orders := []*raftcmdpb.Order{
 			{
 				Type: &raftcmdpb.Order_LedgerScoped{
@@ -1286,8 +1295,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		// hasIdempotencyKey = true → forward instead of fail-fast.
 		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true)
 		require.NoError(t, err)
-		require.True(t, orders[0].GetTechnical().GetPreloadUnavailable(),
-			"a forwarded order must be marked preload_unavailable for the FSM guard")
+		require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Len(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	})
 
 	t.Run("does NOT forward a definitive parse error even when an idempotency key is present", func(t *testing.T) {
@@ -1330,7 +1339,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 
 		var parseErr *domain.ErrNumscriptParse
 		require.ErrorAs(t, err, &parseErr, "definitive parse error must surface, not be forwarded")
-		require.False(t, orders[0].GetTechnical().GetPreloadUnavailable(),
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome(),
 			"a definitive error must NOT be marked preload_unavailable")
 	})
 
@@ -1764,7 +1773,7 @@ func TestPolicyAdmissionDoesNotWaitForBusinessAuditKey(t *testing.T) {
 	t.Parallel()
 	store := createTestStoreWithoutPolicy(t)
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}))
+	require.NoError(t, batch.DeleteKey(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey)))
 	require.NoError(t, batch.Commit())
 	admission, _ := createTestAdmission(t, store)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1773,7 +1782,7 @@ func TestPolicyAdmissionDoesNotWaitForBusinessAuditKey(t *testing.T) {
 	got, err := admission.prepareClusterPolicy(ctx, &commonpb.CallerSnapshot{}, policy)
 	require.NoError(t, err, "operational policy does not enter audit-key or policy readiness waits")
 	require.True(t, policy.EqualVT(got.command.GetSetClusterPolicy().GetPolicy()))
-	require.True(t, got.command.GetSetClusterPolicy().GetConfigurationOnly())
+	require.NotNil(t, got.command.GetSetClusterPolicy().GetPolicy())
 	require.Nil(t, got.command.GetBatch())
 	require.Empty(t, got.orders)
 	require.Empty(t, got.build.ExecutionPlan.GetAttributes(), "policy admission must not preload business state")

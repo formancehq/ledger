@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -21,11 +21,11 @@ import (
 
 // backfillTask tracks the progress of backfilling a single index.
 type backfillTask struct {
-	ledger             string // ledger name (used for BB keys, readstore keys, logging)
-	index              *commonpb.IndexID
-	cursor             uint64 // current position (persisted in Pebble)
-	appliedProposalSeq uint64 // safe AppliedProposal resume sequence for transient-account filtering
-	bbKey              []byte // precomputed key for progress persistence
+	ledger        string // ledger name (used for BB keys, readstore keys, logging)
+	index         *commonpb.IndexID
+	cursor        uint64 // current position (persisted in Pebble)
+	auditSequence uint64 // last completely processed audit entry
+	bbKey         []byte // precomputed key for progress persistence
 
 	// Progress logging state.
 	lastProgressLog time.Time // last time a progress log was emitted
@@ -312,16 +312,16 @@ func (b *Builder) addSchemaRewriteTask(cfg *ledgerIndexConfig, ledgerName string
 		}
 
 		priorCursor := bt.cursor
-		priorAppliedProposalSeq := bt.appliedProposalSeq
+		priorAuditSequence := bt.auditSequence
 		priorLastProgressSeq := bt.lastProgressSeq
 		b.recordFoldRollback(func() {
 			bt.cursor = priorCursor
-			bt.appliedProposalSeq = priorAppliedProposalSeq
+			bt.auditSequence = priorAuditSequence
 			bt.lastProgressSeq = priorLastProgressSeq
 		})
 
 		bt.cursor = 0
-		bt.appliedProposalSeq = 0
+		bt.auditSequence = 0
 		bt.lastProgressSeq = 0
 
 		return nil
@@ -1378,184 +1378,80 @@ func (b *Builder) completeBackfill(task *backfillTask) error {
 	return nil
 }
 
-// processBackfill reads logs from Pebble using a single iterator and indexes
-// them in batches using only the backfilling index's configuration.
-// The iterator stays open across batches to avoid repeated NewIter/First
-// overhead during catch-up. Processing continues until the deadline is reached
-// or EOF. Existence writes are skipped.
+// processBackfill replays the primary audit history into one pending index.
 func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, task *backfillTask, deadline time.Time) error {
 	handle, err := b.pebbleStore.NewDirectReadHandle()
 	if err != nil {
 		return fmt.Errorf("creating read handle for backfill: %w", err)
 	}
-
 	defer func() { _ = handle.Close() }()
 
-	// Per-batch schema resolver shared with the replay below. Without it,
-	// historical SavedMetadata/CreatedTransaction logs replayed during a
-	// metadata-index backfill would skip the declared-type coercion and
-	// the forward index would key entries under the raw client type.
 	b.batchSchema = newSchemaResolver(handle, b.attrs)
 	defer func() { b.batchSchema = nil }()
 
-	logsCursor, err := query.ReadLogsSince(ctx, handle, task.cursor, dal.WithReuse(), dal.WithResetFunc(resetLogForReuse))
-	if err != nil {
-		return err
-	}
-
-	defer func() { _ = logsCursor.Close() }()
-
-	// Build a temporary index config with only the backfilling index enabled.
 	cfg := b.buildBackfillConfig(task)
 
-	var proposals *appliedProposalSync
-	if cfg.indexesPostingAddressMappings() {
-		proposals, err = newAppliedProposalSync(ctx, handle, task.appliedProposalSeq)
-		if err != nil {
-			return fmt.Errorf("creating applied proposal sync for backfill: %w", err)
+	return b.replayBackfillAudit(ctx, handle, stop, task, deadline, func(raw []byte, coords auditpb.LogCoordinates) error {
+		log := &commonpb.Log{}
+		if err := log.UnmarshalVT(raw); err != nil {
+			return err
+		}
+		if err := coords.Restore(log); err != nil {
+			return err
 		}
 
-		defer func() { _ = proposals.close() }()
+		return b.backfillLog(task, cfg, log)
+	})
+}
+
+func (b *Builder) backfillLog(task *backfillTask, cfg *ledgerIndexConfig, log *commonpb.Log) error {
+	if deleted := log.GetPayload().GetDeleteLedger(); deleted != nil {
+		if deleted.GetName() == task.ledger {
+			if err := b.purgeBackfillTaskGeneration(task); err != nil {
+				return err
+			}
+			b.clearAccountAssetDedupAfterLedgerDelete()
+		}
+
+		return nil
 	}
 
-	for time.Now().Before(deadline) {
-		select {
-		case <-stop:
-			return nil
-		default:
+	// This task only builds task.ledger's index, but the cursor
+	// replays the GLOBAL log and indexLogEntry keys writes by the
+	// log's own ledger — a foreign log would pass the task config's
+	// gates and write forward+rmap rows into ITS ledger's keyspace
+	// for a field that ledger never indexed. Skip foreign logs,
+	// exactly as processBackfillPostings does.
+	apply := log.GetPayload().GetApply()
+	if apply == nil || apply.GetLedgerName() != task.ledger {
+		return nil
+	}
+	ledgerLog := apply.GetLog()
+	if ledgerLog == nil || ledgerLog.GetData() == nil {
+		return fmt.Errorf("invariant: ledger %q has malformed log payload at global sequence %d", task.ledger, log.GetSequence())
+	}
+
+	// log_date is intentionally broader than business HISTORY: it indexes
+	// every ledger-local log, including CONTROL. Write only the date row;
+	// dispatching CONTROL payloads would replay config handlers.
+	if isLogDateIndex(task.index) {
+		if err := b.backfillLogDateRow(cfg, log); err != nil {
+			return err
 		}
 
-		var (
-			batchCount int
-			lastSeq    uint64
-			eof        bool
-		)
+		return nil
+	}
 
-		batch := b.readStore.NewBatch()
-		b.initBatch(batch)
+	category := commonpb.LedgerLogCategoryOf(ledgerLog.GetData())
+	if category == commonpb.LedgerLogCategory_LEDGER_LOG_CATEGORY_UNSPECIFIED {
+		return fmt.Errorf("invariant: unclassified ledger log payload %T at global sequence %d", ledgerLog.GetData().GetPayload(), log.GetSequence())
+	}
+	if !isHistoryLog(log) {
+		return nil
+	}
 
-		for batchCount < backfillBatchSize {
-			log, err := logsCursor.Next()
-			if err != nil {
-				if errors.Is(err, io.EOF) {
-					eof = true
-
-					break
-				}
-
-				_ = batch.Cancel()
-
-				return err
-			}
-			lastSeq = log.GetSequence()
-			batchCount++
-
-			if deleted := log.GetPayload().GetDeleteLedger(); deleted != nil {
-				if deleted.GetName() == task.ledger {
-					if err := b.purgeBackfillTaskGeneration(task); err != nil {
-						_ = batch.Cancel()
-
-						return err
-					}
-					b.clearAccountAssetDedupAfterLedgerDelete()
-				}
-
-				continue
-			}
-
-			// This task only builds task.ledger's index, but the cursor
-			// replays the GLOBAL log and indexLogEntry keys writes by the
-			// log's own ledger — a foreign log would pass the task config's
-			// gates and write forward+rmap rows into ITS ledger's keyspace
-			// for a field that ledger never indexed. Skip foreign logs,
-			// exactly as processBackfillPostings does.
-			apply := log.GetPayload().GetApply()
-			if apply == nil || apply.GetLedgerName() != task.ledger {
-				continue
-			}
-			ledgerLog := apply.GetLog()
-			if ledgerLog == nil || ledgerLog.GetData() == nil {
-				_ = batch.Cancel()
-
-				return fmt.Errorf("invariant: ledger %q has malformed log payload at global sequence %d", task.ledger, log.GetSequence())
-			}
-
-			// log_date is intentionally broader than business HISTORY: it indexes
-			// every ledger-local log, including CONTROL. Write only the date row;
-			// dispatching CONTROL payloads would replay config handlers.
-			if isLogDateIndex(task.index) {
-				if err := b.backfillLogDateRow(cfg, log); err != nil {
-					_ = batch.Cancel()
-
-					return err
-				}
-
-				continue
-			}
-
-			category := commonpb.LedgerLogCategoryOf(ledgerLog.GetData())
-			if category == commonpb.LedgerLogCategory_LEDGER_LOG_CATEGORY_UNSPECIFIED {
-				_ = batch.Cancel()
-
-				return fmt.Errorf("invariant: unclassified ledger log payload %T at global sequence %d", ledgerLog.GetData().GetPayload(), log.GetSequence())
-			}
-			if !isHistoryLog(log) {
-				continue
-			}
-
-			if err := b.indexLogEntry(cfg, log, proposals); err != nil {
-				_ = batch.Cancel()
-
-				return err
-			}
-		}
-
-		// AppliedProposal cursor errors set during indexLogEntry must be
-		// surfaced BEFORE the batch is flushed: every excludedForLog call
-		// in this batch could have stashed an iterErr (coverage mismatch
-		// or corrupt proto) and returned an empty exclusion set, in which
-		// case the per-log mappings already written into b.wb are
-		// incomplete. Committing them would persist account->tx mappings
-		// for volumes that should have been excluded.
-		if proposals != nil {
-			if err := proposals.err(); err != nil {
-				_ = batch.Cancel()
-
-				return fmt.Errorf("applied proposal cursor failed: %w", err)
-			}
-		}
-
-		// Persist backfill cursor and flush.
-		if batchCount > 0 {
-			if err := b.readStore.WriteBackfillProgress(batch, task.bbKey, lastSeq); err != nil {
-				_ = batch.Cancel()
-
-				return err
-			}
-
-			if err := b.flushWriteBatch(); err != nil {
-				return err
-			}
-		} else {
-			_ = batch.Cancel()
-		}
-
-		if batchCount == 0 {
-			break
-		}
-
-		task.cursor = lastSeq
-		if proposals != nil {
-			proposals.advanceBefore(lastSeq + 1)
-			if err := proposals.err(); err != nil {
-				return fmt.Errorf("applied proposal cursor failed: %w", err)
-			}
-			task.appliedProposalSeq = proposals.resumeSequence()
-		}
-
-		if eof {
-			break
-		}
+	if err := b.indexBackfillLogEntry(cfg, log); err != nil {
+		return err
 	}
 
 	return nil
@@ -1634,7 +1530,7 @@ func (b *Builder) purgeBackfillTaskGeneration(task *backfillTask) error {
 			return fmt.Errorf("invariant: unsupported account backfill index %v", kind.AccountBuiltin)
 		}
 
-		return deletePrefix(readstore.PrefixAccountByAsset)
+		return b.deleteAccountAssetIndexes(task.ledger)
 	case *commonpb.IndexID_LogBuiltin:
 		if kind.LogBuiltin != commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE {
 			return fmt.Errorf("invariant: unsupported log backfill index %v", kind.LogBuiltin)

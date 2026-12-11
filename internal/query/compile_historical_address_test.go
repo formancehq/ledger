@@ -23,7 +23,7 @@ func TestCompileHistoricalAddressIndependentOfCurrentAccount(t *testing.T) {
 		t.Run(residency, func(t *testing.T) {
 			t.Parallel()
 			store := parityStore(t)
-			const address = "accounts:ephemeral"
+			const address = "accounts:historical"
 			batch := store.NewBatch()
 			kb := dal.NewKeyBuilder()
 			for _, row := range []struct {
@@ -39,11 +39,11 @@ func TestCompileHistoricalAddressIndependentOfCurrentAccount(t *testing.T) {
 			}
 			switch residency {
 			case "metadata":
-				key := kb.Reset().PutZonePrefix(dal.ZoneAttributes, dal.SubAttrMetadata).
+				key := kb.Reset().PutDefaultBucketZonePrefix(dal.BucketZoneAttributes, dal.SubAttrMetadata).
 					PutBytes((domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: parityLedger, Account: address}, Key: "owner"}).Bytes()).Build()
 				require.NoError(t, batch.SetBytes(key, []byte{1}))
 			case "volume":
-				key := kb.Reset().PutZonePrefix(dal.ZoneAttributes, dal.SubAttrVolume).
+				key := kb.Reset().PutDefaultBucketZonePrefix(dal.BucketZoneAttributes, dal.SubAttrVolume).
 					PutBytes(domain.NewVolumeKey(parityLedger, address, "EUR", "").Bytes()).Build()
 				require.NoError(t, batch.SetBytes(key, []byte{1}))
 			}

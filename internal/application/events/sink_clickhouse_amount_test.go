@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"math/big"
-	"reflect"
 	"testing"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -55,10 +54,8 @@ func TestClickHousePublishExactAmounts(t *testing.T) {
 	} {
 		for _, reverted := range []bool{false, true} {
 			name := "committed/" + amount
-			key := "transaction"
 			if reverted {
 				name = "reverted/" + amount
-				key = "revertTransaction"
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -87,42 +84,17 @@ func TestClickHousePublishExactAmounts(t *testing.T) {
 				}
 				before, err := event.MarshalVT()
 				require.NoError(t, err)
-				shared, err := eventToSinkJSON(event)
-				require.NoError(t, err)
 				batch := &amountBatch{}
-				sink := &ClickHouseSink{conn: &amountConn{batch: batch}, table: "ledger_events"}
-				require.NoError(t, sink.Publish(t.Context(), []*eventspb.Event{event}))
+				sink := &ClickHouseSink{conn: &amountConn{batch: batch}, table: "ledger_audit_events"}
+				require.NoError(t, sink.Publish(t.Context(), testAuditEvents(event)))
 				require.True(t, batch.sent)
 				require.Len(t, batch.rows, 1)
 				require.Equal(t, uint64(42), batch.rows[0][0])
-				require.Equal(t, "orders", batch.rows[0][2])
-				var actual, expected map[string]json.RawMessage
-				require.NoError(t, json.Unmarshal([]byte(batch.rows[0][4].(string)), &actual))
-				require.NoError(t, json.Unmarshal(shared, &expected))
-				var transaction map[string]json.RawMessage
-				require.NoError(t, json.Unmarshal(expected[key], &transaction))
-				var postings []map[string]json.RawMessage
-				require.NoError(t, json.Unmarshal(transaction["postings"], &postings))
-				require.Equal(t, amount, string(postings[0]["amount"]), "shared analytical format must keep numeric amounts")
-				postings[0]["amount"] = json.RawMessage(`"` + amount + `"`)
-				transaction["postings"], err = json.Marshal(postings)
-				require.NoError(t, err)
-				expected[key], err = json.Marshal(transaction)
-				require.NoError(t, err)
-				want, err := json.Marshal(expected)
-				require.NoError(t, err)
-				got, err := json.Marshal(actual)
-				require.NoError(t, err)
-				require.JSONEq(t, string(want), string(got))
-				// JSONEq decodes numbers through float64; assert the sensitive tokens
-				// separately so an ID or amount rounded above 2^53 cannot pass.
-				require.NoError(t, json.Unmarshal(actual[key], &transaction))
-				require.Equal(t, "18446744073709551615", string(transaction["id"]))
-				require.NoError(t, json.Unmarshal(transaction["postings"], &postings))
-				require.Equal(t, `"`+amount+`"`, string(postings[0]["amount"]))
-				if reverted {
-					require.Equal(t, "18446744073709551615", string(actual["revertedTransactionId"]))
-				}
+				data := batch.rows[0][2].(string)
+				require.True(t, json.Valid([]byte(data)))
+				require.Contains(t, data, `"amount":`+amount+`,`)
+				require.Contains(t, data, `"id":18446744073709551615`)
+				require.Contains(t, data, `"color":"reserved"`)
 				after, err := event.MarshalVT()
 				require.NoError(t, err)
 				require.Equal(t, before, after, "transport conversion must not mutate its source event")
@@ -134,7 +106,6 @@ func TestClickHousePublishExactAmounts(t *testing.T) {
 func TestClickHousePublishWithoutPostings(t *testing.T) {
 	t.Parallel()
 	for _, payload := range []*commonpb.LogPayload{
-		nil,
 		{Type: &commonpb.LogPayload_CreateLedger{CreateLedger: &commonpb.CreatedLedgerLog{Name: "orders"}}},
 		{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{Log: &commonpb.LedgerLog{
 			Data: &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
@@ -143,53 +114,12 @@ func TestClickHousePublishWithoutPostings(t *testing.T) {
 		}}}},
 	} {
 		event := &eventspb.Event{Date: &commonpb.Timestamp{Data: 1700000100}, Log: &commonpb.Log{Payload: payload}}
-		shared, err := eventToSinkJSON(event)
+		shared, err := serializeAuditEvent(testAuditEvents(event)[0], FormatJSON)
 		require.NoError(t, err)
 		batch := &amountBatch{}
 		sink := &ClickHouseSink{conn: &amountConn{batch: batch}, table: "ledger_events"}
-		require.NoError(t, sink.Publish(t.Context(), []*eventspb.Event{event}))
+		require.NoError(t, sink.Publish(t.Context(), testAuditEvents(event)))
 		require.Len(t, batch.rows, 1)
-		require.JSONEq(t, string(shared), batch.rows[0][4].(string))
+		require.JSONEq(t, string(shared), batch.rows[0][2].(string))
 	}
-}
-
-// The call-scoped marshaler applies to every *big.Int in the projection. Keep
-// that scope limited to posting amounts, including future projection fields.
-func TestSinkProjectionBigIntsAreOnlyPostingAmounts(t *testing.T) {
-	t.Parallel()
-	var paths []string
-	var visit func(reflect.Type, string)
-	visit = func(typ reflect.Type, path string) {
-		if typ == reflect.TypeFor[*big.Int]() || typ == reflect.TypeFor[big.Int]() {
-			require.Equal(t, reflect.TypeFor[*big.Int](), typ, path)
-			paths = append(paths, path)
-
-			return
-		}
-		switch typ.Kind() {
-		case reflect.Pointer:
-			visit(typ.Elem(), path)
-		case reflect.Slice, reflect.Array:
-			visit(typ.Elem(), path+"[]")
-		case reflect.Map:
-			visit(typ.Key(), path+"[key]")
-			visit(typ.Elem(), path+"[value]")
-		case reflect.Struct:
-			for field := range typ.Fields() {
-				if field.IsExported() {
-					visit(field.Type, path+"."+field.Name)
-				}
-			}
-		case reflect.Interface:
-			// TargetID is the only dynamic field; sinkConvertTarget produces
-			// only a string or uint64, checked independently below.
-			require.Equal(t, ".TargetID", path, "unexpected dynamic field")
-		}
-	}
-	visit(reflect.TypeFor[sinkEventData](), "")
-	require.Equal(t, []string{".Transaction.Postings[].Amount", ".RevertTransaction.Postings[].Amount"}, paths)
-	_, account := sinkConvertTarget(&commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "users:001"}}})
-	require.IsType(t, "", account)
-	_, transaction := sinkConvertTarget(&commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 18446744073709551615}})
-	require.IsType(t, uint64(0), transaction)
 }

@@ -42,8 +42,8 @@ func ReadQueryCheckpointRows(reader dal.PebbleReader) (map[uint64]*raftcmdpb.Que
 // authoritative identity of the row.
 func ReadLiveQueryCheckpointIDs(reader dal.PebbleReader) (map[uint64]struct{}, error) {
 	iter, err := dal.NewBoundedIter(reader,
-		[]byte{dal.ZoneGlobal, dal.SubGlobQueryCheckpoint},
-		[]byte{dal.ZoneGlobal, dal.SubGlobQueryCheckpoint + 1})
+		dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint),
+		dal.PrefixUpperBound(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint)))
 	if err != nil {
 		return nil, fmt.Errorf("iterating query checkpoints: %w", err)
 	}
@@ -53,8 +53,8 @@ func ReadLiveQueryCheckpointIDs(reader dal.PebbleReader) (map[uint64]struct{}, e
 	ids := make(map[uint64]struct{})
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		// Key layout: [ZoneGlobal][SubGlobQueryCheckpoint][checkpoint_id BE 8].
-		key := iter.Key()
+		// Key layout: [BucketZoneSettings][SubBucketQueryCheckpoint][checkpoint_id BE 8].
+		key := dal.StripBucketPrefix(iter.Key())
 		if len(key) != 10 {
 			return nil, fmt.Errorf("malformed query checkpoint key (len %d): % x", len(key), key)
 		}
@@ -69,7 +69,7 @@ func ReadLiveQueryCheckpointIDs(reader dal.PebbleReader) (map[uint64]struct{}, e
 // Returns nil if the checkpoint does not exist.
 func ReadQueryCheckpoint(reader dal.PebbleGetter, checkpointID uint64) (*raftcmdpb.QueryCheckpointState, error) {
 	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobQueryCheckpoint)
+	kb.PutDefaultBucketZonePrefix(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint)
 	kb.PutUint64(checkpointID)
 
 	cp, err := dal.ReadProto[*raftcmdpb.QueryCheckpointState](reader, kb.Build())
@@ -83,7 +83,7 @@ func ReadQueryCheckpoint(reader dal.PebbleGetter, checkpointID uint64) (*raftcmd
 // ReadNextQueryCheckpointID reads the next checkpoint ID counter from Pebble.
 // Returns 1 if no counter has been stored yet.
 func ReadNextQueryCheckpointID(reader dal.PebbleGetter) (uint64, error) {
-	v, err := dal.ReadUint64(reader, []byte{dal.ZoneGlobal, dal.SubGlobNextQueryCheckpointID}, 1)
+	v, err := dal.ReadUint64(reader, dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketNextQueryCheckpointID), 1)
 	if err != nil {
 		return 0, fmt.Errorf("getting next query checkpoint ID: %w", err)
 	}
@@ -94,7 +94,7 @@ func ReadNextQueryCheckpointID(reader dal.PebbleGetter) (uint64, error) {
 // ReadQueryCheckpointSchedule loads the query checkpoint schedule cron expression from the given reader.
 // Returns an empty string if no schedule is configured.
 func ReadQueryCheckpointSchedule(reader dal.PebbleGetter) (string, error) {
-	v, err := dal.ReadString(reader, []byte{dal.ZoneGlobal, dal.SubGlobQueryCheckpointSchedule})
+	v, err := dal.ReadString(reader, dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketQueryCheckpointSchedule))
 	if err != nil {
 		return "", fmt.Errorf("loading query checkpoint schedule: %w", err)
 	}
@@ -104,7 +104,7 @@ func ReadQueryCheckpointSchedule(reader dal.PebbleGetter) (string, error) {
 
 // ListQueryCheckpoints reads all query checkpoints from Pebble, sorted by checkpoint ID ascending.
 func ListQueryCheckpoints(reader dal.PebbleReader) ([]*raftcmdpb.QueryCheckpointState, error) {
-	checkpoints, err := dal.CollectZone[*raftcmdpb.QueryCheckpointState](reader, dal.ZoneGlobal, dal.SubGlobQueryCheckpoint)
+	checkpoints, err := dal.CollectProtoPrefix[*raftcmdpb.QueryCheckpointState](reader, dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketQueryCheckpoint))
 	if err != nil {
 		return nil, fmt.Errorf("listing query checkpoints: %w", err)
 	}

@@ -1,7 +1,6 @@
 package state
 
 import (
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,20 +11,17 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
 
-func TestAuditReplayerAppliesLegacyAggregateHashNumscriptOrder(t *testing.T) {
+func TestAuditReplayerAppliesNumscriptBusinessIntent(t *testing.T) {
 	t.Parallel()
 	const script = `vars { monetary $amount = balance(@bank, USD/2) }
-send $amount (source = @world destination = @bank:legacy-proof)`
-	// Pin the RC.5 aggregate-hash format for bank=100 so the target cannot
-	// silently replace the historical hash algorithm.
-	legacyHash, err := hex.DecodeString("5f32b2cf34cc4636572e6d30a5e8466388e52a055584843336b55ae0a0fb180a")
-	require.NoError(t, err)
+send $amount (source = @world destination = @bank:audit-proof)`
 	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
@@ -44,46 +40,36 @@ send $amount (source = @world destination = @bank:legacy-proof)`
 		}},
 	})})
 	require.NoError(t, err)
-	legacy := order(&raftcmdpb.LedgerScopedOrder{
+	scripted := order(&raftcmdpb.LedgerScopedOrder{
 		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
 			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
 				Script: &commonpb.Script{Plain: script},
 			}},
 		}},
 	})
-	legacy.Technical = &raftcmdpb.OrderTechnical{InputsResolutionHash: legacyHash}
-	require.Empty(t, legacy.GetTechnical().GetInputCheckpoints())
-	encoded, err := legacy.MarshalVT()
-	require.NoError(t, err)
+	scripted.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{{1, 2, 3}}}}
+	encoded := processing.MarshalOrderBusinessIntent(scripted, nil)
 	decoded := new(raftcmdpb.Order)
 	require.NoError(t, decoded.UnmarshalVT(encoded))
-	wrong := new(raftcmdpb.Order)
-	require.NoError(t, wrong.UnmarshalVT(encoded))
-	wrong.Technical.InputsResolutionHash[0] ^= 1
-	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{wrong})
-	require.Error(t, err, "the replay must check the legacy aggregate hash")
+	require.Nil(t, decoded.GetTechnical())
 	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{decoded})
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
 	postings := logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
 	require.Len(t, postings, 1)
 	require.Equal(t, uint64(100), postings[0].GetAmount().ToBigInt().Uint64())
-	require.Equal(t, "bank:legacy-proof", postings[0].GetDestination())
+	require.Equal(t, "bank:audit-proof", postings[0].GetDestination())
 }
 
-func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
+func TestAuditReplayRevertUsesReversePostingOrder(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name             string
 		expectedPostings []*commonpb.Posting
-		capability       bool
 	}{
-		{name: "historical proposal", expectedPostings: []*commonpb.Posting{
-			newPosting("A", "world", "USD", 10), newPosting("B", "A", "USD", 10),
-		}},
 		{name: "reverse posting order proposal", expectedPostings: []*commonpb.Posting{
 			newPosting("B", "A", "USD", 10), newPosting("A", "world", "USD", 10),
-		}, capability: true},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -101,10 +87,7 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 			revert := revertObservedTransactionOrder(ledger, created.GetId(), created.GetPostings())
 			revert.GetLedgerScoped().GetApply().GetRevertTransaction().Force = true
 			proposal := makeProposal(2, revert)
-			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{initial.GetOrders()[1]})...)
-			if tc.capability {
-				proposal.RequiredCapabilities = []uint32{uint32(capabilities.RevertReversePostingOrder)}
-			}
+			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{initial.GetBatch().GetOrders()[1]})...)
 			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
 			require.NoError(t, err)
 			require.NoError(t, result.Results[0].Error)
@@ -125,10 +108,10 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 					orders[i] = new(raftcmdpb.Order)
 					require.NoError(t, orders[i].UnmarshalVT(item.GetSerializedOrder()))
 				}
-				logs, err := replayer.Replay(entry.GetTimestamp(), orders, entry.GetRequiredCapabilities()...)
+				logs, err := replayer.Replay(entry.GetTimestamp(), orders)
 				require.NoError(t, err)
 				if sequence == 2 {
-					require.Equal(t, proposal.GetRequiredCapabilities(), entry.GetRequiredCapabilities())
+					require.Nil(t, orders[0].GetTechnical())
 					got := logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction().GetPostings()
 					require.Equal(t, tc.expectedPostings, got)
 				}
@@ -175,9 +158,8 @@ func TestAuditReplayerDisablesWAL(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Successful creations from before the strengthened rule remain valid business
-// history, even when their initial types are rejected for new orders.
-func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
+// The new epoch uses the same initial account-type rule during apply and replay.
+func TestAuditReplayerRejectsInvalidInitialAccountTypes(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -202,16 +184,8 @@ func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
 			logs, err := replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{
 				createLedgerOrderWithAccountTypes("historical", tc.types),
 			})
-			require.NoError(t, err)
-			require.Len(t, logs, 1)
-			require.Len(t, logs[0].GetPayload().GetCreateLedger().GetAccountTypes(), len(tc.types))
-			strictReplayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, strictReplayer.Close()) })
-			_, err = strictReplayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{
-				createLedgerOrderWithAccountTypes("strict", tc.types),
-			}, uint32(capabilities.StrictAccountTypes))
-			require.Error(t, err, "the persisted capability must select strict validation during replay")
+			require.Nil(t, logs)
+			require.Error(t, err)
 		})
 	}
 }
@@ -288,6 +262,9 @@ func TestAuditReplayerCompilesScriptsItself(t *testing.T) {
 	})})
 	require.NoError(t, err, "an inline script without compiled code must be compiled by the replay")
 	requirePosting(t, logs, 100)
+	incarnation, err := replayer.machine.Registry.Attrs.AccountIncarnation.Get(replayer.store, (domain.AccountKey{LedgerName: ledger, Account: "users:alice"}).Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, incarnation, "audit replay must restore account dates before the next proposal reads its volume")
 
 	_, err = replayer.Replay(at, []*raftcmdpb.Order{ledgerOrder(func(o *raftcmdpb.LedgerScopedOrder) {
 		o.Payload = &raftcmdpb.LedgerScopedOrder_SaveNumscript{SaveNumscript: &raftcmdpb.SaveNumscriptOrder{
@@ -390,7 +367,7 @@ func TestAuditReplayerLedgerBoundaries(t *testing.T) {
 	require.Empty(t, boundaries, "canonical deletion removes the ledger boundary")
 }
 
-func TestAuditReplayerPreservesAccountMetadataCapabilityEra(t *testing.T) {
+func TestAuditReplayerRejectsUntypedAccountMetadata(t *testing.T) {
 	t.Parallel()
 	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
 	require.NoError(t, err)
@@ -415,9 +392,6 @@ func TestAuditReplayerPreservesAccountMetadataCapabilityEra(t *testing.T) {
 			}}},
 		}}}
 	}
-	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{transaction()})
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{transaction()}, 1)
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{transaction()})
 	require.ErrorContains(t, err, "account does not match any account type pattern: rogue:1")
 }

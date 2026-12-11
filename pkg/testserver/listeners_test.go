@@ -2,8 +2,11 @@ package testserver
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"net"
+	"strconv"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,48 +24,51 @@ func TestPortSetClaimsEachPortOnce(t *testing.T) {
 	require.True(t, set.claim(40002))
 }
 
-func TestBindFreshSkipsAPortThisProcessAlreadyClaimed(t *testing.T) {
+func TestBindFreshSkipsClaimedAndBusyPorts(t *testing.T) {
 	t.Parallel()
 
-	// Two real loopback listeners standing in for what the kernel offers. The
-	// first one's port is already spoken for — the shape AllocateDeadAddress
-	// creates, where a port is claimed while nothing listens on it — so
-	// bindFresh must walk past it. A test cannot make the real kernel offer a
-	// chosen port, hence the injected bind.
-	claimed := mustBindLoopbackZero(t)
-	free := mustBindLoopbackZero(t)
-
-	offered := []net.Listener{claimed, free}
-	bind := func() (net.Listener, error) {
-		listener := offered[0]
-		offered = offered[1:]
-
-		return listener, nil
-	}
-
 	set := &portSet{ports: map[int]struct{}{}}
-	require.True(t, set.claim(listenerPort(claimed)))
+	require.True(t, set.claim(101))
 
-	got, err := set.bindFresh(bind)
+	var tried []int
+	got, err := set.bindFresh(portRange{first: 100, end: 104}, 1, func(port int) (net.Listener, error) {
+		tried = append(tried, port)
+		if port == 102 {
+			return nil, &net.OpError{Op: "listen", Err: syscall.EADDRINUSE}
+		}
+
+		return fakeListener{port: port}, nil
+	})
 	require.NoError(t, err)
-	require.Equal(t, listenerPort(free), listenerPort(got), "bindFresh must skip the claimed port")
-	require.Empty(t, offered, "bindFresh must have asked for a second candidate")
+	require.Equal(t, 103, listenerPort(got))
+	require.Equal(t, []int{102, 103}, tried, "a claimed port must not even be bound")
+	require.True(t, set.claimed(103))
 }
 
-func TestBindFreshGivesUpInsteadOfSpinning(t *testing.T) {
+func TestBindFreshWrapsAroundTheRange(t *testing.T) {
 	t.Parallel()
 
-	listener := mustBindLoopbackZero(t)
+	set := &portSet{ports: map[int]struct{}{}}
+	require.True(t, set.claim(103))
+
+	got, err := set.bindFresh(portRange{first: 100, end: 104}, 3, func(port int) (net.Listener, error) {
+		return fakeListener{port: port}, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 100, listenerPort(got))
+}
+
+func TestBindFreshGivesUpWhenTheRangeIsExhausted(t *testing.T) {
+	t.Parallel()
 
 	set := &portSet{ports: map[int]struct{}{}}
-	require.True(t, set.claim(listenerPort(listener)))
+	require.True(t, set.claim(100))
+	require.True(t, set.claim(101))
 
-	// Only ever offers the one claimed port: the search must end with an error
-	// rather than loop forever or hand back the port it refused.
-	_, err := set.bindFresh(func() (net.Listener, error) {
-		return listener, nil
+	_, err := set.bindFresh(portRange{first: 100, end: 102}, 0, func(int) (net.Listener, error) {
+		return nil, &net.OpError{Op: "listen", Err: syscall.EADDRINUSE}
 	})
-	require.ErrorContains(t, err, "already-claimed ports in a row")
+	require.ErrorContains(t, err, "no unclaimed loopback port is free in [100, 102)")
 }
 
 func TestBindFreshReportsABindFailure(t *testing.T) {
@@ -70,10 +76,96 @@ func TestBindFreshReportsABindFailure(t *testing.T) {
 
 	set := &portSet{ports: map[int]struct{}{}}
 
-	_, err := set.bindFresh(func() (net.Listener, error) {
+	_, err := set.bindFresh(portRange{first: 100, end: 101}, 0, func(int) (net.Listener, error) {
 		return nil, net.ErrClosed
 	})
 	require.ErrorIs(t, err, net.ErrClosed)
+}
+
+func TestBindLoopbackReportsABusyPortAsAddressInUse(t *testing.T) {
+	t.Parallel()
+
+	held, err := bindFresh()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Close() })
+
+	// bindFresh skips exactly this error, so it must be what the kernel says.
+	_, err = bindLoopback(listenerPort(held))
+	require.ErrorIs(t, err, syscall.EADDRINUSE)
+}
+
+func TestProcessSlicePartitionsTheWindow(t *testing.T) {
+	t.Parallel()
+
+	const total = 4
+
+	next := portWindowStart
+	for process := 1; process <= total; process++ {
+		slice, err := processSlice(portWindowStart, 32768, process, total)
+		require.NoError(t, err)
+		require.Equal(t, next, slice.first, "process %d's slice must follow the previous one", process)
+		require.GreaterOrEqual(t, slice.size(), minSlicePorts)
+		next = slice.end
+	}
+
+	require.LessOrEqual(t, next, 32768, "no slice may reach into the ephemeral range")
+}
+
+func TestProcessSliceRejectsAnUnusableWindow(t *testing.T) {
+	t.Parallel()
+
+	_, err := processSlice(portWindowStart, portWindowStart+4*minSlicePorts-1, 4, 4)
+	require.ErrorContains(t, err, "the kernel's ephemeral port range starts too low")
+
+	_, err = processSlice(portWindowStart, 32768, 3, 2)
+	require.ErrorContains(t, err, "parallel process 3 of 2 is out of range")
+}
+
+func TestGinkgoParallelismReadsGinkgoFlags(t *testing.T) {
+	t.Parallel()
+
+	flags := flag.NewFlagSet("ginkgo", flag.ContinueOnError)
+	flags.Int("ginkgo.parallel.process", 1, "")
+	flags.Int("ginkgo.parallel.total", 1, "")
+	require.NoError(t, flags.Parse([]string{"-ginkgo.parallel.process=3", "-ginkgo.parallel.total=4"}))
+
+	process, total, err := ginkgoParallelism(flags.Lookup)
+	require.NoError(t, err)
+	require.Equal(t, 3, process)
+	require.Equal(t, 4, total)
+}
+
+func TestGinkgoParallelismDefaultsToOneProcessWithoutGinkgo(t *testing.T) {
+	t.Parallel()
+
+	process, total, err := ginkgoParallelism(flag.NewFlagSet("plain", flag.ContinueOnError).Lookup)
+	require.NoError(t, err)
+	require.Equal(t, 1, process)
+	require.Equal(t, 1, total)
+}
+
+func TestFixturePortsStayBelowTheEphemeralRange(t *testing.T) {
+	t.Parallel()
+
+	ephemeralStart, err := ephemeralPortStart()
+	require.NoError(t, err)
+
+	slice, err := allocationRange()
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, slice.first, portWindowStart)
+	require.LessOrEqual(t, slice.end, ephemeralStart)
+
+	ports := AllocateNodeLease().Ports()
+
+	_, dead, err := net.SplitHostPort(AllocateDeadAddress())
+	require.NoError(t, err)
+	deadPort, err := strconv.Atoi(dead)
+	require.NoError(t, err)
+
+	for _, port := range []int{ports.HTTP(), ports.GRPC(), ports.Peer(), ports.Raft(), deadPort} {
+		require.GreaterOrEqual(t, port, slice.first)
+		require.Less(t, port, slice.end)
+	}
 }
 
 func TestAllocateNodeLeaseHoldsFourDistinctPortsBound(t *testing.T) {
@@ -210,12 +302,15 @@ func TestHealthDiskThresholdsConfigureBothTestVolumes(t *testing.T) {
 	}, cfg.GetArgs())
 }
 
-func mustBindLoopbackZero(t *testing.T) net.Listener {
-	t.Helper()
+// fakeListener stands in for a listener on a chosen port.
+type fakeListener struct {
+	port int
+}
 
-	listener, err := bindLoopbackZero()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
+func (fakeListener) Accept() (net.Conn, error) { return nil, net.ErrClosed }
 
-	return listener
+func (fakeListener) Close() error { return nil }
+
+func (l fakeListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: l.port}
 }

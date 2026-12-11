@@ -22,26 +22,28 @@ func init() {
 		s := sc.GetType().(*commonpb.SinkConfig_Kafka)
 
 		return NewKafkaSink(KafkaSinkConfig{
-			Brokers:       s.Kafka.GetBrokers(),
-			Topic:         s.Kafka.GetTopic(),
-			TLS:           s.Kafka.GetTls(),
-			SASLMechanism: s.Kafka.GetSaslMechanism(),
-			SASLUsername:  s.Kafka.GetSaslUsername(),
-			SASLPassword:  s.Kafka.GetSaslPassword(),
-			Format:        format,
+			Brokers:         s.Kafka.GetBrokers(),
+			Topic:           s.Kafka.GetTopic(),
+			TLS:             s.Kafka.GetTls(),
+			SASLMechanism:   s.Kafka.GetSaslMechanism(),
+			SASLUsername:    s.Kafka.GetSaslUsername(),
+			SASLPassword:    s.Kafka.GetSaslPassword(),
+			MaxMessageBytes: s.Kafka.GetMaxMessageBytes(),
+			Format:          format,
 		})
 	})
 }
 
 // KafkaSinkConfig holds configuration for the Kafka sink.
 type KafkaSinkConfig struct {
-	Brokers       []string
-	Topic         string
-	TLS           bool
-	SASLMechanism string
-	SASLUsername  string
-	SASLPassword  string
-	Format        Format
+	Brokers         []string
+	Topic           string
+	TLS             bool
+	SASLMechanism   string
+	SASLUsername    string
+	SASLPassword    string
+	MaxMessageBytes uint32
+	Format          Format
 }
 
 // KafkaSink publishes events to Apache Kafka.
@@ -86,7 +88,7 @@ func NewKafkaSink(cfg KafkaSinkConfig) (_ *KafkaSink, retErr error) {
 	return sink, nil
 }
 
-func (s *KafkaSink) Publish(ctx context.Context, events []*eventspb.Event) (retErr error) {
+func (s *KafkaSink) Publish(ctx context.Context, events []*eventspb.AuditEvent) (retErr error) {
 	defer s.errors.sanitizeReturned(&retErr)
 	if !s.beginPublish() {
 		return kafkaSinkClosedError()
@@ -97,20 +99,19 @@ func (s *KafkaSink) Publish(ctx context.Context, events []*eventspb.Event) (retE
 	deliveries := make([]chan *sarama.ProducerError, 0, len(events))
 
 	for _, event := range events {
-		data, err := SerializeEvent(event, s.format)
+		data, err := serializeAuditEvent(event, s.format)
 		if err != nil {
-			return fmt.Errorf("serializing event seq=%d: %w", event.GetLogSequence(), err)
+			return fmt.Errorf("serializing event seq=%d: %w", event.GetAudit().GetSequence(), err)
 		}
 
-		eventType := strings.ToLower(event.GetType().String())
 		delivery := make(chan *sarama.ProducerError, 1)
 		msgs = append(msgs, &sarama.ProducerMessage{
 			Topic:    s.topic,
-			Key:      sarama.StringEncoder(event.GetLedger()),
+			Key:      sarama.StringEncoder(EventApp),
 			Value:    sarama.ByteEncoder(data),
 			Metadata: delivery,
 			Headers: []sarama.RecordHeader{
-				{Key: []byte("event_type"), Value: []byte(eventType)},
+				{Key: []byte("event_version"), Value: []byte(event.GetVersion())},
 			},
 		})
 		deliveries = append(deliveries, delivery)
@@ -253,7 +254,7 @@ func completeKafkaDelivery(msg *sarama.ProducerMessage, producerErr *sarama.Prod
 // still acknowledge a record no other replica holds.
 // The idempotent producer, which requires a single in-flight request per
 // broker, keeps sarama's internal retries from duplicating or reordering
-// records within a partition, preserving per-ledger ordering.
+// records within a partition, preserving bucket stream ordering.
 //
 // The protocol version is pinned to Kafka 2.1, the minimum supported broker
 // version documented in the events architecture page, rather than inherited
@@ -268,6 +269,12 @@ func newKafkaProducerConfig(cfg KafkaSinkConfig) (*sarama.Config, error) {
 	saramaCfg.Producer.RequiredAcks = sarama.WaitForAll
 	saramaCfg.Producer.Idempotent = true
 	saramaCfg.Net.MaxOpenRequests = 1
+	if cfg.MaxMessageBytes != 0 {
+		if cfg.MaxMessageBytes >= uint32(sarama.MaxRequestSize) { // #nosec G115 -- Sarama's request limit is positive.
+			return nil, fmt.Errorf("kafka.maxMessageBytes must be less than %d", sarama.MaxRequestSize)
+		}
+		saramaCfg.Producer.MaxMessageBytes = int(cfg.MaxMessageBytes) // #nosec G115 -- Checked against Sarama's int32 request limit.
+	}
 
 	if cfg.TLS {
 		saramaCfg.Net.TLS.Enable = true

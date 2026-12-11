@@ -159,6 +159,14 @@ func (s *skipSafeScope) GetClusterPolicy() *commonpb.ClusterPolicy {
 	return s.inner.GetClusterPolicy()
 }
 
+func (s *skipSafeScope) GetCapabilityState() *commonpb.CapabilityState {
+	return s.inner.GetCapabilityState()
+}
+
+func (s *skipSafeScope) SetCapabilityState(state *commonpb.CapabilityState) {
+	trapUnbuffered("SetCapabilityState", map[string]any{"activations": len(state.GetActivations())})
+}
+
 func (s *skipSafeScope) SetClusterPolicy(policy *commonpb.ClusterPolicy) {
 	trapUnbuffered("SetClusterPolicy", map[string]any{"revision": policy.GetRevision()})
 }
@@ -247,6 +255,10 @@ func (s *skipSafeScope) QueryCheckpointExists(id uint64) bool {
 
 func (s *skipSafeScope) CheckCoverage(kind byte, key CoverageKey) error {
 	return s.inner.CheckCoverage(kind, key)
+}
+
+func (s *skipSafeScope) IsCovered(kind byte, key CoverageKey) bool {
+	return s.inner.IsCovered(kind, key)
 }
 
 // Compile-time assertion: skipSafeScope satisfies Scope. If Scope gains a

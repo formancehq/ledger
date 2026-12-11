@@ -18,20 +18,20 @@ func ReadLastAppliedIndex(reader dal.PebbleGetter) (uint64, error) {
 // ReadLastAppliedTimestamp returns the last applied HLC timestamp (microseconds since epoch) from the given reader.
 // Returns 0 if not found.
 func ReadLastAppliedTimestamp(reader dal.PebbleGetter) (uint64, error) {
-	return dal.ReadUint64(reader, []byte{dal.ZoneGlobal, dal.SubGlobLastAppliedTimestamp}, 0)
+	return dal.ReadUint64(reader, []byte{dal.ZoneClusterRetained, dal.SubGlobLastAppliedTimestamp}, 0)
 }
 
 // ReadLastIdempotencyEvictionCutoff returns the high-water cutoff (wall-clock
 // microseconds — the leader's eviction cutoff, not an HLC timestamp) of every
 // applied idempotency eviction. Returns 0 (no eviction applied yet) if not found.
 func ReadLastIdempotencyEvictionCutoff(reader dal.PebbleGetter) (uint64, error) {
-	return dal.ReadUint64(reader, []byte{dal.ZoneGlobal, dal.SubGlobLastIdempotencyEvictionCutoff}, 0)
+	return dal.ReadUint64(reader, dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketLastIdempotencyEvictionCutoff), 0)
 }
 
 // ReadMaintenanceMode loads the maintenance mode flag from the given reader.
 // Returns false if the config key does not exist.
 func ReadMaintenanceMode(reader dal.PebbleGetter) (bool, error) {
-	v, err := dal.ReadBool(reader, []byte{dal.ZoneGlobal, dal.SubGlobMaintenanceMode})
+	v, err := dal.ReadBool(reader, dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketMaintenanceMode))
 	if err != nil {
 		return false, fmt.Errorf("loading maintenance mode: %w", err)
 	}
@@ -56,7 +56,7 @@ func ReadDrainState(reader dal.PebbleGetter) (*raftcmdpb.DrainState, error) {
 // ReadClusterState loads the persisted cluster state from the given reader.
 // Returns nil if the key does not exist (first boot).
 func ReadClusterState(reader dal.PebbleGetter) (*commonpb.PersistedClusterState, error) {
-	state, err := dal.ReadProto[*commonpb.PersistedClusterState](reader, []byte{dal.ZoneGlobal, dal.SubGlobClusterConfig})
+	state, err := dal.ReadProto[*commonpb.PersistedClusterState](reader, []byte{dal.ZoneClusterRetained, dal.SubGlobClusterConfig})
 	if err != nil {
 		return nil, fmt.Errorf("loading cluster state: %w", err)
 	}
@@ -67,7 +67,7 @@ func ReadClusterState(reader dal.PebbleGetter) (*commonpb.PersistedClusterState,
 // ReadAuditKey returns the replicated audit secret. Absence is valid only
 // before the first audit entry; malformed rows always fail closed.
 func ReadAuditKey(reader dal.PebbleGetter) ([]byte, error) {
-	key, err := dal.GetValue(reader, []byte{dal.ZoneGlobal, dal.SubGlobAuditKey})
+	key, err := dal.GetValue(reader, dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey))
 	if err != nil {
 		return nil, fmt.Errorf("loading audit key: %w", err)
 	}
@@ -78,50 +78,42 @@ func ReadAuditKey(reader dal.PebbleGetter) ([]byte, error) {
 	return key, nil
 }
 
-// ReadClusterPolicy assembles the compatibility view from one read snapshot.
-// Released single-row stores remain readable until startup migration.
+// ReadClusterPolicy reads only revisioned configuration.
 func ReadClusterPolicy(reader dal.PebbleGetter) (*commonpb.ClusterPolicy, error) {
-	if store, ok := reader.(*dal.Store); ok {
-		handle, err := store.NewReadHandle()
-		if err != nil {
-			return nil, err
-		}
-		policy, readErr := ReadClusterPolicy(handle)
-
-		return policy, errors.Join(readErr, handle.Close())
-	}
-	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](reader, []byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy})
+	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](reader, []byte{dal.ZoneClusterRetained, dal.SubGlobClusterPolicy})
 	if err != nil {
 		return nil, fmt.Errorf("loading cluster policy: %w", err)
 	}
-	capabilityState, err := dal.ReadProto[*commonpb.CapabilityState](reader, []byte{dal.ZoneGlobal, dal.SubGlobCapabilityState})
+
+	return policy, nil
+}
+
+// ReadCapabilityState reads the independently committed activation state.
+func ReadCapabilityState(reader dal.PebbleGetter) (*commonpb.CapabilityState, error) {
+	capabilityState, err := dal.ReadProto[*commonpb.CapabilityState](reader, []byte{dal.ZoneClusterRetained, dal.SubGlobCapabilityState})
 	if err != nil {
 		return nil, fmt.Errorf("loading capability state: %w", err)
 	}
 	if capabilityState != nil {
-		if policy == nil || len(policy.GetCapabilityActivations()) != 0 {
-			return nil, errors.New("incomplete or invalid split control state")
-		}
 		seen := make(map[uint32]bool)
 		for _, activation := range capabilityState.GetActivations() {
-			if activation.GetId() == 0 || seen[activation.GetId()] {
+			if activation == nil || activation.GetId() == 0 || seen[activation.GetId()] {
 				return nil, errors.New("invalid persisted capability identity")
 			}
 			seen[activation.GetId()] = true
 		}
-		policy.CapabilityActivations = capabilityState.GetActivations()
 
-		return policy, nil
+		return capabilityState, nil
 	}
 	config, err := ReadPersistedConfig(reader)
 	if err != nil {
 		return nil, err
 	}
-	if config.GetStorageSchemaVersion() >= 3 {
-		return nil, errors.New("incomplete control state: storage schema 3 or later is missing capability state")
+	if config.GetStorageSchemaVersion() >= dal.CurrentStorageSchemaVersion {
+		return nil, errors.New("incomplete control state: missing capability state")
 	}
 
-	return policy, nil
+	return nil, nil
 }
 
 // ReadPersistedConfig loads the persisted node/cluster configuration block

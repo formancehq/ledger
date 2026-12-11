@@ -40,12 +40,13 @@ func main() {
 func runQueryCheckpointDriver(ctx context.Context, client clusterpb.ClusterServiceClient, bucketClient servicepb.BucketServiceClient) {
 	// 1. Create a query checkpoint.
 	cpID, maxSeq, err := actions.CreateQueryCheckpoint(ctx, bucketClient)
+	committedID, unavailable := internal.CommittedCheckpointID(err)
 	// Observe both outcomes so Antithesis can explore shared-pool saturation.
 	capacityReached := status.Code(err) == codes.FailedPrecondition && internal.HasErrorReason(err, domain.ErrReasonCheckpointLimitReached)
 	assert.Sometimes(capacityReached, "query checkpoint capacity reached", internal.Details{
 		"error": err, "code": status.Code(err).String(), "reason": internal.ErrorReason(err),
 	})
-	if err != nil {
+	if err != nil && !unavailable {
 		// Parallel invocations share a bounded pool of retained checkpoints.
 		// Capacity is a definitive business outcome, not a retryable error.
 		if capacityReached {
@@ -62,8 +63,11 @@ func runQueryCheckpointDriver(ctx context.Context, client clusterpb.ClusterServi
 
 		return
 	}
+	if unavailable {
+		cpID = committedID
+	}
 
-	details := internal.Details{"checkpointId": cpID, "maxSequence": maxSeq}
+	details := internal.Details{"checkpointId": cpID}
 	// Only an acknowledged ID belongs to this invocation. Read failures must
 	// not leave it occupying a slot; never reclaim another driver's checkpoint.
 	needsCleanup := true
@@ -81,6 +85,12 @@ func runQueryCheckpointDriver(ctx context.Context, client clusterpb.ClusterServi
 			}
 		}
 	}()
+	if unavailable {
+		assert.Reachable("query checkpoint committed without local readiness", details)
+
+		return
+	}
+	details["maxSequence"] = maxSeq
 
 	assert.Reachable("query checkpoint created", details)
 

@@ -19,8 +19,9 @@ func TestCheckpointReadsRejectLiveMutation(t *testing.T) {
 	frozen := buildGlobal(t, oracletest.TxReqL("L", "world", "acc:1", "USD", 5))
 	result := frozen.Apply(oracle.Bulk{Requests: []*servicepb.Request{oracletest.RevertReqL("L", 1, true)}})
 	require.True(t, result.OK)
-	account := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{{Asset: "USD", Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal("5"), Output: commonpb.MustBigUintFromDecimal("0"), Balance: commonpb.MustSignedBigIntFromDecimal("5")}}}}
+	account := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{{Asset: "USD", Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal("5"), Output: commonpb.MustBigUintFromDecimal("0"), Balance: commonpb.MustSignedBigIntFromDecimal("5")}}}, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
 	require.True(t, checkpointAccountReadMatches(frozen, "L", "acc:1", account, true, false))
+	account.UpdatedAt = stamp(2)
 	account.Volumes[0].Volumes.Output = commonpb.MustBigUintFromDecimal("5")
 	account.Volumes[0].Volumes.Balance = commonpb.MustSignedBigIntFromDecimal("0")
 	require.True(t, checkpointAccountReadMatches(result.State, "L", "acc:1", account, true, false))
@@ -45,7 +46,7 @@ func TestCheckpointMetadataOnlyAccountWithLaterVolume(t *testing.T) {
 	t.Parallel()
 	value := &commonpb.MetadataValue{Type: &commonpb.MetadataValue_StringValue{StringValue: "before"}}
 	frozen := buildGlobal(t, oracletest.TxReqL("L", "world", "z", "USD", 5), oracletest.AddAccountMetaReq("a", "phase", value))
-	account := &commonpb.Account{Address: "a", Metadata: map[string]*commonpb.MetadataValue{"phase": value}}
+	account := &commonpb.Account{Address: "a", Metadata: map[string]*commonpb.MetadataValue{"phase": value}, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
 	require.True(t, checkpointAccountReadMatches(frozen, "L", "a", account, true, false))
 	require.False(t, checkpointAccountReadMatches(frozen, "L", "a", nil, false, false))
 }
@@ -68,7 +69,7 @@ func TestDeletedCheckpointReadAcceptsOnlyFrozenSuccessOrNotFound(t *testing.T) {
 	del := bulkOf(&servicepb.Request{Type: &servicepb.Request_DeleteQueryCheckpoint{DeleteQueryCheckpoint: &servicepb.DeleteQueryCheckpointRequest{CheckpointId: 1}}})
 	c.validateBulkSuccess(del, &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: 12, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeletedQueryCheckpoint{DeletedQueryCheckpoint: &commonpb.DeletedQueryCheckpointLog{CheckpointId: 1}}}}}})
 	frozen = c.deletedCheckpointSnapshots[1].state
-	account := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{{Asset: "USD", Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal("5"), Output: commonpb.MustBigUintFromDecimal("0"), Balance: commonpb.MustSignedBigIntFromDecimal("5")}}}}
+	account := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{{Asset: "USD", Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal("5"), Output: commonpb.MustBigUintFromDecimal("0"), Balance: commonpb.MustSignedBigIntFromDecimal("5")}}}, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
 	require.True(t, c.checkpointReadOutcomeMatches(1, 0, checkpointAccountReadMatches(frozen, "L", "acc:1", account, true, false), nil), "a replica may still serve the frozen checkpoint after deletion")
 	account.Volumes[0].Volumes.Input = commonpb.MustBigUintFromDecimal("9")
 	account.Volumes[0].Volumes.Balance = commonpb.MustSignedBigIntFromDecimal("9")

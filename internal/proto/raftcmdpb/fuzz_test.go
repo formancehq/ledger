@@ -15,16 +15,18 @@ func FuzzProposalUnmarshalVT(f *testing.F) {
 
 	withOrder := &Proposal{
 		Id: 42,
-		Orders: []*Order{
-			{
-				Type: &Order_LedgerScoped{
-					LedgerScoped: &LedgerScopedOrder{
-						Ledger:  "default",
-						Payload: &LedgerScopedOrder_CreateLedger{CreateLedger: &CreateLedgerOrder{}},
+		Payload: &Proposal_Batch{Batch: &ExecutionBatch{
+			Orders: []*Order{
+				{
+					Type: &Order_LedgerScoped{
+						LedgerScoped: &LedgerScopedOrder{
+							Ledger:  "default",
+							Payload: &LedgerScopedOrder_CreateLedger{CreateLedger: &CreateLedgerOrder{}},
+						},
 					},
 				},
 			},
-		},
+		}},
 	}
 	if data, err := withOrder.MarshalVT(); err == nil {
 		f.Add(data)

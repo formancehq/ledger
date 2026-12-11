@@ -18,7 +18,7 @@ import (
 // mirrorPointKey builds a per-ledger mirror point key: [zone][sub][ledgerName padded 64B].
 func mirrorPointKey(kb *dal.KeyBuilder, sub byte, ledgerName string) []byte {
 	return kb.Reset().
-		PutZonePrefix(dal.ZonePerLedger, sub).
+		PutDefaultBucketZonePrefix(dal.BucketZonePerLedger, sub).
 		PutLedgerNameFixed(ledgerName).
 		Build()
 }

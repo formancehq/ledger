@@ -143,6 +143,19 @@ func main() {
 		return
 	}
 
+	if err := internal.EnsureAuditIndexes(ctx, client,
+		commonpb.AuditField_AUDIT_FIELD_PROPOSAL_ID,
+		commonpb.AuditField_AUDIT_FIELD_TIMESTAMP,
+		commonpb.AuditField_AUDIT_FIELD_LOG_SEQUENCE,
+		commonpb.AuditField_AUDIT_FIELD_OUTCOME,
+		commonpb.AuditField_AUDIT_FIELD_LEDGER,
+		commonpb.AuditField_AUDIT_FIELD_CALLER_SUBJECT,
+		commonpb.AuditField_AUDIT_FIELD_ORDER_TYPE,
+		commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY,
+	); err != nil {
+		return
+	}
+
 	// Unique per-run prefix so a fresh invocation never reattaches to a
 	// previous run's ledgers (the model starts empty; inherited committed
 	// state would diverge). The Antithesis source varies per invocation and
@@ -216,6 +229,12 @@ func main() {
 		})
 		log.Printf("restore cycle enabled (interval ~%s)", restoreInterval())
 	}
+	if trigger := selectBloomTrigger(); trigger != nil {
+		restore.Go(func() {
+			runBloomCycle(ctx, client, trigger, bloomInterval())
+		})
+		log.Printf("bloom cycle enabled (interval ~%s)", bloomInterval())
+	}
 
 	// Index readiness poller: reconciles each created index's active flag against
 	// per-replica CurrentVersion, so has-asset queries validate results once the
@@ -226,7 +245,7 @@ func main() {
 		runIndexReadinessPoller(ctx, checker, checkpointNodes, indexPollInterval)
 	})
 
-	// Workers stop on ctx.Done. Wait for the restore cycle and poller too before
+	// Workers stop on ctx.Done. Wait for the restore and Bloom cycles and the poller before
 	// closing the processor's channel, so nothing touches the checker during
 	// teardown.
 	workers.Wait()
@@ -260,7 +279,7 @@ func runWorker(
 		}
 
 		runGeneration(func(src *generation.Source) {
-			// Nominal weight 1/5: a read this iteration, split across the whole-ledger read
+			// Nominal weight 2/5: a read this iteration, split across the whole-ledger read
 			// (chart + ledger metadata), a single-account read, a transaction read
 			// (id + postings + reverted + metadata), a metadata-schema read (declared
 			// field types), the list queries (filtered, paginated, ordered windows
@@ -269,9 +288,10 @@ func runWorker(
 			// parameters bound). Reads validate against the in-flight bulk set,
 			// exercising cross-node freshness without needing quiescence. Account and
 			// transaction queries receive extra slots because together they must
-			// exercise every builtin and declared metadata index.
-			if generation.Choice(src, []uint8{0, 1, 2, 3, 4}) == 0 {
-				switch generation.Choice(src, []uint8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}) {
+			// exercise every builtin and declared metadata index; the secondary
+			// read slots carry nine surfaces between them.
+			if generation.Choice(src, []uint8{0, 1, 2, 3, 4}) < 2 {
+				switch generation.Choice(src, indexPool(20)) {
 				case 0:
 					runLedgerRead(src, ctx, client, c)
 				case 1:
@@ -293,9 +313,9 @@ func runWorker(
 				case 12:
 					node := generation.Choice(src, checkpointNodes)
 					runCheckpointRead(src, ctx, node, c)
-				case 13, 14:
+				case 13, 14, 15, 16, 17, 18:
 					runSecondaryRead(src, ctx, client, c)
-				case 15:
+				case 19:
 					runRead(src, ctx, client, c)
 				default:
 					// Every slot the roll can produce has an arm; a fall-through means
@@ -356,6 +376,7 @@ func dispatchBulk(src *generation.Source, ctx context.Context, client servicepb.
 		return
 	}
 	c.stampIdempotency(src, &bulk)
+	bulk.HasEphemeralIdempotencyKey = bulk.IdempotencyKey == ""
 	var predictedCheckpointID uint64
 	if checkpointCreate {
 		predictedCheckpointID = c.modelState.NextQueryCheckpointID()
@@ -381,29 +402,7 @@ func dispatchBulk(src *generation.Source, ctx context.Context, client servicepb.
 
 	req := applyRequest(bulk)
 
-	var (
-		resp *servicepb.ApplyResponse
-		err  error
-	)
-
-	// Retry until the answer is definitive. A maintenance rejection is not one
-	// (see internal.retryableRPCError): breaking there would record a committed
-	// bulk as one that never happened.
-	for {
-		resp, err = client.Apply(ctx, req)
-		if err == nil || ctx.Err() != nil {
-			break
-		}
-
-		if !internal.IsTransient(err) && !internal.IsCanceled(err) {
-			break
-		}
-
-		select {
-		case <-ctx.Done():
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
+	resp, err := applyModelRequest(ctx, client, req)
 
 	dumpBatch(ticket, req, resp, err)
 	if probeDone != nil {

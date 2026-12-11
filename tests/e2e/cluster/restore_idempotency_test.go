@@ -6,22 +6,13 @@ import (
 	"context"
 	"math/big"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
-	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
-	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/pkg/actions"
-	"github.com/formancehq/ledger/v3/pkg/testserver"
-	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/testcontainers/testcontainers-go"
@@ -29,6 +20,21 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
+
+	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
+	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/testserver"
+	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 )
 
 // This suite pins the idempotency-key loss the model test surfaced: keys frozen
@@ -71,6 +77,9 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 		restoreWalDir  string
 		restoreDataDir string
 		minioEndpoint  string
+		insertedAt     uint64
+		updatedAt      uint64
+		firstUsage     uint64
 	)
 
 	// replayTx is the keyed commit re-sent to check the replay path: world -> acc
@@ -234,6 +243,14 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 			_, err = client.Apply(ctx, preservedTx())
 			Expect(err).To(Succeed())
 
+			acct, err := actions.GetAccount(ctx, client, ledgerName, preservedAccount)
+			Expect(err).To(Succeed())
+			Expect(acct.GetVolumes()).To(HaveLen(1))
+			insertedAt = acct.GetInsertionDate().GetData()
+			Expect(insertedAt).To(BeNumerically(">", 0))
+			Expect(acct.GetUpdatedAt().GetData()).To(Equal(insertedAt))
+			Expect(acct.GetFirstUsage().GetData()).To(Equal(insertedAt))
+
 			// The first checkpoint carries the ledger and initial key. Later keyed
 			// commits must be captured by the second checkpoint, preserving the
 			// expires_at projection across both capture points.
@@ -263,6 +280,26 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 			// Premise guard: if the live gate did not hold, the post-restore
 			// assertions would be vacuous.
 			expectIdempotency(client, "live")
+		})
+
+		It("updates the existing account incarnation after the first checkpoint", func() {
+			// The backdated transaction lowers first usage below the value the
+			// first checkpoint holds.
+			backdated := actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
+				actions.NewPosting("world", preservedAccount, big.NewInt(42), "EUR"),
+			}, nil, nil)
+			backdated.GetApply().GetAction().GetCreateTransaction().Timestamp = &commonpb.Timestamp{Data: insertedAt - 1}
+			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", backdated))
+			Expect(err).To(Succeed())
+
+			acct, err := actions.GetAccount(ctx, client, ledgerName, preservedAccount)
+			Expect(err).To(Succeed())
+			Expect(acct.GetVolumes()).To(HaveLen(2))
+			Expect(acct.GetInsertionDate().GetData()).To(Equal(insertedAt))
+			updatedAt = acct.GetUpdatedAt().GetData()
+			Expect(updatedAt).To(BeNumerically(">", insertedAt))
+			firstUsage = acct.GetFirstUsage().GetData()
+			Expect(firstUsage).To(Equal(insertedAt - 1))
 		})
 
 		It("publishes the later checkpoint", func() {
@@ -321,6 +358,20 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 			_, err = restoreClient.FinalizeRestore(ctx, &restorepb.FinalizeRestoreRequest{})
 			Expect(err).To(Succeed())
 		})
+
+		It("preserves the account incarnation from the second checkpoint", func() {
+			checkpoint, err := dal.OpenReadOnly(filepath.Join(restoreDataDir, "checkpoints", "0"), logging.Testing())
+			Expect(err).To(Succeed())
+			DeferCleanup(checkpoint.Close)
+
+			key := domain.AccountKey{LedgerName: ledgerName, Account: preservedAccount}
+			incarnation, err := attributes.New().AccountIncarnation.Get(checkpoint, key.Bytes())
+			Expect(err).To(Succeed())
+			Expect(incarnation).NotTo(BeNil())
+			Expect(incarnation.GetInsertedAt().GetData()).To(Equal(insertedAt))
+			Expect(incarnation.GetUpdatedAt().GetData()).To(Equal(updatedAt))
+			Expect(incarnation.GetFirstUsage().GetData()).To(Equal(firstUsage))
+		})
 	})
 
 	Describe("Phase 3: verify the restored idempotency keys", Ordered, func() {
@@ -340,7 +391,7 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 				Debug:     testutil.Debug,
 				Output:    GinkgoWriter,
 			})
-			instruments = append(instruments, testserver.WithBootstrap())
+			instruments = append(instruments, testserver.WithBootstrap(), testserver.WithExperimentalStoreCheck())
 
 			server = lease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(instruments...))
 			Expect(server.Start(ctx)).To(Succeed())
@@ -355,7 +406,6 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 				g.Expect(err).To(Succeed())
 				return state.Leader != 0
 			}).Within(10 * time.Second).ProbeEvery(100 * time.Millisecond).Should(BeTrue())
-			waitForRestoredCapabilityEvidence(ctx, clusterID, clusterClient)
 		})
 
 		AfterAll(func() {
@@ -384,6 +434,18 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 			vol := acct.FindVolume("USD", "")
 			Expect(vol).ToNot(BeNil(), "restored: %s USD volume missing", preservedAccount)
 			Expect(vol.GetInput().DecimalString()).To(Equal("77"), "the pre-checkpoint key must dedup (no double-apply)")
+		})
+
+		It("serves the restored account dates and volumes", func() {
+			acct, err := actions.GetAccount(ctx, client, ledgerName, preservedAccount)
+			Expect(err).To(Succeed())
+			Expect(acct.GetInsertionDate().GetData()).To(Equal(insertedAt))
+			Expect(acct.GetUpdatedAt().GetData()).To(Equal(updatedAt))
+			Expect(acct.GetFirstUsage().GetData()).To(Equal(firstUsage))
+			Expect(acct.GetVolumes()).To(HaveLen(2))
+			eur := acct.FindVolume("EUR", "")
+			Expect(eur).NotTo(BeNil())
+			Expect(eur.GetInput().DecimalString()).To(Equal("42"))
 		})
 
 		It("passes CheckStore on the restored store", func() {

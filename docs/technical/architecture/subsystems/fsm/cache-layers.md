@@ -15,104 +15,46 @@ These invariants are upheld by a layered stack between the order processor and t
 
 ## Read path
 
-```
- ┌──────────────────────────────────────────────────────────────────────┐
- │   Order processor (processing.RequestProcessor)                       │
- │   Technical-update handlers (applyMirrorSyncUpdate,                   │
- │     applyBackupOrder, …)                                              │
- │                                                                       │
- │   All receive a `processing.Scope` (interface). The engine is hidden  │
- │   — handlers cannot reach into Derived / view / Registry directly.    │
- └─────────────────────────────────┬────────────────────────────────────┘
-                                   │ scope.GetLedger / PutLedger / …
-                                   ▼
- ┌──────────────────────────────────────────────────────────────────────┐
- │   processing.Scope (interface, internal/domain/processing/store.go)   │
- │   ~50 methods covering reads, writes, counters, per-order ops.        │
- │   Two impls compose in production:                                    │
- │     • state.gatedScope (decorator: coverage gate on every read)       │
- │     • state.WriteSet   (engine: overlay + Merge — no gate)            │
- └─────────────────────────────────┬────────────────────────────────────┘
-                                   │ gatedScope.GetXxx
-                                   ▼
- ┌──────────────────────────────────────────────────────────────────────┐
- │   state.gatedScope  (decorator, internal/infra/state/scope.go)        │
- │   • *WriteSet (embedded — implicit forward for everything)            │
- │   • coverage coverageSlots  ← dense [kind][]U128, rebuilt per scope   │
- │                                                                       │
- │   Override only the ~13 cache-attribute Get* methods:                 │
- │     coverageSlotIndex[kind] → linear scan over []U128                 │
- │       miss → return *ErrCoverageMiss                                  │
- │       hit  → forward to embedded *WriteSet.GetXxx                     │
- │                                                                       │
- │   Writes, counters, signing, etc. forward implicitly                   │
- │   via the embedded *WriteSet — no gate logic.                         │
- └─────────────────────────────────┬────────────────────────────────────┘
-                                   │ inner.GetXxx / inner.PutXxx
-                                   ▼
- ┌──────────────────────────────────────────────────────────────────────┐
- │   state.WriteSet  (engine, internal/infra/state/write_set.go)         │
- │   • Derived  *DerivedRegistry   ← in-batch overlay (writes queued)    │
- │   • Date / NextSequenceID / …   ← FSM counters scoped to batch        │
- │                                                                       │
- │   Get*  : Derived.<Kind>.Get          (no gate — engine is raw)       │
- │   Put*  : Derived.<Kind>.Put          (queued for Merge)              │
- │   Merge : drains Derived → cache + Pebble (batched 0xF1+0xFF)         │
- └─────────────────────────────────┬────────────────────────────────────┘
-                                   │ overlay miss → parent.Get
-                                   ▼
- ┌──────────────────────────────────────────────────────────────────────┐
- │   DerivedKeyStore[K,T]  (overlay in-batch, 1 per kind)                │
- │   • values     map[K]T                                                │
- │   • deletions  map[K]struct{}                                         │
- │   • parent     *KeyStore[K,T]   ← bound directly to the engine store  │
- └─────────────────────────────────┬────────────────────────────────────┘
-                                   │ overlay miss → KeyStore.Get
-                                   ▼
- ┌──────────────────────────────────────────────────────────────────────┐
- │   KeyStore[K,T]                                                       │
- │   • wraps  kv.KV[U128, Entry[T]]                                      │
- │   • Entry = {Tag, Data, Deleted}                                      │
- └─────────────────────────────────┬────────────────────────────────────┘
-                                   │ shard lookup
-                                   ▼
- ┌──────────────────────────────────────────────────────────────────────┐
- │   AttributeCache[T]  (in-memory, 1 per kind, owned by StateRegistry)  │
- │   • Gen0  ShardedMap[U128, Entry[T]]                                  │
- │   • Gen1  ShardedMap[U128, Entry[T]]                                  │
- │   Get = Gen0 → fallback Gen1                                          │
- └──────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+  Handler[Order or technical-update handler] --> Scope[processing.Scope]
+  Scope --> Gate[gatedScope accessors: Get and Delete coverage checks]
+  Gate --> Overlay[WriteSet / DerivedKeyStore overlay]
+  Overlay --> KeyStore[KeyStore: collision tags and tombstones]
+  KeyStore --> Cache[AttributeCache: Gen0 then Gen1]
 ```
 
-The coverage state lives on `gatedScope` as `coverage coverageSlots` — a dense `[len(cacheAttrKinds)][]attributes.U128` array, indexed by the precomputed `coverageSlotIndex[byte]` lookup (sub-attribute byte → slot or `-1`). `CheckCoverage(kind, canonical)` is one `int8` table read followed by a linear scan over the slot's slice — cache-friendly for the ≤ 10 ids per slot the typical proposal carries.
-
-A single `gatedScope` is allocated per proposal: `gatedScope` doubles as its own factory (the `processing.ScopeFactory` interface is implemented on it), and each `NewScope(coverage_bits)` truncates the slots in place and re-applies the selected plans. The FSM apply path is strictly sequential — `applyTechnicalUpdates` → `ProcessOrders` → `ValidateTransientVolumes` never overlap — so reusing one instance is safe and avoids the `*gatedScope` + 11 backing-array allocations per order the original design paid.
-
-Empty `coverage_bits` on `NewScope` admit no plan (any `CheckCoverage` misses). Proposal-wide coverage — needed by `ValidateTransientVolumes` to reach into every ledger the proposal touched — uses the separate `NewProposalScope()` method, so an order whose proto `OrderTechnical.coverage_bits` is unset cannot silently inherit coverage from another order in the same batch.
+The scope exposes typed accessors such as `Ledgers()` and `Volumes()`.
+`gatedAccessor.Get` and `Delete` check declared coverage before delegating;
+`Put` stages an overlay mutation without requiring a preload of the new key.
+The parent `WriteSet` supplies the raw accessors. See
+[`accessor.go`](../../../../../internal/infra/state/accessor.go) and
+[`scope.go`](../../../../../internal/infra/state/scope.go).
 
 ## WriteSet merge phases
 
-`WriteSet.Merge` coordinates one proposal through ordered, private phases. `drainDerived` first merges the derived stores into a local `mergeDrained` snapshot and partitions volumes using the ledger types resolved by the gated validation pass. The overlay merge may already mutate the in-memory cache; a later validation failure is fatal to the applier, which discards the uncommitted Pebble batch rather than retrying with that cache.
+`WriteSet.Merge` coordinates one proposal through ordered, private phases. `drainDerived` first merges the derived stores into a local `mergeDrained` snapshot and retains volume updates. The overlay merge may already mutate the in-memory cache; a later validation failure is fatal to the applier, which discards the uncommitted Pebble batch rather than retrying with that cache.
 
-`prepareMerge` checks the full double-entry invariant, checks the persisted partition in sentinel mode, records the logical updates for post-commit verification, updates the in-memory reversion bitset, and annotates newly created logs by their original order slot. A replay reference consumes its slot but produces no new log. `flushAttributes` writes kept, purged, and transient volume cache state before the other attribute sub-prefixes; `flushPerLedger` writes reversions and mirror state; `AppendLogs` writes history; then idempotency and `flushGlobal` write their zones. `finalizeMerge` performs deleted-ledger cleanup and updates FSM counters.
+`prepareMerge` checks double-entry conservation, records updates for post-commit
+verification, updates the in-memory reversion bitset and annotates fresh logs by
+original order slot. Replay references occupy slots without creating logs.
+`flushAttributes` writes volume and other attribute projections; `flushPerLedger`
+writes reversions and mirror state; `AppendLogs` writes history, followed by
+idempotency and global state. `finalizeMerge` applies deleted-ledger cleanup and
+FSM counter changes. Merge failures remain fatal after cache mutation while the
+uncommitted Pebble batch is discarded.
 
 The helper boundaries preserve the existing order of cache mutations and Pebble writes. The `mergeDrained` slices stay private to this call. The existing `WriteSet` accounting slices are populated before commit for the applier’s later checks, with the same fatal-error semantics as before. The exact zone and sub-prefix order is documented beside `WriteSet.Merge` in `internal/infra/state/write_set.go`.
 
 ## TechnicalUpdate envelope (per-update coverage on tech-side writes)
 
-`Proposal.technical_updates` is a `repeated TechnicalUpdate`. Each `TechnicalUpdate` wraps one of the seven non-order payloads (mirror sync, events-sink cursor, idempotency eviction, cluster config, metadata batch, metadata completion, index ready) inside a `oneof kind` and carries its own `coverage_bits` — symmetric to `OrderTechnical.coverage_bits` (the order-side coverage gate now lives on the `Order.technical` sub-message). The FSM apply loop builds one `Scope` per `TechnicalUpdate`, narrowed by that update's bits, before dispatching to the handler:
-
-```go
-for _, tu := range proposal.GetTechnicalUpdates() {
-    scope, err := scopeFactory.NewScope(tu.GetCoverageBits())
-    if err != nil { /* business rejection */ }
-    switch kind := tu.GetKind().(type) {
-    case *raftcmdpb.TechnicalUpdate_MirrorSync:    ...
-    case *raftcmdpb.TechnicalUpdate_MetadataBatch: ...
-    ...
-    }
-}
-```
+Execution batches carry `TechnicalUpdate` messages, each with its own
+`coverage_bits`. Current variants cover mirror sync, event-sink progress,
+idempotency eviction, cluster configuration, backup lifecycle, audit-key
+initialization, and drain marker/release. Metadata conversion and index-ready
+updates are not current variants. Use
+[the schema](../../../../../misc/proto/raft_cmd.proto) for exact tags.
+The FSM builds a scope narrowed to each update's bits before dispatch.
 
 Two consequences fall out of the envelope:
 
@@ -125,8 +67,10 @@ Coverage bits for technical updates are computed by the runner's per-`WriteOpera
 ### Layer-by-layer
 
 - **`processing.Scope`** (`internal/domain/processing/store.go`). The handler-facing interface. Defined in the domain package so handlers (both order processors in `processing/` and technical-update handlers in `state/`) depend only on a domain contract — never on the concrete engine.
-- **`state.gatedScope`** (`internal/infra/state/scope.go`). The decorator that adds the coverage gate. One instance per proposal, reused across `NewScope` calls (the FSM apply path is strictly sequential). It embeds `*WriteSet` so every method except the ~13 gated `GetXxx`/`GetXxxEntry` reads forwards implicitly to the inner engine. The gated overrides open with `coverageSlotIndex[kind]` + a linear scan over the slot's `[]U128`; on a miss they log, increment the OTel counter and return `*ErrCoverageMiss`. The decorator owns *only* the gate concern — no overlay logic, no Merge.
-- **`processing.ScopeFactory`** is implemented directly by `gatedScope`: each `NewScope(bits)` truncates the slots and re-applies the selected plans, returning the same `*gatedScope` instance. `NewProposalScope()` is the separate entry point used by `ValidateTransientVolumes` to admit every declared plan. Both return `*domain.ErrInvalidExecutionPlan` when the bits flag positions past the plans slice, when a plan declares an unknown attr_code, or when an AttributeID is missing / not 16 bytes / has no intent — surfaced as a business rejection in `applyProposal` (`planInvariantDescribable`), no cache mutation lands.
+- **`state.gatedScope`** (`internal/infra/state/scope.go`). The decorator that adds the coverage gate. One instance per proposal, reused across `NewScope` calls (the FSM apply path is strictly sequential). It embeds `*WriteSet` so non-accessor methods forward to the inner engine, while its typed accessors gate both `Get` and `Delete`. The gate uses `coverageSlotIndex[kind]` + a linear scan over the slot's `[]U128`; on a miss they log, increment the OTel counter and return `*ErrCoverageMiss`. The decorator owns *only* the gate concern — no overlay logic, no Merge.
+- **`processing.ScopeFactory`** uses per-order `NewScope(bits)` and proposal-wide
+  `NewProposalScope()`. Both validate declared plan identities and kinds before
+  exposing reads; invalid declarations reject the proposal.
 - **`state.WriteSet`** (`internal/infra/state/write_set.go`). The engine — the inner that `gatedScope` wraps. Raw overlay/merge: read methods read directly from `Derived` with no inline coverage check; write methods queue in `Derived` for the eventual `Merge()`.
 - **`DerivedKeyStore[K,T]`** (`internal/infra/attributes/key_store.go`). The in-batch overlay used by every handler. Reads check `deletions` first (`ErrNotFound` for an in-batch delete), then `values` (in-batch Put), then fall through to the parent `KeyStore`. This is what lets handler *N* read a value that handler *N-1* wrote within the same proposal. Coverage is gated upstream by `gatedScope`, so the overlay never serves a value the reader didn't declare.
 - **`KeyStore[K,T]`** (`internal/infra/attributes/key_store.go`). Wraps a `kv.KV[U128, Entry[T]]`. The `Entry.Tag` field carries the xxh3 collision tag; `Entry.Deleted` carries the tombstone bit. For the FSM hot path, the underlying KV *is* the AttributeCache's gen0+gen1, so a KeyStore read is a cache read.
@@ -163,7 +107,7 @@ it would add a clone and a persisted write merely to keep the cache warm.
 
 ## Write paths
 
-The cache and Pebble are mutated by two paths during apply, both honoring the same alignment guarantee — `AttributeCache.Gen0` is updated in-memory; Pebble 0xF1 and 0xFF rows are batched and persisted at `batch.Commit()`:
+The cache and Pebble are mutated by two paths during apply, both honoring the same alignment guarantee — `AttributeCache.Gen0` is updated in-memory; Pebble 0x01 and 0x02 rows are batched and persisted at `batch.Commit()`:
 
 ```
  Preload phase                Commit phase
@@ -172,11 +116,11 @@ The cache and Pebble are mutated by two paths during apply, both honoring the sa
  │ CacheSnapshotter     │    │ WriteSet.Merge                           │
  │ • MirrorPreload      │    │ • derived.Merge() → writer.Put →         │
  │   (seed entries only)│    │   KeyStore.Put → Gen0 (immediate)        │
- │   raw→Gen0+Gen1      │    │ • mergeSimpleWithCache → batch 0xF1+0xFF │
+ │   raw→Gen0+Gen1      │    │ • mergeSimpleWithCache → batch 0x01+0x02 │
  │ Coverage-only entries│    │ • KeyStore.Tombstone → Gen0 Put          │
  │ are skipped: Get     │    │   (overwrites Gen0 with a tombstone;     │
  │ falls back Gen0→Gen1 │    │    a Gen1 live row remains shadowed) →   │
- │ and Tombstone writes │    │    writeCacheTombstone → 0xFF gen0Byte   │
+ │ and Tombstone writes │    │    writeCacheTombstone → 0x02 gen0Byte   │
  │ a Gen0 tombstone.    │    │ • SaveLedger / signing writes / …         │
  │                      │    │                                          │
  │                      │    │ One Merge drains BOTH tech-update writes │
@@ -186,11 +130,11 @@ The cache and Pebble are mutated by two paths during apply, both honoring the sa
             ▼                           ▼
         AttributeCache (Gen0 / Gen1)  ◄────── shared ──────► Pebble (write-only
                                                               via WriteSession)
-                       0xFF mirror is the restart-restore source for the cache
+                       0x02 mirror is the restart-restore source for the cache
                        — see CacheSnapshotter.RestoreFromStore.
 ```
 
-Pebble is reachable only through `*dal.WriteSession`, a write-only handle. The hot path holds nothing else. Pebble reads happen exclusively on the recovery paths (`state.Recovery`, `state.Synchronizer`) — see [deterministic-fsm.md](deterministic-fsm.md).
+Pebble is reachable only through `*dal.WriteSession`, a write-only handle. The hot path holds nothing else. Within the FSM lifecycle, Pebble reads belong to recovery paths (`state.Recovery`, `state.Synchronizer`) — see [deterministic-fsm.md](deterministic-fsm.md).
 
 ## Why this layering matters
 
@@ -211,5 +155,5 @@ If you find yourself wanting to bypass a layer (e.g. read from Pebble inside a h
 
 - [deterministic-fsm.md](deterministic-fsm.md) — generation rotation, Preload building (admission side), AttributeLoader concurrency
 - [admission-cache-horizon.md](../admission/admission-cache-horizon.md) — admission-side rejection when ≥ 2 generations are predicted between propose and apply
-- [attributes.md](../attributes/attributes.md) — Pebble layout (0xF1 attribute zone, 0xFF cache mirror)
+- [attributes.md](../attributes/attributes.md) — Pebble layout (0x01 attribute zone, 0x02 cache mirror)
 - [attribute-key-hashing.md](../attributes/key-hashing.md) — U128 derivation and collision tag scheme

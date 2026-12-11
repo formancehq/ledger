@@ -90,11 +90,11 @@ func TestBackup_UncommittedRejectionKeepsHLCParityAfterSecondCheckpoint(t *testi
 	newProposal := func(id uint64, preloadUnavailable bool) *raftcmdpb.Proposal {
 		order := signingRegisterOrder("retry", make([]byte, 32), "")
 		if preloadUnavailable {
-			order.Technical = &raftcmdpb.OrderTechnical{PreloadUnavailable: true}
+			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
 		}
 
 		return &raftcmdpb.Proposal{
-			Id: id, Orders: []*raftcmdpb.Order{order},
+			Id: id, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}},
 			Date:           &commonpb.Timestamp{Data: auditedTimestamp + 1_000_000},
 			Idempotency:    &commonpb.Idempotency{Key: key},
 			ExecutionPlan:  &raftcmdpb.ExecutionPlan{},

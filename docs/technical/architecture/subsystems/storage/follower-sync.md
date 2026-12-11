@@ -5,6 +5,18 @@ restores a Pebble checkpoint from a peer through the snapshot gRPC service.
 The protocol is session based so multiple checkpoint files can be transferred
 in parallel.
 
+## Receiver installation
+
+The receiver downloads the image into `incoming-checkpoint/`. Installation
+hard-links that image into `live.staging/`, opens the staged Pebble store, and
+syncs and flushes any preserved node configuration. It closes the staged
+store, syncs its directory, renames it to `live/`, and syncs the data
+directory before deleting the rollback copy. A failed publication sync
+retains `live.discard/` for reconciliation at startup. The transfer directory
+is released when the attempt returns, including on failure. Startup retries
+cleanup of a directory left by a crash. Follower transfers do not allocate
+numbered checkpoint IDs.
+
 ## Protocol
 
 1. `PrepareSnapshot` waits for the serving FSM to reach the requested Raft

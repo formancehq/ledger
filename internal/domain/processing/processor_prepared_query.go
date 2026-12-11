@@ -108,16 +108,11 @@ func processUpdatePreparedQuery(ledger string, order *raftcmdpb.UpdatePreparedQu
 
 	updated := existing.Mutate()
 	previousTarget := updated.GetTarget()
-	target := previousTarget
-	if order.Target != nil {
-		target = order.GetTarget()
-	}
+	target := order.GetTarget()
 	if !domain.IsPreparedQueryExecutableTarget(target) {
 		return nil, domain.ErrPreparedQueryTargetUnsupported
 	}
 
-	// The target is an explicit order input when it changes. Historical orders
-	// omit it and continue to validate against the cached stored target.
 	if err := domain.ValidateFilterForTarget(order.GetFilter(), target); err != nil {
 		return nil, err
 	}
@@ -131,10 +126,8 @@ func processUpdatePreparedQuery(ledger string, order *raftcmdpb.UpdatePreparedQu
 		Name:           order.GetName(),
 		PreviousFilter: previousFilter,
 		NewFilter:      order.GetFilter(),
-	}
-	if order.Target != nil {
-		log.PreviousTarget = previousTarget.Enum()
-		log.NewTarget = target.Enum()
+		PreviousTarget: previousTarget.Enum(),
+		NewTarget:      target.Enum(),
 	}
 
 	return &commonpb.LogPayload{

@@ -32,9 +32,7 @@ newer remote head. Required GitHub checks and human review remain merge gates.
 
 `just generate-dashboards` also caches `jsonnet/vendor/` by manifest+lock hash under
 `${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor/`, `tests/schemathesis/run.sh` reuses a
-requirements-stamped venv under `${LEDGER_AI_CACHE_ROOT}/schemathesis-venv/`, and
-`scripts/agent-check-pr` records clean verified-head receipts under
-`${LEDGER_AI_CACHE_ROOT}/verified-heads/`.
+requirements-stamped venv under `${LEDGER_AI_CACHE_ROOT}/schemathesis-venv/`.
 
 The wrapper also appends `-trimpath` to `GOFLAGS`, keeping any flags the caller
 already set. Without it, Go hashes each workspace package's absolute directory
@@ -137,13 +135,20 @@ cache cleanup.
 
 `just lint` runs `gosec` through the shared golangci-lint configuration for the
 root module, the `scripts` module, the operator, and the Antithesis model workload.
+The module lint runs execute sequentially so each linter can use the runner's
+CPUs without competing with other module lint processes. Parallel execution
+repeatedly hit the five-minute operator and workload limits on the four-vCPU
+Dirty runner. Every module still runs after an earlier failure, and the recipe
+fails if any module fails. Independent worktrees can still lint concurrently
+through `--allow-parallel-runners`.
+
 For a proven false positive, use a rule-specific `#nosec` annotation and explain
 the relevant bound or source of the data. The root module exempts selected
 rules for fixture permissions, paths, subprocesses, conversions, and random
 data. Checks for embedded credentials, array bounds, and tainted inputs still run on tests.
 
-The development shell provides golangci-lint `v2.16.0`, pinned in
-`flake.nix` to the upstream release archive checksums. Identical packages
+The development shell provides golangci-lint `v2.16.0+sylr.1`, pinned in
+`flake.nix` to the `sylr/golangci-lint` release archive checksums. Identical packages
 share cache entries across worktrees; current-module issue positions are stored
 relative to the module and rebased to the consuming checkout on load. A
 payload-format salt excludes the unsafe v2.12.2 entries, which stored absolute
@@ -222,6 +227,30 @@ only decides whether that recipe is relevant. Likewise, verified module-cache
 seeding and per-run copying are not part of this threat model; ordinary shared
 `GOMODCACHE` plus Go checksum verification is the selected design.
 
+## Optional CodeGraph index
+
+Run these commands from the worktree you want to explore:
+
+```sh
+# Build the index once. Close stdin so CodeGraph cannot offer to install hooks.
+nix develop .#codegraph --command codegraph init . </dev/null
+
+# After switching commits or editing files, refresh and check the index.
+nix develop .#codegraph --command just codegraph-refresh
+nix develop .#codegraph --command codegraph status . --strict
+```
+
+The shell pins CodeGraph and uses the Node runtime from Nix. The CLI disables
+telemetry and automatic update checks. Git ignores the worktree's `.codegraph/`
+directory (or `.codegraph-wsl/` in WSL on a Windows drive). The refresh recipe
+requires an index in the current worktree. These commands do not configure agents
+or install Git hooks. CodeGraph is outside the default development shell,
+publication checks, and CI.
+
+To look up a symbol, run `nix develop .#codegraph --command codegraph explore <symbol>`.
+If the index is incomplete or was built by a different version, rebuild it with
+`nix develop .#codegraph --command codegraph index .` and check its status again.
+
 ## Command hierarchy
 
 `bash scripts/agent-check` is the fast baseline. It checks repository
@@ -291,18 +320,14 @@ Go test packages (or all `scripts/` packages when shared tooling changes) with
 each local validation run while keeping each test's assertions, deadlines and
 explicit concurrent subprocess scenarios intact.
 
-Agents use `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-push origin <branch>`
-for an ordinary PR push. This runs `agent-check-pr` with the pinned Nix tools
-and checks that normalization left the committed worktree clean before it
-pushes. When `agent-check-pr` already passed on the exact same clean `HEAD`
-(unchanged from start to finish), review base SHA, validation-contract
-fingerprint, and effective settings (`GOFLAGS`, Schemathesis overrides) within
-the receipt TTL (default 30 minutes), `agent-push` reuses that verified receipt
-instead of repeating the full validation pass; set
-`LEDGER_AGENT_PUSH_FORCE_VALIDATE=1` to bypass receipt reuse. The fast
-`agent-check` baseline and
-`golangci-lint fmt` do not replace this gate: the `Dirty` job also runs
-`golangci-lint run --fix`, which can apply lint fixes that formatters do not.
+Agents implement, validate, and publish from the same dedicated worktree.
+For an ordinary PR push, run
+`AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-push origin <branch>`.
+The command runs `agent-check-pr` with the pinned Nix tools on every invocation.
+It checks that HEAD is unchanged and that normalization left the worktree clean
+before pushing. Use `agent-check-pr` directly for validation without publishing.
+The `Dirty` job also runs `golangci-lint run --fix`, which can apply lint fixes
+beyond formatting.
 
 Before a PR exists, supply `AI_REVIEW_BASE_REF=<base-branch>` as well. The
 script requires the target branch to be absent on the remote and compares

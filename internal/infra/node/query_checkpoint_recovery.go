@@ -15,8 +15,8 @@ import (
 // still sits at the checkpoint's applied index. The applier is gated for the
 // whole materialization and the spool is reset on restart, so a process that
 // dies anywhere inside it reopens with the live store exactly at that index —
-// the state the checkpoint was meant to freeze. The caller runs this before
-// WAL replay moves the store on.
+// the state the checkpoint was meant to freeze. Startup and follower snapshot
+// installation run this before WAL or spool replay moves the store on.
 //
 // A checkpoint whose applied index differs was never applied here (the replica
 // joined through a later snapshot) and a restored checkpoint carries a
@@ -76,7 +76,7 @@ func recoverQueryCheckpointMainStores(store *dal.Store, logger logging.Logger, l
 		"ready":       readyCount,
 		"unavailable": unavailableCount,
 		"rebuilt":     rebuiltCount,
-	}).Infof("Query checkpoint startup recovery scan completed")
+	}).Infof("Query checkpoint main-store recovery scan completed")
 
 	return nil
 }

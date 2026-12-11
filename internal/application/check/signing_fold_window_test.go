@@ -56,7 +56,8 @@ func writeSigningAuditEntry(
 		},
 	}
 
-	headerPayload, err := state.BuildHashedHeaderPayload(entry)
+	record := signAuditFixtureEntry(t, store, entry)
+	headerPayload, err := state.BuildHashedHeaderPayload(record)
 	require.NoError(t, err)
 
 	hashSlices := make([][]byte, 0, 1+len(items))
@@ -69,7 +70,7 @@ func writeSigningAuditEntry(
 	gen := processing.NewHashGenerator(commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3, checkerTestAuditKey)
 	_, entry.Hash = gen.Compute(nil, prevHash, hashSlices)
 
-	rewriteAuditEntry(t, store, entry, items)
+	writeAuditEntryForCheck(t, store, record, items)
 
 	return entry.GetHash()
 }
@@ -145,6 +146,7 @@ func TestVerifyAuditHashChain_SigningFoldIgnoresLegacyReplayReferences(t *testin
 	_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newChainBoundState(), folds, func(*servicepb.CheckStoreEvent) {})
 	require.NoError(t, err)
 
+	require.Contains(t, folds.bounds.incompleteReason, "outside its log range")
 	require.NotContains(t, verifier.keys, "legacy-key",
 		"a legacy replay reference outside the entry's fresh-log window must not resurrect a revoked key")
 	require.True(t, verifier.requireSignatures,

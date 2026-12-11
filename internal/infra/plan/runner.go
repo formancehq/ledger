@@ -277,9 +277,9 @@ func (p *Builder) Run(
 }
 
 // applyBits is the per-marshal hook that flows the proposal's final
-// AttributeCoverage slice into every WriteOperation's coverage bitset. Run
-// calls this once on the happy path and again on the rare rebuild
-// under guard.
+// AttributeCoverage slice into every WriteOperation's coverage bitset and
+// records each operation's observed absences on the plan entries. Run calls
+// this once on the happy path and again on the rare rebuild under guard.
 //
 // The planLookupKey→position index is built ONCE per call and reused
 // across every operation: a proposal's plans slice is identical for

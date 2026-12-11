@@ -195,14 +195,6 @@ validation, such as `USD/0` stored as `USD`; treat such a case as a documented
 limit unless the audited SHA promises detection. Mirror source configuration is
 immutable, so recovery is delete-and-recreate.
 
-Promotion sets the ledger to `NORMAL`, clears its source and emits the named
-promotion log. Subsequent mirror ingest rejects at the mode gate; normal writes
-continue from retained boundaries. The manager reconciles the committed change.
-No source-freeze, zero-lag admission check or atomic v2/v3 handoff is established
-by `processPromoteLedger`. Manual cutover coordination is not an automatic
-product guarantee. Likewise, "mirror read-only" does not exclude the explicit
-schema/index/account-type maintenance operations allowed by `isMirrorSafeApply`.
-
 ## Ownership and deduplication
 
 The path globs locate evidence; they do not authorize auditing all code in shared

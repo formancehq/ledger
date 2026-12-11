@@ -93,7 +93,7 @@ func TestRestoreService_VersionedSigningKeySecondCheckpointParity(t *testing.T) 
 	config, err := proto.Marshal(&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.CurrentStorageSchemaVersion})
 	require.NoError(t, err)
 	seed := source.OpenWriteSession()
-	require.NoError(t, seed.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(auditKey)))
+	require.NoError(t, seed.SetBytes(dal.DefaultBucketKey(dal.BucketZoneSettings, dal.SubBucketAuditKey), []byte(auditKey)))
 	require.NoError(t, seed.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, config))
 	require.NoError(t, seed.Commit())
 	machine := strictSigningRestoreMachine(t, source, auditKey)
@@ -119,7 +119,7 @@ func TestRestoreService_VersionedSigningKeySecondCheckpointParity(t *testing.T) 
 	}
 	apply := func(index uint64, orders ...*raftcmdpb.Order) {
 		t.Helper()
-		proposal := &raftcmdpb.Proposal{Id: index, Orders: orders, Date: &commonpb.Timestamp{Data: 1700000000 + index},
+		proposal := &raftcmdpb.Proposal{Id: index, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}, Date: &commonpb.Timestamp{Data: 1700000000 + index},
 			ExecutionPlan: &raftcmdpb.ExecutionPlan{}, CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterConfig)}
 		data, marshalErr := proto.Marshal(proposal)
 		require.NoError(t, marshalErr)

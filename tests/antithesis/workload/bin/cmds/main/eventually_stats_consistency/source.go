@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"google.golang.org/grpc"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+
+	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
 )
 
 var errSourceChanged = errors.New("source horizon changed")
@@ -25,48 +26,6 @@ type counts struct {
 type expectedLedger struct {
 	ID     uint32 `json:"id"`
 	Counts counts `json:"counts"`
-}
-
-// Each EOF completes one page, never the entire collection when a trailer
-// exists. Failed streams discard the fold; cursors must make forward progress.
-func readPages[T any](ctx context.Context, open func(context.Context, string) (grpc.ServerStreamingClient[T], error), consume func(*T) error) error {
-	seen := map[string]bool{"": true}
-	cursor := ""
-	for {
-		pageCtx, cancel := context.WithCancel(ctx)
-		stream, err := open(pageCtx, cursor)
-		if err != nil {
-			cancel()
-
-			return err
-		}
-		for {
-			item, err := stream.Recv()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				cancel()
-
-				return err
-			}
-			if err := consume(item); err != nil {
-				cancel()
-
-				return err
-			}
-		}
-		values := stream.Trailer().Get("x-next-cursor")
-		cancel()
-		if len(values) == 0 {
-			return nil
-		}
-		if len(values) != 1 || values[0] == "" || seen[values[0]] {
-			return fmt.Errorf("invalid or repeated pagination cursor: %q", values)
-		}
-		cursor = values[0]
-		seen[cursor] = true
-	}
 }
 
 func barrier(ctx context.Context, client servicepb.BucketServiceClient) (uint64, error) {
@@ -118,7 +77,7 @@ func captureSource(ctx context.Context, client servicepb.BucketServiceClient) (m
 
 func collectSource(ctx context.Context, client servicepb.BucketServiceClient) (map[string]expectedLedger, error) {
 	ledgers := make(map[string]expectedLedger)
-	err := readPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[commonpb.LedgerInfo], error) {
+	err := internal.ReadPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[commonpb.LedgerInfo], error) {
 		return client.ListLedgers(ctx, &servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{PageSize: 100, Cursor: cursor}})
 	}, func(info *commonpb.LedgerInfo) error {
 		if info.GetName() == "" || info.GetId() == 0 {
@@ -157,7 +116,7 @@ func collectSource(ctx context.Context, client servicepb.BucketServiceClient) (m
 func foldLogs(ctx context.Context, client servicepb.BucketServiceClient, ledger string) (counts, error) {
 	var result counts
 	var lastID uint64
-	err := readPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[commonpb.Log], error) {
+	err := internal.ReadPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[commonpb.Log], error) {
 		return client.ListLogs(ctx, &servicepb.ListLogsRequest{Ledger: ledger, Options: &commonpb.ListOptions{PageSize: 100, Cursor: cursor}})
 	}, func(entry *commonpb.Log) error {
 		apply := entry.GetPayload().GetApply()

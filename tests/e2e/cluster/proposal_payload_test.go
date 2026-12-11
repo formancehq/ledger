@@ -45,16 +45,14 @@ var _ = Describe("Proposal payload replication", func() {
 
 					continue
 				}
-				if len(p.GetOrders()) != 0 || len(p.GetTechnicalUpdates()) != 0 {
-					setInvalid(fmt.Sprintf("legacy proposal fields are present: orders=%d updates=%d batch=%t policy=%t activation=%t",
-						len(p.GetOrders()), len(p.GetTechnicalUpdates()), p.GetBatch() != nil,
-						p.GetSetClusterPolicy() != nil, p.GetCapabilityActivation() != nil))
+				if len(p.ProtoReflect().GetUnknown()) != 0 {
+					setInvalid("proposal has unknown fields")
 				}
 				if len(p.GetBatch().GetOrders()) > 0 {
 					batches.Add(1)
 				}
-				if policy := p.GetSetClusterPolicy(); policy != nil && (!policy.GetConfigurationOnly() || len(policy.GetPolicy().GetCapabilityActivations()) != 0) {
-					setInvalid("cluster policy control has unexpected activation fields")
+				if policy := p.GetSetClusterPolicy(); policy != nil && policy.GetPolicy() == nil {
+					setInvalid("cluster policy control has no policy")
 				}
 				if p.GetSetClusterPolicy().GetPolicy().GetRevision() == 100 {
 					policies.Add(1)

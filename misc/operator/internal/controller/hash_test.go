@@ -167,3 +167,17 @@ func TestComputeSpecHash_IncludesPodFields(t *testing.T) {
 	}
 	assert.NotEqual(t, baseHash, computeSpecHash(withBloomLedgerMetadata), "Bloom.LedgerMetadata change should affect hash")
 }
+
+func TestComputeSpecHash_ExperimentalSet(t *testing.T) {
+	t.Parallel()
+	forward := &ledgerv1alpha1.ClusterSpec{Experimental: []ledgerv1alpha1.ExperimentalFeature{
+		ledgerv1alpha1.ExperimentalStoreCheck, ledgerv1alpha1.ExperimentalBloom,
+	}}
+	reverse := &ledgerv1alpha1.ClusterSpec{Experimental: []ledgerv1alpha1.ExperimentalFeature{
+		ledgerv1alpha1.ExperimentalBloom, ledgerv1alpha1.ExperimentalStoreCheck,
+	}}
+
+	assert.Equal(t, computeSpecHash(forward), computeSpecHash(reverse))
+	assert.Equal(t, ledgerv1alpha1.ExperimentalStoreCheck, forward.Experimental[0])
+	assert.NotEqual(t, computeSpecHash(forward), computeSpecHash(&ledgerv1alpha1.ClusterSpec{}))
+}

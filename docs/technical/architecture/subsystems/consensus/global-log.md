@@ -15,13 +15,16 @@ This architecture is a fundamental departure from v2 and enables powerful featur
 
 ### Global Log (System Log)
 
-The global log captures all system-wide events in a single ordered sequence:
+The global log orders successful operation logs. The following schema excerpts
+show the relationship; use [common.proto](../../../../../misc/proto/common.proto)
+for complete messages. Definitive business failures belong to the separate
+[audit chain](../checker/audit-chain.md).
 
 ```protobuf
 message Log {
   fixed64 sequence = 1;                   // Global sequence number (system-wide)
   LogPayload payload = 2;                 // Payload containing the log data
-  Idempotency idempotency = 3;            // Idempotency information
+  signature.SignedLog response_signature = 3; // Public verification envelope
 }
 
 message LogPayload {
@@ -79,7 +82,7 @@ message ApplyLedgerLog {
 │ seq=2  │ Apply(ledger_a, id=1, CreateTransaction)                           │
 │ seq=3  │ CreateLedger(ledger_b)                                             │
 │ seq=4  │ Apply(ledger_a, id=2, CreateTransaction)                           │
-│ seq=5  │ Apply(ledger_b, id=1, CreateTransaction)     ← Same global seq     │
+│ seq=5  │ Apply(ledger_b, id=1, CreateTransaction)     ← Different global seq     │
 │ seq=6  │ Apply(ledger_a, id=3, SaveMetadata)              different ledgers │
 │ seq=7  │ Apply(ledger_b, id=2, CreateTransaction)                           │
 │ seq=8  │ DeleteLedger(ledger_a)                                             │
@@ -118,9 +121,9 @@ In Ledger v2, each ledger had its own independent log stored in PostgreSQL:
 |--------|----|----|
 | **Log scope** | Per-ledger only | Global + Per-ledger |
 | **Global ordering** | None | Yes (sequence number) |
-| **Cross-ledger atomicity (API)** | Not exposed | Supported via bulk |
+| **Cross-ledger atomicity (API)** | Not exposed | gRPC `Apply` or HTTP `/_/apply` batches |
 | **System-wide consistency** | Per-ledger only | System-wide |
-| **Bulk operations** | Per-ledger only | System-level |
+| **Bulk operations** | Per-ledger only | HTTP `/bulk` per-ledger; `/_/apply` and gRPC can span ledgers |
 | **Replay/Recovery** | Per-ledger | Unified system replay |
 
 > **Note**: PostgreSQL supports cross-schema atomic transactions, but the v2 API only exposed bulk operations at the ledger level. The bulk endpoint (`POST /{ledger}/_bulk`) could only operate on a single ledger per request.
@@ -153,92 +156,37 @@ The global log architecture enables a powerful feature: **atomic bulk operations
 
 ### How It Works
 
-In v3, a single **Raft proposal** can contain multiple **orders**:
+A single Raft proposal can contain multiple orders targeting different
+ledgers. Admission constructs the proposal and its declared preload coverage;
+the FSM executes its accepted orders deterministically. Batch identity belongs
+to the proposal and its persisted `AuditEntry`.
 
-```protobuf
-message Proposal {
-  fixed64 id = 1;                   // Random proposal ID
-  repeated Order orders = 2;        // List of orders to execute atomically
-  Timestamp date = 3;               // Creation date in UTC
-  ExecutionPlan preload = 4;           // Preloaded attributes for deterministic execution
-  // ... auth and prediction fields ...
-  repeated TechnicalUpdate technical_updates = 9; // Internal updates, each with its own coverage bits
-}
-
-message Order {
-  Idempotency idempotency = 1;
-  oneof type {
-    LedgerApplyOrder apply = 2;         // Ledger operation (transaction, metadata)
-    CreateLedgerOrder create_ledger = 3;
-    DeleteLedgerOrder delete_ledger = 4;
-  }
-}
-```
-
-> **Note**: Technical operations such as mirror progress, event-sink progress, cluster configuration, and backup lifecycle updates are wrapped in `Proposal.technical_updates` rather than user orders. They are processed by the FSM but do not produce ledger log entries.
-
-Each order can target a different ledger:
-
-```go
-// A single proposal with orders on multiple ledgers
-proposal := &raftcmdpb.Proposal{
-    Orders: []*raftcmdpb.Order{
-        createLedgerOrder("ledger-a"),        // Order on ledger A
-        createTransactionOrder("ledger-b"),   // Order on ledger B
-        createTransactionOrder("ledger-a"),   // Another order on ledger A
-    },
-}
-```
+The complete internal schemas are in
+[raft_cmd.proto](../../../../../misc/proto/raft_cmd.proto) and
+[audit.proto](../../../../../misc/proto/audit.proto). Technical updates use
+`Proposal.technical_updates` and do not produce ordinary ledger logs.
 
 ### Atomic Execution
 
 Because all orders in a proposal are applied atomically in the FSM:
 
-1. **All-or-nothing**: Either all orders succeed, or none are applied
+1. **All-or-nothing**: Either all orders complete under their requested skip policy, or the batch business effects roll back
 2. **Single Raft entry**: The entire proposal is a single Raft log entry
 3. **Single sequence range**: All resulting logs get consecutive global sequences
 4. **Consistent state**: The system state is always consistent
 
-### Bulk via gRPC (Atomic Mode)
+### Client use
 
-The HTTP bulk endpoint and gRPC service support atomic bulk operations:
+Send a cross-ledger atomic batch through gRPC `Apply` or HTTP
+`POST /v3/_/apply`; each request can target its own ledger. HTTP `POST /{ledger}/bulk?atomic=true` instead applies all
+elements to the ledger named in the path. Sequential HTTP bulk mode submits
+separate writes and does not provide batch atomicity. See
+[HTTP bulk semantics](../api/http-api.md) and [the gRPC API](../api/grpc-api.md)
+for the request contract.
 
-```go
-// In handlers_bulk.go
-func (s *Server) runBulkAtomic(ctx context.Context, requests []*servicepb.Request) []bulkResult {
-    results := make([]bulkResult, len(requests))
-
-    // All requests are sent in a single Apply() call → single Raft proposal
-    resp, err := s.backend.Apply(ctx, &servicepb.ApplyRequest{Envelopes: servicepb.UnsignedEnvelopes(requests...)})
-    if err != nil {
-        // In atomic mode, if any order fails, all fail with the same error
-        for i := range results {
-            results[i] = bulkResult{err: err}
-        }
-        return results
-    }
-
-    for i, log := range resp.Logs {
-        results[i] = bulkResult{log: log}
-    }
-    return results
-}
-```
-
-### Example: Cross-Ledger Transfer
-
-Consider a bulk operation that transfers money between accounts in different ledgers:
-
-```json
-POST /ledger-a/_bulk?atomic=true
-
-[
-  {"action": "CREATE_TRANSACTION", "data": {"postings": [{"source": "bank", "destination": "user:123", "amount": 100, "asset": "USD"}]}},
-  {"action": "CREATE_TRANSACTION", "ledger": "ledger-b", "data": {"postings": [{"source": "user:123", "destination": "merchant", "amount": 100, "asset": "USD"}]}}
-]
-```
-
-In v2, this would require two separate operations with no atomicity guarantee. In v3, both transactions are applied atomically as a single Raft entry.
+Cross-ledger atomicity means the two ledgers' changes commit together. It does
+not itself establish an accounting relationship between otherwise isolated
+ledgers; callers must supply the intended balanced postings in each ledger.
 
 ### Consistency Guarantees
 
@@ -246,7 +194,7 @@ The global log provides:
 
 | Guarantee | Description |
 |-----------|-------------|
-| **Atomicity** | All operations in a bulk succeed or fail together |
+| **Atomicity** | Atomic-mode business effects commit or roll back together under the requested skip policy |
 | **Ordering** | Operations have a deterministic global order |
 | **Durability** | Once committed via Raft, operations are persisted |
 | **Consistency** | System state is always consistent across all ledgers |
@@ -270,51 +218,22 @@ The global log provides:
 | Mode | v2 Behavior | v3 Behavior |
 |------|-------------|-------------|
 | **Sequential** | Per-ledger, no global order | Global sequence order |
-| **Atomic** | Per-ledger only | System-level atomicity |
-| **Cross-ledger** | Not supported | Fully supported |
+| **Atomic** | Per-ledger only | HTTP `/bulk` per-ledger; cross-ledger via gRPC `Apply` or HTTP `/_/apply` |
+| **Cross-ledger** | Not supported | gRPC `Apply` or HTTP `/_/apply` batches |
 
 ## Implementation Details
 
-### FSM Processing
+`Machine.applyProposal` in `internal/infra/state/machine.go` owns proposal
+execution and rollback. `WriteSet.IncrementNextSequenceID` in
+`internal/infra/state/write_set.go` allocates global log sequences with explicit
+exhaustion checking. Both operate at apply time, so replicas derive the same
+order from the same committed proposal.
 
-The FSM processes all orders in a proposal atomically:
-
-```go
-// In internal/infra/state/machine.go
-func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *data.Batch, proposal *raftcmdpb.Proposal) (*ApplyResult, error) {
-    var logs []*commonpb.Log
-
-    // Process ALL orders atomically
-    for _, order := range proposal.Orders {
-        log, err := fsm.applyOrder(ctx, batch, order, proposal.Date)
-        if err != nil {
-            return nil, err  // Entire proposal fails if any order fails
-        }
-        if log != nil {
-            logs = append(logs, log)
-        }
-    }
-
-    return &ApplyResult{
-        Logs:       logs,
-        ProposalID: proposal.Id,
-    }, nil
-}
-```
-
-### Global Sequence Assignment
-
-Each log entry gets a unique global sequence:
-
-```go
-func (fsm *FSM) getNextSequence() uint64 {
-    seq := fsm.state.NextSequence
-    fsm.state.NextSequence++
-    return seq
-}
-```
-
-This sequence is assigned at apply time, ensuring strict ordering.
+Orders may explicitly whitelist skippable business failures. Such an order
+produces an `OrderSkippedLog`, while an unhandled business failure rolls back
+the batch's business effects. Therefore all-or-nothing success must be understood
+in terms of the batch's requested failure policy. See
+[the FSM contract](../fsm/) for rollback and skip semantics.
 
 ## Next Steps
 

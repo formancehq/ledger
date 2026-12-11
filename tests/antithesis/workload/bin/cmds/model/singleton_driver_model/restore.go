@@ -111,7 +111,8 @@ type RestoreTrigger interface {
 // runRestoreCycle quiesces the driver, fires a restore, and resumes, on a jittered
 // interval. A cycle that errors (e.g. an injected fault interrupted the backup) is
 // logged and skipped: only wrong restored state — caught by the normal checks once
-// the driver resumes against the restored node — is a finding. resume always runs
+// the driver resumes against the restored node — or an orchestrator invariant
+// report (see fileTrigger) is a finding. resume always runs
 // so a stuck trigger cannot leave workers parked.
 func runRestoreCycle(ctx context.Context, c *Checker, trigger RestoreTrigger, interval time.Duration) {
 	for {
@@ -160,23 +161,48 @@ func runRestoreCycle(ctx context.Context, c *Checker, trigger RestoreTrigger, in
 	}
 }
 
-// fileTrigger signals the local orchestrator (run_model_test.sh) through a
-// request/response file rendezvous: it writes a request file, then waits for the
-// orchestrator's response file. The orchestrator does the backup, restore, and
-// node relaunch. A file rendezvous — not a socket — because the local orchestrator
-// is bash, which polls files far more robustly than it speaks sockets.
+// fileTrigger signals the environment's orchestrator (run_model_test.sh
+// locally, a sidecar on Antithesis) through a request/response file
+// rendezvous: it writes a request file, then waits for the orchestrator's
+// response file. A file rendezvous — not a socket — because the local
+// orchestrator is bash, which polls files far more robustly than it speaks
+// sockets.
 type fileTrigger struct {
 	reqPath  string
 	respPath string
 }
 
+// Fire runs one restore cycle: the orchestrator does the backup, restore, and
+// node relaunch.
 func (t *fileTrigger) Fire(ctx context.Context) error {
-	_ = os.Remove(t.respPath)
-	if err := os.WriteFile(t.reqPath, []byte("restore\n"), 0o600); err != nil {
-		return fmt.Errorf("writing restore request: %w", err)
+	line, err := t.exchange(ctx, "restore", restoreTimeout())
+	if err != nil {
+		return err
+	}
+	if line != "" && line != "ok" {
+		// Faults may fail a cycle; an orchestrator invariant may not.
+		if report, ok := strings.CutPrefix(line, "invariant:"); ok {
+			assert.Unreachable("singleton_driver_model: restore orchestrator invariant violated", internal.Details{
+				"report": strings.TrimSpace(report),
+			})
+		}
+
+		return fmt.Errorf("orchestrator reported: %s", line)
 	}
 
-	budget := restoreTimeout()
+	return nil
+}
+
+// exchange writes request and returns the orchestrator's trimmed response
+// line. budget is the lease: an unclaimed request is withdrawn once it
+// expires, while a claimed one is waited for however long it takes, since the
+// orchestrator may be past a point where giving up would corrupt the run.
+func (t *fileTrigger) exchange(ctx context.Context, request string, budget time.Duration) (string, error) {
+	_ = os.Remove(t.respPath)
+	if err := os.WriteFile(t.reqPath, []byte(request+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("writing %q request: %w", request, err)
+	}
+
 	timeout := time.NewTimer(budget)
 	defer timeout.Stop()
 
@@ -184,27 +210,20 @@ func (t *fileTrigger) Fire(ctx context.Context) error {
 		if data, err := os.ReadFile(t.respPath); err == nil {
 			_ = os.Remove(t.respPath)
 			_ = os.Remove(t.reqPath)
-			if line := strings.TrimSpace(string(data)); line != "" && line != "ok" {
-				return fmt.Errorf("orchestrator reported: %s", line)
-			}
 
-			return nil
+			return strings.TrimSpace(string(data)), nil
 		}
 
 		select {
 		case <-ctx.Done():
 			t.withdraw()
 
-			return ctx.Err()
+			return "", ctx.Err()
 		case <-timeout.C:
 			if t.withdraw() {
-				return fmt.Errorf("restore timed out after %s (request never claimed)", budget)
+				return "", fmt.Errorf("%q timed out after %s (request never claimed)", request, budget)
 			}
-			// The orchestrator claimed the request and is mid-cycle — possibly
-			// past the teardown, where the driver's state exists only in the
-			// backup. Resuming unquiesced would cut commits the restore then
-			// erases, poisoning every model check, so keep waiting.
-			log.Printf("restore cycle: lease %s expired but the request is claimed; waiting for the orchestrator", budget)
+			log.Printf("orchestrator: %q lease %s expired but the request is claimed; waiting", request, budget)
 			timeout.Reset(budget)
 		case <-time.After(restorePoll):
 		}

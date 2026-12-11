@@ -50,22 +50,14 @@ type AccountKey struct {
 	Account    string
 }
 
-// AccountAssetKey identifies a single Pebble volume cell within a ledger by
-// its (account, asset, color) coordinates. It is the ledger-local subset of
-// VolumeKey (no LedgerName), used as map key in code that already scopes
-// data per ledger — exclusion sets in the index builder and the integrity
-// checker, transient/purged dedup helpers, etc. Keep this type plain (no
-// derived fields) so it is a value-equal map key.
-//
-// Color is part of the identity: two color buckets of the same (account,
-// asset) are distinct cells that can have different purge/keep fates. The
-// empty color is the uncolored bucket and is itself just another segregated
-// cell.
-type AccountAssetKey struct {
-	Account string
-	Asset   string
-	Color   string
+// AppendBytes identifies an account independently of its volumes and metadata.
+func (k AccountKey) AppendBytes(dst []byte) []byte {
+	dst = appendLedgerName(dst, k.LedgerName)
+
+	return append(dst, k.Account...)
 }
+
+func (k AccountKey) Bytes() []byte { return k.AppendBytes(nil) }
 
 type VolumeKey struct {
 	AccountKey

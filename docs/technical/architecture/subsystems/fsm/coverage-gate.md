@@ -24,12 +24,13 @@ Scope (gatedScope)
 ├── NumscriptVersions() / NumscriptContents()
 ├── PreparedQueries()
 ├── LedgerMetadata()
-└── Indexes()
+├── Indexes()
+└── AccountIncarnations()
 ```
 
 Source: `internal/infra/state/scope.go:79-113` (struct), `internal/infra/state/accessor.go:99-107` (`gatedAccessor.Get`).
 
-`gatedAccessor.Get(key)` checks `CheckCoverage(kind, key.Bytes())` first, then delegates to the underlying `rawAccessor` if the key is admitted. On miss, it returns `ErrCoverageMiss{Attribute, CanonicalHex, IDHex, RaftIndex}` (`scope.go:34-54`) — a `domain.Describable` business error, not an FSM invariant break.
+`gatedAccessor.Get(key)` checks `CheckCoverage(kind, key)` first, then delegates to the underlying `rawAccessor` if the key is admitted. On miss, it returns `ErrCoverageMiss{Attribute, CanonicalHex, IDHex, RaftIndex}` (`scope.go:34-54`) — a `domain.Describable` business error, not an FSM invariant break.
 
 `CheckCoverage` (`scope.go:341-353`) does the actual lookup:
 
@@ -42,12 +43,12 @@ A dense `[len(cacheAttrKinds)][]U128` array (`scope.go:430-439`) holds the allow
 
 ## What is gated
 
-The full enumeration of gated kinds (`cacheAttrKinds` in `internal/infra/state/scope.go`) — 12 in total, one per `dal.SubAttr*` code in the resolver registry:
+The full enumeration of gated kinds (`cacheAttrKinds` in `internal/infra/state/scope.go`) — 13 in total, one per `dal.SubAttr*` code in the resolver registry:
 
 ```
 Volume, Metadata, Reference, Ledger, Boundary,
 SinkConfig, NumscriptVersion, Transaction, NumscriptContent,
-PreparedQuery, LedgerMetadata, Index
+PreparedQuery, LedgerMetadata, Index, AccountIncarnation
 ```
 
 If a new attribute kind is added to the `attrCode` resolver registry (`internal/infra/plan/attribute_resolvers.go`), a matching entry must land in `cacheAttrKinds` here, and a new `gatedAccessor` must be wired into `Scope`. The two registries live in **different packages** — declaration in `internal/infra/plan`, enforcement in `internal/infra/state` — so nothing structural stops them drifting; only review does. Keep them in lock-step.
@@ -59,7 +60,7 @@ A proposal may carry several orders, each with its own coverage. The FSM applies
 | Constructor | Coverage |
 |-------------|----------|
 | `NewScope(bits)` (`scope.go:318-336`) | Narrowed to `bits` — used for per-order apply. |
-| `NewProposalScope()` (same file) | Admits every declared plan in the proposal — used for proposal-wide validations (e.g. transient-volume bookkeeping). |
+| `NewProposalScope()` | Admits all declared plans for proposal-wide account-date updates. |
 | `NewScope(nil)` | Admits **nothing** — useful for tests of the gate itself. |
 
 `applyPlans` (`scope.go:176-224`) and `applyAllPlans` (`scope.go:233-260`) translate the proposal's plans into the per-order vs proposal-wide coverage layouts. Both reuse the backing arrays to avoid allocations on the hot path.
@@ -79,20 +80,27 @@ Both are catastrophic for an FSM that is supposed to be a pure function of its d
 
 A stale admission observation is not one, and must never reach the gate. When a producer derives coverage from a read rather than from request data — a revert's volume keys come from the stored target, not from the request — the declaration is only as good as what the producer saw. Admission reads the local store with no read barrier, so a target that is committed but not yet applied there reads as absent and the order declares no volume keys, while apply reads the real postings.
 
-Numscript dependency resolution has the same boundary: a metadata value may
-select an account whose balance was not declared when admission ran. New orders
-carry chained digests of distinct typed inputs. Admission adds a digest only
-after a query batch discovers a new key. Apply compares each new digest and
-checks repeated values before allowing the resolver to make its next dependent
-query. A shift returns retryable `STALE_INPUTS_RESOLUTION`; an undeclared read
-after matching checkpoints is a real contract violation. Older orders retain
-their aggregate-hash behavior during replay. The
-sequence of newly discovered distinct input sets must remain deterministic
-for an order's lifetime.
+A changed Numscript observation can redirect execution to a key the producer
+did not declare. A prepared VM can follow changed values while its accesses
+remain covered. If it needs a previously unplanned key outside coverage, it
+returns `STALE_INPUTS_RESOLUTION` before lookup. A journaled key missing from
+coverage reaches the gate and raises `COVERAGE_MISS`, including during
+`REPLAN`. Library selectors and deferred failures use strict verification. See
+[ordered preparation reads](preload.md#ordered-preparation-reads).
 
-Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation (`OrderTechnical.revert_target_digest`) and the handler re-derives it, from state it is already authorized to read, *before* performing the dependent reads: `processRevertTransaction` compares digests before building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
+Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation in the revert target entry in `OrderTechnical.preparation_read_journal` and the handler re-derives it, from state it is already authorized to read, *before* performing the dependent reads: `processRevertTransaction` compares digests before building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
 
 A mismatch that reaches that comparison is classified by whether re-admission can converge — `STALE_INPUTS_RESOLUTION` when the target predates the batch, `REVERT_TARGET_CREATED_IN_BATCH` when the batch creates it. The comparison sits behind the handler's existing checks on the target, so an unknown, already-reverted or inconsistent target keeps its own reason; see [the revert-target observation](../admission/README.md#revert-target-observation). Neither classification is a softened coverage miss: an order whose digest *matches* and still reads an undeclared key reaches the gate and stays fatal.
+
+### Coverage authorizes reads during journal verification
+
+Admission simulates the Numscript VM and journals the completed reads on its
+observed path. It also declares the volume keys needed to apply the predicted
+postings. The FSM checks coverage before accessing each attribute, including
+expected reads and output keys identified by the journal. Missing coverage
+for an expected key yields `COVERAGE_MISS`. If a changed input leads to a new
+uncovered key, apply returns `STALE_INPUTS_RESOLUTION` before accessing it.
+See the [ordered preparation reads contract](preload.md#ordered-preparation-reads).
 
 ## How a violation surfaces
 
@@ -119,6 +127,13 @@ order. The same handling applies to `gatedAccessor.Delete` when an overlay
 flushes a staged tombstone. Keeping the concrete miss intact lets the FSM
 recognise the uncommitted failure and lets operators retain its diagnostics.
 
+A handler that expects a key to be undeclared because of a cross-proposal race
+asks `Scope.IsCovered` first and rejects the order itself, so no miss is
+recorded. A Numscript VM whose input changed uses this probe for a divergent
+access. All covered accesses still go through the gate. Library selectors
+verify the observation returned by a covered read before following it. See
+[ordered preparation reads](preload.md#ordered-preparation-reads).
+
 `INVALID_EXECUTION_PLAN` is a separate plan error. It is also uncommitted:
 an admission/FSM coverage contract violation is not a business rejection.
 Technical-update and preload failures already return before the audit path.
@@ -130,7 +145,7 @@ Some operations naturally want to scan: "delete every metadata row attached to t
 The accepted solutions, in order of preference:
 
 1. **Declare the relevant `plan.Coverage` upfront.** If admission can enumerate the set of keys at propose time, it does, and the apply path becomes a normal gated read.
-2. **Defer to a lifecycle path.** `batch.deleteLedgerData` queues a Pebble `DeleteRange` over the ledger's key range and `MarkLedgerForCleanup` updates `LedgerInfo.DeletedAt`. The FSM itself never iterates the cache for the doomed ledger; read paths consult `DeletedAt` and short-circuit. See `internal/domain/processing/processor_ledger.go:99-113`.
+2. **Defer to a lifecycle path.** `processDeleteLedger` stages `LedgerInfo.DeletedAt` and deletes boundaries through the covered scope. `WriteSet.Absorb` records the cleanup signal; `DeleteLedgerData` queues Pebble range deletions during Merge. The FSM itself never iterates the cache for the doomed ledger; read paths consult `DeletedAt` and short-circuit. See `internal/domain/processing/processor_ledger.go:99-113`.
 3. **Reject the design.** If neither of the above fits, the operation does not belong in the FSM hot path.
 
 There is **no documented exception** — every other path either declares its needs or defers. The temptation to wrap a raw `KeyStore` scan in a "convenience method" on `WriteSet` (and pretend it's gate-equivalent) is exactly what the rule guards against; helpers like that are the violation, not the resolution.

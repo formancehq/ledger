@@ -205,25 +205,26 @@ func (b *WriteSession) SetProto(key []byte, msg proto.Message) error {
 	return b.batch.Set(key, data, pebble.NoSync)
 }
 
-// SetProtoDeterministic is the deterministic variant of SetProto: it
-// marshals via MarshalDeterministicVT (map keys sorted), which is
-// required for messages whose persisted bytes must be byte-identical
-// across nodes — currently only auditpb.AuditEntry. Reuses
-// b.protoBuffer the same way SetProto does, so the typical steady-state
-// allocation count is one slice grow on the first call per session.
+// MarshalProtoDeterministic encodes a message with sorted map keys. The
+// bytes borrow the session's scratch space until its next marshal.
+func (b *WriteSession) MarshalProtoDeterministic(msg vtDeterministicMarshaler) []byte {
+	size := msg.SizeVT()
+	if cap(b.protoBuffer) < size {
+		b.protoBuffer = make([]byte, 0, size)
+	}
+	b.protoBuffer = msg.MarshalDeterministicVT(b.protoBuffer[:0])
+
+	return b.protoBuffer
+}
+
+// SetProtoDeterministic writes a value whose encoding must be byte-identical
+// on every node, including when a digest authenticates the stored bytes.
 func (b *WriteSession) SetProtoDeterministic(key []byte, msg vtDeterministicMarshaler) error {
 	if err := b.checkActive(); err != nil {
 		return err
 	}
 
-	size := msg.SizeVT()
-	if cap(b.protoBuffer) < size {
-		b.protoBuffer = make([]byte, 0, size)
-	}
-
-	b.protoBuffer = msg.MarshalDeterministicVT(b.protoBuffer[:0])
-
-	return b.batch.Set(key, b.protoBuffer, pebble.NoSync)
+	return b.batch.Set(key, b.MarshalProtoDeterministic(msg), pebble.NoSync)
 }
 
 // SetBytes stores raw bytes under key with NoSync.

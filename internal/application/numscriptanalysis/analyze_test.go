@@ -37,6 +37,8 @@ func TestAnalyzeDiagnostics(t *testing.T) {
 		{"feature", `#![feature("not-a-flag")]
 send [USD/2 1] (source = @world destination = @alice)`, "v1", "feature", "INVALID_FEATURE"},
 		{"feature-gate", `send [USD/2 1] (source = oneof { @world @other } destination = @alice)`, "v1", "feature", "EXPERIMENTAL_FEATURE"},
+		{"denied-feature", `#![feature("experimental-scoped-function", "experimental-mid-script-function-call")]
+send [USD/2 1] (source = @world destination = scoped(@alice, "test"))`, "v1", "feature", "UNSUPPORTED_FEATURE"},
 		{"compile", `vars { string $source } send [USD/2 1] (source = $source destination = @alice)`, "v1", "compile", "TYPE_MISMATCH"},
 	}
 	for _, tc := range cases {

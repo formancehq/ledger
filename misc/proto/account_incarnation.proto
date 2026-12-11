@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package common;
+
+option go_package = "github.com/formancehq/ledger/v3/internal/proto/commonpb";
+
+import "common.proto";
+
+// Dates of a persisted account address.
+message AccountIncarnation {
+  Timestamp inserted_at = 1;
+  Timestamp updated_at = 2;
+  // Earliest effective date of a write in this lifetime. See
+  // domain.VisitAccountWrites for the date each write contributes.
+  Timestamp first_usage = 3;
+}

@@ -143,8 +143,11 @@ bypass. P0/P1/P2 need a concrete failure path. Every first-pass finding remains 
 hypothesis until an independent challenge tries to disprove it.
 
 The output projection need not round-trip internal types. In particular,
-LedgerLog JSON loses some typed metadata distinctions by design and is not a
-backup/replay representation. JSON number precision must be assessed using exact
+Default scalar LedgerLog metadata loses some protobuf type distinctions by
+design; the explicit typed-metadata opt-in preserves those variants. Neither
+public output is a backup/replay representation. Shared HTTP writers use the
+request-scoped JSON encoder and must propagate nested options; dedicated
+protojson sub-projections retain only their owning field contracts. JSON number precision must be assessed using exact
 values, not a test oracle that has already rounded through `float64`.
 
 For generated SDK evidence (EN-2685, EN-2781), bind the specification, generator and
@@ -164,9 +167,9 @@ or OpenAPI lint result alone cannot establish request corruption or preservation
 For update, include an explicit `target` with an `id` filter for both LOGS and
 TRANSACTIONS, an explicit ACCOUNTS zero enum, a targetless request rejected at
 admission, and the HTTP target-only and filter-only errors. Check that the
-adapter preserves target presence through the service request and order, and
-that target plus filter update in
-one FSM action rather than a delete/recreate pair.
+adapter preserves target presence through the service request, including the
+zero enum. The internal order carries the validated value. The FSM updates
+target and filter together in one mutation.
 The OpenAPI 3.0 filter union uses a QueryFilter reference and an inline nullable
 string, without a dummy null-only object or ignored nullable `$ref` sibling.
 Check `TestOpenAPISpec_NoBareObjects` for inline and component schema coverage:
@@ -277,6 +280,15 @@ persisted/mixed-version compatibility have independent evidence and owners. No s
 this contract preparation.
 
 ## Boundaries
+
+For index creation, verify that HTTP and gRPC preserve the optional controller
+ID on ledger-scoped requests and that omission creates an ownerless index. A
+bucket audit index with a non-empty controller ID must fail before proposal.
+Exercise scoped index names on index routes. Check that create returns the
+scoped name and that routing decodes a metadata key containing a slash
+or colon exactly once. Compare point and aggregate audit index status with
+local state, including a previous incarnation with a nonzero certificate.
+Audit rows expose that incarnation and leave business versions at zero.
 
 For index inspection (EN-2905), HTTP omission selects summary and preserves
 the backend's page-size default of 100 for paginated modes. Accept `summary`,
@@ -553,7 +565,7 @@ is authorized by this contract update.
 
 ## Atomic HTTP Apply
 
-POST /v3/_/apply decodes a nonempty requests object using strict canonical camelCase protobuf command fields, exact HTTP bigint/timestamp scalars and typed metadata; it rejects unknown/duplicate/null fields and body keys. All current Request and LedgerAction arms must have accurate OpenAPI input schemas. One Idempotency-Key header and signed full-batch equality preserve ordered intent. The adapter invokes the service Apply handler once, retaining checkpoint readiness and response signing, then emits checked public logs with bigint options and created-ledger identity/metadata. An addEventsSink log or a created-ledger log with a mirror source uses a detached credential-redacted configuration and omits its original signature envelope, whose payload contains credentials; the committed log remains unchanged. Existing bulk contracts remain unchanged.
+POST /v3/_/apply decodes a nonempty requests object using strict canonical camelCase protobuf command fields, exact HTTP bigint/timestamp scalars and typed metadata; it rejects unknown/duplicate/null fields and body keys. All current Request and LedgerAction arms must have accurate OpenAPI input schemas. In RC.7, a nested Script accepts plain and vars and rejects the removed contentHash as an unknown field before backend dispatch. One Idempotency-Key header and signed full-batch equality preserve ordered intent. The adapter invokes the service Apply handler once, retaining checkpoint readiness and response signing, then emits checked public logs with bigint options and created-ledger identity/metadata. An addEventsSink log or a created-ledger log with a mirror source uses a detached credential-redacted configuration and omits its original signature envelope, whose payload contains credentials; the committed log remains unchanged. Existing bulk contracts remain unchanged.
 
 Can any atomic HTTP request arm or nested action lose a field/type, accept an alias/duplicate/null or body key, bypass the byte/depth/count limits, split dispatch, bypass service readiness, expose sink or mirror credentials, strip configuration logs or response signatures outside the sink and mirror-ledger creation exceptions, or silently round bigint values? Does OpenAPI enumerate the actual command graph instead of reusing incompatible public JSON projections?
 

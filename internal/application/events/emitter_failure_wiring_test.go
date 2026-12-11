@@ -66,19 +66,19 @@ func TestEmitter_PublishBatch_ReportError_Dedups(t *testing.T) {
 	batch := []*eventspb.Event{{LogSequence: 1}}
 
 	// First failure: must propose.
-	require.Error(t, emitter.publishBatch(context.Background(), batch))
+	require.Error(t, emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence()))
 
 	// 50 more identical failures within the remind interval: must dedup.
 	for range 50 {
 		clock = clock.Add(100 * time.Millisecond)
 
-		require.Error(t, emitter.publishBatch(context.Background(), batch))
+		require.Error(t, emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence()))
 	}
 
 	// Past the remind interval: must propose once more so the
 	// SinkError timestamp doesn't get stuck.
 	clock = clock.Add(sinkFailureRemindInterval + time.Second)
-	require.Error(t, emitter.publishBatch(context.Background(), batch))
+	require.Error(t, emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence()))
 }
 
 // TestEmitter_PublishBatch_ReportError_ReportsOnMessageChange asserts a
@@ -112,12 +112,12 @@ func TestEmitter_PublishBatch_ReportError_ReportsOnMessageChange(t *testing.T) {
 
 	batch := []*eventspb.Event{{LogSequence: 1}}
 
-	require.Error(t, emitter.publishBatch(context.Background(), batch))
+	require.Error(t, emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence()))
 
 	// Same call again but the sink now returns a different message,
 	// still inside the remind interval — must propose again.
 	clock = clock.Add(time.Second)
-	require.Error(t, emitter.publishBatch(context.Background(), batch))
+	require.Error(t, emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence()))
 }
 
 // TestEmitter_PublishBatch_RecoverClearsFailureState asserts that a
@@ -157,9 +157,9 @@ func TestEmitter_PublishBatch_RecoverClearsFailureState(t *testing.T) {
 
 	batch := []*eventspb.Event{{LogSequence: 1}}
 
-	require.Error(t, emitter.publishBatch(context.Background(), batch))   // fail
-	require.NoError(t, emitter.publishBatch(context.Background(), batch)) // recover (resets state)
-	require.Error(t, emitter.publishBatch(context.Background(), batch))   // same msg, must report fresh
+	require.Error(t, emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence()))   // fail
+	require.NoError(t, emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence())) // recover (resets state)
+	require.Error(t, emitter.publishBatch(context.Background(), testAuditEvents(batch...), batch[len(batch)-1].GetLogSequence()))   // same msg, must report fresh
 }
 
 // This covers the actual HTTP failure through the Raft submission boundary,
@@ -188,5 +188,5 @@ func TestEmitterHTTPFailurePersistsUsefulSanitizedDiagnostic(t *testing.T) {
 	}).Times(1)
 	builder, store := newTestBuilder(t)
 	emitter := NewEmitter(store, sink, "test", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
-	require.Error(t, emitter.publishBatch(context.Background(), []*eventspb.Event{{LogSequence: 1}}))
+	require.Error(t, emitter.publishBatch(context.Background(), testAuditEvents(&eventspb.Event{LogSequence: 1}), 1))
 }

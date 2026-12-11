@@ -78,7 +78,7 @@ func (c *MockSinkCloseCall) DoAndReturn(f func() error) *MockSinkCloseCall {
 }
 
 // Publish mocks base method.
-func (m *MockSink) Publish(ctx context.Context, events []*eventspb.Event) error {
+func (m *MockSink) Publish(ctx context.Context, events []*eventspb.AuditEvent) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Publish", ctx, events)
 	ret0, _ := ret[0].(error)
@@ -104,13 +104,13 @@ func (c *MockSinkPublishCall) Return(arg0 error) *MockSinkPublishCall {
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockSinkPublishCall) Do(f func(context.Context, []*eventspb.Event) error) *MockSinkPublishCall {
+func (c *MockSinkPublishCall) Do(f func(context.Context, []*eventspb.AuditEvent) error) *MockSinkPublishCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockSinkPublishCall) DoAndReturn(f func(context.Context, []*eventspb.Event) error) *MockSinkPublishCall {
+func (c *MockSinkPublishCall) DoAndReturn(f func(context.Context, []*eventspb.AuditEvent) error) *MockSinkPublishCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

@@ -7,12 +7,12 @@ Pebble's `IterOptions.UpperBound` and `Batch.DeleteRange` end key are **exclusiv
 Keys under `[zone][sub]` carry an eight-byte big-endian sequence:
 
 ```
-[ZoneHistory(1)][SubHistoryLog(1)][sequence BE(8)]
+[bucket envelope(9)][BucketZoneHistory(1)][SubHistoryLog(1)][sequence BE(8)]
 ```
 
 The store used to bound those scans with `dal.MaxUint64Bytes`, an eight-byte `0xFF` run appended to the prefix. That value is byte-identical to the key of the row whose sequence is `math.MaxUint64`, so an exclusive bound built from it excluded **exactly that row** — silently, with no error and no short read.
 
-Every sequence-keyed reader inherited the hole: `dal.ReadLastEntry` (and through it `query.ReadLastSequence` / `ReadLastAuditEntry` / `ReadLastAppliedProposal`, so recovery, the index builder and query alignment), `query.ReadLogsSince` / `ReadLogsSinceRaw` (event emission and index building), `query.ReadAuditEntries`, `query.ReadAppliedProposals`, and the checker's own log scan. A `Log` row planted at the top of the key space was invisible to the one pass built to see planted rows.
+Every sequence-keyed reader inherited the hole: `dal.ReadLastInPrefix` (and through it `query.ReadLastSequence` / `ReadLastAuditEntry`, so recovery, the index builder and query alignment), `query.ReadLogsSince` / `ReadLogsSinceRaw` (event emission and index building), `query.ReadAuditEntries`, and the checker's own log scan. A `Log` row planted at the top of the key space was invisible to the one pass built to see planted rows.
 
 A second shape of the same wrap: a bound built as `PutUint64(seq + 1)` overflows to `[zone][sub][0x00 x8]`, which sorts **below** the lower bound. Pebble reads the inverted range as empty, so the scan returns nothing rather than failing.
 
@@ -22,7 +22,7 @@ Use the **prefix successor**:
 
 ```go
 // Every key under [zone][sub].
-upperBound := dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog)
+upperBound := dal.DefaultBucketZoneUpperBound(dal.BucketZoneHistory, dal.SubHistoryLog)
 
 // Every key under an arbitrary prefix (ledger-scoped keys, index prefixes).
 upperBound := dal.PrefixUpperBound(prefix)
@@ -30,7 +30,7 @@ upperBound := dal.PrefixUpperBound(prefix)
 
 `PrefixUpperBound` increments the last byte that is not `0xFF`, carrying through a trailing `0xFF` run and truncating there. It returns `nil` — which Pebble reads as "no upper bound", the correct answer — when the prefix is empty or all `0xFF`. The returned slice is freshly allocated and never aliases the input, because callers keep the prefix as their lower bound.
 
-A two-byte successor sorts strictly below every key in the next sub-prefix, all of which carry a suffix, so the bound admits the whole prefix and nothing beyond it.
+The encoded prefix successor sorts strictly below every key in the next sub-prefix, all of which carry a suffix, so the bound admits the whole prefix and nothing beyond it.
 
 **Never** append a `0xFF` run to a prefix to bound a scan. `dal.MaxUint64Bytes` was deleted so the pattern cannot be reintroduced by reaching for a named constant; a literal `0xFF` run in a bound is a review finding.
 
@@ -46,7 +46,11 @@ Where a bound or a counter is derived by adding one to a stored sequence, `math.
 
 ## Reachability
 
-The FSM cannot allocate `math.MaxUint64`. `FSMState.NextSequenceID` and `NextAuditSequenceID` are seeded at 1 and advanced by a plain `+1` (`internal/infra/state/write_set.go`, `internal/infra/state/fsmstate.go`), so reaching the top of the space would take 2^64 committed proposals.
+The FSM cannot allocate `math.MaxUint64`. Log and audit sequence counters use
+`domain.CheckedNextSequence` (`internal/infra/state/write_set.go` and
+`internal/infra/state/fsmstate.go`), which rejects exhaustion before the counter
+can wrap. Recovery applies the same guard when deriving the next counters
+from persisted history.
 
 It is reachable through storage corruption or a tampered checkpoint. The
 checkpoint restore path copies Pebble files and validates their object hashes;

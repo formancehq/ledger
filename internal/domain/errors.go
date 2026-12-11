@@ -331,7 +331,6 @@ const (
 	ErrReasonNumscriptCompileError         = "NUMSCRIPT_COMPILE_ERROR"
 	ErrReasonNumscriptExecutionError       = "NUMSCRIPT_EXECUTION_ERROR"
 	ErrReasonValidation                    = "VALIDATION"
-	ErrReasonAuditDisabled                 = "AUDIT_DISABLED"
 	ErrReasonSinkAlreadyExists             = "SINK_ALREADY_EXISTS"
 	ErrReasonSinkNotFound                  = "SINK_NOT_FOUND"
 	ErrReasonSinkControllerMismatch        = "SINK_CONTROLLER_MISMATCH"
@@ -359,7 +358,6 @@ const (
 	ErrReasonInvalidPattern                = "INVALID_PATTERN"
 	ErrReasonAccountTypeHasAccounts        = "ACCOUNT_TYPE_HAS_ACCOUNTS"
 	ErrReasonAccountTypeConflict           = "ACCOUNT_TYPE_CONFLICT"
-	ErrReasonTransientAccountNonZero       = "TRANSIENT_ACCOUNT_NON_ZERO"
 	ErrReasonFilterCompilation             = "FILTER_COMPILATION_ERROR"
 	ErrReasonInvalidOrderType              = "INVALID_ORDER_TYPE"
 	ErrReasonInvalidApplyType              = "INVALID_APPLY_TYPE"
@@ -371,6 +369,7 @@ const (
 	ErrReasonTransactionStateInconsistent  = "TRANSACTION_STATE_INCONSISTENT"
 	ErrReasonCheckpointIDRequired          = "CHECKPOINT_ID_REQUIRED"
 	ErrReasonCheckpointNotReady            = "CHECKPOINT_NOT_READY"
+	ErrReasonCheckpointCommittedNotReady   = "CHECKPOINT_COMMITTED_NOT_READY"
 	ErrReasonNumscriptRuntime              = "NUMSCRIPT_RUNTIME"
 	ErrReasonVolumeNotMaterialized         = "VOLUME_NOT_MATERIALIZED"
 	ErrReasonStaleInputsResolution         = "STALE_INPUTS_RESOLUTION"
@@ -510,15 +509,6 @@ func NewValidationSentinel(code, msg string) SerializableError {
 // via errors.Is. Each implements Describable so wrapping them in
 // BusinessError compiles.
 // ──────────────────────────────────────────────────────────────────────────
-
-// ErrAuditDisabled — audit log is disabled on this server.
-type errAuditDisabled struct{}
-
-func (errAuditDisabled) Error() string   { return "audit log is disabled on this server" }
-func (errAuditDisabled) Kind() ErrorKind { return KindPrecondition }
-func (errAuditDisabled) Reason() string  { return ErrReasonAuditDisabled }
-
-var ErrAuditDisabled Describable = errAuditDisabled{}
 
 // ErrMaintenanceMode — cluster is in maintenance mode, writes are blocked.
 type errMaintenanceMode struct{}
@@ -1115,23 +1105,12 @@ func (e *ErrIndexBuilding) Error() string { return "index is still building: " +
 func (*ErrIndexBuilding) Kind() ErrorKind { return KindUnavailable }
 func (*ErrIndexBuilding) Reason() string  { return ErrReasonIndexBuilding }
 
-// ErrCheckpointNotReady — a read targets a query checkpoint of which either
-// half has not been materialized on this replica yet. A checkpoint has two
-// physical directories — the main store, written by the applier, and the read
-// index, written by the index builder — each vouched for by its own readiness
-// marker and each able to lag the other. CreateQueryCheckpoint returns the
-// checkpoint ID once both are marked on the creator node; on any other replica
-// either half may still be catching up to the checkpoint's log sequence. All of
-// it is transient: the caller should retry until both directories are marked
-// ready. A replica that crashes mid-materialization finishes the half it was
-// building on restart (the applier rebuilds the main store from the live store,
-// still at the checkpoint's applied index; the index builder re-crosses the
-// checkpoint log, which its cursor had not yet passed). Only a replica that
-// never applied the checkpoint's creation, or whose audit projection is
-// disabled or failed, keeps answering this until the checkpoint is deleted and
-// recreated. Mirrors
-// ErrIndexBuilding — maps to KindUnavailable so gRPC clients retry deterministically
-// instead of receiving an opaque, non-retryable Unknown.
+// ErrCheckpointNotReady reports that a registered query checkpoint has a
+// missing local marker. Readers require both the main and read index markers
+// before opening the frozen pair. A replica can retry interrupted work while
+// it retains the exact capture boundary. If the replica missed that boundary
+// or the builder passed it without certification, the checkpoint can remain
+// unavailable there until it is deleted and recreated.
 type ErrCheckpointNotReady struct {
 	CheckpointID uint64
 }
@@ -1419,40 +1398,6 @@ func (e *ErrBalanceNotPreloaded) Error() string {
 }
 func (*ErrBalanceNotPreloaded) Kind() ErrorKind { return KindUnavailable }
 func (*ErrBalanceNotPreloaded) Reason() string  { return ErrReasonBalanceNotPreloaded }
-
-// ErrTransientAccountNonZero — one or more transient accounts held a non-zero
-// balance at end of batch. Accounts lists every offender; the producer
-// (state.ValidateTransientVolumes) sorts it by (Account, Asset) and dedups
-// cross-ledger repeats, so Error()/FailureDetails() render byte-identically across
-// nodes. That identity is hashed into the AuditFailure, so a nondeterministic
-// order would fork the audit hash chain (invariant #2 / #8, EN-1423).
-type ErrTransientAccountNonZero struct {
-	Accounts []AccountAssetKey
-}
-
-func (e *ErrTransientAccountNonZero) Error() string {
-	return "transient accounts with non-zero balance at end of batch (input != output): " + e.joinedAccounts()
-}
-func (*ErrTransientAccountNonZero) Kind() ErrorKind { return KindPrecondition }
-func (*ErrTransientAccountNonZero) Reason() string  { return ErrReasonTransientAccountNonZero }
-
-// joinedAccounts renders the offenders as a deterministic, comma-separated
-// list. Each entry is "account/asset" for the uncolored bucket and
-// "account/asset/color" when the offending cell carries a color, so two color
-// buckets of the same (account, asset) render distinctly. The slice is
-// pre-sorted by the producer, so the output is stable; a nil slice yields "".
-func (e *ErrTransientAccountNonZero) joinedAccounts() string {
-	parts := make([]string, len(e.Accounts))
-	for i, a := range e.Accounts {
-		if a.Color == "" {
-			parts[i] = a.Account + "/" + a.Asset
-		} else {
-			parts[i] = a.Account + "/" + a.Asset + "/" + a.Color
-		}
-	}
-
-	return strings.Join(parts, ", ")
-}
 
 // ErrFilterCompilation — query-filter compilation failure: schema-type
 // mismatches (e.g. string condition on an int64 field) and prepared-query
@@ -1772,21 +1717,24 @@ func (e *ErrInvalidCallerAttribution) Error() string {
 }
 func (*ErrInvalidCallerAttribution) Kind() ErrorKind { return KindInternal }
 
-// ErrExecutionPlanTooLarge is raised by plan.Builder.Build when the
-// aggregated ExecutionPlan exceeds the configured cap. The cap is a
-// safeguard against pathological proposals (very large Numscript
-// scripts, or a malicious payload) that would otherwise force NewScope
-// to allocate proportionally-large coverage slices on the apply path.
-//
-// Categorized as KindValidation — the client can shrink the request
-// (split the script, reduce the touched accounts) and retry.
+// ErrExecutionPlanTooLarge reports a proposal that exceeds a budget for
+// distinct attributes, preparation reads, or encoded bytes. The client can
+// reduce or split the request and retry.
 type ErrExecutionPlanTooLarge struct {
 	Size  int
 	Limit int
+	// Unit is empty for the attribute-count limit.
+	Unit string
 }
 
 func (e *ErrExecutionPlanTooLarge) Error() string {
-	return fmt.Sprintf("execution plan too large: %d attributes (limit %d)", e.Size, e.Limit)
+	unit := e.Unit
+	if unit == "" {
+		unit = "attributes"
+	}
+
+	return fmt.Sprintf("execution plan too large: %d %s (limit %d)", e.Size, unit, e.Limit)
 }
-func (*ErrExecutionPlanTooLarge) Kind() ErrorKind { return KindValidation }
-func (*ErrExecutionPlanTooLarge) Reason() string  { return ErrReasonExecutionPlanTooLarge }
+func (*ErrExecutionPlanTooLarge) Kind() ErrorKind     { return KindValidation }
+func (*ErrExecutionPlanTooLarge) Reason() string      { return ErrReasonExecutionPlanTooLarge }
+func (*ErrExecutionPlanTooLarge) UncommittedFailure() {}

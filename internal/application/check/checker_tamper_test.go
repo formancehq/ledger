@@ -2,12 +2,14 @@ package check
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
@@ -17,6 +19,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -65,6 +68,9 @@ func TestVerifyAuditHashChain_DetectsTampering(t *testing.T) {
 		}},
 
 		// AuditSuccess sub-fields.
+		{"success_new_volume_counts", "success", func(e *auditpb.AuditEntry, _ []*auditpb.AuditItem) {
+			e.GetSuccess().NewVolumeCounts = []*auditpb.NewVolumeCount{{Ledger: "tampered", Count: 1}}
+		}},
 		{"success_min_log_sequence", "success", func(e *auditpb.AuditEntry, _ []*auditpb.AuditItem) { e.GetSuccess().MinLogSequence++ }},
 		{"success_max_log_sequence", "success", func(e *auditpb.AuditEntry, _ []*auditpb.AuditItem) { e.GetSuccess().MaxLogSequence++ }},
 		// AuditFailure sub-fields.
@@ -212,12 +218,6 @@ func TestVerifyAuditHashChain_InvalidAttributionPreservesHashChain(t *testing.T)
 	require.Contains(t, mismatches[0].GetMessage(), "invalid caller attribution")
 }
 
-// newRichAuditEntry returns a fully-populated AuditEntry (sequence 1,
-// realistic timestamps, two ledgers, caller snapshot with key_id source,
-// either a success outcome with transient + purged maps or a failure
-// outcome with a context map) paired with two AuditItems. Designed so
-// every bound field is non-zero, so a tamper-by-zero is also a real
-// mutation.
 func newRichAuditEntry(outcomeKind string) (*auditpb.AuditEntry, []*auditpb.AuditItem) {
 	entry := &auditpb.AuditEntry{
 		Sequence:    1,
@@ -319,7 +319,12 @@ func persistAuditEntryAfter(t *testing.T, store *dal.Store, entry *auditpb.Audit
 
 	gen := processing.NewHashGenerator(commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3, checkerTestAuditKey)
 
-	headerPayload, err := state.BuildHashedHeaderPayload(entry)
+	if success := entry.GetSuccess(); success.GetMinLogSequence() != 0 && success.GetMaxLogSequence() >= success.GetMinLogSequence() {
+		writeRawLogRows(t, store, success.GetMinLogSequence(), success.GetMaxLogSequence())
+	}
+	record := signAuditFixtureEntry(t, store, entry)
+
+	headerPayload, err := state.BuildHashedHeaderPayload(record)
 	require.NoError(t, err)
 
 	hashSlices := make([][]byte, 0, 1+len(items))
@@ -331,7 +336,35 @@ func persistAuditEntryAfter(t *testing.T, store *dal.Store, entry *auditpb.Audit
 
 	_, entry.Hash = gen.Compute(nil, lastHash, hashSlices)
 
-	rewriteAuditEntry(t, store, entry, items)
+	writeAuditEntryForCheck(t, store, record, items)
+}
+
+// signAuditFixtureEntry binds whatever log rows the fixture has written.
+// Some checker fixtures deliberately omit logs or declare malformed bounds.
+func signAuditFixtureEntry(t *testing.T, store *dal.Store, entry *auditpb.AuditEntry) *auditpb.AuditEntry {
+	t.Helper()
+	record := entry
+	success := entry.GetSuccess()
+	first, last := success.GetMinLogSequence(), success.GetMaxLogSequence()
+	if first == 0 || last < first {
+		return record
+	}
+	reader, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, reader.Close()) }()
+	rows, err := query.ReadLogsSinceRaw(t.Context(), reader, first-1)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	effects := &auditpb.AuditEffectsPreimage{}
+	for rows.First(); rows.Valid() && rows.Sequence() <= last; rows.Next() {
+		log, err := dal.ReadProto[*commonpb.Log](reader, logRowKey(rows.Sequence()))
+		require.NoError(t, err)
+		effects.Logs = append(effects.Logs, log)
+	}
+	require.NoError(t, rows.Error())
+	record.EffectsHash = effects.Digest()
+
+	return record
 }
 
 func testCallerSnapshot() *commonpb.CallerSnapshot {
@@ -345,15 +378,30 @@ func testCallerSnapshot() *commonpb.CallerSnapshot {
 func rewriteAuditEntry(t *testing.T, store *dal.Store, entry *auditpb.AuditEntry, items []*auditpb.AuditItem) {
 	t.Helper()
 
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	existing, err := query.ReadAuditEntry(t.Context(), handle, entry.GetSequence())
+	require.NoError(t, handle.Close())
+	if errors.Is(err, domain.ErrNotFound) {
+		existing = entry
+	} else {
+		require.NoError(t, err)
+	}
+	entry.EffectsHash = existing.GetEffectsHash()
+	writeAuditEntryForCheck(t, store, entry, items)
+}
+
+func writeAuditEntryForCheck(t *testing.T, store *dal.Store, entry *auditpb.AuditEntry, items []*auditpb.AuditItem) {
+	t.Helper()
 	batch := store.OpenWriteSession()
 	batch.KeyBuilder.
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
+		PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAudit).
 		PutUint64(entry.GetSequence())
 	require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), entry))
 
 	for _, item := range items {
 		batch.KeyBuilder.
-			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+			PutDefaultBucketZonePrefix(dal.BucketZoneHistory, dal.SubHistoryAuditItem).
 			PutUint64(entry.GetSequence()).
 			PutUint32(item.GetOrderIndex())
 		require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), item))
@@ -482,7 +530,7 @@ func writeIdempotencyEntry(t *testing.T, store *dal.Store, key string, value *co
 	keyHash := state.HashIdempotencyKey(key)
 
 	pebbleKey := make([]byte, 2+16)
-	pebbleKey[0] = dal.ZoneIdempotency
+	pebbleKey[0] = dal.BucketZoneIdempotency
 	pebbleKey[1] = dal.SubIdempKeys
 	copy(pebbleKey[2:], keyHash[:])
 
@@ -490,7 +538,7 @@ func writeIdempotencyEntry(t *testing.T, store *dal.Store, key string, value *co
 	require.NoError(t, err)
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes(pebbleKey, data))
+	require.NoError(t, batch.SetBytes(dal.DefaultBucketKey(pebbleKey...), data))
 	require.NoError(t, batch.Commit())
 }
 
@@ -612,4 +660,22 @@ func TestVerifyAuditHashChain_MarksSigningFoldTruncatedOnEveryBreak(t *testing.T
 				"an early exit on a chain break must mark the log-bound derivation incomplete, or the pass compares a partial bound against the stored head")
 		})
 	}
+}
+
+func TestVerifyAuditHashChainDetectsChangedCommittedEffects(t *testing.T) {
+	t.Parallel()
+	store := createTestStore(t)
+	entry, items := newRichAuditEntry("success")
+	persistAuditEntry(t, store, entry, items, "")
+	require.Empty(t, runChainVerifier(t, store, ""))
+
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto(logRowKey(entry.GetSuccess().GetMinLogSequence()), &commonpb.Log{
+		Sequence: 98,
+	}))
+	require.NoError(t, batch.Commit())
+
+	findings := runChainVerifier(t, store, "")
+	require.Len(t, findings, 1)
+	require.Contains(t, findings[0].GetMessage(), "committed effects digest mismatch")
 }

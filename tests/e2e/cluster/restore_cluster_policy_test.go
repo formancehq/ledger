@@ -39,8 +39,9 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 
 		// postCheckpointRevision is committed after the first backup and
 		// must be copied from the second checkpoint files.
-		postCheckpointRevision = uint64(2)
-		postCheckpointLimit    = uint64(5)
+		postCheckpointRevision  = uint64(2)
+		postCheckpointLimit     = uint64(5)
+		postCheckpointBloomKeys = uint64(20_000)
 	)
 
 	// One logical node returns across phases, so every phase reuses the same
@@ -65,13 +66,14 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 		})
 	}
 
-	waitForClusterPolicy := func(client servicepb.BucketServiceClient, revision, limit uint64) {
+	waitForClusterPolicy := func(client servicepb.BucketServiceClient, revision, limit, bloomKeys uint64) {
 		GinkgoHelper()
 		Eventually(func(g Gomega) {
 			response, err := client.Discovery(ctx, &servicepb.DiscoveryRequest{})
 			g.Expect(err).To(Succeed())
 			g.Expect(response.GetClusterPolicy().GetRevision()).To(Equal(revision))
 			g.Expect(response.GetClusterPolicy().GetQueryCheckpointLimit()).To(Equal(limit))
+			g.Expect(response.GetClusterPolicy().GetBloomVolumes().GetExpectedKeys()).To(Equal(bloomKeys))
 		}).Within(15 * time.Second).ProbeEvery(200 * time.Millisecond).Should(Succeed())
 	}
 
@@ -131,7 +133,7 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 			grpcConn      *grpc.ClientConn
 		)
 
-		startSource := func(revision, limit uint64) {
+		startSource := func(revision, limit, bloomKeys uint64) {
 			instruments := testserver.DefaultTestInstruments(testserver.TestNodeConfig{
 				NodeID:    1,
 				ClusterID: clusterID,
@@ -145,6 +147,7 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 				testserver.WithBootstrap(),
 				testserver.WithClusterPolicyRevision(revision),
 				testserver.WithQueryCheckpointLimit(limit),
+				withBloomVolumesExpectedKeys(bloomKeys),
 			)
 
 			sourceServer = lease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(instruments...))
@@ -152,7 +155,7 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 		}
 
 		BeforeAll(func() {
-			startSource(1, 10)
+			startSource(1, 10, 0)
 
 			var err error
 			client, clusterClient, grpcConn, err = testutil.NewGRPCClient(ports.GRPC())
@@ -164,9 +167,9 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 				return state.Leader != 0
 			}).Within(10 * time.Second).ProbeEvery(100 * time.Millisecond).Should(BeTrue())
 
-			// Full checkpoint before the post-checkpoint revision exists: the
-			// restore reconstructs that revision from the operational manifest
-			// rather than copying checkpoint files.
+			waitForClusterPolicy(client, 1, 10, 0)
+
+			// Take the first checkpoint before the later policy revision exists.
 			var backupResp *clusterpb.BackupResponse
 			Eventually(func() error {
 				var err error
@@ -192,14 +195,14 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 			stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			Expect(sourceServer.Stop(stopCtx)).To(Succeed())
 			cancel()
-			startSource(postCheckpointRevision, postCheckpointLimit)
+			startSource(postCheckpointRevision, postCheckpointLimit, postCheckpointBloomKeys)
 			Eventually(func(g Gomega) bool {
 				state, err := clusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
 				g.Expect(err).To(Succeed())
 				return state.Leader != 0
 			}).Within(10 * time.Second).ProbeEvery(100 * time.Millisecond).Should(BeTrue())
 
-			waitForClusterPolicy(client, postCheckpointRevision, postCheckpointLimit)
+			waitForClusterPolicy(client, postCheckpointRevision, postCheckpointLimit, postCheckpointBloomKeys)
 
 			// A business write proves the gate is open (policy committed) and puts
 			// a post-checkpoint ledger in the later backup, so a missing checkpoint
@@ -284,7 +287,11 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 				Debug:     testutil.Debug,
 				Output:    GinkgoWriter,
 			})
-			instruments = append(instruments, testserver.WithBootstrap())
+			instruments = append(instruments,
+				testserver.WithBootstrap(),
+				testserver.WithExperimentalStoreCheck(),
+				withBloomVolumesExpectedKeys(0),
+			)
 
 			server = lease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(instruments...))
 			Expect(server.Start(ctx)).To(Succeed())
@@ -315,7 +322,7 @@ var _ = Describe("Restore replicated cluster policy", Ordered, func() {
 		})
 
 		It("restored the post-checkpoint operational policy", func() {
-			waitForClusterPolicy(client, postCheckpointRevision, postCheckpointLimit)
+			waitForClusterPolicy(client, postCheckpointRevision, postCheckpointLimit, postCheckpointBloomKeys)
 		})
 
 		It("preserves business integrity independently of policy", func() {

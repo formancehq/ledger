@@ -67,6 +67,23 @@ Ledger process restart and cluster-level availability from recovery of the
 intended PVC/node. Record inspected areas and untested boundaries in residual
 risk rather than claiming exhaustive coverage.
 
+## Index ownership boundary
+
+Operator-created initial and singleton indexes carry the Ledger CR UID in the
+persisted `Index.controller_id`. The checker verifies that registry identity
+against the audited creation log. The operator reconstructs ownership from
+linearizable registry reads, never from Kubernetes status. An ownerless row,
+a different UID, or a replacement visible on the pre-drop read cannot
+become a drop target. A CLI lacking `--controller-id` must defer mutations.
+The RC.7 fresh-volume cutover eliminates the old ownerless compatibility
+path; ownership recovery has no dependency on optional audit secondary indexes.
+
+Test a lost response and failed status write with a fresh controller and real
+Ledger/CLI, including the initial creation batch. Independently test stale
+status, ownerless and foreign rows, CR UID replacement, and an index replaced
+between the first ownership read and the pre-drop read. The final read/drop
+race remains accepted under the operator-managed-index contract.
+
 ## Mirror promotion recovery boundary
 
 For a Ready mirror Ledger edited to normal, require an explicitly linearizable
@@ -127,11 +144,14 @@ created by the published source binary, then verifies non-empty replay and
 post-upgrade writes on the target. A locally built source candidate is useful
 preflight evidence but does not replace the published-source upgrade test.
 
-If RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
-use the separate cutover criteria. With populated volumes from the published
+RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+Use the separate cutover criteria. With populated volumes from the published
 RC.6 binary, verify that an ordinary image upgrade cannot start RC.7 on those
 volumes. Verify the explicit cutover stops the source, starts the target on
-fresh volumes, and allows writes.
+fresh volumes, and allows writes. Backup Jobs use the checkpoint-only
+`ledgerctl store backup` command; the removed incremental-backup CLI is not a
+current execution path. Test that an old backup manifest cannot be used as an
+RC.7 restore source or overwritten by a new RC.7 backup.
 
 ## Derived object ownership boundary
 
@@ -245,6 +265,19 @@ memory, so reading the stored Cluster tag can produce an invalid backup image.
 Check both an omitted tag and a desired tag awaiting rollout; the Job must use
 the existing workload image in either case. A missing Ledger container or
 empty workload image must prevent Job creation and remain retryable.
+Operator ledgerctl invocations must carry explicit scopes declared by the
+operation builder, independently of CLI argument values. Verify that a mirror
+source ledger named `--index` does not add `WriteIndexes`, while actual initial
+index operations do. Index attribution reads query the registry with
+`ReadIndexes`, even when the ledger name resembles an option. Missing or
+ungranted scopes must fail before execution. Exercise the actual drain,
+suspension, backup and disk measurement paths against the RC.5 operator key
+allowlist; updating Credentials cannot change the allowlist loaded by old Pods.
+Synchronous backup Jobs need `WriteCluster` to start and `ReadCluster` to poll
+completion. The [CLI regression](../../../cmd/ledgerctl/store/backup_auth_test.go)
+exercises the real CLI against authenticated RPC policies: a write-only
+token starts the backup but fails the status read; both scopes allow completion.
+
 In-pod ledgerctl calls from Ledger and EventSink reconciliation must also
 return a retryable lookup error before exec while the StatefulSet is absent,
 then read the recreated workload mode on retry. Cover both callers separately
@@ -947,6 +980,35 @@ Also cover a source resourceVersion-only update. The final source read cannot
 fence an independent update after that read; no cross-object transaction or
 native-GC guarantee may be claimed.
 
+### Scale-down removal evidence
+
+The operator selects its membership postcondition from pod-0's ledger image.
+From `v3.0.0-rc.7`, a mandatory stopped upgrade, `raftScaleDown` runs
+`remove-node` for every removed ordinal and trusts only its exit status: the
+server verifies absence under its membership lock, succeeds without change for
+an absent node, and refuses with `FailedPrecondition` while an unapplied
+addition of the node is pending. Only a published release tag older than
+`v3.0.0-rc.7` keeps the status-based check. Every other image, including a
+development build, an opaque tag, a digest or an untagged image, fails closed
+in verified mode: against an older server the removal of an absent node fails
+and keeps replicas and PVCs. The mode is read after the leadership transfer
+exec, so a pod-0 read error fails the reconcile before any `remove-node` exec,
+not before every Raft exec. Verify that a status read never overrides a refusal or an exec error
+in verified mode, and that no image except a published pre-rc.7 release tag
+selects the status-based check.
+
+A partial removal resumes from the persisted preparation, not from new
+evidence: replicas stay unchanged until every removed ordinal succeeds, a crashed
+node refused while another crashed voter's removal is pending is retried once
+after that removal, and in verified mode a fresh reconciler runs `remove-node`
+again for every removed ordinal. A verifying server succeeds without change
+for an already-absent node, and any refusal or exec error retains replicas
+and PVCs. In legacy mode, a fresh reconciler may skip `remove-node` for an
+ordinal once its status check shows the node absent. Neither
+mode fences a Pending Pod that first joins after its removal is verified and
+before replicas are reduced; record that window as residual risk owned with
+`raft-membership-leadership`.
+
 For a requested hostPath/PVC backend transition, require CRD admission to reject
 both directions for WAL and data, including edits coupled to drain or an RC
 image update. With an existing owned StatefulSet, require the runtime guard to
@@ -1042,7 +1104,7 @@ actually inspected, and do not publish to Jira as part of this audit.
 | Adjacent domain | Boundary |
 | --- | --- |
 | `configuration-startup-contracts` | Owns static admitted/defaulted Cluster-spec-to-server args/environment value translation, parameter validation and consumer wiring. This domain retains workload selection, repeated reconciliation and durable rollout/rotation transitions. Deduplicate shared symptoms by root cause and required correction. |
-| `raft-membership-leadership` | Owns Raft safety and internal membership algorithms. This domain owns the controller's membership postcondition checks and ordering with replicas/PVCs. |
+| `raft-membership-leadership` | Owns Raft safety and internal membership algorithms, including the server's verification of absence behind `remove-node`. This domain owns the controller's membership postcondition checks, its choice of removal evidence by pod-0 version, and ordering with replicas/PVCs. |
 | `persistence-restore-replay` | Owns checkpoint, replay and restore data correctness. This domain owns restore-mode/CLI/volume handoffs and backup Job/result/CR orchestration. |
 | `idempotency-retries-partial-failures` | Owns service/API retry semantics. This domain owns reconciliation identity and interpretation of ambiguous Kubernetes/exec/Job outcomes. |
 | `concurrency-lifecycle-shutdown` | Owns internal goroutine, cancellation and shutdown ownership. This domain owns persisted control-plane progress across controller replacement. |

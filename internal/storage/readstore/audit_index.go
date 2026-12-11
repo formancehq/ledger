@@ -13,36 +13,23 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// ErrAuditProjectionUnavailable reports that an audit progress wait cannot
-// complete because the local projection is disabled. Rebuilding is transient:
-// waiters remain parked until the projection is ready again and has certified
-// their horizon.
-var ErrAuditProjectionUnavailable = errors.New("audit projection unavailable")
-
-// ErrAuditProjectionFailed reports a steady-state local audit indexing error.
-// The worker keeps retrying, but an in-flight checkpoint must remain
-// unavailable and release the normal indexer rather than blocking its tail.
+// ErrAuditProjectionFailed reports a local audit projection failure.
 var ErrAuditProjectionFailed = errors.New("audit projection failed")
 
 // ReadAuditProgress returns the last indexed audit sequence (0 if unset).
 func (s *Store) ReadAuditProgress() (uint64, error) {
-	return auditCursor.Read(s.db)
+	return businessAuditCursor.Read(s.db)
 }
 
-// LastIndexedAuditSequence returns the last indexed audit sequence (read-only).
-// It is the audit-index counterpart of LastIndexedSequence: the log index and
-// the audit index advance independently, so a filtered audit read must gate on
-// this cursor, not on the log-index cursor.
+// LastIndexedAuditSequence returns the shared fold sequence. Filtered
+// audit reads also require a ready search projection and its certificate.
 func (s *Store) LastIndexedAuditSequence() (uint64, error) {
 	return s.ReadAuditProgress()
 }
 
-// WaitForAuditSequence blocks until the native audit-index cursor reaches
-// minSeq or the context is cancelled. Query consistency uses
-// WaitForAuditRaftProgress instead; this primitive remains available for
-// native-cursor lifecycle checks and tests. It shares progressMu/progressCond
-// with the certified-progress and checkpoint waiters, and the audit indexer
-// calls NotifyProgress after committing each audit-index batch.
+// WaitForAuditSequence blocks until the shared fold reaches minSeq or the
+// context is cancelled. Query consistency uses the audit-search certificate
+// instead. The common worker calls NotifyProgress after committing its fold.
 //
 // The cancellation broadcast is issued while holding progressMu (mirroring
 // WaitForCheckpoint): the wait loop holds progressMu across both the ctx.Err()
@@ -93,9 +80,9 @@ func (s *Store) WaitForAuditSequence(ctx context.Context, minSeq uint64) error {
 	}
 }
 
-// WriteAuditProgress persists the audit indexing cursor in the batch.
+// WriteAuditProgress stages the shared audit cursor in a batch.
 func (s *Store) WriteAuditProgress(batch *dal.WriteSession, sequence uint64) error {
-	return auditCursor.Write(batch, sequence)
+	return businessAuditCursor.Write(batch, sequence)
 }
 
 // ReadAuditRaftProgress returns the fixed Raft horizon certified by the audit
@@ -117,6 +104,15 @@ func (s *Store) WriteAuditRaftProgress(batch *dal.WriteSession, appliedIndex uin
 
 // WaitForAuditRaftProgress blocks until the audit projection has certified H.
 func (s *Store) WaitForAuditRaftProgress(ctx context.Context, horizon uint64) error {
+	_, err := s.WaitForAuditRaftProgressGeneration(ctx, horizon)
+
+	return err
+}
+
+// WaitForAuditRaftProgressGeneration observes the certificate and the lifecycle
+// generation under the same lock. Checkpoint publication validates the returned
+// generation again after taking the snapshot.
+func (s *Store) WaitForAuditRaftProgressGeneration(ctx context.Context, horizon uint64) (uint64, error) {
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -133,13 +129,10 @@ func (s *Store) WaitForAuditRaftProgress(ctx context.Context, horizon uint64) er
 	defer s.progressMu.Unlock()
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if s.auditDisabled {
-			return ErrAuditProjectionUnavailable
+			return 0, err
 		}
 		if s.auditFailed {
-			return ErrAuditProjectionFailed
+			return 0, ErrAuditProjectionFailed
 		}
 		if s.auditRebuilding {
 			s.progressCond.Wait()
@@ -149,10 +142,10 @@ func (s *Store) WaitForAuditRaftProgress(ctx context.Context, horizon uint64) er
 
 		progress, err := s.ReadAuditRaftProgress()
 		if err != nil {
-			return fmt.Errorf("reading audit projection Raft progress: %w", err)
+			return 0, fmt.Errorf("reading audit projection Raft progress: %w", err)
 		}
 		if progress >= horizon {
-			return nil
+			return s.auditGeneration, nil
 		}
 
 		s.progressCond.Wait()
