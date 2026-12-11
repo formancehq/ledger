@@ -43,27 +43,27 @@ func TestScanIncarnationsMatchingEphemeralType(t *testing.T) {
 	require.NoError(t, batch.Commit())
 	accountType := &commonpb.AccountType{Pattern: "accounts:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}
 	builder := &Builder{store: store, maxPlanSize: 4}
-	got, err := builder.ScanIncarnationsMatchingEphemeralType("l", accountType)
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
+	got, err := builder.ScanAccountTypeReclassification(t.Context(), handle, "l", accountType, nil)
 	require.NoError(t, err)
 	require.Equal(t, []ReclassificationAccount{
 		{Key: domain.AccountKey{LedgerName: "l", Account: "accounts:a"}, BirthSequence: 10},
 		{Key: domain.AccountKey{LedgerName: "l", Account: "accounts:b"}, BirthSequence: 11, LiveVolumeCount: 1},
 	}, got)
 	builder.maxPlanSize = 1
-	_, err = builder.ScanIncarnationsMatchingEphemeralType("l", accountType)
+	_, err = builder.ScanAccountTypeReclassification(t.Context(), handle, "l", accountType, nil)
 	require.ErrorAs(t, err, new(*domain.ErrExecutionPlanTooLarge))
 
 	builder.maxPlanSize = 4
 	exact := &commonpb.AccountType{Pattern: "accounts:a", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}
-	got, err = builder.ScanIncarnationsMatchingEphemeralType("l", exact)
+	got, err = builder.ScanAccountTypeReclassification(t.Context(), handle, "l", exact, nil)
 	require.NoError(t, err)
 	require.Equal(t, []ReclassificationAccount{{Key: domain.AccountKey{LedgerName: "l", Account: "accounts:a"}, BirthSequence: 10}}, got)
 
-	handle, err := store.NewReadHandle()
-	require.NoError(t, err)
-	defer func() { require.NoError(t, handle.Close()) }()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = builder.ScanIncarnationsMatchingEphemeralTypeAt(ctx, handle, "l", accountType)
+	_, err = builder.ScanAccountTypeReclassification(ctx, handle, "l", accountType, nil)
 	require.ErrorIs(t, err, context.Canceled)
 }

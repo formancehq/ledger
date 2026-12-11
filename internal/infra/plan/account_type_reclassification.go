@@ -2,7 +2,6 @@ package plan
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
@@ -19,25 +18,12 @@ type ReclassificationAccount struct {
 	LiveVolumeCount uint64
 }
 
-// ScanIncarnationsMatchingEphemeralType reads account lifetimes from one Pebble
-// snapshot. Admission uses this outside apply, before building coverage for a
-// NORMAL-to-EPHEMERAL type change. The caller must validate this observation
-// against the apply predecessor before mutation.
-func (p *Builder) ScanIncarnationsMatchingEphemeralType(ledger string, accountType *commonpb.AccountType) ([]ReclassificationAccount, error) {
-	reader, err := p.store.NewReadHandle()
-	if err != nil {
-		return nil, fmt.Errorf("opening reclassification snapshot: %w", err)
-	}
-	defer func() { _ = reader.Close() }()
-
-	return p.ScanIncarnationsMatchingEphemeralTypeAt(context.Background(), reader, ledger, accountType)
-}
-
-// ScanIncarnationsMatchingEphemeralTypeAt allows several type changes in one
-// proposal to share a single admission snapshot.
-func (p *Builder) ScanIncarnationsMatchingEphemeralTypeAt(ctx context.Context, reader dal.PebbleReader, ledger string, accountType *commonpb.AccountType) ([]ReclassificationAccount, error) {
+// ScanAccountTypeReclassification enumerates affected incarnations from
+// the predecessor snapshot, bounded by the plan limit. The caller must
+// validate that snapshot's horizon before any candidate is applied.
+func (p *Builder) ScanAccountTypeReclassification(ctx context.Context, reader dal.PebbleReader, ledger string, accountType *commonpb.AccountType, include func(string) bool) ([]ReclassificationAccount, error) {
 	var accounts []ReclassificationAccount
-	err := attributes.ScanIncarnationsMatchingEphemeralType(ctx, reader, ledger, accountType, func(key domain.AccountKey, row *commonpb.AccountIncarnation) error {
+	err := attributes.ScanAccountTypeReclassification(ctx, reader, ledger, accountType, include, func(key domain.AccountKey, row *commonpb.AccountIncarnation) error {
 		accounts = append(accounts, ReclassificationAccount{
 			Key: key, BirthSequence: row.GetBirthSequence(), LiveVolumeCount: row.GetLiveVolumeCount(),
 		})

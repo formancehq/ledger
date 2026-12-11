@@ -2,6 +2,7 @@ package state
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
@@ -21,12 +22,29 @@ type accountReclassification struct {
 // and ensureAccountIncarnations, while all writes still live in the WriteSet.
 // Merge's incarnation count pass closes zero-live EPHEMERAL rows and schedules
 // their current attributes for deletion.
-func (b *WriteSet) applyAccountTypeReclassification(scope processing.Scope, orders []*raftcmdpb.Order, predecessorIndex uint64) domain.Describable {
+func (b *WriteSet) applyAccountTypeReclassification(scope processing.Scope, orders []*raftcmdpb.Order, logs []*raftcmdpb.CreatedLogOrReference, predecessorIndex uint64) domain.Describable {
 	var candidates []accountReclassification
 	seen := make(map[domain.AccountKey]struct{})
-	for _, order := range orders {
+	for i, order := range orders {
 		ls := order.GetLedgerScoped()
-		if ls == nil || ls.GetApply().GetAddAccountType().GetAccountType().GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+		if ls == nil || slices.Contains(b.deletedLedgers, ls.GetLedger()) {
+			continue
+		}
+		added := ls.GetApply().GetAddAccountType().GetAccountType()
+		removed := ls.GetApply().GetRemoveAccountType()
+		if removed != nil {
+			// A skipped removal has no chart effect and needs no scan.
+			if logs[i].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetRemovedAccountType() == nil {
+				continue
+			}
+			ledger, err := scope.Ledgers().Get(domain.LedgerKey{Name: ls.GetLedger()})
+			if err != nil {
+				return domain.StoreFailure("reading ledger for type removal", err)
+			}
+			if !chartHasEphemeralType(ledger.GetAccountTypes()) {
+				continue
+			}
+		} else if added.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
 			continue
 		}
 		if order.GetTechnical().GetAccountTypeReclassificationHorizon() != predecessorIndex {
@@ -56,6 +74,22 @@ func (b *WriteSet) applyAccountTypeReclassification(scope processing.Scope, orde
 	}
 
 	return b.stageAccountTypeReclassifications(scope, candidates)
+}
+
+// A removal cannot close any account when the final chart has no EPHEMERAL
+// types, so it does not depend on the admission snapshot in that case.
+func chartHasEphemeralType(types commonpb.LedgerInfo_AccountTypesMapReader) bool {
+	if types == nil {
+		return false
+	}
+	found := false
+	types.Range(func(_ string, typ commonpb.AccountTypeReader) bool {
+		found = typ != nil && typ.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
+
+		return !found
+	})
+
+	return found
 }
 
 // stageAccountTypeReclassifications uses the final chart and stages updates

@@ -5,7 +5,7 @@
 - RC.7 requires a fresh cluster. Previous RC data directories and backups
   cannot initialize or restore RC.7. Existing client requests to the fresh
   cluster see only data written there after cutover. See the [operator cutover
-  procedure and rollback boundary](upgrades.md#rc6-to-rc7-account-incarnation-storage-break).
+  procedure and rollback boundary](upgrades.md#rc7-backup-cutover).
 - Account responses expose insertion and update dates from the current account
   incarnation. This change adds response fields. Existing gRPC clients can
   still call the account RPCs and decode their responses.
@@ -14,8 +14,8 @@
   and colors. Their current volumes, metadata, incarnation, and indexed account
   membership are removed together; transaction and audit history remain.
   Funding the same address later opens a fresh incarnation. Adding a matching
-  ephemeral account type also closes existing zero-balance accounts. An
-  oversized type change is rejected atomically.
+  EPHEMERAL type or removing a more-specific type closes existing zero-balance
+  accounts that become EPHEMERAL. An oversized type change is rejected atomically.
 - `GetAccount` now returns 404 for an EPHEMERAL address without a current
   incarnation, including after purge. Normal zero-balance accounts retain
   their prior point-read behavior. This is a breaking response-status change;

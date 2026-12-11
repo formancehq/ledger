@@ -3214,7 +3214,11 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
     delete:
       summary: Remove an account type
-      description: Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
+      description: |
+        Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
+        Zero-balance accounts that become EPHEMERAL close in the same atomic proposal.
+        The request may be rejected for retry if the candidate scan becomes stale,
+        or rejected with 400 if its plan exceeds the configured limit.
       operationId: v3RemoveAccountType
       x-speakeasy-name-override: RemoveAccountType
       tags:
