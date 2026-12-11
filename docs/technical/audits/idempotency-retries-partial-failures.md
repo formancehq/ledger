@@ -25,13 +25,21 @@ same-key retry of an earlier committed outcome does not execute it again.
 Admission may omit the redundant retained-outcome preload to fit the transport
 budget. The original orders, batch key and attribute coverage still reach the FSM.
 Ordinary apply, startup recovery and follower checkpoint recovery keep the
-idempotency bridge aligned with committed state. Verify replay, conflict,
-expiry and eviction against that state at the retry's apply index.
+idempotency bridge aligned with committed state. If cold attribute values
+still exceed the byte budget, admission can submit a reduced keyed batch.
+The retained result, conflict, expiration or eviction is determined at the
+retry's apply index. Without a retained outcome, the first-order marker
+prevents business execution and the caller receives the size error.
 
 `TestAdmitReplaysRetainedOutcomeAtProposalSizeLimit` commits an original request
 at the byte limit through admission and the FSM, measures the larger retry
 with its retained preload, then recovers the committed log without advancing the
 audit or business sequence. Preserve the exact-size and durable-commit oracles.
+`TestAdmitReplaysRetainedOutcomeWithOversizedColdPreload` commits a transaction
+with a saved Numscript version in warm coverage, clears the cache, and proves
+that cold attribute values exceed the budget independently of the retained
+outcome preload. Check the original log and both sequence counters, then
+exercise a fresh key's size rejection and a live key's audited conflict.
 
 ## Historical retries with missing posting amounts
 

@@ -52,8 +52,10 @@ empty gRPC `Uint256` must produce a stored amount of zero. Use
 adapter helper tests alone do not establish the shared admission boundary.
 Historical committed orders are outside this new-request check.
 
-An oversized encoded Raft proposal returns `PROPOSAL_TOO_LARGE` before
-submission. Check the exact `sizeBytes` and `limitBytes` in gRPC
+A size refusal returns `PROPOSAL_TOO_LARGE`. A keyed batch can be reduced
+to recover a retained outcome in Raft order, as covered by the
+[idempotency evidence](idempotency-retries-partial-failures.md#retained-outcomes-at-the-proposal-size-limit).
+For refusals, check the exact `sizeBytes` and `limitBytes` in gRPC
 `InvalidArgument` detail metadata and in the HTTP 400 `errorMessage`.
 Use `TestHandleBulk_ProposalTooLargeContract` to check the HTTP router's
 atomic rejection with both `continueOnFailure` values. Both results carry

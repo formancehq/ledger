@@ -502,11 +502,31 @@ func (a *Admission) Admit(ctx context.Context, req *servicepb.ApplyRequest) (*do
 }
 
 func (a *Admission) admitExecutionBatch(ctx context.Context, req *servicepb.ApplyRequest, proposalLimit int) (*domain.ApplyResult, error) {
-	return a.admit(ctx, func(ctx context.Context, caller *commonpb.CallerSnapshot) (*preparedAdmission, error) {
+	var replaySizeError *domain.ErrProposalTooLarge
+	result, err := a.admit(ctx, func(ctx context.Context, caller *commonpb.CallerSnapshot) (*preparedAdmission, error) {
 		return a.prepareExecutionBatch(ctx, caller, req)
 	}, func(ctx context.Context, cmd *raftcmdpb.Proposal, build *plan.BuildResult) (*futures.Future[state.ApplyResult], func(), error) {
-		return a.proposeAdmission(ctx, cmd, build, proposalLimit)
+		replaySizeError = nil
+		future, cleanup, err := a.proposeAdmission(ctx, cmd, build, proposalLimit)
+		tooLarge, ok := errors.AsType[*domain.ErrProposalTooLarge](err)
+		if !ok || cmd.GetIdempotency().GetKey() == "" || len(cmd.GetExecutionPlan().GetAttributes()) == 0 {
+			return future, cleanup, err
+		}
+
+		replayBuild, err := a.buildSizeLimitedReplay(cmd, tooLarge)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		replaySizeError = tooLarge
+
+		return a.proposeAdmission(ctx, cmd, replayBuild, proposalLimit)
 	})
+	if replaySizeError != nil && errors.Is(err, domain.ErrPreloadUnavailable) {
+		return nil, replaySizeError
+	}
+
+	return result, err
 }
 
 // AdmitClusterPolicy admits the leader's internal cluster-policy reconciliation

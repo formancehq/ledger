@@ -129,9 +129,10 @@ receiving HTTP nodes before using the additive route; protobuf and persisted
 formats and service revision 40 are unchanged. See
 [the complete contract](../architecture/subsystems/api/http-api.md#atomic-http-apply).
 
-If admission builds a batch that exceeds the inter-node byte budget, the
-request returns HTTP 400 or gRPC `InvalidArgument` with reason
-`PROPOSAL_TOO_LARGE` before Raft submission. The
+The inter-node byte budget can reject a batch with HTTP 400 or gRPC
+`InvalidArgument` and reason `PROPOSAL_TOO_LARGE`. A keyed batch whose
+attribute plan pushes it over budget can still recover a retained outcome if
+its business intent fits. The
 [proposal size contract](../architecture/subsystems/admission/validation.md#raft-proposal-size)
 describes the budget and error details.
 

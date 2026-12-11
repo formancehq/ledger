@@ -2,6 +2,7 @@ package admission
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -39,4 +40,29 @@ func validateProposalSize(size, limit int) error {
 	}
 
 	return nil
+}
+
+// buildSizeLimitedReplay prepares a keyed batch for one Raft-ordered lookup
+// after the full command failed the size check. Keep its original business
+// intent for the FSM's hash and conflict audit. Without a retained outcome the
+// existing marker on the first order stops execution before any handler runs.
+func (a *Admission) buildSizeLimitedReplay(cmd *raftcmdpb.Proposal, tooLarge *domain.ErrProposalTooLarge) (*plan.BuildResult, error) {
+	orders := cmd.GetBatch().GetOrders()
+	cmd.ExecutionPlan = nil
+	for _, order := range orders {
+		order.Technical = nil
+	}
+	orderTechnical(orders[0]).PreloadUnavailable = true
+	if cmd.SizeVT() > tooLarge.Limit {
+		return nil, tooLarge
+	}
+
+	build, err := a.builder.Build(plan.NewCoverage(), nil)
+	if err != nil {
+		build.ReleaseLoaders()
+
+		return nil, err
+	}
+
+	return build, nil
 }

@@ -1792,8 +1792,9 @@ func (e *ErrExecutionPlanTooLarge) Error() string {
 func (*ErrExecutionPlanTooLarge) Kind() ErrorKind { return KindValidation }
 func (*ErrExecutionPlanTooLarge) Reason() string  { return ErrReasonExecutionPlanTooLarge }
 
-// ErrProposalTooLarge is raised by admission before Raft submission when the
-// serialized command exceeds the inter-node message ceiling.
+// ErrProposalTooLarge is raised by admission when the serialized execution
+// proposal exceeds the inter-node message ceiling and no retained outcome
+// supplies the response.
 type ErrProposalTooLarge struct {
 	Size  int
 	Limit int

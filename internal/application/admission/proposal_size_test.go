@@ -20,6 +20,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/rafttransportpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
 func TestValidateProposalSize(t *testing.T) {
@@ -143,4 +144,79 @@ func TestAdmitReplaysRetainedOutcomeAtProposalSizeLimit(t *testing.T) {
 	require.Empty(t, h.proposals[1].GetExecutionPlan().GetIdempotencyKeys())
 	h.proposals[1].PredictedIndex = 0
 	require.LessOrEqual(t, h.proposals[1].SizeVT(), limit)
+}
+
+func TestAdmitReplaysRetainedOutcomeWithOversizedColdPreload(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	const limit = 2048
+	const scriptName = "payment"
+	saved := &servicepb.Request{Type: &servicepb.Request_SaveNumscript{SaveNumscript: &servicepb.SaveNumscriptRequest{
+		Ledger: "metadata-replay", Name: scriptName, Version: "1.0.0",
+		Content: strings.Repeat(" ", 2*limit) + "send [USD/2 100] (source = @world destination = @alice)",
+	}}}
+	_, err := h.admission.Admit(ctx, &servicepb.ApplyRequest{Variant: &servicepb.ApplyRequest_Unsigned{
+		Unsigned: &servicepb.ApplyBatch{Requests: []*servicepb.Request{saved}},
+	}})
+	require.NoError(t, err)
+
+	request := metadataReplayRequest("cold-preload", "metadata")
+	transaction := request.GetUnsigned().GetRequests()[0].GetApply().GetAction().GetCreateTransaction()
+	transaction.Postings = nil
+	transaction.ScriptReference = &servicepb.ScriptReference{Name: scriptName, Version: "1.0.0"}
+
+	original, err := h.admission.admitExecutionBatch(ctx, request, limit)
+	require.NoError(t, err)
+	require.False(t, original.Replayed)
+	require.Len(t, original.Logs, 1)
+	require.Len(t, h.proposals, 2)
+	require.NotEmpty(t, h.proposals[1].GetExecutionPlan().GetAttributes())
+	require.LessOrEqual(t, h.proposals[1].SizeVT(), limit)
+
+	// Discard the cache generations while keeping the committed store and
+	// idempotency bridge intact, so the retry reloads the stored script.
+	h.machine.Registry.Cache.Reset()
+	audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
+	caller, err := auth.ResolveCallerAttribution(ctx)
+	require.NoError(t, err)
+	prepared, err := h.admission.prepareExecutionBatch(ctx, caller.Snapshot(), request)
+	require.NoError(t, err)
+	prepared.build.ReleaseLoaders()
+	prepared.command.ExecutionPlan.IdempotencyKeys = nil
+	require.Greater(t, prepared.command.SizeVT(), limit, "cold attribute preloads alone must exceed the budget")
+
+	replay, err := h.admission.admitExecutionBatch(ctx, request, limit)
+	require.NoError(t, err)
+	require.True(t, replay.Replayed)
+	require.Len(t, replay.Logs, 1)
+	require.True(t, proto.Equal(original.Logs[0], replay.Logs[0]))
+	require.Len(t, h.proposals, 3)
+	require.Nil(t, h.proposals[2].GetExecutionPlan())
+	require.LessOrEqual(t, h.proposals[2].SizeVT(), limit)
+	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+	require.Equal(t, sequence, h.machine.State.NextSequenceID)
+
+	// With the same cold inputs but no retained outcome, even a batch that
+	// fits without its plan must have no business or audit effects.
+	request.GetUnsigned().IdempotencyKey = "fresh-cold-preload"
+	_, err = h.admission.admitExecutionBatch(ctx, request, limit)
+	var tooLarge *domain.ErrProposalTooLarge
+	require.ErrorAs(t, err, &tooLarge)
+	require.Greater(t, tooLarge.Size, limit)
+	require.Equal(t, limit, tooLarge.Limit)
+	require.Len(t, h.proposals, 4)
+	_, stored := h.machine.Registry.Idempotency.Get(request.GetUnsigned().GetIdempotencyKey())
+	require.False(t, stored)
+	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+	require.Equal(t, sequence, h.machine.State.NextSequenceID)
+
+	// A live key with changed business intent still records a conflict.
+	request.GetUnsigned().IdempotencyKey = "cold-preload"
+	transaction.Reference = "different"
+	_, err = h.admission.admitExecutionBatch(ctx, request, limit)
+	require.ErrorAs(t, err, new(*domain.ErrIdempotencyKeyConflict))
+	require.Len(t, h.proposals, 5)
+	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+	require.Equal(t, sequence, h.machine.State.NextSequenceID)
 }
