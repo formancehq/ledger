@@ -623,6 +623,7 @@ generate-proto:
         --reader_opt=module=github.com/formancehq/ledger/v3 \
         -I misc/proto \
         misc/proto/raft_transport.proto \
+        misc/proto/account_incarnation.proto \
         misc/proto/internal_state.proto \
         misc/proto/cluster_bootstrap.proto \
         misc/proto/raft_cmd.proto \

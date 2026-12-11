@@ -6,6 +6,7 @@ package commonpb
 
 import (
 	fmt "fmt"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	protohelpers "github.com/planetscale/vtprotobuf/protohelpers"
 	proto "google.golang.org/protobuf/proto"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -197,7 +198,7 @@ func (m *AccountIncarnation) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				m.Persistence |= AccountTypePersistence(b&0x7F) << shift
+				m.Persistence |= ledgerpb.AccountTypePersistence(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
@@ -232,7 +233,7 @@ func (m *AccountIncarnation) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.InsertedAt == nil {
-				m.InsertedAt = &Timestamp{}
+				m.InsertedAt = &ledgerpb.Timestamp{}
 			}
 			if err := m.InsertedAt.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -268,7 +269,7 @@ func (m *AccountIncarnation) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.UpdatedAt == nil {
-				m.UpdatedAt = &Timestamp{}
+				m.UpdatedAt = &ledgerpb.Timestamp{}
 			}
 			if err := m.UpdatedAt.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
