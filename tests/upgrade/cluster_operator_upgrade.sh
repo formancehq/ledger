@@ -2,6 +2,7 @@
 # Chainsaw owns the namespace. The operator owns the StatefulSet and PVCs.
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 namespace="$1"
 : "${UPGRADE_KUBECONFIG:?}" "${UPGRADE_KUBE_CONTEXT:?}" \
   "${UPGRADE_TARGET_OPERATOR_CHART:?}" "${UPGRADE_TARGET_OPERATOR_IMAGE:?}" \
@@ -114,7 +115,7 @@ wait_statefulset() {
 }
 pvc_ids() {
   k get pvc -o json | jq -r --arg name "$statefulset" \
-    '.items[] | select(.metadata.name | contains($name)) | .metadata.name + " " + .metadata.uid' | sort
+    '.items[] | select(.metadata.name | test("^(wal|data)-" + $name + "-[0-9]+$")) | .metadata.name + " " + .metadata.uid' | sort
 }
 record_raft() {
   local phase="$1" ordinal
@@ -150,10 +151,22 @@ before_pvcs="$(pvc_ids)"
 ledger="upgrade-proof-$(date +%s)"
 cli 0 ledgers create "$ledger" --idempotency-key "$ledger-create"
 cli 0 transactions create --ledger "$ledger" --posting world,bank,100,USD --reference before-upgrade
+if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ] || [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.6 ]; then
+  # The source release records only the aggregate Numscript input hash. Keep a
+  # committed input-reading order in the WAL for both stopped transitions.
+  printf '%s\n' 'vars { monetary $amount = balance(@bank, USD) }' \
+    'send $amount (source = @world destination = @bank:legacy-proof)' |
+    k exec -i "$(pod 0)" -c ledger -- /bin/sh -c \
+      'exec /app/ledgerctl numscripts execute --ledger "$1" --file /dev/stdin --server 127.0.0.1:8888 --insecure --auth-token "$CLUSTER_SECRET"' sh "$ledger"
+fi
 wait_consistent
 before="$(account 0)"
 jq -e '.address == "bank" and any(.volumes[]; .asset == "USD" and .volumes.balance == "100")' <<<"$before" >/dev/null
 check_data "$before"
+if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ] || [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.6 ]; then
+  legacy_before="$(cli 0 accounts get bank:legacy-proof --ledger "$ledger" --json | jq -cS '{address,volumes,metadata}')"
+  jq -e 'any(.volumes[]; .asset == "USD" and .volumes.balance == "100")' <<<"$legacy_before" >/dev/null
+fi
 before_commit="$(committed_index)"
 record_raft before
 
@@ -162,7 +175,7 @@ upgrade_operator() {
   local replicas="$1"
   helm upgrade ledger-operator "$UPGRADE_TARGET_OPERATOR_CHART" --namespace ledger-system \
     --kubeconfig "$UPGRADE_KUBECONFIG" --kube-context "$UPGRADE_KUBE_CONTEXT" \
-    --set image.repository=ledger-operator --set "image.tag=${UPGRADE_TARGET_OPERATOR_IMAGE#*:}" \
+    --set "image.repository=${UPGRADE_TARGET_OPERATOR_IMAGE%:*}" --set "image.tag=${UPGRADE_TARGET_OPERATOR_IMAGE##*:}" \
     --set image.pullPolicy=Never --set leaderElection=false \
     --set pvcProtection.enabled=false --set "replicaCount=$replicas" --wait --timeout 5m
 }
@@ -210,6 +223,19 @@ upgrade_operator 1
 new_operator_uid="$(wait_operator "$UPGRADE_TARGET_OPERATOR_IMAGE" "$UPGRADE_TARGET_OPERATOR_IMAGE_ID")"
 [ "$new_operator_uid" != "$old_operator_uid" ] || { echo 'operator Pod was not replaced' >&2; exit 1; }
 echo "operator upgraded before Ledger: $old_operator_uid -> $new_operator_uid"
+if [ "$UPGRADE_ROLLOUT" = cutover ]; then
+  # The new operator may add backup-key wiring while retaining the RC.6
+  # image. Observe the new template, then wait for those RC.6 Pods before
+  # reading from them; rollout status on the old template would return early.
+  deadline=$(( $(date +%s) + 120 ))
+  until k get statefulset "$statefulset" -o json | jq -e '
+    any(.spec.template.spec.containers[]; .name == "ledger" and
+      any(.env[]?; .name == "BACKUP_CREDENTIALS_KEY"))' >/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo 'operator did not add backup-key wiring to RC.6' >&2; exit 1; }
+    sleep 2
+  done
+  k rollout status "statefulset/$statefulset" --timeout=180s
+fi
 if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.4 ]; then
   # The RC.5 operator adds the peer gRPC port to the StatefulSet template.
   # Wait for that RC.4-image rollout before using Pod UIDs as the stopped
@@ -229,7 +255,10 @@ check_data "$before"
 after_operator_pods="$(k get pods -o json | jq -r --arg name "$statefulset" \
   '.items[] | select(.metadata.name | startswith($name + "-")) | .metadata.name + " " + .metadata.uid' | sort)"
 [ "$(wc -l <<<"$after_operator_pods" | tr -d ' ')" -eq 3 ] || { echo 'missing RC.4 Pods after operator upgrade' >&2; exit 1; }
-if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.4 ]; then
+if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.4 ] || [ "$UPGRADE_ROLLOUT" = cutover ]; then
+  # The RC.7 operator adds the backup-key environment reference to RC.6
+  # workloads. An RC.6 Pod restart is safe; only an RC.7 Pod is forbidden.
+  k rollout status "statefulset/$statefulset" --timeout=180s
   for ordinal in 0 1 2; do
     k get pod "$(pod "$ordinal")" -o json | jq -e \
       --arg image "$source_image" --arg id "$UPGRADE_SOURCE_IMAGE_ID" '
@@ -242,6 +271,12 @@ else
   [ "$after_operator_pods" = "$before_pods" ] || { echo 'Ledger Pods changed during operator upgrade' >&2; exit 1; }
 fi
 [ "$(pvc_ids)" = "$before_pvcs" ] || { echo 'PVC identity changed during operator upgrade' >&2; exit 1; }
+if [ "$UPGRADE_ROLLOUT" = cutover ]; then
+  # RC.7 cannot replay the RC.6 backup orders on retained Raft volumes.
+  # Exercise the separate fresh-volume procedure, not the stopped-upgrade path.
+  source "$script_dir/cluster_operator_rc7_cutover.sh"
+  exit 0
+fi
 
 # A non-adjacent downgrade stays below the local target operator version, so
 # this exercises RC adjacency rather than the independent version gate.
@@ -387,6 +422,12 @@ if [ "$UPGRADE_ROLLOUT" = stopped ]; then
   }
   wait_consistent
   check_data "$before"
+  if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ] || [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.6 ]; then
+    for ordinal in 0 1 2; do
+      legacy_after="$(cli "$ordinal" accounts get bank:legacy-proof --ledger "$ledger" --json | jq -cS '{address,volumes,metadata}')"
+      [ "$legacy_after" = "$legacy_before" ] || { echo 'legacy Numscript result changed after replay' >&2; exit 1; }
+    done
+  fi
 else
   [ "$after_sts_uid" = "$before_sts_uid" ] || { echo 'rolling upgrade recreated StatefulSet' >&2; exit 1; }
 fi

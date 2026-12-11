@@ -265,7 +265,7 @@ func (s *RestoreServiceServerImpl) prepareDownload(
 
 	manifestPtr, err := backup.DecodeManifest(manifestData)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parsing manifest: %w", err)
+		return nil, nil, status.Errorf(codes.FailedPrecondition, "parsing manifest: %v", err)
 	}
 
 	manifest := *manifestPtr

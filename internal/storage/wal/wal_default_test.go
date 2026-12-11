@@ -1298,7 +1298,7 @@ func TestReceivedSnapshotRestartDiscardsReplacedTail(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), last)
 	require.NoError(t, w.Close())
-	legacyReader, err := etcdwal.Open(w.zapLogger, filepath.Join(dir, etcdWalDir), &walpb.Snapshot{
+	legacyReader, err := etcdwal.OpenForRead(w.zapLogger, filepath.Join(dir, etcdWalDir), &walpb.Snapshot{
 		Index: new(uint64(4)), Term: new(uint64(2)),
 	})
 	require.NoError(t, err)
@@ -1306,7 +1306,8 @@ func TestReceivedSnapshotRestartDiscardsReplacedTail(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, legacyEntries, "the unchanged etcd WAL reader must not find the old tail")
 	require.Equal(t, uint64(4), legacyState.GetTerm())
-	require.NoError(t, legacyReader.Close())
+	// etcd's Close syncs the read-only file and may return EINVAL after closing it.
+	_ = legacyReader.Close()
 
 	restarted := newTestWALAt(t, dir)
 	last, err = restarted.LastIndex()

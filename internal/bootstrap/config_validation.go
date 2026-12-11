@@ -10,6 +10,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -17,11 +18,46 @@ import (
 )
 
 // CurrentStorageSchemaVersion is the storage schema version that this binary
-// expects. Schema 3 atomically splits schema 2's policy into configuration and
-// capability state during the coordinated stopped upgrade. Schema 2 is the
-// v3.0.0-rc.1 baseline and requires the once-committed audit key.
+// expects. Schema 4 requires account incarnations, a length-framed signing-key
+// row, and an algorithm-bound audit preimage. It also removes the incremental
+// backup Raft order. Earlier schemas are rejected because their signing and
+// backup history cannot be replayed under these contracts.
 // The old ZoneGlobal boot anchor is rejected before the current layout is read.
-const CurrentStorageSchemaVersion uint32 = 3
+const CurrentStorageSchemaVersion = dal.CurrentStorageSchemaVersion
+
+var errRestoreMarkerMissing = errors.New("restore checkpoint has no RESTORED marker; finalize a compatible backup before starting the server")
+
+// validateRestoredStorageSchema checks the marker before opening the store.
+// Restore preparation has already removed the source configuration.
+func validateRestoredStorageSchema(dataDir string) error {
+	marker, err := node.ReadRestoredMarker(dataDir)
+	if err != nil {
+		return fmt.Errorf("reading restored marker: %w", err)
+	}
+	if marker == nil {
+		pending, err := dal.PendingRestoreCheckpoint(dataDir)
+		if err != nil {
+			return fmt.Errorf("checking for pending restore checkpoint: %w", err)
+		}
+		if pending {
+			return errRestoreMarkerMissing
+		}
+
+		return nil
+	}
+	if marker.StorageSchemaVersion == CurrentStorageSchemaVersion {
+		return nil
+	}
+	if marker.StorageSchemaVersion == 0 {
+		return errors.New("RESTORED marker has no storage schema version; finalize a compatible backup into a fresh data directory")
+	}
+
+	return fmt.Errorf("RESTORED marker: %w", &SchemaVersionError{
+		Persisted: marker.StorageSchemaVersion,
+		Current:   CurrentStorageSchemaVersion,
+		Downgrade: marker.StorageSchemaVersion > CurrentStorageSchemaVersion,
+	})
+}
 
 // SchemaVersionError is returned when the persisted storage schema version is
 // incompatible with the running binary. This is NOT bypassable with
@@ -41,7 +77,7 @@ func (e *SchemaVersionError) Error() string {
 	}
 
 	return fmt.Sprintf(
-		"storage schema version %d is too old: this binary requires version %d (run a supported migration or use the matching binary version)",
+		"storage schema version %d is too old: this binary requires version %d (start with a new data directory or use the matching binary version)",
 		e.Persisted, e.Current,
 	)
 }
@@ -66,27 +102,26 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 	}
 
 	if persisted == nil {
+		// A prior boot may have copied checkpoint 0 to live/ before a crash.
+		// Without a marker or a persisted config, that copy has no schema.
+		id, found, err := dal.ScanLatestCheckpointID(store.DataDir())
+		if err != nil {
+			return fmt.Errorf("checking first-boot checkpoint: %w", err)
+		}
+		if found && id == 0 {
+			marker, err := node.ReadRestoredMarker(store.DataDir())
+			if err != nil {
+				return fmt.Errorf("reading restored marker: %w", err)
+			}
+			if marker == nil {
+				return errRestoreMarkerMissing
+			}
+		}
+
 		// First boot: persist current config
 		logger.Infof("First boot detected, persisting configuration for future safety checks (schema version %d)", CurrentStorageSchemaVersion)
 
-		return migrateControlState(store, current)
-	}
-
-	// Backfill StorageSchemaVersion for configs persisted before this field existed.
-	// Treat version 0 as version 1 (the schema that existed before versioning was added).
-	needsBackfill := false
-
-	if persisted.GetStorageSchemaVersion() == 0 {
-		persisted.StorageSchemaVersion = 1
-		needsBackfill = true
-
-		logger.Infof("Backfilling storage-schema-version=1 into persisted config")
-	}
-
-	if needsBackfill {
-		if err := persistConfig(store, persisted); err != nil {
-			return fmt.Errorf("backfilling persisted config: %w", err)
-		}
+		return persistControlState(store, current)
 	}
 
 	// Schema version check — never bypassable, even with --unsafe-skip-config-validation.
@@ -98,7 +133,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		}
 	}
 
-	if persisted.GetStorageSchemaVersion() < current.GetStorageSchemaVersion() && persisted.GetStorageSchemaVersion() != 2 {
+	if persisted.GetStorageSchemaVersion() < current.GetStorageSchemaVersion() {
 		return &SchemaVersionError{
 			Persisted: persisted.GetStorageSchemaVersion(),
 			Current:   current.GetStorageSchemaVersion(),
@@ -140,27 +175,24 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 				}).Infof("WARNING: configuration mismatch overridden by --unsafe-skip-config-validation")
 			}
 			// Force-overwrite persisted config
-			return migrateControlState(store, current)
+			return persistControlState(store, current)
 		}
 		// Return the first mismatch as a fatal error
 		return mismatches[0]
 	}
 
-	if persisted.GetStorageSchemaVersion() == 2 {
-		return migrateControlState(store, current)
-	}
 	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](store, []byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy})
 	if err != nil {
 		return err
 	}
 	if policy == nil {
-		return errors.New("schema 3 is missing its cluster policy")
+		return errors.New("schema 4 is missing its cluster policy")
 	}
 
 	return nil
 }
 
-func migrateControlState(store *dal.Store, config *commonpb.PersistedConfig) error {
+func persistControlState(store *dal.Store, config *commonpb.PersistedConfig) error {
 	policy, err := query.ReadClusterPolicy(store)
 	if err != nil {
 		return err
@@ -184,7 +216,7 @@ func migrateControlState(store *dal.Store, config *commonpb.PersistedConfig) err
 		return err
 	}
 	if err := store.SyncWAL(); err != nil {
-		return fmt.Errorf("synchronizing control-state migration: %w", err)
+		return fmt.Errorf("synchronizing persisted control state: %w", err)
 	}
 
 	return nil

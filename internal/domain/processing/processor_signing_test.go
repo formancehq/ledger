@@ -10,6 +10,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
 func TestProcessRegisterSigningKey(t *testing.T) {
@@ -22,7 +23,7 @@ func TestProcessRegisterSigningKey(t *testing.T) {
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
 
-	mockStore.EXPECT().AddSigningKey("key-001", []byte{0xAB, 0xCD}, "parent-key")
+	mockStore.EXPECT().AddSigningKey("key-001", signaturepb.Algorithm_ALGORITHM_ED25519, []byte{0xAB, 0xCD}, "parent-key")
 
 	order := &raftcmdpb.Order{
 		Type: &raftcmdpb.Order_SystemScoped{
@@ -57,7 +58,7 @@ func TestProcessRegisterSigningKeyStrictCreate(t *testing.T) {
 			scope := NewMockScope(gomock.NewController(t))
 			scope.EXPECT().HasSigningKey("key-001").Return(existing)
 			if !existing {
-				scope.EXPECT().AddSigningKey("key-001", []byte{0xAB}, "parent")
+				scope.EXPECT().AddSigningKey("key-001", signaturepb.Algorithm_ALGORITHM_ED25519, []byte{0xAB}, "parent")
 			}
 			ctx := &Context{Scope: scope, requiredCapabilities: []uint32{uint32(capabilities.StrictSigningKeyCreate)}}
 			payload, processErr := processRegisterSigningKey(&raftcmdpb.RegisterSigningKeyOrder{

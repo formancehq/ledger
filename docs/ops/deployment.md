@@ -11,11 +11,15 @@ service clients to declare the protocol they implement. Servers implementing
 EN-1851 reject business RPCs with a missing or different protocol revision.
 Servers predating EN-1851 do not enforce this gate: the new CLI sends a protocol
 declaration without a preflight, so it cannot protect calls to an older, ungated
-server. Updates within the RC line keep the service wire contract at revision
-40 and normally support mixed-binary rolling upgrades. An upgrade that crosses
-a boundary listed by the operator follows the stopped procedure in
+server. Through RC.6, the service protocol revision is 40. For RC.7, check the
+release changelog for any revision change and API breaks. From RC.8 onward,
+the remaining RCs keep the revision shipped with RC.7. Data-preserving RC
+upgrades normally roll. A data-preserving upgrade that crosses a boundary
+listed by the operator follows the stopped procedure in
 [server upgrades](upgrades.md#operator-required-stopped-restart), which lists
-each boundary. The protocol match alone
+each boundary. If RC.7 discards RC.6 state, follow the
+[fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7).
+The protocol match alone
 does not prove that Raft apply and persisted data remain compatible. See the
 [service protocol contract](../technical/architecture/subsystems/api/protocol-compatibility.md)
 and [server upgrades](upgrades.md) for the required validation.
@@ -174,7 +178,7 @@ operator that ignores suspension is unsafe until the cluster is Running again.
 
 ### Operator Installation
 
-The Ledger operator manages the full lifecycle of Ledger clusters via a `Ledger` custom resource.
+The Ledger operator manages the lifecycle of Ledger clusters through the `Cluster` custom resource.
 
 ```bash
 # The chart installs the CRDs through its ledger-operator-crds dependency
@@ -189,40 +193,33 @@ helm install ledger-operator misc/operator/helm/operator \
 
 ### Creating a Ledger Cluster
 
-Create a `Ledger` custom resource:
+Create a `Cluster` custom resource in the namespace watched by the operator.
+Use the Ledger release tag selected during operator installation. Leave network
+and Raft settings at their defaults unless the deployment needs overrides.
 
 ```yaml
 apiVersion: ledger.formance.com/v1alpha1
-kind: Ledger
+kind: Cluster
 metadata:
   name: my-ledger
   namespace: ledger
 spec:
   replicas: 3  # Must be odd for Raft
-  grpcPeerPort: 8889
   image:
     repository: ghcr.io/formancehq/ledger
     tag: v3.0.0-rc.1
-  bindAddr: "0.0.0.0:7777"
-  grpcPort: 8888
-  httpPort: 9000
-  dataDir: "/data/app"
-  walDir: "/data/raft"
-  raft:
-    maintenanceInterval: "30s"
-    compactionMargin: 1000
-    electionTick: 10
-    heartbeatTick: 1
-    maxSizePerMsg: 1048576
-    maxInflightMsgs: 256
-    tickInterval: "100ms"
 ```
 
 The operator creates and manages all sub-resources: StatefulSet, Services, Ingresses, ServiceAccount, PDB, etc.
 
 The WAL and data storage backends are fixed when a `Cluster` is created. Each
-volume may initially use either a PVC or `hostPath`, but changing between them
-or changing an existing `hostPath.path` is rejected by the Cluster CRD,
+volume can normally start with a PVC or `hostPath`. **RC.7 requires PVCs
+for a fresh operator-managed Cluster.** Without a StatefulSet or a Pod already
+running the requested image, the operator cannot determine whether the
+`hostPath` directories contain earlier state. Follow the
+[RC.7 backup cutover procedure](upgrades.md#rc7-backup-cutover).
+
+The Cluster CRD rejects switching backends or changing an existing `hostPath.path`,
 including while a drain is active or alongside an image update. The operator
 also refuses to rewire an existing StatefulSet if an older CRD admitted such an
 update during rollout.
@@ -1248,6 +1245,11 @@ Before opening the WAL, startup validates the persisted `INSTANCE_ID`. If any du
 
 The server persists critical configuration parameters in Pebble under `ZoneClusterPersistent` at key `{0x08, 0x0C}` (`ZoneClusterPersistent`, `SubGlobPersistedConfig`; see the [storage key definitions](../../internal/storage/dal/store.go)) on first boot and validates them on every subsequent boot. This prevents silent data corruption from accidentally changing critical parameters between restarts.
 
+RC.7 writes `storage-schema-version: 4` on fresh volumes. It refuses the
+schema 2 and 3 volumes used by earlier RCs, even when a mutable image tag
+such as `latest` hides the binary change or the operator is bypassed. The
+check cannot be overridden with `--unsafe-skip-config-validation`.
+
 The old Global-zone anchor at `{0x06, 0x0C}` belongs to a prior storage layout. Startup checks for it before reading the current anchor and rejects that layout before persisting first-boot configuration, even with `--unsafe-skip-config-validation`. It is not treated as a missing current configuration.
 
 #### Persisted Parameters
@@ -1322,7 +1324,7 @@ Changes in this release line that fall under the rule:
 
 **Revision 30 required a state replacement for any development cluster with pre-30 data.** It replaced persisted audit failure `message/context`, idempotency failure `message/metadata`, and skipped-order `context` with `reason/code/facts`. The protocol revision changed, but `storage-schema-version` did not reject the old records at startup. A coordinated restart alone could not convert those records or make their old audit hashes verifiable under the new pre-image. Before the first RC, there was no in-place migration: drain and stop every node, discard the old Pebble and Raft state (including pre-30 snapshots), bootstrap a fresh revision-30 cluster, and rebuild business state from a trusted external source through the new binary. Do not restore a pre-30 Ledger backup into it. If the state cannot be rebuilt, keep the pre-30 deployment until a migration path exists. For upgrades from `v3.0.0-rc.1` onward, follow the [release migration requirement](upgrades.md#release-requirement-from-v300-rc1).
 
-Mixed binaries that disagree on the failure-facts schema still require a coordinated restart after the replacement. Revision 30 removes presentation wording from that schema, reducing the changes that can affect future entries in the chain. See [coverage-gate.md](../technical/architecture/subsystems/fsm/coverage-gate.md#upgrade-note-the-reason-is-hash-bound) for the mechanism in detail.
+Mixed binaries that disagree on the failure-facts schema still require a coordinated restart after the replacement. Revision 30 removes presentation wording from that schema, reducing the changes that can affect future entries in the chain.
 
 ### Upgrading across an FSM outcome change
 
@@ -1369,10 +1371,12 @@ For a library change that can alter script outcomes, design a staged rollout
 that keeps old and new voters deterministic while they coexist and preserves
 replay of existing audited entries. Before `v3.0.0-rc.1`, state was wiped on
 pushes to `release/v3.0`; a clean cluster restart with reset state was the
-supported boundary for such a change. During the RC line, that reset is no
-longer an upgrade path. A replicated semantic version boundary must cover
-in-flight Raft entries and audit replay. Merely stopping all nodes does not
-establish a safe boundary when unapplied entries or replayable history remain.
+supported boundary for such a change. For data-preserving RC upgrades, a
+replicated semantic version boundary must cover in-flight Raft entries and
+audit replay. A full stop alone leaves those replay requirements in place.
+If RC.7 uses the [fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7),
+stop every source node before starting RC.7 on fresh volumes. That path
+discards the source state and has no source WAL or audit replay requirement.
 
 ### Audit hash keying — threat model
 
@@ -1392,13 +1396,7 @@ If true tamper-evidence is required (e.g., regulated audit log integrity, third-
 
 ### Horizontal Scaling
 
-To add nodes to the cluster, update the `replicas` field in the Ledger CR:
-
-```bash
-kubectl patch ledgers.ledger.formance.com my-ledger --type=merge -p '{"spec":{"replicas":5}}'
-```
-
-**Important** : The number of nodes must remain odd to avoid ties during votes.
+See [Scaling](cluster-operations.md#scaling) for how to add nodes to an operator-managed cluster.
 
 ### Vertical Scaling
 
@@ -1460,26 +1458,70 @@ for the failure and recovery contract.
 
 ### Cluster State Verification
 
-```bash
-curl http://localhost:9000/cluster/state
-```
+Use [`ledgerctl cluster status`](cli.md#cluster-status) to inspect Raft membership. Use the [health checks](#health-checks) to monitor availability.
 
 ### Backup
 
-#### Raft Data Backup
+Use the [checkpoint backup procedure](backup-restore.md#backup). An archive of the Raft directory is not a Ledger backup.
 
-```bash
-# Kubernetes
-kubectl exec -it ledger-0 -- tar czf /tmp/backup.tar.gz /data/raft
-kubectl cp ledger-0:/tmp/backup.tar.gz ./backup.tar.gz
-```
+#### Backup node affinity
+
+Backup affinity is available from the first Start on a fresh RC.7 cluster.
+Use the same ambient AWS credential chain on all nodes
+(for example, a pod identity) for follower execution without request credentials.
+Explicit S3 or Azure credentials are encrypted before the Raft Start order and active
+job are written. The operator creates a dedicated per-cluster Secret holding a
+random 32-byte key and injects `BACKUP_CREDENTIALS_KEY` into every Ledger pod,
+including TLS-disabled clusters. Outside the operator, set the same
+`--backup-credentials-key` (64 hex characters) on every node. The server
+rejects credential-bearing backups when the key is missing or malformed.
+Preserve the operator Secret across upgrades and recovery. If the Secret is
+lost while the StatefulSet, its Pods, or its PVCs remain,
+restore the original Secret before reconciling; the operator refuses to
+generate a replacement key for retained cluster state.
+For PVC and hostPath storage, the operator records the key fingerprint on the
+Cluster before creating or updating the workload. An existing Cluster without
+an annotation adopts its current Secret; confirm that this is the original key
+before upgrading, because the operator cannot verify an unrecorded old key.
+Keep that annotation when recovering
+the Cluster. If the workload and Secret disappear, restore the original Secret
+before starting nodes on retained storage. Replacing the Secret with another
+valid key is rejected until the original key is restored; key rotation is not
+supported.
+Older plaintext credential envelopes are unsupported. Azure backups can run on a
+follower. Without an explicit Azure account key, configure working ambient
+Azure authentication on every eligible executor node. The first backup for an
+existing destination runs on the leader and records its node ID; later backups
+prefer that node while it remains available.
+If Raft removes the preferred node, the next backup runs on the leader and
+records it as the new executor. A member that is only unreachable remains the
+preferred node; its backup fails and records the error without a local retry.
+If a remote worker does not report progress for 45 seconds, the leader fails
+that Raft job and returns the error. The next scheduled run can try again.
+Monitor `backup executor selected`, `Backup diff computed`,
+`remote backup prepared`, and `backup completed` logs with
+`executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
+`--backup-history-limit` defaults to 100 terminal jobs. With the Kubernetes
+Operator, set `Cluster.spec.backupHistoryLimit` (minimum 1) and increase
+`Cluster.spec.clusterPolicyRevision` in the same update. When running the server
+directly, change the flag with a higher `--cluster-policy-revision`; the
+committed policy controls deterministic
+pruning on all nodes. Read the bounded summaries through
+`ClusterService.ListBackupHistory` with cluster read access.
+For a cluster that already committed a limit of 1000, increase the policy
+revision when switching to 100. To retain 1000, set that value explicitly in
+the CRD or server flag; keep its desired policy consistent across nodes.
+
+S3 and Azure backup objects are not pruned. Budget object storage for
+superseded checkpoints and orphaned uploads. After the RC.7 fresh-storage
+cutover, rollback to a binary without this backup protocol is unsupported;
+a forward fix is required if the new path fails. Manifests without
+`formatVersion: 1` are rejected by
+the new reader; use a new destination namespace after the storage break.
 
 ### Restoration
 
-1. Stop the cluster
-2. Restore data from backup
-3. Restart the cluster
-4. Verify the state with `/cluster/state`
+Follow the [restore procedure](backup-restore.md#restore), then run the [post-restore integrity checks](backup-restore.md#post-restore-checking).
 
 ## Security
 

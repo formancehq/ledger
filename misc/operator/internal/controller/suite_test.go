@@ -16,7 +16,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -202,6 +204,36 @@ func newCredentialsWithAdditional(name string, scopes []string, matchLabels map[
 	credentials.Spec.AdditionalNamespaces = additional
 
 	return credentials
+}
+
+// clusterUpdateBackoff bounds conflict retries for test-side Cluster updates.
+// Right after Create, the Cluster controller writes the finalizer, the
+// generated cluster ID and status in quick succession; on a loaded runner that
+// burst outlasts retry.DefaultRetry (~50ms) and the test sees a Conflict
+// instead of the admission result it asserts. The interval is fixed: a Cap on
+// wait.Backoff zeroes the remaining steps once it is reached, which would end
+// the retries long before the intended budget of about five seconds.
+var clusterUpdateBackoff = wait.Backoff{Steps: 100, Duration: 50 * time.Millisecond, Factor: 1, Jitter: 0.1}
+
+// updateCluster re-reads the Cluster and applies mutate until the update is
+// not rejected by an optimistic-concurrency conflict. It returns the final
+// error, including admission rejections, unchanged.
+func updateCluster(key client.ObjectKey, mutate func(*ledgerv1alpha1.Cluster)) error {
+	return updateClusterWith(ctx, k8sClient, key, mutate)
+}
+
+// updateClusterWith is updateCluster against an explicit client, so the retry
+// loop can be exercised with injected conflicts.
+func updateClusterWith(ctx context.Context, c client.Client, key client.ObjectKey, mutate func(*ledgerv1alpha1.Cluster)) error {
+	return retry.RetryOnConflict(clusterUpdateBackoff, func() error {
+		current := &ledgerv1alpha1.Cluster{}
+		if err := c.Get(ctx, key, current); err != nil {
+			return err
+		}
+		mutate(current)
+
+		return c.Update(ctx, current)
+	})
 }
 
 // requireEventually wraps require.Eventually with standard timeouts for envtest.

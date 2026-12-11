@@ -2,12 +2,6 @@
   description = "A Nix-flake-based Go 1.27 development environment";
 
   inputs = {
-    # golangci-lint v2.15.0+sylr.3, released as prebuilt binaries for
-    # linux/amd64, linux/arm64 and darwin/arm64; stable provides 2.12.2.
-    sylr-nur = {
-      url = "github:sylr/nur-packages";
-      flake = false;
-    };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
     nixpkgs-unstable.url = "https://flakehub.com/f/NixOS/nixpkgs/0.1";
 
@@ -17,13 +11,40 @@
     };
   };
 
-  outputs = { self, nixpkgs, nixpkgs-unstable, nur, sylr-nur }:
+  outputs = { self, nixpkgs, nixpkgs-unstable, nur }:
     let
       supportedSystems = [
         "x86_64-linux"
         "aarch64-linux"
         "aarch64-darwin"
       ];
+
+      # golangci-lint is installed from the upstream GitHub release archives:
+      # nixpkgs lags behind and the binary must be built with Go 1.27.
+      golangciLintVersion = "2.16.0";
+      golangciLintPlatforms = {
+        "x86_64-linux" = "linux-amd64";
+        "aarch64-linux" = "linux-arm64";
+        "aarch64-darwin" = "darwin-arm64";
+      };
+      # From golangci-lint-<version>-checksums.txt in the GitHub release.
+      golangciLintHashes = {
+        "x86_64-linux" = "9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758";
+        "aarch64-linux" = "528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066";
+        "aarch64-darwin" = "8f3104e0d219eab74e020263cc3b7a19f5b8868bbf4778ccce2eaaa86bfe5bcf";
+      };
+      mkGolangciLint = pkgs: system: pkgs.stdenvNoCC.mkDerivation {
+        pname = "golangci-lint";
+        version = golangciLintVersion;
+        src = pkgs.fetchurl {
+          url = "https://github.com/golangci/golangci-lint/releases/download/v${golangciLintVersion}/golangci-lint-${golangciLintVersion}-${golangciLintPlatforms.${system}}.tar.gz";
+          sha256 = golangciLintHashes.${system};
+        };
+        installPhase = ''
+          install -Dm755 golangci-lint $out/bin/golangci-lint
+        '';
+        meta.mainProgram = "golangci-lint";
+      };
 
       # Match the generator that produced platform-ui/packages/sdks/ledger.
       speakeasyVersion = "1.762.0";
@@ -81,7 +102,7 @@
         let
           # Use upstream Go so CI can reuse the stable nixpkgs binary cache.
           go = pkgs.go_1_27;
-          golangci-lint = pkgs.callPackage "${sylr-nur}/pkgs/golangci-lint" { };
+          golangci-lint = mkGolangciLint pkgs system;
 
           # Mock generation must understand the root module Go version.
           buildGoModule = pkgs.buildGo127Module;
@@ -99,10 +120,13 @@
           # or a recipe/script a workflow step runs, executes it.
           ciPackages = (with pkgs; [
             go
+            ginkgo
             go-jsonnet
             jsonnet-bundler
             jq
             kubernetes-helm
+            lychee
+            pre-commit # Installed-hook regression tests use the real Git hook runner.
             python314
           ]) ++ (with pkgs-unstable; [
             # scripts/checkprotocolversion classifies service contract breaks.
@@ -119,11 +143,10 @@
           ];
 
           # Everyday local tooling on top of the CI set: pre-commit hooks
-          # (.envrc), the Ginkgo CLI, grpcurl, Jira publication and operator
+          # (.envrc), grpcurl, Jira publication and operator
           # envtest.
           localPackages = (with pkgs; [
             acli
-            ginkgo
             gh
             grpcurl
             trufflehog
@@ -132,17 +155,24 @@
             setup-envtest
           ]);
 
+          flakeLockSha = builtins.hashFile "sha256" ./flake.lock;
+          flakeNixSha = builtins.hashFile "sha256" ./flake.nix;
+
           # Heavy or rarely used tools get their own shell so the default and
           # CI shells do not download them on every cold start.
           mkTaskShell = packages: pkgs.mkShell {
             packages = ciPackages ++ packages;
             GOTOOLCHAIN = "local";
+            LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
+            LEDGER_NIX_DEV_SHELL_NIX_SHA = flakeNixSha;
           };
         in
         {
           ci = pkgs.mkShell {
             packages = ciPackages;
             GOTOOLCHAIN = "local";
+            LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
+            LEDGER_NIX_DEV_SHELL_NIX_SHA = flakeNixSha;
           };
 
           # Tagged releases generate SPDX files with Syft. Nightly and PR
@@ -173,17 +203,9 @@
           default = pkgs.mkShell {
             packages = ciPackages ++ localPackages;
             GOTOOLCHAIN = "local";
-
-            shellHook = ''
-              # Auto-configure envtest assets for operator integration tests.
-              # setup-envtest downloads etcd + kube-apiserver on first run and caches them.
-              if [ -z "$KUBEBUILDER_ASSETS" ]; then
-                KUBEBUILDER_ASSETS="$(setup-envtest use -p path 2>/dev/null || true)"
-                if [ -n "$KUBEBUILDER_ASSETS" ]; then
-                  export KUBEBUILDER_ASSETS
-                fi
-              fi
-            '';
+            LEDGER_GIT_HOOKS_IN_NIX = "1";
+            LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
+            LEDGER_NIX_DEV_SHELL_NIX_SHA = flakeNixSha;
           };
         } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
           # The advisory workflow runs on an x86-64 GitHub-hosted Linux runner.

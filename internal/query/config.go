@@ -118,7 +118,7 @@ func ReadClusterPolicy(reader dal.PebbleGetter) (*commonpb.ClusterPolicy, error)
 		return nil, err
 	}
 	if config.GetStorageSchemaVersion() >= 3 {
-		return nil, errors.New("incomplete control state: schema 3 is missing capability state")
+		return nil, errors.New("incomplete control state: storage schema 3 or later is missing capability state")
 	}
 
 	return policy, nil

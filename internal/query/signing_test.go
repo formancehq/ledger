@@ -1,14 +1,58 @@
 package query_test
 
 import (
+	"bytes"
 	"testing"
 
+	"github.com/cockroachdb/pebble/v2"
+	"github.com/cockroachdb/pebble/v2/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs/errorfs"
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+func TestReadSigningKeysPropagatesIteratorPositioningError(t *testing.T) {
+	t.Parallel()
+	toggle := &errorfs.Toggle{Injector: errorfs.ErrInjected.If(errorfs.Reads)}
+	db, err := pebble.Open("test", &pebble.Options{FS: errorfs.Wrap(vfs.NewMem(), toggle)})
+	require.NoError(t, err)
+	defer func() {
+		toggle.Off()
+		require.NoError(t, db.Close())
+	}()
+	require.NoError(t, db.Set([]byte{dal.ZoneGlobal, dal.SubGlobSigningKey, 'k'}, bytes.Repeat([]byte{0x11}, 32), pebble.Sync))
+	require.NoError(t, db.Flush())
+	toggle.On()
+	keys, malformed, err := query.ReadSigningKeys(db)
+	require.ErrorContains(t, err, "iterating signing keys")
+	require.ErrorContains(t, err, "injected error")
+	require.Nil(t, keys)
+	require.Nil(t, malformed)
+}
+
+func TestReadVersionedSigningKeyPreservesAlgorithmAndLargeKey(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	key := keystore.PublicKey{Algorithm: signaturepb.Algorithm(1), Bytes: bytes.Repeat([]byte{0xa5}, 2048)}
+	batch := store.OpenWriteSession()
+	require.NoError(t, state.SaveSigningKey(batch, "future-key", key, "parent"))
+	require.NoError(t, batch.Commit())
+
+	handle, err := store.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { _ = handle.Close() }()
+	keys, malformed, err := query.ReadSigningKeys(handle)
+	require.NoError(t, err)
+	require.Empty(t, malformed)
+	require.Equal(t, signaturepb.Algorithm(1), keys["future-key"].Algorithm)
+	require.Equal(t, key.Bytes, keys["future-key"].PublicKey)
+	require.Equal(t, "parent", keys["future-key"].ParentKeyID)
+}
 
 func deleteAllSigningKeys(b *dal.WriteSession) error {
 	return b.DeleteRangeNoSync(
@@ -46,8 +90,8 @@ func TestReadSigningKeys(t *testing.T) {
 		}
 
 		batch := s.OpenWriteSession()
-		require.NoError(t, state.SaveSigningKey(batch, "key-1", pubKey1, ""))
-		require.NoError(t, state.SaveSigningKey(batch, "key-2", pubKey2, ""))
+		require.NoError(t, state.SaveSigningKey(batch, "key-1", keystore.PublicKey{Bytes: pubKey1}, ""))
+		require.NoError(t, state.SaveSigningKey(batch, "key-2", keystore.PublicKey{Bytes: pubKey2}, ""))
 		require.NoError(t, batch.Commit())
 
 		keys, malformed, err := query.ReadSigningKeys(handle)
@@ -95,9 +139,9 @@ func TestReadSigningKeys(t *testing.T) {
 	t.Run("delete all signing keys", func(t *testing.T) {
 		// Add some keys first
 		batch := s.OpenWriteSession()
-		require.NoError(t, state.SaveSigningKey(batch, "a", make([]byte, 32), ""))
-		require.NoError(t, state.SaveSigningKey(batch, "b", make([]byte, 32), ""))
-		require.NoError(t, state.SaveSigningKey(batch, "c", make([]byte, 32), ""))
+		require.NoError(t, state.SaveSigningKey(batch, "a", keystore.PublicKey{Bytes: make([]byte, 32)}, ""))
+		require.NoError(t, state.SaveSigningKey(batch, "b", keystore.PublicKey{Bytes: make([]byte, 32)}, ""))
+		require.NoError(t, state.SaveSigningKey(batch, "c", keystore.PublicKey{Bytes: make([]byte, 32)}, ""))
 		require.NoError(t, batch.Commit())
 
 		keys, malformed, err := query.ReadSigningKeys(handle)
@@ -116,11 +160,8 @@ func TestReadSigningKeys(t *testing.T) {
 	})
 }
 
-// TestReadSigningKeysMalformedRows pins the bounds check on the public-key slice:
-// value[:32] is length-checked before copy runs, so a row shorter than an Ed25519
-// public key is REPORTED as malformed rather than panicking the reader. The boot
-// path calls this, so a panic here is a crash-loop one corrupt byte can trigger —
-// and the row is Raft-replicated, so it would be a crash-loop on every replica.
+// TestReadSigningKeysMalformedRows ensures that a truncated framed row is
+// reported rather than panicking the boot-time reader.
 func TestReadSigningKeysMalformedRows(t *testing.T) {
 	t.Parallel()
 
@@ -130,7 +171,7 @@ func TestReadSigningKeysMalformedRows(t *testing.T) {
 	}{
 		{name: "empty value", valueLength: 0},
 		{name: "single byte value", valueLength: 1},
-		{name: "one byte short of a public key", valueLength: 31},
+		{name: "truncated frame", valueLength: 31},
 	}
 
 	for _, tc := range testCases {
@@ -156,7 +197,7 @@ func TestReadSigningKeysMalformedRows(t *testing.T) {
 			require.Len(t, malformed, 1)
 			require.Equal(t, "short-key", malformed[0].KeyID)
 			require.Equal(t, tc.valueLength, malformed[0].ValueLength)
-			require.Contains(t, malformed[0].Reason, "shorter than an Ed25519 public key")
+			require.Equal(t, keystore.ErrInvalidSigningKeyRow.Error(), malformed[0].Reason)
 		})
 	}
 }
@@ -181,8 +222,8 @@ func TestReadSigningKeysWellFormedRowsStillDecode(t *testing.T) {
 	}
 
 	batch := s.OpenWriteSession()
-	require.NoError(t, state.SaveSigningKey(batch, "root", rootPubKey, ""))
-	require.NoError(t, state.SaveSigningKey(batch, "child", childPubKey, "root"))
+	require.NoError(t, state.SaveSigningKey(batch, "root", keystore.PublicKey{Bytes: rootPubKey}, ""))
+	require.NoError(t, state.SaveSigningKey(batch, "child", keystore.PublicKey{Bytes: childPubKey}, "root"))
 	require.NoError(t, batch.Commit())
 
 	keys, malformed, err := query.ReadSigningKeys(handle)

@@ -67,10 +67,10 @@ func TestRepeatedCheckpointBackup_S3Objects(t *testing.T) {
 				Key string `json:"key"`
 			} `json:"files"`
 		} `json:"checkpoint"`
-		Exports []json.RawMessage `json:"exports"`
+		FormatVersion uint32 `json:"formatVersion"`
 	}
 	require.NoError(t, json.Unmarshal(manifestBytes, &manifest))
-	require.Empty(t, manifest.Exports, "checkpoint-only manifest must not publish exports")
+	require.Equal(t, uint32(1), manifest.FormatVersion)
 	require.Equal(t, secondSequence, manifest.Checkpoint.LastLogSequence, "manifest must publish the second BackupRun checkpoint")
 	require.NotEmpty(t, manifest.Checkpoint.Files)
 	for name, file := range manifest.Checkpoint.Files {

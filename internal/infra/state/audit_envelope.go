@@ -162,7 +162,9 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 }
 
 // buildSignaturePayload encodes a SignedApplyBatch as key_id || signature ||
-// payload, each length-prefixed. Returns nil for an unsigned (nil) batch, which
+// payload, each length-prefixed, followed by the algorithm number. Every
+// signed entry uses the same algorithm-bound audit preimage.
+// Returns nil for an unsigned (nil) batch, which
 // the caller length-prefixes to a bare 0x00000000 — bytes-equal to an empty
 // signature, matching the envelope's absent/empty conflation.
 func buildSignaturePayload(sb *signaturepb.SignedApplyBatch) []byte {
@@ -174,6 +176,7 @@ func buildSignaturePayload(sb *signaturepb.SignedApplyBatch) []byte {
 	buf = appendLenString(buf, sb.GetKeyId())
 	buf = appendLenBytes(buf, sb.GetSignature())
 	buf = appendLenBytes(buf, sb.GetPayload())
+	buf = appendU32(buf, uint32(sb.GetAlgorithm())) // #nosec G115 -- preserve all int32 enum bits in the audit preimage, including invalid values.
 
 	return buf
 }

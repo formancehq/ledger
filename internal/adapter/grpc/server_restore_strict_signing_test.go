@@ -36,19 +36,26 @@ func (strictSigningRestoreNotifier) NotifyLogsCommitted(uint64) {}
 func (strictSigningRestoreNotifier) NotifyConfigChanged()       {}
 
 func strictSigningRestoreMachine(t *testing.T, store *dal.Store, auditKey string) *state.Machine {
+	m, _ := strictSigningRestoreMachineWithKeys(t, store, auditKey)
+
+	return m
+}
+
+func strictSigningRestoreMachineWithKeys(t *testing.T, store *dal.Store, auditKey string) (*state.Machine, *keystore.KeyStore) {
 	t.Helper()
 	meter := noop.NewMeterProvider()
 	c, err := cache.New(1000, meter.Meter("strict-signing-restore"))
 	require.NoError(t, err)
 	registry := state.NewStateRegistry(c, attributes.New())
+	keys := keystore.NewKeyStore()
 	m, err := state.NewMachine(logging.Testing(), registry,
 		state.NewCacheSnapshotter(logging.Testing(), registry, nil), store,
-		dal.NewSentinelFactory(store, false), meter, keystore.NewKeyStore(),
+		dal.NewSentinelFactory(store, false), meter, keys,
 		state.NewSharedState(), strictSigningRestoreNotifier{}, nil, auditKey, 0,
 		func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
 	require.NoError(t, err)
 
-	return m
+	return m, keys
 }
 
 func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
@@ -60,7 +67,7 @@ func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
 	seed := source.OpenWriteSession()
 	require.NoError(t, seed.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(auditKey)))
 	require.NoError(t, seed.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
-		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
 	require.NoError(t, seed.Commit())
 	machine := strictSigningRestoreMachine(t, source, auditKey)
 	machine.State.UpdateClusterPolicy(&commonpb.ClusterPolicy{

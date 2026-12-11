@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Linked worktrees share hooks, but each has its own disposable .venv.
+if git config --get core.hooksPath >/dev/null ||
+    [[ "$(git rev-parse --path-format=absolute --git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]]; then
+    exec pre-commit install-hooks
+fi
+
+exec pre-commit install --install-hooks --allow-missing-config

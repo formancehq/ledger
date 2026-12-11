@@ -141,18 +141,34 @@ func TestLoggerExportsNativeSpanIdentity(t *testing.T) {
 	flushCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	require.NoError(t, provider.ForceFlush(flushCtx))
-	select {
-	case request := <-receiver.received:
-		records := request.GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()
-		require.Len(t, records, 5)
-		for _, record := range records[:4] {
-			require.Equal(t, traceID[:], record.GetTraceId())
-			require.Equal(t, spanID[:], record.GetSpanId())
+	seen := make(map[string]bool)
+	for len(seen) < 5 {
+		select {
+		case request := <-receiver.received:
+			for _, resource := range request.GetResourceLogs() {
+				for _, scope := range resource.GetScopeLogs() {
+					for _, record := range scope.GetLogRecords() {
+						message := record.GetBody().GetStringValue()
+						require.False(t, seen[message], "duplicate log record %q", message)
+						seen[message] = true
+						if message == "ordinary-log" {
+							require.Empty(t, record.GetTraceId())
+							require.Empty(t, record.GetSpanId())
+						} else {
+							require.Equal(t, traceID[:], record.GetTraceId(), message)
+							require.Equal(t, spanID[:], record.GetSpanId(), message)
+						}
+					}
+				}
+			}
+		case <-flushCtx.Done():
+			t.Fatalf("waiting for exported logs: %v (received %v)", flushCtx.Err(), seen)
 		}
-		require.Empty(t, records[4].GetTraceId())
-		require.Empty(t, records[4].GetSpanId())
-	case <-flushCtx.Done():
-		t.Fatal(flushCtx.Err())
 	}
+	require.Equal(t, map[string]bool{
+		"recording-span": true, "non-recording-span": true,
+		"field-before-context": true, "panic-stack-record": true,
+		"ordinary-log": true,
+	}, seen)
 	require.NotContains(t, output.String(), otelContextField)
 }

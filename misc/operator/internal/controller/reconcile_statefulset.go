@@ -902,6 +902,7 @@ func buildPodTemplate(ledger *ledgerv1alpha1.Cluster, specHash string, credentia
 	}
 
 	envVars := buildEnvVars(ledger, targetTLSMode, credentials)
+	envVars = append(envVars, secretKeyEnv("BACKUP_CREDENTIALS_KEY", backupCredentialsKeySecretName(ledger.Name), backupCredentialsKeySecretDataKey))
 	// Inject CLUSTER_SECRET only when TLS is at least partially active:
 	// the secret is a static bearer token and must never travel in
 	// plaintext. During a TLS toggle, the secret appears together with the

@@ -19,9 +19,58 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+// The second algorithm is deliberately not admissible yet. Applying its orders
+// directly exercises the future row format and its audit history after restore.
+func TestBackup_VersionedSigningKeyCheckpointParity(t *testing.T) {
+	t.Parallel()
+	const bucketID = "versioned-signing-key"
+	ctx := t.Context()
+	storage := newInMemoryBackupStorage()
+	machine, source, _ := newCreationTestMachine(t)
+	firstKey := bytes.Repeat([]byte{0xa5}, 2048)
+	replacementKey := bytes.Repeat([]byte{0x5a}, 2048)
+	register := func(publicKey []byte) *raftcmdpb.Order {
+		order := signingRegisterOrder("future", publicKey, "")
+		order.GetSystemScoped().GetRegisterSigningKey().Algorithm = signaturepb.Algorithm(1)
+
+		return order
+	}
+	readKeys := func(store *dal.Store) map[string]query.SigningKeyEntry {
+		t.Helper()
+		handle, err := store.NewDirectReadHandle()
+		require.NoError(t, err)
+		defer func() { require.NoError(t, handle.Close()) }()
+		keys, malformed, err := query.ReadSigningKeys(handle)
+		require.NoError(t, err)
+		require.Empty(t, malformed)
+
+		return keys
+	}
+
+	applySigningEntry(t, machine, source, 1, register(firstKey))
+	require.NoError(t, source.Flush())
+	first, err := RunBackup(ctx, logging.Testing(), source, storage, bucketID, "full")
+	require.NoError(t, err)
+	require.Equal(t, query.SigningKeyEntry{Algorithm: signaturepb.Algorithm(1), PublicKey: firstKey}, readKeys(source)["future"])
+
+	applySigningEntry(t, machine, source, 2, signingRevokeOrder("future", false), register(replacementKey))
+	require.NoError(t, source.Flush())
+	second, err := RunBackup(ctx, logging.Testing(), source, storage, bucketID, "second")
+	require.NoError(t, err)
+	require.Greater(t, second.LastLogSequence, first.LastLogSequence)
+	manifest, err := ReadManifest(ctx, storage, ManifestKey(bucketID))
+	require.NoError(t, err)
+	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
+	require.NoError(t, attributes.PrepareForBackup(restored))
+	require.Equal(t, readKeys(source), readKeys(restored))
+	require.Equal(t, query.SigningKeyEntry{Algorithm: signaturepb.Algorithm(1), PublicKey: replacementKey}, readKeys(restored)["future"])
+	auditKeyCheckerClean(t, restored)
+}
 
 func TestBackup_UncommittedRejectionKeepsHLCParityAfterSecondCheckpoint(t *testing.T) {
 	t.Parallel()

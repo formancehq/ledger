@@ -239,6 +239,18 @@ func (p *PeerStore) OpenWriteSession() *dal.WriteSession {
 // PutLocal refreshes routing without adding uncommitted capability evidence.
 // Locally unsupported IDs may be removed conservatively; new IDs require Raft.
 func (p *PeerStore) PutLocal(nodeID uint64, raftAddr, serviceAddr string, instanceID []byte, advertised []uint32) ([]uint32, error) {
+	retained, err := p.localCapabilities(nodeID, instanceID, advertised)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.Put(nodeID, raftAddr, serviceAddr, instanceID, retained); err != nil {
+		return nil, err
+	}
+
+	return retained, nil
+}
+
+func (p *PeerStore) localCapabilities(nodeID uint64, instanceID []byte, advertised []uint32) ([]uint32, error) {
 	if err := ValidateCapabilities(advertised); err != nil {
 		return nil, err
 	}
@@ -253,9 +265,6 @@ func (p *PeerStore) PutLocal(nodeID uint64, raftAddr, serviceAddr string, instan
 				retained = append(retained, capabilityID)
 			}
 		}
-	}
-	if err := p.Put(nodeID, raftAddr, serviceAddr, instanceID, retained); err != nil {
-		return nil, err
 	}
 
 	return retained, nil
@@ -307,6 +316,20 @@ func peerKeyRange() (lower, upper []byte) {
 // of the same Pebble value as the identity so a crash cannot expose a peer
 // with a fresh instance_id and stale capabilities.
 func (p *PeerStore) Put(nodeID uint64, raftAddr, serviceAddr string, instanceID []byte, capabilities []uint32) error {
+	session := p.store.OpenWriteSession()
+	if err := p.PutInSession(session, nodeID, raftAddr, serviceAddr, instanceID, capabilities); err != nil {
+		_ = session.Cancel()
+
+		return err
+	}
+
+	// Lifecycle writes outside Raft apply must survive a failed later hook.
+	return session.CommitSync()
+}
+
+// PutInSession stages a validated peer row in a caller-owned batch. Initial
+// registrations use one synchronized commit before the WAL ConfState snapshot.
+func (p *PeerStore) PutInSession(session *dal.WriteSession, nodeID uint64, raftAddr, serviceAddr string, instanceID []byte, capabilities []uint32) error {
 	if err := ValidateInstanceID(instanceID); err != nil {
 		return fmt.Errorf("writing peer %d: %w", nodeID, err)
 	}
@@ -314,7 +337,6 @@ func (p *PeerStore) Put(nodeID uint64, raftAddr, serviceAddr string, instanceID 
 		return fmt.Errorf("writing peer %d: %w", nodeID, err)
 	}
 
-	session := p.store.OpenWriteSession()
 	if err := session.SetProto(peerKey(nodeID), &raftcmdpb.PeerAddress{
 		NodeId:         nodeID,
 		RaftAddress:    raftAddr,
@@ -322,16 +344,15 @@ func (p *PeerStore) Put(nodeID uint64, raftAddr, serviceAddr string, instanceID 
 		InstanceId:     instanceID,
 		Capabilities:   capabilities,
 	}); err != nil {
-		_ = session.Cancel()
-
 		return fmt.Errorf("writing peer %d: %w", nodeID, err)
 	}
 
-	return session.Commit()
+	return nil
 }
 
-// Delete removes the entry for the given NodeID. Called from the ConfChange
-// apply path on RemoveNode.
+// Delete removes the entry for the given NodeID. Called during startup
+// reconciliation against the durable ConfState; ConfChange apply uses its
+// caller-owned WriteSession instead.
 func (p *PeerStore) Delete(nodeID uint64) error {
 	session := p.store.OpenWriteSession()
 	if err := session.DeleteKey(peerKey(nodeID)); err != nil {
@@ -340,7 +361,9 @@ func (p *PeerStore) Delete(nodeID uint64) error {
 		return fmt.Errorf("deleting peer %d: %w", nodeID, err)
 	}
 
-	return session.Commit()
+	// This startup reconciliation follows the durable ConfState. Sync the
+	// deletion so a failed later startup cannot restore a stale peer row.
+	return session.CommitSync()
 }
 
 // DeleteInSession removes the entry for the given NodeID using the caller's

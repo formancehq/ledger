@@ -166,6 +166,13 @@ service BucketService {
 }
 ```
 
+`ClusterService.GetDataVolumeBreakdown` is a separate, authenticated node-local
+scan of allocated blocks under the data directory. It deduplicates hard links
+and reports incomplete scans explicitly. Its `data_volume` sample is the same
+filesystem-level measurement exposed by `GetDiskUsage`, so callers must not
+expect exact equality with the scanned file total. See the
+[CLI contract](../../../../ops/cli.md#cluster-data-volume-breakdown).
+
 `ClusterService.GetDiskUsage` is a node-local diagnostic RPC: it is not
 forwarded to the leader. Its WAL and data `VolumeUsage` messages contain the
 last known bytes plus collection state:
@@ -656,7 +663,7 @@ See [Idempotency](../admission/idempotency.md) for detailed documentation.
 
 Processing errors (insufficient funds, ledger not found, etc.) are wrapped in a `BusinessError` struct in the FSM layer. The gRPC interceptor converts `BusinessError` instances to proper gRPC status codes with structured `google.rpc.ErrorInfo` details. This allows clients to programmatically identify error types without parsing error messages.
 
-Unknown errors, `KindInternal` errors, and recovered panics are logged with a generated `correlation_id`. When the RPC span is recording, the same log also carries `trace_id` and `span_id`, and the span records the correlation ID and error. This applies to both unary and streaming interceptors. Unknown errors and panics return sanitized messages containing the correlation ID; recognized `KindInternal` errors retain their status and reason. `INDEX_INCONSISTENT` and `COVERAGE_MISS` use generic public messages (`index is inconsistent` and `preload coverage miss`) and empty `ErrorInfo.metadata`. Other local domain errors render their public message and metadata from explicit stable facts. Diagnostic `Error()` text does not enter the audit chain or public response.
+Unknown errors, `KindInternal` errors, and recovered panics are logged with a generated `correlation_id`. When the RPC span is recording, the same log also carries `trace_id` and `span_id`, and the span records the correlation ID and error. This applies to both unary and streaming interceptors. Unknown errors and panics return sanitized messages containing the correlation ID; recognized `KindInternal` errors retain their status and reason. `INDEX_INCONSISTENT` and `COVERAGE_MISS` use generic public messages (`index is inconsistent` and `preload coverage miss`) and empty `ErrorInfo.metadata`. Other local domain errors render their public message and metadata from explicit stable facts. Diagnostic `Error()` text does not enter the audit chain or public response, with one exception: a Numscript compile capacity rejection uses the Numscript library's message, which names the exceeded bound, and empty metadata. That rejection is never committed.
 
 Failures reading the staged restore configuration retain `Internal` but return
 a generic message with a correlation ID. The handler records the underlying cause

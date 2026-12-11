@@ -110,7 +110,7 @@ because it matches call names, not arguments.
 See also [query-checkpoints.md](query-checkpoints.md) for point-in-time reads
 across the main store and the read index.
 
-## Cross-store alignment (EN-1748)
+## Cross-store alignment
 
 The single-handle rule covers the main store; an *indexed* query additionally
 reads the peer read index, which folds asynchronously behind it. Two

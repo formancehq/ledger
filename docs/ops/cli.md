@@ -2,6 +2,10 @@
 
 `ledgerctl` is the command-line client for interacting with Ledger v3 servers via gRPC.
 
+Run `ledgerctl <command> --help` for syntax, aliases, flags, and defaults in your
+installed version. The [prepared query guide](#queries) uses that help as its
+flag reference and documents examples and behavior here.
+
 The separate [`kubectl ledger` plugin](../../misc/operator/README.md#kubectl-plugin)
 manages Kubernetes Cluster resources. When `kubectl ledger create` omits
 `--set image.tag`, the Cluster inherits the Ledger image tag configured on its
@@ -218,7 +222,7 @@ ledgerctl ledgers list
 
 Every `ledgerctl` invocation is instrumented with OpenTelemetry. Each command opens a root span named after the command path (e.g. `ledgerctl transactions get`), and every gRPC call to the server is recorded as a child span. The W3C `traceparent` header is always propagated to the server, so the server-side spans join the same trace — this happens regardless of whether spans are exported, giving a single connected trace per invocation.
 
-Tracing is configured through the standard [OpenTelemetry SDK environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), with the ledger server's go-libs variables as a fallback inside a ledger pod (see below). There are no `ledgerctl`-specific flags. Spans are only **exported** to a backend when an OTLP endpoint is configured; without one, the CLI never attempts a connection, so default usage is unaffected.
+Tracing uses the standard [OpenTelemetry SDK environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/) and can fall back to the Ledger server's tracing settings inside a pod. By default, `ledgerctl` exports spans only when an endpoint is configured.
 
 | Environment variable | Default | Description |
 |----------------------|---------|-------------|
@@ -226,7 +230,7 @@ Tracing is configured through the standard [OpenTelemetry SDK environment variab
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` | Transport: `grpc` or `http/protobuf`. `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` takes precedence for traces. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | | Extra headers sent to the collector (e.g. auth tokens). |
 | `OTEL_EXPORTER_OTLP_INSECURE` | `false` | Disable TLS for the OTLP connection. |
-| `OTEL_TRACES_EXPORTER` | | Set to `otlp` to force export, or `none` to disable. Only `otlp` and `none` are supported. |
+| `OTEL_TRACES_EXPORTER` | | Set to `otlp` to enable export even without a configured endpoint, in which case the SDK default applies. Set to `none` to disable export. Pod fallback settings still apply. |
 | `OTEL_SERVICE_NAME` | `ledgerctl` | Service name reported on spans. |
 | `OTEL_RESOURCE_ATTRIBUTES` | | Extra resource attributes (e.g. `deployment.environment=prod`). |
 | `OTEL_SDK_DISABLED` | `false` | Set to `true` to disable tracing entirely (no spans, no propagation). |
@@ -330,6 +334,7 @@ collection is bounded by design:
 | `events list` | Raft-state cluster-wide sink config; cardinality bounded by deployment topology. |
 | `queries list` | Raft-state per-ledger prepared queries; cardinality bounded by ledger config. |
 | `querycheckpoint list` | Replicated state; cardinality bounded by retention policy. |
+| `backup list` | Terminal backup jobs retained by cluster policy (100 by default). |
 
 These commands still honor `--json` / `--yaml`.
 
@@ -341,7 +346,7 @@ neither `--page-size` nor `--cursor` is set:
 | Group | Commands | Default behaviour |
 |---|---|---|
 | Interactive page walk | `accounts list`, `transactions list` | Prompt between pages on terminal stdin. On non-terminal stdin, print the first page and cursor hints, then stop. Use `--all` to fetch every page in scripts. |
-| Drain-by-default | `ledgers list`, `numscripts list`, `queries list`, `signing keys list` | Follow the trailer chain to the end and print every page in one shot. Set `--page-size` or `--cursor` to request a single page and print its cursor hints. |
+| Drain-by-default | `ledgers list`, `numscripts list`, `signing keys list` | Follow the trailer chain to the end and print every page in one shot. Set `--page-size` or `--cursor` to request a single page and print its cursor hints. |
 | Single-page-only | `audit list`, `logs list` | Always print one page and its page hints, even with no flags set. Resume with `--cursor <token>`. These resources commonly hold tens of thousands of rows; defaulting to a single page avoids accidentally streaming the whole history. |
 
 All groups expose `--page-size` and `--cursor`; the flagless behavior differs.
@@ -1779,7 +1784,7 @@ ledgerctl transactions revert 42 --ledger my-ledger -y
 # Add metadata to the revert transaction
 ledgerctl transactions revert 42 --ledger my-ledger \
   --metadata reason="customer refund" \
-  --metadata ticket="JIRA-123"
+  --metadata ticket="refund-review"
 
 # Interactive mode (will prompt for transaction ID)
 ledgerctl transactions revert --ledger my-ledger
@@ -1812,7 +1817,7 @@ ledgerctl transactions set-metadata [transaction-id] [flags]
 ledgerctl transactions set-metadata 42 --ledger my-ledger --metadata status=processed
 
 # Set multiple metadata
-ledgerctl tx sm 42 -m reason="refund" -m ticket=JIRA-123 --ledger my-ledger
+ledgerctl tx sm 42 -m reason="refund" -m ticket=refund-review --ledger my-ledger
 
 # Interactive mode (will prompt for metadata)
 ledgerctl transactions set-metadata 42 --ledger my-ledger
@@ -2302,7 +2307,7 @@ ledgerctl s cp
 
 #### store backup
 
-Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader because SST file numbering is node-local.
+Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.
 
 Both `store backup` and `store incremental-backup` accept static S3 credentials
 through `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, the existing environment
@@ -2332,14 +2337,20 @@ ledgerctl store backup [flags]
 | `--azure-account-key` | | Azure storage account key (omit to use `DefaultAzureCredential`) |
 | `--azure-container` | | Azure Blob Storage container name (required when `driver=azure`) |
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
-| `--timeout` | `1000s` | Request timeout |
+| `--timeout` | `100s` | CLI wait timeout for Start or `--sync` polling |
+| `--sync` | `false` | Poll backup status until completion |
 
 **Behavior:**
-- Creates a fresh Pebble checkpoint on the leader node
+- Creates a fresh Pebble checkpoint on the selected backup executor
 - Flushes Pebble memtables and includes every checkpoint file, including Pebble WAL files if present
 - Reuses content-addressed objects already present and uploads missing files
-- Publishes the new manifest, then prunes objects no longer referenced
-- Response includes `lastLogSequence`, `lastAuditSequence`, `lastAppliedIndex`
+- Publishes the new manifest. S3 and Azure keep objects that the new manifest
+  no longer references
+- By default, returns the backup ID (the Raft Start applied index) as soon as
+  Start is committed. The backup continues if the CLI disconnects.
+- `--sync` polls status and returns the completed backup result, including
+  `lastLogSequence`, `lastAuditSequence`, and `lastAppliedIndex`. The timeout
+  bounds CLI waiting, not the server-side backup lifetime.
 
 **Example:**
 
@@ -2368,7 +2379,8 @@ for new automation.
 ledgerctl store incremental-backup --driver s3 --s3-bucket my-bucket
 ```
 
-For periodic backups, schedule `ledgerctl store backup` at the desired
+For periodic backups that must observe completion, schedule
+`ledgerctl store backup --sync` at the desired
 frequency. Each run publishes a complete checkpoint and reuses unchanged
 content-addressed objects.
 
@@ -2413,7 +2425,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 1. Rejects a `RESTORED` marker, live database or incompatible checkpoint layout; reclaims a lone unmarked `checkpoints/0` left by interrupted finalization.
 2. Creates or opens the selected data directory, rejects a symlink or non-directory at `restore-staging/`, removes any old real staging directory through the data-directory root, then creates a fresh staging directory. Downloads checkpoint files sequentially through rooted filesystem operations. Rejects non-local manifest filenames and symlink escapes. Each filename is checked before its parent directories are created or its object is read; file size and sha256 verification still apply.
 3. Rejects manifests with legacy exports or cluster-policy overrides; the checkpoint already contains the complete persisted state
-4. Opens the staging as a read-only Pebble database, requires a readable source persisted config, and displays a preview (ledger count, timestamps). This does not verify business integrity
+4. Opens the staging as a read-only Pebble database, requires a readable source persisted config with storage schema 4, and displays a preview (ledger count, timestamps). Earlier signing schemas are rejected before preparation; this does not verify business integrity
 5. Prompts for confirmation (unless `--yes`)
 6. Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Global business and governance state and the attribute zone remain intact
 7. Hard-links staging to `checkpoints/0`, writes `RESTORED` marker
@@ -2921,7 +2933,7 @@ ledgerctl cluster remove-node <node-id> [flags]
 - Once committed, all nodes remove the peer from their transport and service pool
 - The leader waits for the committed Raft index to be durable in the FSM, including the peer-row deletion and its mandatory removed-member tombstone; this uses the caller's `--timeout` rather than a separate fixed five-second wait
 - If the caller timeout expires after the Raft removal committed, the server returns `Unavailable` with reason `RAFT_NODE_REMOVAL_COMMITTED`; confirm the node is absent with `cluster status`
-- Removing an already-absent node returns `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`
+- Removing an already-absent node succeeds without any change once the leader finds no unapplied configuration change that would add it; otherwise it returns `FailedPrecondition`. Retry after that change applies. Without `--force`, the leader first confirms its leadership with a quorum read, and the call waits behind a membership change already holding the membership lock, so during a quorum loss it ends at `--timeout` instead; use `--force`. Servers before `v3.0.0-rc.7` returned `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`
 - Cannot remove the leader node; use `cluster transfer-leader` first
 - Works for both voters and learners
 - The removed node is not automatically shut down; the operator must stop it manually
@@ -2932,6 +2944,8 @@ ledgerctl cluster remove-node <node-id> [flags]
 - Use only for permanently unreachable nodes where consensus-based removal would block
 - Useful when a downed node causes quorum loss (e.g., 3→1 scale-down with a crashed node)
 - The change is persisted to the WAL snapshot and survives leader restarts
+- Cancels a consensus-based membership change waiting for quorum, and a capability activation or drain still waiting before it proposes its entry; those callers fail with a retryable error. It waits for an already proposed capability activation to apply
+- Returns `FailedPrecondition` when an unapplied configuration change in the leader's log would add or promote the node. The message names the change and its log index. Force-remove the other unreachable voters first; the change then applies and the retry succeeds
 
 **Example:**
 
@@ -2984,6 +2998,50 @@ ledgerctl cluster du --json
 **Output section:**
 - **Volumes**: WAL and data filesystem capacity plus collection validity and
   freshness. Bytes shown on an invalid row are only the last successful values.
+
+#### cluster data-volume-breakdown
+
+Scan the connected member's data directory for allocated blocks by component.
+Use `cluster disk-usage` for filesystem capacity and the WAL volume; this command
+adds a file-level explanation of the data volume only.
+
+```bash
+ledgerctl cluster data-volume-breakdown [--json] [--timeout 10s]
+```
+
+The authenticated management RPC requires cluster-read scope and is not
+forwarded. Connect to each member separately in a multi-member cluster. Human
+output names the responding member and data directory. JSON contains `nodeId`,
+`dataDir`, `categories` with `allocatedBytes`, `scannedAllocatedBytes`,
+`sharedInodes`, `complete`, `errors`, `readIndexOutsideDataDir`, and the separately sampled `dataVolume`.
+An older server returns `Unimplemented`.
+
+The scan uses each file's allocated block count (`st_blocks * 512`) and counts
+hard-linked inodes once. It attributes shared hard links to the live primary or
+secondary store first, then retained checkpoints, then temporary paths. Primary
+SST (`.sst`), Pebble WAL (`.log`), and remaining live files are separate.
+`read-indexes/` and `usage/` are secondary stores; `checkpoints/` and
+`query-checkpoints/` are retained snapshots. `tmp/`, `incoming-checkpoint/`,
+`restore-staging/`, and live restore staging/discard paths are temporary.
+Unknown paths appear as `other`. A read index configured outside the data
+directory is outside this report and sets `readIndexOutsideDataDir`.
+
+`scannedAllocatedBytes` is the sum of those categories. `dataVolume.usedBytes`
+comes from the existing filesystem sample and can differ because of filesystem
+metadata, open deleted files, snapshots, and shared copy-on-write extents.
+The scan is not an atomic snapshot. If a file disappears, cannot be inspected, or
+the entry budget is exhausted, `complete` is false and `errors` explains the gap;
+partial category values are diagnostic only. Check `dataVolume.valid` and
+`sampleAgeMs` before using its filesystem values.
+A request deadline can instead end the RPC with `DeadlineExceeded`, in which
+case the CLI receives no partial report.
+Only one breakdown scan runs at a time per member. A scan stops after 100,000
+metadata inspection attempts, including failed lookups and repeated visits,
+and returns `complete: false`. Each known top-level component gets an initial share of the scan budget before remaining capacity is spent
+across the data directory. A component larger than the budget can still be
+partial; at most 20 scan errors plus an
+omission marker are returned. Requests waiting for the scanner honor their
+deadline.
 
 #### cluster maintenance
 
@@ -3722,7 +3780,8 @@ cat transfer.num | ledgerctl numscripts save transfer --ledger myledger --versio
 
 Manage prepared queries — named, parameterized query templates stored in the primary store.
 
-**Aliases:** `query`, `pq`
+Run `ledgerctl queries --help` for subcommands or `ledgerctl queries <command> --help`
+for aliases, flags, and defaults in your installed build.
 
 #### queries create
 
@@ -3732,17 +3791,9 @@ Create a named prepared query for a ledger.
 ledgerctl queries create <name> --ledger <ledger-name> [flags]
 ```
 
-**Flags:**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--target` | `accounts` | Query target: `accounts`, `transactions`, or `logs` |
-| `--filter` | | Filter expression: the textual grammar or the structured JSON `QueryFilter` DSL (same dual-format input as the list commands). See [Filter fields by target](#filter-fields-by-target) |
-| `--timeout` | `10s` | Request timeout |
-
 **Behavior:**
-- Submits a `create_prepared_query` action through `BucketService.Apply`, so the batch honours `--signing-key` like any other write
+- Supports `--signing-key` like other write commands
+- Accepts textual and structured JSON filters. See [Filter fields by target](#filter-fields-by-target)
 - Omitting `--filter` creates a query that matches every entity in its target. A `--filter` that is set but empty or whitespace-only is refused, like `queries update`
 - Parameter names (`$name`, or `{"$param": "name"}` in JSON) must match `[a-zA-Z_][a-zA-Z0-9_]*`; filter keywords such as `$address` are accepted
 
@@ -3769,8 +3820,6 @@ ledgerctl queries create by-tier --ledger my-ledger --target accounts --filter "
 
 List all prepared queries for a ledger.
 
-**Aliases:** `ls`, `l`
-
 ```bash
 ledgerctl queries list --ledger <ledger-name> [flags]
 ```
@@ -3795,8 +3844,6 @@ ledgerctl queries update <name> --ledger <ledger-name> --target <target> [--filt
 
 Delete a prepared query.
 
-**Aliases:** `rm`
-
 ```bash
 ledgerctl queries delete <name> --ledger <ledger-name> [flags]
 ```
@@ -3805,29 +3852,15 @@ ledgerctl queries delete <name> --ledger <ledger-name> [flags]
 
 Execute a prepared query and display results.
 
-**Aliases:** `exec`, `run`
-
 ```bash
 ledgerctl queries execute <name> --ledger <ledger-name> [flags]
 ```
-
-**Flags:**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--param` | | Query parameter as `key=value` (repeatable) |
-| `--page-size` | `10` | Number of results per page |
-| `--mode` | `list` | Query mode: `list` or `aggregate` |
-| `--reverse` | `false` | List results in descending order. Rejected in `aggregate` mode |
-| `--all` | `false` | Fetch every page and print all results at once, without the interactive prompt. List mode only |
-| `--analyze` | `false` | Display the query profile: server-side phase timing (prepare/execute/barrier/deliver) plus iterator stats |
-| `--timeout` | `10s` | Request timeout, applied to each page request |
 
 **Behavior:**
 - List results for accounts, transactions, and logs appear in the selected human, JSON, or YAML output format
 - In list mode without `--all`, the CLI prints one page and asks before it loads the next one. With `--json` or `--yaml`, it prints only the first page
 - With `--all`, the CLI sends one request per page of `--page-size` results. It follows the response cursor until the server reports no more results, then prints every result in one table or one JSON/YAML array
+- `--timeout` applies to each page request
 - With `--all --analyze`, the profile shown is the profile of the last page request
 
 **Examples:**
@@ -4099,6 +4132,7 @@ The cluster policy is a Raft-replicated record of settings that must apply ident
 |------|------|---------|-------------|
 | `--cluster-policy-revision` | uint64 | `1` | Desired revision of all flag-derived cluster settings. After unified-config activation, bump it for changes to cache rotation, Bloom settings, or the hash algorithm as well as the policy limits. Must be greater than zero. |
 | `--query-checkpoint-limit` | uint64 | `10` | Maximum number of live query checkpoints, carried in the cluster policy. Must be greater than zero. |
+| `--backup-history-limit` | uint64 | `100` | Maximum number of terminal backup jobs retained across destinations, carried in the cluster policy. Must be greater than zero. |
 | `--metadata-max-entries` | uint64 | `128` | Maximum metadata entries one command may carry for a single entity (transaction, account or ledger). Must be greater than zero. |
 | `--metadata-max-key-bytes` | uint64 | `256` | Maximum metadata key size in bytes. Must be greater than zero and not exceed `--metadata-max-entity-bytes`. |
 | `--metadata-max-value-bytes` | uint64 | `16384` | Maximum metadata value size in bytes. Must be greater than zero and not exceed `--metadata-max-entity-bytes`. |
@@ -4327,7 +4361,6 @@ Tune the Pebble (LSM-tree) storage engine. Size flags accept Kubernetes-style qu
 | `--pebble-wal-bytes-per-sync` | ByteSize | `1Mi` | WAL bytes written before sync |
 | `--pebble-max-concurrent-compactions` | int | `2` | Maximum concurrent compactions |
 | `--pebble-wal-min-sync-interval` | duration | `0` | Minimum interval between WAL syncs (0 = immediate) |
-| `--pebble-disable-wal` | bool | `false` | Disable WAL entirely (WARNING: risks data loss) |
 | `--pebble-max-checkpoints` | int | `10` | Maximum number of Pebble checkpoints to keep |
 | `--pebble-wal-failover-dir` | string | _(empty)_ | Secondary WAL directory for automatic failover on primary disk latency spikes. Set to a path on a different volume for best results. |
 | `--pebble-compression` | string | `fastest,...,fast,fast,balanced` | Per-level compression L0-L6, comma-separated (`none\|snappy\|zstd\|fastest\|fast\|balanced\|good\|default`) |
@@ -4685,6 +4718,14 @@ the value configured on the existing cluster nodes
 ```
 
 ---
+
+### Server Backup Credentials Key Flag
+
+`--backup-credentials-key` is separate from the Raft cluster secret. It accepts
+a 32-byte AES-256-GCM key encoded as 64 hex characters. Configure the same
+value on every node for backups that use explicit credentials. The operator generates a dedicated Kubernetes Secret and supplies
+the flag through `BACKUP_CREDENTIALS_KEY`. Key rotation is not supported in
+this version; preserve the key across node restarts and operator upgrades.
 
 ### Server Cluster Secret Flag
 
@@ -5249,7 +5290,7 @@ are reserved and rejected at admission.
 Ordinary names such as `orders` are unchanged. Update exact consumer filters,
 stream subjects and NATS permissions for encoded names; a dotted name is now
 one token, not a subject hierarchy. Payloads retain the original ledger name.
-See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-ledger-name-routing-en-2023)
+See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-ledger-name-routing)
 for examples and wildcard behavior.
 
 ```bash
@@ -5415,6 +5456,37 @@ ledgerctl upgrade --channel stable
 # Force upgrade even if already up to date
 ledgerctl upgrade --force
 ```
+
+### backup list
+
+List terminal backup jobs in the cluster's retained history, newest first:
+
+```bash
+ledgerctl backup list
+ledgerctl backup list --limit 20 --json
+```
+
+`--limit 0` (the default) returns all retained entries; a larger limit is
+capped by the committed backup history limit. The table shows the job ID,
+backup kind, status, destination bucket, executor node, reused/total SST
+count, and bytes uploaded by that job. `--json` and `--yaml`
+include all recorded counters, applied indexes, and failure messages.
+History is cluster-local and does
+not enumerate restorable object-store backups; see
+[backup retention](backup-restore.md#long-term-retention).
+
+### backup status
+
+Read an active or retained backup by the ID returned by `store backup`:
+
+```bash
+ledgerctl backup status <backup-id>
+ledgerctl backup status <backup-id> --json
+```
+
+The status is `running`, `publishing`, `complete`, or `failed`. Counts and
+bytes are final on completion; intermediate upload progress is not reported.
+Terminal jobs disappear after the configured history limit prunes them.
 
 ### query-checkpoint
 
@@ -5631,12 +5703,12 @@ ledgerctl query-checkpoint get-schedule
 
 The standalone `scripts/clickhouse-account-metadata` utility reads the migration's
 JSONEachRow export from stdin and writes converted rows to stdout. Run it with
-`nix develop --command go run ./scripts/clickhouse-account-metadata` from the
+`nix develop --command go -C scripts run ./clickhouse-account-metadata` from the
 repository root. It exits nonzero on invalid input or an output error; discard
 partial output after any failure. It does not connect to ClickHouse.
 Follow the complete [migration procedure](clickhouse-account-metadata.md),
 including preflights, backup, source preservation, import and verification.
 
 Checkpoint restoration includes operational policy directly from Pebble. Both
-`ledgerctl store bootstrap` and server restore reject legacy manifests with a
-separate policy override; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).
+`ledgerctl store bootstrap` and server restore require backup manifests with
+`formatVersion: 1`; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).

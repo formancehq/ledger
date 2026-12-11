@@ -4,20 +4,29 @@ Kubernetes operator for deploying and managing high-availability [Formance Ledge
 
 The embedded operator requires a complete StatefulSet stop when an image
 upgrade crosses one of its listed release boundaries (`mandatoryStopVersions`).
+RC.7 requires a fresh cluster for account incarnations, signing, and backup. The
+controller rejects an image update from an earlier RC to schema 4 before
+changing resources. See the [schema-4 boundary](../../docs/ops/upgrades.md#signing-schema-4-boundary-next-rc).
 The [server upgrade guide](../../docs/ops/upgrades.md#release-requirement-from-v300-rc1)
 lists each boundary and why it needs a stop. At such a boundary the operator
 uses the drain barrier to stop writes and wait for durable replication,
 retains the existing PVCs, waits for the old StatefulSet and Pods to disappear,
 then recreates the StatefulSet with the requested image. See the
 [stopped restart procedure](../../docs/ops/upgrades.md#operator-required-stopped-restart)
-for preflight, recovery and rollback limits. Other adjacent RC upgrades roll;
-the same guide names the transitions that also need a maintenance barrier.
+for preflight, recovery and rollback limits. Other adjacent data-preserving RC
+upgrades roll. The same guide names the transitions that also need a maintenance
+barrier.
 
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
 and existing server flags. Activation is automatic after all members advertise
 support; there is no activation setting in the Cluster CRD. Binary rollback
 closes when a volume's schema migration commits, not when a capability activates.
+
+RC.6 to RC.7 also crosses a mandatory stop boundary for checkpoint-based
+Numscript input validation: no RC.6 voter may coexist with an RC.7 voter.
+The RC.7 procedure starts the new cluster on fresh data and WAL volumes.
+Retain the RC.6 volumes for rollback.
 
 ## Overview
 
@@ -28,6 +37,15 @@ The Ledger Operator manages `Cluster` and `EventSink` custom resources to automa
 - **Observability** with OpenTelemetry traces, Prometheus metrics, and Pyroscope profiling
 - **Security** with TLS, OIDC authentication, and Ed25519 response signing
 - **Backups** to S3-compatible backends, with [recoverable Job provisioning](../../docs/ops/backup-restore.md#scheduling-with-the-kubernetes-operator) and sibling-run exclusion
+
+The operator creates a per-cluster `ledger-<name>-backup-credentials-key` Secret
+and injects its stable key as `BACKUP_CREDENTIALS_KEY` into Ledger pods. Preserve
+this Secret across cluster recovery; encrypted in-flight backup jobs require
+the original key. The key is independent of TLS and is not included in the
+backup artifact.
+For hostPath storage, the Cluster records the key fingerprint before the
+workload can start. Recover the Cluster metadata and original Secret together
+when reusing retained hostPath directories.
 - **Event sinks** reconciled into Ledger's Raft-replicated runtime configuration
 - **Credentials** for application-level access control
 
@@ -47,8 +65,26 @@ The operator first updates the StatefulSet template while retaining the current
 replica count, then transfers leadership to node 1 (pod-0). Pod health selects
 only the removal mode: crashed or missing Pods use the existing force-removal
 path first. Other Pods, including Pending or running Pods without a crash
-indicator, use normal consensus removal in descending ordinal order. Before
-**each** removal it queries structured
+indicator, use normal consensus removal in descending ordinal order.
+
+When pod-0 runs `v3.0.0-rc.7` or later, or any image that is not a published
+release tag (a development build, an opaque tag or a digest), the operator
+calls `remove-node` for every removed ordinal and relies only on its result. The server succeeds when
+the node is absent and no unapplied configuration change would add it, and
+fails with `FailedPrecondition` while one would, for example a learner addition
+waiting for the quorum that the crashed voters hold. Crashed nodes whose
+removal fails are retried once after the other crashed nodes are removed; any
+remaining failure keeps replicas and PVCs and requeues. A status read alone
+could report such a node absent and let its addition commit after its Pod is
+deleted. The operator returns an error, and retries on the next reconcile,
+when it cannot read pod-0 to select the mode. Neither mode fences a Pending
+Pod that first joins after its removal is verified and before the replica
+count is reduced. A development build that predates this verification fails
+the removal of an absent node, so its scale-down keeps replicas and PVCs until
+pod-0 runs a newer image.
+
+With a pod-0 image tagged with a published release older than `v3.0.0-rc.7`,
+before **each** removal the operator queries structured
 `ledgerctl cluster status --json` and requires a leader response. Force removal
 uses `--node-id 1` to read the retained leader's local membership without a
 quorum-backed route. An already-absent node is not removed again. A present node
@@ -357,7 +393,7 @@ Static S3 credentials use `spec.destination.s3AccessKeyIdFrom` and
 `spec.destination.s3SecretAccessKeyFrom`, each referencing a Secret name/key in
 the Backup namespace. The kubelet injects them into the Job environment; the
 operator stores no credential values in Backup or workload specs. See
-[S3 credentials for operator backups](../../docs/ops/backup-restore.md#s3-credentials-for-operator-backups)
+[object-store credentials for operator backups](../../docs/ops/backup-restore.md#object-store-credentials-for-operator-backups)
 for runtime delivery, missing-key behavior and ambient authentication.
 
 ## Custom Resources

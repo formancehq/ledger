@@ -142,7 +142,6 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 	// DAL-specific Pebble flags
 	bytesize.ByteSizeVar(runCmd, new(bytesize.ByteSize), "pebble-wal-bytes-per-sync", 0, "Pebble WAL bytes written before sync (default: 1Mi)")
 	runCmd.Flags().Duration("pebble-wal-min-sync-interval", 0, "Pebble minimum interval between WAL syncs (default: 0, immediate sync)")
-	runCmd.Flags().Bool("pebble-disable-wal", false, "Pebble disable WAL (WARNING: risks data loss)")
 	runCmd.Flags().Int("pebble-max-checkpoints", dal.DefaultConfig().MaxCheckpoints, "Maximum number of Pebble checkpoints to keep (default: 10)")
 	runCmd.Flags().String("pebble-wal-failover-dir", "", "Secondary WAL directory for automatic failover on primary disk latency spikes (disabled if empty)")
 	// Value separation flags
@@ -191,6 +190,7 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 
 	// Shared secret for inter-node authentication
 	runCmd.Flags().String("cluster-secret", "", "Shared secret for inter-node gRPC authentication. Requires TLS (--tls-mode != disabled) — the secret would otherwise be sent in plaintext.")
+	runCmd.Flags().String("backup-credentials-key", "", "64-character hex key for encrypting backup provider credentials in Raft and checkpoints; set identically on every node")
 
 	// Ed25519 authentication keys
 	runCmd.Flags().String("auth-ed25519-keys", "", "Path to JSON file with Ed25519 public keys and scopes for authentication")
@@ -212,6 +212,7 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 	// Cluster policy (replicated via Raft; see EN-1827)
 	runCmd.Flags().Uint64("cluster-policy-revision", 1, "Desired revision of the replicated cluster policy (must be greater than zero)")
 	runCmd.Flags().Uint64("query-checkpoint-limit", 10, "Maximum number of live query checkpoints, carried in the replicated cluster policy (must be greater than zero)")
+	runCmd.Flags().Uint64("backup-history-limit", 100, "Maximum number of terminal backup jobs retained, carried in the replicated cluster policy (must be greater than zero)")
 	runCmd.Flags().Uint64("metadata-max-entries", domain.DefaultMetadataMaxEntriesPerEntity, "Maximum metadata entries one command may carry for a single entity, carried in the replicated cluster policy (must be greater than zero)")
 	runCmd.Flags().Uint64("metadata-max-key-bytes", domain.DefaultMetadataMaxKeyBytes, "Maximum metadata key size in bytes, carried in the replicated cluster policy (must be greater than zero)")
 	runCmd.Flags().Uint64("metadata-max-value-bytes", domain.DefaultMetadataMaxValueBytes, "Maximum metadata value size in bytes, carried in the replicated cluster policy (must be greater than zero)")
@@ -649,6 +650,7 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 
 	// Cluster secret for inter-node authentication
 	cfg.ClusterSecret = getString("cluster-secret", "")
+	cfg.BackupCredentialsKey = getString("backup-credentials-key", "")
 
 	// Authentication configuration
 	ed25519KeysFile := getString("auth-ed25519-keys", "")
@@ -670,6 +672,7 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 	cfg.IdempotencyEvictionInterval = getDuration("idempotency-eviction-interval", 60*time.Second)
 	cfg.ClusterPolicyRevision = getUint64("cluster-policy-revision", 1)
 	cfg.QueryCheckpointLimit = getUint64("query-checkpoint-limit", 10)
+	cfg.BackupHistoryLimit = getUint64("backup-history-limit", 100)
 	cfg.MetadataMaxEntriesPerEntity = getUint64("metadata-max-entries", domain.DefaultMetadataMaxEntriesPerEntity)
 	cfg.MetadataMaxKeyBytes = getUint64("metadata-max-key-bytes", domain.DefaultMetadataMaxKeyBytes)
 	cfg.MetadataMaxValueBytes = getUint64("metadata-max-value-bytes", domain.DefaultMetadataMaxValueBytes)
@@ -1058,10 +1061,6 @@ func loadPebbleConfig(cmd *cobra.Command) dal.Config {
 	cfg.WALBytesPerSync = getByteSize("pebble-wal-bytes-per-sync", cfg.WALBytesPerSync)
 	cfg.WALMinSyncInterval = getDuration("pebble-wal-min-sync-interval", cfg.WALMinSyncInterval)
 	cfg.MaxCheckpoints = getInt("pebble-max-checkpoints", cfg.MaxCheckpoints)
-
-	if disableWAL, _ := cmd.Flags().GetBool("pebble-disable-wal"); disableWAL {
-		cfg.DisableWAL = true
-	}
 
 	if dir, _ := cmd.Flags().GetString("pebble-wal-failover-dir"); dir != "" {
 		cfg.WALFailoverDir = dir

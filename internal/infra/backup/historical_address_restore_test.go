@@ -79,7 +79,6 @@ func TestBackup_HistoricalAddressSearchAfterSecondCheckpoint(t *testing.T) {
 			manifest, err := ReadManifest(ctx, storage, ManifestKey(bucket))
 			require.NoError(t, err)
 			require.NotNil(t, manifest.Checkpoint)
-			require.Empty(t, manifest.Exports)
 			restored := restoreAuditKeyCheckpoint(t, storage, manifest)
 			auditKeyCheckerClean(t, restored)
 

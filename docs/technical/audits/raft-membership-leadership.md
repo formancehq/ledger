@@ -101,14 +101,43 @@ reopen, and an incompatible membership change winning before final admission.
 ForceRemoveNode is an emergency exception: it uses raw Raft leadership without
 WaitLeaderReady. It shares the membership coordinator with activation and
 serializes peer removal with final proposal admission. Previously admitted
-proposals may commit after the removal.
+proposals may commit after the removal. A consensus-based membership change
+that waits for a lost quorum must not block it: the force path cancels such a
+holder with `ErrConfChangePreempted` and the caller receives a retryable
+error. A capability activation or drain is preemptible only until it submits
+its entry: its barrier and drain preflight waits must not block the force path,
+and a submitted activation must keep the lock until it applies. A drain
+releases the lock once its marker is queued; check that the queued or applied
+marker still rejects every consensus-based membership change, and that a
+force removal during the marker's consensus wait fails the old all-member
+certificate instead of satisfying it. A force path
+whose own request has ended must not preempt anything. A preempted, cancelled,
+automatic, or inherited ConfChange stays in the log and can commit as soon as
+the removal shrinks the voter set. Check that the force path refuses a target
+that any unapplied entry would add or promote, scanning committed but
+unapplied entries, every term, and entries not yet in the WAL. Check that it
+never refuses forever: a pending refresh of a voter the quorum depends on must
+not block recovery, and the documented order, including the operator's deferred
+retry, must still restore a quorum. Check that the scan holds the Raft loop for a
+bounded time per pass, and that a late refresh replayed at startup cannot wire a
+removed node back after the boot-time reconcile.
+Removal of an absent node must succeed only when no unapplied entry would add
+it; check that neither path reports a node removed while its learner addition
+is pending, and that the operator relies on that result only for servers that
+verify it.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
-then the snapshot-file replacement, WAL snapshot record, atomic Pebble peer
-deletion/tombstone/intent-deletion batch, and final Pebble WAL sync. A failed
-batch or sync must stop the process; restart repairs the named identity if
+then the snapshot-file replacement, WAL snapshot record, and synchronized
+Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or
+sync must stop the process; restart repairs the named identity if
 durable ConfState excludes it, or clears an aborted intent if it includes it. A snapshot ConfState that
 lags a later committed add must not cause an unmarked peer to be tombstoned.
 Compare the old and fresh identities at the reused ordinal after restart.
+Separately, close the membership store after the reduced ConfState is durable
+so cleanup returns an error to Ledger. Verify that the node stops accepting
+commands and proposals, then reopen the same stores and verify peer deletion,
+tombstone creation, and consumption of the intent. Keep the fatal Pebble WAL
+write and sync cases as separate evidence in
+`internal/infra/node/force_remove_durability_test.go`.
 Self routing refreshes on restart or snapshot install must not add positive
 support evidence. Require the leader's own ConfChange refresh before automatic
 activation, including single-member recovery and transient refresh failures.
@@ -120,6 +149,12 @@ replica. A restarted member must refresh its committed evidence using peers
 recovered from membership even when no `--join` flag is present. Distinguish a
 transient old-peer `Unimplemented` refresh response from permanent identity or
 policy rejection, and prove eventual convergence through a compatible peer.
+In `tests/e2e/cluster/join_oidc_network_restart_test.go`, fail OIDC discovery
+after the initial WAL ConfState snapshot, then restart the same member using
+its existing WAL and Pebble directories. Require an HTTP liveness response
+and a fresh high-priority Raft stream accepted by the leader from the
+restarted member. Verify that the process stays alive without missing peer
+routes during observation.
 Before activating a capability, require support by the local binary and
 committed evidence from every member; after activation, reject announcements
 and proposals that lack the required evidence. A restored leader's missing self evidence
@@ -220,8 +255,8 @@ documented preconditions and the exact sequence:
 2. leader-local live `ApplyConfChange`;
 3. durable snapshot-file replacement and WAL snapshot-record update for the
    reduced `ConfState`;
-4. atomic peer deletion, tombstone write, and intent deletion in Pebble,
-   followed by Pebble WAL sync;
+4. atomic peer deletion, tombstone write, and intent deletion in one
+   synchronized Pebble batch;
 5. follower convergence through a later Raft snapshot.
 
 At each injectable failure, compare live state, snapshot-file authority, WAL

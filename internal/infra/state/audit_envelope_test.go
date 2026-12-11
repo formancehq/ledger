@@ -30,6 +30,30 @@ func TestCallerSnapshotPayloadPreservesRC1ScopeNames(t *testing.T) {
 	require.False(t, bytes.Contains(oldPayload, []byte("ledger:ReadTransaction")))
 }
 
+func TestSignaturePayloadBindsAlgorithmForEverySignedEntry(t *testing.T) {
+	t.Parallel()
+	ed25519 := &signaturepb.SignedApplyBatch{
+		KeyId: "key", Signature: []byte("signature"), Payload: []byte("batch"),
+	}
+	ed25519Bytes := goldenBuildSignature(ed25519)
+	require.Equal(t, ed25519Bytes, buildSignaturePayload(ed25519))
+
+	future := &signaturepb.SignedApplyBatch{
+		KeyId: ed25519.GetKeyId(), Signature: ed25519.GetSignature(), Payload: ed25519.GetPayload(),
+		Algorithm: signaturepb.Algorithm(1),
+	}
+	require.Equal(t, goldenBuildSignature(future), buildSignaturePayload(future))
+	require.NotEqual(t, ed25519Bytes, buildSignaturePayload(future))
+
+	entry := &auditpb.AuditEntry{Sequence: 1, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}}, Signature: future}
+	futureHeader, err := BuildHashedHeaderPayload(entry)
+	require.NoError(t, err)
+	entry.Signature = ed25519
+	ed25519Header, err := BuildHashedHeaderPayload(entry)
+	require.NoError(t, err)
+	require.NotEqual(t, ed25519Header, futureHeader)
+}
+
 // TestHashChain_Envelope_Golden pins the WHOLE chain spec — both the
 // envelope encoding rules (header + per-item) AND the keyed BLAKE3
 // formula — by reproducing the hash by hand for a realistic
@@ -425,6 +449,7 @@ func goldenBuildSignature(sb *signaturepb.SignedApplyBatch) []byte {
 	buf = goldenLenString(buf, sb.GetKeyId())
 	buf = goldenLenBytes(buf, sb.GetSignature())
 	buf = goldenLenBytes(buf, sb.GetPayload())
+	buf = goldenU32(buf, uint32(sb.GetAlgorithm()))
 
 	return buf
 }

@@ -3,19 +3,133 @@ package controller
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
 )
 
 const clusterSecretKey = "cluster-secret"
+const backupCredentialsKeySecretDataKey = "backup-credentials-key" // #nosec G101 -- Kubernetes Secret data field name, not credential material.
+const backupCredentialsKeyFingerprintAnnotation = "ledger.formance.com/backup-credentials-key-sha256"
+
+// reconcileBackupCredentialsKey preserves one encryption key for the lifetime
+// of the Cluster, including TLS transitions and ordinary pod restarts.
+func (r *ClusterReconciler) reconcileBackupCredentialsKey(ctx context.Context, ledger *ledgerv1alpha1.Cluster) error {
+	// Do not silently rotate a lost key already referenced by a live workload:
+	// in-flight ciphertext in Raft could no longer be decrypted.
+	existing := &corev1.Secret{}
+	lookup := types.NamespacedName{Name: backupCredentialsKeySecretName(ledger.Name), Namespace: ledger.Namespace}
+	fingerprint := ledger.Annotations[backupCredentialsKeyFingerprintAnnotation]
+	secretExists := false
+	if err := r.Get(ctx, lookup, existing); apierrors.IsNotFound(err) {
+		if fingerprint != "" {
+			return errors.New("backup credentials key Secret is missing for a cluster with a recorded key; restore the original Secret")
+		}
+		sts := &appsv1.StatefulSet{}
+		if err := r.Get(ctx, types.NamespacedName{Name: resourceName(ledger.Name), Namespace: ledger.Namespace}, sts); err == nil {
+			for _, container := range sts.Spec.Template.Spec.Containers {
+				for _, env := range container.Env {
+					if env.Name == "BACKUP_CREDENTIALS_KEY" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == lookup.Name {
+						return errors.New("backup credentials key Secret is missing while the StatefulSet references it; restore the original Secret")
+					}
+				}
+			}
+		} else if apierrors.IsNotFound(err) {
+			// The StatefulSet can be temporarily absent during recreation while
+			// its Pods or PVCs still hold Raft state sealed with the old key.
+			name := resourceName(ledger.Name)
+			pods := &corev1.PodList{}
+			if err := r.storageAPIReader().List(ctx, pods, client.InNamespace(ledger.Namespace)); err != nil {
+				return fmt.Errorf("listing Pods before creating backup credentials key: %w", err)
+			}
+			for _, pod := range pods.Items {
+				if hasStatefulSetOrdinal(pod.Name, name) {
+					return errors.New("backup credentials key Secret is missing while cluster Pods remain; restore the original Secret")
+				}
+			}
+			claims := &corev1.PersistentVolumeClaimList{}
+			if err := r.storageAPIReader().List(ctx, claims, client.InNamespace(ledger.Namespace)); err != nil {
+				return fmt.Errorf("listing PVCs before creating backup credentials key: %w", err)
+			}
+			for _, claim := range claims.Items {
+				if hasStatefulSetOrdinal(claim.Name, "wal-"+name) || hasStatefulSetOrdinal(claim.Name, "data-"+name) {
+					return errors.New("backup credentials key Secret is missing while cluster PVCs remain; restore the original Secret")
+				}
+			}
+		} else {
+			return fmt.Errorf("checking StatefulSet before creating backup credentials key: %w", err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("reading backup credentials key Secret: %w", err)
+	} else {
+		secretExists = true
+		if key := existing.Data[backupCredentialsKeySecretDataKey]; len(key) != 64 {
+			return errors.New("backup credentials key Secret is missing or malformed; restore the original 64-character hex key")
+		} else if decoded, err := hex.DecodeString(string(key)); err != nil || len(decoded) != 32 {
+			return errors.New("backup credentials key Secret is malformed; restore the original 64-character hex key")
+		}
+	}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: backupCredentialsKeySecretName(ledger.Name), Namespace: ledger.Namespace,
+	}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, secret, func() error {
+		secret.Labels = commonLabels(ledger)
+		if secret.Data == nil {
+			secret.Data = make(map[string][]byte)
+		}
+		if len(secret.Data[backupCredentialsKeySecretDataKey]) == 0 {
+			if secretExists {
+				return errors.New("backup credentials key disappeared during reconciliation; restore the original Secret")
+			}
+			key, err := generateRandomToken(32)
+			if err != nil {
+				return fmt.Errorf("generating backup credentials key: %w", err)
+			}
+			secret.Data[backupCredentialsKeySecretDataKey] = []byte(key)
+		}
+		if fingerprint != "" && backupCredentialsKeyFingerprint(secret) != fingerprint {
+			return errors.New("backup credentials key Secret differs from the recorded key; restore the original Secret")
+		}
+
+		return setOwnedControllerReference(ledger, secret, r.Scheme, "Secret")
+	})
+
+	if err != nil || fingerprint != "" {
+		return err
+	}
+
+	// Record the key before any workload can open retained storage. For an
+	// existing Cluster without an annotation, adopt its current Secret. The
+	// Cluster survives loss of its StatefulSet, Pods and Secret, while the
+	// operator cannot inspect retained Raft state through Kubernetes.
+	record := ledger.DeepCopy()
+	if record.Annotations == nil {
+		record.Annotations = make(map[string]string)
+	}
+	record.Annotations[backupCredentialsKeyFingerprintAnnotation] = backupCredentialsKeyFingerprint(secret)
+	if err := r.Patch(ctx, record, client.MergeFromWithOptions(ledger, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("recording backup credentials key fingerprint: %w", err)
+	}
+	ledger.Annotations = record.Annotations
+	ledger.ResourceVersion = record.ResourceVersion
+
+	return nil
+}
+
+func backupCredentialsKeyFingerprint(secret *corev1.Secret) string {
+	return fmt.Sprintf("%x", sha256.Sum256(secret.Data[backupCredentialsKeySecretDataKey]))
+}
 
 // reconcileClusterSecret ensures a Secret exists with a random cluster
 // secret for inter-node authentication. The caller is expected to invoke

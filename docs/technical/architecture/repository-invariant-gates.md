@@ -41,6 +41,24 @@ The current rules are:
    have a `go test ./...` command in the resolved `pre-commit` recipe. The
    `scripts/check-tools-test-reachability` gate enforces this inventory so
    adding a tested generator cannot leave its tests outside validation.
+6. In a test binary that opens etcd WALs, a test function that starts a
+   subprocess through `exec.Command`, `exec.CommandContext`,
+   `os.StartProcess`, `syscall.ForkExec` or `syscall.StartProcess` must not
+   call `t.Parallel()` on its own `t`. The forked child holds the WAL segment
+   locks until it execs, which fails a concurrent close-then-reopen. Its
+   subtests may be parallel. A binary opens WALs when a `TestMain` in its
+   directory calls `waltest.UseSmallSegments`, which the
+   [testing guide](../contributing/testing.md) requires of every such binary
+   in the untagged root-module suite. Only calls lexically inside the test
+   function count: a helper that starts a process is not followed.
+7. Text files under `docs/` must not introduce ticket keys for the configured
+   trackers. Historical allowances are bounded by path, key, and count and
+   cannot be used in ATX or Setext Markdown headings in the architecture and
+   decision records. Raw HTML is scanned as text; its tags do not count as
+   Markdown headings. Changelogs may preserve ticket references for release
+   history.
+   The full invariant gate and `just doc-issue-keys-check` enforce this rule.
+   `just pre-commit` runs the focused recipe before generation and lint.
 
 The FSM boundary is recursive and consists of:
 

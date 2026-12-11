@@ -23,6 +23,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -701,12 +702,12 @@ func (s *scopeImpl) PutReverted(key domain.TransactionKey, reverted bool) {
 	s.reverted[string(key.Bytes())] = reverted
 }
 
-func (s *scopeImpl) AddSigningKey(_ string, _ []byte, _ string) {}
-func (s *scopeImpl) HasSigningKey(_ string) bool                { return false }
-func (s *scopeImpl) RemoveSigningKey(_ string)                  {}
-func (s *scopeImpl) GetSigningKeyChildren(_ string) []string    { return nil }
-func (s *scopeImpl) SetRequireSignatures(_ bool)                {}
-func (s *scopeImpl) SetMaintenanceMode(_ bool)                  {}
+func (s *scopeImpl) AddSigningKey(_ string, _ signaturepb.Algorithm, _ []byte, _ string) {}
+func (s *scopeImpl) HasSigningKey(_ string) bool                                         { return false }
+func (s *scopeImpl) RemoveSigningKey(_ string)                                           {}
+func (s *scopeImpl) GetSigningKeyChildren(_ string) []string                             { return nil }
+func (s *scopeImpl) SetRequireSignatures(_ bool)                                         {}
+func (s *scopeImpl) SetMaintenanceMode(_ bool)                                           {}
 
 // Replay applies the same orders the FSM applied, so it needs the same
 // committed policy: apply reads the metadata ceilings from it.
@@ -1068,6 +1069,34 @@ func TestCheckerEmptyStore(t *testing.T) {
 
 	errors := collectCheckErrors(t, store, attrs)
 	require.Empty(t, errors, "empty store should have no errors")
+}
+
+func TestCheckerStreamsIncarnationMismatch(t *testing.T) {
+	store := createTestStore(t)
+	seedOrphanIncarnation(t, store)
+	findings := collectCheckErrors(t, store, attributes.New())
+	require.Len(t, findings, 1)
+	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, findings[0].GetErrorType())
+}
+
+func TestCheckerSkipsIncarnationsAfterAuditHashMismatch(t *testing.T) {
+	engine := newTestEngine(t)
+	engine.processAndCommit(createLedgerOrder("ledger"))
+	engine.processAndCommit(createLedgerOrder("later"))
+	seedOrphanIncarnation(t, engine.store)
+	tamperFirstAuditEntry(t, engine.store)
+	findings := collectCheckErrors(t, engine.store, engine.attrs)
+	require.NotZero(t, countErrorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH))
+	require.Zero(t, countErrorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH))
+}
+
+func seedOrphanIncarnation(t *testing.T, store *dal.Store) {
+	t.Helper()
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
+	_, err := attributes.New().AccountIncarnation.Set(batch, (domain.AccountKey{LedgerName: "ledger", Account: "orphan"}).Bytes(), &commonpb.AccountIncarnation{})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
 }
 
 func TestCheckerAuditKeyMissingCorruptOrMismatched(t *testing.T) {

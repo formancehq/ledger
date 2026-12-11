@@ -231,6 +231,8 @@ func (f *scaleDownReconcileMembership) exec(_ context.Context, _ *rest.Config, c
 	return nil, errors.New("unexpected ledgerctl invocation")
 }
 
+const legacyRemovalImage = "ghcr.io/formancehq/ledger:v3.0.0-rc.6"
+
 func createScaleDownReconcilePod(t *testing.T, clientset kubernetes.Interface, owner *appsv1.StatefulSet, name string, phase corev1.PodPhase) {
 	t.Helper()
 	volumes := make([]corev1.Volume, 0, len(owner.Spec.VolumeClaimTemplates))
@@ -239,13 +241,14 @@ func createScaleDownReconcilePod(t *testing.T, clientset kubernetes.Interface, o
 	}
 	pod, err := clientset.CoreV1().Pods(owner.Namespace).Create(ctx, &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(owner, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "ledger", Image: "ledger:test"}}, Volumes: volumes},
+		// A pre-rc.7 release selects the status-based removal check this fake models.
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "ledger", Image: legacyRemovalImage}}, Volumes: volumes},
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	pod.Status.Phase = phase
 	if phase == corev1.PodRunning {
 		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
-			Name: "ledger", Ready: true, Image: "ledger:test", ImageID: "ledger:test",
+			Name: "ledger", Ready: true, Image: legacyRemovalImage, ImageID: legacyRemovalImage,
 			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
 		}}
 	}

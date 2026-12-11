@@ -95,10 +95,46 @@ type Membership struct {
 	started bool
 }
 
-// SyncInitialPeers makes lifecycle peer rows durable before the initial Raft
-// snapshot can record voters that have no corresponding peer identity.
-func (m *Membership) SyncInitialPeers() error {
-	return m.store.store.SyncWAL()
+// InitialPeer is one identity and address to persist before the first Raft
+// ConfState snapshot. Self is identified by Membership.selfNodeID.
+type InitialPeer struct {
+	NodeID         uint64
+	RaftAddress    string
+	ServiceAddress string
+	InstanceID     []byte
+	Capabilities   []uint32
+}
+
+// RegisterInitialPeers persists the complete initial directory in one synced
+// Pebble batch before the WAL can record its ConfState. A bootstrap or
+// restored bootstrap may supply the local member's validated initial
+// capabilities. Ordinary restarts refresh self through Register instead.
+// Cache and transport updates follow the durable commit.
+func (m *Membership) RegisterInitialPeers(peers []InitialPeer) error {
+	session := m.store.OpenWriteSession()
+	for i := range peers {
+		peer := &peers[i]
+		if peer.NodeID != m.selfNodeID && len(peer.Capabilities) == 0 {
+			if existing, ok := m.PeerAddresses()[peer.NodeID]; ok && bytes.Equal(existing.InstanceID, peer.InstanceID) {
+				peer.Capabilities = existing.Capabilities
+			}
+		}
+		if err := m.store.PutInSession(session, peer.NodeID, peer.RaftAddress, peer.ServiceAddress, peer.InstanceID, peer.Capabilities); err != nil {
+			_ = session.Cancel()
+
+			return fmt.Errorf("persisting initial peer %d: %w", peer.NodeID, err)
+		}
+	}
+	if err := session.CommitSync(); err != nil {
+		return fmt.Errorf("committing initial peers: %w", err)
+	}
+	for _, peer := range peers {
+		if err := m.Set(peer.NodeID, peer.RaftAddress, peer.ServiceAddress, peer.InstanceID, peer.Capabilities); err != nil {
+			return fmt.Errorf("setting initial peer %d: %w", peer.NodeID, err)
+		}
+	}
+
+	return nil
 }
 
 // NewMembership loads the in-memory cache from Pebble. The transport +
@@ -558,7 +594,9 @@ func (m *Membership) unregisterAndBlacklist(nodeID uint64, instanceID []byte, re
 			return fmt.Errorf("deleting force-remove intent in batch: %w", err)
 		}
 	}
-	if err := session.Commit(); err != nil {
+	// Force-remove bypasses Raft apply, so neither its peer deletion nor its
+	// tombstone can be reconstructed from the WAL after an abrupt exit.
+	if err := session.CommitSync(); err != nil {
 		return fmt.Errorf("commit force-remove batch: %w", err)
 	}
 
@@ -607,6 +645,67 @@ func (m *Membership) ReconcileAgainstConfState(cs *raftpb.ConfState) error {
 
 		if err := m.Unregister(nodeID); err != nil {
 			return fmt.Errorf("reconciling stale peer %d: %w", nodeID, err)
+		}
+	}
+
+	return nil
+}
+
+// DropRemovedPeersAbsentFrom deletes the Pebble peer rows of removed nodes
+// that cs does not contain. NewNode calls it after WAL replay and before
+// Rehydrate: replay can rewrite the row of a force-removed node through FSM
+// apply, for example a refresh that committed after the removal, and
+// Rehydrate would otherwise load it into the cache and transport.
+// replayedAdditions holds the nodes an AddNode or AddLearnerNode of the
+// replayed entries registered.
+//
+// A row absent from cs is dropped when its exact (nodeID, instanceID)
+// identity has a removal tombstone, or when its node has a tombstone for
+// another identity and no replayed entry added it. The second case is a late
+// refresh that changed the instance ID: the tombstone names the identity at
+// removal time, the refresh rewrote the row with its new one.
+//
+// Other rows are kept. A crash after the WAL commit was durable but before the
+// new ConfState was persisted lets replay write a committed addition that cs
+// does not contain yet, even for a node removed earlier under another
+// identity; that row is not stale. Replay does not apply that addition to
+// Raft, so recovering its ConfState is outside this cleanup.
+func (m *Membership) DropRemovedPeersAbsentFrom(cs *raftpb.ConfState, replayedAdditions map[uint64]struct{}) error {
+	stored, err := m.store.LoadAll()
+	if err != nil {
+		return fmt.Errorf("loading peers from pebble: %w", err)
+	}
+
+	stale := make([]uint64, 0)
+	for nodeID, row := range stored {
+		if confStateContains(cs, nodeID) || nodeID == m.selfNodeID {
+			continue
+		}
+		removed, err := m.store.IsRemoved(nodeID, row.InstanceID)
+		if err != nil {
+			return fmt.Errorf("checking removal of peer %d: %w", nodeID, err)
+		}
+		if !removed {
+			if _, added := replayedAdditions[nodeID]; !added {
+				removed, err = m.store.AnyRemovedForNodeID(nodeID)
+				if err != nil {
+					return fmt.Errorf("checking removal of node %d: %w", nodeID, err)
+				}
+			}
+		}
+		if removed {
+			stale = append(stale, nodeID)
+		}
+	}
+	slices.Sort(stale)
+
+	for _, nodeID := range stale {
+		m.logger.WithFields(map[string]any{
+			"peer_id": nodeID,
+		}).Infof("Dropping replayed peer row of a removed member")
+
+		if err := m.Unregister(nodeID); err != nil {
+			return fmt.Errorf("dropping removed peer %d: %w", nodeID, err)
 		}
 	}
 

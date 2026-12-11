@@ -15,6 +15,7 @@ import (
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/accounttypes"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/audit"
 	authcmd "github.com/formancehq/ledger/v3/cmd/ledgerctl/auth"
+	"github.com/formancehq/ledger/v3/cmd/ledgerctl/backup"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cluster"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/events"
@@ -115,7 +116,7 @@ func newRootCommand() *cobra.Command {
 	rootCmd.PersistentFlags().String("signing-key-id", "", "Key ID for request signatures (default: \"default\") (env: LEDGERCTL_SIGNING_KEY_ID)")
 
 	// Add persistent flag for response signature verification.
-	rootCmd.PersistentFlags().String("response-verify-key", "", "Path to Ed25519 seed file for verifying server response signatures (env: LEDGERCTL_RESPONSE_VERIFY_KEY)")
+	rootCmd.PersistentFlags().String("response-verify-key", "", "Path to Ed25519 public key file for verifying server response signatures (env: LEDGERCTL_RESPONSE_VERIFY_KEY)")
 
 	// Add persistent flag for read consistency level.
 	rootCmd.PersistentFlags().String("consistency", "", "Read consistency level: stale or linearizable (default) (env: LEDGERCTL_CONSISTENCY)")
@@ -147,6 +148,7 @@ func newRootCommand() *cobra.Command {
 	rootCmd.AddCommand(transactions.NewCommand())
 	rootCmd.AddCommand(store.NewCommand())
 	rootCmd.AddCommand(cluster.NewCommand())
+	rootCmd.AddCommand(backup.NewCommand())
 	rootCmd.AddCommand(audit.NewCommand())
 	rootCmd.AddCommand(logs.NewCommand())
 	rootCmd.AddCommand(signing.NewCommand())

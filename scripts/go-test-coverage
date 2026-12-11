@@ -52,6 +52,9 @@ if [[ ${1:-} == "--exec" ]]; then
             fi
         done <<< "$fragments"
     fi
+    if [[ -n ${GO_TEST_GINKGO_PROCESSES:-} ]]; then
+        exec python3 "$(dirname "${BASH_SOURCE[0]}")/ginkgo-coverage-exec.py" "$@"
+    fi
     exec "$@"
 fi
 

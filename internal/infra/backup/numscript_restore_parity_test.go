@@ -114,7 +114,10 @@ func newScriptedNode(t *testing.T, store *dal.Store) *scriptedNode {
 		admission: admission.NewAdmission(store, logger,
 			&applyingProposer{t: t, machine: machine, store: store, tracker: tracker}, &membership.Coordinator{},
 			builder, meters, writeGate, keyStore, sharedState, attrs,
-			numscript.NewNumscriptCache(0), func(context.Context) error { return nil }),
+			numscript.NewNumscriptCache(0), func(context.Context) error { return nil },
+			func() (commonpb.ClusterPolicyReader, error) {
+				return machine.CommittedClusterPolicy(), nil
+			}),
 	}
 }
 
@@ -379,7 +382,6 @@ set_tx_meta("route", "inline")`, map[string]string{"amt": "USD/2 300"}, nil))
 	manifest, err := ReadManifest(ctx, storage, ManifestKey(bucketID))
 	require.NoError(t, err)
 	require.NotNil(t, manifest.Checkpoint)
-	require.Empty(t, manifest.Exports)
 
 	// The restored cluster reads the second complete checkpoint.
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)

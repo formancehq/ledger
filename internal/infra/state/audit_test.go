@@ -14,9 +14,46 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+// An old leader can carry an opaque selector into Raft without declaring the
+// new capability. Every voter must retain the released audit preimage for it.
+func TestApplyUnmarkedSignedEnvelopeKeepsLegacyAuditHash(t *testing.T) {
+	t.Parallel()
+	machine, store, _ := newTestMachine(t)
+	proposal := makeProposal(1, createLedgerOrder("legacy-selector"))
+	proposal.Signature = &signaturepb.SignedApplyBatch{
+		KeyId: "key", Signature: []byte("signature"), Payload: []byte("batch"), Algorithm: signaturepb.Algorithm(1),
+	}
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, proposal))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.True(t, result.Results[0].AuditEntryWritten)
+	handle, err := store.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
+	entry, err := query.ReadAuditEntry(t.Context(), handle, 1)
+	require.NoError(t, err)
+	require.Empty(t, entry.GetRequiredCapabilities())
+	require.Equal(t, signaturepb.Algorithm(1), entry.GetSignature().GetAlgorithm())
+	header, err := BuildHashedHeaderPayload(entry)
+	require.NoError(t, err)
+	require.Equal(t, goldenBuildHeader(entry), header)
+	items, err := query.ReadAuditItems(t.Context(), handle, 1)
+	require.NoError(t, err)
+	payloads := [][]byte{goldenBuildHeader(entry)}
+	for _, item := range items {
+		payloads = append(payloads, BuildPerItemPayload(item))
+	}
+	generator := processing.NewHashGenerator(commonpb.HashAlgorithm(entry.GetHashVersion()), machine.State.AuditKey)
+	_, expectedHash := generator.Compute(nil, nil, payloads)
+	require.Equal(t, expectedHash, entry.GetHash())
+	recovered := recoverMachineOnStore(t, store)
+	require.Equal(t, expectedHash, recovered.State.LastAuditHash)
+}
 
 func TestApplyProposalPersistsRequiredCapabilities(t *testing.T) {
 	t.Parallel()

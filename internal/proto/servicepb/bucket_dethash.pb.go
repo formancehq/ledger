@@ -269,6 +269,11 @@ func (m *ApplyRequest) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, er
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.ResponseSignatureAlgorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ResponseSignatureAlgorithm))
+		i--
+		dAtA[i] = 0x28
+	}
 	if m.SkipResponse {
 		i--
 		if m.SkipResponse {

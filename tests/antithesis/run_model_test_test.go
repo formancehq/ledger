@@ -1,3 +1,5 @@
+//go:build antithesis
+
 package antithesis_test
 
 import (
@@ -59,6 +61,8 @@ func TestRunModelTestRequiresVerifiedOutcome(t *testing.T) {
 }
 
 func TestRunModelTestDriverExitDuringRestart(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, scenario, want string
 		pass                 bool
@@ -68,6 +72,8 @@ func TestRunModelTestDriverExitDuringRestart(t *testing.T) {
 		{"late unsuccessful exit", "restart-failed", "DRIVER EXIT FAILED", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			output, _, err, fixtureErr := runModelTestFixture(t, tc.scenario)
 			require.NoError(t, fixtureErr, output)
 			require.Contains(t, output, "cycle 1: recovered")

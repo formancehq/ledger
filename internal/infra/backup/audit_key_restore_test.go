@@ -102,7 +102,6 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 	require.Equal(t, uint64(2), second.LastAuditSequence)
 	manifest, err := ReadManifest(ctx, storage, ManifestKey("cluster-a"))
 	require.NoError(t, err)
-	require.Empty(t, manifest.Exports)
 
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
 	for seq := uint64(1); seq <= 2; seq++ {
@@ -119,9 +118,10 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 		}
 	}
 	require.NoError(t, attributes.PrepareForBackup(restored))
-	config := &commonpb.PersistedConfig{NodeId: 1, ClusterId: "cluster-b", StorageSchemaVersion: 2}
+	config := &commonpb.PersistedConfig{NodeId: 1, ClusterId: "cluster-b", StorageSchemaVersion: dal.CurrentStorageSchemaVersion}
 	batch := restored.OpenWriteSession()
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, config))
+	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{}))
 	require.NoError(t, batch.Commit())
 	keyB, err := query.ReadAuditKey(restored)
 	require.NoError(t, err)

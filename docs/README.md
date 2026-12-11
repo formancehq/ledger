@@ -13,6 +13,12 @@ Documentation has different roles. For engineering work, do not treat every dire
 
 AI agents should start from [`AGENTS.md`](../AGENTS.md) and use [`technical/agent-context.md`](./technical/agent-context.md) to load only task-relevant documentation.
 
+## Keeping docs current
+
+Use the [documentation maintenance guide](technical/contributing/documentation.md)
+to choose the source to update, check for broken links, or repair existing drift
+without waiting for a code change.
+
 ## Documentation
 
 ### [Operations Guide](./ops/)
@@ -38,7 +44,8 @@ Experimental ideas, advanced concepts, and future design proposals. These docume
 |-------|------|
 | Agent context routing | [technical/agent-context.md](./technical/agent-context.md) |
 | CLI reference | [ops/cli.md](./ops/cli.md) |
-| Deployment guide | [ops/deployment-profiles.md](./ops/deployment-profiles.md) |
+| Deploy Ledger | [ops/deployment.md](./ops/deployment.md) |
+| Size a deployment | [ops/deployment-profiles.md](./ops/deployment-profiles.md) |
 | Architecture overview | [technical/architecture/overview.md](./technical/architecture/overview.md) |
 | API comparison (v2 parity) | [technical/contributing/api-comparison.md](./technical/contributing/api-comparison.md) |
 | Query filtering (QueryFilter) | [technical/architecture/subsystems/read-path/query-filter.md](./technical/architecture/subsystems/read-path/query-filter.md) |

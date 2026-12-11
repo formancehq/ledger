@@ -212,6 +212,38 @@ the shell pipeline preserves failures while saving diagnostics under
 
 **Framework**: Ginkgo/Gomega
 
+For the local light Cluster suite, run:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-cluster-local
+```
+
+This recipe compiles once with `-race -tags e2e` and runs Ginkgo in two
+processes. Each `Ordered` group stays sequential within one process, with its
+own fixtures. Ordinary Go tests in the Cluster package run once afterwards,
+including when Ginkgo fails. Either phase failing makes the recipe fail.
+There are no automatic retries.
+
+To use one process or reproduce a seed, pass the process count and seed:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-cluster-local 1 42
+```
+
+The recipe prints its unique artifact directory under
+`build/e2e-cluster-local-*` and retains the Ginkgo JSON report there. It uses
+the default Nix shell, which provides the pinned Ginkgo CLI. It does not run
+Business tests or the optional-feature and coverage combinations used by CI.
+Use `just test-e2e`, `just test-e2e-full` or `just test-e2e-coverage` for those
+selections. Use fewer processes if local CPU or memory pressure causes timing
+failures, and keep the original failure report when investigating a flake.
+
+`just test-e2e-local` adds the complete light Business suite before Cluster.
+`agent-check-pr` uses this combined recipe when its diff selects E2E checks.
+Business failures remain fatal and do not prevent Cluster from running.
+Cluster executes afresh on each invocation, with compiled objects shared
+through the managed Go cache. Business keeps the Go test result cache.
+
 **Example**:
 ```go
 //go:build e2e
@@ -778,6 +810,25 @@ Eventually(func(g Gomega) bool {
 }).Within(10 * time.Second).WithPolling(500 * time.Millisecond).Should(BeTrue())
 ```
 
+### Keep fatal assertions off the enclosing test during polling
+
+Testify runs `Eventually` and `EventuallyWithT` callbacks in a separate
+goroutine. An assertion such as `require.NoError(t, err)` calls `t.FailNow`
+on failure, which must run in the test goroutine. Return a boolean from
+`Eventually` and make fatal assertions after polling, or use
+`assert.NoError(collect, err)` in `EventuallyWithT` to record the failed
+attempt and preserve its diagnostic.
+
+`just lint` and `just pre-commit` check inline Testify polling callbacks in
+Git-visible `_test.go` paths that resolve to regular files, including in nested
+modules and behind build tags. The check flags package-qualified `require`
+calls that pass a test variable captured from outside the callback. It
+accepts the callback's own `CollectT` and
+assertions on the same test inside an inline cleanup registered on a
+parameter declared as `*testing.T`, `*testing.B`, or `*testing.F`. It does not follow
+named callbacks, helper calls, assertion methods, or aliases assigned within
+the callback. The pinned `testifylint` does not check these polling callbacks.
+
 ### Use `testing/synctest` for time-dependent unit tests
 
 In-process unit tests should not depend on the wall clock. A test that waits
@@ -847,6 +898,22 @@ Follow these rules:
 For examples, see `internal/infra/node/node_shutdown_test.go`,
 `internal/bootstrap/node_hook_test.go`, and
 `internal/application/events/manager_startup_retry_test.go`.
+
+### Keep subprocess-starting tests sequential in WAL binaries
+
+A child forked by `os/exec` shares the test binary's open file descriptions
+until it execs, so for that window it also holds the etcd WAL segment locks
+(`flock` on macOS, OFD locks on Linux). A concurrent test that closes a WAL and
+reopens it then fails with `fileutil: file already locked`. Pebble's store lock
+is a per-process `fcntl` lock that a child does not inherit. Go runs all
+sequential top-level tests before it resumes the parallel ones, so in a test
+binary that opens WALs, a test that starts a subprocess must not call
+`t.Parallel()` at top level. Its subtests may still be parallel.
+`scripts/check-repo-invariants` enforces this in every binary whose `TestMain`
+calls `waltest.UseSmallSegments()`; see
+[repository invariant gates](../architecture/repository-invariant-gates.md).
+Production WAL opens stay fail-fast: the server never forks, so a lock
+conflict there means another process holds the WAL.
 
 ### Defensive Checks
 
@@ -988,10 +1055,12 @@ quorum during the mixed-version window. The test does not write during mixed
 Ledger versions or test maintenance-mode rejection.
 The workflow saves the evidence under `build/upgrade-operator/` and uploads it
 even on failure. A Docker daemon and access to the published GHCR image are
-required. The separate `rc3-to-rc4` and `rc4-to-rc5` transitions exercise the
-mandatory stopped boundaries after each source RC is published. They check
-drain, absence of all old Pods before target Pod creation, retained PVCs, target-voter
-replay and post-upgrade audit. See [Server Binary Upgrades](../../ops/upgrades.md#operator-managed-rc2-to-rc3-rolling-validation)
+required. The separate `rc3-to-rc4`, `rc4-to-rc5`, and `rc5-to-rc6` transitions
+exercise mandatory stopped boundaries after each source RC is published. They
+check drain, absence of all old Pods before target Pod creation, retained PVCs,
+target-voter replay and post-upgrade audit. The `rc6-to-rc7` transition instead
+tests refusal of an in-place image update and a fresh-storage cutover from a
+populated RC.6 source. See [Server Binary Upgrades](../../ops/upgrades.md#operator-managed-rc2-to-rc3-rolling-validation)
 for the detailed coverage and limits.
 
 ```bash
@@ -1058,13 +1127,15 @@ export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock
 
 ### Operator Integration Tests
 
-The default Nix shell provides `setup-envtest`, and its shell hook exports
-`KUBEBUILDER_ASSETS`. The lean `ci` shell does not include envtest. The
-`Tests-Operator` CI job uses the dedicated `operator-tests` shell for both the
-fast admission subset and the complete integration suite. Both recipes select
-Kubernetes 1.32.x assets explicitly, downloading the etcd and kube-apiserver
-binaries on first use. See the [suite description](#operator-api-server-regressions)
-above:
+The default Nix shell provides `setup-envtest`, while `KUBEBUILDER_ASSETS` is
+resolved on demand rather than in the default shell hook so shell startup stays
+fast. For direct `go test -tags integration` runs outside the Just recipes,
+export `KUBEBUILDER_ASSETS=$(setup-envtest use 1.32.x -p path)` first. The lean
+`ci` shell does not include envtest. The `Tests-Operator` CI job uses the
+dedicated `operator-tests` shell for both the fast admission subset and the
+complete integration suite. Both recipes select Kubernetes 1.32.x assets
+explicitly, downloading the etcd and kube-apiserver binaries on first use. See
+the [suite description](#operator-api-server-regressions) above:
 
 ```bash
 nix develop .#operator-tests --command just operator-test-admission
@@ -1103,6 +1174,25 @@ profile grew past 1 GB. The script makes each binary write binary counters to
 block. A `go test -exec` wrapper also copies the meta-data that cmd/go provides
 for tested packages no test binary imports. Those packages still count as
 uncovered, exactly as they did with `-coverprofile`.
+
+The Cluster CI job uses four Ginkgo worker processes on its four-vCPU runner:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop .#ci --command just test-e2e-cluster-coverage 4
+```
+
+This recipe retains the full E2E tag set, race instrumentation and the existing
+coverage/outcome recorder. `go test` compiles the instrumented binary and
+prepares its coverage metadata. Its execution wrapper runs Ginkgo containers
+across the workers, preserving Ordered groups, then runs the ordinary Go tests
+once. Each process writes counters to the same coverage directory; the normal
+`covdata` merge includes all workers and the ordinary tests. The merged Ginkgo
+report still supplies individual spec outcomes and diagnostic retries. A retry
+uses separate counters and never changes the original failing status.
+
+`just test-e2e-coverage ./tests/e2e/cluster e2e-cluster.out` retains the previous
+serial execution for comparisons. Business CI remains serial. Full-tag runs
+still need Docker and the optional services/credentials described above.
 
 ### Coverage Goals
 
@@ -1317,7 +1407,8 @@ again and compare all recorded suites across attempts. A skipped or missing
 test outcome does not count as a pass.
 
 The **Default** workflow records the unit, internal, store, PostgreSQL mirror,
-Antithesis, Operator, E2E, and scenario Go suites. Go tests run by `Dirty` during
+Antithesis assertions, Antithesis unit (`-tags antithesis`), scripts (`scripts/`
+module), Operator, E2E, and scenario Go suites. Go tests run by `Dirty` during
 `just pre-commit` are outside this scope. Recorded suites export outcomes
 without test logs in `go-test-results-<job>-attempt-<n>` artifacts, which expire
 after seven days. The recorder disables Go's test result cache so a pass comes

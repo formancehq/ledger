@@ -51,7 +51,7 @@ func mockOIDCServer(publicKey *rsa.PublicKey) *httptest.Server {
 
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(jwks)
+		writeJSONBody(w, jwks)
 	})
 
 	server := httptest.NewServer(mux)
@@ -64,7 +64,7 @@ func mockOIDCServer(publicKey *rsa.PublicKey) *httptest.Server {
 
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(discovery)
+		writeJSONBody(w, discovery)
 	})
 
 	return server

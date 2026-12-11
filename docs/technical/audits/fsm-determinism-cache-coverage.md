@@ -101,6 +101,12 @@ Idempotency coverage uses its documented dedicated channel rather than an
 attribute slot. Non-cache committed state can have another scoped contract; do
 not force it into this matrix, but verify that its access remains deterministic.
 
+Incarnation validation derives the affected accounts from the staged write
+set after transient-volume validation. An empty set of incarnation
+declarations must still reject a proposal with account writes when those
+writes require incarnation coverage. Compare this case with a fully covered
+proposal and verify that rejection leaves no business effects or audit entry.
+
 ### Declarations derived from a read, not from the request
 
 Step 1 is correct by construction only when the producer declares keys it can
@@ -119,15 +125,17 @@ observation into the proposal, the handler re-derives it from a key it is
 reads — not that the gate catches it afterwards. Reaching the gate for this cause
 is itself the finding, because the gate's documented meaning is an admission bug.
 
-The ordering half of that chain holds only where the observation keys on a
-dependency the plan declares unconditionally, as a revert's target state does.
-Numscript is the documented exception and is not a finding on its own: its
-re-resolution can derive an account from changed metadata and perform the gated
-read before the inputs hash is compared, so that miss is deliberately left fatal
-— see [preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
-What *is* a finding is widening that exception, softening it into a retryable
-outcome, or introducing a new read-derived declaration that carries neither the
-binding nor the ordering.
+The ordering half of that chain holds for a revert's always-declared target
+and for Numscript's chained eight-byte XXH3-128 checkpoints of distinct
+typed inputs. ADR 0005 records the accepted collision tradeoff. Admission
+stores a new checkpoint only when a query batch discovers a key; apply compares
+new checkpoints and checks repeated values before re-resolution can follow
+changed metadata to an undeclared key. A shifted value must be retryable; a
+matching checkpoint prefix followed by an undeclared read must remain fatal. Older
+committed orders retain their aggregate-hash behavior on replay. Exercise both
+paths, repeated and batched reads, and a
+successful second admission; see
+[preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
 
 The comparison also sits behind, not in front of, the handler's existing checks
 on the same dependency. A revert whose target is unknown, already reverted, or

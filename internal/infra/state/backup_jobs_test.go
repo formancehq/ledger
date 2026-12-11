@@ -36,6 +36,36 @@ func destB() *raftcmdpb.BackupDestination {
 	}
 }
 
+func TestBackupJobTypedCredentialsAreClonedAndActiveOnly(t *testing.T) {
+	t.Parallel()
+	for _, terminal := range []string{"complete", "fail"} {
+		t.Run(terminal, func(t *testing.T) {
+			t.Parallel()
+			jobs := NewBackupJobsState()
+			credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
+				Azure: &raftcmdpb.AzureBackupCredentials{AccountKey: "synthetic-key"},
+			}}
+			dst := &raftcmdpb.BackupDestination{BucketId: "ledger-a", Target: &raftcmdpb.BackupDestination_Azure{
+				Azure: &raftcmdpb.AzureBackupTarget{AccountName: "account", Container: "container"},
+			}}
+			job, _, err := jobs.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+				JobId: 42, Destination: dst, ExecutorNodeId: 2, Credentials: credentials,
+			})
+			require.NoError(t, err)
+			credentials.GetAzure().AccountKey = "changed-after-apply"
+			require.Equal(t, "synthetic-key", job.GetCredentials().GetAzure().GetAccountKey())
+			if terminal == "complete" {
+				job, err = jobs.Complete(nil, 101, &raftcmdpb.BackupOrderComplete{JobId: 42}, 0)
+			} else {
+				job, err = jobs.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42}, 0)
+			}
+			require.NoError(t, err)
+			require.Nil(t, job.GetCredentials())
+			require.Nil(t, jobs.ActiveByDestination(dst))
+		})
+	}
+}
+
 func TestCanonicalDestinationKey_Determinism(t *testing.T) {
 	t.Parallel()
 
@@ -177,6 +207,18 @@ func TestStart_ClonesDestination(t *testing.T) {
 	require.NotNil(t, stored, "the original destination must still be addressable")
 	require.NotEqual(t, "tampered", stored.GetDestination().GetBucketId())
 	require.NotEqual(t, "tampered", stored.GetDestination().GetS3().GetBucket())
+}
+
+func TestStart_RetainsRemoteExecutionMode(t *testing.T) {
+	t.Parallel()
+	jobs := NewBackupJobsState()
+	remote, ok, err := jobs.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+		JobId: 42, Destination: destA(), ExecutorNodeId: 7, RemoteExecution: true,
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.True(t, remote.GetRemoteExecution())
+	require.True(t, jobs.ActiveByDestination(destA()).GetRemoteExecution())
 }
 
 // TestCanonicalDestinationKey_AzureEndpointForms guards against the
@@ -321,23 +363,15 @@ func TestBackupJobsState_DifferentDestinationsRunInParallel(t *testing.T) {
 	require.Len(t, snap, 2)
 }
 
-func TestBackupJobsState_FullAndIncrementalShareDestinationSlot(t *testing.T) {
+func TestBackupJobsState_RejectsIncrementalKind(t *testing.T) {
 	t.Parallel()
-
-	// A full and an incremental backup pointing at the same destination
-	// still contend on the same slot — same on-S3 manifest, same lock.
 	s := NewBackupJobsState()
-
-	_, _, err := s.Start(nil, 1000, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
-		JobId: 1, Destination: destA(),
-	})
-	require.NoError(t, err)
-
 	_, ok, err := s.Start(nil, 1100, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, &raftcmdpb.BackupOrderStart{
 		JobId: 2, Destination: destA(),
 	})
-	require.ErrorIs(t, err, ErrBackupInProgress)
+	require.ErrorContains(t, err, "unsupported kind")
 	require.False(t, ok)
+	require.Empty(t, s.Snapshot())
 }
 
 func TestBackupJobsState_CompleteCarriesFinalCounters(t *testing.T) {
@@ -358,10 +392,19 @@ func TestBackupJobsState_CompleteCarriesFinalCounters(t *testing.T) {
 		LastAuditSequence: 6789,
 		FilesUploaded:     17,
 		SegmentsUploaded:  3,
-	})
+		TotalFiles:        30,
+		SstFiles:          20,
+		SstFilesUploaded:  12,
+		TotalBytes:        5000,
+		BytesUploaded:     2000,
+		SstBytes:          4000,
+		SstBytesUploaded:  1500,
+	}, 0)
 	require.NoError(t, err)
 	require.Equal(t, uint64(17), completed.GetFilesUploaded())
 	require.Equal(t, uint64(3), completed.GetSegmentsUploaded())
+	require.Equal(t, uint64(12), completed.GetSstFilesUploaded())
+	require.Equal(t, int64(1500), completed.GetSstBytesUploaded())
 }
 
 func TestBackupJobsState_CompleteFreesDestinationSlot(t *testing.T) {
@@ -377,7 +420,7 @@ func TestBackupJobsState_CompleteFreesDestinationSlot(t *testing.T) {
 		JobId:             42,
 		LastLogSequence:   12345,
 		LastAuditSequence: 6789,
-	})
+	}, 0)
 	require.NoError(t, err)
 	require.Equal(t, raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_COMPLETE, completed.GetStatus())
 	require.Equal(t, uint64(2000), completed.GetCompletedAtAppliedIndex())
@@ -389,6 +432,90 @@ func TestBackupJobsState_CompleteFreesDestinationSlot(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, ok, "destination slot must be free after Complete")
+}
+
+func TestBackupJobsState_PublicationIntentPersistsAndFencesFailure(t *testing.T) {
+	t.Parallel()
+	store := newTempDalStore(t)
+	s := NewBackupJobsState()
+	batch := store.OpenWriteSession()
+	_, _, err := s.Start(batch, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
+	require.NoError(t, err)
+	intent := &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "a/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "incarnation"}
+	require.NoError(t, s.PublishIntent(batch, intent))
+	require.NoError(t, batch.Commit())
+
+	s.Reset()
+	reader, err := store.NewDirectReadHandle()
+	require.NoError(t, err)
+	require.NoError(t, s.RestoreFromStore(reader))
+	require.NoError(t, reader.Close())
+	require.Equal(t, intent.GetStoreIncarnation(), s.ActiveByDestination(destA()).GetPublicationIntent().GetStoreIncarnation())
+
+	_, err = s.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42, Message: "orphan"}, 0)
+	require.ErrorIs(t, err, ErrBackupPublicationMustBeFenced)
+	require.NotNil(t, s.ActiveByDestination(destA()))
+	batch = store.OpenWriteSession()
+	_, err = s.Complete(batch, 102, &raftcmdpb.BackupOrderComplete{JobId: 42, ManifestVersion: "etag-1"}, 0)
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+	s.Reset()
+	reader, err = store.NewDirectReadHandle()
+	require.NoError(t, err)
+	historyBytes, closer, err := reader.Get(backupJobHistoryKey(102, CanonicalDestinationKey(destA())))
+	require.NoError(t, err)
+	var history raftcmdpb.BackupJob
+	require.NoError(t, history.UnmarshalVT(historyBytes))
+	require.NoError(t, closer.Close())
+	require.Nil(t, history.GetPublicationIntent(), "terminal history must not duplicate every SST hash")
+	require.NoError(t, s.RestoreFromStore(reader))
+	require.NoError(t, reader.Close())
+	require.Equal(t, uint64(7), s.PublishedByDestination(destA()).GetExecutorNodeId())
+	require.Equal(t, "etag-1", s.PublishedByDestination(destA()).GetManifestVersion())
+	require.Equal(t, "incarnation", s.PublishedByDestination(destA()).GetStoreIncarnation())
+}
+
+func TestBackupJobsState_PublishedReferenceStaysBounded(t *testing.T) {
+	t.Parallel()
+	s := NewBackupJobsState()
+	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
+	require.NoError(t, err)
+	intent := &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "a/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 70 << 20, StoreIncarnation: "incarnation"}
+	require.NoError(t, s.PublishIntent(nil, intent))
+	_, err = s.Complete(nil, 101, &raftcmdpb.BackupOrderComplete{JobId: 42, ManifestVersion: "etag-1"}, 0)
+	require.NoError(t, err)
+	record := s.PublishedByDestination(destA())
+	require.Equal(t, intent.GetPreparedManifestKey(), record.GetPreparedManifestKey())
+	require.Equal(t, intent.GetPreparedManifestSha256(), record.GetPreparedManifestSha256())
+	require.Equal(t, intent.GetPreparedManifestSize(), record.GetPreparedManifestSize())
+}
+
+func TestBackupJobsState_FencedFailureUpdatesDestinationWithoutNodeHashInventory(t *testing.T) {
+	t.Parallel()
+	s := NewBackupJobsState()
+	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
+	require.NoError(t, err)
+	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "a/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}))
+	fail := &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestVersion: "etag-fence"}
+	_, err = s.Fail(nil, 101, fail, 0)
+	require.NoError(t, err)
+	require.Nil(t, s.ActiveByDestination(destA()))
+	require.Zero(t, s.PublishedByDestination(destA()).GetExecutorNodeId())
+	require.Empty(t, s.PublishedByDestination(destA()).GetStoreIncarnation(), "a fenced checkpoint cannot seed hash reuse")
+	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
+}
+
+func TestBackupJobsState_FencedFailureWithoutManifestRequiresBootstrap(t *testing.T) {
+	t.Parallel()
+	s := NewBackupJobsState()
+	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
+	require.NoError(t, err)
+	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "a/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}))
+	_, err = s.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestVersion: "etag-fence"}, 0)
+	require.NoError(t, err)
+	require.Nil(t, s.ActiveByDestination(destA()))
+	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
+	require.Empty(t, s.PublishedByDestination(destA()).GetPreparedManifestKey(), "next backup reloads the fenced manifest from object storage")
 }
 
 func TestBackupJobsState_FailFreesDestinationSlot(t *testing.T) {
@@ -403,7 +530,7 @@ func TestBackupJobsState_FailFreesDestinationSlot(t *testing.T) {
 	failed, err := s.Fail(nil, 2000, &raftcmdpb.BackupOrderFail{
 		JobId:   42,
 		Message: "s3 upload timed out",
-	})
+	}, 0)
 	require.NoError(t, err)
 	require.Equal(t, raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_FAILED, failed.GetStatus())
 	require.Equal(t, "s3 upload timed out", failed.GetFailureMessage())
@@ -428,7 +555,7 @@ func TestBackupJobsState_RestoreFromStore(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, _, err = s.Start(batch, 110, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, &raftcmdpb.BackupOrderStart{
+	_, _, err = s.Start(batch, 110, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
 		JobId: 2, Destination: destB(), ExecutorNodeId: 7,
 	})
 	require.NoError(t, err)
@@ -457,7 +584,7 @@ func TestBackupJobsState_RestoreFromStore(t *testing.T) {
 	rB := s.ActiveByDestination(destB())
 	require.NotNil(t, rB)
 	require.Equal(t, uint64(2), rB.GetJobId())
-	require.Equal(t, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, rB.GetKind())
+	require.Equal(t, raftcmdpb.BackupKind_BACKUP_KIND_FULL, rB.GetKind())
 }
 
 func TestBackupJobsState_RestoreSkipsCompletedJobs(t *testing.T) {
@@ -476,7 +603,7 @@ func TestBackupJobsState_RestoreSkipsCompletedJobs(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = s.Complete(batch, 200, &raftcmdpb.BackupOrderComplete{JobId: 1})
+	_, err = s.Complete(batch, 200, &raftcmdpb.BackupOrderComplete{JobId: 1}, 0)
 	require.NoError(t, err)
 
 	require.NoError(t, batch.Commit())
@@ -492,9 +619,7 @@ func TestBackupJobsState_RestoreSkipsCompletedJobs(t *testing.T) {
 }
 
 // TestBackupJobsState_HistoryKeyTieBreaker guards against two terminal
-// jobs sharing a CompletedAtAppliedIndex (a single proposal can carry
-// both a BackupOrder and an IncrementalBackupOrder, so the FSM may
-// terminate two jobs under the same applied index). The destination
+// jobs sharing a CompletedAtAppliedIndex. The destination
 // key suffix on the history key keeps both rows distinct in Pebble.
 func TestBackupJobsState_HistoryKeyTieBreaker(t *testing.T) {
 	t.Parallel()
@@ -510,16 +635,15 @@ func TestBackupJobsState_HistoryKeyTieBreaker(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, _, err = s.Start(batch, 110, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, &raftcmdpb.BackupOrderStart{
+	_, _, err = s.Start(batch, 110, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
 		JobId: 2, Destination: destB(),
 	})
 	require.NoError(t, err)
 
-	// Both jobs Complete under the same raftIndex — the proto-level
-	// shape that motivates the tie-breaker.
-	_, err = s.Complete(batch, 300, &raftcmdpb.BackupOrderComplete{JobId: 1})
+	// Both jobs Complete under the same raftIndex to exercise the tie-breaker.
+	_, err = s.Complete(batch, 300, &raftcmdpb.BackupOrderComplete{JobId: 1}, 0)
 	require.NoError(t, err)
-	_, err = s.Complete(batch, 300, &raftcmdpb.BackupOrderComplete{JobId: 2})
+	_, err = s.Complete(batch, 300, &raftcmdpb.BackupOrderComplete{JobId: 2}, 0)
 	require.NoError(t, err)
 
 	require.NoError(t, batch.Commit())
@@ -553,4 +677,49 @@ func newTempDalStore(t *testing.T) *dal.Store {
 	t.Cleanup(func() { _ = store.Close() })
 
 	return store
+}
+
+func TestBackupHistoryLimitSurvivesRecoveryAndPolicyDecrease(t *testing.T) {
+	t.Parallel()
+	store := newTempDalStore(t)
+	jobs := NewBackupJobsState()
+	for id := uint64(1); id <= 3; id++ {
+		batch := store.OpenWriteSession()
+		_, _, err := jobs.Start(batch, id*10, raftcmdpb.BackupKind_BACKUP_KIND_FULL,
+			&raftcmdpb.BackupOrderStart{JobId: id, Destination: destA()})
+		require.NoError(t, err)
+		_, err = jobs.Fail(batch, id*10+1, &raftcmdpb.BackupOrderFail{JobId: id, Message: "executor failed"}, 2)
+		require.NoError(t, err)
+		require.NoError(t, batch.Commit())
+	}
+	reader, err := store.NewDirectReadHandle()
+	require.NoError(t, err)
+	_, closer, err := reader.Get(backupJobHistoryKey(11, CanonicalDestinationKey(destA())))
+	require.Error(t, err, "oldest history entry must be pruned")
+	if closer != nil {
+		require.NoError(t, closer.Close())
+	}
+	jobs.Reset()
+	require.NoError(t, jobs.RestoreFromStore(reader))
+	require.NoError(t, reader.Close())
+	require.Len(t, jobs.historyKeys, 2)
+
+	batch := store.OpenWriteSession()
+	require.NoError(t, jobs.PruneHistory(batch, 1))
+	require.NoError(t, batch.Commit())
+	require.Len(t, jobs.historyKeys, 1)
+	reader, err = store.NewDirectReadHandle()
+	require.NoError(t, err)
+	_, closer, err = reader.Get(backupJobHistoryKey(21, CanonicalDestinationKey(destA())))
+	require.Error(t, err, "policy decrease must remove the next-oldest entry")
+	if closer != nil {
+		require.NoError(t, closer.Close())
+	}
+	value, closer, err := reader.Get(backupJobHistoryKey(31, CanonicalDestinationKey(destA())))
+	require.NoError(t, err)
+	var latest raftcmdpb.BackupJob
+	require.NoError(t, latest.UnmarshalVT(value))
+	require.Equal(t, "executor failed", latest.GetFailureMessage())
+	require.NoError(t, closer.Close())
+	require.NoError(t, reader.Close())
 }

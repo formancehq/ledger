@@ -24,6 +24,7 @@ const (
 	ClusterService_EndDrain_FullMethodName                   = "/cluster.ClusterService/EndDrain"
 	ClusterService_GetDrainStatus_FullMethodName             = "/cluster.ClusterService/GetDrainStatus"
 	ClusterService_GetDiskUsage_FullMethodName               = "/cluster.ClusterService/GetDiskUsage"
+	ClusterService_GetDataVolumeBreakdown_FullMethodName     = "/cluster.ClusterService/GetDataVolumeBreakdown"
 	ClusterService_GetNodeTime_FullMethodName                = "/cluster.ClusterService/GetNodeTime"
 	ClusterService_TransferLeadership_FullMethodName         = "/cluster.ClusterService/TransferLeadership"
 	ClusterService_AddLearner_FullMethodName                 = "/cluster.ClusterService/AddLearner"
@@ -33,6 +34,9 @@ const (
 	ClusterService_CompactSecondary_FullMethodName           = "/cluster.ClusterService/CompactSecondary"
 	ClusterService_CreateCheckpoint_FullMethodName           = "/cluster.ClusterService/CreateCheckpoint"
 	ClusterService_Backup_FullMethodName                     = "/cluster.ClusterService/Backup"
+	ClusterService_StartBackup_FullMethodName                = "/cluster.ClusterService/StartBackup"
+	ClusterService_GetBackupStatus_FullMethodName            = "/cluster.ClusterService/GetBackupStatus"
+	ClusterService_ListBackupHistory_FullMethodName          = "/cluster.ClusterService/ListBackupHistory"
 	ClusterService_IncrementalBackup_FullMethodName          = "/cluster.ClusterService/IncrementalBackup"
 	ClusterService_ListQueryCheckpoints_FullMethodName       = "/cluster.ClusterService/ListQueryCheckpoints"
 	ClusterService_GetQueryCheckpointInfo_FullMethodName     = "/cluster.ClusterService/GetQueryCheckpointInfo"
@@ -58,6 +62,8 @@ type ClusterServiceClient interface {
 	GetDrainStatus(ctx context.Context, in *GetDrainStatusRequest, opts ...grpc.CallOption) (*DrainStatus, error)
 	// GetDiskUsage returns the disk usage of the local node
 	GetDiskUsage(ctx context.Context, in *GetDiskUsageRequest, opts ...grpc.CallOption) (*DiskUsage, error)
+	// GetDataVolumeBreakdown scans the responding node's local data directory.
+	GetDataVolumeBreakdown(ctx context.Context, in *GetDataVolumeBreakdownRequest, opts ...grpc.CallOption) (*DataVolumeBreakdown, error)
 	// GetNodeTime returns the current physical clock time of the local node
 	GetNodeTime(ctx context.Context, in *GetNodeTimeRequest, opts ...grpc.CallOption) (*NodeTime, error)
 	// TransferLeadership transfers Raft leadership to a specific node
@@ -84,6 +90,12 @@ type ClusterServiceClient interface {
 	// The caller specifies the storage destination (filesystem or S3) in the request.
 	// The request is forwarded to the leader (SST files are node-local).
 	Backup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*BackupResponse, error)
+	// StartBackup commits a backup job and returns before checkpoint preparation.
+	StartBackup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*StartBackupResponse, error)
+	// GetBackupStatus reads a running job or its retained terminal result.
+	GetBackupStatus(ctx context.Context, in *GetBackupStatusRequest, opts ...grpc.CallOption) (*GetBackupStatusResponse, error)
+	// ListBackupHistory reads terminal jobs retained in cluster technical state.
+	ListBackupHistory(ctx context.Context, in *ListBackupHistoryRequest, opts ...grpc.CallOption) (*ListBackupHistoryResponse, error)
 	// IncrementalBackup exports new log and audit entries since the last export.
 	// Can run on any node (log/audit sequences are identical across replicas).
 	IncrementalBackup(ctx context.Context, in *IncrementalBackupRequest, opts ...grpc.CallOption) (*IncrementalBackupResponse, error)
@@ -150,6 +162,16 @@ func (c *clusterServiceClient) GetDiskUsage(ctx context.Context, in *GetDiskUsag
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DiskUsage)
 	err := c.cc.Invoke(ctx, ClusterService_GetDiskUsage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clusterServiceClient) GetDataVolumeBreakdown(ctx context.Context, in *GetDataVolumeBreakdownRequest, opts ...grpc.CallOption) (*DataVolumeBreakdown, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DataVolumeBreakdown)
+	err := c.cc.Invoke(ctx, ClusterService_GetDataVolumeBreakdown_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +268,36 @@ func (c *clusterServiceClient) Backup(ctx context.Context, in *BackupRequest, op
 	return out, nil
 }
 
+func (c *clusterServiceClient) StartBackup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*StartBackupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartBackupResponse)
+	err := c.cc.Invoke(ctx, ClusterService_StartBackup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clusterServiceClient) GetBackupStatus(ctx context.Context, in *GetBackupStatusRequest, opts ...grpc.CallOption) (*GetBackupStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBackupStatusResponse)
+	err := c.cc.Invoke(ctx, ClusterService_GetBackupStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clusterServiceClient) ListBackupHistory(ctx context.Context, in *ListBackupHistoryRequest, opts ...grpc.CallOption) (*ListBackupHistoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListBackupHistoryResponse)
+	err := c.cc.Invoke(ctx, ClusterService_ListBackupHistory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *clusterServiceClient) IncrementalBackup(ctx context.Context, in *IncrementalBackupRequest, opts ...grpc.CallOption) (*IncrementalBackupResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(IncrementalBackupResponse)
@@ -305,6 +357,8 @@ type ClusterServiceServer interface {
 	GetDrainStatus(context.Context, *GetDrainStatusRequest) (*DrainStatus, error)
 	// GetDiskUsage returns the disk usage of the local node
 	GetDiskUsage(context.Context, *GetDiskUsageRequest) (*DiskUsage, error)
+	// GetDataVolumeBreakdown scans the responding node's local data directory.
+	GetDataVolumeBreakdown(context.Context, *GetDataVolumeBreakdownRequest) (*DataVolumeBreakdown, error)
 	// GetNodeTime returns the current physical clock time of the local node
 	GetNodeTime(context.Context, *GetNodeTimeRequest) (*NodeTime, error)
 	// TransferLeadership transfers Raft leadership to a specific node
@@ -331,6 +385,12 @@ type ClusterServiceServer interface {
 	// The caller specifies the storage destination (filesystem or S3) in the request.
 	// The request is forwarded to the leader (SST files are node-local).
 	Backup(context.Context, *BackupRequest) (*BackupResponse, error)
+	// StartBackup commits a backup job and returns before checkpoint preparation.
+	StartBackup(context.Context, *BackupRequest) (*StartBackupResponse, error)
+	// GetBackupStatus reads a running job or its retained terminal result.
+	GetBackupStatus(context.Context, *GetBackupStatusRequest) (*GetBackupStatusResponse, error)
+	// ListBackupHistory reads terminal jobs retained in cluster technical state.
+	ListBackupHistory(context.Context, *ListBackupHistoryRequest) (*ListBackupHistoryResponse, error)
 	// IncrementalBackup exports new log and audit entries since the last export.
 	// Can run on any node (log/audit sequences are identical across replicas).
 	IncrementalBackup(context.Context, *IncrementalBackupRequest) (*IncrementalBackupResponse, error)
@@ -368,6 +428,9 @@ func (UnimplementedClusterServiceServer) GetDrainStatus(context.Context, *GetDra
 func (UnimplementedClusterServiceServer) GetDiskUsage(context.Context, *GetDiskUsageRequest) (*DiskUsage, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetDiskUsage not implemented")
 }
+func (UnimplementedClusterServiceServer) GetDataVolumeBreakdown(context.Context, *GetDataVolumeBreakdownRequest) (*DataVolumeBreakdown, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDataVolumeBreakdown not implemented")
+}
 func (UnimplementedClusterServiceServer) GetNodeTime(context.Context, *GetNodeTimeRequest) (*NodeTime, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNodeTime not implemented")
 }
@@ -394,6 +457,15 @@ func (UnimplementedClusterServiceServer) CreateCheckpoint(context.Context, *Crea
 }
 func (UnimplementedClusterServiceServer) Backup(context.Context, *BackupRequest) (*BackupResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Backup not implemented")
+}
+func (UnimplementedClusterServiceServer) StartBackup(context.Context, *BackupRequest) (*StartBackupResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartBackup not implemented")
+}
+func (UnimplementedClusterServiceServer) GetBackupStatus(context.Context, *GetBackupStatusRequest) (*GetBackupStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBackupStatus not implemented")
+}
+func (UnimplementedClusterServiceServer) ListBackupHistory(context.Context, *ListBackupHistoryRequest) (*ListBackupHistoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListBackupHistory not implemented")
 }
 func (UnimplementedClusterServiceServer) IncrementalBackup(context.Context, *IncrementalBackupRequest) (*IncrementalBackupResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method IncrementalBackup not implemented")
@@ -514,6 +586,24 @@ func _ClusterService_GetDiskUsage_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ClusterServiceServer).GetDiskUsage(ctx, req.(*GetDiskUsageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClusterService_GetDataVolumeBreakdown_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDataVolumeBreakdownRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClusterServiceServer).GetDataVolumeBreakdown(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClusterService_GetDataVolumeBreakdown_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClusterServiceServer).GetDataVolumeBreakdown(ctx, req.(*GetDataVolumeBreakdownRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -680,6 +770,60 @@ func _ClusterService_Backup_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ClusterService_StartBackup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BackupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClusterServiceServer).StartBackup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClusterService_StartBackup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClusterServiceServer).StartBackup(ctx, req.(*BackupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClusterService_GetBackupStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBackupStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClusterServiceServer).GetBackupStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClusterService_GetBackupStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClusterServiceServer).GetBackupStatus(ctx, req.(*GetBackupStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClusterService_ListBackupHistory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListBackupHistoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClusterServiceServer).ListBackupHistory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClusterService_ListBackupHistory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClusterServiceServer).ListBackupHistory(ctx, req.(*ListBackupHistoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ClusterService_IncrementalBackup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(IncrementalBackupRequest)
 	if err := dec(in); err != nil {
@@ -780,6 +924,10 @@ var ClusterService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ClusterService_GetDiskUsage_Handler,
 		},
 		{
+			MethodName: "GetDataVolumeBreakdown",
+			Handler:    _ClusterService_GetDataVolumeBreakdown_Handler,
+		},
+		{
 			MethodName: "GetNodeTime",
 			Handler:    _ClusterService_GetNodeTime_Handler,
 		},
@@ -814,6 +962,18 @@ var ClusterService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Backup",
 			Handler:    _ClusterService_Backup_Handler,
+		},
+		{
+			MethodName: "StartBackup",
+			Handler:    _ClusterService_StartBackup_Handler,
+		},
+		{
+			MethodName: "GetBackupStatus",
+			Handler:    _ClusterService_GetBackupStatus_Handler,
+		},
+		{
+			MethodName: "ListBackupHistory",
+			Handler:    _ClusterService_ListBackupHistory_Handler,
 		},
 		{
 			MethodName: "IncrementalBackup",

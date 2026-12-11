@@ -4,6 +4,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source=store.go -destination=store_generated_test.go -typed -package=processing -mock_names=Scope=MockScope
@@ -63,7 +64,7 @@ type Scope interface {
 	PutReverted(key domain.TransactionKey, reverted bool)
 
 	// Signing key operations
-	AddSigningKey(keyID string, publicKey []byte, parentKeyID string)
+	AddSigningKey(keyID string, algorithm signaturepb.Algorithm, publicKey []byte, parentKeyID string)
 	HasSigningKey(keyID string) bool
 	RemoveSigningKey(keyID string)
 	GetSigningKeyChildren(keyID string) []string

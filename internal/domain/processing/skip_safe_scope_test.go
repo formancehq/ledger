@@ -36,7 +36,7 @@ func TestSkipSafeScope_TrapsNonBufferedMutations(t *testing.T) {
 		name string
 		call func()
 	}{
-		{"AddSigningKey", func() { trap.AddSigningKey("k1", []byte("pub"), "parent") }},
+		{"AddSigningKey", func() { trap.AddSigningKey("k1", 0, []byte("pub"), "parent") }},
 		{"RemoveSigningKey", func() { trap.RemoveSigningKey("k1") }},
 		{"SetRequireSignatures", func() { trap.SetRequireSignatures(true) }},
 		{"SetMaintenanceMode", func() { trap.SetMaintenanceMode(true) }},

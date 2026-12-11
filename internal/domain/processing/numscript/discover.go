@@ -27,7 +27,7 @@ import (
 // preloaded for the FSM; writes are tracked for coverage of the metadata the
 // apply path will mutate.
 //
-// InputsHash is nil when resolution read no balance or metadata (a fully
+// Checkpoints is empty when resolution read no balance or metadata (a fully
 // static script): there are no inputs to bind, so no stale check is needed.
 //
 // Effects capture what this script WOULD do to state, evaluated against the same
@@ -45,7 +45,8 @@ type DiscoveryResult struct {
 	WriteVolumes  map[domain.VolumeKey]struct{}
 	ReadMetadata  map[domain.MetadataKey]struct{}
 	WriteMetadata map[domain.MetadataKey]struct{}
-	InputsHash    []byte
+	// Checkpoints chain sorted batches of new resolution inputs.
+	Checkpoints [][]byte
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
 	MetadataWrites   map[domain.MetadataKey]string
@@ -58,8 +59,8 @@ type DiscoveryResult struct {
 // supported, and meta() is honoured (its reads become metadata dependencies).
 //
 // The ValueSource must expose admission-time state (Pebble snapshot). Its reads
-// are recorded and hashed into DiscoveryResult.InputsHash so the FSM can detect
-// inputs that changed before apply (domain.ErrStaleInputsResolution).
+// are bound into DiscoveryResult.Checkpoints so the FSM can detect changed
+// inputs before following a dependent read (domain.ErrStaleInputsResolution).
 //
 // force mirrors the transaction's force flag: with force the resolver sees
 // unlimited balances, so bounded sources still resolve but no real balance is
@@ -82,13 +83,13 @@ func DiscoverNumscriptDependencies(
 	variablesMap := make(numscriptlib.VariablesMap, len(vars))
 	maps.Copy(variablesMap, vars)
 
-	recording := NewRecordingStore(NewStore(source, force), force)
+	checkpointing := NewCheckpointStore(NewStore(source, force), nil, force)
 
-	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, recording)
+	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, checkpointing)
 	if err != nil {
 		return nil, &DependencyResolutionError{
 			Cause:                err,
-			MutableReadAttempted: recording.MutableReadAttempted(),
+			MutableReadAttempted: checkpointing.MutableReadAttempted(),
 		}
 	}
 
@@ -107,7 +108,7 @@ func DiscoverNumscriptDependencies(
 		WriteVolumes:  make(map[domain.VolumeKey]struct{}, len(resolved.AccountsWrites)),
 		ReadMetadata:  make(map[domain.MetadataKey]struct{}, len(resolved.MetaReads)),
 		WriteMetadata: make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites)),
-		InputsHash:    recording.Hash(),
+		Checkpoints:   checkpointing.Checkpoints(),
 	}
 
 	// Ledger volumes are keyed by (ledger, account, asset, color): color IS a

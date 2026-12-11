@@ -1,12 +1,13 @@
 # API Comparison: ledger vs github.com/formancehq/ledger
 
-This document compares the POC's API with the original Formance ledger API and documents missing features.
+This document tracks API differences and migration steps from Ledger v2 to v3.
+For the current API, use the [HTTP contract](../architecture/subsystems/api/http-api.md),
+[OpenAPI](../../../openapi.yml), and the [gRPC contract](../architecture/subsystems/api/grpc-api.md).
 
-> **URL prefix.** All business endpoints in this POC are served under the
+> **URL prefix.** All v3 business endpoints are served under the
 > `/v3` prefix (e.g. `POST /v3/{ledgerName}/transactions`). Ops endpoints
 > (`/health`, `/livez`, `/readyz`, `/clusterz`, `/_info`, `/debug/pprof`) are
-> intentionally unversioned. The original ledger's `/v2` is **not** preserved
-> by this POC — there is no compatibility shim.
+> intentionally unversioned. Ledger v3 does not serve the original `/v2` API.
 
 Every `/v3` operation rejects unknown query parameter names with HTTP 400
 `INVALID_REQUEST` before execution. The removed account `prefix` and transaction
@@ -26,6 +27,25 @@ membership already changed. Success still requires local durable FSM apply;
 distinct calls keep their existing admission and cancellation semantics. This
 correction changes no route, message, field, status schema or protocol revision.
 
+The additive, node-local `ClusterService.GetDataVolumeBreakdown` RPC reports
+allocated file blocks by component and has no v2 business endpoint equivalent.
+Existing `GetDiskUsage` responses keep their filesystem-total meaning. New
+clients receive `Unimplemented` from older servers and should upgrade the
+connected member before using the command; existing clients remain compatible.
+The service revision stays at 40.
+
+The additive `ClusterService.ListBackupHistory` RPC exposes retained cluster
+backup summaries with `ledger:ReadCluster`; v2 has no corresponding endpoint.
+It does not change existing request or response fields or protocol revision 40.
+
+`ClusterService.StartBackup` acknowledges the committed Start with a job ID and
+Raft applied index; `GetBackupStatus` reads active or retained terminal state.
+They require `ledger:WriteCluster` and `ledger:ReadCluster`, respectively. The
+v2 endpoint map has no counterpart. `Backup` remains a synchronous RPC, while
+the RC.7 `ledgerctl store backup` command uses these RPCs and runs
+asynchronously by default. `--sync` polls the status RPC. This client behavior
+change keeps the service protocol revision at 40.
+
 The additive `ClusterService.BeginDrain`, `EndDrain`, and local `GetDrainStatus` RPCs support
 an operator-controlled shutdown barrier. They have no v2 business endpoint
 equivalent. `BeginDrain` and `EndDrain` require `ledger:WriteCluster` and become effective
@@ -36,12 +56,12 @@ at 40. A committed marker adds internal Raft and cluster-transient state but
 does not change audit or business data formats. See
 [controlled shutdown](../architecture/subsystems/consensus/controlled-shutdown.md).
 
-During the RC.5 to RC.6 rolling upgrade, a newly prepared revert requiring
-`RevertReversePostingOrder` receives gRPC `Unavailable` with `CAPABILITY_UNAVAILABLE` or
-HTTP 503 with the same code while an older member lacks it. Once all members
-advertise it, admission waits and re-prepares until activation commits; a
-request may reach its deadline during that wait. Callers can retry with the same
-idempotency key after activation.
+After the RC.5 to RC.6 stopped upgrade, a newly prepared revert requiring
+`RevertReversePostingOrder` waits for activation to commit. A request may reach
+its deadline during that wait; callers can retry with the same idempotency key
+after activation. Admission returns gRPC `Unavailable` with
+`CAPABILITY_UNAVAILABLE` or HTTP 503 with the same code if an older member
+lacks the capability; the required stopped upgrade prevents that mixed-version state.
 This v3 cluster capability boundary has no v2 revert endpoint equivalent.
 
 HTTP typed metadata preserves exact integer values, including signed 64-bit
@@ -120,8 +140,9 @@ complete protobuf batch derived from the URL, body and `Idempotency-Key`.
 `Formance-Signing-Key-Id` and `Formance-Signature` headers carry its key ID and
 standard-base64 Ed25519 signature; the adapter assembles the existing
 `SignedApplyBatch`. Each header is required exactly once with a nonempty value;
-the signature must decode to 64 bytes. Either header activates signed handling,
-even if empty; neither header preserves the ordinary unsigned REST body. JSON
+the signature must decode to 64 bytes for Ed25519. Either required header or
+the optional `Formance-Signature-Algorithm` header activates signed handling,
+even if empty; absence of all three preserves the ordinary unsigned REST body. JSON
 MIME parameters are accepted. The complete decoded protobuf values must match before the original signed bytes
 reach admission. Atomic bulk preserves its header key, ignored per-entry `ik`,
 request order and skippable reasons. Signed non-atomic bulk returns 400.
@@ -140,7 +161,7 @@ and invalid signatures return 403 `INVALID_SIGNATURE`, unknown or revoked signin
 keys 403 `UNKNOWN_KEY_ID`. Mandatory missing signatures on ordinary unsigned
 requests return 401 `MISSING_SIGNATURE`. These `errorCode` values are v3-only;
 JWT failures keep `UNAUTHENTICATED`/`PERMISSION_DENIED`.
-Unsupported routes return 415 for either signing header; either signing header
+Unsupported routes return 415 for any signing header; any signing header
 with a non-JSON or missing content type also returns 415. Bulk 401/403
 cannot be suppressed by `continueOnFailure`, and all processing outcomes remain available. JWT authentication/scopes remain separate.
 Forwarded signing failures use dedicated validated `ledger.signing` ErrorInfo
@@ -430,7 +451,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Get account volumes | ✅ | ✅ | Returns input/output/balance per asset |
 | Analyze accounts | ✅ | ❌ | Suggest Chart of Accounts from address patterns |
 | Aggregate volumes | ✅ | ✅ | Per-asset aggregated volumes for filtered accounts (direct RPC, no prepared query needed). Exact totals, including above 2^256 (`BigUint` on gRPC since `v3.0.0-rc.5`) |
-| Account date fields (`firstUsage`/`insertionDate`/`updatedAt`) | ❌ | ✅ | Intentionally removed — not returned, not filterable, not paginatable. Replacement: typed `datetime` account metadata + index ([details](#6--account-date-fields-first_usage-insertion_date-updated_at)) |
+| Account date fields (`firstUsage`/`insertionDate`/`updatedAt`) | ⚠️ | ✅ | `insertionDate` and `updatedAt` are returned for normal and live ephemeral accounts with an incarnation. `firstUsage`, date filters, and date ordering remain absent ([details](#6--account-date-fields-first_usage-insertion_date-updated_at)) |
 | **Logs** |
 | List logs | ✅ | ✅ | HTTP `GET /v3/{ledgerName}/logs` accepts text or structured JSON `id` filters (exact/range); the gRPC stream accepts the equivalent `QueryFilter` protobuf. `ledger == "foo"` selects one ledger when its opt-in index is ready. |
 | **Import/Export** |
@@ -455,8 +476,10 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | **Error Handling** |
 | Structured gRPC error codes | ✅ | ✅ | BusinessError with ErrorInfo details |
 | **Security** |
-| Request signing (Ed25519) | ✅ | ❌ | Envelope pattern with signed_payload |
-| Dynamic key management | ✅ | ❌ | Register/revoke/list keys via gRPC API (bootstrap: first key unsigned) |
+| Request signing (Ed25519) | ✅ | ❌ | Envelope pattern with signed_payload; the additive algorithm field defaults to Ed25519 for existing clients. Other values are rejected. |
+| HTTP request signature algorithm selector | ✅ | ❌ | Optional `Formance-Signature-Algorithm` decimal enum header; absent or `0` means Ed25519. Unknown values fail before admission and never fall back. The header alone selects the signed wrapper. |
+| Dynamic key management | ✅ | ❌ | Register/revoke/list keys via gRPC API (bootstrap: first key unsigned). Registration carries an algorithm selector; only Ed25519 is currently accepted. |
+| Response signing algorithm selection | ✅ | ❌ | `ApplyRequest.response_signature_algorithm` selects Ed25519 at zero; future nonzero values are explicit requirements. `Discovery.response_signing_keys` is the only response-key list. Clients must verify the returned envelope's algorithm and key ID. The removed singular `response_signing` field is an RC.7 client break. |
 | Require signatures | ✅ | ❌ | Optional enforcement via `signing require` API call |
 | **Maintenance** |
 | Maintenance mode | ✅ | ❌ | Block client business writes; leader-internal policy reconciliation remains available unless drained. Raft-replicated flag, dual check (admission + FSM) |
@@ -1171,7 +1194,7 @@ clients perform that encoding themselves; the server decodes exactly once.
 **To implement:**
 - `PATCH /v3/{ledgerName}` or `PUT /v3/{ledgerName}/config`
 
-### 6. ❌ Account date fields (`first_usage`, `insertion_date`, `updated_at`)
+### 6. ⚠️ Account date fields (`first_usage`, `insertion_date`, `updated_at`)
 
 **Description:** the original ledger carries three date fields on every account —
 `firstUsage`, `insertionDate`, `updatedAt` (`internal/account.go:21-23` on
@@ -1180,14 +1203,18 @@ clients perform that encoding themselves; the server decodes exactly once.
 cohort queries ("accounts created this month"), dormancy sweeps, and
 date-ordered account pagination.
 
-**Current status:** absent on every axis, and intentionally so (closed as a
-decision in [ledger#2025](https://github.com/formancehq/ledger/issues/2025)).
+**Current status:** the account incarnation prototype supplies two response
+fields. The original decision to omit date filtering and ordering is tracked
+in [ledger#2025](https://github.com/formancehq/ledger/issues/2025).
 
-- **Not in the response.** The `Account` schema is `address` / `metadata` /
-  `volumes` only (`openapi.yml`). The fields survive on the internal proto
-  (`misc/proto/common.proto`, `Account.first_usage` / `insertion_date` /
-  `updated_at`) but nothing in the write path stamps them, so the JSON
-  marshaller always omits them.
+- **Partial response.** The existing `Account.insertion_date` and `updated_at`
+  proto fields are hydrated from the account incarnation on get and list reads.
+  Normal and live ephemeral accounts expose them when an incarnation is stored.
+  Purging an ephemeral account's last retained volume closes its incarnation
+  and removes its dates; reopening it starts new dates. Accounts without a
+  stored incarnation, including transient accounts, omit the fields.
+  `first_usage` is still unset. The dates describe accepted account writes in
+  this ledger, not the original ledger's account-row dates.
 - **Not filterable.** The generated per-target validity table sets
   `ConditionKindBuiltinUint: false` for `QUERY_TARGET_ACCOUNTS`
   (`internal/proto/commonpb/common_queryfilter_validity.pb.go`), so no
@@ -1198,7 +1225,7 @@ decision in [ledger#2025](https://github.com/formancehq/ledger/issues/2025)).
   `parseMetadataKey` and 400s as `$match: unsupported field "first_usage"`.
 - **Not paginatable.** Account cursor pagination is by address.
 
-**Why it is removed rather than pending:** the original ledger maintains
+**Why `first_usage` and date queries remain absent:** the original ledger maintains
 `first_usage` with a read-modify-write upsert — its `UpsertAccounts` statement
 reads the stored row and lowers the value whenever the incoming write carries an
 earlier one (`internal/storage/ledger/accounts.go:170` on `release/v2.4`; the
@@ -1211,12 +1238,13 @@ stamp would not strictly need that upsert (the FSM already distinguishes new
 from pre-existing cells via `isNewVolumeUpdate`, off the preloaded prior value),
 but it is still not a flag flip: accounts are addressed only as `VolumeKey` or
 `MetadataKey`, both *embedding* `AccountKey` rather than being keyed by it, so
-an account-level date is a new attribute key shape — pulling in the FSM write
-path, checker prediction on a replay from genesis, backup/restore coverage, the
-antithesis oracle, and an index if it is to be filterable. Typed `datetime`
-account metadata covers the *filtering* use cases on machinery that already
-exists, so the fields stay out. Date *ordering* is not replaced — see the read
-side below.
+an account-level date needs a distinct attribute key. The incarnation attribute
+provides that key for response dates. The audit-based store checker verifies
+the incarnation projection; an index would still be needed for date filtering
+or ordering. RC.7 requires a fresh schema-4 cluster. See the
+[storage break procedure](../../ops/upgrades.md#signing-schema-4-boundary-next-rc).
+Typed `datetime` account metadata covers the *filtering* use cases on machinery
+that already exists. Date *ordering* is not replaced — see the read side below.
 
 **Supported replacement — read side:** declare an account metadata key as
 `datetime` (`SetMetadataFieldTypeCommand.type` on the proto,
@@ -1309,21 +1337,21 @@ implicitly.
 
 **Migration from the original ledger — scope.** Everything below is about
 `first_usage`, which is the only one of the three with a reconstruction story
-worth writing down. The other two are straight cut-over copies into typed
-`datetime` keys of their own, and neither is recoverable afterwards in a way
-worth relying on:
+worth writing down. To preserve the original semantics of the other two fields,
+copy them into typed `datetime` keys at cut-over; the incarnation dates describe
+v3 writes instead:
 
 - `insertion_date` is stamped once, on insert, and never lowered — on
   `release/v2.4` only the insert arm sets it, to the incoming value or to
-  `transaction_date()` when none is supplied. Copy it at cut-over or lose it;
-  the v3 side has no first-insert concept to derive it from.
+  `transaction_date()` when none is supplied. Copy it at cut-over or lose the
+  original value; v3's first accepted write may occur at a different time.
 - `updated_at` moves only when the account row is actually rewritten. The
   update arm runs only when the incoming row carries an earlier `first_usage`
   than the stored one, or brings metadata the stored row does not already
   contain — so a later posting that changes no metadata and supplies no earlier
   date leaves the row, and the timestamp, untouched. It
-  is *not* a last-touched marker. An application key stamped on every write is
-  the closest v3 equivalent, but it is a different semantic: it moves where v2
+  is *not* a last-touched marker. The incarnation's `updated_at`, stamped on
+  every accepted account write, is a different semantic: it moves where v2
   would have stood still.
 
 **Nothing in the mirror path carries `first_usage` across.** Copying the v2
@@ -1629,7 +1657,7 @@ is not a valid position for the endpoint, is `InvalidArgument` over gRPC and
 
 | Surface | Request | Response |
 |---------|---------|----------|
-| HTTP lists: `GET /v3/` (ledgers), `/v3/{ledgerName}/accounts`, `/transactions`, `/logs`, `/numscripts`, `/v3/_/audit-entries`, `/v3/_/signing-keys` | `pageSize` (default 100, clamped to 1000), `cursor`, `reverse=true` | `{"data": [...], "next": "<token>", "previous": "<token>", "hasMore": <bool>}`; `next` and `previous` omitted when there is no such page, `hasMore` set iff `next` is |
+| [HTTP paged lists](../architecture/subsystems/api/http-api.md#paged-list) | See the HTTP contract for supported routes, parameters, and limits | Pass `next` or `previous` back as `cursor` |
 | gRPC paged list RPCs: `ListLedgers`, `ListAccounts`, `ListTransactions`, `ListLogs`, `ListNumscripts`, `ListAuditEntries`, `ListSigningKeys` | `ListOptions.page_size`, `cursor`, `reverse` | `x-next-cursor` and `x-previous-cursor` trailers |
 | Prepared-query execution (`LIST` mode), both transports | `pageSize` (zero/absent defaults to 100, clamped to 1000), `cursor`, `reverse`; a supplied HTTP `pageSize` query parameter overrides the body, including empty/zero | `cursor.pageSize` reports the effective size; `cursor.next`, `cursor.previous`, `cursor.hasMore` |
 | Index inspection (`distinctValues` / `facets`), both transports | `pageSize`, `cursor` | `nextCursor` / `previousCursor` (gRPC `next_cursor` / `previous_cursor`), `hasMore` |
@@ -1889,7 +1917,7 @@ Each error response includes a `google.rpc.ErrorInfo` detail with:
 | Balance not found | `FAILED_PRECONDITION` | `BALANCE_NOT_FOUND` | `account`, `asset` |
 | Balance not preloaded | `UNAVAILABLE` | `BALANCE_NOT_PRELOADED` | `account`, `asset`, `color` (public context; no audited facts) |
 | Numscript parse error | `INVALID_ARGUMENT` | `NUMSCRIPT_PARSE_ERROR` | *(none; diagnostic text stays server-side)* |
-| Numscript compile error | `INVALID_ARGUMENT` | `NUMSCRIPT_COMPILE_ERROR` | Code-specific stable facts, such as `expected` and `got` for a type mismatch |
+| Numscript compile error | `INVALID_ARGUMENT` | `NUMSCRIPT_COMPILE_ERROR` | Code-specific stable facts, such as `expected` and `got` for a type mismatch. A VM capacity rejection has no facts; its message is the Numscript library's description of the exceeded bound |
 | Numscript execution error | `FAILED_PRECONDITION` | `NUMSCRIPT_EXECUTION_ERROR` | Code-specific stable facts, such as `asset`, `needed` and `available` for missing funds |
 | Numscript runtime error | `INTERNAL` | `NUMSCRIPT_RUNTIME` | *(none; technical failure)* |
 | Numscript not found | `NOT_FOUND` | `NUMSCRIPT_NOT_FOUND` | `name` |
@@ -1901,7 +1929,8 @@ Each error response includes a `google.rpc.ErrorInfo` detail with:
 | Stale proposal | `UNAVAILABLE` | `STALE_PROPOSAL` | *(none)* |
 | Stale inputs resolution (Numscript inputs, or a revert's target observation) | `UNAVAILABLE` | `STALE_INPUTS_RESOLUTION` | *(none)* |
 | Preload unavailable (discovery failed; forwarded for idempotent replay) | `UNAVAILABLE` | `PRELOAD_UNAVAILABLE` | *(none)* |
-| Raft node already absent during removal | `NOT_FOUND` | `RAFT_NODE_NOT_IN_CLUSTER` | *(none)* |
+| Raft node already absent during removal | `OK` (verified absence; older servers returned `NOT_FOUND` with `RAFT_NODE_NOT_IN_CLUSTER`) | *(none)* | *(none)* |
+| Raft node removal target is added or promoted by an unapplied ConfChange | `FAILED_PRECONDITION` | *(none)* | *(none)* |
 | Raft node removal committed; durable FSM apply still pending | `UNAVAILABLE` | `RAFT_NODE_REMOVAL_COMMITTED` | `nodeId`, `committedIndex` |
 | Writes blocked — disk full | `RESOURCE_EXHAUSTED` | `WRITES_BLOCKED_DISK_FULL` | *(none)* |
 | Authoritative sequence exhausted | `RESOURCE_EXHAUSTED` | `SEQUENCE_EXHAUSTED` | `counter` (`transactionId`, `ledgerId`, `ledgerLogId`, `logSequence`, `auditSequence`, or `mirrorV2LogId`) |

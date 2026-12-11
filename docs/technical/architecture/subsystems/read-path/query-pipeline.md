@@ -183,7 +183,7 @@ horizon. The projection may be ahead, so `query.MainHorizonKeep` still trims by
 the main snapshot's native log sequence for TRANSACTIONS and LOGS (ACCOUNTS are
 served as folded). The Raft certificate does not replace this native trimming
 cursor. The detailed per-target rules live in
-[read-snapshot-consistency.md](read-snapshot-consistency.md#cross-store-alignment-en-1748).
+[read-snapshot-consistency.md](read-snapshot-consistency.md#cross-store-alignment).
 The main handle and reclamation reservation live with the returned cursor; the
 projection snapshot and read lease are released after index iteration.
 

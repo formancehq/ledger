@@ -20,6 +20,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -34,6 +35,15 @@ func signingKeypair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	require.NoError(t, err)
 
 	return pub, priv
+}
+
+func mustSigningKeyBytes(t *testing.T, keys *keystore.KeyStore, keyID string) []byte {
+	t.Helper()
+	key, ok := keys.GetKey(keyID)
+	require.True(t, ok)
+	require.Equal(t, signaturepb.Algorithm_ALGORITHM_ED25519, key.Algorithm)
+
+	return key.Bytes
 }
 
 func registerOrder(keyID string, publicKey []byte, parentKeyID string) *raftcmdpb.Order {
@@ -142,7 +152,7 @@ func TestStrictSigningRegistrationPreservesCommittedKeyAcrossProposals(t *testin
 		var alreadyExists *domain.ErrSigningKeyAlreadyExists
 		require.True(t, errors.As(processErr, &alreadyExists))
 		require.Empty(t, writeSet.pendingSigningKeyUpdates)
-		require.Equal(t, []byte("original"), []byte(runner.machine.keyStore.GetPublicKey("same")))
+		require.Equal(t, []byte("original"), mustSigningKeyBytes(t, runner.machine.keyStore, "same"))
 		require.Equal(t, []string{"same"}, runner.machine.keyStore.GetChildren("parent"))
 		require.Empty(t, runner.machine.keyStore.GetChildren("other"))
 	}
@@ -171,12 +181,12 @@ func (r *signingBatchRunner) authenticates(keyID string, privKey ed25519.Private
 	envelope, err := signing.Sign(&servicepb.ApplyBatch{IdempotencyKey: "cascade-probe"}, keyID, privKey)
 	require.NoError(r.t, err)
 
-	pubKey := r.machine.keyStore.GetPublicKey(keyID)
-	if pubKey == nil {
+	pubKey, ok := r.machine.keyStore.GetKey(keyID)
+	if !ok {
 		return false
 	}
 
-	return signing.Verify(envelope, pubKey) == nil
+	return signing.Verify(envelope, pubKey.Bytes) == nil
 }
 
 // persistedKeyIDs reads the SubGlobSigningKey rows back out of Pebble. The live
@@ -337,13 +347,13 @@ func TestSigningCascadeSurvivesRestart(t *testing.T) {
 	recovered := runner.restart()
 
 	for _, keyID := range []string{"P", "C"} {
-		require.Nil(t, recovered.GetPublicKey(keyID),
+		require.False(t, recovered.HasKey(keyID),
 			"a restarted replica must not resurrect %q", keyID)
-		require.Nil(t, runner.machine.keyStore.GetPublicKey(keyID),
+		require.False(t, runner.machine.keyStore.HasKey(keyID),
 			"and the un-restarted replica must agree")
 	}
 
-	require.Equal(t, survivorPub, recovered.GetPublicKey("survivor"),
+	require.Equal(t, []byte(survivorPub), mustSigningKeyBytes(t, recovered, "survivor"),
 		"an unrelated root key survives the restart with its material intact")
 
 	// The cascade walks the parent relation, so the two stores have to agree on

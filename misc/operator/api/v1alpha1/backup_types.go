@@ -16,9 +16,10 @@ const (
 )
 
 // BackupDestination defines where backup data is stored.
+// +kubebuilder:validation:XValidation:rule="self.driver != 'azure' || has(self.azure)",message="azure configuration is required when driver is azure"
 type BackupDestination struct {
-	// Driver is the backup storage driver: "s3".
-	// +kubebuilder:validation:Enum=s3
+	// Driver is the backup storage driver: "s3" or "azure".
+	// +kubebuilder:validation:Enum=s3;azure
 	// +kubebuilder:default=s3
 	Driver string `json:"driver"`
 
@@ -31,6 +32,10 @@ type BackupDestination struct {
 	// +optional
 	S3 *S3Config `json:"s3,omitempty"`
 
+	// Azure configuration (required when driver is "azure").
+	// +optional
+	Azure *AzureBackupConfig `json:"azure,omitempty"`
+
 	// S3AccessKeyIDFrom references a static AWS access key ID in a Secret in
 	// the Backup namespace. Kubernetes injects it into the backup Job at runtime.
 	// If not set, the default AWS credential chain is used on the Ledger server.
@@ -42,6 +47,22 @@ type BackupDestination struct {
 	// If not set, the default AWS credential chain is used on the Ledger server.
 	// +optional
 	S3SecretAccessKeyFrom *SecretKeyRef `json:"s3SecretAccessKeyFrom,omitempty"`
+
+	// AzureAccountKeyFrom references an Azure storage account key in a Secret.
+	// If omitted, the Ledger server uses DefaultAzureCredential.
+	// +optional
+	AzureAccountKeyFrom *SecretKeyRef `json:"azureAccountKeyFrom,omitempty"`
+}
+
+// AzureBackupConfig identifies an Azure Blob Storage destination.
+type AzureBackupConfig struct {
+	// +kubebuilder:validation:MinLength=1
+	AccountName string `json:"accountName"`
+	// +kubebuilder:validation:MinLength=1
+	Container string `json:"container"`
+	// Endpoint overrides the Azure service URL, for example for Azurite.
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 // BackupSpec defines the desired state of a Backup.
@@ -74,8 +95,8 @@ type BackupSpec struct {
 	// +optional
 	FailedRunsHistoryLimit *int32 `json:"failedRunsHistoryLimit,omitempty"`
 
-	// Timeout caps how long the `ledgerctl store backup` RPC may run before the client
-	// aborts. The operator forwards it as `--timeout` to the Job's
+	// Timeout caps how long the Job's `ledgerctl store backup --sync` waits
+	// for completion. The operator forwards it as `--timeout` to the Job's
 	// ledgerctl invocation; tune it for the size of the ledger and the
 	// throughput of the destination bucket. Defaults to 1h, which is
 	// enough for tens of GB on S3 while still bounding stuck runs.
@@ -167,7 +188,7 @@ type BackupStatus struct {
 // +kubebuilder:printcolumn:name="Last Backup",type=date,JSONPath=`.status.lastBackup.time`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Backup manages scheduled backups of a Cluster to S3 via ledgerctl.
+// Backup manages scheduled backups of a Cluster to object storage via ledgerctl.
 type Backup struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

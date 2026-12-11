@@ -57,6 +57,16 @@ func TestBackupReconcile_InvalidSchedule(t *testing.T) {
 	assert.Contains(t, got.Status.Message, "invalid backup schedule")
 }
 
+func TestBackupCreateRejectsMissingAzureDestination(t *testing.T) {
+	ns := createTestNamespace(t)
+	backup := newBackup("bk-missing-azure", ns, "bk-cluster")
+	backup.Spec.Destination = ledgerv1alpha1.BackupDestination{Driver: "azure"}
+
+	err := k8sClient.Create(ctx, backup)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "azure configuration is required when driver is azure")
+}
+
 // TestBackupReconcile_NoScheduleAllowed verifies that a Backup without any
 // schedule is valid (reaches Ready phase). It acts as a backup configuration
 // template for manual BackupRun resources.

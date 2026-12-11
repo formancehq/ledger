@@ -217,6 +217,11 @@ func makeDeleteSentinelEntry(t *testing.T, index uint64, ledger string, deleting
 				Id: &raftcmdpb.AttributeID{Id: id[:], Tag: tag}, AttrCode: uint32(dal.SubAttrVolume),
 				Value: &raftcmdpb.AttributeValue{RawValue: zero},
 			})
+			incarnationID, incarnationTag := attributes.MakeKey(key.AccountKey.Bytes())
+			plans = append(plans, &raftcmdpb.AttributeCoverage{
+				Id:       &raftcmdpb.AttributeID{Id: incarnationID[:], Tag: incarnationTag},
+				AttrCode: uint32(dal.SubAttrAccountIncarnation),
+			})
 		}
 	}
 	proposal := &raftcmdpb.Proposal{

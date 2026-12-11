@@ -49,7 +49,6 @@ func TestBackup_IdempotencyExpiresAtSecondCheckpointParity(t *testing.T) {
 	require.Equal(t, uint64(2), second.LastAuditSequence)
 	manifest, err := ReadManifest(t.Context(), storage, ManifestKey(bucketID))
 	require.NoError(t, err)
-	require.Empty(t, manifest.Exports)
 	dst := restoreAuditKeyCheckpoint(t, storage, manifest)
 
 	srcH, err := src.NewDirectReadHandle()

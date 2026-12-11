@@ -13,6 +13,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
 func TestValidateOrder_AccountTypeFactBounds(t *testing.T) {
@@ -1438,13 +1439,9 @@ func TestValidateOrder_MirrorIAMDoesNotReadPGSSLMODE(t *testing.T) {
 	}
 }
 
-// TestValidateOrderSigningKey pins EN-1515: the stored SubGlobSigningKey value
-// layout is [publicKey 32B][parentKeyID variable] (state.SaveSigningKey), and
-// the reader (query.ReadSigningKeys) splits at a hard-coded 32. Before this
-// gate, nothing on the server write path checked the public_key length —
-// admission copied the bytes verbatim, the FSM validated only the key ID —
-// so a raw gRPC client bypassing the CLI's client-side check could persist a
-// short row that panicked the boot-path reader.
+// TestValidateOrderSigningKey pins EN-1515: admission validates each public
+// key against its selected algorithm before the FSM stores the length-framed
+// row. A raw gRPC client cannot bypass the Ed25519 key-length requirement.
 func TestValidateOrderSigningKey(t *testing.T) {
 	t.Parallel()
 
@@ -1471,6 +1468,16 @@ func TestValidateOrderSigningKey(t *testing.T) {
 		{
 			name:  "valid 32-byte public key",
 			order: registerOrder(bytes.Repeat([]byte{0x11}, 32)),
+		},
+		{
+			name: "unknown algorithm rejected before Raft",
+			order: func() *raftcmdpb.Order {
+				order := registerOrder(bytes.Repeat([]byte{0x11}, 32))
+				order.GetSystemScoped().GetRegisterSigningKey().Algorithm = signaturepb.Algorithm(1)
+
+				return order
+			}(),
+			wantErr: ErrSigningAlgorithmUnsupported,
 		},
 		{
 			name:    "nil public key rejected",

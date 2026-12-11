@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +33,37 @@ const (
 	// digest-pinned Formance mirror of MinIO.
 	backupMinioImage = "ghcr.io/formancehq/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9"
 )
+
+func TestS3FileExistsUsesHeadObject(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+
+			return
+		}
+		if r.URL.Path != "/bucket/present" {
+			w.WriteHeader(http.StatusNotFound)
+
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	client := s3.NewFromConfig(aws.Config{
+		Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("access", "secret", ""),
+	}, func(options *s3.Options) {
+		options.BaseEndpoint = aws.String(server.URL)
+		options.UsePathStyle = true
+	})
+	storage := NewS3Storage(client, "bucket")
+	exists, err := storage.FileExists(t.Context(), "present")
+	require.NoError(t, err)
+	require.True(t, exists)
+	exists, err = storage.FileExists(t.Context(), "missing")
+	require.NoError(t, err)
+	require.False(t, exists)
+}
 
 // setupMinIOBackup starts a MinIO container and returns an S3 client with the
 // test bucket created.

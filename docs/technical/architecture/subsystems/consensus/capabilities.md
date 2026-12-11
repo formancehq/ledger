@@ -9,6 +9,13 @@ RC.4 to RC.5 still requires a coordinated stopped restart to install the
 capability-aware baseline. Later capabilities require validated mixed-version
 behavior before a follower-first rolling deployment.
 
+Account incarnations are part of storage schema 4 and require no capability
+activation. Proposals that modify accounts declare each affected incarnation,
+including metadata supplied by an `ExecuteNumscript` caller. Apply rejects
+incomplete coverage before commit, including a plan with zero incarnation
+entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 4
+stores. Incarnation coverage reuses the existing proposal and audit encodings.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
@@ -39,6 +46,18 @@ same declaration to the admission gate.
 
 ## Admission and membership
 
+During bootstrap, restored bootstrap, and initial join, Pebble syncs the
+peer directory before the initial WAL ConfState snapshot makes its node IDs
+durable. A new genesis includes the local member's validated capability
+evidence in that batch. Restart reconciliation also
+syncs local address refreshes and stale peer deletions against the recovered
+ConfState. Force removal has a different order. It syncs the intent, persists
+the reduced ConfState, then syncs the Pebble cleanup batch.
+
+These changes preserve the membership payload and Raft/FSM semantics, so they
+require no new capability ID or coordinated activation. Writes in FSM apply
+remain replayable from the committed WAL and continue to use NoSync.
+
 The pure decision contract in `internal/infra/capabilities` evaluates every
 current voter and learner. A member is represented by `(node_id, instance_id)`;
 an identity refresh is a new incarnation and cannot silently inherit evidence
@@ -53,6 +72,9 @@ Restart and snapshot self-address refreshes cannot add support IDs: they retain
 only the intersection of the persisted same-incarnation evidence and the local
 binary's supported IDs. The activation worker first commits any missing leader
 self evidence through RefreshMembership, including in a single-member cluster.
+A background self refresh has a bounded attempt. If quorum is unavailable,
+it releases the membership change lock so an operator can force-remove the
+unreachable voters; the worker retries on its next reconciliation tick.
 A failed or merely proposed refresh cannot make an activation ready. Address
 refresh still writes routing before publishing its cache; a failed write leaves
 the old cache unchanged. Snapshot refresh intersects the newly installed rows,
@@ -80,14 +102,23 @@ before activation commits.
 
 The membership coordinator fences membership changes through apply, and the
 serialized Node.Propose gate rechecks member evidence before index allocation.
+Emergency `ForceRemoveNode` may preempt a consensus-based membership change
+holding the coordinator. It may also preempt a capability activation while the
+activation waits for its membership barrier, before it is proposed. Once the
+activation is proposed, it is no longer preemptible, so the force path waits
+for a submitted activation to apply. Preemption is
+leader-local locking behavior and changes no Raft entry, persisted format, or
+apply path, so it needs no capability ID. See
+[force removal preemption](raft-consensus.md#force-removal-preempts-consensus-based-membership-changes).
 The same gate pauses all audited order batches whenever all current members
 support a locally implemented but inactive capability. The capability remains
 inactive in the committed view until activation applies, and membership is
 locked through apply, so this barrier covers the entire in-flight interval.
 This includes operational orders such as maintenance-mode changes and query
-checkpoints. Native configuration and capability controls bypass this barrier. This
-conservative MVP avoids feature-specific admission predicates and closes the
-drain-release interval for every future capability. Admission retries only a
+checkpoints. Native configuration and capability controls bypass this barrier.
+`UnifiedClusterConfig` has separate committed-policy and legacy-configuration
+prerequisites and does not pause business orders while those are pending.
+Admission retries only a
 pre-submission activation-pending rejection, after releasing preparation guards.
 A marked proposal blocked only by the proposing node's own evidence, for
 capabilities its binary implements, is also rejected as activation-pending. A
@@ -102,6 +133,20 @@ readiness barrier before admission: inherited activation is either applied or
 absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
+
+Backup affinity, SST inventory, and sealed credentials are part of the RC.7
+backup protocol from the first Start on fresh cluster storage. They do not use
+capability activation because RC.6 and RC.7 voters cannot coexist across the
+approved storage break. A remote Start sets `remote_execution=true`, authorizing
+only the named follower to prepare the checkpoint after durable local apply.
+The credential key is node-local configuration, not an FSM input: apply stores
+opaque ciphertext identically on every node, and the assigned executor decrypts
+outside apply. `PublishIntent`, versioned `Complete`, and fenced `Fail` are
+explicit persisted order variants; replay dispatches from those variants and
+their fields, never from the current policy or node-local state. The new state
+lives in `ZoneClusterTransient` and is removed by cross-cluster restore.
+Terminal history clears the credential envelope. Rollback to a binary without
+this protocol is unsupported after new orders commit.
 
 `StrictAccountTypes` marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For
@@ -296,6 +341,26 @@ RC.5 outcomes. The same stopped-upgrade drain applies every RC.4 entry under
 RC.4 before RC.5 starts. The proposal payload and capability registry remain
 unchanged.
 
+Numscript resolution-input classification changes at the RC.6-to-RC.7 stopped
+boundary without a capability ID. A metadata value can redirect resolution to
+an undeclared balance before the historical aggregate hash can be compared;
+RC.6 rejects that coverage miss as fatal. New RC.7 orders carry eight-byte
+checkpoints chained from the preceding checkpoint and the sorted new inputs
+in each query batch; repeated reads add no checkpoint. Apply
+compares each checkpoint during coverage-gated resolution before following a
+changed dependency, returning retryable stale when a value moved. Historical
+orders carrying only the aggregate hash retain that replay path. The
+checkpoint payload is the new persisted semantic marker, independent of
+node-local state. The operator drains and stops all RC.6 voters before any RC.7
+voter starts, so mixed-version apply of new marked orders is not supported.
+The field is additive, existing persisted orders remain decodable, and no
+service gRPC field or revision changes. No capability activation is needed
+because the stopped boundary prevents old voters from seeing marked orders.
+For the RC.7 release that also changes signing storage to schema 4, the
+selected procedure is a full stop followed by a fresh cluster on empty
+volumes. The RC.6 orders and their aggregate-hash replay path are not migrated
+into that cluster; the original RC.6 volumes remain available only for rollback.
+
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
 defines service response types that no order carries, and `internal/infra/plan`
@@ -303,6 +368,13 @@ also serves non-FSM reads. For example, the exact aggregate totals change
 (EN-3332) retypes the `AggregatedVolume` response totals, which the mirror
 stored-asset inventory also reads through `plan.Builder.AggregateVolumes`. No
 order, proposal, or apply rule changes.
+
+The `Node.Propose` enqueue deadline is also a local admission boundary. Starting
+its 10 ms budget after the store-backed policy check prevents that check from
+consuming the queue budget; caller cancellation is checked after the policy
+check returns, while a full proposal queue still times out locally.
+Neither path changes proposal bytes or how an accepted entry applies on old or
+new voters. No capability or persisted-state migration is needed.
 
 The gosec annotations in order processing, plan coverage, and node read-index
 tracing preserve the existing conversions. The restore marker keeps the same
@@ -322,12 +394,31 @@ proposal admission on the receiving server, so an older server may reject a
 new index-only token during a rolling upgrade, but mixed voters execute any
 accepted order identically. No capability ID or persisted migration is needed.
 
+Signature algorithm fields added to `RegisterSigningKeyOrder` and its audit log
+default to zero for Ed25519. All signing keys use one length-framed row and all
+signed audit entries bind the algorithm number, including zero. This change
+requires a stopped upgrade and a fresh schema-4 store; mixed-version voters
+cannot apply signed entries identically. No signing-specific capability ID is
+registered. Current admission rejects nonzero algorithms. A later algorithm
+requires its own consensus-safe activation or stopped boundary before its
+first key or signature commits.
+
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
 voters: the same order fails with the same reason, an uncommitted failure still
 writes no audit entry or idempotency record, and an audited failure persists the
 same details. No capability, persisted migration, wire revision, or
 stopped-upgrade boundary is needed.
+
+A Numscript compile capacity rejection is an uncommitted
+`NUMSCRIPT_COMPILE_ERROR` whose public message is the Numscript library's
+description of the exceeded bound. An older binary reports the same failure as
+an unclassified, uncommitted `NUMSCRIPT_COMPILE_ERROR` with a generic message.
+Neither writes an audit entry or freezes an idempotency outcome, so the two
+differ only in the live response. A Numscript release that changes which
+scripts fit the limits changes script semantics and follows the library-upgrade
+rules in the deployment guide. No capability, persisted migration, wire
+revision, or stopped-upgrade boundary is needed.
 
 The per-cell has-asset index (EN-3436) changes `common.proto` comments, the
 query compiler, and the node-local read index: the account-by-asset key format,
@@ -384,9 +475,11 @@ number changes.
 
 ## Rollout and recovery
 
-For `RevertReversePostingOrder`, upgrade RC.5 to RC.6 one member at a time. The
-leader activates it only after every current member advertises support; marked
-reverts wait for that activation. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 voter.
+The leader activates it only after every current member advertises support;
+marked reverts wait for that activation. Follow the
+[RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+The schema 4 changes to account incarnations, signing, and backup require the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-backup-cutover).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old leader cannot be made safe by upgrading only the other nodes
 when a stopped boundary is required. Restart, snapshot

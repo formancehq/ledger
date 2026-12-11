@@ -1,8 +1,11 @@
 name: Protobuf Review
 run-name: 'Protobuf Review for PR #${{ github.event.pull_request.number }}'
 
+# GitHub blocks pull_request_target on public repositories by default. Plain
+# pull_request gives same-repository PRs the secrets the review needs; fork PRs
+# get none and are skipped below.
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [opened, reopened, ready_for_review, synchronize, edited]
 
@@ -11,8 +14,8 @@ permissions:
 
 jobs:
   review:
-    # Keep the pilot on same-repository PRs. The working tree must stay on the
-    # trusted base, including while OCR reads the PR head from Git objects.
+    # Keep the pilot on same-repository PRs. The review script and rule run from
+    # the PR base, including while OCR reads the PR head from Git objects.
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&

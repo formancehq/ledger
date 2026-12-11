@@ -10,6 +10,16 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
+func TestBackupCredentialsOnlyCarriesExplicitProviderSecrets(t *testing.T) {
+	t.Parallel()
+	require.Nil(t, backupCredentials(&commonpb.BackupStorage{Provider: &commonpb.BackupStorage_S3{S3: &commonpb.S3StorageConfig{Bucket: "bucket"}}}))
+	require.Nil(t, backupCredentials(&commonpb.BackupStorage{Provider: &commonpb.BackupStorage_Azure{Azure: &commonpb.AzureStorageConfig{AccountName: "account"}}}))
+	s3 := backupCredentials(&commonpb.BackupStorage{Provider: &commonpb.BackupStorage_S3{S3: &commonpb.S3StorageConfig{AccessKeyId: "key", SecretAccessKey: "secret"}}})
+	require.Equal(t, "secret", s3.GetS3().GetSecretAccessKey())
+	azure := backupCredentials(&commonpb.BackupStorage{Provider: &commonpb.BackupStorage_Azure{Azure: &commonpb.AzureStorageConfig{AccountKey: "key"}}})
+	require.Equal(t, "key", azure.GetAzure().GetAccountKey())
+}
+
 // TestStorageConfigFromProto_S3 maps the S3 oneof into the backup
 // package's StorageConfig. Every field on the proto must land on the
 // matching StorageConfig field; no defaulting allowed here — that lives

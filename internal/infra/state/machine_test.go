@@ -229,7 +229,7 @@ func TestPrepareEntriesRejectsInvalidAttributionWithoutBusinessPayload(t *testin
 // makeProposal builds a Proposal protobuf with the given orders.
 // It automatically generates a ExecutionPlan that declares every key the FSM
 // will read during apply (simulating what the admission layer does):
-//   - Volumes preloaded with zero values for each posting source/destination.
+//   - Volumes and incarnations declared for each posting source/destination.
 //   - Ledgers / Boundaries / Transactions / Metadata declared (no value
 //     payload) so the Plan admits reads on them.
 func makeProposal(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
@@ -412,20 +412,28 @@ func buildOrderDeclarations(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCov
 		declared = append(declared, declareTestPlan(txID, dal.SubAttrTransaction))
 	}
 
+	incarnations := make(map[domain.AccountKey]struct{})
 	for k := range accMeta {
-		mkBytes := domain.MetadataKey{
-			AccountKey: domain.AccountKey{LedgerName: k.ledgerName, Account: k.account},
-			Key:        k.key,
-		}.Bytes()
-		mkID, _ := attributes.MakeKey(mkBytes)
+		account := domain.AccountKey{LedgerName: k.ledgerName, Account: k.account}
+		mkID, _ := attributes.MakeKey(domain.MetadataKey{AccountKey: account, Key: k.key}.Bytes())
 		declared = append(declared, declareTestPlan(mkID, dal.SubAttrMetadata))
+		incarnations[account] = struct{}{}
+	}
+	for account := range incarnations {
+		declared = append(declared, declareTestIncarnationPlan(account.LedgerName, account.Account))
 	}
 
 	return declared
 }
 
-// buildVolumePreloads extracts all (ledger, account, asset) tuples from posting
-// orders and creates zero-value volume preloads for each unique combination.
+func declareTestIncarnationPlan(ledger, account string) *raftcmdpb.AttributeCoverage {
+	id, _ := attributes.MakeKey(domain.AccountKey{LedgerName: ledger, Account: account}.Bytes())
+
+	return declareTestPlan(id, dal.SubAttrAccountIncarnation)
+}
+
+// buildVolumePreloads declares posting volumes and incarnations. Existing
+// values come from the test cache, and absent cells remain absent until apply.
 // The second parameter is the default ledger name for orders that do not carry
 // one (none in practice today, but kept for callers passing a literal sentinel).
 func buildVolumePreloads(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCoverage {
@@ -435,9 +443,8 @@ func buildVolumePreloads(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCovera
 		asset   string
 	}
 	seen := make(map[volumeKey]struct{})
+	incarnations := make(map[domain.AccountKey]struct{})
 	var plans []*raftcmdpb.AttributeCoverage
-
-	zero := commonpb.NewUint256FromUint64(0)
 
 	for _, order := range orders {
 		ls := order.GetLedgerScoped()
@@ -472,13 +479,15 @@ func buildVolumePreloads(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCovera
 					AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
 					Asset:      p.GetAsset(),
 				}
-				id, tag := attributes.MakeKey(canonicalKey.Bytes())
-
-				attrID := &raftcmdpb.AttributeID{Id: id[:], Tag: tag}
-				plans = append(plans, preloadTestPlan(attrID, dal.SubAttrVolume,
-					rawPreloadNoT(dal.SubAttrVolume, &raftcmdpb.VolumePair{Input: zero, Output: zero})))
+				incarnations[canonicalKey.AccountKey] = struct{}{}
+				id, _ := attributes.MakeKey(canonicalKey.Bytes())
+				plans = append(plans, declareTestPlan(id, dal.SubAttrVolume))
 			}
 		}
+	}
+
+	for account := range incarnations {
+		plans = append(plans, declareTestIncarnationPlan(account.LedgerName, account.Account))
 	}
 
 	return plans

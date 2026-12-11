@@ -112,7 +112,7 @@ linters:
       # is opt-in to avoid disturbing the existing codebase; the structural
       # guarantee for ErrorKind comes from tagging the two transport
       # switches in adapter/grpc/errors.go and adapter/http/error_handler.go.
-      explicit-exhaustive-switch: true
+      explicit-exhaustive: true
       default-signifies-exhaustive: false
     forbidigo:
       analyze-types: true
@@ -211,6 +211,11 @@ linters:
     - path: internal/infra/state/audit_replay\.go
       linters: [forbidigo]
       source: 'r\.store\.OpenWriteSession\(\)'
+    # Account incarnation verification reconstructs expected rows in a
+    # disposable checker-owned Pebble store, never in the live main store.
+    - path: internal/infra/incarnationprojection/verify\.go$
+      linters: [forbidigo]
+      source: 'store\.OpenWriteSession\(\)'
     - path: internal/infra/attributes/prepare\.go
       linters: [forbidigo]
     - path: internal/infra/backup/

@@ -131,7 +131,21 @@ For example, a node-local limit on live query checkpoints may reject `CreateQuer
 
 Admission-side count checks are soft unless the admission path also serializes or reserves the constrained resource. Two concurrent requests can both observe `count = limit - 1`, both be proposed, and leave the live count above the configured limit until an item is deleted. If that overshoot is operationally acceptable, document it as a deliberate consequence of the design. If the limit must be strict, use an explicit leader-side serialization/reservation design or a replicated protocol whose rollout semantics have been reviewed; do not quietly turn a local setting into an FSM input.
 
-Replicating a setting is not, by itself, proof that a change is safe across mixed binaries: every binary participating in a rolling-upgrade window must understand the resulting command semantics identically. Since `v3.0.0-rc.1`, each RC update must preserve or migrate existing data and normally support that window. A change that old and new voters would apply differently requires a full stop at a boundary listed in the operator's `mandatoryStopVersions`: every source node exits before any target starts, with data and WAL volumes retained. The operator enforces the stop, and unmanaged deployments need an equivalent coordinated shutdown; [the upgrade contract](../../../../ops/upgrades.md#release-requirement-from-v300-rc1) lists each boundary and its reason. Any other change to apply semantics needs an explicit staged rollout design that keeps old and new voters deterministic together; an implicit version-dependent default is not sufficient.
+Every binary in a rolling upgrade must apply committed commands identically.
+For a data-preserving RC upgrade, a change that old and new voters would
+apply differently requires a staged rollout that keeps them deterministic or
+a full stop at a boundary listed in the operator's `mandatoryStopVersions`.
+At a listed boundary, every source node exits before any target starts, and
+the data and WAL volumes are retained. The operator enforces the stop.
+Unmanaged deployments need an equivalent coordinated shutdown. An implicit
+version-dependent default cannot establish a replicated semantic boundary.
+See the [upgrade contract](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+
+If RC.7 uses the
+[fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
+stop every source node before starting the target on fresh data and WAL
+volumes. The retained-volume procedure in `mandatoryStopVersions` and the
+source replay requirements apply to data-preserving upgrades.
 
 Before allowing configuration to influence a write path, answer:
 
@@ -315,12 +329,12 @@ The dependency discovery uses the upstream **`ResolveDependencies`** API via `Di
 
 #### 7.2.1 Discovery Approach
 
-`DiscoverNumscriptDependencies` wraps the resolved values in a `RecordingStore` over a `numscript.Store`-backed `ValueSource`:
+`DiscoverNumscriptDependencies` wraps the resolved values in a `CheckpointStore` over a `numscript.Store`-backed `ValueSource`:
 
 - `Balance(account, asset)` returns the `(input − output)` balance from the snapshot (a fresh account resolves to zero). Under `force`, the store short-circuits to `MaxForceBalance` (`2^256`) so bounded sources still resolve without reading real balances.
 - `Metadata(account, key)` returns the verbatim stored value and a presence flag; `meta()` reads are recorded, not rejected.
 - Color/scope-qualified balance/metadata queries are **rejected** (`domain.ErrColoredBalanceUnsupported`) — Ledger volumes have no color/scope dimension, so serving a per-color view would double-count one underlying volume.
-- Every value read is recorded and folded into a `blake3` **inputs-resolution hash**; the FSM re-resolves at apply time and rejects with `domain.ErrStaleInputsResolution` if any bound input changed (see §7.2.2).
+- Every distinct value read joins a sorted new-key batch chained to the preceding eight-byte XXH3 checkpoint; the FSM compares checkpoints during re-resolution and rejects with `domain.ErrStaleInputsResolution` if a bound input changed before a dependent read.
 
 ```go
 func DiscoverNumscriptDependencies(
@@ -338,7 +352,7 @@ The `DiscoveryResult` contains:
 - `WriteVolumes`: `(account, asset)` pairs the script credits or debits (sources — including unbounded ones — and destinations); a key can be in both;
 - `ReadMetadata`: `(account, key)` entries `meta()` consulted;
 - `WriteMetadata`: `(account, key)` entries `set_account_meta` writes;
-- `InputsHash`: the stale-inputs hash, `nil` for a fully static script that read no balance or metadata;
+- `Checkpoints`: chained distinct-input digests, empty for a fully static script that read no balance or metadata;
 - `NetBalanceDeltas` / `MetadataWrites`: the script's would-be effects, used to layer an earlier order's writes into a later same-batch order's resolution (EN-1406 P1-1, intra-batch effect accumulation — see the Numscript contributing doc).
 
 Admission preloads the union of `ReadVolumes` and `WriteVolumes` (and `ReadMetadata`/`WriteMetadata`) so the FSM apply path reads and mutates every touched key from cache.

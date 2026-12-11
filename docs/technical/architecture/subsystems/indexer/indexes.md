@@ -137,7 +137,7 @@ The protobuf oneof annotations in `common.proto` are the build-enforced classifi
 
 `log_date` covers CONTROL as well as HISTORY. While a ledger is `EMPTY`, date rows are staged for every ledger-local CONTROL log even before the index is declared, which lets an EMPTY `log_date` creation promote immediately without omitting earlier configuration logs or its own `CreateIndex` log. If the first HISTORY arrives before `log_date` exists, that speculative prefix is deleted in the same fold and a future `NON_EMPTY` creation uses the complete backfill. An incarnation that remains `EMPTY` and never declares `log_date` deliberately retains this speculative prefix: discarding it earlier would make a later direct promotion omit the preceding CONTROL logs. Its retained size is therefore `O(CONTROL logs for the incarnation)` until `log_date` is created, the first HISTORY arrives, or the ledger is deleted.
 
-### Log-date completeness (EN-1987)
+### Log-date completeness
 
 A date-filtered `ListLogs` must cover the same ledger-local log universe as
 the unfiltered listing, including schema/index configuration logs and the
@@ -229,7 +229,7 @@ Source: `internal/storage/readstore/inspect.go:228-296`.
 
 The scan is unbuffered — each call rereads the full prefix. This is fine because inspect is a low-frequency operator/UI tool, not a query-planner input: the v3 query path uses **prepared queries** ([prepared-queries draft](../../../../drafts/prepared-queries.md)) rather than a cost-based planner over statistics.
 
-### Inspect consistency traceability (EN-1946)
+### Inspect consistency traceability
 
 - **Need:** operators must not receive index statistics assembled from a main-store
   state and index membership from a different committed state.

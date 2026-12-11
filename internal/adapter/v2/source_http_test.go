@@ -8,6 +8,7 @@ import (
 	"net/http/httptrace"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,13 +26,13 @@ func TestHTTPSource_FetchLogs_Success(t *testing.T) {
 		require.Equal(t, "id:asc", r.URL.Query().Get("sort"))
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(V2LogPage{
+		assert.NoError(t, json.NewEncoder(w).Encode(V2LogPage{
 			Cursor: V2LogCursor{
 				PageSize: 10,
 				HasMore:  false,
 				Data:     logs,
 			},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -54,7 +55,7 @@ func TestHTTPSource_CloseDoesNotAffectOtherSources(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(V2LogPage{})
+		assert.NoError(t, json.NewEncoder(w).Encode(V2LogPage{}))
 	}))
 	defer srv.Close()
 
@@ -110,7 +111,7 @@ func TestHTTPSource_FetchLogs_WithAfterID(t *testing.T) {
 		require.Empty(t, r.URL.Query().Get("after"))
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(V2LogPage{
+		assert.NoError(t, json.NewEncoder(w).Encode(V2LogPage{
 			Cursor: V2LogCursor{
 				PageSize: 10,
 				HasMore:  true,
@@ -118,7 +119,7 @@ func TestHTTPSource_FetchLogs_WithAfterID(t *testing.T) {
 					{ID: 6, Type: "NEW_TRANSACTION", Data: json.RawMessage(`{}`)},
 				},
 			},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -134,9 +135,9 @@ func TestHTTPSource_FetchLogs_NilClient(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(V2LogPage{
+		assert.NoError(t, json.NewEncoder(w).Encode(V2LogPage{
 			Cursor: V2LogCursor{Data: nil},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -182,7 +183,7 @@ func TestHTTPSource_FetchLogs_ContextCancelled(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(V2LogPage{})
+		assert.NoError(t, json.NewEncoder(w).Encode(V2LogPage{}))
 	}))
 	defer srv.Close()
 
@@ -213,7 +214,7 @@ func TestHTTPSource_GetLatestLogID_Success(t *testing.T) {
 		require.Empty(t, r.URL.Query().Get("query"))
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(V2LogPage{
+		assert.NoError(t, json.NewEncoder(w).Encode(V2LogPage{
 			Cursor: V2LogCursor{
 				PageSize: 1,
 				HasMore:  true,
@@ -221,7 +222,7 @@ func TestHTTPSource_GetLatestLogID_Success(t *testing.T) {
 					{ID: 42, Type: "NEW_TRANSACTION", Data: json.RawMessage(`{}`)},
 				},
 			},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -236,9 +237,9 @@ func TestHTTPSource_GetLatestLogID_Empty(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(V2LogPage{
+		assert.NoError(t, json.NewEncoder(w).Encode(V2LogPage{
 			Cursor: V2LogCursor{Data: nil},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -268,7 +269,7 @@ func TestHTTPSource_FetchLogs_HasMore(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(V2LogPage{
+		assert.NoError(t, json.NewEncoder(w).Encode(V2LogPage{
 			Cursor: V2LogCursor{
 				PageSize: 2,
 				HasMore:  true,
@@ -277,7 +278,7 @@ func TestHTTPSource_FetchLogs_HasMore(t *testing.T) {
 					{ID: 2, Type: "NEW_TRANSACTION", Data: json.RawMessage(`{}`)},
 				},
 			},
-		})
+		}))
 	}))
 	defer srv.Close()
 

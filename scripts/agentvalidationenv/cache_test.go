@@ -117,16 +117,49 @@ func TestGoCacheRetainsLeasedGenerationUntilProcessExits(t *testing.T) {
 	firstCommand.Dir = repository
 	firstCommand.Env = cacheBudgetEnvironment(root, cacheRoot)
 	firstCommand.ExtraFiles = []*os.File{releaseReader}
+	firstCommand.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var firstOutput bytes.Buffer
+	firstCommand.Stdout = &firstOutput
+	firstCommand.Stderr = &firstOutput
 	require.NoError(t, firstCommand.Start())
 	require.NoError(t, releaseReader.Close())
+	finished := make(chan struct{})
+	var firstErr error
+	go func() {
+		firstErr = firstCommand.Wait()
+		close(finished)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-finished:
+		default:
+			// Abort the fixture and its children if an assertion stops the test
+			// before the release protocol finishes.
+			_ = syscall.Kill(-firstCommand.Process.Pid, syscall.SIGKILL)
+		}
+		<-finished
+		if t.Failed() {
+			t.Logf("lease holder exit: %v\nstdout/stderr:\n%s", firstErr, firstOutput.String())
+		}
+	})
 
 	var first string
 	require.Eventually(t, func() bool {
+		select {
+		case <-finished:
+			return true
+		default:
+		}
 		contents, readErr := os.ReadFile(firstPathFile)
 		first = string(contents)
 
 		return readErr == nil && first != ""
 	}, 5*time.Second, 10*time.Millisecond)
+	select {
+	case <-finished:
+		t.Fatalf("lease holder exited before release: %v\n%s", firstErr, firstOutput.String())
+	default:
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(first, "oversized"), make([]byte, 2<<20), 0o644))
 
 	second := captureGoCache(t, repository, cacheRoot, root, filepath.Join(root, "run-two"))
@@ -136,7 +169,8 @@ func TestGoCacheRetainsLeasedGenerationUntilProcessExits(t *testing.T) {
 	_, err = releaseWriter.WriteString("release\n")
 	require.NoError(t, err)
 	require.NoError(t, releaseWriter.Close())
-	require.NoError(t, firstCommand.Wait())
+	<-finished
+	require.NoError(t, firstErr, firstOutput.String())
 
 	third := captureGoCache(t, repository, cacheRoot, root, filepath.Join(root, "run-three"))
 	require.Equal(t, second, third)

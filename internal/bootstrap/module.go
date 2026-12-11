@@ -85,8 +85,8 @@ import (
 // It is used to decide whether a joining node needs to register as a learner.
 type walFreshStart bool
 
-func publishCapabilityGate(membership *raftmembership.Membership, policy *commonpb.ClusterPolicy) error {
-	return membership.SetCapabilityGate(capabilities.MembershipRequiredIDs(policy))
+func publishCapabilityGate(membership *raftmembership.Membership, policy commonpb.ClusterPolicyReader) error {
+	return membership.SetCapabilityGate(capabilities.ActiveIDsReader(policy))
 }
 
 // nodeProvideResult groups the outputs of the Node provider so we can also
@@ -141,7 +141,12 @@ func newCapabilityActivationReconciler(admission *admission.Admission, store *da
 		if !raftNode.IsLeader() {
 			return
 		}
-		if err := raftNode.RefreshSelfMembership(ctx, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
+		// A refresh needs quorum and holds confChangeMu while retrying. Bound
+		// this background attempt so force-removal can acquire the same lock
+		// after quorum is lost; the reconciler retries on its next tick.
+		refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if err := raftNode.RefreshSelfMembership(refreshCtx, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
 			logger.WithFields(map[string]any{"error": err}).Errorf("Capability evidence refresh failed; activation will retry")
 
 			return
@@ -176,6 +181,11 @@ func Module() fx.Option {
 				)
 			}, fx.ParamTags(``, ``, `name:"raft"`, ``)),
 			func(cfg Config, meterProvider metric.MeterProvider, logger logging.Logger) (*dal.Store, error) {
+				if !cfg.Restore {
+					if err := validateRestoredStorageSchema(cfg.DataDir); err != nil {
+						return nil, fmt.Errorf("configuration safety check failed: %w", err)
+					}
+				}
 				store, err := dal.NewStore(
 					cfg.DataDir,
 					logger,
@@ -270,7 +280,7 @@ func Module() fx.Option {
 						return err
 					}
 
-					return publishCapabilityGate(membership, recovered.ClusterPolicy)
+					return publishCapabilityGate(membership, recovered.ClusterPolicy.AsReader())
 				}))
 				if err := recovery.RecoverState(); err != nil {
 					return nil, fmt.Errorf("recovering FSM state at boot: %w", err)
@@ -372,7 +382,7 @@ func Module() fx.Option {
 
 						return membership.WriteConfChange(entry, session, policy)
 					},
-					func(policy *commonpb.ClusterPolicy) {
+					func(policy commonpb.ClusterPolicyReader) {
 						if err := publishCapabilityGate(membership, policy); err != nil {
 							logger.WithFields(map[string]any{"error": err}).Errorf("Publishing committed capability policy failed")
 						}
@@ -407,6 +417,7 @@ func Module() fx.Option {
 					LocalResponses node.LocalResponses
 				},
 			) (nodeProvideResult, error) {
+				params.NodeConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 				// Check WAL emptiness before NewNode writes the initial snapshot.
 				snapshot, err := params.WAL.Snapshot()
 				if err != nil {
@@ -569,11 +580,20 @@ func Module() fx.Option {
 					cfg.PeerServiceAdvertiseAddr(),
 				)
 			},
-			func(builder *plan.Builder, n *node.Node, store *dal.Store, cfg Config, logger logging.Logger) *backupapp.Orchestrator {
-				return backupapp.NewOrchestrator(newBackupProposer(builder, n), store, logger, n.GetNodeID(), backupapp.NewExecutorRegistry())
+			func(cfg Config) (*backupapp.CredentialCipher, error) {
+				return backupapp.NewCredentialCipher(cfg.BackupCredentialsKey)
 			},
-			func(builder *plan.Builder, n *node.Node, fsm *state.Machine, orchestrator *backupapp.Orchestrator, logger logging.Logger) *backupapp.Cleanup {
-				return backupapp.NewCleanup(fsm.Registry.BackupJobs, newBackupProposer(builder, n), n, orchestrator.Registry(), logger)
+			func(builder *plan.Builder, n *node.Node, store *dal.Store, fsm *state.Machine, cfg Config, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Orchestrator {
+				return backupapp.NewOrchestrator(
+					newBackupProposer(builder, n), store, logger, n.GetNodeID(),
+					backupapp.NewExecutorRegistry(), fsm.Registry.BackupJobs, n.MemberIDs, credentialCipher,
+				)
+			},
+			func(n *node.Node, fsm *state.Machine, store *dal.Store, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Worker {
+				return backupapp.NewWorker(fsm.Registry.BackupJobs, n, fsm, store, logger, n.GetNodeID(), credentialCipher)
+			},
+			func(builder *plan.Builder, n *node.Node, fsm *state.Machine, orchestrator *backupapp.Orchestrator, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Cleanup {
+				return backupapp.NewCleanup(fsm.Registry.BackupJobs, newBackupProposer(builder, n), n, orchestrator.Registry(), logger, backupapp.WithCredentialCipher(credentialCipher))
 			},
 			fx.Annotate(func(n *node.Node, raftTransport *node.DefaultTransport, servicePool *transport.ConnectionPool, collector *diskusage.Collector, store *dal.Store, c *cache.Cache, ss *state.SharedState, ib *indexbuilder.Builder, rs *readstore.Store, ms *membership.Service, bo *backupapp.Orchestrator, logger logging.Logger, cfg Config, info version.Info) clusterpb.ClusterServiceServer {
 				return grpcadp.NewClusterServiceServer(n, raftTransport, servicePool, collector, store, c, ss, ib, rs, ms, bo, logger,
@@ -668,6 +688,7 @@ func Module() fx.Option {
 			func(
 				cfg Config,
 				node *node.Node,
+				machine *state.Machine,
 				store *dal.Store,
 				logger logging.Logger,
 				builder *plan.Builder,
@@ -699,6 +720,7 @@ func Module() fx.Option {
 					attrs,
 					numscript.NewNumscriptCache(cfg.NumscriptCacheSize),
 					node.WaitLeaderReady,
+					func() (commonpb.ClusterPolicyReader, error) { return machine.CommittedClusterPolicy(), nil },
 					opts...,
 				)
 			},
@@ -968,6 +990,27 @@ func Module() fx.Option {
 						case <-done:
 						case <-stopCtx.Done():
 							logger.Infof("backup cleanup loop did not exit before stop deadline")
+						}
+
+						return nil
+					},
+				})
+			},
+			func(lc fx.Lifecycle, worker *backupapp.Worker, logger logging.Logger) {
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				lc.Append(fx.Hook{
+					OnStart: func(_ context.Context) error {
+						go func() { defer close(done); worker.Run(ctx) }()
+
+						return nil
+					},
+					OnStop: func(stopCtx context.Context) error {
+						cancel()
+						select {
+						case <-done:
+						case <-stopCtx.Done():
+							logger.Infof("backup worker did not exit before stop deadline")
 						}
 
 						return nil
@@ -1277,6 +1320,11 @@ func validateProposalCapabilityAdmissionWithSupported(policy *commonpb.ClusterPo
 			return err
 		}
 		for _, id := range ready {
+			// Unified cluster configuration has its own committed-policy and
+			// legacy-config prerequisites; it does not change business orders.
+			if id == capabilities.UnifiedClusterConfig {
+				continue
+			}
 			if !state.Activations[id] {
 				return fmt.Errorf("%w: ready capability %d has not committed", capabilities.ErrActivationPending, id)
 			}
@@ -1490,6 +1538,7 @@ func registerMetricsLifecycle(lc fx.Lifecycle, name string, register func() (met
 func joinPreflightHook(cfg Config, logger logging.Logger) fx.Hook {
 	return fx.Hook{
 		OnStart: func(ctx context.Context) error {
+			cfg.RaftConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 			logger.WithFields(map[string]any{
 				"nodeID":         cfg.RaftConfig.NodeID,
 				"raftAddress":    cfg.RaftConfig.AdvertiseAddr,
@@ -1528,6 +1577,7 @@ func membershipRefreshHook(cfg Config, membership *raftmembership.Membership, lo
 
 	return fx.Hook{
 		OnStart: func(ctx context.Context) error {
+			cfg.RaftConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 			cfg.RaftConfig.Peers = recoveredRefreshPeers(cfg.RaftConfig.NodeID, membership.PeerAddresses())
 			if len(cfg.RaftConfig.Peers) == 0 {
 				return nil // A single-member cluster has no remote membership to refresh.
@@ -1644,7 +1694,7 @@ func tryAddLearner(ctx context.Context, cfg Config, tlsCfg TLSConfig, logger log
 		RaftAddress:    cfg.RaftConfig.AdvertiseAddr,
 		ServiceAddress: cfg.PeerServiceAdvertiseAddr(),
 		InstanceId:     instanceID,
-		Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+		Capabilities:   slices.Clone(cfg.RaftConfig.AdvertisedCapabilities),
 	}
 
 	dialPeer, err := newMembershipPeerDialer(cfg, tlsCfg)
@@ -1828,7 +1878,7 @@ func tryRefreshMembershipOnce(ctx context.Context, cfg Config, tlsCfg TLSConfig,
 		RaftAddress:    cfg.RaftConfig.AdvertiseAddr,
 		ServiceAddress: cfg.PeerServiceAdvertiseAddr(),
 		InstanceId:     instanceID,
-		Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+		Capabilities:   slices.Clone(cfg.RaftConfig.AdvertisedCapabilities),
 	}
 
 	dialPeer, err := newMembershipPeerDialer(cfg, tlsCfg)
@@ -2069,7 +2119,7 @@ func reconcileClusterPolicy(ctx context.Context, admission ctrl.Admission, store
 		// Same revision must carry the same payload; a divergence means the
 		// control plane assigned one revision to two policies. Surface it and do
 		// not re-propose (the FSM would reject it as a revision conflict).
-		if applied != nil && !applied.EqualVT(desired) {
+		if applied != nil && !sameClusterPolicyConfiguration(applied, desired) {
 			logger.Errorf("cluster policy revision %d is already applied with a different payload; bump --cluster-policy-revision to change it", appliedRev)
 		}
 
@@ -2102,6 +2152,14 @@ func sameClusterPolicyConfiguration(a, b *commonpb.ClusterPolicy) bool {
 	right.Revision = 0
 	left.CapabilityActivations = nil
 	right.CapabilityActivations = nil
+	// Older committed policies lack this additive field. Zero has the same
+	// semantics as the default until a higher policy revision sets a limit.
+	if left.GetBackupHistoryLimit() == 0 {
+		left.BackupHistoryLimit = state.DefaultBackupHistoryLimit
+	}
+	if right.GetBackupHistoryLimit() == 0 {
+		right.BackupHistoryLimit = state.DefaultBackupHistoryLimit
+	}
 
 	return left.EqualVT(right)
 }

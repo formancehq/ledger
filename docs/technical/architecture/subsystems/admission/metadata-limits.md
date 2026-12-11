@@ -160,7 +160,7 @@ qualification. The existing 1 MiB command ceiling from #2081 remains the
 replication bound; raising value or entity ceilings would also increase Raft,
 audit, cache and downstream memory exposure for every accepted write.
 
-### EN-2105 RC qualification
+### RC qualification
 
 The [September 17 connector inventory](https://github.com/formancehq/connectivity-plugins-poc/issues/628)
 is a failure snapshot, not a current fleet-wide maximum or a proof that a

@@ -70,7 +70,7 @@ operator. Unchanged runs need no rewrite. This affects Kubernetes control-plane
 state only; it changes no Ledger persisted format, backup data, service RPC or
 protocol revision.
 
-## Retention must not reset the schedule (EN-2000)
+## Retention must not reset the schedule
 
 History limits control retained Kubernetes execution records. Deleting those
 records must not cause an early execution or disable the checkpoint schedule.

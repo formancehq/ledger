@@ -849,7 +849,7 @@ func newSignatureAdmission(t *testing.T, keyID string, publicKey ed25519.PublicK
 	require.NoError(t, err)
 	attrs := attributes.New()
 	keys := keystore.NewKeyStore()
-	keys.AddPublicKey(keyID, publicKey, "")
+	keys.AddKey(keyID, keystore.PublicKey{Bytes: publicKey}, "")
 
 	return admissionapp.NewAdmission(
 		store,
@@ -864,6 +864,11 @@ func newSignatureAdmission(t *testing.T, keyID string, publicKey ed25519.PublicK
 		attrs,
 		numscript.NewNumscriptCache(0),
 		func(context.Context) error { return nil },
+		func() (commonpb.ClusterPolicyReader, error) {
+			policy, err := query.ReadClusterPolicy(store)
+
+			return policy.AsReader(), err
+		},
 	)
 }
 

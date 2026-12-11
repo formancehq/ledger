@@ -140,6 +140,11 @@ and `requiredCapabilities` with the selected proposal marker when the snapshot
 activates the capability and an order requires it. The selected marker is
 copied into the proposal before serialization.
 
+For `CreateTransaction` and `ExecuteNumscript`, admission declares coverage
+for caller-supplied account metadata and each target account's incarnation.
+The script resolution step adds coverage for accounts the script itself
+touches.
+
 **Each component owns its own coverage declaration** (per
 [invariant #6](../../../../../AGENTS.md)): each order producer declares its
 read needs. Admission, the mirror worker, the events emitter and the

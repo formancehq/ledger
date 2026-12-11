@@ -25,6 +25,7 @@ func (m *SignedApplyBatch) CloneVT() *SignedApplyBatch {
 	}
 	r := new(SignedApplyBatch)
 	r.KeyId = m.KeyId
+	r.Algorithm = m.Algorithm
 	if rhs := m.Signature; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -52,6 +53,7 @@ func (m *SignedLog) CloneVT() *SignedLog {
 	}
 	r := new(SignedLog)
 	r.KeyId = m.KeyId
+	r.Algorithm = m.Algorithm
 	if rhs := m.Signature; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -88,6 +90,9 @@ func (this *SignedApplyBatch) EqualVT(that *SignedApplyBatch) bool {
 	if string(this.Payload) != string(that.Payload) {
 		return false
 	}
+	if this.Algorithm != that.Algorithm {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -111,6 +116,9 @@ func (this *SignedLog) EqualVT(that *SignedLog) bool {
 		return false
 	}
 	if string(this.Payload) != string(that.Payload) {
+		return false
+	}
+	if this.Algorithm != that.Algorithm {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -152,6 +160,11 @@ func (m *SignedApplyBatch) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Algorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Algorithm))
+		i--
+		dAtA[i] = 0x20
 	}
 	if len(m.Payload) > 0 {
 		i -= len(m.Payload)
@@ -207,6 +220,11 @@ func (m *SignedLog) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.Algorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Algorithm))
+		i--
+		dAtA[i] = 0x20
+	}
 	if len(m.Payload) > 0 {
 		i -= len(m.Payload)
 		copy(dAtA[i:], m.Payload)
@@ -249,6 +267,9 @@ func (m *SignedApplyBatch) SizeVT() (n int) {
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
+	if m.Algorithm != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.Algorithm))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -270,6 +291,9 @@ func (m *SignedLog) SizeVT() (n int) {
 	l = len(m.Payload)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.Algorithm != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.Algorithm))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -404,6 +428,25 @@ func (m *SignedApplyBatch) UnmarshalVT(dAtA []byte) error {
 				m.Payload = []byte{}
 			}
 			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Algorithm", wireType)
+			}
+			m.Algorithm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Algorithm |= Algorithm(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -555,6 +598,25 @@ func (m *SignedLog) UnmarshalVT(dAtA []byte) error {
 				m.Payload = []byte{}
 			}
 			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Algorithm", wireType)
+			}
+			m.Algorithm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Algorithm |= Algorithm(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

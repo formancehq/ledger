@@ -12,12 +12,37 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+func TestSigningVerifierChecksVersionedKeyAlgorithm(t *testing.T) {
+	t.Parallel()
+	store := createTestStore(t)
+	keyBytes := make([]byte, 2048)
+	order := registerSigningKeyOrder("future", keyBytes, "")
+	order.GetSystemScoped().GetRegisterSigningKey().Algorithm = signaturepb.Algorithm(1)
+	verifier := newSigningVerifier()
+	verifier.applyOrder(order)
+	write := func(algorithm signaturepb.Algorithm) {
+		batch := store.OpenWriteSession()
+		require.NoError(t, state.SaveSigningKey(batch, "future", keystore.PublicKey{
+			Algorithm: algorithm, Bytes: keyBytes,
+		}, ""))
+		require.NoError(t, batch.Commit())
+	}
+	write(signaturepb.Algorithm(1))
+	require.Empty(t, collectSigningErrors(t, verifier, openSigningReader(t, store)))
+	write(signaturepb.Algorithm(2))
+	errors := collectSigningErrors(t, verifier, openSigningReader(t, store))
+	require.Len(t, errors, 1)
+	require.Contains(t, errors[0].GetMessage(), "algorithm")
+}
 
 // signingTestKey returns a deterministic public key of the right length, filled
 // with a single distinguishable byte so a tampered row is obvious in a failure
@@ -38,7 +63,7 @@ func writeSigningKey(t *testing.T, store *dal.Store, keyID string, publicKey []b
 	t.Helper()
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, state.SaveSigningKey(batch, keyID, publicKey, parentKeyID))
+	require.NoError(t, state.SaveSigningKey(batch, keyID, keystore.PublicKey{Bytes: publicKey}, parentKeyID))
 	require.NoError(t, batch.Commit())
 }
 
@@ -532,7 +557,7 @@ func TestSigningVerifier_Compare(t *testing.T) {
 				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH,
 			},
 			wantSubstrings: [][]string{
-				{"root", "undecodable", "shorter than an Ed25519 public key", "3"},
+				{"root", "undecodable", "invalid signing key row", "3"},
 				{"root", "missing from the store"},
 			},
 		},

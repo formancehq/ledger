@@ -95,6 +95,7 @@
   'raft.apply_entries.batch_size': { kind: 'histogram', unit: '{entry}' },
   'raft.apply_entries.duration': { kind: 'histogram', unit: 's' },
   'raft.entries_applied': { kind: 'counter', unit: '{entry}' },
+  'raft.force_remove.conflict_scan.duration': { kind: 'histogram', unit: 's' },
   'raft.fsm.batch_commit.duration': { kind: 'histogram', unit: 's' },
   'raft.fsm.logs_appended': { kind: 'counter', unit: '{log}' },
   'raft.fsm.preload.coverage_misses': { kind: 'counter', unit: '{read}' },

@@ -129,9 +129,9 @@ var _ = Describe("Response Signing", func() {
 		It("should expose public key via Discovery RPC", func() {
 			discoveryResp, err := client.Discovery(ctx, &servicepb.DiscoveryRequest{})
 			Expect(err).To(Succeed())
-			Expect(discoveryResp.ResponseSigning).NotTo(BeNil())
-			Expect(discoveryResp.ResponseSigning.PublicKey).To(Equal([]byte(publicKey)))
-			Expect(discoveryResp.ResponseSigning.KeyId).NotTo(BeEmpty())
+			Expect(discoveryResp.ResponseSigningKeys).To(HaveLen(1))
+			Expect(discoveryResp.ResponseSigningKeys[0].PublicKey).To(Equal([]byte(publicKey)))
+			Expect(discoveryResp.ResponseSigningKeys[0].KeyId).NotTo(BeEmpty())
 		})
 
 		It("should include ledger creation log in response signatures", func() {
@@ -175,10 +175,10 @@ var _ = Describe("Response Signing", func() {
 			Expect(resp.Logs[0].ResponseSignature).To(BeNil())
 		})
 
-		It("should return nil response_signing in Discovery RPC", func() {
+		It("should return no response_signing_keys in Discovery RPC", func() {
 			discoveryResp, err := client.Discovery(ctx, &servicepb.DiscoveryRequest{})
 			Expect(err).To(Succeed())
-			Expect(discoveryResp.ResponseSigning).To(BeNil())
+			Expect(discoveryResp.ResponseSigningKeys).To(BeEmpty())
 		})
 	})
 })

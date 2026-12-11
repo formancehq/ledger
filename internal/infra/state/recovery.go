@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -130,8 +131,8 @@ func (r *Recovery) RecoverState() error {
 			return fmt.Errorf("loading signing keys: %w", err)
 		}
 
-		// Only SaveSigningKey produces these rows and it always writes a full
-		// public key, so a malformed one means corruption or tampering. Boot
+		// Both signing-key writers produce complete rows, so a malformed one
+		// means corruption or tampering. Boot
 		// proceeds on the decodable keys — the checker reports malformed rows as
 		// integrity events — but never silently: a dropped key stops authorizing
 		// requests signed with it.
@@ -151,7 +152,10 @@ func (r *Recovery) RecoverState() error {
 		r.apply.keyStore.MarkUndecodableRows(len(malformedSigningKeys))
 
 		for keyID, entry := range signingKeys {
-			r.apply.keyStore.AddPublicKey(keyID, entry.PublicKey, entry.ParentKeyID)
+			r.apply.keyStore.AddKey(keyID, keystore.PublicKey{
+				Algorithm: entry.Algorithm,
+				Bytes:     entry.PublicKey,
+			}, entry.ParentKeyID)
 		}
 	}
 

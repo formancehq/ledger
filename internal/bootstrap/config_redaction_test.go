@@ -24,11 +24,13 @@ func TestConfigRedactsSecrets(t *testing.T) {
 	const (
 		clusterSecret = "super-secret-cluster-secret-value"
 		poolToken     = "super-secret-pool-auth-token"
+		backupKey     = "super-secret-backup-encryption-key"
 	)
 
 	cfg := Config{
-		ClusterID:     "test-cluster",
-		ClusterSecret: clusterSecret,
+		ClusterID:            "test-cluster",
+		ClusterSecret:        clusterSecret,
+		BackupCredentialsKey: backupKey,
 	}
 	cfg.PoolConfig.AuthToken = poolToken
 
@@ -41,14 +43,16 @@ func TestConfigRedactsSecrets(t *testing.T) {
 
 			require.NotContains(t, rendered, clusterSecret, "%s: cluster secret leaked", name)
 			require.NotContains(t, rendered, poolToken, "%s: pool auth token leaked", name)
-			require.Equal(t, 2, strings.Count(rendered, RedactedSecretPlaceholder),
-				"%s: both secrets should be redacted", name)
+			require.NotContains(t, rendered, backupKey, "%s: backup credentials key leaked", name)
+			require.Equal(t, 3, strings.Count(rendered, RedactedSecretPlaceholder),
+				"%s: all secrets should be redacted", name)
 		}
 	}
 
 	// The original value must be untouched (redaction happens only on the copy).
 	require.Equal(t, clusterSecret, cfg.ClusterSecret)
 	require.Equal(t, poolToken, cfg.PoolConfig.AuthToken)
+	require.Equal(t, backupKey, cfg.BackupCredentialsKey)
 }
 
 // TestConfigPreservesAbsentSecrets keeps empty secrets visibly empty (presence

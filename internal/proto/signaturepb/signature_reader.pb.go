@@ -13,6 +13,7 @@ type SignedApplyBatchReader interface {
 	GetKeyId() string
 	GetSignature() []byte
 	GetPayload() []byte
+	GetAlgorithm() Algorithm
 	Mutate() *SignedApplyBatch
 }
 
@@ -28,6 +29,10 @@ func (r *signedApplyBatchReadonly) GetSignature() []byte {
 
 func (r *signedApplyBatchReadonly) GetPayload() []byte {
 	return bytes.Clone((*SignedApplyBatch)(r).GetPayload())
+}
+
+func (r *signedApplyBatchReadonly) GetAlgorithm() Algorithm {
+	return (*SignedApplyBatch)(r).GetAlgorithm()
 }
 
 func (r *signedApplyBatchReadonly) Mutate() *SignedApplyBatch {
@@ -90,6 +95,7 @@ type SignedLogReader interface {
 	GetKeyId() string
 	GetSignature() []byte
 	GetPayload() []byte
+	GetAlgorithm() Algorithm
 	Mutate() *SignedLog
 }
 
@@ -105,6 +111,10 @@ func (r *signedLogReadonly) GetSignature() []byte {
 
 func (r *signedLogReadonly) GetPayload() []byte {
 	return bytes.Clone((*SignedLog)(r).GetPayload())
+}
+
+func (r *signedLogReadonly) GetAlgorithm() Algorithm {
+	return (*SignedLog)(r).GetAlgorithm()
 }
 
 func (r *signedLogReadonly) Mutate() *SignedLog {

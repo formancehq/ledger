@@ -441,15 +441,16 @@ fi
 - **Pod management policy**: `Parallel` (all pods start simultaneously)
 - **Pod-0**: bootstraps the cluster
 - **Other pods**: join via pod-0, retrying peer discovery with backoff until pod-0 answers (no deadline)
-- **Auto-promotion**: controlled by `config.raft.learnerPromotionThreshold` in the Ledger CR spec
+- **Auto-promotion**: controlled by `spec.raft.learnerPromotionThreshold` on the `Cluster` resource
 - **Node IDs**: `POD_INDEX + 1` (Pod 0 = Node 1, Pod 1 = Node 2, etc.)
 
 ### Scaling
 
-To add nodes, update the `replicas` field in the Ledger CR:
+To add nodes to an operator-managed cluster, update `spec.replicas` on the `Cluster` resource. The operator requires an odd replica count.
+The Kubernetes API can accept an even count, but the operator reports `ConfigValid=False` and waits for a corrected spec.
 
 ```bash
-kubectl patch ledgers.ledger.formance.com my-ledger --type=merge -p '{"spec":{"replicas":5}}'
+kubectl patch clusters.ledger.formance.com my-cluster --type=merge -p '{"spec":{"replicas":5}}'
 ```
 
 New pods will join the existing cluster as learners and be auto-promoted once caught up.
@@ -528,9 +529,9 @@ ledgerctl cluster status
 
 - After removal, the removed node will no longer receive Raft messages or log entries
 - The removed node should be stopped by the operator after the removal is confirmed
-- Retrying an already-committed removal returns gRPC `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`; verify `cluster status` and treat absence as the successful postcondition
+- Retrying an already-committed removal succeeds without any change. For a node absent from the configuration, the leader first checks that no unapplied configuration change would add it, such as a learner addition still waiting for quorum, and returns `FailedPrecondition` if one would; retry after it applies. Servers before `v3.0.0-rc.7` returned gRPC `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`, and absence in `cluster status` was the postcondition
 - If the caller stops waiting after the ConfChange commits but before its FSM batch is durable, the RPC returns `Unavailable` with reason `RAFT_NODE_REMOVAL_COMMITTED` and the committed Raft index. The removed identity remains blocked from rejoining while apply catches up.
-- During Kubernetes scale-down, the operator checks structured `cluster status --json` for every removed ordinal, including Pending or missing replacement Pods, and again after any removal error. Pod state never proves that a stable node ID is absent. Replicas are reduced and PVC deletions are issued only after each ordinal is already absent or its removal succeeds; an unresolved membership check/removal retains replicas and PVCs. Earlier removals may already have committed and are recognized on retry. See the [operator scale-down contract](../../misc/operator/README.md#overview).
+- During Kubernetes scale-down with a pod-0 image of `v3.0.0-rc.7` or later, or any image that is not a published release tag, the operator calls `remove-node` for every removed ordinal, including Pending or missing replacement Pods, and only its success proves the node is gone; a status read could report a node absent while its addition is still pending. With a published release image older than `v3.0.0-rc.7` it checks structured `cluster status --json` before each removal and again after any removal error. Pod state never proves that a stable node ID is absent. Replicas are reduced and PVC deletions are issued only after each ordinal is already absent or its removal succeeds; an unresolved membership check/removal retains replicas and PVCs. Earlier removals may already have committed and are recognized on retry. See the [operator scale-down contract](../../misc/operator/README.md#overview).
 - Removing a voter reduces the cluster quorum size; ensure the remaining cluster can still form a majority
 - For a 3-node cluster, removing one voter leaves a 2-node cluster where both nodes must be available for writes
 
@@ -597,16 +598,37 @@ off-cluster backup instead. See
 
 **How it works:**
 
+`ForceRemoveNode` first takes the membership lock. If a consensus-based
+membership change holds that lock while waiting for the lost quorum, the force
+path cancels it rather than waiting. A capability-reconciler refresh and a
+pending `remove-node` without `--force` are both examples. A cancelled
+`remove-node` call fails with `Unavailable` and can be retried. A cluster
+policy activation still waiting for its membership barrier is also cancelled
+without proposing anything, and its reconciler retries it later. Once an
+activation has proposed its entry, it is not cancelled, and the force path waits for it to apply or for this node to
+lose leadership.
+
+The force path refuses with `FailedPrecondition` while an unapplied membership
+change in the leader's log would add or promote the target, for example a
+promotion of the target that was waiting for the lost quorum. If it ran, that
+change could commit right after the removal and make the dead node a voter
+again. The error names the change and its log index. Force-remove the other
+unreachable voters first; the promotion then applies, and the retry succeeds.
+The Kubernetes operator does this itself: during scale-down it defers a refused
+node and retries it after removing the other crashed nodes.
+
+The force path then:
+
 1. `ForceRemoveNode` validates the required member identity and durably records it and the removal timestamp in a dedicated, synced Pebble intent key, then directly calls `rawNode.ApplyConfChange()` on the leader, bypassing the Raft log. This immediately recalculates the live quorum and can advance the live commit index before persistence.
 2. The updated `ConfState` is persisted to the WAL snapshot immediately (before the peer row is deleted, so a crash between the two heals to "voter absent, orphan address" rather than "voter present, unreachable")
-3. `Membership.CompleteForceRemove` atomically deletes the peer row and intent from Pebble and writes its removed-member tombstone, then drops the peer from the in-memory cache + transport + service pool in lockstep
-4. Pebble's WAL is synced to make the peer deletion, tombstone, and intent deletion durable. After the command succeeds, Raft processing resumes with the reduced quorum.
+3. `Membership.CompleteForceRemove` uses one synchronized Pebble batch to delete the peer row and intent and write the removed-member tombstone. After that batch succeeds, it drops the peer from the in-memory cache, transport, and service pool. Raft processing resumes with the reduced quorum.
 
 The live etcd/raft tracker mutation in step 1 cannot be rolled back safely. If
-the WAL persistence in step 2, the Pebble batch in step 3, or the sync in step 4 fails, the command returns an error and the node
+the WAL persistence in step 2 or the Pebble batch write or sync in step 3
+fails, the command returns an error and the node
 immediately enters a terminal state: it rejects new Raft commands and proposals,
 stops its Raft tasks, and terminates. A WAL failure skips peer cleanup; a
-Pebble batch failure leaves the peer row for startup repair.
+Pebble batch failure can leave the peer row and intent for startup repair.
 Restart uses the membership in the latest durable snapshot. A failure before
 the atomic snapshot-file replacement restores the previous voter set; a later
 WAL-record failure can restart with the new voter set because the replacement
@@ -614,9 +636,10 @@ file matches the snapshot's existing term/index. Both outcomes are safe because
 the failed process stops before executing more work. After restart, inspect the
 cluster state and retry only if the target is still present and the storage
 fault has been resolved. When durable ConfState excludes the peer, startup
-atomically deletes the marked peer row and writes its removed-member tombstone before
-serving joins. If this repair fails, startup fails. A retry is neither needed
-nor possible when the member is already absent.
+uses the same synchronized batch to delete the marked peer row and intent
+and write the removed-member tombstone before serving joins. If this repair
+fails, startup fails. A retry is not needed when the member is already absent;
+it succeeds without any change.
 
 **When to use:**
 

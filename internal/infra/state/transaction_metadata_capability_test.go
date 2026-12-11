@@ -45,7 +45,8 @@ func TestApplyEntriesSelectsTransactionAccountMetadataCapability(t *testing.T) {
 			proposal := makeProposal(2, transaction)
 			metadataKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: "k"}
 			metadataID, _ := attributes.MakeKey(metadataKey.Bytes())
-			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, declareTestPlan(metadataID, dal.SubAttrMetadata))
+			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes,
+				declareTestPlan(metadataID, dal.SubAttrMetadata), declareTestIncarnationPlan(ledger, account))
 			if tc.marked {
 				proposal.RequiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 			} else {

@@ -300,6 +300,7 @@ metrics make no claim about a policy proposal in flight.
 | `raft.entries_applied` | Counter | `{entry}` | Total count of entries applied (cumulative). Use `rate()` to get entries/second. |
 | `raft.apply_entries.batch_size` | Histogram | `{entry}` | Distribution of batch sizes when applying entries. Higher batches indicate better throughput efficiency. |
 | `raft.append_entries.duration` | Histogram | s | Time spent appending entries to the Write-Ahead Log (WAL) before replication. |
+| `raft.force_remove.conflict_scan.duration` | Histogram | s | Time one Raft-loop pass of a node removal spends checking the unapplied log tail for an addition of the target: at most four batches of WAL entries or of the Ready being persisted. Each batch targets 4 MiB, or 16Ki Ready entries. Emitted only on the leader during `RemoveNode` of an absent node and during `ForceRemoveNode`. A long tail spreads over several passes. |
 | `raft.process_entry.duration` | Histogram | s | Time spent processing a ready state from the Raft library. Includes sending messages, applying entries, and advancing state. |
 | `raft.ready.committed_entries` | Histogram | `{entry}` | Number of committed entries per Raft Ready. |
 | `raft.node.ready.wait.duration` | Histogram | s | Time the processReadies goroutine waits for the next Ready from Raft. |

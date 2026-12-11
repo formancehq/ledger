@@ -20,7 +20,6 @@ func TestRun_RejectsUnsupportedTechnicalComposition(t *testing.T) {
 		{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_IdempotencyEviction{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{}},
-		{Kind: &raftcmdpb.TechnicalUpdate_IncrementalBackupOrder{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: make([]byte, 32)}},
 	}
 	for _, needsAttributes := range []bool{false, true} {
@@ -117,7 +116,6 @@ func TestRun_AllowsStandaloneOperationalUpdate(t *testing.T) {
 		{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_IdempotencyEviction{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{}},
-		{Kind: &raftcmdpb.TechnicalUpdate_IncrementalBackupOrder{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: make([]byte, 32)}},
 	}
 	for _, update := range updates {

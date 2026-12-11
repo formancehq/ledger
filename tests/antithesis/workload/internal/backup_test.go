@@ -56,7 +56,7 @@ func TestRetryBackup_CommittedStartLostResponse(t *testing.T) {
 					// No wall-clock sleep or early unlock is used to make retries pass.
 					if cleanupCount == 0 && time.Since(started) >= 30*time.Second {
 						batch := store.OpenWriteSession()
-						_, err := jobs.Fail(batch, 100, &raftcmdpb.BackupOrderFail{JobId: 1, Message: "orphan executor"})
+						_, err := jobs.Fail(batch, 100, &raftcmdpb.BackupOrderFail{JobId: 1, Message: "orphan executor"}, 0)
 						require.NoError(t, err)
 						require.NoError(t, batch.Commit())
 						cleanupCount++
@@ -88,7 +88,7 @@ func TestRetryBackup_CommittedStartLostResponse(t *testing.T) {
 						return status.Error(codes.Unavailable, "waiting for FSM apply: context canceled")
 					}
 					batch = store.OpenWriteSession()
-					_, err = jobs.Complete(batch, 101, &raftcmdpb.BackupOrderComplete{JobId: job.GetJobId()})
+					_, err = jobs.Complete(batch, 101, &raftcmdpb.BackupOrderComplete{JobId: job.GetJobId()}, 0)
 					require.NoError(t, err)
 					require.NoError(t, batch.Commit())
 					result = job.GetJobId()

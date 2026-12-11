@@ -231,6 +231,7 @@ func (m *ApplyRequest) CloneVT() *ApplyRequest {
 	r := new(ApplyRequest)
 	r.ForwardedCallerSnapshot = m.ForwardedCallerSnapshot.CloneVT()
 	r.SkipResponse = m.SkipResponse
+	r.ResponseSignatureAlgorithm = m.ResponseSignatureAlgorithm
 	if m.Variant != nil {
 		r.Variant = m.Variant.(interface{ CloneVT() isApplyRequest_Variant }).CloneVT()
 	}
@@ -705,6 +706,7 @@ func (m *RegisterSigningKeyRequest) CloneVT() *RegisterSigningKeyRequest {
 	}
 	r := new(RegisterSigningKeyRequest)
 	r.KeyId = m.KeyId
+	r.Algorithm = m.Algorithm
 	if rhs := m.PublicKey; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -1219,9 +1221,15 @@ func (m *DiscoveryResponse) CloneVT() *DiscoveryResponse {
 		return (*DiscoveryResponse)(nil)
 	}
 	r := new(DiscoveryResponse)
-	r.ResponseSigning = m.ResponseSigning.CloneVT()
 	r.ServerInfo = m.ServerInfo.CloneVT()
 	r.ClusterPolicy = m.ClusterPolicy.CloneVT()
+	if rhs := m.ResponseSigningKeys; rhs != nil {
+		tmpContainer := make([]*ResponseSigningInfo, len(rhs))
+		for k, v := range rhs {
+			tmpContainer[k] = v.CloneVT()
+		}
+		r.ResponseSigningKeys = tmpContainer
+	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -1239,6 +1247,7 @@ func (m *ResponseSigningInfo) CloneVT() *ResponseSigningInfo {
 	}
 	r := new(ResponseSigningInfo)
 	r.KeyId = m.KeyId
+	r.Algorithm = m.Algorithm
 	if rhs := m.PublicKey; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -3436,6 +3445,9 @@ func (this *ApplyRequest) EqualVT(that *ApplyRequest) bool {
 	if this.SkipResponse != that.SkipResponse {
 		return false
 	}
+	if this.ResponseSignatureAlgorithm != that.ResponseSignatureAlgorithm {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -4434,6 +4446,9 @@ func (this *RegisterSigningKeyRequest) EqualVT(that *RegisterSigningKeyRequest) 
 	if string(this.PublicKey) != string(that.PublicKey) {
 		return false
 	}
+	if this.Algorithm != that.Algorithm {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -5072,14 +5087,28 @@ func (this *DiscoveryResponse) EqualVT(that *DiscoveryResponse) bool {
 	} else if this == nil || that == nil {
 		return false
 	}
-	if !this.ResponseSigning.EqualVT(that.ResponseSigning) {
-		return false
-	}
 	if !this.ServerInfo.EqualVT(that.ServerInfo) {
 		return false
 	}
 	if !this.ClusterPolicy.EqualVT(that.ClusterPolicy) {
 		return false
+	}
+	if len(this.ResponseSigningKeys) != len(that.ResponseSigningKeys) {
+		return false
+	}
+	for i, vx := range this.ResponseSigningKeys {
+		vy := that.ResponseSigningKeys[i]
+		if p, q := vx, vy; p != q {
+			if p == nil {
+				p = &ResponseSigningInfo{}
+			}
+			if q == nil {
+				q = &ResponseSigningInfo{}
+			}
+			if !p.EqualVT(q) {
+				return false
+			}
+		}
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -5101,6 +5130,9 @@ func (this *ResponseSigningInfo) EqualVT(that *ResponseSigningInfo) bool {
 		return false
 	}
 	if this.KeyId != that.KeyId {
+		return false
+	}
+	if this.Algorithm != that.Algorithm {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -8678,6 +8710,11 @@ func (m *ApplyRequest) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 		i -= size
 	}
+	if m.ResponseSignatureAlgorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ResponseSignatureAlgorithm))
+		i--
+		dAtA[i] = 0x28
+	}
 	if m.SkipResponse {
 		i--
 		if m.SkipResponse {
@@ -9755,6 +9792,11 @@ func (m *RegisterSigningKeyRequest) MarshalToSizedBufferVT(dAtA []byte) (int, er
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Algorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Algorithm))
+		i--
+		dAtA[i] = 0x18
 	}
 	if len(m.PublicKey) > 0 {
 		i -= len(m.PublicKey)
@@ -11068,6 +11110,18 @@ func (m *DiscoveryResponse) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if len(m.ResponseSigningKeys) > 0 {
+		for iNdEx := len(m.ResponseSigningKeys) - 1; iNdEx >= 0; iNdEx-- {
+			size, err := m.ResponseSigningKeys[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x1a
+		}
+	}
 	if m.ClusterPolicy != nil {
 		size, err := m.ClusterPolicy.MarshalToSizedBufferVT(dAtA[:i])
 		if err != nil {
@@ -11076,20 +11130,10 @@ func (m *DiscoveryResponse) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x1a
+		dAtA[i] = 0x12
 	}
 	if m.ServerInfo != nil {
 		size, err := m.ServerInfo.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0x12
-	}
-	if m.ResponseSigning != nil {
-		size, err := m.ResponseSigning.MarshalToSizedBufferVT(dAtA[:i])
 		if err != nil {
 			return 0, err
 		}
@@ -11130,6 +11174,11 @@ func (m *ResponseSigningInfo) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Algorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Algorithm))
+		i--
+		dAtA[i] = 0x18
 	}
 	if len(m.KeyId) > 0 {
 		i -= len(m.KeyId)
@@ -16378,6 +16427,9 @@ func (m *ApplyRequest) SizeVT() (n int) {
 	if m.SkipResponse {
 		n += 2
 	}
+	if m.ResponseSignatureAlgorithm != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.ResponseSignatureAlgorithm))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -16907,6 +16959,9 @@ func (m *RegisterSigningKeyRequest) SizeVT() (n int) {
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
+	if m.Algorithm != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.Algorithm))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -17393,10 +17448,6 @@ func (m *DiscoveryResponse) SizeVT() (n int) {
 	}
 	var l int
 	_ = l
-	if m.ResponseSigning != nil {
-		l = m.ResponseSigning.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
 	if m.ServerInfo != nil {
 		l = m.ServerInfo.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
@@ -17404,6 +17455,12 @@ func (m *DiscoveryResponse) SizeVT() (n int) {
 	if m.ClusterPolicy != nil {
 		l = m.ClusterPolicy.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if len(m.ResponseSigningKeys) > 0 {
+		for _, e := range m.ResponseSigningKeys {
+			l = e.SizeVT()
+			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+		}
 	}
 	n += len(m.unknownFields)
 	return n
@@ -17422,6 +17479,9 @@ func (m *ResponseSigningInfo) SizeVT() (n int) {
 	l = len(m.KeyId)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.Algorithm != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.Algorithm))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -21020,6 +21080,25 @@ func (m *ApplyRequest) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.SkipResponse = bool(v != 0)
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ResponseSignatureAlgorithm", wireType)
+			}
+			m.ResponseSignatureAlgorithm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ResponseSignatureAlgorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -23221,6 +23300,25 @@ func (m *RegisterSigningKeyRequest) UnmarshalVT(dAtA []byte) error {
 				m.PublicKey = []byte{}
 			}
 			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Algorithm", wireType)
+			}
+			m.Algorithm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Algorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -26350,42 +26448,6 @@ func (m *DiscoveryResponse) UnmarshalVT(dAtA []byte) error {
 		switch fieldNum {
 		case 1:
 			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ResponseSigning", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if m.ResponseSigning == nil {
-				m.ResponseSigning = &ResponseSigningInfo{}
-			}
-			if err := m.ResponseSigning.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
-			}
-			iNdEx = postIndex
-		case 2:
-			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ServerInfo", wireType)
 			}
 			var msglen int
@@ -26420,7 +26482,7 @@ func (m *DiscoveryResponse) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 3:
+		case 2:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ClusterPolicy", wireType)
 			}
@@ -26453,6 +26515,40 @@ func (m *DiscoveryResponse) UnmarshalVT(dAtA []byte) error {
 				m.ClusterPolicy = &commonpb.ClusterPolicy{}
 			}
 			if err := m.ClusterPolicy.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ResponseSigningKeys", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ResponseSigningKeys = append(m.ResponseSigningKeys, &ResponseSigningInfo{})
+			if err := m.ResponseSigningKeys[len(m.ResponseSigningKeys)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
 			iNdEx = postIndex
@@ -26573,6 +26669,25 @@ func (m *ResponseSigningInfo) UnmarshalVT(dAtA []byte) error {
 			}
 			m.KeyId = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Algorithm", wireType)
+			}
+			m.Algorithm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Algorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

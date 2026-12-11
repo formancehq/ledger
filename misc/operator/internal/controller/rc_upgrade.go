@@ -20,6 +20,16 @@ type rcVersion struct {
 	ordinal uint64
 }
 
+var accountIncarnationStorageBoundary = semver.MustParse("3.0.0-rc.7")
+
+func storageImageVersion(tag string) *semver.Version {
+	return canonicalVersion(developmentImageSuffix.ReplaceAllString(tag, ""))
+}
+
+func mayRequireIncarnationStorage(version *semver.Version) bool {
+	return version == nil || !version.LessThan(accountIncarnationStorageBoundary)
+}
+
 // parseRCVersion keeps the version syntax with semver and only extracts the
 // numeric RC ordinal needed to check adjacency.
 func parseRCVersion(value string) (rcVersion, error) {
@@ -49,6 +59,16 @@ func rcCandidate(value string) bool {
 	return strings.Contains(value, "-rc")
 }
 
+func breaksBackupStorage(v rcVersion) bool {
+	return v.version.Major() == 3 && v.version.Minor() == 0 &&
+		v.version.Patch() == 0 && v.ordinal == 7
+}
+
+func predatesRC7Storage(v rcVersion) bool {
+	return v.version.Major() == 3 && v.version.Minor() == 0 &&
+		v.version.Patch() == 0 && v.ordinal < 7
+}
+
 func ledgerImageTag(sts *appsv1.StatefulSet) (string, error) {
 	return ledgerContainerTag(sts.Spec.Template.Spec.Containers)
 }
@@ -76,13 +96,10 @@ func ledgerContainerTag(containers []corev1.Container) (string, error) {
 
 // A missing StatefulSet can be an interrupted orphan-and-recreate operation,
 // not a new cluster. The old Pods retain the source image, and the old PVCs
-// remain when Pods have already gone. Refuse a new RC while that source cannot
-// be verified from a complete StatefulSet rollout.
+// remain when Pods have already gone. Verify the source for RC targets and
+// for any image that could need the newer storage schema.
 func (r *ClusterReconciler) validateRCUpgradeWithoutStatefulSet(ctx context.Context, ledger *ledgerv1alpha1.Cluster) error {
-	if !rcCandidate(ledger.Spec.Image.Tag) {
-		return nil
-	}
-
+	target := ledger.Spec.Image.Tag
 	name := resourceName(ledger.Name)
 	pods := &corev1.PodList{}
 	if err := r.List(ctx, pods, client.InNamespace(ledger.Namespace)); err != nil {
@@ -95,14 +112,23 @@ func (r *ClusterReconciler) validateRCUpgradeWithoutStatefulSet(ctx context.Cont
 		}
 		matchingPod = true
 		source, err := ledgerContainerTag(pod.Spec.Containers)
-		if err != nil || source != ledger.Spec.Image.Tag {
+		if err != nil || source != target {
 			return fmt.Errorf("cannot change RC while StatefulSet %q is absent and Pod %q retains another or unknown image; restore the source image tag first", name, pod.Name)
 		}
 	}
 	if matchingPod {
+		if !rcCandidate(ledger.Spec.Image.Tag) {
+			return fmt.Errorf("cannot verify image identity for Pod-backed recreation with tag %q; use a fresh PVC-backed Cluster", ledger.Spec.Image.Tag)
+		}
 		// A matching orphan Pod is enough to prove this is a recreation of
 		// the same image, not a new version transition.
 		return nil
+	}
+
+	// Host directories can outlive every Kubernetes workload object. RC.7
+	// cannot establish fresh storage from a missing StatefulSet and Pods.
+	if target, err := parseRCVersion(ledger.Spec.Image.Tag); err == nil && breaksBackupStorage(target) && hasHostPathVolume(ledger) {
+		return errors.New("cannot establish fresh hostPath storage for RC.7 without a StatefulSet or matching Pod; use a fresh PVC-backed Cluster")
 	}
 
 	// PVCs are read uncached: the operator has no watch RBAC on them, so a
@@ -150,8 +176,9 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 		return nil // Initial creation is not an upgrade.
 	}
 	source, err := ledgerImageTag(sts)
+	targetVersion := storageImageVersion(target)
 	if err != nil {
-		if rcCandidate(target) {
+		if rcCandidate(target) || mayRequireIncarnationStorage(targetVersion) {
 			return err
 		}
 
@@ -160,9 +187,37 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 	if source == target {
 		return nil // The accepted target may still be rolling out.
 	}
-	if !rcCandidate(target) {
-		return nil // Non-RC targets are outside this rule.
+	isRC := rcCandidate(target)
+	if isRC {
+		if err := validateRCAdjacency(source, target); err != nil {
+			return err
+		}
 	}
+	if !isRC && !mayRequireIncarnationStorage(targetVersion) {
+		// Retained pre-cutover RC volumes must stay on the published RC line.
+		if sourceRC, err := parseRCVersion(source); err == nil && predatesRC7Storage(sourceRC) {
+			return storageBoundaryError(source, target)
+		}
+	}
+	if mayRequireIncarnationStorage(targetVersion) {
+		sourceVersion := storageImageVersion(source)
+		switch {
+		case sourceVersion == nil:
+			return fmt.Errorf("cannot verify source RC %q across the RC.7 storage boundary; identify the source version first", source)
+		case sourceVersion.LessThan(accountIncarnationStorageBoundary) && targetVersion == nil:
+			return fmt.Errorf("cannot verify the RC.7 storage boundary from %s to image tag %q; pin a canonical version tag before the fresh-storage cutover", source, target)
+		case sourceVersion.LessThan(accountIncarnationStorageBoundary):
+			return storageBoundaryError(source, target)
+		}
+	}
+	if isRC && !rolloutConverged(sts) {
+		return fmt.Errorf("cannot upgrade %s -> %s until the current StatefulSet rollout is complete", source, target)
+	}
+
+	return nil
+}
+
+func validateRCAdjacency(source, target string) error {
 	targetRC, err := parseRCVersion(target)
 	if err != nil {
 		return fmt.Errorf("invalid target RC: %w", err)
@@ -178,9 +233,10 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 			(sourceRC.ordinal == ^uint64(0) || targetRC.ordinal != sourceRC.ordinal+1)) {
 		return fmt.Errorf("unsupported RC upgrade %s -> %s: only the immediately next RC in the same release line is allowed", source, target)
 	}
-	if !rolloutConverged(sts) {
-		return fmt.Errorf("cannot upgrade %s -> %s until the current StatefulSet rollout is complete", source, target)
-	}
 
 	return nil
+}
+
+func storageBoundaryError(source, target string) error {
+	return fmt.Errorf("unsupported RC upgrade %s -> %s: signing schema 4 requires a fresh cluster; RC.7 requires storage schema 4 for signing and account incarnations and cannot open pre-RC.7 volumes", source, target)
 }

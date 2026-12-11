@@ -175,7 +175,7 @@ Ping/DDL connections: native ClickHouse dial/handshake/Ping reads may wait for
 driver timeouts, and Databricks polling/operation/session cleanup can detach
 cancellation. Record these limits rather than treating a cooperative fake or
 resource-close count as evidence of a whole-constructor shutdown bound. See the
-[events initialization contract](../architecture/subsystems/events-mirror/events.md#sink-initialization-and-cancellation-en-2921).
+[events initialization contract](../architecture/subsystems/events-mirror/events.md#sink-initialization-and-cancellation).
 
 ## Concurrent transition scenarios
 

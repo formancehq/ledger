@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	raftmembership "github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 )
 
@@ -27,6 +28,12 @@ func TestDrainBeginErrorPreservesRetryableStatus(t *testing.T) {
 		{"queue failure", errors.New("proposal queue full"), codes.Unavailable},
 		{"epoch conflict", node.ErrDrainEpochConflict, codes.FailedPrecondition},
 		{"epoch reused", node.ErrDrainEpochReused, codes.FailedPrecondition},
+		{"preempted barrier", fmt.Errorf("%w: %w", raftmembership.ErrConfChangePreempted, context.Canceled), codes.Unavailable},
+		{
+			"preempted peer preflight",
+			fmt.Errorf("%w: %w", raftmembership.ErrConfChangePreempted, status.Error(codes.Canceled, "peer call canceled")),
+			codes.Unavailable,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

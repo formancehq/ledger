@@ -4,25 +4,40 @@ This file is the always-loaded entry point for AI agents working on Ledger v3. K
 
 ## Release status — v3 release candidate
 
-**CRITICAL:** `v3.0.0-rc.1` is the first supported v3 persisted-state baseline.
-Every later v3 release must preserve committed business data, audit history,
-and cluster state from the preceding released version. Ship and test a migration
-when a format changes; a wipe or external reconstruction is not an upgrade.
-Changes to behavior or configuration can ship when client impact and upgrade
-steps are documented. Follow [the upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1).
+**CRITICAL:** `v3.0.0-rc.1` is the first supported v3 persisted-state baseline,
+with a one-time compatibility exception for `v3.0.0-rc.7`. RC.7 may break the
+persisted storage format and discard business data, audit history, and cluster
+state from RC.1 through RC.6. It need not read or migrate those formats. RC.7
+may also break the published API contract, including gRPC and HTTP. The author
+of an RC.7 API change decides whether to change the protocol revision. List
+breaking API changes and any revision change in the RC.7 changelog.
+From RC.7 onward, preserve released persisted state and the new API contract.
+Outside this exception, changes to behavior or configuration can ship when
+client impact and upgrade steps are documented. Follow
+[the upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1).
 
 Each RC update is upgraded sequentially from the immediately preceding RC in
 the same release line. The operator rejects skipped RCs by comparing the
-current StatefulSet image tag with the requested Cluster image tag. RC upgrades
-are rolling unless the embedded operator lists a mandatory stopped-upgrade
+current StatefulSet image tag with the requested Cluster image tag. Data-preserving
+RC upgrades are rolling unless the embedded operator lists a mandatory stopped-upgrade
 boundary. Such a boundary must preserve committed data and prove non-empty
 replay. Old and new voters must apply entries identically whenever they coexist.
 The operator's `mandatoryStopVersions` lists those boundaries; the
 [upgrade guide](docs/ops/upgrades.md#release-requirement-from-v300-rc1) gives
 each one's reason and procedure.
 
+If RC.7 uses the storage exception to discard RC.6 state, use an explicit,
+documented, tested cutover on fresh volumes. The existing stopped-upgrade
+flow retains volumes. If RC.7 preserves RC.6 state through migration, document
+and test that migration separately. Before release, document the selected
+procedure, affected volumes and backup formats, any data loss, and the
+rollback boundary. Never erase data implicitly on startup. Do not assume
+RC.6 and RC.7 voters can coexist.
+
 - Classify persisted, Raft, snapshot, backup, and audit changes against the RC
-  baseline. Include a tested migration or prove existing data remains valid.
+  baseline. RC.7 may explicitly drop RC.1–RC.6 storage compatibility under the
+  destructive cutover. Otherwise include a tested migration or prove existing
+  data remains valid.
 - The checkpoint-only backup change in PR #2600 is a maintainer-approved,
   narrow exception for previously published RC incremental backup artifacts.
   The target restore paths reject manifests with exports or a policy sidecar.
@@ -32,21 +47,24 @@ each one's reason and procedure.
 - Compatibility with beta or development revisions before `v3.0.0-rc.1` is
   not required.
 - Preserve published gRPC services, methods, request and response types, field
-  numbers, wire types, field identity, and enum numbers during the RC.
+  numbers, wire types, field identity, and enum numbers during the RC, except
+  for an RC.7 API break.
 - Preserve field and enum numbers stored in released Raft, snapshots, backups,
-  and audit records. Internal-only format changes require a safe migration and
-  a rollout design that accounts for any mandatory stopped boundary. Reserve
-  removed numbers and names when they must not be reused; a reservation does
-  not migrate data.
+  and audit records on supported upgrade paths. RC.7 may drop internal-only
+  RC.1–RC.6 persisted formats under the destructive cutover. Other internal-only
+  format changes require a safe migration and a rollout design that accounts
+  for any mandatory stopped boundary. Reserve removed numbers and names when
+  they must not be reused; a reservation does not migrate data.
 - Read `docs/technical/contributing/protobuf.md` before changing `.proto` files.
 
-### Service protocol revision — frozen during the release-candidate phase
+### Service protocol revision — RC.7 exception
 
-Do not increment `pkg/grpcprotocol.Version`; it stays at `"40"` during the v3
-release-candidate phase. Assess and document the effect of behavior or
-configuration changes on existing clients. Escalate a wire change that cannot
-preserve client decoding instead of bumping the revision; an accepted one
-ships as a listed wire exception behind a mandatory stopped upgrade. Read the
+`pkg/grpcprotocol.Version` stays at `"40"` through RC.6. For RC.7, the author
+may keep that revision or change it, based on the actual API change. From
+RC.8 through the remaining release candidates, keep the revision shipped
+with RC.7 and follow the normal wire exception procedure. The
+current protocol CI gate rejects revision changes and unlisted wire breaks;
+update it if the chosen RC.7 change requires that. Read the
 [protocol maintenance rules](docs/technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision)
 before modifying this contract.
 
@@ -131,12 +149,27 @@ Before changing Protocol Buffers, tests, Numscript, or contributor workflow, rea
 
 ## Documentation maintenance
 
-Documentation is part of the change when behavior, architecture, interfaces, CLI, or APIs change.
+Update documentation in the same PR when the change adds or changes a contract:
+API, CLI, configuration, observable behavior, an operator procedure, migration,
+durability or restore guarantees, or a durable architectural invariant.
+Maintain each contract in its canonical source under `docs/technical/` or
+`docs/ops/`. README files and neighboring pages should link to that source
+instead of repeating it. Update a README only when its navigation or its own
+content becomes inaccurate.
 
-- New technical mechanism/subsystem/non-obvious invariant: update the matching `docs/technical/architecture/` subsystem documentation and its README.
-- API endpoint change: update `docs/technical/contributing/api-comparison.md`; update `openapi.yml` for HTTP changes; update `docs/technical/contributing/v2-to-v3-endpoint-map.json` when a route it names changes.
-- CLI behavior/flag/command change: update `docs/ops/cli.md`.
-- Interface/behavior change: update relevant code comments.
+No documentation edit is required for an internal refactor, test-only change,
+transparent optimization, or fix that restores already documented behavior,
+provided none of the contracts above changes. A new internal helper or mechanism
+alone does not require a new page. Check audit-contract maintenance separately:
+when a trigger in `docs/technical/contributing/ai-audit.md` fires, keep the
+manifest and companion synchronized in the same PR.
+
+Use the [documentation maintenance guide](docs/technical/contributing/documentation.md)
+to choose the owning source, correct existing copies, and repair drift already
+present on the target branch independently of unrelated code work.
+
+- Changed interface/behavior contract: update code comments that describe it.
+- Preserve the RC compatibility, migration and changelog obligations in the release-status section above.
 - Durability and recovery documentation must state the actual in-memory mutation order, durable-write order, and residual state after failure; do not describe the intended end state as if it were the execution sequence.
 - Documentation is written in English.
 
@@ -165,7 +198,9 @@ the exact command and worktree path. See
 A task is not complete when the code merely looks correct. Before handing work to another agent or a human reviewer:
 
 1. finish the requested implementation and documentation;
-2. run the canonical baseline validation with `bash scripts/agent-check`;
+2. run the canonical baseline validation. A passing `agent-check-pr` includes
+   this baseline for the same candidate. Use `bash scripts/agent-check` for
+   standalone feedback;
 3. run tests appropriate to the touched subsystem and risk level;
 4. inspect the final diff for unrelated or generated changes;
 5. perform a self-review against the task, loaded subsystem docs, and the invariants above;
@@ -177,7 +212,8 @@ race and subsystem gates are selected from the real diff. Run
 CI owns broad clean validation before merge.
 
 Before an ordinary agent push, use `scripts/agent-push` with the exact PR base
-SHA. It runs `agent-check-pr` in the pinned Nix environment, then refuses to
+SHA. Use the same dedicated worktree for implementation, validation, and
+publication. The push command runs `agent-check-pr` in the pinned Nix environment, then refuses to
 push if validation failed or normalization changed the worktree. Do not replace
 this gate with `gofmt`, package tests, or the faster `agent-check` baseline. If
 Nix is unavailable, stop before pushing. A conflict rebase that requires a

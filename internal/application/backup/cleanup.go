@@ -1,13 +1,16 @@
 package backup
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -34,22 +37,19 @@ type LeaderProbe interface {
 	IsLeader() bool
 }
 
-// LiveJobsProbe answers "is there a driver goroutine inside this leader
-// process working on this job_id?". Implemented by the Orchestrator's
-// ExecutorRegistry. The cleanup loop reads from it to tell live RUNNING
-// entries (Orchestrator is still uploading) from orphaned RUNNING
-// entries (a previous leader's executor disappeared and left the FSM
-// slot taken).
+// LiveJobsProbe checks the complete Raft job identity so an old remote lease
+// cannot make a later job with a recycled ID appear alive.
 type LiveJobsProbe interface {
-	IsAlive(jobID uint64) bool
+	IsAliveJob(job *raftcmdpb.BackupJob) bool
 }
 
 // Cleanup is the leader-only background loop that fails out orphaned
-// backup jobs.
+// backup jobs and reconciles publication intents left by a prior leader.
 //
 // What "orphaned" means here: a RUNNING entry in the FSM's
-// BackupJobsState whose driver goroutine is no longer in this leader's
-// process. This happens in two paths:
+// BackupJobsState with neither a local driver nor a matching live remote
+// lease observed by this leader. The local
+// orphan paths are:
 //
 //  1. Process restart: the new process re-hydrates BackupJobsState from
 //     Pebble via CacheSnapshotter.RestoreFromStore, but the executor
@@ -58,34 +58,40 @@ type LiveJobsProbe interface {
 //     dies with its leadership context; the new leader inherits the
 //     RUNNING entries through Raft but did not spawn the goroutines.
 //
-// In both cases the RUNNING entry has no LiveJobsProbe.IsAlive match.
-// The cleanup tick proposes Fail to free the destination so a fresh
-// client retry can take over.
+// In both cases the RUNNING entry has no LiveJobsProbe.IsAliveJob match.
+// The cleanup tick reconciles any S3 publication intent before it can
+// release the destination; without an intent it proposes Fail directly.
 //
-// Notably absent: any "staleness" math based on wall-clock or
-// applied-index gap. Earlier iterations of this loop inferred
-// orphan-ness from absence-of-progress, which forced the orchestrator
-// to ship heartbeat proposals and tied the cleanup correctness to the
-// tuning of two thresholds (StaleIndexGap, StaleWallClockGap). That
-// signal was indirect and prone to false positives — a slow but
-// healthy upload would be killed. The in-memory LiveJobsProbe is a
-// direct signal and removes the need for any timing heuristic: durable state
-// describes the work item, in-memory presence describes the worker.
+// Local liveness is observed directly from the executor registry. Remote
+// liveness uses a leader-local heartbeat deadline, never an FSM wall-clock
+// decision. Expiry only permits a Fail proposal; it does not fence a remote
+// object-store operation already in flight.
 type Cleanup struct {
-	state    StaleProvider
-	proposer Proposer
-	probe    LeaderProbe
-	live     LiveJobsProbe
-	logger   logging.Logger
+	state            StaleProvider
+	proposer         Proposer
+	probe            LeaderProbe
+	live             LiveJobsProbe
+	logger           logging.Logger
+	credentialCipher *CredentialCipher
 
 	Interval time.Duration
+}
+
+// CleanupOption configures an optional Cleanup dependency.
+type CleanupOption func(*Cleanup)
+
+// WithCredentialCipher lets cleanup open credentials from an active backup job.
+func WithCredentialCipher(cipher *CredentialCipher) CleanupOption {
+	return func(c *Cleanup) {
+		c.credentialCipher = cipher
+	}
 }
 
 // NewCleanup wires the dependencies. Defaults for Interval are filled
 // in if the caller leaves them at zero so the service is usable with
 // NewCleanup(...).Run(ctx) in fx.
-func NewCleanup(s StaleProvider, proposer Proposer, probe LeaderProbe, live LiveJobsProbe, logger logging.Logger) *Cleanup {
-	return &Cleanup{
+func NewCleanup(s StaleProvider, proposer Proposer, probe LeaderProbe, live LiveJobsProbe, logger logging.Logger, opts ...CleanupOption) *Cleanup {
+	c := &Cleanup{
 		state:    s,
 		proposer: proposer,
 		probe:    probe,
@@ -93,6 +99,11 @@ func NewCleanup(s StaleProvider, proposer Proposer, probe LeaderProbe, live Live
 		logger:   logger.WithField("cmp", "backup-cleanup"),
 		Interval: DefaultCleanupInterval,
 	}
+	for _, option := range opts {
+		option(c)
+	}
+
+	return c
 }
 
 // Run blocks until ctx is cancelled, ticking the cleanup once per
@@ -128,6 +139,7 @@ func (c *Cleanup) tick(ctx context.Context) {
 	type orphan struct {
 		jobID uint64
 		kind  raftcmdpb.BackupKind
+		job   *raftcmdpb.BackupJob
 	}
 
 	var orphans []orphan
@@ -138,7 +150,7 @@ func (c *Cleanup) tick(ctx context.Context) {
 		}
 
 		jobID := job.GetJobId()
-		if c.live.IsAlive(jobID) {
+		if c.live.IsAliveJob(job) {
 			return
 		}
 
@@ -146,12 +158,19 @@ func (c *Cleanup) tick(ctx context.Context) {
 			"jobID":          jobID,
 			"kind":           job.GetKind().String(),
 			"executorNodeId": job.GetExecutorNodeId(),
-		}).Infof("backup job has no live executor on this leader; proposing Fail to free destination slot")
+		}).Infof("backup job has no live executor lease; reconciling or failing orphan")
 
-		orphans = append(orphans, orphan{jobID: jobID, kind: job.GetKind()})
+		orphans = append(orphans, orphan{jobID: jobID, kind: job.GetKind(), job: job.CloneVT()})
 	})
 
 	for _, o := range orphans {
+		if o.job.GetPublicationIntent() != nil {
+			if err := c.reconcilePublication(ctx, o.job); err != nil {
+				c.logger.WithFields(map[string]any{"jobID": o.jobID, "error": err}).Errorf("cleanup: publication reconciliation failed (will retry next tick)")
+			}
+
+			continue
+		}
 		if err := c.failOrphan(ctx, o.jobID, o.kind); err != nil {
 			c.logger.WithFields(map[string]any{
 				"jobID": o.jobID,
@@ -161,29 +180,125 @@ func (c *Cleanup) tick(ctx context.Context) {
 	}
 }
 
+// reconcilePublication either finalizes the intent already visible in S3 or
+// changes the old manifest's ETag before releasing the destination. The
+// conditional S3 write fences a delayed Put from the previous leader.
+func (c *Cleanup) reconcilePublication(ctx context.Context, job *raftcmdpb.BackupJob) error {
+	dst := job.GetDestination()
+	if dst.GetS3() == nil && dst.GetAzure() == nil {
+		return errors.New("publication intent has no object storage destination")
+	}
+	storage, err := storageForJob(job, c.credentialCipher)
+	if err != nil {
+		return err
+	}
+
+	return c.reconcilePublicationWithStorage(ctx, job, storage)
+}
+
+func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raftcmdpb.BackupJob, storage backupinfra.Storage) error {
+	dst := job.GetDestination()
+	versioned, ok := storage.(backupinfra.ConditionalManifestStorage)
+	if !ok {
+		return errors.New("backup storage has no conditional manifest operations")
+	}
+	key := backupinfra.ManifestKey(dst.GetBucketId())
+	manifest, version, err := backupinfra.ReadManifestVersioned(ctx, versioned, key)
+	if err != nil {
+		return err
+	}
+	intent := job.GetPublicationIntent()
+	prepared, err := readPreparedManifest(ctx, storage, dst.GetBucketId(), intent.GetPreparedManifestKey(), intent.GetPreparedManifestSha256(), intent.GetPreparedManifestSize())
+	if err != nil {
+		// Without verified bytes we cannot distinguish a completed write from
+		// an old manifest. Retain the job and retry after storage recovers.
+		return fmt.Errorf("read committed publication intent: %w", err)
+	}
+	actual, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(actual, prepared) {
+		var result backupinfra.Result
+		result.FilesUploaded = int(intent.GetFilesUploaded())       // #nosec G115 -- Successful upload counts are bounded by the manifest file count.
+		result.TotalFiles = int(intent.GetTotalFiles())             // #nosec G115 -- The intent count was produced from a checkpoint file count.
+		result.SSTFiles = int(intent.GetSstFiles())                 // #nosec G115 -- The intent count was produced from a checkpoint file count.
+		result.SSTFilesUploaded = int(intent.GetSstFilesUploaded()) // #nosec G115 -- The intent count was produced from a checkpoint file count.
+		result.TotalBytes = intent.GetTotalBytes()
+		result.BytesUploaded = intent.GetBytesUploaded()
+		result.SSTBytes = intent.GetSstBytes()
+		result.SSTBytesUploaded = intent.GetSstBytesUploaded()
+		result.LastAppliedIndex = manifest.Checkpoint.LastAppliedIndex
+		result.LastLogSequence = manifest.Checkpoint.LastLogSequence
+		result.LastAuditSequence = manifest.Checkpoint.LastAuditSequence
+
+		return c.proposePublicationTerminal(ctx, fullCompleteWithVersion(job.GetJobId(), &result, version))
+	}
+	if version == intent.GetExpectedManifestVersion() || version == "" {
+		manifest.PublicationFence = fmt.Sprintf("%016x-%016x", job.GetJobId(), job.GetStartedAtAppliedIndex())
+		if err := backupinfra.WriteManifestIfVersion(ctx, versioned, key, manifest, version); err != nil {
+			return fmt.Errorf("fencing previous manifest: %w", err)
+		}
+		manifest, version, err = backupinfra.ReadManifestVersioned(ctx, versioned, key)
+		if err != nil {
+			return err
+		}
+		actual, err = json.Marshal(manifest)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(actual, prepared) {
+			return errors.New("publication won the race with the manifest fence; retry reconciliation")
+		}
+	}
+	if version == "" {
+		return errors.New("publication fence has no manifest version")
+	}
+	// The manifest can exceed the Raft frame limit as the SST inventory
+	// grows. Persist only the fenced version; the next backup bootstraps the
+	// manifest from object storage instead of copying it through Raft again.
+	fail := fullFailFenced(job.GetJobId(), version)
+
+	return c.proposePublicationTerminal(ctx, fail)
+}
+
+func (c *Cleanup) proposePublicationTerminal(ctx context.Context, populate func(*raftcmdpb.Proposal)) error {
+	cmd := commands.NewTechnicalCommand()
+	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentBackup)
+	populate(cmd)
+	if err := c.proposer.Propose(ctx, cmd); err != nil && !errors.Is(err, state.ErrBackupJobNotFound) {
+		return err
+	}
+
+	return nil
+}
+
+func fullFailFenced(jobID uint64, version string) func(*raftcmdpb.Proposal) {
+	return func(p *raftcmdpb.Proposal) {
+		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{
+			JobId: jobID, Message: "orphan: publication fenced after leader change", FencedManifestVersion: version,
+		}}})(p)
+	}
+}
+
 func (c *Cleanup) failOrphan(ctx context.Context, jobID uint64, kind raftcmdpb.BackupKind) error {
 	cmd := commands.NewTechnicalCommand()
 	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentBackup)
 	failMessage := "orphan: no live executor on this leader"
 
-	switch kind {
-	case raftcmdpb.BackupKind_BACKUP_KIND_FULL:
-		fullFail(jobID, failMessage)(cmd)
-	case raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL:
-		incrementalFail(jobID, failMessage)(cmd)
-	default:
+	if kind != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
 		return fmt.Errorf("unknown backup kind: %v", kind)
 	}
+	fullFail(jobID, failMessage)(cmd)
 
 	// Route through the high-level Proposer (the bootstrap adapter
 	// calls proposeTechnical). Both the Raft accept and FSM apply waits
 	// are context-aware inside that helper, so leadership loss after
 	// Raft accept does not pin this goroutine — important for the
 	// cleanup loop which must exit promptly on fx stop.
-	// ErrBackupJobNotFound means a different executor already
-	// terminated the job in the same tick; that's benign and not worth
-	// surfacing.
-	if err := c.proposer.Propose(ctx, cmd); err != nil && !errors.Is(err, state.ErrBackupJobNotFound) {
+	// An executor can commit publication intent after this tick snapshots
+	// the job. A stale Fail is then rejected until reconciliation fences it.
+	if err := c.proposer.Propose(ctx, cmd); err != nil && !errors.Is(err, state.ErrBackupJobNotFound) && !errors.Is(err, state.ErrBackupPublicationMustBeFenced) {
 		return err
 	}
 
