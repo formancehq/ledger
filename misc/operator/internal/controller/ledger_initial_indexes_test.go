@@ -28,7 +28,8 @@ func TestBuildCreateArgsIncludesInitialIndexes(t *testing.T) {
 	require.Equal(t, []string{
 		"ledgers", "create", "--index", "reference", "--index", "inserted-at", "--index", "account-asset",
 		"--schema", "transaction:external:id:string", "--index", "metadata:transaction:external:id",
-		"--idempotency-key", "operator-ledger-create:creation-uid:3",
+		"--index-controller-id", "creation-uid",
+		"--idempotency-key", "operator-ledger-create:creation-uid:3:owner-v1",
 		"--", "L",
 	}, args)
 	replay, err := r.buildCreateArgs(t.Context(), ledger)
@@ -69,12 +70,14 @@ func TestCreateLedgerOwnershipAfterLostResponse(t *testing.T) {
 	require.Equal(t, 2, attempts)
 	require.Equal(t, []string{"reference", "timestamp"}, ledger.Status.AppliedIndexes)
 
-	// A later managed-empty spec must still remove those owned indexes.
+	// Registry owner identity survives the lost status observation.
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	ledger.Status.AppliedIndexes = nil
+	const indexes = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","controllerId":"creation-uid"},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L","controllerId":"creation-uid"}]`
 	var dropped []string
 	_, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 		if args[1] == "list" {
-			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}]`, nil
+			return indexes, nil
 		}
 		dropped = append(dropped, args[len(args)-1])
 
@@ -91,5 +94,36 @@ func TestCreateLedgerDoesNotClaimExternalIndexes(t *testing.T) {
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
 	err := createLedgerWithExec(ledger, nil, func(...string) error { return errors.New("ledger already exists") })
 	require.Error(t, err)
+	require.Empty(t, ledger.Status.AppliedIndexes)
+}
+
+func TestInitialIndexReplacementDuringAttributionIsNotDropped(t *testing.T) {
+	t.Parallel()
+	ledger := newLedger("test", "default", "cluster", "L")
+	ledger.UID = types.UID("creation-uid")
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	const owned = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","controllerId":"creation-uid"}]`
+	const replacement = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"}]`
+	ownerReads := 0
+	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		if args[1] != "list" {
+			t.Fatal("replacement must not be dropped")
+		}
+		if slices.Contains(args, "--controller-id") {
+			ownerReads++
+			if ownerReads == 1 {
+				return owned, nil
+			}
+
+			return "[]", nil
+		}
+		if ownerReads == 0 {
+			return owned, nil
+		}
+
+		return replacement, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, ownerReads)
 	require.Empty(t, ledger.Status.AppliedIndexes)
 }

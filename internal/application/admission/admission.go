@@ -2493,7 +2493,8 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 			Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 				Apply: &raftcmdpb.LedgerApplyOrder{
 					Data: &raftcmdpb.LedgerApplyOrder_CreateIndex{CreateIndex: &raftcmdpb.CreateIndexOrder{
-						Id: reqType.CreateIndex.GetId(),
+						Id:           reqType.CreateIndex.GetId(),
+						ControllerId: reqType.CreateIndex.GetControllerId(),
 					}},
 				},
 			},

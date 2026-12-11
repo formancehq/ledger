@@ -255,14 +255,15 @@ func TestRequestToOrder_WrapsEveryRequestVariant(t *testing.T) {
 					// Must be a builder-supported IndexID: validateOrderCreateIndex
 					// (run by requestToOrder→validateOrder) rejects unsupported
 					// kinds like the ACCT_BUILTIN UNSPECIFIED sentinel.
-					Id: &commonpb.IndexID{Kind: &commonpb.IndexID_AccountBuiltin{AccountBuiltin: commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET}},
+					Id:           &commonpb.IndexID{Kind: &commonpb.IndexID_AccountBuiltin{AccountBuiltin: commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET}},
+					ControllerId: "controller-uid",
 				},
 			}},
 			expect: expect{
 				kind:   wrapLedger,
 				ledger: ledger,
 				payloadAssert: func(t *testing.T, o *raftcmdpb.Order) {
-					require.NotNil(t, mustLedgerScoped(t, o).GetApply().GetCreateIndex())
+					require.Equal(t, "controller-uid", mustLedgerScoped(t, o).GetApply().GetCreateIndex().GetControllerId())
 				},
 			},
 		},

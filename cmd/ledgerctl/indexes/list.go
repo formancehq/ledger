@@ -38,7 +38,7 @@ Examples:
 	cmd.Flags().Bool("bucket", false, "List bucket-scoped indexes")
 	cmd.MarkFlagsOneRequired(cmdutil.LedgerFlagName, "bucket")
 	cmd.MarkFlagsMutuallyExclusive(cmdutil.LedgerFlagName, "bucket")
-	cmd.Flags().String("creation-key-prefix", "", "Filter by audited singleton creation key prefix (attribution only, not authorization; uses the idempotency-key audit index)")
+	cmd.Flags().String("controller-id", "", "Filter indexes by their stored controller identity")
 	cmdutil.AddOutputFlags(cmd)
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
@@ -58,8 +58,8 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 	scope := servicepb.ListIndexesRequest_SCOPE_LEDGER
 	label := ledgerName
 	if bucket {
-		if cmd.Flags().Changed("creation-key-prefix") {
-			return errors.New("creation-key-prefix is only available with --ledger")
+		if cmd.Flags().Changed("controller-id") {
+			return errors.New("controller-id is only available with --ledger")
 		}
 		scope = servicepb.ListIndexesRequest_SCOPE_BUCKET
 		label = "bucket"
@@ -97,19 +97,14 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 		entries = append(entries, idx)
 	}
 
-	prefix, _ := cmd.Flags().GetString("creation-key-prefix")
-	if cmd.Flags().Changed("creation-key-prefix") && prefix == "" {
+	controllerID, _ := cmd.Flags().GetString("controller-id")
+	if cmd.Flags().Changed("controller-id") && controllerID == "" {
 		_ = spinner.Stop()
 
-		return errors.New("creation-key-prefix must not be empty")
+		return errors.New("controller-id must not be empty")
 	}
-	if prefix != "" {
-		entries, err = filterIndexesByCreationKey(ctx, client, ledgerName, prefix, entries)
-		if err != nil {
-			_ = spinner.Stop()
-
-			return err
-		}
+	if controllerID != "" {
+		entries = filterIndexesByOwner(entries, controllerID)
 	}
 
 	// The per-replica readiness signal lives in IndexEntry.current_version
@@ -201,6 +196,19 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 	_ = pterm.DefaultTable.WithHasHeader().WithData(table).Render()
 
 	return nil
+}
+
+// filterIndexesByOwner selects only the current registry rows stamped with
+// this controller identity. Kubernetes status is not ownership evidence.
+func filterIndexesByOwner(entries []*commonpb.Index, controllerID string) []*commonpb.Index {
+	owned := make([]*commonpb.Index, 0, len(entries))
+	for _, entry := range entries {
+		if entry.GetControllerId() == controllerID {
+			owned = append(owned, entry)
+		}
+	}
+
+	return owned
 }
 
 // describeIndex returns the CLI-facing tuple (type, target, key) for an IndexID.

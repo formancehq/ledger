@@ -14,69 +14,42 @@ import (
 
 func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 	t.Parallel()
-
-	for _, firstCreated := range []bool{false, true} {
-		name := "first create conflicts"
-		if firstCreated {
-			name = "preserves earlier successful create"
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.Spec.Name = "L"
+	ledger.UID = "resource-uid"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference", "timestamp"}}
+	conflict := errors.New("index already exists")
+	created := 0
+	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		if args[1] == "list" {
+			return "[]", nil
 		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+		if slices.Contains(args, "reference") {
+			created++
 
-			ledger := &ledgerv1alpha1.Ledger{}
-			ledger.Spec.Name = "L"
-			ledger.UID = "resource-uid"
-			ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"timestamp"}}
-			if firstCreated {
-				ledger.Spec.Indexes.Transaction = []string{"reference", "timestamp"}
-			}
+			return "", nil
+		}
 
-			conflict := errors.New("ledgerctl indexes: index already exists: tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP")
-			var commands [][]string
-			synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-				commands = append(commands, args)
-				if args[1] == "list" {
-					return "[]", nil
-				}
-				if slices.Contains(args, "reference") {
-					return "", nil
-				}
+		return "", conflict
+	})
+	require.ErrorIs(t, err, conflict)
+	require.Equal(t, 1, created)
+	require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
 
-				return "", conflict
-			})
-			require.ErrorIs(t, err, conflict)
-			require.False(t, synced)
-			if firstCreated {
-				require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
-				require.Len(t, commands, 4)
-			} else {
-				require.Empty(t, ledger.Status.AppliedIndexes)
-				require.Len(t, commands, 3)
-			}
+	// The conflict is external; only the earlier stamped creation is owned.
+	const actual = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","controllerId":"resource-uid"},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L"}]`
+	const owned = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","controllerId":"resource-uid"}]`
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		require.Equal(t, "list", args[1])
+		if slices.Contains(args, "--controller-id") {
+			return owned, nil
+		}
 
-			// The next reconciliation observes the externally created index and
-			// converges without retrying creation or claiming it as owned.
-			commands = nil
-			synced, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-				commands = append(commands, args)
-				require.Equal(t, []string{"indexes", "list", "--ledger", "L", "--json"}, args[:5])
-				if slices.Contains(args, "--creation-key-prefix") {
-					require.Equal(t, "ledger-operator/index/resource-uid/", args[6])
-					if firstCreated {
-						return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
-					}
-
-					return "[]", nil
-				}
-
-				return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}, {"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
-			})
-			require.NoError(t, err)
-			require.True(t, synced)
-			require.Len(t, commands, 2)
-			require.NotContains(t, ledger.Status.AppliedIndexes, "timestamp")
-		})
-	}
+		return actual, nil
+	})
+	require.ErrorContains(t, err, "ownership unavailable")
+	require.False(t, synced)
+	require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
 }
 
 func TestReconcileIndexesRequiresUID(t *testing.T) {
@@ -91,34 +64,110 @@ func TestReconcileIndexesRequiresUID(t *testing.T) {
 	require.EqualError(t, err, "index reconciliation requires a persisted Ledger UID")
 }
 
-func TestReconcileIndexesAuditFailureDoesNotUseStaleStatus(t *testing.T) {
+func TestReconcileIndexesUsesStoredControllerIdentity(t *testing.T) {
 	t.Parallel()
-	for _, malformed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "read error", true: "malformed response"}[malformed], func(t *testing.T) {
-			t.Parallel()
-			ledger := &ledgerv1alpha1.Ledger{}
-			ledger.UID = "resource-uid"
-			ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
-			ledger.Status.AppliedIndexes = []string{"reference"}
-			calls := 0
-			_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-				calls++
-				require.Equal(t, "list", args[1], "audit failure must never permit a drop")
-				if slices.Contains(args, "--creation-key-prefix") {
-					if malformed {
-						return "broken-json", nil
-					}
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
+	const index = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","controllerId":"resource-uid"}]`
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		if slices.Contains(args, "--controller-id") {
+			ownerAt := slices.Index(args, "--controller-id")
+			require.GreaterOrEqual(t, ownerAt, 0)
+			require.Equal(t, "resource-uid", args[ownerAt+1])
+		}
 
-					return "", errors.New("audit unavailable")
-				}
+		return index, nil
+	})
+	require.NoError(t, err)
+	require.True(t, synced)
+	require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
+}
 
-				return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
-			})
-			require.Error(t, err)
-			require.Equal(t, 2, calls)
-			require.Empty(t, ledger.Status.AppliedIndexes)
-		})
-	}
+func TestReconcileIndexesDefersMutationForOldControllerCLI(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
+	calls := 0
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		calls++
+		require.Equal(t, "list", args[1])
+		if slices.Contains(args, "--controller-id") {
+			return "", errors.New("unknown flag: --controller-id")
+		}
+
+		return "[]", nil
+	})
+	require.NoError(t, err)
+	require.False(t, synced)
+	require.Equal(t, 2, calls)
+}
+
+func TestReconcileIndexesOwnerlessRowIsNotAdopted(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
+	ledger.Status.AppliedIndexes = []string{"reference"} // stale status is not authority
+	const actual = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"}]`
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		require.Equal(t, "list", args[1])
+		if slices.Contains(args, "--controller-id") {
+			return "[]", nil
+		}
+
+		return actual, nil
+	})
+	require.ErrorContains(t, err, "ownership unavailable")
+	require.False(t, synced)
+	require.Empty(t, ledger.Status.AppliedIndexes)
+}
+
+func TestReconcileIndexesOldCLIKeepsOwnershipPending(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
+	calls := 0
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		calls++
+		require.Equal(t, "list", args[1])
+		if slices.Contains(args, "--controller-id") {
+			return "", errors.New("unknown flag: --controller-id")
+		}
+
+		return "[]", nil
+	})
+	require.NoError(t, err)
+	require.False(t, synced)
+	require.Equal(t, 2, calls)
+	require.Empty(t, ledger.Status.AppliedIndexes)
+}
+
+func TestReconcileIndexesOwnerReadFailureDoesNotUseStaleStatus(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	ledger.Status.AppliedIndexes = []string{"reference"}
+	calls := 0
+	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		calls++
+		require.Equal(t, "list", args[1])
+		if slices.Contains(args, "--controller-id") {
+			return "", errors.New("registry unavailable")
+		}
+
+		return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
+	})
+	require.EqualError(t, err, "registry unavailable")
+	require.Equal(t, 2, calls)
+	require.Empty(t, ledger.Status.AppliedIndexes)
 }
 
 func TestReconcileIndexesCreationAttemptsHaveDistinctKeys(t *testing.T) {

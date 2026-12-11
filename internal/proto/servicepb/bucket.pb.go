@@ -2648,6 +2648,7 @@ type CreateIndexRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ledger        string                 `protobuf:"bytes,1,opt,name=ledger,proto3" json:"ledger,omitempty"`
 	Id            *commonpb.IndexID      `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	ControllerId  string                 `protobuf:"bytes,3,opt,name=controller_id,json=controllerId,proto3" json:"controller_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2694,6 +2695,13 @@ func (x *CreateIndexRequest) GetId() *commonpb.IndexID {
 		return x.Id
 	}
 	return nil
+}
+
+func (x *CreateIndexRequest) GetControllerId() string {
+	if x != nil {
+		return x.ControllerId
+	}
+	return ""
 }
 
 // DropIndexRequest requests the removal of an index from a ledger.
@@ -9439,10 +9447,11 @@ const file_bucket_proto_rawDesc = "" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x123\n" +
 	"\vtarget_type\x18\x02 \x01(\x0e2\x12.common.TargetTypeR\n" +
 	"targetType\x12\x10\n" +
-	"\x03key\x18\x03 \x01(\tR\x03key\"M\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\"r\n" +
 	"\x12CreateIndexRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1f\n" +
-	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"K\n" +
+	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\x12#\n" +
+	"\rcontroller_id\x18\x03 \x01(\tR\fcontrollerId\"K\n" +
 	"\x10DropIndexRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1f\n" +
 	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"K\n" +

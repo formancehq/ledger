@@ -1,87 +1,58 @@
-# Operator index attribution from audit
+# Operator index ownership
 
-## Contract and decision
+For a managed `Ledger.spec.indexes`, the operator must recover indexes it
+created after a controller restart, lost CLI response, or failed Kubernetes
+status write. Existing external indexes must not be adopted. An absent spec
+remains unmanaged; an explicitly empty spec removes attributable indexes.
 
-For a managed `Ledger.spec.indexes`, the operator must recover indexes it created
-after a controller restart or a failed Kubernetes status write. Existing external
-indexes must not be adopted. An absent spec remains unmanaged; an explicitly
-empty spec removes attributable indexes.
+## Durable identity
 
-The supported operating contract is that operator-created indexes are managed
-through the Kubernetes spec. Manually deleting or replacing those indexes is
-outside that contract. The accepted EN-2002 contract permits the residual race where an
-external replacement occurs after attribution is checked but before an
-unconditional drop commits. This implementation does not claim to prevent that
-race. It avoids adopting external indexes and detects replacements already
-visible when attribution is checked.
+Every operator `CreateIndex` request carries the Ledger CR UID in
+`controller_id`, including index orders in the initial ledger-create batch.
+The committed order and `CreatedIndexLog` carry the same value. The index
+registry stores it, and the checker verifies the row against the audited log.
+An empty value means no operator owner. The field is an attribution marker,
+not an authentication credential. It adds one request-sized string to the
+order, log and registry row without an apply-time read.
 
-EN-2009 makes fresh `CreateIndex` calls strict: an existing index rejects before
-any registry write or creation log. This lets an audited successful creation
-prove an actual creation. Attribution uses existing audit and index fields;
-there is no persisted owner, creation-owner argument, or conditional drop field.
+The operator lists current registry rows with linearizable consistency and
+selects only rows bearing its current CR UID. It reconstructs
+`status.appliedIndexes` from those rows on every pass; status is never
+ownership evidence. A recreated CR has a different UID and cannot adopt the
+old CR's indexes. Ownerless and differently owned rows are never adopted or
+dropped. If an old CLI cannot filter by `--controller-id`, reconciliation
+reports pending and makes no index mutation until the pod is upgraded. Registry
+read or decode errors likewise stop reconciliation before mutation.
 
-## Evidence and recovery
+RC.7 starts on fresh volumes and does not migrate RC.1–RC.6 index rows. No
+legacy audit attribution is needed on this release line. Audit secondary
+indexes are independently configurable bucket resources; operator ownership
+recovery does not require any of them to exist or finish building. An
+unexpected ownerless row stays outside the operator-owned set. If its ID is
+declared in the spec, `IndexesSynced=False/OwnershipUnavailable` reports the
+conflict; the operator makes no index mutation in that pass. It must not drop
+that row based on stale Kubernetes status.
 
-Each operator creation uses its own batch and a fresh idempotency key beginning
-with `ledger-operator/index/<Ledger CR UID>/`. The suffix identifies a single
-attempt. A recreated CR gets a different UID; names and spec generations are
-not ownership identities. The marker is cooperative attribution, not an
-authentication credential.
+## Mutation and interruption
 
-`ledgerctl indexes list --creation-key-prefix` selects current registry rows
-whose creation is supported by a matching audit entry. Evidence must describe
-one successful creation order for the same ledger and canonical index ID,
-with a fresh nonzero log sequence inside the successful log range. The audit
-timestamp must equal the index's existing `createdAt`. Failed requests, replay
-outcomes without a fresh creation, unrelated orders and multi-order batches
-cannot establish attribution.
-
-The FSM's effective timestamp advances strictly between proposals. The dedicated
-creation batch matters because multiple orders in one proposal share a date.
-A later deletion and recreation changes the observed date; schema retyping
-preserves it. Date equality is used with verified singleton creation evidence,
-not as a universal identity for arbitrary orders inside a batch.
-
-The CLI filters audit entries by idempotency-key prefix using the secondary audit index, then fetches item details for matching candidates. A failed
-read does not authorize a deletion or return partial attribution as success.
-Recovery requires accessible audit history. Audit history is permanent primary
-state under the checkpoint restore contract; this command does not invent
-evidence if history cannot be read. Lookup cost is proportional to the number of creation attempts for the given prefix, not to the total
-audit history, and remains bounded by the command timeout.
-
-## Mutation order and interruption
-
-1. List current indexes for desired-set reconciliation, then derive attribution
-   from current registry rows and audited creation evidence. Reconstruct the
-   in-memory `status.appliedIndexes` observation from that evidence.
+1. List current indexes and the rows with this CR UID. Reconstruct the owned
+   set in memory.
 2. Reconcile metadata declarations and create missing indexes in separate
-   identified batches. Ledger commits the index and audit evidence before the
-   CLI call completes. Drop attributable undesired indexes unconditionally.
-3. Persist the resulting observation in Kubernetes status at the end of the
-   controller pass. A successful command may therefore outlive a failed status
-   update or a lost command response.
+   batches. Each creation carries the UID and a fresh idempotency key beginning
+   with `ledger-operator/index/<UID>/`. Strict-create conflicts do not adopt
+   an existing row.
+3. Before dropping an undesired owned index, repeat the current and
+   owner-filtered registry reads. A replacement visible at that point is not
+   dropped. Persist the resulting status observation after the commands.
 
-After interruption, the next pass reconstructs attribution from Ledger instead
-of relying on the stale status. Strict-create conflicts are surfaced and the
-next pass relists; they never establish ownership. Fresh attempt keys avoid
-reusing an old successful outcome after deliberate deletion. Ordinary batch
-idempotency and its TTL are unchanged.
+A successful command can outlive a failed status write. The next pass reads
+Ledger again rather than trusting that status. The final verification and drop
+are separate operations: a manual replacement between them can still be
+deleted. Operator-created indexes must be managed through the Kubernetes spec;
+this residual race is accepted by that operating contract. Closing it would
+require an atomic service-side drop precondition.
 
-The final verification/drop interval is not atomic. Under the accepted contract,
-the operator can delete an external replacement made in that interval. A future
-stronger contract would require an atomic service precondition; rereading the
-audit alone cannot close the interval.
-
-## Restore and verification
-
-Complete checkpoints retain audit entries, audit items, index registry rows
-and creation dates. A later checkpoint also captures changes committed since
-the previous one. No new persistence format or restore projection is
-introduced. Restored evidence is usable by the same CR
-UID; a different UID does not adopt it.
-
-Regression coverage includes real CLI/service creation followed by a one-shot
-status failure, fresh-controller recovery and spec withdrawal; lost responses;
-external existing/concurrent creations; known replacements; new CR UIDs; audit
-pagination and invalid evidence. Restore coverage captures changes in a later
-complete checkpoint and verifies that audit identity and creation dates still match.
+Complete checkpoints retain the index registry, controller identities and
+audited creation logs. A second checkpoint after creation or deletion captures
+those changes for restore. A restored row remains attributable only to the
+same CR UID. The RC.7 fresh-volume cutover discards older ownerless rows.

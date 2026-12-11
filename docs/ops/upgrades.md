@@ -1139,6 +1139,17 @@ drain and stop every RC.4 member before starting any RC.5 member.
 
 ## Change-specific notes
 
+### Index controller ownership in RC.7
+
+New `CreateIndex` orders carry the Ledger CR UID into the persisted index
+registry and audited creation log. RC.7 starts on fresh volumes under the
+[one-time cutover](#signing-schema-4-boundary-next-rc), so no RC.1–RC.6
+ownerless registry rows are migrated. All RC.7 voters must understand the new
+field before operator-owned indexes are created. Initial ledger-create batches
+and later singleton creations stamp the same identity. The operator rebuilds
+ownership from current registry rows, without requiring an audit secondary
+index. An ownerless row is never adopted or dropped by the operator.
+
 ### Restore validation RPC removal
 
 The RC.5-to-RC.6 transition requires a stopped upgrade because the published
