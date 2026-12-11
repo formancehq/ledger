@@ -670,6 +670,199 @@ serialized membership operation, rather than allocating one per attempt. It
 changes no Raft entry, persisted format, quorum, or apply behavior, so mixed
 release-candidate versions continue to apply identical committed entries.
 
+#### Force removal preempts consensus-based membership changes
+
+Consensus-based membership changes (`AddLearner`, `RemoveNode`,
+`PromoteLearner`, and `RefreshMembership`, which the leader's capability
+activation reconciler calls on its own every second) hold the membership
+coordinator lock until their ConfChange commits and applies. Without a quorum,
+that commit never happens. The reconciler's context has no deadline, so before
+preemption it could hold the lock indefinitely, and the emergency
+`ForceRemoveNode`, the documented way to restore a quorum, queued behind it.
+
+`retryConfChange` therefore acquires the lock with
+`Coordinator.LockPreemptible`, and `ForceRemoveNode` acquires it with
+`Coordinator.LockPreempting`. The force path does the following, in order:
+
+1. If the lock is free, it takes it.
+2. If a consensus-based change holds the lock, it cancels that change's context
+   with `membership.ErrConfChangePreempted`. It cancels every preemptible holder
+   it finds, including one that acquired the lock after a previous attempt.
+3. It retries every 10 ms until it holds the lock or its own context ends.
+
+The preempted call returns an error that wraps both
+`ErrConfChangePreempted` and `context.Canceled`, so gRPC callers receive
+`Unavailable` and may retry. Cancelling the caller does not remove its
+ConfChange from the leader's log. Force removal shrinks the voter set, so the
+leader alone may become a quorum and commit that entry right away, without a
+waiter. Retrying the call reuses the existing idempotency checks.
+
+Capability activation and drain hold the lock while they wait on
+preconditions, then submit their own entry. They acquire it with
+`Coordinator.LockPreemptibleUntilSubmit`, and stay preemptible until they
+submit:
+
+- A capability activation is preemptible while `AcquireClusterPolicy` waits
+  for the membership barrier, an empty entry that needs a quorum to commit. It
+  becomes non-preemptible when `AcquireClusterPolicy` returns, just before the
+  activation is proposed. The lock then stays held until the submitted
+  activation applies (see [capabilities](capabilities.md)), so the force path
+  still waits for that apply. Without a quorum, that wait can block until the
+  leader stops or loses leadership.
+- `BeginDrain` and `EndDrain` are preemptible during the membership barrier,
+  the preflight that queries every member, and their leader-readiness and
+  applied-index waits. They call `submit` right before proposing the drain
+  marker or release marker, and release the lock once that marker is queued.
+  The queued marker, then the active drain, already rejects consensus-based
+  membership changes with the maintenance-mode error, so the lock is not
+  needed while the marker waits for consensus. Without that release, a drain
+  that submitted just before a quorum loss would block the force removal that
+  restores the quorum. A force removal during that wait changes the member
+  set captured by the marker, so the operator's all-member drain certificate
+  no longer matches and fails closed. A preempted drain
+  returns `Unavailable`.
+
+A preempted activation or drain returns `ErrConfChangePreempted` wrapping
+`context.Canceled` without proposing anything; a barrier entry it already
+proposed is empty and harmless if it commits later. `submit` and the
+preemption take the same mutex, so an operation is either preempted before it
+proposes or keeps the lock. The short `TryLock` holders (maintenance snapshots
+and learner auto-promotion) are not preempted.
+
+The force path checks its own context under the holder mutex before every
+preemption attempt, so a force removal whose request already ended never
+cancels another operation.
+
+Preemption is leader-local admission behavior. It changes no Raft entry,
+persisted format, or apply path, so mixed versions still apply committed
+entries identically.
+
+#### Force removal refuses a node targeted by an unapplied ConfChange
+
+A ConfChange left in the leader's log can commit after a force removal: a
+preempted call, a cancelled RPC, a learner auto-promotion, or an entry
+inherited from a previous term. When that entry adds or promotes the
+force-removed node, applying it puts the node back into the Raft configuration
+and recreates its peer row while the removal tombstone remains. A promotion of
+a dead learner would then cost the quorum the removal just restored.
+
+Apply cannot skip such an entry: the force-removal tombstone stays local to the
+leader until a snapshot carries it, so followers would apply the same entry
+differently. `ForceRemoveNode` therefore checks before it writes its intent.
+On the orchestrate goroutine, while holding the membership lock, it scans:
+
+1. the WAL from the Raft applied index, which follows FSM application, to its
+   last index, covering committed but unapplied entries from any term;
+2. the entries of the Ready that `processReady` is persisting.
+
+A ConfChange that RawNode holds but no Ready has carried yet is not readable.
+`proposeConfChange` and the stepping of a `MsgApp` carrying a ConfChange set
+`confChangeAwaitingReady`, and handing out the next Ready clears it. While it is
+set, `ForceRemoveNode` keeps the lock and retries every 10 ms.
+
+The unapplied tail can be large when the leader's FSM lags, and the Ready
+being persisted can be large under write load. One orchestrate pass checks at
+most four batches, taken first from the WAL and then from that Ready. A WAL
+batch is one read with a 4 MiB target: the WAL returns the entry that crosses
+it. A Ready batch holds at most 16Ki entries and targets 4 MiB of payload; its
+first entry is always included, so one larger entry forms a batch of its own.
+Outside a ConfChange, checking an entry costs only a type check. The batch
+count per pass is a hard limit; the byte targets are not. The pass records the next index to check and returns;
+`ForceRemoveNode` resubmits the command and the next pass resumes there, so
+the Raft loop keeps running between passes. The entries below that index stay
+valid while the term is unchanged, because a leader only appends to its log;
+the same index cursor therefore skips Ready entries the WAL already returned.
+A term change restarts the scan. `BenchmarkForceRemoveConflictPass` spends
+the whole budget on 1 KiB WAL entries or on small Ready entries; on an Intel
+i7-6700 one pass took about 1 ms for either source. Larger entries or slower
+storage take longer. Only the pass that reaches the end
+of the log writes the intent, in the same orchestrate pass as its last check.
+The `raft.force_remove.conflict_scan.duration` histogram records each pass.
+
+If an `AddNode` or `AddLearnerNode` entry targets the node, the call fails
+with `ErrForceRemovePendingConfChange`, which gRPC maps to
+`FailedPrecondition`. The error names the change type and log index.
+
+Two other change types targeting the node do not block the call:
+
+- A late `RemoveNode`: Raft ignores removing an absent member, and its
+  tombstone uses the same `(nodeID, instanceID)` key, so only the
+  informational reason changes.
+- A late `UpdateNode`: Raft leaves the configuration unchanged. FSM apply still
+  writes the peer row, but `finishReady` keeps a node absent from the live
+  configuration out of the cache and transport, and startup drops the row
+  through `ReconcileAgainstConfState`. WAL replay can rewrite that row through
+  FSM apply after this reconcile, and `Rehydrate` would then load it into the
+  cache and transport. After replay, `DropRemovedPeersAbsentFrom` therefore
+  deletes every Pebble row that is absent from the durable ConfState when its
+  exact identity has a removal tombstone, or when its node has a tombstone for
+  another identity and no replayed `AddNode` or `AddLearnerNode` registered
+  it. The second case covers a refresh that changed the instance ID: an
+  `AddLearner` retry with a new identity queues an `UpdateNode`, and the
+  tombstone names the identity at removal time. Replay records the nodes its
+  entries added. The cleanup keeps every other row: after a crash between the
+  durable commit and the ConfState update, replay writes a committed addition
+  that the durable ConfState does not list yet, even for a node removed
+  earlier under another identity. That case comes from a crash after the WAL
+  made the commit index durable and before `finishReady` applied the entry.
+  Replay applies the entry to the FSM but not to Raft, and RawNode restarts
+  with `Applied` past it, so the durable ConfState never gains the node and a
+  later restart drops its row through `ReconcileAgainstConfState`. That replay
+  gap predates the force-removal guard and is not closed by this cleanup.
+  This cleanup runs only when startup replays
+  the WAL. A node that synchronizes from a leader checkpoint instead replays
+  its spool afterwards, and a late refresh in that spool can still rewrite the
+  row before the post-install rehydration. Raft never counts that peer; the
+  node may dial its dead address until it restarts. A checkpoint
+  taken before that restart carries the row to followers, which may dial the
+  dead address until they restart; Raft never counts it. Refusing instead could block recovery forever:
+  a voter refreshes its own row after a restart, and if it dies before the
+  refresh commits while the quorum depends on it, no other removal lets the
+  refresh commit.
+
+The refusal does not block recovery. Only promotions and learner additions are
+refused. A promotion targets a learner, which does not count toward the quorum.
+Force-removing the other unreachable voters makes the leader a quorum. The
+pending promotion then commits and applies, and the target can be
+force-removed afterwards.
+
+#### Removing an absent node verifies the absence
+
+A node absent from the configuration may still have a learner addition in the
+leader's log, waiting for a quorum. The operator removes ordinals from the
+highest down and deletes a Pod once its removal succeeds, so reporting such a
+node as removed would let the addition commit later, for example after the
+crashed voters are force-removed, and leave a learner without a Pod.
+
+`RemoveNode` and `ForceRemoveNode` therefore run the same log scan for an
+absent target while holding the membership lock. They return
+`ErrForceRemovePendingConfChange` (`FailedPrecondition`) when an unapplied
+`AddNode` or `AddLearnerNode` targets it, and succeed without any mutation
+otherwise.
+
+The consensus path checks locally first, so a pending addition fails fast even
+without a quorum. A clean check could still come from a partitioned former
+leader whose peers have since added the node, so it then confirms its
+leadership with a quorum `ReadIndex`, waits until the read index and every entry
+committed at the first check are applied locally, and checks again. The wait
+also makes a removal of its own that committed just before the check write its
+tombstone first. The force path stays leader-local: it is the emergency path
+for a lost quorum and already trusts raw Raft leadership. Neither path returns
+`ErrNodeNotInCluster` any more; servers before `v3.0.0-rc.7` returned it as
+`NotFound`.
+
+The check covers additions already in the leader's log. It does not fence a
+node that has not asked to join yet: a Pending Pod with a fresh WAL can still
+start and commit `JoinAsLearner` after its absence is verified and before the
+operator reduces the StatefulSet replicas. The status-based check of earlier
+releases has the same window.
+
+Only a published release tag older than `v3.0.0-rc.7` selects the status-based
+check for pod-0. For every other image reference, including development
+builds, opaque tags, digests and untagged images, the operator requires
+`remove-node` to succeed for each removed ordinal. A refusal or an exec error
+keeps the replicas and PVCs. See the [operator scale-down contract](../../../../../misc/operator/README.md#overview).
+
 ### Why a Partition Cannot Commit Two Histories
 
 A voter grants at most one vote per term, a candidate needs a majority to

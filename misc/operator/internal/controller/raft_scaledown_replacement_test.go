@@ -36,6 +36,8 @@ func TestRaftScaleDownReplacementMembership(t *testing.T) {
 					}
 					pod := &corev1.Pod{
 						ObjectMeta: metav1.ObjectMeta{Name: podName(cluster.Name, ordinal), Namespace: cluster.Namespace},
+						// A pre-rc.7 release selects the status-based check this test covers.
+						Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "ledger", Image: "ghcr.io/formancehq/ledger:v3.0.0-rc.6"}}},
 						Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
 							Name: "ledger", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
 						}}},

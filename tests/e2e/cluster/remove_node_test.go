@@ -2,12 +2,11 @@
 
 package cluster
 
-import "time"
-
 import (
 	"context"
 	"fmt"
 	"math/big"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -280,7 +279,10 @@ var _ = Describe("Remove node", func() {
 			}
 			Expect(followerIDs).To(HaveLen(2))
 
-			// Force-remove both stopped followers
+			// Force-remove both stopped followers. The deadline turns a hang into
+			// a failure here instead of consuming the suite timeout. No
+			// membership change is pending at this point; preemption and late
+			// commits are covered by the force-removal tests in internal/infra/node.
 			for _, fid := range followerIDs {
 				removeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				_, err := servers[lid-1].ClusterClient.RemoveNode(removeCtx, &clusterpb.RemoveNodeRequest{
@@ -339,13 +341,18 @@ var _ = Describe("Remove node", func() {
 			Expect(err).To(HaveOccurred())
 		})
 
-		It("should reject force-removing a non-existent node", func() {
+		// An absent node with no pending addition is already removed: the
+		// call succeeds without changing the membership.
+		It("should succeed without change when force-removing a non-existent node", func() {
 			lid := *leaderID
 			_, err := servers[lid-1].ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{
 				NodeId: 99,
 				Force:  true,
 			})
-			Expect(err).To(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred())
+			state, err := servers[lid-1].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(state.GetNodes()).To(HaveLen(countInstances))
 		})
 
 		It("should reject force-removing with zero node ID", func() {
@@ -381,12 +388,15 @@ var _ = Describe("Remove node", func() {
 			Expect(err).To(HaveOccurred())
 		})
 
-		It("should reject removing a node that is not in the cluster", func() {
+		It("should succeed without change when removing a node that is not in the cluster", func() {
 			lid := *leaderID
 			_, err := servers[lid-1].ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{
 				NodeId: 99,
 			})
-			Expect(err).To(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred())
+			state, err := servers[lid-1].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(state.GetNodes()).To(HaveLen(countInstances))
 		})
 
 		It("should reject removing with zero node ID", func() {

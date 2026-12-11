@@ -40,8 +40,11 @@ Before proposing the marker, the leader asks every current member for its
 local `GetDrainStatus`. An old binary returns `Unimplemented`, so the request
 fails closed during a rolling upgrade. The leader fences previously accepted
 membership changes through Raft and holds the membership operation lock from
-capability preflight until marker application. Additions, promotions, and
-normal removals are blocked while a drain is active. The first `DrainMarker(epoch, members)`
+capability preflight until the marker is queued. From then on the queued
+marker, then the applied one, fences membership: additions, promotions, and
+normal removals fail with the maintenance-mode error while a marker is pending
+or a drain is active. Releasing the lock at enqueue lets an emergency force
+removal restore a lost quorum while the marker waits for consensus. The first `DrainMarker(epoch, members)`
 technical update committed through Raft fixes the epoch and cutoff index.
 Later markers cannot move the active cutoff. A retry with the same epoch
 returns the first decision; a different epoch is rejected until the active
@@ -102,9 +105,13 @@ prevent a successful all-member release acknowledgment.
 The epoch stays in Cluster status across operator retries and restarts. The
 operator keeps Pods running on `false` or error. It persists the `Releasing`
 phase before proposing release, so a restart cannot accidentally reuse the
-epoch. The leader serializes preflight with membership operations through
-marker application. An emergency force removal can still change the captured
-set and cause the operator's completion check to fail.
+epoch. The leader serializes preflight with membership operations until the
+marker is queued; the queued marker, then the active drain, rejects additions,
+promotions, and normal removals until the release applies. A member's identity
+refresh (`UpdateNode`) is not rejected: it changes no member set, and a
+restarted member must refresh its own row while a drain is active. An
+emergency force removal can still change the captured set and cause the
+operator's completion check to fail.
 
 ## Limits
 
