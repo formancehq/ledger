@@ -823,3 +823,9 @@ func (w *Worker) extractMirrorNeeds(cmd *raftcmdpb.Proposal) (*plan.Coverage, []
 		p.Add(dal.SubAttrLedger, ledgerBytes)
 		p.Add(dal.SubAttrBoundary, ledgerBytes)
 		coverage.AddMirrorIngestNeeds(p, w.ledgerName, order.GetLedgerScoped().GetMirrorIngest())
+		perOrder[orderIdx] = p
+		aggregate.Merge(p)
+	}
+
+	return aggregate, perOrder
+}
