@@ -155,7 +155,7 @@ resolution reads: the exact content key, or the latest pointer plus the content
 key of any greatest version admission observed. It plans no script dependencies,
 binds no input checkpoints and records the missing key, the exact
 content key or the `latest` pointer, as an absence expectation of the order
-(`ExecutionPlan.absence_expectations`).
+(`AttributeCoverage.expected_absent_for_orders`).
 This is not `preload_unavailable`: a refusal is definitive, not a retryable
 preparation gap.
 

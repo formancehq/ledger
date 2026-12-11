@@ -187,11 +187,10 @@ The discriminator between them: **only the `CacheSnapshotter` method takes `attr
 | `fixed64 cache_epoch = 2` | cache epoch at admission time; the FSM rejects on mismatch |
 | `repeated AttributeCoverage attributes = 3` | the resolved coverage entries |
 | `repeated ReloadIdempotencyKey idempotency_keys = 4` | the separate idempotency channel |
-| `repeated AbsenceExpectation absence_expectations = 5` | keys an order's planning observed as absent, see [absence expectations](#absence-expectations) |
 
 ### `AttributeCoverage` — seed vs coverage-only
 
-`AttributeCoverage` (`misc/proto/raft_cmd.proto:793`) carries `AttributeID id = 1`, `uint32 attr_code = 2` and an **optional** `AttributeValue value = 3`. That optionality is the whole distinction:
+`AttributeCoverage` (`misc/proto/raft_cmd.proto:793`) carries `AttributeID id = 1`, `uint32 attr_code = 2`, an **optional** `AttributeValue value = 3` and `repeated uint32 expected_absent_for_orders = 4` (see [absence expectations](#absence-expectations)). The optionality of `value` is the whole distinction:
 
 - **`value` set ⇒ seed.** The key was a cache miss at admission and the Pebble load hit, so the entry carries the value and the FSM seeds the cache through `MirrorPreload`.
 - **`value` nil ⇒ coverage-only.** The entry authorises the read but writes nothing. No preemptive promote pass is needed: `AttributeCache.Get`'s gen0→gen1 fallback handles the read, and `KeyStore.Tombstone`'s lazy Gen0-tombstone fabrication handles the delete.
@@ -208,23 +207,24 @@ The bitset lives on `OrderTechnical` (`misc/proto/raft_cmd.proto:64`) and `Techn
 
 ### Absence expectations
 
-An `AbsenceExpectation` names a batch order by position (`order_index`) and a
-key (`attr_code`, `id`) that order's planning observed as absent. A producer
-records one with `Coverage.ExpectAbsent`, which also declares the key, and
-binds them with `BuildResult.SetAbsenceExpectations(AbsenceExpectations(perOrder))`.
-`Builder.Run` attaches them to every plan it assigns, including a rebuild under
-the guard. The binding is per order, not per plan: a later order in the same
-batch can observe the key present, for example after a same-batch save.
+`AttributeCoverage.expected_absent_for_orders` lists the batch positions of the
+orders whose planning observed the entry's key as absent. A producer records an
+absence with `Coverage.ExpectAbsent`, which also declares the key, on the
+`WriteOperation` that sits at the order's batch position. `Builder.Run` fills
+the lists when it assigns coverage bits, for the first plan and for a plan
+rebuilt under the guard. The binding is per order, not per plan: a later order
+in the same batch can observe the key present, for example after a same-batch
+save, and is then not listed.
 
-The FSM validates them before preload: the order exists, the key is well formed,
-and no expectation repeats. The scope factory groups them by order once per
-proposal, so `ScopeFactory.NewOrderScope` reads only the bound order's
-expectations. It rejects one outside that order's coverage as
-`INVALID_EXECUTION_PLAN`. The coverage gate enforces them on every gated read
-of that order: a read that finds an expected-absent key present fails with
-`STALE_INPUTS_RESOLUTION`, since the plan did not account for its value, and
-`domain.StoreFailure` keeps that reason. Handlers do not check expectations
-themselves. The Numscript reference resolution is the only producer.
+The FSM validates the lists before preload: positions are strictly increasing,
+each names an order of the batch, and that order's `coverage_bits` select the
+entry. Anything else is `INVALID_EXECUTION_PLAN`. `ScopeFactory.NewOrderScope`
+binds an order's expectations while it walks the entries the order covers. The
+coverage gate enforces them on every gated read of that order: a read that
+finds an expected-absent key present fails with `STALE_INPUTS_RESOLUTION`,
+since the plan did not account for its value, and `domain.StoreFailure` keeps
+that reason. Handlers do not check expectations themselves. The Numscript
+reference resolution is the only producer.
 
 ### `PredictedIndex` and the proposal guard
 

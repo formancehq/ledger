@@ -91,11 +91,6 @@ type gatedScope struct {
 	// keeps the struct under ~300 B (vs ~2 KB) so the per-NewScope
 	// truncate/append cycle stays cache-resident.
 	coverage coverageSlots
-	absences []*raftcmdpb.AbsenceExpectation
-	// absenceIndex lists order o's positions in absences at
-	// absenceIndex[absenceStarts[o]:absenceStarts[o+1]].
-	absenceStarts []int
-	absenceIndex  []int
 	// absent holds the current order's expected-absent ids; empty outside
 	// NewOrderScope.
 	absent    []absentID
@@ -155,33 +150,35 @@ func validatePlan(plan *raftcmdpb.AttributeCoverage, idx int) *domain.ErrInvalid
 	return nil
 }
 
-// validateAbsenceExpectations checks that every expectation names a batch
-// order and a well-formed key, once per order and key.
-func validateAbsenceExpectations(plan *raftcmdpb.ExecutionPlan, orderCount int) *domain.ErrInvalidExecutionPlan {
-	seen := make(map[absentID]map[uint32]struct{}, len(plan.GetAbsenceExpectations()))
-	for i, absence := range plan.GetAbsenceExpectations() {
-		code := absence.GetAttrCode()
-		switch {
-		case int(absence.GetOrderIndex()) >= orderCount:
-			return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("absence_expectations[%d]: order %d is outside a batch of %d", i, absence.GetOrderIndex(), orderCount)}
-		case len(absence.GetId().GetId()) != 16:
-			return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("absence_expectations[%d]: must carry a 16-byte AttributeID", i)}
-		case code > 0xff || coverageSlotIndex[byte(code)] < 0:
-			return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("absence_expectations[%d]: attr_code 0x%x is not gated", i, code)}
+// validateAbsenceExpectations checks the orders each plan entry lists in
+// expected_absent_for_orders: strictly increasing batch positions of orders
+// whose coverage_bits select that entry.
+func validateAbsenceExpectations(plan *raftcmdpb.ExecutionPlan, orders []*raftcmdpb.Order) *domain.ErrInvalidExecutionPlan {
+	for position, entry := range plan.GetAttributes() {
+		expected := entry.GetExpectedAbsentForOrders()
+		if len(expected) == 0 {
+			continue
 		}
-		key := absentID{code: byte(code), id: attributes.U128FromBytes(absence.GetId().GetId())}
-		orders := seen[key]
-		if orders == nil {
-			orders = make(map[uint32]struct{}, 1)
-			seen[key] = orders
+		if err := validatePlan(entry, position); err != nil {
+			return err
 		}
-		if _, duplicate := orders[absence.GetOrderIndex()]; duplicate {
-			return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("absence_expectations[%d]: duplicate expectation", i)}
+		for i, order := range expected {
+			switch {
+			case i > 0 && order <= expected[i-1]:
+				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: expected_absent_for_orders is not strictly increasing", position)}
+			case uint64(order) >= uint64(len(orders)):
+				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: expected_absent_for_orders names order %d outside a batch of %d", position, order, len(orders))}
+			case !coverageBitSet(orders[order].GetTechnical().GetCoverageBits(), position):
+				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: order %d expects the key absent without covering it", position, order)}
+			}
 		}
-		orders[absence.GetOrderIndex()] = struct{}{}
 	}
 
 	return nil
+}
+
+func coverageBitSet(coverageBits []byte, position int) bool {
+	return position/8 < len(coverageBits) && coverageBits[position/8]&(1<<(position%8)) != 0
 }
 
 // applyPlans walks the plans slice narrowed to the entries flagged in
@@ -205,11 +202,16 @@ func validateAbsenceExpectations(plan *raftcmdpb.ExecutionPlan, orderCount int) 
 //     then append. Sizing up front via make([]U128, 0, n) eliminates
 //     runtime.growslice from the hot path.
 //
+// When order is a batch position (not noOrder), the second pass also
+// appends to absent each selected plan that lists the order in
+// expected_absent_for_orders.
+//
 // Returns *ErrInvalidExecutionPlan when a coverage bit indexes past the
 // plans slice or when a plan declares an attr_code the FSM does not
 // handle. On error, the partial reset is harmless: the caller does not
 // use the scope and the next NewScope call truncates again.
-func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, coverageBits []byte) *domain.ErrInvalidExecutionPlan {
+func applyPlans(coverage *coverageSlots, absent *[]absentID, order int, plans []*raftcmdpb.AttributeCoverage, coverageBits []byte) *domain.ErrInvalidExecutionPlan {
+	*absent = (*absent)[:0]
 	for i := range coverage {
 		coverage[i] = coverage[i][:0]
 	}
@@ -251,13 +253,24 @@ func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, c
 			b &= b - 1
 
 			plan := plans[bit]
-			slot := coverageSlotIndex[byte(plan.GetAttrCode())] // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
-			coverage[slot] = append(coverage[slot], attributes.U128FromBytes(plan.GetId().GetId()))
+			code := byte(plan.GetAttrCode()) // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
+			id := attributes.U128FromBytes(plan.GetId().GetId())
+			slot := coverageSlotIndex[code]
+			coverage[slot] = append(coverage[slot], id)
+
+			if expected := plan.GetExpectedAbsentForOrders(); len(expected) != 0 && order != noOrder {
+				if _, found := slices.BinarySearch(expected, uint32(order)); found { // #nosec G115 -- order is a batch position.
+					*absent = append(*absent, absentID{code: code, id: id})
+				}
+			}
 		}
 	}
 
 	return nil
 }
+
+// noOrder is the applyPlans order of a scope bound to no batch order.
+const noOrder = -1
 
 // applyAllPlans admits every plan in the slice (proposal-wide scope).
 // Used by NewProposalScope for cross-order checks such as
@@ -320,13 +333,10 @@ func NewScopeFactory(
 	g := &gatedScope{
 		WriteSet:  inner,
 		plans:     plans,
-		absences:  plan.GetAbsenceExpectations(),
 		logger:    logger,
 		miss:      missCounter,
 		raftIndex: raftIndex,
 	}
-	g.absenceStarts, g.absenceIndex = indexAbsences(g.absences)
-
 	g.gatedLedgers = newGatedAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](inner.ledgers, g, dal.SubAttrLedger)
 	g.gatedBoundaries = newGatedAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader](inner.boundaries, g, dal.SubAttrBoundary)
 	g.gatedVolumes = newGatedAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](inner.volumes, g, dal.SubAttrVolume)
@@ -357,8 +367,7 @@ func (g *gatedScope) GetRaftIndex() uint64 { return g.raftIndex }
 // is structurally inconsistent — the FSM rejects the proposal before any
 // cache mutation lands so state stays coherent for the next attempt.
 func (g *gatedScope) NewScope(coverageBits []byte) (processing.Scope, error) {
-	g.absent = g.absent[:0]
-	if err := applyPlans(&g.coverage, g.plans, coverageBits); err != nil {
+	if err := applyPlans(&g.coverage, &g.absent, noOrder, g.plans, coverageBits); err != nil {
 		return nil, err
 	}
 
@@ -368,59 +377,12 @@ func (g *gatedScope) NewScope(coverageBits []byte) (processing.Scope, error) {
 // NewOrderScope is NewScope for batch order orderIndex, which also binds
 // the absences admission observed for that order: a gated read that finds
 // one of those keys present fails with domain.ErrStaleInputsResolution.
-// Each one must be in the order's coverage.
 func (g *gatedScope) NewOrderScope(orderIndex int, coverageBits []byte) (processing.Scope, error) {
-	if _, err := g.NewScope(coverageBits); err != nil {
+	if err := applyPlans(&g.coverage, &g.absent, orderIndex, g.plans, coverageBits); err != nil {
 		return nil, err
 	}
 
-	if orderIndex+1 >= len(g.absenceStarts) {
-		return g, nil
-	}
-	for _, i := range g.absenceIndex[g.absenceStarts[orderIndex]:g.absenceStarts[orderIndex+1]] {
-		absence := g.absences[i]
-		code := byte(absence.GetAttrCode()) // #nosec G115 -- validateAbsenceExpectations bounds the attribute code to a byte.
-		id := attributes.U128FromBytes(absence.GetId().GetId())
-		if slot := coverageSlotIndex[code]; slot < 0 || !slices.Contains(g.coverage[slot], id) {
-			return nil, &domain.ErrInvalidExecutionPlan{
-				Reason_: fmt.Sprintf("absence_expectations[%d]: key is not in order %d's coverage", i, orderIndex),
-			}
-		}
-		g.absent = append(g.absent, absentID{code: code, id: id})
-	}
-
 	return g, nil
-}
-
-// indexAbsences groups expectation positions by order with a counting sort,
-// so binding one order costs only its own expectations. The expectations
-// must have passed validateAbsenceExpectations, which bounds order_index by
-// the batch size.
-func indexAbsences(absences []*raftcmdpb.AbsenceExpectation) (starts, index []int) {
-	if len(absences) == 0 {
-		return nil, nil
-	}
-
-	orders := 0
-	for _, absence := range absences {
-		orders = max(orders, int(absence.GetOrderIndex())+1)
-	}
-	starts = make([]int, orders+1)
-	for _, absence := range absences {
-		starts[absence.GetOrderIndex()+1]++
-	}
-	for o := 1; o <= orders; o++ {
-		starts[o] += starts[o-1]
-	}
-	next := slices.Clone(starts[:orders])
-	index = make([]int, len(absences))
-	for i, absence := range absences {
-		order := absence.GetOrderIndex()
-		index[next[order]] = i
-		next[order]++
-	}
-
-	return starts, index
 }
 
 // NewProposalScope reconfigures the scope to admit every AttributeCoverage

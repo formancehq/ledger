@@ -7076,7 +7076,6 @@ type ExecutionPlanReader interface {
 	GetCacheEpoch() uint64
 	GetAttributes() AttributeCoverageListReader
 	GetIdempotencyKeys() ReloadIdempotencyKeyListReader
-	GetAbsenceExpectations() AbsenceExpectationListReader
 	Mutate() *ExecutionPlan
 }
 
@@ -7096,10 +7095,6 @@ func (r *executionPlanReadonly) GetAttributes() AttributeCoverageListReader {
 
 func (r *executionPlanReadonly) GetIdempotencyKeys() ReloadIdempotencyKeyListReader {
 	return NewReloadIdempotencyKeyListReader((*ExecutionPlan)(r).GetIdempotencyKeys())
-}
-
-func (r *executionPlanReadonly) GetAbsenceExpectations() AbsenceExpectationListReader {
-	return NewAbsenceExpectationListReader((*ExecutionPlan)(r).GetAbsenceExpectations())
 }
 
 func (r *executionPlanReadonly) Mutate() *ExecutionPlan {
@@ -7156,93 +7151,13 @@ func NewExecutionPlanListReader(s []*ExecutionPlan) ExecutionPlanListReader {
 	return executionPlanListReadonly(s)
 }
 
-// AbsenceExpectationReader provides read-only access to AbsenceExpectation.
-// Call Mutate() to obtain a mutable clone.
-type AbsenceExpectationReader interface {
-	GetOrderIndex() uint32
-	GetAttrCode() uint32
-	GetId() AttributeIDReader
-	Mutate() *AbsenceExpectation
-}
-
-type absenceExpectationReadonly AbsenceExpectation
-
-func (r *absenceExpectationReadonly) GetOrderIndex() uint32 {
-	return (*AbsenceExpectation)(r).GetOrderIndex()
-}
-
-func (r *absenceExpectationReadonly) GetAttrCode() uint32 {
-	return (*AbsenceExpectation)(r).GetAttrCode()
-}
-
-func (r *absenceExpectationReadonly) GetId() AttributeIDReader {
-	v := (*AbsenceExpectation)(r).GetId()
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (r *absenceExpectationReadonly) Mutate() *AbsenceExpectation {
-	return (*AbsenceExpectation)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this AbsenceExpectation.
-func (m *AbsenceExpectation) AsReader() AbsenceExpectationReader {
-	if m == nil {
-		return nil
-	}
-	return (*absenceExpectationReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this AbsenceExpectation.
-func (m *AbsenceExpectation) Mutate() *AbsenceExpectation {
-	return m.CloneVT()
-}
-
-// AbsenceExpectationListReader provides read-only iteration over []*AbsenceExpectation.
-type AbsenceExpectationListReader interface {
-	Len() int
-	Get(i int) AbsenceExpectationReader
-	Range(yield func(int, AbsenceExpectationReader) bool)
-}
-
-type absenceExpectationListReadonly []*AbsenceExpectation
-
-func (l absenceExpectationListReadonly) Len() int { return len(l) }
-
-func (l absenceExpectationListReadonly) Get(i int) AbsenceExpectationReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l absenceExpectationListReadonly) Range(yield func(int, AbsenceExpectationReader) bool) {
-	for i, v := range l {
-		var r AbsenceExpectationReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewAbsenceExpectationListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewAbsenceExpectationListReader(s []*AbsenceExpectation) AbsenceExpectationListReader {
-	return absenceExpectationListReadonly(s)
-}
-
 // AttributeCoverageReader provides read-only access to AttributeCoverage.
 // Call Mutate() to obtain a mutable clone.
 type AttributeCoverageReader interface {
 	GetId() AttributeIDReader
 	GetAttrCode() uint32
 	GetValue() AttributeValueReader
+	GetExpectedAbsentForOrders() []uint32
 	Mutate() *AttributeCoverage
 }
 
@@ -7266,6 +7181,10 @@ func (r *attributeCoverageReadonly) GetValue() AttributeValueReader {
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *attributeCoverageReadonly) GetExpectedAbsentForOrders() []uint32 {
+	return slices.Clone((*AttributeCoverage)(r).GetExpectedAbsentForOrders())
 }
 
 func (r *attributeCoverageReadonly) Mutate() *AttributeCoverage {

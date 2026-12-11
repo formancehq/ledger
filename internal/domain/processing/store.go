@@ -170,7 +170,7 @@ type ScopeFactory interface {
 	NewScope(coverageBits []byte) (Scope, error)
 
 	// NewOrderScope is NewScope for batch order orderIndex: a read that
-	// finds a key the order expected absent (ExecutionPlan.absence_expectations)
+	// finds a key the order expected absent (AttributeCoverage.expected_absent_for_orders)
 	// fails with domain.ErrStaleInputsResolution.
 	NewOrderScope(orderIndex int, coverageBits []byte) (Scope, error)
 

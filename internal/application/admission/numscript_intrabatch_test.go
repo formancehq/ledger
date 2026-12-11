@@ -570,7 +570,7 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 }
 
 func absentKey(attrCode byte, canonical []byte) plan.AbsentKey {
-	id, tag := attributes.MakeKey(canonical)
+	id, _ := attributes.MakeKey(canonical)
 
-	return plan.AbsentKey{AttrCode: attrCode, ID: id, Tag: tag}
+	return plan.AbsentKey{AttrCode: attrCode, ID: id}
 }

@@ -811,9 +811,6 @@ func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *comm
 		}
 	}
 	build, err := a.buildPreload(ctx, cmd, prepared.needs, operations)
-	if err == nil {
-		build.SetAbsenceExpectations(plan.AbsenceExpectations(prepared.perOrder))
-	}
 
 	return cmd, build, err
 }

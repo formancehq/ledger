@@ -43,7 +43,9 @@ type Coverage struct {
 
 	// Absent lists the declared keys the operation's planning observed as
 	// absent, in declaration order. Merge does not carry it: absences are
-	// bound to one order, never to the aggregate.
+	// bound to one batch order, never to the aggregate. Run records them on
+	// the plan under the operation's position, so only a WriteOperation that
+	// sits at its order's batch position may declare one.
 	Absent []AbsentKey
 
 	// collision holds the first XXH3-128 collision detected by Add/Merge
@@ -102,7 +104,6 @@ func (c *Coverage) Add(attrCode byte, canonical []byte) {
 type AbsentKey struct {
 	AttrCode byte
 	ID       attributes.U128
-	Tag      uint64
 }
 
 // ExpectAbsent declares `canonical` like Add and records that planning
@@ -110,8 +111,8 @@ type AbsentKey struct {
 func (c *Coverage) ExpectAbsent(attrCode byte, canonical []byte) {
 	c.Add(attrCode, canonical)
 
-	id, tag := attributes.MakeKey(canonical)
-	absent := AbsentKey{AttrCode: attrCode, ID: id, Tag: tag}
+	id, _ := attributes.MakeKey(canonical)
+	absent := AbsentKey{AttrCode: attrCode, ID: id}
 	if !slices.Contains(c.Absent, absent) {
 		c.Absent = append(c.Absent, absent)
 	}

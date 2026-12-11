@@ -350,8 +350,7 @@ func TestScope_IsCoveredRecordsNoMiss(t *testing.T) {
 }
 
 // TestScope_AbsenceExpectationsBindToTheirOrder pins that a gated read fails
-// stale only when it finds a key its own order expected absent, and that an
-// expectation must be in that order's coverage.
+// stale only when it finds a key its own order expected absent.
 func TestScope_AbsenceExpectationsBindToTheirOrder(t *testing.T) {
 	t.Parallel()
 
@@ -368,13 +367,10 @@ func TestScope_AbsenceExpectationsBindToTheirOrder(t *testing.T) {
 		{dal.SubAttrNumscriptContent, missing.Bytes()},
 		{dal.SubAttrLedger, ledger.Bytes()},
 	} {
-		id, tag := attributes.MakeKey(declared.key)
-		executionPlan.Attributes = append(executionPlan.Attributes, declareTestPlan(id, declared.code))
-		executionPlan.AbsenceExpectations = append(executionPlan.AbsenceExpectations, &raftcmdpb.AbsenceExpectation{
-			OrderIndex: 1,
-			AttrCode:   uint32(declared.code),
-			Id:         &raftcmdpb.AttributeID{Id: id.Bytes(), Tag: tag},
-		})
+		id, _ := attributes.MakeKey(declared.key)
+		entry := declareTestPlan(id, declared.code)
+		entry.ExpectedAbsentForOrders = []uint32{1, 3}
+		executionPlan.Attributes = append(executionPlan.Attributes, entry)
 	}
 	fsm.writeSet.Reset(&commonpb.Timestamp{Data: 1})
 	fsm.writeSet.PutNumscript("l", &commonpb.NumscriptInfo{Name: "ns", Version: "1.0.0", Content: "send"})
@@ -409,87 +405,88 @@ func TestScope_AbsenceExpectationsBindToTheirOrder(t *testing.T) {
 	bound, err := factory.NewOrderScope(1, allPlans)
 	require.NoError(t, err)
 	requireReads(t, bound, true)
+	between, err := factory.NewOrderScope(2, allPlans)
+	require.NoError(t, err)
+	requireReads(t, between, false)
+	last, err := factory.NewOrderScope(3, allPlans)
+	require.NoError(t, err)
+	requireReads(t, last, true)
 	technical, err := factory.NewScope(allPlans)
 	require.NoError(t, err)
 	requireReads(t, technical, false)
-
-	_, err = factory.NewOrderScope(1, []byte{0b011})
-	var invalid *domain.ErrInvalidExecutionPlan
-	require.ErrorAs(t, err, &invalid, "an expectation outside the order's coverage is a plan bug")
+	proposalWide, err := factory.NewProposalScope()
+	require.NoError(t, err)
+	requireReads(t, proposalWide, false)
 }
 
 func TestValidateAbsenceExpectations(t *testing.T) {
 	t.Parallel()
 
-	id, tag := attributes.MakeKey(domain.NumscriptVersionKey{LedgerName: "l", Name: "ns"}.Bytes())
-	expectation := func(order uint32, code byte, raw []byte) *raftcmdpb.AbsenceExpectation {
-		return &raftcmdpb.AbsenceExpectation{OrderIndex: order, AttrCode: uint32(code), Id: &raftcmdpb.AttributeID{Id: raw, Tag: tag}}
+	id, _ := attributes.MakeKey(domain.NumscriptVersionKey{LedgerName: "l", Name: "ns"}.Bytes())
+	other, _ := attributes.MakeKey(domain.LedgerKey{Name: "l"}.Bytes())
+	// The expecting entry sits at plan position 1.
+	planWith := func(entry *raftcmdpb.AttributeCoverage) *raftcmdpb.ExecutionPlan {
+		return &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{declareTestPlan(other, dal.SubAttrLedger), entry}}
 	}
-	valid := expectation(1, dal.SubAttrNumscriptVersion, id.Bytes())
-	require.Nil(t, validateAbsenceExpectations(nil, 0))
-	require.Nil(t, validateAbsenceExpectations(&raftcmdpb.ExecutionPlan{
-		AbsenceExpectations: []*raftcmdpb.AbsenceExpectation{valid, expectation(0, dal.SubAttrNumscriptVersion, id.Bytes())},
-	}, 2))
+	expecting := func(orders ...uint32) *raftcmdpb.AttributeCoverage {
+		entry := declareTestPlan(id, dal.SubAttrNumscriptVersion)
+		entry.ExpectedAbsentForOrders = orders
 
-	for name, expectations := range map[string][]*raftcmdpb.AbsenceExpectation{
-		"order outside the batch": {expectation(2, dal.SubAttrNumscriptVersion, id.Bytes())},
-		"short id":                {expectation(0, dal.SubAttrNumscriptVersion, id.Bytes()[:8])},
-		"ungated attr code":       {expectation(0, 0xff, id.Bytes())},
-		"duplicate":               {valid, valid},
+		return entry
+	}
+	order := func(bits ...byte) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{CoverageBits: bits}}
+	}
+	covering := []*raftcmdpb.Order{order(0b10), order(0b11)}
+
+	require.Nil(t, validateAbsenceExpectations(nil, nil))
+	require.Nil(t, validateAbsenceExpectations(planWith(expecting()), nil))
+	require.Nil(t, validateAbsenceExpectations(planWith(expecting(0, 1)), covering))
+
+	shortID := expecting(0)
+	shortID.Id.Id = shortID.GetId().GetId()[:8]
+	ungated := expecting(0)
+	ungated.AttrCode = 0xff
+	for name, tc := range map[string]struct {
+		entry  *raftcmdpb.AttributeCoverage
+		orders []*raftcmdpb.Order
+	}{
+		"order outside the batch":   {entry: expecting(2), orders: covering},
+		"decreasing orders":         {entry: expecting(1, 0), orders: covering},
+		"duplicate order":           {entry: expecting(1, 1), orders: covering},
+		"short id":                  {entry: shortID, orders: covering},
+		"ungated attr code":         {entry: ungated, orders: covering},
+		"order covers another key":  {entry: expecting(0), orders: []*raftcmdpb.Order{order(0b01)}},
+		"order without coverage":    {entry: expecting(0), orders: []*raftcmdpb.Order{{}}},
+		"bit past the order's bits": {entry: expecting(0), orders: []*raftcmdpb.Order{order()}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.NotNil(t, validateAbsenceExpectations(&raftcmdpb.ExecutionPlan{AbsenceExpectations: expectations}, 2))
+			require.NotNil(t, validateAbsenceExpectations(planWith(tc.entry), tc.orders))
 		})
 	}
 }
 
-func TestIndexAbsences(t *testing.T) {
-	t.Parallel()
-
-	at := func(order uint32) *raftcmdpb.AbsenceExpectation {
-		return &raftcmdpb.AbsenceExpectation{OrderIndex: order}
-	}
-	absences := []*raftcmdpb.AbsenceExpectation{at(3), at(1), at(3), at(0), at(1)}
-	starts, index := indexAbsences(absences)
-	group := func(order int) []int { return index[starts[order]:starts[order+1]] }
-
-	require.Equal(t, []int{3}, group(0))
-	require.Equal(t, []int{1, 4}, group(1))
-	require.Empty(t, group(2))
-	require.Equal(t, []int{0, 2}, group(3), "plan order is kept within an order")
-	require.Len(t, starts, 5)
-
-	starts, index = indexAbsences(nil)
-	require.Nil(t, starts)
-	require.Nil(t, index)
-}
-
-// BenchmarkNewOrderScopeAbsenceBinding reports the binding cost per order,
-// which stays flat as the batch grows: each order reads only its own
-// expectations.
+// BenchmarkNewOrderScopeAbsenceBinding reports the binding cost per order
+// when every order of the batch expects the same key absent: one binary
+// search of the entry's order list.
 func BenchmarkNewOrderScopeAbsenceBinding(b *testing.B) {
 	key := domain.NumscriptEntryKey{LedgerName: "l", Name: "ns", Version: "1.0.0"}
-	id, tag := attributes.MakeKey(key.Bytes())
+	id, _ := attributes.MakeKey(key.Bytes())
 	for _, orders := range []int{64, 1024, 16384} {
 		b.Run(strconv.Itoa(orders), func(b *testing.B) {
-			absences := make([]*raftcmdpb.AbsenceExpectation, orders)
-			for o := range absences {
-				absences[o] = &raftcmdpb.AbsenceExpectation{
-					OrderIndex: uint32(o),
-					AttrCode:   uint32(dal.SubAttrNumscriptContent),
-					Id:         &raftcmdpb.AttributeID{Id: id.Bytes(), Tag: tag},
-				}
+			entry := declareTestPlan(id, dal.SubAttrNumscriptContent)
+			for o := range orders {
+				entry.ExpectedAbsentForOrders = append(entry.ExpectedAbsentForOrders, uint32(o))
 			}
 			for b.Loop() {
-				g := &gatedScope{
-					plans:    []*raftcmdpb.AttributeCoverage{declareTestPlan(id, dal.SubAttrNumscriptContent)},
-					absences: absences,
-				}
-				g.absenceStarts, g.absenceIndex = indexAbsences(absences)
+				g := &gatedScope{plans: []*raftcmdpb.AttributeCoverage{entry}}
 				for o := range orders {
 					if _, err := g.NewOrderScope(o, []byte{0b1}); err != nil {
 						b.Fatal(err)
+					}
+					if len(g.absent) != 1 {
+						b.Fatal("order did not bind its expectation")
 					}
 				}
 			}

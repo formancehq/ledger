@@ -226,9 +226,7 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 				referenceDone <- err
 			}()
 			applyReference := <-h.pendingApplies
-			absences := h.proposals[1].GetExecutionPlan().GetAbsenceExpectations()
-			require.Len(t, absences, 1)
-			require.Zero(t, absences[0].GetOrderIndex())
+			require.Equal(t, [][]uint32{{0}}, expectedAbsentOrders(h.proposals[1].GetExecutionPlan()))
 
 			applySave()
 			require.NoError(t, <-saveDone)
@@ -246,7 +244,20 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 			require.NoError(t, err, "the key was not frozen and the retry plans the saved script")
 			require.False(t, result.Replayed)
 			require.Len(t, result.Logs, 1)
-			require.Empty(t, h.proposals[2].GetExecutionPlan().GetAbsenceExpectations())
+			require.Empty(t, expectedAbsentOrders(h.proposals[2].GetExecutionPlan()))
 		})
 	}
+}
+
+// expectedAbsentOrders returns the order list of every plan entry that some
+// order expects absent.
+func expectedAbsentOrders(executionPlan *raftcmdpb.ExecutionPlan) [][]uint32 {
+	var out [][]uint32
+	for _, entry := range executionPlan.GetAttributes() {
+		if orders := entry.GetExpectedAbsentForOrders(); len(orders) > 0 {
+			out = append(out, orders)
+		}
+	}
+
+	return out
 }

@@ -1393,7 +1393,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		return result, nil
 	}
 
-	if invalid := validateAbsenceExpectations(proposal.GetExecutionPlan(), len(proposals.BatchOrders(proposal))); invalid != nil {
+	if invalid := validateAbsenceExpectations(proposal.GetExecutionPlan(), proposals.BatchOrders(proposal)); invalid != nil {
 		return &ApplyResult{
 			ProposalID: proposal.GetId(),
 			Error:      &domain.BusinessError{Err: invalid},

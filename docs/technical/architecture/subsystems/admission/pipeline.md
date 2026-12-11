@@ -162,7 +162,7 @@ order with the reads the FSM resolution makes: the exact content key, or the
 latest pointer and the content key of any greatest version it observed. It
 plans no dependencies and records the missing key in the order's
 `plan.Coverage` with `ExpectAbsent`. Admission binds those keys to the order's
-batch position in `ExecutionPlan.absence_expectations`, so a script saved before
+batch position in `AttributeCoverage.expected_absent_for_orders`, so a script saved before
 apply is rejected as stale rather than executed. `processCreateTransaction` then returns
 `NUMSCRIPT_NOT_FOUND` after idempotency lookup, so a fresh refusal is audited
 and a retained outcome replays. See

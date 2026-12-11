@@ -922,7 +922,7 @@ If a save commits between admission and apply, the request is rejected with a
 retryable `STALE_INPUTS_RESOLUTION`, without an audit entry.
 
 The proposal's execution plan carries the new internal field
-`ExecutionPlan.absence_expectations`, which binds the key admission observed as
+`AttributeCoverage.expected_absent_for_orders`, which binds the key admission observed as
 missing to the order's batch position, so the FSM does not execute a script
 admission did not plan. RC.6 voters ignore the field and would execute it, so
 this change depends on the [stopped RC.6 to RC.7 restart](#operator-required-stopped-restart):

@@ -166,7 +166,7 @@ rejection with no audit entry, frozen key or coverage miss, and that its retry
 commits. Save the missing version with content the request cannot plan and
 prove that the key that froze `NUMSCRIPT_NOT_FOUND` replays it for both
 selectors, and that a fresh key gets the planning failure from the FSM,
-audited and frozen. The `ExecutionPlan.absence_expectations` entry binding the missing key
+audited and frozen. The `AttributeCoverage.expected_absent_for_orders` list binding the missing key
 to its order relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution metadata: audit items
 keep the business order and the audit entry records the definitive failure.
 Refused orders have no business effects, so restore reconstruction is unchanged.

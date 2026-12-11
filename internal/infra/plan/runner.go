@@ -278,22 +278,15 @@ func (p *Builder) Run(
 
 // applyBits is the per-marshal hook that flows the proposal's final
 // AttributeCoverage slice into every WriteOperation's coverage bitset and
-// attaches the absence expectations to the assigned plan. Run calls this
-// once on the happy path and again on the rare rebuild under guard.
+// records each operation's observed absences on the plan entries. Run calls
+// this once on the happy path and again on the rare rebuild under guard.
 //
 // The planLookupKey→position index is built ONCE per call and reused
 // across every operation: a proposal's plans slice is identical for
 // all operations in the batch, so rebuilding the map per operation
 // costs O(N·P) runtime.mapassign for N orders × P plans where O(P)
 // suffices.
-func (b *BuildResult) applyBits(cmd *raftcmdpb.Proposal, plans []*raftcmdpb.AttributeCoverage) error {
-	if len(b.absences) > 0 {
-		if cmd.GetExecutionPlan() == nil {
-			cmd.ExecutionPlan = &raftcmdpb.ExecutionPlan{}
-		}
-		cmd.ExecutionPlan.AbsenceExpectations = b.absences
-	}
-
+func (b *BuildResult) applyBits(_ *raftcmdpb.Proposal, plans []*raftcmdpb.AttributeCoverage) error {
 	var (
 		index     map[planLookupKey]uint32
 		planCount = len(plans)
@@ -313,6 +306,27 @@ func (b *BuildResult) applyBits(cmd *raftcmdpb.Proposal, plans []*raftcmdpb.Attr
 			return err
 		}
 		*op.Target = bits
+	}
+
+	return b.bindAbsences(plans, index)
+}
+
+// bindAbsences lists, on each entry of a freshly built plan, the positions
+// of the operations whose planning observed its key as absent. Positions are
+// appended in operation order, so each list is strictly increasing.
+func (b *BuildResult) bindAbsences(plans []*raftcmdpb.AttributeCoverage, index map[planLookupKey]uint32) error {
+	for position, op := range b.operations {
+		if op.Coverage == nil {
+			continue
+		}
+		for _, absent := range op.Coverage.Absent {
+			planPosition, ok := index[planLookupKey{id: absent.ID, attrCode: absent.AttrCode}]
+			if !ok || int(planPosition) >= len(plans) {
+				return fmt.Errorf("execution plan omits expected-absent attribute code 0x%x id %x", absent.AttrCode, absent.ID)
+			}
+			plan := plans[planPosition]
+			plan.ExpectedAbsentForOrders = append(plan.ExpectedAbsentForOrders, uint32(position)) // #nosec G115 -- a batch holds far fewer than 2^32 operations.
+		}
 	}
 
 	return nil
