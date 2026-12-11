@@ -872,7 +872,7 @@ ledgerctl indexes create [flags]
 | `--target` | | Target type for a metadata index, either `account` or `transaction`. |
 | `--key` | | Metadata key name (for metadata index) |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
-| `--controller-id` | | Controller identity stored on a new ledger index. Omit for manual creation. |
+| `--controller-id` | | Controller identity stored on a new ledger index. Omit for manual creation and for bucket audit indexes. |
 | `--timeout` | `10s` | Request timeout |
 
 **Index types:**

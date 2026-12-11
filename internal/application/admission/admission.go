@@ -2335,6 +2335,10 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 		}
 	}
 
+	if create := req.GetCreateIndex(); create.GetLedger() == "" && create.GetControllerId() != "" {
+		return nil, bucketIndexControllerIDUnsupported{}
+	}
+
 	if apply, ok := req.GetType().(*servicepb.Request_Apply); ok {
 		if err := a.applyRequestToOrder(ctx, order, apply.Apply, overlay); err != nil {
 			return nil, err

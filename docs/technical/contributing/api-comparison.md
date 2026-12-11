@@ -1591,6 +1591,7 @@ Read endpoints comparison with the original ledger:
 | `GET /v3/{ledgerName}/indexes/{canonicalId}/inspect` | ✅ | ❌ | Inspect metadata index (distinct values, facets, summary) — path unified with the DELETE/create routes |
 | `POST /v3/{ledgerName}/indexes` | ✅ | ❌ | Create an index (body: `{"id": "<canonical>", "controllerId": "<optional owner>"}`); gRPC uses `CreateIndexRequest.controller_id`, and Index reads expose it |
 | `DELETE /v3/{ledgerName}/indexes/{canonicalId}` | ✅ | ❌ | Drop an index |
+| `POST /v3/_/indexes` | ✅ | ❌ | Create a bucket audit index. The dedicated route and HTTP/gRPC Atomic Apply reject a non-empty controller ID. |
 | `GET /v3/_/indexes?scope=all\|bucket` | ✅ | ❌ | List bucket-wide indexes (cluster-wide) |
 | `GET /v3/_/indexes/status?ledger=` | ✅ | ❌ | Aggregate indexer progress + IndexEntry list; requires `ReadIndexes` |
 | `GET /v3/_/indexes/{canonicalId}` | ✅ | ❌ | Get a single bucket-scoped Index entry |
