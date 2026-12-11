@@ -14,21 +14,17 @@ import (
 //   - same revision, identical payload: idempotent no-op (no log);
 //   - same revision, different payload: contract violation, rejected;
 //   - lower revision: stale, rejected (a newer policy already won).
-func processSetClusterPolicy(order *raftcmdpb.SetClusterPolicyOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
-	return applyClusterPolicy(order.GetPolicy(), ctx.Scope)
-}
-
-func applyClusterPolicy(newPolicy *commonpb.ClusterPolicy, scope Scope) (*commonpb.LogPayload, domain.Describable) {
+func applyClusterPolicy(newPolicy *commonpb.ClusterPolicy, scope Scope) domain.Describable {
 	if newPolicy == nil {
-		return nil, &domain.ErrClusterPolicyInvalid{Detail: "missing policy"}
+		return &domain.ErrClusterPolicyInvalid{Detail: "missing policy"}
 	}
 
 	if newPolicy.GetRevision() == 0 {
-		return nil, &domain.ErrClusterPolicyInvalid{Detail: "revision must be at least 1"}
+		return &domain.ErrClusterPolicyInvalid{Detail: "revision must be at least 1"}
 	}
 
 	if newPolicy.GetQueryCheckpointLimit() < 1 {
-		return nil, &domain.ErrClusterPolicyInvalid{Detail: "query_checkpoint_limit must be at least 1"}
+		return &domain.ErrClusterPolicyInvalid{Detail: "query_checkpoint_limit must be at least 1"}
 	}
 
 	// The metadata ceilings gate business writes at admission AND inside apply
@@ -38,7 +34,7 @@ func applyClusterPolicy(newPolicy *commonpb.ClusterPolicy, scope Scope) (*common
 	// refused here rather than repaired with a default — a node-local default
 	// would also make apply node-dependent (invariant #2).
 	if err := validateClusterPolicyMetadataLimits(newPolicy); err != nil {
-		return nil, err
+		return err
 	}
 	current := scope.GetClusterPolicy()
 	appliedRev := current.GetRevision()
@@ -48,19 +44,15 @@ func applyClusterPolicy(newPolicy *commonpb.ClusterPolicy, scope Scope) (*common
 	case newRev > appliedRev:
 		scope.SetClusterPolicy(newPolicy)
 
-		return &commonpb.LogPayload{
-			Type: &commonpb.LogPayload_SetClusterPolicy{
-				SetClusterPolicy: &commonpb.SetClusterPolicyLog{Policy: newPolicy},
-			},
-		}, nil
+		return nil
 	case newRev < appliedRev:
-		return nil, &domain.ErrStaleClusterPolicy{ProposedRevision: newRev, AppliedRevision: appliedRev}
+		return &domain.ErrStaleClusterPolicy{ProposedRevision: newRev, AppliedRevision: appliedRev}
 	default:
 		if current.EqualVT(newPolicy) {
-			return nil, nil
+			return nil
 		}
 
-		return nil, &domain.ErrClusterPolicyRevisionConflict{Revision: newRev}
+		return &domain.ErrClusterPolicyRevisionConflict{Revision: newRev}
 	}
 }
 
@@ -80,16 +72,14 @@ func validateClusterPolicyMetadataLimits(policy *commonpb.ClusterPolicy) domain.
 }
 
 // ProcessClusterPolicy applies operational state without allocating business logs.
-// The released order handler above retains its original audited replay behavior.
 func (p *RequestProcessor) ProcessClusterPolicy(proposal *raftcmdpb.SetClusterPolicyProposal, factory ScopeFactory) domain.Describable {
 	policy := proposal.GetPolicy()
 	scope, err := factory.NewScope(nil)
 	if err != nil {
 		return &domain.ErrInvalidExecutionPlan{Reason_: err.Error()}
 	}
-	_, processErr := applyClusterPolicy(policy, scope)
 
-	return processErr
+	return applyClusterPolicy(policy, scope)
 }
 
 func (p *RequestProcessor) ProcessCapabilityTransition(transition *commonpb.CapabilityActivation, factory ScopeFactory) domain.Describable {

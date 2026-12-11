@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -32,7 +33,14 @@ func TestPolicyIsNotAnExecutionOrder(t *testing.T) {
 
 func TestOldProposalFieldsAreNotExecuted(t *testing.T) {
 	t.Parallel()
-	p := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{{}}, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{}}}
+	// The removed fields were repeated embedded messages on tags 2 and 9.
+	wire := protowire.AppendTag(nil, 2, protowire.BytesType)
+	wire = protowire.AppendBytes(wire, nil)
+	wire = protowire.AppendTag(wire, 9, protowire.BytesType)
+	wire = protowire.AppendBytes(wire, nil)
+
+	p := &raftcmdpb.Proposal{}
+	require.NoError(t, p.UnmarshalVT(wire))
 	require.Empty(t, BatchOrders(p))
 	require.Empty(t, TechnicalUpdates(p))
 	require.Zero(t, IntentCount(p))

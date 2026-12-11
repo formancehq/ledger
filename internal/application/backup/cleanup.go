@@ -138,7 +138,6 @@ func (c *Cleanup) tick(ctx context.Context) {
 	// block on Raft and we don't want to keep the lock during that.
 	type orphan struct {
 		jobID uint64
-		kind  raftcmdpb.BackupKind
 		job   *raftcmdpb.BackupJob
 	}
 
@@ -156,11 +155,10 @@ func (c *Cleanup) tick(ctx context.Context) {
 
 		c.logger.WithFields(map[string]any{
 			"jobID":          jobID,
-			"kind":           job.GetKind().String(),
 			"executorNodeId": job.GetExecutorNodeId(),
 		}).Infof("backup job has no live executor lease; reconciling or failing orphan")
 
-		orphans = append(orphans, orphan{jobID: jobID, kind: job.GetKind(), job: job.CloneVT()})
+		orphans = append(orphans, orphan{jobID: jobID, job: job.CloneVT()})
 	})
 
 	for _, o := range orphans {
@@ -171,7 +169,7 @@ func (c *Cleanup) tick(ctx context.Context) {
 
 			continue
 		}
-		if err := c.failOrphan(ctx, o.jobID, o.kind); err != nil {
+		if err := c.failOrphan(ctx, o.jobID); err != nil {
 			c.logger.WithFields(map[string]any{
 				"jobID": o.jobID,
 				"error": err,
@@ -280,14 +278,11 @@ func fullFailFenced(jobID uint64, version string) func(*raftcmdpb.Proposal) {
 	}
 }
 
-func (c *Cleanup) failOrphan(ctx context.Context, jobID uint64, kind raftcmdpb.BackupKind) error {
+func (c *Cleanup) failOrphan(ctx context.Context, jobID uint64) error {
 	cmd := commands.NewTechnicalCommand()
 	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentBackup)
 	failMessage := "orphan: no live executor on this leader"
 
-	if kind != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
-		return fmt.Errorf("unknown backup kind: %v", kind)
-	}
 	fullFail(jobID, failMessage)(cmd)
 
 	// Route through the high-level Proposer (the bootstrap adapter

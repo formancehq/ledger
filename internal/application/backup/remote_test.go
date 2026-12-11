@@ -339,7 +339,7 @@ func TestRemoteWorkerWaitsForDurableStart(t *testing.T) {
 
 func TestFollowerOnlyStartsExplicitRemoteJob(t *testing.T) {
 	t.Parallel()
-	job := &raftcmdpb.BackupJob{JobId: 42, Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL,
+	job := &raftcmdpb.BackupJob{JobId: 42,
 		Destination: testDestination(), ExecutorNodeId: 2, StartedAtAppliedIndex: 7}
 	require.False(t, assignedRemoteJob(job, 2), "a former leader must not restart its local job as a follower")
 	job.RemoteExecution = true
@@ -468,7 +468,7 @@ func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) e
 	p.requirements = append(p.requirements, slices.Clone(cmd.GetRequiredCapabilities()))
 	if start := order.GetStart(); start != nil {
 		p.state.mu.Lock()
-		p.state.job = &raftcmdpb.BackupJob{JobId: start.GetJobId(), Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL, Destination: start.GetDestination(), ExecutorNodeId: start.GetExecutorNodeId(), RemoteExecution: start.GetRemoteExecution(), StartedAtAppliedIndex: 7}
+		p.state.job = &raftcmdpb.BackupJob{JobId: start.GetJobId(), Destination: start.GetDestination(), ExecutorNodeId: start.GetExecutorNodeId(), RemoteExecution: start.GetRemoteExecution(), StartedAtAppliedIndex: 7}
 		p.state.mu.Unlock()
 		token := ExecutorLease{JobID: start.GetJobId(), StartIndex: 7, ExecutorNode: start.GetExecutorNodeId()}
 		if start.GetExecutorNodeId() != 1 {

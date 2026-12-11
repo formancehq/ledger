@@ -175,10 +175,8 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	buffer := r.machine.writeSet
 	buffer.Reset(at)
 
-	// Admission-only technical fields are outside the order's logical identity,
-	// and older audit rows predate some of them. Reconstruct a missing revert
-	// observation from the audit-derived replay state so the current processor
-	// can execute the historical business order.
+	// Audit stores the order's logical identity without admission-only fields.
+	// Reconstruct each revert observation from the audit-derived replay state.
 	for _, order := range orders {
 		ls := order.GetLedgerScoped()
 		revert := ls.GetApply().GetRevertTransaction()

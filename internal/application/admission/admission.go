@@ -1654,8 +1654,7 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 		*raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint,
 		*raftcmdpb.SystemScopedOrder_DeleteQueryCheckpoint,
 		*raftcmdpb.SystemScopedOrder_SetQueryCheckpointSchedule,
-		*raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule,
-		*raftcmdpb.SystemScopedOrder_SetClusterPolicy:
+		*raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule:
 		// Nothing to preload; payload identifier silenced via underscore
 		// — the case exists purely so the default catches genuinely new
 		// variants.
@@ -2336,7 +2335,7 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{
 					Name:   reqType.UpdatePreparedQuery.GetName(),
 					Filter: reqType.UpdatePreparedQuery.GetFilter(),
-					Target: reqType.UpdatePreparedQuery.GetTarget().Enum(),
+					Target: reqType.UpdatePreparedQuery.GetTarget(),
 				},
 			},
 		})

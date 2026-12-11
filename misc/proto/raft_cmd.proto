@@ -120,7 +120,6 @@ message SystemScopedOrder {
     DeleteQueryCheckpointOrder delete_query_checkpoint = 8;
     SetQueryCheckpointScheduleOrder set_query_checkpoint_schedule = 9;
     DeleteQueryCheckpointScheduleOrder delete_query_checkpoint_schedule = 10;
-    SetClusterPolicyOrder set_cluster_policy = 11 [deprecated = true];
   }
 }
 
@@ -131,9 +130,7 @@ message CreatePreparedQueryOrder {
 message UpdatePreparedQueryOrder {
   string name = 1;
   common.QueryFilter filter = 2;
-  // Omitted by historical orders and existing clients, in which case the
-  // stored target is retained. New updates may replace the target atomically.
-  optional common.QueryTarget target = 4;
+  common.QueryTarget target = 4;
 }
 
 message DeletePreparedQueryOrder {
@@ -168,12 +165,6 @@ message SetSigningConfigOrder {
 
 message SetMaintenanceModeOrder {
   bool enabled = 1;
-}
-
-// SetClusterPolicyOrder updates the Raft-replicated cluster policy. The FSM
-// validates the revision before applying (see ClusterPolicy.revision).
-message SetClusterPolicyOrder {
-  common.ClusterPolicy policy = 1;
 }
 
 // SaveNumscriptOrder appends an immutable version to the library. version must
@@ -424,7 +415,6 @@ message ExecutionBatch {
 }
 
 // SetClusterPolicyProposal updates operational state without business audit or logs.
-// Historical SetClusterPolicyOrder remains readable.
 message SetClusterPolicyProposal {
   common.ClusterPolicy policy = 1;
 }
@@ -433,8 +423,9 @@ message SetClusterPolicyProposal {
 // RC.7 producers and replay use the payload envelope on fresh WAL and data
 // volumes. Pre-RC.7 top-level orders and technical updates are unsupported.
 message Proposal {
+  reserved 2, 9;
+  reserved "orders", "technical_updates";
   fixed64 id = 1;                    // Random proposal ID
-  repeated Order orders = 2 [deprecated = true]; // Unsupported pre-RC.7 encoding.
   common.Timestamp date = 3;        // Creation date in UTC
   ExecutionPlan execution_plan = 4;
   // predicted_index is the Raft log index predicted by the IndexTracker at
@@ -453,9 +444,6 @@ message Proposal {
   // + ordering). The FSM propagates it onto every Log this proposal commits, so
   // each log records the batch-level authenticity/non-repudiation proof.
   signature.SignedApplyBatch signature = 8;
-  // Unsupported pre-RC.7 encoding. Current technical updates are carried by
-  // payload.batch.technical_updates.
-  repeated TechnicalUpdate technical_updates = 9 [deprecated = true];
 
   // Stable capability IDs required by the final serialized proposal. This is
   // checked after any plan rebuild and before the bytes enter Raft.
@@ -538,14 +526,6 @@ message DrainState {
 // different destinations run in parallel; two to the same destination are
 // rejected at apply time.
 
-// BackupKind identifies the supported full checkpoint backup lifecycle
-// (Start → Progress* → Complete|Fail). Uploads reuse unchanged checkpoint
-// files across runs.
-enum BackupKind {
-  BACKUP_KIND_UNSPECIFIED = 0;
-  BACKUP_KIND_FULL = 1;
-}
-
 // BackupJobStatus tracks where a job is in its lifecycle. Only Running is
 // surfaced via the active-jobs map; Complete/Failed move to the history
 // store as terminal records.
@@ -607,7 +587,6 @@ message AzureBackupTarget {
 // the new cluster starts with no in-flight jobs and no fake history.
 message BackupJob {
   fixed64 job_id = 1;
-  BackupKind kind = 2;
   BackupJobStatus status = 3;
   BackupDestination destination = 4;
   bytes destination_key = 5;

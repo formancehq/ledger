@@ -67,22 +67,18 @@ func (x *GetDrainStatusRequest) MarshalJSON() ([]byte, error) {
 func (x *DrainStatus) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		LocalNode          uint64 `json:"localNode"`
-		SupportsDrain      bool   `json:"supportsDrain"`
 		DrainEpoch         string `json:"drainEpoch"`
 		DrainIndex         uint64 `json:"drainIndex"`
 		LastPersistedIndex uint64 `json:"lastPersistedIndex"`
 		SyncStatus         string `json:"syncStatus"`
 		ReleaseIndex       uint64 `json:"releaseIndex"`
-		SupportsRelease    bool   `json:"supportsRelease"`
 	}{
 		LocalNode:          x.LocalNode,
-		SupportsDrain:      x.SupportsDrain,
 		DrainEpoch:         x.DrainEpoch,
 		DrainIndex:         x.DrainIndex,
 		LastPersistedIndex: x.LastPersistedIndex,
 		SyncStatus:         x.SyncStatus,
 		ReleaseIndex:       x.ReleaseIndex,
-		SupportsRelease:    x.SupportsRelease,
 	})
 }
 
@@ -171,7 +167,6 @@ func (x *ClusterState) MarshalJSON() ([]byte, error) {
 		IndexProgress   any    `json:"indexProgress,omitempty,omitzero"`
 		ClusterConfig   any    `json:"clusterConfig,omitempty,omitzero"`
 		NodeVersion     string `json:"nodeVersion"`
-		SupportsDrain   bool   `json:"supportsDrain"`
 		DrainEpoch      string `json:"drainEpoch"`
 		DrainIndex      uint64 `json:"drainIndex"`
 	}{
@@ -190,7 +185,6 @@ func (x *ClusterState) MarshalJSON() ([]byte, error) {
 		IndexProgress:   x.IndexProgress,
 		ClusterConfig:   x.ClusterConfig,
 		NodeVersion:     x.NodeVersion,
-		SupportsDrain:   x.SupportsDrain,
 		DrainEpoch:      x.DrainEpoch,
 		DrainIndex:      x.DrainIndex,
 	})

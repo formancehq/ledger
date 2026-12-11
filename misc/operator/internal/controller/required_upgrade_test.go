@@ -380,7 +380,7 @@ func TestStoppedUpgradeWaitsForOldPodsAndRetainsClaim(t *testing.T) {
 				persisted = "13"
 			}
 
-			return &execResult{Stdout: fmt.Sprintf(`{"localNode":"1","supportsDrain":true,"supportsRelease":true,"drainEpoch":%q,"drainIndex":%q,"releaseIndex":%q,"lastPersistedIndex":%q,"syncStatus":"normal"}`, epoch, index, releaseIndex, persisted)}, nil
+			return &execResult{Stdout: fmt.Sprintf(`{"localNode":"1","drainEpoch":%q,"drainIndex":%q,"releaseIndex":%q,"lastPersistedIndex":%q,"syncStatus":"normal"}`, epoch, index, releaseIndex, persisted)}, nil
 		case strings.Contains(cmd, "'cluster' 'status'"):
 			epoch, index := "", "0"
 			if drained {

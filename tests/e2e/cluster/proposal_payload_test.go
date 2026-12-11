@@ -41,7 +41,7 @@ var _ = Describe("Proposal payload replication", func() {
 
 					continue
 				}
-				if len(p.GetOrders()) != 0 || len(p.GetTechnicalUpdates()) != 0 {
+				if len(p.ProtoReflect().GetUnknown()) != 0 {
 					invalid.Store(true)
 				}
 				if len(p.GetBatch().GetOrders()) > 0 {

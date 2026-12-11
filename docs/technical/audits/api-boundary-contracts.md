@@ -164,9 +164,9 @@ or OpenAPI lint result alone cannot establish request corruption or preservation
 For update, include an explicit `target` with an `id` filter for both LOGS and
 TRANSACTIONS, an explicit ACCOUNTS zero enum, a targetless request rejected at
 admission, and the HTTP target-only and filter-only errors. Check that the
-adapter preserves target presence through the service request and order, and
-that target plus filter update in
-one FSM action rather than a delete/recreate pair.
+adapter preserves target presence through the service request, including the
+zero enum. The internal order carries the validated value. The FSM updates
+target and filter together in one mutation.
 The OpenAPI 3.0 filter union uses a QueryFilter reference and an inline nullable
 string, without a dummy null-only object or ignored nullable `$ref` sibling.
 Check `TestOpenAPISpec_NoBareObjects` for inline and component schema coverage:

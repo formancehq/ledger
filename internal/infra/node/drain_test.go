@@ -118,8 +118,6 @@ func TestDrainProducersEmitNativeTechnicalPayloads(t *testing.T) {
 			var wire raftcmdpb.Proposal
 			require.NoError(t, wire.UnmarshalVT(proposal.Data()))
 			require.NotNil(t, wire.GetBatch())
-			require.Empty(t, wire.GetOrders())
-			require.Empty(t, wire.GetTechnicalUpdates())
 			require.Len(t, wire.GetBatch().GetTechnicalUpdates(), 1)
 			tc.check(t, wire.GetBatch().GetTechnicalUpdates()[0])
 			cancel()

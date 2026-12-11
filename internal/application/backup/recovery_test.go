@@ -123,7 +123,6 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	var start *raftcmdpb.BackupOrderStart
 	var complete *raftcmdpb.BackupOrderComplete
 	var fail *raftcmdpb.BackupOrderFail
-	kind := raftcmdpb.BackupKind_BACKUP_KIND_FULL
 	order := extractFullOrder(proposal)
 	require.NotNil(f.t, order)
 	start, complete, fail = order.GetStart(), order.GetComplete(), order.GetFail()
@@ -152,7 +151,7 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	switch {
 	case start != nil:
 		f.starts = append(f.starts, start.GetJobId())
-		job, _, err = f.jobs.Start(batch, f.index, kind, start)
+		job, _, err = f.jobs.Start(batch, f.index, start)
 	case complete != nil:
 		job, err = f.jobs.Complete(batch, f.index, complete, 0)
 	case fail != nil:
@@ -165,7 +164,7 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	}
 	require.NoError(f.t, batch.Commit())
 	if start != nil {
-		f.t.Logf("Start committed job=%d kind=%s", job.GetJobId(), kind)
+		f.t.Logf("Start committed job=%d", job.GetJobId())
 		// The real registry must fence cleanup throughout Start apply, before
 		// any upload. A cleanup tick here must not emit a Fail proposal.
 		before := f.cleanupAttempts

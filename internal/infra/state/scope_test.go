@@ -131,18 +131,17 @@ func TestScope_TechnicalUpdate_CoverageMissShortCircuits(t *testing.T) {
 	// handler calls scope.GetLedger — so the coverage miss surfaces
 	// from the same code path the historical IndexReady test exercised.
 	proposal := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{
+			{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "missed"}}},
+			{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "ok"}}},
+		}}},
 		Id:            1,
 		Date:          &commonpb.Timestamp{Data: 1700000000},
 		ExecutionPlan: executionPlan,
-		TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{
-			{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "missed"}}},
-			{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "ok"}}},
-		},
 	}
 
 	applyBatch := dataStore.OpenWriteSession()
 	defer func() { _ = applyBatch.Cancel() }()
-	proposal.Payload = &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: proposal.GetTechnicalUpdates()}}
 
 	fsm.writeSet.Reset(proposal.GetDate())
 	buffer := fsm.writeSet
@@ -212,20 +211,19 @@ func TestScope_TechnicalUpdate_PerUpdateCoverageIsolation(t *testing.T) {
 	// reject the read on "B" with *ErrCoverageMiss even though "B" is
 	// declared elsewhere in the plan.
 	proposal := &raftcmdpb.Proposal{
-		Id:            1,
-		Date:          &commonpb.Timestamp{Data: 1700000000},
-		ExecutionPlan: executionPlan,
-		TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
 			CoverageBits: []byte{0b00000001}, // only "A"
 			Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{
 				MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "B"},
 			},
-		}},
+		}}}},
+		Id:            1,
+		Date:          &commonpb.Timestamp{Data: 1700000000},
+		ExecutionPlan: executionPlan,
 	}
 
 	applyBatch := dataStore.OpenWriteSession()
 	defer func() { _ = applyBatch.Cancel() }()
-	proposal.Payload = &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: proposal.GetTechnicalUpdates()}}
 
 	fsm.writeSet.Reset(proposal.GetDate())
 	buffer := fsm.writeSet

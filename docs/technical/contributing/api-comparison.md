@@ -48,10 +48,9 @@ change keeps the service protocol revision at 40.
 The additive `ClusterService.BeginDrain`, `EndDrain`, and local `GetDrainStatus` RPCs support
 an operator-controlled shutdown barrier. They have no v2 business endpoint
 equivalent. `BeginDrain` and `EndDrain` require `ledger:WriteCluster` and become effective
-only after every current member confirms the new capability; an older server
-returns `Unimplemented` for `GetDrainStatus`. The new `ClusterState` drain fields
-are additive and absent on older binaries. The service protocol revision stays
-at 40. A committed marker adds internal Raft and cluster-transient state but
+only after the leader verifies that every current member responds with its
+expected node identity. RC.7 removes the drain capability flags from
+`GetDrainStatus` and `GetClusterState`. The service protocol revision stays at 40. A committed marker adds internal Raft and cluster-transient state but
 does not change audit or business data formats. See
 [controlled shutdown](../architecture/subsystems/consensus/controlled-shutdown.md).
 

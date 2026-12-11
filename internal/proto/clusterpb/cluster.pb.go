@@ -298,13 +298,11 @@ func (*GetDrainStatusRequest) Descriptor() ([]byte, []int) {
 type DrainStatus struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	LocalNode          uint64                 `protobuf:"varint,1,opt,name=local_node,json=localNode,proto3" json:"local_node,omitempty"`
-	SupportsDrain      bool                   `protobuf:"varint,2,opt,name=supports_drain,json=supportsDrain,proto3" json:"supports_drain,omitempty"`
 	DrainEpoch         string                 `protobuf:"bytes,3,opt,name=drain_epoch,json=drainEpoch,proto3" json:"drain_epoch,omitempty"`
 	DrainIndex         uint64                 `protobuf:"fixed64,4,opt,name=drain_index,json=drainIndex,proto3" json:"drain_index,omitempty"`
 	LastPersistedIndex uint64                 `protobuf:"fixed64,5,opt,name=last_persisted_index,json=lastPersistedIndex,proto3" json:"last_persisted_index,omitempty"`
 	SyncStatus         string                 `protobuf:"bytes,6,opt,name=sync_status,json=syncStatus,proto3" json:"sync_status,omitempty"`
-	ReleaseIndex       uint64                 `protobuf:"fixed64,7,opt,name=release_index,json=releaseIndex,proto3" json:"release_index,omitempty"`         // Durable only when covered by last_persisted_index in this response.
-	SupportsRelease    bool                   `protobuf:"varint,8,opt,name=supports_release,json=supportsRelease,proto3" json:"supports_release,omitempty"` // Required before proposing an EndDrain marker.
+	ReleaseIndex       uint64                 `protobuf:"fixed64,7,opt,name=release_index,json=releaseIndex,proto3" json:"release_index,omitempty"` // Durable only when covered by last_persisted_index in this response.
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -346,13 +344,6 @@ func (x *DrainStatus) GetLocalNode() uint64 {
 	return 0
 }
 
-func (x *DrainStatus) GetSupportsDrain() bool {
-	if x != nil {
-		return x.SupportsDrain
-	}
-	return false
-}
-
 func (x *DrainStatus) GetDrainEpoch() string {
 	if x != nil {
 		return x.DrainEpoch
@@ -386,13 +377,6 @@ func (x *DrainStatus) GetReleaseIndex() uint64 {
 		return x.ReleaseIndex
 	}
 	return 0
-}
-
-func (x *DrainStatus) GetSupportsRelease() bool {
-	if x != nil {
-		return x.SupportsRelease
-	}
-	return false
 }
 
 // NodeInfo represents information about a node in the cluster
@@ -719,7 +703,6 @@ type ClusterState struct {
 	IndexProgress   *IndexProgress          `protobuf:"bytes,8,opt,name=index_progress,json=indexProgress,proto3" json:"index_progress,omitempty"`        // Local index builder progress
 	ClusterConfig   *commonpb.ClusterConfig `protobuf:"bytes,9,opt,name=cluster_config,json=clusterConfig,proto3" json:"cluster_config,omitempty"`        // Raft-replicated mutable cluster configuration
 	NodeVersion     string                  `protobuf:"bytes,10,opt,name=node_version,json=nodeVersion,proto3" json:"node_version,omitempty"`             // Build version of the responding (local) node
-	SupportsDrain   bool                    `protobuf:"varint,11,opt,name=supports_drain,json=supportsDrain,proto3" json:"supports_drain,omitempty"`      // Capability handshake for mixed-version rollout.
 	DrainEpoch      string                  `protobuf:"bytes,12,opt,name=drain_epoch,json=drainEpoch,proto3" json:"drain_epoch,omitempty"`                // Applied, persisted drain epoch, if any.
 	DrainIndex      uint64                  `protobuf:"fixed64,13,opt,name=drain_index,json=drainIndex,proto3" json:"drain_index,omitempty"`              // Raft index of the first marker for drain_epoch.
 	unknownFields   protoimpl.UnknownFields
@@ -824,13 +807,6 @@ func (x *ClusterState) GetNodeVersion() string {
 		return x.NodeVersion
 	}
 	return ""
-}
-
-func (x *ClusterState) GetSupportsDrain() bool {
-	if x != nil {
-		return x.SupportsDrain
-	}
-	return false
 }
 
 func (x *ClusterState) GetDrainEpoch() string {
@@ -2912,11 +2888,10 @@ const file_cluster_proto_rawDesc = "" +
 	"\x10EndDrainResponse\x12#\n" +
 	"\rrelease_index\x18\x01 \x01(\x06R\freleaseIndex\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\x04R\amembers:\x04\xd8\xd5\"\x01\"\x17\n" +
-	"\x15GetDrainStatusRequest\"\xbe\x02\n" +
+	"\x15GetDrainStatusRequest\"\xf8\x01\n" +
 	"\vDrainStatus\x12\x1d\n" +
 	"\n" +
-	"local_node\x18\x01 \x01(\x04R\tlocalNode\x12%\n" +
-	"\x0esupports_drain\x18\x02 \x01(\bR\rsupportsDrain\x12\x1f\n" +
+	"local_node\x18\x01 \x01(\x04R\tlocalNode\x12\x1f\n" +
 	"\vdrain_epoch\x18\x03 \x01(\tR\n" +
 	"drainEpoch\x12\x1f\n" +
 	"\vdrain_index\x18\x04 \x01(\x06R\n" +
@@ -2924,8 +2899,7 @@ const file_cluster_proto_rawDesc = "" +
 	"\x14last_persisted_index\x18\x05 \x01(\x06R\x12lastPersistedIndex\x12\x1f\n" +
 	"\vsync_status\x18\x06 \x01(\tR\n" +
 	"syncStatus\x12#\n" +
-	"\rrelease_index\x18\a \x01(\x06R\freleaseIndex\x12)\n" +
-	"\x10supports_release\x18\b \x01(\bR\x0fsupportsRelease:\x04\xd8\xd5\"\x01\"\xd0\x02\n" +
+	"\rrelease_index\x18\a \x01(\x06R\freleaseIndex:\x04\xd8\xd5\"\x01J\x04\b\x02\x10\x03J\x04\b\b\x10\t\"\xd0\x02\n" +
 	"\bNodeInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1a\n" +
 	"\bsuffrage\x18\x02 \x01(\tR\bsuffrage\x121\n" +
@@ -2959,7 +2933,7 @@ const file_cluster_proto_rawDesc = "" +
 	"\x14last_persisted_index\x18\t \x01(\x06R\x12lastPersistedIndex\x1aR\n" +
 	"\rProgressEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\x04R\x03key\x12+\n" +
-	"\x05value\x18\x02 \x01(\v2\x15.cluster.ProgressInfoR\x05value:\x028\x01:\x04\xd8\xd5\"\x01\"\xb0\x04\n" +
+	"\x05value\x18\x02 \x01(\v2\x15.cluster.ProgressInfoR\x05value:\x028\x01:\x04\xd8\xd5\"\x01\"\x8f\x04\n" +
 	"\fClusterState\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12\x16\n" +
 	"\x06leader\x18\x02 \x01(\x04R\x06leader\x12'\n" +
@@ -2973,12 +2947,11 @@ const file_cluster_proto_rawDesc = "" +
 	"\x0eindex_progress\x18\b \x01(\v2\x16.cluster.IndexProgressR\rindexProgress\x12<\n" +
 	"\x0ecluster_config\x18\t \x01(\v2\x15.common.ClusterConfigR\rclusterConfig\x12!\n" +
 	"\fnode_version\x18\n" +
-	" \x01(\tR\vnodeVersion\x12%\n" +
-	"\x0esupports_drain\x18\v \x01(\bR\rsupportsDrain\x12\x1f\n" +
+	" \x01(\tR\vnodeVersion\x12\x1f\n" +
 	"\vdrain_epoch\x18\f \x01(\tR\n" +
 	"drainEpoch\x12\x1f\n" +
 	"\vdrain_index\x18\r \x01(\x06R\n" +
-	"drainIndex:\x04\xd8\xd5\"\x01\"{\n" +
+	"drainIndex:\x04\xd8\xd5\"\x01J\x04\b\v\x10\f\"{\n" +
 	"\rIndexProgress\x122\n" +
 	"\x15last_indexed_sequence\x18\x01 \x01(\x06R\x13lastIndexedSequence\x120\n" +
 	"\x14pebble_last_sequence\x18\x02 \x01(\x06R\x12pebbleLastSequence:\x04\xd8\xd5\"\x01\"t\n" +

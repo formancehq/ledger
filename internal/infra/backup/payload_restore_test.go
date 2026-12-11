@@ -51,8 +51,6 @@ func TestProposalPayloadPolicyCheckpointRestore(t *testing.T) {
 	require.NotNil(t, second)
 	manifest, err := ReadManifest(t.Context(), storage, ManifestKey("payload"))
 	require.NoError(t, err)
-	require.Empty(t, manifest.Exports)
-	require.Nil(t, manifest.ClusterPolicy)
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
 	actual, err := query.ReadClusterPolicy(restored)
 	require.NoError(t, err)

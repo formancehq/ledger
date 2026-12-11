@@ -33,11 +33,10 @@ Source: `internal/domain/processing/processor_prepared_query.go`.
 
 Storage is per-ledger under the attributes zone, keyed by `PreparedQueryKey{LedgerName, Name}` (`internal/domain/keys.go:384`). The canonical key layout is the standard 64-byte padded ledger name followed by the query name string.
 
-There is no explicit version field. An update can replace the target and filter
-atomically. Its audit log records the previous and new filter and, for an
-explicit-target update, both targets. Older orders without a target retain the
-stored target and their historical audit encoding. Clients see only the current
-definition via `ListPreparedQueries`; the audit chain is the historical source.
+There is no explicit version field. An update sets the target and filter
+atomically. Its audit log records the previous and new target and filter.
+Clients see the current definition via `ListPreparedQueries`. The audit chain
+records its history.
 
 ## Filter expressions
 
@@ -252,9 +251,8 @@ compile layer is the backstop (it rejects those conditions on non-LOGS targets a
 execute time). Update clients send the intended target with the replacement
 filter, so public `id` is decoded before the order enters Raft. The FSM
 validates the filter against the target carried by the order and atomically
-stores both. Historical targetless orders retain the stored target and validate
-against it during replay. Admission rejects new targetless requests and never
-reads the stored target.
+stores both. Admission rejects targetless requests without reading the stored
+target.
 
 ## Recent changes
 

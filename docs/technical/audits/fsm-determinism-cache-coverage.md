@@ -507,17 +507,15 @@ are outside FSM determinism and belong to the runtime and persistence audits.
 Compare identical marker, duplicate, post-cutoff order and release proposals
 on equivalent FSMs with cold and recovered state. Verify decision bytes, applied
 indexes and business/audit effects, then repeat across the supported rolling
-upgrade boundary. Preflight must reject an old member that cannot decode or
-apply these entries; the Raft audit owns that cluster admission gate.
+upgrade boundary. The RC.7 drain preflight checks peer reachability and node
+identity. The operator owns the fresh-volume RC.6-to-RC.7 boundary.
 
 ## Prepared-query target updates (EN-2601)
 
-An explicit `UpdatePreparedQueryOrder.target` changes the stored target and
-filter in one covered FSM mutation. The audit log carries both target values.
-An old order without the optional field retains its stored target and produces
-the historical filter-only log, including during audit replay. Compare the
-same committed order across voters at a supported upgrade boundary; target
-changes must not be admitted while old and new processors can coexist.
+`UpdatePreparedQueryOrder.target` changes the stored target and filter in one
+covered FSM mutation. The audit log carries both target values. RC.7 does not
+replay pre-cutover orders. Compare log bytes and target and filter readback
+after replay of the same RC.7 order on equivalent FSMs.
 
 ## Transaction account metadata address failures
 

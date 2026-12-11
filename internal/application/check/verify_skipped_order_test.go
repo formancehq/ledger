@@ -882,7 +882,7 @@ func TestCollectExpectedSkippable_RecordsReferencesFromChain(t *testing.T) {
 // (fresh-log window) it cannot re-derive the pairing.
 //
 // The elements must survive this function's OWN filters — a failure-side item, a
-// legacy out-of-range reference and a duplicate sequence are all skipped for the
+// out-of-range reference and a duplicate sequence are all skipped for the
 // whitelist yet still decoded — because those filters are not the caller's.
 func TestCollectExpectedSkippable_ReturnsOrdersParallelToItems(t *testing.T) {
 	t.Parallel()
@@ -916,7 +916,7 @@ func TestCollectExpectedSkippable_ReturnsOrdersParallelToItems(t *testing.T) {
 		// Undecodable bytes: nil at this index, and the only nil expected.
 		{SerializedOrder: []byte{0xFF, 0xFF, 0xFF, 0xFF}, LogSequence: 11},
 		item(order("failure-side"), 0),
-		// Below the window — a legacy pre-f9ee1e829 replay reference.
+		// Invalid reference below the fresh-log window.
 		item(order("out-of-window"), 1),
 		// Duplicate of the first item's sequence: skipped by foldedLogSeqs.
 		item(order("duplicate-sequence"), 10),

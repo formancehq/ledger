@@ -55,9 +55,6 @@ func (impl *ClusterServiceServerImpl) ListBackupHistory(_ context.Context, req *
 }
 
 func backupJobEntry(job *raftcmdpb.BackupJob) (*clusterpb.BackupHistoryEntry, error) {
-	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
-		return nil, fmt.Errorf("unexpected backup kind %s", job.GetKind())
-	}
 	var phase string
 	switch job.GetStatus() {
 	case raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING:

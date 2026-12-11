@@ -39,13 +39,14 @@ func TestProposalSetPredictedIndexPatchesSerializedPayload(t *testing.T) {
 
 func TestProposalSerializesPreparedCapabilityAfterPredictedIndex(t *testing.T) {
 	t.Parallel()
-	command := &raftcmdpb.Proposal{Id: 1, Orders: []*raftcmdpb.Order{{
-		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+	command := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{
+			Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+					Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+				}},
 			}},
-		}},
-	}}}
+		}}}}, Id: 1}
 	command.RequiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 	proposal, err := NewProposal(1, command)
 	require.NoError(t, err)

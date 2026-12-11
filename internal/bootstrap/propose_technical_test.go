@@ -57,12 +57,11 @@ func TestProposeTechnical_RetriesStaleProposal(t *testing.T) {
 	builder := plan.NewBuilder(node.NewIndexTracker(1), c, attributes.New(), store, nil, logger, 0)
 	proposer := &bootstrapStaleThenSuccessProposer{}
 
-	cmd := commands.NewCommand()
-	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-	cmd.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
+	cmd := commands.NewTechnicalCommand(&raftcmdpb.TechnicalUpdate{
 		Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: make([]byte, 32)},
-	}}
-	ops := []plan.WriteOperation{{Target: &cmd.GetTechnicalUpdates()[0].CoverageBits}}
+	})
+	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
+	ops := []plan.WriteOperation{{Target: &cmd.GetBatch().GetTechnicalUpdates()[0].CoverageBits}}
 
 	err = proposeTechnical(context.Background(), builder, proposer, cmd, ops)
 	require.NoError(t, err, "ErrStaleProposal on the first attempt must be retried by the shared submitter")

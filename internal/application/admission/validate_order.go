@@ -435,15 +435,11 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			return err
 		}
 
-		// New requests have an explicit target. Keep the nil path for historical
-		// targetless orders, whose stored target the FSM validates during replay.
-		if p.UpdatePreparedQuery.Target != nil {
-			if !domain.IsPreparedQueryExecutableTarget(p.UpdatePreparedQuery.GetTarget()) {
-				return domain.ErrPreparedQueryTargetUnsupported
-			}
-			if err := domain.ValidateFilterForTarget(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget()); err != nil {
-				return err
-			}
+		if !domain.IsPreparedQueryExecutableTarget(p.UpdatePreparedQuery.GetTarget()) {
+			return domain.ErrPreparedQueryTargetUnsupported
+		}
+		if err := domain.ValidateFilterForTarget(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget()); err != nil {
+			return err
 		}
 
 		return domain.ValidateFilterAdmissionShape(p.UpdatePreparedQuery.GetFilter())

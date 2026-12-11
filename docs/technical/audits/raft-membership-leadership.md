@@ -224,10 +224,10 @@ the violation.
 
 ### Controlled drain membership fence
 
-Trace capability preflight on every current member, the membership operation
+Trace drain-status preflight on every current member, the membership operation
 lock, the Raft fence for already accepted changes, marker enqueue and apply,
-and a concurrent add, promotion or normal removal. An old member that lacks
-the drain RPC must make preflight fail closed during a rolling upgrade. After
+and a concurrent add, promotion or normal removal. A failed drain-status RPC
+or an unexpected node ID must stop preflight before enqueue. After
 preflight, a loss and regain of leadership must reject the old-term marker
 before Raft append, even if the new leader changed membership in between.
 The same term fence applies to a release preflight. After

@@ -35,7 +35,8 @@ func BenchmarkPrepareProposal(b *testing.B) {
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				cmd := &raftcmdpb.Proposal{Id: 1, Orders: orders}
+				cmd := &raftcmdpb.Proposal{
+					Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}, Id: 1}
 				if _, err := builder.prepareProposal(cmd); err != nil {
 					b.Fatal(err)
 				}
@@ -65,8 +66,6 @@ func TestRunnerSerializesPayloadOnEveryRetry(t *testing.T) {
 			require.Len(t, all, 2)
 			for _, p := range all {
 				require.NotNil(t, p.GetPayload())
-				require.Empty(t, p.GetOrders())
-				require.Empty(t, p.GetTechnicalUpdates())
 				require.NotZero(t, p.GetPredictedIndex())
 				if policy {
 					require.NotNil(t, p.GetSetClusterPolicy())
@@ -79,8 +78,6 @@ func TestRunnerSerializesPayloadOnEveryRetry(t *testing.T) {
 			require.NotEqual(t, all[0].GetId(), all[1].GetId())
 			require.Greater(t, all[1].GetPredictedIndex(), all[0].GetPredictedIndex())
 			require.NotNil(t, cmd.GetPayload(), "serialization must leave the proposal intact")
-			require.Empty(t, cmd.GetOrders())
-			require.Empty(t, cmd.GetTechnicalUpdates())
 		})
 	}
 }

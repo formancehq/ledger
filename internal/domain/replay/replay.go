@@ -366,9 +366,8 @@ func replayEphemeralPurge(
 	return SimulateEphemeralPurge(ledger, postings, w, ledgerAccountTypes, nil)
 }
 
-// ProposalBoundaryTracker filters audit log ranges down to newly-created log
-// boundaries. Audit ranges may include idempotent references to older logs; only
-// a monotonically advancing max log sequence can close a replayed proposal.
+// ProposalBoundaryTracker closes a replayed proposal when an audit success
+// range advances the highest log sequence already covered by replay.
 type ProposalBoundaryTracker struct {
 	lastLogSequence uint64
 }

@@ -26,12 +26,10 @@ RC.7 is frozen and the normal wire exception procedure applies again.
 changing existing field numbers or revision 40. Admission requires it and
 rejects targetless updates; clients must send the desired target on every
 update. The target replaces the stored target atomically with the filter and
-determines how public `id` is decoded. Historical targetless orders still
-replay with their stored target. Every explicit-target
-order changes the accepted audit bytes, even if the target value is unchanged;
-changing the value also changes replicated state. The operator requires the
-[stopped rc.3-to-rc.4 upgrade](../../../../ops/upgrades.md) so incompatible
-voters cannot apply these orders together.
+determines how public `id` is decoded. RC.7 records the previous and new
+target in the update log. The historical
+[stopped RC.3-to-RC.4 upgrade](../../../../ops/upgrades.md) addressed
+replicas that applied the older filter-only format.
 
 The additive `BucketService.AnalyzeNumscript` RPC (EN-3153) uses new messages
 and field numbers and leaves all published fields and RPC behavior intact.
@@ -399,9 +397,9 @@ must use the matching revision.
 Revision 26 removes `Request.set_cluster_policy` from the public
 `BucketService.Apply` envelope. At that revision, reconciliation moved to the
 server-internal `Admission.AdmitClusterPolicy` entry point and committed an
-audited `SetClusterPolicyOrder`. Those historical orders remain readable. RC.4
-uses an unaudited native `SetClusterPolicyProposal`; see the operational-policy
-section below.
+audited `SetClusterPolicyOrder`. RC.4 moves to an unaudited native
+`SetClusterPolicyProposal`. RC.7 starts on fresh storage and drops the former
+audited order and log variant.
 
 A revision-25 client can still encode field 28 in `Request.type`, but a
 revision-26 server no longer interprets that field as a valid Apply request.

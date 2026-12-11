@@ -24,13 +24,13 @@ func entWith(index, term uint64, t raftpb.EntryType, data []byte) *raftpb.Entry 
 func marshalProposal(t *testing.T, id uint64) []byte {
 	t.Helper()
 	cmd := &raftcmdpb.Proposal{
-		Id: id,
-		Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger:  "l",
 				Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}},
 			},
-		}}},
+		}}}}},
+		Id: id,
 	}
 	data, err := sealProposal(cmd).MarshalVT()
 	require.NoError(t, err)
@@ -43,14 +43,14 @@ func marshalProposal(t *testing.T, id uint64) []byte {
 func marshalCheckpointProposal(t *testing.T, id uint64) []byte {
 	t.Helper()
 	cmd := &raftcmdpb.Proposal{
-		Id: id,
-		Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
 			SystemScoped: &raftcmdpb.SystemScopedOrder{
 				Payload: &raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint{
 					CreateQueryCheckpoint: &raftcmdpb.CreateQueryCheckpointOrder{},
 				},
 			},
-		}}},
+		}}}}},
+		Id: id,
 	}
 	data, err := sealProposal(cmd).MarshalVT()
 	require.NoError(t, err)
@@ -60,16 +60,6 @@ func marshalCheckpointProposal(t *testing.T, id uint64) []byte {
 
 func TestDecodeEntries(t *testing.T) {
 	t.Parallel()
-
-	t.Run("pre-RC.7 top-level orders are refused", func(t *testing.T) {
-		t.Parallel()
-		legacy := &raftcmdpb.Proposal{Id: 7, Orders: []*raftcmdpb.Order{{}}}
-		data, err := legacy.MarshalVT()
-		require.NoError(t, err)
-		decoded, err := DecodeEntries([]*raftpb.Entry{entWith(7, 1, raftpb.EntryNormal, data)})
-		require.Nil(t, decoded)
-		require.ErrorContains(t, err, "unsupported pre-RC.7 proposal payload")
-	})
 
 	t.Run("nil input", func(t *testing.T) {
 		t.Parallel()
