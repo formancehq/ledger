@@ -2316,6 +2316,9 @@ enum ErrorReason {
   ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 74;
   // A fresh signing-key registration targets an existing ID.
   ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 75;
+  // Admission rejects a proposal whose serialized command exceeds the
+  // inter-node message ceiling before handing it to Raft.
+  ERROR_REASON_PROPOSAL_TOO_LARGE = 76;
 }
 
 // IdempotencyFailure captures a definitive business rejection so a retried key

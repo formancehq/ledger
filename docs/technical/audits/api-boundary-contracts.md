@@ -52,6 +52,17 @@ empty gRPC `Uint256` must produce a stored amount of zero. Use
 adapter helper tests alone do not establish the shared admission boundary.
 Historical committed orders are outside this new-request check.
 
+A size refusal returns `PROPOSAL_TOO_LARGE`. A keyed batch can be reduced
+to recover a retained outcome in Raft order, as covered by the
+[idempotency evidence](idempotency-retries-partial-failures.md#retained-outcomes-at-the-proposal-size-limit).
+For refusals, check the exact `sizeBytes` and `limitBytes` in gRPC
+`InvalidArgument` detail metadata and in the HTTP 400 `errorMessage`.
+Use `TestHandleBulk_ProposalTooLargeContract` to check the HTTP router's
+atomic rejection with both `continueOnFailure` values. Both results carry
+the error reason and size facts in `errorDescription`, with HTTP 200 when
+the flag is true and 400 by default. Validate each envelope against OpenAPI.
+The shared admission tests establish the encoded byte boundary.
+
 For a Numscript execution containing account metadata changes but no postings,
 trace the `/numscripts/execute` HTTP route, service Apply response and `ledgerctl
 numscripts execute` separately. The execution route returns 204 with no transaction

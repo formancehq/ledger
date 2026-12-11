@@ -365,6 +365,7 @@ const (
 	ErrReasonInvalidApplyType              = "INVALID_APPLY_TYPE"
 	ErrReasonInvalidExecutionPlan          = "INVALID_EXECUTION_PLAN"
 	ErrReasonExecutionPlanTooLarge         = "EXECUTION_PLAN_TOO_LARGE"
+	ErrReasonProposalTooLarge              = "PROPOSAL_TOO_LARGE"
 	ErrReasonCoverageMiss                  = "COVERAGE_MISS"
 	ErrReasonIdempotencyCheckFailed        = "IDEMPOTENCY_CHECK_FAILED"
 	ErrReasonStorageOperation              = "STORAGE_OPERATION_FAILED"
@@ -1790,3 +1791,17 @@ func (e *ErrExecutionPlanTooLarge) Error() string {
 }
 func (*ErrExecutionPlanTooLarge) Kind() ErrorKind { return KindValidation }
 func (*ErrExecutionPlanTooLarge) Reason() string  { return ErrReasonExecutionPlanTooLarge }
+
+// ErrProposalTooLarge is raised by admission when the serialized execution
+// proposal exceeds the inter-node message ceiling and no retained outcome
+// supplies the response.
+type ErrProposalTooLarge struct {
+	Size  int
+	Limit int
+}
+
+func (e *ErrProposalTooLarge) Error() string {
+	return fmt.Sprintf("proposal too large: %d bytes (limit %d)", e.Size, e.Limit)
+}
+func (*ErrProposalTooLarge) Kind() ErrorKind { return KindValidation }
+func (*ErrProposalTooLarge) Reason() string  { return ErrReasonProposalTooLarge }

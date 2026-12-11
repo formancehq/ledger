@@ -308,6 +308,15 @@ it must be reported unreachable. The existing
 serialized size and delivery order; the failure and reconnect oracles require
 separate evidence.
 
+For a single retained-log append, catch up a learner through a real Raft
+RawNode backed by the production WAL. Exercise a small entry followed by a
+near-limit entry at the default target, then repeat with a configured target
+above the transport ceiling and several large entries. Verify every emitted
+append fits as a transport request and the learner receives all retained
+entries in order and advances through the leader's current-term entry.
+`internal/infra/node/append_size_test.go` covers both triggers. This evidence
+is separate from request splitting when a Ready contains many Raft messages.
+
 For silent transport failure, record the old connection's last successful probe,
 the next scheduled probe, its matching response or deadline, any blocked send,
 the attempt cancellation, and the subsequent dial target. A one-way TCP

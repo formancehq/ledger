@@ -63,6 +63,11 @@ paths:
         missing/multiple request/action variants, and trailing JSON are rejected.
         The complete body is limited to 4 MiB and nesting to 64 containers; the
         configured bulk operation limit also applies.
+        The Raft proposal budget is 64 MiB less 1 KiB of framing headroom.
+        A keyed retry can recover a retained outcome when its business intent
+        fits but its execution plan exceeds the budget. A size rejection returns
+        400 with errorCode `PROPOSAL_TOO_LARGE` and includes sizeBytes and
+        limitBytes in the errorMessage.
 
         Either Formance signing header selects {request, payload} under
         application/json (MIME parameters accepted). Both headers must occur
@@ -2598,6 +2603,12 @@ paths:
              precondition — 4xx, except authentication/permission): rolled up per
              `continueOnFailure`. `true` → `200`; `false` (default) →
              the highest 4xx among failing elements (typically `400`).
+             If an encoded proposal exceeds the Raft byte budget, failed
+             elements have errorCode `PROPOSAL_TOO_LARGE` and errorDescription
+             with sizeBytes and limitBytes. Rejection of an atomic proposal
+             reports this error on every element. When this is the only
+             failure, the overall status is 200 with continueOnFailure=true
+             and 400 otherwise.
            - Authentication and permission failures: `401`/`403`, regardless
              of `continueOnFailure`, with all processing outcomes retained.
            - Resource exhaustion (`KindResourceExhausted`, `429`), including

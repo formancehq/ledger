@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/formancehq/ledger/v3/internal/infra/transport"
 )
 
 // Upper bounds on validated numeric fields. They are intentionally generous —
@@ -21,6 +23,11 @@ const (
 	// outer envelope for a single Raft message; beyond it, allocating the
 	// buffer is itself a denial-of-service.
 	maxBufferBytes = 1 << 30
+
+	// An indexed Raft entry has at least four encoded bytes for its index
+	// and term, so its repeated-field tag and length add at most half its
+	// encoded size. Reserve 1 KiB for the append and transport envelopes.
+	maxRaftAppendEntriesBytes = (transport.GRPCMaxMsgSize - 1024) * 2 / 3
 
 	// maxRaftTicks caps tick counts. Raft tick semantics break down well
 	// before this, but it's enough to filter typos like "100000".
@@ -40,7 +47,7 @@ type NodeConfig struct {
 	RotationThreshold    uint64        // Number of entries before rotating generations (default: 1000)
 	ElectionTick         int           // Election timeout in ticks (default: 10)
 	HeartbeatTick        int           // Heartbeat interval in ticks (default: 1)
-	MaxSizePerMsg        uint64        // Maximum size per message in bytes (default: 1MB)
+	MaxSizePerMsg        uint64        // Encoded entry budget before append framing (default: 1 MiB)
 	MaxInflightMsgs      int           // Maximum number of in-flight messages (default: 256)
 	TickInterval         time.Duration // Raft tick interval (0 = 100ms); must be >= 10ns when processing uses its default
 	CompactionMargin     uint64        // Compaction margin in number of logs
@@ -66,6 +73,12 @@ type NodeConfig struct {
 	ReplayBatchSize        int           // Number of entries per batch during spool replay (default: 1000)
 	Bootstrap              bool          // When true, initialize a new single-node cluster (this node is the sole voter)
 	AutoPromoteThreshold   uint64        // Number of log entries a learner may lag behind the commit index before auto-promotion (0 = disable)
+}
+
+// Raft uses the append budget for both unstable and WAL-backed log entries.
+// Its first-entry exception still sends a single entry above this budget.
+func (cfg *NodeConfig) raftAppendEntriesLimit() uint64 {
+	return min(cfg.MaxSizePerMsg, maxRaftAppendEntriesBytes)
 }
 
 func (cfg *NodeConfig) Validate() error {

@@ -336,6 +336,37 @@ func TestHandleBulk_AtomicErrorContract(t *testing.T) {
 	}
 }
 
+func TestHandleBulk_ProposalTooLargeContract(t *testing.T) {
+	t.Parallel()
+	for _, continuation := range []bool{false, true} {
+		t.Run(fmt.Sprintf("continue=%t", continuation), func(t *testing.T) {
+			t.Parallel()
+			backend := NewMockBackend(gomock.NewController(t))
+			backend.EXPECT().Apply(gomock.Any(), gomock.Any()).Return(nil, &domain.ErrProposalTooLarge{Size: 65, Limit: 64}).Times(1)
+			handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
+			body := `[{"action":"CREATE_TRANSACTION","data":{}},{"action":"REVERT_TRANSACTION","data":{"id":42}}]`
+			r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/v3/ledger1/bulk?atomic=true&continueOnFailure=%t", continuation), strings.NewReader(body))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+
+			wantStatus := http.StatusBadRequest
+			if continuation {
+				wantStatus = http.StatusOK
+			}
+			require.Equal(t, wantStatus, w.Code)
+			response := decodeResponse[bulkResponse](t, w)
+			require.Len(t, response.Data, 2)
+			for _, result := range response.Data {
+				require.Equal(t, "ERROR", result.ResponseType)
+				require.Equal(t, "PROPOSAL_TOO_LARGE", result.ErrorCode)
+				require.Equal(t, `proposal too large: limitBytes="64", sizeBytes="65"`, result.ErrorDescription)
+				require.Zero(t, result.Sequence)
+			}
+			requireBulkContract(t, fmt.Sprintf("atomic-proposal-too-large-continue-%t", continuation), w)
+		})
+	}
+}
+
 func TestHandleBulk_RequestErrorContract(t *testing.T) {
 	t.Parallel()
 	key, keySet := testKeyPair(t)

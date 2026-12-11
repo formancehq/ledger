@@ -386,9 +386,17 @@ retain their own completion paths.
   the peer unreachable and the connection retry path drains outstanding
   registrations. A single Raft message larger than the limit cannot be split
   here and is reported as unreachable. This changes transport framing only:
-  Raft entries, snapshots, and the gRPC protocol remain unchanged. Raft
-  `MaxSizePerMsg` and `MaxInflightMsgs` still control the upstream load but do
-  not guarantee the serialized transport request size.
+  Raft entries, snapshots, and the gRPC protocol remain unchanged.
+- Limit the prefix of log entries in each Raft append before Raft advances
+  delivery progress. The WAL omits the entry that would exceed the encoded
+  entry budget, with an exception for the first entry so Raft can make
+  progress when the configured target is smaller than one entry. The node caps
+  the aggregate entry budget at two thirds of the 64 MiB limit less 1 KiB of
+  message and request framing headroom. Each entry's tag and length prefix
+  add at most half its encoded size because its index and term occupy at
+  least four bytes. A first entry that exceeds the aggregate budget is sent
+  alone. Admission bounds individual business proposals separately. The
+  configured target still controls Raft's outstanding committed-apply budget.
 - Receive Raft messages
 - Detect unreachable nodes
 - Detect silently stalled outbound streams: one high-priority ping may be
@@ -499,7 +507,7 @@ The system exposes several configurable Raft parameters:
 type NodeConfig struct {
     ElectionTick         int           // Election timeout in ticks (default: 10)
     HeartbeatTick        int           // Heartbeat interval in ticks (default: 1)
-    MaxSizePerMsg        uint64        // Maximum size per message in bytes (default: 1MB)
+    MaxSizePerMsg        uint64        // Encoded entry budget before append framing (default: 1 MiB)
     MaxInflightMsgs      int           // Maximum number of in-flight messages (default: 256)
     TickInterval         time.Duration // Interval between ticks
     MaintenanceInterval  time.Duration // Periodic maintenance interval for snapshots, compaction, and checkpoints (default: 30s)

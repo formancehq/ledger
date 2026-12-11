@@ -64,6 +64,41 @@ not move any validator or change client behavior.
 | Already-reverted transaction | — | ✅ | Requires the reversion bitset. `processRevertTransaction`. |
 | Existing-ledger / unknown-ledger checks | — | ✅ | The set of ledgers is committed state. |
 
+### Raft proposal size
+
+After assigning coverage and preloaded values, write admission checks the
+encoded proposal against the 64 MiB inter-node transport ceiling, with 1 KiB
+reserved for the predicted index and Raft and gRPC framing. This byte budget
+applies separately from the execution plan's entry-count limit. When a
+proposal exceeds the budget, admission can omit a redundant idempotency
+preload. The FSM still checks retained outcomes and key expiry in Raft order.
+Cold attribute preloads can exceed the remaining budget even for a request
+that already committed with warm coverage. To preserve recovery after a lost
+response, admission can submit the original keyed business intent without
+its execution plan or order execution metadata. It marks the first order
+with the existing preload-unavailable flag. At apply, a matching live key
+returns its retained outcome and different content under a live key records
+the ordinary conflict. A missing, expired or evicted key reaches the flag
+before any order handler and writes no business, audit or idempotency outcome.
+Admission translates that refusal to `PROPOSAL_TOO_LARGE`.
+
+The reduced proposal also has to fit. If it exceeds the budget or the request
+has no key, admission rejects before submission. The fallback runs only
+after the full proposal fails the size check. It reuses the already prepared
+business orders, clears execution metadata in one pass, and submits at most
+one Raft entry with no additional preload reads or generation fencing.
+`PROPOSAL_TOO_LARGE` appears at the API boundary as follows.
+
+- Single-operation HTTP requests and atomic HTTP apply return 400 with
+  `errorCode` and the size facts in `errorMessage`.
+- Legacy HTTP bulk reports `errorCode` and the size facts in
+  `errorDescription` on each failed element. If admission rejects an atomic
+  bulk proposal, every element carries the error. The usual bulk status
+  rollup applies. When this is the only failure, `continueOnFailure=true`
+  returns HTTP 200 and the default returns HTTP 400.
+- gRPC returns `InvalidArgument` with `sizeBytes` and `limitBytes` in
+  `ErrorInfo.metadata`. HTTP includes those same names and values as text.
+
 ### Transaction account metadata addresses
 
 Caller `CreateTransaction.accountMetadata` addresses are validated structurally

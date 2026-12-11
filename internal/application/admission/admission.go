@@ -498,9 +498,35 @@ func (a *Admission) recordPhaseOnExit(ctx context.Context, hist metric.Float64Hi
 // 4. For volumes not guaranteed in cache, load base values from store at B(nextIndex)
 // 5. Propose command with Preload containing base values.
 func (a *Admission) Admit(ctx context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
-	return a.admit(ctx, func(ctx context.Context, caller *commonpb.CallerSnapshot) (*preparedAdmission, error) {
+	return a.admitExecutionBatch(ctx, req, maxRaftProposalBytes)
+}
+
+func (a *Admission) admitExecutionBatch(ctx context.Context, req *servicepb.ApplyRequest, proposalLimit int) (*domain.ApplyResult, error) {
+	var replaySizeError *domain.ErrProposalTooLarge
+	result, err := a.admit(ctx, func(ctx context.Context, caller *commonpb.CallerSnapshot) (*preparedAdmission, error) {
 		return a.prepareExecutionBatch(ctx, caller, req)
-	}, a.proposeAdmission)
+	}, func(ctx context.Context, cmd *raftcmdpb.Proposal, build *plan.BuildResult) (*futures.Future[state.ApplyResult], func(), error) {
+		replaySizeError = nil
+		future, cleanup, err := a.proposeAdmission(ctx, cmd, build, proposalLimit)
+		tooLarge, ok := errors.AsType[*domain.ErrProposalTooLarge](err)
+		if !ok || cmd.GetIdempotency().GetKey() == "" || len(cmd.GetExecutionPlan().GetAttributes()) == 0 {
+			return future, cleanup, err
+		}
+
+		replayBuild, err := a.buildSizeLimitedReplay(cmd, tooLarge)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		replaySizeError = tooLarge
+
+		return a.proposeAdmission(ctx, cmd, replayBuild, proposalLimit)
+	})
+	if replaySizeError != nil && errors.Is(err, domain.ErrPreloadUnavailable) {
+		return nil, replaySizeError
+	}
+
+	return result, err
 }
 
 // AdmitClusterPolicy admits the leader's internal cluster-policy reconciliation
@@ -671,7 +697,7 @@ func (a *Admission) proposeClusterPolicy(ctx context.Context, command *raftcmdpb
 	if err != nil {
 		return nil, nil, fmt.Errorf("fencing membership for cluster policy: %w", err)
 	}
-	future, cleanup, err := a.proposeAdmission(ctx, command, build)
+	future, cleanup, err := a.proposeAdmission(ctx, command, build, maxRaftProposalBytes)
 	release(future)
 
 	return future, cleanup, err
@@ -856,7 +882,7 @@ func (a *Admission) buildPreload(ctx context.Context, cmd *raftcmdpb.Proposal, n
 	return build, nil
 }
 
-func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposal, build *plan.BuildResult) (*futures.Future[state.ApplyResult], func(), error) {
+func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposal, build *plan.BuildResult, proposalLimit int) (*futures.Future[state.ApplyResult], func(), error) {
 	// Step 5: Marshal + acquire proposal guard + set PredictedIndex
 	// + propose, all via the shared preload runner. The runner also
 	// patches PredictedIndex onto the pre-marshaled buffer (or
@@ -875,11 +901,12 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 		func(c *raftcmdpb.Proposal) error {
 			// Coverage and productions are already assigned by the
 			// runner before this callback runs. The node proposal factory
-			// performs the canonical serialization; this callback only
-			// records the final command size.
-			a.commandSizeHistogram.Record(ctx, int64(c.SizeVT()))
+			// performs the canonical serialization. Record the final size
+			// and reject an over-budget command before it enters Raft.
+			size := sizeProposalForTransport(c, proposalLimit)
+			a.commandSizeHistogram.Record(ctx, int64(size))
 
-			return nil
+			return validateProposalSize(size, proposalLimit)
 		},
 		a.proposer,
 	)
