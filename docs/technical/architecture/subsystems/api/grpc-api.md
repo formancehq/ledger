@@ -781,12 +781,11 @@ This status correction preserves protocol revision 40 and changes no protobuf
 fields, committed state, audit records, snapshots, or backups. During a rolling
 upgrade, older nodes can still return `UNKNOWN` for this shutdown condition.
 
-A revert prepared while a cluster member lacks `RevertReversePostingOrder` returns
+RC.7 reverts use reverse posting order without a capability-3 declaration or
+activation wait. A future capability-dependent request may still return
 `UNAVAILABLE` with `ErrorInfo.reason` set to `CAPABILITY_UNAVAILABLE` before
-Raft submission. Once all members advertise it, admission waits for
-activation; its request deadline may expire during that wait. Retry the same
-request and idempotency key after activation commits. This changes status
-behavior without changing protobuf fields or protocol revision 40.
+Raft submission when a cluster member lacks its declared capability. This
+changes no protobuf fields or service protocol revision 40.
 
 All business errors carry an `ErrorInfo` detail with a machine-readable reason. The reason constants are defined in `internal/domain/processing/errors.go` and shared between server and client.
 

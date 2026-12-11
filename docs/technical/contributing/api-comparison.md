@@ -1475,14 +1475,15 @@ also keyed per `(account, asset, color)` while `first_usage` is per address.
 
 ### 3. Posting Order in Revert
 
-**V3:** New reverts swap source and destination and apply postings in reverse order. Historical committed reverts retain their original order during replay.
+**V3:** RC.7 reverts swap source and destination and apply postings in reverse
+order, including audit replay.
 
-The persisted proposal capability declaration (`RevertReversePostingOrder`) selects reverse-order
-reverts and is recorded in the audit header; client request formats are unchanged.
+The RC.7 storage epoch has no earlier revert declarations to interpret;
+client request formats are unchanged.
 
 **Original:** Same behavior.
 
-**Status:** ✅ Compliant after capability activation
+**Status:** ✅ Compliant
 
 ### 4. Idempotency
 

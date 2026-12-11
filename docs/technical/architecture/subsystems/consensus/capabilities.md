@@ -8,6 +8,10 @@ transaction-updated-at semantics. The automatic capability activation worker
 and final business-proposal activation barrier have been removed. The generic
 wire declarations, detached policy state, and membership evidence remain in
 the implementation, but no RC.6 activation is a prerequisite for RC.7 writes.
+New RC.7 revert and policy proposals do not declare capabilities 3 or 4.
+Revert posting order is unconditional; policy controls retain their committed
+field semantics. The IDs remain allocated in the registry, and activation
+state remains available to the capability system.
 The design below records the RC.1–RC.6 rollout and is not an RC.7 upgrade
 procedure. See [current control state](../storage/control-state.md) and
 [the RC.7 epoch boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
@@ -191,15 +195,15 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current capability state for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
-`RevertReversePostingOrder` is declared by every new proposal
-containing a revert, including a batch that also declares `StrictAccountTypes`. Apply selects the posting sequence from the persisted proposal
-declaration: `RevertReversePostingOrder` swaps directions and reverses the
-sequence; historical proposals without it swap directions in their original sequence. The audit
-entry retains this declaration for replay after WAL compaction. The client
-request and service protocol revision are unchanged.
+During RC.6, `RevertReversePostingOrder` selected the posting sequence from
+a persisted proposal declaration. RC.7 starts a fresh storage epoch: every
+new revert swaps directions and reverses the posting sequence, with no
+capability-3 declaration. The client request and service protocol revision
+are unchanged.
 
-The registry also includes `UnifiedClusterConfig`. A policy
-control carrying the flat technical fields in `ClusterPolicy` declares that capability. Before
+The registry also includes `UnifiedClusterConfig`. New RC.7 policy controls do
+not declare that capability. The historical rollout required a policy control
+carrying the flat technical fields in `ClusterPolicy` to declare it. Before
 activation, old and new binaries apply legacy cluster-config updates in the
 released way. Activation requires a committed legacy config and imports it
 into the existing policy revision. A legacy update ordered afterward is inert;
@@ -236,7 +240,7 @@ transaction update declares each one only when that one is active.
 
 The serialized proposal carries `required_capabilities` at proposal scope.
 `StrictAccountTypes` selects the account-metadata rule for applicable orders,
-while `RevertReversePostingOrder` selects the posting sequence for reverts. A mixed batch can declare both. A future change
+while RC.7 always reverses the posting sequence for reverts. A future change
 whose orders need different versions of the same semantic rule must add a
 persisted per-order marker or reject that mixed batch.
 The conceptual marker for a homogeneous proposal is:

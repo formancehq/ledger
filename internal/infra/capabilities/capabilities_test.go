@@ -270,7 +270,7 @@ func TestRequiresMarksTransactionUpdates(t *testing.T) {
 	}{
 		{name: "transaction metadata save", orders: []*raftcmdpb.Order{saveTx}, want: []uint32{uint32(TransactionUpdatedAt)}},
 		{name: "transaction metadata delete", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
-		{name: "revert", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}}})}, want: []uint32{uint32(RevertReversePostingOrder), uint32(TransactionUpdatedAt)}},
+		{name: "revert", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
 		{name: "account metadata", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{AddMetadata: &raftcmdpb.SaveMetadataOrder{Target: accountTarget}}})}},
 		{name: "mirror transaction metadata save", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
 		{name: "mirror transaction metadata delete", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_DeletedMetadata{DeletedMetadata: &raftcmdpb.MirrorDeletedMetadata{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},

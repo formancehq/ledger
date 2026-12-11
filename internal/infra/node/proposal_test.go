@@ -57,7 +57,7 @@ func TestProposalSerializesPreparedCapabilityAfterPredictedIndex(t *testing.T) {
 	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes}, proposal.RequiredCapabilities())
 }
 
-func TestNewProposalMarksUnifiedClusterConfigWithoutReplacingBusinessMarker(t *testing.T) {
+func TestNewProposalDoesNotMarkPolicyControl(t *testing.T) {
 	t.Parallel()
 	command := &raftcmdpb.Proposal{Id: 1, RequiredCapabilities: []uint32{uint32(capabilities.StrictAccountTypes)},
 		Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
@@ -65,22 +65,22 @@ func TestNewProposalMarksUnifiedClusterConfigWithoutReplacingBusinessMarker(t *t
 		}}}
 	proposal, err := NewProposal(1, command)
 	require.NoError(t, err)
-	want := []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.UnifiedClusterConfig)}
+	want := []uint32{uint32(capabilities.StrictAccountTypes)}
 	require.Equal(t, want, command.GetRequiredCapabilities())
 	decoded := new(raftcmdpb.Proposal)
 	require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
 	require.Equal(t, want, decoded.GetRequiredCapabilities())
-	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.UnifiedClusterConfig}, proposal.RequiredCapabilities())
+	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes}, proposal.RequiredCapabilities())
 }
 
-func TestNewProposalLeavesLegacyPolicyControlUnmarked(t *testing.T) {
+func TestNewProposalLeavesPolicyControlWithoutTechnicalFieldsUnmarked(t *testing.T) {
 	t.Parallel()
 	command := &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
 		Policy: &commonpb.ClusterPolicy{Revision: 2},
 	}}}
 	proposal, err := NewProposal(1, command)
 	require.NoError(t, err)
-	require.Empty(t, command.GetRequiredCapabilities(), "released policy proposals remain valid before activation")
+	require.Empty(t, command.GetRequiredCapabilities())
 	require.Empty(t, proposal.RequiredCapabilities())
 }
 

@@ -21,12 +21,10 @@ Every signed audit entry binds its algorithm number into one hash preimage,
 including zero for Ed25519. Schema 4 rejects earlier stores; there is no
 signing-specific capability declaration or mixed-version apply path.
 
-Revert posting order is selected by the persisted proposal capability declaration.
-New `RevertReversePostingOrder` proposals apply compensating postings from last to first, so
+RC.7 applies revert compensating postings from last to first, so
 funds from a chain's destination reach an intermediate account before it is
-debited. Historical proposals without `RevertReversePostingOrder` retain their original order on WAL
-and audit replay. The processor reads the declaration, never from node-local
-configuration or the current capability policy.
+debited. The order is unconditional for RC.7 proposals and audit replay;
+the processor does not consult node-local configuration or capability state.
 
 Numscript-generated transaction metadata is validated in ascending key order at
 apply. If several entries are invalid, the first selected error becomes the
