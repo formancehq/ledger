@@ -654,6 +654,40 @@ func TestScript_ReferencePlanningFailureIsLeftToFSM(t *testing.T) {
 	}
 }
 
+// A forwarded planning failure holds for the version "latest" resolved to at
+// admission. A greater version saved before the bulk applies is outside the
+// order's coverage, so the FSM rejects the order as a stale proposal even when
+// that version fails the same way over the same inputs.
+func TestScript_ReplannedFailureIsStaleWhenLatestAdvances(t *testing.T) {
+	t.Parallel()
+
+	live, _ := scriptFixtures(t)
+	vars := map[string]string{"m": "@world"}
+
+	first := live.Apply(bulkOf(saveReq("L", "bad", "1.0.0", unplannableScript)))
+	require.True(t, first.OK, first.Reason)
+
+	second := first.State.Apply(bulkOf(saveReq("L", "bad", "2.0.0", unplannableScript)))
+	require.True(t, second.OK, second.Reason)
+
+	bulk := bulkOf(referenceReq("L", "bad", "latest", vars))
+	verdict := first.State.Admit(bulk)
+	require.Contains(t, verdict.replanned, 0)
+	require.Equal(t, domain.ErrReasonNumscriptExecutionError, first.State.ApplyAdmitted(bulk, verdict).Reason)
+
+	readmitted := second.State.Admit(bulk)
+	require.Equal(t, verdict.replanned[0].inputs, readmitted.replanned[0].inputs)
+	require.NotEqual(t, verdict.Key(), readmitted.Key())
+
+	stale := second.State.ApplyAdmitted(bulk, verdict)
+	require.Equal(t, domain.ErrStaleProposal.Reason(), stale.Reason)
+	require.Equal(t, hashState(second.State), hashState(stale.State))
+	require.Equal(t, domain.ErrReasonNumscriptExecutionError, second.State.ApplyAdmitted(bulk, readmitted).Reason)
+
+	exact := bulkOf(referenceReq("L", "bad", "1.0.0", vars))
+	require.Equal(t, domain.ErrReasonNumscriptExecutionError, second.State.ApplyAdmitted(exact, first.State.Admit(exact)).Reason)
+}
+
 // A reference admission found missing is bound to its absence. When the script
 // is saved before the bulk applies, the FSM rejects the order as stale and
 // never runs a script admission did not plan. A re-admitted retry runs it.

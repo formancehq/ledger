@@ -352,13 +352,15 @@ func greaterSemver(a, b string) bool {
 	return av.Compare(bv) > 0
 }
 
-// scriptOf returns the script a create runs and the reference selector it came
-// through ("" for an inline script). ok is false for a postings create. ov is
-// admission's view of the batch's earlier saves; nil in the FSM, which reads
-// the library as committed so far.
-func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveOverlay) (text string, vars map[string]string, selector string, reason string, ok bool) {
+// scriptOf returns the script a create runs and the library version its
+// reference resolves to ("" for an inline script or a missing reference). ok is
+// false for a postings create. ov is admission's view of the batch's earlier
+// saves; nil in the FSM, which reads the library as committed so far.
+func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveOverlay) (text string, vars map[string]string, version string, reason string, ok bool) {
 	if ref := ct.GetScriptReference(); ref != nil && ref.GetName() != "" {
-		name, version := ref.GetName(), ref.GetVersion()
+		name := ref.GetName()
+
+		version = ref.GetVersion()
 		if version == "latest" {
 			version = s.NumscriptLatest(name)
 			if ov != nil {
@@ -368,7 +370,7 @@ func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveO
 			}
 
 			if version == "" {
-				return "", nil, ref.GetVersion(), domain.ErrReasonNumscriptNotFound, true
+				return "", nil, "", domain.ErrReasonNumscriptNotFound, true
 			}
 		}
 
@@ -380,10 +382,10 @@ func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveO
 		}
 
 		if !found {
-			return "", nil, ref.GetVersion(), domain.ErrReasonNumscriptNotFound, true
+			return "", nil, "", domain.ErrReasonNumscriptNotFound, true
 		}
 
-		return content, ref.GetVars(), ref.GetVersion(), "", true
+		return content, ref.GetVars(), version, "", true
 	}
 
 	if script := ct.GetScript(); script.GetPlain() != "" {
@@ -410,30 +412,32 @@ func IsScripted(ct *servicepb.CreateTransactionPayload) bool {
 
 // scriptPlan is what planning one script reaches (DiscoverNumscriptDependencies
 // then classifyResolutionFailure): the failure, "" when the script plans,
-// whether no state read caused it, and the values planning read on the way.
-// Admission refuses the batch with a failure no state read caused, unless the
-// FSM has to decide it. The workload always sends an idempotency key, so the
-// keyed branches of the classification are the only ones modelled.
+// whether no state read caused it, the values planning read on the way, and the
+// library version a reference resolved to. Admission refuses the batch with a
+// failure no state read caused, unless the FSM has to decide it. The workload
+// always sends an idempotency key, so the keyed branches of the classification
+// are the only ones modelled.
 type scriptPlan struct {
 	reason  string
 	refused bool
 	inputs  string
+	version string
 }
 
 // planScript plans a scripted create in state s. With ov and deltas set it is
 // admission's planning; without, the FSM's re-planning of an order admission
 // forwarded with its failure.
 func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas) scriptPlan {
-	text, vars, _, _, _ := s.scriptOf(ct, ov)
+	text, vars, version, _, _ := s.scriptOf(ct, ov)
 
 	parsed := parseScript(text)
 	if parsed.parseErr {
-		return scriptPlan{reason: domain.ErrReasonNumscriptParseError, refused: true}
+		return scriptPlan{reason: domain.ErrReasonNumscriptParseError, refused: true, version: version}
 	}
 
 	store := &scriptStore{s: s, deltas: deltas, force: ct.GetForce()}
 	if _, err := parsed.result.ResolveDependencies(context.Background(), vars, store); err != nil {
-		plan := scriptPlan{inputs: store.digest()}
+		plan := scriptPlan{inputs: store.digest(), version: version}
 
 		var described domain.SerializableError
 		switch {
@@ -453,18 +457,25 @@ func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *sav
 	}
 
 	if !parsed.compiles(vars) {
-		return scriptPlan{reason: domain.ErrReasonNumscriptCompileError, refused: true, inputs: store.digest()}
+		return scriptPlan{reason: domain.ErrReasonNumscriptCompileError, refused: true, inputs: store.digest(), version: version}
 	}
 
-	return scriptPlan{inputs: store.digest()}
+	return scriptPlan{inputs: store.digest(), version: version}
 }
 
 // replan is the FSM's verdict on an order admission forwarded with a planning
 // failure, once its reference check passed (replanFailedScript): the same
-// failure over the same inputs, or a retryable stale rejection.
+// failure over the same inputs, or a retryable stale rejection. The order
+// covers only the version admission resolved, so a "latest" that advanced
+// since is a stale proposal before any re-planning.
 func (s *LedgerState) replan(ct *servicepb.CreateTransactionPayload, admitted scriptPlan) string {
-	if _, _, _, missing, _ := s.scriptOf(ct, nil); missing != "" {
+	_, _, version, missing, _ := s.scriptOf(ct, nil)
+	if missing != "" {
 		return missing
+	}
+
+	if version != admitted.version {
+		return domain.ErrStaleProposal.Reason()
 	}
 
 	plan := s.planScript(ct, nil, nil)
@@ -727,7 +738,7 @@ func (a Admission) Key() string {
 	key.WriteString(a.reason + "|" + fmt.Sprint(slices.Sorted(maps.Keys(a.forwarded))))
 	key.WriteString("|" + fmt.Sprint(slices.Sorted(maps.Keys(a.absent))))
 	for _, i := range slices.Sorted(maps.Keys(a.replanned)) {
-		fmt.Fprintf(&key, "|%d:%s:%q", i, a.replanned[i].reason, a.replanned[i].inputs)
+		fmt.Fprintf(&key, "|%d:%s:%q:%s", i, a.replanned[i].reason, a.replanned[i].inputs, a.replanned[i].version)
 	}
 
 	return key.String()
