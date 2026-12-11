@@ -1,5 +1,16 @@
 # Server Binary Upgrades
 
+Start with the [release policy](#release-requirement-from-v300-rc1) and
+[preflight checks](#preflight). For a release candidate, upgrade to the next RC
+in sequence.
+
+| Path | Procedure |
+|---|---|
+| Rolling upgrade | [Rolling procedure](#rolling-procedure) |
+| Operator-required stop that retains volumes | [Stopped restart](#operator-required-stopped-restart) |
+| Full stop without the operator, with compatible storage | [Coordinated restart](#coordinated-restart) |
+| RC.6 to RC.7 | [One-time RC.7 compatibility exception](#one-time-compatibility-break-in-rc7) and [Pebble WAL configuration removal](#rc7-breaking-change-pebble-wal-configuration-removal) |
+
 ## RC.7 breaking change: Pebble WAL configuration removal
 
 Before upgrading to a build containing the membership durability fix, remove
@@ -1245,17 +1256,11 @@ needed.
 
 ### `ledgerctl` tracing inside ledger pods
 
-`ledgerctl` now reads the server's go-libs trace variables
-(`OTEL_TRACES_EXPORTER_OTLP_*`, `OTEL_TRACES`) when no standard
-`OTEL_EXPORTER_OTLP_*` endpoint is set. Earlier releases sent spans to
-`localhost:4317` in a ledger pod and waited the full 5s flush timeout before
-exiting. After the upgrade, a `kubectl exec` invocation exports its spans to
-the pod's collector, so it no longer waits on exit while that collector is
-reachable. An unreachable collector still costs up to the 5s flush timeout;
-set `OTEL_SDK_DISABLED=true` to skip tracing. Operator-run invocations already set
-the standard variables and are unchanged. This is a CLI-only change: no
-persisted state, Raft entry, audit record or wire format changes, and no
-stopped upgrade is needed. See [Distributed tracing](./cli.md#distributed-tracing-opentelemetry).
+When upgrading from RC.5 to RC.6, `ledgerctl` commands run with `kubectl exec` can reuse the
+pod's configured trace collector instead of falling back to localhost.
+Operator-run commands already set a standard endpoint and are unchanged. This
+CLI-only change requires no stopped upgrade or configuration change. For
+endpoint selection and failure behavior, see [Distributed tracing](./cli.md#distributed-tracing-opentelemetry).
 
 ## Repairing historical transaction address indexes
 

@@ -178,7 +178,7 @@ operator that ignores suspension is unsafe until the cluster is Running again.
 
 ### Operator Installation
 
-The Ledger operator manages the full lifecycle of Ledger clusters via a `Ledger` custom resource.
+The Ledger operator manages the lifecycle of Ledger clusters through the `Cluster` custom resource.
 
 ```bash
 # The chart installs the CRDs through its ledger-operator-crds dependency
@@ -193,33 +193,21 @@ helm install ledger-operator misc/operator/helm/operator \
 
 ### Creating a Ledger Cluster
 
-Create a `Ledger` custom resource:
+Create a `Cluster` custom resource in the namespace watched by the operator.
+Use the Ledger release tag selected during operator installation. Leave network
+and Raft settings at their defaults unless the deployment needs overrides.
 
 ```yaml
 apiVersion: ledger.formance.com/v1alpha1
-kind: Ledger
+kind: Cluster
 metadata:
   name: my-ledger
   namespace: ledger
 spec:
   replicas: 3  # Must be odd for Raft
-  grpcPeerPort: 8889
   image:
     repository: ghcr.io/formancehq/ledger
     tag: v3.0.0-rc.1
-  bindAddr: "0.0.0.0:7777"
-  grpcPort: 8888
-  httpPort: 9000
-  dataDir: "/data/app"
-  walDir: "/data/raft"
-  raft:
-    maintenanceInterval: "30s"
-    compactionMargin: 1000
-    electionTick: 10
-    heartbeatTick: 1
-    maxSizePerMsg: 1048576
-    maxInflightMsgs: 256
-    tickInterval: "100ms"
 ```
 
 The operator creates and manages all sub-resources: StatefulSet, Services, Ingresses, ServiceAccount, PDB, etc.
@@ -1408,13 +1396,7 @@ If true tamper-evidence is required (e.g., regulated audit log integrity, third-
 
 ### Horizontal Scaling
 
-To add nodes to the cluster, update the `replicas` field in the Ledger CR:
-
-```bash
-kubectl patch ledgers.ledger.formance.com my-ledger --type=merge -p '{"spec":{"replicas":5}}'
-```
-
-**Important** : The number of nodes must remain odd to avoid ties during votes.
+See [Scaling](cluster-operations.md#scaling) for how to add nodes to an operator-managed cluster.
 
 ### Vertical Scaling
 
@@ -1476,11 +1458,11 @@ for the failure and recovery contract.
 
 ### Cluster State Verification
 
-```bash
-curl http://localhost:9000/cluster/state
-```
+Use [`ledgerctl cluster status`](cli.md#cluster-status) to inspect Raft membership. Use the [health checks](#health-checks) to monitor availability.
 
 ### Backup
+
+Use the [checkpoint backup procedure](backup-restore.md#backup). An archive of the Raft directory is not a Ledger backup.
 
 #### Backup node affinity
 
@@ -1537,20 +1519,9 @@ a forward fix is required if the new path fails. Manifests without
 `formatVersion: 1` are rejected by
 the new reader; use a new destination namespace after the storage break.
 
-#### Raft Data Backup
-
-```bash
-# Kubernetes
-kubectl exec -it ledger-0 -- tar czf /tmp/backup.tar.gz /data/raft
-kubectl cp ledger-0:/tmp/backup.tar.gz ./backup.tar.gz
-```
-
 ### Restoration
 
-1. Stop the cluster
-2. Restore data from backup
-3. Restart the cluster
-4. Verify the state with `/cluster/state`
+Follow the [restore procedure](backup-restore.md#restore), then run the [post-restore integrity checks](backup-restore.md#post-restore-checking).
 
 ## Security
 

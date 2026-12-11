@@ -205,7 +205,7 @@ package-mode import path in a single directive so the package loads once.
    through the real command tree. Keep assertions independent of exact help
    or error wording.
 
-5. Update `docs/ops/cli.md` when commands, flags, or behavior change.
+5. Apply the [documentation ownership rules](documentation.md#choose-the-owning-source) to the command help and any affected guide.
 
 ## Adding a New HTTP Handler
 
@@ -216,8 +216,7 @@ package-mode import path in a single directive so the package loads once.
 
 - [ ] Code compiles without errors
 - [ ] Tests pass (unit, integration, e2e)
-- [ ] Documentation updated if necessary
-- [ ] OpenAPI updated if new API
+- [ ] Changed contracts documented at their [owning source](documentation.md#choose-the-owning-source)
 - [ ] Protobufs regenerated if modified
 - [ ] No `time.Sleep` in tests outside a `testing/synctest` bubble
 - [ ] Errors handled appropriately
