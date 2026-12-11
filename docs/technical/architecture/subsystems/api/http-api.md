@@ -1374,7 +1374,7 @@ compile capacity rejections, Numscript diagnostic text remains available only in
 server logs.
 The `continueOnFailure` rollup and retry semantics are unaffected.
 
-- `atomic=true`: Execute the batch atomically (all or nothing). Signed bulk requires this mode and a nonempty array; see [Signed transaction requests](#signed-transaction-requests).
+- `atomic=true`: Execute the batch atomically (all or nothing). Signed bulk requires this mode and a nonempty array; see [Signed mutation requests](#signed-mutation-requests).
 
 ### Account Metadata
 
