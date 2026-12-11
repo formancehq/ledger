@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -96,25 +98,29 @@ func TestRunFull_EndpointReservationBeforeStart(t *testing.T) {
 	second := first.CloneVT()
 	second.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
 	var firstErr error
-	go func() { defer close(done); _, firstErr = orchestrator.RunFull(t.Context(), first, nil) }()
+	ctrl := gomock.NewController(t)
+	storage := &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
+	storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).Return(nil, "", backupinfra.ErrFileNotFound).AnyTimes()
+	go func() { defer close(done); _, firstErr = orchestrator.RunFull(t.Context(), first, storage, nil) }()
 	t.Cleanup(func() { unblock.Do(func() { close(release) }); <-done })
 	<-entered
-	_, err := orchestrator.RunFull(t.Context(), second, nil)
+	_, err := orchestrator.RunFull(t.Context(), second, storage, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
 	unblock.Do(func() { close(release) })
 	<-done
 	require.ErrorIs(t, firstErr, startErr)
-	_, err = orchestrator.RunFull(t.Context(), second, nil)
+	_, err = orchestrator.RunFull(t.Context(), second, storage, nil)
 	require.ErrorIs(t, err, startErr)
 	require.Empty(t, orchestrator.destinations)
 }
 
 func TestRunFull_RejectsRestoredEndpointAliases(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []raftcmdpb.BackupKind{raftcmdpb.BackupKind_BACKUP_KIND_FULL, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL} {
+	for _, kind := range []raftcmdpb.BackupKind{raftcmdpb.BackupKind_BACKUP_KIND_FULL} {
 		t.Run(kind.String(), func(t *testing.T) {
 			t.Parallel()
 			fixture := newRecoveryFixture(t)
+			fixture.dst = testDestination()
 			fixture.dst.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
 			batch := fixture.store.OpenWriteSession()
 			legacy, started, err := fixture.jobs.Start(batch, 1, kind, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: fixture.dst})
@@ -138,7 +144,7 @@ func TestRunFull_RejectsRestoredEndpointAliases(t *testing.T) {
 			require.Zero(t, fixture.puts)
 			require.Zero(t, fixture.deletes)
 			require.Equal(t, legacy, reloaded.ActiveByDestination(legacy.GetDestination()))
-			fixture.cleanup.tick(t.Context())
+			fixture.cleanupOrphan(t.Context())
 			require.Empty(t, reloaded.Snapshot())
 			_, err = fixture.full()
 			require.NoError(t, err)
@@ -150,6 +156,7 @@ func TestRunFull_RejectsRestoredEndpointAliases(t *testing.T) {
 func TestRunFull_WaitsForInheritedStartBeforeDestinationScan(t *testing.T) {
 	t.Parallel()
 	fixture := newRecoveryFixture(t)
+	fixture.dst = testDestination()
 	fixture.dst.GetS3().Endpoint = "http://localhost:9000"
 	fixture.orchestrator.jobs = fixture.jobs
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -194,6 +201,7 @@ func TestRunFull_EndpointAliasAfterUncertainProposal(t *testing.T) {
 			t.Parallel()
 			fixture := newRecoveryFixture(t)
 			fixture.orchestrator.jobs = fixture.jobs
+			fixture.dst = testDestination()
 			fixture.dst.GetS3().Endpoint = "http://localhost:9000"
 			fixture.fault = fault
 			fixture.failPut = fault == "lost-fail"
@@ -210,7 +218,7 @@ func TestRunFull_EndpointAliasAfterUncertainProposal(t *testing.T) {
 			require.Len(t, fixture.starts, 1)
 			require.Equal(t, puts, fixture.puts)
 			require.Equal(t, deletes, fixture.deletes)
-			fixture.cleanup.tick(t.Context())
+			fixture.cleanupOrphan(t.Context())
 			require.Empty(t, fixture.jobs.Snapshot())
 			_, err = fixture.full()
 			require.NoError(t, err)
@@ -227,9 +235,24 @@ type destinationObjects struct {
 	calls   map[string]int
 }
 
-func (objects *destinationObjects) storage(t *testing.T, client string, published func()) *MockStorage {
+type destinationStorage struct {
+	*MockStorage
+
+	conditional *MockConditionalManifestStorage
+}
+
+func (storage *destinationStorage) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	return storage.conditional.GetVersionedFile(ctx, key)
+}
+
+func (storage *destinationStorage) PutFileIfVersion(ctx context.Context, key string, data io.Reader, size int64, version string) error {
+	return storage.conditional.PutFileIfVersion(ctx, key, data, size, version)
+}
+
+func (objects *destinationObjects) storage(t *testing.T, client string, published func()) *destinationStorage {
 	t.Helper()
-	storage := NewMockStorage(gomock.NewController(t))
+	ctrl := gomock.NewController(t)
+	storage := &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
 	storage.EXPECT().PutFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
 		func(_ context.Context, key string, reader io.Reader, _ int64) error {
 			data, err := io.ReadAll(reader)
@@ -238,6 +261,40 @@ func (objects *destinationObjects) storage(t *testing.T, client string, publishe
 			}
 			objects.mu.Lock()
 			objects.calls[client]++
+			objects.objects[key] = data
+			objects.mu.Unlock()
+			if published != nil && strings.HasSuffix(key, "/manifest.json") {
+				published()
+			}
+
+			return nil
+		})
+	storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, key string) (io.ReadCloser, string, error) {
+			objects.mu.Lock()
+			defer objects.mu.Unlock()
+			objects.calls[client]++
+			data, exists := objects.objects[key]
+			if !exists {
+				return nil, "", backupinfra.ErrFileNotFound
+			}
+
+			return io.NopCloser(bytes.NewReader(data)), "manifest-version", nil
+		})
+	storage.conditional.EXPECT().PutFileIfVersion(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, key string, reader io.Reader, _ int64, version string) error {
+			data, err := io.ReadAll(reader)
+			if err != nil {
+				return err
+			}
+			objects.mu.Lock()
+			objects.calls[client]++
+			_, exists := objects.objects[key]
+			if (version == "") == exists {
+				objects.mu.Unlock()
+
+				return backupinfra.ErrManifestVersionChanged
+			}
 			objects.objects[key] = data
 			objects.mu.Unlock()
 			if published != nil && strings.HasSuffix(key, "/manifest.json") {
@@ -309,14 +366,22 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 			proposer := NewMockProposer(gomock.NewController(t))
 			proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(func(_ context.Context, proposal *raftcmdpb.Proposal) error {
 				order := extractFullOrder(proposal)
-				if start := order.GetStart(); start != nil {
-					_, _, err := jobs.Start(nil, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, start)
+				switch operation := order.GetOp().(type) {
+				case *raftcmdpb.BackupOrder_Start:
+					_, _, err := jobs.StartWithPhysicalExclusion(nil, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, operation.Start, slices.Contains(proposal.GetRequiredCapabilities(), uint32(capabilities.BackupDestinationAlias)))
 
 					return err
-				}
-				_, err := jobs.Complete(nil, 2, order.GetComplete())
+				case *raftcmdpb.BackupOrder_PublishIntent:
+					return jobs.PublishIntent(nil, operation.PublishIntent)
+				case *raftcmdpb.BackupOrder_Complete:
+					_, err := jobs.Complete(nil, 2, operation.Complete, 0)
 
-				return err
+					return err
+				default:
+					t.Fatalf("unexpected backup order: %T", order.GetOp())
+
+					return nil
+				}
 			})
 			orchestrator := newOrchestrator(proposer, store)
 			orchestrator.jobs = jobs
@@ -346,7 +411,7 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 			var firstErr error
 			go func() {
 				defer close(done)
-				_, firstErr = orchestrator.RunFull(t.Context(), first, firstStorage)
+				_, firstErr = orchestrator.RunFull(t.Context(), first, firstStorage, nil)
 			}()
 			t.Cleanup(func() { unblock.Do(func() { close(release) }); <-done })
 			select {
@@ -357,13 +422,13 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 			batch := store.OpenWriteSession()
 			require.NoError(t, batch.SetBytes([]byte("en2947-committed-change"), []byte("second checkpoint")))
 			require.NoError(t, batch.Commit())
-			_, secondErr := orchestrator.RunFull(t.Context(), second, secondStorage)
+			_, secondErr := orchestrator.RunFull(t.Context(), second, secondStorage, nil)
 			objects.mu.Lock()
 			secondCalls := objects.calls["second"]
 			objects.mu.Unlock()
 			independent := second.CloneVT()
 			independent.BucketId += "-independent"
-			_, independentErr := orchestrator.RunFull(t.Context(), independent, secondStorage)
+			_, independentErr := orchestrator.RunFull(t.Context(), independent, secondStorage, nil)
 			require.NoError(t, independentErr, "an unrelated namespace must progress while the first writer is blocked")
 			unblock.Do(func() { close(release) })
 			<-done
@@ -386,7 +451,7 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 			require.ErrorIs(t, secondErr, state.ErrBackupInProgress)
 			require.Zero(t, secondCalls, "rejected writer must not upload, publish or prune")
 			require.Zero(t, missing)
-			_, err = orchestrator.RunFull(t.Context(), second, secondStorage)
+			_, err = orchestrator.RunFull(t.Context(), second, secondStorage, nil)
 			require.NoError(t, err, "the destination must be reusable after completion")
 			require.Empty(t, jobs.Snapshot())
 		})

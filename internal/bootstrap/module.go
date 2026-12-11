@@ -589,6 +589,7 @@ func Module() fx.Option {
 					backupapp.NewExecutorRegistry(), fsm.Registry.BackupJobs, n.MemberIDs, credentialCipher,
 				)
 				orchestrator.SetLeaderReadyWaiter(n.WaitLeaderReady)
+
 				return orchestrator
 			},
 			func(n *node.Node, fsm *state.Machine, store *dal.Store, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Worker {

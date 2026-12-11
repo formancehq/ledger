@@ -37,7 +37,7 @@ type recoveryFixture struct {
 	jobs            *state.BackupJobsState
 	orchestrator    *Orchestrator
 	cleanup         *Cleanup
-	storage         *MockStorage
+	storage         *destinationStorage
 	objects         map[string][]byte
 	dst             *raftcmdpb.BackupDestination
 	index           uint64
@@ -69,7 +69,7 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 	leader := NewMockLeaderProbe(ctrl)
 	leader.EXPECT().IsLeader().AnyTimes().Return(true)
 	f.cleanup = NewCleanup(f.jobs, proposer, leader, f.orchestrator.Registry(), logging.Testing())
-	f.storage = NewMockStorage(ctrl)
+	f.storage = &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
 	f.storage.EXPECT().PutFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
 		func(_ context.Context, key string, data io.Reader, _ int64) error {
 			// Read uploaded checkpoint files even when injecting failure.
@@ -83,6 +83,29 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 				f.putFailures++
 
 				return context.Canceled
+			}
+			f.objects[key] = body
+
+			return nil
+		})
+	f.storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, key string) (io.ReadCloser, string, error) {
+			body, ok := f.objects[key]
+			if !ok {
+				return nil, "", infrabackup.ErrFileNotFound
+			}
+
+			return io.NopCloser(bytes.NewReader(body)), "manifest-version", nil
+		})
+	f.storage.conditional.EXPECT().PutFileIfVersion(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, key string, data io.Reader, _ int64, version string) error {
+			body, err := io.ReadAll(data)
+			if err != nil {
+				return err
+			}
+			_, exists := f.objects[key]
+			if (version == "") == exists {
+				return infrabackup.ErrManifestVersionChanged
 			}
 			f.objects[key] = body
 
@@ -123,18 +146,11 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	var start *raftcmdpb.BackupOrderStart
 	var complete *raftcmdpb.BackupOrderComplete
 	var fail *raftcmdpb.BackupOrderFail
-	kind := raftcmdpb.BackupKind_BACKUP_KIND_FULL
+	var publishIntent *raftcmdpb.BackupPublicationIntent
 	order := extractFullOrder(proposal)
-	if order != nil {
-		start, complete, fail = order.GetStart(), order.GetComplete(), order.GetFail()
-	} else {
-		updates := proposal.GetBatch().GetTechnicalUpdates()
-		require.Len(f.t, updates, 1)
-		incremental := updates[0].GetIncrementalBackupOrder()
-		require.NotNil(f.t, incremental)
-		start, complete, fail = incremental.GetStart(), incremental.GetComplete(), incremental.GetFail()
-		kind = raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL
-	}
+	require.NotNil(f.t, order, "the recovery fixture models the current full-backup proposal path")
+	start, complete, fail, publishIntent = order.GetStart(), order.GetComplete(), order.GetFail(), order.GetPublishIntent()
+	kind := raftcmdpb.BackupKind_BACKUP_KIND_FULL
 	isCleanup := fail != nil && fail.GetMessage() == "orphan: no live executor on this leader"
 	if isCleanup {
 		f.cleanupAttempts++
@@ -161,6 +177,8 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	case start != nil:
 		f.starts = append(f.starts, start.GetJobId())
 		job, _, err = f.jobs.Start(batch, f.index, kind, start)
+	case publishIntent != nil:
+		err = f.jobs.PublishIntent(batch, publishIntent)
 	case complete != nil:
 		job, err = f.jobs.Complete(batch, f.index, complete, 0)
 	case fail != nil:
@@ -172,6 +190,9 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 		return err
 	}
 	require.NoError(f.t, batch.Commit())
+	if publishIntent != nil {
+		return nil
+	}
 	if start != nil {
 		f.t.Logf("Start committed job=%d kind=%s", job.GetJobId(), kind)
 		// The real registry must fence cleanup throughout Start apply, before
@@ -180,7 +201,10 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 		f.cleanup.tick(context.Background())
 		require.Equal(f.t, before, f.cleanupAttempts, "live executor must not be orphaned")
 	} else {
-		f.terminals = append(f.terminals, job.CloneVT())
+		terminal := job.CloneVT()
+		terminal.Credentials = nil
+		terminal.PublicationIntent = nil
+		f.terminals = append(f.terminals, terminal)
 		f.t.Logf("terminal committed job=%d status=%s", job.GetJobId(), job.GetStatus())
 	}
 	if f.faults == 0 && ((f.fault == "start-ack" && start != nil) ||
@@ -192,6 +216,21 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	}
 
 	return nil
+}
+
+func (f *recoveryFixture) cleanupOrphan(ctx context.Context) {
+	f.t.Helper()
+	var active []*raftcmdpb.BackupJob
+	f.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
+		active = append(active, job.CloneVT())
+	})
+	require.Len(f.t, active, 1)
+	if active[0].GetPublicationIntent() != nil {
+		require.NoError(f.t, f.cleanup.reconcilePublicationWithStorage(ctx, active[0], f.storage))
+
+		return
+	}
+	f.cleanup.tick(ctx)
 }
 
 func (f *recoveryFixture) seedLedger(seq uint64) {

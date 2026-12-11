@@ -132,18 +132,21 @@ func TestRunFull_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellatio
 	o := newOrchestrator(proposer, nil)
 	first := testDestination()
 	first.GetS3().Endpoint = "http://localhost:9000"
+	storageController := gomock.NewController(t)
+	storage := &destinationStorage{MockStorage: NewMockStorage(storageController), conditional: NewMockConditionalManifestStorage(storageController)}
+	storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).Return(nil, "", backup.ErrFileNotFound).AnyTimes()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := o.RunFull(ctx, first, nil)
+		_, err := o.RunFull(ctx, first, storage, nil)
 		done <- err
 	}()
 	<-entered
 	cancel()
 	alias := first.CloneVT()
 	alias.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
-	_, err := o.RunFull(t.Context(), alias, nil)
+	_, err := o.RunFull(t.Context(), alias, storage, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
 	select {
 	case err := <-done:
@@ -214,6 +217,7 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.NotNil(t, extractFullOrder(p))
 	start := extractFullOrder(p).GetStart()
 	require.NotNil(t, start)
+	require.Equal(t, []uint32{uint32(capabilities.BackupDestinationAlias)}, p.GetRequiredCapabilities())
 	require.Equal(t, uint64(7), start.GetJobId())
 	require.Equal(t, uint64(42), start.GetExecutorNodeId())
 	require.Equal(t, dst.GetBucketId(), start.GetDestination().GetBucketId())
@@ -242,14 +246,14 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Equal(t, "boom", fail.GetMessage())
 }
 
-func TestLocalFullBackupStartNeedsNoCapability(t *testing.T) {
+func TestLocalFullBackupStartDeclaresDestinationAliasCapability(t *testing.T) {
 	t.Parallel()
 	capture := &proposalCapture{}
 	o := newOrchestrator(recordingProposer(t, capture, state.ErrBackupInProgress), nil)
 	_, err := o.runFullOnce(t.Context(), testDestination(), nil, nil, nil, "", o.nodeID, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
 	require.Len(t, capture.all(), 1)
-	require.Empty(t, capture.all()[0].GetRequiredCapabilities())
+	require.Equal(t, []uint32{uint32(capabilities.BackupDestinationAlias)}, capture.all()[0].GetRequiredCapabilities())
 }
 
 func TestProposeAndWait(t *testing.T) {

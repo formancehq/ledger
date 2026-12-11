@@ -248,7 +248,7 @@ type Orchestrator struct {
 	jobs             BackupJobState
 	memberIDs        func() []uint64
 	credentialCipher *CredentialCipher
-	waitLeaderReady func(context.Context) error
+	waitLeaderReady  func(context.Context) error
 	destinations     map[string]struct{}
 
 	// destinationMu guards local destination admission independently from leadership callbacks.
@@ -312,7 +312,9 @@ func (o *Orchestrator) reserveDestination(dst *raftcmdpb.BackupDestination) (str
 	}
 	if o.jobs != nil {
 		var activeDestinations []*raftcmdpb.BackupDestination
-		if provider, ok := o.jobs.(interface{ ActiveDestinations() []*raftcmdpb.BackupDestination }); ok {
+		if provider, ok := o.jobs.(interface {
+			ActiveDestinations() []*raftcmdpb.BackupDestination
+		}); ok {
 			activeDestinations = provider.ActiveDestinations()
 		} else {
 			o.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
