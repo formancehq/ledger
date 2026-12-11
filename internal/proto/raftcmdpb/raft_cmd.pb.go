@@ -275,8 +275,10 @@ type OrderTechnical struct {
 	// order instead of failing fast, so the FSM decides — replay a frozen outcome
 	// if one exists, otherwise reject with ERROR_REASON_PRELOAD_UNAVAILABLE
 	// (retryable, NOT frozen). The FSM MUST NOT execute such an order (its
-	// coverage is empty). See EN-1406. Generic on purpose: any future
-	// "preload could not be built" cause reuses this flag.
+	// script coverage is empty). It first checks the transaction reference of
+	// an order that whitelists TRANSACTION_REFERENCE_CONFLICT, and skips the
+	// order when the reference exists. See EN-1406. Generic on purpose: any
+	// future "preload could not be built" cause reuses this flag.
 	PreloadUnavailable bool `protobuf:"varint,3,opt,name=preload_unavailable,json=preloadUnavailable,proto3" json:"preload_unavailable,omitempty"`
 	// revert_target_digest binds what admission observed of a revert's target
 	// transaction when it derived that order's volume coverage. Admission reads
@@ -299,8 +301,20 @@ type OrderTechnical struct {
 	// compares each checkpoint before following a dependent read; older orders
 	// retain their aggregate hash comparison.
 	InputCheckpoints [][]byte `protobuf:"bytes,5,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// numscript_planning_failed marks a CreateTransaction or ExecuteNumscript
+	// whose Numscript planning failed at admission and whose failure the FSM
+	// decides: an order the FSM can skip before it reaches the script (a
+	// reference with TRANSACTION_REFERENCE_CONFLICT skippable), or a Numscript
+	// library reference under an idempotency key. The order's coverage holds
+	// the keys planning read before it failed and input_checkpoints binds
+	// their values. The FSM runs its usual prologue, so a reference conflict
+	// still skips the order. Past the prologue it re-runs the same planning in
+	// place of execution: the same failure over the same inputs is the order's
+	// outcome, anything else is ERROR_REASON_STALE_INPUTS_RESOLUTION
+	// (retryable).
+	NumscriptPlanningFailed bool `protobuf:"varint,6,opt,name=numscript_planning_failed,json=numscriptPlanningFailed,proto3" json:"numscript_planning_failed,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *OrderTechnical) Reset() {
@@ -366,6 +380,13 @@ func (x *OrderTechnical) GetInputCheckpoints() [][]byte {
 		return x.InputCheckpoints
 	}
 	return nil
+}
+
+func (x *OrderTechnical) GetNumscriptPlanningFailed() bool {
+	if x != nil {
+		return x.NumscriptPlanningFailed
+	}
+	return false
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a
@@ -5996,9 +6017,15 @@ type AttributeCoverage struct {
 	Id       *AttributeID           `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	AttrCode uint32                 `protobuf:"varint,2,opt,name=attr_code,json=attrCode,proto3" json:"attr_code,omitempty"`
 	// Optional seed: nil = coverage-only; non-nil = seed into the FSM cache.
-	Value         *AttributeValue `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Value *AttributeValue `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	// Batch positions, strictly increasing, of the orders whose planning
+	// observed this key as absent. Each one covers the key. The FSM rejects
+	// such an order with ERROR_REASON_STALE_INPUTS_RESOLUTION (retryable) if
+	// the key is present when the order reads it, since admission planned
+	// nothing that depends on its value.
+	ExpectedAbsentForOrders []uint32 `protobuf:"varint,4,rep,packed,name=expected_absent_for_orders,json=expectedAbsentForOrders,proto3" json:"expected_absent_for_orders,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *AttributeCoverage) Reset() {
@@ -6048,6 +6075,13 @@ func (x *AttributeCoverage) GetAttrCode() uint32 {
 func (x *AttributeCoverage) GetValue() *AttributeValue {
 	if x != nil {
 		return x.Value
+	}
+	return nil
+}
+
+func (x *AttributeCoverage) GetExpectedAbsentForOrders() []uint32 {
+	if x != nil {
+		return x.ExpectedAbsentForOrders
 	}
 	return nil
 }
@@ -6469,13 +6503,14 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\xfb\x01\n" +
+	"\x04type\"\xb7\x02\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x124\n" +
 	"\x16inputs_resolution_hash\x18\x02 \x01(\fR\x14inputsResolutionHash\x12/\n" +
 	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
 	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\x12+\n" +
-	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpoints\"\xda\x06\n" +
+	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpoints\x12:\n" +
+	"\x19numscript_planning_failed\x18\x06 \x01(\bR\x17numscriptPlanningFailed\"\xda\x06\n" +
 	"\x11LedgerScopedOrder\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12.\n" +
 	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderH\x00R\x05apply\x12>\n" +
@@ -6908,11 +6943,12 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
 	"attributes\x18\x03 \x03(\v2\x17.raft.AttributeCoverageR\n" +
 	"attributes\x12E\n" +
-	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\x7f\n" +
+	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\xbc\x01\n" +
 	"\x11AttributeCoverage\x12!\n" +
 	"\x02id\x18\x01 \x01(\v2\x11.raft.AttributeIDR\x02id\x12\x1b\n" +
 	"\tattr_code\x18\x02 \x01(\rR\battrCode\x12*\n" +
-	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\"-\n" +
+	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\x12;\n" +
+	"\x1aexpected_absent_for_orders\x18\x04 \x03(\rR\x17expectedAbsentForOrders\"-\n" +
 	"\x0eAttributeValue\x12\x1b\n" +
 	"\traw_value\x18\x01 \x01(\fR\brawValue\"[\n" +
 	"\x14ReloadIdempotencyKey\x12\x10\n" +

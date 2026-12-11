@@ -90,7 +90,10 @@ type gatedScope struct {
 	// scans it linearly. The dense [N] layout (instead of [256])
 	// keeps the struct under ~300 B (vs ~2 KB) so the per-NewScope
 	// truncate/append cycle stays cache-resident.
-	coverage  coverageSlots
+	coverage coverageSlots
+	// absent holds the current order's expected-absent ids; empty outside
+	// NewOrderScope.
+	absent    []absentID
 	logger    logging.Logger
 	miss      metric.Int64Counter
 	raftIndex uint64
@@ -147,6 +150,37 @@ func validatePlan(plan *raftcmdpb.AttributeCoverage, idx int) *domain.ErrInvalid
 	return nil
 }
 
+// validateAbsenceExpectations checks the orders each plan entry lists in
+// expected_absent_for_orders: strictly increasing batch positions of orders
+// whose coverage_bits select that entry.
+func validateAbsenceExpectations(plan *raftcmdpb.ExecutionPlan, orders []*raftcmdpb.Order) *domain.ErrInvalidExecutionPlan {
+	for position, entry := range plan.GetAttributes() {
+		expected := entry.GetExpectedAbsentForOrders()
+		if len(expected) == 0 {
+			continue
+		}
+		if err := validatePlan(entry, position); err != nil {
+			return err
+		}
+		for i, order := range expected {
+			switch {
+			case i > 0 && order <= expected[i-1]:
+				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: expected_absent_for_orders is not strictly increasing", position)}
+			case uint64(order) >= uint64(len(orders)):
+				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: expected_absent_for_orders names order %d outside a batch of %d", position, order, len(orders))}
+			case !coverageBitSet(orders[order].GetTechnical().GetCoverageBits(), position):
+				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: order %d expects the key absent without covering it", position, order)}
+			}
+		}
+	}
+
+	return nil
+}
+
+func coverageBitSet(coverageBits []byte, position int) bool {
+	return position/8 < len(coverageBits) && coverageBits[position/8]&(1<<(position%8)) != 0
+}
+
 // applyPlans walks the plans slice narrowed to the entries flagged in
 // coverageBits (LSB-first) and appends each selected plan's U128 to the
 // matching coverage slot. Empty coverageBits means "admit no plan" —
@@ -168,11 +202,16 @@ func validatePlan(plan *raftcmdpb.AttributeCoverage, idx int) *domain.ErrInvalid
 //     then append. Sizing up front via make([]U128, 0, n) eliminates
 //     runtime.growslice from the hot path.
 //
+// When order is a batch position (not noOrder), the second pass also
+// appends to absent each selected plan that lists the order in
+// expected_absent_for_orders.
+//
 // Returns *ErrInvalidExecutionPlan when a coverage bit indexes past the
 // plans slice or when a plan declares an attr_code the FSM does not
 // handle. On error, the partial reset is harmless: the caller does not
 // use the scope and the next NewScope call truncates again.
-func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, coverageBits []byte) *domain.ErrInvalidExecutionPlan {
+func applyPlans(coverage *coverageSlots, absent *[]absentID, order int, plans []*raftcmdpb.AttributeCoverage, coverageBits []byte) *domain.ErrInvalidExecutionPlan {
+	*absent = (*absent)[:0]
 	for i := range coverage {
 		coverage[i] = coverage[i][:0]
 	}
@@ -214,13 +253,24 @@ func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, c
 			b &= b - 1
 
 			plan := plans[bit]
-			slot := coverageSlotIndex[byte(plan.GetAttrCode())] // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
-			coverage[slot] = append(coverage[slot], attributes.U128FromBytes(plan.GetId().GetId()))
+			code := byte(plan.GetAttrCode()) // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
+			id := attributes.U128FromBytes(plan.GetId().GetId())
+			slot := coverageSlotIndex[code]
+			coverage[slot] = append(coverage[slot], id)
+
+			if expected := plan.GetExpectedAbsentForOrders(); len(expected) != 0 && order != noOrder {
+				if _, found := slices.BinarySearch(expected, uint32(order)); found { // #nosec G115 -- order is a batch position.
+					*absent = append(*absent, absentID{code: code, id: id})
+				}
+			}
 		}
 	}
 
 	return nil
 }
+
+// noOrder is the applyPlans order of a scope bound to no batch order.
+const noOrder = -1
 
 // applyAllPlans admits every plan in the slice (proposal-wide scope).
 // Used by NewProposalScope for cross-order checks such as
@@ -287,7 +337,6 @@ func NewScopeFactory(
 		miss:      missCounter,
 		raftIndex: raftIndex,
 	}
-
 	g.gatedLedgers = newGatedAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](inner.ledgers, g, dal.SubAttrLedger)
 	g.gatedBoundaries = newGatedAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader](inner.boundaries, g, dal.SubAttrBoundary)
 	g.gatedVolumes = newGatedAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](inner.volumes, g, dal.SubAttrVolume)
@@ -318,7 +367,18 @@ func (g *gatedScope) GetRaftIndex() uint64 { return g.raftIndex }
 // is structurally inconsistent — the FSM rejects the proposal before any
 // cache mutation lands so state stays coherent for the next attempt.
 func (g *gatedScope) NewScope(coverageBits []byte) (processing.Scope, error) {
-	if err := applyPlans(&g.coverage, g.plans, coverageBits); err != nil {
+	if err := applyPlans(&g.coverage, &g.absent, noOrder, g.plans, coverageBits); err != nil {
+		return nil, err
+	}
+
+	return g, nil
+}
+
+// NewOrderScope is NewScope for batch order orderIndex, which also binds
+// the absences admission observed for that order: a gated read that finds
+// one of those keys present fails with domain.ErrStaleInputsResolution.
+func (g *gatedScope) NewOrderScope(orderIndex int, coverageBits []byte) (processing.Scope, error) {
+	if err := applyPlans(&g.coverage, &g.absent, orderIndex, g.plans, coverageBits); err != nil {
 		return nil, err
 	}
 
@@ -330,6 +390,7 @@ func (g *gatedScope) NewScope(coverageBits []byte) (processing.Scope, error) {
 // cross-order checks that must reach into any ledger the proposal may
 // have touched.
 func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
+	g.absent = g.absent[:0]
 	if err := applyAllPlans(&g.coverage, g.plans); err != nil {
 		return nil, err
 	}
@@ -349,19 +410,48 @@ func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
 // retains a reference past the return, so overwriting the scratch on
 // the next call is safe.
 func (g *gatedScope) CheckCoverage(kind byte, key processing.CoverageKey) error {
+	if covered, id := g.covers(kind, key); !covered {
+		return g.coverageMiss(kind, g.scratch, id)
+	}
+
+	return nil
+}
+
+func (g *gatedScope) IsCovered(kind byte, key processing.CoverageKey) bool {
+	covered, _ := g.covers(kind, key)
+
+	return covered
+}
+
+// gate checks coverage like CheckCoverage and reports whether the current
+// order expects the key absent. A read that finds such a key present must
+// fail with domain.ErrStaleInputsResolution: the order's plan did not account
+// for its value.
+func (g *gatedScope) gate(kind byte, key processing.CoverageKey) (bool, error) {
+	covered, id := g.covers(kind, key)
+	if !covered {
+		return false, g.coverageMiss(kind, g.scratch, id)
+	}
+
+	return len(g.absent) > 0 && slices.Contains(g.absent, absentID{code: kind, id: id}), nil
+}
+
+type absentID struct {
+	code byte
+	id   attributes.U128
+}
+
+// covers leaves the key's canonical bytes in g.scratch for miss reporting.
+func (g *gatedScope) covers(kind byte, key processing.CoverageKey) (bool, attributes.U128) {
 	g.scratch = key.AppendBytes(g.scratch[:0])
 
 	id, _ := attributes.MakeKey(g.scratch)
 	slot := coverageSlotIndex[kind]
 	if slot < 0 {
-		return g.coverageMiss(kind, g.scratch, id)
+		return false, id
 	}
 
-	if slices.Contains(g.coverage[slot], id) {
-		return nil
-	}
-
-	return g.coverageMiss(kind, g.scratch, id)
+	return slices.Contains(g.coverage[slot], id), id
 }
 
 func (g *gatedScope) coverageMiss(kind byte, canonical []byte, id attributes.U128) *ErrCoverageMiss {
@@ -535,33 +625,57 @@ func (g *gatedScope) Indexes() processing.Accessor[domain.IndexKey, *commonpb.In
 // --- Gated discrete reads (signatures that do not fit the Accessor trio) ---
 
 func (g *gatedScope) GetSinkConfig(name string) (commonpb.SinkConfigReader, error) {
-	if err := g.CheckCoverage(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: name}); err != nil {
+	expectAbsent, err := g.gate(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: name})
+	if err != nil {
 		return nil, err
 	}
 
-	return g.WriteSet.GetSinkConfig(name)
+	config, err := g.WriteSet.GetSinkConfig(name)
+	if expectAbsent && err == nil && config != nil {
+		return nil, domain.ErrStaleInputsResolution
+	}
+
+	return config, err
 }
 
 func (g *gatedScope) GetNumscriptLatestVersion(ledgerName string, name string) (string, error) {
-	if err := g.CheckCoverage(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name}); err != nil {
+	expectAbsent, err := g.gate(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name})
+	if err != nil {
 		return "", err
 	}
 
-	return g.WriteSet.GetNumscriptLatestVersion(ledgerName, name)
+	version, err := g.WriteSet.GetNumscriptLatestVersion(ledgerName, name)
+	if expectAbsent && err == nil && version != "" {
+		return "", domain.ErrStaleInputsResolution
+	}
+
+	return version, err
 }
 
 func (g *gatedScope) ResolveNumscriptContent(ledgerName string, name string, version string) (commonpb.NumscriptInfoReader, error) {
-	if err := g.CheckCoverage(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}); err != nil {
+	expectAbsent, err := g.gate(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version})
+	if err != nil {
 		return nil, err
 	}
 
-	return g.WriteSet.ResolveNumscriptContent(ledgerName, name, version)
+	info, err := g.WriteSet.ResolveNumscriptContent(ledgerName, name, version)
+	if expectAbsent && err == nil && info != nil {
+		return nil, domain.ErrStaleInputsResolution
+	}
+
+	return info, err
 }
 
 func (g *gatedScope) NumscriptVersionExists(ledgerName string, name, version string) (bool, error) {
-	if err := g.CheckCoverage(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}); err != nil {
+	expectAbsent, err := g.gate(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version})
+	if err != nil {
 		return false, err
 	}
 
-	return g.WriteSet.NumscriptVersionExists(ledgerName, name, version)
+	exists, err := g.WriteSet.NumscriptVersionExists(ledgerName, name, version)
+	if expectAbsent && err == nil && exists {
+		return false, domain.ErrStaleInputsResolution
+	}
+
+	return exists, err
 }

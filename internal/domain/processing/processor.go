@@ -67,6 +67,17 @@ type Context struct {
 	// Empty for every non-revert order.
 	RevertTargetDigest []byte
 
+	// PreloadUnavailable is set when admission forwarded THIS order without
+	// planning its script (from OrderTechnical). Nothing past the order's
+	// transaction reference check is covered.
+	PreloadUnavailable bool
+
+	// NumscriptPlanningFailed is set when admission forwarded THIS order after
+	// its Numscript planning failed (from OrderTechnical). The
+	// CreateTransaction handler then re-runs that planning in place of
+	// execution, against InputCheckpoints.
+	NumscriptPlanningFailed bool
+
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
 	// this batch mutated it, captured by processApply on the first *apply* order
 	// for that ledger. A revert whose target id is at or above this value targets
@@ -300,15 +311,16 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// dedup gate could replay an earlier outcome under the batch's key.
 		// Reaching it means every earlier order applied and there is nothing
 		// to replay: fail here, in sequence, so an earlier order's definitive
-		// rejection wins over this preparation gap. The marker sits before the
-		// skip matcher on purpose: a skippable_reasons whitelist cannot turn a
-		// never-prepared order into a skip. The flag is part of the committed
+		// rejection wins over this preparation gap. An order that can skip on
+		// its transaction reference goes on to its handler, which checks the
+		// reference and then fails the same way: that check reads only keys
+		// the request itself declares. The flag is part of the committed
 		// order bytes, so every voter reaches the same verdict.
-		if order.GetTechnical().GetPreloadUnavailable() {
+		if order.GetTechnical().GetPreloadUnavailable() && !skipsOnReferenceConflict(order) {
 			return nil, domain.ErrPreloadUnavailable
 		}
 
-		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
+		orderScope, scopeErr := scopeFactory.NewOrderScope(i, order.GetTechnical().GetCoverageBits())
 		if scopeErr != nil {
 			// Invariant violation surfaced by the FSM: the execution plan
 			// shipped by admission is structurally inconsistent. Detected
@@ -595,6 +607,8 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	ctx.InputsResolutionHash = order.GetTechnical().GetInputsResolutionHash()
 	ctx.InputCheckpoints = order.GetTechnical().GetInputCheckpoints()
 	ctx.RevertTargetDigest = order.GetTechnical().GetRevertTargetDigest()
+	ctx.PreloadUnavailable = order.GetTechnical().GetPreloadUnavailable()
+	ctx.NumscriptPlanningFailed = order.GetTechnical().GetNumscriptPlanningFailed()
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil
 	ctx.LedgerInfo = nil

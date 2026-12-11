@@ -92,6 +92,10 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		}
 	}
 
+	if ctx.PreloadUnavailable {
+		return nil, domain.ErrPreloadUnavailable
+	}
+
 	// Resolve script reference: load content from the preloaded cache. The
 	// audited order keeps its selector ("latest" or an exact semver); "latest"
 	// is resolved here, at apply time, to the greatest stored semver.
@@ -113,8 +117,9 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			// Admission preloaded the content for the version it observed as the
 			// greatest. If the greatest advanced since planning (a concurrent
 			// save committed first), that content key is not covered — reject as
-			// stale so the retry re-plans against the new greatest.
-			if s.CheckCoverage(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) != nil {
+			// stale so the retry re-plans against the new greatest. An expected
+			// race, so it is probed without recording a coverage miss.
+			if !s.IsCovered(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) {
 				return nil, domain.ErrStaleProposal
 			}
 
@@ -157,6 +162,10 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			return nil, exhausted
 		}
 		advancedTransactionID = advanced
+	}
+
+	if ctx.NumscriptPlanningFailed {
+		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.InputCheckpoints)
 	}
 
 	// Produce postings (handles balance checks and buffer updates)

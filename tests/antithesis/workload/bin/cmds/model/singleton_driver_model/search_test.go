@@ -170,16 +170,16 @@ func TestCandidateBasesCompletesAtInflightBound(t *testing.T) {
 }
 
 // A delete committed between a scripted create's admission and its apply.
-// Admission saw the live ledger — the reference existed, so the skip applied
-// and nothing was resolved — and the FSM refused the order on the deleted one.
-// No single base gives that pair: on the deleted base the purged ledger makes
-// admission forward the script instead, so the verdict must come from the
-// base before the delete.
+// Admission saw the live ledger — the metadata the script reads existed, so it
+// planned — and the FSM refused the order on the deleted one. No single base
+// gives that pair: on the deleted base the purged metadata makes admission
+// forward the script instead, which fails before the deleted-ledger check. The
+// verdict must come from the base before the delete.
 func TestValidateFailure_AdmissionOlderThanApply(t *testing.T) {
 	t.Parallel()
 
 	c := NewChecker([]string{"L"}, nil)
-	committed := c.modelState.Apply(bulkOf(oracletest.TxReqRefL("L", "R", "world", "a", "USD", 10)))
+	committed := c.modelState.Apply(bulkOf(oracletest.AddAccountMetaReq("cfg:1", "dst", commonpb.NewStringValue("a"))))
 	require.True(t, committed.OK, committed.Reason)
 	c.modelState = committed.State
 
@@ -188,10 +188,8 @@ func TestValidateFailure_AdmissionOlderThanApply(t *testing.T) {
 	}})
 
 	scripted := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
-		Ledger:           "L",
-		SkippableReasons: []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT},
+		Ledger: "L",
 		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
-			Reference: "R",
 			Script: &commonpb.Script{Plain: `vars {
 	account $dst = meta(@cfg:1, "dst")
 }

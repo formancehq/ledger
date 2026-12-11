@@ -43,7 +43,9 @@ regression alone cannot prove the historical retry behavior.
 Admission forwards a keyed order whose dependency discovery failed, marked
 `OrderTechnical.preload_unavailable`, so the FSM dedup gate can replay a frozen
 outcome. Without one, the batch executes in sequence and the forwarded order
-fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE`. An earlier
+fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE`. An order
+that whitelists `TRANSACTION_REFERENCE_CONFLICT` is checked against its
+transaction reference first and skipped when the reference exists. An earlier
 order's definitive rejection (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, ...) is
 therefore audited and frozen under the key and replays on retry. Admission's
 overlay folds earlier effects without checking funds, so this ordering is what
@@ -149,6 +151,54 @@ and local benchmark evidence; do not claim network/saturation measurements.
 No persisted projection, format, FSM interpreter or restore reconstruction changes.
 See [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-metadata-limits-tighten).
 
+## Numscript library removal and retained recovery
+
+A transaction referencing a library script by `latest` or exact semver must
+replay its retained outcome after the library changes, including a ledger
+deletion that purges it. Admission forwards an unresolved reference with the
+coverage of the FSM's selector resolution and no script planning; the FSM
+decides `NUMSCRIPT_NOT_FOUND` after idempotency lookup. Prove replay for both
+selectors after deletion, an audited fresh-key refusal with its apply-time
+reason, and audited keyed and unkeyed `NUMSCRIPT_NOT_FOUND` on a live ledger
+whose failure facts match the client error. Hold a save proposed before the
+reference, apply it first, and prove the reference is a retryable stale
+rejection with no audit entry, frozen key or coverage miss, and that its retry
+commits. Save the missing version with content the request cannot plan and
+prove that the key that froze `NUMSCRIPT_NOT_FOUND` replays it for both
+selectors, and that a fresh key gets the planning failure from the FSM,
+audited and frozen. The `AttributeCoverage.expected_absent_for_orders` list binding the missing key
+to its order relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution metadata: audit items
+keep the business order and the audit entry records the definitive failure.
+Refused orders have no business effects, so restore reconstruction is unchanged.
+See [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
+
+## Skipped scripted transactions and retained recovery
+
+A scripted create or Numscript execution that carries a reference and whitelists
+`TRANSACTION_REFERENCE_CONFLICT` commits through a skip whatever its script is,
+and must replay that outcome after the reference registry changes, including a
+ledger deletion that purges it. Admission plans the script whether or not it
+predicts the skip. A planning failure is forwarded with
+`OrderTechnical.numscript_planning_failed`, the keys planning read and their
+input checkpoints when the skip is predicted, or when the request is keyed and
+admission would otherwise refuse the failure. A keyed state-dependent failure
+not predicted to skip keeps `preload_unavailable`: the FSM skips it when its
+reference was committed since admission and otherwise returns the retryable
+`PRELOAD_UNAVAILABLE`. An unkeyed request not predicted to skip is still
+refused at admission. Prove replay after deletion for a failure before
+any read and one after a read. Prove that a fresh keyed request with the
+reference absent is refused at apply with the failure facts admission gives an
+order it cannot skip, audited and frozen when the failure is definitive. Hold a
+create of the reference proposed before the scripted order, apply it first, and
+prove the scripted order is skipped. Change an input the script read between
+admission and apply and prove a retryable stale rejection with no audit entry,
+frozen key or coverage miss, and that its retry reaches the definitive refusal.
+Prove that a failure the FSM cannot commit, such as an unclassified compile
+error, rejects the batch with the compile reason and freezes nothing. The
+marker relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution
+metadata: audit items keep the business order. See
+[the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction).
+
 ## Atomic HTTP Apply
 
 Atomic HTTP Apply submits one ordered service batch across ledgers/configuration with one header identity. An unskipped business failure discards all staged business effects; allowed explicit skip reasons retain successful skipped-order semantics. Retained same-key outcomes replay and changed content conflicts. A post-commit readiness/signing/encoding/transport failure does not prove rollback or justify a fresh key.
@@ -189,3 +239,27 @@ durable replay. Investigate the other five routes for their own state effects
 when a route-specific failure is suspected.
 
 See [the HTTP identity contract](../architecture/subsystems/api/http-api.md#bulk-identity-and-response-contract).
+
+## Admission terminal verdicts
+
+Admission refusals run before the FSM dedup gate and leave no audit entry. The
+[terminal-verdict criterion](../architecture/subsystems/admission/admission-terminal-verdicts.md)
+says which refusals may stay at admission: those that are functions of the
+request bytes, evaluated on every attempt, on an FSM path that no
+state-dependent branch can bypass. A refusal that depends on committed state, on
+node-local configuration, or on a skip prediction must be forwarded.
+Authentication and node-local refusals stay at admission only with a documented
+retained-outcome lookup or policy decision. The
+[audit table](../architecture/subsystems/admission/admission-terminal-verdicts-audit.md)
+is the baseline evidence. Keep its classes and fix directions current when a
+pre-propose rejection is added, removed or reordered.
+
+Evidence for a non-qualifying row is a keyed commit, a change to the state that
+decides the row, and a byte-identical retry through real admission and the FSM
+that returns the frozen outcome. A helper-level test of `classifyResolutionFailure`
+alone does not prove this: the skip-prediction class never reaches that function.
+For a forwarded row, also show the fresh-key outcome: an audited FSM verdict or a
+retryable refusal, never a loop on `PRELOAD_UNAVAILABLE` for a request that can
+never succeed. Error presentation remains owned by `api-boundary-contracts`;
+signing authority by `authentication-authorization-boundaries`; node-local gates
+by `runtime-health-admission-contracts`. Deduplicate findings by root cause.

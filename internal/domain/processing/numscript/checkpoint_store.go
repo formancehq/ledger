@@ -211,6 +211,29 @@ func (s *CheckpointStore) checkpoint(newKey bool) error {
 
 func (s *CheckpointStore) Checkpoints() [][]byte { return s.checkpoints }
 
+// ReadKeys returns the ledger keys of every balance and metadata lookup bound
+// so far. A metadata key the store had no value for is included: its absence
+// is an input too.
+func (s *CheckpointStore) ReadKeys(ledgerName string) (map[domain.VolumeKey]struct{}, map[domain.MetadataKey]struct{}) {
+	volumes := make(map[domain.VolumeKey]struct{})
+	metadata := make(map[domain.MetadataKey]struct{})
+
+	for record := range s.records {
+		if record.metadata {
+			metadata[domain.MetadataKey{
+				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: record.account},
+				Key:        record.key,
+			}] = struct{}{}
+
+			continue
+		}
+
+		volumes[domain.NewVolumeKey(ledgerName, record.account, record.asset, record.color)] = struct{}{}
+	}
+
+	return volumes, metadata
+}
+
 func (s *CheckpointStore) Complete() error {
 	if s.expected != nil && len(s.checkpoints) != len(s.expected) {
 		return domain.ErrStaleInputsResolution

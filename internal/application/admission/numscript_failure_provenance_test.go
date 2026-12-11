@@ -2,6 +2,7 @@ package admission
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"testing"
 
@@ -88,9 +89,9 @@ func runResolveProvenance(t *testing.T, admission *Admission, orders []*raftcmdp
 }
 
 // TestForwardOrFail_ProvenanceClassification covers the EN-1557 decision table:
-// admission classifies a dependency-resolution failure by selector mutability
-// (latest vs inline/exact) plus read-attempt provenance (did resolution consult
-// mutable balance/metadata before failing).
+// admission classifies a dependency-resolution failure by where the script
+// comes from (the request or the library) plus read-attempt provenance (did
+// resolution consult mutable balance/metadata before failing).
 func TestForwardOrFail_ProvenanceClassification(t *testing.T) {
 	t.Parallel()
 
@@ -146,40 +147,44 @@ send $amt (
 			"a read preceded the failure, but scaling is deterministic — it must NOT forward as PRELOAD_UNAVAILABLE (the loop this fix stops)")
 	})
 
-	// Contrast with the regression: a `latest` reference with the SAME no-read
-	// failure IS forwarded under a key, because a previously-saved version may
-	// hold the frozen outcome.
-	t.Run("latest reference no-read with key forwards", func(t *testing.T) {
-		t.Parallel()
+	// Contrast with the regression: a library reference with the SAME no-read
+	// failure is not refused under a key. Its content is stored state, so the
+	// key may hold an outcome frozen while the version was missing. The order
+	// is forwarded for the FSM to re-plan, never as PRELOAD_UNAVAILABLE.
+	for _, version := range []string{"1.0.0", "latest"} {
+		t.Run(version+" reference no-read with key is re-planned by the FSM", func(t *testing.T) {
+			t.Parallel()
 
-		admission, _ := createTestAdmission(t, createTestStore(t))
-		writeNumscriptRef(t, admission, testLedgerName, "txlatest", "1.0.0", missingVarScript)
-		order := referenceOrder(testLedgerName, "txlatest", "latest")
+			admission, _ := createTestAdmission(t, createTestStore(t))
+			writeNumscriptRef(t, admission, testLedgerName, "txref", "1.0.0", missingVarScript)
+			order := referenceOrder(testLedgerName, "txref", version)
 
-		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
+			err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
 
-		require.NoError(t, err, "a latest reference must be forwarded, not terminated")
-		require.True(t, order.GetTechnical().GetPreloadUnavailable(),
-			"a latest no-read failure with a key must be forwarded as PRELOAD_UNAVAILABLE")
-	})
+			require.NoError(t, err, "a keyed reference must reach the FSM dedup gate")
+			require.True(t, order.GetTechnical().GetNumscriptPlanningFailed())
+			require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+				"a failure no state read caused would loop on PRELOAD_UNAVAILABLE")
+		})
+	}
 
-	t.Run("exact reference deterministic no-read with key terminates", func(t *testing.T) {
+	t.Run("exact reference no-read without key terminates", func(t *testing.T) {
 		t.Parallel()
 
 		admission, _ := createTestAdmission(t, createTestStore(t))
 		writeNumscriptRef(t, admission, testLedgerName, "txexact", "1.0.0", missingVarScript)
 		order := referenceOrder(testLedgerName, "txexact", "1.0.0")
 
-		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
+		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, false)
 
 		var businessErr *domain.BusinessError
-		require.ErrorAs(t, err, &businessErr, "an exact immutable version is deterministic and must terminate")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.ErrorAs(t, err, &businessErr, "without a key there is no frozen outcome to replay")
+		require.Nil(t, order.GetTechnical())
 	})
 
-	// An inline/exact no-read failure is deterministic and terminates by surfacing
+	// An inline no-read failure is deterministic and terminates by surfacing
 	// the cause whether or not a key is present — the idempotency key only matters
-	// for the state-dependent and `latest` branches. This row pins that
+	// for the state-dependent and library-reference branches. This row pins that
 	// key-independence: no key still terminates on the surfaced cause (the
 	// numscript execution error, NOT the retryable ErrDependencyDiscoveryFailed).
 	t.Run("inline no-read without key terminates on surfaced cause", func(t *testing.T) {
@@ -300,6 +305,14 @@ send $x (
 		}
 	})
 
+	t.Run("panic and cancellation are never forwarded for the FSM to skip", func(t *testing.T) {
+		t.Parallel()
+
+		require.True(t, planningFailureIsTerminal(panicCause(t)))
+		require.True(t, planningFailureIsTerminal(&numscript.DependencyResolutionError{Cause: context.Canceled}))
+		require.False(t, planningFailureIsTerminal(&numscript.DependencyResolutionError{Cause: errors.New("account deleted")}))
+	})
+
 	t.Run("cancellation stays loud even with read attempted and key", func(t *testing.T) {
 		t.Parallel()
 
@@ -337,24 +350,22 @@ send $x (
 		require.False(t, order.GetTechnical().GetPreloadUnavailable())
 	})
 
-	t.Run("freezable latest ref with key forwards for replay", func(t *testing.T) {
+	t.Run("freezable failure with key is returned whatever the selector", func(t *testing.T) {
 		t.Parallel()
 
-		// A `latest` reference under an idempotency key must NOT be terminated by
-		// the freezable branch: the resolved content can differ from the version
-		// that produced a frozen outcome on the original keyed attempt, so the
-		// order must reach the FSM to replay that outcome. It falls through to the
-		// refIsLatest forward branch and is stamped PRELOAD_UNAVAILABLE instead of
-		// surfacing a terminal error.
-		cause := &numscript.DependencyResolutionError{Cause: domain.ErrEmptyTransaction, MutableReadAttempted: false}
-		order := scriptOrder(testLedgerName, "")
+		// The classifier never marks a failure no state read caused. Whether
+		// admission answers it or forwards it for the FSM to re-plan is the
+		// caller's call, which knows if the script is a library reference.
+		for _, refIsLatest := range []bool{false, true} {
+			cause := &numscript.DependencyResolutionError{Cause: domain.ErrEmptyTransaction, MutableReadAttempted: false}
+			order := scriptOrder(testLedgerName, "")
 
-		forwarded, err := admission.classifyResolutionFailure(order, cause, true, true)
+			forwarded, err := admission.classifyResolutionFailure(order, cause, refIsLatest, true)
 
-		require.NoError(t, err)
-		require.True(t, forwarded,
-			"a latest ref under a key must forward so the FSM can replay a frozen outcome, not terminate")
-		require.True(t, order.GetTechnical().GetPreloadUnavailable())
+			require.False(t, forwarded)
+			require.ErrorIs(t, err, domain.ErrEmptyTransaction)
+			require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		}
 	})
 
 	t.Run("execution failure after a mutable read", func(t *testing.T) {

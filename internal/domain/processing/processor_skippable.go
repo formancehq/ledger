@@ -20,6 +20,24 @@ func orderSkippableReasons(order *raftcmdpb.Order) []commonpb.ErrorReason {
 	return order.GetLedgerScoped().GetApply().GetSkippableReasons()
 }
 
+// skipsOnReferenceConflict reports whether the order can be skipped on its
+// transaction reference: a CreateTransaction or ExecuteNumscript that carries
+// a reference and whitelists TRANSACTION_REFERENCE_CONFLICT.
+func skipsOnReferenceConflict(order *raftcmdpb.Order) bool {
+	apply := order.GetLedgerScoped().GetApply()
+
+	var reference string
+	switch data := apply.GetData().(type) {
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+		reference = data.CreateTransaction.GetReference()
+	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		reference = data.ExecuteNumscript.GetReference()
+	}
+
+	return reference != "" &&
+		slices.Contains(apply.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
+}
+
 // matchOrderSkip checks whether the error returned by a sub-processor can be
 // converted into an OrderSkippedLog given the order's `skippable_reasons`
 // whitelist. When it matches, it returns the LogPayload to emit in place of
