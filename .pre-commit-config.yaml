@@ -15,7 +15,11 @@ repos:
     name: generate-proto
     entry: bash scripts/git-hook-tool --managed-cache bash scripts/git-hook-generate generate-proto
     language: system
-    files: ^(misc/proto/.*\.proto$|tools/protoc-gen-|scripts/fix-vtproto-capability-length\.go$)
+    files: >-
+      (?x)^(misc/proto/.*\.proto$|tools/protoc-gen-|
+      scripts/(fix-vtproto-capability-length\.go|generate-public-client\.sh|generate-client-protocol\.py)$|
+      pkg/(client|proto)/v3/proto/|pkg/client/v3/grpc/(.*\.pb|aliases|protocol)\.go$|
+      pkg/proto/v3/ledgerpb/.*(\.pb|_gen)\.go$)
     pass_filenames: false
   - id: test-dashboards
     stages: [pre-commit]

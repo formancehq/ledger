@@ -5,19 +5,20 @@ package commonpb
 
 import (
 	bytes "bytes"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 )
 
 // PersistedClusterStateReader provides read-only access to PersistedClusterState.
 // Call Mutate() to obtain a mutable clone.
 type PersistedClusterStateReader interface {
-	GetConfig() ClusterConfigReader
+	GetConfig() ledgerpb.ClusterConfigReader
 	GetCacheEpoch() uint64
 	Mutate() *PersistedClusterState
 }
 
 type persistedClusterStateReadonly PersistedClusterState
 
-func (r *persistedClusterStateReadonly) GetConfig() ClusterConfigReader {
+func (r *persistedClusterStateReadonly) GetConfig() ledgerpb.ClusterConfigReader {
 	v := (*PersistedClusterState)(r).GetConfig()
 	if v == nil {
 		return nil
@@ -89,11 +90,11 @@ type TransactionStateReader interface {
 	GetCreatedByLog() uint64
 	GetRevertedByTransaction() uint64
 	GetMetadata() TransactionState_MetadataMapReader
-	GetTimestamp() TimestampReader
-	GetPostings() PostingListReader
-	GetRevertedAt() TimestampReader
+	GetTimestamp() ledgerpb.TimestampReader
+	GetPostings() ledgerpb.PostingListReader
+	GetRevertedAt() ledgerpb.TimestampReader
 	GetRevertsTransaction() uint64
-	GetUpdatedAt() TimestampReader
+	GetUpdatedAt() ledgerpb.TimestampReader
 	Mutate() *TransactionState
 }
 
@@ -111,7 +112,7 @@ func (r *transactionStateReadonly) GetMetadata() TransactionState_MetadataMapRea
 	return transactionState_metadataMapReadonly((*TransactionState)(r).GetMetadata())
 }
 
-func (r *transactionStateReadonly) GetTimestamp() TimestampReader {
+func (r *transactionStateReadonly) GetTimestamp() ledgerpb.TimestampReader {
 	v := (*TransactionState)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -119,11 +120,11 @@ func (r *transactionStateReadonly) GetTimestamp() TimestampReader {
 	return v.AsReader()
 }
 
-func (r *transactionStateReadonly) GetPostings() PostingListReader {
-	return NewPostingListReader((*TransactionState)(r).GetPostings())
+func (r *transactionStateReadonly) GetPostings() ledgerpb.PostingListReader {
+	return ledgerpb.NewPostingListReader((*TransactionState)(r).GetPostings())
 }
 
-func (r *transactionStateReadonly) GetRevertedAt() TimestampReader {
+func (r *transactionStateReadonly) GetRevertedAt() ledgerpb.TimestampReader {
 	v := (*TransactionState)(r).GetRevertedAt()
 	if v == nil {
 		return nil
@@ -135,7 +136,7 @@ func (r *transactionStateReadonly) GetRevertsTransaction() uint64 {
 	return (*TransactionState)(r).GetRevertsTransaction()
 }
 
-func (r *transactionStateReadonly) GetUpdatedAt() TimestampReader {
+func (r *transactionStateReadonly) GetUpdatedAt() ledgerpb.TimestampReader {
 	v := (*TransactionState)(r).GetUpdatedAt()
 	if v == nil {
 		return nil
@@ -200,15 +201,15 @@ func NewTransactionStateListReader(s []*TransactionState) transactionStateListRe
 // TransactionState_MetadataMapReader provides read-only access to TransactionState.Metadata.
 type TransactionState_MetadataMapReader interface {
 	Len() int
-	Get(k string) (MetadataValueReader, bool)
-	Range(yield func(string, MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type transactionState_metadataMapReadonly map[string]*MetadataValue
+type transactionState_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m transactionState_metadataMapReadonly) Len() int { return len(m) }
 
-func (m transactionState_metadataMapReadonly) Get(k string) (MetadataValueReader, bool) {
+func (m transactionState_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -216,9 +217,9 @@ func (m transactionState_metadataMapReadonly) Get(k string) (MetadataValueReader
 	return v.AsReader(), true
 }
 
-func (m transactionState_metadataMapReadonly) Range(yield func(string, MetadataValueReader) bool) {
+func (m transactionState_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -332,13 +333,13 @@ func NewIdempotencyKeyValueListReader(s []*IdempotencyKeyValue) idempotencyKeyVa
 // IdempotencyFailureReader provides read-only access to IdempotencyFailure.
 // Call Mutate() to obtain a mutable clone.
 type IdempotencyFailureReader interface {
-	GetDetails() FailureDetailsReader
+	GetDetails() ledgerpb.FailureDetailsReader
 	Mutate() *IdempotencyFailure
 }
 
 type idempotencyFailureReadonly IdempotencyFailure
 
-func (r *idempotencyFailureReadonly) GetDetails() FailureDetailsReader {
+func (r *idempotencyFailureReadonly) GetDetails() ledgerpb.FailureDetailsReader {
 	v := (*IdempotencyFailure)(r).GetDetails()
 	if v == nil {
 		return nil

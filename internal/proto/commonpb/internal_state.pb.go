@@ -7,6 +7,7 @@
 package commonpb
 
 import (
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -24,9 +25,9 @@ const (
 // PersistedClusterState wraps ClusterConfig with internal FSM state that must
 // be persisted for deterministic restore but is not part of the config proposal.
 type PersistedClusterState struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Config        *ClusterConfig         `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
-	CacheEpoch    uint64                 `protobuf:"fixed64,2,opt,name=cache_epoch,json=cacheEpoch,proto3" json:"cache_epoch,omitempty"` // Incremented on each config-driven cache reset
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Config        *ledgerpb.ClusterConfig `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	CacheEpoch    uint64                  `protobuf:"fixed64,2,opt,name=cache_epoch,json=cacheEpoch,proto3" json:"cache_epoch,omitempty"` // Incremented on each config-driven cache reset
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -61,7 +62,7 @@ func (*PersistedClusterState) Descriptor() ([]byte, []int) {
 	return file_internal_state_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *PersistedClusterState) GetConfig() *ClusterConfig {
+func (x *PersistedClusterState) GetConfig() *ledgerpb.ClusterConfig {
 	if x != nil {
 		return x.Config
 	}
@@ -77,24 +78,24 @@ func (x *PersistedClusterState) GetCacheEpoch() uint64 {
 
 // TransactionState stores the current state of a transaction as a single value.
 type TransactionState struct {
-	state                 protoimpl.MessageState    `protogen:"open.v1"`
-	CreatedByLog          uint64                    `protobuf:"fixed64,1,opt,name=created_by_log,json=createdByLog,proto3" json:"created_by_log,omitempty"`
-	RevertedByTransaction uint64                    `protobuf:"fixed64,2,opt,name=reverted_by_transaction,json=revertedByTransaction,proto3" json:"reverted_by_transaction,omitempty"` // 0 = not reverted
-	Metadata              map[string]*MetadataValue `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	state                 protoimpl.MessageState             `protogen:"open.v1"`
+	CreatedByLog          uint64                             `protobuf:"fixed64,1,opt,name=created_by_log,json=createdByLog,proto3" json:"created_by_log,omitempty"`
+	RevertedByTransaction uint64                             `protobuf:"fixed64,2,opt,name=reverted_by_transaction,json=revertedByTransaction,proto3" json:"reverted_by_transaction,omitempty"` // 0 = not reverted
+	Metadata              map[string]*ledgerpb.MetadataValue `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Effective timestamp of the transaction (user-provided or command date at
 	// creation). Required for at_effective_date reverts to be deterministic
 	// without re-reading the original log from Pebble.
-	Timestamp *Timestamp `protobuf:"bytes,4,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	Timestamp *ledgerpb.Timestamp `protobuf:"bytes,4,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
 	// Postings captured at creation. Populated by processCreateTransaction (and
 	// the mirror equivalent) so a later revert reads them from the FSM cache
 	// without needing to scan the Pebble-backed log — invariant #3 (no Pebble
 	// reads on the hot path) and invariant #8 (business decisions belong in
 	// the audit chain, so a revert of a non-existent tx must reach the FSM
 	// apply loop rather than fail-fast at admission).
-	Postings []*Posting `protobuf:"bytes,5,rep,name=postings,proto3" json:"postings,omitempty"`
+	Postings []*ledgerpb.Posting `protobuf:"bytes,5,rep,name=postings,proto3" json:"postings,omitempty"`
 	// Effective timestamp at which this transaction was reverted (the
 	// compensating transaction's timestamp). Nil when not reverted.
-	RevertedAt *Timestamp `protobuf:"bytes,6,opt,name=reverted_at,json=revertedAt,proto3" json:"reverted_at,omitempty"`
+	RevertedAt *ledgerpb.Timestamp `protobuf:"bytes,6,opt,name=reverted_at,json=revertedAt,proto3" json:"reverted_at,omitempty"`
 	// On a compensating transaction, the id of the transaction it reverts.
 	// 0 = this transaction is not a revert.
 	RevertsTransaction uint64 `protobuf:"fixed64,7,opt,name=reverts_transaction,json=revertsTransaction,proto3" json:"reverts_transaction,omitempty"`
@@ -103,7 +104,7 @@ type TransactionState struct {
 	// reverted. Written only by
 	// orders marked with capability TransactionUpdatedAt; nil means the
 	// transaction's creation stamp is still its last update.
-	UpdatedAt     *Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	UpdatedAt     *ledgerpb.Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -152,28 +153,28 @@ func (x *TransactionState) GetRevertedByTransaction() uint64 {
 	return 0
 }
 
-func (x *TransactionState) GetMetadata() map[string]*MetadataValue {
+func (x *TransactionState) GetMetadata() map[string]*ledgerpb.MetadataValue {
 	if x != nil {
 		return x.Metadata
 	}
 	return nil
 }
 
-func (x *TransactionState) GetTimestamp() *Timestamp {
+func (x *TransactionState) GetTimestamp() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.Timestamp
 	}
 	return nil
 }
 
-func (x *TransactionState) GetPostings() []*Posting {
+func (x *TransactionState) GetPostings() []*ledgerpb.Posting {
 	if x != nil {
 		return x.Postings
 	}
 	return nil
 }
 
-func (x *TransactionState) GetRevertedAt() *Timestamp {
+func (x *TransactionState) GetRevertedAt() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.RevertedAt
 	}
@@ -187,7 +188,7 @@ func (x *TransactionState) GetRevertsTransaction() uint64 {
 	return 0
 }
 
-func (x *TransactionState) GetUpdatedAt() *Timestamp {
+func (x *TransactionState) GetUpdatedAt() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.UpdatedAt
 	}
@@ -296,8 +297,8 @@ func (x *IdempotencyKeyValue) GetExpiresAt() uint64 {
 // stored: it is re-derived from the details arm at replay time, and the checker
 // verifies this projection against the hash-chained AuditFailure.
 type IdempotencyFailure struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Details       *FailureDetails        `protobuf:"bytes,1,opt,name=details,proto3" json:"details,omitempty"` // variant determines reason, subcode, and facts
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	Details       *ledgerpb.FailureDetails `protobuf:"bytes,1,opt,name=details,proto3" json:"details,omitempty"` // variant determines reason, subcode, and facts
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -332,7 +333,7 @@ func (*IdempotencyFailure) Descriptor() ([]byte, []int) {
 	return file_internal_state_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *IdempotencyFailure) GetDetails() *FailureDetails {
+func (x *IdempotencyFailure) GetDetails() *ledgerpb.FailureDetails {
 	if x != nil {
 		return x.Details
 	}
@@ -560,11 +561,11 @@ var file_internal_state_proto_goTypes = []any{
 	(*NumscriptVersionValue)(nil),     // 5: common.NumscriptVersionValue
 	(*PersistedConfig)(nil),           // 6: common.PersistedConfig
 	nil,                               // 7: common.TransactionState.MetadataEntry
-	(*ClusterConfig)(nil),             // 8: common.ClusterConfig
-	(*Timestamp)(nil),                 // 9: common.Timestamp
-	(*Posting)(nil),                   // 10: common.Posting
-	(*FailureDetails)(nil),            // 11: common.FailureDetails
-	(*MetadataValue)(nil),             // 12: common.MetadataValue
+	(*ledgerpb.ClusterConfig)(nil),    // 8: common.ClusterConfig
+	(*ledgerpb.Timestamp)(nil),        // 9: common.Timestamp
+	(*ledgerpb.Posting)(nil),          // 10: common.Posting
+	(*ledgerpb.FailureDetails)(nil),   // 11: common.FailureDetails
+	(*ledgerpb.MetadataValue)(nil),    // 12: common.MetadataValue
 }
 var file_internal_state_proto_depIdxs = []int32{
 	8,  // 0: common.PersistedClusterState.config:type_name -> common.ClusterConfig

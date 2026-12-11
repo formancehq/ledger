@@ -580,7 +580,7 @@ generate-proto:
     rm -f internal/proto/rafttransportpb/*.pb.go internal/proto/commonpb/*.pb.go internal/proto/servicepb/*.pb.go internal/proto/raftcmdpb/*.pb.go internal/proto/snapshotpb/*.pb.go internal/proto/clusterpb/*.pb.go internal/proto/clusterbootstrappb/*.pb.go internal/proto/auditpb/*.pb.go internal/proto/signaturepb/*.pb.go internal/proto/eventspb/*.pb.go internal/proto/restorepb/*.pb.go internal/proto/proposalpb/*.pb.go || true
     mkdir -p build internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb internal/proto/proposalpb
     pids=()
-    for plugin in protoc-gen-dethash protoc-gen-reader protoc-gen-skippable protoc-gen-queryfilter-validity protoc-gen-ledger-log-category protoc-gen-ledger-json protoc-gen-rpcauth; do
+    for plugin in protoc-gen-dethash protoc-gen-reader; do
         (cd "tools/$plugin" && go build -o "../../build/$plugin" .) &
         pids+=($!)
     done
@@ -591,7 +591,14 @@ generate-proto:
     if (( build_status != 0 )); then
         exit "$build_status"
     fi
-    protoc --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
+    # Resolve public imports directly to their shared Go descriptor owner.
+    public_imports=()
+    for proto in common signature audit bucket cluster restore; do
+        for plugin in go go-grpc go-vtproto dethash reader; do
+            public_imports+=("--${plugin}_opt=M${proto}.proto=github.com/formancehq/ledger/pkg/proto/v3/ledgerpb;ledgerpb")
+        done
+    done
+    protoc "${public_imports[@]}" --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
         --go-grpc_out=. \
         --go-grpc_opt=module=github.com/formancehq/ledger/v3 \
         --go-vtproto_out=. \
@@ -606,7 +613,7 @@ generate-proto:
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.TechnicalUpdate \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.EventsSinkUpdate \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.MirrorSyncUpdate \
-        --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/auditpb.AuditEntry \
+        --go-vtproto_opt=pool=github.com/formancehq/ledger/pkg/proto/v3/ledgerpb.AuditEntry \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/proposalpb.AppliedProposal \
         --plugin=protoc-gen-dethash=build/protoc-gen-dethash \
         --dethash_out=. \
@@ -614,22 +621,225 @@ generate-proto:
         --plugin=protoc-gen-reader=build/protoc-gen-reader \
         --reader_out=. \
         --reader_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-skippable=build/protoc-gen-skippable \
-        --skippable_out=. \
-        --skippable_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-queryfilter-validity=build/protoc-gen-queryfilter-validity \
-        --queryfilter-validity_out=. \
-        --queryfilter-validity_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-ledger-log-category=build/protoc-gen-ledger-log-category \
-        --ledger-log-category_out=. \
-        --ledger-log-category_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-ledger-json=build/protoc-gen-ledger-json \
-        --ledger-json_out=. \
-        --ledger-json_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-rpcauth=build/protoc-gen-rpcauth \
-        --rpcauth_out=. \
-        --rpcauth_opt=module=github.com/formancehq/ledger/v3 \
         -I misc/proto \
         misc/proto/raft_transport.proto \
-        misc/proto/common.proto \
-        misc/proto/account_incarnation.proto \
+        misc/proto/internal_state.proto \
+        misc/proto/cluster_bootstrap.proto \
+        misc/proto/raft_cmd.proto \
+        misc/proto/snapshot.proto \
+        misc/proto/events.proto \
+        misc/proto/proposal.proto
+    go run ./scripts/fix-vtproto-capability-length.go -- internal/proto/raftcmdpb/raft_cmd_vtproto.pb.go
+
+# Generate the public protobuf projection from the canonical server schemas.
+generate-public-proto:
+    @bash scripts/generate-public-client.sh --proto-only
+
+# Generate the standalone public gRPC client without touching server protobufs
+generate-public-client:
+    @bash scripts/generate-public-client.sh
+
+test-rpcauth-generator:
+    go -C tools/protoc-gen-rpcauth test ./...
+
+test-reader-generator:
+    go -C tools/protoc-gen-reader test -race ./...
+
+# Initial-layout conventions for new protobuf types via the buf check plugin
+# in tools/buf-plugin-ledger; existing types retain their published numbers.
+lint-proto:
+    go -C scripts run ./lintproto
+
+test-buf-plugin:
+    go -C tools/buf-plugin-ledger test -race ./...
+
+# --- Operator (Kubernetes) ---
+
+# controller-gen binary for CRD/RBAC generation
+controller-gen := "go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.21.0"
+
+# Generate operator CRDs, RBAC, and sync Helm chart
+operator-generate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "==> controller-gen (operator)"
+    cd misc/operator
+    {{controller-gen}} object:headerFile="" paths=./api/... \
+        crd output:crd:dir=config/crd/bases \
+        rbac:roleName=ledger-operator output:rbac:dir=config/rbac paths=./...
+    go run ./scripts/generate-json-schemas
+    ./scripts/sync-chart-rbac.sh
+    cp config/crd/bases/*.yaml helm/crds/templates/
+
+# Build the operator binary
+operator-build:
+    cd misc/operator && go build -o build/operator ./cmd/operator
+
+# Build the kubectl-ledger plugin
+operator-build-plugin:
+    cd misc/operator && go build -o build/kubectl-ledger ./cmd/kubectl-ledger
+
+# Install the kubectl-ledger plugin into $GOPATH/bin
+operator-install-plugin:
+    cd misc/operator && go build -o $(go env GOPATH)/bin/kubectl-ledger ./cmd/kubectl-ledger
+
+# Run operator unit tests
+operator-test:
+    env -u GOROOT python3 scripts/go-test-results.py capture operator-unit go -C misc/operator test ./...
+
+# Run operator admission, trace-sampling, and backup recovery regressions in the operator-tests Nix shell.
+operator-test-admission:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset GOROOT
+    KUBEBUILDER_ASSETS=$(setup-envtest use 1.32.x -p path)
+    export KUBEBUILDER_ASSETS
+    python3 scripts/go-test-results.py capture operator-admission go -C misc/operator test -race -tags integration ./internal/controller -run '^(TestLedgerAdmission|TestClusterPolicyRevisionAdmission|TestTraceSampling|TestExtraEnv|TestBackupRunAdmission|TestBackupRunParentSelectorIntegration$|TestBackupRunCommittedCreateLostResponseIntegration$|TestBackupRunManualAssociationIntegration$)' -count=1 -timeout 3m
+
+# Run all operator API-server integration regressions in the operator-tests Nix shell.
+operator-test-integration:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset GOROOT
+    KUBEBUILDER_ASSETS=$(setup-envtest use 1.32.x -p path)
+    export KUBEBUILDER_ASSETS
+    python3 scripts/go-test-results.py capture operator-integration go -C misc/operator test -race -tags integration ./... -count=1 -parallel 4 -timeout 20m
+
+# Run operator pre-commit checks (generate + tidy + build)
+operator-pre-commit: operator-generate
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd misc/operator
+    echo "==> operator: go mod tidy"
+    go mod tidy
+    echo "==> operator: go build"
+    go build ./...
+
+# Package and publish operator Helm charts to GHCR. Args are positional: version then suffix.
+operator-helm-publish version='' suffix='':
+    cd misc/operator && just helm-publish '{{ version }}' '{{ suffix }}'
+
+# Build and push multi-arch Docker image
+docker-build *ARGS:
+    docker buildx build -t '{{ image_repository }}' --platform linux/amd64,linux/arm64 --push --build-arg BUILD_TAGS=kafka,nats,clickhouse,s3,azure,pyroscope {{ARGS}} .
+
+# Build and push the PR docker image with GoReleaser under an explicit
+# `<repository>:pr-<num>-<sha7>[-run-<id>-<attempt>]` tag. With DEV_VERSION set
+# (RFC-0013 development version of the same commit, without the leading v), the
+# image is also tagged `v<DEV_VERSION>` and binaries report that version. It never
+# touches `:latest`, `:nightly`, a release tag, a GitHub release or the Helm
+# charts. Needs GORELEASER_KEY and a Docker login to the registry. Used by the
+# `Build-PR-Image` workflow job.
+#
+# Pass true to also publish the operator under the commit-scoped PR tag.
+# The perf workflow omits it because it only needs Ledger.
+[positional-arguments]
+docker-build-pr image with_operator='false': (_assert-pr-image image)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image="$1"
+    with_operator="$2"
+    export IMAGE_REPOSITORY="${image%:*}"
+    export PR_IMAGE_TAG="${image##*:}"
+    unset PR_OPERATOR_TAG
+    case "$with_operator" in
+        true) export PR_OPERATOR_TAG="${PR_IMAGE_TAG%-run-*}" ;;
+        false) ;;
+        *) echo 'error: with_operator must be true or false' >&2; exit 1 ;;
+    esac
+    # A development version always ends in .dev.<N>.g<sha>, so it can never be a
+    # release tag, and its commit must be the one in the PR tag.
+    if [[ -n "${DEV_VERSION:-}" ]]; then
+        sha7="${PR_IMAGE_TAG#pr-*-}"
+        sha7="${sha7:0:7}"
+        if ! [[ "$DEV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-([0-9A-Za-z-]+\.)*dev\.[0-9]+\.g[0-9a-f]{7,}$ ]] ||
+            [[ "${DEV_VERSION##*.g}" != "$sha7"* ]]; then
+            echo "error: DEV_VERSION '$DEV_VERSION' is not a development version of commit $sha7" >&2
+            exit 1
+        fi
+    fi
+    export IMAGE_PROVENANCE=mode=min
+    # GITHUB_TOKEN is removed on purpose: a PR build must never reach the GitHub
+    # releases API, even if a release step were enabled by mistake.
+    env -u GITHUB_TOKEN -u GH_TOKEN \
+        goreleaser release --nightly --clean --skip=archive
+
+# Accept PR image tags with an optional build-attempt suffix, so a
+# PR build cannot move `latest`, `nightly` or a release tag.
+[private]
+[positional-arguments]
+_assert-pr-image image:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image="$1"
+    last="${image##*/}"
+    tag="${last#*:}"
+    if [[ "$last" != *:* ]] || ! [[ "$tag" =~ ^pr-[0-9]+-[0-9a-f]{7}(-run-[1-9][0-9]*-[1-9][0-9]*)?$ ]]; then
+        echo "error: '$image' is not <repository>:pr-<num>-<sha7>[-run-<id>-<attempt>]" >&2
+        exit 1
+    fi
+
+# Docker builds are handled via Pulumi
+
+k8s-install:
+    cd misc/devenv && pulumi up
+
+k8s-destroy:
+    cd misc/devenv && pulumi destroy
+
+k8s-watch:
+    watch -n 1 kubectl get pods -l app.kubernetes.io/name=ledger-exp
+
+k8s-logs:
+    kubectl logs -f statefulset/ledger-exp
+
+k8s-describe-ss:
+    kubectl describe statefulset/ledger-exp
+
+k8s-describe-pod:
+    kubectl describe pods/ledger-exp-0
+
+k8s-rollout-restart:
+    kubectl rollout restart statefulsets/ledger-exp
+    kubectl rollout status statefulset/ledger-exp
+
+# Regenerate the real TypeScript SDK and exercise it against Ledger HTTP handlers.
+# Requires Speakeasy authentication; separate from default CI validation.
+# Run inside the sdk shell: nix develop .#sdk --command just test-sdk-bigint
+test-sdk-bigint:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for tool in speakeasy node npm; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "$tool not found: run inside the sdk shell (nix develop .#sdk)" >&2
+            exit 1
+        fi
+    done
+    sdk_dir="{{justfile_directory()}}/build/sdk-bigint"
+    rm -rf "$sdk_dir"
+    mkdir -p "$sdk_dir"
+    speakeasy generate sdk --schema openapi.yml --out "$sdk_dir" --lang typescript --auto-yes
+    cp tests/sdk/package.json tests/sdk/package-lock.json "$sdk_dir/"
+    cp tests/sdk/bigint.ts "$sdk_dir/src/ledger-bigint-test.ts"
+    npm --prefix "$sdk_dir" ci --ignore-scripts --no-audit --no-fund
+    (cd "$sdk_dir" && node node_modules/typescript/bin/tsc)
+    LEDGER_SDK_TEST="$sdk_dir/esm/ledger-bigint-test.js" go test -tags sdk ./internal/adapter/http -run ^TestBigintOperations$ -count=1 -timeout=2m
+
+# Summarize test outcomes from attempt-specific GitHub Actions artifacts.
+go-test-flakes directory attempt:
+    python3 scripts/go-test-results.py report "{{directory}}" "{{attempt}}"
+
+# Run the Antithesis oracle, numscriptgen, and harness unit tests.
+test-antithesis-unit:
+    python3 scripts/go-test-results.py capture antithesis-unit go test -race -tags antithesis ./tests/oracle/... ./tests/numscriptgen/... ./tests/antithesis
+
+# Run the repository scripts module tests with race detection.
+test-scripts:
+    python3 scripts/go-test-results.py capture scripts go -C scripts test -race ./... -timeout 10m
+
+# Run the instrumented workload tests with the CI test outcome recorder.
+test-antithesis-workload:
+    python3 scripts/go-test-results.py capture workload go -C tests/antithesis/workload test -race -tags enable_antithesis_sdk ./...
+
+test-go-test-results:
+    python3 scripts/test_go_test_results.py

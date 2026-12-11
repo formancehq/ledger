@@ -33,13 +33,10 @@ registered only once. The standalone `pkg/client/v3` module aliases the shared
 types and adds the public gRPC client surface; it does not generate a second
 descriptor copy.
 
-Run `just generate-public-client` after changing a schema in `misc/proto/`.
-This regenerates the public projection and the Go client. The generated client
-is checked for drift by the existing CI dirty check.
-Backend-only schemas remain under `misc/proto/` and are generated exclusively
-by `just generate-proto`. Server-only generators and helpers remain private;
-the shared module contains only generators and helpers that are deliberately
-part of the public contract.
+Run `just generate-proto generate-public-client` after changing a schema in
+`misc/proto/`. The Git commit hook and CI dirty check run both generators.
+Generated private bindings import public types directly from the shared
+module. Server-only generators and helpers remain private.
 
 The release workflow publishes nested Go-module tags in a second phase. A root
 `vX.Y.Z` tag first builds the server release and opens an automated PR that
@@ -56,3 +53,7 @@ job for the same merged PR. It checks both existing tags against the original
 merge commit before publishing a missing tag. Rerunning the server release
 keeps that merge commit as the publication target, including after its branches
 have been deleted.
+
+If preparing the publication PR fails, rerun the `PreparePublicModules` job.
+It depends on a successful server release and can be retried without rebuilding
+or re-uploading the server release assets.

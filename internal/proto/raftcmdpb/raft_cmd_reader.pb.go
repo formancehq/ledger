@@ -5,8 +5,8 @@ package raftcmdpb
 
 import (
 	bytes "bytes"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	signaturepb "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	slices "slices"
 )
 
@@ -639,13 +639,13 @@ func NewSystemScopedOrderListReader(s []*SystemScopedOrder) systemScopedOrderLis
 // CreatePreparedQueryOrderReader provides read-only access to CreatePreparedQueryOrder.
 // Call Mutate() to obtain a mutable clone.
 type CreatePreparedQueryOrderReader interface {
-	GetQuery() commonpb.PreparedQueryReader
+	GetQuery() ledgerpb.PreparedQueryReader
 	Mutate() *CreatePreparedQueryOrder
 }
 
 type createPreparedQueryOrderReadonly CreatePreparedQueryOrder
 
-func (r *createPreparedQueryOrderReadonly) GetQuery() commonpb.PreparedQueryReader {
+func (r *createPreparedQueryOrderReadonly) GetQuery() ledgerpb.PreparedQueryReader {
 	v := (*CreatePreparedQueryOrder)(r).GetQuery()
 	if v == nil {
 		return nil
@@ -711,8 +711,8 @@ func NewCreatePreparedQueryOrderListReader(s []*CreatePreparedQueryOrder) create
 // Call Mutate() to obtain a mutable clone.
 type UpdatePreparedQueryOrderReader interface {
 	GetName() string
-	GetFilter() commonpb.QueryFilterReader
-	GetTarget() commonpb.QueryTarget
+	GetFilter() ledgerpb.QueryFilterReader
+	GetTarget() ledgerpb.QueryTarget
 	Mutate() *UpdatePreparedQueryOrder
 }
 
@@ -722,7 +722,7 @@ func (r *updatePreparedQueryOrderReadonly) GetName() string {
 	return (*UpdatePreparedQueryOrder)(r).GetName()
 }
 
-func (r *updatePreparedQueryOrderReadonly) GetFilter() commonpb.QueryFilterReader {
+func (r *updatePreparedQueryOrderReadonly) GetFilter() ledgerpb.QueryFilterReader {
 	v := (*UpdatePreparedQueryOrder)(r).GetFilter()
 	if v == nil {
 		return nil
@@ -730,7 +730,7 @@ func (r *updatePreparedQueryOrderReadonly) GetFilter() commonpb.QueryFilterReade
 	return v.AsReader()
 }
 
-func (r *updatePreparedQueryOrderReadonly) GetTarget() commonpb.QueryTarget {
+func (r *updatePreparedQueryOrderReadonly) GetTarget() ledgerpb.QueryTarget {
 	return (*UpdatePreparedQueryOrder)(r).GetTarget()
 }
 
@@ -858,13 +858,13 @@ func NewDeletePreparedQueryOrderListReader(s []*DeletePreparedQueryOrder) delete
 // AddEventsSinkOrderReader provides read-only access to AddEventsSinkOrder.
 // Call Mutate() to obtain a mutable clone.
 type AddEventsSinkOrderReader interface {
-	GetConfig() commonpb.SinkConfigReader
+	GetConfig() ledgerpb.SinkConfigReader
 	Mutate() *AddEventsSinkOrder
 }
 
 type addEventsSinkOrderReadonly AddEventsSinkOrder
 
-func (r *addEventsSinkOrderReadonly) GetConfig() commonpb.SinkConfigReader {
+func (r *addEventsSinkOrderReadonly) GetConfig() ledgerpb.SinkConfigReader {
 	v := (*AddEventsSinkOrder)(r).GetConfig()
 	if v == nil {
 		return nil
@@ -1004,7 +1004,7 @@ type RegisterSigningKeyOrderReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
 	GetParentKeyId() string
-	GetAlgorithm() signaturepb.Algorithm
+	GetAlgorithm() ledgerpb.Algorithm
 	Mutate() *RegisterSigningKeyOrder
 }
 
@@ -1022,7 +1022,7 @@ func (r *registerSigningKeyOrderReadonly) GetParentKeyId() string {
 	return (*RegisterSigningKeyOrder)(r).GetParentKeyId()
 }
 
-func (r *registerSigningKeyOrderReadonly) GetAlgorithm() signaturepb.Algorithm {
+func (r *registerSigningKeyOrderReadonly) GetAlgorithm() ledgerpb.Algorithm {
 	return (*RegisterSigningKeyOrder)(r).GetAlgorithm()
 }
 
@@ -1289,13 +1289,13 @@ func NewSetMaintenanceModeOrderListReader(s []*SetMaintenanceModeOrder) setMaint
 // SetClusterPolicyOrderReader provides read-only access to SetClusterPolicyOrder.
 // Call Mutate() to obtain a mutable clone.
 type SetClusterPolicyOrderReader interface {
-	GetPolicy() commonpb.ClusterPolicyReader
+	GetPolicy() ledgerpb.ClusterPolicyReader
 	Mutate() *SetClusterPolicyOrder
 }
 
 type setClusterPolicyOrderReadonly SetClusterPolicyOrder
 
-func (r *setClusterPolicyOrderReadonly) GetPolicy() commonpb.ClusterPolicyReader {
+func (r *setClusterPolicyOrderReadonly) GetPolicy() ledgerpb.ClusterPolicyReader {
 	v := (*SetClusterPolicyOrder)(r).GetPolicy()
 	if v == nil {
 		return nil
@@ -1573,7 +1573,7 @@ func NewDeleteQueryCheckpointOrderListReader(s []*DeleteQueryCheckpointOrder) de
 type QueryCheckpointStateReader interface {
 	GetCheckpointId() uint64
 	GetMaxSequence() uint64
-	GetCreatedAt() commonpb.TimestampReader
+	GetCreatedAt() ledgerpb.TimestampReader
 	GetAppliedIndex() uint64
 	GetRestoredFromBackup() bool
 	Mutate() *QueryCheckpointState
@@ -1589,7 +1589,7 @@ func (r *queryCheckpointStateReadonly) GetMaxSequence() uint64 {
 	return (*QueryCheckpointState)(r).GetMaxSequence()
 }
 
-func (r *queryCheckpointStateReadonly) GetCreatedAt() commonpb.TimestampReader {
+func (r *queryCheckpointStateReadonly) GetCreatedAt() ledgerpb.TimestampReader {
 	v := (*QueryCheckpointState)(r).GetCreatedAt()
 	if v == nil {
 		return nil
@@ -1791,26 +1791,26 @@ func NewDeleteQueryCheckpointScheduleOrderListReader(s []*DeleteQueryCheckpointS
 // CreateLedgerOrderReader provides read-only access to CreateLedgerOrder.
 // Call Mutate() to obtain a mutable clone.
 type CreateLedgerOrderReader interface {
-	GetInitialSchema() commonpb.SetMetadataFieldTypeCommandListReader
-	GetMode() commonpb.LedgerMode
-	GetMirrorSource() commonpb.MirrorSourceConfigReader
+	GetInitialSchema() ledgerpb.SetMetadataFieldTypeCommandListReader
+	GetMode() ledgerpb.LedgerMode
+	GetMirrorSource() ledgerpb.MirrorSourceConfigReader
 	GetAccountTypes() CreateLedgerOrder_AccountTypesMapReader
-	GetDefaultEnforcementMode() commonpb.ChartEnforcementMode
+	GetDefaultEnforcementMode() ledgerpb.ChartEnforcementMode
 	GetMetadata() CreateLedgerOrder_MetadataMapReader
 	Mutate() *CreateLedgerOrder
 }
 
 type createLedgerOrderReadonly CreateLedgerOrder
 
-func (r *createLedgerOrderReadonly) GetInitialSchema() commonpb.SetMetadataFieldTypeCommandListReader {
-	return commonpb.NewSetMetadataFieldTypeCommandListReader((*CreateLedgerOrder)(r).GetInitialSchema())
+func (r *createLedgerOrderReadonly) GetInitialSchema() ledgerpb.SetMetadataFieldTypeCommandListReader {
+	return ledgerpb.NewSetMetadataFieldTypeCommandListReader((*CreateLedgerOrder)(r).GetInitialSchema())
 }
 
-func (r *createLedgerOrderReadonly) GetMode() commonpb.LedgerMode {
+func (r *createLedgerOrderReadonly) GetMode() ledgerpb.LedgerMode {
 	return (*CreateLedgerOrder)(r).GetMode()
 }
 
-func (r *createLedgerOrderReadonly) GetMirrorSource() commonpb.MirrorSourceConfigReader {
+func (r *createLedgerOrderReadonly) GetMirrorSource() ledgerpb.MirrorSourceConfigReader {
 	v := (*CreateLedgerOrder)(r).GetMirrorSource()
 	if v == nil {
 		return nil
@@ -1822,7 +1822,7 @@ func (r *createLedgerOrderReadonly) GetAccountTypes() CreateLedgerOrder_AccountT
 	return createLedgerOrder_accountTypesMapReadonly((*CreateLedgerOrder)(r).GetAccountTypes())
 }
 
-func (r *createLedgerOrderReadonly) GetDefaultEnforcementMode() commonpb.ChartEnforcementMode {
+func (r *createLedgerOrderReadonly) GetDefaultEnforcementMode() ledgerpb.ChartEnforcementMode {
 	return (*CreateLedgerOrder)(r).GetDefaultEnforcementMode()
 }
 
@@ -1887,15 +1887,15 @@ func NewCreateLedgerOrderListReader(s []*CreateLedgerOrder) createLedgerOrderLis
 // CreateLedgerOrder_AccountTypesMapReader provides read-only access to CreateLedgerOrder.AccountTypes.
 type CreateLedgerOrder_AccountTypesMapReader interface {
 	Len() int
-	Get(k string) (commonpb.AccountTypeReader, bool)
-	Range(yield func(string, commonpb.AccountTypeReader) bool)
+	Get(k string) (ledgerpb.AccountTypeReader, bool)
+	Range(yield func(string, ledgerpb.AccountTypeReader) bool)
 }
 
-type createLedgerOrder_accountTypesMapReadonly map[string]*commonpb.AccountType
+type createLedgerOrder_accountTypesMapReadonly map[string]*ledgerpb.AccountType
 
 func (m createLedgerOrder_accountTypesMapReadonly) Len() int { return len(m) }
 
-func (m createLedgerOrder_accountTypesMapReadonly) Get(k string) (commonpb.AccountTypeReader, bool) {
+func (m createLedgerOrder_accountTypesMapReadonly) Get(k string) (ledgerpb.AccountTypeReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -1903,9 +1903,9 @@ func (m createLedgerOrder_accountTypesMapReadonly) Get(k string) (commonpb.Accou
 	return v.AsReader(), true
 }
 
-func (m createLedgerOrder_accountTypesMapReadonly) Range(yield func(string, commonpb.AccountTypeReader) bool) {
+func (m createLedgerOrder_accountTypesMapReadonly) Range(yield func(string, ledgerpb.AccountTypeReader) bool) {
 	for k, v := range m {
-		var r commonpb.AccountTypeReader
+		var r ledgerpb.AccountTypeReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -1918,15 +1918,15 @@ func (m createLedgerOrder_accountTypesMapReadonly) Range(yield func(string, comm
 // CreateLedgerOrder_MetadataMapReader provides read-only access to CreateLedgerOrder.Metadata.
 type CreateLedgerOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type createLedgerOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type createLedgerOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m createLedgerOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m createLedgerOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m createLedgerOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -1934,9 +1934,9 @@ func (m createLedgerOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataV
 	return v.AsReader(), true
 }
 
-func (m createLedgerOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m createLedgerOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2021,7 +2021,7 @@ func NewMirrorIngestOrderListReader(s []*MirrorIngestOrder) mirrorIngestOrderLis
 // Call Mutate() to obtain a mutable clone.
 type MirrorLogEntryReader interface {
 	GetV2LogId() uint64
-	GetDate() commonpb.TimestampReader
+	GetDate() ledgerpb.TimestampReader
 	GetCreatedTransaction() MirrorCreatedTransactionReader
 	GetSavedMetadata() MirrorSavedMetadataReader
 	GetRevertedTransaction() MirrorRevertedTransactionReader
@@ -2037,7 +2037,7 @@ func (r *mirrorLogEntryReadonly) GetV2LogId() uint64 {
 	return (*MirrorLogEntry)(r).GetV2LogId()
 }
 
-func (r *mirrorLogEntryReadonly) GetDate() commonpb.TimestampReader {
+func (r *mirrorLogEntryReadonly) GetDate() ledgerpb.TimestampReader {
 	v := (*MirrorLogEntry)(r).GetDate()
 	if v == nil {
 		return nil
@@ -2239,9 +2239,9 @@ func NewMirrorFillGapListReader(s []*MirrorFillGap) mirrorFillGapListReadonly {
 // Call Mutate() to obtain a mutable clone.
 type MirrorCreatedTransactionReader interface {
 	GetTransactionId() uint64
-	GetPostings() commonpb.PostingListReader
+	GetPostings() ledgerpb.PostingListReader
 	GetMetadata() MirrorCreatedTransaction_MetadataMapReader
-	GetTimestamp() commonpb.TimestampReader
+	GetTimestamp() ledgerpb.TimestampReader
 	GetReference() string
 	GetAccountMetadata() MirrorCreatedTransaction_AccountMetadataMapReader
 	Mutate() *MirrorCreatedTransaction
@@ -2253,15 +2253,15 @@ func (r *mirrorCreatedTransactionReadonly) GetTransactionId() uint64 {
 	return (*MirrorCreatedTransaction)(r).GetTransactionId()
 }
 
-func (r *mirrorCreatedTransactionReadonly) GetPostings() commonpb.PostingListReader {
-	return commonpb.NewPostingListReader((*MirrorCreatedTransaction)(r).GetPostings())
+func (r *mirrorCreatedTransactionReadonly) GetPostings() ledgerpb.PostingListReader {
+	return ledgerpb.NewPostingListReader((*MirrorCreatedTransaction)(r).GetPostings())
 }
 
 func (r *mirrorCreatedTransactionReadonly) GetMetadata() MirrorCreatedTransaction_MetadataMapReader {
 	return mirrorCreatedTransaction_metadataMapReadonly((*MirrorCreatedTransaction)(r).GetMetadata())
 }
 
-func (r *mirrorCreatedTransactionReadonly) GetTimestamp() commonpb.TimestampReader {
+func (r *mirrorCreatedTransactionReadonly) GetTimestamp() ledgerpb.TimestampReader {
 	v := (*MirrorCreatedTransaction)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -2334,15 +2334,15 @@ func NewMirrorCreatedTransactionListReader(s []*MirrorCreatedTransaction) mirror
 // MirrorCreatedTransaction_MetadataMapReader provides read-only access to MirrorCreatedTransaction.Metadata.
 type MirrorCreatedTransaction_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type mirrorCreatedTransaction_metadataMapReadonly map[string]*commonpb.MetadataValue
+type mirrorCreatedTransaction_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m mirrorCreatedTransaction_metadataMapReadonly) Len() int { return len(m) }
 
-func (m mirrorCreatedTransaction_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m mirrorCreatedTransaction_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2350,9 +2350,9 @@ func (m mirrorCreatedTransaction_metadataMapReadonly) Get(k string) (commonpb.Me
 	return v.AsReader(), true
 }
 
-func (m mirrorCreatedTransaction_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m mirrorCreatedTransaction_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2365,15 +2365,15 @@ func (m mirrorCreatedTransaction_metadataMapReadonly) Range(yield func(string, c
 // MirrorCreatedTransaction_AccountMetadataMapReader provides read-only access to MirrorCreatedTransaction.AccountMetadata.
 type MirrorCreatedTransaction_AccountMetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataMapReader, bool)
-	Range(yield func(string, commonpb.MetadataMapReader) bool)
+	Get(k string) (ledgerpb.MetadataMapReader, bool)
+	Range(yield func(string, ledgerpb.MetadataMapReader) bool)
 }
 
-type mirrorCreatedTransaction_accountMetadataMapReadonly map[string]*commonpb.MetadataMap
+type mirrorCreatedTransaction_accountMetadataMapReadonly map[string]*ledgerpb.MetadataMap
 
 func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Len() int { return len(m) }
 
-func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Get(k string) (commonpb.MetadataMapReader, bool) {
+func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Get(k string) (ledgerpb.MetadataMapReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2381,9 +2381,9 @@ func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Get(k string) (comm
 	return v.AsReader(), true
 }
 
-func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Range(yield func(string, commonpb.MetadataMapReader) bool) {
+func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Range(yield func(string, ledgerpb.MetadataMapReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataMapReader
+		var r ledgerpb.MetadataMapReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2396,14 +2396,14 @@ func (m mirrorCreatedTransaction_accountMetadataMapReadonly) Range(yield func(st
 // MirrorSavedMetadataReader provides read-only access to MirrorSavedMetadata.
 // Call Mutate() to obtain a mutable clone.
 type MirrorSavedMetadataReader interface {
-	GetTarget() commonpb.TargetReader
+	GetTarget() ledgerpb.TargetReader
 	GetMetadata() MirrorSavedMetadata_MetadataMapReader
 	Mutate() *MirrorSavedMetadata
 }
 
 type mirrorSavedMetadataReadonly MirrorSavedMetadata
 
-func (r *mirrorSavedMetadataReadonly) GetTarget() commonpb.TargetReader {
+func (r *mirrorSavedMetadataReadonly) GetTarget() ledgerpb.TargetReader {
 	v := (*MirrorSavedMetadata)(r).GetTarget()
 	if v == nil {
 		return nil
@@ -2472,15 +2472,15 @@ func NewMirrorSavedMetadataListReader(s []*MirrorSavedMetadata) mirrorSavedMetad
 // MirrorSavedMetadata_MetadataMapReader provides read-only access to MirrorSavedMetadata.Metadata.
 type MirrorSavedMetadata_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type mirrorSavedMetadata_metadataMapReadonly map[string]*commonpb.MetadataValue
+type mirrorSavedMetadata_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m mirrorSavedMetadata_metadataMapReadonly) Len() int { return len(m) }
 
-func (m mirrorSavedMetadata_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m mirrorSavedMetadata_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2488,9 +2488,9 @@ func (m mirrorSavedMetadata_metadataMapReadonly) Get(k string) (commonpb.Metadat
 	return v.AsReader(), true
 }
 
-func (m mirrorSavedMetadata_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m mirrorSavedMetadata_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2505,9 +2505,9 @@ func (m mirrorSavedMetadata_metadataMapReadonly) Range(yield func(string, common
 type MirrorRevertedTransactionReader interface {
 	GetRevertedTransactionId() uint64
 	GetNewTransactionId() uint64
-	GetReversePostings() commonpb.PostingListReader
+	GetReversePostings() ledgerpb.PostingListReader
 	GetMetadata() MirrorRevertedTransaction_MetadataMapReader
-	GetTimestamp() commonpb.TimestampReader
+	GetTimestamp() ledgerpb.TimestampReader
 	Mutate() *MirrorRevertedTransaction
 }
 
@@ -2521,15 +2521,15 @@ func (r *mirrorRevertedTransactionReadonly) GetNewTransactionId() uint64 {
 	return (*MirrorRevertedTransaction)(r).GetNewTransactionId()
 }
 
-func (r *mirrorRevertedTransactionReadonly) GetReversePostings() commonpb.PostingListReader {
-	return commonpb.NewPostingListReader((*MirrorRevertedTransaction)(r).GetReversePostings())
+func (r *mirrorRevertedTransactionReadonly) GetReversePostings() ledgerpb.PostingListReader {
+	return ledgerpb.NewPostingListReader((*MirrorRevertedTransaction)(r).GetReversePostings())
 }
 
 func (r *mirrorRevertedTransactionReadonly) GetMetadata() MirrorRevertedTransaction_MetadataMapReader {
 	return mirrorRevertedTransaction_metadataMapReadonly((*MirrorRevertedTransaction)(r).GetMetadata())
 }
 
-func (r *mirrorRevertedTransactionReadonly) GetTimestamp() commonpb.TimestampReader {
+func (r *mirrorRevertedTransactionReadonly) GetTimestamp() ledgerpb.TimestampReader {
 	v := (*MirrorRevertedTransaction)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -2594,15 +2594,15 @@ func NewMirrorRevertedTransactionListReader(s []*MirrorRevertedTransaction) mirr
 // MirrorRevertedTransaction_MetadataMapReader provides read-only access to MirrorRevertedTransaction.Metadata.
 type MirrorRevertedTransaction_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type mirrorRevertedTransaction_metadataMapReadonly map[string]*commonpb.MetadataValue
+type mirrorRevertedTransaction_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m mirrorRevertedTransaction_metadataMapReadonly) Len() int { return len(m) }
 
-func (m mirrorRevertedTransaction_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m mirrorRevertedTransaction_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -2610,9 +2610,9 @@ func (m mirrorRevertedTransaction_metadataMapReadonly) Get(k string) (commonpb.M
 	return v.AsReader(), true
 }
 
-func (m mirrorRevertedTransaction_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m mirrorRevertedTransaction_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -2625,14 +2625,14 @@ func (m mirrorRevertedTransaction_metadataMapReadonly) Range(yield func(string, 
 // MirrorDeletedMetadataReader provides read-only access to MirrorDeletedMetadata.
 // Call Mutate() to obtain a mutable clone.
 type MirrorDeletedMetadataReader interface {
-	GetTarget() commonpb.TargetReader
+	GetTarget() ledgerpb.TargetReader
 	GetKey() string
 	Mutate() *MirrorDeletedMetadata
 }
 
 type mirrorDeletedMetadataReadonly MirrorDeletedMetadata
 
-func (r *mirrorDeletedMetadataReadonly) GetTarget() commonpb.TargetReader {
+func (r *mirrorDeletedMetadataReadonly) GetTarget() ledgerpb.TargetReader {
 	v := (*MirrorDeletedMetadata)(r).GetTarget()
 	if v == nil {
 		return nil
@@ -2837,7 +2837,7 @@ type LedgerApplyOrderReader interface {
 	GetRemoveAccountType() RemoveAccountTypeOrderReader
 	GetUpdateDefaultEnforcementMode() UpdateDefaultEnforcementModeOrderReader
 	GetExecuteNumscript() ExecuteNumscriptOrderReader
-	GetSkippableReasons() []commonpb.ErrorReason
+	GetSkippableReasons() []ledgerpb.ErrorReason
 	WhichData() LedgerApplyOrder_DataReaderCase
 	Mutate() *LedgerApplyOrder
 }
@@ -2940,7 +2940,7 @@ func (r *ledgerApplyOrderReadonly) GetExecuteNumscript() ExecuteNumscriptOrderRe
 	return v.ExecuteNumscript.AsReader()
 }
 
-func (r *ledgerApplyOrderReadonly) GetSkippableReasons() []commonpb.ErrorReason {
+func (r *ledgerApplyOrderReadonly) GetSkippableReasons() []ledgerpb.ErrorReason {
 	return slices.Clone((*LedgerApplyOrder)(r).GetSkippableReasons())
 }
 
@@ -3051,13 +3051,13 @@ func NewLedgerApplyOrderListReader(s []*LedgerApplyOrder) ledgerApplyOrderListRe
 // CreateIndexOrderReader provides read-only access to CreateIndexOrder.
 // Call Mutate() to obtain a mutable clone.
 type CreateIndexOrderReader interface {
-	GetId() commonpb.IndexIDReader
+	GetId() ledgerpb.IndexIDReader
 	Mutate() *CreateIndexOrder
 }
 
 type createIndexOrderReadonly CreateIndexOrder
 
-func (r *createIndexOrderReadonly) GetId() commonpb.IndexIDReader {
+func (r *createIndexOrderReadonly) GetId() ledgerpb.IndexIDReader {
 	v := (*CreateIndexOrder)(r).GetId()
 	if v == nil {
 		return nil
@@ -3122,13 +3122,13 @@ func NewCreateIndexOrderListReader(s []*CreateIndexOrder) createIndexOrderListRe
 // DropIndexOrderReader provides read-only access to DropIndexOrder.
 // Call Mutate() to obtain a mutable clone.
 type DropIndexOrderReader interface {
-	GetId() commonpb.IndexIDReader
+	GetId() ledgerpb.IndexIDReader
 	Mutate() *DropIndexOrder
 }
 
 type dropIndexOrderReadonly DropIndexOrder
 
-func (r *dropIndexOrderReadonly) GetId() commonpb.IndexIDReader {
+func (r *dropIndexOrderReadonly) GetId() ledgerpb.IndexIDReader {
 	v := (*DropIndexOrder)(r).GetId()
 	if v == nil {
 		return nil
@@ -3193,13 +3193,13 @@ func NewDropIndexOrderListReader(s []*DropIndexOrder) dropIndexOrderListReadonly
 // AddAccountTypeOrderReader provides read-only access to AddAccountTypeOrder.
 // Call Mutate() to obtain a mutable clone.
 type AddAccountTypeOrderReader interface {
-	GetAccountType() commonpb.AccountTypeReader
+	GetAccountType() ledgerpb.AccountTypeReader
 	Mutate() *AddAccountTypeOrder
 }
 
 type addAccountTypeOrderReadonly AddAccountTypeOrder
 
-func (r *addAccountTypeOrderReadonly) GetAccountType() commonpb.AccountTypeReader {
+func (r *addAccountTypeOrderReadonly) GetAccountType() ledgerpb.AccountTypeReader {
 	v := (*AddAccountTypeOrder)(r).GetAccountType()
 	if v == nil {
 		return nil
@@ -3331,13 +3331,13 @@ func NewRemoveAccountTypeOrderListReader(s []*RemoveAccountTypeOrder) removeAcco
 // UpdateDefaultEnforcementModeOrderReader provides read-only access to UpdateDefaultEnforcementModeOrder.
 // Call Mutate() to obtain a mutable clone.
 type UpdateDefaultEnforcementModeOrderReader interface {
-	GetEnforcementMode() commonpb.ChartEnforcementMode
+	GetEnforcementMode() ledgerpb.ChartEnforcementMode
 	Mutate() *UpdateDefaultEnforcementModeOrder
 }
 
 type updateDefaultEnforcementModeOrderReadonly UpdateDefaultEnforcementModeOrder
 
-func (r *updateDefaultEnforcementModeOrderReadonly) GetEnforcementMode() commonpb.ChartEnforcementMode {
+func (r *updateDefaultEnforcementModeOrderReadonly) GetEnforcementMode() ledgerpb.ChartEnforcementMode {
 	return (*UpdateDefaultEnforcementModeOrder)(r).GetEnforcementMode()
 }
 
@@ -3398,15 +3398,15 @@ func NewUpdateDefaultEnforcementModeOrderListReader(s []*UpdateDefaultEnforcemen
 // SetMetadataFieldTypeOrderReader provides read-only access to SetMetadataFieldTypeOrder.
 // Call Mutate() to obtain a mutable clone.
 type SetMetadataFieldTypeOrderReader interface {
-	GetTargetType() commonpb.TargetType
+	GetTargetType() ledgerpb.TargetType
 	GetKey() string
-	GetType() commonpb.MetadataType
+	GetType() ledgerpb.MetadataType
 	Mutate() *SetMetadataFieldTypeOrder
 }
 
 type setMetadataFieldTypeOrderReadonly SetMetadataFieldTypeOrder
 
-func (r *setMetadataFieldTypeOrderReadonly) GetTargetType() commonpb.TargetType {
+func (r *setMetadataFieldTypeOrderReadonly) GetTargetType() ledgerpb.TargetType {
 	return (*SetMetadataFieldTypeOrder)(r).GetTargetType()
 }
 
@@ -3414,7 +3414,7 @@ func (r *setMetadataFieldTypeOrderReadonly) GetKey() string {
 	return (*SetMetadataFieldTypeOrder)(r).GetKey()
 }
 
-func (r *setMetadataFieldTypeOrderReadonly) GetType() commonpb.MetadataType {
+func (r *setMetadataFieldTypeOrderReadonly) GetType() ledgerpb.MetadataType {
 	return (*SetMetadataFieldTypeOrder)(r).GetType()
 }
 
@@ -3475,14 +3475,14 @@ func NewSetMetadataFieldTypeOrderListReader(s []*SetMetadataFieldTypeOrder) setM
 // RemoveMetadataFieldTypeOrderReader provides read-only access to RemoveMetadataFieldTypeOrder.
 // Call Mutate() to obtain a mutable clone.
 type RemoveMetadataFieldTypeOrderReader interface {
-	GetTargetType() commonpb.TargetType
+	GetTargetType() ledgerpb.TargetType
 	GetKey() string
 	Mutate() *RemoveMetadataFieldTypeOrder
 }
 
 type removeMetadataFieldTypeOrderReadonly RemoveMetadataFieldTypeOrder
 
-func (r *removeMetadataFieldTypeOrderReadonly) GetTargetType() commonpb.TargetType {
+func (r *removeMetadataFieldTypeOrderReadonly) GetTargetType() ledgerpb.TargetType {
 	return (*RemoveMetadataFieldTypeOrder)(r).GetTargetType()
 }
 
@@ -3547,9 +3547,9 @@ func NewRemoveMetadataFieldTypeOrderListReader(s []*RemoveMetadataFieldTypeOrder
 // CreateTransactionOrderReader provides read-only access to CreateTransactionOrder.
 // Call Mutate() to obtain a mutable clone.
 type CreateTransactionOrderReader interface {
-	GetPostings() commonpb.PostingListReader
-	GetScript() commonpb.ScriptReader
-	GetTimestamp() commonpb.TimestampReader
+	GetPostings() ledgerpb.PostingListReader
+	GetScript() ledgerpb.ScriptReader
+	GetTimestamp() ledgerpb.TimestampReader
 	GetReference() string
 	GetMetadata() CreateTransactionOrder_MetadataMapReader
 	GetAccountMetadata() CreateTransactionOrder_AccountMetadataMapReader
@@ -3560,11 +3560,11 @@ type CreateTransactionOrderReader interface {
 
 type createTransactionOrderReadonly CreateTransactionOrder
 
-func (r *createTransactionOrderReadonly) GetPostings() commonpb.PostingListReader {
-	return commonpb.NewPostingListReader((*CreateTransactionOrder)(r).GetPostings())
+func (r *createTransactionOrderReadonly) GetPostings() ledgerpb.PostingListReader {
+	return ledgerpb.NewPostingListReader((*CreateTransactionOrder)(r).GetPostings())
 }
 
-func (r *createTransactionOrderReadonly) GetScript() commonpb.ScriptReader {
+func (r *createTransactionOrderReadonly) GetScript() ledgerpb.ScriptReader {
 	v := (*CreateTransactionOrder)(r).GetScript()
 	if v == nil {
 		return nil
@@ -3572,7 +3572,7 @@ func (r *createTransactionOrderReadonly) GetScript() commonpb.ScriptReader {
 	return v.AsReader()
 }
 
-func (r *createTransactionOrderReadonly) GetTimestamp() commonpb.TimestampReader {
+func (r *createTransactionOrderReadonly) GetTimestamp() ledgerpb.TimestampReader {
 	v := (*CreateTransactionOrder)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -3661,15 +3661,15 @@ func NewCreateTransactionOrderListReader(s []*CreateTransactionOrder) createTran
 // CreateTransactionOrder_MetadataMapReader provides read-only access to CreateTransactionOrder.Metadata.
 type CreateTransactionOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type createTransactionOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type createTransactionOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m createTransactionOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m createTransactionOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m createTransactionOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -3677,9 +3677,9 @@ func (m createTransactionOrder_metadataMapReadonly) Get(k string) (commonpb.Meta
 	return v.AsReader(), true
 }
 
-func (m createTransactionOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m createTransactionOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -3692,15 +3692,15 @@ func (m createTransactionOrder_metadataMapReadonly) Range(yield func(string, com
 // CreateTransactionOrder_AccountMetadataMapReader provides read-only access to CreateTransactionOrder.AccountMetadata.
 type CreateTransactionOrder_AccountMetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataMapReader, bool)
-	Range(yield func(string, commonpb.MetadataMapReader) bool)
+	Get(k string) (ledgerpb.MetadataMapReader, bool)
+	Range(yield func(string, ledgerpb.MetadataMapReader) bool)
 }
 
-type createTransactionOrder_accountMetadataMapReadonly map[string]*commonpb.MetadataMap
+type createTransactionOrder_accountMetadataMapReadonly map[string]*ledgerpb.MetadataMap
 
 func (m createTransactionOrder_accountMetadataMapReadonly) Len() int { return len(m) }
 
-func (m createTransactionOrder_accountMetadataMapReadonly) Get(k string) (commonpb.MetadataMapReader, bool) {
+func (m createTransactionOrder_accountMetadataMapReadonly) Get(k string) (ledgerpb.MetadataMapReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -3708,9 +3708,9 @@ func (m createTransactionOrder_accountMetadataMapReadonly) Get(k string) (common
 	return v.AsReader(), true
 }
 
-func (m createTransactionOrder_accountMetadataMapReadonly) Range(yield func(string, commonpb.MetadataMapReader) bool) {
+func (m createTransactionOrder_accountMetadataMapReadonly) Range(yield func(string, ledgerpb.MetadataMapReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataMapReader
+		var r ledgerpb.MetadataMapReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -3723,9 +3723,9 @@ func (m createTransactionOrder_accountMetadataMapReadonly) Range(yield func(stri
 // ExecuteNumscriptOrderReader provides read-only access to ExecuteNumscriptOrder.
 // Call Mutate() to obtain a mutable clone.
 type ExecuteNumscriptOrderReader interface {
-	GetScript() commonpb.ScriptReader
+	GetScript() ledgerpb.ScriptReader
 	GetNumscriptReference() NumscriptReferenceReader
-	GetTimestamp() commonpb.TimestampReader
+	GetTimestamp() ledgerpb.TimestampReader
 	GetMetadata() ExecuteNumscriptOrder_MetadataMapReader
 	GetAccountMetadata() ExecuteNumscriptOrder_AccountMetadataMapReader
 	GetReference() string
@@ -3734,7 +3734,7 @@ type ExecuteNumscriptOrderReader interface {
 
 type executeNumscriptOrderReadonly ExecuteNumscriptOrder
 
-func (r *executeNumscriptOrderReadonly) GetScript() commonpb.ScriptReader {
+func (r *executeNumscriptOrderReadonly) GetScript() ledgerpb.ScriptReader {
 	v := (*ExecuteNumscriptOrder)(r).GetScript()
 	if v == nil {
 		return nil
@@ -3750,7 +3750,7 @@ func (r *executeNumscriptOrderReadonly) GetNumscriptReference() NumscriptReferen
 	return v.AsReader()
 }
 
-func (r *executeNumscriptOrderReadonly) GetTimestamp() commonpb.TimestampReader {
+func (r *executeNumscriptOrderReadonly) GetTimestamp() ledgerpb.TimestampReader {
 	v := (*ExecuteNumscriptOrder)(r).GetTimestamp()
 	if v == nil {
 		return nil
@@ -3827,15 +3827,15 @@ func NewExecuteNumscriptOrderListReader(s []*ExecuteNumscriptOrder) executeNumsc
 // ExecuteNumscriptOrder_MetadataMapReader provides read-only access to ExecuteNumscriptOrder.Metadata.
 type ExecuteNumscriptOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type executeNumscriptOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type executeNumscriptOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m executeNumscriptOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m executeNumscriptOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m executeNumscriptOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -3843,9 +3843,9 @@ func (m executeNumscriptOrder_metadataMapReadonly) Get(k string) (commonpb.Metad
 	return v.AsReader(), true
 }
 
-func (m executeNumscriptOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m executeNumscriptOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -3858,15 +3858,15 @@ func (m executeNumscriptOrder_metadataMapReadonly) Range(yield func(string, comm
 // ExecuteNumscriptOrder_AccountMetadataMapReader provides read-only access to ExecuteNumscriptOrder.AccountMetadata.
 type ExecuteNumscriptOrder_AccountMetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataMapReader, bool)
-	Range(yield func(string, commonpb.MetadataMapReader) bool)
+	Get(k string) (ledgerpb.MetadataMapReader, bool)
+	Range(yield func(string, ledgerpb.MetadataMapReader) bool)
 }
 
-type executeNumscriptOrder_accountMetadataMapReadonly map[string]*commonpb.MetadataMap
+type executeNumscriptOrder_accountMetadataMapReadonly map[string]*ledgerpb.MetadataMap
 
 func (m executeNumscriptOrder_accountMetadataMapReadonly) Len() int { return len(m) }
 
-func (m executeNumscriptOrder_accountMetadataMapReadonly) Get(k string) (commonpb.MetadataMapReader, bool) {
+func (m executeNumscriptOrder_accountMetadataMapReadonly) Get(k string) (ledgerpb.MetadataMapReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -3874,9 +3874,9 @@ func (m executeNumscriptOrder_accountMetadataMapReadonly) Get(k string) (commonp
 	return v.AsReader(), true
 }
 
-func (m executeNumscriptOrder_accountMetadataMapReadonly) Range(yield func(string, commonpb.MetadataMapReader) bool) {
+func (m executeNumscriptOrder_accountMetadataMapReadonly) Range(yield func(string, ledgerpb.MetadataMapReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataMapReader
+		var r ledgerpb.MetadataMapReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -3990,14 +3990,14 @@ func (m numscriptReference_varsMapReadonly) Range(yield func(string, string) boo
 // SaveMetadataOrderReader provides read-only access to SaveMetadataOrder.
 // Call Mutate() to obtain a mutable clone.
 type SaveMetadataOrderReader interface {
-	GetTarget() commonpb.TargetReader
+	GetTarget() ledgerpb.TargetReader
 	GetMetadata() SaveMetadataOrder_MetadataMapReader
 	Mutate() *SaveMetadataOrder
 }
 
 type saveMetadataOrderReadonly SaveMetadataOrder
 
-func (r *saveMetadataOrderReadonly) GetTarget() commonpb.TargetReader {
+func (r *saveMetadataOrderReadonly) GetTarget() ledgerpb.TargetReader {
 	v := (*SaveMetadataOrder)(r).GetTarget()
 	if v == nil {
 		return nil
@@ -4066,15 +4066,15 @@ func NewSaveMetadataOrderListReader(s []*SaveMetadataOrder) saveMetadataOrderLis
 // SaveMetadataOrder_MetadataMapReader provides read-only access to SaveMetadataOrder.Metadata.
 type SaveMetadataOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type saveMetadataOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type saveMetadataOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m saveMetadataOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m saveMetadataOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m saveMetadataOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -4082,9 +4082,9 @@ func (m saveMetadataOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataV
 	return v.AsReader(), true
 }
 
-func (m saveMetadataOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m saveMetadataOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -4179,15 +4179,15 @@ func NewRevertTransactionOrderListReader(s []*RevertTransactionOrder) revertTran
 // RevertTransactionOrder_MetadataMapReader provides read-only access to RevertTransactionOrder.Metadata.
 type RevertTransactionOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type revertTransactionOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type revertTransactionOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m revertTransactionOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m revertTransactionOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m revertTransactionOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -4195,9 +4195,9 @@ func (m revertTransactionOrder_metadataMapReadonly) Get(k string) (commonpb.Meta
 	return v.AsReader(), true
 }
 
-func (m revertTransactionOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m revertTransactionOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -4210,14 +4210,14 @@ func (m revertTransactionOrder_metadataMapReadonly) Range(yield func(string, com
 // DeleteMetadataOrderReader provides read-only access to DeleteMetadataOrder.
 // Call Mutate() to obtain a mutable clone.
 type DeleteMetadataOrderReader interface {
-	GetTarget() commonpb.TargetReader
+	GetTarget() ledgerpb.TargetReader
 	GetKey() string
 	Mutate() *DeleteMetadataOrder
 }
 
 type deleteMetadataOrderReadonly DeleteMetadataOrder
 
-func (r *deleteMetadataOrderReadonly) GetTarget() commonpb.TargetReader {
+func (r *deleteMetadataOrderReadonly) GetTarget() ledgerpb.TargetReader {
 	v := (*DeleteMetadataOrder)(r).GetTarget()
 	if v == nil {
 		return nil
@@ -4353,15 +4353,15 @@ func NewSaveLedgerMetadataOrderListReader(s []*SaveLedgerMetadataOrder) saveLedg
 // SaveLedgerMetadataOrder_MetadataMapReader provides read-only access to SaveLedgerMetadataOrder.Metadata.
 type SaveLedgerMetadataOrder_MetadataMapReader interface {
 	Len() int
-	Get(k string) (commonpb.MetadataValueReader, bool)
-	Range(yield func(string, commonpb.MetadataValueReader) bool)
+	Get(k string) (ledgerpb.MetadataValueReader, bool)
+	Range(yield func(string, ledgerpb.MetadataValueReader) bool)
 }
 
-type saveLedgerMetadataOrder_metadataMapReadonly map[string]*commonpb.MetadataValue
+type saveLedgerMetadataOrder_metadataMapReadonly map[string]*ledgerpb.MetadataValue
 
 func (m saveLedgerMetadataOrder_metadataMapReadonly) Len() int { return len(m) }
 
-func (m saveLedgerMetadataOrder_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+func (m saveLedgerMetadataOrder_metadataMapReadonly) Get(k string) (ledgerpb.MetadataValueReader, bool) {
 	v, ok := m[k]
 	if !ok || v == nil {
 		return nil, ok
@@ -4369,9 +4369,9 @@ func (m saveLedgerMetadataOrder_metadataMapReadonly) Get(k string) (commonpb.Met
 	return v.AsReader(), true
 }
 
-func (m saveLedgerMetadataOrder_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+func (m saveLedgerMetadataOrder_metadataMapReadonly) Range(yield func(string, ledgerpb.MetadataValueReader) bool) {
 	for k, v := range m {
-		var r commonpb.MetadataValueReader
+		var r ledgerpb.MetadataValueReader
 		if v != nil {
 			r = v.AsReader()
 		}
@@ -4523,14 +4523,14 @@ func NewExecutionBatchListReader(s []*ExecutionBatch) executionBatchListReadonly
 // SetClusterPolicyProposalReader provides read-only access to SetClusterPolicyProposal.
 // Call Mutate() to obtain a mutable clone.
 type SetClusterPolicyProposalReader interface {
-	GetPolicy() commonpb.ClusterPolicyReader
+	GetPolicy() ledgerpb.ClusterPolicyReader
 	GetConfigurationOnly() bool
 	Mutate() *SetClusterPolicyProposal
 }
 
 type setClusterPolicyProposalReadonly SetClusterPolicyProposal
 
-func (r *setClusterPolicyProposalReadonly) GetPolicy() commonpb.ClusterPolicyReader {
+func (r *setClusterPolicyProposalReadonly) GetPolicy() ledgerpb.ClusterPolicyReader {
 	v := (*SetClusterPolicyProposal)(r).GetPolicy()
 	if v == nil {
 		return nil
@@ -4601,17 +4601,17 @@ func NewSetClusterPolicyProposalListReader(s []*SetClusterPolicyProposal) setClu
 type ProposalReader interface {
 	GetId() uint64
 	GetOrders() OrderListReader
-	GetDate() commonpb.TimestampReader
+	GetDate() ledgerpb.TimestampReader
 	GetExecutionPlan() ExecutionPlanReader
 	GetPredictedIndex() uint64
-	GetCallerSnapshot() commonpb.CallerSnapshotReader
-	GetIdempotency() commonpb.IdempotencyReader
-	GetSignature() signaturepb.SignedApplyBatchReader
+	GetCallerSnapshot() ledgerpb.CallerSnapshotReader
+	GetIdempotency() ledgerpb.IdempotencyReader
+	GetSignature() ledgerpb.SignedApplyBatchReader
 	GetTechnicalUpdates() TechnicalUpdateListReader
 	GetRequiredCapabilities() []uint32
 	GetBatch() ExecutionBatchReader
 	GetSetClusterPolicy() SetClusterPolicyProposalReader
-	GetCapabilityActivation() commonpb.CapabilityActivationReader
+	GetCapabilityActivation() ledgerpb.CapabilityActivationReader
 	WhichPayload() Proposal_PayloadReaderCase
 	Mutate() *Proposal
 }
@@ -4626,7 +4626,7 @@ func (r *proposalReadonly) GetOrders() OrderListReader {
 	return NewOrderListReader((*Proposal)(r).GetOrders())
 }
 
-func (r *proposalReadonly) GetDate() commonpb.TimestampReader {
+func (r *proposalReadonly) GetDate() ledgerpb.TimestampReader {
 	v := (*Proposal)(r).GetDate()
 	if v == nil {
 		return nil
@@ -4646,7 +4646,7 @@ func (r *proposalReadonly) GetPredictedIndex() uint64 {
 	return (*Proposal)(r).GetPredictedIndex()
 }
 
-func (r *proposalReadonly) GetCallerSnapshot() commonpb.CallerSnapshotReader {
+func (r *proposalReadonly) GetCallerSnapshot() ledgerpb.CallerSnapshotReader {
 	v := (*Proposal)(r).GetCallerSnapshot()
 	if v == nil {
 		return nil
@@ -4654,7 +4654,7 @@ func (r *proposalReadonly) GetCallerSnapshot() commonpb.CallerSnapshotReader {
 	return v.AsReader()
 }
 
-func (r *proposalReadonly) GetIdempotency() commonpb.IdempotencyReader {
+func (r *proposalReadonly) GetIdempotency() ledgerpb.IdempotencyReader {
 	v := (*Proposal)(r).GetIdempotency()
 	if v == nil {
 		return nil
@@ -4662,7 +4662,7 @@ func (r *proposalReadonly) GetIdempotency() commonpb.IdempotencyReader {
 	return v.AsReader()
 }
 
-func (r *proposalReadonly) GetSignature() signaturepb.SignedApplyBatchReader {
+func (r *proposalReadonly) GetSignature() ledgerpb.SignedApplyBatchReader {
 	v := (*Proposal)(r).GetSignature()
 	if v == nil {
 		return nil
@@ -4694,7 +4694,7 @@ func (r *proposalReadonly) GetSetClusterPolicy() SetClusterPolicyProposalReader 
 	return v.SetClusterPolicy.AsReader()
 }
 
-func (r *proposalReadonly) GetCapabilityActivation() commonpb.CapabilityActivationReader {
+func (r *proposalReadonly) GetCapabilityActivation() ledgerpb.CapabilityActivationReader {
 	v, ok := (*Proposal)(r).GetPayload().(*Proposal_CapabilityActivation)
 	if !ok || v == nil {
 		return nil
@@ -4784,7 +4784,7 @@ type TechnicalUpdateReader interface {
 	GetMirrorSync() MirrorSyncUpdateReader
 	GetEventsSink() EventsSinkUpdateReader
 	GetIdempotencyEviction() IdempotencyEvictionReader
-	GetClusterConfig() commonpb.ClusterConfigReader
+	GetClusterConfig() ledgerpb.ClusterConfigReader
 	GetBackupOrder() BackupOrderReader
 	GetAuditKey() []byte
 	GetDrainMarker() DrainMarkerReader
@@ -4823,7 +4823,7 @@ func (r *technicalUpdateReadonly) GetIdempotencyEviction() IdempotencyEvictionRe
 	return v.IdempotencyEviction.AsReader()
 }
 
-func (r *technicalUpdateReadonly) GetClusterConfig() commonpb.ClusterConfigReader {
+func (r *technicalUpdateReadonly) GetClusterConfig() ledgerpb.ClusterConfigReader {
 	v, ok := (*TechnicalUpdate)(r).GetKind().(*TechnicalUpdate_ClusterConfig)
 	if !ok || v == nil {
 		return nil
@@ -6642,7 +6642,7 @@ func NewIdempotencyEvictionListReader(s []*IdempotencyEviction) idempotencyEvict
 // Call Mutate() to obtain a mutable clone.
 type MirrorSyncUpdateReader interface {
 	GetLedgerName() string
-	GetError() commonpb.MirrorSyncErrorReader
+	GetError() ledgerpb.MirrorSyncErrorReader
 	GetClearError() bool
 	GetSourceLogCount() uint64
 	Mutate() *MirrorSyncUpdate
@@ -6654,7 +6654,7 @@ func (r *mirrorSyncUpdateReadonly) GetLedgerName() string {
 	return (*MirrorSyncUpdate)(r).GetLedgerName()
 }
 
-func (r *mirrorSyncUpdateReadonly) GetError() commonpb.MirrorSyncErrorReader {
+func (r *mirrorSyncUpdateReadonly) GetError() ledgerpb.MirrorSyncErrorReader {
 	v := (*MirrorSyncUpdate)(r).GetError()
 	if v == nil {
 		return nil
@@ -6729,7 +6729,7 @@ func NewMirrorSyncUpdateListReader(s []*MirrorSyncUpdate) mirrorSyncUpdateListRe
 type EventsSinkUpdateReader interface {
 	GetSinkName() string
 	GetCursor() uint64
-	GetError() commonpb.SinkErrorReader
+	GetError() ledgerpb.SinkErrorReader
 	GetClearError() bool
 	Mutate() *EventsSinkUpdate
 }
@@ -6744,7 +6744,7 @@ func (r *eventsSinkUpdateReadonly) GetCursor() uint64 {
 	return (*EventsSinkUpdate)(r).GetCursor()
 }
 
-func (r *eventsSinkUpdateReadonly) GetError() commonpb.SinkErrorReader {
+func (r *eventsSinkUpdateReadonly) GetError() ledgerpb.SinkErrorReader {
 	v := (*EventsSinkUpdate)(r).GetError()
 	if v == nil {
 		return nil
@@ -6813,7 +6813,7 @@ func NewEventsSinkUpdateListReader(s []*EventsSinkUpdate) eventsSinkUpdateListRe
 // CreatedLogOrReferenceReader provides read-only access to CreatedLogOrReference.
 // Call Mutate() to obtain a mutable clone.
 type CreatedLogOrReferenceReader interface {
-	GetCreatedLog() commonpb.LogReader
+	GetCreatedLog() ledgerpb.LogReader
 	GetReferenceSequence() uint64
 	WhichType() CreatedLogOrReference_TypeReaderCase
 	Mutate() *CreatedLogOrReference
@@ -6821,7 +6821,7 @@ type CreatedLogOrReferenceReader interface {
 
 type createdLogOrReferenceReadonly CreatedLogOrReference
 
-func (r *createdLogOrReferenceReadonly) GetCreatedLog() commonpb.LogReader {
+func (r *createdLogOrReferenceReadonly) GetCreatedLog() ledgerpb.LogReader {
 	v, ok := (*CreatedLogOrReference)(r).GetType().(*CreatedLogOrReference_CreatedLog)
 	if !ok || v == nil {
 		return nil
@@ -6991,14 +6991,14 @@ func NewLedgerBoundariesListReader(s []*LedgerBoundaries) ledgerBoundariesListRe
 // VolumePairReader provides read-only access to VolumePair.
 // Call Mutate() to obtain a mutable clone.
 type VolumePairReader interface {
-	GetInput() commonpb.Uint256Reader
-	GetOutput() commonpb.Uint256Reader
+	GetInput() ledgerpb.Uint256Reader
+	GetOutput() ledgerpb.Uint256Reader
 	Mutate() *VolumePair
 }
 
 type volumePairReadonly VolumePair
 
-func (r *volumePairReadonly) GetInput() commonpb.Uint256Reader {
+func (r *volumePairReadonly) GetInput() ledgerpb.Uint256Reader {
 	v := (*VolumePair)(r).GetInput()
 	if v == nil {
 		return nil
@@ -7006,7 +7006,7 @@ func (r *volumePairReadonly) GetInput() commonpb.Uint256Reader {
 	return v.AsReader()
 }
 
-func (r *volumePairReadonly) GetOutput() commonpb.Uint256Reader {
+func (r *volumePairReadonly) GetOutput() ledgerpb.Uint256Reader {
 	v := (*VolumePair)(r).GetOutput()
 	if v == nil {
 		return nil
