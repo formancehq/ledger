@@ -220,6 +220,32 @@ only decides whether that recipe is relevant. Likewise, verified module-cache
 seeding and per-run copying are not part of this threat model; ordinary shared
 `GOMODCACHE` plus Go checksum verification is the selected design.
 
+## Optional GitNexus index
+
+Run this from the checkout you want to explore:
+
+```sh
+nix develop .#gitnexus --command just gitnexus-refresh
+nix develop .#gitnexus --command gitnexus status
+```
+
+The GitNexus shell pins the CLI and its npm dependencies. Refresh updates the
+local graph without installing editor hooks or rewriting agent guidance.
+Git ignores the generated graph. Use a current index of `main` to explore
+the shared codebase. To analyze changes specific to a branch, refresh from
+that branch's worktree and check index freshness before using the results.
+
+GitNexus 1.6.12 can report a completed incremental refresh while keyword
+search is degraded or a changed symbol is missing. This also applies to
+`analyze --watch`. If a refresh reports a full-text index error or a known
+symbol is missing, rebuild the index and retry the lookup:
+
+```sh
+nix develop .#gitnexus --command gitnexus analyze --index-only --force
+```
+
+GitNexus is outside the commit hooks, publication checks, and CI.
+
 ## Command hierarchy
 
 `bash scripts/agent-check` is the fast baseline. It checks repository

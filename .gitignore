@@ -26,6 +26,7 @@ go.work
 
 # Data directories
 *.db
+/.gitnexus/
 
 # Environment files
 .env
