@@ -5450,14 +5450,12 @@ func NewAzureBackupTargetListReader(s []*AzureBackupTarget) azureBackupTargetLis
 // Call Mutate() to obtain a mutable clone.
 type BackupJobReader interface {
 	GetJobId() uint64
-	GetKind() BackupKind
 	GetStatus() BackupJobStatus
 	GetDestination() BackupDestinationReader
 	GetDestinationKey() []byte
 	GetExecutorNodeId() uint64
 	GetStartedAtAppliedIndex() uint64
 	GetFilesUploaded() uint64
-	GetSegmentsUploaded() uint64
 	GetCompletedAtAppliedIndex() uint64
 	GetFailureMessage() string
 	GetLastLogSequence() uint64
@@ -5481,10 +5479,6 @@ type backupJobReadonly BackupJob
 
 func (r *backupJobReadonly) GetJobId() uint64 {
 	return (*BackupJob)(r).GetJobId()
-}
-
-func (r *backupJobReadonly) GetKind() BackupKind {
-	return (*BackupJob)(r).GetKind()
 }
 
 func (r *backupJobReadonly) GetStatus() BackupJobStatus {
@@ -5513,10 +5507,6 @@ func (r *backupJobReadonly) GetStartedAtAppliedIndex() uint64 {
 
 func (r *backupJobReadonly) GetFilesUploaded() uint64 {
 	return (*BackupJob)(r).GetFilesUploaded()
-}
-
-func (r *backupJobReadonly) GetSegmentsUploaded() uint64 {
-	return (*BackupJob)(r).GetSegmentsUploaded()
 }
 
 func (r *backupJobReadonly) GetCompletedAtAppliedIndex() uint64 {
@@ -6123,7 +6113,6 @@ type BackupOrderCompleteReader interface {
 	GetLastAuditSequence() uint64
 	GetLastAppliedIndex() uint64
 	GetFilesUploaded() uint64
-	GetSegmentsUploaded() uint64
 	GetManifestVersion() string
 	GetTotalFiles() uint64
 	GetSstFiles() uint64
@@ -6156,10 +6145,6 @@ func (r *backupOrderCompleteReadonly) GetLastAppliedIndex() uint64 {
 
 func (r *backupOrderCompleteReadonly) GetFilesUploaded() uint64 {
 	return (*BackupOrderComplete)(r).GetFilesUploaded()
-}
-
-func (r *backupOrderCompleteReadonly) GetSegmentsUploaded() uint64 {
-	return (*BackupOrderComplete)(r).GetSegmentsUploaded()
 }
 
 func (r *backupOrderCompleteReadonly) GetManifestVersion() string {

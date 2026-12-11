@@ -2,7 +2,7 @@
 
 ## Overview
 
-This guide provides the information needed to contribute to the Ledger v3 project, understand the code Structure, and follow project conventions.
+This guide provides the information needed to contribute to the Ledger v3 project, understand the code structure, and follow project conventions.
 
 ## Project Structure
 
@@ -168,15 +168,16 @@ All components with a lifecycle use `fx.Lifecycle` to register `OnStart` and `On
 
 ### Example: Adding an FSM Command
 
-1. **Define the protobuf** in `misc/proto/raft_cmd.proto`
+Start with the [FSM contract](../architecture/subsystems/fsm/) and
+[protobuf rules](protobuf.md). Commands are defined in
+`misc/proto/raft_cmd.proto`; constructors live in `internal/pkg/commands/`,
+and apply dispatch lives in `internal/infra/state/machine.go`.
 
-2. **Regenerate protobufs** using `just generate-proto`
-
-3. **Create the command function** in `internal/pkg/commands/command.go`
-
-4. **Add the handler in the FSM** in `internal/infra/state/machine.go`
-
-5. **Update `ApplyEntries`** to route the command to the handler
+Adding a message and a switch arm is not sufficient. Account for admission
+coverage/preload, immutable order payloads, deterministic apply, audit and
+checker coverage, and the supported storage and rolling-upgrade contracts.
+Regenerate protobufs immediately after changing the schema, and test the
+production path through admission and apply.
 
 ## Tests
 
@@ -206,29 +207,9 @@ The package `pkg/testserver` provides helpers for creating test servers with con
 
 ## Protocol Buffers
 
-### Structure
-
-- **`misc/proto/common.proto`**: Common types (Posting, Transaction, Log, etc.)
-- **`misc/proto/raft_cmd.proto`**: FSM command types (CreateLedger, DeleteLedger, CreateLog, etc.)
-- **`misc/proto/bucket.proto`**: gRPC service definitions (BucketService)
-- **`misc/proto/cluster.proto`**: Cluster state messages
-- **`misc/proto/snapshot.proto`**: Snapshot service definitions
-- **`misc/proto/raft_transport.proto`**: Raft transport messages
-- **`misc/proto/audit.proto`**: Audit types
-- **`misc/proto/signature.proto`**: Signature types
-- **`misc/proto/events.proto`**: Event types
-- **`misc/proto/restore.proto`**: Restore types
-
-### Regenerate protobufs
-
-Use `just generate-proto` to regenerate Go code from `.proto` files. The generated files are placed in the correct directories according to `go_package`.
-
-### Modify a Protobuf
-
-1. Modify the `.proto` file
-2. Regenerate: `just generate-proto`
-3. Update the Go code that uses the types
-4. Check that everything compiles
+See [Protocol Buffers and gRPC](protobuf.md) for schema locations, pinned
+generators, compatibility rules, and regeneration. Use the repository's Nix
+and cache wrapper for generation rather than installing generators manually.
 
 ## OpenAPI and SDK
 
@@ -240,39 +221,30 @@ Use `just generate-proto` to regenerate Go code from `.proto` files. The generat
 
 ## Design Principles
 
-### FSM: Performance First
+### FSM: Determinism and performance
 
-**CRITICAL**: FSMs must be fast as they are called in the critical path of Raft consensus.
+Apply must produce the same result on every node. Business reads use the
+proposal's declared coverage and preloaded cache; do not introduce Pebble
+reads, randomness, wall-clock decisions, or node-local configuration into
+business apply. Store writes and synchronous batch commits belong to the
+existing persistence lifecycle.
 
-**Why performance matters**:
-- FSMs are invoked synchronously during entry application
-- Slow FSMs block the Raft consensus loop
-- Performance directly impacts transaction throughput and latency
-
-**Best practices**:
-- Prefer in-memory operations when possible (orders of magnitude faster)
-- Minimize I/O operations during entry application
-- Use efficient data structures for lookups (maps instead of linear scans)
-- Batch operations when possible
-- Consider async I/O for non-critical operations
-
-**Note**: While I/O is not strictly forbidden, it should be minimized and optimized. The ledger FSM performs I/O to update Store, but this is done efficiently and is necessary for maintaining balances.
+See the [FSM contract](../architecture/subsystems/fsm/) for the boundary
+between deterministic execution and persistence, and the
+[cache contract](../architecture/subsystems/attributes/) for generation rotation.
 
 ### Request Forwarding
 
-When a node receives a write request but is not the leader:
-
-1. Check `IsLeader()`
-2. If not leader, get the leader: `GetLeader()`
-3. If no leader, return `ErrNoLeader`
-4. Forward to the leader via gRPC
-5. Return the response
+Use the existing controller and transport paths for leader routing. Consult
+[request flow](../architecture/data-flows.md) before adding another forwarding
+path.
 
 ### Error Handling
 
-- **Business errors**: Return appropriate HTTP codes (400, 404, 409)
-- **System errors**: Return 500 or 503 with details
-- **No leader**: Return 503 with `Retry-After`
+Use the shared error classification and transport conversion described in the
+[HTTP API contract](../architecture/subsystems/api/http-api.md). Status codes
+and retry behavior depend on the classified error; do not expose raw internal
+errors to clients.
 
 ## Development Tools
 
@@ -282,7 +254,13 @@ The project uses `just` for common commands. See the `justfile` for available co
 
 ### Nix
 
-For a reproducible environment, use `nix develop` to enter the environment and `nix build` to build the application.
+Use `nix develop` for the pinned tools. For builds, tests, generation, and lint,
+use the [shared validation wrapper](local-validation.md#shared-external-caches);
+for example:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just build
+```
 
 ### CI cache volume
 
@@ -321,11 +299,11 @@ Use `pprof` for profiling by accessing the pprof endpoint at `/debug/pprof/profi
 - [ ] No `time.Sleep` in tests outside a `testing/synctest` bubble (use `synctest` or `Eventually`)
 - [ ] Error handling appropriate
 - [ ] Structured logs with context
-- [ ] Minimize I/O in FSMs -- I/O is not strictly forbidden but should be minimized and optimized
+- [ ] Preserve deterministic FSM execution, declared coverage, and the no-Pebble-read boundary
 
 ## References
 
-- [AGENTS.md](../../../CLAUDE.md): Project structure and conventions
+- [AGENTS.md](../../../AGENTS.md): Project structure and conventions
 - [Architecture](../architecture/overview.md): General architecture
 - [Raft Consensus](../architecture/subsystems/consensus/raft-consensus.md): Raft details
 - [API](../architecture/subsystems/api/http-api.md): API documentation
@@ -336,7 +314,7 @@ Use `pprof` for profiling by accessing the pprof endpoint at `/debug/pprof/profi
 
 To contribute effectively:
 
-1. Read [AGENTS.md](../../../CLAUDE.md) for conventions
+1. Read [AGENTS.md](../../../AGENTS.md) for conventions
 2. Explore existing code to understand patterns
 3. Write tests for your feature
 4. Document important changes

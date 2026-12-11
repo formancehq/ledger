@@ -65,6 +65,7 @@ func commitClusterPolicy(t *testing.T, store *dal.Store, revision uint64) {
 		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
 	}))
+	require.NoError(t, state.SaveCapabilityState(batch, &commonpb.CapabilityState{}))
 	require.NoError(t, batch.Commit())
 }
 
@@ -135,6 +136,17 @@ func attributedTestContext(ctx context.Context) context.Context {
 	return internalauth.WithSystemActor(ctx, commands.ComponentClusterPolicy)
 }
 
+func TestAccountNeedsAlwaysIncludeIncarnation(t *testing.T) {
+	t.Parallel()
+	account := domain.AccountKey{LedgerName: testLedgerName, Account: "user:alice"}.Bytes()
+	needs := plan.NewCoverage()
+	addVolumeNeed(needs, testLedgerName, "user:alice", "USD", "")
+	addAccountMetadataNeed(needs, testLedgerName, "user:alice", "status")
+	require.True(t, needs.Has(dal.SubAttrAccountIncarnation, account))
+	require.Equal(t, 1, needs.Count(dal.SubAttrVolume))
+	require.Equal(t, 1, needs.Count(dal.SubAttrMetadata))
+}
+
 func TestExtractNeededVolumes(t *testing.T) {
 	t.Parallel()
 
@@ -185,6 +197,8 @@ func TestExtractNeededVolumes(t *testing.T) {
 
 		require.True(t, needs.Has(dal.SubAttrVolume, worldKey.Bytes()), "should have world volume key")
 		require.True(t, needs.Has(dal.SubAttrVolume, aliceKey.Bytes()), "should have alice volume key")
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: "test-ledger", Account: "world"}.Bytes()))
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: "test-ledger", Account: "user:alice"}.Bytes()))
 	})
 
 	t.Run("extracts volumes for revert transaction", func(t *testing.T) {
@@ -1773,7 +1787,7 @@ func TestPolicyAdmissionDoesNotWaitForBusinessAuditKey(t *testing.T) {
 	got, err := admission.prepareClusterPolicy(ctx, &commonpb.CallerSnapshot{}, policy)
 	require.NoError(t, err, "operational policy does not enter audit-key or policy readiness waits")
 	require.True(t, policy.EqualVT(got.command.GetSetClusterPolicy().GetPolicy()))
-	require.True(t, got.command.GetSetClusterPolicy().GetConfigurationOnly())
+	require.NotNil(t, got.command.GetSetClusterPolicy().GetPolicy())
 	require.Nil(t, got.command.GetBatch())
 	require.Empty(t, got.orders)
 	require.Empty(t, got.build.ExecutionPlan.GetAttributes(), "policy admission must not preload business state")

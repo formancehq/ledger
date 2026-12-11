@@ -24,13 +24,14 @@ func TestRemoveNodeSkipsRemoveWhenMembershipPostconditionAlreadyHolds(t *testing
 	) (*execResult, error) {
 		calls++
 		require.Contains(t, command[2], "'cluster' 'status' '--json'")
+		require.Equal(t, []string{"ledger:ReadCluster"}, tokenScopes(t, command[2]))
 
 		return &execResult{Stdout: `{"state":"Leader","nodes":[{"id":1}]}`}, nil
 	})
 
 	err := removeNodeWithExec(
 		context.Background(), nil, nil,
-		"ns", "ledger-0", "ledger", "ledger-0:3068", "disabled", 3, false,
+		"ns", "ledger-0", "ledger", "ledger-0:3068", "disabled", 3, false, false,
 		exec,
 	)
 	require.NoError(t, err)
@@ -50,6 +51,7 @@ func TestForceRemoveNodeUsesLeaderLocalMembershipCheck(t *testing.T) {
 	) (*execResult, error) {
 		calls++
 		shellCommand := command[2]
+		requireTokenScopesWithin(t, shellCommand, rc5OperatorCredentialScopes)
 
 		switch calls {
 		case 1:
@@ -69,7 +71,7 @@ func TestForceRemoveNodeUsesLeaderLocalMembershipCheck(t *testing.T) {
 
 	err := removeNodeWithExec(
 		context.Background(), nil, nil,
-		"ns", "ledger-0", "ledger", "ledger-0:3068", "disabled", 3, true,
+		"ns", "ledger-0", "ledger", "ledger-0:3068", "disabled", 3, true, false,
 		exec,
 	)
 	require.NoError(t, err)
@@ -92,6 +94,7 @@ func TestRemoveNodeAcceptsAbsentPostconditionAfterOpaqueError(t *testing.T) {
 	) (*execResult, error) {
 		calls++
 		shellCommand := command[2]
+		requireTokenScopesWithin(t, shellCommand, rc5OperatorCredentialScopes)
 
 		switch calls {
 		case 1:
@@ -116,7 +119,7 @@ func TestRemoveNodeAcceptsAbsentPostconditionAfterOpaqueError(t *testing.T) {
 
 	err := removeNodeWithExec(
 		context.Background(), nil, nil,
-		"ns", "ledger-0", "ledger", "ledger-0:3068", "disabled", 3, false,
+		"ns", "ledger-0", "ledger", "ledger-0:3068", "disabled", 3, false, false,
 		exec,
 	)
 	require.NoError(t, err)
@@ -145,7 +148,7 @@ func TestRemoveNodeReturnsOpaqueErrorWhenNodeIsStillPresent(t *testing.T) {
 
 	err := removeNodeWithExec(
 		context.Background(), nil, nil,
-		"ns", "ledger-0", "ledger", "ledger-0:3068", "disabled", 3, false,
+		"ns", "ledger-0", "ledger", "ledger-0:3068", "disabled", 3, false, false,
 		exec,
 	)
 	require.ErrorContains(t, err, "opaque removal failure")

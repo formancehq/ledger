@@ -19,21 +19,27 @@ Pebble WAL files; the Raft WAL is not a backup artifact.
 A transaction confirmed before the backup's capture point is present in the
 checkpoint, whether in an SST or its Pebble WAL. Transactions concurrent with
 capture may be included or left for the next backup. Restore uses the latest
-checkpoint directly. The manifest must carry `formatVersion: 1`; previous
+checkpoint directly. The manifest must carry `formatVersion: 2`; previous
 backup formats are rejected before staging is activated. Start a new backup
 chain in a new destination namespace after the RC.7 storage break. Old
-object-store artifacts cannot be restored or used as an incremental base by
-this binary. See [the upgrade policy](./upgrades.md#release-requirement-from-v300-rc1).
+object-store artifacts cannot be restored or reused by this binary. See [the upgrade policy](./upgrades.md#release-requirement-from-v300-rc1).
 
-The published `IncrementalBackup` RPC and the hidden
-`ledgerctl store incremental-backup` command remain API aliases: they
-create a full checkpoint. The RPC reports zero exported segments; the
-CLI prints the normal checkpoint result. New clients should call `StartBackup`
-and poll `GetBackupStatus`; `ledgerctl store backup` does this automatically
-when given `--sync`.
+Clients can call `StartBackup` and poll `GetBackupStatus`, or call `Backup`
+to wait synchronously. `ledgerctl store backup --sync` waits by polling status.
 
 For topology and region-loss behavior, see
 [Availability and Disaster Recovery](./availability-and-recovery.md).
+
+### Exclusive backup destinations
+
+Ledger rejects a second backup to an active destination even if the endpoint
+differs only in scheme or host case. Paths and IPv6 zone names remain
+case-sensitive. `Backup` and `StartBackup` return the existing busy-destination error.
+Retry after the running job completes or cleanup fails an orphan.
+
+In RC.7 the FSM enforces this rule for every backup Start. Deploy it through
+the [RC.7 fresh-storage cutover](./upgrades.md#one-time-compatibility-break-in-rc7).
+See [destination admission](../technical/architecture/subsystems/backup/README.md#destination-identity-at-admission).
 
 ### Storage Backends
 
@@ -227,8 +233,7 @@ for failure ordering and status field semantics.
 ### Long-Term Retention
 
 `ClusterService.ListBackupHistory` returns recent terminal jobs, newest first,
-with success or failure, backup kind, executor node, applied indexes, file, SST,
-and segment counts,
+with success or failure, executor node, applied indexes, file and SST counts,
 and total and newly uploaded bytes. It omits credentials and manifest contents.
 Use `ledgerctl backup list` for the table or `ledgerctl backup list --json`
 for the complete recorded entries. `--limit N` restricts the result.
@@ -240,8 +245,6 @@ index. Active jobs report `running` or `publishing`; terminal jobs report
 `complete` or `failed`, with their final counters and error. The RPC does not
 report a percentage or intermediate byte count. Terminal status remains
 available only while the job is retained in history.
-The deprecated incremental RPC creates a full checkpoint, so its checkpoint
-and SST counters have the same meaning as a `Backup` run.
 `--backup-history-limit` defaults to 100 entries across all destinations. The
 leader copies this desired value into `ClusterPolicy`; raise
 `--cluster-policy-revision` when changing the limit. With the Kubernetes
@@ -436,14 +439,6 @@ sequenceDiagram
 
 ---
 
-## Deprecated incremental entry points
-
-`ClusterService.IncrementalBackup` remains on the published wire surface but
-runs the same checkpoint path as `ClusterService.Backup`. Its export
-counters are zero. `ledgerctl store incremental-backup` is a hidden alias of
-`store backup` and prints the normal checkpoint result. The operator no longer
-schedules incremental runs.
-
 ## Restore
 
 ### Prerequisites
@@ -454,7 +449,7 @@ schedules incremental runs.
 ### Starting the Server in Restore Mode
 
 ```bash
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./data --restore --grpc-port 8888
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./data --restore --grpc-port 8888
 ```
 
 In restore mode, only a minimal subset of the application runs:
@@ -499,9 +494,12 @@ The client calls `RestoreService.StartDownloadBackup`, which returns a job ID
 immediately and runs the actual transfer on a goroutine detached from the
 calling RPC. The client then polls `RestoreService.GetDownloadStatus` on
 `--poll-interval` until the job reaches a terminal state (SUCCEEDED, FAILED,
-or CANCELED). Pressing `Ctrl+C` issues `RestoreService.CancelDownload` so the
-staging directory is wiped before the CLI exits — the server-side goroutine
-never outlives the CLI.
+or CANCELED). Pressing `Ctrl+C` attempts `RestoreService.CancelDownload` using a fresh,
+bounded RPC context. The server cancels the job and waits up to five seconds
+for it to drain; cleanup may finish later. A failed cancel RPC, a polling
+transport error, or abrupt CLI termination can leave the detached job running.
+Do not treat CLI exit or a cancel acknowledgement as proof that staging cleanup
+has completed; verify the job state before retrying.
 
 The server-side job:
 
@@ -587,8 +585,9 @@ staging bytes remain available for diagnosis. These checks do not prove audit-ch
 business consistency. The `ValidateRestore` RPC, its messages, and the CLI
 command have been removed under the RC.6 wire exception. An older restore-mode
 server can still require validation; complete its restore or replace it before
-using this flow. The RC.5-to-RC.6 upgrade must be stopped. Protocol revision
-40 remains unchanged; no persisted format or Raft apply semantics change.
+using this flow. The RC.5-to-RC.6 upgrade requires a full stop. RC.6 to RC.7 requires a new cluster with empty storage; see the
+[storage break](upgrades.md#signing-schema-4-boundary-next-rc).
+Protocol revision 40 remains unchanged by the RPC removal.
 
 Finalization performs these steps:
 
@@ -635,8 +634,9 @@ Client                       Restore Server                    Disk / Object Sto
    On Ctrl+C while polling:
   |--- CancelDownload ----------->|                               |
   |                               |--- cancel job ctx             |
-  |                               |--- wipe restore-staging/      |
-  |<-- ack ----------------------|                               |
+  |                               |--- wait up to 5s for drain    |
+  |<-- ack -----------------------|                               |
+  |                               |--- cleanup may finish later   |
 ```
 
 ---
@@ -719,7 +719,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 ledgerctl store bootstrap --driver azure --azure-account-name myaccount --azure-account-key <key> --azure-container backups --data-dir ./fresh-data --yes
 
 # 2. Start the server normally
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
 ```
 
 **File**: `cmd/ledgerctl/store/bootstrap.go`
@@ -731,13 +731,13 @@ ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootst
 After finalize (either via `restore finalize` or `store bootstrap`), restart the server in normal mode:
 
 ```bash
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./data --bootstrap --wal-dir ./wal --grpc-port 8888
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./data --bootstrap --wal-dir ./wal --grpc-port 8888
 ```
 
 On startup, the node detects the `RESTORED` marker in `NewNode()`:
 
 1. WAL is empty (first start) AND `RESTORED` marker exists:
-   - Calls `fsm.RecoverState()` to recover in-memory FSM counters from Pebble:
+   - Calls `Recovery.RecoverState()` to recover in-memory FSM counters from Pebble:
      - `nextLedgerID` from the highest existing ledger ID
      - `nextSequenceID` from the last log sequence
      - `lastAuditHash` and `nextAuditSequenceID` from the last audit entry
@@ -806,21 +806,21 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 ```bash
 # ── On the running cluster ──
 
-# 1. Create a backup to S3
-ledgerctl store backup --driver s3 --s3-bucket my-bucket --s3-region us-east-1
+# 1. Create a backup to S3 and wait for its publication
+ledgerctl store backup --driver s3 --s3-bucket my-bucket --s3-region us-east-1 --sync
 
 # ── On a fresh server ──
 
 # 2a. OPTION A: Offline bootstrap (no server needed, downloads from S3)
 ledgerctl store bootstrap --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data --yes
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
 
 # 2b. OPTION B: Online restore (3-step gRPC flow, downloads from S3)
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --restore --grpc-port 9999
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --restore --grpc-port 9999
 ledgerctl --server localhost:9999 restore download --s3-bucket my-bucket --s3-region us-east-1
 ledgerctl --server localhost:9999 restore finalize --yes
 # Stop restore server, then restart normally:
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
 ```
 
 ---
@@ -831,7 +831,6 @@ ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootst
 |------|-------------|
 | **Backup** | |
 | `cmd/ledgerctl/store/backup.go` | `store backup` CLI command |
-| `cmd/ledgerctl/store/incremental_backup.go` | `store incremental-backup` CLI command |
 | `internal/adapter/grpc/server_cluster.go` | `ClusterService.Backup` gRPC implementation |
 | `internal/infra/backup/manager.go` | `RunBackup()` — diff, upload, manifest |
 | `internal/infra/backup/s3.go` | S3 storage driver |
@@ -848,6 +847,6 @@ ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootst
 | `cmd/ledgerctl/store/bootstrap.go` | `store bootstrap` CLI command (offline) |
 | **Post-Restore Bootstrap** | |
 | `internal/infra/node/restored_marker.go` | RESTORED marker read/write/remove |
-| `internal/infra/state/machine.go` | `RecoverState()` — FSM state recovery from Pebble |
+| `internal/infra/state/recovery.go` | `Recovery.RecoverState()` — FSM state recovery from Pebble |
 | **Integrity Checker** | |
 | `internal/application/check/checker.go` | Hash chain, volumes, metadata verification |

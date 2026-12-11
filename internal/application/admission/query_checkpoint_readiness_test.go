@@ -1,102 +1,21 @@
 package admission
 
 import (
-	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/health"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
-func TestCheckQueryCheckpointProjectionReady(t *testing.T) {
-	t.Parallel()
-
-	checkpoint := &servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{
-		CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{},
-	}}
-	nonCheckpoint := &servicepb.Request{Type: &servicepb.Request_CreateLedger{
-		CreateLedger: &servicepb.CreateLedgerRequest{Name: "ledger"},
-	}}
-
-	for _, tc := range []struct {
-		name       string
-		reqs       []*servicepb.Request
-		disabled   bool
-		rebuilding bool
-		wantReason string
-		wantKind   domain.ErrorKind
-	}{
-		{name: "ready", reqs: []*servicepb.Request{checkpoint}},
-		{name: "disabled", reqs: []*servicepb.Request{checkpoint}, disabled: true, wantReason: domain.ErrReasonAuditDisabled, wantKind: domain.KindPrecondition},
-		{name: "rebuilding", reqs: []*servicepb.Request{checkpoint}, rebuilding: true, wantReason: domain.ErrReasonIndexBuilding, wantKind: domain.KindUnavailable},
-		{name: "mixed batch", reqs: []*servicepb.Request{nonCheckpoint, checkpoint}, disabled: true, wantReason: domain.ErrReasonAuditDisabled, wantKind: domain.KindPrecondition},
-		{name: "unrelated request", reqs: []*servicepb.Request{nonCheckpoint}, disabled: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			a := &Admission{auditProjectionState: func() (bool, bool) {
-				return tc.disabled, tc.rebuilding
-			}}
-			err := a.checkQueryCheckpointProjectionReady(tc.reqs)
-			if tc.wantReason == "" {
-				require.NoError(t, err)
-
-				return
-			}
-
-			var describable domain.Describable
-			require.ErrorAs(t, err, &describable)
-			require.Equal(t, tc.wantReason, describable.Reason())
-			require.Equal(t, tc.wantKind, describable.Kind())
-		})
-	}
-}
-
-func TestWithAuditProjectionStateConfiguresAdmission(t *testing.T) {
-	t.Parallel()
-
-	a := &Admission{}
-	WithAuditProjectionState(func() (bool, bool) { return true, false })(a)
-	disabled, rebuilding := a.auditProjectionState()
-	require.True(t, disabled)
-	require.False(t, rebuilding)
-}
-
-func TestAdmitRejectsCheckpointWhenAuditProjectionIsUnavailable(t *testing.T) {
-	t.Parallel()
-
-	store := createTestStore(t)
-	a, _ := createTestAdmission(t, store)
-	writeGate := health.NewMockWriteGate(gomock.NewController(t))
-	writeGate.EXPECT().CheckWritesAllowed().Return(nil)
-	a.writeGate = writeGate
-	WithAuditProjectionState(func() (bool, bool) { return false, true })(a)
-
-	_, err := a.Admit(attributedTestContext(context.Background()), &servicepb.ApplyRequest{
-		Variant: &servicepb.ApplyRequest_Unsigned{Unsigned: &servicepb.ApplyBatch{Requests: []*servicepb.Request{{
-			Type: &servicepb.Request_CreateQueryCheckpoint{
-				CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{},
-			},
-		}}}},
-	})
-
-	var building *domain.ErrIndexBuilding
-	require.ErrorAs(t, err, &building)
-	require.Contains(t, building.Index, "audit")
-}
-
-func TestAdmitRejectsMaintenanceBeforeCheckpointProjectionReadiness(t *testing.T) {
+func TestAdmitRejectsCheckpointDuringMaintenance(t *testing.T) {
 	t.Parallel()
 
 	store := createTestStore(t)
 	a, _ := createTestAdmissionWithReader(t, store, nil)
 	a.sharedState.SetMaintenanceMode(true)
-	WithAuditProjectionState(func() (bool, bool) { return false, true })(a)
 
 	_, err := a.Admit(attributedTestContext(t.Context()), &servicepb.ApplyRequest{
 		Variant: &servicepb.ApplyRequest_Unsigned{Unsigned: &servicepb.ApplyBatch{Requests: []*servicepb.Request{{
@@ -114,11 +33,43 @@ func TestAdmitRejectsAppliedDrainBeforePreload(t *testing.T) {
 	store := createTestStore(t)
 	a, _ := createTestAdmissionWithReader(t, store, nil)
 	a.sharedState.SetDrain("epoch-one", 42)
-	WithAuditProjectionState(func() (bool, bool) { return false, true })(a)
 	_, err := a.Admit(attributedTestContext(t.Context()), &servicepb.ApplyRequest{
 		Variant: &servicepb.ApplyRequest_Unsigned{Unsigned: &servicepb.ApplyBatch{Requests: []*servicepb.Request{{
 			Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}},
 		}}}},
 	})
 	require.ErrorIs(t, err, ErrMaintenanceMode)
+}
+
+// Exercise both the scheduler's checkpoint-only request and a public mixed
+// batch, through the same admission path and its ordinary proposal guards.
+func TestAdmitProposesQueryCheckpoint(t *testing.T) {
+	t.Parallel()
+
+	for _, mixed := range []bool{false, true} {
+		name := "scheduler"
+		if mixed {
+			name = "mixed batch"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := createTestStore(t)
+			proposer := NewMockProposer(gomock.NewController(t))
+			proposed := errors.New("checkpoint batch reached the proposer")
+			proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).Return(nil, proposed)
+			a, _ := createTestAdmissionWithReader(t, store, proposer)
+			var requests []*servicepb.Request
+			if mixed {
+				requests = append(requests, &servicepb.Request{Type: &servicepb.Request_CreateLedger{
+					CreateLedger: &servicepb.CreateLedgerRequest{Name: "checkpoint-test"},
+				}})
+			}
+			requests = append(requests, &servicepb.Request{Type: &servicepb.Request_CreateQueryCheckpoint{
+				CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{},
+			}})
+			_, err := a.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", requests...))
+			require.ErrorIs(t, err, proposed)
+		})
+	}
 }

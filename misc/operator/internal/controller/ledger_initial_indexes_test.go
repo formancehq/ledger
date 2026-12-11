@@ -23,7 +23,8 @@ func TestBuildCreateArgsIncludesInitialIndexes(t *testing.T) {
 		Metadata:    []ledgerv1alpha1.MetadataIndexSpec{{Target: "transaction", Key: "external:id", Type: "string"}},
 	}
 	r := newTestLedgerReconciler()
-	args, err := r.buildCreateArgs(t.Context(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(t.Context(), ledger)
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	require.Equal(t, []string{
 		"ledgers", "create", "--index", "reference", "--index", "inserted-at", "--index", "account-asset",
@@ -31,11 +32,13 @@ func TestBuildCreateArgsIncludesInitialIndexes(t *testing.T) {
 		"--idempotency-key", "operator-ledger-create:creation-uid:3",
 		"--", "L",
 	}, args)
-	replay, err := r.buildCreateArgs(t.Context(), ledger)
+	replayInvocation, err := r.buildCreateInvocation(t.Context(), ledger)
+	replay := replayInvocation.Args
 	require.NoError(t, err)
 	require.Equal(t, args, replay)
 	ledger.Generation++
-	next, err := r.buildCreateArgs(t.Context(), ledger)
+	nextInvocation, err := r.buildCreateInvocation(t.Context(), ledger)
+	next := nextInvocation.Args
 	require.NoError(t, err)
 	idempotencyKey := func(args []string) string {
 		i := slices.Index(args, "--idempotency-key")
@@ -51,28 +54,29 @@ func TestCreateLedgerOwnershipAfterLostResponse(t *testing.T) {
 	ledger := newLedger("test", "default", "cluster", "L")
 	ledger.UID = types.UID("creation-uid")
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference", "timestamp"}}
-	args, err := newTestLedgerReconciler().buildCreateArgs(t.Context(), ledger)
+	argsInvocation, err := newTestLedgerReconciler().buildCreateInvocation(t.Context(), ledger)
 	require.NoError(t, err)
 	attempts := 0
-	exec := func(got ...string) error {
+	exec := func(got ledgerctlInvocation) error {
 		attempts++
-		require.Equal(t, args, got)
+		require.Equal(t, argsInvocation, got)
 		if attempts == 1 {
 			return context.DeadlineExceeded
 		}
 
 		return nil // The server replays the successful atomic creation for its key.
 	}
-	require.ErrorIs(t, createLedgerWithExec(ledger, args, exec), context.DeadlineExceeded)
+	require.ErrorIs(t, createLedgerWithExec(ledger, argsInvocation, exec), context.DeadlineExceeded)
 	require.Empty(t, ledger.Status.AppliedIndexes)
-	require.NoError(t, createLedgerWithExec(ledger, args, exec))
+	require.NoError(t, createLedgerWithExec(ledger, argsInvocation, exec))
 	require.Equal(t, 2, attempts)
 	require.Equal(t, []string{"reference", "timestamp"}, ledger.Status.AppliedIndexes)
 
 	// A later managed-empty spec must still remove those owned indexes.
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
 	var dropped []string
-	_, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+	_, err = reconcileIndexesWithExec(t.Context(), ledger, func(invocation ledgerctlInvocation) (string, error) {
+		args := invocation.Args
 		if args[1] == "list" {
 			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}]`, nil
 		}
@@ -89,7 +93,7 @@ func TestCreateLedgerDoesNotClaimExternalIndexes(t *testing.T) {
 	t.Parallel()
 	ledger := newLedger("test", "default", "cluster", "L")
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
-	err := createLedgerWithExec(ledger, nil, func(...string) error { return errors.New("ledger already exists") })
+	err := createLedgerWithExec(ledger, ledgerctlInvocation{}, func(ledgerctlInvocation) error { return errors.New("ledger already exists") })
 	require.Error(t, err)
 	require.Empty(t, ledger.Status.AppliedIndexes)
 }

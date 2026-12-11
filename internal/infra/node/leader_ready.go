@@ -6,6 +6,7 @@ import (
 )
 
 type leaderReadyGeneration struct {
+	term     uint64
 	ready    chan struct{}
 	lost     chan struct{}
 	done     chan struct{}

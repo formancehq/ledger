@@ -252,18 +252,19 @@ const (
 
 // Attribute sub-prefixes (zone 0x01), ordered by hot-path write frequency.
 const (
-	SubAttrVolume           byte = 0x01
-	SubAttrMetadata         byte = 0x02
-	SubAttrTransaction      byte = 0x03
-	SubAttrLedger           byte = 0x04
-	SubAttrBoundary         byte = 0x05
-	SubAttrReference        byte = 0x06
-	SubAttrLedgerMetadata   byte = 0x07
-	SubAttrSinkConfig       byte = 0x08
-	SubAttrNumscriptVersion byte = 0x09
-	SubAttrNumscriptContent byte = 0x0A
-	SubAttrPreparedQuery    byte = 0x0B
-	SubAttrIndex            byte = 0x0C
+	SubAttrVolume             byte = 0x01
+	SubAttrMetadata           byte = 0x02
+	SubAttrTransaction        byte = 0x03
+	SubAttrLedger             byte = 0x04
+	SubAttrBoundary           byte = 0x05
+	SubAttrReference          byte = 0x06
+	SubAttrLedgerMetadata     byte = 0x07
+	SubAttrSinkConfig         byte = 0x08
+	SubAttrNumscriptVersion   byte = 0x09
+	SubAttrNumscriptContent   byte = 0x0A
+	SubAttrPreparedQuery      byte = 0x0B
+	SubAttrIndex              byte = 0x0C
+	SubAttrAccountIncarnation byte = 0x0D
 )
 
 // Cache sub-prefixes (zone 0x02).
@@ -297,8 +298,8 @@ const (
 
 // Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
 // retained; the zone byte determines their restore lifetime.
-// CurrentStorageSchemaVersion fences the signing-key row, audit hash, and
-// removed incremental backup Raft order from earlier RC volumes.
+// CurrentStorageSchemaVersion fences account incarnations, the signing-key row,
+// the audit hash, and the removed incremental backup Raft order.
 const CurrentStorageSchemaVersion uint32 = 4
 
 const (
@@ -338,7 +339,7 @@ const (
 	// docs/technical/architecture/subsystems/consensus/removed-member-registry.md.
 	SubGlobRemovedMembers byte = 0x12
 	// SubGlobClusterPolicy keeps flag-derived configuration at its original key.
-	// Schema-3 startup extracts embedded capabilities to SubGlobCapabilityState.
+	// RC.7 stores independent replicated activations in SubGlobCapabilityState.
 	SubGlobClusterPolicy byte = 0x13
 	// SubGlobLastIdempotencyEvictionCutoff stores the monotonic high-water scan
 	// horizon of every applied IdempotencyEviction: [ZoneGlobal][…] → uint64 BE
@@ -356,10 +357,7 @@ const (
 	// from a complete scan. It lives outside SubGlobBloom so the prior binary's
 	// block reader ignores it during rollback.
 	SubGlobBloomProjectionSeal byte = 0x16
-	// SubGlobMembershipFormat stores the format revision for the persisted
-	// cluster membership directory.
-	SubGlobMembershipFormat byte = 0x17
-	SubGlobCapabilityState  byte = 0x18
+	SubGlobCapabilityState     byte = 0x18
 	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
 	// an unlogged force removal mutates Raft membership.
 	SubGlobForceRemoveIntent byte = 0x19
@@ -391,8 +389,7 @@ const (
 )
 
 // ---------------------------------------------------------------------------
-// Legacy constants — kept as aliases for backward compatibility in call sites.
-// New code should use Zone* / SubAttr* / SubCache* directly.
+// Canonical key encoding constants.
 // ---------------------------------------------------------------------------
 
 // Canonical key separators used inside attribute canonical keys
@@ -1320,24 +1317,14 @@ func (s *Store) cleanupTemporaryCheckpoints() {
 
 // cleanupIncomingRestore removes the incoming restore directory on startup.
 // A partial incoming checkpoint can be left if the node crashed during follower sync
-// (between PrepareIncomingRestore and RestoreCheckpoint). It is safe to delete.
-//
-// Also drops the legacy path (dataDir/checkpoints/incoming) used by older
-// builds that placed staging inside checkpointsDir; migration is one-way
-// because the dir is always volatile staging.
+// (between PrepareIncomingRestore and ActivateIncomingRestore). It is safe to delete.
 func (s *Store) cleanupIncomingRestore() {
-	paths := []string{
-		filepath.Join(s.dataDir, incomingCheckpointDir),
-		filepath.Join(s.dataDir, checkpointsDir, "incoming"),
-	}
-
-	for _, path := range paths {
-		if err := os.RemoveAll(path); err != nil {
-			s.logger.WithFields(map[string]any{
-				"path":  path,
-				"error": err,
-			}).Errorf("Failed to clean up incoming restore directory")
-		}
+	path := filepath.Join(s.dataDir, incomingCheckpointDir)
+	if err := os.RemoveAll(path); err != nil {
+		s.logger.WithFields(map[string]any{
+			"path":  path,
+			"error": err,
+		}).Errorf("Failed to clean up incoming restore directory")
 	}
 }
 

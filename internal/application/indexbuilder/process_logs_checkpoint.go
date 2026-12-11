@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -29,24 +30,37 @@ func checkpointHorizon(handle *dal.ReadHandle, id, appliedIndex, targetAppliedIn
 	return appliedIndex, false, nil
 }
 
+// Allow the audit worker to catch up across several of its normal ticks.
+// The business fold can only hold the exact checkpoint boundary for this
+// long when the audit projection is lagging or rebuilding.
+const checkpointAuditWait = time.Second
+
 func (b *Builder) materializePendingCheckpoint(ctx context.Context) error {
 	pending := b.pendingCheckpointMaterialization
 	if pending.id == 0 {
 		return nil
 	}
 
+	if dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(pending.id)) {
+		b.pendingCheckpointMaterialization = pendingCheckpointMaterialization{}
+
+		return nil
+	}
+
+	certifyCtx, cancel := context.WithTimeout(ctx, checkpointAuditWait)
+	defer cancel()
 	for {
-		err := b.readStore.WaitForAuditRaftProgress(ctx, pending.horizon)
+		auditGeneration, err := b.readStore.WaitForAuditRaftProgressGeneration(certifyCtx, pending.horizon)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if errors.Is(err, readstore.ErrAuditProjectionUnavailable) ||
-			errors.Is(err, readstore.ErrAuditProjectionFailed) {
-			auditState := "disabled"
-			if errors.Is(err, readstore.ErrAuditProjectionFailed) {
-				auditState = "failed"
-			}
+			errors.Is(err, readstore.ErrAuditProjectionFailed) ||
+			errors.Is(err, context.DeadlineExceeded) {
 			b.logger.WithFields(map[string]any{
 				"checkpointID": pending.id,
 				"horizon":      pending.horizon,
-				"auditState":   auditState,
+				"error":        err,
 			}).Infof("Query checkpoint remains unavailable because the audit projection cannot certify it")
 			b.pendingCheckpointMaterialization = pendingCheckpointMaterialization{}
 
@@ -56,7 +70,6 @@ func (b *Builder) materializePendingCheckpoint(ctx context.Context) error {
 			return fmt.Errorf("waiting for audit projection before query checkpoint %d: %w", pending.id, err)
 		}
 
-		_, _, auditGeneration := b.readStore.AuditProjectionStateWithGeneration()
 		if err := b.createReadIndexCheckpoint(pending.id, auditGeneration); errors.Is(err, readstore.ErrAuditProjectionUnavailable) {
 			b.logger.WithFields(map[string]any{
 				"checkpointID": pending.id,
@@ -105,8 +118,8 @@ const checkpointLinkRetries = 5
 // readers (openCheckpointStores). A half-written temp directory is never visible
 // under the final path. Called only from the inline indexing path, at the moment
 // the builder crosses the CreatedQueryCheckpoint log (so the snapshot is exactly
-// MaxSequence). The indexed cursor passes that log only once the marker exists,
-// so a restarted builder crosses it again and lands here: an unmarked residue is
+// MaxSequence). The indexed cursor passes that log after publication or after abandoning certification.
+// If the builder stopped before either outcome, it crosses the log again: an unmarked residue is
 // discarded and rebuilt, a marked directory is left as is.
 func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64) (err error) {
 	finalDir := b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)

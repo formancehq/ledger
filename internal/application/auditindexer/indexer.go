@@ -72,9 +72,8 @@ func New(cfg Config, store *dal.Store, rs *readstore.Store, logger logging.Logge
 	}
 
 	// An enabled projection starts conservatively unavailable. Boot must first
-	// classify the persisted cursor and complete its initial rebuild/catch-up;
-	// otherwise checkpoint admission could race the asynchronous boot task and
-	// commit a checkpoint whose audit projection can never be certified.
+	// classify the persisted cursor and complete its initial rebuild or catch-up
+	// before readers or the checkpoint builder can trust a certificate.
 	rs.SetAuditProjectionState(cfg.Disabled, !cfg.Disabled)
 
 	return &Indexer{

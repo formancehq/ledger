@@ -2,25 +2,32 @@
 
 ## Overview
 
-The **Spool** is a durable buffer that sits between Raft consensus and FSM application. It stores committed Raft entries that haven't been applied to the FSM yet, providing durability guarantees and efficient recovery.
+The **Spool** is a disk-backed buffer between Raft consensus and FSM application
+while local application is gated. It stores committed entries received during
+synchronization or checkpoint work. The WAL and installed main store provide
+restart recovery: startup discards the previous process’s spool rather than
+trusting its potentially incomplete tail.
 
 ## Interface
 
 ```go
 type Spool interface {
     // AppendCommittedEntries appends committed Raft entries to the spool
-    AppendCommittedEntries(ctx context.Context, entries ...raftpb.Entry) error
+    AppendCommittedEntries(ctx context.Context, entries ...*raftpb.Entry) error
     
     // End returns the current write position (watermark) for replay bounds
     End() (*Position, error)
     
     // ReplayUntil replays entries from the cached position to 'end'
     // Only entries with Index > lastApplied are passed to applyFn
-    ReplayUntil(ctx context.Context, end Position, lastApplied uint64, applyFn func(raftpb.Entry) error) error
+    ReplayUntil(ctx context.Context, end Position, lastApplied uint64, applyFn func(*raftpb.Entry) error) error
     
     // Prune removes segments where all entries have been applied
-    Prune(lastApplied uint64) error
+    Prune(lastApplied uint64) (PruneStats, error)
     
+    // Reset discards prior spool segments (used at process startup)
+    Reset() error
+
     // Close closes the spool and releases resources
     Close() error
 }
@@ -33,7 +40,7 @@ type Position struct {
 
 ## DefaultSpool Implementation
 
-The `DefaultSpool` is the default implementation used in the service. It provides:
+The `Default` type is the default implementation used in the service. It provides:
 
 - **Segment-based storage**: Entries are stored in sequentially numbered segment files
 - **Buffered writes**: Uses Go's `bufio.Writer` for performance
@@ -187,18 +194,11 @@ The read cache (`rSegID`, `rOffset`, `rLastApplied`) is an in-memory optimizatio
 
 The `Prune(lastApplied)` method removes old segments:
 
-```go
-func (s *DefaultSpool) Prune(lastApplied uint64) error {
-    for _, id := range segments {
-        // Read trailer
-        _, maxI, ok := readTrailer(f)
-        if ok && maxI <= lastApplied {
-            // All entries in this segment have been applied
-            os.Remove(segmentPath(id))
-        }
-    }
-}
-```
+`Prune` scans sealed segments and removes those whose trailer has
+`MaxIndex <= lastApplied`. It returns `PruneStats` recording removed and remaining
+segments, unreadable segments, and fully applied segments whose removal failed.
+See [`spool_default.go`](../../../../../internal/storage/spool/spool_default.go)
+for the implementation.
 
 > **Note**: The current segment (being written to) is never pruned.
 
@@ -206,22 +206,25 @@ func (s *DefaultSpool) Prune(lastApplied uint64) error {
 
 ### Sync Strategy
 
-The DefaultSpool uses a **batched sync** strategy:
+The default implementation uses a **batched sync** strategy:
 
 1. Writes are buffered in memory (`WriteBufBytes` default: 1MB)
 2. Sync occurs when:
    - `SyncEvery` entries have been written (default: 1024)
-   - `SyncMaxDelay` has elapsed since last sync (default: 200ms)
+   - An append observes `SyncMaxDelay` elapsed since the first pending entry
+     (default: 200ms); there is no independent sync timer
    - A segment rotation occurs
-   - `End()` is called (flushes buffer)
+
+`End()` flushes the userspace buffer so replay can see the returned watermark;
+it does not call fsync and is not a durability barrier.
 
 ### Failure Scenarios
 
 | Scenario | Behavior |
 |----------|----------|
-| Crash before sync | Unsynced entries are lost; Raft will re-send |
+| Crash before sync | Unsynced spool bytes may be lost; startup resets the spool and recovers from the main store plus WAL, or a peer checkpoint |
 | Crash during sync | Partial writes detected by CRC; node startup resets stale spool data; live replay returns an error without truncating |
-| Crash during replay | Safe; replay resumes from cached position |
+| Crash during replay | The in-memory replay cursor is lost; restart resets the spool and recovers from the durable main store/WAL |
 | Corrupt record | `ErrCorrupt` returned; manual intervention may be needed |
 
 ## Performance Considerations
@@ -274,7 +277,9 @@ Returned when a record fails validation:
 - Invalid magic number
 - CRC32 checksum mismatch
 
-**Recovery**: Manual inspection required. The corrupt segment may need to be truncated or removed.
+**Recovery**: Live replay returns the error without truncating the segment.
+Startup resets the old spool and uses main-store/WAL recovery or peer checkpoint
+synchronization. Do not treat spool files as an independent recovery source.
 
 ### Segment Not Found
 

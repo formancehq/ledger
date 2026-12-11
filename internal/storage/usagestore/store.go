@@ -19,8 +19,7 @@ import (
 
 // DefaultConfig returns the default Pebble configuration for the usage store.
 // Reuses the same tunables type as the primary store (pebblecfg.Config).
-// Sized smaller than the read index: the usage store holds O(ledgers × templates)
-// entries plus a handful of per-ledger counters, so it never grows large.
+// Holds per-template usage, per-ledger counters and per-account volume counts.
 func DefaultConfig() pebblecfg.Config {
 	return pebblecfg.Config{
 		MemTableSize:                16 << 20, // 16MB
@@ -104,11 +103,16 @@ func New(dir string, logger logging.Logger, cfg pebblecfg.Config) (*Store, error
 		"totalLevelsSize": m.DiskSpaceUsage(),
 	}).Infof("Pebble usage store opened — LSM state")
 
-	return &Store{
+	store := &Store{
 		db:     db,
 		logger: logger.WithFields(map[string]any{"cmp": "usage-store"}),
 		dir:    dir,
-	}, nil
+	}
+	if err := store.ensureProjectionVersion(); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+
+	return store, nil
 }
 
 // OpenReadOnly opens a Pebble usage store at dirPath in read-only mode.
@@ -203,14 +207,14 @@ func (s *Store) WriteProgress(batch *dal.WriteSession, sequence uint64) error {
 	return batch.SetBytes(ProgressKey(), buf[:])
 }
 
-// Reset wipes every projection row (all per-template usage records and all
-// per-ledger counters) and clears the persisted progress cursor, so the next
+// Reset wipes every projection row (template usage, per-ledger counters and
+// per-account volume counts) and clears the persisted progress cursor, so the next
 // boot replays from audit sequence 0. It is a full-rebuild primitive used when
 // the primary store was restored below the usage cursor. The permanent audit
 // history is the complete reconstruction source.
 //
-// The two ledger-scoped prefixes (PrefixTemplate 0x01, PrefixCounter 0x02) are
-// contiguous, so one DeleteRange over [0x01, 0x03) covers both; the internal
+// The ledger-scoped prefixes are contiguous, so one DeleteRange over
+// [0x01, 0x04) covers them all; the internal
 // progress key ([0xFE][0x01]) is deleted point-wise. Rows and cursor are wiped
 // in a single Pebble batch and flushed before return. The batch commit makes
 // the reset atomically visible; the flush makes that atomic state durable
@@ -218,7 +222,7 @@ func (s *Store) WriteProgress(batch *dal.WriteSession, sequence uint64) error {
 func (s *Store) Reset() error {
 	batch := s.NewBatch()
 
-	if err := batch.DeleteRangeNoSync([]byte{PrefixTemplate}, []byte{PrefixCounter + 1}); err != nil {
+	if err := batch.DeleteRangeNoSync([]byte{PrefixTemplate}, []byte{PrefixAccountVolumeCount + 1}); err != nil {
 		_ = batch.Cancel()
 
 		return fmt.Errorf("deleting projection rows during reset: %w", err)
@@ -307,4 +311,80 @@ func (s *Store) PutCounter(batch *dal.WriteSession, ledgerName string, counterID
 	key := CounterKey(batch.KeyBuilder, ledgerName, counterID)
 
 	return batch.SetBytes(key, buf[:])
+}
+
+// GetAccountVolumeCount reads the persisted cell count for an account.
+// A missing row represents zero cells.
+func (s *Store) GetAccountVolumeCount(ledgerName, account string) (uint64, error) {
+	key := AccountVolumeCountKey(dal.NewKeyBuilder(), ledgerName, account)
+	value, closer, err := s.db.Get(key)
+	if errors.Is(err, pebble.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("reading account volume count: %w", err)
+	}
+	defer func() { _ = closer.Close() }()
+	if len(value) != 8 {
+		return 0, fmt.Errorf("corrupt account volume count: expected 8 bytes, got %d", len(value))
+	}
+
+	return binary.BigEndian.Uint64(value), nil
+}
+
+// PutAccountVolumeCount stages the account count alongside the usage cursor.
+// Zero counts delete the row so closed accounts consume no projection space.
+func (s *Store) PutAccountVolumeCount(batch *dal.WriteSession, ledgerName, account string, count uint64) error {
+	key := AccountVolumeCountKey(batch.KeyBuilder, ledgerName, account)
+	if count == 0 {
+		return batch.DeleteKey(key)
+	}
+	var value [8]byte
+	binary.BigEndian.PutUint64(value[:], count)
+
+	return batch.SetBytes(key, value[:])
+}
+
+// ensureProjectionVersion rebuilds older peer projections before their cursor
+// can skip the historical per-account volume counts required by this layout.
+func (s *Store) ensureProjectionVersion() error {
+	key := []byte{PrefixInternal, SubInternalProjectionVersion}
+	value, closer, err := s.db.Get(key)
+	if err == nil {
+		valid := len(value) == 1 && value[0] == 1
+		_ = closer.Close() // Pebble value closers release resources without IO.
+		if !valid {
+			return errors.New("unsupported usage projection version")
+		}
+
+		return nil
+	}
+	if !errors.Is(err, pebble.ErrNotFound) {
+		return fmt.Errorf("reading usage projection version: %w", err)
+	}
+	cursor, err := s.ReadProgress()
+	if err != nil {
+		return err
+	}
+	if cursor != 0 {
+		if err := s.Reset(); err != nil {
+			return fmt.Errorf("resetting legacy usage projection: %w", err)
+		}
+	}
+	batch := s.NewBatch()
+	if err := batch.SetBytes(key, []byte{1}); err != nil {
+		_ = batch.Cancel()
+
+		return fmt.Errorf("writing usage projection version: %w", err)
+	}
+	if err := batch.Commit(); err != nil {
+		_ = batch.Cancel()
+
+		return fmt.Errorf("committing usage projection version: %w", err)
+	}
+	if err := s.Flush(); err != nil {
+		return fmt.Errorf("flushing usage projection version: %w", err)
+	}
+
+	return nil
 }

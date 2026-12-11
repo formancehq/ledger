@@ -557,3 +557,21 @@ func TestCheckRepoInvariantsTargetsCandidateCheckout(t *testing.T) {
 	require.Contains(t, output2, "check-repo-invariants: PASS")
 	require.Contains(t, output2, "check-operator-tests-reachability: FAIL")
 }
+
+func TestCheckGoSourceRejectsDerivedStoreImportInAdmission(t *testing.T) {
+	t.Parallel()
+	source := []byte(`package admission
+import (
+  derived "github.com/formancehq/ledger/v3/internal/storage/readstore"
+  "github.com/formancehq/ledger/v3/internal/storage/dal"
+)
+`)
+	findings, err := checkGoSource("internal/application/admission/example.go", source)
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	require.Contains(t, findings[0].message, "admission must not depend on derived stores")
+
+	findings, err = checkGoSource("internal/application/indexbuilder/example.go", source)
+	require.NoError(t, err)
+	require.Empty(t, findings)
+}

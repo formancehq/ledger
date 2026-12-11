@@ -1,5 +1,19 @@
 # Backup and restore
 
+Contracts in this subsystem:
+
+- [Checkpoint restore parity](incremental-restore-contract.md): read before
+  changing persisted state, audited orders, or deletion cascades that a
+  cross-cluster restore must preserve.
+- [Operator backup scheduling](operator-scheduling.md): read before changing
+  the Kubernetes `Backup` and `BackupRun` controllers.
+
+Starting with the incompatible RC.7 epoch, backup manifests carry
+`formatVersion: 2`. Restore and a new backup attempt both refuse an existing
+manifest without this version before replacing its manifest or pruning remote
+objects. Operators must use a separate destination for the new epoch; old
+objects remain available to their matching older binary.
+
 ## Current contract
 
 A backup is one complete Pebble checkpoint, published to S3 or Azure Blob Storage
@@ -13,11 +27,66 @@ publishing them; older signed proofs cannot be replayed under the new audit
 hash format.
 
 The leader proposes a `BackupOrder.Start` through Raft before it starts work.
-The FSM reserves a destination slot keyed by `CanonicalDestinationKey`; another
-backup of the same destination is rejected. The leader cancels its executor on
+The FSM checks physical destination identity before reserving a destination slot.
+An equivalent active backup is rejected. The leader cancels its executor on
 leadership loss. A successor reconciles any publication intent before releasing
 the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
+
+### Destination identity at admission
+
+The leader's singleton backup orchestrator reserves the physical destination
+before proposing Start and retains that reservation until the attempt returns,
+including its terminal proposal. The admission identity lower-cases URL schemes
+and host names for S3 and Azure, as well as Azure account names. URL paths,
+user information and IPv6 interface zone identifiers retain their case.
+Existing AWS/default-endpoint, region and reserved `base_path` equivalences
+still apply. DNS aliases and IP-versus-hostname equivalence are not resolved.
+
+Admission also compares this identity against every active FSM job, including
+jobs inherited from a previous leader or recovered on restart. It rejects a
+matching destination with `ErrBackupInProgress` before any object-store access.
+The short mutex protects only the check and local reservation; it is not held
+while waiting for Raft, uploading, publishing or pruning. Unrelated destinations
+remain independent. The synchronous backup RPC returns on caller cancellation.
+An already submitted Start is tracked for up to 30 seconds or until leadership
+is lost. If Start is rejected, the leader releases the local reservation. If
+Start applies after caller cancellation, the synchronous attempt records a
+failure before uploading. If the Start wait times out, the outcome can still
+be unknown. The reservation stays in place until the leadership generation
+ends. A newly ready leader scans inherited jobs before accepting a new Start.
+If Start committed but a terminal proposal did not, the durable RUNNING job
+still blocks retries until cleanup commits Fail.
+The destination mutex is separate from the leadership-context mutex, so the
+synchronous leadership-loss callback can cancel uploads during a scan. The FSM
+registry lock is held only while copying immutable active destination pointers;
+normalization and hashing run after that lock is released. Every miss in the
+local reservation map copies O(active jobs) destination pointers; the identity
+scan then hashes at most one destination per active job and stops at the first
+match. A full miss costs O(active jobs × destination size), with no storage or
+proposal work. `TestActiveDestinationScanCostShape` counts identity evaluations
+for 0, 10 and 100 jobs and early matches; `BenchmarkActiveDestinationIdentity`
+measures the same cardinalities with representative endpoints.
+
+Every backup Start checks the same normalized destination identity in the
+FSM, scanning active jobs in memory under the registry write lock. A conflict
+returns `ErrBackupInProgress` before any job record or registry entry is
+changed. A successful Start stages the job row in the apply batch under
+`CanonicalDestinationKey` and then inserts the job in the active registry.
+The existing apply commit makes the row durable. Complete and Fail address the
+job by ID. Active and history rows use the job's `CanonicalDestinationKey`.
+Publication and node inventory lookup use `PhysicalDestinationKey`, so
+equivalent endpoint spellings share one persisted reference and manifest
+version. Complete and fenced Fail stage that record in the apply batch before
+updating the in-memory publication map and moving the job to history.
+The batch commits these changes together. An apply failure before commit
+leaves the previous durable publication and job state available to recovery.
+Publication records coordinate backups within the source cluster and are
+discarded during cross-cluster restore.
+
+This apply rule starts with the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+RC.7 starts a fresh Raft log and cannot replay RC.1–RC.6 logs. `Backup` and `StartBackup` use this admission path and keep protocol revision 40.
 
 A manifest records the executor node as an optional hint. The next leader prefers
 that node if it is a follower and the request uses explicit credentials or the
@@ -236,7 +305,8 @@ For filesystem destinations, `internal/infra/backup/manager.go` enforces this or
 2. Read the previous manifest and list destination objects.
 3. Upload every object the new manifest needs but storage lacks.
 4. Publish the new manifest.
-5. Prune checkpoint objects no longer referenced.
+5. Prune checkpoint objects no longer referenced. Old export objects are left
+   untouched; RC.7 never writes or manages them.
 
 No deletion precedes step 4. If upload or manifest publication fails, the
 previous manifest still points to its intact objects. An upload can leave an
@@ -259,7 +329,7 @@ could remove a newer backup's files. Monitor storage growth and use an explicit
 retention design before enabling pruning. A current-format manifest without
 an executor hint selects the leader for the next backup. Restore ignores the hint.
 The prepared manifest is written as a content-addressed object before its
-bounded reference enters Raft. Published manifests carry `formatVersion: 1`.
+bounded reference enters Raft. Published manifests carry `formatVersion: 2`.
 Older manifests, including those with incremental exports or a policy sidecar,
 are rejected. Restore ignores the optional publication fence.
 
@@ -330,19 +400,22 @@ Cross-cluster preparation classifies the checkpoint's Pebble zones as follows:
 | `ZoneCache` | Deleted | The destination re-seeds its own cache from preserved state. |
 
 The old export and replay implementation has been removed. Previously emitted
-backup artifacts without `formatVersion: 1` are unsupported. The Raft FSM does
-not apply previously committed incremental job orders.
+incremental backup artifacts are intentionally unsupported and their remote
+objects remain untouched; see the recovery steps in
+`docs/ops/backup-restore.md`. Earlier RC data requires the matching older
+binary and volumes; RC.7 cannot recover an old artifact's post-checkpoint
+delta. RC.7 requires fresh Raft state and does not replay incremental job
+orders committed by earlier RCs.
 
-## Published compatibility surfaces
+## Backup API
 
-`ClusterService.IncrementalBackup` remains a published RPC during the RC. The
-server routes it to the full-checkpoint executor and returns zero export
-counts. `ledgerctl store incremental-backup` is a hidden alias for
-`store backup`. The operator CRDs expose only checkpoint runs and one
-`spec.schedule` cron expression. The old incremental Raft order is removed.
-Its former field number is intentionally not reserved: RC.7 rejects retained
-RC.6 state and starts on fresh volumes. The supported RC.7 cutover therefore
-does not present old Raft entries to this schema.
+`Backup` waits for completion. `StartBackup` returns the committed Start
+and clients can poll `GetBackupStatus`. Both publish the same checkpoint
+format. RC.7 removes `IncrementalBackup` and the CLI alias. Backup jobs and
+their history have one representation. RC.7 numbers the job and completion
+fields consecutively after dropping the kind and segment counters. The new
+layout applies to fresh RC.7 state. The public history entry also reaches its
+first release in RC.7. The operator uses one `spec.schedule` cron expression for checkpoint runs.
 
 ## Tests and limits
 

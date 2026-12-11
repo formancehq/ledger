@@ -882,16 +882,13 @@ func accountMatchesCollapsed(ls oracle.LedgerState, addr string, serverAcct *com
 		return false
 	}
 
-	// assembleAccount fills address, metadata and volumes and nothing else, so
-	// these three carry no value the model could be held to. Their absence is
-	// a settled decision, not a gap awaiting a fix (ledger#2025, documented in
-	// docs/technical/contributing/api-comparison.md under Missing Features):
-	// the replacement is typed `datetime` account metadata, which the oracle
-	// already predicts through metadataMatches. Pinned as absent so a
-	// regression that starts stamping them fails here rather than being waved
-	// through.
-	if serverAcct.GetFirstUsage() != nil || serverAcct.GetInsertionDate() != nil ||
-		serverAcct.GetUpdatedAt() != nil {
+	// Incarnation dates appear together once history is active; the model
+	// does not predict their values, but a served last update cannot precede
+	// insertion. First usage follows client transaction timestamps, so it is
+	// unordered with the other two.
+	inserted, updated, firstUsage := serverAcct.GetInsertionDate(), serverAcct.GetUpdatedAt(), serverAcct.GetFirstUsage()
+	if (inserted == nil) != (updated == nil) || (inserted == nil) != (firstUsage == nil) ||
+		inserted != nil && updated.GetData() < inserted.GetData() {
 		return false
 	}
 

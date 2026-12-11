@@ -103,6 +103,12 @@ migration.
 
 ### Connection Example
 
+The Go snippets below run inside this repository: generated bindings live under
+`internal/proto` and Go does not permit external modules to import them. External
+Go consumers must generate bindings from the published `.proto` definitions
+under their own module path, or use a client SDK. The wire metadata requirement
+is the same for every client.
+
 ```go
 import (
     "google.golang.org/grpc"
@@ -262,7 +268,8 @@ for _, entry := range account.GetVolumes() {
 
 The protobuf fields are typed arbitrary-precision integers (`BigUint` and
 `SignedBigInt`). The helper calls above render their canonical decimal values;
-the HTTP projection emits the same values as JSON strings.
+the HTTP projection emits exact JSON numbers by default, or decimal strings
+with `Formance-Bigint-As-String: true`.
 
 ### GetTransaction
 
@@ -280,7 +287,7 @@ if err != nil {
 tx := resp.Transaction
 fmt.Printf("Transaction %d: %d postings\n", tx.Id, len(tx.Postings))
 for _, p := range tx.Postings {
-    fmt.Printf("  %s -> %s: %s %s\n", p.Source, p.Destination, p.Amount, p.Asset)
+    fmt.Printf("  %s -> %s: %s %s\n", p.Source, p.Destination, p.Amount.Dec(), p.Asset)
 }
 ```
 
@@ -332,282 +339,126 @@ message ApplyBatch {
   string idempotency_key = 2;  // optional; one identity for the whole batch
 }
 
+// Selected variants only. See bucket.proto for the complete request set.
 message Request {
-  reserved 1;
-  reserved "idempotency_key";  // moved to ApplyBatch (idempotency is per batch)
   oneof type {
-    LedgerApplyRequest apply = 2;        // Ledger operations
-    CreateLedgerRequest create_ledger = 3;
-    DeleteLedgerRequest delete_ledger = 4;
+    LedgerApplyRequest apply = 1;
+    CreateLedgerRequest create_ledger = 2;
+    DeleteLedgerRequest delete_ledger = 3;
   }
-  reserved 5;
-  reserved "signature";  // signing is per batch (SignedApplyBatch), not per request
 }
 
 message LedgerApplyRequest {
   string ledger = 1;
+  LedgerAction action = 2;
+  repeated common.ErrorReason skippable_reasons = 3;
+}
+
+// Selected actions only.
+message LedgerAction {
   oneof data {
-    CreateTransactionPayload create_transaction = 2;
-    SaveMetadataCommand add_metadata = 3;
-    RevertTransactionPayload revert_transaction = 4;
-    DeleteMetadataCommand delete_metadata = 5;
+    CreateTransactionPayload create_transaction = 1;
+    common.SaveMetadataCommand add_metadata = 2;
+    RevertTransactionPayload revert_transaction = 3;
+    common.DeleteMetadataCommand delete_metadata = 4;
   }
 }
 ```
 
 ### Create Ledger
 
-```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(&servicepb.Request{
-        IdempotencyKey: "create-ledger-123",
-        Type: &servicepb.Request_CreateLedger{
-            CreateLedger: &servicepb.CreateLedgerRequest{
-                Name: "my-ledger",
-                Metadata: &commonpb.MetadataSet{
-                    Metadata: []*commonpb.Metadata{
-                        {Key: "environment", Value: &commonpb.MetadataValue{Value: "production"}},
-                    },
-                },
-            },
-        },
-    }),
-})
-```
-
-### Delete Ledger
+These Go examples use the repository's generated types and the
+`servicepb.UnsignedApplyRequest` helper. External clients generate bindings from
+[the service schema](../../../../../misc/proto/bucket.proto); the repository's
+`internal` packages are not a public Go SDK.
 
 ```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(&servicepb.Request{
-        Type: &servicepb.Request_DeleteLedger{
-            DeleteLedger: &servicepb.DeleteLedgerRequest{
-                Name: "my-ledger",
+req := servicepb.UnsignedApplyRequest("create-ledger-123", &servicepb.Request{
+    Type: &servicepb.Request_CreateLedger{
+        CreateLedger: &servicepb.CreateLedgerRequest{
+            Name: "my-ledger",
+            Metadata: map[string]*commonpb.MetadataValue{
+                "environment": {Value: &commonpb.MetadataValue_StringValue{StringValue: "production"}},
             },
         },
-    }),
+    },
 })
+resp, err := client.Apply(ctx, req)
 ```
 
 ### Create Transaction
 
-#### With Postings
-
 ```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(&servicepb.Request{
-        IdempotencyKey: "tx-123",
-        Type: &servicepb.Request_Apply{
-            Apply: &servicepb.LedgerApplyRequest{
-                Ledger: "my-ledger",
-                Data: &servicepb.LedgerApplyRequest_CreateTransaction{
+req := servicepb.UnsignedApplyRequest("tx-123", &servicepb.Request{
+    Type: &servicepb.Request_Apply{
+        Apply: &servicepb.LedgerApplyRequest{
+            Ledger: "my-ledger",
+            Action: &servicepb.LedgerAction{
+                Data: &servicepb.LedgerAction_CreateTransaction{
                     CreateTransaction: &servicepb.CreateTransactionPayload{
                         Postings: []*commonpb.Posting{{
-                            Source:      "world",
-                            Destination: "users:alice",
-                            Amount:      bigIntToProto(big.NewInt(1000)),
-                            Asset:       "USD/2",
+                            Source: "world", Destination: "users:alice",
+                            Amount: &commonpb.Uint256{V0: 1000}, Asset: "USD/2",
                         }},
                         Reference: "payment-123",
-                        Metadata: &commonpb.MetadataSet{
-                            Metadata: []*commonpb.Metadata{
-                                {Key: "description", Value: &commonpb.MetadataValue{Value: "Initial deposit"}},
-                            },
-                        },
                     },
                 },
             },
         },
-    }),
+    },
 })
+resp, err := client.Apply(ctx, req)
 ```
 
-#### With Numscript
-
-```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(&servicepb.Request{
-        Type: &servicepb.Request_Apply{
-            Apply: &servicepb.LedgerApplyRequest{
-                Ledger: "my-ledger",
-                Data: &servicepb.LedgerApplyRequest_CreateTransaction{
-                    CreateTransaction: &servicepb.CreateTransactionPayload{
-                        Script: &commonpb.Script{
-                            Plain: `
-                                send [USD/2 100] (
-                                    source = @users:alice
-                                    destination = @users:bob
-                                )
-                            `,
-                        },
-                    },
-                },
-            },
-        },
-    }),
-})
-```
+For Numscript, supply `CreateTransactionPayload.script` or `script_reference`
+instead of explicit postings. `ExecuteNumscript` also permits metadata-only
+scripts. See [the Numscript library](../scripting/numscript-library.md).
 
 ### Revert Transaction
 
-```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(&servicepb.Request{
-        IdempotencyKey: "revert-tx-1",
-        Type: &servicepb.Request_Apply{
-            Apply: &servicepb.LedgerApplyRequest{
-                Ledger: "my-ledger",
-                Data: &servicepb.LedgerApplyRequest_RevertTransaction{
-                    RevertTransaction: &servicepb.RevertTransactionPayload{
-                        TransactionId:   1,
-                        Force:           false, // Set true to ignore insufficient balance
-                        AtEffectiveDate: false, // Set true to use original timestamp
-                    },
-                },
-            },
-        },
-    }),
-})
-```
+Use `LedgerAction_RevertTransaction` with a `RevertTransactionPayload` containing
+`transaction_id`. `force` allows the compensating postings to bypass balance
+checks; `at_effective_date` uses the original transaction's effective timestamp.
+The original transaction remains in history.
 
 ### Save Metadata
 
-#### Account Metadata
-
-```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(&servicepb.Request{
-        Type: &servicepb.Request_Apply{
-            Apply: &servicepb.LedgerApplyRequest{
-                Ledger: "my-ledger",
-                Data: &servicepb.LedgerApplyRequest_AddMetadata{
-                    AddMetadata: &commonpb.SaveMetadataCommand{
-                        Target: &commonpb.Target{
-                            Target: &commonpb.Target_Account{
-                                Account: &commonpb.TargetAccount{Addr: "users:alice"},
-                            },
-                        },
-                        Metadata: &commonpb.MetadataSet{
-                            Metadata: []*commonpb.Metadata{
-                                {Key: "kyc_status", Value: &commonpb.MetadataValue{Value: "verified"}},
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    }),
-})
-```
-
-#### Transaction Metadata
-
-```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(&servicepb.Request{
-        Type: &servicepb.Request_Apply{
-            Apply: &servicepb.LedgerApplyRequest{
-                Ledger: "my-ledger",
-                Data: &servicepb.LedgerApplyRequest_AddMetadata{
-                    AddMetadata: &commonpb.SaveMetadataCommand{
-                        Target: &commonpb.Target{
-                            Target: &commonpb.Target_TransactionId{
-                                TransactionId: 1,
-                            },
-                        },
-                        Metadata: &commonpb.MetadataSet{
-                            Metadata: []*commonpb.Metadata{
-                                {Key: "reconciled", Value: &commonpb.MetadataValue{Value: "true"}},
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    }),
-})
-```
+Use `LedgerAction_AddMetadata` with a `common.SaveMetadataCommand`. Its `target`
+selects an account address or transaction ID, and `metadata` is a map of keys to
+`MetadataValue` messages. Ledger metadata uses the top-level
+`SaveLedgerMetadataRequest` instead. See [typed metadata](../read-path/typed-metadata.md).
 
 ### Delete Metadata
 
-```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(&servicepb.Request{
-        Type: &servicepb.Request_Apply{
-            Apply: &servicepb.LedgerApplyRequest{
-                Ledger: "my-ledger",
-                Data: &servicepb.LedgerApplyRequest_DeleteMetadata{
-                    DeleteMetadata: &commonpb.DeleteMetadataCommand{
-                        Target: &commonpb.Target{
-                            Target: &commonpb.Target_Account{
-                                Account: &commonpb.TargetAccount{Addr: "users:alice"},
-                            },
-                        },
-                        Key: "kyc_status",
-                    },
-                },
-            },
-        },
-    }),
-})
-```
+Use `LedgerAction_DeleteMetadata` with a `common.DeleteMetadataCommand` containing
+the target and one key. Ledger metadata uses `DeleteLedgerMetadataRequest`.
 
 ## Batch Operations
 
-The `Apply` method accepts multiple requests, enabling batch operations:
+`ApplyBatch.requests` is an ordered atomic batch and can target multiple
+ledgers. Use one idempotency key for the entire batch:
 
 ```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(
-        // Request 1: Create ledger
-        &servicepb.Request{
-            Type: &servicepb.Request_CreateLedger{
-                CreateLedger: &servicepb.CreateLedgerRequest{Name: "ledger-a"},
-            },
-        },
-        // Request 2: Create transaction in another ledger
-        &servicepb.Request{
-            IdempotencyKey: "tx-batch-1",
-            Type: &servicepb.Request_Apply{
-                Apply: &servicepb.LedgerApplyRequest{
-                    Ledger: "ledger-b",
-                    Data: &servicepb.LedgerApplyRequest_CreateTransaction{
-                        CreateTransaction: &servicepb.CreateTransactionPayload{
-                            Postings: []*commonpb.Posting{{
-                                Source:      "world",
-                                Destination: "bank",
-                                Amount:      bigIntToProto(big.NewInt(1000)),
-                                Asset:       "USD/2",
-                            }},
-                        },
-                    },
-                },
-            },
-        },
-    ),
-})
-
-// Each request produces one log entry
-for i, log := range resp.Logs {
-    fmt.Printf("Request %d: Log sequence %d\n", i, log.Sequence)
-}
+req := servicepb.UnsignedApplyRequest("batch-123", requests...)
+resp, err := client.Apply(ctx, req)
 ```
+
+An unhandled business failure rolls back the batch's business effects. An
+explicitly accepted skippable reason instead produces an `OrderSkippedLog`
+and allows processing to continue. Only actions advertising that reason
+accept the opt-in; see `LedgerApplyRequest.skippable_reasons` in the schema.
 
 ### Skip Response
 
-For high-throughput ingestion scenarios where the client does not need the full response payload, set `skip_response: true`. The server returns one log per request containing only the `sequence` number, skipping response signing and payload serialization:
+When only committed log sequences are needed, set `skip_response`:
 
 ```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes:    servicepb.UnsignedEnvelopes(requests...),
-    SkipResponse: true,
-})
-
-// Logs contain only the sequence number; all other fields are empty
-for _, log := range resp.Logs {
-    fmt.Printf("Committed: sequence %d\n", log.Sequence)
-}
+req := servicepb.UnsignedApplyRequest("batch-123", requests...)
+req.SkipResponse = true
+resp, err := client.Apply(ctx, req)
 ```
+
+The returned logs contain their sequences without payloads or response signatures.
 
 ## Response Structure
 
@@ -621,7 +472,7 @@ message ApplyResponse {
 message Log {
   fixed64 sequence = 1;     // Global log sequence number
   LogPayload payload = 2;   // Log content (varies by operation type)
-  Idempotency idempotency = 3;
+  signature.SignedLog response_signature = 3;
 }
 ```
 
@@ -638,21 +489,17 @@ message Log {
 
 ## Idempotency
 
-Include an `idempotency_key` in any request for safe retries:
+Set `ApplyBatch.idempotency_key` for safe retries of the whole atomic batch:
 
 ```go
-resp, err := client.Apply(ctx, &servicepb.ApplyRequest{
-    Envelopes: servicepb.UnsignedEnvelopes(&servicepb.Request{
-        IdempotencyKey: "unique-request-id-123",
-        Type: &servicepb.Request_Apply{...},
-    }),
-})
+req := servicepb.UnsignedApplyRequest("unique-batch-id-123", requests...)
+resp, err := client.Apply(ctx, req)
 ```
 
 **Behavior:**
 - **New key**: Request is processed normally
-- **Same key + same content**: Returns reference to original log
-- **Same key + different content**: Returns `idempotency key conflict` error
+- **Same live key + same content**: Returns the retained success or definitive failure
+- **Same live key + different content**: Returns `idempotency key conflict` error
 
 See [Idempotency](../admission/idempotency.md) for detailed documentation.
 
@@ -722,8 +569,8 @@ Without a key, replaying the request may execute it again.
 `pkg/actions/grpc_test.go` count attempts against a server that always returns
 `Unavailable`. `actions.GRPCRetryPolicy` allows five total attempts, grpc-go's
 default cap, with four exponential backoffs totaling 3.75s before jitter. This
-covers the default 1–2s leader-election window without extending every failed
-call to the former declared 50 attempts. The Antithesis per-node connections
+permits bounded retries across transient leader loss without guaranteeing
+recovery within that interval. The Antithesis per-node connections
 use their retry interceptors without a second native retry policy.
 
 Maintenance rejections retain `Unavailable`, the Ledger `MAINTENANCE_MODE`
@@ -768,7 +615,7 @@ The fixture also passes the actual forwarded close error to
 | `INVALID_ARGUMENT` | Invalid request parameters, Numscript parse error, validation error |
 | `FAILED_PRECONDITION` | Insufficient balance, transaction already reverted, balance not found |
 | `UNAVAILABLE` | No leader, local Raft stopped, a required capability unavailable during upgrade, or a request deadline expiring while admission waits for activation (client should retry) |
-| `INTERNAL` | Unrecognized business error |
+| `INTERNAL` | Internal invariant or implementation failure; unknown errors are sanitized |
 
 ### Error Reason Constants
 
@@ -780,14 +627,13 @@ This status correction preserves protocol revision 40 and changes no protobuf
 fields, committed state, audit records, snapshots, or backups. During a rolling
 upgrade, older nodes can still return `UNKNOWN` for this shutdown condition.
 
-A revert prepared while a cluster member lacks `RevertReversePostingOrder` returns
+RC.7 reverts use reverse posting order without a capability-3 declaration or
+activation wait. A future capability-dependent request may still return
 `UNAVAILABLE` with `ErrorInfo.reason` set to `CAPABILITY_UNAVAILABLE` before
-Raft submission. Once all members advertise it, admission waits for
-activation; its request deadline may expire during that wait. Retry the same
-request and idempotency key after activation commits. This changes status
-behavior without changing protobuf fields or protocol revision 40.
+Raft submission when a cluster member lacks its declared capability. This
+changes no protobuf fields or service protocol revision 40.
 
-All business errors carry an `ErrorInfo` detail with a machine-readable reason. The reason constants are defined in `internal/domain/processing/errors.go` and shared between server and client.
+All business errors carry an `ErrorInfo` detail with a machine-readable reason. The reason constants are defined in `internal/domain/errors.go` and shared between server and client.
 
 When activation is pending, admission re-prepares the request until it commits.
 If the request deadline expires first, the server converts the context deadline
@@ -807,7 +653,7 @@ only `INTERNAL` with the generic `internal error` message.
 | Ledger already exists | `ALREADY_EXISTS` | `LEDGER_ALREADY_EXISTS` | `name` |
 | Ledger not found | `NOT_FOUND` | `LEDGER_NOT_FOUND` | `name` |
 | Idempotency key conflict | `ALREADY_EXISTS` | `IDEMPOTENCY_KEY_CONFLICT` | `key` |
-| Transaction reference conflict | `ALREADY_EXISTS` | `TRANSACTION_REFERENCE_CONFLICT` | `ledgerId`, `reference` |
+| Transaction reference conflict | `ALREADY_EXISTS` | `TRANSACTION_REFERENCE_CONFLICT` | `ledger`, `reference`, optional `existingTransactionId` |
 | Transaction not found | `NOT_FOUND` | `TRANSACTION_NOT_FOUND` | `transactionId` |
 | Transaction already reverted | `FAILED_PRECONDITION` | `TRANSACTION_ALREADY_REVERTED` | `transactionId` |
 | Insufficient funds | `FAILED_PRECONDITION` | `INSUFFICIENT_FUNDS` | `account`, `asset`, `amount`, `balance` |
@@ -881,16 +727,19 @@ Processor (returns typed error)
 ```
 
 **Server side** (`internal/adapter/grpc/errors.go`):
-- `businessErrorToGRPCStatus()` uses `errors.As` to safely match error types through the chain
+- `classifiableToGRPCStatus()` selects the status from the error kind; errors with a public wire contract also carry details
 - Attaches `errdetails.ErrorInfo` with reason, domain, and metadata
 
-**Client side** (`cmd/ledgerctl/errors.go`):
-- `businessErrorFromGRPC()` extracts `ErrorInfo` from gRPC status details
-- Reconstructs the original typed error from reason + metadata
+**Client side** (`internal/adapter/grpcerr/errors.go` and `cmd/ledgerctl/cmdutil/errors.go`):
+- `grpcerr.Decode()` validates the reason/code pair and reconstructs the boundary error
+- `FormatGRPCError()` formats validated remote errors for the CLI; invalid wire pairs are reported as protocol faults
 
 ## Store Check
 
-Verify store integrity (hash chain and derived data consistency):
+Verify store integrity (hash chain and derived data consistency). A successful
+stream EOF is not by itself a healthy verdict: any error event is an integrity
+failure even if the RPC completes without a transport error. Preserve both the
+reported findings and the terminal RPC result:
 
 ```go
 stream, err := client.CheckStore(ctx, &servicepb.CheckStoreRequest{})
@@ -959,9 +808,9 @@ use the projection snapshots frozen with the checkpoint.
 `AUDIT_FIELD_IDEMPOTENCY_KEY` accepts string equality and string-prefix
 conditions. It resolves through the audit secondary index and can return
 multiple entries for one key when the key was reused after its deduplication
-TTL expired. This is an additive request capability: existing request and
-response interpretations remain unchanged, so service protocol revision 10 is
-retained.
+TTL expired. This additive request capability preserves existing request and
+response interpretations. The current [service protocol contract](protocol-compatibility.md)
+retains revision 40.
 
 ## Store Metrics
 
@@ -985,25 +834,26 @@ if metrics.Available {
 
 ## CLI Usage
 
-The `ledgerctl` CLI tool uses gRPC internally:
+The `ledgerctl` CLI tool uses gRPC internally. These local examples assume a
+plaintext server; configure TLS credentials instead for a TLS-enabled endpoint:
 
 ```bash
 # List ledgers
-ledgerctl ledgers list --addr localhost:8888
+ledgerctl ledgers list --server localhost:8888 --insecure
 
 # Create a ledger
-ledgerctl ledgers create my-ledger --addr localhost:8888
+ledgerctl ledgers create my-ledger --server localhost:8888 --insecure
 
 # Get an account
-ledgerctl accounts get --ledger my-ledger --addr users:alice --addr localhost:8888
+ledgerctl accounts get users:alice --ledger my-ledger --server localhost:8888 --insecure
 
 # Get a transaction
-ledgerctl transactions get --ledger my-ledger --id 1 --addr localhost:8888
+ledgerctl transactions get 1 --ledger my-ledger --server localhost:8888 --insecure
 
 # Create a transaction
 ledgerctl transactions create --ledger my-ledger \
   --posting "world,users:alice,100,USD/2" \
-  --addr localhost:8888
+  --server localhost:8888 --insecure
 ```
 
 ## Request Forwarding
@@ -1031,7 +881,7 @@ The proto definitions are located in `misc/proto/`:
 | `bucket.proto` | Main gRPC service definition (BucketService) |
 | `common.proto` | Shared data types (Transaction, Account, Log, etc.) |
 | `raft_transport.proto` | Raft inter-node communication |
-| `raftcmd.proto` | Internal Raft command types |
+| `raft_cmd.proto` | Internal Raft command types |
 | `snapshot.proto` | Snapshot transfer service |
 | `cluster.proto` | Cluster state types |
 
@@ -1040,7 +890,7 @@ The proto definitions are located in `misc/proto/`:
 After modifying proto files:
 
 ```bash
-just generate-proto
+bash scripts/agent-validation-env --ephemeral nix develop --command just generate-proto
 ```
 
 ## Next Steps

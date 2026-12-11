@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -92,6 +93,13 @@ func podExecWithTimeout(ctx context.Context, cfg *rest.Config, clientset kuberne
 	return podExec(execCtx, cfg, clientset, namespace, podName, container, command)
 }
 
+// nodeToRemove is a scale-down target classified by its pod state.
+type nodeToRemove struct {
+	ordinal int32
+	nodeID  int32
+	crashed bool
+}
+
 // raftScaleDown removes Raft nodes before StatefulSet scale-down.
 // Every removed ordinal must pass the Raft membership check, regardless of
 // its current Pod incarnation. Nodes are removed sequentially within each group.
@@ -115,9 +123,14 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 
 	// Transfer leadership to node 1 (pod-0) so the leader is never among the removed nodes.
 	logger.Info("transferring Raft leadership to node 1 before scale-down")
-	result, err := exec(ctx, cfg, clientset, ledger.Namespace, pod0, container,
-		ledgerctlCommand(serverAddr, tlsMode, "cluster", "transfer-leader", strconv.Itoa(int(scaleDownLeaderNodeID))),
-	)
+	transferCommand, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   []string{"cluster", "transfer-leader", strconv.Itoa(int(scaleDownLeaderNodeID))},
+		Scopes: []string{"ledger:WriteCluster"},
+	})
+	if err != nil {
+		return err
+	}
+	result, err := exec(ctx, cfg, clientset, ledger.Namespace, pod0, container, transferCommand)
 	if err != nil {
 		// If already leader on node 1, that's fine — check for known benign messages.
 		if result != nil && isAlreadyLeader(result.Stderr) {
@@ -132,12 +145,6 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 	// absence. A missing or Pending replacement may reuse a joined ordinal.
 	// Force-removing crashed nodes first restores quorum for subsequent
 	// consensus-based removals.
-	type nodeToRemove struct {
-		ordinal int32
-		nodeID  int32
-		crashed bool
-	}
-
 	var (
 		crashedNodes []nodeToRemove
 		aliveNodes   []nodeToRemove
@@ -160,16 +167,26 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 		)
 	}
 
+	// The leader pod runs both the server and ledgerctl. Only a release that
+	// verifies absence lets its RemoveNode result stand alone.
+	verified, err := podVerifiesRemoval(ctx, clientset, ledger.Namespace, pod0)
+	if err != nil {
+		return err
+	}
+	logger.Info("selected Raft removal confirmation",
+		"verifiedRemoval", verified,
+	)
+
 	// Remove crashed nodes first with --force.
-	for _, n := range crashedNodes {
-		if err := removeNodeWithExec(ctx, cfg, clientset, ledger.Namespace, pod0, container, serverAddr, tlsMode, n.nodeID, true, exec); err != nil {
-			return err
-		}
+	if err := forceRemoveCrashedNodes(ctx, crashedNodes, func(nodeID int32) error {
+		return removeNodeWithExec(ctx, cfg, clientset, ledger.Namespace, pod0, container, serverAddr, tlsMode, nodeID, true, verified, exec)
+	}); err != nil {
+		return err
 	}
 
 	// Remove alive nodes normally (highest ordinal first, already sorted).
 	for _, n := range aliveNodes {
-		if err := removeNodeWithExec(ctx, cfg, clientset, ledger.Namespace, pod0, container, serverAddr, tlsMode, n.nodeID, false, exec); err != nil {
+		if err := removeNodeWithExec(ctx, cfg, clientset, ledger.Namespace, pod0, container, serverAddr, tlsMode, n.nodeID, false, verified, exec); err != nil {
 			return err
 		}
 	}
@@ -177,13 +194,124 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 	return nil
 }
 
+// forceRemoveCrashedNodes force-removes every crashed node before returning an
+// error. The leader refuses to force-remove a node while an unapplied
+// membership change, such as its pending promotion, would add it back; that
+// change applies only once the other crashed voters are gone. Failed removals
+// are therefore deferred and retried once after another crashed node has been
+// removed; with no such removal a retry cannot succeed, so the first error is
+// returned. A node that still fails is left to the next reconcile, which
+// removes every ordinal again: a verifying server succeeds without change for
+// a node already absent, and the legacy check skips it through the status.
+func forceRemoveCrashedNodes(ctx context.Context, crashedNodes []nodeToRemove, remove func(nodeID int32) error) error {
+	logger := log.FromContext(ctx)
+
+	var (
+		deferred []nodeToRemove
+		firstErr error
+		removed  bool
+	)
+	for _, n := range crashedNodes {
+		if err := remove(n.nodeID); err != nil {
+			logger.Info("deferring force removal until the other crashed nodes are removed",
+				"nodeID", n.nodeID,
+				"error", err.Error(),
+			)
+			deferred = append(deferred, n)
+			if firstErr == nil {
+				firstErr = err
+			}
+
+			continue
+		}
+		removed = true
+	}
+	if !removed {
+		return firstErr
+	}
+
+	for _, n := range deferred {
+		if err := remove(n.nodeID); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// verifiedRemovalVersion is the first Ledger release whose RemoveNode verifies
+// an absent target. It succeeds only when no unapplied ConfChange would add
+// the node, and fails with FailedPrecondition otherwise. It is also a
+// mandatory stopped upgrade, so no older server leads a cluster that runs it.
+var verifiedRemovalVersion = semver.MustParse("3.0.0-rc.7")
+
+// podVerifiesRemoval reports whether the operator must rely on RemoveNode
+// alone. Only a published release tag older than verifiedRemovalVersion
+// selects the legacy status check, because only such a tag proves that the
+// server returns NotFound for an absent node. Every other image fails closed
+// in verified mode: a newer release, a development build (its baseline tag
+// does not say whether it contains the verification), an opaque tag, a digest
+// or an untagged image. The legacy check on a verifying server would treat a
+// node absent while its learner addition is still pending as removed. A
+// non-verifying server in verified mode only fails the removal, which keeps
+// replicas and PVCs. A pod that cannot be read is an error for the same
+// reason.
+func podVerifiesRemoval(ctx context.Context, clientset kubernetes.Interface, namespace, pod string) (bool, error) {
+	p, err := clientset.CoreV1().Pods(namespace).Get(ctx, pod, metav1.GetOptions{})
+	if err != nil {
+		return false, fmt.Errorf("reading %s to select the Raft removal check: %w", pod, err)
+	}
+	tag, err := ledgerContainerTag(p.Spec.Containers)
+	if err != nil {
+		// A digest or untagged image names no release.
+		return true, nil //nolint:nilerr // An unidentifiable image fails closed in verified mode.
+	}
+	if developmentImageSuffix.MatchString(tag) {
+		return true, nil
+	}
+	version := canonicalVersion(tag)
+
+	return version == nil || !version.LessThan(verifiedRemovalVersion), nil
+}
+
 // removeNodeWithExec executes ledgerctl cluster remove-node via pod exec. If force
 // is true, --force is appended to bypass Raft consensus.
+//
+// With verified, the server proves the postcondition: remove-node succeeds
+// only once the node is absent and no unapplied ConfChange would add it, so
+// its exit status is the only signal. A status read could report a node
+// absent while its learner addition is still pending, and that addition could
+// commit after the pod is deleted. Without verified, an older server returns
+// an error for an absent node, so the legacy status checks remain.
 func removeNodeWithExec(ctx context.Context, cfg *rest.Config, clientset kubernetes.Interface,
-	namespace, pod0, container, serverAddr, tlsMode string, nodeID int32, force bool,
+	namespace, pod0, container, serverAddr, tlsMode string, nodeID int32, force, verified bool,
 	exec ledgerctlExec,
 ) error {
 	logger := log.FromContext(ctx)
+	if verified {
+		args, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+			Args:   removeNodeArgs(nodeID, force),
+			Scopes: []string{"ledger:WriteCluster"},
+		})
+		if err != nil {
+			return err
+		}
+		logger.Info("removing Raft node before scale-down",
+			"nodeID", nodeID,
+			"force", force,
+			"verifiedRemoval", true,
+		)
+		if _, err := exec(ctx, cfg, clientset, namespace, pod0, container, args); err != nil {
+			return fmt.Errorf("removing node %d (force=%v): %w", nodeID, force, err)
+		}
+		logger.Info("Raft node removal verified",
+			"nodeID", nodeID,
+			"force", force,
+		)
+
+		return nil
+	}
+
 	present, err := raftNodePresent(
 		ctx, cfg, clientset,
 		namespace, pod0, container, serverAddr, tlsMode, nodeID, force,
@@ -202,11 +330,13 @@ func removeNodeWithExec(ctx context.Context, cfg *rest.Config, clientset kuberne
 		return nil
 	}
 
-	subArgs := []string{"cluster", "remove-node", strconv.Itoa(int(nodeID))}
-	if force {
-		subArgs = append(subArgs, "--force")
+	args, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   removeNodeArgs(nodeID, force),
+		Scopes: []string{"ledger:WriteCluster"},
+	})
+	if err != nil {
+		return err
 	}
-	args := ledgerctlCommand(serverAddr, tlsMode, subArgs...)
 
 	logger.Info("removing Raft node before scale-down",
 		"nodeID", nodeID,
@@ -252,6 +382,15 @@ func removeNodeWithExec(ctx context.Context, cfg *rest.Config, clientset kuberne
 	return nil
 }
 
+func removeNodeArgs(nodeID int32, force bool) []string {
+	args := []string{"cluster", "remove-node", strconv.Itoa(int(nodeID))}
+	if force {
+		args = append(args, "--force")
+	}
+
+	return args
+}
+
 // raftNodePresent reports whether nodeID is in the current Raft membership.
 // Normal removal uses leader routing. Force removal explicitly queries node 1,
 // which raftScaleDown has already made the pod-0 leader, so the check remains a
@@ -267,7 +406,13 @@ func raftNodePresent(ctx context.Context, cfg *rest.Config, clientset kubernetes
 		statusArgs = append(statusArgs, "--node-id", strconv.Itoa(int(scaleDownLeaderNodeID)))
 	}
 	statusArgs = append(statusArgs, "--json")
-	args := ledgerctlCommand(serverAddr, tlsMode, statusArgs...)
+	args, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   statusArgs,
+		Scopes: []string{"ledger:ReadCluster"},
+	})
+	if err != nil {
+		return false, err
+	}
 	result, err := exec(ctx, cfg, clientset, namespace, pod0, container, args)
 	if err != nil {
 		return false, fmt.Errorf("executing ledgerctl cluster status: %w", err)
@@ -299,9 +444,8 @@ func raftNodePresent(ctx context.Context, cfg *rest.Config, clientset kubernetes
 }
 
 // ledgerctlCommand builds a shell command that runs ledgerctl with a short-lived
-// JWT signed by the operator Credentials seed. During the rc.4 to rc.5 stopped
-// upgrade, old rc.4 Pods instead supply LEDGERCTL_AUTH_TOKEN. The command is
-// wrapped in sh -c so that the environment is expanded inside the pod.
+// JWT signed by the operator Credentials seed. The command is wrapped in
+// sh -c so that the environment is expanded inside the pod.
 //
 // serverAddr is the host:port the client should dial. For in-pod execs the
 // caller must pass a DNS name that the server certificate is issued for (the
@@ -312,7 +456,22 @@ func raftNodePresent(ctx context.Context, cfg *rest.Config, clientset kubernetes
 // (TLS_MODE env on the running container); when "required" or "optional" the
 // CA cert mounted in the pod is used for server verification, otherwise the
 // connection is plaintext.
-func ledgerctlCommand(serverAddr, tlsMode string, args ...string) []string {
+//
+// The token claims only the scopes the caller declares for the operation,
+// so it stays valid against Pods whose signing-key allowlist predates scopes
+// that this operator adds to its Credentials. Missing scopes and scopes not
+// granted by the operator Credentials are rejected before execution.
+func ledgerctlCommand(serverAddr, tlsMode string, invocation ledgerctlInvocation) ([]string, error) {
+	if len(invocation.Args) == 0 || len(invocation.Scopes) == 0 {
+		return nil, errors.New("ledgerctl invocation requires arguments and explicit token scopes")
+	}
+	for _, scope := range invocation.Scopes {
+		if !slices.Contains(operatorCredentialScopes, scope) {
+			return nil, fmt.Errorf("token scope %q is not granted by operator Credentials", scope)
+		}
+	}
+	args, scopes := invocation.Args, invocation.Scopes
+
 	// Wrap each caller-supplied arg in single quotes so shell metacharacters
 	// surfaced from CRD fields (e.g. mirror-aws-iam-region, mirror-dsn) or
 	// Kubernetes Secrets (e.g. operator-built DSN carrying a passwordFrom
@@ -332,15 +491,13 @@ func ledgerctlCommand(serverAddr, tlsMode string, args ...string) []string {
 		head, tail = args[:i], args[i:]
 	}
 
-	// TODO(rc.6): remove the LEDGERCTL_AUTH_TOKEN fallback after every supported
-	// cluster has crossed the rc.4 to rc.5 stopped boundary.
-	cmd := otelExecPrologue + fmt.Sprintf(`if [ -n "${OPERATOR_SIGNING_KEY:-}" ]; then OPERATOR_AUTH_TOKEN="$(./ledgerctl auth generate-token --signing-key "$OPERATOR_SIGNING_KEY" --key-id "$OPERATOR_SIGNING_KEY_ID" --subject ledger-operator --scopes %s --expiration 5m)"; fi; `, strings.Join(operatorCredentialScopes, ",")) + fmt.Sprintf(`./ledgerctl %s --server "%s" %s --auth-token "${OPERATOR_AUTH_TOKEN:-${LEDGERCTL_AUTH_TOKEN:-}}"`,
+	cmd := otelExecPrologue + fmt.Sprintf(`if [ -n "${OPERATOR_SIGNING_KEY:-}" ]; then OPERATOR_AUTH_TOKEN="$(./ledgerctl auth generate-token --signing-key "$OPERATOR_SIGNING_KEY" --key-id "$OPERATOR_SIGNING_KEY_ID" --subject ledger-operator --scopes %s --expiration 5m)"; fi; `, strings.Join(scopes, ",")) + fmt.Sprintf(`./ledgerctl %s --server "%s" %s --auth-token "${OPERATOR_AUTH_TOKEN:-}"`,
 		shellQuoteJoin(head), serverAddr, ledgerctlTLSFlag(tlsMode))
 	if len(tail) > 0 {
 		cmd += " " + shellQuoteJoin(tail)
 	}
 
-	return []string{"/bin/sh", "-c", cmd}
+	return []string{"/bin/sh", "-c", cmd}, nil
 }
 
 // shellQuoteJoin single-quotes each arg and joins them with spaces.

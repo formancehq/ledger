@@ -16,8 +16,8 @@ The complementary rule is in [`feedback_admission_structural_fsm_invariant`](../
 ### Replicated-policy refusals
 
 For an authenticated, structurally valid client request, a definitive refusal
-whose outcome depends on mutable, Raft-replicated cluster policy belongs in the
-FSM. The FSM evaluates the policy committed before that proposal at its apply
+whose outcome depends on mutable, Raft-replicated state, such as cluster policy
+or the Numscript library, belongs in the FSM. The FSM evaluates the policy committed before that proposal at its apply
 index, after checking whether the idempotency key already has a recorded
 outcome. A new policy-based refusal is an audited failure; a replay returns the
 recorded outcome. An admission decision based on the currently observed policy
@@ -30,6 +30,11 @@ structural or operational constraint; it must not silently substitute for a
 business refusal governed by replicated policy. Node-local settings must never
 change the result of applying a committed entry. Internal producers need their
 own retry and failure analysis before moving a gate into the FSM.
+
+The [terminal-verdict criterion](admission-terminal-verdicts.md) generalizes
+this rule to every refusal that admission returns before the idempotency dedup
+gate: committed state, node-local configuration and checks a state-dependent
+FSM branch can bypass.
 
 This is the placement rule for new validators and for changes to existing
 validators. The inventory below records current behavior, including existing
@@ -50,13 +55,15 @@ not move any validator or change client behavior.
 | Event sink name and type | ✅ | — | New `AddEventsSink` orders require a nonempty name and one sink variant. |
 | Ledger mode and mirror source | ✅ | — | `MIRROR` creation requires a source configuration; `NORMAL` creation must omit it. |
 | HTTP mirror base URL syntax, HTTP(S) scheme and nonempty hostname | ✅ | — | Rejected with a safe `VALIDATION` error before Raft or ledger creation. No connectivity probe or configuration rewrite; raw URL parser errors may contain credentials and must not be exposed. |
-| Query-checkpoint cron has a next occurrence | ✅ | — | A parsed cron returning zero from `Next(time.Now())` is rejected with `INVALID_CRON_EXPRESSION` before proposal. Malformed cron syntax remains an audited FSM failure. Already committed schedules keep their existing apply semantics; the scheduler independently disarms a zero next occurrence. |
+| Query-checkpoint cron has a next occurrence | ✅ | — | A parsed cron returning zero from `Next(time.Now())` is rejected with `INVALID_CRON_EXPRESSION` before proposal. Already committed schedules keep their existing apply semantics; the scheduler independently disarms a zero next occurrence. |
 | Query-checkpoint `@every` interval is positive | ✅ | — | Reject zero and negative durations before proposal with `INVALID_CRON_EXPRESSION`. The scheduler disarms already stored nonpositive intervals. Raft apply retains its existing syntax-only validation for mixed-version replay. |
+| Query-checkpoint cron time zone prefix is `UTC` | ✅ | — | Reject a `TZ=` or `CRON_TZ=` prefix other than `UTC` followed by a space before proposal with `INVALID_CRON_EXPRESSION`, because apply resolves other zones through node-local tzdata. The check ships with the RC.7 fresh-storage cutover, so no committed schedule bypassed it. |
 | Ledger name shape (no null, printable ASCII, ≤ `dal.LedgerNameFixedSize`) | ✅ | — | `ValidateLedgerName`. The fixed size matters because ledger names pad into Pebble keys. |
 | Account type name ≤ 256 bytes and pattern ≤ 4096 bytes | ✅ | ✅ | Admission rejects oversized inputs before consensus. The FSM repeats the bounds for replay and directly proposed orders so error facts retain the original value rather than a digest. |
 | Transaction reference ≤ 4096 bytes | ✅ | ✅ | The conflict fact contains the exact reference; both layers reject an oversized reference before a conflict can be audited. |
 | Idempotency key (UTF-8, ≤ 256 bytes) | ✅ | — | The *uniqueness* of the key is checked at FSM time against `SubIdempKeys`; the *shape* is checked at admission. |
-| Numscript parses + dependency analysis | ✅ | — | `DiscoverNumscriptDependencies` in admission. Syntax errors caught here. |
+| Numscript library reference exists | — | ✅ | `processCreateTransaction` resolves the selector after idempotency lookup. Admission forwards an unresolved reference with its resolution coverage, so a fresh `NUMSCRIPT_NOT_FOUND` is audited and a retained outcome replays after the library changes. |
+| Numscript parses + dependency analysis | ✅ | ✅ when the FSM can skip the order | `DiscoverNumscriptDependencies` in admission. Syntax errors caught here. For a create or Numscript execution that carries a reference and whitelists `TRANSACTION_REFERENCE_CONFLICT`, admission forwards a planning failure with `numscript_planning_failed` when the skip is predicted, or when the request is keyed and the failure is one it would refuse; `processCreateTransaction` then re-runs the same planning after the reference check, so the skip wins and a retained outcome replays. A keyed state-dependent failure not predicted to skip keeps `preload_unavailable`, and an unkeyed one not predicted to skip is refused here. A keyed library reference is forwarded the same way when its planning fails without a state read having caused it; so is a keyed inline script whose failure follows a balance or metadata read. Under a key, only an inline script's failure raised before any such read is refused here. |
 | Numscript runtime execution | — | ✅ | `processCreateTransaction` runs the program with preloaded state. Runtime errors → `AuditFailure`. |
 | Account balance sufficient for posting | — | ✅ | Requires committed state — admission can't know. `processPosting`. |
 | Account-type constraints (SOURCE_ONLY, DEST_ONLY) | — | ✅ | Per-ledger account-type schema. |
@@ -94,7 +101,11 @@ Moving a behavioural check out of the FSM into admission would silently delete t
 
 The FSM applies orders in batch order. If order N fails behaviourally, the whole proposal returns `Failure` for that batch — orders N+1…M are not applied. The audit entry captures the failure at order N; the client sees per-request error reporting in the response.
 
-(There is no partial-success mode: the cluster either applies the full batch or none of it. This is required for the idempotency replay cache to behave correctly — the cache stores one outcome per proposal, not one per order.)
+An order may opt into its declared whitelist of skippable business reasons.
+A matching failure discards that order’s overlay, emits `OrderSkippedLog`, and
+continues; an unhandled failure rolls back the batch’s business effects. The
+idempotency outcome still belongs to the whole proposal. See
+[skippable orders](../fsm/skippable-orders.md).
 
 ## The domain package
 
@@ -105,7 +116,7 @@ The FSM applies orders in batch order. If order N fails behaviourally, the whole
 The standard pattern in tests is to assert on the domain sentinel, not the gRPC status code:
 
 ```go
-err := admission.Admit(ctx, batch)
+_, err := admission.Admit(ctx, batch)
 require.ErrorIs(t, err, domain.ErrAccountAddressEmpty)
 ```
 

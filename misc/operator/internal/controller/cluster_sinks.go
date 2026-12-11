@@ -22,7 +22,7 @@ type managedNATSSink struct {
 	eventTypes   []string
 }
 
-type ledgerctlSinkExec func(args ...string) (string, error)
+type ledgerctlSinkExec func(invocation ledgerctlInvocation) (string, error)
 
 type actualEventSink struct {
 	kind          string

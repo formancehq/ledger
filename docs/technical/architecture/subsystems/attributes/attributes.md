@@ -5,7 +5,7 @@
 Attributes are key-value pairs that track the state of the ledger system. All attributes use a unified storage and caching model based on **generation-based caching** and **preloading** to ensure deterministic FSM execution across all Raft nodes.
 
 All attributes share:
-- **U128 hash-based keys** for efficient storage and lookup
+- **U128 hash-based cache keys** with canonical keys for primary-store lookup
 - **Tag-based collision detection** (64-bit secondary hash)
 - **Generation cache** (gen0/gen1) for fast access
 - **AttributeLoader** for coordinated concurrent loads
@@ -19,21 +19,21 @@ See [Deterministic FSM](../fsm/deterministic-fsm.md) for details on the caching 
 
 | Attribute | Key | Value | Scope | Behavior |
 |-----------|-----|-------|-------|----------|
-| **Volumes** | ledgerID/account/asset | `VolumePair` (Input + Output) | Per-ledger | Last-write-wins (absolute values) |
-| **Account Metadata** | ledgerID/account/key | `MetadataValue` | Per-ledger | Last-write-wins |
-| **Ledger Metadata** | ledgerID/key | `MetadataValue` | Per-ledger | Last-write-wins |
-| **Reversions** | ledgerID + txID | `bit` | Per-ledger | In-memory bitset, persisted per-word in Pebble zone `0x03` |
-| **Transaction References** | ledgerID/reference | `uint64` (txID) | Per-ledger | Immutable once set |
+| **Volumes** | ledger name/account/asset/color | `VolumePair` (Input + Output) | Per-ledger | Last-write-wins (absolute values) |
+| **Account Metadata** | ledger name/account/key | `MetadataValue` | Per-ledger | Last-write-wins |
+| **Ledger Metadata** | ledger name/key | `MetadataValue` | Per-ledger | Last-write-wins |
+| **Reversions** | ledger name + txID | `bit` | Per-ledger | In-memory bitset, persisted per-word in Pebble zone `0x03` |
+| **Transaction References** | ledger name/reference | `uint64` (txID) | Per-ledger | Immutable once set |
 | **Ledgers** | ledger name | `LedgerInfo` | System-wide | Last-write-wins |
 | **Boundaries** | ledger name | `LedgerBoundaries` | Per-ledger | Last-write-wins |
 
 ## Volumes (Input/Output)
 
-Track funds flow for each account and asset combination. Volumes are always preloaded with absolute Known values (both sources and destinations) before processing.
+Track funds flow for each `(account, asset, color)` combination. Volumes are always preloaded with absolute Known values (both sources and destinations) before processing.
 
 | Property | Description |
 |----------|-------------|
-| **Key** | `VolumeKey` = ledger ID (uint32) + account address + asset |
+| **Key** | `VolumeKey` = fixed-width ledger name + account address + color + asset |
 | **Value** | `VolumePair` (Input + Output as Uint256) |
 | **Computation** | Last-write-wins (latest absolute value) |
 | **Balance** | `Input - Output` |
@@ -57,8 +57,8 @@ Key-value metadata attached to accounts.
 
 | Property | Description |
 |----------|-------------|
-| **Key** | `MetadataKey` = ledger ID (uint32) + account address + metadata key |
-| **Value** | `MetadataValue` (string) |
+| **Key** | `MetadataKey` = fixed-width ledger name + account address + metadata key |
+| **Value** | typed scalar `MetadataValue` |
 | **Computation** | Last-write-wins |
 
 **Example:**
@@ -78,8 +78,8 @@ Key-value metadata attached to ledgers.
 
 | Property | Description |
 |----------|-------------|
-| **Key** | `LedgerMetadataKey` = ledger ID (uint32) + metadata key |
-| **Value** | `MetadataValue` (string) |
+| **Key** | `LedgerMetadataKey` = fixed-width ledger name + metadata key |
+| **Value** | typed scalar `MetadataValue` |
 | **Computation** | Last-write-wins |
 
 **Example:**
@@ -129,7 +129,7 @@ Map unique references to transaction IDs within a ledger.
 
 | Property | Description |
 |----------|-------------|
-| **Key** | `TransactionReferenceKey` = ledger ID + reference string |
+| **Key** | `TransactionReferenceKey` = fixed-width ledger name + reference string |
 | **Value** | `uint64` (transaction ID) |
 | **Computation** | Immutable (first value wins) |
 | **Scope** | Per-ledger |
@@ -203,6 +203,8 @@ All attributes are stored under the `ZoneAttributes` (`0x01`) zone. Each attribu
 | Numscript Versions | `SubAttrNumscriptVersion` | `0x09` |
 | Numscript Contents | `SubAttrNumscriptContent` | `0x0A` |
 | Prepared Queries | `SubAttrPreparedQuery` | `0x0B` |
+| Index registry | `SubAttrIndex` | `0x0C` |
+| Account incarnations | `SubAttrAccountIncarnation` | `0x0D` |
 
 > **Note:** Reversions are stored in-memory as a `bitset.Bitset` and are **not** stored as Pebble attributes in zone `0x01`. They are persisted per-word in zone `0x03` (`ZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble on startup via `ReadReversions`. Idempotency keys have their own dedicated zone (`0x05`), not stored as attributes.
 

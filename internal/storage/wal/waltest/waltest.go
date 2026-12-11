@@ -16,7 +16,7 @@ package waltest
 import (
 	"flag"
 
-	etcdwal "go.etcd.io/etcd/server/v3/storage/wal"
+	etcdwal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
 // SegmentSizeBytes is the etcd WAL segment size that UseSmallSegments

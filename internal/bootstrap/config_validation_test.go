@@ -351,7 +351,7 @@ func TestValidateOrPersistConfig_AnchorKeyPhysicallyPinned(t *testing.T) {
 
 	var schemaErr *SchemaVersionError
 	require.ErrorAs(t, err, &schemaErr)
-	require.Equal(t, uint32(1), schemaErr.Persisted)
+	require.Zero(t, schemaErr.Persisted, "prior-schema anchor is rejected without decoding it")
 	require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
 	err = ValidateOrPersistConfig(store, cfg, logger, true)
 	require.ErrorAs(t, err, &schemaErr)
@@ -399,5 +399,25 @@ func TestValidateOrPersistConfig_SchemaVersionTooOld(t *testing.T) {
 		// Version 1 == current: should pass.
 		err := ValidateOrPersistConfig(store, cfg, logger, false)
 		require.NoError(t, err)
+	}
+}
+
+func TestValidateOrPersistConfig_RejectsPreviousRCStorage(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	batch := store.OpenWriteSession()
+	require.NoError(t, SavePersistedConfig(batch, &commonpb.PersistedConfig{
+		NodeId:               1,
+		ClusterId:            "test",
+		StorageSchemaVersion: 3,
+	}))
+	require.NoError(t, batch.Commit())
+	cfg := Config{RaftConfig: node.NodeConfig{NodeID: 1}, ClusterID: "test"}
+	for _, force := range []bool{false, true} {
+		err := ValidateOrPersistConfig(store, cfg, logging.Testing(), force)
+		var versionErr *SchemaVersionError
+		require.ErrorAs(t, err, &versionErr)
+		require.Equal(t, uint32(3), versionErr.Persisted)
+		require.Equal(t, CurrentStorageSchemaVersion, versionErr.Current)
 	}
 }

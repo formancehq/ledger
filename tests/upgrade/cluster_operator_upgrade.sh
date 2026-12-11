@@ -115,7 +115,7 @@ wait_statefulset() {
 }
 pvc_ids() {
   k get pvc -o json | jq -r --arg name "$statefulset" \
-    '.items[] | select(.metadata.name | contains($name)) | .metadata.name + " " + .metadata.uid' | sort
+    '.items[] | select(.metadata.name | test("^(wal|data)-" + $name + "-[0-9]+$")) | .metadata.name + " " + .metadata.uid' | sort
 }
 record_raft() {
   local phase="$1" ordinal

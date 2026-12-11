@@ -85,14 +85,14 @@ resolution at pin 5 must find the earlier event. A query pinned before
 Membership is per held cell: an evicted cell resolves to DEL without hiding
 another color of the same account, and an EPHEMERAL cell funded and drained in
 one proposal resolves exactly as when the drain comes in a later proposal. A
-read store without the account-asset format marker must be rebuilt at boot
-before any `has asset` read is served, and a frozen checkpoint without the
-marker must refuse `has asset`. See
+read store is built within a boot-validated RC.7 cluster. The main-store
+schema gate rejects old volumes before serving reads; RC.6 index rows and
+frozen checkpoints are not imported into the fresh epoch. See
 `TestAccountAssetBackfillRepairsLaterLiveFirstTouch`,
 `TestAccountAssetMembershipFollowsHeldCells`,
-`TestNewUpgradesAccountAssetFormat`,
-`TestBootRebuildsAccountAssetIndexAfterFormatUpgrade` and
-`TestCompile_AccountHasAsset_RefusesUnmarkedReadIndex` for regression seams.
+`TestAccountAssetBackfillRestoresEvictionsReclaimedByGC`,
+`TestAccountAssetBackfillLifecycle` and the storage version boot tests for
+regression seams.
 
 ### Generated history classification and readiness
 
@@ -155,11 +155,37 @@ state and must be rebuilt or removed. Opening re-validates that the frozen read
 projection certifies the main horizon. A frozen mismatch is an error because it
 cannot catch up.
 
+Observe the local outcome when audit certification exceeds the checkpoint
+wait budget. The builder advances the normal cursor without publishing
+`.ready`. A fresh Apply reports a committed but unavailable checkpoint.
+A keyed replay exposes the historical outcome, and historical reads still
+require both certified snapshots.
+
+In the parallel workload, verify that the exact committed response releases
+the checkpoint identified in its error details and leaves other owners'
+checkpoints alone. In the singleton model, verify that replay uses the same
+request and idempotency key and that the recovered logs advance the model in
+commit order. An unrelated precondition still follows the failure path.
+
+A follower can inherit the creation log and registry row from a donor snapshot
+without running local main capture. To prove a missed capture, observe the
+live primary snapshot strictly past the creation's same-cluster Raft index
+and check the marker after that observation. At equality the applier can
+still be capturing. For a terminal readiness result, verify deletion with
+fresh primary evidence after the marker checks. A deletion committed between
+the initial registry check and marker cleanup supersedes the failure.
+
 Deletion may block new acquisitions but must preserve both components until an
 existing reader releases them. Evidence must name the filesystem phase, marker,
-registry state, lease, and both horizons. Durable cross-cluster reconstruction
-of a checkpoint declaration belongs to `persistence-restore-replay`; coherent
-publication of the materialized pair belongs here.
+registry state, lease, and both horizons. Run
+`TestQueryCheckpointDeletionCleanup` with the read index idle. Compare two
+deletions in one proposal with two entries sharing one Pebble commit. In the
+pipelined case, prepare another deletion before committing the first batch and
+require each commit to clean up exactly its own directories. A rejected
+proposal must preserve both the registry and the directories. Durable
+cross-cluster reconstruction of a checkpoint declaration belongs to
+`persistence-restore-replay`; coherent publication of the materialized pair
+belongs here.
 
 ## Direct, prepared, and neighboring domains
 
@@ -261,7 +287,7 @@ TRANSIENT negative controls must use source and destination addresses with no
 persisted cell at that point and no valid postings sharing their
 historical or has-asset keys. Keep a valid colored
 posting on an otherwise excluded address as a positive control in each mode.
-This contract does not require complete current-account lifecycle cleanup.
+Terminal account purge now requires complete current-account metadata and has-asset cleanup; immutable historical transaction mappings remain retained.
 
 For previously omitted mappings, seed non-empty READY indexes and drive supported
 drop/recreate/backfill. Require all configured affected role buckets, retained
@@ -276,3 +302,67 @@ The nonempty second-checkpoint-after-purge fixture in
 `internal/infra/backup/historical_address_restore_test.go` also checks fresh
 read-store reconstruction against independently expected historical role IDs.
 Persistence-restore-replay owns the primary restore and retained-history evidence.
+
+## Terminal account membership
+
+Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
+and [read-store event keys](../architecture/subsystems/read-path/readstore-event-keys.md).
+A `purged_accounts` log closes current metadata membership and every held
+account-asset cell at that log sequence, while immutable transaction-address
+and role mappings remain. The account-first event mirror is the bounded
+enumerator for cells needed by its owning ordered stream at each purge.
+Terminal pruning may discard closed reverse history immediately; forward events
+must retain membership at earlier admissible query pins. During a pending-only
+build, backfill exclusively owns reverse writes and pruning until it catches up
+to the live cursor before promotion. Compare the resulting forward memberships
+after live folding, historical backfill, restart and GC. Same-log metadata
+adds for a closed address must not win a sequence tie. A later incarnation
+may add new current membership without reviving the earlier one.
+
+Test two held colors, a partial drain, terminal drain, and re-fund at distinct
+pins, including same-batch funding, metadata writes and purge. RC.7 creates
+both event zones within its fresh-storage epoch rather than rebuilding an
+older read-store format in place. Record main pin, read-store certificate and
+exact event keys. Primary-store purge and
+checkpoint retention belong to the FSM and persistence domains; this domain
+owns peer projection certification and served membership.
+
+Adding an EPHEMERAL type or removing a more-specific type must not emit a purge
+for an untouched older incarnation. Current metadata and has-asset membership
+survive that type-only proposal. Later writes use the final chart and can
+convert an older NORMAL account to EPHEMERAL. At terminal closure, require
+current membership to disappear while historical transaction mappings remain.
+Use a newly opened matching ephemeral account as the closure control.
+
+Terminal pruning evidence must increase distinct colors across closed lifetimes
+without GC, in both committed and unflushed batches. Require no retained reverse
+groups or buffered closed cells, including after a first purge masks committed
+history. Split backfill funding and a metadata-only closure across batches,
+interleave a later live purge, and require correct historical forward pins and
+post-promotion live closure. Newer committed and buffered events must survive an
+earlier prune; canceled batches must discard their masks and preserve durable
+context. Performance evidence distinguishes per-lifetime cell work from retained
+historical touch counts and Pebble seek costs.
+
+Consecutive same-kind logs must also exercise production VT decoding with reuse.
+A terminal-purge log followed by a non-purge refund must reset omitted
+`purged_accounts` annotations. Require the new
+lifetime's metadata membership at its pin, rather than only testing the reset
+helper in isolation; stale annotations must not suppress or close the refund.
+
+
+## Usage account-count replay
+
+Per-account volume counts and ledger counters must represent the same usage
+cursor and flush watermark. Closure is folded after every per-cell transition
+in its proposal; it reads the usage projection at that cursor rather than
+newer primary state. Exercise closure, same-address refund and ledger
+recreation within one usage batch and across commit/restart boundaries, with
+duplicate per-cell annotations. Require account-row changes and cursor writes
+to commit and flush together; zero counts leave no row. A writable legacy
+usage store without the projection marker and with an advanced cursor must
+reset and flush before initializing the marker and rebuilding from zero.
+Interrupted reset/marker initialization must never retain an advanced cursor
+without its account counts. Unknown versions fail open. This domain owns lost
+progress or incoherent replay; arithmetic at an established cursor belongs to
+`accounting-invariants`.

@@ -29,8 +29,20 @@ func TestSIGTERMDuringLearnerRegistrationStopsServerProcess(t *testing.T) {
 	buildDir := filepath.Join(t.TempDir(), "build")
 	require.NoError(t, os.MkdirAll(buildDir, 0o755))
 	binary := filepath.Join(buildDir, "ledger")
-	buildCtx, cancelBuild := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancelBuild()
+	// The build competes with every other package's test binary under
+	// `go test ./...`, so a fixed budget is killed on busy builders. Bound it by
+	// the test binary's own deadline instead, keeping enough time for the two
+	// server generations below (90s readiness and 5s shutdown each) to report
+	// their own failures. Under a short -timeout the reserve shrinks to half of
+	// the remaining time, so the build never starts with an expired context.
+	buildCtx := t.Context()
+	if deadline, ok := t.Deadline(); ok {
+		const serverPhasesBudget = 2*(90+5)*time.Second + 30*time.Second
+		reserve := min(serverPhasesBudget, time.Until(deadline)/2)
+		var cancelBuild context.CancelFunc
+		buildCtx, cancelBuild = context.WithDeadline(buildCtx, deadline.Add(-reserve))
+		defer cancelBuild()
+	}
 	build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, ".")
 	build.Dir = repository
 	buildOutput, err := build.CombinedOutput()

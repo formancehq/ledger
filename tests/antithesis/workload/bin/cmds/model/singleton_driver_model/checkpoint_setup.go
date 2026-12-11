@@ -76,7 +76,7 @@ func setupQueryCheckpoints(ctx context.Context, node *internal.PerNodeConn, c *C
 }
 
 func applyCheckpointSetup(ctx context.Context, bucket servicepb.BucketServiceClient, request *servicepb.Request) (*commonpb.Log, error) {
-	response, err := bucket.Apply(ctx, applyRequest(oracle.Bulk{Requests: []*servicepb.Request{request}}))
+	response, err := applyModelRequest(ctx, bucket, applyRequest(oracle.Bulk{Requests: []*servicepb.Request{request}}))
 	if err != nil {
 		return nil, err
 	}

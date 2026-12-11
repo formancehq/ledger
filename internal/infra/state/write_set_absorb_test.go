@@ -129,15 +129,6 @@ func TestWriteSetAbsorb_CoversEveryDerivedPayload(t *testing.T) {
 		}})
 		require.Equal(t, uint64(99), b.QueryCheckpointCreated())
 	})
-
-	t.Run("DeletedQueryCheckpoint → queryCheckpointDeleted", func(t *testing.T) {
-		t.Parallel()
-		b, _, _ := newTestBuffer(t)
-		b.Absorb(&raftcmdpb.Order{}, &commonpb.Log{Payload: &commonpb.LogPayload{
-			Type: &commonpb.LogPayload_DeletedQueryCheckpoint{DeletedQueryCheckpoint: &commonpb.DeletedQueryCheckpointLog{CheckpointId: 100}},
-		}})
-		require.Equal(t, uint64(100), b.QueryCheckpointDeleted())
-	})
 }
 
 // TestWriteSetAbsorb_NoOpForUnmappedPayloads pins that log payloads
@@ -150,6 +141,7 @@ func TestWriteSetAbsorb_NoOpForUnmappedPayloads(t *testing.T) {
 	cases := []*commonpb.LogPayload{
 		{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{}}},
 		{Type: &commonpb.LogPayload_SetMaintenanceMode{SetMaintenanceMode: &commonpb.SetMaintenanceModeLog{}}},
+		{Type: &commonpb.LogPayload_DeletedQueryCheckpoint{DeletedQueryCheckpoint: &commonpb.DeletedQueryCheckpointLog{CheckpointId: 100}}},
 	}
 
 	for _, p := range cases {
@@ -160,6 +152,6 @@ func TestWriteSetAbsorb_NoOpForUnmappedPayloads(t *testing.T) {
 		require.Empty(t, b.deletedLedgers)
 		require.False(t, b.MirrorConfigChanged())
 		require.Zero(t, b.QueryCheckpointCreated())
-		require.Zero(t, b.QueryCheckpointDeleted())
+		require.Empty(t, b.snapshotQueryCheckpointDeletes())
 	}
 }

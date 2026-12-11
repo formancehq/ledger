@@ -18,8 +18,9 @@ Metrics are organized into several categories:
 - **Background Indexer Metrics**: Progress and lag of the index builder, usage builder and audit indexer
 - **Mirror Metrics**: Ingestion from an external source into a mirror ledger
 
-Every metric the server emits is documented here; a test fails when a new
-instrument has no entry. For dashboards, see the
+Repository tests check that instruments declared in Ledger source have table
+entries with matching names, types, and units. Upstream auto-instrumentation
+uses its own conventions. For dashboards, see the
 [Grafana Dashboard](#grafana-dashboards) section.
 
 ## Trace sampling and span-derived metrics
@@ -282,7 +283,7 @@ cluster-wide committed value.
 | --- | --- | --- | --- |
 | `cluster.policy.desired_revision` | Gauge | `{revision}` | Revision configured on this server. |
 | `cluster.policy.applied_revision` | Gauge | `{revision}` | Revision in this server's applied FSM state; absent until a policy is applied or when the read fails. |
-| `cluster.policy.status` | Gauge | - | 0: configured revision and payload match applied configuration; 1: desired revision is newer; 2: applied revision is newer; 3: same revision with different configuration payload; 4: no applied policy; 5: applied-policy read failed. Capability activations are excluded from the comparison because they have an independent lifecycle. Once `UnifiedClusterConfig` is active, the comparison includes the flat technical settings configured on this server. |
+| `cluster.policy.status` | Gauge | - | 0: configured revision and payload match applied configuration; 1: desired revision is newer; 2: applied revision is newer; 3: same revision with different configuration payload; 4: no applied policy; 5: applied-policy read failed. Capability activations are excluded from the comparison because they have an independent lifecycle. The comparison includes the flat technical settings configured on this server. |
 
 Alert on statuses 2, 3, or 5. Treat status 1 as pending only for a bounded
 rollout interval, and status 4 as startup pending only for a bounded interval.
@@ -300,6 +301,7 @@ metrics make no claim about a policy proposal in flight.
 | `raft.entries_applied` | Counter | `{entry}` | Total count of entries applied (cumulative). Use `rate()` to get entries/second. |
 | `raft.apply_entries.batch_size` | Histogram | `{entry}` | Distribution of batch sizes when applying entries. Higher batches indicate better throughput efficiency. |
 | `raft.append_entries.duration` | Histogram | s | Time spent appending entries to the Write-Ahead Log (WAL) before replication. |
+| `raft.force_remove.conflict_scan.duration` | Histogram | s | Time one Raft-loop pass of a node removal spends checking the unapplied log tail for an addition of the target: at most four batches of WAL entries or of the Ready being persisted. Each batch targets 4 MiB, or 16Ki Ready entries. Emitted only on the leader during `RemoveNode` of an absent node and during `ForceRemoveNode`. A long tail spreads over several passes. |
 | `raft.process_entry.duration` | Histogram | s | Time spent processing a ready state from the Raft library. Includes sending messages, applying entries, and advancing state. |
 | `raft.ready.committed_entries` | Histogram | `{entry}` | Number of committed entries per Raft Ready. |
 | `raft.node.ready.wait.duration` | Histogram | s | Time the processReadies goroutine waits for the next Ready from Raft. |
@@ -442,7 +444,7 @@ These metrics help identify:
 
 | Metric | Type | Unit | Description |
 |--------|------|------|-------------|
-| `admission.command.duration` | Histogram | s | Total time from Apply call to future resolution. Includes preload, proposal, and FSM application. |
+| `admission.command.duration` | Histogram | s | Time from batch resolution through response resolution, including preload, proposal, and FSM application. Excludes caller resolution, write-gate checks, and leader-readiness waits. |
 | `admission.propose.duration` | Histogram | s | Time waiting for Raft to accept and replicate a proposal (Propose + Wait). |
 | `admission.fsm_future.wait.duration` | Histogram | s | Time waiting for the FSM to apply the command after Raft accepted it. Spikes indicate gating or apply-pipeline stalls. |
 | `admission.proposal_guard.duration` | Histogram | s | Time from requesting the proposal guard until the proposal is handed to Raft: the wait to acquire the guard plus the time holding it. This is the contended portion of the propose path. |
@@ -540,7 +542,7 @@ Write stalls occur when Pebble cannot keep up with write rate due to compaction 
 > - Using faster storage (NVMe SSD)
 > - Increasing Pebble cache size
 > - Reducing write rate
-> - Scaling horizontally
+> - Separating independent workloads into different clusters; adding Raft voters does not shard writes
 
 ### Disk Slow Metrics
 
@@ -640,17 +642,12 @@ The attribute cache stores computed attribute values (volumes, metadata) in memo
 | `cache.size` | Gauge | `{entry}` | Number of entries in the cache by attribute type |
 
 **Attributes**:
-- `type`: Attribute type (`input`, `output`, `account_metadata`, `ledger_metadata`, `reversions`, `idempotency_keys`)
+- `type`: `volumes`, `account_metadata`, `references`, `ledgers`, `boundaries`,
+  `transactions`, `sink_configs`, `numscript_versions`, `numscript_contents`,
+  `prepared_queries`, `ledger_metadata`, `indexes`, or `account_incarnations`.
 
-**Attribute Types**:
-| Type | Description |
-|------|-------------|
-| `input` | Account input volumes (credits) |
-| `output` | Account output volumes (debits) |
-| `account_metadata` | Account metadata key/value pairs |
-| `ledger_metadata` | Ledger metadata key/value pairs |
-| `reversions` | Transaction reversion status |
-| `idempotency_keys` | Idempotency key mappings |
+Input and output volumes share the `volumes` cache. Idempotency outcomes use a
+separate preload path and are not an attribute-cache type.
 
 **Cache Generations**: The cache uses a dual-generation system where old data is gradually evicted. Each "rotation" promotes Gen0 to Gen1 and discards the old Gen1, triggered by raft index thresholds.
 
@@ -709,8 +706,10 @@ index). Each reports how far it has got and how far it lags.
 | `audit.indexer.audit_last_sequence` | Gauge | - | Last audit sequence available upstream |
 | `audit.indexer.lag` | Gauge | `{sequence}` | Audit sequences the audit indexer is behind |
 
-A `lag` that keeps growing means the worker cannot keep up with the write rate;
-queries served from that derived store then return progressively staler data.
+A `lag` that keeps growing means the worker is falling behind its upstream
+sequence. Queries requiring an aligned projection may wait longer or time out;
+stale reads can observe older data. See [read consistency](../technical/architecture/subsystems/read-path/read-snapshot-consistency.md)
+for the alignment rules.
 
 ## Mirror Metrics
 
@@ -740,17 +739,19 @@ then wait for the FSM to apply.
 
 ### Enabling Metrics Export
 
-Configure metrics export via environment variables or command-line flags:
+Configure metrics export with the server's environment variables:
 
 ```bash
-# Environment variables
 export OTEL_METRICS_ENABLED=true
 export OTEL_METRICS_EXPORTER=otlp
-export OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=otel-collector:4317
-export OTEL_METRICS_EXPORTER_INTERVAL=15s
+export OTEL_METRICS_EXPORTER_OTLP_ENDPOINT=otel-collector:4317
+export OTEL_METRICS_EXPORTER_PUSH_INTERVAL=15s
+```
 
-# Or via Helm values
-config:
+For Kubernetes, set fields on the operator's `Cluster` resource:
+
+```yaml
+spec:
   monitoring:
     metrics:
       enabled: true
@@ -762,10 +763,10 @@ config:
 
 ### Runtime Metrics
 
-Go runtime metrics can be enabled:
+Enable Go runtime metrics through the same resource:
 
 ```yaml
-config:
+spec:
   monitoring:
     metrics:
       runtime: true
@@ -981,7 +982,7 @@ buckets.
 
 ## Continuous Profiling with Pyroscope
 
-Ledger v3 supports continuous profiling with [Grafana Pyroscope](https://grafana.com/docs/pyroscope/latest/), enabling deep performance analysis and bottleneck identification.
+Builds with the `pyroscope` tag support continuous profiling with [Grafana Pyroscope](https://grafana.com/docs/pyroscope/latest/), enabling deep performance analysis and bottleneck identification.
 
 ### Overview
 
@@ -1012,7 +1013,7 @@ export PYROSCOPE_BASIC_AUTH_PASSWORD=password
 # Optional: Additional tags (can be specified multiple times)
 export PYROSCOPE_TAGS=env=production,region=us-east-1
 
-# Optional: Profile types (default: cpu,alloc_objects,alloc_space,inuse_objects,inuse_space)
+# Optional: Select profile types (default: all types listed below)
 export PYROSCOPE_PROFILE_TYPES=cpu,alloc_objects,alloc_space,inuse_objects,inuse_space,goroutines,mutex_count,mutex_duration,block_count,block_duration
 
 # Optional: Upload rate (default: 15s)
@@ -1112,7 +1113,7 @@ these tags tell clusters and nodes apart.
 
 ### Best Practices
 
-1. **Start with default profile types**: CPU and memory profiles provide the most value with minimal overhead.
+1. **Select profile types deliberately**: The default enables all listed types. Set `--pyroscope-profile-types` to a smaller set when you only need CPU and memory profiles.
 
 2. **Enable mutex/block profiling selectively**: These profiles add overhead and should only be enabled when debugging contention issues.
 
@@ -1120,7 +1121,7 @@ these tags tell clusters and nodes apart.
 
 4. **Tag your profiles**: Use tags to differentiate between environments, regions, or versions.
 
-5. **Monitor overhead**: Continuous profiling adds ~1-2% CPU overhead. Monitor your application's resource usage after enabling.
+5. **Measure overhead**: Monitor CPU, memory, and request latency after enabling profiling; overhead depends on the selected types and workload.
 
 ### Integration with Grafana
 

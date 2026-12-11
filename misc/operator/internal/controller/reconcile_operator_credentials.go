@@ -26,6 +26,10 @@ var operatorCredentialScopes = []string{
 	"ledger:WriteCluster",
 }
 
+func clusterAuthEnabled(ledger *ledgerv1alpha1.Cluster) bool {
+	return ledger.Spec.Auth != nil && ledger.Spec.Auth.Enabled != nil && *ledger.Spec.Auth.Enabled
+}
+
 func ownedOperatorCredentials(credentials *ledgerv1alpha1.Credentials, ledger *ledgerv1alpha1.Cluster) bool {
 	return credentials.Labels[labelManagedBy] == "ledger-operator" &&
 		credentials.Annotations[annotationOperatorCluster] == ledger.Namespace+"/"+ledger.Name
@@ -51,8 +55,7 @@ func (r *ClusterReconciler) deleteOperatorCredentials(ctx context.Context, ledge
 // API: the operator owns the identity, scopes, and lifecycle.
 func (r *ClusterReconciler) reconcileOperatorCredentials(ctx context.Context, ledger *ledgerv1alpha1.Cluster) (bool, error) {
 	credentialsName := operatorCredentialsName(ledger)
-	authEnabled := ledger.Spec.Auth != nil && ledger.Spec.Auth.Enabled != nil && *ledger.Spec.Auth.Enabled
-	if !authEnabled {
+	if !clusterAuthEnabled(ledger) {
 		if err := r.deleteOperatorCredentials(ctx, ledger); err != nil {
 			return false, err
 		}

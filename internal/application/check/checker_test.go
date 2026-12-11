@@ -168,9 +168,9 @@ func (e *testEngine) processAndCommit(orders ...*raftcmdpb.Order) []*commonpb.Lo
 	e.t.Helper()
 
 	proposal := &raftcmdpb.Proposal{
-		Id:     e.raftIndex,
-		Orders: orders,
-		Date:   &commonpb.Timestamp{Data: 1700000000 + e.raftIndex},
+		Id:      e.raftIndex,
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
+		Date:    &commonpb.Timestamp{Data: 1700000000 + e.raftIndex},
 	}
 
 	// Track which keys were modified in this batch
@@ -186,7 +186,7 @@ func (e *testEngine) processAndCommit(orders ...*raftcmdpb.Order) []*commonpb.Lo
 		modifiedTxStates: modifiedTxStates,
 		reverted:         make(map[string]bool),
 	}
-	resp, procErr := e.processor.ProcessOrders(proposal.GetOrders(), constantCheckScopeFactory{scope: store}, &emitterImpl{engine: e}, nil)
+	resp, procErr := e.processor.ProcessOrders(proposal.GetBatch().GetOrders(), constantCheckScopeFactory{scope: store}, &emitterImpl{engine: e})
 	require.NoError(e.t, procErr)
 
 	// CreatedLogs is pre-filtered by ProcessOrders.
@@ -372,14 +372,14 @@ func (e *testEngine) appendAuditEntry(batch *dal.WriteSession, proposal *raftcmd
 
 	hashAlgorithm := commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3
 	hashGenerator := processing.NewHashGenerator(hashAlgorithm, e.clusterID)
-	serializedOrders := marshalOrdersForTest(proposal.GetOrders())
+	serializedOrders := marshalOrdersForTest(proposal.GetBatch().GetOrders())
 	minLogSeq, maxLogSeq := testLogSequenceRange(results)
 
 	entry := &auditpb.AuditEntry{
 		Sequence:       e.nextAuditSequenceID,
 		Timestamp:      proposal.GetDate(),
 		ProposalId:     proposal.GetId(),
-		OrderCount:     uint32(len(proposal.GetOrders())),
+		OrderCount:     uint32(len(proposal.GetBatch().GetOrders())),
 		HashVersion:    uint32(hashAlgorithm),
 		CallerSnapshot: testCallerSnapshot(),
 		Outcome: &auditpb.AuditEntry_Success{
@@ -504,6 +504,10 @@ func (f constantCheckScopeFactory) NewScope(_ []byte) (processing.Scope, error) 
 	return f.scope, nil
 }
 
+func (f constantCheckScopeFactory) NewOrderScope(int, []byte) (processing.Scope, error) {
+	return f.scope, nil
+}
+
 func (f constantCheckScopeFactory) NewProposalScope() (processing.Scope, error) {
 	return f.scope, nil
 }
@@ -522,6 +526,8 @@ func (s *scopeImpl) GetRaftIndex() uint64 { return 0 }
 // CheckCoverage is a no-op for the test scopeImpl: there is no coverage
 // to enforce, every read is admitted.
 func (s *scopeImpl) CheckCoverage(_ byte, _ processing.CoverageKey) error { return nil }
+
+func (s *scopeImpl) IsCovered(_ byte, _ processing.CoverageKey) bool { return true }
 
 // scopeFuncAccessor is the generic test-side Accessor: each operation is
 // a function closure wired against the scope's in-memory maps. The Put /
@@ -722,7 +728,11 @@ func (s *scopeImpl) GetClusterPolicy() *commonpb.ClusterPolicy {
 		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
 	}
 }
-func (s *scopeImpl) SetClusterPolicy(_ *commonpb.ClusterPolicy)                {}
+func (s *scopeImpl) SetClusterPolicy(_ *commonpb.ClusterPolicy) {}
+func (s *scopeImpl) GetCapabilityState() *commonpb.CapabilityState {
+	return &commonpb.CapabilityState{}
+}
+func (s *scopeImpl) SetCapabilityState(_ *commonpb.CapabilityState)            {}
 func (s *scopeImpl) GetSinkConfig(_ string) (commonpb.SinkConfigReader, error) { return nil, nil }
 
 func (s *scopeImpl) GetLastLogHash() []byte {
@@ -1069,6 +1079,34 @@ func TestCheckerEmptyStore(t *testing.T) {
 
 	errors := collectCheckErrors(t, store, attrs)
 	require.Empty(t, errors, "empty store should have no errors")
+}
+
+func TestCheckerStreamsIncarnationMismatch(t *testing.T) {
+	store := createTestStore(t)
+	seedOrphanIncarnation(t, store)
+	findings := collectCheckErrors(t, store, attributes.New())
+	require.Len(t, findings, 1)
+	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, findings[0].GetErrorType())
+}
+
+func TestCheckerSkipsIncarnationsAfterAuditHashMismatch(t *testing.T) {
+	engine := newTestEngine(t)
+	engine.processAndCommit(createLedgerOrder("ledger"))
+	engine.processAndCommit(createLedgerOrder("later"))
+	seedOrphanIncarnation(t, engine.store)
+	tamperFirstAuditEntry(t, engine.store)
+	findings := collectCheckErrors(t, engine.store, engine.attrs)
+	require.NotZero(t, countErrorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH))
+	require.Zero(t, countErrorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH))
+}
+
+func seedOrphanIncarnation(t *testing.T, store *dal.Store) {
+	t.Helper()
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
+	_, err := attributes.New().AccountIncarnation.Set(batch, (domain.AccountKey{LedgerName: "ledger", Account: "orphan"}).Bytes(), &commonpb.AccountIncarnation{})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
 }
 
 func TestCheckerAuditKeyMissingCorruptOrMismatched(t *testing.T) {

@@ -7,10 +7,12 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/preload"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -41,6 +43,26 @@ type resolveResult struct {
 	attributes      []*raftcmdpb.AttributeCoverage
 	idempotencyKeys []*raftcmdpb.ReloadIdempotencyKey
 	tracker         []attributes.U128
+}
+
+// accountCacheIdentity separates the canonical coverage/primary identity from
+// the incarnation-scoped cache identity for volume and account metadata.
+type accountCacheIdentity struct {
+	owner   domain.AccountKey
+	cacheID attributes.IDWithTag
+	birth   uint64
+	present bool
+}
+
+// ErrOrphanAccountAttribute reports a primary attribute without its account
+// incarnation. The producer cannot assign a source birth to that row.
+type ErrOrphanAccountAttribute struct {
+	AttrCode  byte
+	Canonical []byte
+}
+
+func (e *ErrOrphanAccountAttribute) Error() string {
+	return fmt.Sprintf("account attribute 0x%x has no incarnation: canonical=%x", e.AttrCode, e.Canonical)
 }
 
 // entrySlab holds three pre-sized backing arrays used to fabricate the
@@ -144,12 +166,14 @@ func resolveCoverage[T interface {
 	attrCache *cache.AttributeCache[T],
 	loader *preload.AttributeLoader[T],
 	getValue func(reader dal.PebbleGetter, canonicalKey []byte) (T, error),
-	store dal.PebbleGetter,
+	source accountPreloadSource,
 	attrCode byte,
 	tracker []attributes.U128,
 	bloomFilter *bloom.Filter,
 	logger logging.Logger,
 	typeName string,
+	identities map[attributes.U128]accountCacheIdentity,
+	getOwner func(dal.PebbleGetter, []byte) (*commonpb.AccountIncarnation, error),
 ) (*resolveResult, error) {
 	var (
 		mu       sync.Mutex
@@ -168,8 +192,20 @@ func resolveCoverage[T interface {
 		// second XXH3 pass here.
 		canonicalKey := entry.Canonical
 		tag := entry.Tag
+		cacheID := id
+		identity, dependent := identities[id]
+		if dependent && identity.present {
+			cacheID = identity.cacheID.ID
+		}
+		// An absent incarnation must not consult old cache generations. The
+		// primary row must also be absent on a migrated/fresh store.
+		absentAccount := dependent && !identity.present
 
-		switch attrCache.CheckCache(nextIndex, id) {
+		status := attrCache.CheckCache(nextIndex, cacheID)
+		if absentAccount && status != cache.CacheUnreachable {
+			status = cache.CacheMiss
+		}
+		switch status {
 		case cache.CacheUnreachable:
 			// Admission predicts ≥2 rotations between propose and apply.
 			// Any preload computed now would be discarded before the FSM
@@ -204,7 +240,8 @@ func resolveCoverage[T interface {
 			// read and KeyStore.Tombstone writes a gen0 tombstone
 			// on delete. No Pebble read required.
 			mu.Lock()
-			plans = append(plans, slab.appendCoverage(id, tag, attrCode))
+			coverage := slab.appendCoverage(id, tag, attrCode)
+			plans = append(plans, coverage)
 			mu.Unlock()
 
 			continue
@@ -215,7 +252,8 @@ func resolveCoverage[T interface {
 			// (coverage-only, no value to seed).
 			if bloomFilter != nil && !bloomFilter.MayContain(id) {
 				mu.Lock()
-				plans = append(plans, slab.appendCoverage(id, tag, attrCode))
+				coverage := slab.appendCoverage(id, tag, attrCode)
+				plans = append(plans, coverage)
 				mu.Unlock()
 
 				continue
@@ -239,9 +277,37 @@ func resolveCoverage[T interface {
 			wg.Go(func() {
 				defer func() { <-sem }()
 
-				result, err := loader.LoadOrWait(id, boundary, cacheEpoch, func() (T, error) {
-					return getValue(store, canonicalKey)
-				})
+				seedID := cacheID
+				var sourceBirth uint64
+				var hasSourceOwner bool
+				var result *preload.LoadResult[T]
+				// Open before registering a shared load. No loader may wait
+				// for a new store lock while another plan holds this snapshot.
+				store, err := source.open()
+				if err == nil && dependent {
+					var owner *commonpb.AccountIncarnation
+					owner, err = getOwner(store, identity.owner.Bytes())
+					if owner != nil {
+						hasSourceOwner = true
+						sourceBirth = owner.GetBirthSequence()
+						seedID = attributes.MakeIncarnationCacheKey(attributes.IDWithTag{ID: id, Tag: tag}, sourceBirth).ID
+					}
+				}
+				if err == nil {
+					var reader dal.PebbleGetter = store
+					if !dependent && attrCode != dal.SubAttrAccountIncarnation {
+						reader = store.Live()
+					}
+					if dependent && !hasSourceOwner {
+						var value T
+						value, err = getValue(reader, canonicalKey)
+						result = &preload.LoadResult[T]{Value: value}
+					} else {
+						result, err = loader.LoadOrWait(seedID, boundary, cacheEpoch, func() (T, error) {
+							return getValue(reader, canonicalKey)
+						})
+					}
+				}
 
 				mu.Lock()
 				defer mu.Unlock()
@@ -255,11 +321,18 @@ func resolveCoverage[T interface {
 				}
 
 				if result.FromLoad {
-					tracker = append(tracker, id)
+					tracker = append(tracker, seedID)
 				}
 
 				var zero T
 				hasValue := any(result.Value) != any(zero)
+				if dependent && !hasSourceOwner && hasValue {
+					if firstErr == nil {
+						firstErr = &ErrOrphanAccountAttribute{AttrCode: attrCode, Canonical: append([]byte(nil), canonicalKey...)}
+					}
+
+					return
+				}
 
 				// Track bloom false positives: MayContain said "maybe" but Pebble
 				// had nothing. Only counts loads we actually performed (FromLoad).
@@ -277,7 +350,11 @@ func resolveCoverage[T interface {
 						return
 					}
 
-					plans = append(plans, slab.appendSeed(id, tag, attrCode, attrValue))
+					coverage := slab.appendSeed(id, tag, attrCode, attrValue)
+					if dependent {
+						coverage.Value.BirthSequence = sourceBirth
+					}
+					plans = append(plans, coverage)
 
 					return
 				}
@@ -286,7 +363,8 @@ func resolveCoverage[T interface {
 				// concurrent write populated the cache between admission
 				// and apply, Get's gen0→gen1 fallback will surface it at
 				// apply time (bounded by CacheUnreachable at ≥2 rotations).
-				plans = append(plans, slab.appendCoverage(id, tag, attrCode))
+				coverage := slab.appendCoverage(id, tag, attrCode)
+				plans = append(plans, coverage)
 			})
 		}
 	}

@@ -145,6 +145,17 @@ entry. `TestHTTPAuthenticatedCallerUsesVerifiedCredentialSource` covers all
 three supported OIDC algorithms and static Ed25519. Existing committed
 snapshots are not rewritten or reclassified by this capture correction.
 
+Current attribution validation uses `internal/domain/attribution/attribution.go`.
+Business and technical writes require one validated explicit principal;
+anonymous and auth-disabled writes have their own variants rather than a nil
+caller. Admission resolves this capability before the write gate, and the FSM
+validates replicated attribution before cache rotation or business mutation.
+Empty Raft entries and explicit no-op barriers are exempt. A trusted peer with
+no forwarded original caller resolves to the `cluster-peer` system principal;
+authentication-disabled mode derives its local explicit principal. Treat the
+dated preparation snapshot below as history, not as permission to accept
+caller-less writes.
+
 ## Ownership and exclusions
 
 Static Ed25519 IDs must be nonempty and unique by exact string equality, even
@@ -233,7 +244,7 @@ and produces no product audit report.
 
 Initial metadata on normal or mirror creation is authorized by ledger:WriteLedger with the creation itself; subsequent metadata saves retain ledger:WriteMetadata.
 
-Can a caller with LedgerWrite create a ledger with initial metadata without MetadataWrite, while the same caller cannot use the later metadata-save operation without its required scope?
+Can a caller with ledger:WriteLedger create a ledger with initial metadata without ledger:WriteMetadata, while the same caller cannot use the later metadata-save operation without its required scope?
 
 See [the creation contract](../architecture/subsystems/api/atomic-ledger-creation.md) for the authorized semantics and regression evidence. Treat HTTP response/forwarding, actual FSM readback, keyed replay, second complete checkpoint after a meaningful mutation, and primary-projection tampering as separate evidence oracles; a helper-only test does not prove every boundary.
 

@@ -4,9 +4,15 @@
 
 Admission (`internal/application/admission`) prepares proposals for the Raft proposer. Client `Apply` requests become audited execution batches; the leader's cluster-policy reconciler emits a separate operational-control payload. Both forms must be applicable deterministically on every replica.
 
-In one sentence: **admission turns external requests into preloaded, structurally-validated, signed Raft proposals; the FSM decides refusals governed by mutable, Raft-replicated policy**.
+In one sentence: **admission turns external requests into preloaded, structurally validated Raft proposals carrying optional client batch signatures; the FSM decides refusals governed by mutable, Raft-replicated policy**.
 
 For client `Apply`, admission verifies signatures, validates structure, and resolves the state needed before consensus. Internal policy reconciliation carries no client signature or business orders.
+
+Admission uses the primary store, committed state, and proposal preloads.
+A derived store's state, availability, generation, or progress cannot gate
+admission. `CreateQueryCheckpoint` follows the same rule for public `Apply`
+and the scheduler. The [checkpoint builder and read path](../read-path/query-checkpoints.md)
+own local certification and availability.
 
 ```mermaid
 sequenceDiagram
@@ -132,13 +138,16 @@ audit. See [the replay contract](idempotency.md#replay-after-metadata-limits-tig
 
 ### 5. Preload coverage extraction
 
-`prepareBatchOrders()` reads a committed policy snapshot before converting
-requests to orders. It then calls `collectPreloadNeeds()` once for the batch.
-The collector fills `preparedBatchOrders.needs` with proposal-wide
-`plan.Coverage`, `perOrder` with the coverage used to compute `coverage_bits`,
-and `requiredCapabilities` with the selected proposal marker when the snapshot
-activates the capability and an order requires it. The selected marker is
-copied into the proposal before serialization.
+`prepareBatchOrders()` converts requests to orders, then calls
+`collectPreloadNeeds()` once for the batch. The collector fills
+`preparedBatchOrders.needs` with proposal-wide `plan.Coverage` and `perOrder`
+with the coverage used to compute `coverage_bits`. RC.7 applies the current
+business rules without capability declarations on these proposals.
+
+For `CreateTransaction` and `ExecuteNumscript`, admission declares coverage
+for caller-supplied account metadata and each target account's incarnation.
+The script resolution step adds coverage for accounts the script itself
+touches.
 
 **Each component owns its own coverage declaration** (per
 [invariant #6](../../../../../AGENTS.md)): each order producer declares its
@@ -149,7 +158,49 @@ idempotency-eviction scheduler each declare their own.
 
 For every script-backed `CreateTransaction` or `ExecuteNumscript` order, `resolveScriptsAndEnrichNeeds()` resolves the `NumscriptReference` against an intra-batch overlay (programs being created in the same batch) and falls back to the persisted numscript library. Each resolved program is parsed for its account / metadata / volume dependencies; those become additional coverage entries on the `plan.Coverage` that step 5 already produced — this stage enriches that aggregate and the matching per-order entry in place, it does not build a new one. That is why it runs second: it takes the aggregate and per-order slices as parameters. A script that emits account metadata but no postings can commit those updates through `ExecuteNumscript`, subject to the usual validation. The same script submitted through `CreateTransaction` returns `EMPTY_TRANSACTION`.
 
-This stage is the reason numscript is admission-time work, not FSM work: the FSM's apply path is forbidden from reading Pebble (see [FSM cache layers](../fsm/cache-layers.md)), so the program's dependencies must be turned into declared `plan.Coverage` entries before consensus.
+Dependency discovery must run before consensus because FSM apply cannot read
+Pebble (see [FSM cache layers](../fsm/cache-layers.md)). The FSM still compiles
+and executes the accepted script against its covered inputs; admission does
+not replace deterministic execution.
+
+A reference admission cannot resolve is not refused here. The library is
+mutable replicated state: deleting a ledger purges it. Admission forwards the
+order with the reads the FSM resolution makes: the exact content key, or the
+latest pointer and the content key of any greatest version it observed. It
+plans no dependencies and records the missing key in the order's
+`plan.Coverage` with `ExpectAbsent`. Admission binds those keys to the order's
+batch position in `AttributeCoverage.expected_absent_for_orders`, so a script saved before
+apply is rejected as stale rather than executed. `processCreateTransaction` then returns
+`NUMSCRIPT_NOT_FOUND` after idempotency lookup, so a fresh refusal is audited
+and a retained outcome replays. See
+[the replay contract](idempotency.md#replay-after-a-referenced-script-is-removed).
+
+An order the FSM can skip before it reaches its script is planned whatever
+`predictOrderSkip` answers: a `CreateTransaction` or `ExecuteNumscript` with a `reference` and
+`TRANSACTION_REFERENCE_CONFLICT` in `skippable_reasons`. The prediction only
+decides whether the order's effects feed later orders of the batch. If its
+planning fails and the skip is predicted, or the order is keyed and the
+failure is one admission would refuse, admission forwards the order with
+`OrderTechnical.numscript_planning_failed`, the keys planning read and their
+input checkpoints, and the FSM skips the order or re-runs the planning. An
+unkeyed order that admission does not predict to skip is still refused here,
+and so is a cancelled or timed-out request or a recovered Numscript panic. A
+keyed order that admission does not predict to skip and whose planning failure
+is state-dependent (after a balance or metadata read) keeps the
+`preload_unavailable` path instead. After the idempotency lookup, the FSM
+reaches that order at its position, runs the ledger checks and the reference
+check, and skips the order if its reference now exists. Otherwise it fails the
+batch with the retryable `PRELOAD_UNAVAILABLE`. A definitive failure of an
+earlier order still wins and is audited and frozen.
+See
+[the replay contract](idempotency.md#replay-after-a-skipped-scripted-transaction).
+
+A keyed order whose library reference resolves is forwarded the same way when
+its planning fails without a state read having caused it, whether or not the
+FSM can skip it: the script's content is stored state, and the key may hold a
+`NUMSCRIPT_NOT_FOUND` frozen while the version was missing. Only an inline
+script's failure is admission's to refuse. See
+[the terminal-verdict criterion](admission-terminal-verdicts.md).
 
 ### 7. Build the execution plan
 
@@ -159,13 +210,14 @@ This stage is the reason numscript is admission-time work, not FSM work: the FSM
 
 ### 8. Marshal + predicted-index trick
 
-The proposal is serialized with `vtprotobuf.MarshalCopy(cmd)` (`internal/pkg/vtmarshal`) **before** the proposal guard is acquired, so the heavy CPU work happens outside the critical section. Then, once the guard is acquired (next step) and the predicted Raft index is known under the lock, `AppendProposalPredictedIndex(buf, idx)` (`internal/infra/plan/predicted_index.go`) appends the index as raw wire bytes (a `fixed64`, under the field number read from the `Proposal` descriptor at init rather than a hardcoded literal) onto the already-marshalled buffer — no re-marshalling of the whole proposal just to stamp a single field. The trick is what keeps the critical section short while still letting the predicted index live inside the signed proposal payload.
+The proposal is serialized with `vtprotobuf.MarshalCopy(cmd)` (`internal/pkg/vtmarshal`) **before** the proposal guard is acquired, so the heavy CPU work happens outside the critical section. Then, once the guard is acquired (next step) and the predicted Raft index is known under the lock, `AppendProposalPredictedIndex(buf, idx)` (`internal/infra/plan/predicted_index.go`) appends the index as raw wire bytes (a `fixed64`, under the field number read from the `Proposal` descriptor at init rather than a hardcoded literal) onto the already-marshalled buffer — no re-marshalling of the whole proposal just to stamp a single field. The trick is what keeps the critical section short while still carrying the predicted index in the Raft proposal; it is technical execution
+metadata outside the client-signed ApplyBatch.
 
 ### 9. Acquire guard → propose → release
 
 Under the proposal guard lock:
 
-1. Re-check the cache generation hasn't rotated since the preload (`build.nextIndexGen == nextIndexGenAfter`). On a rare miss, rebuild the preload still under the lock.
+1. Re-check the generation of the predicted next index (`build.nextIndexGen == nextIndexGenAfter`); this does not lock or freeze the FSM cache. On a rare miss, rebuild the preload still under the lock.
 2. Call `proposer.Propose(ctx, proposal)` (`internal/infra/node`). Raft assigns the proposal a real index, increments the tracker.
 3. Release the guard. The future returned by `Propose` is what admission waits on.
 
@@ -213,7 +265,8 @@ PR.
 Ordinary requests use a two-stage check:
 
 - **Admission**: the idempotency key's *shape* is validated (UTF-8, length ≤ 256). The key becomes part of the proposal's `plan.Coverage` — on its separate `IdempotencyKeys` channel, not as a cache attribute — so the FSM can look it up.
-- **FSM**: `processProposal` consults the replay cache (`SubIdempKeys` in Pebble). A hit returns the stored outcome reference (sequence + outcome) without re-executing the orders. A miss falls through to normal processing, and the outcome gets recorded under the same key on the way out.
+- **FSM**: `applyProposal` consults the dedicated in-memory idempotency bridge populated
+  from persisted `SubIdempKeys` outcomes and proposal reloads. A hit returns the stored outcome reference (sequence + outcome) without re-executing the orders. A miss falls through to normal processing, and the outcome gets recorded under the same key on the way out.
 
 This split exists because the *uniqueness* check requires committed state. Metadata policy checks run in the existing handlers after that uniqueness check.
 
@@ -244,6 +297,12 @@ Node-local operational policy is a separate category. Flags, environment variabl
 |----------------|-------------|------------|------------------------|
 | Write gate / maintenance / signature / structural validation | gRPC returns error, no Raft proposal | Client only | **No** — admission did not propose. |
 | Metadata policy | Existing FSM handlers, after idempotency lookup | Client | **Yes** for fresh refusals and conflicts; **no** new audit for a retained replay. |
+| Missing Numscript library reference | `processCreateTransaction`, after idempotency lookup | Client | **Yes** for fresh refusals; **no** new audit for a retained replay. |
+| Numscript planning failure forwarded with `numscript_planning_failed` (an order the FSM can skip on its reference, when the skip is predicted or the request is keyed; a keyed library reference; a keyed script that fails after a balance or metadata read) | `processCreateTransaction`, after idempotency lookup and the reference check | Client | **Yes** for fresh definitive refusals and for a fresh batch that succeeds through the skip; **no** for a retained replay, a stale rejection, or a failure that cannot be committed (an unclassified compile error), which also leaves the key free. An unkeyed order not predicted to skip is refused at admission, without an audit entry. |
 | FSM apply (validation, overflow, balance, etc.) | Proposal returned with `Failure` outcome | Client + Raft log | **Yes** — `AuditEntry` with `outcome = Failure`, bound by the hash chain. |
+
+Which refusals may stay in the first row is decided by the
+[terminal-verdict criterion](admission-terminal-verdicts.md); the
+[audit](admission-terminal-verdicts-audit.md) classifies the current ones.
 
 This distinction matters: anything that lands in the audit chain is replayable and verifiable by the checker. A new rejection at admission is invisible to history because its orders never reached the cluster. A retained FSM replay returns an earlier historical outcome without adding to history.

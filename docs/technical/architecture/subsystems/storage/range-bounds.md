@@ -46,7 +46,11 @@ Where a bound or a counter is derived by adding one to a stored sequence, `math.
 
 ## Reachability
 
-The FSM cannot allocate `math.MaxUint64`. `FSMState.NextSequenceID` and `NextAuditSequenceID` are seeded at 1 and advanced by a plain `+1` (`internal/infra/state/write_set.go`, `internal/infra/state/fsmstate.go`), so reaching the top of the space would take 2^64 committed proposals.
+The FSM cannot allocate `math.MaxUint64`. Log and audit sequence counters use
+`domain.CheckedNextSequence` (`internal/infra/state/write_set.go` and
+`internal/infra/state/fsmstate.go`), which rejects exhaustion before the counter
+can wrap. Recovery applies the same guard when deriving the next counters
+from persisted history.
 
 It is reachable through storage corruption or a tampered checkpoint. The
 checkpoint restore path copies Pebble files and validates their object hashes;

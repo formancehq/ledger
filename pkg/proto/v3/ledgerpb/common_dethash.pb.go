@@ -297,13 +297,6 @@ func (m *Script) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if len(m.ContentHash) > 0 {
-		i -= len(m.ContentHash)
-		copy(dAtA[i:], m.ContentHash)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ContentHash)))
-		i--
-		dAtA[i] = 0x1a
-	}
 	if len(m.Vars) > 0 {
 		keysPtr := _dethashKeyPoolGithubComFormancehqLedgerPkgProtoV3LedgerpbCommonString.Get().(*[]string)
 		keys := (*keysPtr)[:0]
@@ -982,16 +975,6 @@ func (m *LogPayload) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, erro
 			i--
 			dAtA[i] = 0xa2
 		}
-	case *LogPayload_SetClusterPolicy:
-		if v.SetClusterPolicy != nil {
-			size, _ := v.SetClusterPolicy.MarshalToSizedBufferVT(dAtA[:i])
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
-			dAtA[i] = 0x1
-			i--
-			dAtA[i] = 0xaa
-		}
 	}
 	return len(dAtA) - i, nil
 }
@@ -1074,17 +1057,6 @@ func (m *RemovedEventsSinkLog) MarshalDeterministicVT(dAtA []byte) []byte {
 }
 
 func (m *SetMaintenanceModeLog) MarshalDeterministicVT(dAtA []byte) []byte {
-	if m == nil {
-		return dAtA
-	}
-	b, err := m.MarshalVT()
-	if err != nil {
-		panic("MarshalDeterministicVT: " + err.Error())
-	}
-	return append(dAtA, b...)
-}
-
-func (m *SetClusterPolicyLog) MarshalDeterministicVT(dAtA []byte) []byte {
 	if m == nil {
 		return dAtA
 	}
@@ -1602,6 +1574,15 @@ func (m *LedgerLog) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, error
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if len(m.PurgedAccounts) > 0 {
+		for iNdEx := len(m.PurgedAccounts) - 1; iNdEx >= 0; iNdEx-- {
+			i -= len(m.PurgedAccounts[iNdEx])
+			copy(dAtA[i:], m.PurgedAccounts[iNdEx])
+			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PurgedAccounts[iNdEx])))
+			i--
+			dAtA[i] = 0x3a
+		}
 	}
 	if len(m.EphemeralVolumes) > 0 {
 		for iNdEx := len(m.EphemeralVolumes) - 1; iNdEx >= 0; iNdEx-- {

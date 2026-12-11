@@ -7,7 +7,7 @@ The ledger supports optional JWT/OIDC authentication with scope-based authorizat
 ```bash
 export CLUSTER_SECRET="$(openssl rand -hex 32)"
 
-ledger run \
+ledger-server run \
   --node-id 1 \
   --cluster-id prod-ledger \
   --bootstrap \
@@ -161,7 +161,7 @@ By default, every request must authenticate. To open up a subset of operations t
 The writes-only configuration is:
 
 ```bash
-ledger run --auth-enabled --auth-issuer https://auth.example.com \
+ledger-server run --auth-enabled --auth-issuer https://auth.example.com \
   --tls-mode required --tls-cert-file /etc/ledger/tls.crt --tls-key-file /etc/ledger/tls.key \
   --cluster-secret "$CLUSTER_SECRET" \
   --auth-anonymous-scopes "*:read"
@@ -244,10 +244,17 @@ ledgerctl auth generate-key ./keys
 }
 ```
 
-3. Start the server with Ed25519 authentication:
+3. Start the server with Ed25519 authentication, using the same inter-node
+secret on every member (generate it as in the [Quick Start](#quick-start)):
 
 ```bash
-ledger run --auth-ed25519-keys auth-keys.json --bootstrap --node-id 1 --cluster-id test
+ledger-server run \
+  --auth-ed25519-keys auth-keys.json \
+  --cluster-secret "$CLUSTER_SECRET" \
+  --tls-mode required \
+  --tls-cert-file /etc/ledger/tls.crt \
+  --tls-key-file /etc/ledger/tls.key \
+  --bootstrap --node-id 1 --cluster-id test
 ```
 
 Setting `--auth-ed25519-keys` automatically enables `--auth-enabled` unless `--auth-enabled=false` is explicitly set.
@@ -374,19 +381,19 @@ ledgerctl auth login \
 ledgerctl ledgers list
 ```
 
-**Login with a key bundle (Kubernetes agents):**
+**Login with a key bundle (Kubernetes credentials):**
 
-The `kubectl ledger agents get-key --bundle -` command outputs a JSON key bundle that can be piped directly into `ledgerctl auth login`:
+The `kubectl ledger credentials get-key --bundle -` command outputs a JSON key bundle that can be piped directly into `ledgerctl auth login`:
 
 ```bash
 # Single-pipe workflow
-kubectl ledger agents get-key my-agent --bundle - | ledgerctl auth login
+kubectl ledger credentials get-key my-agent --bundle - | ledgerctl auth login
 
 # Override subject from the bundle
-kubectl ledger agents get-key my-agent --bundle - | ledgerctl auth login --subject ci-bot
+kubectl ledger credentials get-key my-agent --bundle - | ledgerctl auth login --subject ci-bot
 
 # Or save the bundle to a file
-kubectl ledger agents get-key my-agent --bundle agent-bundle.json
+kubectl ledger credentials get-key my-agent --bundle agent-bundle.json
 ledgerctl auth login --bundle agent-bundle.json
 ```
 
@@ -470,6 +477,24 @@ its private signing key to mint short-lived tokens for maintenance commands.
 The credential includes `ledger:ReadAudit` to verify index ownership from
 audit entries and `ledger:ReadAccount` to read the metadata schema when
 reconciling metadata indexes.
+The operator builds each invocation with explicit arguments and scopes. It does
+not infer authorization by parsing CLI arguments or user-supplied values.
+Ledger creation adds `ledger:WriteIndexes` only when it includes initial index
+operations; index attribution reads add `ledger:ReadAudit`. An invocation
+without arguments or scopes, or with a scope outside the operator credential
+allowlist, fails before execution.
+
+Each token claims only the scopes its operation needs, such as
+`ledger:ReadCluster` for `cluster status` or `ledger:WriteCluster` for
+`cluster begin-drain`, not the whole credential scope list. A server loads
+each key's allowed scopes at startup and rejects a token that claims any scope
+outside them. Narrow tokens keep the cluster commands working against Pods
+that loaded an older release's scope list. Index operations use the scopes
+that the running release checks: `ledger:ReadIndexes` and
+`ledger:WriteIndexes` from `v3.0.0-rc.6`, and `ledger:ReadLedger`,
+`ledger:ReadOps` and `ledger:WriteLedger` before it. The operator selects them
+from the image tag of the Cluster's StatefulSet. The operator updates the
+`Credentials` scopes before a stopped upgrade holds the workload.
 The cluster secret is never used as a `ledgerctl` user token. When
 `tls.caSecretKey` is configured, the operator also injects
 `LEDGERCTL_TLS_CA_CERT`; for a plaintext cluster it injects

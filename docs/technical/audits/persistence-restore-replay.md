@@ -1,5 +1,20 @@
 # Persistence, checkpoint restore, and replay evidence contract
 
+The destination-alias regression in
+`internal/application/backup/destination_test.go` pauses a real checkpoint
+runner after manifest publication and races a second endpoint spelling against
+it. Verify the referenced objects and their hashes, not just successful jobs.
+Destination reservation and inherited-job exclusion belong to
+`concurrency-lifecycle-shutdown`. From the RC.7 fresh-storage cutover, every
+Start also checks active destinations during FSM apply. The test
+`TestApplyEntries_BackupRejectsEquivalentDestinations` verifies that the FSM
+rejects a case-equivalent Start and accepts an independent destination.
+Active and history rows retain their job keys. Publication records use the
+physical destination identity. Run `TestRunBackup_EndpointAliasesSharePublicationVersion`
+to verify that successive checkpoints using spellings A, B and A advance the
+ETag, retain restorable bytes and recover one current publication record for
+both spellings. A fenced failure updates that same record.
+
 This is the companion to
 [`persistence-restore-replay.json`](./persistence-restore-replay.json).
 The audit covers primary-store durability, backup publication, cross-cluster
@@ -30,22 +45,30 @@ invented transaction, reference, or next-ID advance. Run `CheckStore` and a
 subsequent admitted scripted operation. `TestBackup_NumscriptRestoreParity`
 exercises this composition.
 
-Both gRPC restore and offline bootstrap reject unversioned manifests, unsupported
-versions, and legacy fields such as exports or a policy sidecar. Staging reset, path containment, file
+RC.7 backup manifests require `formatVersion: 2`. Both gRPC restore and
+offline bootstrap reject older manifests, including those with exports or a
+separate cluster-policy override. A new backup also refuses to overwrite an
+older destination manifest. Staging reset, path containment, file
 size/hash validation, source persisted-config presence, and failure residue
 remain part of the restore contract. Neither entry point runs Checker before
 activation. Operators may run `CheckStore` after normal startup and before
 opening client traffic. Audit parity evidence still runs `CheckStore` as an
-independent oracle; it is not an activation gate.
-RC.7 removes the incremental Raft backup order and its replay path.
+independent oracle; it is not an activation gate. RC.7 starts with fresh Raft
+and data volumes and does not apply earlier RC incremental backup orders or
+recover their post-checkpoint deltas. Earlier artifacts require the matching
+older binary and volumes. Old export objects remain untouched by RC.7 backup
+pruning.
 The audit must still prove current checkpoint restore parity and that both
 entry points fail closed on the unsupported manifest.
 
-After unified cluster-configuration activation, the checkpoint must carry the
+In the RC.7 epoch, the checkpoint must carry the
 revisioned flat technical fields in `ClusterPolicy` and the derived `PersistedClusterState` row
 together. Recovery checks equality before swapping FSM state. Restore a second
 checkpoint taken after a policy revision that changes technical settings, then
 compare the policy, derived row, cache threshold and Bloom shape on the target.
+Also commit a capability activation before a later policy revision, take a
+second checkpoint, and compare the restored independent CapabilityState row
+with the source. A policy update must neither erase nor recreate activations.
 
 ## State classification
 
@@ -110,3 +133,28 @@ checkpoint restore. The checker domain owns whether its verification algorithm
 correctly detects an inconsistent row. General idempotency and transport retry
 semantics belong to their own domains; a retry that corrupts a backup or restore
 belongs here.
+
+## Terminal account lifetime across checkpoints
+
+Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
+to classify current incarnation, volume and metadata rows as primary state
+removed together at terminal `EPHEMERAL` closure. The purge log and older
+transaction/audit history remain in the checkpoint. Birth sequence identifies
+a later incarnation of the same address and must not be reset by cross-cluster
+restore. Do not treat discarded cache entries as the proof of primary deletion.
+
+Capture a funded account with two asset/color cells and metadata in a first
+checkpoint. Drain its last live cell, verify the closure and current-row
+absence, and capture a second checkpoint. In a separate path, re-fund the
+address with distinct metadata before the second checkpoint and require a new
+birth with no prior current values. Restore that second checkpoint through a
+production entry point, compare source and destination values and historical
+transactions, exercise future admission, and run `CheckStore`. A clean checker
+verdict supports but does not replace the direct parity comparison; verifier
+blind spots belong to `integrity-verifier-soundness`.
+
+An account-type-only proposal leaves older incarnations intact. Later writes
+use the final chart and can convert an older NORMAL account to EPHEMERAL.
+Capture that change and a later drain in the second checkpoint. Restore and
+compare an untouched older account's retained state with the converted
+account's closure, metadata deletion and historical transactions.

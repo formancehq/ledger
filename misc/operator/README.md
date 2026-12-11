@@ -2,25 +2,24 @@
 
 Kubernetes operator for deploying and managing high-availability [Formance Ledger](https://github.com/formancehq/ledger) instances using Raft consensus.
 
-The embedded operator requires a complete StatefulSet stop when an image
-upgrade crosses one of its listed release boundaries (`mandatoryStopVersions`).
-The signing schema-4 boundary is different: RC.7 requires a fresh cluster, so
-the controller rejects an RC.6-to-RC.7 image update on an existing StatefulSet
-before changing resources. See the [schema-4 boundary](../../docs/ops/upgrades.md#signing-schema-4-boundary-next-rc).
-The [server upgrade guide](../../docs/ops/upgrades.md#release-requirement-from-v300-rc1)
-lists each boundary and why it needs a stop. At such a boundary the operator
-uses the drain barrier to stop writes and wait for durable replication,
+The embedded operator requires a complete StatefulSet stop for the
+data-preserving release boundaries listed in `mandatoryStopVersions` before
+RC.7. It uses the drain barrier to stop writes and wait for durable replication,
 retains the existing PVCs, waits for the old StatefulSet and Pods to disappear,
 then recreates the StatefulSet with the requested image. See the
+[server upgrade guide](../../docs/ops/upgrades.md#release-requirement-from-v300-rc1)
+for the boundaries and the
 [stopped restart procedure](../../docs/ops/upgrades.md#operator-required-stopped-restart)
 for preflight, recovery and rollback limits. Other adjacent data-preserving RC
-upgrades roll. The same guide names the transitions that also need a maintenance
-barrier.
+upgrades roll.
 
-If RC.7 uses the [fresh-storage cutover](../../docs/ops/upgrades.md#one-time-compatibility-break-in-rc7),
-stop the RC.6 cluster and start RC.7 on fresh volumes through that procedure.
-Before release, verify that an ordinary image upgrade cannot start RC.7 on
-the retained RC.6 volumes.
+RC.6 to RC.7 uses a separate
+[fresh-storage cutover](../../docs/ops/upgrades.md#one-time-compatibility-break-in-rc7).
+Stop every RC.6 voter, then start a new RC.7 cluster with empty WAL and data
+volumes. An ordinary image change or stopped restart retains RC.6 PVCs and
+cannot perform this cutover. Keep the RC.6 binary and volumes if its data must
+remain accessible; RC.6 cannot run on volumes written by RC.7. Before release,
+verify that the operator blocks attempts to start RC.7 on retained RC.6 claims.
 
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
@@ -28,11 +27,9 @@ and existing server flags. Activation is automatic after all members advertise
 support; there is no activation setting in the Cluster CRD. Binary rollback
 closes when a volume's schema migration commits, not when a capability activates.
 
-RC.6 to RC.7 also crosses a mandatory stop boundary for checkpoint-based
-Numscript input validation: no RC.6 voter may coexist with an RC.7 voter.
-The signing schema-4 change makes the selected RC.7 procedure a fresh-storage
-cutover, not a stopped restart on the existing data and WAL volumes. Retain
-those RC.6 volumes only for rollback.
+RC.7 introduces checkpoint-based Numscript input validation in its new storage
+epoch. Its schema-4 signing format also requires the fresh-storage
+cutover. RC.7 does not replay RC.6 orders or reuse their WAL and data volumes.
 
 ## Overview
 
@@ -71,8 +68,26 @@ The operator first updates the StatefulSet template while retaining the current
 replica count, then transfers leadership to node 1 (pod-0). Pod health selects
 only the removal mode: crashed or missing Pods use the existing force-removal
 path first. Other Pods, including Pending or running Pods without a crash
-indicator, use normal consensus removal in descending ordinal order. Before
-**each** removal it queries structured
+indicator, use normal consensus removal in descending ordinal order.
+
+When pod-0 runs `v3.0.0-rc.7` or later, or any image that is not a published
+release tag (a development build, an opaque tag or a digest), the operator
+calls `remove-node` for every removed ordinal and relies only on its result. The server succeeds when
+the node is absent and no unapplied configuration change would add it, and
+fails with `FailedPrecondition` while one would, for example a learner addition
+waiting for the quorum that the crashed voters hold. Crashed nodes whose
+removal fails are retried once after the other crashed nodes are removed; any
+remaining failure keeps replicas and PVCs and requeues. A status read alone
+could report such a node absent and let its addition commit after its Pod is
+deleted. The operator returns an error, and retries on the next reconcile,
+when it cannot read pod-0 to select the mode. Neither mode fences a Pending
+Pod that first joins after its removal is verified and before the replica
+count is reduced. A development build that predates this verification fails
+the removal of an absent node, so its scale-down keeps replicas and PVCs until
+pod-0 runs a newer image.
+
+With a pod-0 image tagged with a published release older than `v3.0.0-rc.7`,
+before **each** removal the operator queries structured
 `ledgerctl cluster status --json` and requires a leader response. Force removal
 uses `--node-id 1` to read the retained leader's local membership without a
 quorum-backed route. An already-absent node is not removed again. A present node
@@ -313,6 +328,26 @@ In-pod ledgerctl calls from Ledger and EventSink reconciliation also retry
 without exec when the StatefulSet is absent, then read its mode after recreation.
 See [TLS migration](../../docs/ops/tls-migration.md) for phases, interruption
 boundaries and recovery guidance.
+
+## Maintenance command authorization
+
+Operator call sites build a `ledgerctlInvocation` containing both CLI arguments
+and the granular scopes required by the operation. Execution uses those explicit
+scopes to mint a short-lived token; it does not parse argument values to select
+privileges. When adding an operation, declare its scopes at construction and
+cover the emitted token in a regression test. Missing arguments or scopes and
+scopes outside the operator credential allowlist fail before execution.
+
+Ledger creation adds `WriteIndexes` only for initial index operations. Index
+attribution reads require both `ReadIndexes` and `ReadAudit`. Releases before
+RC.6 check index operations with `ReadLedger`, `ReadOps` and `WriteLedger`
+instead, so every invocation that claims an index scope also declares
+`PreIndexScopes`. Execution selects one set from the StatefulSet image tag and
+never merges them. Drain, suspension,
+backup and disk measurement use grants already available to RC.5 operator keys,
+so RC.5 Pods can accept their tokens during the RC.5 to RC.6 stopped upgrade.
+Pods load their key allowlists at startup; updating Credentials alone does not
+change authorization in running Pods. See [authentication](../../docs/ops/authentication.md).
 
 ## Pyroscope credentials
 

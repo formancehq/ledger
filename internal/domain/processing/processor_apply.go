@@ -130,16 +130,18 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 }
 
 // isMirrorSafeApply returns true if the apply order is safe to execute on a
-// mirror-mode ledger. Schema operations (set/remove metadata field type and
-// their associated conversion lifecycle) only affect local configuration and
-// do not cause drift with the mirror source.
+// mirror-mode ledger: it only changes local configuration and does not cause
+// drift with the mirror source. A TRANSIENT account type is refused: ingestion
+// cannot keep a matching account at zero, so ingest batches that leave one
+// non-zero would be rejected.
 func isMirrorSafeApply(apply *raftcmdpb.LedgerApplyOrder) bool {
-	switch apply.GetData().(type) {
+	switch data := apply.GetData().(type) {
+	case *raftcmdpb.LedgerApplyOrder_AddAccountType:
+		return data.AddAccountType.GetAccountType().GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
 	case *raftcmdpb.LedgerApplyOrder_SetMetadataFieldType,
 		*raftcmdpb.LedgerApplyOrder_RemoveMetadataFieldType,
 		*raftcmdpb.LedgerApplyOrder_CreateIndex,
 		*raftcmdpb.LedgerApplyOrder_DropIndex,
-		*raftcmdpb.LedgerApplyOrder_AddAccountType,
 		*raftcmdpb.LedgerApplyOrder_RemoveAccountType,
 		*raftcmdpb.LedgerApplyOrder_UpdateDefaultEnforcementMode:
 		return true

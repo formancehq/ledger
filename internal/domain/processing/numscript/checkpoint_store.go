@@ -27,6 +27,9 @@ type CheckpointStore struct {
 	readAttempted bool
 }
 
+// Stored metadata excludes NUL, so absence cannot collide with a stored value.
+const metadataAbsentSentinel = "\x00absent"
+
 type checkpointKey struct {
 	metadata bool
 	account  string
@@ -69,8 +72,7 @@ func (s *CheckpointStore) GetBalances(ctx context.Context, query numscriptlib.Ba
 	if err != nil {
 		return nil, err
 	}
-	// NewStore returns one row per query item, in query order. RecordingStore
-	// forwards that order unchanged. A mismatch is an invalid adapter result.
+	// NewStore returns one row per query item in query order.
 	if len(rows) != len(query) {
 		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "Numscript balance query returned the wrong row count"}
 	}
@@ -210,6 +212,29 @@ func (s *CheckpointStore) checkpoint(newKey bool) error {
 }
 
 func (s *CheckpointStore) Checkpoints() [][]byte { return s.checkpoints }
+
+// ReadKeys returns the ledger keys of every balance and metadata lookup bound
+// so far. A metadata key the store had no value for is included: its absence
+// is an input too.
+func (s *CheckpointStore) ReadKeys(ledgerName string) (map[domain.VolumeKey]struct{}, map[domain.MetadataKey]struct{}) {
+	volumes := make(map[domain.VolumeKey]struct{})
+	metadata := make(map[domain.MetadataKey]struct{})
+
+	for record := range s.records {
+		if record.metadata {
+			metadata[domain.MetadataKey{
+				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: record.account},
+				Key:        record.key,
+			}] = struct{}{}
+
+			continue
+		}
+
+		volumes[domain.NewVolumeKey(ledgerName, record.account, record.asset, record.color)] = struct{}{}
+	}
+
+	return volumes, metadata
+}
 
 func (s *CheckpointStore) Complete() error {
 	if s.expected != nil && len(s.checkpoints) != len(s.expected) {

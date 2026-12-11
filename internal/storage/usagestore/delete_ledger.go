@@ -13,6 +13,7 @@ import (
 var ledgerScopedPrefixes = [][]byte{
 	{PrefixTemplate},
 	{PrefixCounter},
+	{PrefixAccountVolumeCount},
 }
 
 // DeleteLedger removes all usage data for the given ledger. Performs range

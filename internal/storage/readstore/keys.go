@@ -27,6 +27,7 @@ const (
 	PrefixTransactionInsertedAt byte = 0x0B // txiat — transaction inserted_at
 	PrefixAccountByAsset        byte = 0x0C // abya — account-by-asset inverted index (asset→account)
 	PrefixTransactionRevertedAt byte = 0x0D // rvat — transaction reverted_at
+	PrefixAssetByAccount        byte = 0x0E // abac — account→asset cell events for bounded purge lookup
 
 	// PrefixInternal groups all non-ledger-scoped keys under a single prefix
 	// so that Comparer.Split can treat them uniformly (full key = prefix).
@@ -56,15 +57,7 @@ const (
 	// EMPTY/NON_EMPTY history classification for the current incarnation.
 	// Layout: [0xFE][0x09][ledgerName padded 64B] -> state byte.
 	SubInternalLedgerHistory byte = 0x09
-	// SubInternalAccountAssetFormat records the account-by-asset key format
-	// the 0x0C zone holds. Layout: [0xFE][0x0A] -> format byte.
-	SubInternalAccountAssetFormat byte = 0x0A
 )
-
-// AccountAssetFormatCells is the account-by-asset format keyed by volume cell:
-// one ADD/DEL event group per (account, color). A store without this marker
-// predates it and holds per-account touch rows.
-const AccountAssetFormatCells byte = 1
 
 // AuditField discriminates the indexed field within the audit-index keyspace.
 const (
@@ -673,13 +666,6 @@ func BackfillBuiltinKey(ledgerName string, kind, builtin byte) []byte {
 	copy(key, ledgerName)
 
 	return append(key, kind, builtin)
-}
-
-// AccountAssetFormatKey returns the key of the account-by-asset format marker.
-//
-//	[0xFE][0x0A]
-func AccountAssetFormatKey() []byte {
-	return []byte{PrefixInternal, SubInternalAccountAssetFormat}
 }
 
 // AppliedProposalProgressKey returns the full key for the AppliedProposal

@@ -66,8 +66,8 @@ func TestBackup_HistoricalAddressSearchAfterSecondCheckpoint(t *testing.T) {
 			_, err = RunBackup(ctx, logging.Testing(), sourceStore, storage, bucket, "full")
 			require.NoError(t, err)
 
-			// The post-checkpoint drain removes the final volume cell. Transaction
-			// history must remain searchable with or without retained metadata.
+			// The post-checkpoint drain removes the account's current volume and
+			// metadata. Transaction history must remain searchable either way.
 			source.apply(actions.CreateTransactionAction(ledger, []*commonpb.Posting{
 				actions.NewPosting(address, "world", big.NewInt(100), "USD"),
 			}, nil, nil))
@@ -92,12 +92,7 @@ func TestBackup_HistoricalAddressSearchAfterSecondCheckpoint(t *testing.T) {
 					require.Nil(t, volume, "the post-checkpoint purge must remove the checkpoint volume")
 					metadata, err := attributes.New().Metadata.Get(pair.store, domain.MetadataKey{AccountKey: volumeKey.AccountKey, Key: "owner"}.Bytes())
 					require.NoError(t, err)
-					if withMetadata {
-						require.NotNil(t, metadata, "the checkpoint metadata must survive the drain and second checkpoint")
-						require.Equal(t, "customer", metadata.GetStringValue())
-					} else {
-						require.Nil(t, metadata, "the drained account must lack current attributes")
-					}
+					require.Nil(t, metadata, "the drained ephemeral account must lose current metadata")
 					rs := buildHistoricalAddressProjection(t, pair.store, ledger)
 					for _, reverse := range []bool{false, true} {
 						for _, tc := range []struct {
