@@ -84,6 +84,7 @@ needs_e2e_cluster=false
 needs_scenarios=false
 needs_schemathesis=false
 needs_operator=false
+needs_public_modules=false
 needs_perf=false
 needs_antithesis_unit=false
 needs_protocol=false
@@ -284,6 +285,11 @@ classify_path() {
         scripts/clickhouse-account-metadata/*)
             needs_scripts_norm=true
             append_script_package "./clickhouse-account-metadata"
+            return
+            ;;
+        pkg/client/v3/*|pkg/proto/v3/*|scripts/generate-public-client.sh|scripts/generate-client-protocol.py)
+            needs_precommit=true
+            needs_public_modules=true
             return
             ;;
         scripts/*)
@@ -509,6 +515,9 @@ fi
 if [[ "$needs_operator" == true ]]; then
     gates+=(test-operator)
 fi
+if [[ "$needs_public_modules" == true && "$needs_full" != true ]]; then
+    gates+=(test-public-modules)
+fi
 if [[ "$needs_perf" == true ]]; then
     gates+=(test-perf)
 fi
@@ -702,6 +711,9 @@ if [[ "$needs_schemathesis" == true ]]; then
 fi
 if [[ "$needs_operator" == true ]]; then
     go -C misc/operator test ./... -timeout 20m
+fi
+if [[ "$needs_public_modules" == true && "$needs_full" != true ]]; then
+    bash "$SCRIPT_DIR/agent-just" test-public-modules
 fi
 if [[ "$needs_perf" == true ]]; then
     node_bin=$(command -v node 2>/dev/null || true)
