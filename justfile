@@ -28,6 +28,17 @@ check-markdown-links:
 doc-issue-keys-check:
     bash scripts/check-repo-invariants --doc-issue-keys
 
+# Refresh the current worktree's initialized CodeGraph index.
+codegraph-refresh:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # CodeGraph can otherwise resolve an uninitialized worktree to an indexed parent.
+    if ! codegraph status . --json | jq -e --arg root "$(pwd -P)" '.initialized and .projectPath == $root' >/dev/null; then
+        echo 'No CodeGraph index for this worktree. Run: codegraph init . </dev/null' >&2
+        exit 1
+    fi
+    codegraph sync .
+
 # Compare the service contract with the current PR or merge-queue target.
 check-protocol-version:
     go -C scripts run ./checkprotocolversion --base "$PROTOCOL_BASE_SHA" --base-ref "${PROTOCOL_BASE_REF:-}"

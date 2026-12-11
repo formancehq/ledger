@@ -220,6 +220,30 @@ only decides whether that recipe is relevant. Likewise, verified module-cache
 seeding and per-run copying are not part of this threat model; ordinary shared
 `GOMODCACHE` plus Go checksum verification is the selected design.
 
+## Optional CodeGraph index
+
+Run these commands from the worktree you want to explore:
+
+```sh
+# Build the index once. Close stdin so CodeGraph cannot offer to install hooks.
+nix develop .#codegraph --command codegraph init . </dev/null
+
+# After switching commits or editing files, refresh and check the index.
+nix develop .#codegraph --command just codegraph-refresh
+nix develop .#codegraph --command codegraph status . --strict
+```
+
+The shell pins CodeGraph and uses the Node runtime from Nix. The CLI disables
+telemetry and automatic update checks. Git ignores the worktree's `.codegraph/`
+directory (or `.codegraph-wsl/` in WSL on a Windows drive). The refresh recipe
+requires an index in the current worktree. These commands do not configure agents
+or install Git hooks. CodeGraph is outside the default development shell,
+publication checks, and CI.
+
+To look up a symbol, run `nix develop .#codegraph --command codegraph explore <symbol>`.
+If the index is incomplete or was built by a different version, rebuild it with
+`nix develop .#codegraph --command codegraph index .` and check its status again.
+
 ## Command hierarchy
 
 `bash scripts/agent-check` is the fast baseline. It checks repository
