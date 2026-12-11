@@ -12,6 +12,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	libtime "github.com/formancehq/go-libs/v5/pkg/types/time"
+	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 
 	v2 "github.com/formancehq/ledger/v3/internal/adapter/v2"
 	"github.com/formancehq/ledger/v3/internal/application/coverage"
@@ -20,7 +21,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/pkg/worker"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -701,9 +701,9 @@ func (w *Worker) publishIdleStatus(ctx context.Context) {
 func (w *Worker) reportError(ctx context.Context, message string) bool {
 	update := &raftcmdpb.MirrorSyncUpdate{
 		LedgerName: w.ledgerName,
-		Error: &commonpb.MirrorSyncError{
+		Error: &ledgerpb.MirrorSyncError{
 			Message:    message,
-			OccurredAt: &commonpb.Timestamp{Data: uint64(libtime.Now().UnixMicro())},
+			OccurredAt: &ledgerpb.Timestamp{Data: uint64(libtime.Now().UnixMicro())},
 		},
 	}
 
@@ -737,7 +737,7 @@ func (w *Worker) reportError(ctx context.Context, message string) bool {
 // an unconfirmed report.
 func (w *Worker) proposeMirrorSync(ctx context.Context, update *raftcmdpb.MirrorSyncUpdate, label string) bool {
 	cmd := &raftcmdpb.Proposal{
-		Date:           &commonpb.Timestamp{Data: uint64(libtime.Now().UnixMicro())},
+		Date:           &ledgerpb.Timestamp{Data: uint64(libtime.Now().UnixMicro())},
 		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentMirror),
 		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
 			Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{MirrorSync: update},

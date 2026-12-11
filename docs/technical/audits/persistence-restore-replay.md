@@ -49,6 +49,9 @@ compare the policy, derived row, cache threshold and Bloom shape on the target.
 
 ## State classification
 
+Trace the private state messages in `misc/proto/internal_state.proto` together
+with the public types they reference in `misc/proto/common.proto`.
+
 Business and audit state that survives cross-cluster restore must reside in the
 checkpoint at its capture point. Cluster-local identity and caches may be
 discarded by `PrepareForBackup` and re-seeded at the destination. The audit

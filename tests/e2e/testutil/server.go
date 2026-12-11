@@ -14,12 +14,12 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
+	ledgergrpc "github.com/formancehq/ledger/pkg/client/v3/grpc"
 
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
-	"github.com/formancehq/ledger/v3/pkg/grpcprotocol"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 )
 
@@ -51,7 +51,7 @@ func NewGRPCClient(grpcPort int) (servicepb.BucketServiceClient, clusterpb.Clust
 // NewGRPCClientWithRetry creates a new gRPC client with optional retry policy.
 func NewGRPCClientWithRetry(grpcPort int, withRetry bool, extraDialOptions ...grpc.DialOption) (servicepb.BucketServiceClient, clusterpb.ClusterServiceClient, *grpc.ClientConn, error) {
 	opts := []grpc.DialOption{
-		grpcprotocol.ClientOption(),
+		ledgergrpc.ClientOption(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	}
 
@@ -69,7 +69,7 @@ func NewGRPCClientWithRetry(grpcPort int, withRetry bool, extraDialOptions ...gr
 		return nil, nil, nil, err
 	}
 
-	return servicepb.NewBucketServiceClient(conn), clusterpb.NewClusterServiceClient(conn), conn, nil
+	return ledgergrpc.NewBucketServiceClient(conn), ledgergrpc.NewClusterServiceClient(conn), conn, nil
 }
 
 // MultiNodeOptions holds configuration options for SetupMultiNodeCluster.

@@ -1,6 +1,6 @@
 set dotenv-load
 
-pre-commit: check-markdown-links doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: check-markdown-links doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto generate-public-client test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
 
 # Check local Markdown links and heading anchors without network access.
@@ -167,7 +167,7 @@ lint:
     exit "$status"
 
 # Go modules kept tidy by `just tidy` (and checked by the Dirty CI job).
-tidy_modules := ". scripts misc/operator tests/antithesis/workload tests/perf"
+tidy_modules := ". scripts misc/operator tests/antithesis/workload tests/perf pkg/client/v3 pkg/proto/v3"
 
 tidy-root:
     @echo "==> go mod tidy (.)"
@@ -189,7 +189,13 @@ tidy-perf:
     @echo "==> go mod tidy (tests/perf)"
     go -C tests/perf mod tidy
 
-tidy: tidy-root tidy-scripts tidy-operator tidy-workload tidy-perf
+tidy-client:
+    go -C pkg/client/v3 mod tidy
+
+tidy-proto:
+    go -C pkg/proto/v3 mod tidy
+
+tidy: tidy-root tidy-scripts tidy-operator tidy-workload tidy-perf tidy-client tidy-proto
 
 # Download every Go module CI needs, plus the pinned controller-gen, into
 # GOMODCACHE without modifying any file. CI runs this in Setup Env so every job
@@ -282,6 +288,11 @@ install-client:
 # Run unit tests for the root module (light build)
 test:
     go test -race ./... -timeout 20m
+    just test-public-modules
+
+test-public-modules:
+    go -C pkg/proto/v3 test -race ./...
+    go -C pkg/client/v3 test -race ./...
 
 # Compile the packages that hold guarded code with the Antithesis SDK armed and
 # run the assertion-emission contract tests. The trees below are the target's
@@ -368,7 +379,7 @@ fuzz-check:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "==> Replaying fuzz seed corpora..."
-    go test ./internal/proto/commonpb/ -run 'Fuzz' -timeout 60s
+    go -C pkg/proto/v3 test ./ledgerpb/ -run 'Fuzz' -timeout 60s
     go test ./internal/proto/servicepb/ -run 'Fuzz' -timeout 60s
     go test ./internal/proto/rafttransportpb/ -run 'Fuzz' -timeout 60s
     go test ./internal/proto/raftcmdpb/ -run 'Fuzz' -timeout 60s
@@ -382,22 +393,37 @@ fuzz-check:
 fuzz-inventory-check:
     bash scripts/check-repo-invariants --fuzz-inventory
 
-# Run active fuzzing on all targets (default: 30s each)
-fuzz duration="30s": fuzz-inventory-check
+# Run active fuzzing on all targets or one named target (default: 30s each)
+fuzz duration="30s" target="": fuzz-inventory-check
     #!/usr/bin/env bash
     set -euo pipefail
+    target={{quote(target)}}
+    matched=false
     while read -r pkg name || [[ -n "${pkg:-}${name:-}" ]]; do
+        if [[ -n "$target" && "$name" != "$target" ]]; then
+            continue
+        fi
+        matched=true
         echo "==> Fuzzing $name ({{duration}})..."
-        if ! go test "$pkg" -run '^$' -fuzz="^${name}$" -fuzztime="{{duration}}" -timeout 600s; then
+        if [[ "$pkg" == ./pkg/proto/v3/* ]]; then
+            nested_pkg="./${pkg#./pkg/proto/v3/}"
+            if ! (cd pkg/proto/v3 && go test "$nested_pkg" -run '^$' -fuzz="^${name}$" -fuzztime="{{duration}}" -timeout 600s); then
+                echo "FAIL: $name"
+                exit 1
+            fi
+        elif ! go test "$pkg" -run '^$' -fuzz="^${name}$" -fuzztime="{{duration}}" -timeout 600s; then
             echo "FAIL: $name"
             exit 1
         fi
     done < scripts/fuzz-targets.txt
+    if [[ "$matched" == false ]]; then
+        echo "Unknown fuzz target: $target" >&2
+        exit 1
+    fi
     echo "All fuzz targets passed."
 
 # Run active fuzzing on a single target
-fuzz-one target duration="30s":
-    go test ./... -run '^$' -fuzz="^{{target}}$" -fuzztime="{{duration}}" -timeout 600s
+fuzz-one target duration="30s": (fuzz duration target)
 
 # Coverage output directory
 coverage_dir := "build/coverage"
@@ -412,6 +438,8 @@ test-coverage:
     mkdir -p {{coverage_dir}}
     echo "==> Unit tests with coverage..."
     scripts/go-test-coverage {{coverage_dir}}/unit.out -race -coverpkg={{coverage_pkgs}} -timeout 20m ./...
+    echo "==> Public protobuf and client module tests..."
+    just test-public-modules
 
 # Execute internal assertions behind optional feature tags (requires Docker).
 test-internal-coverage:
@@ -472,7 +500,6 @@ fuzz-check-coverage:
     set -euo pipefail
     mkdir -p {{coverage_dir}}
     fuzz_pkgs=(
-        ./internal/proto/commonpb/
         ./internal/proto/servicepb/
         ./internal/proto/rafttransportpb/
         ./internal/proto/raftcmdpb/
@@ -483,6 +510,9 @@ fuzz-check-coverage:
     )
     echo "==> Fuzz seed replay with coverage..."
     scripts/go-test-coverage {{coverage_dir}}/fuzz.out -coverpkg={{coverage_pkgs}} -run 'Fuzz' -timeout 60s "${fuzz_pkgs[@]}"
+    repo_dir="$PWD"
+    cd pkg/proto/v3
+    "$repo_dir/scripts/go-test-coverage" "$repo_dir/{{coverage_dir}}/fuzz-public-proto.out" -run 'Fuzz' -timeout 60s ./ledgerpb/
 
 # Merge all coverage profiles into a single report
 coverage-merge:
@@ -490,7 +520,7 @@ coverage-merge:
     set -euo pipefail
     mkdir -p {{coverage_dir}}
     profiles=()
-    for f in {{coverage_dir}}/unit.out {{coverage_dir}}/internal.out {{coverage_dir}}/store.out {{coverage_dir}}/postgres-mirror.out {{coverage_dir}}/antithesis.out {{coverage_dir}}/e2e.out {{coverage_dir}}/scenario.out {{coverage_dir}}/fuzz.out; do
+    for f in {{coverage_dir}}/unit.out {{coverage_dir}}/internal.out {{coverage_dir}}/store.out {{coverage_dir}}/postgres-mirror.out {{coverage_dir}}/antithesis.out {{coverage_dir}}/e2e.out {{coverage_dir}}/scenario.out {{coverage_dir}}/fuzz.out {{coverage_dir}}/fuzz-public-proto.out; do
         [ -f "$f" ] && profiles+=("$f")
     done
     if [ ${#profiles[@]} -eq 0 ]; then
@@ -550,7 +580,7 @@ generate-proto:
     rm -f internal/proto/rafttransportpb/*.pb.go internal/proto/commonpb/*.pb.go internal/proto/servicepb/*.pb.go internal/proto/raftcmdpb/*.pb.go internal/proto/snapshotpb/*.pb.go internal/proto/clusterpb/*.pb.go internal/proto/clusterbootstrappb/*.pb.go internal/proto/auditpb/*.pb.go internal/proto/signaturepb/*.pb.go internal/proto/eventspb/*.pb.go internal/proto/restorepb/*.pb.go internal/proto/proposalpb/*.pb.go || true
     mkdir -p build internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb internal/proto/proposalpb
     pids=()
-    for plugin in protoc-gen-dethash protoc-gen-reader protoc-gen-skippable protoc-gen-queryfilter-validity protoc-gen-ledger-log-category protoc-gen-ledger-json protoc-gen-rpcauth; do
+    for plugin in protoc-gen-dethash protoc-gen-reader; do
         (cd "tools/$plugin" && go build -o "../../build/$plugin" .) &
         pids+=($!)
     done
@@ -561,7 +591,14 @@ generate-proto:
     if (( build_status != 0 )); then
         exit "$build_status"
     fi
-    protoc --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
+    # Resolve public imports directly to their shared Go descriptor owner.
+    public_imports=()
+    for proto in common signature audit bucket cluster restore; do
+        for plugin in go go-grpc go-vtproto dethash reader; do
+            public_imports+=("--${plugin}_opt=M${proto}.proto=github.com/formancehq/ledger/pkg/proto/v3/ledgerpb;ledgerpb")
+        done
+    done
+    protoc "${public_imports[@]}" --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
         --go-grpc_out=. \
         --go-grpc_opt=module=github.com/formancehq/ledger/v3 \
         --go-vtproto_out=. \
@@ -576,7 +613,7 @@ generate-proto:
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.TechnicalUpdate \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.EventsSinkUpdate \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.MirrorSyncUpdate \
-        --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/auditpb.AuditEntry \
+        --go-vtproto_opt=pool=github.com/formancehq/ledger/pkg/proto/v3/ledgerpb.AuditEntry \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/proposalpb.AppliedProposal \
         --plugin=protoc-gen-dethash=build/protoc-gen-dethash \
         --dethash_out=. \
@@ -584,36 +621,24 @@ generate-proto:
         --plugin=protoc-gen-reader=build/protoc-gen-reader \
         --reader_out=. \
         --reader_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-skippable=build/protoc-gen-skippable \
-        --skippable_out=. \
-        --skippable_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-queryfilter-validity=build/protoc-gen-queryfilter-validity \
-        --queryfilter-validity_out=. \
-        --queryfilter-validity_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-ledger-log-category=build/protoc-gen-ledger-log-category \
-        --ledger-log-category_out=. \
-        --ledger-log-category_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-ledger-json=build/protoc-gen-ledger-json \
-        --ledger-json_out=. \
-        --ledger-json_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-rpcauth=build/protoc-gen-rpcauth \
-        --rpcauth_out=. \
-        --rpcauth_opt=module=github.com/formancehq/ledger/v3 \
         -I misc/proto \
         misc/proto/raft_transport.proto \
-        misc/proto/common.proto \
         misc/proto/account_incarnation.proto \
-        misc/proto/cluster.proto \
+        misc/proto/internal_state.proto \
         misc/proto/cluster_bootstrap.proto \
-        misc/proto/bucket.proto \
         misc/proto/raft_cmd.proto \
         misc/proto/snapshot.proto \
-        misc/proto/audit.proto \
-        misc/proto/signature.proto \
         misc/proto/events.proto \
-        misc/proto/restore.proto \
         misc/proto/proposal.proto
-    go run ./scripts/fix-vtproto-capability-length.go
+    go run ./scripts/fix-vtproto-capability-length.go -- internal/proto/raftcmdpb/raft_cmd_vtproto.pb.go
+
+# Generate the public protobuf projection from the canonical server schemas.
+generate-public-proto:
+    @bash scripts/generate-public-client.sh --proto-only
+
+# Generate the standalone public gRPC client without touching server protobufs
+generate-public-client:
+    @bash scripts/generate-public-client.sh
 
 test-rpcauth-generator:
     go -C tools/protoc-gen-rpcauth test ./...

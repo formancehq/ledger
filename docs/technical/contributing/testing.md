@@ -99,14 +99,16 @@ package/target pair in that file with the repository's `func Fuzz...(*testing.F)
 declarations. The check reports both missing declarations and stale runner
 entries, rejects fuzz declarations hidden by build constraints or platform
 filename suffixes, and runs as part of pre-commit and the repository invariant
-gate. Keep active fuzz declarations in untagged, platform-independent test
-files in the root Go module unless the runner is explicitly extended to support
-another mode. A fuzz declaration in a nested Go module fails the inventory check
-with the owning module path because the root-module runner cannot invoke it.
+gate. The runner supports fuzz targets in the root Go module and in
+`pkg/proto/v3`. Both require untagged, platform-independent test files. The
+inventory reports the owning module when a fuzz target belongs to another
+nested module.
 
-Use `just fuzz <duration>` for active fuzzing of every checked target. Use
-`just fuzz-check` for seed corpus replay; seed replay is a separate validation
-layer and does not perform active fuzzing.
+Use `just fuzz <duration>` for active fuzzing of every checked target and
+`just fuzz-one <target> <duration>` for a single target from the inventory.
+`just fuzz-check` replays seed corpora without active fuzzing.
+The coverage replay writes a separate `fuzz-public-proto.out` profile for
+`pkg/proto/v3`, which `coverage-merge` includes in its report.
 
 ### Integration Tests
 

@@ -276,12 +276,16 @@ If Git fails to list tracked changes or untracked paths, the selector exits
 with Git's exit status before it lists or runs any gates.
 When a diff selects both tooling tests and focused Go package tests, the
 targeted path runs both with the race detector. The full fallback runs the
-complete root-module and `scripts` module race suites.
+root, public protobuf, public client, and `scripts` module race suites.
 Changes under `tools/` select pre-commit. That recipe runs tests for the
 `protoc-gen-reader`, `protoc-gen-rpcauth`, and `buf-plugin-ledger` nested Go
 modules in the pinned Nix environment. The baseline inventory gate checks that
 every nested `tools/` module containing Go tests is represented in pre-commit,
 so adding a tested module cannot silently leave its tests unreachable.
+Changes in `pkg/client/v3`, `pkg/proto/v3`, the public generation scripts, or
+the Protobuf plugins invoked by public generation select
+pre-commit and `test-public-modules`. This recipe runs each public Go module's
+race suite in its module directory and is also used by the unit coverage job.
 
 When tooling checks are selected, the focused path runs the affected `scripts/`
 Go test packages (or all `scripts/` packages when shared tooling changes) with

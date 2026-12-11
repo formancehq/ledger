@@ -59,6 +59,26 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected: []string{"agent-check"},
 		},
 		{
+			name:     "public client edit uses its own module",
+			paths:    []string{"pkg/client/v3/grpc/protocol.go"},
+			expected: []string{"pre-commit", "agent-check", "test-public-modules"},
+		},
+		{
+			name:     "public protobuf test uses its own module",
+			paths:    []string{"pkg/proto/v3/ledgerpb/metadata_number_test.go"},
+			expected: []string{"pre-commit", "agent-check", "test-public-modules"},
+		},
+		{
+			name:     "public protocol generator edit regenerates and tests both modules",
+			paths:    []string{"scripts/generate-client-protocol.py"},
+			expected: []string{"pre-commit", "agent-check", "test-public-modules"},
+		},
+		{
+			name:     "public protobuf plugin edit tests the tooling and both modules",
+			paths:    []string{"tools/protoc-gen-ledger-json/main.go"},
+			expected: []string{"pre-commit", "agent-check", "test-tooling", "test-public-modules"},
+		},
+		{
 			name:     "dashboard source only",
 			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/main.jsonnet"},
 			expected: []string{"test-dashboards", "agent-check"},

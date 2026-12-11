@@ -7,9 +7,10 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 
+	ledgergrpc "github.com/formancehq/ledger/pkg/client/v3/grpc"
+
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
-	"github.com/formancehq/ledger/v3/pkg/grpcprotocol"
 )
 
 func NewCommand() *cobra.Command {
@@ -41,7 +42,7 @@ func getRestoreClient(cmd *cobra.Command) (restorepb.RestoreServiceClient, *grpc
 	}
 
 	conn, err := grpc.NewClient(serverAddr,
-		grpcprotocol.ClientOption(),
+		ledgergrpc.ClientOption(),
 		grpc.WithTransportCredentials(creds),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()), // Emit a client span per RPC and propagate W3C trace context.
 	)
@@ -49,5 +50,5 @@ func getRestoreClient(cmd *cobra.Command) (restorepb.RestoreServiceClient, *grpc
 		return nil, nil, fmt.Errorf("failed to connect to gRPC server: %w", err)
 	}
 
-	return restorepb.NewRestoreServiceClient(conn), conn, nil
+	return ledgergrpc.NewRestoreServiceClient(conn), conn, nil
 }

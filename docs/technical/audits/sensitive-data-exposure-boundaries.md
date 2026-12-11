@@ -49,6 +49,9 @@ visibility is undocumented, emit an audit question.
 
 ## Source-backed contracts
 
+Follow model serialization through the shared `pkg/proto/v3/ledgerpb`
+messages and the codec in `pkg/proto/v3/json` when tracing redacted output.
+
 These anchors describe the preparation base. Reconcile them with code, tests,
 generated descriptors and authoritative documentation at the audited SHA.
 

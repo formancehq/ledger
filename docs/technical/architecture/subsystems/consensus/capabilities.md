@@ -394,6 +394,14 @@ proposal admission on the receiving server, so an older server may reject a
 new index-only token during a rolling upgrade, but mixed voters execute any
 accepted order identically. No capability ID or persisted migration is needed.
 
+The public client boundary moves backend-only messages from `common.proto` to
+`internal_state.proto` without changing their package, message names, fields,
+numbers, or wire types. `raft_cmd.proto` imports the new file so the same
+persisted message types remain available to proposals. Serialized Raft entries,
+snapshots, and audit data keep the same bytes and apply semantics; only the
+source file and Go descriptor owner change. No capability or persisted-state
+migration is needed for this relocation.
+
 Signature algorithm fields added to `RegisterSigningKeyOrder` and its audit log
 default to zero for Ed25519. All signing keys use one length-framed row and all
 signed audit entries bind the algorithm number, including zero. This change

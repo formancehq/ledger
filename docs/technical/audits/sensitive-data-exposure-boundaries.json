@@ -52,6 +52,8 @@
     "internal/proto/commonpb/**",
     "internal/proto/eventspb/**",
     "internal/proto/servicepb/**",
+    "pkg/proto/v3/ledgerpb/**",
+    "pkg/proto/v3/json/**",
     "misc/proto/audit.proto",
     "misc/proto/bucket.proto",
     "misc/proto/common.proto",

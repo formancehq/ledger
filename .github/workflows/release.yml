@@ -6,12 +6,11 @@ on:
       # RFC-0013 version-line markers (vX.Y.0-0) are not releases.
       - '!v*.*.*-0'
 
-permissions:
-  contents: write
-  packages: write
-
 jobs:
   GoReleaser:
+    permissions:
+      contents: write
+      packages: write
     runs-on: namespace-profile-linux-amd64-4vcpu
     env:
       GOPATH: /tmp/go
@@ -24,6 +23,28 @@ jobs:
         uses: ./.github/actions/default
       - name: Set up Docker Buildx
         uses: namespacelabs/nscloud-setup-buildx-action@d059ed7184f0bc7c8b27e8810cea153d02bcc6dd # v0.0.23
+      - name: Validate release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="${GITHUB_REF_NAME}"
+          if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-].*)?$ ]]; then
+            echo "Unexpected release tag: $version" >&2
+            exit 1
+          fi
+          if ! nix develop .#ci --command bash -s -- "$version" <<'CHECK_MODULES'; then
+          set -euo pipefail
+          go mod edit -json | jq -e --arg version "$1" '
+            [.Require[] | select(
+              .Path == "github.com/formancehq/ledger/pkg/client/v3" or
+              .Path == "github.com/formancehq/ledger/pkg/proto/v3"
+            ) | .Version] == [$version, $version]
+          ' >/dev/null
+          CHECK_MODULES
+            echo "Root go.mod must pin both public modules to $version before creating the release tag." >&2
+            exit 1
+          fi
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -41,3 +62,143 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           nix develop .#ci --command just operator-helm-publish "$version"
+
+  PreparePublicModules:
+    needs: GoReleaser
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: namespace-profile-linux-amd64-4vcpu
+    env:
+      GOPATH: /tmp/go
+    steps:
+      - uses: namespacelabs/nscloud-checkout-action@c79409f8642d7fca9c1169a97f84d7ada5de1f9e # v9
+        with:
+          fetch-depth: 0
+          dissociate: true
+      - name: Setup Env
+        uses: ./.github/actions/default
+      - name: Prepare public module publication
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="${GITHUB_REF_NAME}"
+          tag_commit="${GITHUB_REF}^{commit}"
+          base_branch="release/public-modules-base-${version}"
+          branch="release/public-modules-${version}"
+
+          # Keep the publication PR on the exact server release snapshot. A
+          # base branch created from the tag avoids merging moving main into
+          # the module sources when a release branch is cut.
+          tag_sha="$(git rev-parse "$tag_commit")"
+          stamp="// Ledger release snapshot: ${version} ${tag_sha}"
+
+          check_publication_commit() {
+            local commit="$1"
+            local changed_files required_proto_version
+            git merge-base --is-ancestor "$tag_sha" "$commit"
+            changed_files="$(git diff --name-only "$tag_sha" "$commit")"
+            while IFS= read -r path; do
+              [[ -z "$path" || "$path" == "pkg/client/v3/go.mod" || "$path" == "pkg/client/v3/go.sum" ]] || {
+                echo "Publication commit contains unexpected changes after ${version}: ${path}" >&2
+                return 1
+              }
+            done <<< "$changed_files"
+            required_proto_version="$(git show "${commit}:pkg/client/v3/go.mod" | awk '$1 == "github.com/formancehq/ledger/pkg/proto/v3" { print $2; exit }')"
+            if [[ "$required_proto_version" != "$version" ]] ||
+              ! git show "${commit}:pkg/client/v3/go.mod" | grep -Fx "$stamp" >/dev/null; then
+              echo "Publication commit does not select proto ${version} from release ${tag_sha}" >&2
+              return 1
+            fi
+          }
+
+          query_module_tag() {
+            git ls-remote --tags origin "refs/tags/$1" "refs/tags/$1^{}" | awk 'END { print $1 }'
+          }
+          proto_tag="pkg/proto/${version}"
+          client_tag="pkg/client/${version}"
+          published_proto="$(query_module_tag "$proto_tag")"
+          published_client="$(query_module_tag "$client_tag")"
+          if [[ -n "$published_client" && "$published_client" != "$published_proto" ]]; then
+            echo "Published module tags disagree for ${version}" >&2
+            exit 1
+          fi
+          if [[ -n "$published_proto" ]]; then
+            git fetch --no-tags origin "refs/tags/$proto_tag"
+            publication_commit="$(git rev-parse 'FETCH_HEAD^{commit}')"
+            if [[ "$published_proto" != "$publication_commit" ]]; then
+              echo "Published proto tag changed while checking ${version}" >&2
+              exit 1
+            fi
+            check_publication_commit "$publication_commit"
+            if [[ -n "$published_client" ]]; then
+              echo "Public modules ${version} already published at ${publication_commit}"
+            else
+              echo "Publication PR for ${version} already merged at ${publication_commit}. Rerun its module publication job to publish the missing client tag."
+            fi
+            exit 0
+          fi
+
+          base_remote_sha="$(git ls-remote --heads origin "refs/heads/${base_branch}" | awk '{print $1}')"
+          if [[ -n "$base_remote_sha" ]]; then
+            git fetch origin "refs/heads/$base_branch"
+            base_remote_sha="$(git rev-parse FETCH_HEAD)"
+            if [[ "$base_remote_sha" != "$tag_sha" ]]; then
+              # Keep the original merge commit so a publication retry uses
+              # the same immutable target for both nested tags.
+              check_publication_commit "$base_remote_sha"
+              echo "Publication PR for ${version} already merged at ${base_remote_sha}. Rerun its module publication job if a tag is missing."
+              exit 0
+            fi
+          else
+            merged_commit="$(nix develop .#release --command gh pr list --repo "$GITHUB_REPOSITORY" --base "$base_branch" --head "$branch" --state merged --json mergeCommit --jq '.[].mergeCommit.oid')"
+            if [[ -n "$merged_commit" ]]; then
+              if [[ ! "$merged_commit" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "Expected one merged publication commit for ${version}" >&2
+                exit 1
+              fi
+              git fetch --no-tags origin "$merged_commit"
+              check_publication_commit "$merged_commit"
+              echo "Publication PR for ${version} already merged at ${merged_commit}. Rerun its module publication job if a tag is missing."
+              exit 0
+            fi
+            git switch --create "$base_branch" "$tag_commit"
+            git push origin "HEAD:refs/heads/$base_branch"
+          fi
+
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            git fetch origin "refs/heads/$branch"
+            git switch --create "$branch" FETCH_HEAD
+          else
+            git switch --create "$branch" "$tag_sha"
+          fi
+          nix develop .#ci --command go -C pkg/client/v3 mod edit -require="github.com/formancehq/ledger/pkg/proto/v3@${version}"
+          client_mod=pkg/client/v3/go.mod
+          stamped_mod="$(mktemp "${client_mod}.XXXXXX")"
+          trap 'rm -f "$stamped_mod"' EXIT
+          {
+            printf '%s\n' "$stamp"
+            sed '/^\/\/ Ledger release snapshot: /d' "$client_mod"
+          } > "$stamped_mod"
+          mv "$stamped_mod" "$client_mod"
+          nix develop .#ci --command go -C pkg/client/v3 mod tidy
+          git add "$client_mod" pkg/client/v3/go.sum
+
+          open_pr="$(nix develop .#release --command gh pr list --repo "$GITHUB_REPOSITORY" --base "$base_branch" --head "$branch" --state open --json number --jq '.[].number')"
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "chore(release): align public modules to ${version}"
+          fi
+          git push --set-upstream origin "$branch"
+
+          if [[ -z "$open_pr" ]]; then
+            nix develop .#release --command gh pr create \
+              --repo "$GITHUB_REPOSITORY" \
+              --base "$base_branch" \
+              --head "$branch" \
+              --title "chore(release): publish public modules ${version}" \
+              --body "This automated release PR aligns pkg/client/v3 with pkg/proto/v3 at ${version}. Once merged, the public module publication workflow will tag both nested modules from the merged commit."
+          fi

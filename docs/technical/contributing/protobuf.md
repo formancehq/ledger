@@ -1,6 +1,9 @@
 # Protocol Buffers and gRPC
 
-The Raft transport layer and ledger service use gRPC for communication. Protocol buffer definitions are stored in `misc/proto/`, and generated Go code is placed in internal packages.
+The Raft transport layer and ledger service use gRPC for communication. Protocol
+buffer definitions are stored in `misc/proto/`. Public generated Go types and
+descriptors are owned by the shared module under `pkg/proto/v3`, while
+backend-only generated state remains in internal packages.
 
 ## File Locations
 
@@ -10,6 +13,7 @@ The Raft transport layer and ledger service use gRPC for communication. Protocol
 |------|----------|
 | `raft_transport.proto` | Raft transport messages |
 | `common.proto` | Common types (Posting, Transaction, Log, Uint256, etc.) |
+| `internal_state.proto` | Backend-only persisted state and projection values |
 | `raft_cmd.proto` | FSM command types (CreateLedger, DeleteLedger, CreateLog, etc.) |
 | `bucket.proto` | gRPC service definitions (BucketService), includes mirror sync, promote |
 | `cluster.proto` | Cluster management (ClusterService) |
@@ -19,33 +23,59 @@ The Raft transport layer and ledger service use gRPC for communication. Protocol
 | `events.proto` | Domain event types |
 | `restore.proto` | Restore service |
 
-### Generated Code (`internal/proto/`)
+### Generated Go code
+
+Public types and descriptors for `common.proto`, `signature.proto`,
+`audit.proto`, `bucket.proto`, `cluster.proto`, and `restore.proto` live in
+`pkg/proto/v3/ledgerpb`. Internal packages retain private generated types and
+compatibility aliases.
 
 | Package | Contents |
 |---------|----------|
-| `commonpb/` | Common types |
+| `commonpb/` | Private state and public compatibility aliases |
 | `raftcmdpb/` | FSM command types |
-| `servicepb/` | gRPC service |
-| `clusterpb/` | Cluster state |
-| `signaturepb/` | Signature types |
+| `servicepb/` | gRPC service compatibility aliases |
+| `clusterpb/` | Cluster service compatibility aliases |
+| `signaturepb/` | Signature compatibility aliases |
 | `snapshotpb/` | Snapshot service |
-| `auditpb/` | Audit log types |
+| `auditpb/` | Audit compatibility aliases |
 | `eventspb/` | Domain event types |
-| `restorepb/` | Restore service |
+| `restorepb/` | Restore service compatibility aliases |
 
 Raft transport generated code lives in `internal/proto/rafttransportpb/` (`raft_transport.pb.go`, `raft_transport_grpc.pb.go`).
 
+### Public client contract (`pkg/client/v3/`)
+
+The public client contract is the generated protobuf projection under
+`pkg/client/v3/proto/`. The canonical source is `misc/proto/`; the projection
+selects the public service closure and rewrites the Go package path. The
+projection is file-level, not a message filter: backend-only declarations must
+be placed in an excluded schema such as `internal_state.proto`, never added to
+a selected public file. The Go client is derived from that projection:
+
+```bash
+just generate-public-client
+```
+
+This command updates the schemas and Go code under `pkg/client/v3` and
+`pkg/proto/v3`. The Protobuf commit hook runs both generators. It checks the
+tracked outputs through pre-commit and refuses to overwrite untracked outputs.
+
 ## Regenerating Code
 
-`just generate-proto` also runs `scripts/fix-vtproto-capability-length.go` to
-reject malformed packed `fixed32` capability declarations in the generated
-AuditEntry and Proposal decoders. The pinned vtprotobuf generator checks the
+`just generate-proto` generates private bindings. It maps imports of the
+public schemas directly to the shared `pkg/proto/v3/ledgerpb` package, so
+references to new public messages require no manual backend aliases.
+`just generate-proto` runs `scripts/fix-vtproto-capability-length.go` on the
+generated Proposal decoder and `just generate-public-client` applies the same
+fix to the generated AuditEntry decoder. The patched decoders reject malformed
+packed `fixed32` capability fields. The pinned vtprotobuf generator checks the
 outer message length rather than the packed field boundary; the postprocessor
 fails if its expected generated shape changes. Keep the malformed-wire tests
 in both protobuf packages when updating the generator.
 
 ```bash
-just generate-proto
+just generate-proto generate-public-client
 ```
 
 This reads `.proto` files, generates Go code using `protoc-gen-go`, `protoc-gen-go-grpc`, `protoc-gen-go-vtproto`, and the custom plugins under `tools/` — `protoc-gen-dethash`, `protoc-gen-reader`, `protoc-gen-queryfilter-validity`, `protoc-gen-ledger-log-category`, and `protoc-gen-rpcauth` — and places files according to the `go_package` option.
@@ -54,7 +84,7 @@ This reads `.proto` files, generates Go code using `protoc-gen-go`, `protoc-gen-
 
 - **`protoc-gen-dethash`** — deterministic (sorted-map) VT marshalers.
 - **`protoc-gen-reader`** — read-only interface / wrapper views.
-- **`protoc-gen-queryfilter-validity`** — emits `common_queryfilter_validity.pb.go`, the single source of truth for per-target `QueryFilter` condition validity (EN-1504). It reads the `common.allowed_query_targets` field-option extension annotating each arm of the `QueryFilter.filter` oneof with the `QueryTarget`s the condition is valid on, and generates the `ConditionKind` enum, `ConditionKindOf`, and the `ConditionValidForTarget` table. Both `internal/query` (compile + audit compilers) and `internal/adapter/http` (REST decode) consume the generated table, so validity rules cannot drift. To change what a condition is valid on, edit the annotation in `misc/proto/common.proto` and re-run `just generate-proto` — never edit the generated file. **Every oneof arm MUST carry an explicit declaration**: one or more `[(common.allowed_query_targets) = QUERY_TARGET_...]`, or `[(common.valid_on_no_query_target) = true]` for an arm deliberately valid on no target. An arm with neither (a forgotten annotation) makes `just generate-proto` **fail** with a clear message — it is a build error, not a silent all-false row — which is what makes the anti-drift gate real. Declaring both is rejected as contradictory.
+- **`protoc-gen-queryfilter-validity`** — emits `common_queryfilter_validity.pb.go`, the table of per-target `QueryFilter` condition validity (EN-1504). The plugin reads the `common.allowed_query_targets` options on the `QueryFilter.filter` oneof arms and generates `ConditionKind`, `ConditionKindOf`, and `ConditionValidForTarget`. The query compilers and HTTP decoder use the same table. Edit the annotations in `misc/proto/common.proto` and run `just generate-proto generate-public-client` to refresh it. The `generate-public-client` recipe checks that each arm declares either one or more `[(common.allowed_query_targets) = QUERY_TARGET_...]` options or `[(common.valid_on_no_query_target) = true]`. Generation fails when an arm omits both or declares both.
 - **`protoc-gen-ledger-log-category`** — emits `common_ledger_log_category.pb.go`, the exhaustive EN-1771 classifier used by the indexbuilder's durable ledger-history tracker. Every `LedgerLogPayload.payload` oneof arm must explicitly set `[(common.ledger_log_is_history) = true]` for HISTORY or `false` for CONTROL. The plugin checks option presence separately from its boolean value, so an omitted annotation is a generation error rather than an accidental CONTROL default.
 - **`protoc-gen-rpcauth`** — validates the `common.auth_policy` method option on every BucketService and ClusterService RPC and emits `common_rpc_auth_policy.pb.go`. Each method must explicitly select `public: true`, a non-unspecified fixed scope, or a non-unspecified dynamic resolver. Missing and unknown policies fail generation. The generated lookup rejects unknown full method names and is also checked against the registered public gRPC services before the server binds its listener.
 
@@ -103,7 +133,9 @@ exception. For RC.7, record any revision change, the API breaks that ship,
 and their effects on existing clients in the changelog. Adapt the gate in the
 PR that introduces the change if needed.
 
-1. Edit the `.proto` file in `misc/proto/`.
+1. Edit the `.proto` file in `misc/proto/`. Keep backend-only declarations in
+   excluded schemas such as `internal_state.proto`; selected public files are
+   published wholesale.
 2. Preserve published service and method names, request and response types,
    field numbers, wire types, field identity, and enum numbers outside an
    RC.7 API break. Internal-only fields may change when supported persisted
@@ -117,9 +149,15 @@ PR that introduces the change if needed.
    reservation does not replace migration.
 3. **Audit the hand-rolled wire sites** before changing a field's encoding or
    adding a new field — see below.
-4. Run `just generate-proto` **immediately**
-5. Update Go code that uses the generated types
-6. Rebuild: `go build ./...`
+4. Run `just generate-proto generate-public-client` **immediately**.
+5. Run `just generate-public-client` when the change affects a selected public
+   schema or service. This updates the generated public projection, shared
+   `pkg/proto/v3`, and `pkg/client/v3`; do not edit those outputs by hand.
+6. For a public schema change, run both generation commands before updating Go
+   callers. `just pre-commit` runs the same sequence and CI rejects generated
+   drift.
+7. Update Go code that uses the generated types.
+8. Rebuild: `go build ./...`
 
 ### Wire changes: audit the hand-rolled wire sites first
 

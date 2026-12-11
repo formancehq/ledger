@@ -30,6 +30,8 @@ require (
 	github.com/dustin/go-humanize v1.0.1
 	github.com/formancehq/go-libs/v5 v5.14.0
 	github.com/formancehq/invariants v0.11.0
+	github.com/formancehq/ledger/pkg/client/v3 v3.0.0
+	github.com/formancehq/ledger/pkg/proto/v3 v3.0.0
 	github.com/formancehq/numscript v0.1.5 // #199 compiler+VM, #211 Exec releases the store on return, #215/#216 typed errors, #241/#244 capacity errors
 	github.com/fsnotify/fsnotify v1.5.4
 	github.com/getkin/kin-openapi v0.149.0
@@ -40,7 +42,6 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/grafana/pyroscope-go v1.4.2
 	github.com/holiman/uint256 v1.3.2
-	github.com/invopop/jsonschema v0.13.0
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/nats-io/nats-server/v2 v2.12.12
 	github.com/nats-io/nats.go v1.51.0
@@ -205,6 +206,7 @@ require (
 	github.com/hashicorp/go-retryablehttp v0.7.8 // indirect
 	github.com/hashicorp/go-uuid v1.0.3 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
+	github.com/invopop/jsonschema v0.13.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
@@ -320,3 +322,7 @@ require (
 replace github.com/antithesishq/antithesis-sdk-go => github.com/formancehq/antithesis-sdk-go v0.0.0-20260915065804-1c9afdaf8204
 
 replace github.com/cockroachdb/pebble/v2 => github.com/formancehq/pebble/v2 v2.1.8-0.20261130154139-6003326e6680
+
+replace github.com/formancehq/ledger/pkg/proto/v3 => ./pkg/proto/v3
+
+replace github.com/formancehq/ledger/pkg/client/v3 => ./pkg/client/v3

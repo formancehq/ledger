@@ -97,7 +97,8 @@ marker must refuse `has asset`. See
 ### Generated history classification and readiness
 
 Include `tools/protoc-gen-ledger-log-category/**`, its descriptor inputs in
-`misc/proto/common.proto` and generated classifier code as part of the
+`misc/proto/common.proto` and the classifier generated in
+`pkg/proto/v3/ledgerpb` as part of the
 readiness proof. The classifier feeds `observeLedgerPayload` in
 `internal/application/indexbuilder/ledger_history.go`; its verdict is not
 merely descriptive. `CreatedLedger` stages `EMPTY`, the first `HISTORY`

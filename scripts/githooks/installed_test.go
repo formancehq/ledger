@@ -85,9 +85,12 @@ test "$(go env GOMODCACHE)" = "$LEDGER_AI_CACHE_ROOT/go-mod"
 case "$1" in
     lint-proto) ;;
     generate-proto)
+        test "$2" = generate-public-client
         rm -f internal/proto/fixture/*.pb.go
-        mkdir -p internal/proto/fixture
+        mkdir -p internal/proto/fixture pkg/client/v3/proto pkg/proto/v3/ledgerpb
         printf 'package fixture\n' > internal/proto/fixture/new.pb.go
+        printf 'syntax = "proto3";\n' > pkg/client/v3/proto/new.proto
+        printf 'package ledgerpb\n' > pkg/proto/v3/ledgerpb/new.pb.go
         ;;
     test-dashboards)
         module=misc/devenv/monitoring-dashboards
@@ -106,6 +109,8 @@ esac
 
 	const proto = "misc/proto/fixture.proto"
 	const generated = "internal/proto/fixture/new.pb.go"
+	const publicSchema = "pkg/client/v3/proto/new.proto"
+	const publicType = "pkg/proto/v3/ledgerpb/new.pb.go"
 	const protoWork = "internal/proto/fixture/unfinished.pb.go"
 	protoWorkContents := []byte("package fixture\n// Unstaged work.\n")
 	writeFixture(protoWork, protoWorkContents)
@@ -120,11 +125,29 @@ esac
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoError(t, fixture.Remove(protoWork))
 
+	writeFixture(publicSchema, []byte("// Unstaged public schema.\n"))
+	output, err = run("git", "commit", "-m", "generate proto")
+	require.Error(t, err, "%s", output)
+	require.Contains(t, output, "Refusing to overwrite untracked generated files before generate-proto")
+	require.Contains(t, output, publicSchema)
+	assertFixture(publicSchema, []byte("// Unstaged public schema.\n"))
+	require.NoError(t, fixture.Remove(publicSchema))
+
 	output, err = run("git", "commit", "-m", "generate proto")
 	require.Error(t, err, "%s", output)
 	require.Contains(t, output, "Protobuf generation left untracked files")
 	require.Contains(t, output, generated)
-	mustRun("git", "add", generated)
+	require.Contains(t, output, publicSchema)
+	require.Contains(t, output, publicType)
+	mustRun("git", "add", generated, publicSchema, publicType)
+
+	writeFixture(publicSchema, []byte("// Stale staged schema.\n"))
+	mustRun("git", "add", publicSchema)
+	output, err = run("git", "commit", "-m", "generate proto")
+	require.Error(t, err, "%s", output)
+	require.Contains(t, output, "files were modified by this hook")
+	assertFixture(publicSchema, []byte("syntax = \"proto3\";\n"))
+	mustRun("git", "add", publicSchema)
 	mustRun("git", "commit", "-m", "generate proto")
 	require.Equal(t, "package fixture\n", mustRun("git", "show", "HEAD:"+generated))
 

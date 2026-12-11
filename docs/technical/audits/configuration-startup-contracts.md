@@ -9,6 +9,8 @@ that chain with the independent evidence needed for a real OS process boundary.
 
 ## Evidence contract
 
+Use `misc/proto/internal_state.proto` for the persisted boot identity schema.
+
 For each candidate, establish the complete chain:
 
 1. A supported CLI/environment input or an admitted/defaulted Cluster spec.
