@@ -30,6 +30,12 @@ newer remote head. Required GitHub checks and human review remain merge gates.
 | `XDG_CACHE_HOME` | `xdg/` |
 | `TMPDIR` | not shared: inherited unchanged (see [Inherited TMPDIR](#inherited-tmpdir)) |
 
+`just generate-dashboards` also caches `jsonnet/vendor/` by manifest+lock hash under
+`${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor/`, `tests/schemathesis/run.sh` reuses a
+requirements-stamped venv under `${LEDGER_AI_CACHE_ROOT}/schemathesis-venv/`, and
+`scripts/agent-check-pr` records clean verified-head receipts under
+`${LEDGER_AI_CACHE_ROOT}/verified-heads/`.
+
 The wrapper also appends `-trimpath` to `GOFLAGS`, keeping any flags the caller
 already set. Without it, Go hashes each workspace package's absolute directory
 into its compile action ID, so a new worktree path recompiles every root-module
@@ -228,17 +234,43 @@ the CI `Build` job still links the binaries. It does not run the full pre-commit
 
 `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-check-pr` is the normal PR path.
 It classifies the exact base-to-worktree diff, runs the baseline, and adds
-normalization and focused tests based on the paths that changed. For ordinary
-Go additions and edits under `cmd/` and `internal/`, it runs `just
-fuzz-inventory-check generate tidy lint` and race tests for the changed
-packages. Go generation stays module-wide because generators can read source
-from other packages. HTTP paths still select Schemathesis. The focused Go path
-adds dashboard checks only when the diff also includes dashboard inputs or
-outputs. Schema, operator, toolchain, shared interfaces, and other paths that
-already require broader validation keep those checks.
-Dashboard Jsonnet inputs and rendered dashboards select `test-dashboards` plus
-the baseline when no other change requires full normalization. A mixed diff
-that requires `just pre-commit` gets the dashboard checks through that recipe.
+domain-scoped normalization and focused tests based on the paths that changed:
+
+- Ordinary Go additions and edits under `cmd/`, `internal/`, and `pkg/` run
+  `just fuzz-inventory-check generate tidy-root lint-root` (with parallel
+  mtime-preserving `mockgen` and native `golangci-lint` concurrency) plus race
+  tests for the changed packages. Production changes under shared packages
+  (`internal/domain/`, `internal/query/`, `pkg/`) also expand direct reverse
+  dependents via `go list` instead of falling back to the full root test suite;
+  test-only edits and test deletions stay package-scoped.
+- Operator, scripts, performance, and dashboard paths each select only their own
+  normalization and test recipes rather than the monolithic `just pre-commit`
+  recipe (with `tests/perf/*` running in `nix develop .#perf` for `node` and
+  `k6`); Antithesis workload edits run workload tidy/lint locally (workload
+  tests run in CI). Tooling tests scope to the affected `scripts/` sub-package
+  when isolated (including `./agentvalidationenv` when `scripts/agent-check-pr`
+  changes).
+- Production HTTP/JSON/v2 and OpenAPI changes select Schemathesis (defaulting to
+  10 examples, matching CI's `Tests-Schemathesis` job); unit-test-only edits
+  under HTTP adapters skip Schemathesis.
+- E2E changes under `tests/e2e/business/` run the light Business suite;
+  changes under `tests/e2e/cluster/` run `just test-e2e-cluster-local` (Cluster
+  Ginkgo specs in two processes plus ordinary Cluster Go tests once); shared
+  E2E helpers (`pkg/testserver/`, `tests/e2e/testutil/`) run
+  `just test-e2e-local` (both suites). Set `LEDGER_E2E_PROCESSES=1` for serial
+  Cluster execution and `LEDGER_E2E_SEED=<seed>` to reproduce its order;
+  failures are retained without automatic retries. Protocol edits rely on CI's
+  parallel E2E jobs.
+- Dependency/toolchain/linter/protobuf/justfile/tools changes, production Go
+  deletions, and unclassified paths still fall back to full normalization and/or
+  `agent-check-full`. The `Dirty` CI job continues to run the full
+  `just pre-commit` recipe on every pull request.
+
+When the caller is already inside a Nix devShell whose
+`LEDGER_NIX_DEV_SHELL_NIX_SHA` and `LEDGER_NIX_DEV_SHELL_LOCK_SHA` match both
+`flake.nix` and `flake.lock` and whose core tools resolve from `/nix/store`, the
+validation wrappers reuse that shell directly instead of re-entering
+`nix develop`.
 
 In run mode it also checks committed whitespace from the merge base of the
 review base and `HEAD` to `HEAD`, including when the worktree is clean.
@@ -253,12 +285,24 @@ modules in the pinned Nix environment. The baseline inventory gate checks that
 every nested `tools/` module containing Go tests is represented in pre-commit,
 so adding a tested module cannot silently leave its tests unreachable.
 
+When tooling checks are selected, the focused path runs the affected `scripts/`
+Go test packages (or all `scripts/` packages when shared tooling changes) with
+`-race -p 2 -parallel 4`. This limits the shell, compiler and linter load from
+each local validation run while keeping each test's assertions, deadlines and
+explicit concurrent subprocess scenarios intact.
+
 Agents use `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-push origin <branch>`
 for an ordinary PR push. This runs `agent-check-pr` with the pinned Nix tools
 and checks that normalization left the committed worktree clean before it
-pushes. The fast `agent-check` baseline and `golangci-lint fmt` do not replace
-this gate: the `Dirty` job also runs `golangci-lint run --fix`, which can apply
-lint fixes that formatters do not.
+pushes. When `agent-check-pr` already passed on the exact same clean `HEAD`
+(unchanged from start to finish), review base SHA, validation-contract
+fingerprint, and effective settings (`GOFLAGS`, Schemathesis overrides) within
+the receipt TTL (default 30 minutes), `agent-push` reuses that verified receipt
+instead of repeating the full validation pass; set
+`LEDGER_AGENT_PUSH_FORCE_VALIDATE=1` to bypass receipt reuse. The fast
+`agent-check` baseline and
+`golangci-lint fmt` do not replace this gate: the `Dirty` job also runs
+`golangci-lint run --fix`, which can apply lint fixes that formatters do not.
 
 Before a PR exists, supply `AI_REVIEW_BASE_REF=<base-branch>` as well. The
 script requires the target branch to be absent on the remote and compares
@@ -273,9 +317,10 @@ module race suite (`just test-scripts`), and the tagged Antithesis unit suite
 (`just test-antithesis-unit`). It is not the default validation path.
 
 The selector intentionally stays small. Unknown inputs, dependency/toolchain
-changes, protobuf/generated surfaces, shared public types, and production Go
-deletions fall back to `agent-check-full`. It does not maintain a second build
-graph or generated-output dependency engine.
+changes, protobuf/generated surfaces, and production Go deletions fall back to
+`agent-check-full`; shared production packages (`internal/domain/`,
+`internal/query/`, `pkg/`) expand direct reverse dependents via `go list` rather
+than maintaining a custom dependency graph.
 
 ## Check placement
 

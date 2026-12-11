@@ -506,7 +506,7 @@ message Proposal {
 // Order shape: a bytes coverage_bits bitset over ExecutionPlan.attributes
 // + the actual payload. Empty bits mean "no read coverage admitted" —
 // payloads that don't read cache state (EventsSinkUpdate,
-// IdempotencyEviction, ClusterConfig, BackupOrder, IncrementalBackupOrder)
+// IdempotencyEviction, ClusterConfig, BackupOrder)
 // ship with empty bits.
 message TechnicalUpdate {
   bytes coverage_bits = 1;
@@ -516,7 +516,6 @@ message TechnicalUpdate {
     IdempotencyEviction idempotency_eviction = 4;
     common.ClusterConfig cluster_config = 5;
     BackupOrder backup_order = 6;                          // Full-backup lifecycle
-    IncrementalBackupOrder incremental_backup_order = 7;  // Incremental-backup lifecycle
     bytes audit_key = 8;  // One-time replicated audit key initialization.
     DrainMarker drain_marker = 9; // Operator-initiated write-admission cutoff.
     DrainRelease drain_release = 10; // Operator-initiated, Raft-ordered return to admission.
@@ -645,17 +644,14 @@ message BackupJob {
   BackupJobStatus status = 3;
   BackupDestination destination = 4;
   bytes destination_key = 5;
-  // executor_node_id is the node that proposed Start. After leadership
-  // change the old leader's executor goroutine is gone; the new leader's
-  // cleanup loop detects this via in-memory liveJobs absence and proposes
-  // Fail.
+  // executor_node_id is the node assigned to prepare the checkpoint.
   uint64 executor_node_id = 6;
   // FSM-owned monotonic tick; never the proposer wall clock (#298).
   // Liveness is NOT inferred from progress staleness — see the design
   // note in internal/application/backup/cleanup.go.
   uint64 started_at_applied_index = 7;
-  // Final upload counters. Populated by BackupOrderComplete (the
-  // executor knows totals only at the end). Not tracked incrementally
+  // Final upload counters and byte totals. Populated by BackupOrderComplete
+  // (the executor knows totals only at the end). Not tracked incrementally
   // through Raft — that would couple FSM bandwidth to upload progress
   // for no functional benefit, since the FSM does not make decisions
   // based on the partial count. The 0xFF generation rotation and the
@@ -668,6 +664,22 @@ message BackupJob {
   uint64 last_log_sequence = 12;
   uint64 last_audit_sequence = 13;
   uint64 last_applied_index = 14;
+  // Publication intent is durable before the coordinator replaces the S3
+  // manifest. A successor leader reconciles it before releasing the slot.
+  BackupPublicationIntent publication_intent = 17;
+  // Provider-specific credentials for a remotely executable backup.
+  BackupCredentials credentials = 18;
+  uint64 total_files = 19;
+  uint64 sst_files = 20;
+  uint64 sst_files_uploaded = 21;
+  int64 total_bytes = 22;
+  int64 bytes_uploaded = 23;
+  int64 sst_bytes_uploaded = 24;
+  int64 sst_bytes = 25;
+  // Only a follower-assigned Start may launch the follower worker. An absent
+  // field preserves the released leader-local behavior across upgrades.
+  bool remote_execution = 26;
+  int64 duration_ms = 27;
 
   // Backup progress is not tracked through Raft proposals (see cleanup.go);
   // the staleness signal is in-memory leader-local.
@@ -682,19 +694,7 @@ message BackupOrder {
     BackupOrderStart start = 1;
     BackupOrderComplete complete = 2;
     BackupOrderFail fail = 3;
-  }
-}
-
-// IncrementalBackupOrder mirrors BackupOrder for the incremental
-// pipeline. Sharing the carrier shape but keeping the orders distinct
-// makes the two-pipeline split explicit in the proto and lets the apply
-// path branch on the order type instead of on a field inside it.
-message IncrementalBackupOrder {
-
-  oneof op {
-    BackupOrderStart start = 1;
-    BackupOrderComplete complete = 2;
-    BackupOrderFail fail = 3;
+    BackupPublicationIntent publish_intent = 4;
   }
 }
 
@@ -706,6 +706,30 @@ message BackupOrderStart {
   fixed64 job_id = 1;
   BackupDestination destination = 2;
   uint64 executor_node_id = 3;
+  // Explicit credentials are sealed by the coordinator before Start is proposed.
+  BackupCredentials credentials = 4;
+  // True only when the named executor is a follower. The Start order itself
+  // authorizes that node to prepare the checkpoint after durable local apply.
+  bool remote_execution = 5;
+}
+
+message BackupCredentials {
+  oneof provider {
+    S3BackupCredentials s3 = 1;
+    AzureBackupCredentials azure = 2;
+    // AES-256-GCM envelope. New Start orders use this arm so Raft, Pebble
+    // checkpoints and uploaded backups never contain provider secrets.
+    bytes sealed = 3;
+  }
+}
+
+message S3BackupCredentials {
+  string access_key_id = 1;
+  string secret_access_key = 2;
+}
+
+message AzureBackupCredentials {
+  string account_key = 1;
 }
 
 // BackupOrderComplete moves the active entry to the history store and
@@ -720,6 +744,48 @@ message BackupOrderComplete {
   uint64 last_applied_index = 4;
   uint64 files_uploaded = 5;
   uint64 segments_uploaded = 6;
+  // S3 ETag observed after publication. The intent supplies the manifest.
+  string manifest_version = 7;
+  // Checkpoint file/SST metrics exclude object-store metadata and orphaned data.
+  uint64 total_files = 8;
+  uint64 sst_files = 9;
+  uint64 sst_files_uploaded = 10;
+  int64 total_bytes = 11;
+  int64 bytes_uploaded = 12;
+  int64 sst_bytes_uploaded = 13;
+  int64 sst_bytes = 14;
+  int64 duration_ms = 15;
+}
+
+// A publication intent binds one active job to a fully prepared checkpoint.
+// It is committed before the external S3 compare-and-swap.
+message BackupPublicationIntent {
+  fixed64 job_id = 1;
+  string expected_manifest_version = 2;
+  string store_incarnation = 3;
+  uint64 files_uploaded = 4;
+  uint64 total_files = 5;
+  uint64 sst_files = 6;
+  uint64 sst_files_uploaded = 7;
+  int64 total_bytes = 8;
+  int64 bytes_uploaded = 9;
+  int64 sst_bytes_uploaded = 10;
+  int64 sst_bytes = 11;
+  // Content-addressed prepared manifest, durable before this order is proposed.
+  string prepared_manifest_key = 12;
+  bytes prepared_manifest_sha256 = 13;
+  int64 prepared_manifest_size = 14;
+}
+
+// Last successfully published checkpoint for one destination or one executor.
+// This is cluster technical state; cross-cluster restore discards it.
+message BackupPublishedCheckpoint {
+  string manifest_version = 1;
+  uint64 executor_node_id = 2;
+  string store_incarnation = 3;
+  string prepared_manifest_key = 4;
+  bytes prepared_manifest_sha256 = 5;
+  int64 prepared_manifest_size = 6;
 }
 
 // BackupOrderFail moves the active entry to the history store with a
@@ -727,6 +793,9 @@ message BackupOrderComplete {
 message BackupOrderFail {
   fixed64 job_id = 1;
   string message = 2;
+  // Present only when a pending S3 writer has been fenced by a different
+  // manifest version. Updates Raft's destination view before freeing it.
+  string fenced_manifest_version = 3;
 }
 
 // IdempotencyEviction is a deterministic cleanup command proposed by the leader.

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -81,11 +82,16 @@ func (r *ClusterReconciler) reconcileStorageRecoveryDependencies(ctx context.Con
 	// Equivalent to mayDelete=false: maintain only an actually referenced token,
 	// preserve existing bytes, and never run the desired TLS transition machine.
 	usesClusterSecret := false
+	usesBackupCredentialsKey := false
 	for _, container := range sts.Spec.Template.Spec.Containers {
 		if container.Name != "ledger" {
 			continue
 		}
 		for _, env := range container.Env {
+			if env.Name == "BACKUP_CREDENTIALS_KEY" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil &&
+				env.ValueFrom.SecretKeyRef.Name == backupCredentialsKeySecretName(ledger.Name) && env.ValueFrom.SecretKeyRef.Key == backupCredentialsKeySecretDataKey {
+				usesBackupCredentialsKey = true
+			}
 			if env.Name == "CLUSTER_SECRET" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil &&
 				env.ValueFrom.SecretKeyRef.Name == clusterSecretName(ledger.Name) && env.ValueFrom.SecretKeyRef.Key == clusterSecretKey {
 				usesClusterSecret = true
@@ -97,6 +103,15 @@ func (r *ClusterReconciler) reconcileStorageRecoveryDependencies(ctx context.Con
 			dependencyErrors = append(dependencyErrors, errors.New("saved workload references cluster-secret without TLS"))
 		} else if err := r.reconcileClusterSecret(ctx, projection); err != nil {
 			dependencyErrors = append(dependencyErrors, fmt.Errorf("reconciling storage recovery cluster-secret: %w", err))
+		}
+	}
+	if usesBackupCredentialsKey {
+		original := &corev1.Secret{}
+		err := r.Get(ctx, client.ObjectKey{Namespace: ledger.Namespace, Name: backupCredentialsKeySecretName(ledger.Name)}, original)
+		if err != nil {
+			dependencyErrors = append(dependencyErrors, fmt.Errorf("saved workload's backup credentials key Secret is missing or unreadable; restore the original Secret: %w", err))
+		} else if err := r.reconcileBackupCredentialsKey(ctx, projection); err != nil {
+			dependencyErrors = append(dependencyErrors, fmt.Errorf("reconciling storage recovery backup credentials key: %w", err))
 		}
 	}
 	if r.Clientset != nil {

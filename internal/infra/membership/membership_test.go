@@ -580,7 +580,7 @@ func TestMembership_OnSnapshotInstalled(t *testing.T) {
 
 	// Pre-swap state: cluster A had peer 7.
 	require.NoError(t, ps.Put(7, "old:1", "old:2", fixedInstanceID(7), nil))
-	require.NoError(t, ps.Put(testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), []uint32{7}))
+	require.NoError(t, ps.Put(testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), []uint32{99}))
 
 	m, err := NewMembership(ps, noopTransport{}, noopPool{}, testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), logging.Testing(), NoopClusterPolicyProvider)
 	require.NoError(t, err)
@@ -609,7 +609,7 @@ func TestMembership_OnSnapshotInstalled(t *testing.T) {
 
 func TestMembershipRegisterSelfClearsStaleCapabilityEvidence(t *testing.T) {
 	ps := newTestPeerStore(t)
-	require.NoError(t, ps.Put(testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), []uint32{7}))
+	require.NoError(t, ps.Put(testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), []uint32{99}))
 	m, err := NewMembership(ps, noopTransport{}, noopPool{}, testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), logging.Testing(), NoopClusterPolicyProvider)
 	require.NoError(t, err)
 
@@ -644,11 +644,11 @@ func TestMembershipLocalRefreshCannotAddCapabilityEvidence(t *testing.T) {
 func TestMembershipOnSnapshotInstalledRejectsUnsupportedActiveCapability(t *testing.T) {
 	ps := newTestPeerStore(t)
 	provider := func() (*commonpb.ClusterPolicy, error) {
-		return &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}}}, nil
+		return &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 99, Active: true}}}, nil
 	}
 	m, err := NewMembership(ps, noopTransport{}, noopPool{}, testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), logging.Testing(), provider)
 	require.NoError(t, err)
-	require.PanicsWithError(t, "snapshot requires unsupported capability: active capability 7 is not supported by this binary", m.OnSnapshotInstalled)
+	require.PanicsWithError(t, "snapshot requires unsupported capability: active capability 99 is not supported by this binary", m.OnSnapshotInstalled)
 }
 
 func TestMembership_SnapshotDonorCandidates(t *testing.T) {

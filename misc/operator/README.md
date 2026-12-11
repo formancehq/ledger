@@ -43,6 +43,15 @@ The Ledger Operator manages `Cluster` and `EventSink` custom resources to automa
 - **Observability** with OpenTelemetry traces, Prometheus metrics, and Pyroscope profiling
 - **Security** with TLS, OIDC authentication, and Ed25519 response signing
 - **Backups** to S3-compatible backends, with [recoverable Job provisioning](../../docs/ops/backup-restore.md#scheduling-with-the-kubernetes-operator) and sibling-run exclusion
+
+The operator creates a per-cluster `ledger-<name>-backup-credentials-key` Secret
+and injects its stable key as `BACKUP_CREDENTIALS_KEY` into Ledger pods. Preserve
+this Secret across cluster recovery; encrypted in-flight backup jobs require
+the original key. The key is independent of TLS and is not included in the
+backup artifact.
+For hostPath storage, the Cluster records the key fingerprint before the
+workload can start. Recover the Cluster metadata and original Secret together
+when reusing retained hostPath directories.
 - **Event sinks** reconciled into Ledger's Raft-replicated runtime configuration
 - **Credentials** for application-level access control
 
@@ -372,7 +381,7 @@ Static S3 credentials use `spec.destination.s3AccessKeyIdFrom` and
 `spec.destination.s3SecretAccessKeyFrom`, each referencing a Secret name/key in
 the Backup namespace. The kubelet injects them into the Job environment; the
 operator stores no credential values in Backup or workload specs. See
-[S3 credentials for operator backups](../../docs/ops/backup-restore.md#s3-credentials-for-operator-backups)
+[object-store credentials for operator backups](../../docs/ops/backup-restore.md#object-store-credentials-for-operator-backups)
 for runtime delivery, missing-key behavior and ambient authentication.
 
 ## Custom Resources

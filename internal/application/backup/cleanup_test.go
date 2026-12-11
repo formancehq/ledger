@@ -59,8 +59,8 @@ func liveProbe(t *testing.T, alive ...uint64) *MockLiveJobsProbe {
 	}
 
 	probe := NewMockLiveJobsProbe(ctrl)
-	probe.EXPECT().IsAlive(gomock.Any()).AnyTimes().DoAndReturn(func(jobID uint64) bool {
-		_, ok := set[jobID]
+	probe.EXPECT().IsAliveJob(gomock.Any()).AnyTimes().DoAndReturn(func(job *raftcmdpb.BackupJob) bool {
+		_, ok := set[job.GetJobId()]
 
 		return ok
 	})
@@ -156,7 +156,7 @@ func TestCleanup_PropagatesProposeError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	provider := NewMockStaleProvider(ctrl)
-	expectForEachActive(provider, runningJob(7, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL))
+	expectForEachActive(provider, runningJob(7, raftcmdpb.BackupKind_BACKUP_KIND_FULL))
 
 	probe := NewMockLeaderProbe(ctrl)
 	probe.EXPECT().IsLeader().Return(true)
@@ -168,8 +168,7 @@ func TestCleanup_PropagatesProposeError(t *testing.T) {
 	c.tick(context.Background())
 }
 
-// TestCleanup_FailOrphan_RejectsUnknownKind guards the default arm of
-// the kind switch — a future BackupKind that the loop does not know
+// TestCleanup_FailOrphan_RejectsUnknownKind guards the kind check — a future BackupKind that the loop does not know
 // how to dispatch must surface as an explicit error rather than
 // silently propose nothing.
 func TestCleanup_FailOrphan_RejectsUnknownKind(t *testing.T) {

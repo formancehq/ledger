@@ -52,6 +52,7 @@ type ClusterServiceServerImpl struct {
 	info             version.Info
 	backupOrchestra  *backupapp.Orchestrator
 	forwarder        nodeForwarder
+	breakdownScan    chan struct{}
 }
 
 func NewClusterServiceServer(
@@ -90,6 +91,7 @@ func NewClusterServiceServer(
 		clusterID:        clusterID,
 		info:             info,
 		forwarder:        nodeForwarder{node: node, servicePool: servicePool},
+		breakdownScan:    make(chan struct{}, 1),
 	}
 }
 
@@ -444,6 +446,28 @@ func (impl *ClusterServiceServerImpl) GetDiskUsage(ctx context.Context, _ *clust
 	}, nil
 }
 
+func (impl *ClusterServiceServerImpl) GetDataVolumeBreakdown(ctx context.Context, _ *clusterpb.GetDataVolumeBreakdownRequest) (*clusterpb.DataVolumeBreakdown, error) {
+	select {
+	case impl.breakdownScan <- struct{}{}:
+		defer func() { <-impl.breakdownScan }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	result := diskusage.CollectBreakdown(ctx, impl.store.DataDir(), impl.readStore.Path(), impl.node.GetNodeID())
+	categories := make([]*clusterpb.DataVolumeCategory, 0, len(result.Categories))
+	for _, name := range []string{"primarySst", "primaryWal", "primaryOther", "secondaryReadIndex", "secondaryUsage", "primaryCheckpoints", "queryCheckpoints", "temporary", "other"} {
+		categories = append(categories, &clusterpb.DataVolumeCategory{Name: name, AllocatedBytes: result.CategoryBytes(name)})
+	}
+
+	return &clusterpb.DataVolumeBreakdown{
+		NodeId: result.NodeID, DataDir: result.DataDir,
+		DataVolume: volumeUsageResponse(impl.collector.DataVolume.Load(), time.Now()),
+		Categories: categories, ScannedAllocatedBytes: result.ScannedAllocatedBytes,
+		SharedInodes: result.SharedInodes, Complete: result.Complete, Errors: result.Errors,
+		ReadIndexOutsideDataDir: result.ReadIndexOutsideDataDir,
+	}, nil
+}
+
 func volumeUsageResponse(sample diskusage.VolumeSample, now time.Time) *clusterpb.VolumeUsage {
 	var (
 		observedAtUS uint64
@@ -729,7 +753,7 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 		return nil, err
 	}
 
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage)
+	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
 			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)
@@ -748,6 +772,53 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 		LastAuditSequence: result.LastAuditSequence,
 		LastAppliedIndex:  result.LastAppliedIndex,
 	}, nil
+}
+
+// StartBackup acknowledges only the committed Start. The executor continues
+// under the leader lifecycle after this RPC returns.
+func (impl *ClusterServiceServerImpl) StartBackup(ctx context.Context, req *clusterpb.BackupRequest) (*clusterpb.StartBackupResponse, error) {
+	if !impl.node.IsLeader() {
+		client, err := impl.leaderClient()
+		if err != nil {
+			return nil, err
+		}
+
+		return client.StartBackup(ctx, req)
+	}
+	storage, dst, err := impl.extractBackupDestination(req.GetStorage(), req.GetBasePath(), req.GetBucketId())
+	if err != nil {
+		return nil, err
+	}
+	job, err := impl.backupOrchestra.StartFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
+	if err != nil {
+		return nil, fmt.Errorf("start backup: %w", err)
+	}
+
+	return &clusterpb.StartBackupResponse{JobId: job.GetJobId(), StartedAtAppliedIndex: job.GetStartedAtAppliedIndex()}, nil
+}
+
+// backupCredentials maps the public provider oneof into the Raft job envelope.
+func backupCredentials(storage *commonpb.BackupStorage) *raftcmdpb.BackupCredentials {
+	if s3 := storage.GetS3(); s3 != nil {
+		if s3.GetAccessKeyId() == "" && s3.GetSecretAccessKey() == "" {
+			return nil
+		}
+
+		return &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{
+			AccessKeyId: s3.GetAccessKeyId(), SecretAccessKey: s3.GetSecretAccessKey(),
+		}}}
+	}
+	if azure := storage.GetAzure(); azure != nil {
+		if azure.GetAccountKey() == "" {
+			return nil
+		}
+
+		return &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{Azure: &raftcmdpb.AzureBackupCredentials{
+			AccountKey: azure.GetAccountKey(),
+		}}}
+	}
+
+	return nil
 }
 
 // backupFileCount preserves the published uint32 response fields without
@@ -784,7 +855,7 @@ func (impl *ClusterServiceServerImpl) IncrementalBackup(ctx context.Context, req
 
 	// Preserve the published RPC while making every new backup a checkpoint.
 	// The old response has no file counters; its export counters remain zero.
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage)
+	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
 			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)

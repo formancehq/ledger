@@ -2,8 +2,11 @@ package store
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
@@ -25,6 +28,7 @@ func NewBackupCommand() *cobra.Command {
 	cmd.Flags().String("bucket-id", "", "Namespace prefix for backup files (default: cluster-id)")
 	cmdutil.AddBackupStorageFlags(cmd)
 	cmd.Flags().Duration("timeout", 10*cmdutil.DefaultTimeout, "Request timeout")
+	cmd.Flags().Bool("sync", false, "Wait for the backup by polling its status")
 	cmdutil.AddOutputFlags(cmd)
 
 	return cmd
@@ -50,13 +54,14 @@ func runBackup(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	structuredOutput := cmdutil.IsStructuredOutput(cmd)
+	wait, _ := cmd.Flags().GetBool("sync")
 
 	var spinner *cmdutil.Spinner
 	if !structuredOutput {
-		spinner = cmdutil.StartSpinner("Running backup...")
+		spinner = cmdutil.StartSpinner("Starting backup...")
 	}
 
-	resp, err := client.Backup(ctx, &clusterpb.BackupRequest{
+	started, err := client.StartBackup(ctx, &clusterpb.BackupRequest{
 		Storage:  storage,
 		BasePath: basePath,
 		BucketId: bucketID,
@@ -68,12 +73,68 @@ func runBackup(cmd *cobra.Command, _ []string) error {
 
 		return cmdutil.FormatGRPCError("backup failed", err)
 	}
+	backupID := started.GetStartedAtAppliedIndex()
+	if !wait {
+		if spinner != nil {
+			spinner.Success(fmt.Sprintf("Backup %d started; inspect with ledgerctl backup status %d", backupID, backupID))
+		}
+		if handled, err := cmdutil.EncodeStructured(cmd, struct {
+			JobID    uint64 `json:"jobId"`
+			BackupID uint64 `json:"backupId"`
+		}{JobID: started.GetJobId(), BackupID: backupID}); handled || err != nil {
+			return err
+		}
+
+		return nil
+	}
+	if spinner != nil {
+		spinner.Success(fmt.Sprintf("Backup %d started; waiting for completion", backupID))
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	var result *clusterpb.BackupHistoryEntry
+	for {
+		observed, err := client.GetBackupStatus(ctx, &clusterpb.GetBackupStatusRequest{StartedAtAppliedIndex: backupID})
+		if err != nil {
+			if status.Code(err) != codes.Unavailable {
+				return cmdutil.FormatGRPCError("reading backup status failed", err)
+			}
+			// A leader transfer can briefly make the status endpoint unavailable.
+			// The committed backup remains discoverable under the same ID.
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("backup %d is still running: %w (inspect with ledgerctl backup status %d)", backupID, ctx.Err(), backupID)
+			case <-ticker.C:
+			}
+
+			continue
+		}
+		result = observed.GetEntry()
+		switch result.GetStatus() {
+		case "complete":
+			goto complete
+		case "failed":
+			return fmt.Errorf("backup %d failed: %s", backupID, result.GetFailureMessage())
+		case "running", "publishing":
+		case "":
+			return fmt.Errorf("backup %d returned an empty status", backupID)
+		default:
+			return fmt.Errorf("backup %d returned unknown status %q", backupID, result.GetStatus())
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("backup %d is still running: %w (inspect with ledgerctl backup status %d)", backupID, ctx.Err(), backupID)
+		case <-ticker.C:
+		}
+	}
+
+complete:
 
 	if spinner != nil {
-		spinner.Success(fmt.Sprintf("Backup completed: %d uploaded, %d deleted, %d orphans pruned, %d total (log_seq=%d, audit_seq=%d, applied_idx=%d) (%dms)",
-			resp.GetFilesUploaded(), resp.GetFilesDeleted(), resp.GetOrphansDeleted(), resp.GetTotalFiles(),
-			resp.GetLastLogSequence(), resp.GetLastAuditSequence(), resp.GetLastAppliedIndex(),
-			resp.GetDurationMs()))
+		spinner.Success(fmt.Sprintf("Backup %d completed: %d uploaded, %d total (log_seq=%d, audit_seq=%d, applied_idx=%d) (%dms)",
+			backupID, result.GetFilesUploaded(), result.GetTotalFiles(),
+			result.GetLastLogSequence(), result.GetLastAuditSequence(), result.GetLastAppliedIndex(),
+			result.GetDurationMs()))
 	}
 
 	if handled, err := cmdutil.EncodeStructured(cmd, struct {
@@ -86,14 +147,14 @@ func runBackup(cmd *cobra.Command, _ []string) error {
 		LastAuditSequence uint64 `json:"lastAuditSequence"`
 		LastAppliedIndex  uint64 `json:"lastAppliedIndex"`
 	}{
-		FilesUploaded:     resp.GetFilesUploaded(),
-		FilesDeleted:      resp.GetFilesDeleted(),
-		OrphansDeleted:    resp.GetOrphansDeleted(),
-		TotalFiles:        resp.GetTotalFiles(),
-		DurationMs:        resp.GetDurationMs(),
-		LastLogSequence:   resp.GetLastLogSequence(),
-		LastAuditSequence: resp.GetLastAuditSequence(),
-		LastAppliedIndex:  resp.GetLastAppliedIndex(),
+		FilesUploaded:     uint32(result.GetFilesUploaded()), // #nosec G115 -- The legacy CLI result field is uint32.
+		FilesDeleted:      0,
+		OrphansDeleted:    0,
+		TotalFiles:        uint32(result.GetTotalFiles()), // #nosec G115 -- The legacy CLI result field is uint32.
+		DurationMs:        result.GetDurationMs(),
+		LastLogSequence:   result.GetLastLogSequence(),
+		LastAuditSequence: result.GetLastAuditSequence(),
+		LastAppliedIndex:  result.GetLastAppliedIndex(),
 	}); handled || err != nil {
 		return err
 	}

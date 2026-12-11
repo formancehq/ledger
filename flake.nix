@@ -120,6 +120,7 @@
           # or a recipe/script a workflow step runs, executes it.
           ciPackages = (with pkgs; [
             go
+            ginkgo
             go-jsonnet
             jsonnet-bundler
             jq
@@ -141,11 +142,10 @@
           ];
 
           # Everyday local tooling on top of the CI set: pre-commit hooks
-          # (.envrc), the Ginkgo CLI, grpcurl, Jira publication and operator
+          # (.envrc), grpcurl, Jira publication and operator
           # envtest.
           localPackages = (with pkgs; [
             acli
-            ginkgo
             gh
             grpcurl
             trufflehog
@@ -154,17 +154,24 @@
             setup-envtest
           ]);
 
+          flakeLockSha = builtins.hashFile "sha256" ./flake.lock;
+          flakeNixSha = builtins.hashFile "sha256" ./flake.nix;
+
           # Heavy or rarely used tools get their own shell so the default and
           # CI shells do not download them on every cold start.
           mkTaskShell = packages: pkgs.mkShell {
             packages = ciPackages ++ packages;
             GOTOOLCHAIN = "local";
+            LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
+            LEDGER_NIX_DEV_SHELL_NIX_SHA = flakeNixSha;
           };
         in
         {
           ci = pkgs.mkShell {
             packages = ciPackages;
             GOTOOLCHAIN = "local";
+            LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
+            LEDGER_NIX_DEV_SHELL_NIX_SHA = flakeNixSha;
           };
 
           # Tagged releases generate SPDX files with Syft. Nightly and PR
@@ -196,17 +203,8 @@
             packages = ciPackages ++ localPackages;
             GOTOOLCHAIN = "local";
             LEDGER_GIT_HOOKS_IN_NIX = "1";
-
-            shellHook = ''
-              # Auto-configure envtest assets for operator integration tests.
-              # setup-envtest downloads etcd + kube-apiserver on first run and caches them.
-              if [ -z "$KUBEBUILDER_ASSETS" ]; then
-                KUBEBUILDER_ASSETS="$(setup-envtest use -p path 2>/dev/null || true)"
-                if [ -n "$KUBEBUILDER_ASSETS" ]; then
-                  export KUBEBUILDER_ASSETS
-                fi
-              fi
-            '';
+            LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
+            LEDGER_NIX_DEV_SHELL_NIX_SHA = flakeNixSha;
           };
         } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
           # The advisory workflow runs on an x86-64 GitHub-hosted Linux runner.

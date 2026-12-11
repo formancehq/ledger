@@ -1482,6 +1482,26 @@ func TestBuildEnvVars_ClusterPolicyRevision(t *testing.T) {
 	})
 }
 
+func TestBuildEnvVars_BackupHistoryLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("set emits env var", func(t *testing.T) {
+		t.Parallel()
+		ls := newMinimalCluster()
+		v := int64(200)
+		ls.Spec.BackupHistoryLimit = &v
+		envs := buildEnvVars(ls, "disabled", nil)
+		assertEnv(t, envs, "BACKUP_HISTORY_LIMIT", "200")
+	})
+
+	t.Run("nil uses server default", func(t *testing.T) {
+		t.Parallel()
+		ls := newMinimalCluster()
+		envs := buildEnvVars(ls, "disabled", nil)
+		assertNoEnv(t, envs, "BACKUP_HISTORY_LIMIT")
+	})
+}
+
 func TestBuildEnvVars_MetadataLimits(t *testing.T) {
 	t.Parallel()
 

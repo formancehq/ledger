@@ -12,6 +12,11 @@ import (
 // errors.Is(err, ErrFileNotFound) holds.
 var ErrFileNotFound = errors.New("backup: file not found")
 
+// ErrManifestVersionChanged means another writer changed the manifest after
+// the coordinator read it. The caller must not treat the attempted write as
+// committed or prune any object based on it.
+var ErrManifestVersionChanged = errors.New("backup: manifest version changed")
+
 //go:generate mockgen -typed -write_source_comment=false -write_package_comment=false -source storage.go -destination storage_generated_test.go -package backup . Storage
 
 // Storage provides file-level access to a backup destination.
@@ -25,6 +30,23 @@ type Storage interface {
 	// ListFiles returns the keys of every object whose key starts with prefix.
 	// The order of returned keys is unspecified.
 	ListFiles(ctx context.Context, prefix string) ([]string, error)
+}
+
+// FileExistenceStorage checks one exact object key without downloading its
+// contents. Prepared backup publication uses this when the backend supports it
+// so validation cost depends on the checkpoint, not destination history.
+type FileExistenceStorage interface {
+	FileExists(ctx context.Context, key string) (bool, error)
+}
+
+// ConditionalManifestStorage is required when a backup is prepared on another
+// node. The version is an opaque object-store ETag. Empty means that the object
+// did not exist when observed; PutFileIfVersion must then create it only if it
+// is still absent. This is separate from Storage so filesystem and test
+// drivers can retain the leader-local backup path.
+type ConditionalManifestStorage interface {
+	GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error)
+	PutFileIfVersion(ctx context.Context, key string, data io.Reader, size int64, version string) error
 }
 
 // StorageConfig holds configuration for creating a Storage backend.

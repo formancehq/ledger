@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 // S3Storage implements Storage using Amazon S3 (or S3-compatible stores like MinIO).
@@ -51,6 +52,45 @@ func (s *S3Storage) PutFile(ctx context.Context, key string, data io.Reader, _ i
 }
 
 func (s *S3Storage) GetFile(ctx context.Context, key string) (io.ReadCloser, error) {
+	output, err := s.getObject(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+
+	return output.Body, nil
+}
+
+func (s *S3Storage) FileExists(ctx context.Context, key string) (bool, error) {
+	_, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		if _, ok := errors.AsType[*types.NotFound](err); ok {
+			return false, nil
+		}
+
+		return false, fmt.Errorf("s3 HeadObject %s: %w", key, err)
+	}
+
+	return true, nil
+}
+
+func (s *S3Storage) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	output, err := s.getObject(ctx, key)
+	if err != nil {
+		return nil, "", err
+	}
+	if output.ETag == nil || *output.ETag == "" {
+		_ = output.Body.Close()
+
+		return nil, "", fmt.Errorf("s3 GetObject %s: missing ETag", key)
+	}
+
+	return output.Body, *output.ETag, nil
+}
+
+func (s *S3Storage) getObject(ctx context.Context, key string) (*s3.GetObjectOutput, error) {
 	output, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
@@ -68,7 +108,32 @@ func (s *S3Storage) GetFile(ctx context.Context, key string) (io.ReadCloser, err
 		return nil, fmt.Errorf("s3 GetObject %s: %w", key, err)
 	}
 
-	return output.Body, nil
+	return output, nil
+}
+
+// PutFileIfVersion conditionally replaces the small manifest object. Ordinary
+// SST uploads continue to use the multipart-capable PutFile path.
+func (s *S3Storage) PutFileIfVersion(ctx context.Context, key string, data io.Reader, size int64, version string) error {
+	input := &s3.PutObjectInput{
+		Bucket: aws.String(s.bucket), Key: aws.String(key), Body: data,
+		ContentLength: aws.Int64(size), ContentType: aws.String("application/json"),
+	}
+	if version == "" {
+		input.IfNoneMatch = aws.String("*")
+	} else {
+		input.IfMatch = aws.String(version)
+	}
+	_, err := s.client.PutObject(ctx, input)
+	if err != nil {
+		var apiErr smithy.APIError
+		if errors.As(err, &apiErr) && (apiErr.ErrorCode() == "PreconditionFailed" || apiErr.ErrorCode() == "ConditionalRequestConflict") {
+			return fmt.Errorf("s3 conditional manifest upload %s: %w", key, ErrManifestVersionChanged)
+		}
+
+		return fmt.Errorf("s3 conditional manifest upload %s: %w", key, err)
+	}
+
+	return nil
 }
 
 func (s *S3Storage) DeleteFile(ctx context.Context, key string) error {
@@ -108,6 +173,7 @@ func (s *S3Storage) ListFiles(ctx context.Context, prefix string) ([]string, err
 }
 
 var _ Storage = (*S3Storage)(nil)
+var _ FileExistenceStorage = (*S3Storage)(nil)
 
 // NewS3BackupStorage creates a Storage backed by S3.
 func NewS3BackupStorage(bucket, region, endpoint, accessKeyID, secretAccessKey string) (Storage, error) {

@@ -183,7 +183,7 @@ func newClaimRecoveryFixture(t *testing.T) *claimRecoveryFixture {
 	f.claims = []corev1.PersistentVolumeClaim{*f.source.Spec.VolumeClaimTemplates[0].DeepCopy(), *f.source.Spec.VolumeClaimTemplates[1].DeepCopy()}
 	f.claims[1].Spec.Resources.Requests[corev1.ResourceStorage] = resource.MustParse("150Gi")
 	f.claims[1].Spec.VolumeAttributesClassName = new("new-profile")
-	objects := []client.Object{f.ledger, f.source}
+	objects := []client.Object{f.ledger, f.source, fixtureBackupKeySecret(f.ledger)}
 	for ordinal := range *f.source.Spec.Replicas {
 		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-%d", f.source.Name, ordinal), Namespace: f.source.Namespace, UID: types.UID(fmt.Sprintf("pod-%d", ordinal))}, Spec: *f.source.Spec.Template.Spec.DeepCopy()}
 		require.NoError(t, controllerutil.SetControllerReference(f.source, pod, f.scheme))

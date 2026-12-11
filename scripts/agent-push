@@ -18,6 +18,7 @@ if [[ "$remote" == -* || "$branch" == -* || "$branch" == +* ]] || ! git check-re
 fi
 
 root=$(git rev-parse --show-toplevel)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$root"
 current_branch=$(git branch --show-current)
 if [[ "$current_branch" != "$branch" ]]; then
@@ -32,21 +33,31 @@ if [[ "$remote_url" == *$'\n'* ]]; then
     echo "agent-push: remote $remote has multiple push URLs" >&2
     exit 1
 fi
-publication_repo=$(gh repo view "$remote_url" --json nameWithOwner --jq '.nameWithOwner') || {
+read_pr_bases() {
+    gh pr list --head "$branch" --state open --json baseRefName,baseRefOid,headRefName,headRepository,headRepositoryOwner --jq '.[] | (.headRepository.nameWithOwner // "") as $repo | [(if $repo != "" then $repo else "\(.headRepositoryOwner.login)/\(.headRepository.name)" end), .headRefName, .baseRefName, .baseRefOid] | @tsv'
+}
+tmp_meta=$(mktemp -d)
+trap 'rm -rf "$tmp_meta"' EXIT
+gh repo view "$remote_url" --json nameWithOwner --jq '.nameWithOwner' >"$tmp_meta/repo" 2>"$tmp_meta/repo.err" &
+pid_repo=$!
+read_pr_bases >"$tmp_meta/prs" 2>"$tmp_meta/prs.err" &
+pid_prs=$!
+if ! wait "$pid_repo"; then
+    cat "$tmp_meta/repo.err" >&2
     echo "agent-push: unable to identify publication repository for remote $remote" >&2
     exit 1
-}
+fi
+publication_repo=$(<"$tmp_meta/repo")
 if [[ -z "$publication_repo" ]]; then
     echo "agent-push: publication repository for remote $remote is empty" >&2
     exit 1
 fi
-read_pr_bases() {
-    gh pr list --head "$branch" --state open --json baseRefName,baseRefOid,headRefName,headRepository,headRepositoryOwner --jq '.[] | (.headRepository.nameWithOwner // "") as $repo | [(if $repo != "" then $repo else "\(.headRepositoryOwner.login)/\(.headRepository.name)" end), .headRefName, .baseRefName, .baseRefOid] | @tsv'
-}
-pr_heads=$(read_pr_bases) || {
+if ! wait "$pid_prs"; then
+    cat "$tmp_meta/prs.err" >&2
     echo "agent-push: unable to list PRs for branch $branch" >&2
     exit 1
-}
+fi
+pr_heads=$(<"$tmp_meta/prs")
 pr_bases=$(awk -F '\t' -v repo="$publication_repo" -v branch="$branch" '$1 == repo && $2 == branch { print $3 "\t" $4 }' <<< "$pr_heads")
 first_push=false
 if [[ -n "$pr_bases" ]]; then
@@ -65,18 +76,16 @@ else
         echo "agent-push: AI_REVIEW_BASE_REF must name the base branch before the first push" >&2
         exit 2
     fi
-    remote_head=$(git ls-remote --heads "$remote_url" "refs/heads/$branch") || {
-        echo "agent-push: unable to check remote branch $branch" >&2
+    remote_refs=$(git ls-remote --heads "$remote_url" "refs/heads/$branch" "refs/heads/$base_ref") || {
+        echo "agent-push: unable to read remote branches $branch and $base_ref" >&2
         exit 1
     }
+    remote_head=$(awk -F '\t' -v ref="refs/heads/$branch" '$2 == ref { print }' <<< "$remote_refs")
     if [[ -n "$remote_head" ]]; then
         echo "agent-push: remote branch $branch exists without an open PR" >&2
         exit 1
     fi
-    remote_base=$(git ls-remote --heads "$remote_url" "refs/heads/$base_ref") || {
-        echo "agent-push: unable to read remote base branch $base_ref" >&2
-        exit 1
-    }
+    remote_base=$(awk -F '\t' -v ref="refs/heads/$base_ref" '$2 == ref { print }' <<< "$remote_refs")
     if [[ "$remote_base" != "$AI_REVIEW_BASE_SHA"$'\t'"refs/heads/$base_ref" ]]; then
         echo "agent-push: AI_REVIEW_BASE_SHA does not match remote base branch $base_ref" >&2
         exit 1
@@ -89,7 +98,18 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 
 head=$(git rev-parse HEAD)
-AI_REVIEW_BASE_SHA="$AI_REVIEW_BASE_SHA" bash scripts/agent-check-pr
+reused_receipt=false
+if [[ "${LEDGER_AGENT_PUSH_FORCE_VALIDATE:-0}" != "1" && -f "$SCRIPT_DIR/agent-cache-contract" ]]; then
+    source "$SCRIPT_DIR/agent-cache-contract"
+    receipt_cache_root=${LEDGER_AI_CACHE_ROOT:-${HOME:-}/.cache/ledger-ai}
+    if [[ -n "$receipt_cache_root" ]] && check_validation_receipt "$receipt_cache_root" "$root" "$SCRIPT_DIR" "$head" "$AI_REVIEW_BASE_SHA"; then
+        reused_receipt=true
+        echo "==> agent-push: reusing verified agent-check-pr receipt for ${head:0:7} (base ${AI_REVIEW_BASE_SHA:0:7})" >&2
+    fi
+fi
+if [[ "$reused_receipt" != true ]]; then
+    AI_REVIEW_BASE_SHA="$AI_REVIEW_BASE_SHA" bash scripts/agent-check-pr
+fi
 
 if [[ "$(git rev-parse HEAD)" != "$head" ]]; then
     echo "agent-push: HEAD changed during validation" >&2

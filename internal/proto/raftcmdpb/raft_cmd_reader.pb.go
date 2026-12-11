@@ -4791,7 +4791,6 @@ type TechnicalUpdateReader interface {
 	GetIdempotencyEviction() IdempotencyEvictionReader
 	GetClusterConfig() commonpb.ClusterConfigReader
 	GetBackupOrder() BackupOrderReader
-	GetIncrementalBackupOrder() IncrementalBackupOrderReader
 	GetAuditKey() []byte
 	GetDrainMarker() DrainMarkerReader
 	GetDrainRelease() DrainReleaseReader
@@ -4845,14 +4844,6 @@ func (r *technicalUpdateReadonly) GetBackupOrder() BackupOrderReader {
 	return v.BackupOrder.AsReader()
 }
 
-func (r *technicalUpdateReadonly) GetIncrementalBackupOrder() IncrementalBackupOrderReader {
-	v, ok := (*TechnicalUpdate)(r).GetKind().(*TechnicalUpdate_IncrementalBackupOrder)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.IncrementalBackupOrder.AsReader()
-}
-
 func (r *technicalUpdateReadonly) GetAuditKey() []byte {
 	v, ok := (*TechnicalUpdate)(r).GetKind().(*TechnicalUpdate_AuditKey)
 	if !ok || v == nil {
@@ -4881,16 +4872,15 @@ func (r *technicalUpdateReadonly) GetDrainRelease() DrainReleaseReader {
 type TechnicalUpdate_KindReaderCase int32
 
 const (
-	TechnicalUpdate_KindReaderCase_Unset                  TechnicalUpdate_KindReaderCase = 0
-	TechnicalUpdate_KindReaderCase_MirrorSync             TechnicalUpdate_KindReaderCase = 2
-	TechnicalUpdate_KindReaderCase_EventsSink             TechnicalUpdate_KindReaderCase = 3
-	TechnicalUpdate_KindReaderCase_IdempotencyEviction    TechnicalUpdate_KindReaderCase = 4
-	TechnicalUpdate_KindReaderCase_ClusterConfig          TechnicalUpdate_KindReaderCase = 5
-	TechnicalUpdate_KindReaderCase_BackupOrder            TechnicalUpdate_KindReaderCase = 6
-	TechnicalUpdate_KindReaderCase_IncrementalBackupOrder TechnicalUpdate_KindReaderCase = 7
-	TechnicalUpdate_KindReaderCase_AuditKey               TechnicalUpdate_KindReaderCase = 8
-	TechnicalUpdate_KindReaderCase_DrainMarker            TechnicalUpdate_KindReaderCase = 9
-	TechnicalUpdate_KindReaderCase_DrainRelease           TechnicalUpdate_KindReaderCase = 10
+	TechnicalUpdate_KindReaderCase_Unset               TechnicalUpdate_KindReaderCase = 0
+	TechnicalUpdate_KindReaderCase_MirrorSync          TechnicalUpdate_KindReaderCase = 2
+	TechnicalUpdate_KindReaderCase_EventsSink          TechnicalUpdate_KindReaderCase = 3
+	TechnicalUpdate_KindReaderCase_IdempotencyEviction TechnicalUpdate_KindReaderCase = 4
+	TechnicalUpdate_KindReaderCase_ClusterConfig       TechnicalUpdate_KindReaderCase = 5
+	TechnicalUpdate_KindReaderCase_BackupOrder         TechnicalUpdate_KindReaderCase = 6
+	TechnicalUpdate_KindReaderCase_AuditKey            TechnicalUpdate_KindReaderCase = 8
+	TechnicalUpdate_KindReaderCase_DrainMarker         TechnicalUpdate_KindReaderCase = 9
+	TechnicalUpdate_KindReaderCase_DrainRelease        TechnicalUpdate_KindReaderCase = 10
 )
 
 func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {
@@ -4905,8 +4895,6 @@ func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {
 		return TechnicalUpdate_KindReaderCase_ClusterConfig
 	case *TechnicalUpdate_BackupOrder:
 		return TechnicalUpdate_KindReaderCase_BackupOrder
-	case *TechnicalUpdate_IncrementalBackupOrder:
-		return TechnicalUpdate_KindReaderCase_IncrementalBackupOrder
 	case *TechnicalUpdate_AuditKey:
 		return TechnicalUpdate_KindReaderCase_AuditKey
 	case *TechnicalUpdate_DrainMarker:
@@ -5478,6 +5466,17 @@ type BackupJobReader interface {
 	GetLastLogSequence() uint64
 	GetLastAuditSequence() uint64
 	GetLastAppliedIndex() uint64
+	GetPublicationIntent() BackupPublicationIntentReader
+	GetCredentials() BackupCredentialsReader
+	GetTotalFiles() uint64
+	GetSstFiles() uint64
+	GetSstFilesUploaded() uint64
+	GetTotalBytes() int64
+	GetBytesUploaded() int64
+	GetSstBytesUploaded() int64
+	GetSstBytes() int64
+	GetRemoteExecution() bool
+	GetDurationMs() int64
 	Mutate() *BackupJob
 }
 
@@ -5543,6 +5542,58 @@ func (r *backupJobReadonly) GetLastAppliedIndex() uint64 {
 	return (*BackupJob)(r).GetLastAppliedIndex()
 }
 
+func (r *backupJobReadonly) GetPublicationIntent() BackupPublicationIntentReader {
+	v := (*BackupJob)(r).GetPublicationIntent()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *backupJobReadonly) GetCredentials() BackupCredentialsReader {
+	v := (*BackupJob)(r).GetCredentials()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *backupJobReadonly) GetTotalFiles() uint64 {
+	return (*BackupJob)(r).GetTotalFiles()
+}
+
+func (r *backupJobReadonly) GetSstFiles() uint64 {
+	return (*BackupJob)(r).GetSstFiles()
+}
+
+func (r *backupJobReadonly) GetSstFilesUploaded() uint64 {
+	return (*BackupJob)(r).GetSstFilesUploaded()
+}
+
+func (r *backupJobReadonly) GetTotalBytes() int64 {
+	return (*BackupJob)(r).GetTotalBytes()
+}
+
+func (r *backupJobReadonly) GetBytesUploaded() int64 {
+	return (*BackupJob)(r).GetBytesUploaded()
+}
+
+func (r *backupJobReadonly) GetSstBytesUploaded() int64 {
+	return (*BackupJob)(r).GetSstBytesUploaded()
+}
+
+func (r *backupJobReadonly) GetSstBytes() int64 {
+	return (*BackupJob)(r).GetSstBytes()
+}
+
+func (r *backupJobReadonly) GetRemoteExecution() bool {
+	return (*BackupJob)(r).GetRemoteExecution()
+}
+
+func (r *backupJobReadonly) GetDurationMs() int64 {
+	return (*BackupJob)(r).GetDurationMs()
+}
+
 func (r *backupJobReadonly) Mutate() *BackupJob {
 	return (*BackupJob)(r).CloneVT()
 }
@@ -5601,6 +5652,7 @@ type BackupOrderReader interface {
 	GetStart() BackupOrderStartReader
 	GetComplete() BackupOrderCompleteReader
 	GetFail() BackupOrderFailReader
+	GetPublishIntent() BackupPublicationIntentReader
 	WhichOp() BackupOrder_OpReaderCase
 	Mutate() *BackupOrder
 }
@@ -5631,14 +5683,23 @@ func (r *backupOrderReadonly) GetFail() BackupOrderFailReader {
 	return v.Fail.AsReader()
 }
 
+func (r *backupOrderReadonly) GetPublishIntent() BackupPublicationIntentReader {
+	v, ok := (*BackupOrder)(r).GetOp().(*BackupOrder_PublishIntent)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.PublishIntent.AsReader()
+}
+
 // BackupOrder_OpReaderCase identifies a selected oneof arm by its protobuf field number.
 type BackupOrder_OpReaderCase int32
 
 const (
-	BackupOrder_OpReaderCase_Unset    BackupOrder_OpReaderCase = 0
-	BackupOrder_OpReaderCase_Start    BackupOrder_OpReaderCase = 1
-	BackupOrder_OpReaderCase_Complete BackupOrder_OpReaderCase = 2
-	BackupOrder_OpReaderCase_Fail     BackupOrder_OpReaderCase = 3
+	BackupOrder_OpReaderCase_Unset         BackupOrder_OpReaderCase = 0
+	BackupOrder_OpReaderCase_Start         BackupOrder_OpReaderCase = 1
+	BackupOrder_OpReaderCase_Complete      BackupOrder_OpReaderCase = 2
+	BackupOrder_OpReaderCase_Fail          BackupOrder_OpReaderCase = 3
+	BackupOrder_OpReaderCase_PublishIntent BackupOrder_OpReaderCase = 4
 )
 
 func (r *backupOrderReadonly) WhichOp() BackupOrder_OpReaderCase {
@@ -5649,6 +5710,8 @@ func (r *backupOrderReadonly) WhichOp() BackupOrder_OpReaderCase {
 		return BackupOrder_OpReaderCase_Complete
 	case *BackupOrder_Fail:
 		return BackupOrder_OpReaderCase_Fail
+	case *BackupOrder_PublishIntent:
+		return BackupOrder_OpReaderCase_PublishIntent
 	default:
 		return BackupOrder_OpReaderCase_Unset
 	}
@@ -5708,125 +5771,14 @@ func NewBackupOrderListReader(s []*BackupOrder) BackupOrderListReader {
 	return backupOrderListReadonly(s)
 }
 
-// IncrementalBackupOrderReader provides read-only access to IncrementalBackupOrder.
-// Call Mutate() to obtain a mutable clone.
-type IncrementalBackupOrderReader interface {
-	GetStart() BackupOrderStartReader
-	GetComplete() BackupOrderCompleteReader
-	GetFail() BackupOrderFailReader
-	WhichOp() IncrementalBackupOrder_OpReaderCase
-	Mutate() *IncrementalBackupOrder
-}
-
-type incrementalBackupOrderReadonly IncrementalBackupOrder
-
-func (r *incrementalBackupOrderReadonly) GetStart() BackupOrderStartReader {
-	v, ok := (*IncrementalBackupOrder)(r).GetOp().(*IncrementalBackupOrder_Start)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.Start.AsReader()
-}
-
-func (r *incrementalBackupOrderReadonly) GetComplete() BackupOrderCompleteReader {
-	v, ok := (*IncrementalBackupOrder)(r).GetOp().(*IncrementalBackupOrder_Complete)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.Complete.AsReader()
-}
-
-func (r *incrementalBackupOrderReadonly) GetFail() BackupOrderFailReader {
-	v, ok := (*IncrementalBackupOrder)(r).GetOp().(*IncrementalBackupOrder_Fail)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.Fail.AsReader()
-}
-
-// IncrementalBackupOrder_OpReaderCase identifies a selected oneof arm by its protobuf field number.
-type IncrementalBackupOrder_OpReaderCase int32
-
-const (
-	IncrementalBackupOrder_OpReaderCase_Unset    IncrementalBackupOrder_OpReaderCase = 0
-	IncrementalBackupOrder_OpReaderCase_Start    IncrementalBackupOrder_OpReaderCase = 1
-	IncrementalBackupOrder_OpReaderCase_Complete IncrementalBackupOrder_OpReaderCase = 2
-	IncrementalBackupOrder_OpReaderCase_Fail     IncrementalBackupOrder_OpReaderCase = 3
-)
-
-func (r *incrementalBackupOrderReadonly) WhichOp() IncrementalBackupOrder_OpReaderCase {
-	switch (*IncrementalBackupOrder)(r).GetOp().(type) {
-	case *IncrementalBackupOrder_Start:
-		return IncrementalBackupOrder_OpReaderCase_Start
-	case *IncrementalBackupOrder_Complete:
-		return IncrementalBackupOrder_OpReaderCase_Complete
-	case *IncrementalBackupOrder_Fail:
-		return IncrementalBackupOrder_OpReaderCase_Fail
-	default:
-		return IncrementalBackupOrder_OpReaderCase_Unset
-	}
-}
-
-func (r *incrementalBackupOrderReadonly) Mutate() *IncrementalBackupOrder {
-	return (*IncrementalBackupOrder)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this IncrementalBackupOrder.
-func (m *IncrementalBackupOrder) AsReader() IncrementalBackupOrderReader {
-	if m == nil {
-		return nil
-	}
-	return (*incrementalBackupOrderReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this IncrementalBackupOrder.
-func (m *IncrementalBackupOrder) Mutate() *IncrementalBackupOrder {
-	return m.CloneVT()
-}
-
-// IncrementalBackupOrderListReader provides read-only iteration over []*IncrementalBackupOrder.
-type IncrementalBackupOrderListReader interface {
-	Len() int
-	Get(i int) IncrementalBackupOrderReader
-	Range(yield func(int, IncrementalBackupOrderReader) bool)
-}
-
-type incrementalBackupOrderListReadonly []*IncrementalBackupOrder
-
-func (l incrementalBackupOrderListReadonly) Len() int { return len(l) }
-
-func (l incrementalBackupOrderListReadonly) Get(i int) IncrementalBackupOrderReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l incrementalBackupOrderListReadonly) Range(yield func(int, IncrementalBackupOrderReader) bool) {
-	for i, v := range l {
-		var r IncrementalBackupOrderReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewIncrementalBackupOrderListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewIncrementalBackupOrderListReader(s []*IncrementalBackupOrder) IncrementalBackupOrderListReader {
-	return incrementalBackupOrderListReadonly(s)
-}
-
 // BackupOrderStartReader provides read-only access to BackupOrderStart.
 // Call Mutate() to obtain a mutable clone.
 type BackupOrderStartReader interface {
 	GetJobId() uint64
 	GetDestination() BackupDestinationReader
 	GetExecutorNodeId() uint64
+	GetCredentials() BackupCredentialsReader
+	GetRemoteExecution() bool
 	Mutate() *BackupOrderStart
 }
 
@@ -5846,6 +5798,18 @@ func (r *backupOrderStartReadonly) GetDestination() BackupDestinationReader {
 
 func (r *backupOrderStartReadonly) GetExecutorNodeId() uint64 {
 	return (*BackupOrderStart)(r).GetExecutorNodeId()
+}
+
+func (r *backupOrderStartReadonly) GetCredentials() BackupCredentialsReader {
+	v := (*BackupOrderStart)(r).GetCredentials()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *backupOrderStartReadonly) GetRemoteExecution() bool {
+	return (*BackupOrderStart)(r).GetRemoteExecution()
 }
 
 func (r *backupOrderStartReadonly) Mutate() *BackupOrderStart {
@@ -5902,6 +5866,258 @@ func NewBackupOrderStartListReader(s []*BackupOrderStart) BackupOrderStartListRe
 	return backupOrderStartListReadonly(s)
 }
 
+// BackupCredentialsReader provides read-only access to BackupCredentials.
+// Call Mutate() to obtain a mutable clone.
+type BackupCredentialsReader interface {
+	GetS3() S3BackupCredentialsReader
+	GetAzure() AzureBackupCredentialsReader
+	GetSealed() []byte
+	WhichProvider() BackupCredentials_ProviderReaderCase
+	Mutate() *BackupCredentials
+}
+
+type backupCredentialsReadonly BackupCredentials
+
+func (r *backupCredentialsReadonly) GetS3() S3BackupCredentialsReader {
+	v, ok := (*BackupCredentials)(r).GetProvider().(*BackupCredentials_S3)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.S3.AsReader()
+}
+
+func (r *backupCredentialsReadonly) GetAzure() AzureBackupCredentialsReader {
+	v, ok := (*BackupCredentials)(r).GetProvider().(*BackupCredentials_Azure)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.Azure.AsReader()
+}
+
+func (r *backupCredentialsReadonly) GetSealed() []byte {
+	v, ok := (*BackupCredentials)(r).GetProvider().(*BackupCredentials_Sealed)
+	if !ok || v == nil {
+		return bytes.Clone((*BackupCredentials)(nil).GetSealed())
+	}
+	return bytes.Clone(v.Sealed)
+}
+
+// BackupCredentials_ProviderReaderCase identifies a selected oneof arm by its protobuf field number.
+type BackupCredentials_ProviderReaderCase int32
+
+const (
+	BackupCredentials_ProviderReaderCase_Unset  BackupCredentials_ProviderReaderCase = 0
+	BackupCredentials_ProviderReaderCase_S3     BackupCredentials_ProviderReaderCase = 1
+	BackupCredentials_ProviderReaderCase_Azure  BackupCredentials_ProviderReaderCase = 2
+	BackupCredentials_ProviderReaderCase_Sealed BackupCredentials_ProviderReaderCase = 3
+)
+
+func (r *backupCredentialsReadonly) WhichProvider() BackupCredentials_ProviderReaderCase {
+	switch (*BackupCredentials)(r).GetProvider().(type) {
+	case *BackupCredentials_S3:
+		return BackupCredentials_ProviderReaderCase_S3
+	case *BackupCredentials_Azure:
+		return BackupCredentials_ProviderReaderCase_Azure
+	case *BackupCredentials_Sealed:
+		return BackupCredentials_ProviderReaderCase_Sealed
+	default:
+		return BackupCredentials_ProviderReaderCase_Unset
+	}
+}
+
+func (r *backupCredentialsReadonly) Mutate() *BackupCredentials {
+	return (*BackupCredentials)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this BackupCredentials.
+func (m *BackupCredentials) AsReader() BackupCredentialsReader {
+	if m == nil {
+		return nil
+	}
+	return (*backupCredentialsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this BackupCredentials.
+func (m *BackupCredentials) Mutate() *BackupCredentials {
+	return m.CloneVT()
+}
+
+// BackupCredentialsListReader provides read-only iteration over []*BackupCredentials.
+type BackupCredentialsListReader interface {
+	Len() int
+	Get(i int) BackupCredentialsReader
+	Range(yield func(int, BackupCredentialsReader) bool)
+}
+
+type backupCredentialsListReadonly []*BackupCredentials
+
+func (l backupCredentialsListReadonly) Len() int { return len(l) }
+
+func (l backupCredentialsListReadonly) Get(i int) BackupCredentialsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l backupCredentialsListReadonly) Range(yield func(int, BackupCredentialsReader) bool) {
+	for i, v := range l {
+		var r BackupCredentialsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewBackupCredentialsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewBackupCredentialsListReader(s []*BackupCredentials) BackupCredentialsListReader {
+	return backupCredentialsListReadonly(s)
+}
+
+// S3BackupCredentialsReader provides read-only access to S3BackupCredentials.
+// Call Mutate() to obtain a mutable clone.
+type S3BackupCredentialsReader interface {
+	GetAccessKeyId() string
+	GetSecretAccessKey() string
+	Mutate() *S3BackupCredentials
+}
+
+type s3BackupCredentialsReadonly S3BackupCredentials
+
+func (r *s3BackupCredentialsReadonly) GetAccessKeyId() string {
+	return (*S3BackupCredentials)(r).GetAccessKeyId()
+}
+
+func (r *s3BackupCredentialsReadonly) GetSecretAccessKey() string {
+	return (*S3BackupCredentials)(r).GetSecretAccessKey()
+}
+
+func (r *s3BackupCredentialsReadonly) Mutate() *S3BackupCredentials {
+	return (*S3BackupCredentials)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this S3BackupCredentials.
+func (m *S3BackupCredentials) AsReader() S3BackupCredentialsReader {
+	if m == nil {
+		return nil
+	}
+	return (*s3BackupCredentialsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this S3BackupCredentials.
+func (m *S3BackupCredentials) Mutate() *S3BackupCredentials {
+	return m.CloneVT()
+}
+
+// S3BackupCredentialsListReader provides read-only iteration over []*S3BackupCredentials.
+type S3BackupCredentialsListReader interface {
+	Len() int
+	Get(i int) S3BackupCredentialsReader
+	Range(yield func(int, S3BackupCredentialsReader) bool)
+}
+
+type s3BackupCredentialsListReadonly []*S3BackupCredentials
+
+func (l s3BackupCredentialsListReadonly) Len() int { return len(l) }
+
+func (l s3BackupCredentialsListReadonly) Get(i int) S3BackupCredentialsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l s3BackupCredentialsListReadonly) Range(yield func(int, S3BackupCredentialsReader) bool) {
+	for i, v := range l {
+		var r S3BackupCredentialsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewS3BackupCredentialsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewS3BackupCredentialsListReader(s []*S3BackupCredentials) S3BackupCredentialsListReader {
+	return s3BackupCredentialsListReadonly(s)
+}
+
+// AzureBackupCredentialsReader provides read-only access to AzureBackupCredentials.
+// Call Mutate() to obtain a mutable clone.
+type AzureBackupCredentialsReader interface {
+	GetAccountKey() string
+	Mutate() *AzureBackupCredentials
+}
+
+type azureBackupCredentialsReadonly AzureBackupCredentials
+
+func (r *azureBackupCredentialsReadonly) GetAccountKey() string {
+	return (*AzureBackupCredentials)(r).GetAccountKey()
+}
+
+func (r *azureBackupCredentialsReadonly) Mutate() *AzureBackupCredentials {
+	return (*AzureBackupCredentials)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AzureBackupCredentials.
+func (m *AzureBackupCredentials) AsReader() AzureBackupCredentialsReader {
+	if m == nil {
+		return nil
+	}
+	return (*azureBackupCredentialsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AzureBackupCredentials.
+func (m *AzureBackupCredentials) Mutate() *AzureBackupCredentials {
+	return m.CloneVT()
+}
+
+// AzureBackupCredentialsListReader provides read-only iteration over []*AzureBackupCredentials.
+type AzureBackupCredentialsListReader interface {
+	Len() int
+	Get(i int) AzureBackupCredentialsReader
+	Range(yield func(int, AzureBackupCredentialsReader) bool)
+}
+
+type azureBackupCredentialsListReadonly []*AzureBackupCredentials
+
+func (l azureBackupCredentialsListReadonly) Len() int { return len(l) }
+
+func (l azureBackupCredentialsListReadonly) Get(i int) AzureBackupCredentialsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l azureBackupCredentialsListReadonly) Range(yield func(int, AzureBackupCredentialsReader) bool) {
+	for i, v := range l {
+		var r AzureBackupCredentialsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAzureBackupCredentialsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAzureBackupCredentialsListReader(s []*AzureBackupCredentials) AzureBackupCredentialsListReader {
+	return azureBackupCredentialsListReadonly(s)
+}
+
 // BackupOrderCompleteReader provides read-only access to BackupOrderComplete.
 // Call Mutate() to obtain a mutable clone.
 type BackupOrderCompleteReader interface {
@@ -5911,6 +6127,15 @@ type BackupOrderCompleteReader interface {
 	GetLastAppliedIndex() uint64
 	GetFilesUploaded() uint64
 	GetSegmentsUploaded() uint64
+	GetManifestVersion() string
+	GetTotalFiles() uint64
+	GetSstFiles() uint64
+	GetSstFilesUploaded() uint64
+	GetTotalBytes() int64
+	GetBytesUploaded() int64
+	GetSstBytesUploaded() int64
+	GetSstBytes() int64
+	GetDurationMs() int64
 	Mutate() *BackupOrderComplete
 }
 
@@ -5938,6 +6163,42 @@ func (r *backupOrderCompleteReadonly) GetFilesUploaded() uint64 {
 
 func (r *backupOrderCompleteReadonly) GetSegmentsUploaded() uint64 {
 	return (*BackupOrderComplete)(r).GetSegmentsUploaded()
+}
+
+func (r *backupOrderCompleteReadonly) GetManifestVersion() string {
+	return (*BackupOrderComplete)(r).GetManifestVersion()
+}
+
+func (r *backupOrderCompleteReadonly) GetTotalFiles() uint64 {
+	return (*BackupOrderComplete)(r).GetTotalFiles()
+}
+
+func (r *backupOrderCompleteReadonly) GetSstFiles() uint64 {
+	return (*BackupOrderComplete)(r).GetSstFiles()
+}
+
+func (r *backupOrderCompleteReadonly) GetSstFilesUploaded() uint64 {
+	return (*BackupOrderComplete)(r).GetSstFilesUploaded()
+}
+
+func (r *backupOrderCompleteReadonly) GetTotalBytes() int64 {
+	return (*BackupOrderComplete)(r).GetTotalBytes()
+}
+
+func (r *backupOrderCompleteReadonly) GetBytesUploaded() int64 {
+	return (*BackupOrderComplete)(r).GetBytesUploaded()
+}
+
+func (r *backupOrderCompleteReadonly) GetSstBytesUploaded() int64 {
+	return (*BackupOrderComplete)(r).GetSstBytesUploaded()
+}
+
+func (r *backupOrderCompleteReadonly) GetSstBytes() int64 {
+	return (*BackupOrderComplete)(r).GetSstBytes()
+}
+
+func (r *backupOrderCompleteReadonly) GetDurationMs() int64 {
+	return (*BackupOrderComplete)(r).GetDurationMs()
 }
 
 func (r *backupOrderCompleteReadonly) Mutate() *BackupOrderComplete {
@@ -5994,11 +6255,236 @@ func NewBackupOrderCompleteListReader(s []*BackupOrderComplete) BackupOrderCompl
 	return backupOrderCompleteListReadonly(s)
 }
 
+// BackupPublicationIntentReader provides read-only access to BackupPublicationIntent.
+// Call Mutate() to obtain a mutable clone.
+type BackupPublicationIntentReader interface {
+	GetJobId() uint64
+	GetExpectedManifestVersion() string
+	GetStoreIncarnation() string
+	GetFilesUploaded() uint64
+	GetTotalFiles() uint64
+	GetSstFiles() uint64
+	GetSstFilesUploaded() uint64
+	GetTotalBytes() int64
+	GetBytesUploaded() int64
+	GetSstBytesUploaded() int64
+	GetSstBytes() int64
+	GetPreparedManifestKey() string
+	GetPreparedManifestSha256() []byte
+	GetPreparedManifestSize() int64
+	Mutate() *BackupPublicationIntent
+}
+
+type backupPublicationIntentReadonly BackupPublicationIntent
+
+func (r *backupPublicationIntentReadonly) GetJobId() uint64 {
+	return (*BackupPublicationIntent)(r).GetJobId()
+}
+
+func (r *backupPublicationIntentReadonly) GetExpectedManifestVersion() string {
+	return (*BackupPublicationIntent)(r).GetExpectedManifestVersion()
+}
+
+func (r *backupPublicationIntentReadonly) GetStoreIncarnation() string {
+	return (*BackupPublicationIntent)(r).GetStoreIncarnation()
+}
+
+func (r *backupPublicationIntentReadonly) GetFilesUploaded() uint64 {
+	return (*BackupPublicationIntent)(r).GetFilesUploaded()
+}
+
+func (r *backupPublicationIntentReadonly) GetTotalFiles() uint64 {
+	return (*BackupPublicationIntent)(r).GetTotalFiles()
+}
+
+func (r *backupPublicationIntentReadonly) GetSstFiles() uint64 {
+	return (*BackupPublicationIntent)(r).GetSstFiles()
+}
+
+func (r *backupPublicationIntentReadonly) GetSstFilesUploaded() uint64 {
+	return (*BackupPublicationIntent)(r).GetSstFilesUploaded()
+}
+
+func (r *backupPublicationIntentReadonly) GetTotalBytes() int64 {
+	return (*BackupPublicationIntent)(r).GetTotalBytes()
+}
+
+func (r *backupPublicationIntentReadonly) GetBytesUploaded() int64 {
+	return (*BackupPublicationIntent)(r).GetBytesUploaded()
+}
+
+func (r *backupPublicationIntentReadonly) GetSstBytesUploaded() int64 {
+	return (*BackupPublicationIntent)(r).GetSstBytesUploaded()
+}
+
+func (r *backupPublicationIntentReadonly) GetSstBytes() int64 {
+	return (*BackupPublicationIntent)(r).GetSstBytes()
+}
+
+func (r *backupPublicationIntentReadonly) GetPreparedManifestKey() string {
+	return (*BackupPublicationIntent)(r).GetPreparedManifestKey()
+}
+
+func (r *backupPublicationIntentReadonly) GetPreparedManifestSha256() []byte {
+	return bytes.Clone((*BackupPublicationIntent)(r).GetPreparedManifestSha256())
+}
+
+func (r *backupPublicationIntentReadonly) GetPreparedManifestSize() int64 {
+	return (*BackupPublicationIntent)(r).GetPreparedManifestSize()
+}
+
+func (r *backupPublicationIntentReadonly) Mutate() *BackupPublicationIntent {
+	return (*BackupPublicationIntent)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this BackupPublicationIntent.
+func (m *BackupPublicationIntent) AsReader() BackupPublicationIntentReader {
+	if m == nil {
+		return nil
+	}
+	return (*backupPublicationIntentReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this BackupPublicationIntent.
+func (m *BackupPublicationIntent) Mutate() *BackupPublicationIntent {
+	return m.CloneVT()
+}
+
+// BackupPublicationIntentListReader provides read-only iteration over []*BackupPublicationIntent.
+type BackupPublicationIntentListReader interface {
+	Len() int
+	Get(i int) BackupPublicationIntentReader
+	Range(yield func(int, BackupPublicationIntentReader) bool)
+}
+
+type backupPublicationIntentListReadonly []*BackupPublicationIntent
+
+func (l backupPublicationIntentListReadonly) Len() int { return len(l) }
+
+func (l backupPublicationIntentListReadonly) Get(i int) BackupPublicationIntentReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l backupPublicationIntentListReadonly) Range(yield func(int, BackupPublicationIntentReader) bool) {
+	for i, v := range l {
+		var r BackupPublicationIntentReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewBackupPublicationIntentListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewBackupPublicationIntentListReader(s []*BackupPublicationIntent) BackupPublicationIntentListReader {
+	return backupPublicationIntentListReadonly(s)
+}
+
+// BackupPublishedCheckpointReader provides read-only access to BackupPublishedCheckpoint.
+// Call Mutate() to obtain a mutable clone.
+type BackupPublishedCheckpointReader interface {
+	GetManifestVersion() string
+	GetExecutorNodeId() uint64
+	GetStoreIncarnation() string
+	GetPreparedManifestKey() string
+	GetPreparedManifestSha256() []byte
+	GetPreparedManifestSize() int64
+	Mutate() *BackupPublishedCheckpoint
+}
+
+type backupPublishedCheckpointReadonly BackupPublishedCheckpoint
+
+func (r *backupPublishedCheckpointReadonly) GetManifestVersion() string {
+	return (*BackupPublishedCheckpoint)(r).GetManifestVersion()
+}
+
+func (r *backupPublishedCheckpointReadonly) GetExecutorNodeId() uint64 {
+	return (*BackupPublishedCheckpoint)(r).GetExecutorNodeId()
+}
+
+func (r *backupPublishedCheckpointReadonly) GetStoreIncarnation() string {
+	return (*BackupPublishedCheckpoint)(r).GetStoreIncarnation()
+}
+
+func (r *backupPublishedCheckpointReadonly) GetPreparedManifestKey() string {
+	return (*BackupPublishedCheckpoint)(r).GetPreparedManifestKey()
+}
+
+func (r *backupPublishedCheckpointReadonly) GetPreparedManifestSha256() []byte {
+	return bytes.Clone((*BackupPublishedCheckpoint)(r).GetPreparedManifestSha256())
+}
+
+func (r *backupPublishedCheckpointReadonly) GetPreparedManifestSize() int64 {
+	return (*BackupPublishedCheckpoint)(r).GetPreparedManifestSize()
+}
+
+func (r *backupPublishedCheckpointReadonly) Mutate() *BackupPublishedCheckpoint {
+	return (*BackupPublishedCheckpoint)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this BackupPublishedCheckpoint.
+func (m *BackupPublishedCheckpoint) AsReader() BackupPublishedCheckpointReader {
+	if m == nil {
+		return nil
+	}
+	return (*backupPublishedCheckpointReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this BackupPublishedCheckpoint.
+func (m *BackupPublishedCheckpoint) Mutate() *BackupPublishedCheckpoint {
+	return m.CloneVT()
+}
+
+// BackupPublishedCheckpointListReader provides read-only iteration over []*BackupPublishedCheckpoint.
+type BackupPublishedCheckpointListReader interface {
+	Len() int
+	Get(i int) BackupPublishedCheckpointReader
+	Range(yield func(int, BackupPublishedCheckpointReader) bool)
+}
+
+type backupPublishedCheckpointListReadonly []*BackupPublishedCheckpoint
+
+func (l backupPublishedCheckpointListReadonly) Len() int { return len(l) }
+
+func (l backupPublishedCheckpointListReadonly) Get(i int) BackupPublishedCheckpointReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l backupPublishedCheckpointListReadonly) Range(yield func(int, BackupPublishedCheckpointReader) bool) {
+	for i, v := range l {
+		var r BackupPublishedCheckpointReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewBackupPublishedCheckpointListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewBackupPublishedCheckpointListReader(s []*BackupPublishedCheckpoint) BackupPublishedCheckpointListReader {
+	return backupPublishedCheckpointListReadonly(s)
+}
+
 // BackupOrderFailReader provides read-only access to BackupOrderFail.
 // Call Mutate() to obtain a mutable clone.
 type BackupOrderFailReader interface {
 	GetJobId() uint64
 	GetMessage() string
+	GetFencedManifestVersion() string
 	Mutate() *BackupOrderFail
 }
 
@@ -6010,6 +6496,10 @@ func (r *backupOrderFailReadonly) GetJobId() uint64 {
 
 func (r *backupOrderFailReadonly) GetMessage() string {
 	return (*BackupOrderFail)(r).GetMessage()
+}
+
+func (r *backupOrderFailReadonly) GetFencedManifestVersion() string {
+	return (*BackupOrderFail)(r).GetFencedManifestVersion()
 }
 
 func (r *backupOrderFailReadonly) Mutate() *BackupOrderFail {

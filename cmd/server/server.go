@@ -190,6 +190,7 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 
 	// Shared secret for inter-node authentication
 	runCmd.Flags().String("cluster-secret", "", "Shared secret for inter-node gRPC authentication. Requires TLS (--tls-mode != disabled) — the secret would otherwise be sent in plaintext.")
+	runCmd.Flags().String("backup-credentials-key", "", "64-character hex key for encrypting backup provider credentials in Raft and checkpoints; set identically on every node")
 
 	// Ed25519 authentication keys
 	runCmd.Flags().String("auth-ed25519-keys", "", "Path to JSON file with Ed25519 public keys and scopes for authentication")
@@ -211,6 +212,7 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 	// Cluster policy (replicated via Raft; see EN-1827)
 	runCmd.Flags().Uint64("cluster-policy-revision", 1, "Desired revision of the replicated cluster policy (must be greater than zero)")
 	runCmd.Flags().Uint64("query-checkpoint-limit", 10, "Maximum number of live query checkpoints, carried in the replicated cluster policy (must be greater than zero)")
+	runCmd.Flags().Uint64("backup-history-limit", 100, "Maximum number of terminal backup jobs retained, carried in the replicated cluster policy (must be greater than zero)")
 	runCmd.Flags().Uint64("metadata-max-entries", domain.DefaultMetadataMaxEntriesPerEntity, "Maximum metadata entries one command may carry for a single entity, carried in the replicated cluster policy (must be greater than zero)")
 	runCmd.Flags().Uint64("metadata-max-key-bytes", domain.DefaultMetadataMaxKeyBytes, "Maximum metadata key size in bytes, carried in the replicated cluster policy (must be greater than zero)")
 	runCmd.Flags().Uint64("metadata-max-value-bytes", domain.DefaultMetadataMaxValueBytes, "Maximum metadata value size in bytes, carried in the replicated cluster policy (must be greater than zero)")
@@ -648,6 +650,7 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 
 	// Cluster secret for inter-node authentication
 	cfg.ClusterSecret = getString("cluster-secret", "")
+	cfg.BackupCredentialsKey = getString("backup-credentials-key", "")
 
 	// Authentication configuration
 	ed25519KeysFile := getString("auth-ed25519-keys", "")
@@ -669,6 +672,7 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 	cfg.IdempotencyEvictionInterval = getDuration("idempotency-eviction-interval", 60*time.Second)
 	cfg.ClusterPolicyRevision = getUint64("cluster-policy-revision", 1)
 	cfg.QueryCheckpointLimit = getUint64("query-checkpoint-limit", 10)
+	cfg.BackupHistoryLimit = getUint64("backup-history-limit", 100)
 	cfg.MetadataMaxEntriesPerEntity = getUint64("metadata-max-entries", domain.DefaultMetadataMaxEntriesPerEntity)
 	cfg.MetadataMaxKeyBytes = getUint64("metadata-max-key-bytes", domain.DefaultMetadataMaxKeyBytes)
 	cfg.MetadataMaxValueBytes = getUint64("metadata-max-value-bytes", domain.DefaultMetadataMaxValueBytes)

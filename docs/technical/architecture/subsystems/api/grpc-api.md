@@ -166,6 +166,13 @@ service BucketService {
 }
 ```
 
+`ClusterService.GetDataVolumeBreakdown` is a separate, authenticated node-local
+scan of allocated blocks under the data directory. It deduplicates hard links
+and reports incomplete scans explicitly. Its `data_volume` sample is the same
+filesystem-level measurement exposed by `GetDiskUsage`, so callers must not
+expect exact equality with the scanned file total. See the
+[CLI contract](../../../../ops/cli.md#cluster-data-volume-breakdown).
+
 `ClusterService.GetDiskUsage` is a node-local diagnostic RPC: it is not
 forwarded to the leader. Its WAL and data `VolumeUsage` messages contain the
 last known bytes plus collection state:

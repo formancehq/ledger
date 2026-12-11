@@ -330,6 +330,7 @@ collection is bounded by design:
 | `events list` | Raft-state cluster-wide sink config; cardinality bounded by deployment topology. |
 | `queries list` | Raft-state per-ledger prepared queries; cardinality bounded by ledger config. |
 | `querycheckpoint list` | Replicated state; cardinality bounded by retention policy. |
+| `backup list` | Terminal backup jobs retained by cluster policy (100 by default). |
 
 These commands still honor `--json` / `--yaml`.
 
@@ -2302,7 +2303,7 @@ ledgerctl s cp
 
 #### store backup
 
-Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader because SST file numbering is node-local.
+Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.
 
 Both `store backup` and `store incremental-backup` accept static S3 credentials
 through `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, the existing environment
@@ -2332,14 +2333,20 @@ ledgerctl store backup [flags]
 | `--azure-account-key` | | Azure storage account key (omit to use `DefaultAzureCredential`) |
 | `--azure-container` | | Azure Blob Storage container name (required when `driver=azure`) |
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
-| `--timeout` | `1000s` | Request timeout |
+| `--timeout` | `100s` | CLI wait timeout for Start or `--sync` polling |
+| `--sync` | `false` | Poll backup status until completion |
 
 **Behavior:**
-- Creates a fresh Pebble checkpoint on the leader node
+- Creates a fresh Pebble checkpoint on the selected backup executor
 - Flushes Pebble memtables and includes every checkpoint file, including Pebble WAL files if present
 - Reuses content-addressed objects already present and uploads missing files
-- Publishes the new manifest, then prunes objects no longer referenced
-- Response includes `lastLogSequence`, `lastAuditSequence`, `lastAppliedIndex`
+- Publishes the new manifest. S3 and Azure keep objects that the new manifest
+  no longer references
+- By default, returns the backup ID (the Raft Start applied index) as soon as
+  Start is committed. The backup continues if the CLI disconnects.
+- `--sync` polls status and returns the completed backup result, including
+  `lastLogSequence`, `lastAuditSequence`, and `lastAppliedIndex`. The timeout
+  bounds CLI waiting, not the server-side backup lifetime.
 
 **Example:**
 
@@ -2368,7 +2375,8 @@ for new automation.
 ledgerctl store incremental-backup --driver s3 --s3-bucket my-bucket
 ```
 
-For periodic backups, schedule `ledgerctl store backup` at the desired
+For periodic backups that must observe completion, schedule
+`ledgerctl store backup --sync` at the desired
 frequency. Each run publishes a complete checkpoint and reuses unchanged
 content-addressed objects.
 
@@ -2984,6 +2992,50 @@ ledgerctl cluster du --json
 **Output section:**
 - **Volumes**: WAL and data filesystem capacity plus collection validity and
   freshness. Bytes shown on an invalid row are only the last successful values.
+
+#### cluster data-volume-breakdown
+
+Scan the connected member's data directory for allocated blocks by component.
+Use `cluster disk-usage` for filesystem capacity and the WAL volume; this command
+adds a file-level explanation of the data volume only.
+
+```bash
+ledgerctl cluster data-volume-breakdown [--json] [--timeout 10s]
+```
+
+The authenticated management RPC requires cluster-read scope and is not
+forwarded. Connect to each member separately in a multi-member cluster. Human
+output names the responding member and data directory. JSON contains `nodeId`,
+`dataDir`, `categories` with `allocatedBytes`, `scannedAllocatedBytes`,
+`sharedInodes`, `complete`, `errors`, `readIndexOutsideDataDir`, and the separately sampled `dataVolume`.
+An older server returns `Unimplemented`.
+
+The scan uses each file's allocated block count (`st_blocks * 512`) and counts
+hard-linked inodes once. It attributes shared hard links to the live primary or
+secondary store first, then retained checkpoints, then temporary paths. Primary
+SST (`.sst`), Pebble WAL (`.log`), and remaining live files are separate.
+`read-indexes/` and `usage/` are secondary stores; `checkpoints/` and
+`query-checkpoints/` are retained snapshots. `tmp/`, `incoming-checkpoint/`,
+`restore-staging/`, and live restore staging/discard paths are temporary.
+Unknown paths appear as `other`. A read index configured outside the data
+directory is outside this report and sets `readIndexOutsideDataDir`.
+
+`scannedAllocatedBytes` is the sum of those categories. `dataVolume.usedBytes`
+comes from the existing filesystem sample and can differ because of filesystem
+metadata, open deleted files, snapshots, and shared copy-on-write extents.
+The scan is not an atomic snapshot. If a file disappears, cannot be inspected, or
+the entry budget is exhausted, `complete` is false and `errors` explains the gap;
+partial category values are diagnostic only. Check `dataVolume.valid` and
+`sampleAgeMs` before using its filesystem values.
+A request deadline can instead end the RPC with `DeadlineExceeded`, in which
+case the CLI receives no partial report.
+Only one breakdown scan runs at a time per member. A scan stops after 100,000
+metadata inspection attempts, including failed lookups and repeated visits,
+and returns `complete: false`. Each known top-level component gets an initial share of the scan budget before remaining capacity is spent
+across the data directory. A component larger than the budget can still be
+partial; at most 20 scan errors plus an
+omission marker are returned. Requests waiting for the scanner honor their
+deadline.
 
 #### cluster maintenance
 
@@ -4099,6 +4151,7 @@ The cluster policy is a Raft-replicated record of settings that must apply ident
 |------|------|---------|-------------|
 | `--cluster-policy-revision` | uint64 | `1` | Desired revision of all flag-derived cluster settings. After unified-config activation, bump it for changes to cache rotation, Bloom settings, or the hash algorithm as well as the policy limits. Must be greater than zero. |
 | `--query-checkpoint-limit` | uint64 | `10` | Maximum number of live query checkpoints, carried in the cluster policy. Must be greater than zero. |
+| `--backup-history-limit` | uint64 | `100` | Maximum number of terminal backup jobs retained across destinations, carried in the cluster policy. Must be greater than zero. |
 | `--metadata-max-entries` | uint64 | `128` | Maximum metadata entries one command may carry for a single entity (transaction, account or ledger). Must be greater than zero. |
 | `--metadata-max-key-bytes` | uint64 | `256` | Maximum metadata key size in bytes. Must be greater than zero and not exceed `--metadata-max-entity-bytes`. |
 | `--metadata-max-value-bytes` | uint64 | `16384` | Maximum metadata value size in bytes. Must be greater than zero and not exceed `--metadata-max-entity-bytes`. |
@@ -4684,6 +4737,14 @@ the value configured on the existing cluster nodes
 ```
 
 ---
+
+### Server Backup Credentials Key Flag
+
+`--backup-credentials-key` is separate from the Raft cluster secret. It accepts
+a 32-byte AES-256-GCM key encoded as 64 hex characters. Configure the same
+value on every node for backups that use explicit credentials. The operator generates a dedicated Kubernetes Secret and supplies
+the flag through `BACKUP_CREDENTIALS_KEY`. Key rotation is not supported in
+this version; preserve the key across node restarts and operator upgrades.
 
 ### Server Cluster Secret Flag
 
@@ -5407,6 +5468,37 @@ ledgerctl upgrade --channel stable
 ledgerctl upgrade --force
 ```
 
+### backup list
+
+List terminal backup jobs in the cluster's retained history, newest first:
+
+```bash
+ledgerctl backup list
+ledgerctl backup list --limit 20 --json
+```
+
+`--limit 0` (the default) returns all retained entries; a larger limit is
+capped by the committed backup history limit. The table shows the job ID,
+backup kind, status, destination bucket, executor node, reused/total SST
+count, and bytes uploaded by that job. `--json` and `--yaml`
+include all recorded counters, applied indexes, and failure messages.
+History is cluster-local and does
+not enumerate restorable object-store backups; see
+[backup retention](backup-restore.md#long-term-retention).
+
+### backup status
+
+Read an active or retained backup by the ID returned by `store backup`:
+
+```bash
+ledgerctl backup status <backup-id>
+ledgerctl backup status <backup-id> --json
+```
+
+The status is `running`, `publishing`, `complete`, or `failed`. Counts and
+bytes are final on completion; intermediate upload progress is not reported.
+Terminal jobs disappear after the configured history limit prunes them.
+
 ### query-checkpoint
 
 Manage query checkpoints — coordinated snapshots of both the main store and the read index for point-in-time queries.
@@ -5629,5 +5721,5 @@ Follow the complete [migration procedure](clickhouse-account-metadata.md),
 including preflights, backup, source preservation, import and verification.
 
 Checkpoint restoration includes operational policy directly from Pebble. Both
-`ledgerctl store bootstrap` and server restore reject legacy manifests with a
-separate policy override; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).
+`ledgerctl store bootstrap` and server restore require backup manifests with
+`formatVersion: 1`; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).

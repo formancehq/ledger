@@ -63,6 +63,9 @@ Restart and snapshot self-address refreshes cannot add support IDs: they retain
 only the intersection of the persisted same-incarnation evidence and the local
 binary's supported IDs. The activation worker first commits any missing leader
 self evidence through RefreshMembership, including in a single-member cluster.
+A background self refresh has a bounded attempt. If quorum is unavailable,
+it releases the membership change lock so an operator can force-remove the
+unreachable voters; the worker retries on its next reconciliation tick.
 A failed or merely proposed refresh cannot make an activation ready. Address
 refresh still writes routing before publishing its cache; a failed write leaves
 the old cache unchanged. Snapshot refresh intersects the newly installed rows,
@@ -112,6 +115,20 @@ readiness barrier before admission: inherited activation is either applied or
 absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
+
+Backup affinity, SST inventory, and sealed credentials are part of the RC.7
+backup protocol from the first Start on fresh cluster storage. They do not use
+capability activation because RC.6 and RC.7 voters cannot coexist across the
+approved storage break. A remote Start sets `remote_execution=true`, authorizing
+only the named follower to prepare the checkpoint after durable local apply.
+The credential key is node-local configuration, not an FSM input: apply stores
+opaque ciphertext identically on every node, and the assigned executor decrypts
+outside apply. `PublishIntent`, versioned `Complete`, and fenced `Fail` are
+explicit persisted order variants; replay dispatches from those variants and
+their fields, never from the current policy or node-local state. The new state
+lives in `ZoneClusterTransient` and is removed by cross-cluster restore.
+Terminal history clears the credential envelope. Rollback to a binary without
+this protocol is unsupported after new orders commit.
 
 `StrictAccountTypes` marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For
@@ -359,6 +376,13 @@ also serves non-FSM reads. For example, the exact aggregate totals change
 stored-asset inventory also reads through `plan.Builder.AggregateVolumes`. No
 order, proposal, or apply rule changes.
 
+The `Node.Propose` enqueue deadline is also a local admission boundary. Starting
+its 10 ms budget after the store-backed policy check prevents that check from
+consuming the queue budget; caller cancellation is checked after the policy
+check returns, while a full proposal queue still times out locally.
+Neither path changes proposal bytes or how an accepted entry applies on old or
+new voters. No capability or persisted-state migration is needed.
+
 The gosec annotations in order processing, plan coverage, and node read-index
 tracing preserve the existing conversions. The restore marker keeps the same
 bytes and atomic rename, with owner-only permissions for newly created files.
@@ -452,6 +476,7 @@ For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 
 The leader activates it only after every current member advertises support;
 marked reverts wait for that activation. Follow the
 [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+The backup format break requires the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-backup-cutover).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old leader cannot be made safe by upgrading only the other nodes
 when a stopped boundary is required. Restart, snapshot
