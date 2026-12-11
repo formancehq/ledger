@@ -4,17 +4,17 @@
 package eventspb
 
 import (
-	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 )
 
 // EventReader provides read-only access to Event.
 // Call Mutate() to obtain a mutable clone.
 type EventReader interface {
-	GetType() commonpb.EventType
+	GetType() ledgerpb.EventType
 	GetLedger() string
-	GetDate() commonpb.TimestampReader
+	GetDate() ledgerpb.TimestampReader
 	GetLogSequence() uint64
-	GetLog() commonpb.LogReader
+	GetLog() ledgerpb.LogReader
 	GetApp() string
 	GetVersion() string
 	Mutate() *Event
@@ -22,7 +22,7 @@ type EventReader interface {
 
 type eventReadonly Event
 
-func (r *eventReadonly) GetType() commonpb.EventType {
+func (r *eventReadonly) GetType() ledgerpb.EventType {
 	return (*Event)(r).GetType()
 }
 
@@ -30,7 +30,7 @@ func (r *eventReadonly) GetLedger() string {
 	return (*Event)(r).GetLedger()
 }
 
-func (r *eventReadonly) GetDate() commonpb.TimestampReader {
+func (r *eventReadonly) GetDate() ledgerpb.TimestampReader {
 	v := (*Event)(r).GetDate()
 	if v == nil {
 		return nil
@@ -42,7 +42,7 @@ func (r *eventReadonly) GetLogSequence() uint64 {
 	return (*Event)(r).GetLogSequence()
 }
 
-func (r *eventReadonly) GetLog() commonpb.LogReader {
+func (r *eventReadonly) GetLog() ledgerpb.LogReader {
 	v := (*Event)(r).GetLog()
 	if v == nil {
 		return nil

@@ -7,6 +7,7 @@ package commonpb
 import (
 	binary "encoding/binary"
 	fmt "fmt"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	protohelpers "github.com/planetscale/vtprotobuf/protohelpers"
 	proto "google.golang.org/protobuf/proto"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -50,14 +51,14 @@ func (m *TransactionState) CloneVT() *TransactionState {
 	r.RevertsTransaction = m.RevertsTransaction
 	r.UpdatedAt = m.UpdatedAt.CloneVT()
 	if rhs := m.Metadata; rhs != nil {
-		tmpContainer := make(map[string]*MetadataValue, len(rhs))
+		tmpContainer := make(map[string]*ledgerpb.MetadataValue, len(rhs))
 		for k, v := range rhs {
 			tmpContainer[k] = v.CloneVT()
 		}
 		r.Metadata = tmpContainer
 	}
 	if rhs := m.Postings; rhs != nil {
-		tmpContainer := make([]*Posting, len(rhs))
+		tmpContainer := make([]*ledgerpb.Posting, len(rhs))
 		for k, v := range rhs {
 			tmpContainer[k] = v.CloneVT()
 		}
@@ -215,10 +216,10 @@ func (this *TransactionState) EqualVT(that *TransactionState) bool {
 		}
 		if p, q := vx, vy; p != q {
 			if p == nil {
-				p = &MetadataValue{}
+				p = &ledgerpb.MetadataValue{}
 			}
 			if q == nil {
-				q = &MetadataValue{}
+				q = &ledgerpb.MetadataValue{}
 			}
 			if !p.EqualVT(q) {
 				return false
@@ -235,10 +236,10 @@ func (this *TransactionState) EqualVT(that *TransactionState) bool {
 		vy := that.Postings[i]
 		if p, q := vx, vy; p != q {
 			if p == nil {
-				p = &Posting{}
+				p = &ledgerpb.Posting{}
 			}
 			if q == nil {
-				q = &Posting{}
+				q = &ledgerpb.Posting{}
 			}
 			if !p.EqualVT(q) {
 				return false
@@ -1017,7 +1018,7 @@ func (m *PersistedClusterState) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Config == nil {
-				m.Config = &ClusterConfig{}
+				m.Config = &ledgerpb.ClusterConfig{}
 			}
 			if err := m.Config.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -1134,10 +1135,10 @@ func (m *TransactionState) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Metadata == nil {
-				m.Metadata = make(map[string]*MetadataValue)
+				m.Metadata = make(map[string]*ledgerpb.MetadataValue)
 			}
 			var mapkey string
-			var mapvalue *MetadataValue
+			var mapvalue *ledgerpb.MetadataValue
 			for iNdEx < postIndex {
 				entryPreIndex := iNdEx
 				var wire uint64
@@ -1211,7 +1212,7 @@ func (m *TransactionState) UnmarshalVT(dAtA []byte) error {
 					if postmsgIndex > l {
 						return io.ErrUnexpectedEOF
 					}
-					mapvalue = &MetadataValue{}
+					mapvalue = &ledgerpb.MetadataValue{}
 					if err := mapvalue.UnmarshalVT(dAtA[iNdEx:postmsgIndex]); err != nil {
 						return err
 					}
@@ -1263,7 +1264,7 @@ func (m *TransactionState) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Timestamp == nil {
-				m.Timestamp = &Timestamp{}
+				m.Timestamp = &ledgerpb.Timestamp{}
 			}
 			if err := m.Timestamp.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -1298,7 +1299,7 @@ func (m *TransactionState) UnmarshalVT(dAtA []byte) error {
 			if postIndex > l {
 				return io.ErrUnexpectedEOF
 			}
-			m.Postings = append(m.Postings, &Posting{})
+			m.Postings = append(m.Postings, &ledgerpb.Posting{})
 			if err := m.Postings[len(m.Postings)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
@@ -1333,7 +1334,7 @@ func (m *TransactionState) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.RevertedAt == nil {
-				m.RevertedAt = &Timestamp{}
+				m.RevertedAt = &ledgerpb.Timestamp{}
 			}
 			if err := m.RevertedAt.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -1379,7 +1380,7 @@ func (m *TransactionState) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.UpdatedAt == nil {
-				m.UpdatedAt = &Timestamp{}
+				m.UpdatedAt = &ledgerpb.Timestamp{}
 			}
 			if err := m.UpdatedAt.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
@@ -1655,7 +1656,7 @@ func (m *IdempotencyFailure) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Details == nil {
-				m.Details = &FailureDetails{}
+				m.Details = &ledgerpb.FailureDetails{}
 			}
 			if err := m.Details.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err

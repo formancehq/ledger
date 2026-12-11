@@ -566,7 +566,7 @@ generate-proto:
     rm -f internal/proto/rafttransportpb/*.pb.go internal/proto/commonpb/*.pb.go internal/proto/servicepb/*.pb.go internal/proto/raftcmdpb/*.pb.go internal/proto/snapshotpb/*.pb.go internal/proto/clusterpb/*.pb.go internal/proto/clusterbootstrappb/*.pb.go internal/proto/auditpb/*.pb.go internal/proto/signaturepb/*.pb.go internal/proto/eventspb/*.pb.go internal/proto/restorepb/*.pb.go internal/proto/proposalpb/*.pb.go || true
     mkdir -p build internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb internal/proto/proposalpb
     pids=()
-    for plugin in protoc-gen-dethash protoc-gen-reader protoc-gen-skippable protoc-gen-queryfilter-validity protoc-gen-ledger-log-category protoc-gen-ledger-json protoc-gen-rpcauth; do
+    for plugin in protoc-gen-dethash protoc-gen-reader; do
         (cd "tools/$plugin" && go build -o "../../build/$plugin" .) &
         pids+=($!)
     done
@@ -577,7 +577,14 @@ generate-proto:
     if (( build_status != 0 )); then
         exit "$build_status"
     fi
-    protoc --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
+    # Resolve public imports directly to their shared Go descriptor owner.
+    public_imports=()
+    for proto in common signature audit bucket cluster restore; do
+        for plugin in go go-grpc go-vtproto dethash reader; do
+            public_imports+=("--${plugin}_opt=M${proto}.proto=github.com/formancehq/ledger/pkg/proto/v3/ledgerpb;ledgerpb")
+        done
+    done
+    protoc "${public_imports[@]}" --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
         --go-grpc_out=. \
         --go-grpc_opt=module=github.com/formancehq/ledger/v3 \
         --go-vtproto_out=. \
@@ -592,7 +599,7 @@ generate-proto:
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.TechnicalUpdate \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.EventsSinkUpdate \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/raftcmdpb.MirrorSyncUpdate \
-        --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/auditpb.AuditEntry \
+        --go-vtproto_opt=pool=github.com/formancehq/ledger/pkg/proto/v3/ledgerpb.AuditEntry \
         --go-vtproto_opt=pool=github.com/formancehq/ledger/v3/internal/proto/proposalpb.AppliedProposal \
         --plugin=protoc-gen-dethash=build/protoc-gen-dethash \
         --dethash_out=. \
@@ -600,44 +607,15 @@ generate-proto:
         --plugin=protoc-gen-reader=build/protoc-gen-reader \
         --reader_out=. \
         --reader_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-skippable=build/protoc-gen-skippable \
-        --skippable_out=. \
-        --skippable_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-queryfilter-validity=build/protoc-gen-queryfilter-validity \
-        --queryfilter-validity_out=. \
-        --queryfilter-validity_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-ledger-log-category=build/protoc-gen-ledger-log-category \
-        --ledger-log-category_out=. \
-        --ledger-log-category_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-ledger-json=build/protoc-gen-ledger-json \
-        --ledger-json_out=. \
-        --ledger-json_opt=module=github.com/formancehq/ledger/v3 \
-        --plugin=protoc-gen-rpcauth=build/protoc-gen-rpcauth \
-        --rpcauth_out=. \
-        --rpcauth_opt=module=github.com/formancehq/ledger/v3 \
         -I misc/proto \
         misc/proto/raft_transport.proto \
-        misc/proto/common.proto \
         misc/proto/internal_state.proto \
-        misc/proto/cluster.proto \
         misc/proto/cluster_bootstrap.proto \
-        misc/proto/bucket.proto \
         misc/proto/raft_cmd.proto \
         misc/proto/snapshot.proto \
-        misc/proto/audit.proto \
-        misc/proto/signature.proto \
         misc/proto/events.proto \
-        misc/proto/restore.proto \
         misc/proto/proposal.proto
     go run ./scripts/fix-vtproto-capability-length.go -- internal/proto/raftcmdpb/raft_cmd_vtproto.pb.go
-    # Public contract descriptors are generated in pkg/proto/v3. The backend
-    # only retains private state generated here; remove duplicate public
-    # descriptors emitted as protoc dependencies above.
-    for dir in commonpb servicepb clusterpb auditpb signaturepb restorepb; do \
-        find "internal/proto/$dir" -maxdepth 1 -type f \( -name '*.pb.go' -o -name '*_gen.go' \) ! -name 'internal_state*' -delete; \
-    done
-    sed -i.bak '/file_common_proto_init()/d' internal/proto/commonpb/internal_state.pb.go
-    rm -f internal/proto/commonpb/internal_state.pb.go.bak
 
 # Generate the public protobuf projection from the canonical server schemas.
 generate-public-proto:
