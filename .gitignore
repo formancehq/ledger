@@ -26,6 +26,8 @@ go.work
 
 # Data directories
 *.db
+/.codegraph/
+/.codegraph-wsl/
 
 # Environment files
 .env
