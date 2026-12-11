@@ -2283,6 +2283,10 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 // requests. Cron syntax failures remain audited FSM outcomes; generated input
 // validation checks only the schedule's viability here.
 func (*Admission) validateOrder(order *raftcmdpb.Order) error {
+	if key := order.GetSystemScoped().GetRegisterSigningKey(); key != nil && !signing.Supported(key.GetAlgorithm()) {
+		return &domain.BusinessError{Err: ErrSigningAlgorithmUnsupported}
+	}
+
 	if err := order.ValidateInput(); err != nil {
 		return &domain.BusinessError{Err: err}
 	}

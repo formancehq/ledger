@@ -9314,23 +9314,28 @@ var File_bucket_proto protoreflect.FileDescriptor
 
 const file_bucket_proto_rawDesc = "" +
 	"\n" +
-	"\fbucket.proto\x12\x06ledger\x1a\fcommon.proto\x1a\vaudit.proto\x1a\x0fsignature.proto\x1a google/protobuf/descriptor.proto\"\x93\x01\n" +
-	"\x11GetAccountRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\x12#\n" +
+	"\fbucket.proto\x12\x06ledger\x1a\fcommon.proto\x1a\vaudit.proto\x1a\x0fsignature.proto\x1a google/protobuf/descriptor.proto\"\x80\x02\n" +
+	"\x11GetAccountRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12N\n" +
+	"\aaddress\x18\x02 \x01(\tB4\xda\xd6\"0\n" +
+	"\x15account address empty\x12\x15ACCOUNT_ADDRESS_EMPTY \x01R\aaddress\x12#\n" +
 	"\rcheckpoint_id\x18\x03 \x01(\x06R\fcheckpointId\x12'\n" +
-	"\x0fcollapse_colors\x18\x04 \x01(\bR\x0ecollapseColors\"{\n" +
-	"\x15GetTransactionRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12%\n" +
+	"\x0fcollapse_colors\x18\x04 \x01(\bR\x0ecollapseColors\"\xb2\x01\n" +
+	"\x15GetTransactionRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12%\n" +
 	"\x0etransaction_id\x18\x02 \x01(\x06R\rtransactionId\x12#\n" +
 	"\rcheckpoint_id\x18\x03 \x01(\x06R\fcheckpointId\"U\n" +
 	"\x16GetTransactionResponse\x125\n" +
-	"\vtransaction\x18\x01 \x01(\v2\x13.common.TransactionR\vtransaction:\x04\xe8\xd5\"\x01\"`\n" +
-	"\x17ListTransactionsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12-\n" +
-	"\aoptions\x18\x02 \x01(\v2\x13.common.ListOptionsR\aoptions\"\\\n" +
-	"\x13ListAccountsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12-\n" +
+	"\vtransaction\x18\x01 \x01(\v2\x13.common.TransactionR\vtransaction:\x04\xe8\xd5\"\x01\"\x97\x01\n" +
+	"\x17ListTransactionsRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12-\n" +
+	"\aoptions\x18\x02 \x01(\v2\x13.common.ListOptionsR\aoptions\"\x93\x01\n" +
+	"\x13ListAccountsRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12-\n" +
 	"\aoptions\x18\x02 \x01(\v2\x13.common.ListOptionsR\aoptions\"\xfb\x04\n" +
 	"\x13CreateLedgerRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12J\n" +
@@ -9350,9 +9355,10 @@ const file_bucket_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"\x16\n" +
 	"\x14DeleteLedgerResponse\"C\n" +
 	"\x12ListLedgersRequest\x12-\n" +
-	"\aoptions\x18\x01 \x01(\v2\x13.common.ListOptionsR\aoptions\"S\n" +
-	"\x10GetLedgerRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12'\n" +
+	"\aoptions\x18\x01 \x01(\v2\x13.common.ListOptionsR\aoptions\"\x8a\x01\n" +
+	"\x10GetLedgerRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12'\n" +
 	"\x04read\x18\x02 \x01(\v2\x13.common.ReadOptionsR\x04read\"\xd3\x02\n" +
 	"\fApplyRequest\x120\n" +
 	"\bunsigned\x18\x01 \x01(\v2\x12.ledger.ApplyBatchH\x00R\bunsigned\x125\n" +
@@ -9479,25 +9485,32 @@ const file_bucket_proto_rawDesc = "" +
 	"\acontent\x18\x02 \x01(\tR\acontent\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x16\n" +
 	"\x06ledger\x18\x04 \x01(\tR\x06ledger\x12 \n" +
-	"\vdescription\x18\x05 \x01(\tR\vdescription\"\x84\x01\n" +
-	"\x13GetNumscriptRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
-	"\x06ledger\x18\x03 \x01(\tR\x06ledger\x12'\n" +
-	"\x04read\x18\x04 \x01(\v2\x13.common.ReadOptionsR\x04read\"^\n" +
-	"\x15ListNumscriptsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12-\n" +
-	"\aoptions\x18\x02 \x01(\v2\x13.common.ListOptionsR\aoptions\"s\n" +
-	"\x1cListNumscriptVersionsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12'\n" +
+	"\vdescription\x18\x05 \x01(\tR\vdescription\"\xf8\x01\n" +
+	"\x13GetNumscriptRequest\x12O\n" +
+	"\x04name\x18\x01 \x01(\tB;\xda\xd6\"7\n" +
+	"\x1anumscript name is required\x12\x17NUMSCRIPT_NAME_REQUIRED \x01R\x04name\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12M\n" +
+	"\x06ledger\x18\x03 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12'\n" +
+	"\x04read\x18\x04 \x01(\v2\x13.common.ReadOptionsR\x04read\"\x95\x01\n" +
+	"\x15ListNumscriptsRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12-\n" +
+	"\aoptions\x18\x02 \x01(\v2\x13.common.ListOptionsR\aoptions\"\xe7\x01\n" +
+	"\x1cListNumscriptVersionsRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12O\n" +
+	"\x04name\x18\x02 \x01(\tB;\xda\xd6\"7\n" +
+	"\x1anumscript name is required\x12\x17NUMSCRIPT_NAME_REQUIRED \x01R\x04name\x12'\n" +
 	"\x04read\x18\x03 \x01(\v2\x13.common.ReadOptionsR\x04read\"\x81\x01\n" +
 	"\x1dListNumscriptVersionsResponse\x12%\n" +
 	"\x0elatest_version\x18\x01 \x01(\tR\rlatestVersion\x129\n" +
-	"\bversions\x18\x02 \x03(\v2\x1d.common.NumscriptVersionEntryR\bversions\"E\n" +
-	"\x17GetTemplateUsageRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\xaf\x01\n" +
+	"\bversions\x18\x02 \x03(\v2\x1d.common.NumscriptVersionEntryR\bversions\"\xb9\x01\n" +
+	"\x17GetTemplateUsageRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12O\n" +
+	"\x04name\x18\x02 \x01(\tB;\xda\xd6\"7\n" +
+	"\x1anumscript name is required\x12\x17NUMSCRIPT_NAME_REQUIRED \x01R\x04name\"\xaf\x01\n" +
 	"\x0fScriptReference\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x125\n" +
@@ -9718,9 +9731,10 @@ const file_bucket_proto_rawDesc = "" +
 	"\x17ListAuditEntriesRequest\x12-\n" +
 	"\aoptions\x18\x01 \x01(\v2\x13.common.ListOptionsR\aoptions\"2\n" +
 	"\x14GetAuditEntryRequest\x12\x1a\n" +
-	"\bsequence\x18\x01 \x01(\x06R\bsequence\"X\n" +
-	"\x0fListLogsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12-\n" +
+	"\bsequence\x18\x01 \x01(\x06R\bsequence\"\x8f\x01\n" +
+	"\x0fListLogsRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12-\n" +
 	"\aoptions\x18\x02 \x01(\v2\x13.common.ListOptionsR\aoptions\"P\n" +
 	"\rGetLogRequest\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x06R\bsequence\x12#\n" +
@@ -9728,9 +9742,10 @@ const file_bucket_proto_rawDesc = "" +
 	"\x15GetEventsSinksRequest\"\x81\x01\n" +
 	"\x16GetEventsSinksResponse\x12(\n" +
 	"\x05sinks\x18\x01 \x03(\v2\x12.common.SinkConfigR\x05sinks\x127\n" +
-	"\rsink_statuses\x18\x02 \x03(\v2\x12.common.SinkStatusR\fsinkStatuses:\x04\xd8\xd5\"\x01\"q\n" +
-	"\x1eGetMetadataSchemaStatusRequest\x12O\n" +
-	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\"\xf9\x04\n" +
+	"\rsink_statuses\x18\x02 \x03(\v2\x12.common.SinkStatusR\fsinkStatuses:\x04\xd8\xd5\"\x01\"o\n" +
+	"\x1eGetMetadataSchemaStatusRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\"\xf9\x04\n" +
 	"\x1fGetMetadataSchemaStatusResponse\x12a\n" +
 	"\x0eaccount_fields\x18\x01 \x03(\v2:.ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntryR\raccountFields\x12m\n" +
 	"\x12transaction_fields\x18\x02 \x03(\v2>.ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntryR\x11transactionFields\x12^\n" +
@@ -9745,9 +9760,10 @@ const file_bucket_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
 	"\x05value\x18\x02 \x01(\v2\x1b.ledger.MetadataFieldStatusR\x05value:\x028\x01:\x04\xd8\xd5\"\x01\"V\n" +
 	"\x13MetadataFieldStatus\x129\n" +
-	"\rdeclared_type\x18\x01 \x01(\x0e2\x14.common.MetadataTypeR\fdeclaredType:\x04\xd8\xd5\"\x01\"_\n" +
-	"\x16AnalyzeAccountsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12-\n" +
+	"\rdeclared_type\x18\x01 \x01(\x0e2\x14.common.MetadataTypeR\fdeclaredType:\x04\xd8\xd5\"\x01\"\x96\x01\n" +
+	"\x16AnalyzeAccountsRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12-\n" +
 	"\x12variable_threshold\x18\x02 \x01(\rR\x11variableThreshold\"t\n" +
 	"\x17AnalyzeAccountsResponse\x122\n" +
 	"\bpatterns\x18\x01 \x03(\v2\x16.ledger.AccountPatternR\bpatterns\x12%\n" +
@@ -9778,9 +9794,10 @@ const file_bucket_proto_rawDesc = "" +
 	"\rvariable_name\x18\x04 \x01(\tR\fvariableName\x12)\n" +
 	"\x10inferred_pattern\x18\x05 \x01(\tR\x0finferredPattern\x12#\n" +
 	"\runique_values\x18\x06 \x01(\x06R\funiqueValues\x12\x1a\n" +
-	"\bexamples\x18\a \x03(\tR\bexamples\"c\n" +
-	"\x1aAnalyzeTransactionsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12-\n" +
+	"\bexamples\x18\a \x03(\tR\bexamples\"\x9a\x01\n" +
+	"\x1aAnalyzeTransactionsRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12-\n" +
 	"\x12variable_threshold\x18\x02 \x01(\rR\x11variableThreshold\"\xad\x01\n" +
 	"\x1bAnalyzeTransactionsResponse\x128\n" +
 	"\rflow_patterns\x18\x01 \x03(\v2\x13.ledger.FlowPatternR\fflowPatterns\x12-\n" +
@@ -9821,24 +9838,28 @@ const file_bucket_proto_rawDesc = "" +
 	"\x11transaction_count\x18\x06 \x01(\x06R\x10transactionCount\"a\n" +
 	"\x1aCreatePreparedQueryRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12+\n" +
-	"\x05query\x18\x02 \x01(\v2\x15.common.PreparedQueryR\x05query\"\xb8\x01\n" +
+	"\x05query\x18\x02 \x01(\v2\x15.common.PreparedQueryR\x05query\"\xfd\x01\n" +
 	"\x1aUpdatePreparedQueryRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12+\n" +
-	"\x06filter\x18\x03 \x01(\v2\x13.common.QueryFilterR\x06filter\x126\n" +
-	"\x06target\x18\x04 \x01(\x0e2\x13.common.QueryTargetB\x04\xf0\xd5\"\x01H\x00R\x06target\x88\x01\x01B\t\n" +
+	"\x06filter\x18\x03 \x01(\v2\x13.common.QueryFilterR\x06filter\x12{\n" +
+	"\x06target\x18\x04 \x01(\x0e2\x13.common.QueryTargetBI\xda\xd6\"E\n" +
+	"!prepared query target is required\x12\x1ePREPARED_QUERY_TARGET_REQUIRED\x18\x01H\x00R\x06target\x88\x01\x01B\t\n" +
 	"\a_target\"H\n" +
 	"\x1aDeletePreparedQueryRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"m\n" +
-	"\x1aListPreparedQueriesRequest\x12O\n" +
-	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\"N\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"k\n" +
+	"\x1aListPreparedQueriesRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\"N\n" +
 	"\x1bListPreparedQueriesResponse\x12/\n" +
-	"\aqueries\x18\x01 \x03(\v2\x15.common.PreparedQueryR\aqueries\"\xf8\x03\n" +
-	"\x1bExecutePreparedQueryRequest\x12O\n" +
-	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12f\n" +
+	"\aqueries\x18\x01 \x03(\v2\x15.common.PreparedQueryR\aqueries\"\xf4\x03\n" +
+	"\x1bExecutePreparedQueryRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12d\n" +
 	"\n" +
-	"query_name\x18\x02 \x01(\tBG\xf8\xd5\"\x01\x92\xd6\"\x1fprepared query name is required\x9a\xd6\"\x1cPREPARED_QUERY_NAME_REQUIREDR\tqueryName\x12S\n" +
+	"query_name\x18\x02 \x01(\tBE\xda\xd6\"A\n" +
+	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01R\tqueryName\x12S\n" +
 	"\n" +
 	"parameters\x18\x03 \x03(\v23.ledger.ExecutePreparedQueryRequest.ParametersEntryR\n" +
 	"parameters\x12\x1b\n" +
@@ -9860,13 +9881,15 @@ const file_bucket_proto_rawDesc = "" +
 	"\x11last_log_sequence\x18\x02 \x01(\x06R\x0flastLogSequence\x12\x10\n" +
 	"\x03lag\x18\x03 \x01(\x06R\x03lag\x12&\n" +
 	"\x0findex_file_size\x18\x04 \x01(\x06R\rindexFileSize\x12,\n" +
-	"\aindexes\x18\x05 \x03(\v2\x12.ledger.IndexEntryR\aindexes:\x04\xd8\xd5\"\x01\"q\n" +
+	"\aindexes\x18\x05 \x03(\v2\x12.ledger.IndexEntryR\aindexes:\x04\xd8\xd5\"\x01\"o\n" +
 	"\x0fGetIndexRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12F\n" +
-	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDB%\xf0\xd5\"\x01\x92\xd6\"\x0eid is required\x9a\xd6\"\vID_REQUIREDR\x02id\"|\n" +
+	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12D\n" +
+	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDB#\xda\xd6\"\x1f\n" +
+	"\x0eid is required\x12\vID_REQUIRED\x18\x01R\x02id\"z\n" +
 	"\x1aGetIndexEntryStatusRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12F\n" +
-	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDB%\xf0\xd5\"\x01\x92\xd6\"\x0eid is required\x9a\xd6\"\vID_REQUIREDR\x02id\"\xb9\x01\n" +
+	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12D\n" +
+	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDB#\xda\xd6\"\x1f\n" +
+	"\x0eid is required\x12\vID_REQUIRED\x18\x01R\x02id\"\xb9\x01\n" +
 	"\n" +
 	"IndexEntry\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12#\n" +
@@ -9880,12 +9903,14 @@ const file_bucket_proto_rawDesc = "" +
 	"\x05Scope\x12\r\n" +
 	"\tSCOPE_ALL\x10\x00\x12\x10\n" +
 	"\fSCOPE_BUCKET\x10\x01\x12\x10\n" +
-	"\fSCOPE_LEDGER\x10\x02\"T\n" +
-	"\x15GetLedgerStatsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12#\n" +
-	"\rcheckpoint_id\x18\x02 \x01(\x06R\fcheckpointId\"\x84\x02\n" +
-	"\x17AggregateVolumesRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12+\n" +
+	"\fSCOPE_LEDGER\x10\x02\"\x8b\x01\n" +
+	"\x15GetLedgerStatsRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12#\n" +
+	"\rcheckpoint_id\x18\x02 \x01(\x06R\fcheckpointId\"\xbb\x02\n" +
+	"\x17AggregateVolumesRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12+\n" +
 	"\x06filter\x18\x02 \x01(\v2\x13.common.QueryFilterR\x06filter\x12*\n" +
 	"\x11use_max_precision\x18\x03 \x01(\bR\x0fuseMaxPrecision\x12*\n" +
 	"\x11group_by_prefixes\x18\x04 \x03(\tR\x0fgroupByPrefixes\x12#\n" +
@@ -9922,12 +9947,14 @@ const file_bucket_proto_rawDesc = "" +
 	"\x13materialized_ranges\x18\t \x01(\x05R\x12materializedRanges\x12-\n" +
 	"\x12materialized_items\x18\n" +
 	" \x01(\x03R\x11materializedItems\x12#\n" +
-	"\ritems_skipped\x18\v \x01(\x03R\fitemsSkipped\"\x8d\x02\n" +
-	"\x13InspectIndexRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x123\n" +
+	"\ritems_skipped\x18\v \x01(\x03R\fitemsSkipped\"\xf4\x02\n" +
+	"\x13InspectIndexRequest\x12M\n" +
+	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x123\n" +
 	"\vtarget_type\x18\x02 \x01(\x0e2\x12.common.TargetTypeR\n" +
-	"targetType\x12!\n" +
-	"\fmetadata_key\x18\x03 \x01(\tR\vmetadataKey\x12,\n" +
+	"targetType\x12Q\n" +
+	"\fmetadata_key\x18\x03 \x01(\tB.\xda\xd6\"*\n" +
+	"\x0fkey is required\x12\x15METADATA_KEY_REQUIRED \x01R\vmetadataKey\x12,\n" +
 	"\x04mode\x18\x04 \x01(\x0e2\x18.ledger.InspectIndexModeR\x04mode\x12\x1b\n" +
 	"\tpage_size\x18\x05 \x01(\rR\bpageSize\x12\x16\n" +
 	"\x06cursor\x18\x06 \x01(\tR\x06cursor\x12#\n" +
