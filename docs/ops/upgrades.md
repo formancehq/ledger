@@ -865,6 +865,11 @@ Historical unmarked registrations continue to replay as upserts. No
 signing-key row migration is required. A downgraded binary cannot join after
 activation.
 
+`BackupDestinationAlias` controls physical backup destination exclusion. Pause
+backups while an older leader can accept them. Full Starts prepared after
+activation carry the capability. Unmarked Starts retain their released replay
+behavior. A rollback binary must support every active capability.
+
 Use this for RC updates after the mixed-version validation above passes:
 
 1. Record the current leader and voter set with `ledgerctl cluster status`.

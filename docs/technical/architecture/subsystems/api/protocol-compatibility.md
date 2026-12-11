@@ -1,5 +1,16 @@
 # Service gRPC protocol compatibility
 
+Backup destination case exclusion retains revision 40 and all published
+protobuf contracts. Leader admission now returns the existing busy-destination
+failure for scheme/host aliases of a running backup, before accessing storage.
+The public protobuf contract and persisted destination keys are unchanged.
+Unmarked backup Starts retain the released FSM behavior during a mixed-version
+rollout. Starts marked with `BackupDestinationAlias` select physical-destination exclusion
+and require a binary that supports `BackupDestinationAlias` for replay; after activation,
+rollback requires a binary supporting every active capability ID. Older leaders
+retain the defect;
+see [backup deployment precautions](../../../../ops/backup-restore.md#endpoint-case-and-rolling-deployment).
+
 ## Requirement and decision
 
 [EN-1851](https://formance-team.atlassian.net/browse/EN-1851) requires detecting

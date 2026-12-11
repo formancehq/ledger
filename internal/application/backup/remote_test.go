@@ -17,6 +17,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -508,7 +509,7 @@ func TestRemoteFailureRecordsFailureWithoutRetry(t *testing.T) {
 	require.Nil(t, result)
 	require.Len(t, proposer.orders, 2)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
-	require.Empty(t, proposer.requirements[0])
+	require.Equal(t, []uint32{uint32(capabilities.BackupDestinationAlias)}, proposer.requirements[0])
 	opened, err := o.credentialCipher.open(proposer.orders[0].GetStart().GetJobId(), proposer.orders[0].GetStart().GetCredentials())
 	require.NoError(t, err)
 	require.Equal(t, "key", opened.GetS3().GetAccessKeyId())
@@ -643,7 +644,7 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	require.Len(t, proposer.orders, 3)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
 	require.True(t, proposer.orders[0].GetStart().GetRemoteExecution())
-	require.Empty(t, proposer.requirements[0])
+	require.Equal(t, []uint32{uint32(capabilities.BackupDestinationAlias)}, proposer.requirements[0])
 	opened, err := o.credentialCipher.open(proposer.orders[0].GetStart().GetJobId(), proposer.orders[0].GetStart().GetCredentials())
 	require.NoError(t, err)
 	require.Equal(t, "key", opened.GetS3().GetAccessKeyId())
@@ -746,7 +747,7 @@ func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
 	opened, err := o.credentialCipher.open(proposer.orders[0].GetStart().GetJobId(), proposer.orders[0].GetStart().GetCredentials())
 	require.NoError(t, err)
 	require.Equal(t, "azure-key", opened.GetAzure().GetAccountKey())
-	require.Empty(t, proposer.requirements[0])
+	require.Equal(t, []uint32{uint32(capabilities.BackupDestinationAlias)}, proposer.requirements[0])
 }
 
 func TestRemoteBackupRejectsCheckpointBeforeStart(t *testing.T) {

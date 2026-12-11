@@ -7,11 +7,9 @@
 // open a job, running the inner driver, then proposing Complete / Fail
 // at the end.
 //
-// Mutual exclusion lives in the FSM (see internal/infra/state/
-// backup_jobs.go) — when two callers race a Start against the same
-// destination, the second propose comes back with ErrBackupInProgress
-// and the RPC handler returns to the client. No in-process mutex,
-// no lease primitive, no clock-skew window.
+// The FSM reserves the persisted destination slot. Leader admission also
+// reserves a case-folded destination identity and checks inherited jobs,
+// without changing how old and new voters apply committed Start orders.
 //
 // Liveness — "is the executor goroutine still alive?" — is observed
 // in-memory through the ExecutorRegistry below. The cleanup loop reads
@@ -34,6 +32,8 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -248,6 +248,11 @@ type Orchestrator struct {
 	jobs             BackupJobState
 	memberIDs        func() []uint64
 	credentialCipher *CredentialCipher
+	waitLeaderReady  func(context.Context) error
+	destinations     map[string]struct{}
+
+	// destinationMu guards local destination admission independently from leadership callbacks.
+	destinationMu sync.Mutex
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -281,6 +286,7 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		registry:     registry,
 		jobs:         jobs,
 		memberIDs:    memberIDs,
+		destinations: make(map[string]struct{}),
 		leaderCtx:    cancelled,
 		leaderCancel: cancel,
 	}
@@ -289,6 +295,58 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 	}
 
 	return o
+}
+
+// SetLeaderReadyWaiter installs the node readiness check before the orchestrator is shared.
+func (o *Orchestrator) SetLeaderReadyWaiter(wait func(context.Context) error) {
+	o.waitLeaderReady = wait
+}
+
+func (o *Orchestrator) reserveDestination(dst *raftcmdpb.BackupDestination) (string, error) {
+	key := admissionDestinationKey(dst)
+	o.destinationMu.Lock()
+	defer o.destinationMu.Unlock()
+
+	if _, exists := o.destinations[key]; exists {
+		return "", state.ErrBackupInProgress
+	}
+	if o.jobs != nil {
+		var activeDestinations []*raftcmdpb.BackupDestination
+		if provider, ok := o.jobs.(interface {
+			ActiveDestinations() []*raftcmdpb.BackupDestination
+		}); ok {
+			activeDestinations = provider.ActiveDestinations()
+		} else {
+			o.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
+				activeDestinations = append(activeDestinations, job.GetDestination())
+			})
+		}
+		if activeDestinationMatches(activeDestinations, key, admissionDestinationKey) {
+			return "", state.ErrBackupInProgress
+		}
+	}
+	o.destinations[key] = struct{}{}
+
+	return key, nil
+}
+
+// activeDestinationMatches hashes at most one identity per active job and
+// stops at the first match. The caller snapshots the active jobs before this
+// scan, so no FSM registry lock is held while identities are computed.
+func activeDestinationMatches(destinations []*raftcmdpb.BackupDestination, key string, identity func(*raftcmdpb.BackupDestination) string) bool {
+	for _, destination := range destinations {
+		if identity(destination) == key {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (o *Orchestrator) releaseDestination(key string) {
+	o.destinationMu.Lock()
+	defer o.destinationMu.Unlock()
+	delete(o.destinations, key)
 }
 
 // Registry exposes the in-memory executor registry. The cleanup loop
@@ -328,11 +386,17 @@ func (o *Orchestrator) OnLeadershipChange(isLeader bool) {
 // caller's ctx ends OR leadership is lost. The returned cancel must
 // be called by the caller (deferred) to release the watcher goroutine
 // even on the happy path.
-func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context.CancelFunc) {
+func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context.CancelFunc, context.Context) {
 	o.mu.Lock()
 	leaderCtx := o.leaderCtx
 	o.mu.Unlock()
 
+	return o.runContextForGeneration(ctx, leaderCtx)
+}
+
+// runContextForGeneration binds this attempt to the leader generation that
+// passed readiness, even if leadership changes while admission reads state.
+func (o *Orchestrator) runContextForGeneration(ctx context.Context, leaderCtx context.Context) (context.Context, context.CancelFunc, context.Context) {
 	runCtx, cancel := context.WithCancel(ctx)
 
 	go func() {
@@ -343,7 +407,22 @@ func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context
 		}
 	}()
 
-	return runCtx, cancel
+	return runCtx, cancel, leaderCtx
+}
+
+func (o *Orchestrator) waitForLeaderReady(ctx context.Context, generation context.Context) error {
+	if o.waitLeaderReady != nil {
+		if err := o.waitLeaderReady(ctx); err != nil {
+			return err
+		}
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.leaderCtx != generation || generation.Err() != nil {
+		return context.Canceled
+	}
+
+	return ctx.Err()
 }
 
 // RunFull proposes a full BackupOrder.Start, drives backup.RunBackup
@@ -389,6 +468,18 @@ func (o *Orchestrator) StartFull(ctx context.Context, dst *raftcmdpb.BackupDesti
 }
 
 func (o *Orchestrator) runFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
+	o.mu.Lock()
+	generation := o.leaderCtx
+	o.mu.Unlock()
+	if err := o.waitForLeaderReady(ctx, generation); err != nil {
+		return nil, fmt.Errorf("waiting for leader readiness: %w", err)
+	}
+	destinationKey, admissionErr := o.reserveDestination(dst)
+	if admissionErr != nil {
+		return nil, fmt.Errorf("admit backup destination: %w", admissionErr)
+	}
+	defer o.releaseDestination(destinationKey)
+
 	var previous *backup.Manifest
 	var version string
 	var conditional backup.ConditionalManifestStorage
@@ -437,21 +528,25 @@ func (o *Orchestrator) runFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
 
-	return o.runFullOnceWithStart(ctx, dst, storage, conditional, previous, version, executor, credentials, onStarted)
+	return o.runFullOnceWithStart(ctx, generation, dst, storage, conditional, previous, version, executor, credentials, onStarted)
 }
 
 func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
-	return o.runFullOnceWithStart(ctx, dst, storage, conditional, previous, version, executor, credentials, nil)
+	o.mu.Lock()
+	generation := o.leaderCtx
+	o.mu.Unlock()
+
+	return o.runFullOnceWithStart(ctx, generation, dst, storage, conditional, previous, version, executor, credentials, nil)
 }
 
-func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
+func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, generation context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
 	jobID := commands.GenerateRandomID()
 
 	// Wrap the caller's ctx so leadership loss cancels the upload
 	// mid-flight — the S3 SDK respects ctx and aborts in-flight
 	// requests, so the second-writer race after a leadership transfer
 	// closes deterministically.
-	runCtx, cancelRun := o.runContext(ctx)
+	runCtx, cancelRun, generation := o.runContextForGeneration(ctx, generation)
 	defer func() { cancelRun() }()
 
 	// Register BEFORE proposing Start so the cleanup tick — which can
@@ -502,9 +597,9 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.
 		// A disconnected client may lose its response, but the committed job
 		// still runs and remains subject to leadership cancellation.
 		cancelRun()
-		runCtx, cancelRun = o.runContext(context.Background())
+		runCtx, cancelRun, generation = o.runContextForGeneration(context.Background(), generation)
 	}
-	if err := o.proposeAndWait(runCtx, start); err != nil {
+	if err := o.proposeAndWait(generation, start); err != nil {
 		return nil, &backupStartFailure{cause: err}
 	}
 	if onStarted != nil {
@@ -762,13 +857,20 @@ func wrapFullBackupOrder(order *raftcmdpb.BackupOrder) func(*raftcmdpb.Proposal)
 }
 
 func fullStart(jobID uint64, dst *raftcmdpb.BackupDestination, executor uint64) func(*raftcmdpb.Proposal) {
-	return wrapFullBackupOrder(&raftcmdpb.BackupOrder{
+	populate := wrapFullBackupOrder(&raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 			JobId:          jobID,
 			Destination:    dst,
 			ExecutorNodeId: executor,
 		}},
 	})
+
+	return func(p *raftcmdpb.Proposal) {
+		populate(p)
+		// The producer knows this is a Start; the proposer will retain this
+		// declaration only when the committed policy activates the capability.
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupDestinationAlias)}
+	}
 }
 
 func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {
