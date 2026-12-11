@@ -30,9 +30,10 @@ const (
 	TransactionUpdatedAt
 )
 
-// SupportedIDs is the immutable capability set implemented by this binary.
+// SupportedIDs lists the features this binary still advertises as capabilities.
+// The behavior associated with IDs 1, 2, 3 and 5 is native to RC.7.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}
+	return []CapabilityID{UnifiedClusterConfig}
 }
 
 func MembershipRequiredIDs(state *commonpb.CapabilityState) []uint32 {

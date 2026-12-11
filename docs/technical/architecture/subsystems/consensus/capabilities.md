@@ -8,10 +8,11 @@ transaction-updated-at semantics. The automatic capability activation worker
 and final business-proposal activation barrier have been removed. The generic
 wire declarations, detached policy state, and membership evidence remain in
 the implementation, but no RC.6 activation is a prerequisite for RC.7 writes.
-New RC.7 revert and policy proposals do not declare capabilities 3 or 4.
-Revert posting order is unconditional; policy controls retain their committed
-field semantics. The IDs remain allocated in the registry, and activation
-state remains available to the capability system.
+RC.7 peers no longer advertise IDs 1, 2, 3, or 5. Their behavior is built
+into the current apply rules, and the IDs stay allocated. ID 4 remains
+advertised while the legacy unified configuration control exists. Current
+policy proposals do not declare ID 4 as a requirement. Admission reads a
+snapshot of independent capability state that the FSM publishes after commit.
 The design below records the RC.1–RC.6 rollout and is not an RC.7 upgrade
 procedure. See [current control state](../storage/control-state.md) and
 [the RC.7 epoch boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).

@@ -118,10 +118,8 @@ type Machine struct {
 	// applied index — it may be less than lastPersistedIndex captured before
 	// the crash, and Raft is expected to redeliver the missing entries.
 	lastPersistedIndex atomic.Uint64
-	// These snapshots are published after Pebble commits, so readers never
-	// observe control state staged by PrepareEntries.
-	committedClusterPolicy atomic.Pointer[commonpb.ClusterPolicy]
-	committedCapabilities  atomic.Pointer[commonpb.CapabilityState]
+	// Admission only sees capability state published after Pebble commits.
+	committedCapabilities atomic.Pointer[commonpb.CapabilityState]
 
 	// writeSet is a reusable WriteSet for applyProposal. Since the FSM is
 	// single-goroutine, we can avoid per-proposal allocations by resetting
@@ -342,12 +340,6 @@ func (fsm *Machine) ClusterPolicy() *commonpb.ClusterPolicy {
 	return fsm.State.ClusterPolicy.CloneVT()
 }
 
-// CommittedClusterPolicy returns a read-only snapshot of the last policy
-// committed to the main store. The published protobuf is never mutated.
-func (fsm *Machine) CommittedClusterPolicy() commonpb.ClusterPolicyReader {
-	return fsm.committedClusterPolicy.Load().AsReader()
-}
-
 // CommittedCapabilityState returns a copy of the last durable capability state.
 func (fsm *Machine) CommittedCapabilityState() *commonpb.CapabilityState {
 	return fsm.committedCapabilities.Load().CloneVT()
@@ -378,7 +370,6 @@ func (fsm *Machine) CapabilityState() *commonpb.CapabilityState {
 // internal/infra/node/applier.go.
 func (fsm *Machine) RestoreState(s *FSMState) {
 	fsm.State = s
-	fsm.committedClusterPolicy.Store(s.ClusterPolicy.CloneVT())
 	fsm.committedCapabilities.Store(s.CapabilityState.CloneVT())
 }
 
@@ -847,9 +838,6 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 		bloomReplacementEpoch: bloomReplacementEpoch,
 		entryCount:            len(decoded),
 	}
-	if fsm.State.ClusterPolicy != nil {
-		pb.clusterPolicy = fsm.State.ClusterPolicy.CloneVT()
-	}
 	if fsm.State.CapabilityState != nil {
 		pb.capabilityPolicy = fsm.State.CapabilityState.CloneVT()
 	}
@@ -890,7 +878,6 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	fsm.Registry.BackupJobs.ClearCommittedTerminalJobs(pb.lastAppliedIndex)
 
 	pb.batch = nil // committed, prevent double-close
-	fsm.committedClusterPolicy.Store(pb.clusterPolicy)
 	fsm.committedCapabilities.Store(pb.capabilityPolicy)
 	if pb.bloomReplacement {
 		fsm.BloomFilters.ConfirmPersistedReplacement(pb.bloomReplacementEpoch)
@@ -2200,7 +2187,6 @@ type PreparedBatch struct {
 	sentinelLedgerNames        []string
 	sentinelDeletedLedgerNames map[string]struct{}
 	sentinelTracer             *SentinelTracer
-	clusterPolicy              *commonpb.ClusterPolicy
 	capabilityPolicy           *commonpb.CapabilityState
 
 	entryCount int
