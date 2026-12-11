@@ -247,16 +247,6 @@ func (m *ClusterState) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, er
 		i--
 		dAtA[i] = 0x62
 	}
-	if m.SupportsDrain {
-		i--
-		if m.SupportsDrain {
-			dAtA[i] = 1
-		} else {
-			dAtA[i] = 0
-		}
-		i--
-		dAtA[i] = 0x58
-	}
 	if len(m.NodeVersion) > 0 {
 		i -= len(m.NodeVersion)
 		copy(dAtA[i:], m.NodeVersion)

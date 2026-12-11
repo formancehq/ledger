@@ -1540,7 +1540,7 @@ func TestValidateOrder_PreparedQueryRejectsLogIdWithoutCondition(t *testing.T) {
 
 		update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
-				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter},
+				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter, Target: commonpb.QueryTarget_QUERY_TARGET_LOGS},
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(update), "logId condition has no value", "update %s", name)
@@ -1586,7 +1586,7 @@ func TestValidateOrder_PreparedQueryRejectsNonTextualParamName(t *testing.T) {
 
 		update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
-				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter},
+				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter, Target: commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS},
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(update), "must be an identifier", "update %s", name)
@@ -1628,7 +1628,7 @@ func TestValidateOrder_PreparedQueryAcceptsKeywordParamName(t *testing.T) {
 
 	update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 		Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
-			UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter},
+			UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter, Target: commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS},
 		},
 	}}}
 	require.NoError(t, validateOrder(update))

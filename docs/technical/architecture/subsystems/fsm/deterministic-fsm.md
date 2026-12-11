@@ -194,7 +194,7 @@ Every policy carries a monotonic `revision`. Node-local configuration still name
 
 | Committed revision vs applied | FSM outcome |
 |-------------------------------|-------------|
-| Higher | Apply the new policy without business log or audit. Historical orders retain `SetClusterPolicyLog`. |
+| Higher | Apply the new policy without business log or audit. |
 | Equal, identical payload | Idempotent no-op (no log). |
 | Equal, different payload | Rejected `CLUSTER_POLICY_REVISION_CONFLICT`: the control plane assigned one revision to two policies. |
 | Lower | Rejected `STALE_CLUSTER_POLICY`: a newer policy already won. |

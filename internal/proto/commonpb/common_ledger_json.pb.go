@@ -274,14 +274,6 @@ func (x *SetMaintenanceModeLog) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func (x *SetClusterPolicyLog) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-		Policy any `json:"policy,omitempty,omitzero"`
-	}{
-		Policy: x.Policy,
-	})
-}
-
 func (x *BloomTypeConfig) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		ExpectedKeys uint64  `json:"expectedKeys"`

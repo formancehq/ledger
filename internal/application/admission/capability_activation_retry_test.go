@@ -72,7 +72,6 @@ func TestCapabilityTransitionThroughProductionAdmission(t *testing.T) {
 		decoded := &raftcmdpb.Proposal{}
 		require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
 		require.True(t, input.EqualVT(decoded.GetCapabilityActivation()))
-		require.Empty(t, decoded.GetOrders())
 		require.False(t, proposal.HasBusinessOrders())
 		require.Equal(t, []capabilities.CapabilityID{7}, proposal.ActivePolicyCapabilities())
 		proposal.Resolve(nil, nil)

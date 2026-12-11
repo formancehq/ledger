@@ -89,8 +89,8 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		ledgerOrders := []*raftcmdpb.Order{createLedgerOrder(ledgerName)}
 		result, err := machine.ApplyEntries(ctx, dataStore,
 			makeEntry(t, 1, &raftcmdpb.Proposal{
+				Payload:       &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: ledgerOrders}},
 				Id:            1,
-				Orders:        ledgerOrders,
 				Date:          &commonpb.Timestamp{Data: 1000000},
 				ExecutionPlan: &raftcmdpb.ExecutionPlan{Attributes: buildOrderDeclarations(ledgerOrders)},
 			}),
@@ -108,9 +108,9 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		}
 		result, err = machine.ApplyEntries(ctx, dataStore,
 			makeEntry(t, 2, &raftcmdpb.Proposal{
-				Id:     2,
-				Orders: txOrders,
-				Date:   &commonpb.Timestamp{Data: 500000}, // Behind last applied
+				Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: txOrders}},
+				Id:      2,
+				Date:    &commonpb.Timestamp{Data: 500000}, // Behind last applied
 				ExecutionPlan: &raftcmdpb.ExecutionPlan{
 					Attributes: append(buildVolumePreloads(txOrders), buildOrderDeclarations(txOrders)...),
 				},
@@ -143,8 +143,8 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		ledgerOrders := []*raftcmdpb.Order{createLedgerOrder(ledgerName)}
 		result, err := machine.ApplyEntries(ctx, dataStore,
 			makeEntry(t, 1, &raftcmdpb.Proposal{
+				Payload:       &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: ledgerOrders}},
 				Id:            1,
-				Orders:        ledgerOrders,
 				Date:          &commonpb.Timestamp{Data: 1000},
 				ExecutionPlan: &raftcmdpb.ExecutionPlan{Attributes: buildOrderDeclarations(ledgerOrders)},
 			}),
@@ -160,9 +160,9 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		}
 		result, err = machine.ApplyEntries(ctx, dataStore,
 			makeEntry(t, 2, &raftcmdpb.Proposal{
-				Id:     2,
-				Orders: txOrders,
-				Date:   &commonpb.Timestamp{Data: 5000},
+				Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: txOrders}},
+				Id:      2,
+				Date:    &commonpb.Timestamp{Data: 5000},
 				ExecutionPlan: &raftcmdpb.ExecutionPlan{
 					Attributes: append(buildVolumePreloads(txOrders), buildOrderDeclarations(txOrders)...),
 				},
@@ -192,8 +192,8 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		ledgerOrders := []*raftcmdpb.Order{createLedgerOrder(ledgerName)}
 		result, err := machine.ApplyEntries(ctx, dataStore,
 			makeEntry(t, 1, &raftcmdpb.Proposal{
+				Payload:       &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: ledgerOrders}},
 				Id:            1,
-				Orders:        ledgerOrders,
 				Date:          &commonpb.Timestamp{Data: 9999999},
 				ExecutionPlan: &raftcmdpb.ExecutionPlan{Attributes: buildOrderDeclarations(ledgerOrders)},
 			}),
@@ -220,8 +220,8 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		ledgerOrders := []*raftcmdpb.Order{createLedgerOrder(ledgerName)}
 		result, err := machine.ApplyEntries(ctx, dataStore,
 			makeEntry(t, 1, &raftcmdpb.Proposal{
+				Payload:       &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: ledgerOrders}},
 				Id:            1,
-				Orders:        ledgerOrders,
 				Date:          &commonpb.Timestamp{Data: 1000},
 				ExecutionPlan: &raftcmdpb.ExecutionPlan{Attributes: buildOrderDeclarations(ledgerOrders)},
 			}),
@@ -242,9 +242,9 @@ func TestHLCTimestampIntegration(t *testing.T) {
 			}
 			result, err := machine.ApplyEntries(ctx, dataStore,
 				makeEntry(t, uint64(i+2), &raftcmdpb.Proposal{
-					Id:     uint64(i + 2),
-					Orders: txOrders,
-					Date:   &commonpb.Timestamp{Data: date},
+					Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: txOrders}},
+					Id:      uint64(i + 2),
+					Date:    &commonpb.Timestamp{Data: date},
 					ExecutionPlan: &raftcmdpb.ExecutionPlan{
 						Attributes: append(buildVolumePreloads(txOrders), buildOrderDeclarations(txOrders)...),
 					},

@@ -2785,7 +2785,6 @@ type LogPayloadReader interface {
 	GetDeleteQueryCheckpointSchedule() DeletedQueryCheckpointScheduleLogReader
 	GetSavedLedgerMetadata() SavedLedgerMetadataLogReader
 	GetDeletedLedgerMetadata() DeletedLedgerMetadataLogReader
-	GetSetClusterPolicy() SetClusterPolicyLogReader
 	WhichType() LogPayload_TypeReaderCase
 	Mutate() *LogPayload
 }
@@ -2952,14 +2951,6 @@ func (r *logPayloadReadonly) GetDeletedLedgerMetadata() DeletedLedgerMetadataLog
 	return v.DeletedLedgerMetadata.AsReader()
 }
 
-func (r *logPayloadReadonly) GetSetClusterPolicy() SetClusterPolicyLogReader {
-	v, ok := (*LogPayload)(r).GetType().(*LogPayload_SetClusterPolicy)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.SetClusterPolicy.AsReader()
-}
-
 // LogPayload_TypeReaderCase identifies a selected oneof arm by its protobuf field number.
 type LogPayload_TypeReaderCase int32
 
@@ -2985,7 +2976,6 @@ const (
 	LogPayload_TypeReaderCase_DeleteQueryCheckpointSchedule LogPayload_TypeReaderCase = 18
 	LogPayload_TypeReaderCase_SavedLedgerMetadata           LogPayload_TypeReaderCase = 19
 	LogPayload_TypeReaderCase_DeletedLedgerMetadata         LogPayload_TypeReaderCase = 20
-	LogPayload_TypeReaderCase_SetClusterPolicy              LogPayload_TypeReaderCase = 21
 )
 
 func (r *logPayloadReadonly) WhichType() LogPayload_TypeReaderCase {
@@ -3030,8 +3020,6 @@ func (r *logPayloadReadonly) WhichType() LogPayload_TypeReaderCase {
 		return LogPayload_TypeReaderCase_SavedLedgerMetadata
 	case *LogPayload_DeletedLedgerMetadata:
 		return LogPayload_TypeReaderCase_DeletedLedgerMetadata
-	case *LogPayload_SetClusterPolicy:
-		return LogPayload_TypeReaderCase_SetClusterPolicy
 	default:
 		return LogPayload_TypeReaderCase_Unset
 	}
@@ -3660,77 +3648,6 @@ func (l setMaintenanceModeLogListReadonly) Range(yield func(int, SetMaintenanceM
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewSetMaintenanceModeLogListReader(s []*SetMaintenanceModeLog) SetMaintenanceModeLogListReader {
 	return setMaintenanceModeLogListReadonly(s)
-}
-
-// SetClusterPolicyLogReader provides read-only access to SetClusterPolicyLog.
-// Call Mutate() to obtain a mutable clone.
-type SetClusterPolicyLogReader interface {
-	GetPolicy() ClusterPolicyReader
-	Mutate() *SetClusterPolicyLog
-}
-
-type setClusterPolicyLogReadonly SetClusterPolicyLog
-
-func (r *setClusterPolicyLogReadonly) GetPolicy() ClusterPolicyReader {
-	v := (*SetClusterPolicyLog)(r).GetPolicy()
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (r *setClusterPolicyLogReadonly) Mutate() *SetClusterPolicyLog {
-	return (*SetClusterPolicyLog)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this SetClusterPolicyLog.
-func (m *SetClusterPolicyLog) AsReader() SetClusterPolicyLogReader {
-	if m == nil {
-		return nil
-	}
-	return (*setClusterPolicyLogReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this SetClusterPolicyLog.
-func (m *SetClusterPolicyLog) Mutate() *SetClusterPolicyLog {
-	return m.CloneVT()
-}
-
-// SetClusterPolicyLogListReader provides read-only iteration over []*SetClusterPolicyLog.
-type SetClusterPolicyLogListReader interface {
-	Len() int
-	Get(i int) SetClusterPolicyLogReader
-	Range(yield func(int, SetClusterPolicyLogReader) bool)
-}
-
-type setClusterPolicyLogListReadonly []*SetClusterPolicyLog
-
-func (l setClusterPolicyLogListReadonly) Len() int { return len(l) }
-
-func (l setClusterPolicyLogListReadonly) Get(i int) SetClusterPolicyLogReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l setClusterPolicyLogListReadonly) Range(yield func(int, SetClusterPolicyLogReader) bool) {
-	for i, v := range l {
-		var r SetClusterPolicyLogReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewSetClusterPolicyLogListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewSetClusterPolicyLogListReader(s []*SetClusterPolicyLog) SetClusterPolicyLogListReader {
-	return setClusterPolicyLogListReadonly(s)
 }
 
 // BloomTypeConfigReader provides read-only access to BloomTypeConfig.

@@ -663,9 +663,9 @@ func buildProposalWithLeaderPreloads(
 	}
 
 	return &raftcmdpb.Proposal{
+		Payload:        &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
 		Id:             nextIndex,
 		PredictedIndex: nextIndex,
-		Orders:         orders,
 		Date:           &commonpb.Timestamp{Data: 1700000000 + nextIndex},
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{
 			Attributes:         plans,

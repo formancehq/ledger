@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -430,9 +431,14 @@ func TestRunBackup_RefusesOldManifestWithoutRemoteMutation(t *testing.T) {
 	incManifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
 	require.NoError(t, err)
 	legacyExport := bucketID + "/exports/logs-00000000000000000002-00000000000000000010-00000.bin"
-	incManifest.Exports = []byte(`[{"type":"log"}]`)
+	legacyManifest, err := json.Marshal(struct {
+		FormatVersion uint32              `json:"formatVersion"`
+		Checkpoint    *CheckpointManifest `json:"checkpoint"`
+		Exports       json.RawMessage     `json:"exports"`
+	}{FormatVersion: 1, Checkpoint: incManifest.Checkpoint, Exports: json.RawMessage(`[{"type":"log"}]`)})
+	require.NoError(t, err)
 	require.NoError(t, storage.PutFile(context.Background(), legacyExport, bytes.NewReader([]byte("legacy")), 6))
-	require.NoError(t, WriteManifest(context.Background(), storage, ManifestKey(bucketID), incManifest))
+	require.NoError(t, storage.PutFile(t.Context(), ManifestKey(bucketID), bytes.NewReader(legacyManifest), int64(len(legacyManifest))))
 
 	// 3. Inject an old-format export object that no manifest references.
 	orphanExport := bucketID + "/exports/logs-00000000000000900000-00000000000000900001-00000.bin"
@@ -448,13 +454,14 @@ func TestRunBackup_RefusesOldManifestWithoutRemoteMutation(t *testing.T) {
 	require.NoError(t, store.CompactAll())
 
 	_, err = RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-3")
-	require.ErrorContains(t, err, "refusing to replace or prune")
+	require.ErrorContains(t, err, "unknown field")
 
-	newManifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
+	current, err := storage.GetFile(t.Context(), ManifestKey(bucketID))
 	require.NoError(t, err)
-	require.JSONEq(t, string(incManifest.Exports), string(newManifest.Exports))
-	incManifest.Exports = newManifest.Exports
-	require.Equal(t, incManifest, newManifest)
+	currentBytes, err := io.ReadAll(current)
+	require.NoError(t, err)
+	require.NoError(t, current.Close())
+	require.Equal(t, legacyManifest, currentBytes)
 
 	_, err = storage.GetFile(context.Background(), orphanExport)
 	require.NoError(t, err, "incompatible destination objects must be left intact")

@@ -30,7 +30,7 @@ func TestMirrorSync_AtomicWithIngestAfterPromotion(t *testing.T) {
 			prior := makeProposal(2)
 			id, _ := attributes.MakeKey((domain.LedgerKey{Name: "mirror"}).Bytes())
 			prior.ExecutionPlan.Attributes = []*raftcmdpb.AttributeCoverage{declareTestPlan(id, dal.SubAttrLedger)}
-			prior.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{
+			prior.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{
 				MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "mirror", SourceLogCount: 7, Error: &commonpb.MirrorSyncError{Message: "previous error"}},
 			}}}
 			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, prior))
@@ -52,7 +52,7 @@ func TestMirrorSync_AtomicWithIngestAfterPromotion(t *testing.T) {
 				}},
 			}}}
 			proposal := makeProposal(4, ingest)
-			proposal.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{
+			proposal.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{
 				MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "mirror", SourceLogCount: 99, ClearError: true},
 			}}}
 			index := uint64(3)

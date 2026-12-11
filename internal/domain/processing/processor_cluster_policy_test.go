@@ -11,19 +11,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-func clusterPolicyOrder(policy *commonpb.ClusterPolicy) *raftcmdpb.Order {
-	return &raftcmdpb.Order{
-		Type: &raftcmdpb.Order_SystemScoped{
-			SystemScoped: &raftcmdpb.SystemScopedOrder{
-				Payload: &raftcmdpb.SystemScopedOrder_SetClusterPolicy{
-					SetClusterPolicy: &raftcmdpb.SetClusterPolicyOrder{Policy: policy},
-				},
-			},
-		},
-	}
-}
-
-// A higher revision applies: the policy is staged and the audit log carries it.
 func TestProcessSetClusterPolicy_HigherRevisionApplies(t *testing.T) {
 	t.Parallel()
 
@@ -36,13 +23,7 @@ func TestProcessSetClusterPolicy_HigherRevisionApplies(t *testing.T) {
 	mockStore.EXPECT().GetClusterPolicy().Return(&commonpb.ClusterPolicy{Revision: 2, QueryCheckpointLimit: 1})
 	mockStore.EXPECT().SetClusterPolicy(newPolicy)
 
-	result, procErr := processor.ProcessOrder(clusterPolicyOrder(newPolicy), mockStore)
-	require.Nil(t, procErr)
-	require.NotNil(t, result)
-
-	log := result.GetSetClusterPolicy()
-	require.NotNil(t, log)
-	require.True(t, log.GetPolicy().EqualVT(newPolicy))
+	require.NoError(t, processor.ProcessClusterPolicy(&raftcmdpb.SetClusterPolicyProposal{Policy: newPolicy}, mockFactory(mockStore)))
 }
 
 // Same revision + identical payload is an idempotent no-op: no log, no write.
@@ -57,9 +38,7 @@ func TestProcessSetClusterPolicy_SameRevisionSamePayloadNoOp(t *testing.T) {
 	applied := withMetadataLimits(&commonpb.ClusterPolicy{Revision: 4, IdempotencyTtlMicros: 2000, QueryCheckpointLimit: 7})
 	mockStore.EXPECT().GetClusterPolicy().Return(applied)
 
-	result, procErr := processor.ProcessOrder(clusterPolicyOrder(applied.CloneVT()), mockStore)
-	require.Nil(t, procErr)
-	require.Nil(t, result)
+	require.NoError(t, processor.ProcessClusterPolicy(&raftcmdpb.SetClusterPolicyProposal{Policy: applied.CloneVT()}, mockFactory(mockStore)))
 }
 
 // Same revision + different payload is a contract violation, rejected loudly.
@@ -73,8 +52,7 @@ func TestProcessSetClusterPolicy_SameRevisionDifferentPayloadConflict(t *testing
 
 	mockStore.EXPECT().GetClusterPolicy().Return(&commonpb.ClusterPolicy{Revision: 4, QueryCheckpointLimit: 1})
 
-	order := clusterPolicyOrder(withMetadataLimits(&commonpb.ClusterPolicy{Revision: 4, QueryCheckpointLimit: 2}))
-	_, procErr := processor.ProcessOrder(order, mockStore)
+	procErr := processor.ProcessClusterPolicy(&raftcmdpb.SetClusterPolicyProposal{Policy: withMetadataLimits(&commonpb.ClusterPolicy{Revision: 4, QueryCheckpointLimit: 2})}, mockFactory(mockStore))
 
 	var conflict *domain.ErrClusterPolicyRevisionConflict
 	require.ErrorAs(t, procErr, &conflict)
@@ -92,8 +70,7 @@ func TestProcessSetClusterPolicy_LowerRevisionStale(t *testing.T) {
 
 	mockStore.EXPECT().GetClusterPolicy().Return(&commonpb.ClusterPolicy{Revision: 5, QueryCheckpointLimit: 1})
 
-	order := clusterPolicyOrder(withMetadataLimits(&commonpb.ClusterPolicy{Revision: 3, QueryCheckpointLimit: 1}))
-	_, procErr := processor.ProcessOrder(order, mockStore)
+	procErr := processor.ProcessClusterPolicy(&raftcmdpb.SetClusterPolicyProposal{Policy: withMetadataLimits(&commonpb.ClusterPolicy{Revision: 3, QueryCheckpointLimit: 1})}, mockFactory(mockStore))
 
 	var stale *domain.ErrStaleClusterPolicy
 	require.ErrorAs(t, procErr, &stale)
@@ -124,7 +101,7 @@ func TestProcessSetClusterPolicy_StructuralValidation(t *testing.T) {
 			processor, err := NewRequestProcessor(nil, 0)
 			require.NoError(t, err)
 
-			_, procErr := processor.ProcessOrder(clusterPolicyOrder(tc.policy), mockStore)
+			procErr := processor.ProcessClusterPolicy(&raftcmdpb.SetClusterPolicyProposal{Policy: tc.policy}, mockFactory(mockStore))
 
 			var invalid *domain.ErrClusterPolicyInvalid
 			require.ErrorAs(t, procErr, &invalid)

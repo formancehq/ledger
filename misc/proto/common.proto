@@ -148,8 +148,7 @@ message Transaction {
   bool reverted = 6;
   Timestamp inserted_at = 7;
   // Date of the last change: the insertion, a metadata save or delete that
-  // changes the metadata, or being reverted. Changes committed before capability TransactionUpdatedAt
-  // activated leave the insertion date.
+  // changes the metadata, or being reverted.
   Timestamp updated_at = 8;
   Timestamp reverted_at = 9;
   // Id of the transaction that reverted this one. 0 = not reverted.
@@ -408,6 +407,7 @@ message Log {
 }
 
 message LogPayload {
+  reserved 21;
   oneof type {
     CreatedLedgerLog create_ledger = 1;
     DeletedLedgerLog delete_ledger = 2;
@@ -429,7 +429,6 @@ message LogPayload {
     DeletedQueryCheckpointScheduleLog delete_query_checkpoint_schedule = 18;
     SavedLedgerMetadataLog saved_ledger_metadata = 19;
     DeletedLedgerMetadataLog deleted_ledger_metadata = 20;
-    SetClusterPolicyLog set_cluster_policy = 21;
   }
 }
 
@@ -489,12 +488,6 @@ message RemovedEventsSinkLog {
 message SetMaintenanceModeLog {
 	option (ledger_json) = true;
   bool enabled = 1;
-}
-
-// SetClusterPolicyLog records a cluster policy change.
-message SetClusterPolicyLog {
-	option (ledger_json) = true;
-  ClusterPolicy policy = 1;
 }
 
 // BloomTypeConfig holds the configuration for a single bloom filter type.
@@ -2140,9 +2133,7 @@ message TransactionState {
   fixed64 reverts_transaction = 7;
   // Date of the last committed change to this transaction after its
   // creation: a metadata save or delete that changes its metadata, or being
-  // reverted. Written only by
-  // orders marked with capability TransactionUpdatedAt; nil means the
-  // transaction's creation stamp is still its last update.
+  // reverted. Nil means the creation stamp is still its last update.
   Timestamp updated_at = 8;
 }
 

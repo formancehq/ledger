@@ -151,7 +151,7 @@ type WriteSet struct {
 	// mirrorConfigChanged is true when a processor emitted a mirror-config
 	// change (CreateLedger Mirror or PromoteLedger). Read by applyProposal
 	// to populate ApplyResult.MirrorConfigChanged in O(1) instead of by
-	// walking proposal.GetOrders().
+	// walking proposal.GetBatch().GetOrders().
 	mirrorConfigChanged bool
 
 	// queryCheckpointCreated / queryCheckpointDeleted hold the id of the
@@ -159,7 +159,7 @@ type WriteSet struct {
 	// Absorb sets them from the CreatedQueryCheckpoint / DeletedQueryCheckpoint
 	// log payloads, applyProposal reads them in O(1) to populate
 	// ApplyResult.QueryCheckpointCreated / Deleted instead of walking
-	// pendingQueryCheckpointSaves and proposal.GetOrders() respectively.
+	// pendingQueryCheckpointSaves and proposal.GetBatch().GetOrders() respectively.
 	queryCheckpointCreated uint64
 	queryCheckpointDeleted uint64
 

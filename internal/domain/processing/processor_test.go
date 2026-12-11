@@ -163,13 +163,15 @@ func TestHashOrders_RevertRetryAcrossCapabilityDeclaration(t *testing.T) {
 			}},
 		}},
 	}}
-	unmarked := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}}
-	marked := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}, RequiredCapabilities: []uint32{uint32(capabilities.TransactionUpdatedAt)}}
+	unmarked := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}}}
+	marked := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}}, RequiredCapabilities: []uint32{uint32(capabilities.TransactionUpdatedAt)}}
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
 	require.Equal(t, processor.HashProposal(unmarked), processor.HashProposal(marked),
 		"proposal capability declaration must not change keyed request identity")
-	require.Equal(t, MarshalOrderBusinessIntent(unmarked.GetOrders()[0], nil), MarshalOrderBusinessIntent(marked.GetOrders()[0], nil))
+	require.Equal(t, MarshalOrderBusinessIntent(unmarked.GetBatch().GetOrders()[0], nil), MarshalOrderBusinessIntent(marked.GetBatch().GetOrders()[0], nil))
 }
 
 func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
@@ -198,8 +200,8 @@ func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
 	}
 
 	proposal := &raftcmdpb.Proposal{
-		Id:     1,
-		Orders: []*raftcmdpb.Order{order},
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}},
+		Id:      1,
 	}
 
 	// No idempotency check should be made
@@ -212,7 +214,7 @@ func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
 	mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
 
-	response, err := processor.ProcessOrders(proposal.GetOrders(), mockFactory(mockStore), noopSink{}, nil)
+	response, err := processor.ProcessOrders(proposal.GetBatch().GetOrders(), mockFactory(mockStore), noopSink{}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	require.Len(t, response.Logs, 1)

@@ -24,8 +24,6 @@ func TestValidateCheckpointOnlyManifest(t *testing.T) {
 	}{
 		{name: "checkpoint", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion, Checkpoint: checkpoint}},
 		{name: "old checkpoint", manifest: Manifest{Checkpoint: checkpoint}, want: "unsupported backup manifest format"},
-		{name: "exports", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion, Checkpoint: checkpoint, Exports: []byte(`[{"type":"log"}]`)}, want: "incremental backup manifests"},
-		{name: "policy", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion, Checkpoint: checkpoint, ClusterPolicy: []byte(`{}`)}, want: "incremental backup manifests"},
 		{name: "missing checkpoint", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion}, want: "no checkpoint files"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +92,7 @@ func TestDecodeManifestRejectsOldFormat(t *testing.T) {
 	t.Parallel()
 	_, err := DecodeManifest([]byte(`{"checkpoint":{"files":{"CURRENT":{"size":1,"key":"b/data/CURRENT.hash"}}}}`))
 	require.ErrorContains(t, err, "unsupported backup manifest format version 0")
-	_, err = DecodeManifest([]byte(`{"formatVersion":1,"checkpoint":{"files":{"CURRENT":{"size":1,"key":"b/data/CURRENT.hash"}}},"exports":[]}`))
+	_, err = DecodeManifest([]byte(`{"formatVersion":1,"checkpoint":{"files":{"CURRENT":{"size":1,"key":"b/data/CURRENT.hash"}}}}`))
 	require.ErrorContains(t, err, "unsupported backup manifest format version 1")
 }
 

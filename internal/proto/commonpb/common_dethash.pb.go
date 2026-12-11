@@ -982,16 +982,6 @@ func (m *LogPayload) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, erro
 			i--
 			dAtA[i] = 0xa2
 		}
-	case *LogPayload_SetClusterPolicy:
-		if v.SetClusterPolicy != nil {
-			size, _ := v.SetClusterPolicy.MarshalToSizedBufferVT(dAtA[:i])
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
-			dAtA[i] = 0x1
-			i--
-			dAtA[i] = 0xaa
-		}
 	}
 	return len(dAtA) - i, nil
 }
@@ -1074,17 +1064,6 @@ func (m *RemovedEventsSinkLog) MarshalDeterministicVT(dAtA []byte) []byte {
 }
 
 func (m *SetMaintenanceModeLog) MarshalDeterministicVT(dAtA []byte) []byte {
-	if m == nil {
-		return dAtA
-	}
-	b, err := m.MarshalVT()
-	if err != nil {
-		panic("MarshalDeterministicVT: " + err.Error())
-	}
-	return append(dAtA, b...)
-}
-
-func (m *SetClusterPolicyLog) MarshalDeterministicVT(dAtA []byte) []byte {
 	if m == nil {
 		return dAtA
 	}

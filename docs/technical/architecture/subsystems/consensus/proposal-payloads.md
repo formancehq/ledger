@@ -4,10 +4,9 @@
 
 RC.7 starts an incompatible Raft epoch on fresh WAL and data volumes. Every
 new execution command uses `Proposal.payload.batch`; current operational
-policy controls use `Proposal.payload.set_cluster_policy`. The decoder rejects
-entries that carry only the former top-level `orders` or `technical_updates`
-fields. Those deprecated fields remain in the generated message for now, but
-they are neither produced nor replayed. A payload-free proposal remains a
+policy controls use `Proposal.payload.set_cluster_policy`. The former
+top-level `orders` and `technical_updates` tags are reserved.
+A payload-free proposal remains a
 consensus barrier. The old two-binary replay probe has been removed because
 there is no RC.5→RC.7 in-place upgrade.
 
@@ -40,14 +39,14 @@ business result in the audit chain. Its read horizon is the declared
 Replay after a same-version restart and follower snapshot installation must
 decode the same payload and produce the same state and audit hashes. The
 checkpoint contains the current policy and applied index; source-cluster
-identity is removed only during cross-cluster restore. No RC.1–RC.5 Raft,
+identity is removed only during cross-cluster restore. No RC.1–RC.6 Raft,
 snapshot, or audit history can be mounted into the RC.7 epoch. See
 [the upgrade boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception)
 and [cluster control state](../storage/control-state.md).
 
 ## Validation
 
-Unit tests cover payload immutability, rejection of old top-level commands,
+Unit tests cover payload immutability,
 technical-only apply, audit integrity, checkpoint boundaries, and current
 backup restore. The same-version multi-node scenario must include writes,
 leadership transfer, restart, snapshot catch-up, and checker verification.

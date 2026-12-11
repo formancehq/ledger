@@ -11,14 +11,11 @@ import (
 	"io"
 )
 
-// Manifest describes the published checkpoint. Legacy fields are retained as
-// opaque JSON only so a malformed current-version manifest cannot smuggle an
-// export or policy sidecar through validation.
+// Manifest describes the published checkpoint.
 type Manifest struct {
 	FormatVersion uint32              `json:"formatVersion"`
 	Checkpoint    *CheckpointManifest `json:"checkpoint"`
-	Exports       json.RawMessage     `json:"exports,omitempty"`
-	ClusterPolicy json.RawMessage     `json:"clusterPolicy,omitempty"`
+
 	// ExecutorNodeID is an affinity hint; a publication fence may omit it.
 	ExecutorNodeID uint64 `json:"executorNodeId,omitempty"`
 	// PublicationFence changes the ETag of an otherwise unchanged manifest
@@ -146,9 +143,6 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 func ValidateCheckpointOnlyManifest(manifest *Manifest) error {
 	if manifest.FormatVersion != CurrentManifestFormatVersion {
 		return fmt.Errorf("unsupported backup manifest format %d: require format %d from v3.0.0-rc.7 or later", manifest.FormatVersion, CurrentManifestFormatVersion)
-	}
-	if len(manifest.Exports) != 0 || manifest.ClusterPolicy != nil {
-		return errors.New("incremental backup manifests are no longer supported; take a new checkpoint backup")
 	}
 	if manifest.Checkpoint == nil || len(manifest.Checkpoint.Files) == 0 {
 		return errors.New("backup manifest contains no checkpoint files")
