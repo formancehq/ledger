@@ -40,6 +40,11 @@ that pre-commit regenerates the contract and that `test-public-modules`
 executes both public race suites in their actual module directories. The
 unit coverage job must also invoke that recipe.
 
+Stage a schema change through the installed Protobuf hook and follow both
+public projections as well as the private bindings. An untracked output must
+block the commit, and changing a tracked public output during generation must
+require staging the updated file.
+
 Run the focused selector with the completion builtin `compgen` unavailable.
 Confirm that the selected package reaches `go test -race` and that a failing
 test prevents a successful validation verdict.

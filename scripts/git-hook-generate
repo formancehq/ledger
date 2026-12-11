@@ -2,13 +2,26 @@
 set -euo pipefail
 
 recipe=${1:-}
+recipes=("$recipe")
 case "$recipe" in
     generate-proto)
         label=Protobuf
+        recipes+=(generate-public-client)
         outputs=(
             ':(glob)internal/proto/**/*.pb.go'
             ':(glob)internal/proto/**/*.pb.json.go'
             ':(glob)internal/proto/**/*_ledger_log_category_gen.go'
+            ':(glob)pkg/client/v3/proto/*.proto'
+            ':(glob)pkg/client/v3/grpc/*.pb.go'
+            'pkg/client/v3/grpc/aliases.go'
+            'pkg/client/v3/grpc/protocol.go'
+            'pkg/client/v3/go.mod'
+            'pkg/client/v3/go.sum'
+            ':(glob)pkg/proto/v3/proto/*.proto'
+            ':(glob)pkg/proto/v3/ledgerpb/*.pb.go'
+            ':(glob)pkg/proto/v3/ledgerpb/*_ledger_log_category_gen.go'
+            'pkg/proto/v3/go.mod'
+            'pkg/proto/v3/go.sum'
         )
         ;;
     test-dashboards)
@@ -29,7 +42,7 @@ if [[ -n "$untracked" ]]; then
     exit 1
 fi
 
-just "$recipe"
+just "${recipes[@]}"
 
 # pre-commit already detects changes to tracked files. Check new outputs too,
 # including files matched by local Git ignore rules.
