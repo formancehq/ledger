@@ -502,7 +502,7 @@ Admission calls `ParseResult.ResolveDependencies(ctx, vars, store)`, which walks
 The wrapper lives in `internal/domain/processing/numscript/discover.go` (`DiscoverNumscriptDependencies`), the `Store` adapter and value-recording layer in `internal/domain/processing/numscript/store.go`:
 
 1. **Parse** the script through the NumscriptCache — the same parsed entry the admission-side compile hangs off (`lruEntry.compileParsed`), so parse and compile both run once per cached script.
-2. **Resolve** dependencies against a `RecordingStore` wrapping the admission-time value source.
+2. **Resolve** dependencies against a `CheckpointStore` wrapping the admission-time value source.
 3. **Map** the resolved account/metadata dependencies to Ledger volume/metadata preload keys `(ledger, account, asset)` / `(ledger, account, key)` — Ledger does not partition volumes or metadata by color/scope.
 4. **Preload** the union of read and write keys so every FSM read/mutate resolves from cache.
 
@@ -534,7 +534,7 @@ Without this, a batch where order N spends funds order N−1 credits (or reads m
 
 When resolution's outcome depends on a current value (a `meta()`-resolved account, a `balance()`-derived amount), the preloaded key set is correct only for the *admission-time* state. If that value changes before the FSM applies the transaction, the preload set may be wrong.
 
-For new orders, admission records the values resolution reads in a `CheckpointStore` and writes chained eight-byte XXH3 digests into the order's technical sub-message. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), comparing digests as resolution proceeds. A mismatch returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, and admission re-resolves against the new values. Historical orders retain the `RecordingStore` aggregate-hash path.
+For new orders, admission records the values resolution reads in a `CheckpointStore` and writes chained eight-byte XXH3 digests into the order's technical sub-message. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), comparing digests as resolution proceeds. A mismatch returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, and admission re-resolves against the new values.
 
 New orders carry `OrderTechnical.input_checkpoints`: chained eight-byte XXH3 digests
 of the distinct typed keys and values observed so far, including absent
@@ -554,8 +554,8 @@ phase detected the change. A matching prefix
 followed by an undeclared read remains a fatal admission under-declaration.
 Checkpoint bytes grow with the number of batches that add a
 new key, while repeated reads of the same key add no bytes. Static scripts
-carry none. Older committed entries retain their aggregate-hash behavior
-during replay. Checkpoints are excluded from audit and idempotency
+carry none. RC.7 starts on fresh storage and does not replay orders from
+earlier release candidates. Checkpoints are excluded from audit and idempotency
 business-intent hashes.
 
 This design uses the first eight bytes of XXH3-128 for each checkpoint.

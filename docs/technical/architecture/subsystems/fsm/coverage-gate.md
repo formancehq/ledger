@@ -85,8 +85,7 @@ carry chained digests of distinct typed inputs. Admission adds a digest only
 after a query batch discovers a new key. Apply compares each new digest and
 checks repeated values before allowing the resolver to make its next dependent
 query. A shift returns retryable `STALE_INPUTS_RESOLUTION`; an undeclared read
-after matching checkpoints is a real contract violation. Older orders retain
-their aggregate-hash behavior during replay. The
+after matching checkpoints is a real contract violation. The
 sequence of newly discovered distinct input sets must remain deterministic
 for an order's lifetime.
 
