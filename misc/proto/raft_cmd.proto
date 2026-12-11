@@ -486,15 +486,16 @@ message Proposal {
 // Order shape: a bytes coverage_bits bitset over ExecutionPlan.attributes
 // + the actual payload. Empty bits mean "no read coverage admitted" —
 // payloads that don't read cache state (EventsSinkUpdate,
-// IdempotencyEviction, ClusterConfig, BackupOrder)
+// IdempotencyEviction, BackupOrder)
 // ship with empty bits.
 message TechnicalUpdate {
+  reserved 5;
+  reserved "cluster_config";
   bytes coverage_bits = 1;
   oneof kind {
     MirrorSyncUpdate mirror_sync = 2;
     EventsSinkUpdate events_sink = 3;
     IdempotencyEviction idempotency_eviction = 4;
-    common.ClusterConfig cluster_config = 5;
     BackupOrder backup_order = 6;                          // Full-backup lifecycle
     bytes audit_key = 8;  // One-time replicated audit key initialization.
     DrainMarker drain_marker = 9; // Operator-initiated write-admission cutoff.

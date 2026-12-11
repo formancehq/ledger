@@ -36,17 +36,31 @@ func TestFindApplyBoundarySplitsBeforeRotation(t *testing.T) {
 	require.Equal(t, 1, findApplyBoundaryDecoded(decoded[4:], 2))
 }
 
+func rotationPolicyProposal(revision, threshold uint64) *raftcmdpb.Proposal {
+	policy := &commonpb.ClusterPolicy{
+		Revision:                    revision,
+		QueryCheckpointLimit:        1,
+		MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
+		MetadataMaxKeyBytes:         domain.DefaultMetadataMaxKeyBytes,
+		MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
+		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
+		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
+	}
+	policy.SetTechnicalConfig(&commonpb.ClusterConfig{RotationThreshold: threshold})
+	proposal := commands.NewCommand()
+	proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
+	proposal.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: policy}}
+
+	return proposal
+}
+
 func TestFindApplyBoundaryRechecksThresholdAfterConfig(t *testing.T) {
 	t.Parallel()
 	decoded := []state.DecodedEntry{
 		{Entry: &raftpb.Entry{Index: new(uint64(1))}},
 		{
-			Entry: &raftpb.Entry{Index: new(uint64(2))},
-			Proposal: &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
-				Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
-					ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 2},
-				},
-			}}}}},
+			Entry:    &raftpb.Entry{Index: new(uint64(2))},
+			Proposal: rotationPolicyProposal(2, 2),
 		},
 		{Entry: &raftpb.Entry{Index: new(uint64(3))}},
 	}
@@ -60,12 +74,8 @@ func TestFindApplyBoundaryKeepsUnchangedThresholdConfigInBatch(t *testing.T) {
 	decoded := []state.DecodedEntry{
 		{Entry: &raftpb.Entry{Index: new(uint64(1))}},
 		{
-			Entry: &raftpb.Entry{Index: new(uint64(2))},
-			Proposal: &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
-				Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
-					ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 1000},
-				},
-			}}}}},
+			Entry:    &raftpb.Entry{Index: new(uint64(2))},
+			Proposal: rotationPolicyProposal(2, 1000),
 		},
 		{Entry: &raftpb.Entry{Index: new(uint64(3))}},
 	}
@@ -337,11 +347,7 @@ func TestThresholdResetDoesNotPrepareAfterFailedCommit(t *testing.T) {
 	done <- previousError
 	setup.applier.pending = &pendingCommit{done: done}
 
-	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
-		Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
-			ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 2},
-		},
-	}}}}}
+	proposal := rotationPolicyProposal(2, 2)
 	data, err := proposal.MarshalVT()
 	require.NoError(t, err)
 	decoded, err := state.DecodeEntries([]*raftpb.Entry{{
@@ -376,14 +382,12 @@ func TestPolicyThresholdResetDoesNotPrepareAfterFailedCommit(t *testing.T) {
 	}
 	oldPolicy.SetTechnicalConfig(oldConfig)
 	setup.fsm.State.UpdateClusterPolicy(oldPolicy)
-	setup.fsm.State.CapabilityState = &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}}}
 	setup.fsm.State.UpdateClusterConfig(oldConfig)
 	newPolicy := oldPolicy.CloneVT()
 	newPolicy.Revision = 2
 	newPolicy.RotationThreshold = 2
 	proposal := commands.NewCommand()
 	proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
-	proposal.RequiredCapabilities = []uint32{commonpb.UnifiedClusterConfigCapabilityID}
 	proposal.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
 		Policy: newPolicy,
 	}}
@@ -409,13 +413,7 @@ func TestThresholdResetWaitsForPreviousCommit(t *testing.T) {
 		ctx := logging.TestingContext()
 		setup := newTestApplierSetup(t)
 		entry, _ := makeCreateLedgerEntry(t, 1, "before-reset")
-		proposal := commands.NewTechnicalCommand()
-		proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-		proposal.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
-			Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
-				ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 2},
-			},
-		}}
+		proposal := rotationPolicyProposal(2, 2)
 		data, err := proposal.MarshalVT()
 		require.NoError(t, err)
 		configEntry := &raftpb.Entry{Index: new(uint64(2)), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data}

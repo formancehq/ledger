@@ -17,7 +17,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -61,7 +60,7 @@ func TestProposeTechnical_RetriesStaleProposal(t *testing.T) {
 	cmd := commands.NewCommand()
 	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
 	cmd.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
-		Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{ClusterConfig: &commonpb.ClusterConfig{}},
+		Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: make([]byte, 32)},
 	}}
 	ops := []plan.WriteOperation{{Target: &cmd.GetTechnicalUpdates()[0].CoverageBits}}
 
