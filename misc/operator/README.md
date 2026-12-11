@@ -64,8 +64,9 @@ only the removal mode: crashed or missing Pods use the existing force-removal
 path first. Other Pods, including Pending or running Pods without a crash
 indicator, use normal consensus removal in descending ordinal order.
 
-When pod-0 runs `v3.0.0-rc.7` or later, the operator calls `remove-node` for
-every removed ordinal and relies only on its result. The server succeeds when
+When pod-0 runs `v3.0.0-rc.7` or later, or any image that is not a published
+release tag (a development build, an opaque tag or a digest), the operator
+calls `remove-node` for every removed ordinal and relies only on its result. The server succeeds when
 the node is absent and no unapplied configuration change would add it, and
 fails with `FailedPrecondition` while one would, for example a learner addition
 waiting for the quorum that the crashed voters hold. Crashed nodes whose
@@ -75,10 +76,12 @@ could report such a node absent and let its addition commit after its Pod is
 deleted. The operator returns an error, and retries on the next reconcile,
 when it cannot read pod-0 to select the mode. Neither mode fences a Pending
 Pod that first joins after its removal is verified and before the replica
-count is reduced.
+count is reduced. A development build that predates this verification fails
+the removal of an absent node, so its scale-down keeps replicas and PVCs until
+pod-0 runs a newer image.
 
-With an older or unrecognized pod-0 image, before **each** removal the operator
-queries structured
+With a pod-0 image tagged with a published release older than `v3.0.0-rc.7`,
+before **each** removal the operator queries structured
 `ledgerctl cluster status --json` and requires a leader response. Force removal
 uses `--node-id 1` to read the retained leader's local membership without a
 quorum-backed route. An already-absent node is not removed again. A present node

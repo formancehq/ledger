@@ -926,12 +926,15 @@ From `v3.0.0-rc.7`, a mandatory stopped upgrade, `raftScaleDown` runs
 `remove-node` for every removed ordinal and trusts only its exit status: the
 server verifies absence under its membership lock, succeeds without change for
 an absent node, and refuses with `FailedPrecondition` while an unapplied
-addition of the node is pending. An older, unparseable or digest-only image
-keeps the status-based check. The mode is read after the leadership transfer
+addition of the node is pending. Only a published release tag older than
+`v3.0.0-rc.7` keeps the status-based check. Every other image, including a
+development build, an opaque tag, a digest or an untagged image, fails closed
+in verified mode: against an older server the removal of an absent node fails
+and keeps replicas and PVCs. The mode is read after the leadership transfer
 exec, so a pod-0 read error fails the reconcile before any `remove-node` exec,
 not before every Raft exec. Verify that a status read never overrides a refusal or an exec error
-in verified mode, and that a tag the gate misparses cannot select verified mode
-against an older server.
+in verified mode, and that no image except a published pre-rc.7 release tag
+selects the status-based check.
 
 A partial removal resumes from the persisted preparation, not from new
 evidence: replicas stay unchanged until every removed ordinal succeeds, a crashed

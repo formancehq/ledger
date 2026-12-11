@@ -240,11 +240,17 @@ func forceRemoveCrashedNodes(ctx context.Context, crashedNodes []nodeToRemove, r
 // mandatory stopped upgrade, so no older server leads a cluster that runs it.
 var verifiedRemovalVersion = semver.MustParse("3.0.0-rc.7")
 
-// podVerifiesRemoval reports whether the pod runs a Ledger release whose
-// RemoveNode verifies absence. Tags that are not a release, and development
-// builds whose baseline release is older, use the legacy status check. A pod
-// that cannot be read is an error: guessing the legacy mode on a transient
-// failure would reopen the pending-addition race on a verifying server.
+// podVerifiesRemoval reports whether the operator must rely on RemoveNode
+// alone. Only a published release tag older than verifiedRemovalVersion
+// selects the legacy status check, because only such a tag proves that the
+// server returns NotFound for an absent node. Every other image fails closed
+// in verified mode: a newer release, a development build (its baseline tag
+// does not say whether it contains the verification), an opaque tag, a digest
+// or an untagged image. The legacy check on a verifying server would treat a
+// node absent while its learner addition is still pending as removed. A
+// non-verifying server in verified mode only fails the removal, which keeps
+// replicas and PVCs. A pod that cannot be read is an error for the same
+// reason.
 func podVerifiesRemoval(ctx context.Context, clientset kubernetes.Interface, namespace, pod string) (bool, error) {
 	p, err := clientset.CoreV1().Pods(namespace).Get(ctx, pod, metav1.GetOptions{})
 	if err != nil {
@@ -253,12 +259,14 @@ func podVerifiesRemoval(ctx context.Context, clientset kubernetes.Interface, nam
 	tag, err := ledgerContainerTag(p.Spec.Containers)
 	if err != nil {
 		// A digest or untagged image names no release.
-		return false, nil //nolint:nilerr // An unidentifiable image uses the legacy check.
+		return true, nil //nolint:nilerr // An unidentifiable image fails closed in verified mode.
 	}
-	// CI development images build on the preceding release tag.
-	version := canonicalVersion(developmentImageSuffix.ReplaceAllString(tag, ""))
+	if developmentImageSuffix.MatchString(tag) {
+		return true, nil
+	}
+	version := canonicalVersion(tag)
 
-	return version != nil && !version.LessThan(verifiedRemovalVersion), nil
+	return version == nil || !version.LessThan(verifiedRemovalVersion), nil
 }
 
 // removeNodeWithExec executes ledgerctl cluster remove-node via pod exec. If force
