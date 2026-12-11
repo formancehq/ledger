@@ -288,6 +288,11 @@ install-client:
 # Run unit tests for the root module (light build)
 test:
     go test -race ./... -timeout 20m
+    just test-public-modules
+
+test-public-modules:
+    go -C pkg/proto/v3 test -race ./...
+    go -C pkg/client/v3 test -race ./...
 
 # Compile the packages that hold guarded code with the Antithesis SDK armed and
 # run the assertion-emission contract tests. The trees below are the target's
@@ -433,10 +438,8 @@ test-coverage:
     mkdir -p {{coverage_dir}}
     echo "==> Unit tests with coverage..."
     scripts/go-test-coverage {{coverage_dir}}/unit.out -race -coverpkg={{coverage_pkgs}} -timeout 20m ./...
-    echo "==> Shared public protobuf module tests..."
-    go -C pkg/proto/v3 test -race ./...
-    echo "==> Public gRPC client module tests..."
-    go -C pkg/client/v3 test -race ./...
+    echo "==> Public protobuf and client module tests..."
+    just test-public-modules
 
 # Execute internal assertions behind optional feature tags (requires Docker).
 test-internal-coverage:
