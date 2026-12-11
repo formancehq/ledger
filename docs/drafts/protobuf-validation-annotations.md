@@ -32,7 +32,7 @@ generated methods.
 ## Goal
 
 Declare structural input requirements once in protobuf and generate Go validation
-methods. EN-2945 is the first motivating case: every newly submitted `Posting`
+methods. Posting amount presence is the first motivating case: every newly submitted `Posting`
 must have a present `amount`, including when the amount is zero. The generator
 should support other presence requirements without adding handwritten checks
 for each field.
@@ -80,7 +80,7 @@ Generated validation is not a protobuf decoder constraint. Replay, restore,
 snapshot reading, the checker, and Raft apply must continue to decode and apply
 previously committed records without invoking `ValidateInput`. In particular,
 historical nil posting amounts retain their current zero interpretation. A
-follow-up replacement of EN-2945's handwritten check must prove that zero and
+follow-up replacement of the handwritten posting amount check must prove that zero and
 all error surfaces remain identical before the old check is removed.
 
 ## Implementation stages
