@@ -49,9 +49,11 @@ See the [control-state contract](subsystems/storage/control-state.md).
 
 Native `SetClusterPolicyProposal` updates are deterministic Raft controls. They
 persist to the control-state rows and snapshots without business logs, audit items or
-business HLC advancement. The checker ignores the current policy row and skips
-operational quotas in isolated replay. It still verifies semantic validations,
-actual effects, audit integrity and the absolute expiry already frozen in each
+business HLC advancement. The checker does not compare the current policy row
+with business audit history and skips operational quotas in isolated replay.
+For storage schema 4, the account-incarnation pass reconstructs the durable projection from authenticated audit history without consulting capability state. Older persisted schemas are unsupported.
+The checker still verifies semantic
+validations, actual effects, audit integrity and the absolute expiry frozen in each
 idempotency outcome; it does not prove the historical TTL or resource ceiling.
 Admission does not permit operational quota errors as skippable order reasons.
 Historical policy orders are still replayed to reproduce their released log

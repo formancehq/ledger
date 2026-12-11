@@ -9,6 +9,13 @@ RC.4 to RC.5 still requires a coordinated stopped restart to install the
 capability-aware baseline. Later capabilities require validated mixed-version
 behavior before a follower-first rolling deployment.
 
+Account incarnations are part of storage schema 4 and require no capability
+activation. Proposals that modify accounts declare each affected incarnation,
+including metadata supplied by an `ExecuteNumscript` caller. Apply rejects
+incomplete coverage before commit, including a plan with zero incarnation
+entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 4
+stores. Incarnation coverage reuses the existing proposal and audit encodings.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
@@ -39,8 +46,10 @@ same declaration to the admission gate.
 
 ## Admission and membership
 
-During initial join, Pebble syncs peer addresses before the initial WAL
-ConfState snapshot makes their node IDs durable. Restart reconciliation also
+During bootstrap, restored bootstrap, and initial join, Pebble syncs the
+peer directory before the initial WAL ConfState snapshot makes its node IDs
+durable. A new genesis includes the local member's validated capability
+evidence in that batch. Restart reconciliation also
 syncs local address refreshes and stale peer deletions against the recovered
 ConfState. Force removal has a different order. It syncs the intent, persists
 the reduced ConfState, then syncs the Pebble cleanup batch.
@@ -106,9 +115,10 @@ support a locally implemented but inactive capability. The capability remains
 inactive in the committed view until activation applies, and membership is
 locked through apply, so this barrier covers the entire in-flight interval.
 This includes operational orders such as maintenance-mode changes and query
-checkpoints. Native configuration and capability controls bypass this barrier. This
-conservative MVP avoids feature-specific admission predicates and closes the
-drain-release interval for every future capability. Admission retries only a
+checkpoints. Native configuration and capability controls bypass this barrier.
+`UnifiedClusterConfig` has separate committed-policy and legacy-configuration
+prerequisites and does not pause business orders while those are pending.
+Admission retries only a
 pre-submission activation-pending rejection, after releasing preparation guards.
 A marked proposal blocked only by the proposing node's own evidence, for
 capabilities its binary implements, is also rejected as activation-pending. A
@@ -469,7 +479,7 @@ For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 
 The leader activates it only after every current member advertises support;
 marked reverts wait for that activation. Follow the
 [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
-The backup format break requires the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-backup-cutover).
+The schema 4 changes to account incarnations, signing, and backup require the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-backup-cutover).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old leader cannot be made safe by upgrading only the other nodes
 when a stopped boundary is required. Restart, snapshot

@@ -122,6 +122,7 @@ func applyTombstoneFSMProposal(
 		for _, posting := range order.GetLedgerScoped().GetApply().GetCreateTransaction().GetPostings() {
 			for _, account := range []string{posting.GetSource(), posting.GetDestination()} {
 				add(dal.SubAttrVolume, domain.NewVolumeKey(ledger, account, posting.GetAsset(), "").Bytes())
+				add(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: ledger, Account: account}.Bytes())
 			}
 		}
 	}
@@ -149,6 +150,12 @@ func applyTombstoneFSMProposal(
 			}
 		case dal.SubAttrBoundary:
 			value, getErr := attrs.Boundary.Get(handle, item.key)
+			require.NoError(t, getErr)
+			if value != nil {
+				raw, err = value.MarshalVT()
+			}
+		case dal.SubAttrAccountIncarnation:
+			value, getErr := attrs.AccountIncarnation.Get(handle, item.key)
 			require.NoError(t, getErr)
 			if value != nil {
 				raw, err = value.MarshalVT()

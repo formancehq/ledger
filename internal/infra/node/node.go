@@ -736,7 +736,7 @@ func NewNode(
 	// writes self for Bootstrap/Restore, but the restart branch never
 	// did — that's the gap the previous bootstrap hook used to cover
 	// before transport wiring moved into Membership.
-	if err := membership.Register(cfg.NodeID, cfg.AdvertiseAddr, cfg.ServiceAdvertiseAddr, cfg.InstanceID, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
+	if err := membership.Register(cfg.NodeID, cfg.AdvertiseAddr, cfg.ServiceAdvertiseAddr, cfg.InstanceID, slices.Clone(cfg.AdvertisedCapabilities)); err != nil {
 		return nil, fmt.Errorf("refreshing self in peer store: %w", err)
 	}
 
@@ -4559,7 +4559,7 @@ func registerInitialPeers(m *membership.Membership, cfg NodeConfig, includeSelf 
 		peers = append(peers, membership.InitialPeer{
 			NodeID: cfg.NodeID, RaftAddress: cfg.AdvertiseAddr,
 			ServiceAddress: cfg.ServiceAdvertiseAddr, InstanceID: cfg.InstanceID,
-			Capabilities: capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+			Capabilities: slices.Clone(cfg.AdvertisedCapabilities),
 		})
 	}
 
