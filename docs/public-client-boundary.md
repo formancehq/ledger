@@ -48,11 +48,11 @@ merged, the publication workflow tags `pkg/proto/vX.Y.Z` first and then
 without ever creating a stable module tag from an RC commit; the local
 `replace` directive remains only for monorepo development.
 
-If publication stops after the proto tag is pushed, rerun the publication
-job for the same merged PR. It checks both existing tags against the original
-merge commit before publishing a missing tag. Rerunning the server release
-keeps that merge commit as the publication target, including after its branches
-have been deleted.
+If the publication PR merges and either tag is missing, rerun the publication
+job for that PR. It checks existing tags against the original merge commit
+before publishing a missing tag. Release preparation can recover the same
+commit from the merged PR when both publication branches have been deleted
+and neither tag has been pushed.
 
 If preparing the publication PR fails, rerun the `PreparePublicModules` job.
 It depends on a successful server release and can be retried without rebuilding

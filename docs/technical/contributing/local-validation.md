@@ -282,7 +282,8 @@ Changes under `tools/` select pre-commit. That recipe runs tests for the
 modules in the pinned Nix environment. The baseline inventory gate checks that
 every nested `tools/` module containing Go tests is represented in pre-commit,
 so adding a tested module cannot silently leave its tests unreachable.
-Changes in `pkg/client/v3`, `pkg/proto/v3`, or their generators select
+Changes in `pkg/client/v3`, `pkg/proto/v3`, the public generation scripts, or
+the Protobuf plugins invoked by public generation select
 pre-commit and `test-public-modules`. This recipe runs each public Go module's
 race suite in its module directory and is also used by the unit coverage job.
 

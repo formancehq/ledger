@@ -154,6 +154,17 @@ jobs:
               exit 0
             fi
           else
+            merged_commit="$(nix develop .#release --command gh pr list --repo "$GITHUB_REPOSITORY" --base "$base_branch" --head "$branch" --state merged --json mergeCommit --jq '.[].mergeCommit.oid')"
+            if [[ -n "$merged_commit" ]]; then
+              if [[ ! "$merged_commit" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "Expected one merged publication commit for ${version}" >&2
+                exit 1
+              fi
+              git fetch --no-tags origin "$merged_commit"
+              check_publication_commit "$merged_commit"
+              echo "Publication PR for ${version} already merged at ${merged_commit}. Rerun its module publication job if a tag is missing."
+              exit 0
+            fi
             git switch --create "$base_branch" "$tag_commit"
             git push origin "HEAD:refs/heads/$base_branch"
           fi

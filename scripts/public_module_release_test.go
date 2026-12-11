@@ -56,24 +56,30 @@ func TestPublicModulePublicationRetriesFailedClientPush(t *testing.T) {
 	// Both Go commands are no-ops for the already aligned dependency.
 	// Stub the Nix dispatcher too, so no remote API or shell is required.
 	nixShim := "#!" + bash + "\n" + `case "$4 $5 $6" in
-	"go -C pkg/client/v3"|"gh pr list"|"gh pr create") exit 0 ;;
+	"go -C pkg/client/v3") exit 0 ;;
+	"gh pr list")
+		if [[ " $* " == *" --state merged "* && -n "$FIXTURE_MERGED_COMMIT" ]]; then
+			printf '%s\n' "$FIXTURE_MERGED_COMMIT"
+		fi ;;
+	"gh pr create") [[ -z "$FIXTURE_MERGED_COMMIT" ]] ;;
 	*) echo "fixture: unexpected command" >&2; exit 1 ;;
 esac
 `
 	require.NoError(t, os.WriteFile(filepath.Join(shims, "nix"), []byte(nixShim), 0o700))
-	prepare := func() string {
+	prepare := func(merged string) string {
 		t.Helper()
 		cmd := testenv.Command(t, bash, "-c", prepareScript)
 		cmd.Dir = repo
 		cmd.Env = append(cmd.Env,
 			"PATH="+shims+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"GITHUB_REF_NAME="+version, "GITHUB_REF=refs/tags/"+version, "GITHUB_REPOSITORY=fixture/ledger")
+			"GITHUB_REF_NAME="+version, "GITHUB_REF=refs/tags/"+version, "GITHUB_REPOSITORY=fixture/ledger",
+			"FIXTURE_MERGED_COMMIT="+merged)
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, "%s", output)
 
 		return string(output)
 	}
-	prepare()
+	prepare("")
 	commit := git("rev-parse", "HEAD")
 	require.Equal(t, "pkg/client/v3/go.mod", git("diff", "--name-only", tagCommit, commit))
 	require.Contains(t, git("show", commit+":pkg/client/v3/go.mod"), "// Ledger release snapshot: "+version+" "+tagCommit)
@@ -82,6 +88,11 @@ esac
 	const base = "release/public-modules-base-" + version
 	baseRef := "refs/heads/" + base
 	git("push", "origin", commit+":"+baseRef)
+	git("push", "origin", commit+":refs/pull/1/head")
+	git("push", "origin", "--delete", base, "release/public-modules-"+version)
+	originalRefs := git("ls-remote", "origin")
+	require.Contains(t, prepare(commit), "already merged at "+commit)
+	require.Equal(t, originalRefs, git("ls-remote", "origin"))
 	git("switch", "--detach", commit)
 
 	hook := filepath.Join(remote, "hooks", "pre-receive")
@@ -117,9 +128,8 @@ done
 	require.Equal(t, commit+"\t"+protoRef, git("ls-remote", "origin", protoRef))
 	require.Empty(t, git("ls-remote", "origin", clientRef))
 
-	git("push", "origin", "--delete", base)
-	originalRefs := git("ls-remote", "origin")
-	require.Contains(t, prepare(), "already merged at "+commit)
+	originalRefs = git("ls-remote", "origin")
+	require.Contains(t, prepare(""), "already merged at "+commit)
 	require.Equal(t, originalRefs, git("ls-remote", "origin"))
 
 	require.NoError(t, os.Remove(hook))
@@ -128,7 +138,7 @@ done
 	require.Equal(t, commit+"\t"+protoRef, git("ls-remote", "origin", protoRef))
 	require.Equal(t, commit+"\t"+clientRef, git("ls-remote", "origin", clientRef))
 	originalRefs = git("ls-remote", "origin")
-	require.Contains(t, prepare(), "already published at "+commit)
+	require.Contains(t, prepare(""), "already published at "+commit)
 	require.Equal(t, originalRefs, git("ls-remote", "origin"))
 }
 

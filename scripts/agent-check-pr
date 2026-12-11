@@ -287,7 +287,7 @@ classify_path() {
             append_script_package "./clickhouse-account-metadata"
             return
             ;;
-        pkg/client/v3/*|pkg/proto/v3/*|scripts/generate-public-client.sh|scripts/generate-client-protocol.py)
+        pkg/client/v3/*|pkg/proto/v3/*|scripts/generate-public-client.sh|scripts/generate-client-protocol.py|scripts/fix-vtproto-capability-length.go)
             needs_precommit=true
             needs_public_modules=true
             return
@@ -361,6 +361,13 @@ classify_path() {
             # nested tools module with tests (enforced by the inventory gate).
             needs_precommit=true
             needs_tooling=true
+            case "$path" in
+                tools/protoc-gen-dethash/*|tools/protoc-gen-reader/*|tools/protoc-gen-skippable/*|\
+                tools/protoc-gen-queryfilter-validity/*|tools/protoc-gen-ledger-log-category/*|\
+                tools/protoc-gen-ledger-json/*|tools/protoc-gen-rpcauth/*)
+                    needs_public_modules=true
+                    ;;
+            esac
             return
             ;;
     esac

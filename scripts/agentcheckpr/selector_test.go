@@ -74,6 +74,11 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected: []string{"pre-commit", "agent-check", "test-public-modules"},
 		},
 		{
+			name:     "public protobuf plugin edit tests the tooling and both modules",
+			paths:    []string{"tools/protoc-gen-ledger-json/main.go"},
+			expected: []string{"pre-commit", "agent-check", "test-tooling", "test-public-modules"},
+		},
+		{
 			name:     "dashboard source only",
 			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/main.jsonnet"},
 			expected: []string{"test-dashboards", "agent-check"},
