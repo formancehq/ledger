@@ -7,6 +7,7 @@
 package commonpb
 
 import (
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,14 +22,14 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Dates of a persisted account address.
+// Current lifetime of an account address. Ephemeral lifetimes close when their
+// last persisted volume is purged; metadata survives closure.
 type AccountIncarnation struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	InsertedAt *Timestamp             `protobuf:"bytes,1,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
-	UpdatedAt  *Timestamp             `protobuf:"bytes,2,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	// Earliest effective date of a write in this lifetime. See
-	// domain.VisitAccountWrites for the date each write contributes.
-	FirstUsage    *Timestamp `protobuf:"bytes,3,opt,name=first_usage,json=firstUsage,proto3" json:"first_usage,omitempty"`
+	state         protoimpl.MessageState          `protogen:"open.v1"`
+	Persistence   ledgerpb.AccountTypePersistence `protobuf:"varint,1,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`
+	InsertedAt    *ledgerpb.Timestamp             `protobuf:"bytes,2,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
+	UpdatedAt     *ledgerpb.Timestamp             `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	VolumeCount   uint64                          `protobuf:"varint,4,opt,name=volume_count,json=volumeCount,proto3" json:"volume_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -63,39 +64,46 @@ func (*AccountIncarnation) Descriptor() ([]byte, []int) {
 	return file_account_incarnation_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *AccountIncarnation) GetInsertedAt() *Timestamp {
+func (x *AccountIncarnation) GetPersistence() ledgerpb.AccountTypePersistence {
+	if x != nil {
+		return x.Persistence
+	}
+	return ledgerpb.AccountTypePersistence(0)
+}
+
+func (x *AccountIncarnation) GetInsertedAt() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.InsertedAt
 	}
 	return nil
 }
 
-func (x *AccountIncarnation) GetUpdatedAt() *Timestamp {
+func (x *AccountIncarnation) GetUpdatedAt() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.UpdatedAt
 	}
 	return nil
 }
 
-func (x *AccountIncarnation) GetFirstUsage() *Timestamp {
+func (x *AccountIncarnation) GetVolumeCount() uint64 {
 	if x != nil {
-		return x.FirstUsage
+		return x.VolumeCount
 	}
-	return nil
+	return 0
 }
 
 var File_account_incarnation_proto protoreflect.FileDescriptor
 
 const file_account_incarnation_proto_rawDesc = "" +
 	"\n" +
-	"\x19account_incarnation.proto\x12\x06common\x1a\fcommon.proto\"\xae\x01\n" +
-	"\x12AccountIncarnation\x122\n" +
-	"\vinserted_at\x18\x01 \x01(\v2\x11.common.TimestampR\n" +
+	"\x19account_incarnation.proto\x12\x06common\x1a\fcommon.proto\"\xdf\x01\n" +
+	"\x12AccountIncarnation\x12@\n" +
+	"\vpersistence\x18\x01 \x01(\x0e2\x1e.common.AccountTypePersistenceR\vpersistence\x122\n" +
+	"\vinserted_at\x18\x02 \x01(\v2\x11.common.TimestampR\n" +
 	"insertedAt\x120\n" +
 	"\n" +
-	"updated_at\x18\x02 \x01(\v2\x11.common.TimestampR\tupdatedAt\x122\n" +
-	"\vfirst_usage\x18\x03 \x01(\v2\x11.common.TimestampR\n" +
-	"firstUsageB9Z7github.com/formancehq/ledger/v3/internal/proto/commonpbb\x06proto3"
+	"updated_at\x18\x03 \x01(\v2\x11.common.TimestampR\tupdatedAt\x12!\n" +
+	"\fvolume_count\x18\x04 \x01(\x04R\vvolumeCountB9Z7github.com/formancehq/ledger/v3/internal/proto/commonpbb\x06proto3"
 
 var (
 	file_account_incarnation_proto_rawDescOnce sync.Once
@@ -111,13 +119,14 @@ func file_account_incarnation_proto_rawDescGZIP() []byte {
 
 var file_account_incarnation_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_account_incarnation_proto_goTypes = []any{
-	(*AccountIncarnation)(nil), // 0: common.AccountIncarnation
-	(*Timestamp)(nil),          // 1: common.Timestamp
+	(*AccountIncarnation)(nil),           // 0: common.AccountIncarnation
+	(ledgerpb.AccountTypePersistence)(0), // 1: common.AccountTypePersistence
+	(*ledgerpb.Timestamp)(nil),           // 2: common.Timestamp
 }
 var file_account_incarnation_proto_depIdxs = []int32{
-	1, // 0: common.AccountIncarnation.inserted_at:type_name -> common.Timestamp
-	1, // 1: common.AccountIncarnation.updated_at:type_name -> common.Timestamp
-	1, // 2: common.AccountIncarnation.first_usage:type_name -> common.Timestamp
+	1, // 0: common.AccountIncarnation.persistence:type_name -> common.AccountTypePersistence
+	2, // 1: common.AccountIncarnation.inserted_at:type_name -> common.Timestamp
+	2, // 2: common.AccountIncarnation.updated_at:type_name -> common.Timestamp
 	3, // [3:3] is the sub-list for method output_type
 	3, // [3:3] is the sub-list for method input_type
 	3, // [3:3] is the sub-list for extension type_name
@@ -130,7 +139,6 @@ func file_account_incarnation_proto_init() {
 	if File_account_incarnation_proto != nil {
 		return
 	}
-	file_common_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
