@@ -190,7 +190,7 @@ func TestHashOrders_MatchesHashProposal(t *testing.T) {
 		"HashOrders must be byte-identical to HashProposal so the checker re-derives the frozen hash")
 }
 
-func TestHashOrders_RevertRetryAcrossPostingOrderUpgrade(t *testing.T) {
+func TestHashOrders_RevertRetryAcrossCapabilityDeclaration(t *testing.T) {
 	t.Parallel()
 
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
@@ -200,13 +200,13 @@ func TestHashOrders_RevertRetryAcrossPostingOrderUpgrade(t *testing.T) {
 			}},
 		}},
 	}}
-	historical := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}}
-	upgraded := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}, RequiredCapabilities: []uint32{uint32(capabilities.RevertReversePostingOrder)}}
+	unmarked := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}}
+	marked := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}, RequiredCapabilities: []uint32{uint32(capabilities.TransactionUpdatedAt)}}
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
-	require.Equal(t, processor.HashProposal(historical), processor.HashProposal(upgraded),
+	require.Equal(t, processor.HashProposal(unmarked), processor.HashProposal(marked),
 		"proposal capability declaration must not change keyed request identity")
-	require.Equal(t, MarshalOrderBusinessIntent(historical.GetOrders()[0], nil), MarshalOrderBusinessIntent(upgraded.GetOrders()[0], nil))
+	require.Equal(t, MarshalOrderBusinessIntent(unmarked.GetOrders()[0], nil), MarshalOrderBusinessIntent(marked.GetOrders()[0], nil))
 }
 
 func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {

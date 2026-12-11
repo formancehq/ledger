@@ -117,11 +117,6 @@ func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
 	return order.GetSystemScoped().GetRegisterSigningKey() != nil
 }
 
-// RequiresRevertReversePostingOrder identifies the persisted per-order marker.
-func RequiresRevertReversePostingOrder(order *raftcmdpb.Order) bool {
-	return order.GetLedgerScoped().GetApply().GetRevertTransaction() != nil
-}
-
 func UnifiedClusterConfigActive(state *commonpb.CapabilityState) bool {
 	return FromState(state).Activations[UnifiedClusterConfig]
 }
@@ -156,8 +151,6 @@ func Requires(id CapabilityID, order *raftcmdpb.Order) bool {
 		return RequiresStrictAccountTypes(order)
 	case StrictSigningKeyCreate:
 		return RequiresStrictSigningKeyCreate(order)
-	case RevertReversePostingOrder:
-		return RequiresRevertReversePostingOrder(order)
 	case TransactionUpdatedAt:
 		return UpdatesExistingTransaction(order)
 	default:

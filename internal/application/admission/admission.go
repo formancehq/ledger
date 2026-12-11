@@ -1690,10 +1690,6 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 				required = append(required, uint32(id))
 			}
 		}
-		if capabilities.RequiresRevertReversePostingOrder(order) && !slices.Contains(required, uint32(capabilities.RevertReversePostingOrder)) {
-			required = append(required, uint32(capabilities.RevertReversePostingOrder))
-		}
-
 		perOrder[orderIdx] = p
 		aggregate.Merge(p)
 	}
@@ -2699,7 +2695,7 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 		// digest-binding passes, NOT attached to the order: the FSM re-derives
 		// the postings from the coverage-gated TransactionState, so the
 		// audit-bound order carries caller intent but no state-derived target
-		// postings. The proposal's RequiredCapabilities declares posting order.
+		// postings. RC.7 always reverses the target posting sequence.
 		//
 		// A miss (missing ledger or missing tx) is an absent observation, not an
 		// error, and the proposal still enters Raft; the FSM apply is the audit
