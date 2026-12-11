@@ -1255,9 +1255,9 @@ func NewNumscriptCompileCapacityExceeded(detail string) Describable {
 func (e *numscriptCompileCapacityExceeded) Error() string {
 	return "numscript compile error: " + e.detail
 }
-func (*numscriptCompileCapacityExceeded) Kind() ErrorKind     { return KindValidation }
-func (*numscriptCompileCapacityExceeded) Reason() string      { return ErrReasonNumscriptCompileError }
-func (*numscriptCompileCapacityExceeded) UncommittedFailure() {}
+func (*numscriptCompileCapacityExceeded) Kind() proto.ErrorKind { return proto.KindValidation }
+func (*numscriptCompileCapacityExceeded) Reason() string        { return ErrReasonNumscriptCompileError }
+func (*numscriptCompileCapacityExceeded) UncommittedFailure()   {}
 func (e *numscriptCompileCapacityExceeded) PublicDetails() (string, map[string]string, bool) {
 	return e.Error(), nil, true
 }

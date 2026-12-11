@@ -111,7 +111,7 @@ func TestCompilerCapacityFailureShowsTheExceededBound(t *testing.T) {
 			_, err := compileFromText(NewNumscriptCache(1), tc.script, nil)
 			require.NotNil(t, err)
 			require.Equal(t, domain.ErrReasonNumscriptCompileError, err.Reason())
-			require.Equal(t, domain.KindValidation, err.Kind())
+			require.Equal(t, ledgerproto.KindValidation, err.Kind())
 			_, uncommitted := err.(domain.UncommittedFailure)
 			require.True(t, uncommitted)
 			_, auditable := err.(domain.SerializableError)
