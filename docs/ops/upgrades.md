@@ -48,7 +48,7 @@ targets, including stable releases. Pin the image tag so the Operator can
 determine its version. If only PVCs remain, restore the source workload
 before requesting a new image.
 
-Follow the [RC.7 cutover procedure](#rc7-backup-cutover) after these preflight checks.
+Follow the [RC.7 cutover procedure](#rc7-incompatible-epoch-exception) after these preflight checks.
 
 Outside Kubernetes, stop every RC.6 process before starting RC.7 with separate
 empty data and WAL directories. Retain the RC.6 directories and configuration

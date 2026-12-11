@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -656,7 +657,7 @@ func Module() fx.Option {
 					attrs,
 					numscript.NewNumscriptCache(cfg.NumscriptCacheSize),
 					node.WaitLeaderReady,
-					func() (commonpb.ClusterPolicyReader, error) { return machine.CommittedClusterPolicy(), nil },
+					func() (*commonpb.CapabilityState, error) { return machine.CommittedCapabilityState(), nil },
 					opts...,
 				)
 			},
