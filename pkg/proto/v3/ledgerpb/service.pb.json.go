@@ -36,8 +36,8 @@ func (x *CreateTransactionPayload) MarshalJSON() ([]byte, error) {
 		ScriptReference *ScriptReference          `json:"scriptReference,omitempty"`
 		Force           bool                      `json:"force,omitempty"`
 	}{
-		AccountMetadata: commonpb.AccountMetadataToHTTPMap(x.GetAccountMetadata()),
-		Metadata:        commonpb.MetadataToHTTPMap(x.GetMetadata()),
+		AccountMetadata: AccountMetadataToHTTPMap(x.GetAccountMetadata()),
+		Metadata:        MetadataToHTTPMap(x.GetMetadata()),
 		Timestamp:       x.GetTimestamp(),
 		Reference:       x.GetReference(),
 		Postings:        x.GetPostings(),
@@ -159,7 +159,7 @@ func (x *RevertTransactionPayload) MarshalJSON() ([]byte, error) {
 		TransactionId:   x.GetTransactionId(),
 		Force:           x.GetForce(),
 		AtEffectiveDate: x.GetAtEffectiveDate(),
-		Metadata:        commonpb.MetadataToHTTPMap(x.GetMetadata()),
+		Metadata:        MetadataToHTTPMap(x.GetMetadata()),
 	})
 }
 

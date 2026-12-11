@@ -23,6 +23,51 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Zero preserves the algorithm of every v3.0 envelope. New values must not be
+// emitted until every voter and verifier understands their persisted format.
+type Algorithm int32
+
+const (
+	Algorithm_ALGORITHM_ED25519 Algorithm = 0
+)
+
+// Enum value maps for Algorithm.
+var (
+	Algorithm_name = map[int32]string{
+		0: "ALGORITHM_ED25519",
+	}
+	Algorithm_value = map[string]int32{
+		"ALGORITHM_ED25519": 0,
+	}
+)
+
+func (x Algorithm) Enum() *Algorithm {
+	p := new(Algorithm)
+	*p = x
+	return p
+}
+
+func (x Algorithm) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Algorithm) Descriptor() protoreflect.EnumDescriptor {
+	return file_signature_proto_enumTypes[0].Descriptor()
+}
+
+func (Algorithm) Type() protoreflect.EnumType {
+	return &file_signature_proto_enumTypes[0]
+}
+
+func (x Algorithm) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Algorithm.Descriptor instead.
+func (Algorithm) EnumDescriptor() ([]byte, []int) {
+	return file_signature_proto_rawDescGZIP(), []int{0}
+}
+
 // SignedApplyBatch is the opaque envelope for a signed client batch.
 // The client serializes its ApplyBatch (the atomic unit: ordered requests
 // + idempotency key), signs those exact bytes, and ships
@@ -35,9 +80,10 @@ const (
 // whole is authentic, integrity-protected, and non-repudiable.
 type SignedApplyBatch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	KeyId         string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"` // ID of the public key used to sign
-	Signature     []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`      // Ed25519 signature (64 bytes)
-	Payload       []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`          // Exact serialized ApplyBatch bytes signed by the client
+	KeyId         string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`                      // ID of the public key used to sign
+	Signature     []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`                           // Signature bytes (64 bytes for Ed25519)
+	Payload       []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`                               // Exact serialized ApplyBatch bytes signed by the client
+	Algorithm     Algorithm              `protobuf:"varint,4,opt,name=algorithm,proto3,enum=signature.Algorithm" json:"algorithm,omitempty"` // Absent on v3.0 envelopes; zero means Ed25519
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -93,6 +139,13 @@ func (x *SignedApplyBatch) GetPayload() []byte {
 	return nil
 }
 
+func (x *SignedApplyBatch) GetAlgorithm() Algorithm {
+	if x != nil {
+		return x.Algorithm
+	}
+	return Algorithm_ALGORITHM_ED25519
+}
+
 // SignedLog is the opaque envelope for a server-signed response Log.
 // The server clears any nested SignedLog field on a
 // candidate Log, serializes it, signs the bytes, and ships
@@ -100,9 +153,10 @@ func (x *SignedApplyBatch) GetPayload() []byte {
 // public key (obtained via Discovery RPC).
 type SignedLog struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	KeyId         string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"` // Identifier (SHA256 fingerprint of server public key)
-	Signature     []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`      // Ed25519 signature (64 bytes)
-	Payload       []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`          // Exact serialized Log bytes that were signed
+	KeyId         string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`                      // Identifier (SHA256 fingerprint of server public key)
+	Signature     []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`                           // Signature bytes (64 bytes for Ed25519)
+	Payload       []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`                               // Exact serialized Log bytes that were signed
+	Algorithm     Algorithm              `protobuf:"varint,4,opt,name=algorithm,proto3,enum=signature.Algorithm" json:"algorithm,omitempty"` // Absent on v3.0 envelopes; zero means Ed25519
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -158,19 +212,30 @@ func (x *SignedLog) GetPayload() []byte {
 	return nil
 }
 
+func (x *SignedLog) GetAlgorithm() Algorithm {
+	if x != nil {
+		return x.Algorithm
+	}
+	return Algorithm_ALGORITHM_ED25519
+}
+
 var File_signature_proto protoreflect.FileDescriptor
 
 const file_signature_proto_rawDesc = "" +
 	"\n" +
-	"\x0fsignature.proto\x12\tsignature\"a\n" +
+	"\x0fsignature.proto\x12\tsignature\"\x95\x01\n" +
 	"\x10SignedApplyBatch\x12\x15\n" +
 	"\x06key_id\x18\x01 \x01(\tR\x05keyId\x12\x1c\n" +
 	"\tsignature\x18\x02 \x01(\fR\tsignature\x12\x18\n" +
-	"\apayload\x18\x03 \x01(\fR\apayload\"Z\n" +
+	"\apayload\x18\x03 \x01(\fR\apayload\x122\n" +
+	"\talgorithm\x18\x04 \x01(\x0e2\x14.signature.AlgorithmR\talgorithm\"\x8e\x01\n" +
 	"\tSignedLog\x12\x15\n" +
 	"\x06key_id\x18\x01 \x01(\tR\x05keyId\x12\x1c\n" +
 	"\tsignature\x18\x02 \x01(\fR\tsignature\x12\x18\n" +
-	"\apayload\x18\x03 \x01(\fR\apayloadB4Z2github.com/formancehq/ledger/pkg/proto/v3/ledgerpbb\x06proto3"
+	"\apayload\x18\x03 \x01(\fR\apayload\x122\n" +
+	"\talgorithm\x18\x04 \x01(\x0e2\x14.signature.AlgorithmR\talgorithm*\"\n" +
+	"\tAlgorithm\x12\x15\n" +
+	"\x11ALGORITHM_ED25519\x10\x00B4Z2github.com/formancehq/ledger/pkg/proto/v3/ledgerpbb\x06proto3"
 
 var (
 	file_signature_proto_rawDescOnce sync.Once
@@ -184,17 +249,21 @@ func file_signature_proto_rawDescGZIP() []byte {
 	return file_signature_proto_rawDescData
 }
 
+var file_signature_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_signature_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_signature_proto_goTypes = []any{
-	(*SignedApplyBatch)(nil), // 0: signature.SignedApplyBatch
-	(*SignedLog)(nil),        // 1: signature.SignedLog
+	(Algorithm)(0),           // 0: signature.Algorithm
+	(*SignedApplyBatch)(nil), // 1: signature.SignedApplyBatch
+	(*SignedLog)(nil),        // 2: signature.SignedLog
 }
 var file_signature_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0, // 0: signature.SignedApplyBatch.algorithm:type_name -> signature.Algorithm
+	0, // 1: signature.SignedLog.algorithm:type_name -> signature.Algorithm
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_signature_proto_init() }
@@ -207,13 +276,14 @@ func file_signature_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_signature_proto_rawDesc), len(file_signature_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_signature_proto_goTypes,
 		DependencyIndexes: file_signature_proto_depIdxs,
+		EnumInfos:         file_signature_proto_enumTypes,
 		MessageInfos:      file_signature_proto_msgTypes,
 	}.Build()
 	File_signature_proto = out.File

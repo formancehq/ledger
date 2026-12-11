@@ -836,7 +836,7 @@ type ApplyRequestReader interface {
 	GetSigned() SignedApplyBatchReader
 	GetForwardedCallerSnapshot() CallerSnapshotReader
 	GetSkipResponse() bool
-	GetResponseSignatureAlgorithm() signaturepb.Algorithm
+	GetResponseSignatureAlgorithm() Algorithm
 	WhichVariant() ApplyRequest_VariantReaderCase
 	Mutate() *ApplyRequest
 }
@@ -871,7 +871,7 @@ func (r *applyRequestReadonly) GetSkipResponse() bool {
 	return (*ApplyRequest)(r).GetSkipResponse()
 }
 
-func (r *applyRequestReadonly) GetResponseSignatureAlgorithm() signaturepb.Algorithm {
+func (r *applyRequestReadonly) GetResponseSignatureAlgorithm() Algorithm {
 	return (*ApplyRequest)(r).GetResponseSignatureAlgorithm()
 }
 
@@ -2006,7 +2006,7 @@ func NewRemoveEventsSinkRequestListReader(s []*RemoveEventsSinkRequest) removeEv
 type RegisterSigningKeyRequestReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
-	GetAlgorithm() signaturepb.Algorithm
+	GetAlgorithm() Algorithm
 	Mutate() *RegisterSigningKeyRequest
 }
 
@@ -2020,7 +2020,7 @@ func (r *registerSigningKeyRequestReadonly) GetPublicKey() []byte {
 	return bytes.Clone((*RegisterSigningKeyRequest)(r).GetPublicKey())
 }
 
-func (r *registerSigningKeyRequestReadonly) GetAlgorithm() signaturepb.Algorithm {
+func (r *registerSigningKeyRequestReadonly) GetAlgorithm() Algorithm {
 	return (*RegisterSigningKeyRequest)(r).GetAlgorithm()
 }
 
@@ -3965,7 +3965,7 @@ func NewServerInfoListReader(s []*ServerInfo) serverInfoListReadonly {
 // Call Mutate() to obtain a mutable clone.
 type DiscoveryResponseReader interface {
 	GetServerInfo() ServerInfoReader
-	GetClusterPolicy() commonpb.ClusterPolicyReader
+	GetClusterPolicy() ClusterPolicyReader
 	GetResponseSigningKeys() ResponseSigningInfoListReader
 	Mutate() *DiscoveryResponse
 }
@@ -4051,7 +4051,7 @@ func NewDiscoveryResponseListReader(s []*DiscoveryResponse) discoveryResponseLis
 type ResponseSigningInfoReader interface {
 	GetPublicKey() []byte
 	GetKeyId() string
-	GetAlgorithm() signaturepb.Algorithm
+	GetAlgorithm() Algorithm
 	Mutate() *ResponseSigningInfo
 }
 
@@ -4065,7 +4065,7 @@ func (r *responseSigningInfoReadonly) GetKeyId() string {
 	return (*ResponseSigningInfo)(r).GetKeyId()
 }
 
-func (r *responseSigningInfoReadonly) GetAlgorithm() signaturepb.Algorithm {
+func (r *responseSigningInfoReadonly) GetAlgorithm() Algorithm {
 	return (*ResponseSigningInfo)(r).GetAlgorithm()
 }
 

@@ -58740,7 +58740,7 @@ func (m *RegisteredSigningKeyLog) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				m.Algorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				m.Algorithm |= Algorithm(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
@@ -59023,7 +59023,7 @@ func (m *SigningKey) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				m.Algorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				m.Algorithm |= Algorithm(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}

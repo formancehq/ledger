@@ -5972,7 +5972,7 @@ func (l backupCredentialsListReadonly) Range(yield func(int, BackupCredentialsRe
 
 // NewBackupCredentialsListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupCredentialsListReader(s []*BackupCredentials) BackupCredentialsListReader {
+func NewBackupCredentialsListReader(s []*BackupCredentials) backupCredentialsListReadonly {
 	return backupCredentialsListReadonly(s)
 }
 
@@ -6044,7 +6044,7 @@ func (l s3BackupCredentialsListReadonly) Range(yield func(int, S3BackupCredentia
 
 // NewS3BackupCredentialsListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewS3BackupCredentialsListReader(s []*S3BackupCredentials) S3BackupCredentialsListReader {
+func NewS3BackupCredentialsListReader(s []*S3BackupCredentials) s3BackupCredentialsListReadonly {
 	return s3BackupCredentialsListReadonly(s)
 }
 
@@ -6111,7 +6111,7 @@ func (l azureBackupCredentialsListReadonly) Range(yield func(int, AzureBackupCre
 
 // NewAzureBackupCredentialsListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAzureBackupCredentialsListReader(s []*AzureBackupCredentials) AzureBackupCredentialsListReader {
+func NewAzureBackupCredentialsListReader(s []*AzureBackupCredentials) azureBackupCredentialsListReadonly {
 	return azureBackupCredentialsListReadonly(s)
 }
 
@@ -6380,7 +6380,7 @@ func (l backupPublicationIntentListReadonly) Range(yield func(int, BackupPublica
 
 // NewBackupPublicationIntentListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupPublicationIntentListReader(s []*BackupPublicationIntent) BackupPublicationIntentListReader {
+func NewBackupPublicationIntentListReader(s []*BackupPublicationIntent) backupPublicationIntentListReadonly {
 	return backupPublicationIntentListReadonly(s)
 }
 
@@ -6472,7 +6472,7 @@ func (l backupPublishedCheckpointListReadonly) Range(yield func(int, BackupPubli
 
 // NewBackupPublishedCheckpointListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupPublishedCheckpointListReader(s []*BackupPublishedCheckpoint) BackupPublishedCheckpointListReader {
+func NewBackupPublishedCheckpointListReader(s []*BackupPublishedCheckpoint) backupPublishedCheckpointListReadonly {
 	return backupPublishedCheckpointListReadonly(s)
 }
 

@@ -12,8 +12,6 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
-	"github.com/formancehq/go-libs/v5/pkg/types/metadata"
-
 	jsonPkg "github.com/formancehq/ledger/pkg/proto/v3/json"
 )
 

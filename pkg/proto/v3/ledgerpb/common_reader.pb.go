@@ -3163,7 +3163,7 @@ type RegisteredSigningKeyLogReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
 	GetParentKeyId() string
-	GetAlgorithm() signaturepb.Algorithm
+	GetAlgorithm() Algorithm
 	Mutate() *RegisteredSigningKeyLog
 }
 
@@ -3181,7 +3181,7 @@ func (r *registeredSigningKeyLogReadonly) GetParentKeyId() string {
 	return (*RegisteredSigningKeyLog)(r).GetParentKeyId()
 }
 
-func (r *registeredSigningKeyLogReadonly) GetAlgorithm() signaturepb.Algorithm {
+func (r *registeredSigningKeyLogReadonly) GetAlgorithm() Algorithm {
 	return (*RegisteredSigningKeyLog)(r).GetAlgorithm()
 }
 
@@ -3317,7 +3317,7 @@ type SigningKeyReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
 	GetParentKeyId() string
-	GetAlgorithm() signaturepb.Algorithm
+	GetAlgorithm() Algorithm
 	Mutate() *SigningKey
 }
 
@@ -3335,7 +3335,7 @@ func (r *signingKeyReadonly) GetParentKeyId() string {
 	return (*SigningKey)(r).GetParentKeyId()
 }
 
-func (r *signingKeyReadonly) GetAlgorithm() signaturepb.Algorithm {
+func (r *signingKeyReadonly) GetAlgorithm() Algorithm {
 	return (*SigningKey)(r).GetAlgorithm()
 }
 
@@ -10379,7 +10379,7 @@ func (l signingKeyAlreadyExistsDetailsListReadonly) Range(yield func(int, Signin
 
 // NewSigningKeyAlreadyExistsDetailsListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewSigningKeyAlreadyExistsDetailsListReader(s []*SigningKeyAlreadyExistsDetails) SigningKeyAlreadyExistsDetailsListReader {
+func NewSigningKeyAlreadyExistsDetailsListReader(s []*SigningKeyAlreadyExistsDetails) signingKeyAlreadyExistsDetailsListReadonly {
 	return signingKeyAlreadyExistsDetailsListReadonly(s)
 }
 

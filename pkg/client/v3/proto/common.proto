@@ -148,6 +148,9 @@ message Transaction {
   fixed64 id = 5;
   bool reverted = 6;
   Timestamp inserted_at = 7;
+  // Date of the last change: the insertion, a metadata save or delete that
+  // changes the metadata, or being reverted. Changes committed before capability TransactionUpdatedAt
+  // activated leave the insertion date.
   Timestamp updated_at = 8;
   Timestamp reverted_at = 9;
   // Id of the transaction that reverted this one. 0 = not reverted.
@@ -446,6 +449,7 @@ message RegisteredSigningKeyLog {
   string key_id = 1;
   bytes public_key = 2;
   string parent_key_id = 3;
+  signature.Algorithm algorithm = 4;
 }
 
 // RevokedSigningKeyLog records a signing key revocation.
@@ -461,6 +465,7 @@ message SigningKey {
   string key_id = 1;
   bytes public_key = 2;
   string parent_key_id = 3;
+  signature.Algorithm algorithm = 4;
 }
 
 // SetSigningConfigLog records a signing configuration change.
@@ -506,8 +511,9 @@ enum HashAlgorithm {
   HASH_ALGORITHM_XXH3 = 1;    // Non-cryptographic (corruption detection only), 16-byte output. ~5-10x faster.
 }
 
-// ClusterConfig holds mutable cluster-wide configuration parameters.
-// These are updated via Raft to ensure deterministic application across all nodes.
+// Released technical-update and persisted-state format. The current desired
+// settings are flat fields in ClusterPolicy; this message remains decodable
+// for historical Raft entries and retained checkpoints/backups.
 message ClusterConfig {
 	option (ledger_json) = true;
   uint64 rotation_threshold = 1;
@@ -526,10 +532,10 @@ message ClusterConfig {
   BloomTypeConfig bloom_indexes = 14;
 }
 
-// ClusterPolicy is the Raft-replicated cluster-wide policy for behavior that
-// must apply identically on every node during FSM apply (idempotency
-// expiration, query-checkpoint admission, metadata size ceilings). revision is
-// monotonic so a stale proposal can never overwrite a newer committed policy.
+// ClusterPolicy is the Raft-replicated, revisioned flag-derived configuration.
+// It controls idempotency expiration, query-checkpoint admission, metadata
+// limits, and (after capability activation) cache/bloom/hash settings. A stale
+// proposal cannot overwrite a newer committed revision.
 //
 // The metadata ceilings are the configurable form of the canonical metadata
 // size contract (domain.MetadataLimits). They ride in the replicated policy
@@ -550,8 +556,29 @@ message ClusterPolicy {
   fixed64 metadata_max_value_bytes = 6;
   fixed64 metadata_max_entity_bytes = 7;
   fixed64 metadata_max_command_bytes = 8;
-  // Capability activation is replicated policy, never a node-local flag.
+  // Compatibility view of the separately committed capability state. This is
+  // never a node-local flag and does not consume a configuration revision.
   repeated CapabilityActivation capability_activations = 13;
+  // False denotes a policy committed before unified configuration activation.
+  // Once true, all technical settings below share this policy revision.
+  bool technical_config_present = 14;
+  uint64 rotation_threshold = 15;
+  BloomTypeConfig bloom_volumes = 16;
+  BloomTypeConfig bloom_metadata = 17;
+  BloomTypeConfig bloom_references = 18;
+  BloomTypeConfig bloom_ledgers = 19;
+  BloomTypeConfig bloom_boundaries = 20;
+  BloomTypeConfig bloom_transactions = 21;
+  BloomTypeConfig bloom_sink_configs = 22;
+  BloomTypeConfig bloom_numscript_versions = 23;
+  BloomTypeConfig bloom_numscript_contents = 24;
+  HashAlgorithm hash_algorithm = 25;
+  BloomTypeConfig bloom_ledger_metadata = 26;
+  BloomTypeConfig bloom_prepared_queries = 27;
+  BloomTypeConfig bloom_indexes = 28;
+  // Maximum retained terminal backup jobs. Zero in an older policy uses the
+  // deterministic legacy default until a new policy revision is committed.
+  fixed64 backup_history_limit = 29;
 }
 
 // CreatedPreparedQueryLog records the creation of a prepared query.
@@ -803,9 +830,9 @@ message LedgerLog {
   // pre-existing non-zero balance in Pebble and this log brought it back to
   // zero, causing the volume to be evicted from the attribute store at
   // commit. Purged is DISJOINT from ephemeral_volumes and new_kept_volumes.
-  // The index builder excludes purged and ephemeral cells from current
-  // has-asset memberships, but preserves their historical transaction
-  // address mappings. Only TRANSIENT cells are excluded from history. The usagebuilder
+  // The index builder records purged and ephemeral cells as no longer held
+  // for has-asset, but preserves their historical transaction address
+  // mappings. Only TRANSIENT cells are excluded from history. The usagebuilder
   // subtracts len(purged_volumes) from VolumeCount — a draining eviction
   // decreases the live cardinality by one.
   repeated TouchedVolume purged_volumes = 4;
@@ -819,7 +846,7 @@ message LedgerLog {
   // THIS log — pure ephemeral. Written to Pebble briefly then evicted at
   // commit. Contributes +0 to VolumeCount (was zero, is zero after commit)
   // and is tracked separately so:
-  //   - the index builder can skip current has-asset memberships for them
+  //   - the index builder can record them as no longer held for has-asset
   //     (via purged_volumes ∪ ephemeral_volumes), while retaining history;
   //   - the log payload does not duplicate ephemeral tuples in two lists
   //     (previous encoding carried them in both purged_volumes AND
@@ -1016,6 +1043,7 @@ message FailureDetails {
     MirrorAssetMappingInvalidDetails mirror_asset_mapping_invalid = 149 [(failure_reason) = ERROR_REASON_VALIDATION];
     MetadataOnlyTransactionMetadataDetails metadata_only_transaction_metadata = 150 [(failure_reason) = ERROR_REASON_VALIDATION];
     MetadataOnlyReferenceDetails metadata_only_reference = 151 [(failure_reason) = ERROR_REASON_VALIDATION];
+    SigningKeyAlreadyExistsDetails signing_key_already_exists = 154 [(failure_reason) = ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS];
     NumscriptDescriptionTooLongDetails numscript_description_too_long = 152 [(failure_reason) = ERROR_REASON_VALIDATION];
     NumscriptDescriptionInvalidCharDetails numscript_description_invalid_char = 153 [(failure_reason) = ERROR_REASON_VALIDATION];
   }
@@ -1107,6 +1135,10 @@ message IdRequiredDetails {
 
 message IndexAlreadyExistsDetails {
   optional string index = 1;
+}
+
+message SigningKeyAlreadyExistsDetails {
+  optional string key_id = 1;
 }
 
 
@@ -2231,6 +2263,8 @@ enum ErrorReason {
   // meta(), so the same script may succeed against other state
   // (Kind=Precondition).
   ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 74;
+  // A fresh signing-key registration targets an existing ID.
+  ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 75;
 }
 
 // ChartEnforcementMode controls how chart violations are handled.
@@ -2514,10 +2548,13 @@ message LogBuiltinUintCondition {
   UintCondition cond = 2;
 }
 
-// AccountHasAssetCondition matches accounts that have ever held a volume cell
-// for the given asset (base + precision). Volume-cell presence semantics, not
-// balance. Resolved exclusively via the ACCT_BUILTIN_INDEX_ASSET readstore
-// index; there is no on-scan fallback.
+// AccountHasAssetCondition matches accounts that hold a volume cell for the
+// given asset (base + precision) in any color. Volume-cell presence semantics,
+// not balance: a NORMAL account drained to zero keeps its cell, an EPHEMERAL
+// account stops matching once its cells are purged, and a TRANSIENT account
+// holds one only if it was persisted before the account type became TRANSIENT,
+// until it is drained. Resolved exclusively via the ACCT_BUILTIN_INDEX_ASSET
+// readstore index; there is no on-scan fallback.
 message AccountHasAssetCondition {
   string asset_base = 1;
   uint32 precision = 2;

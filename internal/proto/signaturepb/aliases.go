@@ -9,3 +9,7 @@ type SignedApplyBatch = ledgerpb.SignedApplyBatch
 type SignedApplyBatchReader = ledgerpb.SignedApplyBatchReader
 type SignedLog = ledgerpb.SignedLog
 type SignedLogReader = ledgerpb.SignedLogReader
+
+type Algorithm = ledgerpb.Algorithm
+
+const Algorithm_ALGORITHM_ED25519 = ledgerpb.Algorithm_ALGORITHM_ED25519

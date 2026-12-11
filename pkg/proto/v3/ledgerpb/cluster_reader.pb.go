@@ -1712,7 +1712,7 @@ func (l getDataVolumeBreakdownRequestListReadonly) Range(yield func(int, GetData
 
 // NewGetDataVolumeBreakdownRequestListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewGetDataVolumeBreakdownRequestListReader(s []*GetDataVolumeBreakdownRequest) GetDataVolumeBreakdownRequestListReader {
+func NewGetDataVolumeBreakdownRequestListReader(s []*GetDataVolumeBreakdownRequest) getDataVolumeBreakdownRequestListReadonly {
 	return getDataVolumeBreakdownRequestListReadonly(s)
 }
 
@@ -1784,7 +1784,7 @@ func (l dataVolumeCategoryListReadonly) Range(yield func(int, DataVolumeCategory
 
 // NewDataVolumeCategoryListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDataVolumeCategoryListReader(s []*DataVolumeCategory) DataVolumeCategoryListReader {
+func NewDataVolumeCategoryListReader(s []*DataVolumeCategory) dataVolumeCategoryListReadonly {
 	return dataVolumeCategoryListReadonly(s)
 }
 
@@ -1895,7 +1895,7 @@ func (l dataVolumeBreakdownListReadonly) Range(yield func(int, DataVolumeBreakdo
 
 // NewDataVolumeBreakdownListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewDataVolumeBreakdownListReader(s []*DataVolumeBreakdown) DataVolumeBreakdownListReader {
+func NewDataVolumeBreakdownListReader(s []*DataVolumeBreakdown) dataVolumeBreakdownListReadonly {
 	return dataVolumeBreakdownListReadonly(s)
 }
 
@@ -2460,7 +2460,7 @@ func (l startBackupResponseListReadonly) Range(yield func(int, StartBackupRespon
 
 // NewStartBackupResponseListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewStartBackupResponseListReader(s []*StartBackupResponse) StartBackupResponseListReader {
+func NewStartBackupResponseListReader(s []*StartBackupResponse) startBackupResponseListReadonly {
 	return startBackupResponseListReadonly(s)
 }
 
@@ -2527,7 +2527,7 @@ func (l getBackupStatusRequestListReadonly) Range(yield func(int, GetBackupStatu
 
 // NewGetBackupStatusRequestListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewGetBackupStatusRequestListReader(s []*GetBackupStatusRequest) GetBackupStatusRequestListReader {
+func NewGetBackupStatusRequestListReader(s []*GetBackupStatusRequest) getBackupStatusRequestListReadonly {
 	return getBackupStatusRequestListReadonly(s)
 }
 
@@ -2598,7 +2598,7 @@ func (l getBackupStatusResponseListReadonly) Range(yield func(int, GetBackupStat
 
 // NewGetBackupStatusResponseListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewGetBackupStatusResponseListReader(s []*GetBackupStatusResponse) GetBackupStatusResponseListReader {
+func NewGetBackupStatusResponseListReader(s []*GetBackupStatusResponse) getBackupStatusResponseListReadonly {
 	return getBackupStatusResponseListReadonly(s)
 }
 
@@ -2665,7 +2665,7 @@ func (l listBackupHistoryRequestListReadonly) Range(yield func(int, ListBackupHi
 
 // NewListBackupHistoryRequestListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewListBackupHistoryRequestListReader(s []*ListBackupHistoryRequest) ListBackupHistoryRequestListReader {
+func NewListBackupHistoryRequestListReader(s []*ListBackupHistoryRequest) listBackupHistoryRequestListReadonly {
 	return listBackupHistoryRequestListReadonly(s)
 }
 
@@ -2732,7 +2732,7 @@ func (l listBackupHistoryResponseListReadonly) Range(yield func(int, ListBackupH
 
 // NewListBackupHistoryResponseListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewListBackupHistoryResponseListReader(s []*ListBackupHistoryResponse) ListBackupHistoryResponseListReader {
+func NewListBackupHistoryResponseListReader(s []*ListBackupHistoryResponse) listBackupHistoryResponseListReadonly {
 	return listBackupHistoryResponseListReadonly(s)
 }
 
@@ -2899,7 +2899,7 @@ func (l backupHistoryEntryListReadonly) Range(yield func(int, BackupHistoryEntry
 
 // NewBackupHistoryEntryListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewBackupHistoryEntryListReader(s []*BackupHistoryEntry) BackupHistoryEntryListReader {
+func NewBackupHistoryEntryListReader(s []*BackupHistoryEntry) backupHistoryEntryListReadonly {
 	return backupHistoryEntryListReadonly(s)
 }
 

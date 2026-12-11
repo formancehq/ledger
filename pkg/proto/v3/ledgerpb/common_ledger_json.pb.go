@@ -3,10 +3,6 @@
 
 package ledgerpb
 
-import (
-	signaturepb "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
-)
-
 import jsonv2 "encoding/json/v2"
 
 func (x *NullValue) MarshalJSON() ([]byte, error) {
@@ -197,7 +193,7 @@ func (x *RegisteredSigningKeyLog) MarshalJSON() ([]byte, error) {
 		ParentKeyId: x.ParentKeyId,
 		Algorithm: func() any {
 			switch x.Algorithm {
-			case signaturepb.Algorithm_ALGORITHM_ED25519:
+			case Algorithm_ALGORITHM_ED25519:
 				return "ALGORITHM_ED25519"
 			default:
 				return int32(x.Algorithm)
@@ -233,7 +229,7 @@ func (x *SigningKey) MarshalJSON() ([]byte, error) {
 		ParentKeyId: x.ParentKeyId,
 		Algorithm: func() any {
 			switch x.Algorithm {
-			case signaturepb.Algorithm_ALGORITHM_ED25519:
+			case Algorithm_ALGORITHM_ED25519:
 				return "ALGORITHM_ED25519"
 			default:
 				return int32(x.Algorithm)

@@ -1,4 +1,4 @@
-package commonpb
+package ledgerpb
 
 // TechnicalConfig adapts the flat policy fields to the released technical
 // update and persisted cluster-state formats. It is never a second authority.

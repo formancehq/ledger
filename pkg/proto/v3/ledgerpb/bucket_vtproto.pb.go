@@ -21092,7 +21092,7 @@ func (m *ApplyRequest) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				m.ResponseSignatureAlgorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				m.ResponseSignatureAlgorithm |= Algorithm(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
@@ -23312,7 +23312,7 @@ func (m *RegisterSigningKeyRequest) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				m.Algorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				m.Algorithm |= Algorithm(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
@@ -26681,7 +26681,7 @@ func (m *ResponseSigningInfo) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				m.Algorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				m.Algorithm |= Algorithm(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}

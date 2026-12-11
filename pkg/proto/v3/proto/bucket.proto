@@ -281,6 +281,9 @@ message ApplyRequest {
   // Only the sequence number is returned for each log. Useful for
   // historical ingestion where the client does not need the full response.
   bool skip_response = 4;
+  // A nonzero future algorithm is an explicit requirement, never a fallback
+  // hint. Zero preserves the Ed25519 response sent to v3.0 clients.
+  signature.Algorithm response_signature_algorithm = 5;
 }
 
 // ApplyBatch is the atomic unit: an ordered set of requests applied
@@ -378,7 +381,8 @@ message RemoveEventsSinkRequest {
 // Once at least one key is registered, this request must be signed by an existing key.
 message RegisterSigningKeyRequest {
   string key_id = 1;       // Unique identifier for this key
-  bytes public_key = 2;    // Ed25519 public key (32 bytes)
+  bytes public_key = 2;    // Public key bytes (32 bytes for Ed25519)
+  signature.Algorithm algorithm = 3; // Zero preserves v3.0 Ed25519 keys
 }
 
 // RevokeSigningKeyRequest removes a registered signing key.
@@ -561,15 +565,16 @@ message ServerInfo {
 }
 
 message DiscoveryResponse {
-  ResponseSigningInfo response_signing = 1;  // Response signing config (nil if disabled)
-  ServerInfo server_info = 2;                // Server build metadata
-  common.ClusterPolicy cluster_policy = 3;  // Committed policy (nil before initialization)
+  ServerInfo server_info = 1;                // Server build metadata
+  common.ClusterPolicy cluster_policy = 2;  // Committed policy (nil before initialization)
+  repeated ResponseSigningInfo response_signing_keys = 3; // Available response algorithms
 }
 
 // ResponseSigningInfo describes the server's response signing configuration.
 message ResponseSigningInfo {
-  bytes public_key = 1;    // Ed25519 public key (32 bytes)
+  bytes public_key = 1;    // Public key bytes (32 bytes for Ed25519)
   string key_id = 2;       // Key identifier (SHA256 fingerprint)
+  signature.Algorithm algorithm = 3; // Zero preserves v3.0 Discovery responses
 }
 
 // ============================================================================

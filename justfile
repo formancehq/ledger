@@ -1,6 +1,6 @@
 set dotenv-load
 
-pre-commit: doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto generate-public-client test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
 
 doc-issue-keys-check:
@@ -605,7 +605,15 @@ generate-proto:
         misc/proto/events.proto \
         misc/proto/restore.proto \
         misc/proto/proposal.proto
-    go run ./scripts/fix-vtproto-capability-length.go
+    go run ./scripts/fix-vtproto-capability-length.go -- internal/proto/raftcmdpb/raft_cmd_vtproto.pb.go
+    # Public contract descriptors are generated in pkg/proto/v3. The backend
+    # only retains private state generated here; remove duplicate public
+    # descriptors emitted as protoc dependencies above.
+    for dir in commonpb servicepb clusterpb auditpb signaturepb restorepb; do \
+        find "internal/proto/$dir" -maxdepth 1 -type f \( -name '*.pb.go' -o -name '*_gen.go' \) ! -name 'internal_state*' -delete; \
+    done
+    sed -i.bak '/file_common_proto_init()/d' internal/proto/commonpb/internal_state.pb.go
+    rm -f internal/proto/commonpb/internal_state.pb.go.bak
 
 # Generate the public protobuf projection from the canonical server schemas.
 generate-public-proto:
