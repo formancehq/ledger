@@ -445,7 +445,8 @@ func (r *stoppedUpgradeReconciler) reconcile(ctx context.Context, ledger *ledger
 		if err != nil {
 			return false, ctrl.Result{}, err
 		}
-		ready, err := ensureDrainReleased(ctx, r.upgradeDrainCluster(live, sts), state.DrainEpoch)
+		upgradeCluster := r.upgradeDrainCluster(live, sts)
+		ready, err := ensureDrainReleased(ctx, upgradeCluster, state.DrainEpoch)
 		if err != nil {
 			return false, ctrl.Result{}, fmt.Errorf("releasing stopped-upgrade drain: %w", err)
 		}

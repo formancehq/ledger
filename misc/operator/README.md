@@ -4,9 +4,9 @@ Kubernetes operator for deploying and managing high-availability [Formance Ledge
 
 The embedded operator requires a complete StatefulSet stop when an image
 upgrade crosses one of its listed release boundaries (`mandatoryStopVersions`).
-The signing schema-4 boundary is different: RC.7 requires a fresh cluster, so
-the controller rejects an RC.6-to-RC.7 image update on an existing StatefulSet
-before changing resources. See the [schema-4 boundary](../../docs/ops/upgrades.md#signing-schema-4-boundary-next-rc).
+RC.7 requires a fresh cluster for account incarnations, signing, and backup. The
+controller rejects an image update from an earlier RC to schema 4 before
+changing resources. See the [schema-4 boundary](../../docs/ops/upgrades.md#signing-schema-4-boundary-next-rc).
 The [server upgrade guide](../../docs/ops/upgrades.md#release-requirement-from-v300-rc1)
 lists each boundary and why it needs a stop. At such a boundary the operator
 uses the drain barrier to stop writes and wait for durable replication,
@@ -17,11 +17,6 @@ for preflight, recovery and rollback limits. Other adjacent data-preserving RC
 upgrades roll. The same guide names the transitions that also need a maintenance
 barrier.
 
-If RC.7 uses the [fresh-storage cutover](../../docs/ops/upgrades.md#one-time-compatibility-break-in-rc7),
-stop the RC.6 cluster and start RC.7 on fresh volumes through that procedure.
-Before release, verify that an ordinary image upgrade cannot start RC.7 on
-the retained RC.6 volumes.
-
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
 and existing server flags. Activation is automatic after all members advertise
@@ -30,9 +25,8 @@ closes when a volume's schema migration commits, not when a capability activates
 
 RC.6 to RC.7 also crosses a mandatory stop boundary for checkpoint-based
 Numscript input validation: no RC.6 voter may coexist with an RC.7 voter.
-The signing schema-4 change makes the selected RC.7 procedure a fresh-storage
-cutover, not a stopped restart on the existing data and WAL volumes. Retain
-those RC.6 volumes only for rollback.
+The RC.7 procedure starts the new cluster on fresh data and WAL volumes.
+Retain the RC.6 volumes for rollback.
 
 ## Overview
 

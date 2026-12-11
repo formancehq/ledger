@@ -20,6 +20,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/adapter/auth"
+	"github.com/formancehq/ledger/v3/internal/application/coverage"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
@@ -64,6 +65,7 @@ type Admission struct {
 	attrs                 *attributes.Attributes
 	numscriptCache        *numscript.NumscriptCache
 	waitLeaderReady       func(context.Context) error
+	committedPolicy       func() (commonpb.ClusterPolicyReader, error)
 	// auditProjectionState is node-local admission state. It may reject a
 	// checkpoint proposal before Raft, but never affects deterministic apply.
 	auditProjectionState func() (disabled, rebuilding bool)
@@ -151,8 +153,12 @@ func NewAdmission(
 	attrs *attributes.Attributes,
 	numscriptCache *numscript.NumscriptCache,
 	waitLeaderReady func(context.Context) error,
+	committedPolicy func() (commonpb.ClusterPolicyReader, error),
 	opts ...func(*Admission),
 ) *Admission {
+	if committedPolicy == nil {
+		panic("admission requires a committed policy source")
+	}
 	a := &Admission{
 		store:                 store,
 		logger:                logger,
@@ -165,6 +171,7 @@ func NewAdmission(
 		attrs:                 attrs,
 		numscriptCache:        numscriptCache,
 		waitLeaderReady:       waitLeaderReady,
+		committedPolicy:       committedPolicy,
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -607,7 +614,6 @@ func (a *Admission) admit(ctx context.Context, prepare func(context.Context, *co
 	if err := a.waitLeaderReady(ctx); err != nil {
 		return nil, fmt.Errorf("waiting for leader readiness: %w", err)
 	}
-
 	// Exclude caller, write-gate, and leader-readiness waits from command duration.
 	start := time.Now()
 	defer func() {
@@ -735,7 +741,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopOrdersPrep := a.recordPhaseOnExit(ctx, a.ordersPreparationDurationHistogram)
 	defer stopOrdersPrep()
 
-	policy, err := query.ReadClusterPolicy(a.store)
+	policy, err := a.committedPolicy()
 	if err != nil {
 		return nil, fmt.Errorf("reading committed capability policy: %w", err)
 	}
@@ -746,7 +752,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	prepared := &preparedBatchOrders{orders: orders}
 
 	// Step 1: Extract preload needs and capability dependencies.
-	a.collectPreloadNeeds(prepared, overlay, capabilities.Active(policy))
+	a.collectPreloadNeeds(prepared, overlay, capabilities.ActiveReader(policy))
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
 	// (machine.Preload installs them unconditionally), so any order carries it
@@ -1408,20 +1414,19 @@ func wrapSystemScoped(order *raftcmdpb.Order, ss *raftcmdpb.SystemScopedOrder) {
 // `domain.StoreFailure`, so the audit chain records `COVERAGE_MISS`
 // rather than a storage fault (EN-1379).
 func addVolumeNeed(p *plan.Coverage, ledgerName, account, asset, color string) {
-	p.Add(dal.SubAttrVolume, domain.VolumeKey{
-		AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-		Asset:      asset,
-		Color:      color,
-	}.Bytes())
+	coverage.AddVolumeNeed(p, ledgerName, account, asset, color)
+}
+
+// addAccountMetadataNeed covers the metadata row and the account lifetime.
+// A metadata-only write can open a normal account without touching a volume.
+func addAccountMetadataNeed(p *plan.Coverage, ledgerName, account, key string) {
+	coverage.AddAccountMetadataNeed(p, ledgerName, account, key)
 }
 
 // addTransactionTargetNeeds preloads the TransactionState entry for a
 // TargetTransaction so the FSM can read it from cache.
 func addTransactionTargetNeeds(p *plan.Coverage, ledgerName string, txID uint64) {
-	p.Add(dal.SubAttrTransaction, domain.TransactionKey{
-		LedgerName: ledgerName,
-		ID:         txID,
-	}.Bytes())
+	coverage.AddTransactionTargetNeed(p, ledgerName, txID)
 }
 
 // extractLedgerScopedNeeds populates the preload Coverage for a ledger-scoped
@@ -1452,68 +1457,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 	case *raftcmdpb.LedgerScopedOrder_MirrorIngest:
 		p.Add(dal.SubAttrLedger, ledgerBytes)
 		p.Add(dal.SubAttrBoundary, ledgerBytes)
-
-		mi := payload.MirrorIngest
-
-		var postings []*commonpb.Posting
-		if ct := mi.GetEntry().GetCreatedTransaction(); ct != nil {
-			postings = ct.GetPostings()
-		} else if rt := mi.GetEntry().GetRevertedTransaction(); rt != nil {
-			postings = rt.GetReversePostings()
-		}
-
-		for _, posting := range postings {
-			addVolumeNeed(p, ledgerName, posting.GetSource(), posting.GetAsset(), posting.GetColor())
-			addVolumeNeed(p, ledgerName, posting.GetDestination(), posting.GetAsset(), posting.GetColor())
-		}
-
-		if ct := mi.GetEntry().GetCreatedTransaction(); ct != nil {
-			for account, mm := range ct.GetAccountMetadata() {
-				for key := range mm.GetValues() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-						Key:        key,
-					}.Bytes())
-				}
-			}
-		}
-
-		if sm := mi.GetEntry().GetSavedMetadata(); sm != nil {
-			switch target := sm.GetTarget().GetTarget().(type) {
-			case *commonpb.Target_Account:
-				for key := range sm.GetMetadata() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: target.Account.GetAddr()},
-						Key:        key,
-					}.Bytes())
-				}
-			case *commonpb.Target_TransactionId:
-				addTransactionTargetNeeds(p, ledgerName, target.TransactionId)
-			}
-		}
-
-		if dm := mi.GetEntry().GetDeletedMetadata(); dm != nil {
-			switch target := dm.GetTarget().GetTarget().(type) {
-			case *commonpb.Target_Account:
-				// Mirror-ingested v2 DELETE_METADATA log applies via
-				// processMirrorDeletedMetadata → AccountMetadata.Delete
-				// → KeyStore.Tombstone. Declare coverage; Tombstone
-				// lazy-fabricates a Gen0 tombstone from Gen1's tag when
-				// only Gen1 has the entry.
-				p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-					AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: target.Account.GetAddr()},
-					Key:        dm.GetKey(),
-				}.Bytes())
-			case *commonpb.Target_TransactionId:
-				// Transaction metadata lives inside the TransactionState
-				// map — no strict-tombstone path, no extra coverage needed.
-				addTransactionTargetNeeds(p, ledgerName, target.TransactionId)
-			}
-		}
-
-		if rt := mi.GetEntry().GetRevertedTransaction(); rt != nil {
-			addTransactionTargetNeeds(p, ledgerName, rt.GetRevertedTransactionId())
-		}
+		coverage.AddMirrorIngestNeeds(p, ledgerName, payload.MirrorIngest)
 	case *raftcmdpb.LedgerScopedOrder_CreatePreparedQuery:
 		p.Add(dal.SubAttrLedger, ledgerBytes)
 		p.Add(dal.SubAttrPreparedQuery, domain.PreparedQueryKey{LedgerName: ledgerName, Name: payload.CreatePreparedQuery.GetQuery().GetName()}.Bytes())
@@ -1557,9 +1501,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 			}
 			for account, mm := range applyData.ExecuteNumscript.GetAccountMetadata() {
 				for key := range mm.GetValues() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account}, Key: key,
-					}.Bytes())
+					addAccountMetadataNeed(p, ledgerName, account, key)
 				}
 			}
 		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
@@ -1578,10 +1520,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 			// themselves are discovered later by the script pass.
 			for account, mm := range applyData.CreateTransaction.GetAccountMetadata() {
 				for key := range mm.GetValues() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-						Key:        key,
-					}.Bytes())
+					addAccountMetadataNeed(p, ledgerName, account, key)
 				}
 			}
 
@@ -1625,10 +1564,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 		case *raftcmdpb.LedgerApplyOrder_AddMetadata:
 			if target, ok := applyData.AddMetadata.GetTarget().GetTarget().(*commonpb.Target_Account); ok {
 				for key := range applyData.AddMetadata.GetMetadata() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: target.Account.GetAddr()},
-						Key:        key,
-					}.Bytes())
+					addAccountMetadataNeed(p, ledgerName, target.Account.GetAddr(), key)
 				}
 			}
 
@@ -1643,10 +1579,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 				// coverage (invariant #6 / #9); Tombstone lazy-
 				// fabricates a Gen0 tombstone from Gen1's tag if a
 				// concurrent Save + rotation raced with admission.
-				p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-					AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: target.Account.GetAddr()},
-					Key:        applyData.DeleteMetadata.GetKey(),
-				}.Bytes())
+				addAccountMetadataNeed(p, ledgerName, target.Account.GetAddr(), applyData.DeleteMetadata.GetKey())
 			}
 
 			if tx, ok := applyData.DeleteMetadata.GetTarget().GetTarget().(*commonpb.Target_TransactionId); ok {
@@ -2256,9 +2189,8 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			}
 
 			for key := range discovered.WriteMetadata {
-				canonical := key.Bytes()
-				p.Add(dal.SubAttrMetadata, canonical)
-				orderNeeds.Add(dal.SubAttrMetadata, canonical)
+				addAccountMetadataNeed(p, key.LedgerName, key.Account, key.Key)
+				addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
 			}
 
 			// Bind the resolved inputs to the order's technical sub-message. The

@@ -137,6 +137,7 @@ func applyFSMPurgeProposalResult(
 					AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
 					Key:        key,
 				}.Bytes())
+				add(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: ledger, Account: account}.Bytes())
 			}
 		}
 
@@ -162,6 +163,7 @@ func applyFSMPurgeProposalResult(
 		for _, posting := range create.GetPostings() {
 			for _, account := range []string{posting.GetSource(), posting.GetDestination()} {
 				add(dal.SubAttrVolume, domain.NewVolumeKey(ledger, account, posting.GetAsset(), "").Bytes())
+				add(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: ledger, Account: account}.Bytes())
 			}
 		}
 	}
@@ -193,13 +195,18 @@ func applyFSMPurgeProposalResult(
 			if value != nil {
 				raw, err = value.MarshalVT()
 			}
+		case dal.SubAttrAccountIncarnation:
+			value, getErr := attrs.AccountIncarnation.Get(handle, item.key)
+			require.NoError(t, getErr)
+			if value != nil {
+				raw, err = value.MarshalVT()
+			}
 		case dal.SubAttrVolume:
 			value, getErr := attrs.Volume.Get(handle, item.key)
 			require.NoError(t, getErr)
-			if value == nil {
-				value = &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(0), Output: commonpb.NewUint256FromUint64(0)}
+			if value != nil {
+				raw, err = value.MarshalVT()
 			}
-			raw, err = value.MarshalVT()
 		case dal.SubAttrMetadata:
 			value, getErr := attrs.Metadata.Get(handle, item.key)
 			require.NoError(t, getErr)

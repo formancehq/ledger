@@ -18,10 +18,10 @@ import (
 )
 
 // CurrentStorageSchemaVersion is the storage schema version that this binary
-// expects. Schema 4 uses one length-framed signing-key row and an
-// algorithm-bound audit preimage. It also removes the incremental backup Raft
-// order. Earlier schemas are intentionally rejected; their signing and backup
-// history cannot be replayed under these contracts.
+// expects. Schema 4 requires account incarnations, a length-framed signing-key
+// row, and an algorithm-bound audit preimage. It also removes the incremental
+// backup Raft order. Earlier schemas are rejected because their signing and
+// backup history cannot be replayed under these contracts.
 // The old ZoneGlobal boot anchor is rejected before the current layout is read.
 const CurrentStorageSchemaVersion = dal.CurrentStorageSchemaVersion
 
@@ -77,7 +77,7 @@ func (e *SchemaVersionError) Error() string {
 	}
 
 	return fmt.Sprintf(
-		"storage schema version %d is too old: this binary requires version %d (run a supported migration or use the matching binary version)",
+		"storage schema version %d is too old: this binary requires version %d (start with a new data directory or use the matching binary version)",
 		e.Persisted, e.Current,
 	)
 }
@@ -121,7 +121,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		// First boot: persist current config
 		logger.Infof("First boot detected, persisting configuration for future safety checks (schema version %d)", CurrentStorageSchemaVersion)
 
-		return migrateControlState(store, current)
+		return persistControlState(store, current)
 	}
 
 	// Schema version check — never bypassable, even with --unsafe-skip-config-validation.
@@ -175,7 +175,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 				}).Infof("WARNING: configuration mismatch overridden by --unsafe-skip-config-validation")
 			}
 			// Force-overwrite persisted config
-			return migrateControlState(store, current)
+			return persistControlState(store, current)
 		}
 		// Return the first mismatch as a fatal error
 		return mismatches[0]
@@ -192,7 +192,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 	return nil
 }
 
-func migrateControlState(store *dal.Store, config *commonpb.PersistedConfig) error {
+func persistControlState(store *dal.Store, config *commonpb.PersistedConfig) error {
 	policy, err := query.ReadClusterPolicy(store)
 	if err != nil {
 		return err
@@ -216,7 +216,7 @@ func migrateControlState(store *dal.Store, config *commonpb.PersistedConfig) err
 		return err
 	}
 	if err := store.SyncWAL(); err != nil {
-		return fmt.Errorf("synchronizing control-state migration: %w", err)
+		return fmt.Errorf("synchronizing persisted control state: %w", err)
 	}
 
 	return nil

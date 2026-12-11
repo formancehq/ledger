@@ -36,7 +36,9 @@ send $amount (source = @world destination = @bank:legacy-proof)`
 	for _, account := range []string{"world", "bank", "bank:legacy-proof"} {
 		key := domain.NewVolumeKey(ledger, account, "USD/2", "")
 		id, _ := attributes.MakeKey(key.Bytes())
-		proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, declareTestPlan(id, dal.SubAttrVolume))
+		// The order retains the RC.6 hash format. The plan supplies schema 4 coverage.
+		proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes,
+			declareTestPlan(id, dal.SubAttrVolume), declareTestIncarnationPlan(ledger, account))
 	}
 
 	result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
