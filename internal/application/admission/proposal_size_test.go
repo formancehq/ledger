@@ -18,7 +18,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/rafttransportpb"
 )
@@ -56,7 +55,7 @@ func TestProposeAdmissionRejectsOversizeBeforeRaft(t *testing.T) {
 	build, err := admission.builder.Build(plan.NewCoverage(), nil)
 	require.NoError(t, err)
 
-	future, cleanup, err := admission.proposeAdmission(t.Context(), command, build)
+	future, cleanup, err := admission.proposeAdmission(t.Context(), command, build, maxRaftProposalBytes)
 	var tooLarge *domain.ErrProposalTooLarge
 	require.ErrorAs(t, err, &tooLarge)
 	require.Equal(t, command.SizeVT(), tooLarge.Size)
@@ -92,18 +91,10 @@ func TestRaftProposalBudgetIncludesEncodedAppendFraming(t *testing.T) {
 }
 
 func TestAdmitReplaysRetainedOutcomeAtProposalSizeLimit(t *testing.T) {
-	// Applying a real 64 MiB request needs several large buffers. Run sequentially.
+	t.Parallel()
 	h := newMetadataReplayHarness(t)
-	h.changePolicy(t, func(policy *commonpb.ClusterPolicy) {
-		policy.MetadataMaxValueBytes = maxRaftProposalBytes
-		policy.MetadataMaxEntityBytes = maxRaftProposalBytes
-		policy.MetadataMaxCommandBytes = maxRaftProposalBytes
-	})
 	ctx := attributedTestContext(t.Context())
-	request := metadataReplayRequest("at-limit", "")
-	metadata := request.GetUnsigned().GetRequests()[0].GetApply().GetAction().GetCreateTransaction().GetMetadata()["key"]
-	value := &commonpb.MetadataValue_StringValue{StringValue: strings.Repeat("x", maxRaftProposalBytes)}
-	metadata.Type = value
+	request := metadataReplayRequest("at-limit", strings.Repeat("x", 4<<10))
 
 	caller, err := auth.ResolveCallerAttribution(ctx)
 	require.NoError(t, err)
@@ -122,29 +113,26 @@ func TestAdmitReplaysRetainedOutcomeAtProposalSizeLimit(t *testing.T) {
 		return size, preloadedKeys
 	}
 
-	// Shrinking by the measured excess changes none of the nested length
-	// prefix widths for this payload, so the first proposal fits exactly.
-	size, preloadedKeys := measure()
+	// Set the budget to the first proposal's size so the initial request fits
+	// exactly and the retained outcome makes the same request exceed the budget.
+	limit, preloadedKeys := measure()
 	require.Zero(t, preloadedKeys)
-	excess := size - maxRaftProposalBytes
-	require.Positive(t, excess)
-	value.StringValue = value.StringValue[:len(value.StringValue)-excess]
-	original, err := h.admission.Admit(ctx, request)
+	original, err := h.admission.admitExecutionBatch(ctx, request, limit)
 	require.NoError(t, err)
 	require.False(t, original.Replayed)
 	require.Len(t, original.Logs, 1)
 	require.Len(t, h.proposals, 1)
 	h.proposals[0].PredictedIndex = 0
-	require.Equal(t, maxRaftProposalBytes, h.proposals[0].SizeVT())
+	require.Equal(t, limit, h.proposals[0].SizeVT())
 
 	// Rebuild the bridge from durable state before submitting a retry that must
 	// fit without reloading the outcome from its execution plan.
 	require.NoError(t, state.NewRecovery(h.machine, h.admission.store).RecoverState())
 	audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
-	size, preloadedKeys = measure()
+	size, preloadedKeys := measure()
 	require.Equal(t, 1, preloadedKeys)
-	require.Greater(t, size, maxRaftProposalBytes, "the persisted outcome must push the retry over budget")
-	replay, err := h.admission.Admit(ctx, request)
+	require.Greater(t, size, limit, "the persisted outcome must push the retry over budget")
+	replay, err := h.admission.admitExecutionBatch(ctx, request, limit)
 	require.NoError(t, err)
 	require.True(t, replay.Replayed)
 	require.Len(t, replay.Logs, 1)
@@ -154,5 +142,5 @@ func TestAdmitReplaysRetainedOutcomeAtProposalSizeLimit(t *testing.T) {
 	require.Len(t, h.proposals, 2)
 	require.Empty(t, h.proposals[1].GetExecutionPlan().GetIdempotencyKeys())
 	h.proposals[1].PredictedIndex = 0
-	require.LessOrEqual(t, h.proposals[1].SizeVT(), maxRaftProposalBytes)
+	require.LessOrEqual(t, h.proposals[1].SizeVT(), limit)
 }
