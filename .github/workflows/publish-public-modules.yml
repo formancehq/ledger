@@ -55,6 +55,10 @@ jobs:
             echo "The client requires proto ${required_proto_version}, expected ${version}" >&2
             exit 1
           fi
+          if ! grep -Fx "// Ledger release snapshot: ${version} ${root_tag_commit}" pkg/client/v3/go.mod >/dev/null; then
+            echo "The client metadata does not identify server release ${version} at ${root_tag_commit}" >&2
+            exit 1
+          fi
 
           missing_tags=()
           for tag in "pkg/proto/${version}" "pkg/client/${version}"; do

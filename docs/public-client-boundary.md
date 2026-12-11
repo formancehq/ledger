@@ -43,7 +43,9 @@ part of the public contract.
 
 The release workflow publishes nested Go-module tags in a second phase. A root
 `vX.Y.Z` tag first builds the server release and opens an automated PR that
-updates `pkg/client/v3/go.mod` to require `pkg/proto/v3@vX.Y.Z`. Once that PR is
+records the root tag commit in `pkg/client/v3/go.mod` and sets its requirement
+to `pkg/proto/v3@vX.Y.Z`. The commit record keeps the publication PR non-empty
+when the dependency already matches the release. Once that PR is
 merged, the publication workflow tags `pkg/proto/vX.Y.Z` first and then
 `pkg/client/vX.Y.Z` from the merged commit. This keeps the dependency resolvable
 without ever creating a stable module tag from an RC commit; the local
@@ -52,4 +54,5 @@ without ever creating a stable module tag from an RC commit; the local
 If publication stops after the proto tag is pushed, rerun the publication
 job for the same merged PR. It checks both existing tags against the original
 merge commit before publishing a missing tag. Rerunning the server release
-keeps that merge commit as the publication target.
+keeps that merge commit as the publication target, including after its branches
+have been deleted.

@@ -16,7 +16,7 @@ import (
 func TestPublicModulePublicationRetriesFailedClientPush(t *testing.T) {
 	t.Parallel()
 
-	const version = "v3.0.0-rc.7"
+	const version = "v3.0.0"
 	const protoRef = "refs/tags/pkg/proto/" + version
 	const clientRef = "refs/tags/pkg/client/" + version
 	publishScript := finalWorkflowScript(t, "../.github/workflows/publish-public-modules.yml", "publish")
@@ -42,19 +42,47 @@ func TestPublicModulePublicationRetriesFailedClientPush(t *testing.T) {
 	git("remote", "add", "origin", remote)
 	git("config", "user.name", "Publication Test")
 	git("config", "user.email", "publication@example.test")
-	git("commit", "--allow-empty", "-m", "root release")
-	git("tag", version)
-
 	moduleDir := filepath.Join(repo, "pkg", "client", "v3")
 	require.NoError(t, os.MkdirAll(moduleDir, 0o750))
 	module := "module github.com/formancehq/ledger/pkg/client/v3\n\nrequire (\n github.com/formancehq/ledger/pkg/proto/v3 " + version + "\n)\n"
 	require.NoError(t, os.WriteFile(filepath.Join(moduleDir, "go.mod"), []byte(module), 0o600))
-	git("add", "pkg/client/v3/go.mod")
-	git("commit", "-m", "select published proto")
+	require.NoError(t, os.WriteFile(filepath.Join(moduleDir, "go.sum"), nil, 0o600))
+	git("add", "pkg/client/v3")
+	git("commit", "-m", "root release with matching dependency")
+	git("tag", version)
+	tagCommit := git("rev-parse", "HEAD")
+
+	shims := t.TempDir()
+	// Both Go commands are no-ops for the already aligned dependency.
+	// Stub the Nix dispatcher too, so no remote API or shell is required.
+	nixShim := "#!" + bash + "\n" + `case "$4 $5 $6" in
+	"go -C pkg/client/v3"|"gh pr list"|"gh pr create") exit 0 ;;
+	*) echo "fixture: unexpected command" >&2; exit 1 ;;
+esac
+`
+	require.NoError(t, os.WriteFile(filepath.Join(shims, "nix"), []byte(nixShim), 0o700))
+	prepare := func() string {
+		t.Helper()
+		cmd := testenv.Command(t, bash, "-c", prepareScript)
+		cmd.Dir = repo
+		cmd.Env = append(cmd.Env,
+			"PATH="+shims+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"GITHUB_REF_NAME="+version, "GITHUB_REF=refs/tags/"+version, "GITHUB_REPOSITORY=fixture/ledger")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+
+		return string(output)
+	}
+	prepare()
 	commit := git("rev-parse", "HEAD")
+	require.Equal(t, "pkg/client/v3/go.mod", git("diff", "--name-only", tagCommit, commit))
+	require.Contains(t, git("show", commit+":pkg/client/v3/go.mod"), "// Ledger release snapshot: "+version+" "+tagCommit)
+	git("switch", "--detach", tagCommit)
+	git("branch", "-D", "release/public-modules-"+version)
 	const base = "release/public-modules-base-" + version
 	baseRef := "refs/heads/" + base
 	git("push", "origin", commit+":"+baseRef)
+	git("switch", "--detach", commit)
 
 	hook := filepath.Join(remote, "hooks", "pre-receive")
 	rejectClient := "#!" + bash + "\n" + `while read -r old new ref; do
@@ -89,13 +117,9 @@ done
 	require.Equal(t, commit+"\t"+protoRef, git("ls-remote", "origin", protoRef))
 	require.Empty(t, git("ls-remote", "origin", clientRef))
 
+	git("push", "origin", "--delete", base)
 	originalRefs := git("ls-remote", "origin")
-	prepare := testenv.Command(t, bash, "-c", prepareScript)
-	prepare.Dir = repo
-	prepare.Env = append(prepare.Env, "GITHUB_REF_NAME="+version, "GITHUB_REF=refs/tags/"+version)
-	preparationOutput, err := prepare.CombinedOutput()
-	require.NoError(t, err, "%s", preparationOutput)
-	require.Contains(t, string(preparationOutput), "already merged at "+commit)
+	require.Contains(t, prepare(), "already merged at "+commit)
 	require.Equal(t, originalRefs, git("ls-remote", "origin"))
 
 	require.NoError(t, os.Remove(hook))
@@ -103,6 +127,9 @@ done
 	require.NoError(t, err, "%s", output)
 	require.Equal(t, commit+"\t"+protoRef, git("ls-remote", "origin", protoRef))
 	require.Equal(t, commit+"\t"+clientRef, git("ls-remote", "origin", clientRef))
+	originalRefs = git("ls-remote", "origin")
+	require.Contains(t, prepare(), "already published at "+commit)
+	require.Equal(t, originalRefs, git("ls-remote", "origin"))
 }
 
 func finalWorkflowScript(t *testing.T, path, job string) string {

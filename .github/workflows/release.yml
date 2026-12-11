@@ -80,6 +80,54 @@ jobs:
           # base branch created from the tag avoids merging moving main into
           # the module sources when a release branch is cut.
           tag_sha="$(git rev-parse "$tag_commit")"
+          stamp="// Ledger release snapshot: ${version} ${tag_sha}"
+
+          check_publication_commit() {
+            local commit="$1"
+            local changed_files required_proto_version
+            git merge-base --is-ancestor "$tag_sha" "$commit"
+            changed_files="$(git diff --name-only "$tag_sha" "$commit")"
+            while IFS= read -r path; do
+              [[ -z "$path" || "$path" == "pkg/client/v3/go.mod" || "$path" == "pkg/client/v3/go.sum" ]] || {
+                echo "Publication commit contains unexpected changes after ${version}: ${path}" >&2
+                return 1
+              }
+            done <<< "$changed_files"
+            required_proto_version="$(git show "${commit}:pkg/client/v3/go.mod" | awk '$1 == "github.com/formancehq/ledger/pkg/proto/v3" { print $2; exit }')"
+            if [[ "$required_proto_version" != "$version" ]] ||
+              ! git show "${commit}:pkg/client/v3/go.mod" | grep -Fx "$stamp" >/dev/null; then
+              echo "Publication commit does not select proto ${version} from release ${tag_sha}" >&2
+              return 1
+            fi
+          }
+
+          query_module_tag() {
+            git ls-remote --tags origin "refs/tags/$1" "refs/tags/$1^{}" | awk 'END { print $1 }'
+          }
+          proto_tag="pkg/proto/${version}"
+          client_tag="pkg/client/${version}"
+          published_proto="$(query_module_tag "$proto_tag")"
+          published_client="$(query_module_tag "$client_tag")"
+          if [[ -n "$published_client" && "$published_client" != "$published_proto" ]]; then
+            echo "Published module tags disagree for ${version}" >&2
+            exit 1
+          fi
+          if [[ -n "$published_proto" ]]; then
+            git fetch --no-tags origin "refs/tags/$proto_tag"
+            publication_commit="$(git rev-parse 'FETCH_HEAD^{commit}')"
+            if [[ "$published_proto" != "$publication_commit" ]]; then
+              echo "Published proto tag changed while checking ${version}" >&2
+              exit 1
+            fi
+            check_publication_commit "$publication_commit"
+            if [[ -n "$published_client" ]]; then
+              echo "Public modules ${version} already published at ${publication_commit}"
+            else
+              echo "Publication PR for ${version} already merged at ${publication_commit}. Rerun its module publication job to publish the missing client tag."
+            fi
+            exit 0
+          fi
+
           base_remote_sha="$(git ls-remote --heads origin "refs/heads/${base_branch}" | awk '{print $1}')"
           if [[ -n "$base_remote_sha" ]]; then
             git fetch origin "refs/heads/$base_branch"
@@ -87,22 +135,7 @@ jobs:
             if [[ "$base_remote_sha" != "$tag_sha" ]]; then
               # Keep the original merge commit so a publication retry uses
               # the same immutable target for both nested tags.
-              git merge-base --is-ancestor "$tag_sha" "$base_remote_sha" || {
-                echo "${base_branch} is not based on ${version}" >&2
-                exit 1
-              }
-              base_changed_files="$(git diff --name-only "$tag_sha" "$base_remote_sha")"
-              while IFS= read -r path; do
-                [[ -z "$path" || "$path" == "pkg/client/v3/go.mod" || "$path" == "pkg/client/v3/go.sum" ]] || {
-                  echo "${base_branch} contains unexpected changes after ${version}: ${path}" >&2
-                  exit 1
-                }
-              done <<< "$base_changed_files"
-              required_proto_version="$(git show "${base_remote_sha}:pkg/client/v3/go.mod" | awk '$1 == "github.com/formancehq/ledger/pkg/proto/v3" { print $2; exit }')"
-              if [[ "$required_proto_version" != "$version" ]]; then
-                echo "${base_branch} does not select proto ${version}" >&2
-                exit 1
-              fi
+              check_publication_commit "$base_remote_sha"
               echo "Publication PR for ${version} already merged at ${base_remote_sha}. Rerun its module publication job if a tag is missing."
               exit 0
             fi
@@ -118,20 +151,19 @@ jobs:
             git switch --create "$branch" "$tag_sha"
           fi
           nix develop .#ci --command go -C pkg/client/v3 mod edit -require="github.com/formancehq/ledger/pkg/proto/v3@${version}"
+          client_mod=pkg/client/v3/go.mod
+          stamped_mod="$(mktemp "${client_mod}.XXXXXX")"
+          trap 'rm -f "$stamped_mod"' EXIT
+          {
+            printf '%s\n' "$stamp"
+            sed '/^\/\/ Ledger release snapshot: /d' "$client_mod"
+          } > "$stamped_mod"
+          mv "$stamped_mod" "$client_mod"
           nix develop .#ci --command go -C pkg/client/v3 mod tidy
-          git add pkg/client/v3/go.mod pkg/client/v3/go.sum
+          git add "$client_mod" pkg/client/v3/go.sum
 
           open_pr="$(nix develop .#release --command gh pr list --repo "$GITHUB_REPOSITORY" --base "$base_branch" --head "$branch" --state open --json number --jq '.[].number')"
-          if git diff --cached --quiet; then
-            if [[ -n "$open_pr" ]]; then
-              echo "Publication PR #${open_pr} is ready for ${version}"
-              exit 0
-            fi
-            # A no-op dependency update still needs a merge event to trigger
-            # publication. The empty commit is also safe to retry.
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit --allow-empty -m "chore(release): publish public modules ${version}"
-          else
+          if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -m "chore(release): align public modules to ${version}"
           fi
