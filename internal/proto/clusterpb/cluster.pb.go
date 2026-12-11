@@ -2383,7 +2383,7 @@ type CompactPrimaryRequest struct {
 
 func (x *CompactPrimaryRequest) Reset() {
 	*x = CompactPrimaryRequest{}
-	mi := &file_cluster_proto_msgTypes[31]
+	mi := &file_cluster_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2395,7 +2395,7 @@ func (x *CompactPrimaryRequest) String() string {
 func (*CompactPrimaryRequest) ProtoMessage() {}
 
 func (x *CompactPrimaryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[31]
+	mi := &file_cluster_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2408,7 +2408,7 @@ func (x *CompactPrimaryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactPrimaryRequest.ProtoReflect.Descriptor instead.
 func (*CompactPrimaryRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{31}
+	return file_cluster_proto_rawDescGZIP(), []int{37}
 }
 
 type CompactPrimaryResponse struct {
@@ -2420,7 +2420,7 @@ type CompactPrimaryResponse struct {
 
 func (x *CompactPrimaryResponse) Reset() {
 	*x = CompactPrimaryResponse{}
-	mi := &file_cluster_proto_msgTypes[32]
+	mi := &file_cluster_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2432,7 +2432,7 @@ func (x *CompactPrimaryResponse) String() string {
 func (*CompactPrimaryResponse) ProtoMessage() {}
 
 func (x *CompactPrimaryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[32]
+	mi := &file_cluster_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2445,7 +2445,7 @@ func (x *CompactPrimaryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactPrimaryResponse.ProtoReflect.Descriptor instead.
 func (*CompactPrimaryResponse) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{32}
+	return file_cluster_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *CompactPrimaryResponse) GetDurationMs() int64 {
@@ -2463,7 +2463,7 @@ type CompactSecondaryRequest struct {
 
 func (x *CompactSecondaryRequest) Reset() {
 	*x = CompactSecondaryRequest{}
-	mi := &file_cluster_proto_msgTypes[33]
+	mi := &file_cluster_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2475,7 +2475,7 @@ func (x *CompactSecondaryRequest) String() string {
 func (*CompactSecondaryRequest) ProtoMessage() {}
 
 func (x *CompactSecondaryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[33]
+	mi := &file_cluster_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2488,7 +2488,7 @@ func (x *CompactSecondaryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactSecondaryRequest.ProtoReflect.Descriptor instead.
 func (*CompactSecondaryRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{33}
+	return file_cluster_proto_rawDescGZIP(), []int{39}
 }
 
 type CompactSecondaryResponse struct {
@@ -2502,7 +2502,7 @@ type CompactSecondaryResponse struct {
 
 func (x *CompactSecondaryResponse) Reset() {
 	*x = CompactSecondaryResponse{}
-	mi := &file_cluster_proto_msgTypes[34]
+	mi := &file_cluster_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2514,7 +2514,7 @@ func (x *CompactSecondaryResponse) String() string {
 func (*CompactSecondaryResponse) ProtoMessage() {}
 
 func (x *CompactSecondaryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[34]
+	mi := &file_cluster_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2527,7 +2527,7 @@ func (x *CompactSecondaryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactSecondaryResponse.ProtoReflect.Descriptor instead.
 func (*CompactSecondaryResponse) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{34}
+	return file_cluster_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *CompactSecondaryResponse) GetDurationMs() int64 {
@@ -2559,7 +2559,7 @@ type CreateCheckpointRequest struct {
 
 func (x *CreateCheckpointRequest) Reset() {
 	*x = CreateCheckpointRequest{}
-	mi := &file_cluster_proto_msgTypes[35]
+	mi := &file_cluster_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2571,7 +2571,7 @@ func (x *CreateCheckpointRequest) String() string {
 func (*CreateCheckpointRequest) ProtoMessage() {}
 
 func (x *CreateCheckpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[35]
+	mi := &file_cluster_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2584,7 +2584,7 @@ func (x *CreateCheckpointRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCheckpointRequest.ProtoReflect.Descriptor instead.
 func (*CreateCheckpointRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{35}
+	return file_cluster_proto_rawDescGZIP(), []int{41}
 }
 
 type CreateCheckpointResponse struct {
@@ -2596,7 +2596,7 @@ type CreateCheckpointResponse struct {
 
 func (x *CreateCheckpointResponse) Reset() {
 	*x = CreateCheckpointResponse{}
-	mi := &file_cluster_proto_msgTypes[36]
+	mi := &file_cluster_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2608,7 +2608,7 @@ func (x *CreateCheckpointResponse) String() string {
 func (*CreateCheckpointResponse) ProtoMessage() {}
 
 func (x *CreateCheckpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[36]
+	mi := &file_cluster_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2621,7 +2621,7 @@ func (x *CreateCheckpointResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCheckpointResponse.ProtoReflect.Descriptor instead.
 func (*CreateCheckpointResponse) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{36}
+	return file_cluster_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CreateCheckpointResponse) GetCheckpointId() uint64 {
@@ -2639,7 +2639,7 @@ type ListQueryCheckpointsRequest struct {
 
 func (x *ListQueryCheckpointsRequest) Reset() {
 	*x = ListQueryCheckpointsRequest{}
-	mi := &file_cluster_proto_msgTypes[37]
+	mi := &file_cluster_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2651,7 +2651,7 @@ func (x *ListQueryCheckpointsRequest) String() string {
 func (*ListQueryCheckpointsRequest) ProtoMessage() {}
 
 func (x *ListQueryCheckpointsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[37]
+	mi := &file_cluster_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2664,7 +2664,7 @@ func (x *ListQueryCheckpointsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListQueryCheckpointsRequest.ProtoReflect.Descriptor instead.
 func (*ListQueryCheckpointsRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{37}
+	return file_cluster_proto_rawDescGZIP(), []int{43}
 }
 
 type ListQueryCheckpointsResponse struct {
@@ -2676,7 +2676,7 @@ type ListQueryCheckpointsResponse struct {
 
 func (x *ListQueryCheckpointsResponse) Reset() {
 	*x = ListQueryCheckpointsResponse{}
-	mi := &file_cluster_proto_msgTypes[38]
+	mi := &file_cluster_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2688,7 +2688,7 @@ func (x *ListQueryCheckpointsResponse) String() string {
 func (*ListQueryCheckpointsResponse) ProtoMessage() {}
 
 func (x *ListQueryCheckpointsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[38]
+	mi := &file_cluster_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2701,7 +2701,7 @@ func (x *ListQueryCheckpointsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListQueryCheckpointsResponse.ProtoReflect.Descriptor instead.
 func (*ListQueryCheckpointsResponse) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{38}
+	return file_cluster_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ListQueryCheckpointsResponse) GetCheckpoints() []*QueryCheckpointInfo {
@@ -2720,7 +2720,7 @@ type GetQueryCheckpointInfoRequest struct {
 
 func (x *GetQueryCheckpointInfoRequest) Reset() {
 	*x = GetQueryCheckpointInfoRequest{}
-	mi := &file_cluster_proto_msgTypes[39]
+	mi := &file_cluster_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2732,7 +2732,7 @@ func (x *GetQueryCheckpointInfoRequest) String() string {
 func (*GetQueryCheckpointInfoRequest) ProtoMessage() {}
 
 func (x *GetQueryCheckpointInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[39]
+	mi := &file_cluster_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2745,7 +2745,7 @@ func (x *GetQueryCheckpointInfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetQueryCheckpointInfoRequest.ProtoReflect.Descriptor instead.
 func (*GetQueryCheckpointInfoRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{39}
+	return file_cluster_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *GetQueryCheckpointInfoRequest) GetCheckpointId() uint64 {
@@ -2763,7 +2763,7 @@ type GetQueryCheckpointScheduleRequest struct {
 
 func (x *GetQueryCheckpointScheduleRequest) Reset() {
 	*x = GetQueryCheckpointScheduleRequest{}
-	mi := &file_cluster_proto_msgTypes[40]
+	mi := &file_cluster_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2775,7 +2775,7 @@ func (x *GetQueryCheckpointScheduleRequest) String() string {
 func (*GetQueryCheckpointScheduleRequest) ProtoMessage() {}
 
 func (x *GetQueryCheckpointScheduleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[40]
+	mi := &file_cluster_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2788,7 +2788,7 @@ func (x *GetQueryCheckpointScheduleRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use GetQueryCheckpointScheduleRequest.ProtoReflect.Descriptor instead.
 func (*GetQueryCheckpointScheduleRequest) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{40}
+	return file_cluster_proto_rawDescGZIP(), []int{46}
 }
 
 type GetQueryCheckpointScheduleResponse struct {
@@ -2800,7 +2800,7 @@ type GetQueryCheckpointScheduleResponse struct {
 
 func (x *GetQueryCheckpointScheduleResponse) Reset() {
 	*x = GetQueryCheckpointScheduleResponse{}
-	mi := &file_cluster_proto_msgTypes[41]
+	mi := &file_cluster_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2812,7 +2812,7 @@ func (x *GetQueryCheckpointScheduleResponse) String() string {
 func (*GetQueryCheckpointScheduleResponse) ProtoMessage() {}
 
 func (x *GetQueryCheckpointScheduleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[41]
+	mi := &file_cluster_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2825,7 +2825,7 @@ func (x *GetQueryCheckpointScheduleResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use GetQueryCheckpointScheduleResponse.ProtoReflect.Descriptor instead.
 func (*GetQueryCheckpointScheduleResponse) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{41}
+	return file_cluster_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *GetQueryCheckpointScheduleResponse) GetCron() string {
@@ -2846,7 +2846,7 @@ type QueryCheckpointInfo struct {
 
 func (x *QueryCheckpointInfo) Reset() {
 	*x = QueryCheckpointInfo{}
-	mi := &file_cluster_proto_msgTypes[42]
+	mi := &file_cluster_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2858,7 +2858,7 @@ func (x *QueryCheckpointInfo) String() string {
 func (*QueryCheckpointInfo) ProtoMessage() {}
 
 func (x *QueryCheckpointInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[42]
+	mi := &file_cluster_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2871,7 +2871,7 @@ func (x *QueryCheckpointInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryCheckpointInfo.ProtoReflect.Descriptor instead.
 func (*QueryCheckpointInfo) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{42}
+	return file_cluster_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *QueryCheckpointInfo) GetCheckpointId() uint64 {
@@ -3121,7 +3121,7 @@ const file_cluster_proto_rawDesc = "" +
 	"\rcheckpoint_id\x18\x01 \x01(\x06R\fcheckpointId\x12!\n" +
 	"\fmax_sequence\x18\x02 \x01(\x06R\vmaxSequence\x120\n" +
 	"\n" +
-	"created_at\x18\x03 \x01(\v2\x11.common.TimestampR\tcreatedAt2\xd8\f\n" +
+	"created_at\x18\x03 \x01(\v2\x11.common.TimestampR\tcreatedAt2\xe7\x0e\n" +
 	"\x0eClusterService\x12Q\n" +
 	"\x0fGetClusterState\x12\x1f.cluster.GetClusterStateRequest\x1a\x15.cluster.ClusterState\"\x06\xd2\xd5\"\x02\x10\r\x12M\n" +
 	"\n" +
@@ -3140,7 +3140,10 @@ const file_cluster_proto_rawDesc = "" +
 	"\x0eCompactPrimary\x12\x1e.cluster.CompactPrimaryRequest\x1a\x1f.cluster.CompactPrimaryResponse\"\x06\xd2\xd5\"\x02\x10\x0e\x12_\n" +
 	"\x10CompactSecondary\x12 .cluster.CompactSecondaryRequest\x1a!.cluster.CompactSecondaryResponse\"\x06\xd2\xd5\"\x02\x10\x0e\x12_\n" +
 	"\x10CreateCheckpoint\x12 .cluster.CreateCheckpointRequest\x1a!.cluster.CreateCheckpointResponse\"\x06\xd2\xd5\"\x02\x10\x0e\x12A\n" +
-	"\x06Backup\x12\x16.cluster.BackupRequest\x1a\x17.cluster.BackupResponse\"\x06\xd2\xd5\"\x02\x10\x0e\x12k\n" +
+	"\x06Backup\x12\x16.cluster.BackupRequest\x1a\x17.cluster.BackupResponse\"\x06\xd2\xd5\"\x02\x10\x0e\x12K\n" +
+	"\vStartBackup\x12\x16.cluster.BackupRequest\x1a\x1c.cluster.StartBackupResponse\"\x06\xd2\xd5\"\x02\x10\x0e\x12\\\n" +
+	"\x0fGetBackupStatus\x12\x1f.cluster.GetBackupStatusRequest\x1a .cluster.GetBackupStatusResponse\"\x06\xd2\xd5\"\x02\x10\r\x12b\n" +
+	"\x11ListBackupHistory\x12!.cluster.ListBackupHistoryRequest\x1a\".cluster.ListBackupHistoryResponse\"\x06\xd2\xd5\"\x02\x10\r\x12k\n" +
 	"\x14ListQueryCheckpoints\x12$.cluster.ListQueryCheckpointsRequest\x1a%.cluster.ListQueryCheckpointsResponse\"\x06\xd2\xd5\"\x02\x10\r\x12f\n" +
 	"\x16GetQueryCheckpointInfo\x12&.cluster.GetQueryCheckpointInfoRequest\x1a\x1c.cluster.QueryCheckpointInfo\"\x06\xd2\xd5\"\x02\x10\r\x12}\n" +
 	"\x1aGetQueryCheckpointSchedule\x12*.cluster.GetQueryCheckpointScheduleRequest\x1a+.cluster.GetQueryCheckpointScheduleResponse\"\x06\xd2\xd5\"\x02\x10\rB>\xe0\xd5\"\x01Z8github.com/formancehq/ledger/v3/internal/proto/clusterpbb\x06proto3"
@@ -3157,7 +3160,7 @@ func file_cluster_proto_rawDescGZIP() []byte {
 	return file_cluster_proto_rawDescData
 }
 
-var file_cluster_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
+var file_cluster_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
 var file_cluster_proto_goTypes = []any{
 	(*GetClusterStateRequest)(nil),             // 0: cluster.GetClusterStateRequest
 	(*BeginDrainRequest)(nil),                  // 1: cluster.BeginDrainRequest
@@ -3189,83 +3192,97 @@ var file_cluster_proto_goTypes = []any{
 	(*RemoveNodeRequest)(nil),                  // 27: cluster.RemoveNodeRequest
 	(*RemoveNodeResponse)(nil),                 // 28: cluster.RemoveNodeResponse
 	(*BackupRequest)(nil),                      // 29: cluster.BackupRequest
-	(*BackupResponse)(nil),                     // 30: cluster.BackupResponse
-	(*CompactPrimaryRequest)(nil),              // 31: cluster.CompactPrimaryRequest
-	(*CompactPrimaryResponse)(nil),             // 32: cluster.CompactPrimaryResponse
-	(*CompactSecondaryRequest)(nil),            // 33: cluster.CompactSecondaryRequest
-	(*CompactSecondaryResponse)(nil),           // 34: cluster.CompactSecondaryResponse
-	(*CreateCheckpointRequest)(nil),            // 35: cluster.CreateCheckpointRequest
-	(*CreateCheckpointResponse)(nil),           // 36: cluster.CreateCheckpointResponse
-	(*ListQueryCheckpointsRequest)(nil),        // 37: cluster.ListQueryCheckpointsRequest
-	(*ListQueryCheckpointsResponse)(nil),       // 38: cluster.ListQueryCheckpointsResponse
-	(*GetQueryCheckpointInfoRequest)(nil),      // 39: cluster.GetQueryCheckpointInfoRequest
-	(*GetQueryCheckpointScheduleRequest)(nil),  // 40: cluster.GetQueryCheckpointScheduleRequest
-	(*GetQueryCheckpointScheduleResponse)(nil), // 41: cluster.GetQueryCheckpointScheduleResponse
-	(*QueryCheckpointInfo)(nil),                // 42: cluster.QueryCheckpointInfo
-	nil,                                        // 43: cluster.RaftStatus.ProgressEntry
-	(*commonpb.ClusterConfig)(nil),             // 44: common.ClusterConfig
-	(*commonpb.BackupStorage)(nil),             // 45: common.BackupStorage
-	(*commonpb.Timestamp)(nil),                 // 46: common.Timestamp
+	(*StartBackupResponse)(nil),                // 30: cluster.StartBackupResponse
+	(*GetBackupStatusRequest)(nil),             // 31: cluster.GetBackupStatusRequest
+	(*GetBackupStatusResponse)(nil),            // 32: cluster.GetBackupStatusResponse
+	(*ListBackupHistoryRequest)(nil),           // 33: cluster.ListBackupHistoryRequest
+	(*ListBackupHistoryResponse)(nil),          // 34: cluster.ListBackupHistoryResponse
+	(*BackupHistoryEntry)(nil),                 // 35: cluster.BackupHistoryEntry
+	(*BackupResponse)(nil),                     // 36: cluster.BackupResponse
+	(*CompactPrimaryRequest)(nil),              // 37: cluster.CompactPrimaryRequest
+	(*CompactPrimaryResponse)(nil),             // 38: cluster.CompactPrimaryResponse
+	(*CompactSecondaryRequest)(nil),            // 39: cluster.CompactSecondaryRequest
+	(*CompactSecondaryResponse)(nil),           // 40: cluster.CompactSecondaryResponse
+	(*CreateCheckpointRequest)(nil),            // 41: cluster.CreateCheckpointRequest
+	(*CreateCheckpointResponse)(nil),           // 42: cluster.CreateCheckpointResponse
+	(*ListQueryCheckpointsRequest)(nil),        // 43: cluster.ListQueryCheckpointsRequest
+	(*ListQueryCheckpointsResponse)(nil),       // 44: cluster.ListQueryCheckpointsResponse
+	(*GetQueryCheckpointInfoRequest)(nil),      // 45: cluster.GetQueryCheckpointInfoRequest
+	(*GetQueryCheckpointScheduleRequest)(nil),  // 46: cluster.GetQueryCheckpointScheduleRequest
+	(*GetQueryCheckpointScheduleResponse)(nil), // 47: cluster.GetQueryCheckpointScheduleResponse
+	(*QueryCheckpointInfo)(nil),                // 48: cluster.QueryCheckpointInfo
+	nil,                                        // 49: cluster.RaftStatus.ProgressEntry
+	(*commonpb.ClusterConfig)(nil),             // 50: common.ClusterConfig
+	(*commonpb.BackupStorage)(nil),             // 51: common.BackupStorage
+	(*commonpb.Timestamp)(nil),                 // 52: common.Timestamp
 }
 var file_cluster_proto_depIdxs = []int32{
 	8,  // 0: cluster.NodeInfo.progress:type_name -> cluster.ProgressInfo
 	12, // 1: cluster.NodeInfo.sync_progress:type_name -> cluster.SyncProgress
 	11, // 2: cluster.NodeInfo.index_progress:type_name -> cluster.IndexProgress
-	43, // 3: cluster.RaftStatus.progress:type_name -> cluster.RaftStatus.ProgressEntry
+	49, // 3: cluster.RaftStatus.progress:type_name -> cluster.RaftStatus.ProgressEntry
 	7,  // 4: cluster.ClusterState.nodes:type_name -> cluster.NodeInfo
 	9,  // 5: cluster.ClusterState.raft_status:type_name -> cluster.RaftStatus
 	12, // 6: cluster.ClusterState.sync_progress:type_name -> cluster.SyncProgress
 	11, // 7: cluster.ClusterState.index_progress:type_name -> cluster.IndexProgress
-	44, // 8: cluster.ClusterState.cluster_config:type_name -> common.ClusterConfig
+	50, // 8: cluster.ClusterState.cluster_config:type_name -> common.ClusterConfig
 	18, // 9: cluster.DiskUsage.wal_volume:type_name -> cluster.VolumeUsage
 	18, // 10: cluster.DiskUsage.data_volume:type_name -> cluster.VolumeUsage
 	18, // 11: cluster.DataVolumeBreakdown.data_volume:type_name -> cluster.VolumeUsage
 	21, // 12: cluster.DataVolumeBreakdown.categories:type_name -> cluster.DataVolumeCategory
-	45, // 13: cluster.BackupRequest.storage:type_name -> common.BackupStorage
-	42, // 14: cluster.ListQueryCheckpointsResponse.checkpoints:type_name -> cluster.QueryCheckpointInfo
-	46, // 15: cluster.QueryCheckpointInfo.created_at:type_name -> common.Timestamp
-	8,  // 16: cluster.RaftStatus.ProgressEntry.value:type_name -> cluster.ProgressInfo
-	0,  // 17: cluster.ClusterService.GetClusterState:input_type -> cluster.GetClusterStateRequest
-	1,  // 18: cluster.ClusterService.BeginDrain:input_type -> cluster.BeginDrainRequest
-	3,  // 19: cluster.ClusterService.EndDrain:input_type -> cluster.EndDrainRequest
-	5,  // 20: cluster.ClusterService.GetDrainStatus:input_type -> cluster.GetDrainStatusRequest
-	15, // 21: cluster.ClusterService.GetDiskUsage:input_type -> cluster.GetDiskUsageRequest
-	20, // 22: cluster.ClusterService.GetDataVolumeBreakdown:input_type -> cluster.GetDataVolumeBreakdownRequest
-	16, // 23: cluster.ClusterService.GetNodeTime:input_type -> cluster.GetNodeTimeRequest
-	13, // 24: cluster.ClusterService.TransferLeadership:input_type -> cluster.TransferLeadershipRequest
-	23, // 25: cluster.ClusterService.AddLearner:input_type -> cluster.AddLearnerRequest
-	25, // 26: cluster.ClusterService.PromoteLearner:input_type -> cluster.PromoteLearnerRequest
-	27, // 27: cluster.ClusterService.RemoveNode:input_type -> cluster.RemoveNodeRequest
-	31, // 28: cluster.ClusterService.CompactPrimary:input_type -> cluster.CompactPrimaryRequest
-	33, // 29: cluster.ClusterService.CompactSecondary:input_type -> cluster.CompactSecondaryRequest
-	35, // 30: cluster.ClusterService.CreateCheckpoint:input_type -> cluster.CreateCheckpointRequest
-	29, // 31: cluster.ClusterService.Backup:input_type -> cluster.BackupRequest
-	37, // 32: cluster.ClusterService.ListQueryCheckpoints:input_type -> cluster.ListQueryCheckpointsRequest
-	39, // 33: cluster.ClusterService.GetQueryCheckpointInfo:input_type -> cluster.GetQueryCheckpointInfoRequest
-	40, // 34: cluster.ClusterService.GetQueryCheckpointSchedule:input_type -> cluster.GetQueryCheckpointScheduleRequest
-	10, // 35: cluster.ClusterService.GetClusterState:output_type -> cluster.ClusterState
-	2,  // 36: cluster.ClusterService.BeginDrain:output_type -> cluster.BeginDrainResponse
-	4,  // 37: cluster.ClusterService.EndDrain:output_type -> cluster.EndDrainResponse
-	6,  // 38: cluster.ClusterService.GetDrainStatus:output_type -> cluster.DrainStatus
-	19, // 39: cluster.ClusterService.GetDiskUsage:output_type -> cluster.DiskUsage
-	22, // 40: cluster.ClusterService.GetDataVolumeBreakdown:output_type -> cluster.DataVolumeBreakdown
-	17, // 41: cluster.ClusterService.GetNodeTime:output_type -> cluster.NodeTime
-	14, // 42: cluster.ClusterService.TransferLeadership:output_type -> cluster.TransferLeadershipResponse
-	24, // 43: cluster.ClusterService.AddLearner:output_type -> cluster.AddLearnerResponse
-	26, // 44: cluster.ClusterService.PromoteLearner:output_type -> cluster.PromoteLearnerResponse
-	28, // 45: cluster.ClusterService.RemoveNode:output_type -> cluster.RemoveNodeResponse
-	32, // 46: cluster.ClusterService.CompactPrimary:output_type -> cluster.CompactPrimaryResponse
-	34, // 47: cluster.ClusterService.CompactSecondary:output_type -> cluster.CompactSecondaryResponse
-	36, // 48: cluster.ClusterService.CreateCheckpoint:output_type -> cluster.CreateCheckpointResponse
-	30, // 49: cluster.ClusterService.Backup:output_type -> cluster.BackupResponse
-	38, // 50: cluster.ClusterService.ListQueryCheckpoints:output_type -> cluster.ListQueryCheckpointsResponse
-	42, // 51: cluster.ClusterService.GetQueryCheckpointInfo:output_type -> cluster.QueryCheckpointInfo
-	41, // 52: cluster.ClusterService.GetQueryCheckpointSchedule:output_type -> cluster.GetQueryCheckpointScheduleResponse
-	35, // [35:53] is the sub-list for method output_type
-	17, // [17:35] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	51, // 13: cluster.BackupRequest.storage:type_name -> common.BackupStorage
+	35, // 14: cluster.GetBackupStatusResponse.entry:type_name -> cluster.BackupHistoryEntry
+	35, // 15: cluster.ListBackupHistoryResponse.entries:type_name -> cluster.BackupHistoryEntry
+	48, // 16: cluster.ListQueryCheckpointsResponse.checkpoints:type_name -> cluster.QueryCheckpointInfo
+	52, // 17: cluster.QueryCheckpointInfo.created_at:type_name -> common.Timestamp
+	8,  // 18: cluster.RaftStatus.ProgressEntry.value:type_name -> cluster.ProgressInfo
+	0,  // 19: cluster.ClusterService.GetClusterState:input_type -> cluster.GetClusterStateRequest
+	1,  // 20: cluster.ClusterService.BeginDrain:input_type -> cluster.BeginDrainRequest
+	3,  // 21: cluster.ClusterService.EndDrain:input_type -> cluster.EndDrainRequest
+	5,  // 22: cluster.ClusterService.GetDrainStatus:input_type -> cluster.GetDrainStatusRequest
+	15, // 23: cluster.ClusterService.GetDiskUsage:input_type -> cluster.GetDiskUsageRequest
+	20, // 24: cluster.ClusterService.GetDataVolumeBreakdown:input_type -> cluster.GetDataVolumeBreakdownRequest
+	16, // 25: cluster.ClusterService.GetNodeTime:input_type -> cluster.GetNodeTimeRequest
+	13, // 26: cluster.ClusterService.TransferLeadership:input_type -> cluster.TransferLeadershipRequest
+	23, // 27: cluster.ClusterService.AddLearner:input_type -> cluster.AddLearnerRequest
+	25, // 28: cluster.ClusterService.PromoteLearner:input_type -> cluster.PromoteLearnerRequest
+	27, // 29: cluster.ClusterService.RemoveNode:input_type -> cluster.RemoveNodeRequest
+	37, // 30: cluster.ClusterService.CompactPrimary:input_type -> cluster.CompactPrimaryRequest
+	39, // 31: cluster.ClusterService.CompactSecondary:input_type -> cluster.CompactSecondaryRequest
+	41, // 32: cluster.ClusterService.CreateCheckpoint:input_type -> cluster.CreateCheckpointRequest
+	29, // 33: cluster.ClusterService.Backup:input_type -> cluster.BackupRequest
+	29, // 34: cluster.ClusterService.StartBackup:input_type -> cluster.BackupRequest
+	31, // 35: cluster.ClusterService.GetBackupStatus:input_type -> cluster.GetBackupStatusRequest
+	33, // 36: cluster.ClusterService.ListBackupHistory:input_type -> cluster.ListBackupHistoryRequest
+	43, // 37: cluster.ClusterService.ListQueryCheckpoints:input_type -> cluster.ListQueryCheckpointsRequest
+	45, // 38: cluster.ClusterService.GetQueryCheckpointInfo:input_type -> cluster.GetQueryCheckpointInfoRequest
+	46, // 39: cluster.ClusterService.GetQueryCheckpointSchedule:input_type -> cluster.GetQueryCheckpointScheduleRequest
+	10, // 40: cluster.ClusterService.GetClusterState:output_type -> cluster.ClusterState
+	2,  // 41: cluster.ClusterService.BeginDrain:output_type -> cluster.BeginDrainResponse
+	4,  // 42: cluster.ClusterService.EndDrain:output_type -> cluster.EndDrainResponse
+	6,  // 43: cluster.ClusterService.GetDrainStatus:output_type -> cluster.DrainStatus
+	19, // 44: cluster.ClusterService.GetDiskUsage:output_type -> cluster.DiskUsage
+	22, // 45: cluster.ClusterService.GetDataVolumeBreakdown:output_type -> cluster.DataVolumeBreakdown
+	17, // 46: cluster.ClusterService.GetNodeTime:output_type -> cluster.NodeTime
+	14, // 47: cluster.ClusterService.TransferLeadership:output_type -> cluster.TransferLeadershipResponse
+	24, // 48: cluster.ClusterService.AddLearner:output_type -> cluster.AddLearnerResponse
+	26, // 49: cluster.ClusterService.PromoteLearner:output_type -> cluster.PromoteLearnerResponse
+	28, // 50: cluster.ClusterService.RemoveNode:output_type -> cluster.RemoveNodeResponse
+	38, // 51: cluster.ClusterService.CompactPrimary:output_type -> cluster.CompactPrimaryResponse
+	40, // 52: cluster.ClusterService.CompactSecondary:output_type -> cluster.CompactSecondaryResponse
+	42, // 53: cluster.ClusterService.CreateCheckpoint:output_type -> cluster.CreateCheckpointResponse
+	36, // 54: cluster.ClusterService.Backup:output_type -> cluster.BackupResponse
+	30, // 55: cluster.ClusterService.StartBackup:output_type -> cluster.StartBackupResponse
+	32, // 56: cluster.ClusterService.GetBackupStatus:output_type -> cluster.GetBackupStatusResponse
+	34, // 57: cluster.ClusterService.ListBackupHistory:output_type -> cluster.ListBackupHistoryResponse
+	44, // 58: cluster.ClusterService.ListQueryCheckpoints:output_type -> cluster.ListQueryCheckpointsResponse
+	48, // 59: cluster.ClusterService.GetQueryCheckpointInfo:output_type -> cluster.QueryCheckpointInfo
+	47, // 60: cluster.ClusterService.GetQueryCheckpointSchedule:output_type -> cluster.GetQueryCheckpointScheduleResponse
+	40, // [40:61] is the sub-list for method output_type
+	19, // [19:40] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_cluster_proto_init() }
@@ -3279,7 +3296,7 @@ func file_cluster_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cluster_proto_rawDesc), len(file_cluster_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   44,
+			NumMessages:   50,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

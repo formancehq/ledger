@@ -99,6 +99,21 @@ service ClusterService {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
   }
 
+  // StartBackup commits a backup job and returns before checkpoint preparation.
+  rpc StartBackup(BackupRequest) returns (StartBackupResponse) {
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
+  }
+
+  // GetBackupStatus reads a running job or its retained terminal result.
+  rpc GetBackupStatus(GetBackupStatusRequest) returns (GetBackupStatusResponse) {
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_READ };
+  }
+
+  // ListBackupHistory reads terminal jobs retained in cluster technical state.
+  rpc ListBackupHistory(ListBackupHistoryRequest) returns (ListBackupHistoryResponse) {
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_READ };
+  }
+
   // ListQueryCheckpoints lists all existing query checkpoints.
   // Reads from replicated Pebble state (available on any node).
   rpc ListQueryCheckpoints(ListQueryCheckpointsRequest) returns (ListQueryCheckpointsResponse) {

@@ -247,7 +247,7 @@ func TestApplyBackupOrder_NilOpFailsLoudly(t *testing.T) {
 	batch := store.OpenWriteSession()
 	defer func() { _ = batch.Cancel() }()
 
-	err := fsm.applyBackupOrder(batch, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{})
+	err := fsm.applyBackupOrder(batch, 1, &raftcmdpb.BackupOrder{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invariant")
 }

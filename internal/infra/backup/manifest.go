@@ -19,9 +19,22 @@ type Manifest struct {
 	Checkpoint    *CheckpointManifest `json:"checkpoint"`
 	Exports       json.RawMessage     `json:"exports,omitempty"`
 	ClusterPolicy json.RawMessage     `json:"clusterPolicy,omitempty"`
+	// ExecutorNodeID is an affinity hint; a publication fence may omit it.
+	ExecutorNodeID uint64 `json:"executorNodeId,omitempty"`
+	// PublicationFence changes the ETag of an otherwise unchanged manifest
+	// when a successor leader aborts an in-flight publisher after failover.
+	PublicationFence string `json:"publicationFence,omitempty"`
 }
 
 const CurrentManifestFormatVersion uint32 = 2
+const ManifestFormatVersion = CurrentManifestFormatVersion
+
+func (manifest Manifest) MarshalJSON() ([]byte, error) {
+	type wire Manifest
+	manifest.FormatVersion = CurrentManifestFormatVersion
+
+	return json.Marshal(wire(manifest))
+}
 
 // CheckpointManifest describes a full Pebble checkpoint upload.
 type CheckpointManifest struct {

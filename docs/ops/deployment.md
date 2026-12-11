@@ -1538,7 +1538,7 @@ S3 and Azure backup objects are not pruned. Budget object storage for
 superseded checkpoints and orphaned uploads. After the RC.7 fresh-storage
 cutover, rollback to a binary without this backup protocol is unsupported;
 a forward fix is required if the new path fails. Manifests without
-`formatVersion: 1` are rejected by
+`formatVersion: 2` are rejected by
 the new reader; use a new destination namespace after the storage break.
 
 #### Raft Data Backup

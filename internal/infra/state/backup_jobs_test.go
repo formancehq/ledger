@@ -378,9 +378,9 @@ func TestBackupJobsState_ConcurrentFullBackupsShareDestinationSlot(t *testing.T)
 	_, ok, err := s.Start(nil, 1100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
 		JobId: 2, Destination: destA(),
 	})
-	require.ErrorContains(t, err, "unsupported kind")
+	require.ErrorContains(t, err, "destination already has a running job")
 	require.False(t, ok)
-	require.Empty(t, s.Snapshot())
+	require.Len(t, s.Snapshot(), 1)
 }
 
 func TestBackupJobsState_CompleteCarriesFinalCounters(t *testing.T) {

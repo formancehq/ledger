@@ -1290,6 +1290,7 @@ func (m *ClusterPolicy) CloneVT() *ClusterPolicy {
 	r.BloomLedgerMetadata = m.BloomLedgerMetadata.CloneVT()
 	r.BloomPreparedQueries = m.BloomPreparedQueries.CloneVT()
 	r.BloomIndexes = m.BloomIndexes.CloneVT()
+	r.BackupHistoryLimit = m.BackupHistoryLimit
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)

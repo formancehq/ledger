@@ -671,6 +671,7 @@ message BackupOrder {
     BackupOrderStart start = 1;
     BackupOrderComplete complete = 2;
     BackupOrderFail fail = 3;
+    BackupPublicationIntent publish_intent = 4;
   }
 }
 

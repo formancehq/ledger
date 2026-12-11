@@ -80,8 +80,9 @@ func TestPrepareDownloadRejectsLegacyManifest(t *testing.T) {
 		data string
 		want string
 	}{
-		{name: "exports", manifest: backup.Manifest{FormatVersion: backup.CurrentManifestFormatVersion, Checkpoint: &backup.CheckpointManifest{Files: checkpointFilesFor(1)}, Exports: []byte(`[{"type":"log"}]`)}},
-		{name: "policy", manifest: backup.Manifest{FormatVersion: backup.CurrentManifestFormatVersion, Checkpoint: &backup.CheckpointManifest{Files: checkpointFilesFor(1)}, ClusterPolicy: []byte(`{"appliedIndex":1}`)}},
+		{name: "unversioned", data: `{"checkpoint":{"files":{}}}`, want: "unsupported backup manifest format version"},
+		{name: "exports", data: `{"formatVersion":2,"checkpoint":{"files":{}},"exports":[{"type":"log"}]}`, want: "incremental backup manifests are no longer supported"},
+		{name: "policy", data: `{"formatVersion":2,"checkpoint":{"files":{}},"clusterPolicy":{"appliedIndex":1}}`, want: "incremental backup manifests are no longer supported"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

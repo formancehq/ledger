@@ -1847,6 +1847,15 @@ func (m *BackupOrder_Fail) CloneVT() isBackupOrder_Op {
 	return r
 }
 
+func (m *BackupOrder_PublishIntent) CloneVT() isBackupOrder_Op {
+	if m == nil {
+		return (*BackupOrder_PublishIntent)(nil)
+	}
+	r := new(BackupOrder_PublishIntent)
+	r.PublishIntent = m.PublishIntent.CloneVT()
+	return r
+}
+
 func (m *BackupOrderStart) CloneVT() *BackupOrderStart {
 	if m == nil {
 		return (*BackupOrderStart)(nil)
@@ -5693,6 +5702,31 @@ func (this *BackupOrder_Fail) EqualVT(thatIface isBackupOrder_Op) bool {
 		}
 		if q == nil {
 			q = &BackupOrderFail{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (this *BackupOrder_PublishIntent) EqualVT(thatIface isBackupOrder_Op) bool {
+	that, ok := thatIface.(*BackupOrder_PublishIntent)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.PublishIntent, that.PublishIntent; p != q {
+		if p == nil {
+			p = &BackupPublicationIntent{}
+		}
+		if q == nil {
+			q = &BackupPublicationIntent{}
 		}
 		if !p.EqualVT(q) {
 			return false
@@ -11018,6 +11052,25 @@ func (m *BackupOrder_Fail) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	return len(dAtA) - i, nil
 }
+func (m *BackupOrder_PublishIntent) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *BackupOrder_PublishIntent) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.PublishIntent != nil {
+		size, err := m.PublishIntent.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x22
+	}
+	return len(dAtA) - i, nil
+}
 func (m *BackupOrderStart) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -14660,6 +14713,18 @@ func (m *BackupOrder_Fail) SizeVT() (n int) {
 	_ = l
 	if m.Fail != nil {
 		l = m.Fail.SizeVT()
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
+func (m *BackupOrder_PublishIntent) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.PublishIntent != nil {
+		l = m.PublishIntent.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	return n
@@ -26368,6 +26433,47 @@ func (m *BackupOrder) UnmarshalVT(dAtA []byte) error {
 					return err
 				}
 				m.Op = &BackupOrder_Fail{Fail: v}
+			}
+			iNdEx = postIndex
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PublishIntent", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Op.(*BackupOrder_PublishIntent); ok {
+				if err := oneof.PublishIntent.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &BackupPublicationIntent{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Op = &BackupOrder_PublishIntent{PublishIntent: v}
 			}
 			iNdEx = postIndex
 		default:
