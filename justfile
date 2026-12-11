@@ -1,7 +1,29 @@
 set dotenv-load
 
-pre-commit: doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto generate-public-client test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: check-markdown-links doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto generate-public-client test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
+
+# Check local Markdown links and heading anchors without network access.
+check-markdown-links:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    glob_character='^([^][?*]*)([][?*])(.*)$'
+    git ls-files -z --cached --others --exclude-standard --deduplicate -- \
+        ':(glob,icase)docs/**/*.md' ':(glob,icase)**/README.md' \
+        ':(glob,icase)**/AGENTS.md' ':(glob,icase)**/CLAUDE.md' |
+        while IFS= read -r -d '' path; do
+            # Git still lists tracked Markdown files deleted in the worktree.
+            [[ -f "$path" ]] || continue
+            # Lychee interprets input paths as globs. Escape metacharacters
+            # so each argument selects the exact file listed by Git.
+            literal=''
+            while [[ "$path" =~ $glob_character ]]; do
+                literal+="${BASH_REMATCH[1]}[${BASH_REMATCH[2]}]"
+                path=${BASH_REMATCH[3]}
+            done
+            printf './%s%s\0' "$literal" "$path"
+        done |
+        xargs -0 lychee --offline --include-fragments=anchor-only --root-dir "$PWD" --no-ignore --no-progress --
 
 doc-issue-keys-check:
     bash scripts/check-repo-invariants --doc-issue-keys

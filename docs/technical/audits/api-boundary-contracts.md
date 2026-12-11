@@ -547,7 +547,7 @@ presentation and wrapper budget. The authentication domain owns unchanged JWT
 scopes and caller attribution; admission owns Ed25519 verification and key
 lifecycle, and persistence/replay domains retain their existing boundaries.
 Request signing adds no HTTP response authenticity. See
-[the HTTP contract](../architecture/subsystems/api/http-api.md#signed-transaction-requests)
+[the HTTP contract](../architecture/subsystems/api/http-api.md#signed-mutation-requests)
 and [client recipe](../../ops/signing.md#http-request-signing). No audit execution
 is authorized by this contract update.
 
