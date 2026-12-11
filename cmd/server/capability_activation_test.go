@@ -37,6 +37,7 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 		uint32(capabilities.StrictSigningKeyCreate),
 		uint32(capabilities.RevertReversePostingOrder),
 		uint32(capabilities.TransactionUpdatedAt),
+		uint32(capabilities.BackupDestinationAlias),
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
