@@ -172,9 +172,7 @@ message. Do not add names to the baseline to silence findings. Types introduced
 after this baseline remain subject to these conventions; a later compatible
 removal requiring gaps or reservations needs an explicit, reviewed baseline
 update with release evidence before lint can accept it. Never renumber a
-published type to satisfy lint. `cluster.DrainStatus` is a post-baseline
-entry because it shipped in v3.0.0-rc.3. RC.7 removes its handshake flags
-and reserves published field numbers 2 and 8.
+published type to satisfy lint outside the RC.7 exception.
 
 The service wire freeze remains enforced independently by
 `just check-protocol-version`; lint does not prove persisted-format or rolling
