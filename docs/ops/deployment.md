@@ -233,7 +233,7 @@ volume can normally start with a PVC or `hostPath`. **RC.7 requires PVCs
 for a fresh operator-managed Cluster.** Without a StatefulSet or a Pod already
 running the requested image, the operator cannot determine whether the
 `hostPath` directories contain earlier state. Follow the
-[RC.7 backup cutover procedure](upgrades.md#rc7-backup-cutover).
+[RC.7 backup cutover procedure](upgrades.md#rc7-incompatible-epoch-exception).
 
 The Cluster CRD rejects switching backends or changing an existing `hostPath.path`,
 including while a drain is active or alongside an image update. The operator
