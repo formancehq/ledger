@@ -31,7 +31,6 @@ that branch simplifies to an empty range.
 | --- | --- | --- |
 | Required index is absent from the pinned registry | `FailedPrecondition`, `INDEX_NOT_FOUND` | 400 |
 | Required index is building on this replica | `Unavailable`, `INDEX_BUILDING` | 503 |
-| Audit worker is disabled by the operations flag | `FailedPrecondition`, `AUDIT_DISABLED` | 400 |
 
 A filtered query resolves the registry at its pinned main-store horizon and
 checks each required field's creation identity and certificate in the same peer

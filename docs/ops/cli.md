@@ -2597,9 +2597,8 @@ full-chain scan.
 >
 > **Checkpoint reads.** Checkpoint creation waits for every promised projection,
 > including the audit index, to cover the checkpoint's durable applied index
-> before freezing the read store. A required disabled or rebuilding projection,
-> cancellation, or deadline fails explicitly instead of freezing an incomplete
-> checkpoint.
+> before freezing the read store. A checkpoint cannot freeze an incomplete
+> projection. A caller can cancel or set a deadline on the wait.
 
 **Behavior:**
 - Streams audit entries from the server, oldest first by default / chronological (`--reverse` for newest first)
@@ -2608,7 +2607,6 @@ full-chain scan.
 - Below each entry, all orders are listed in a tree structure with:
   - Order type and details (ledger name, reference, etc.)
   - Consecutive identical orders are grouped compactly (e.g. `MirrorIngest x500`)
-- If audit is disabled on the server, a warning message is displayed instead of an error
 - After the page, the command prints the [page hints](#page-tokens): `Previous page — go back with --cursor <token>` when an earlier page exists and `More results available — resume with --cursor <token>` when a later one does
 
 **Example:**
@@ -4363,7 +4361,6 @@ The Pebble-based read index store is always active. An index builder tails the s
 | `--read-index-max-concurrent-compactions` | int | `1` | Read index max concurrent compactions |
 | `--read-index-compression` | string | `fastest,...,fast,fast,balanced` | Read index per-level compression L0-L6, comma-separated (`none\|snappy\|zstd\|fastest\|fast\|balanced\|good\|default`) |
 | `--audit-index-batch-size` | int | `1000` | Audit entries per Pebble batch commit when building the audit secondary index (0 = default 1000). |
-| `--disable-audit-index` | bool | `false` | Disable the audit secondary index worker. When set, no audit index is built or maintained. |
 
 ```bash
 # Use default directory (<data-dir>/read-indexes/)

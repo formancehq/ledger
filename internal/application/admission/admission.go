@@ -68,7 +68,7 @@ type Admission struct {
 	committedPolicy       func() (commonpb.ClusterPolicyReader, error)
 	// auditProjectionState is node-local admission state. It may reject a
 	// checkpoint proposal before Raft, but never affects deterministic apply.
-	auditProjectionState func() (disabled, rebuilding bool)
+	auditProjectionState func() bool
 
 	// clusterPolicyCommitted latches once the replicated cluster policy is
 	// observed committed (revision > 0). The steady-state write path then skips
@@ -134,7 +134,7 @@ func WithMetrics() func(*Admission) {
 // WithAuditProjectionState prevents every admission trigger (public Apply,
 // ClusterService and the automatic scheduler) from committing a query
 // checkpoint whose audit projection cannot be materialized on this node.
-func WithAuditProjectionState(state func() (disabled, rebuilding bool)) func(*Admission) {
+func WithAuditProjectionState(state func() bool) func(*Admission) {
 	return func(a *Admission) {
 		a.auditProjectionState = state
 	}
@@ -1062,11 +1062,7 @@ func (a *Admission) checkQueryCheckpointProjectionReady(reqs []*servicepb.Reques
 			continue
 		}
 
-		disabled, rebuilding := a.auditProjectionState()
-		if disabled {
-			return &domain.BusinessError{Err: domain.ErrAuditDisabled}
-		}
-		if rebuilding {
+		if a.auditProjectionState() {
 			return &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit (rebuilding)"}}
 		}
 

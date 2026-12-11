@@ -736,8 +736,7 @@ The FSM can also reject a committed proposal before audit capture for
 maintenance mode or malformed caller attribution. Maintenance mode remains a
 public operational error; malformed caller attribution is internal-only and
 has no public reason. Neither implements `SerializableError`. The write gate's
-`WRITES_BLOCKED_*` sentinels and `AUDIT_DISABLED` likewise have no audited
-details.
+`WRITES_BLOCKED_*` sentinels likewise have no audited details.
 
 A `Reason` is a versioned wire contract: once shipped, clients match on it and
 it can never be renamed. `Classifiable` exists so a layer can classify a
@@ -1448,10 +1447,9 @@ Query parameters:
   snapshot whose Raft certificate covers the fixed main-store snapshot horizon;
   matching `AuditEntry` values are loaded from that same main snapshot.
   Unfiltered reads and sequence-only bounds scan the authoritative audit zone
-  directly and do not wait for the asynchronous audit index. A disabled,
-  rebuilding, cancelled, or deadline-bound required index fails explicitly
-  rather than returning a partial page. The consistency guarantee matches the
-  gRPC surface.
+  directly. A filter that requires an absent or rebuilding index fails
+  explicitly. A caller can cancel or set a deadline on a wait for a
+  certificate. The consistency guarantee matches the gRPC surface.
 
 **Response**: `{ "data": [ AuditEntry, ... ], "next": …, "previous": …, "hasMore": … }` (list omits per-order `items`).
 

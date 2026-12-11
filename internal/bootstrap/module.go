@@ -656,7 +656,6 @@ func Module() fx.Option {
 				return auditindexer.New(
 					auditindexer.Config{
 						BatchSize:     cfg.AuditIndexConfig.BatchSize,
-						Disabled:      cfg.AuditIndexConfig.Disabled,
 						IndexRegistry: attrs.Index,
 					},
 					store, rs, logger, meterProvider.Meter("audit.index"),

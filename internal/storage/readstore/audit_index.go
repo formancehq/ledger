@@ -13,12 +13,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// ErrAuditProjectionUnavailable reports that an audit progress wait cannot
-// complete because the local projection is disabled. Rebuilding is transient:
-// waiters remain parked until the projection is ready again and has certified
-// their horizon.
-var ErrAuditProjectionUnavailable = errors.New("audit projection unavailable")
-
 // ErrAuditProjectionFailed reports a steady-state local audit indexing error.
 // The worker keeps retrying, but an in-flight checkpoint must remain
 // unavailable and release the normal indexer rather than blocking its tail.
@@ -134,9 +128,6 @@ func (s *Store) WaitForAuditRaftProgress(ctx context.Context, horizon uint64) er
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if s.auditDisabled {
-			return ErrAuditProjectionUnavailable
 		}
 		if s.auditFailed {
 			return ErrAuditProjectionFailed

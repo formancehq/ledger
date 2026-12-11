@@ -1923,7 +1923,6 @@ Each error response includes a `google.rpc.ErrorInfo` detail with:
 | Numscript invalid version | `INVALID_ARGUMENT` | `NUMSCRIPT_INVALID_VERSION` | `version` |
 | Numscript version already exists | `ALREADY_EXISTS` | `NUMSCRIPT_VERSION_ALREADY_EXISTS` | `name`, `version` |
 | Validation error (generic) | `INVALID_ARGUMENT` | `VALIDATION` | *(none — see message)* |
-| Audit disabled | `FAILED_PRECONDITION` | `AUDIT_DISABLED` | *(none)* |
 | Maintenance mode | `UNAVAILABLE` | `MAINTENANCE_MODE` | *(none)* |
 | Stale proposal | `UNAVAILABLE` | `STALE_PROPOSAL` | *(none)* |
 | Stale inputs resolution (Numscript inputs, or a revert's target observation) | `UNAVAILABLE` | `STALE_INPUTS_RESOLUTION` | *(none)* |

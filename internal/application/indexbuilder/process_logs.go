@@ -404,7 +404,7 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 		// that dies anywhere in it resumes at this same log and materializes
 		// again; a marked directory makes that a no-op. Until then reads on this
 		// replica return the retryable ErrCheckpointNotReady (Unavailable). Only
-		// a disabled or failed audit projection leaves the checkpoint behind for
+		// a failed audit projection leaves the checkpoint behind for
 		// good: the cursor then moves on and the client deletes and recreates it
 		// (see openCheckpointStores).
 		if cpID := pendingCheckpointCreate; cpID > 0 {

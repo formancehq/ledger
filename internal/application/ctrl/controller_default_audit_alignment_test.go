@@ -148,7 +148,7 @@ func TestListAuditEntriesOnlyWaitsWhenFilterUsesAuditProjection(t *testing.T) {
 	t.Parallel()
 
 	ctrl, rs := newAuditAlignmentController(t, 12, 1, 2)
-	rs.SetAuditProjectionState(true, false)
+	rs.SetAuditProjectionState(true)
 	_, err := ctrl.ListAuditEntries(context.Background(), 10, 0, &commonpb.QueryFilter{}, false)
 	require.Equal(t, codes.InvalidArgument, status.Code(err),
 		"malformed filters must be validated before projection readiness")
@@ -159,7 +159,7 @@ func TestListAuditEntriesOnlyWaitsWhenFilterUsesAuditProjection(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := ctrl.ListAuditEntries(context.Background(), 10, 0, filter, false)
-			require.NoError(t, err, "a query independent of the disabled projection must remain available")
+			require.NoError(t, err, "a query independent of the rebuilding projection must remain available")
 			got := collectAuditSequences(t, c)
 			if filter == nil {
 				require.Equal(t, []uint64{1, 2}, got)
@@ -169,14 +169,6 @@ func TestListAuditEntriesOnlyWaitsWhenFilterUsesAuditProjection(t *testing.T) {
 		})
 	}
 
-	_, err = ctrl.ListAuditEntries(context.Background(), 10, 0, auditLedgerFilter("main"), false)
-	var disabled domain.Describable
-	require.ErrorAs(t, err, &disabled)
-	require.Equal(t, domain.ErrReasonAuditDisabled, disabled.Reason())
-	require.Equal(t, domain.KindPrecondition, disabled.Kind(),
-		"a permanently disabled projection is a precondition, not a retryable build")
-
-	rs.SetAuditProjectionState(false, true)
 	_, err = ctrl.ListAuditEntries(context.Background(), 10, 0, auditLedgerFilter("main"), false)
 	var rebuilding *domain.ErrIndexBuilding
 	require.ErrorAs(t, err, &rebuilding)
@@ -190,26 +182,13 @@ func TestListAuditEntriesEmptyOrDoesNotDependOnAuditProjection(t *testing.T) {
 	t.Parallel()
 
 	emptyOr := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Or{Or: &commonpb.OrFilter{}}}
-	for _, state := range []struct {
-		name       string
-		disabled   bool
-		rebuilding bool
-	}{
-		{name: "disabled", disabled: true},
-		{name: "rebuilding", rebuilding: true},
-	} {
-		t.Run(state.name, func(t *testing.T) {
-			t.Parallel()
+	ctrl, rs := newAuditAlignmentController(t, 12, 1, 2)
+	rs.SetAuditProjectionState(true)
 
-			ctrl, rs := newAuditAlignmentController(t, 12, 1, 2)
-			rs.SetAuditProjectionState(state.disabled, state.rebuilding)
-
-			c, err := ctrl.ListAuditEntries(t.Context(), 10, 0, emptyOr, false)
-			require.NoError(t, err)
-			require.Empty(t, collectAuditSequences(t, c),
-				"OR() is an empty set and must not wait for an index it never reads")
-		})
-	}
+	c, err := ctrl.ListAuditEntries(t.Context(), 10, 0, emptyOr, false)
+	require.NoError(t, err)
+	require.Empty(t, collectAuditSequences(t, c),
+		"OR() is an empty set and must not wait for an index it never reads")
 }
 
 func TestListAuditEntriesIndexedFilterHonorsCancellation(t *testing.T) {

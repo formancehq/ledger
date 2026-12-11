@@ -136,8 +136,7 @@ Audit indexes are optional bucket declarations. A fresh bucket has none.
 Compare the registry at the pinned primary view with the field incarnation
 and certificate in the peer snapshot. Require `INDEX_NOT_FOUND` for absent
 declarations and `INDEX_BUILDING` for fields still building, including in
-empty ranges and AND/OR branches. The global worker flag makes indexed
-reads return `AUDIT_DISABLED`. Build two fields over existing history,
+empty ranges and AND/OR branches. Build two fields over existing history,
 interrupt one backfill, and check that the other keeps serving. Exercise
 drop and recreation across query checkpoint publication and second-backup restore.
 Unfiltered and sequence-only reads stay on the primary audit. See

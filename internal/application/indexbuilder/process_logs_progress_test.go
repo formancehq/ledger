@@ -385,7 +385,7 @@ func TestProcessLogsWaitsWhenAuditStartsRebuilding(t *testing.T) {
 		progress, err := b.readStore.ReadRaftProgress()
 		require.NoError(t, err)
 		require.Equal(t, horizon, progress)
-		b.readStore.SetAuditProjectionState(false, true)
+		b.readStore.SetAuditProjectionState(true)
 		auditBatch := b.readStore.NewBatch()
 		require.NoError(t, b.readStore.WriteAuditRaftProgress(auditBatch, horizon))
 		require.NoError(t, auditBatch.Commit())
@@ -402,7 +402,7 @@ func TestProcessLogsWaitsWhenAuditStartsRebuilding(t *testing.T) {
 		require.False(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)),
 			"a rebuilding audit projection must keep the checkpoint unmaterialized")
 
-		b.readStore.SetAuditProjectionState(false, false)
+		b.readStore.SetAuditProjectionState(false)
 		select {
 		case got := <-done:
 			require.NoError(t, got.err)
@@ -412,39 +412,6 @@ func TestProcessLogsWaitsWhenAuditStartsRebuilding(t *testing.T) {
 		}
 		require.True(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)))
 	})
-}
-
-func TestProcessLogsLeavesCheckpointUnavailableWhenAuditIsDisabled(t *testing.T) {
-	t.Parallel()
-
-	b := newTestBuilderWithStore(t)
-	b.notifications = signal.NewNotifications()
-	b.batchSize = 1
-	b.readStore.SetAuditProjectionState(true, false)
-
-	const (
-		checkpointID = uint64(43)
-		horizon      = uint64(33)
-	)
-	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{
-		Sequence: 1,
-		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
-			CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{
-				CheckpointId: checkpointID,
-				MaxSequence:  1,
-				AppliedIndex: horizon,
-			},
-		}},
-	}}))
-	require.NoError(t, state.SetAppliedIndex(batch, horizon))
-	require.NoError(t, batch.Commit())
-	seedQueryCheckpointState(t, b, checkpointID, horizon, false)
-
-	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), cursor)
-	require.False(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)))
 }
 
 func TestProcessLogsRetriesCheckpointMaterializationWithoutReplayingCommittedBatch(t *testing.T) {

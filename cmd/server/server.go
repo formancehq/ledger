@@ -244,7 +244,6 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 
 	// Audit index configuration
 	runCmd.Flags().Int("audit-index-batch-size", 0, "Audit entries per Pebble batch commit (0 = default 1000)")
-	runCmd.Flags().Bool("disable-audit-index", false, "Disable the audit secondary index worker")
 
 	// Query profiling
 	runCmd.Flags().Duration("query-profile-threshold", 10*time.Millisecond, "Log and emit OTel attributes for reads whose total server-side handling (excluding the caller-requested read barrier) exceeds this duration; 0 disables")
@@ -717,10 +716,8 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 
 	// Audit index configuration
 	auditBatchSize, _ := cmd.Flags().GetInt("audit-index-batch-size")
-	auditDisabled, _ := cmd.Flags().GetBool("disable-audit-index")
 	cfg.AuditIndexConfig = bootstrap.AuditIndexConfig{
 		BatchSize: auditBatchSize,
-		Disabled:  auditDisabled,
 	}
 
 	// Query profiling

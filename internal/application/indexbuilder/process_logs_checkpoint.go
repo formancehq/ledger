@@ -15,6 +15,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
+var errCheckpointAuditGenerationChanged = errors.New("audit projection changed during query checkpoint materialization")
+
 // checkpointHorizon distinguishes a live checkpoint's source Raft horizon
 // from a restored checkpoint, whose source number is unordered here. A
 // checkpoint already deleted in the fixed snapshot also waits for the full
@@ -40,17 +42,11 @@ func (b *Builder) materializePendingCheckpoint(ctx context.Context) error {
 
 	for {
 		err := b.readStore.WaitForAuditRaftProgress(ctx, pending.horizon)
-		if errors.Is(err, readstore.ErrAuditProjectionUnavailable) ||
-			errors.Is(err, readstore.ErrAuditProjectionFailed) {
-			auditState := "disabled"
-			if errors.Is(err, readstore.ErrAuditProjectionFailed) {
-				auditState = "failed"
-			}
+		if errors.Is(err, readstore.ErrAuditProjectionFailed) {
 			b.logger.WithFields(map[string]any{
 				"checkpointID": pending.id,
 				"horizon":      pending.horizon,
-				"auditState":   auditState,
-			}).Infof("Query checkpoint remains unavailable because the audit projection cannot certify it")
+			}).Infof("Query checkpoint remains unavailable because the audit projection failed")
 			b.pendingCheckpointMaterialization = pendingCheckpointMaterialization{}
 
 			return nil
@@ -59,8 +55,8 @@ func (b *Builder) materializePendingCheckpoint(ctx context.Context) error {
 			return fmt.Errorf("waiting for audit projection before query checkpoint %d: %w", pending.id, err)
 		}
 
-		_, _, auditGeneration := b.readStore.AuditProjectionStateWithGeneration()
-		if err := b.createReadIndexCheckpoint(ctx, pending.id, auditGeneration); errors.Is(err, readstore.ErrAuditProjectionUnavailable) {
+		_, auditGeneration := b.readStore.AuditProjectionStateWithGeneration()
+		if err := b.createReadIndexCheckpoint(ctx, pending.id, auditGeneration); errors.Is(err, errCheckpointAuditGenerationChanged) {
 			b.logger.WithFields(map[string]any{
 				"checkpointID": pending.id,
 				"horizon":      pending.horizon,
@@ -208,7 +204,7 @@ func (b *Builder) createReadIndexCheckpoint(ctx context.Context, checkpointID, a
 		return fmt.Errorf("marking read index checkpoint %d ready: %w", checkpointID, err)
 	}
 	if !ready {
-		return readstore.ErrAuditProjectionUnavailable
+		return errCheckpointAuditGenerationChanged
 	}
 
 	b.logger.WithFields(map[string]any{

@@ -49,7 +49,7 @@ func TestAuditCheckpointRebuildsAFieldAlreadyDroppedFromLiveProjection(t *testin
 	keys, err := b.readStore.AuditSeqsByString(readstore.AuditFieldIdempotencyKey, "history")
 	require.NoError(t, err)
 	require.Empty(t, keys)
-	_, _, generation := b.readStore.AuditProjectionStateWithGeneration()
+	_, generation := b.readStore.AuditProjectionStateWithGeneration()
 	require.NoError(t, b.createReadIndexCheckpoint(t.Context(), 7, generation))
 
 	path := b.pebbleStore.QueryCheckpointReadIndexDir(7)

@@ -43,16 +43,13 @@ func (ctrl *DefaultController) openRegisteredAuditProjection(ctx context.Context
 	}
 
 	for {
-		disabled, building, generation := rs.AuditProjectionStateWithGeneration()
-		if disabled {
-			return nil, &domain.BusinessError{Err: domain.ErrAuditDisabled}
-		}
+		building, generation := rs.AuditProjectionStateWithGeneration()
 		if building {
 			return nil, &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit"}}
 		}
 		snapshot := rs.NewSnapshot()
 		covered, err := readstore.CheckAuditFieldRequirements(snapshot, required, horizon)
-		_, _, currentGeneration := rs.AuditProjectionStateWithGeneration()
+		_, currentGeneration := rs.AuditProjectionStateWithGeneration()
 		if covered && err == nil && currentGeneration == generation {
 			return snapshot, nil
 		}
@@ -67,8 +64,6 @@ func (ctrl *DefaultController) openRegisteredAuditProjection(ctx context.Context
 			return nil, &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: field.Index()}}
 		}
 		switch {
-		case errors.Is(err, readstore.ErrAuditProjectionUnavailable):
-			return nil, &domain.BusinessError{Err: domain.ErrAuditDisabled}
 		case err == nil, errors.Is(err, readstore.ErrAuditProjectionFailed):
 			return nil, &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit"}}
 		default:

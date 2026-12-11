@@ -30,9 +30,6 @@ type Config struct {
 	// Defaults to DefaultBatchSize when zero.
 	BatchSize int
 
-	// Disabled prevents ProcessOnce from doing any work when true.
-	Disabled bool
-
 	IndexRegistry *attributes.Attribute[*commonpb.Index]
 }
 
@@ -79,14 +76,14 @@ func New(cfg Config, store *dal.Store, rs *readstore.Store, logger logging.Logge
 		batchSize = DefaultBatchSize
 	}
 
-	// An enabled projection starts conservatively unavailable. Boot must first
+	// The projection starts conservatively unavailable. Boot must first
 	// classify the persisted cursor and complete its initial rebuild/catch-up;
 	// otherwise checkpoint admission could race the asynchronous boot task and
 	// commit a checkpoint whose audit projection can never be certified.
 	if cfg.IndexRegistry != nil {
 		rs.UseRegisteredAuditIndexes()
 	}
-	rs.SetAuditProjectionState(cfg.Disabled, !cfg.Disabled)
+	rs.SetAuditProjectionState(true)
 
 	return &Indexer{
 		cfg:       cfg,
@@ -111,14 +108,6 @@ func (i *Indexer) ProcessOnce(ctx context.Context) (uint64, error) {
 }
 
 func (i *Indexer) processOnce(ctx context.Context) (uint64, error) {
-	if i.cfg.Disabled {
-		cursor, err := i.readStore.ReadAuditProgress()
-		if err != nil {
-			return 0, fmt.Errorf("reading audit progress: %w", err)
-		}
-
-		return cursor, nil
-	}
 	if i.cfg.IndexRegistry != nil {
 		return i.processRegisteredFields(ctx)
 	}
@@ -166,7 +155,7 @@ func (i *Indexer) processOnce(ctx context.Context) (uint64, error) {
 	}
 
 	i.lastIndexed.Store(cursor)
-	i.readStore.SetAuditProjectionState(false, false)
+	i.readStore.SetAuditProjectionState(false)
 
 	return cursor, nil
 }
@@ -190,7 +179,7 @@ func (i *Indexer) Rebuild(ctx context.Context) error {
 // reset atomically invalidates all audit fields and their progress certificate.
 // A changed selection replays the primary audit from zero, including after a crash.
 func (i *Indexer) reset() error {
-	i.readStore.SetAuditProjectionState(false, true)
+	i.readStore.SetAuditProjectionState(true)
 	// Drop the index and reset the cursor in a single batch so the operation is
 	// crash-atomic: a torn write leaves either (old index, old cursor) or (empty
 	// index, cursor 0). The latter deterministically re-triggers boot rebuild
@@ -349,13 +338,8 @@ func (i *Indexer) lastAuditSequence() (uint64, error) {
 	return query.ReadLastAuditSequence(handle)
 }
 
-// Start launches the background indexing loop (no-op if disabled).
+// Start launches the background indexing loop.
 func (i *Indexer) Start() {
-	if i.cfg.Disabled {
-		i.logger.Infof("Audit indexer disabled")
-
-		return
-	}
 	if reg, err := tailworker.RegisterTailGauges(i.meter, "audit.indexer", "audit", &i.lastIndexed, &i.auditLast); err == nil {
 		i.reg = reg
 	}
@@ -372,9 +356,6 @@ func (i *Indexer) Start() {
 
 // Stop halts the loop and unregisters metrics.
 func (i *Indexer) Stop() {
-	if i.cfg.Disabled {
-		return
-	}
 	i.tw.Stop()
 	if i.reg != nil {
 		_ = i.reg.Unregister()

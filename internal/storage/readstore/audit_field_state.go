@@ -66,9 +66,6 @@ func (s *Store) WaitForAuditFields(ctx context.Context, required []AuditFieldReq
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if s.auditDisabled {
-			return ErrAuditProjectionUnavailable
-		}
 		if s.auditFailed || s.auditRebuilding {
 			return ErrAuditProjectionFailed
 		}

@@ -98,7 +98,7 @@ func (i *Indexer) processRegisteredFields(ctx context.Context) (uint64, error) {
 		return 0, err
 	}
 	i.lastIndexed.Store(cursor)
-	i.readStore.SetAuditProjectionState(false, false)
+	i.readStore.SetAuditProjectionState(false)
 	i.readStore.NotifyProgress()
 	if cursor < head {
 		select {
