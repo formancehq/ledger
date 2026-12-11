@@ -26,7 +26,6 @@ var (
 	// configuration the ledger already persisted.
 	ErrMirrorAssetMappingInvalid = domain.NewValidationSentinel("MIRROR_ASSET_MAPPING_INVALID", "mirrorSource.assetMappings: each entry needs a unique non-empty sourceAsset (max 64 bytes), a valid v3 asset, a color matching ^[A-Z]{0,32}$, and a unique (asset, color) target; at most 256 entries")
 
-
 	// An unknown algorithm must not be stored as if it were an Ed25519 key.
 	ErrSigningAlgorithmUnsupported = domain.NewValidationSentinel("SIGNING_ALGORITHM_UNSUPPORTED", "signing algorithm is not supported")
 )
