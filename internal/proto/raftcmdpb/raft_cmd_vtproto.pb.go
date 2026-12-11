@@ -1560,15 +1560,6 @@ func (m *TechnicalUpdate_IdempotencyEviction) CloneVT() isTechnicalUpdate_Kind {
 	return r
 }
 
-func (m *TechnicalUpdate_ClusterConfig) CloneVT() isTechnicalUpdate_Kind {
-	if m == nil {
-		return (*TechnicalUpdate_ClusterConfig)(nil)
-	}
-	r := new(TechnicalUpdate_ClusterConfig)
-	r.ClusterConfig = m.ClusterConfig.CloneVT()
-	return r
-}
-
 func (m *TechnicalUpdate_BackupOrder) CloneVT() isTechnicalUpdate_Kind {
 	if m == nil {
 		return (*TechnicalUpdate_BackupOrder)(nil)
@@ -5169,31 +5160,6 @@ func (this *TechnicalUpdate_IdempotencyEviction) EqualVT(thatIface isTechnicalUp
 		}
 		if q == nil {
 			q = &IdempotencyEviction{}
-		}
-		if !p.EqualVT(q) {
-			return false
-		}
-	}
-	return true
-}
-
-func (this *TechnicalUpdate_ClusterConfig) EqualVT(thatIface isTechnicalUpdate_Kind) bool {
-	that, ok := thatIface.(*TechnicalUpdate_ClusterConfig)
-	if !ok {
-		return false
-	}
-	if this == that {
-		return true
-	}
-	if this == nil && that != nil || this != nil && that == nil {
-		return false
-	}
-	if p, q := this.ClusterConfig, that.ClusterConfig; p != q {
-		if p == nil {
-			p = &commonpb.ClusterConfig{}
-		}
-		if q == nil {
-			q = &commonpb.ClusterConfig{}
 		}
 		if !p.EqualVT(q) {
 			return false
@@ -10275,25 +10241,6 @@ func (m *TechnicalUpdate_IdempotencyEviction) MarshalToSizedBufferVT(dAtA []byte
 	}
 	return len(dAtA) - i, nil
 }
-func (m *TechnicalUpdate_ClusterConfig) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *TechnicalUpdate_ClusterConfig) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	i := len(dAtA)
-	if m.ClusterConfig != nil {
-		size, err := m.ClusterConfig.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0x2a
-	}
-	return len(dAtA) - i, nil
-}
 func (m *TechnicalUpdate_BackupOrder) MarshalToVT(dAtA []byte) (int, error) {
 	size := m.SizeVT()
 	return m.MarshalToSizedBufferVT(dAtA[:size])
@@ -14359,18 +14306,6 @@ func (m *TechnicalUpdate_IdempotencyEviction) SizeVT() (n int) {
 	_ = l
 	if m.IdempotencyEviction != nil {
 		l = m.IdempotencyEviction.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	return n
-}
-func (m *TechnicalUpdate_ClusterConfig) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.ClusterConfig != nil {
-		l = m.ClusterConfig.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	return n
@@ -24521,47 +24456,6 @@ func (m *TechnicalUpdate) UnmarshalVT(dAtA []byte) error {
 					return err
 				}
 				m.Kind = &TechnicalUpdate_IdempotencyEviction{IdempotencyEviction: v}
-			}
-			iNdEx = postIndex
-		case 5:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ClusterConfig", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if oneof, ok := m.Kind.(*TechnicalUpdate_ClusterConfig); ok {
-				if err := oneof.ClusterConfig.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-			} else {
-				v := &commonpb.ClusterConfig{}
-				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-				m.Kind = &TechnicalUpdate_ClusterConfig{ClusterConfig: v}
 			}
 			iNdEx = postIndex
 		case 6:

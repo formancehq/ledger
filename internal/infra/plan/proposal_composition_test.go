@@ -17,7 +17,6 @@ func TestRun_RejectsUnsupportedTechnicalComposition(t *testing.T) {
 	t.Parallel()
 	updates := []*raftcmdpb.TechnicalUpdate{
 		{Kind: &raftcmdpb.TechnicalUpdate_EventsSink{EventsSink: &raftcmdpb.EventsSinkUpdate{SinkName: "sink", Cursor: 7}}},
-		{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_IdempotencyEviction{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: make([]byte, 32)}},
@@ -113,7 +112,6 @@ func TestRun_AllowsStandaloneOperationalUpdate(t *testing.T) {
 	t.Parallel()
 	updates := []*raftcmdpb.TechnicalUpdate{
 		{Kind: &raftcmdpb.TechnicalUpdate_EventsSink{}},
-		{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_IdempotencyEviction{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{}},
 		{Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: make([]byte, 32)}},

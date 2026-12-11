@@ -4779,7 +4779,6 @@ type TechnicalUpdateReader interface {
 	GetMirrorSync() MirrorSyncUpdateReader
 	GetEventsSink() EventsSinkUpdateReader
 	GetIdempotencyEviction() IdempotencyEvictionReader
-	GetClusterConfig() commonpb.ClusterConfigReader
 	GetBackupOrder() BackupOrderReader
 	GetAuditKey() []byte
 	GetDrainMarker() DrainMarkerReader
@@ -4816,14 +4815,6 @@ func (r *technicalUpdateReadonly) GetIdempotencyEviction() IdempotencyEvictionRe
 		return nil
 	}
 	return v.IdempotencyEviction.AsReader()
-}
-
-func (r *technicalUpdateReadonly) GetClusterConfig() commonpb.ClusterConfigReader {
-	v, ok := (*TechnicalUpdate)(r).GetKind().(*TechnicalUpdate_ClusterConfig)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.ClusterConfig.AsReader()
 }
 
 func (r *technicalUpdateReadonly) GetBackupOrder() BackupOrderReader {
@@ -4866,7 +4857,6 @@ const (
 	TechnicalUpdate_KindReaderCase_MirrorSync          TechnicalUpdate_KindReaderCase = 2
 	TechnicalUpdate_KindReaderCase_EventsSink          TechnicalUpdate_KindReaderCase = 3
 	TechnicalUpdate_KindReaderCase_IdempotencyEviction TechnicalUpdate_KindReaderCase = 4
-	TechnicalUpdate_KindReaderCase_ClusterConfig       TechnicalUpdate_KindReaderCase = 5
 	TechnicalUpdate_KindReaderCase_BackupOrder         TechnicalUpdate_KindReaderCase = 6
 	TechnicalUpdate_KindReaderCase_AuditKey            TechnicalUpdate_KindReaderCase = 8
 	TechnicalUpdate_KindReaderCase_DrainMarker         TechnicalUpdate_KindReaderCase = 9
@@ -4881,8 +4871,6 @@ func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {
 		return TechnicalUpdate_KindReaderCase_EventsSink
 	case *TechnicalUpdate_IdempotencyEviction:
 		return TechnicalUpdate_KindReaderCase_IdempotencyEviction
-	case *TechnicalUpdate_ClusterConfig:
-		return TechnicalUpdate_KindReaderCase_ClusterConfig
 	case *TechnicalUpdate_BackupOrder:
 		return TechnicalUpdate_KindReaderCase_BackupOrder
 	case *TechnicalUpdate_AuditKey:

@@ -32,9 +32,8 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 		require.Equal(t, p.want, uint32(p.id), p.name)
 		ids = append(ids, p.id)
 	}
-	require.Equal(t, uint32(UnifiedClusterConfig), commonpb.UnifiedClusterConfigCapabilityID, "commonpb mirror")
 	require.Subset(t, ids, SupportedIDs(), "every supported capability must be pinned")
-	require.Equal(t, []CapabilityID{UnifiedClusterConfig}, SupportedIDs(), "RC.7 advertises only the remaining legacy configuration capability")
+	require.Empty(t, SupportedIDs(), "RC.7 advertises no legacy capabilities")
 	_, err := Normalize(SupportedIDs())
 	require.NoError(t, err)
 }

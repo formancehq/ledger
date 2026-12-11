@@ -351,9 +351,9 @@ after all current members advertise support; admission rejects marked reverts
 until that activation commits. Historical unmarked reverts retain their
 original posting order during apply and audit replay.
 
-This target binary also registers `UnifiedClusterConfig`. Its
-activation gates the later move of technical settings into flat `ClusterPolicy` fields;
-keep those flags unchanged during the binary rollout.
+During the earlier rollout, `UnifiedClusterConfig` gated the move of
+technical settings into flat `ClusterPolicy` fields. Keep those flags unchanged
+when rehearsing that historical binary rollout.
 
 `TransactionUpdatedAt` stamps a transaction's `updatedAt` on later metadata saves,
 metadata deletes and reverts; unmarked historical changes keep the insertion

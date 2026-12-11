@@ -24,16 +24,15 @@ const (
 	StrictAccountTypes CapabilityID = iota + 1
 	StrictSigningKeyCreate
 	RevertReversePostingOrder
-	// UnifiedClusterConfig fences policy controls from legacy config updates.
-	// commonpb.UnifiedClusterConfigCapabilityID mirrors it for the domain layer.
+	// UnifiedClusterConfig is the retired legacy configuration capability.
 	UnifiedClusterConfig
 	TransactionUpdatedAt
 )
 
 // SupportedIDs lists the features this binary still advertises as capabilities.
-// The behavior associated with IDs 1, 2, 3 and 5 is native to RC.7.
+// RC.7 has no features that require capability negotiation.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{UnifiedClusterConfig}
+	return nil
 }
 
 func MembershipRequiredIDs(state *commonpb.CapabilityState) []uint32 {
@@ -116,10 +115,6 @@ func RequiresStrictAccountTypes(order *raftcmdpb.Order) bool {
 // RequiresStrictSigningKeyCreate identifies signing-key registrations.
 func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
 	return order.GetSystemScoped().GetRegisterSigningKey() != nil
-}
-
-func UnifiedClusterConfigActive(state *commonpb.CapabilityState) bool {
-	return FromState(state).Activations[UnifiedClusterConfig]
 }
 
 // UpdatesExistingTransaction identifies orders that rewrite the state of a

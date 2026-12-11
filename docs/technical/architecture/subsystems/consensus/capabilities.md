@@ -8,11 +8,10 @@ transaction-updated-at semantics. The automatic capability activation worker
 and final business-proposal activation barrier have been removed. The generic
 wire declarations, detached policy state, and membership evidence remain in
 the implementation, but no RC.6 activation is a prerequisite for RC.7 writes.
-RC.7 peers no longer advertise IDs 1, 2, 3, or 5. Their behavior is built
-into the current apply rules, and the IDs stay allocated. ID 4 remains
-advertised while the legacy unified configuration control exists. Current
-policy proposals do not declare ID 4 as a requirement. Admission reads a
-snapshot of independent capability state that the FSM publishes after commit.
+RC.7 peers advertise no legacy capabilities. IDs 1 through 5 stay allocated.
+Current policy proposals carry technical settings directly through the native
+Raft control. Admission reads a snapshot of independent capability state that
+the FSM publishes after commit.
 The design below records the RC.1–RC.6 rollout and is not an RC.7 upgrade
 procedure. See [current control state](../storage/control-state.md) and
 [the RC.7 epoch boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
@@ -202,8 +201,8 @@ new revert swaps directions and reverses the posting sequence, with no
 capability-3 declaration. The client request and service protocol revision
 are unchanged.
 
-The registry also includes `UnifiedClusterConfig`. New RC.7 policy controls do
-not declare that capability. The historical rollout required a policy control
+Earlier releases registered `UnifiedClusterConfig`. The historical rollout
+required a policy control
 carrying the flat technical fields in `ClusterPolicy` to declare it. Before
 activation, old and new binaries apply legacy cluster-config updates in the
 released way. Activation requires a committed legacy config and imports it

@@ -8,7 +8,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
@@ -82,7 +81,7 @@ func TestDrainMarkerOrdersWritesAndSurvivesRecovery(t *testing.T) {
 			require.ErrorIs(t, blocked.Results[0].Error, domain.ErrMaintenanceMode)
 			technical := makeProposal(4)
 			technical.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
-				Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 12}},
+				Kind: &raftcmdpb.TechnicalUpdate_EventsSink{EventsSink: &raftcmdpb.EventsSinkUpdate{SinkName: "drain-test"}},
 			}}
 			blockedTechnical, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 4, technical))
 			require.NoError(t, err)
@@ -180,7 +179,7 @@ func TestDrainFenceRejectsNativePayloads(t *testing.T) {
 
 	technical := makeProposal(3)
 	technical.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
-		Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 12}},
+		Kind: &raftcmdpb.TechnicalUpdate_EventsSink{EventsSink: &raftcmdpb.EventsSinkUpdate{SinkName: "drain-test"}},
 	}}
 	blockedTechnical, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, payloadProposal(t, technical)))
 	require.NoError(t, err)
