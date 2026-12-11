@@ -11,6 +11,8 @@ import (
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var _ = Describe("EphemeralPurge", Ordered, func() {
@@ -62,21 +64,12 @@ var _ = Describe("EphemeralPurge", Ordered, func() {
 			Expect(err).To(Succeed())
 		})
 
-		It("Should purge the clearing account volumes", func() {
-			// The clearing:tx1 account had input=100, output=100 → zero balance.
-			// Since the account type is ephemeral, its volumes should be purged.
-			// GetAccount should either not return volumes or return zero volumes.
-			Eventually(func(g Gomega) {
-				account, err := sharedClient.GetAccount(sharedCtx, &servicepb.GetAccountRequest{
-					Ledger:  ledgerName,
-					Address: "clearing:tx1",
-				})
-				g.Expect(err).To(Succeed())
-
-				// Purged: volumes map should be empty (no persisted volumes)
-				g.Expect(account.GetVolumes()).To(BeEmpty(),
-					"ephemeral account with zero balance should have purged volumes")
-			}).Within(5 * time.Second).ProbeEvery(200 * time.Millisecond).Should(Succeed())
+		It("Should return not found for the purged clearing account", func() {
+			_, err := sharedClient.GetAccount(sharedCtx, &servicepb.GetAccountRequest{
+				Ledger:  ledgerName,
+				Address: "clearing:tx1",
+			})
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
 		})
 
 		It("Should keep the bank account volumes", func() {

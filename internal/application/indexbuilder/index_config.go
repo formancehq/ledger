@@ -684,6 +684,15 @@ func (b *Builder) handleDroppedIndexLog(kb *dal.KeyBuilder, ledger string, log *
 		return err
 	}
 
+	if id.GetAccountBuiltin() == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET {
+		if err := b.deleteAccountAssetIndexes(ledger); err != nil {
+			return err
+		}
+		b.clearAccountAssetDedupAfterLedgerDelete()
+
+		return nil
+	}
+
 	if meta, ok := id.GetKind().(*commonpb.IndexID_Metadata); ok && meta.Metadata != nil {
 		if err := b.removeSchemaRewriteTaskByField(ledger, meta.Metadata.GetTarget(), meta.Metadata.GetKey()); err != nil {
 			return err

@@ -26,7 +26,7 @@ flowchart LR
 The ticker is intentional: an indexer that wakes only on signal would stall on signal-channel loss or under heavy GC pressure. The 100 ms cap bounds query-staleness even in the worst case.
 
 Event-history GC uses the same wakes but is edge-triggered rather than periodic.
-Each metadata (`0x01`), entity-exists (`0x02`), and account-asset (`0x0C`) zone records the stable
+Each metadata (`0x01`), entity-exists (`0x02`), account-asset (`0x0C`), and asset-account (`0x0E`) zone records the stable
 `(lease-bounded watermark, committed write epoch)` tuple covered by its last
 complete traversal. Once all zones complete, idle ticks perform no event-zone
 iteration until the watermark advances or a successfully committed batch adds
@@ -158,14 +158,38 @@ proposal: membership does not depend on how orders were grouped.
 The account-by-asset index (`0x0C`) stores append-only cell events keyed by
 ledger, asset base, precision, account, color, and fold sequence (see
 [read-store event keys](../read-path/readstore-event-keys.md)). The writer
+mirrors each event under account, asset, precision, and color in `0x0E`.
+That account-first range lets a terminal account purge enumerate its held
+cells at the preceding native sequence without scanning other accounts. The
+lookup combines committed events with the current uncommitted fold batch so
+funding and purge in one batch resolve identically to separate batches.
+The work is proportional to that account's event history and live cell count;
+each posting-derived event writes two event keys. Neither lookup nor mirror
+write touches the FSM hot path. Both zones use the same lease-bounded GC.
+The read-store format marker is bumped and existing account-asset indexes
+rebuild both zones from historical logs before serving this format. The writer
 deduplicates identical events within a batch and never probes committed
 membership. A late historical backfill can append an earlier sequence after a
 live fold; readers resolve the latest event of each cell at or below their pin.
+`LedgerLog.purged_accounts` names terminally removed account addresses. After
+folding that log's payload, the indexer resolves each address's cells at the
+preceding sequence and writes DELs at the log sequence. It also deletes that
+address's account metadata memberships in each active and pending encoding
+version, retaining prior event history for pinned reads while removing the
+reverse-map bookkeeping rows. Same-log metadata ADDs for a purged address are
+suppressed, since the event ordering would otherwise let ADD win a same-sequence
+tie. Generic historical replay and fast posting backfill also fold this signal,
+including on metadata-only logs and CONTROL logs such as account-type additions.
+Generic backfill folds the annotation without rerunning CONTROL handlers.
+Exact account existence and address-prefix
+reads use current main-store attributes; historical account-to-transaction
+address and role mappings remain unchanged.
 The event GC uses the same lease watermark and committed-write epoch as metadata
-events and reclaims evicted cells whole. Ledger deletion range-deletes the
-entire zone. A read store written before per-cell events lacks the format
-marker; `readstore.New` deletes the zone and returns every live account-asset
-index to an initial build, which boot then backfills.
+events and reclaims evicted cells whole. Dropping the account-asset index or
+deleting the ledger range-deletes both zones for that ledger. Reads aligned
+against a snapshot that has folded the index drop fail with index-not-found.
+A read store with an older account-asset format marker is rebuilt before
+the index becomes ready.
 
 The work stays linear in posting count, with constant-time membership probes and
 at most four historical puts per posting (two ANY, one SOURCE, one DESTINATION)

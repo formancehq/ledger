@@ -30,7 +30,8 @@ func ReadAccountAssetFormat(reader dal.PebbleGetter) (byte, bool, error) {
 	return value[0], true, nil
 }
 
-// WriteAccountAssetFormat records that the 0x0C zone holds per-cell events.
+// WriteAccountAssetFormat records that both asset-first and account-first
+// zones hold per-cell events.
 func WriteAccountAssetFormat(batch *dal.WriteSession) error {
 	return batch.SetBytes(AccountAssetFormatKey(), []byte{AccountAssetFormatCells})
 }
@@ -40,6 +41,10 @@ func DeleteAccountAssetZone(batch *dal.WriteSession) error {
 	start := []byte{PrefixAccountByAsset}
 	if err := batch.DeleteRangeNoSync(start, IncrementBytes(start)); err != nil {
 		return fmt.Errorf("deleting account-asset zone: %w", err)
+	}
+	start = []byte{PrefixAssetByAccount}
+	if err := batch.DeleteRangeNoSync(start, IncrementBytes(start)); err != nil {
+		return fmt.Errorf("deleting asset-account zone: %w", err)
 	}
 
 	return nil
@@ -59,11 +64,12 @@ func (s *Store) upgradeAccountAssetFormat() error {
 		return err
 	}
 	if marked {
-		if format != AccountAssetFormatCells {
+		if format != 1 && format != AccountAssetFormatCells {
 			return fmt.Errorf("unsupported account-asset format %d", format)
 		}
-
-		return nil
+		if format == AccountAssetFormatCells {
+			return nil
+		}
 	}
 
 	entries, err := s.ReadAllIndexVersionStatesFrom(s.db)

@@ -858,6 +858,10 @@ message LedgerLog {
   //     (previous encoding carried them in both purged_volumes AND
   //     new_volumes, doubling bytes on ephemeral-heavy workloads).
   repeated TouchedVolume ephemeral_volumes = 6;
+  // Accounts whose complete EPHEMERAL current state closed at this log's
+  // proposal boundary. Secondary stores fold this signal before publishing
+  // progress; transaction history remains indexed separately.
+  repeated string purged_accounts = 7;
 }
 
 // TouchedVolume identifies a (ledger-local) volume cell — an account paired
@@ -2316,6 +2320,9 @@ enum ErrorReason {
   ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 74;
   // A fresh signing-key registration targets an existing ID.
   ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 75;
+  // Admission rejects a proposal whose serialized command exceeds the
+  // inter-node message ceiling before handing it to Raft.
+  ERROR_REASON_PROPOSAL_TOO_LARGE = 76;
 }
 
 // IdempotencyFailure captures a definitive business rejection so a retried key

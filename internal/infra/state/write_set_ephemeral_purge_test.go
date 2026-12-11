@@ -444,6 +444,9 @@ func TestTombstoneVolumeCache_MarksKeyStoreAbsent(t *testing.T) {
 			New:          cumulativeB,
 		},
 	}
+	for i := range updates {
+		updates[i].ID, updates[i].Tag = attributes.MakeKey(updates[i].CanonicalKey)
+	}
 
 	batch := dataStore.OpenWriteSession()
 	require.NoError(t, buf.tombstoneVolumeCache(batch, 0, updates))

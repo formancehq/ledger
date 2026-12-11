@@ -260,7 +260,7 @@ TRANSIENT negative controls must use source and destination addresses with no
 persisted cell at that point and no valid postings sharing their
 historical or has-asset keys. Keep a valid colored
 posting on an otherwise excluded address as a positive control in each mode.
-This contract does not require complete current-account lifecycle cleanup.
+Terminal account purge now requires complete current-account metadata and has-asset cleanup; immutable historical transaction mappings remain retained.
 
 For previously omitted mappings, seed non-empty READY indexes and drive supported
 drop/recreate/backfill. Require all configured affected role buckets, retained
@@ -275,3 +275,23 @@ The nonempty second-checkpoint-after-purge fixture in
 `internal/infra/backup/historical_address_restore_test.go` also checks fresh
 read-store reconstruction against independently expected historical role IDs.
 Persistence-restore-replay owns the primary restore and retained-history evidence.
+
+## Terminal account membership
+
+Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
+and [read-store event keys](../architecture/subsystems/read-path/readstore-event-keys.md).
+A `purged_accounts` log closes current metadata membership and every held
+account-asset cell at that log sequence, while immutable transaction-address
+and role mappings remain. The account-first event mirror is the bounded
+enumerator for held cells; compare it with forward events at the same pin
+after live folding, historical backfill, restart and GC. Same-log metadata
+adds for a closed address must not win a sequence tie. A later incarnation
+may add new current membership without reviving the earlier one.
+
+Test two held colors, a partial drain, terminal drain, and re-fund at distinct
+pins, including same-batch funding, metadata writes and purge. Rebuild an old
+read-store format before READY service, and verify that a frozen checkpoint
+with incompatible format refuses the query. Record main pin, read-store
+certificate, format marker and exact event keys. Primary-store purge and
+checkpoint retention belong to the FSM and persistence domains; this domain
+owns peer projection certification and served membership.

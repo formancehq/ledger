@@ -1,0 +1,261 @@
+package indexbuilder
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/cockroachdb/pebble/v2"
+	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/pkg/signal"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
+)
+
+func TestTerminalAccountPurgeRemovesMetadataAtPinAcrossVersions(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	const ledger, account, key = "test", "accounts:a", "status"
+	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, key)
+	canonical := indexes.Canonical(id)
+	cfg := newLedgerIndexConfig()
+	cfg.byCanonical[canonical] = &commonpb.Index{Id: id}
+	b.indexVersions = map[string]map[string]readstore.IndexVersionState{
+		ledger: {canonical: {CurrentVersion: 1, PendingVersion: 2, HighWater: 2}},
+	}
+	encoded := readstore.EncodeMetadataValue(nil, commonpb.NewStringValue("open"))
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(10)
+	for _, version := range []uint32{1, 2} {
+		reverse := readstore.AccountReverseMapKeyV(b.kb, ledger, account, key, version)
+		require.NoError(t, b.wb.ReplaceMetadataIndexV(b.kb, reverse, ledger, readstore.NamespaceAccount, key,
+			version, encoded, nil, []byte(account)))
+	}
+	b.wb.SetEventSequence(20)
+	require.NoError(t, b.indexPurgedAccounts(cfg, ledger, []string{account}))
+	require.NoError(t, b.wb.Flush())
+
+	for _, version := range []uint32{1, 2} {
+		prefix := append(readstore.MetadataIndexPrefixV(dal.NewKeyBuilder(), ledger, readstore.NamespaceAccount, key, version), encoded...)
+		require.Equal(t, []string{account}, metadataMembersAtPin(t, b, prefix, 19))
+		require.Empty(t, metadataMembersAtPin(t, b, prefix, 20))
+		exists := readstore.EntityExistsNonNullPrefixV(dal.NewKeyBuilder(), ledger, readstore.NamespaceAccount, key, version)
+		require.Equal(t, []string{account}, metadataMembersAtPin(t, b, exists, 19))
+		require.Empty(t, metadataMembersAtPin(t, b, exists, 20))
+		_, closer, err := b.readStore.DB().Get(readstore.AccountReverseMapKeyV(b.kb, ledger, account, key, version))
+		require.ErrorIs(t, err, pebble.ErrNotFound)
+		if closer != nil {
+			require.NoError(t, closer.Close())
+		}
+	}
+}
+
+func metadataMembersAtPin(t *testing.T, b *Builder, prefix []byte, pin uint64) []string {
+	t.Helper()
+	it, err := readstore.NewEventResolveIterator(b.readStore.DB(), prefix, pin)
+	require.NoError(t, err)
+	defer it.Close()
+	var out []string
+	for it.Next() {
+		out = append(out, string(it.Current()))
+	}
+	require.NoError(t, it.Err())
+
+	return out
+}
+
+func TestTerminalAccountPurgeSuppressesSameLogMetadataAdd(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "status")
+	cfg := newLedgerIndexConfig()
+	cfg.byCanonical[indexes.Canonical(id)] = &commonpb.Index{Id: id}
+	excluded := &postingExclusions{purgedAccounts: map[string]struct{}{"accounts:a": {}}}
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(20)
+	payload := &commonpb.LedgerLogPayload_SavedMetadata{SavedMetadata: &commonpb.SavedMetadata{
+		Target:   &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "accounts:a"}}},
+		Metadata: map[string]*commonpb.MetadataValue{"status": commonpb.NewStringValue("new")},
+	}}
+	require.NoError(t, b.indexPayload(b.kb, cfg, "test", payload, excluded))
+	metadata := map[string]*commonpb.MetadataValue{"status": commonpb.NewStringValue("new")}
+	require.NoError(t, b.indexPayload(b.kb, cfg, "test", &commonpb.LedgerLogPayload_AccountMetadataUpdated{
+		AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: map[string]*commonpb.MetadataMap{
+			"accounts:a": {Values: metadata},
+		}},
+	}, excluded))
+	require.NoError(t, b.indexPayload(b.kb, cfg, "test", &commonpb.LedgerLogPayload_CreatedTransaction{
+		CreatedTransaction: &commonpb.CreatedTransaction{
+			Transaction: &commonpb.Transaction{Id: 1},
+			AccountMetadata: map[string]*commonpb.MetadataMap{
+				"accounts:a": {Values: metadata},
+			},
+		},
+	}, excluded))
+	require.NoError(t, b.indexPurgedAccounts(cfg, "test", []string{"accounts:a"}))
+	require.NoError(t, b.wb.Flush())
+	encoded := readstore.EncodeMetadataValue(nil, commonpb.NewStringValue("new"))
+	prefix := append(readstore.MetadataIndexPrefixV(dal.NewKeyBuilder(), "test", readstore.NamespaceAccount, "status", 1), encoded...)
+	require.Empty(t, metadataMembersAtPin(t, b, prefix, 20))
+}
+
+func TestTerminalAccountPurgeGenericReplayMetadataOnly(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "status")
+	cfg := newLedgerIndexConfig()
+	cfg.byCanonical[indexes.Canonical(id)] = &commonpb.Index{Id: id}
+	proposals := newTestAppliedProposalSync(testAppliedProposal(1, 10, 20, "test"))
+	b.initBatch(b.readStore.NewBatch())
+	b.seedBatchSchema(t)
+	first := makeSavedAccountMetadataLog(10, "test", "accounts:a", "status", "old")
+	require.NoError(t, b.indexLogEntry(cfg, first, proposals))
+	purge := makeSavedAccountMetadataLog(20, "test", "accounts:a", "status", "new")
+	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"accounts:a"}
+	require.NoError(t, b.indexLogEntry(cfg, purge, proposals))
+	require.NoError(t, proposals.err())
+	require.NoError(t, b.wb.Flush())
+	old := readstore.EncodeMetadataValue(nil, commonpb.NewStringValue("old"))
+	oldPrefix := append(readstore.MetadataIndexPrefixV(dal.NewKeyBuilder(), "test", readstore.NamespaceAccount, "status", 1), old...)
+	require.Equal(t, []string{"accounts:a"}, metadataMembersAtPin(t, b, oldPrefix, 19))
+	require.Empty(t, metadataMembersAtPin(t, b, oldPrefix, 20))
+	newValue := readstore.EncodeMetadataValue(nil, commonpb.NewStringValue("new"))
+	newPrefix := append(readstore.MetadataIndexPrefixV(dal.NewKeyBuilder(), "test", readstore.NamespaceAccount, "status", 1), newValue...)
+	require.Empty(t, metadataMembersAtPin(t, b, newPrefix, 20))
+}
+
+func TestTerminalAccountPurgeMetadataBackfillAfterReclassification(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	const ledger, account, key = "test", "clearing:a", "status"
+	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, key)
+	persistLedgerAndIndexRegistry(t, b, ledger, id)
+	persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
+
+	writeLogToFSM(t, b, makeSavedAccountMetadataLog(1, ledger, account, key, "old"))
+	purge := ledgerPayloadLog(2, ledger, 2, &commonpb.LedgerLogPayload_AddedAccountType{
+		AddedAccountType: &commonpb.AddedAccountTypeLog{AccountType: &commonpb.AccountType{
+			Name: "clearing", Pattern: "clearing:{id}",
+			Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
+		}},
+	}, 20)
+	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{account}
+	writeLogToFSM(t, b, purge)
+
+	b.initBatch(b.readStore.NewBatch())
+	require.NoError(t, b.handleCreatedIndexLog(ledger, &commonpb.CreatedIndexLog{Id: id}))
+	require.NoError(t, b.wb.Flush())
+	require.Len(t, b.backfillTasks, 1)
+	task := b.backfillTasks[0]
+	require.NoError(t, b.processBackfill(t.Context(), make(chan struct{}), task, time.Now().Add(time.Hour)))
+	require.Equal(t, uint64(2), task.cursor)
+	require.NoError(t, b.completeBackfill(task))
+
+	version := mustReadVersionState(t, b, ledger, indexes.Canonical(id)).CurrentVersion
+	require.NotZero(t, version)
+	encoded := readstore.EncodeMetadataValue(nil, commonpb.NewStringValue("old"))
+	kb := dal.NewKeyBuilder()
+	prefix := append(readstore.MetadataIndexPrefixV(kb, ledger, readstore.NamespaceAccount, key, version), encoded...)
+	require.Equal(t, []string{account}, metadataMembersAtPin(t, b, prefix, 1))
+	require.Empty(t, metadataMembersAtPin(t, b, prefix, 2))
+	exists := readstore.EntityExistsNonNullPrefixV(kb, ledger, readstore.NamespaceAccount, key, version)
+	require.Equal(t, []string{account}, metadataMembersAtPin(t, b, exists, 1))
+	require.Empty(t, metadataMembersAtPin(t, b, exists, 2))
+	_, closer, err := b.readStore.DB().Get(readstore.AccountReverseMapKeyV(kb, ledger, account, key, version))
+	if closer != nil {
+		require.NoError(t, closer.Close())
+	}
+	require.ErrorIs(t, err, pebble.ErrNotFound)
+}
+
+func TestDropAccountAssetIndexPurgesBothMembershipKeyspaces(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	const ledger, other, account = "test", "other", "accounts:a"
+	id := indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
+	b.indexConfig[ledger] = acctAssetConfig()
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(1)
+	for _, name := range []string{ledger, other} {
+		require.NoError(t, b.writeAccountByAssetDedup(b.kb, name, account, "", "USD", 2, readstore.IndexEventAdd))
+	}
+	require.NoError(t, b.wb.Flush())
+
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(2)
+	require.NoError(t, b.writeAccountByAssetDedup(b.kb, ledger, account, "RED", "USD", 2, readstore.IndexEventAdd))
+	require.NoError(t, b.handleDroppedIndexLog(b.kb, ledger, &commonpb.DroppedIndexLog{Id: id}))
+	cells, err := b.wb.LiveAssetCells(b.readStore.DB(), ledger, account, 2)
+	require.NoError(t, err)
+	require.Empty(t, cells, "drop must mask both committed and buffered reverse rows")
+	b.wb.SetEventSequence(3)
+	require.NoError(t, b.indexPurgedAccounts(b.indexConfig[ledger], ledger, []string{account}))
+	require.NoError(t, b.wb.Flush())
+
+	for _, zone := range []byte{readstore.PrefixAccountByAsset, readstore.PrefixAssetByAccount} {
+		prefix := func(name string) []byte {
+			return dal.NewKeyBuilder().PutByte(zone).PutLedgerNameFixed(name).Consume()
+		}
+		require.Zero(t, countReadstorePrefix(t, b, prefix(ledger)))
+		require.Equal(t, 1, countReadstorePrefix(t, b, prefix(other)))
+	}
+}
+
+func TestTerminalAccountPurgeFastPostingBackfillMetadataOnly(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	const ledger = "test"
+	fund := makeCreatedTxLog(1, ledger, 1, []*commonpb.Posting{{Source: "world", Destination: "accounts:a", Asset: "USD/2"}})
+	purge := makeSavedAccountMetadataLog(2, ledger, "accounts:a", "status", "closed")
+	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"accounts:a"}
+	writeLogToFSM(t, b, fund)
+	writeLogToFSM(t, b, purge)
+	writeAppliedProposalToFSM(t, b, 1, 1, 2)
+	cursor, err := query.ReadLastSequence(mustReadHandle(t, b))
+	require.NoError(t, err)
+	seedCachedLedgerHistory(b, ledger, ledgerHistoryNonEmpty)
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(1)
+	require.NoError(t, b.handleCreatedIndexLog(ledger, &commonpb.CreatedIndexLog{
+		Id: indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET),
+	}))
+	require.NoError(t, b.wb.Flush())
+	b.backfillBudget = time.Second
+	for range 10 {
+		if len(b.backfillTasks) == 0 {
+			break
+		}
+		b.processBackfills(context.Background(), make(chan struct{}), cursor)
+	}
+	require.Empty(t, b.backfillTasks)
+	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), ledger, "USD", 2)
+	require.Equal(t, []string{"accounts:a", "world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 1))
+	require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 2))
+}
+
+func TestTerminalAccountPurgeLiveFoldMetadataOnly(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	b.notifications = signal.NewNotifications()
+	b.batchSize = DefaultBatchSize
+	const ledger = "test"
+	b.indexConfig[ledger] = acctAssetConfig()
+	writeLogToFSM(t, b, &commonpb.Log{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
+		CreateLedger: &commonpb.CreatedLedgerLog{Name: ledger},
+	}}})
+	writeLogToFSM(t, b, makeCreatedTxLog(2, ledger, 1, []*commonpb.Posting{{Source: "world", Destination: "accounts:a", Asset: "USD/2"}}))
+	purge := makeSavedAccountMetadataLog(3, ledger, "accounts:a", "status", "closed")
+	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"accounts:a"}
+	writeLogToFSM(t, b, purge)
+	writeAppliedProposalToFSM(t, b, 1, 2, 3)
+	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
+	require.NoError(t, err)
+	require.Equal(t, uint64(3), cursor)
+	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), ledger, "USD", 2)
+	require.Equal(t, []string{"accounts:a", "world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 2))
+	require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 3))
+}

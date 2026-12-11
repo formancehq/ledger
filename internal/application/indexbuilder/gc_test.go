@@ -33,7 +33,7 @@ func TestRunEventGC_StopsScanningAfterCompletedIdleCoverage(t *testing.T) {
 	b.runEventGC(10)
 	b.runEventGC(10)
 
-	require.Equal(t, 3, calls, "each zone must be scanned once, then remain idle")
+	require.Equal(t, 4, calls, "each zone must be scanned once, then remain idle")
 }
 
 func TestRunEventGC_TriggersOnWatermarkAndZoneWriteEpochEdges(t *testing.T) {
@@ -90,7 +90,7 @@ func TestRunEventGC_FreshSchedulerSweepsPositiveWatermarkAfterRestart(t *testing
 	}
 	restarted.runEventGC(10)
 
-	require.Equal(t, 3, calls, "fresh in-memory state conservatively sweeps all zones")
+	require.Equal(t, 4, calls, "fresh in-memory state conservatively sweeps all zones")
 }
 
 func TestRunEventGC_UsesStableCycleTupleAndFollowsMidCycleChanges(t *testing.T) {

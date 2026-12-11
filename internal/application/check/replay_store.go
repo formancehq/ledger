@@ -136,6 +136,82 @@ func (s *replayStore) deleteLedgerData(ledgerName string) error {
 	return nil
 }
 
+// purgeAccount removes only current primary projections for one account. The
+// transaction and reference prefixes are historical evidence and stay intact.
+func (s *replayStore) purgeAccount(key domain.AccountKey) error {
+	for _, item := range []struct{ prefix, separator byte }{
+		{replayPrefixVolume, dal.CanonicalKeySepVolume},
+		{replayPrefixMetadata, dal.CanonicalKeySepMetadata},
+	} {
+		start := replayKey(item.prefix, append(key.Bytes(), item.separator))
+		if err := s.db.DeleteRange(start, dal.PrefixUpperBound(start), pebble.NoSync); err != nil {
+			return fmt.Errorf("purging replay account %q projection %c: %w", key.Account, item.prefix, err)
+		}
+	}
+
+	return nil
+}
+
+func (s *replayStore) hasLiveAccountVolume(key domain.AccountKey) (bool, error) {
+	prefix := replayKey(replayPrefixVolume, append(key.Bytes(), dal.CanonicalKeySepVolume))
+	iter, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: dal.PrefixUpperBound(prefix)})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = iter.Close() }()
+	for iter.First(); iter.Valid(); iter.Next() {
+		pair, err := s.GetVolume(iter.Key()[1:])
+		if err != nil {
+			return false, err
+		}
+		if pair != nil && pair.GetInput().ToBigInt().Cmp(pair.GetOutput().ToBigInt()) != 0 {
+			return true, nil
+		}
+	}
+
+	return false, iter.Error()
+}
+
+func (s *replayStore) addLedgerAccountKeys(ledger string, touched map[domain.AccountKey]struct{}) error {
+	ledgerPrefix := (domain.AccountKey{LedgerName: ledger}).Bytes()
+	for _, kind := range []byte{replayPrefixVolume, replayPrefixMetadata} {
+		prefix := replayKey(kind, ledgerPrefix)
+		iter, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: dal.PrefixUpperBound(prefix)})
+		if err != nil {
+			return err
+		}
+		for iter.First(); iter.Valid(); iter.Next() {
+			if kind == replayPrefixVolume {
+				var key domain.VolumeKey
+				if err := key.Unmarshal(iter.Key()[1:]); err != nil {
+					_ = iter.Close()
+
+					return err
+				}
+				touched[key.AccountKey] = struct{}{}
+			} else {
+				var key domain.MetadataKey
+				if err := key.Unmarshal(iter.Key()[1:]); err != nil {
+					_ = iter.Close()
+
+					return err
+				}
+				touched[key.AccountKey] = struct{}{}
+			}
+		}
+		if err := iter.Error(); err != nil {
+			_ = iter.Close()
+
+			return err
+		}
+		if err := iter.Close(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // addVolumeDelta merges a volume delta without reading existing state.
 func (s *replayStore) AddVolumeDelta(canonicalKey []byte, inputDelta, outputDelta *big.Int) error {
 	key := replayKey(replayPrefixVolume, canonicalKey)

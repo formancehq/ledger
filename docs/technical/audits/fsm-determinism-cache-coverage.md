@@ -625,3 +625,26 @@ the borrowed traversal allocation assertion and allocation benchmarks.
 selected nil constraints, empty regex versus unset, and sorted error selection.
 These facade changes must not alter wire encoding, persisted state, raw FSM
 dispatch, coverage, or the existing proposal cutover boundary.
+
+## Account lifetime and purge evidence
+
+Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
+for the incarnation boundary. The canonical volume and metadata keys still
+identify coverage and primary rows; the cache slot additionally includes the
+incarnation birth sequence. Coverage-only declarations use the owner at apply.
+Disk-loaded seeds bind child bytes to the owner birth read from the same
+snapshot. Withhold the purge commit while a re-fund is prepared and verify
+that a cold read of old metadata cannot seed the new birth. Concurrent NORMAL
+first funding must succeed. A steady TRANSIENT account can store metadata
+under an undated owner.
+
+For terminal `EPHEMERAL` closure, compare the live volume-cell count across all
+assets and colors with the final proposal write set. Include metadata-only
+writes, same-proposal birth and closure, partial drains, rejected/skipped
+orders, and re-funding after closure. The cache and primary-store deletion must
+be one deterministic transition; FSM apply may not scan Pebble to discover
+metadata or volume keys. For an account-type change, require admission's
+candidate enumeration to be bound to the exact predecessor applied index and
+reject an oversized plan before Raft submission. Inspect a concurrent account
+birth between scan and proposal as the negative control. Checker detection and
+checkpoint retention belong to their own audit domains.

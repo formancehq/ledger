@@ -52,6 +52,41 @@ func TestAccountAssetEventsPinAndLeaseGC(t *testing.T) {
 	require.Equal(t, []string{"accounts:a"}, read(11))
 }
 
+func TestAssetByAccountReverseEventsIncludeBatchAndRespectPin(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	kb := dal.NewKeyBuilder()
+	wb := NewWriteBatch()
+	wb.Init(store.NewBatch())
+	wb.SetEventSequence(10)
+	require.NoError(t, wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:a", "", "USD", 2, IndexEventAdd))
+	require.NoError(t, wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:a", "RED", "USD", 2, IndexEventAdd))
+	require.NoError(t, wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:b", "", "EUR", 2, IndexEventAdd))
+	require.True(t, wb.EventZones().Has(PrefixAccountByAsset))
+	require.True(t, wb.EventZones().Has(PrefixAssetByAccount))
+	require.Empty(t, mustLiveCells(t, wb, store, "accounts:a", 9))
+	require.Equal(t, []AccountAssetCell{{AssetBase: "USD", Precision: 2}, {AssetBase: "USD", Precision: 2, Color: "RED"}}, mustLiveCells(t, wb, store, "accounts:a", 10))
+	require.NoError(t, wb.Flush())
+	wb.Init(store.NewBatch())
+	wb.SetEventSequence(20)
+	require.NoError(t, wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:a", "", "USD", 2, IndexEventDel))
+	require.Equal(t, []AccountAssetCell{{AssetBase: "USD", Precision: 2, Color: "RED"}}, mustLiveCells(t, wb, store, "accounts:a", 20))
+	require.Equal(t, []AccountAssetCell{{AssetBase: "USD", Precision: 2}, {AssetBase: "USD", Precision: 2, Color: "RED"}}, mustLiveCells(t, wb, store, "accounts:a", 19))
+	require.NoError(t, wb.Flush())
+	changed, _, err := GCEventZone(store.DB(), PrefixAssetByAccount, nil, 21, 100)
+	require.NoError(t, err)
+	require.Positive(t, changed)
+	require.Equal(t, []AccountAssetCell{{AssetBase: "USD", Precision: 2, Color: "RED"}}, mustLiveCells(t, wb, store, "accounts:a", 21))
+}
+
+func mustLiveCells(t *testing.T, wb *WriteBatch, store *Store, account string, pin uint64) []AccountAssetCell {
+	t.Helper()
+	cells, err := wb.LiveAssetCells(store.DB(), "ledger", account, pin)
+	require.NoError(t, err)
+
+	return cells
+}
+
 func TestAccountAssetHotCellsResolveWithoutWalkingHistory(t *testing.T) {
 	t.Parallel()
 	store := newTestStore(t)

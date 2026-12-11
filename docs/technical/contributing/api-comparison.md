@@ -260,6 +260,14 @@ Apply: account-type add/remove, metadata-field-type set/remove, default
 enforcement-mode set, and prepared-query update/delete. This matches the
 existing batch idempotency behavior of other v3 HTTP writes.
 
+An EPHEMERAL account-type addition now closes matching NORMAL accounts whose
+persisted balances are already zero in the same atomic proposal. Admission
+scans existing account lifetimes at a committed predecessor horizon; a stale
+scan is retryable. If the resulting execution plan exceeds 4096 entries, or
+the serialized proposal exceeds the Raft payload budget (64 MiB less 1 KiB of framing headroom), admission rejects it before Raft
+submission. The byte-size rejection is HTTP 400 / gRPC `InvalidArgument`,
+reason `PROPOSAL_TOO_LARGE`, with `sizeBytes` and `limitBytes` details.
+
 ### LedgerInfo reads (EN-2780 / EN-1635)
 
 Get/list use camelCase LedgerInfo properties and typed metadata; mode, enforcement
@@ -1202,16 +1210,18 @@ clients perform that encoding themselves; the server decodes exactly once.
 cohort queries ("accounts created this month"), dormancy sweeps, and
 date-ordered account pagination.
 
-**Current status:** the account incarnation prototype supplies two response
+**Current status:** account incarnations supply two response
 fields. The original decision to omit date filtering and ordering is tracked
 in [ledger#2025](https://github.com/formancehq/ledger/issues/2025).
 
 - **Partial response.** The existing `Account.insertion_date` and `updated_at`
   proto fields are hydrated from the account incarnation on get and list reads.
   Normal and live ephemeral accounts expose them when an incarnation is stored.
-  Purging an ephemeral account's last retained volume closes its incarnation
-  and removes its dates; reopening it starts new dates. Accounts without a
-  stored incarnation, including transient accounts, omit the fields.
+  When every asset and color balance reaches zero, an ephemeral account's
+  current volumes, metadata, incarnation, and indexed membership are purged;
+  `GetAccount` returns 404 for that EPHEMERAL address until a later funding
+  starts new dates. Other accounts without a stored incarnation, including
+  transient accounts, omit the fields.
   `first_usage` is still unset. The dates describe accepted account writes in
   this ledger, not the original ledger's account-row dates.
 - **Not filterable.** The generated per-target validity table sets

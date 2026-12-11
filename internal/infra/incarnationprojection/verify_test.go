@@ -23,7 +23,9 @@ func TestMetadataOnlyNumscriptLogTouchesAccountsWithWrites(t *testing.T) {
 		},
 	}}}
 	touched := make(map[domain.AccountKey]struct{})
-	require.NoError(t, (&folder{}).processLog(log, touched, make(map[string]struct{})))
+	metadata := make(map[domain.AccountKey]map[string]struct{})
+	require.NoError(t, (&folder{}).processLog(log, proposalAccountWrites{touched: touched, metadata: metadata}))
+	require.Contains(t, metadata[domain.AccountKey{LedgerName: "ledger", Account: "users:alice"}], "role")
 	require.Equal(t, map[domain.AccountKey]struct{}{
 		{LedgerName: "ledger", Account: "users:alice"}: {},
 	}, touched)

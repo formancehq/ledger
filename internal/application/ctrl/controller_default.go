@@ -20,6 +20,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/analysis"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
@@ -538,6 +539,16 @@ func (ctrl *DefaultController) GetAccount(ctx context.Context, ledgerName string
 		}
 
 		return nil, err
+	}
+	if matched := accounttype.FindMatchingType(address, accounttype.CompileTypes(ledgerInfo.GetAccountTypes())); matched != nil && matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+		key := domain.AccountKey{LedgerName: ledgerInfo.GetName(), Account: address}
+		incarnation, err := ctrl.attrs.AccountIncarnation.Get(handle, key.Bytes())
+		if err != nil {
+			return nil, fmt.Errorf("reading account incarnation: %w", err)
+		}
+		if incarnation == nil {
+			return nil, commonpb.NewNotFoundError("account %s not found", address)
+		}
 	}
 
 	return scanAccount(handle, ctrl.attrs, ledgerInfo.GetName(), address, opts.CollapseColors, ctrl.logger)

@@ -2,6 +2,7 @@ package ctrl
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -93,4 +94,49 @@ func TestAccountDatesAbsentWithoutIncarnation(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, got.GetInsertionDate())
 	require.Nil(t, got.GetUpdatedAt())
+}
+
+func TestGetAccountAbsentEphemeralReturnsNotFound(t *testing.T) {
+	t.Parallel()
+	logger := logging.FromContext(logging.TestingContext())
+	meter := noop.NewMeterProvider().Meter("test")
+	store, err := dal.NewStore(t.TempDir(), logger, meter, dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	attrs := attributes.New()
+	const ledger = "accounts"
+	const ephemeral = "holds:one"
+	batch := store.OpenWriteSession()
+	require.NoError(t, state.SaveLedger(batch, ledger, &commonpb.LedgerInfo{
+		Name: ledger,
+		AccountTypes: map[string]*commonpb.AccountType{
+			"holds": {Name: "holds", Pattern: "holds:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+		},
+	}))
+	require.NoError(t, batch.Commit())
+	controller := NewDefaultController(nil, store, logger, attrs, nil, nil, meter, nil)
+
+	_, err = controller.GetAccount(t.Context(), ledger, ephemeral, GetAccountOptions{})
+	var notFound *commonpb.NotFoundError
+	require.True(t, errors.As(err, &notFound), "absent EPHEMERAL account must be a point-read miss")
+	normal, err := controller.GetAccount(t.Context(), ledger, "users:never-used", GetAccountOptions{})
+	require.NoError(t, err)
+	require.Equal(t, "users:never-used", normal.GetAddress())
+
+	key := domain.AccountKey{LedgerName: ledger, Account: ephemeral}
+	batch = store.OpenWriteSession()
+	_, err = attrs.AccountIncarnation.Set(batch, key.Bytes(), &commonpb.AccountIncarnation{
+		Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, BirthSequence: 1,
+	})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+	current, err := controller.GetAccount(t.Context(), ledger, ephemeral, GetAccountOptions{})
+	require.NoError(t, err)
+	require.Equal(t, ephemeral, current.GetAddress())
+
+	batch = store.OpenWriteSession()
+	require.NoError(t, attrs.AccountIncarnation.Delete(batch, key.Bytes()))
+	require.NoError(t, batch.Commit())
+	_, err = controller.GetAccount(t.Context(), ledger, ephemeral, GetAccountOptions{})
+	require.True(t, errors.As(err, &notFound))
 }

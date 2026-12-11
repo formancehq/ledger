@@ -31,7 +31,8 @@
     "internal/proto/servicepb/bucket_skippable.pb.go",
     "misc/proto/bucket.proto",
     "internal/proto/**/*reader*.go",
-    "internal/domain/accounttype/**"
+    "internal/domain/accounttype/**",
+    "misc/proto/account_incarnation.proto"
   ],
   "related_docs": [
     "AGENTS.md",
@@ -52,7 +53,8 @@
     "docs/technical/architecture/subsystems/consensus/controlled-shutdown.md",
     "docs/technical/contributing/protobuf.md",
     "docs/technical/architecture/subsystems/fsm/skippable-orders.md",
-    "docs/technical/architecture/subsystems/fsm/cache-layers.md"
+    "docs/technical/architecture/subsystems/fsm/cache-layers.md",
+    "docs/technical/architecture/subsystems/attributes/account-lifecycle.md"
   ],
   "invariants": [
     "Strict signing-key registration is selected only by capability `StrictSigningKeyCreate` in committed proposal bytes, never by node-local support or current activation during apply. Admission selects it after observing committed activation during preparation. Effective key existence folds ordered pending additions/removals over committed key state. Duplicate failure leaves public key, parent, authority, and audit success projection unchanged; unmarked historical upserts replay unchanged.",
@@ -90,7 +92,9 @@
     "The generated per-action skippable-reason whitelist must agree with the explicit descriptor annotations consumed by admission. An unannotated or unknown action must not acquire another action's whitelist. A permitted skip still follows the existing commit-or-discard overlay contract; descriptor-to-switch agreement alone does not prove rollback or audit correctness.",
     "Cache key-value primitives and reversion bitsets must preserve the entries and bits required by the owning apply transition, including defined zero versus absence and old-value capture. Unordered shard iteration cannot determine an audited result. Inspect size and contents at an established quiescent boundary rather than inventing a linearizable size/snapshot contract during concurrent mutation; synchronization and lifetime failures remain owned by concurrency-lifecycle-shutdown.",
     "Generated reader oneof access cannot expose mutable protobuf wrappers or aliases through nested messages and collections. Discriminators preserve selected zero, nil and typed-nil arm identity; Mutate is the explicit deep-clone boundary. Borrowed reader views remain live and do not authorize concurrent mutation by a raw owner.",
-    "Order processing fails a forwarded (preload_unavailable) order at its position, before scope construction, overlay allocation and the skippable_reasons matcher. The flag is part of the committed order bytes, so replicas agree on the failing position; a skip whitelist naming PRELOAD_UNAVAILABLE never turns it into an OrderSkippedLog. Order processing returns Describable: the apply path handles UncommittedFailure first and requires SerializableError only on the audited branch, failing the apply loudly when a failure is neither."
+    "Order processing fails a forwarded (preload_unavailable) order at its position, before scope construction, overlay allocation and the skippable_reasons matcher. The flag is part of the committed order bytes, so replicas agree on the failing position; a skip whitelist naming PRELOAD_UNAVAILABLE never turns it into an OrderSkippedLog. Order processing returns Describable: the apply path handles UncommittedFailure first and requires SerializableError only on the audited branch, failing the apply loudly when a failure is neither.",
+    "Coverage-only volume and metadata declarations use canonical IDs and the incarnation at apply. Disk seeds bind their bytes to the owner birth read from the same Pebble snapshot; apply verifies the seed ID, tag and owner coverage before accepting it. Older seeds are discarded after closure or re-funding. Steady TRANSIENT metadata has an owner without account dates.",
+    "An EPHEMERAL account closes only when its final live (nonzero-balance) volume cell is gone, including metadata-only and same-proposal birth-and-close cases. Apply derives the complete purge from committed state and final covered writes, makes the old cache namespace unreachable without Pebble reads, removes current volume and metadata rows in the same batch, and retains transaction/audit history. Account-type reclassification binds admission enumeration to the exact predecessor applied index and rejects oversized plans atomically."
   ],
   "adversarial_questions": [
     "Can two replicas choose different typed failures from the same transaction account-metadata map, or can checker replay reject an old unmarked transaction after `StrictAccountTypes` activates? Does Numscript-produced metadata follow the same marked rule?",
@@ -125,7 +129,9 @@
     "Does every currently registered action receive exactly its descriptor-declared skip reasons, including actions with no annotation? Can generated slice reuse or a returned mutable view change the whitelist or accepted order for a later request?",
     "Can keys in the same shard, replacement of a defined zero, or a reversion bit crossing a word boundary change collision detection, rollback, cache rotation or post-commit observations? Establish the real primitive caller and its synchronization before claiming a shared-helper defect.",
     "Can an OrderReader, ProposalReader batch/policy view, or cached account-type constraint escape through a mutable oneof wrapper, nested message, map/list element or bytes arm? Do absent, selected nil and typed-nil wrappers preserve identity without panics, and do clones detach all nested business payloads?",
-    "Can a forwarded order reach a scope, overlay or skip conversion before its preload flag is checked, or fail at a different batch position on different replicas? Can an error that is neither UncommittedFailure nor SerializableError reach buildAuditFailure or the idempotency writer?"
+    "Can a forwarded order reach a scope, overlay or skip conversion before its preload flag is checked, or fail at a different batch position on different replicas? Can an error that is neither UncommittedFailure nor SerializableError reach buildAuditFailure or the idempotency writer?",
+    "Can an account close and reopen at the same address while old Gen0/Gen1 volume or metadata entries remain, causing the new lifetime to read or revive prior state? Can admission tag pre-purge disk bytes with a re-fund already visible in cache? Can a concurrent NORMAL first funding invalidate a coverage-only declaration?",
+    "Can a partial asset/color drain, metadata-only ephemeral write, same-proposal birth, or NORMAL-to-EPHEMERAL type change close too early or leave current rows/cache slots behind? Does an admission scan at an older applied index omit a concurrent account before the committed type change applies?"
   ],
   "dynamic_checks_to_consider": [
     "Apply two separately prepared strict registrations for one signing-key ID in Raft order and a duplicate pair inside one batch; compare replicas, audit failures, durable key bytes and parentage. Replay an unmarked historical upsert after capability activation and a revoke followed by strict registration. Verify inactive/missing-member capability gates before submission.",
@@ -157,6 +163,8 @@
     "Build the skippable generator in its own nested module and invoke it only against temporary descriptor/output fixtures. Enumerate action annotations independently, compare every generated whitelist including unannotated/unknown controls, then exercise a real permitted failure after a staged write and a forbidden reason through admission and apply. Assert business rollback, the established skip audit outcome and later-order behavior; do not treat a successful generator build as an exercised policy oracle.",
     "Exercise cache/attribute callers with distinct keys sharing one shard and a map oracle that distinguishes absent, defined zero and replacement values. Compare quiescent entry sets, old-value captures and rollback results. For reversion bitsets exercise bits 0, 63, 64 and 65 through real write-set/cache snapshot consumers, checking neighboring bits and decoded word bytes against explicit expected values. Retain generation rotation as the sole cache-entry eviction mechanism. Temporary mutations or fixtures must stay outside tracked source; record planned versus executed checks separately.",
     "Run generator descriptor-to-executable fixture tests plus commonpb/raftcmdpb reader_oneof_test.go, existing reader_immutability_test.go, accounttype validate_reader_test.go and reader allocation tests/benchmarks. Compare exact source bytes after nested clone mutation, test actual Proposal batch and policy arms and pre-existing Order arms, and preserve zero-allocation borrowed oneof traversal.",
-    "Run TestProcessOrders_PreloadUnavailableFailsInSequence (a strict mock proves the forwarded order touches no scope after the earlier order executes), TestProcessOrders_PreloadUnavailableIsNeverSkipped and TestPreloadUnavailableIsUncommittedNotAudited. Apply a forwarded batch on cloned replicas and compare the error, empty audit/idempotency deltas and restored HLC."
+    "Run TestProcessOrders_PreloadUnavailableFailsInSequence (a strict mock proves the forwarded order touches no scope after the earlier order executes), TestProcessOrders_PreloadUnavailableIsNeverSkipped and TestPreloadUnavailableIsUncommittedNotAudited. Apply a forwarded batch on cloned replicas and compare the error, empty audit/idempotency deltas and restored HLC.",
+    "Apply a fund, metadata write, terminal drain, and re-fund for one address across cache rotation, recovery and two replicas with different cache residency. Compare canonical primary rows, birth-scoped cache slots, audit bytes and result; include a held second asset/color, metadata-only close, and same-proposal birth-and-close.",
+    "For a bounded account-type reclassification, race admission enumeration with a prior account mutation and require predecessor-index rejection/retry. Probe a broad pattern exceeding the plan or message limit and require atomic rejection without partially closed accounts."
   ]
 }

@@ -56,7 +56,11 @@ func TestNumscriptCheckpoint_MatchingPrefixHitsRealCoverageGate(t *testing.T) {
 		id, _ := attributes.MakeKey(declaration.key)
 		executionPlan.Attributes = append(executionPlan.Attributes, declareTestPlan(id, declaration.kind))
 	}
-	bits := []byte{0b111}
+	for _, account := range []string{"config", "treasury"} {
+		accountID, _ := attributes.MakeKey((domain.AccountKey{LedgerName: "test", Account: account}).Bytes())
+		executionPlan.Attributes = append(executionPlan.Attributes, declareTestPlan(accountID, dal.SubAttrAccountIncarnation))
+	}
+	bits := []byte{0b11111}
 	scope, err := NewScopeFactory(machine.writeSet, executionPlan, machine.logger, machine.preloadMissCounter, 42).NewScope(bits)
 	require.NoError(t, err)
 	scope.Ledgers().Put(ledgerKey, &commonpb.LedgerInfo{Id: 1, Name: "test"})

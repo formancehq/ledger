@@ -24,15 +24,16 @@ func TestEphemeralIncarnationSurvivesPartialVolumePurgeAndReopens(t *testing.T) 
 	key := domain.AccountKey{LedgerName: "ledger", Account: "ephemeral:one"}
 	b.Derived.AccountIncarnations.Put(key, &commonpb.AccountIncarnation{
 		Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-		InsertedAt:  &commonpb.Timestamp{Data: 300}, UpdatedAt: &commonpb.Timestamp{Data: 400}, VolumeCount: 2,
+		InsertedAt:  &commonpb.Timestamp{Data: 300}, UpdatedAt: &commonpb.Timestamp{Data: 400}, VolumeCount: 2, LiveVolumeCount: 2,
 	})
-	old := kv.Some(&raftcmdpb.VolumePair{})
+	old := kv.Some(&raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1)})
 	usd := domain.NewVolumeKey(key.LedgerName, key.Account, "USD", "")
 	eur := domain.NewVolumeKey(key.LedgerName, key.Account, "EUR", "")
 	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{purged: []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{{Key: usd, Old: old}}}))
 	row, err := b.Derived.AccountIncarnations.Get(key)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), row.GetVolumeCount())
+	require.Equal(t, uint64(1), row.GetLiveVolumeCount())
 	require.Equal(t, uint64(300), row.GetInsertedAt().GetData())
 	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{purged: []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{{Key: eur, Old: old}}}))
 	_, err = b.Derived.AccountIncarnations.Get(key)
@@ -42,11 +43,56 @@ func TestEphemeralIncarnationSurvivesPartialVolumePurgeAndReopens(t *testing.T) 
 		Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
 		InsertedAt:  &commonpb.Timestamp{Data: 600}, UpdatedAt: &commonpb.Timestamp{Data: 600},
 	})
-	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{kept: []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{{Key: usd}}}))
+	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{kept: []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{{Key: usd, New: &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1)}}}}))
 	row, err = b.Derived.AccountIncarnations.Get(key)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), row.GetVolumeCount())
+	require.Equal(t, uint64(1), row.GetLiveVolumeCount())
 	require.Equal(t, uint64(600), row.GetInsertedAt().GetData())
+}
+
+func TestMetadataOnlyEphemeralIncarnationClosesAtProposalEnd(t *testing.T) {
+	t.Parallel()
+	machine, _, _ := newTestMachine(t)
+	b := machine.writeSet
+	b.Reset(&commonpb.Timestamp{Data: 100})
+	key := domain.AccountKey{LedgerName: "ledger", Account: "ephemeral:metadata"}
+	b.Derived.AccountIncarnations.Put(key, &commonpb.AccountIncarnation{
+		Persistence:   commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
+		BirthSequence: 10,
+	})
+	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{}))
+	_, err := b.Derived.AccountIncarnations.Get(key)
+	require.ErrorIs(t, err, domain.ErrNotFound)
+}
+
+func TestNormalZeroVolumeRetainsRowUntilEphemeralReclassification(t *testing.T) {
+	t.Parallel()
+	machine, _, _ := newTestMachine(t)
+	b := machine.writeSet
+	b.Reset(&commonpb.Timestamp{Data: 100})
+	key := domain.AccountKey{LedgerName: "ledger", Account: "account:one"}
+	b.Derived.AccountIncarnations.Put(key, &commonpb.AccountIncarnation{
+		Persistence:     commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
+		BirthSequence:   10,
+		VolumeCount:     1,
+		LiveVolumeCount: 1,
+	})
+	volume := domain.NewVolumeKey(key.LedgerName, key.Account, "USD/2", "RED")
+	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{kept: []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{{
+		Key: volume, Old: kv.Some(&raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1)}), New: &raftcmdpb.VolumePair{},
+	}}}))
+	row, err := b.Derived.AccountIncarnations.Get(key)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), row.GetVolumeCount())
+	require.Zero(t, row.GetLiveVolumeCount())
+
+	reclassified := row.CloneVT()
+	reclassified.Persistence = commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
+	b.Derived.AccountIncarnations.Put(key, reclassified)
+	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{}))
+	_, err = b.Derived.AccountIncarnations.Get(key)
+	require.ErrorIs(t, err, domain.ErrNotFound)
 }
 
 func TestEnsureAccountIncarnationsCreatesOnePerPersistentAccount(t *testing.T) {
@@ -74,7 +120,7 @@ func TestEnsureAccountIncarnationsCreatesOnePerPersistentAccount(t *testing.T) {
 	}}, logging.FromContext(logging.TestingContext()), nil, 42)
 	scope, err := factory.NewProposalScope()
 	require.NoError(t, err)
-	require.NoError(t, b.ensureAccountIncarnations(scope))
+	require.NoError(t, b.ensureAccountIncarnations(scope, 1))
 	require.Len(t, b.Derived.AccountIncarnations.DirtyValues(), 2)
 	ephemeralRow, err := b.Derived.AccountIncarnations.Get(ephemeral)
 	require.NoError(t, err)
@@ -83,7 +129,8 @@ func TestEnsureAccountIncarnationsCreatesOnePerPersistentAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(100), incarnation.GetInsertedAt().GetData())
 	require.Equal(t, uint64(100), incarnation.GetUpdatedAt().GetData())
-	require.NoError(t, b.ensureAccountIncarnations(scope))
+	require.Equal(t, uint64(1), incarnation.GetBirthSequence())
+	require.NoError(t, b.ensureAccountIncarnations(scope, 1))
 	require.Len(t, b.Derived.AccountIncarnations.DirtyValues(), 2)
 
 	updates, deletions, err := b.Derived.AccountIncarnations.Merge()
@@ -101,11 +148,12 @@ func TestEnsureAccountIncarnationsCreatesOnePerPersistentAccount(t *testing.T) {
 	}}, logging.FromContext(logging.TestingContext()), nil, 43)
 	scope, err = factory.NewProposalScope()
 	require.NoError(t, err)
-	require.NoError(t, b.ensureAccountIncarnations(scope))
+	require.NoError(t, b.ensureAccountIncarnations(scope, 1))
 	updated, err := b.Derived.AccountIncarnations.Get(account)
 	require.NoError(t, err)
 	require.Equal(t, uint64(100), updated.GetInsertedAt().GetData())
 	require.Equal(t, uint64(200), updated.GetUpdatedAt().GetData())
+	require.Equal(t, uint64(1), updated.GetBirthSequence())
 	updates, deletions, err = b.Derived.AccountIncarnations.Merge()
 	require.NoError(t, err)
 	require.Empty(t, deletions)
@@ -137,7 +185,7 @@ func TestEnsureAccountIncarnationsOpensMetadataOnlyNormalAccount(t *testing.T) {
 	}}, logging.FromContext(logging.TestingContext()), nil, 42)
 	scope, err := factory.NewProposalScope()
 	require.NoError(t, err)
-	require.NoError(t, b.ensureAccountIncarnations(scope))
+	require.NoError(t, b.ensureAccountIncarnations(scope, 1))
 	incarnation, err := b.Derived.AccountIncarnations.Get(account)
 	require.NoError(t, err)
 	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, incarnation.GetPersistence())
@@ -159,7 +207,7 @@ func TestEnsureAccountIncarnationsIncludesWorld(t *testing.T) {
 	}}, logging.FromContext(logging.TestingContext()), nil, 42)
 	scope, err := factory.NewProposalScope()
 	require.NoError(t, err)
-	require.NoError(t, b.ensureAccountIncarnations(scope))
+	require.NoError(t, b.ensureAccountIncarnations(scope, 1))
 	incarnation, err := b.Derived.AccountIncarnations.Get(account)
 	require.NoError(t, err)
 	require.Equal(t, uint64(100), incarnation.GetInsertedAt().GetData())
@@ -189,7 +237,7 @@ func TestEnsureAccountIncarnationsUpdatesOnMetadataDeletion(t *testing.T) {
 	}}, logging.FromContext(logging.TestingContext()), nil, 43)
 	scope, err := factory.NewProposalScope()
 	require.NoError(t, err)
-	require.NoError(t, b.ensureAccountIncarnations(scope))
+	require.NoError(t, b.ensureAccountIncarnations(scope, 1))
 	updated, err := b.Derived.AccountIncarnations.Get(account)
 	require.NoError(t, err)
 	require.Equal(t, uint64(100), updated.GetInsertedAt().GetData())
@@ -222,7 +270,7 @@ func TestEnsureAccountIncarnationsRetainsReclassifiedTransientOnLastVolumePurge(
 	}}, logging.FromContext(logging.TestingContext()), nil, 42)
 	scope, err := factory.NewProposalScope()
 	require.NoError(t, err)
-	require.NoError(t, b.ensureAccountIncarnations(scope))
+	require.NoError(t, b.ensureAccountIncarnations(scope, 1))
 	row, err := b.Derived.AccountIncarnations.Get(account)
 	require.NoError(t, err)
 	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, row.GetPersistence())
@@ -254,7 +302,7 @@ func TestEnsureAccountIncarnationsDoesNotOpenNativeTransient(t *testing.T) {
 	}}, logging.FromContext(logging.TestingContext()), nil, 42)
 	scope, err := factory.NewProposalScope()
 	require.NoError(t, err)
-	require.NoError(t, b.ensureAccountIncarnations(scope))
+	require.NoError(t, b.ensureAccountIncarnations(scope, 1))
 	_, err = b.Derived.AccountIncarnations.Get(account)
 	require.ErrorIs(t, err, domain.ErrNotFound)
 	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{kept: []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{
@@ -288,7 +336,7 @@ func TestEnsureAccountIncarnationsRequiresCoverageForTransient(t *testing.T) {
 	}}, logging.FromContext(logging.TestingContext()), nil, 42)
 	scope, err := factory.NewProposalScope()
 	require.NoError(t, err)
-	require.ErrorContains(t, b.ensureAccountIncarnations(scope), "coverage")
+	require.ErrorContains(t, b.ensureAccountIncarnations(scope, 1), "coverage")
 }
 
 func TestApplyProposalWorldIncarnationTracksMetadataWrites(t *testing.T) {
@@ -308,7 +356,7 @@ func TestApplyProposalWorldIncarnationTracksMetadataWrites(t *testing.T) {
 			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: action},
 		}}}
 		proposal := makeProposal(index, order)
-		result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, proposal))
+		result, err := machine.ApplyEntries(t.Context(), store, makeEntryWithAccountObservations(t, machine, index, proposal))
 		require.NoError(t, err)
 		require.NoError(t, result.Results[0].Error)
 	}

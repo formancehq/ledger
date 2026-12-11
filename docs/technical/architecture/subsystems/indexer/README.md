@@ -8,6 +8,8 @@ native resume cursor and publish a separate Raft applied-index certificate for
 cross-store read alignment. `InspectIndex` is a projection consumer under the
 same contract: it certifies the fixed main horizon, resolves the servable index
 version at that pin, and ignores membership events committed after it.
+Account asset events are also mirrored under an account-first keyspace for
+bounded terminal account purge lookup.
 
 ## Documents
 
