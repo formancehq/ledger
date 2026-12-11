@@ -939,10 +939,11 @@ selects the status-based check.
 A partial removal resumes from the persisted preparation, not from new
 evidence: replicas stay unchanged until every removed ordinal succeeds, a crashed
 node refused while another crashed voter's removal is pending is retried once
-after that removal, and a fresh reconciler runs `remove-node` again for every
-removed ordinal, the already-absent ones succeeding without change. In legacy
-mode, a fresh reconciler may skip `remove-node` for an ordinal once its status
-check shows the node absent. Neither
+after that removal, and in verified mode a fresh reconciler runs `remove-node`
+again for every removed ordinal. A verifying server succeeds without change
+for an already-absent node, and any refusal or exec error retains replicas
+and PVCs. In legacy mode, a fresh reconciler may skip `remove-node` for an
+ordinal once its status check shows the node absent. Neither
 mode fences a Pending Pod that first joins after its removal is verified and
 before replicas are reduced; record that window as residual risk owned with
 `raft-membership-leadership`.
