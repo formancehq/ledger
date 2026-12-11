@@ -65,7 +65,7 @@ type Admission struct {
 	attrs                 *attributes.Attributes
 	numscriptCache        *numscript.NumscriptCache
 	waitLeaderReady       func(context.Context) error
-	committedPolicy       func() (commonpb.ClusterPolicyReader, error)
+	committedCapabilities func() (*commonpb.CapabilityState, error)
 	// auditProjectionState is node-local admission state. It may reject a
 	// checkpoint proposal before Raft, but never affects deterministic apply.
 	auditProjectionState func() (disabled, rebuilding bool)
@@ -153,11 +153,11 @@ func NewAdmission(
 	attrs *attributes.Attributes,
 	numscriptCache *numscript.NumscriptCache,
 	waitLeaderReady func(context.Context) error,
-	committedPolicy func() (commonpb.ClusterPolicyReader, error),
+	committedCapabilities func() (*commonpb.CapabilityState, error),
 	opts ...func(*Admission),
 ) *Admission {
-	if committedPolicy == nil {
-		panic("admission requires a committed policy source")
+	if committedCapabilities == nil {
+		panic("admission requires a committed capability state source")
 	}
 	a := &Admission{
 		store:                 store,
@@ -171,7 +171,7 @@ func NewAdmission(
 		attrs:                 attrs,
 		numscriptCache:        numscriptCache,
 		waitLeaderReady:       waitLeaderReady,
-		committedPolicy:       committedPolicy,
+		committedCapabilities: committedCapabilities,
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -720,7 +720,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopOrdersPrep := a.recordPhaseOnExit(ctx, a.ordersPreparationDurationHistogram)
 	defer stopOrdersPrep()
 
-	capabilityState, err := query.ReadCapabilityState(a.store)
+	capabilityState, err := a.committedCapabilities()
 	if err != nil {
 		return nil, fmt.Errorf("reading committed capability state: %w", err)
 	}

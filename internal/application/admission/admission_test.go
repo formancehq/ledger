@@ -101,14 +101,9 @@ func createTestStoreWithoutPolicy(t *testing.T) *dal.Store {
 	return s
 }
 
-func testCommittedPolicyFromStore(store *dal.Store) func() (commonpb.ClusterPolicyReader, error) {
-	return func() (commonpb.ClusterPolicyReader, error) {
-		policy, err := query.ReadClusterPolicy(store)
-		if err != nil {
-			return nil, err
-		}
-
-		return policy.AsReader(), nil
+func testCommittedCapabilitiesFromStore(store *dal.Store) func() (*commonpb.CapabilityState, error) {
+	return func() (*commonpb.CapabilityState, error) {
+		return query.ReadCapabilityState(store)
 	}
 }
 
@@ -141,7 +136,7 @@ func createTestAdmission(t *testing.T, store *dal.Store) (*Admission, *attribute
 		attrs,
 		numscript.NewNumscriptCache(0),
 		func(context.Context) error { return nil },
-		testCommittedPolicyFromStore(store),
+		testCommittedCapabilitiesFromStore(store),
 	), attrs
 }
 
