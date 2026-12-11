@@ -11,6 +11,7 @@ jobs:
   publish:
     if: >-
       github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'release/public-modules-v')
     runs-on: ubuntu-latest
     steps:
@@ -21,7 +22,8 @@ jobs:
 
       - name: Publish nested module tags
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLICATION_BASE: ${{ github.event.pull_request.base.ref }}
+          PUBLICATION_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -32,8 +34,14 @@ jobs:
             exit 1
           fi
 
-          commit="${{ github.event.pull_request.merge_commit_sha }}"
+          if [[ "$PUBLICATION_BASE" != "release/public-modules-base-${version}" ]]; then
+            echo "Unexpected publication base: ${PUBLICATION_BASE}" >&2
+            exit 1
+          fi
+
+          commit="$PUBLICATION_COMMIT"
           root_tag_commit="$(git rev-parse "${version}^{commit}")"
+          git merge-base --is-ancestor "$root_tag_commit" "$commit"
           changed_files="$(git diff --name-only "$root_tag_commit" "$commit")"
           while IFS= read -r path; do
             [[ -z "$path" || "$path" == "pkg/client/v3/go.mod" || "$path" == "pkg/client/v3/go.sum" ]] || {
@@ -48,23 +56,19 @@ jobs:
             exit 1
           fi
 
-          publish_module_tag() {
-            local tag="$1"
-            local existing
+          missing_tags=()
+          for tag in "pkg/proto/${version}" "pkg/client/${version}"; do
             existing="$(git ls-remote --tags origin "refs/tags/${tag}" "refs/tags/${tag}^{}" | awk 'END { print $1 }')"
-            if [[ -n "$existing" ]]; then
-              if [[ "$existing" != "$commit" ]]; then
-                echo "Tag ${tag} already points to ${existing}, expected ${commit}" >&2
-                exit 1
-              fi
-              return
+            if [[ -z "$existing" ]]; then
+              missing_tags+=("$tag")
+            elif [[ "$existing" != "$commit" ]]; then
+              echo "Tag ${tag} already points to ${existing}, expected ${commit}" >&2
+              exit 1
             fi
+          done
 
-            git tag "$tag" "$commit"
-            git push origin "refs/tags/${tag}"
-          }
-
-          # Publish the dependency first so the client is resolvable as soon
-          # as its tag becomes visible to the Go module proxy.
-          publish_module_tag "pkg/proto/${version}"
-          publish_module_tag "pkg/client/${version}"
+          # Publish the proto dependency before the client and leave existing
+          # matching tags in place on retries.
+          for tag in "${missing_tags[@]}"; do
+            git push origin "${commit}:refs/tags/${tag}"
+          done

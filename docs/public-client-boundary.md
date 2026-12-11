@@ -48,3 +48,8 @@ merged, the publication workflow tags `pkg/proto/vX.Y.Z` first and then
 `pkg/client/vX.Y.Z` from the merged commit. This keeps the dependency resolvable
 without ever creating a stable module tag from an RC commit; the local
 `replace` directive remains only for monorepo development.
+
+If publication stops after the proto tag is pushed, rerun the publication
+job for the same merged PR. It checks both existing tags against the original
+merge commit before publishing a missing tag. Rerunning the server release
+keeps that merge commit as the publication target.

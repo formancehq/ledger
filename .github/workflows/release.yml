@@ -64,25 +64,17 @@ jobs:
           base_branch="release/public-modules-base-${version}"
           branch="release/public-modules-${version}"
 
-          proto_tag_exists="$(git ls-remote --tags origin "refs/tags/pkg/proto/${version}" | awk 'END { print $1 }')"
-          client_tag_exists="$(git ls-remote --tags origin "refs/tags/pkg/client/${version}" | awk 'END { print $1 }')"
-          if [[ -n "$proto_tag_exists" && -n "$client_tag_exists" ]]; then
-            echo "Public modules ${version} are already published"
-            exit 0
-          fi
-
           # Keep the publication PR on the exact server release snapshot. A
           # base branch created from the tag avoids merging moving main into
           # the module sources when a release branch is cut.
-          base_remote_sha="$(git ls-remote origin "refs/heads/${base_branch}" | awk '{print $1}')"
+          tag_sha="$(git rev-parse "$tag_commit")"
+          base_remote_sha="$(git ls-remote --heads origin "refs/heads/${base_branch}" | awk '{print $1}')"
           if [[ -n "$base_remote_sha" ]]; then
-            git fetch origin "$base_branch"
-            tag_sha="$(git rev-parse "$tag_commit")"
+            git fetch origin "refs/heads/$base_branch"
+            base_remote_sha="$(git rev-parse FETCH_HEAD)"
             if [[ "$base_remote_sha" != "$tag_sha" ]]; then
-              # A previous publication PR may already have merged into the
-              # base branch while nested-tag publication was failing. Accept
-              # that retry state only when the merge is rooted at the server
-              # tag and changed only the client dependency metadata.
+              # Keep the original merge commit so a publication retry uses
+              # the same immutable target for both nested tags.
               git merge-base --is-ancestor "$tag_sha" "$base_remote_sha" || {
                 echo "${base_branch} is not based on ${version}" >&2
                 exit 1
@@ -94,20 +86,27 @@ jobs:
                   exit 1
                 }
               done <<< "$base_changed_files"
+              required_proto_version="$(git show "${base_remote_sha}:pkg/client/v3/go.mod" | awk '$1 == "github.com/formancehq/ledger/pkg/proto/v3" { print $2; exit }')"
+              if [[ "$required_proto_version" != "$version" ]]; then
+                echo "${base_branch} does not select proto ${version}" >&2
+                exit 1
+              fi
+              echo "Publication PR for ${version} already merged at ${base_remote_sha}. Rerun its module publication job if a tag is missing."
+              exit 0
             fi
           else
             git switch --create "$base_branch" "$tag_commit"
-            git push --set-upstream origin "$base_branch"
+            git push origin "HEAD:refs/heads/$base_branch"
           fi
 
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-            git fetch origin "$branch"
-            git switch --create "$branch" --track "origin/$branch"
+            git fetch origin "refs/heads/$branch"
+            git switch --create "$branch" FETCH_HEAD
           else
-            git switch --create "$branch" "origin/${base_branch}"
+            git switch --create "$branch" "$tag_sha"
           fi
-          go -C pkg/client/v3 mod edit -require="github.com/formancehq/ledger/pkg/proto/v3@${version}"
-          go -C pkg/client/v3 mod tidy
+          nix develop .#ci --command go -C pkg/client/v3 mod edit -require="github.com/formancehq/ledger/pkg/proto/v3@${version}"
+          nix develop .#ci --command go -C pkg/client/v3 mod tidy
           git add pkg/client/v3/go.mod pkg/client/v3/go.sum
 
           if git diff --cached --quiet; then
@@ -121,7 +120,7 @@ jobs:
           fi
           git push --set-upstream origin "$branch"
 
-          if [[ -z "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[].number')" ]]; then
+          if [[ -z "$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$base_branch" --head "$branch" --state open --json number --jq '.[].number')" ]]; then
             gh pr create \
               --repo "$GITHUB_REPOSITORY" \
               --base "$base_branch" \
