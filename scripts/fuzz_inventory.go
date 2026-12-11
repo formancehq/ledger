@@ -83,10 +83,9 @@ func discoverRepositoryFuzzTargets(files []string) ([]locatedFuzzTarget, error) 
 			continue
 		}
 		var reason string
-		if module := nestedGoModuleForPath(path, nestedModules); module != "" {
-			if _, supported := supportedNestedFuzzModules[module]; !supported {
-				reason = "the declaration belongs to unsupported nested Go module " + module
-			}
+		module := nestedGoModuleForPath(path, nestedModules)
+		if _, supported := supportedNestedFuzzModules[module]; module != "" && !supported {
+			reason = "the declaration belongs to unsupported nested Go module " + module
 		} else {
 			if platformSuffixes == nil {
 				platformSuffixes, err = goPlatformSuffixes()
