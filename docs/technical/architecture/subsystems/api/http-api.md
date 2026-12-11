@@ -1369,8 +1369,9 @@ Bulk internal failures are logged and stamped on the recording request span
 with a validated correlation ID, including sequential and atomic apply failures.
 Unknown errors expose only `internal server error (correlation ID: <id>)` in
 `errorDescription`; the existing `ERROR` code and bulk envelope stay unchanged.
-Typed internal failures keep their reason and use stable public facts. Numscript
-diagnostic text remains available only in server logs.
+Typed internal failures keep their reason and use stable public facts. Apart from
+compile capacity rejections, Numscript diagnostic text remains available only in
+server logs.
 The `continueOnFailure` rollup and retry semantics are unaffected.
 
 - `atomic=true`: Execute the batch atomically (all or nothing). Signed bulk requires this mode and a nonempty array; see [Signed transaction requests](#signed-transaction-requests).
