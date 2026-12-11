@@ -469,3 +469,135 @@ func TestCertReloader_RelativePathsReloadOnFsnotify(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond,
 		"a relative-path rotation must reload through fsnotify")
 }
+
+// TestCertReloader_KeepsPreviousStateOnCAFailure rotates a valid keypair next
+// to an unreadable CA file. Nothing may be published until every file loads.
+func TestCertReloader_KeepsPreviousStateOnCAFailure(t *testing.T) {
+	t.Parallel()
+
+	certs := generateTestCerts(t)
+
+	r, err := NewCertReloader(TLSConfig{
+		CertFile: certs.ServerCertFile,
+		KeyFile:  certs.ServerKeyFile,
+		CAFile:   certs.CACertFile,
+	})
+	require.NoError(t, err)
+
+	initial, err := r.GetCertificate(nil)
+	require.NoError(t, err)
+	initialPool := r.ClientCAs()
+
+	next, err := testserver.GenerateTestCerts(t.TempDir())
+	require.NoError(t, err)
+
+	copyFile(t, next.ServerCertFile, certs.ServerCertFile)
+	copyFile(t, next.ServerKeyFile, certs.ServerKeyFile)
+	require.NoError(t, os.Remove(certs.CACertFile))
+
+	require.ErrorContains(t, r.reload(), "reading CA certificate")
+
+	cur, err := r.GetCertificate(nil)
+	require.NoError(t, err)
+	require.Same(t, initial, cur, "a failed CA load must not publish the new keypair")
+	require.Same(t, initialPool, r.ClientCAs())
+
+	copyFile(t, next.CACertFile, certs.CACertFile)
+	require.NoError(t, r.reload())
+
+	cur, err = r.GetCertificate(nil)
+	require.NoError(t, err)
+	require.NotSame(t, initial, cur)
+	require.NotSame(t, initialPool, r.ClientCAs())
+}
+
+// TestCertReloader_ReloadsOnSymlinkTargetEvents configures symlinked files
+// and reports their rotation under the resolved target paths, as kqueue does
+// for a watched symlink.
+func TestCertReloader_ReloadsOnSymlinkTargetEvents(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		certs := generateTestCerts(t)
+		linkDir := t.TempDir()
+
+		certLink := filepath.Join(linkDir, "tls.crt")
+		keyLink := filepath.Join(linkDir, "tls.key")
+		require.NoError(t, os.Symlink(certs.ServerCertFile, certLink))
+		require.NoError(t, os.Symlink(certs.ServerKeyFile, keyLink))
+
+		r, err := NewCertReloader(TLSConfig{CertFile: certLink, KeyFile: keyLink})
+		require.NoError(t, err)
+
+		initial, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+
+		certTarget, err := filepath.EvalSymlinks(certLink)
+		require.NoError(t, err)
+		keyTarget, err := filepath.EvalSymlinks(keyLink)
+		require.NoError(t, err)
+
+		events := make(chan fsnotify.Event, 2)
+		go r.watch(t.Context(), logging.Testing(), events, nil)
+		defer r.Stop()
+
+		next, err := testserver.GenerateTestCerts(t.TempDir())
+		require.NoError(t, err)
+
+		copyFile(t, next.ServerCertFile, certTarget)
+		copyFile(t, next.ServerKeyFile, keyTarget)
+		events <- fsnotify.Event{Name: certTarget, Op: fsnotify.Write}
+		events <- fsnotify.Event{Name: keyTarget, Op: fsnotify.Write}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		cur, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+		require.NotSame(t, initial, cur, "an event on the symlink target must trigger a reload")
+	})
+}
+
+// TestCertReloader_RepeatedFailureAcrossWindowsLogsOnce fails the same way in
+// two separate debounce windows, then differently in a third.
+func TestCertReloader_RepeatedFailureAcrossWindowsLogsOnce(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		certs := generateTestCerts(t)
+
+		r, err := NewCertReloader(TLSConfig{
+			CertFile: certs.ServerCertFile,
+			KeyFile:  certs.ServerKeyFile,
+		})
+		require.NoError(t, err)
+
+		events := make(chan fsnotify.Event, 1)
+		logger := &feedbackLogger{Logger: logging.Testing()}
+
+		go r.watch(t.Context(), logger, events, nil)
+		defer r.Stop()
+
+		backup := filepath.Join(t.TempDir(), "server-cert.pem")
+		copyFile(t, certs.ServerCertFile, backup)
+		require.NoError(t, os.Remove(certs.ServerCertFile))
+
+		for range 2 {
+			events <- fsnotify.Event{Name: certs.ServerCertFile, Op: fsnotify.Remove}
+			time.Sleep(time.Second)
+			synctest.Wait()
+		}
+
+		errs, _ := logger.snapshot()
+		require.Len(t, errs, 1, "an identical failure in a later window must not be logged again: %v", errs)
+
+		copyFile(t, backup, certs.ServerCertFile)
+		require.NoError(t, os.Remove(certs.ServerKeyFile))
+		events <- fsnotify.Event{Name: certs.ServerKeyFile, Op: fsnotify.Remove}
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		errs, _ = logger.snapshot()
+		require.Len(t, errs, 2, "a different failure must be logged: %v", errs)
+	})
+}

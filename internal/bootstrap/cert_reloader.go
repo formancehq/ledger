@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -58,9 +59,9 @@ type CertReloader struct {
 	clientCert atomic.Pointer[tls.Certificate]
 	caPool     atomic.Pointer[x509.CertPool]
 
-	// caPEM is the last bytes loaded from CAFile, used to skip a CertPool
-	// rebuild when the file content hasn't changed.
-	caMu  sync.Mutex
+	// mu serializes reload. caPEM is the last bytes loaded from CAFile, used
+	// to skip a CertPool rebuild when the file content hasn't changed.
+	mu    sync.Mutex
 	caPEM []byte
 
 	startOnce sync.Once
@@ -85,42 +86,53 @@ func NewCertReloader(cfg TLSConfig) (*CertReloader, error) {
 	return r, nil
 }
 
-// reload re-reads all configured files and atomically swaps the cached values.
-// Partial failures (e.g. a stale file written halfway through) are reported
-// but do not replace the previously cached values, so the cluster keeps
-// serving the old (still-valid) cert until rotation completes.
+// reload re-reads all configured files and publishes them only once every one
+// of them loaded, so a failure (e.g. a file written halfway through a
+// rotation) leaves the previous certificate, key and CA pool in use.
 func (r *CertReloader) reload() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var cert *tls.Certificate
+
 	if r.cfg.CertFile != "" && r.cfg.KeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(r.cfg.CertFile, r.cfg.KeyFile)
+		loaded, err := tls.LoadX509KeyPair(r.cfg.CertFile, r.cfg.KeyFile)
 		if err != nil {
 			return fmt.Errorf("loading certificate: %w", err)
 		}
 
-		r.serverCert.Store(&cert)
-		r.clientCert.Store(&cert)
+		cert = &loaded
 	}
 
+	var (
+		pool  *x509.CertPool
+		caPEM []byte
+	)
+
 	if r.cfg.CAFile != "" {
-		caPEM, err := os.ReadFile(r.cfg.CAFile)
+		var err error
+
+		caPEM, err = os.ReadFile(r.cfg.CAFile)
 		if err != nil {
 			return fmt.Errorf("reading CA certificate: %w", err)
 		}
 
-		r.caMu.Lock()
-		unchanged := len(r.caPEM) == len(caPEM) && string(r.caPEM) == string(caPEM)
-
-		if !unchanged {
-			pool := x509.NewCertPool()
+		if !bytes.Equal(r.caPEM, caPEM) {
+			pool = x509.NewCertPool()
 			if !pool.AppendCertsFromPEM(caPEM) {
-				r.caMu.Unlock()
-
 				return fmt.Errorf("failed to parse CA certificate from %s", r.cfg.CAFile)
 			}
-
-			r.caPool.Store(pool)
-			r.caPEM = caPEM
 		}
-		r.caMu.Unlock()
+	}
+
+	if cert != nil {
+		r.serverCert.Store(cert)
+		r.clientCert.Store(cert)
+	}
+
+	if pool != nil {
+		r.caPool.Store(pool)
+		r.caPEM = caPEM
 	}
 
 	return nil
@@ -238,8 +250,7 @@ func (r *CertReloader) run(ctx context.Context, logger logging.Logger) {
 // watch consumes watcher events and the polling tick until ctx or Stop ends
 // it. Nil event channels leave the polling tick as the only trigger.
 //
-// Only events on a configured file, or on the `..data` entry of its directory,
-// schedule a reload, so a file written next to an unreadable certificate (the
+// Only events on a path from reloadTriggers schedule a reload, so a file written next to an unreadable certificate (the
 // process log, for instance) cannot drive a reload loop. A burst of events
 // within certReloaderDebounce triggers one reload.
 func (r *CertReloader) watch(ctx context.Context, logger logging.Logger, events <-chan fsnotify.Event, errs <-chan error) {
@@ -320,7 +331,8 @@ func (rr *reloadReporter) report(err error) {
 }
 
 // reloadTriggers returns the event paths that schedule a reload: each
-// configured file and the `..data` entry Kubernetes swaps in its directory.
+// configured file, the `..data` entry Kubernetes swaps in its directory, and
+// the file's resolved symlink target, which kqueue reports events under.
 func (r *CertReloader) reloadTriggers() map[string]struct{} {
 	out := map[string]struct{}{}
 
@@ -331,6 +343,11 @@ func (r *CertReloader) reloadTriggers() map[string]struct{} {
 
 		out[filepath.Clean(p)] = struct{}{}
 		out[filepath.Join(filepath.Dir(p), "..data")] = struct{}{}
+
+		// An unresolvable path is matched by its configured name only.
+		if target, err := filepath.EvalSymlinks(p); err == nil {
+			out[target] = struct{}{}
+		}
 	}
 
 	return out

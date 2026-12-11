@@ -4794,11 +4794,11 @@ leaf cert and the inbound trust pool without restarting the node. Outbound
 `*tls.Config`); a CA-bundle rotation on the trust side still requires a
 process restart on each client node.
 
-Only events on the configured files, or on the Kubernetes `..data` entry of
-their directory, trigger a reload; other files in the same directory, such as
-a redirected log, are ignored. If the certificate or key fails to load,
-nothing is replaced; if only the CA file fails, the new certificate and key
-are applied and the previous CA trust pool is kept. A failure is logged once
+Only events on the configured files, their resolved symlink targets, or the
+Kubernetes `..data` entry of their directory trigger a reload; other files in
+the same directory, such as a redirected log, are ignored. A reload publishes
+nothing until the certificate, key and CA files all load, so a failure keeps
+the previous certificate, key and CA trust pool in use. A failure is logged once
 until its error changes, then once more at info level when a reload succeeds
 again.
 
