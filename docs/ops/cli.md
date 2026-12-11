@@ -852,7 +852,9 @@ Commands for creating, dropping, listing, and inspecting indexes on ledgers.
 
 #### indexes create
 
-Create an opt-in index on a ledger. Indexes are built in the background and queries will be rejected until the index reaches READY status.
+Create an opt-in index on a ledger or an audit index on the bucket. A new
+bucket has no secondary audit indexes. Indexes build in the background.
+Queries that need the index are rejected until it is ready.
 
 **Aliases:** `c`
 
@@ -864,9 +866,9 @@ ledgerctl indexes create [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `account-asset` |
-| `--target` | | Target type for metadata index: `account` or `transaction` |
+| `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
+| `--type` | | Index type from the table below. Prompts for a type if omitted. |
+| `--target` | | Target type for a metadata index, either `account` or `transaction`. |
 | `--key` | | Metadata key name (for metadata index) |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
 | `--timeout` | `10s` | Request timeout |
@@ -882,7 +884,9 @@ ledgerctl indexes create [flags]
 | `reference` | Transaction reference exact-match index |
 | `timestamp` | Transaction timestamp (effective date) range-scan index |
 | `inserted-at` | Transaction creation date (`inserted_at`) range-scan index |
+| `reverted-at` | Transaction reversion date (`reverted_at`) range-scan index |
 | `account-asset` | Inverted index of accounts by asset; enables the `has asset` filter on account queries |
+| `audit:<field>` | Bucket-wide index for one [audit filter field](../technical/architecture/subsystems/indexer/audit-indexes.md) |
 
 > **Note:** Filtering by transaction ID (`id`) does not require any index — it is always available via a direct range scan.
 
@@ -917,13 +921,17 @@ ledgerctl indexes create --ledger my-ledger --type inserted-at
 # Create account-asset index (enables 'has asset' filter on account queries)
 ledgerctl indexes create --ledger my-ledger --type account-asset
 
+# Enable the timestamp filter for the bucket audit log
+ledgerctl indexes create --type audit:timestamp
+
 # Interactive mode
 ledgerctl indexes create --ledger my-ledger
 ```
 
 #### indexes drop
 
-Drop an opt-in index from a ledger. This stops the index from being updated.
+Drop an opt-in index from a ledger or an audit index from the bucket. This
+stops the index from being updated.
 
 **Aliases:** `d`
 
@@ -935,15 +943,15 @@ ledgerctl indexes drop [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `account-asset` |
-| `--target` | | Target type for metadata index: `account` or `transaction` |
+| `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
+| `--type` | | Same index types as [indexes create](#indexes-create), including `audit:<field>`. Prompts for a type if omitted. |
+| `--target` | | Target type for a metadata index, either `account` or `transaction`. |
 | `--key` | | Metadata key name (for metadata index) |
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
-- Queries using the dropped index will be rejected after the drop
-- Dropping an index that does not exist (never created, or already dropped) succeeds and still records a `DROP_INDEX` log entry; only an unknown ledger returns an error. Run `ledgerctl indexes list` first to check a mistyped index.
+- Queries that require a dropped index are rejected. Unfiltered and sequence-only audit reads remain available after an audit index is dropped.
+- Dropping an absent index succeeds for a supported bucket audit index or an index on an existing ledger. Ledger index drops record a `DROP_INDEX` log entry. Use [indexes list](#indexes-list) to verify the configured indexes.
 - `--target` and `--key` are only valid with `--type metadata`; passing them with any other type is rejected.
 
 **Example:**
@@ -957,11 +965,15 @@ ledgerctl indexes drop --ledger my-ledger --type metadata --target account --key
 
 # Drop reference index
 ledgerctl indexes drop --ledger my-ledger --type reference
+
+# Remove the bucket audit timestamp index
+ledgerctl indexes drop --type audit:timestamp
 ```
 
 #### indexes list
 
-List all configured indexes on a ledger with their build status.
+List configured indexes and their local build status. Choose exactly one
+scope with `--ledger <name>` or `--bucket`.
 
 **Aliases:** `ls`
 
@@ -973,9 +985,11 @@ ledgerctl indexes list [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--creation-key-prefix` | | Select current indexes supported by a successful singleton audit creation with this key prefix and matching creation date |
-| `--initial-creation-key-prefix` | | Include current indexes verified from a complete initial ledger-create batch under this prefix; requires the `idempotency_key` audit index |
+| `--ledger` | | List indexes for the named ledger. |
+| `--bucket` | `false` | List bucket-scoped indexes, including configured audit indexes. |
+| `--creation-key-prefix` | | With `--ledger`, select indexes backed by a successful singleton creation with this key prefix and matching creation date. Requires `audit:idempotency_key`. |
+| `--json` | `false` | Output as JSON. |
+| `--yaml` | `false` | Output as YAML. |
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
@@ -989,8 +1003,11 @@ Large histories can exceed the command timeout; no partial result is accepted.
 **Example:**
 
 ```bash
-# List all indexes
+# List indexes for one ledger
 ledgerctl indexes list --ledger my-ledger
+
+# List bucket indexes and their build status
+ledgerctl indexes list --bucket
 ```
 
 **Sample output:**
