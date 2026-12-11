@@ -3735,7 +3735,9 @@ paths:
           $ref: '#/components/responses/InternalServerError'
     post:
       summary: Create a bucket audit index
-      description: Requires ledger:WriteIndexes. The field is backfilled on each replica after creation.
+      description: |
+        Requires `ledger:WriteIndexes`. The field is backfilled on each replica
+        after creation. A non-empty `controllerId` returns a validation error.
       operationId: v3CreateBucketIndex
       x-speakeasy-name-override: CreateBucketIndex
       tags: [Indexes]
@@ -4013,7 +4015,8 @@ paths:
       summary: List indexes for a ledger
       description: |
         Streams the indexes registered on a specific ledger. Requires
-        `ledger:ReadIndexes` scope.
+        `ledger:ReadIndexes` scope. The returned Index includes `controllerId`
+        for controller-created indexes; an empty value denotes an ownerless index.
       operationId: v3ListLedgerIndexes
       x-speakeasy-name-override: ListLedgerIndexes
       tags:
@@ -4074,7 +4077,9 @@ paths:
         the original result. The indexbuilder processes the accepted creation.
         The request body carries the target `IndexID` in
         canonical form (see `DELETE /v3/{ledgerName}/indexes/{canonicalId}`
-        for the format). Requires `ledger:WriteIndexes` scope.
+        for the format). Optional `controllerId` is stored as an opaque owner
+        identity; omission creates an ownerless index. Requires
+        `ledger:WriteIndexes` scope.
       operationId: v3CreateIndex
       x-speakeasy-name-override: CreateIndex
       tags:
@@ -4106,6 +4111,9 @@ paths:
                       `account_builtin:<ACCT_BUILTIN_INDEX_*>`
                       `metadata:<TARGET_TYPE_*>:<key>`
                   example: metadata:TARGET_TYPE_ACCOUNT:color
+                controllerId:
+                  type: string
+                  description: Opaque controller identity, empty for an ownerless index.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4153,7 +4161,7 @@ paths:
     get:
       summary: Get a single index registry entry
       description: |
-        Returns the `Index` registry entry (id, ledger, createdAt,
+        Returns the `Index` registry entry (id, ledger, createdAt, controllerId,
         forwardEncodingVersion) for a single index, serialized in
         protobuf-JSON camelCase. Requires `ledger:ReadIndexes` scope.
       operationId: v3GetIndex
@@ -5058,6 +5066,9 @@ components:
       additionalProperties: false
       description: Omit ledger for a bucket audit index and supply it for a ledger index.
       properties:
+        controllerId:
+          description: Optional controller identity for ledger indexes. A non-empty value is rejected for bucket audit indexes.
+          type: string
         id:
           $ref: '#/components/schemas/AtomicApplyIndexID'
         ledger:

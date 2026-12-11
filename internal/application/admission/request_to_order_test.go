@@ -8,11 +8,34 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
+
+func TestRequestToOrder_RejectsControllerIDForBucketIndex(t *testing.T) {
+	t.Parallel()
+
+	a := &Admission{}
+	req := &servicepb.Request{Type: &servicepb.Request_CreateIndex{
+		CreateIndex: &servicepb.CreateIndexRequest{
+			Id:           indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_TIMESTAMP),
+			ControllerId: "controller-uid",
+		},
+	}}
+
+	order, err := a.requestToOrder(t.Context(), req, nil, nil)
+	var validation domain.Describable
+	require.ErrorAs(t, err, &validation)
+	require.Nil(t, order)
+	require.Equal(t, domain.KindValidation, validation.Kind())
+	require.Equal(t, domain.ErrReasonValidation, validation.Reason())
+	message, _, _ := domain.PublicErrorDetails(validation)
+	require.Equal(t, "controller_id is only supported for ledger indexes", message)
+}
 
 // TestRequestToOrder_WrapsEveryRequestVariant pins the contract that every
 // servicepb.Request variant gets converted to an Order with the matching
@@ -255,14 +278,15 @@ func TestRequestToOrder_WrapsEveryRequestVariant(t *testing.T) {
 					// Must be a builder-supported IndexID: validateOrderCreateIndex
 					// (run by requestToOrder→validateOrder) rejects unsupported
 					// kinds like the ACCT_BUILTIN UNSPECIFIED sentinel.
-					Id: &commonpb.IndexID{Kind: &commonpb.IndexID_AccountBuiltin{AccountBuiltin: commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET}},
+					Id:           &commonpb.IndexID{Kind: &commonpb.IndexID_AccountBuiltin{AccountBuiltin: commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET}},
+					ControllerId: "controller-uid",
 				},
 			}},
 			expect: expect{
 				kind:   wrapLedger,
 				ledger: ledger,
 				payloadAssert: func(t *testing.T, o *raftcmdpb.Order) {
-					require.NotNil(t, mustLedgerScoped(t, o).GetApply().GetCreateIndex())
+					require.Equal(t, "controller-uid", mustLedgerScoped(t, o).GetApply().GetCreateIndex().GetControllerId())
 				},
 			},
 		},

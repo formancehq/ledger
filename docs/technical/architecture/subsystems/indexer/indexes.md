@@ -276,7 +276,7 @@ These are **monitoring signals**, not persisted state and not visible through an
 
 Because the index registry and the per-replica version state are projections (only the originating audit logs — `CreateIndex`, `SetMetadataFieldType`, `RemovedMetadataFieldType`, `DropIndex`, `DeleteLedger` — are hash-bound), the checker re-derives the expected set of indexes from the audit chain and compares it to the stored `SubAttrIndex` registry.
 
-- `compareIndexes` (`internal/application/check/checker.go:667+`) verifies **presence + identity** (the `IndexID` matches).
+- `compareIndexes` verifies **presence + identity**, including `IndexID` and the audited `controller_id`.
 - Build progress is **not part of the comparison** — it is not registry state. Queries gate on the per-replica `IndexVersionState.CurrentVersion` (see [No Cluster-Wide `IndexReady`](indexer.md#no-cluster-wide-indexready) in the indexer page).
 - Mismatches emit `CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH`.
 
@@ -290,7 +290,7 @@ The reverse map (`0x03`) is maintained in the per-replica readstore. Field remov
 
 | Concern | Where it lives | Persisted? | Hash-bound? |
 |---------|---------------|------------|-------------|
-| Index definition (presence + `IndexID`) | `commonpb.Index` in `SubAttrIndex` | Yes | No — projection of `CreateIndex` / `DropIndex` / `RemovedMetadataFieldType` / `DeleteLedger` logs (re-verified by `compareIndexes` — presence + identity only). |
+| Index definition (presence + `IndexID` + `controller_id`) | `commonpb.Index` in `SubAttrIndex` | Yes | No — projection of `CreateIndex` / `DropIndex` / `RemovedMetadataFieldType` / `DeleteLedger` logs (re-verified by `compareIndexes`). |
 | Cluster-wide rewrite version | `Index.forward_encoding_version` | Yes (with the definition) | No — **not** re-verified by the checker. The version is informational at the registry level; the per-replica `IndexVersionState.CurrentVersion` is what queries gate on, and is also not checked across replicas (legitimately per-local). |
 | Per-replica rewrite state | `IndexVersionState` in `SubInternalIndexVersion` | Yes | No — purely local; not compared across replicas. |
 | Reverse-map row presence | `0x03` keyspace in the peer read store | Yes (peer store) | No — projection of the metadata logs. Neither row presence nor values are verified by the main-store checker. |

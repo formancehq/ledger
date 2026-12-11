@@ -120,8 +120,10 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			actions.SetMetadataFieldTypeAction(ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, key, commonpb.MetadataType_METADATA_TYPE_STRING)))
 		Expect(err).To(Succeed())
 		// The attribution proof requires a singleton creation batch.
+		create := actions.CreateAccountMetadataIndexAction(ledgerName, key)
+		create.GetCreateIndex().ControllerId = "restore-cr"
 		_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest(creationPrefix+key,
-			actions.CreateAccountMetadataIndexAction(ledgerName, key)))
+			create))
 		Expect(err).To(Succeed())
 	}
 
@@ -351,6 +353,8 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(sourceRows[removedKey]).To(BeNil(), "the cascade must have deleted the checkpoint row")
 			Expect(sourceRows[deltaKey]).ToNot(BeNil())
 			Expect(sourceRows[deltaKey].GetForwardEncodingVersion()).To(Equal(uint32(1)))
+			Expect(sourceRows[ownedCheckpointKey].GetControllerId()).To(Equal("restore-cr"))
+			Expect(sourceRows[ownedDeltaKey].GetControllerId()).To(Equal("restore-cr"))
 		})
 	})
 
@@ -461,6 +465,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 				Expect(restored.GetLedger()).To(Equal(source.GetLedger()), "%q: ledger", key)
 				Expect(restored.GetForwardEncodingVersion()).To(Equal(source.GetForwardEncodingVersion()), "%q: forward_encoding_version", key)
 				Expect(restored.GetCreatedAt().GetData()).To(Equal(source.GetCreatedAt().GetData()), "%q: created_at", key)
+				Expect(restored.GetControllerId()).To(Equal(source.GetControllerId()), "%q: controller_id", key)
 			}
 
 			expectSameRow(retypedKey)

@@ -675,7 +675,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 									LedgerName: ledgerName,
 									Canonical:  indexes.Canonical(id),
 								}
-								expectedIndexes[key] = &commonpb.Index{Id: id, Ledger: ledgerName}
+								expectedIndexes[key] = &commonpb.Index{Id: id, Ledger: ledgerName, ControllerId: d.CreateIndex.GetControllerId()}
 							}
 						case *commonpb.LedgerLogPayload_DropIndex:
 							if id := d.DropIndex.GetId(); id != nil {
@@ -1153,6 +1153,14 @@ func (c *Checker) compareIndexes(
 					0, key.LedgerName, "", "",
 				))
 			}
+		}
+
+		if stored.GetControllerId() != exp.GetControllerId() {
+			callback(errorEvent(
+				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
+				fmt.Sprintf("Index entry for ledger %q id %q: stored ControllerId diverges from audit-derived", key.LedgerName, key.Canonical),
+				0, key.LedgerName, "", "",
+			))
 		}
 	}
 

@@ -2095,6 +2095,24 @@ func TestCompareIndexes_Identical(t *testing.T) {
 	require.Empty(t, events, "compareIndexes must stay silent on matching sets")
 }
 
+func TestCompareIndexes_ControllerDrift(t *testing.T) {
+	t.Parallel()
+	id := indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE)
+	key := domain.IndexKey{LedgerName: "L1", Canonical: indexes.Canonical(id)}
+	checker, store := indexCheckerFor(t, map[domain.IndexKey]*commonpb.Index{
+		key: {Id: id, Ledger: "L1", ControllerId: "forged"},
+	})
+	reader, err := store.NewReadHandle()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	var events []*servicepb.CheckStoreEvent
+	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{
+		key: {Id: id, Ledger: "L1", ControllerId: "actual"},
+	}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	require.Len(t, events, 1)
+	require.Contains(t, events[0].GetError().GetMessage(), "ControllerId diverges")
+}
+
 // TestCompareIndexes_ExtraInStored covers the tampering shape: a registry
 // entry that has no matching CreateIndex in the audit chain. The checker
 // must flag it so the audit-derived projection can be rebuilt.

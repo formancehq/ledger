@@ -190,11 +190,13 @@ func (x *Index) MarshalJSON() ([]byte, error) {
 		CreatedAt              any    `json:"createdAt,omitempty,omitzero"`
 		Ledger                 string `json:"ledger"`
 		ForwardEncodingVersion uint32 `json:"forwardEncodingVersion"`
+		ControllerId           string `json:"controllerId"`
 	}{
 		Id:                     x.Id,
 		CreatedAt:              x.CreatedAt,
 		Ledger:                 x.Ledger,
 		ForwardEncodingVersion: x.ForwardEncodingVersion,
+		ControllerId:           x.ControllerId,
 	})
 }
 
@@ -1031,9 +1033,10 @@ func (x *DatabricksOAuthM2M) MarshalJSON() ([]byte, error) {
 
 func (x *CreatedIndexLog) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
-		Id                any  `json:"id,omitempty,omitzero"`
-		BoundType         any  `json:"boundType"`
-		BoundTypeDeclared bool `json:"boundTypeDeclared"`
+		Id                any    `json:"id,omitempty,omitzero"`
+		BoundType         any    `json:"boundType"`
+		BoundTypeDeclared bool   `json:"boundTypeDeclared"`
+		ControllerId      string `json:"controllerId"`
 	}{
 		Id: x.Id,
 		BoundType: func() any {
@@ -1065,6 +1068,7 @@ func (x *CreatedIndexLog) MarshalJSON() ([]byte, error) {
 			}
 		}(),
 		BoundTypeDeclared: x.BoundTypeDeclared,
+		ControllerId:      x.ControllerId,
 	})
 }
 

@@ -24,6 +24,18 @@ coordinated activation. Existing order variants retain their apply semantics.
 The new variants and their effects are part of the persisted baseline from
 RC.7 onward.
 
+
+
+RC.7 also adds `controller_id` to committed `CreateIndex` orders and their audited
+creation logs. An older voter would discard that field and persist a different
+Index row, so mixed RC.6/RC.7 application is forbidden. The operator requires
+a stopped RC.6-to-RC.7 upgrade before these orders can be admitted. This
+boundary does not need a capability ID because no old voter remains when the
+new order semantics are enabled; existing ownerless orders and rows keep their
+empty controller identity on replay. The field adds one request-sized string
+to the command, log and registry row without new apply-time reads or preload
+coverage.
+
 ## Local membership recovery
 
 The force-removal recovery intent is a dedicated local Pebble key in the

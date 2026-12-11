@@ -342,7 +342,7 @@ neither `--page-size` nor `--cursor` is set:
 |---|---|---|
 | Interactive page walk | `accounts list`, `transactions list` | Prompt between pages on terminal stdin. On non-terminal stdin, print the first page and cursor hints, then stop. Use `--all` to fetch every page in scripts. |
 | Drain-by-default | `ledgers list`, `numscripts list`, `queries list`, `signing keys list` | Follow the trailer chain to the end and print every page in one shot. Set `--page-size` or `--cursor` to request a single page and print its cursor hints. |
-| Single-page-only | `audit list`, `logs list` | Always print one page and its page hints, even with no flags set. Resume with `--cursor <token>`. These resources commonly hold tens of thousands of rows; defaulting to a single page avoids accidentally streaming the whole history. |
+| Single-page-only | `audit list`, `logs list` | Always print one page and its page hints. Resume with `--cursor <token>`. These resources commonly hold tens of thousands of rows, so the default avoids accidentally streaming the whole history. |
 
 All groups expose `--page-size` and `--cursor`; the flagless behavior differs.
 
@@ -468,6 +468,7 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 | `--metadata` | | Metadata key=value pairs |
 | `--schema` | | Metadata schema in `target:key:type` format (repeatable; keys may contain colons) |
 | `--index` | | Initial index, builtin name or `metadata:target:key` with target `account` or `transaction` (repeatable) |
+| `--index-controller-id` | | Controller identity stored on each initial index; empty for manually created indexes |
 | `--idempotency-key` | | Idempotency key for the whole creation batch, including its indexes |
 | `--mode` | `normal` | Ledger mode: `normal` or `mirror` |
 | `--mirror-source-type` | `http` | Mirror source type: `http` or `postgres` |
@@ -871,6 +872,7 @@ ledgerctl indexes create [flags]
 | `--target` | | Target type for a metadata index, either `account` or `transaction`. |
 | `--key` | | Metadata key name (for metadata index) |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
+| `--controller-id` | | Controller identity stored on a new ledger index. Omit for manual creation and for bucket audit indexes. |
 | `--timeout` | `10s` | Request timeout |
 
 **Index types:**
@@ -987,7 +989,7 @@ ledgerctl indexes list [flags]
 |------|---------|-------------|
 | `--ledger` | | List indexes for the named ledger. |
 | `--bucket` | `false` | List bucket-scoped indexes, including configured audit indexes. |
-| `--creation-key-prefix` | | With `--ledger`, select indexes backed by a successful singleton creation with this key prefix and matching creation date. Requires `audit:idempotency_key`. |
+| `--controller-id` | | With `--ledger`, select indexes with this stored controller identity. |
 | `--json` | `false` | Output as JSON. |
 | `--yaml` | `false` | Output as YAML. |
 | `--timeout` | `10s` | Request timeout |
@@ -996,9 +998,8 @@ ledgerctl indexes list [flags]
 - Shows all active indexes with their build status (BUILDING or READY)
 - If no indexes are configured, shows a hint to create one
 
-The creation-key filter reads audit history across pages and fails on read errors.
-It is attribution evidence, not an authorization check or an atomic deletion guard.
-Large histories can exceed the command timeout; no partial result is accepted.
+The ledger-only controller identity filter reads current registry rows
+without querying audit secondary indexes.
 
 **Example:**
 
@@ -2534,7 +2535,6 @@ ledgerctl audit list [flags]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--expand` | `false` | Expand orders within each audit entry |
-
 Each entry's header line ends with its batch signing key (`signature=<keyId>`)
 or `unsigned`. With `--expand`, that marker moves to a line above the orders,
 together with the batch `idempotency=<key>` when one is set.
