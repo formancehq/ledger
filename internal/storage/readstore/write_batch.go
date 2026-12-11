@@ -17,7 +17,9 @@ type WriteBatch struct {
 	// eventZones records which append-only event keyspaces this batch actually
 	// wrote. The indexbuilder snapshots it immediately before Flush and advances
 	// its in-memory GC write epochs only after the commit succeeds.
-	eventZones EventZoneMask
+	eventZones          EventZoneMask
+	assetCellEvents     map[string]map[string][]accountAssetBatchEvent
+	deletedAssetLedgers map[string]bool
 
 	// rmapOverlay is a read-your-writes view of the reverse-map mutations made in
 	// the current (uncommitted) batch: reverseKey -> encoded value last written
@@ -53,6 +55,7 @@ const (
 	eventZoneMetadataIndex EventZoneMask = 1 << iota
 	eventZoneEntityExists
 	eventZoneAccountByAsset
+	eventZoneAssetByAccount
 )
 
 // Has reports whether the batch appended an event in zone.
@@ -64,6 +67,8 @@ func (m EventZoneMask) Has(zone byte) bool {
 		return m&eventZoneEntityExists != 0
 	case PrefixAccountByAsset:
 		return m&eventZoneAccountByAsset != 0
+	case PrefixAssetByAccount:
+		return m&eventZoneAssetByAccount != 0
 	default:
 		return false
 	}
@@ -96,6 +101,8 @@ func (wb *WriteBatch) Init(batch *dal.WriteSession) {
 	wb.rmapDeletedRanges = nil
 	wb.eventSeq = 0
 	wb.eventZones = 0
+	wb.assetCellEvents = make(map[string]map[string][]accountAssetBatchEvent)
+	wb.deletedAssetLedgers = make(map[string]bool)
 }
 
 // WriteLedgerHistoryState persists the indexbuilder-owned ledger history byte
@@ -154,6 +161,8 @@ func (wb *WriteBatch) Reset() {
 	wb.rmapDeletedRanges = nil
 	wb.eventSeq = 0
 	wb.eventZones = 0
+	wb.assetCellEvents = nil
+	wb.deletedAssetLedgers = nil
 }
 
 // put sets a key-value pair in the batch.
@@ -228,8 +237,18 @@ func (wb *WriteBatch) DeleteLedgerIndexes(ledgerName string) error {
 
 		wb.count++
 	}
+	wb.ClearAccountAssetMembership(ledgerName)
 
 	return nil
+}
+
+// ClearAccountAssetMembership masks committed and buffered membership after
+// both account-asset ranges are tombstoned in this batch.
+func (wb *WriteBatch) ClearAccountAssetMembership(ledgerName string) {
+	// A same-batch recreation must not inherit membership from the deleted
+	// incarnation through the uncommitted reverse-event overlay.
+	delete(wb.assetCellEvents, ledgerName)
+	wb.deletedAssetLedgers[ledgerName] = true
 }
 
 // Flush commits the batch and resets state.
@@ -243,6 +262,8 @@ func (wb *WriteBatch) Flush() error {
 	wb.count = 0
 	wb.rmapOverlay = nil
 	wb.eventZones = 0
+	wb.assetCellEvents = nil
+	wb.deletedAssetLedgers = nil
 	wb.rmapDeletedRanges = nil
 
 	return err
@@ -288,7 +309,12 @@ func (wb *WriteBatch) WriteAccountByAssetIndex(kb *dal.KeyBuilder, ledgerName, a
 	if err := wb.put(key, nil); err != nil {
 		return err
 	}
+	if err := wb.put(AssetByAccountEventKey(kb, ledgerName, account, assetBase, precision, color, seq, op), nil); err != nil {
+		return err
+	}
 	wb.eventZones |= eventZoneAccountByAsset
+	wb.eventZones |= eventZoneAssetByAccount
+	wb.recordAssetCellEvent(ledgerName, account, assetBase, precision, color, seq, op)
 
 	return nil
 }

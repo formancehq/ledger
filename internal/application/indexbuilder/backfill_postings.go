@@ -158,8 +158,8 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 				continue
 			}
 
-			// Skip non-transaction logs (config mutations, metadata-only, etc.)
-			if parsed.LogType == 0 {
+			// Metadata-only logs can still carry a terminal account purge.
+			if parsed.LogType == 0 && len(parsed.PurgedAccounts) == 0 {
 				continue
 			}
 
@@ -182,6 +182,11 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 
 					return err
 				}
+			}
+			if err := b.indexPurgedAccounts(cfg, parsed.Ledger, parsed.PurgedAccounts); err != nil {
+				_ = batch.Cancel()
+
+				return err
 			}
 		}
 

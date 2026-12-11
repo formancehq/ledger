@@ -11,6 +11,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -35,7 +36,7 @@ func TestAuditReplayRevertUsesReversePostingOrder(t *testing.T) {
 				newPosting("A", "B", "USD", 10),
 			}
 			initial := makeProposal(1, createLedgerOrder(ledger), createTransactionOrder(ledger, false, postings...))
-			result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, initial))
+			result, err := machine.ApplyEntries(t.Context(), store, makeEntryWithAccountObservations(t, machine, 1, initial))
 			require.NoError(t, err)
 			require.NoError(t, result.Results[0].Error)
 			created := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
@@ -43,7 +44,7 @@ func TestAuditReplayRevertUsesReversePostingOrder(t *testing.T) {
 			revert.GetLedgerScoped().GetApply().GetRevertTransaction().Force = true
 			proposal := makeProposal(2, revert)
 			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{initial.GetBatch().GetOrders()[1]})...)
-			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
+			result, err = machine.ApplyEntries(t.Context(), store, makeEntryWithAccountObservations(t, machine, 2, proposal))
 			require.NoError(t, err)
 			require.NoError(t, result.Results[0].Error)
 
@@ -217,6 +218,10 @@ func TestAuditReplayerCompilesScriptsItself(t *testing.T) {
 	})})
 	require.NoError(t, err, "an inline script without compiled code must be compiled by the replay")
 	requirePosting(t, logs, 100)
+	incarnation, err := replayer.machine.Registry.Attrs.AccountIncarnation.Get(replayer.store, (domain.AccountKey{LedgerName: ledger, Account: "users:alice"}).Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, incarnation, "audit replay must open the account lifetime before the next proposal reads its volume")
+	require.Positive(t, incarnation.GetBirthSequence())
 
 	_, err = replayer.Replay(at, []*raftcmdpb.Order{ledgerOrder(func(o *raftcmdpb.LedgerScopedOrder) {
 		o.Payload = &raftcmdpb.LedgerScopedOrder_SaveNumscript{SaveNumscript: &raftcmdpb.SaveNumscriptOrder{

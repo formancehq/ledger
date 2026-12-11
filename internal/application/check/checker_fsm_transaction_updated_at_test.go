@@ -38,7 +38,25 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 	var plans []*raftcmdpb.AttributeCoverage
 	declare := func(code byte, key []byte, raw []byte) {
 		id, tag := attributes.MakeKey(key)
-		plan := &raftcmdpb.AttributeCoverage{Id: &raftcmdpb.AttributeID{Id: id[:], Tag: tag}, AttrCode: uint32(code)}
+		plan := &raftcmdpb.AttributeCoverage{Id: &raftcmdpb.AttributeID{Id: id[:], Tag: tag}, AttrCode: uint32(code), CanonicalKey: key}
+		if code == dal.SubAttrVolume || code == dal.SubAttrMetadata {
+			var account domain.AccountKey
+			if code == dal.SubAttrVolume {
+				var volume domain.VolumeKey
+				require.NoError(t, volume.Unmarshal(key))
+				account = volume.AccountKey
+			} else {
+				var metadata domain.MetadataKey
+				require.NoError(t, metadata.Unmarshal(key))
+				account = metadata.AccountKey
+			}
+			incarnation, getErr := attrs.AccountIncarnation.Get(handle, account.Bytes())
+			require.NoError(t, getErr)
+			if incarnation != nil {
+				plan.IncarnationPresent = true
+				plan.BirthSequence = incarnation.GetBirthSequence()
+			}
+		}
 		if raw != nil {
 			plan.Value = &raftcmdpb.AttributeValue{RawValue: raw}
 		}
@@ -62,14 +80,14 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 	require.NoError(t, err)
 	declare(dal.SubAttrBoundary, ledgerKey, marshal(boundary, boundary != nil))
 	for _, account := range []string{"world", "alice"} {
+		incarnationKey := (domain.AccountKey{LedgerName: "ledger", Account: account}).Bytes()
+		incarnation, err := attrs.AccountIncarnation.Get(handle, incarnationKey)
+		require.NoError(t, err)
+		declare(dal.SubAttrAccountIncarnation, incarnationKey, marshal(incarnation, incarnation != nil))
 		key := domain.NewVolumeKey("ledger", account, "USD", "").Bytes()
 		volume, err := attrs.Volume.Get(handle, key)
 		require.NoError(t, err)
 		declare(dal.SubAttrVolume, key, marshal(volume, volume != nil))
-		accountKey := domain.AccountKey{LedgerName: "ledger", Account: account}.Bytes()
-		incarnation, err := attrs.AccountIncarnation.Get(handle, accountKey)
-		require.NoError(t, err)
-		declare(dal.SubAttrAccountIncarnation, accountKey, marshal(incarnation, incarnation != nil))
 	}
 	for _, id := range txIDs {
 		key := domain.TransactionKey{LedgerName: "ledger", ID: id}.Bytes()

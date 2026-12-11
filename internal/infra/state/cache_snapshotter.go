@@ -385,6 +385,13 @@ func (s *CacheSnapshotter) MirrorPreload(batch *dal.WriteSession, gen0Byte, gen1
 	return slot.MirrorPreload(batch, gen0Byte, gen1Byte, attrID, value.GetRawValue())
 }
 
+// MirrorPreloadWithID seeds an incarnation-scoped cache slot. The caller has
+// already validated the plan's canonical coverage ID and birth observation;
+// only this cache identity is used for the in-memory and 0xFF mirrors.
+func (s *CacheSnapshotter) MirrorPreloadWithID(batch *dal.WriteSession, gen0Byte, gen1Byte byte, identity attributes.IDWithTag, attrCode byte, value *raftcmdpb.AttributeValue) error {
+	return s.MirrorPreload(batch, gen0Byte, gen1Byte, &raftcmdpb.AttributeID{Id: identity.ID.Bytes(), Tag: identity.Tag}, attrCode, value)
+}
+
 func (s *CacheSnapshotter) ValidatePreload(attrID *raftcmdpb.AttributeID, attrCode byte, value *raftcmdpb.AttributeValue) error {
 	slot, ok := s.slotByAttrCode[attrCode]
 	if !ok {
@@ -392,6 +399,12 @@ func (s *CacheSnapshotter) ValidatePreload(attrID *raftcmdpb.AttributeID, attrCo
 	}
 
 	return slot.ValidatePreload(attrID, value.GetRawValue())
+}
+
+// ValidatePreloadWithID checks the cache slot the apply path will actually
+// populate, rather than the canonical coverage slot used by the scope gate.
+func (s *CacheSnapshotter) ValidatePreloadWithID(identity attributes.IDWithTag, attrCode byte, value *raftcmdpb.AttributeValue) error {
+	return s.ValidatePreload(&raftcmdpb.AttributeID{Id: identity.ID.Bytes(), Tag: identity.Tag}, attrCode, value)
 }
 
 // persistLeanProtoEntries writes all entries from a KV store to 0xFF in lean format.

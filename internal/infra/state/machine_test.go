@@ -239,9 +239,28 @@ func makeProposal(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
 		Date:           &commonpb.Timestamp{Data: 1700000000 + id},
 		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{
-			Attributes: append(buildVolumePreloads(orders), buildOrderDeclarations(orders)...),
+			Attributes: uniqueTestPlans(append(buildVolumePreloads(orders), buildOrderDeclarations(orders)...)),
 		},
 	}
+}
+
+func uniqueTestPlans(plans []*raftcmdpb.AttributeCoverage) []*raftcmdpb.AttributeCoverage {
+	type planKey struct {
+		kind uint32
+		id   string
+	}
+	seen := make(map[planKey]struct{}, len(plans))
+	out := plans[:0]
+	for _, plan := range plans {
+		key := planKey{kind: plan.GetAttrCode(), id: string(plan.GetId().GetId())}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, plan)
+	}
+
+	return out
 }
 
 // sealProposal stamps every order's CoverageBits to flag every
@@ -289,6 +308,20 @@ func declareTestPlan(id attributes.U128, attrCode byte) *raftcmdpb.AttributeCove
 	return &raftcmdpb.AttributeCoverage{
 		Id:       &raftcmdpb.AttributeID{Id: id[:]},
 		AttrCode: uint32(attrCode),
+	}
+}
+
+// declareAccountTestPlan declares a canonical account attribute and its
+// incarnation observation. Callers append both plans to the execution plan.
+func declareAccountTestPlan(key domain.AccountKey, canonical []byte, attrCode byte, birth uint64) (*raftcmdpb.AttributeCoverage, *raftcmdpb.AttributeCoverage) {
+	id, tag := attributes.MakeKey(canonical)
+	accountID, accountTag := attributes.MakeKey(key.Bytes())
+
+	return &raftcmdpb.AttributeCoverage{
+		Id: &raftcmdpb.AttributeID{Id: id.Bytes(), Tag: tag}, AttrCode: uint32(attrCode),
+		CanonicalKey: canonical, BirthSequence: birth, IncarnationPresent: birth != 0,
+	}, &raftcmdpb.AttributeCoverage{
+		Id: &raftcmdpb.AttributeID{Id: accountID.Bytes(), Tag: accountTag}, AttrCode: uint32(dal.SubAttrAccountIncarnation),
 	}
 }
 
@@ -412,24 +445,16 @@ func buildOrderDeclarations(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCov
 		declared = append(declared, declareTestPlan(txID, dal.SubAttrTransaction))
 	}
 
-	incarnations := make(map[domain.AccountKey]struct{})
 	for k := range accMeta {
-		account := domain.AccountKey{LedgerName: k.ledgerName, Account: k.account}
-		mkID, _ := attributes.MakeKey(domain.MetadataKey{AccountKey: account, Key: k.key}.Bytes())
-		declared = append(declared, declareTestPlan(mkID, dal.SubAttrMetadata))
-		incarnations[account] = struct{}{}
-	}
-	for account := range incarnations {
-		declared = append(declared, declareTestIncarnationPlan(account.LedgerName, account.Account))
+		mk := domain.MetadataKey{
+			AccountKey: domain.AccountKey{LedgerName: k.ledgerName, Account: k.account},
+			Key:        k.key,
+		}
+		metadata, incarnation := declareAccountTestPlan(mk.AccountKey, mk.Bytes(), dal.SubAttrMetadata, 0)
+		declared = append(declared, metadata, incarnation)
 	}
 
 	return declared
-}
-
-func declareTestIncarnationPlan(ledger, account string) *raftcmdpb.AttributeCoverage {
-	id, _ := attributes.MakeKey(domain.AccountKey{LedgerName: ledger, Account: account}.Bytes())
-
-	return declareTestPlan(id, dal.SubAttrAccountIncarnation)
 }
 
 // buildVolumePreloads declares posting volumes and incarnations. Existing
@@ -443,7 +468,6 @@ func buildVolumePreloads(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCovera
 		asset   string
 	}
 	seen := make(map[volumeKey]struct{})
-	incarnations := make(map[domain.AccountKey]struct{})
 	var plans []*raftcmdpb.AttributeCoverage
 
 	for _, order := range orders {
@@ -479,15 +503,10 @@ func buildVolumePreloads(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCovera
 					AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
 					Asset:      p.GetAsset(),
 				}
-				incarnations[canonicalKey.AccountKey] = struct{}{}
-				id, _ := attributes.MakeKey(canonicalKey.Bytes())
-				plans = append(plans, declareTestPlan(id, dal.SubAttrVolume))
+				volume, incarnation := declareAccountTestPlan(canonicalKey.AccountKey, canonicalKey.Bytes(), dal.SubAttrVolume, 0)
+				plans = append(plans, volume, incarnation)
 			}
 		}
-	}
-
-	for account := range incarnations {
-		plans = append(plans, declareTestIncarnationPlan(account.LedgerName, account.Account))
 	}
 
 	return plans
@@ -515,6 +534,28 @@ func makeEntry(t *testing.T, index uint64, proposal *raftcmdpb.Proposal) *raftpb
 		Type:  new(raftpb.EntryNormal),
 		Data:  entryData,
 	}
+}
+
+// makeEntryWithAccountObservations models admission's incarnation read for
+// proposals constructed after earlier entries have applied in the test.
+func makeEntryWithAccountObservations(t *testing.T, machine *Machine, index uint64, proposal *raftcmdpb.Proposal) *raftpb.Entry {
+	t.Helper()
+	for _, plan := range proposal.GetExecutionPlan().GetAttributes() {
+		kind := byte(plan.GetAttrCode())
+		if kind != dal.SubAttrVolume && kind != dal.SubAttrMetadata {
+			continue
+		}
+		account, err := canonicalAccountKey(uint32(kind), plan.GetCanonicalKey())
+		require.NoError(t, err)
+		id, tag := attributes.MakeKey(account.Bytes())
+		if row, ok := machine.Registry.Cache.AccountIncarnations.Get(id); ok && !row.Deleted {
+			require.Equal(t, tag, row.Tag)
+			plan.IncarnationPresent = true
+			plan.BirthSequence = row.Data.GetBirthSequence()
+		}
+	}
+
+	return makeEntry(t, index, proposal)
 }
 
 func createLedgerOrder(name string) *raftcmdpb.Order {
@@ -663,7 +704,7 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 	// Entry 1: create the ledger
 	// ---------------------------------------------------------------
 	result, err := machine.ApplyEntries(ctx, dataStore,
-		makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))),
+		makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))),
 	)
 	require.NoError(t, err)
 	require.Len(t, result.Results, 1)
@@ -674,7 +715,7 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 	// All transactions use force=true (bypasses balance checks).
 	// ---------------------------------------------------------------
 	result, err = machine.ApplyEntries(ctx, dataStore,
-		makeEntry(t, 2, makeProposal(2,
+		makeEntryWithAccountObservations(t, machine, 2, makeProposal(2,
 			createTransactionOrder(ledgerName, true,
 				newPosting("world", "customer:carol", "EUR", 1000),
 			),
@@ -699,7 +740,7 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 	// a non-existent transaction causes the entire proposal to fail.
 	// ---------------------------------------------------------------
 	result, err = machine.ApplyEntries(ctx, dataStore,
-		makeEntry(t, 3, makeProposal(3,
+		makeEntryWithAccountObservations(t, machine, 3, makeProposal(3,
 			createTransactionOrder(ledgerName, true,
 				newPosting("customer:dave", "merchant:bob", "EUR", 300),
 			),
@@ -719,7 +760,7 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 	// Entry 4 - Batch 3 (SUCCESS): Dave makes valid purchases
 	// ---------------------------------------------------------------
 	result, err = machine.ApplyEntries(ctx, dataStore,
-		makeEntry(t, 4, makeProposal(4,
+		makeEntryWithAccountObservations(t, machine, 4, makeProposal(4,
 			createTransactionOrder(ledgerName, true,
 				newPosting("customer:dave", "merchant:bob", "EUR", 300),
 			),
@@ -767,7 +808,13 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 			Asset: asset,
 		}
 
-		pair, _, err := machine.Registry.Volumes.Get(key.Bytes())
+		accountID, _ := attributes.MakeKey(key.AccountKey.Bytes())
+		incarnation, ok := machine.Registry.Cache.AccountIncarnations.Get(accountID)
+		if !ok || incarnation.Deleted {
+			t.Fatalf("missing account incarnation for %s", account)
+		}
+		identity := attributes.MakeIncarnationCacheKey(key.Bytes(), incarnation.Data.GetBirthSequence())
+		pair, _, err := machine.Registry.Volumes.KeyStore().GetWithID(key.Bytes(), identity)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("unexpected error reading cache volumes for %s: %v", account, err)
 		}

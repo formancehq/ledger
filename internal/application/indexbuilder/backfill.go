@@ -1500,6 +1500,18 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 				return fmt.Errorf("invariant: unclassified ledger log payload %T at global sequence %d", ledgerLog.GetData().GetPayload(), log.GetSequence())
 			}
 			if !isHistoryLog(log) {
+				// A CONTROL log can carry a terminal account purge (for
+				// example, AddAccountType). Fold the annotation without
+				// replaying the control handler during index backfill.
+				if len(ledgerLog.GetPurgedAccounts()) > 0 {
+					b.wb.SetEventSequence(log.GetSequence())
+					if err := b.indexPurgedAccounts(cfg, task.ledger, ledgerLog.GetPurgedAccounts()); err != nil {
+						_ = batch.Cancel()
+
+						return err
+					}
+				}
+
 				continue
 			}
 
@@ -1634,7 +1646,7 @@ func (b *Builder) purgeBackfillTaskGeneration(task *backfillTask) error {
 			return fmt.Errorf("invariant: unsupported account backfill index %v", kind.AccountBuiltin)
 		}
 
-		return deletePrefix(readstore.PrefixAccountByAsset)
+		return b.deleteAccountAssetIndexes(task.ledger)
 	case *commonpb.IndexID_LogBuiltin:
 		if kind.LogBuiltin != commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE {
 			return fmt.Errorf("invariant: unsupported log backfill index %v", kind.LogBuiltin)

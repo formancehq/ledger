@@ -34,6 +34,13 @@ func (e *ErrExecutionPlanTooLarge) PublicFailureFacts() FailureFacts {
 	})
 }
 
+func (e *ErrProposalTooLarge) PublicFailureFacts() FailureFacts {
+	return NewFailureFacts(ErrReasonProposalTooLarge, ErrReasonProposalTooLarge, map[string]string{
+		"sizeBytes":  strconv.Itoa(e.Size),
+		"limitBytes": strconv.Itoa(e.Limit),
+	})
+}
+
 // Technical errors can retain useful public context without acquiring a
 // FailureDetails variant or becoming an audited business rejection.
 func (e *ErrBalanceNotPreloaded) PublicFailureFacts() FailureFacts {

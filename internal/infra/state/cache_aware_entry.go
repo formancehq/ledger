@@ -85,7 +85,20 @@ func (c *CacheAwareEntry[K, V]) TombstoneCacheOnly(
 	genByte byte,
 	canonical []byte,
 ) error {
-	id, tag, err := c.store.Tombstone(canonical)
+	id, tag := attributes.MakeKey(canonical)
+
+	return c.TombstoneCacheOnlyWithID(batch, genByte, canonical, attributes.IDWithTag{ID: id, Tag: tag})
+}
+
+// TombstoneCacheOnlyWithID applies a tombstone to the selected account
+// lifetime's cache slot while leaving the canonical primary key untouched.
+func (c *CacheAwareEntry[K, V]) TombstoneCacheOnlyWithID(
+	batch *dal.WriteSession,
+	genByte byte,
+	canonical []byte,
+	identity attributes.IDWithTag,
+) error {
+	id, tag, err := c.store.TombstoneWithID(canonical, identity)
 	if err != nil {
 		return fmt.Errorf("keystore tombstone: %w", err)
 	}

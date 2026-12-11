@@ -49,7 +49,7 @@ func TestApplyProposal_PreloadUnavailableIsNotAuditedOrFrozen(t *testing.T) {
 
 	before := machine.State.NextAuditSequenceID
 	beforeTimestamp := machine.State.LastAppliedTimestamp
-	result, err := machine.ApplyEntries(ctx, dataStore, makeEntry(t, 1, keyed(1, true)))
+	result, err := machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 1, keyed(1, true)))
 	require.NoError(t, err)
 	require.ErrorIs(t, result.Results[0].Error, domain.ErrPreloadUnavailable)
 	require.False(t, result.Results[0].AuditEntryWritten)
@@ -58,7 +58,7 @@ func TestApplyProposal_PreloadUnavailableIsNotAuditedOrFrozen(t *testing.T) {
 	_, frozen := machine.Registry.Idempotency.Get("preload-key")
 	require.False(t, frozen)
 
-	result, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, keyed(2, false)))
+	result, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 2, keyed(2, false)))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 	require.True(t, result.Results[0].AuditEntryWritten)
@@ -66,7 +66,7 @@ func TestApplyProposal_PreloadUnavailableIsNotAuditedOrFrozen(t *testing.T) {
 	require.Equal(t, before+1, machine.State.NextAuditSequenceID)
 	auditedTimestamp := machine.State.LastAppliedTimestamp
 
-	result, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 3, keyed(3, true)))
+	result, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 3, keyed(3, true)))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 	require.True(t, result.Results[0].Replayed)
@@ -89,7 +89,7 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 
 	const ledgerName = "idem"
 
-	r, err := machine.ApplyEntries(ctx, dataStore, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))))
+	r, err := machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 
@@ -105,7 +105,7 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 	}
 
 	// First apply under "k1": succeeds and commits a log.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, withKey(2, "k1", fundAlice())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 2, withKey(2, "k1", fundAlice())))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.Len(t, r.Results[0].Logs, 1)
@@ -117,7 +117,7 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 
 	// Duplicate (same key + same orders): replays a REFERENCE to the original
 	// log — no new log is created (no double-apply).
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 3, withKey(3, "k1", fundAlice())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 3, withKey(3, "k1", fundAlice())))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.Len(t, r.Results[0].Logs, 1)
@@ -133,7 +133,7 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 		"replay must preserve business transactions, gross volumes, references, and IDs")
 
 	// Same key, DIFFERENT orders: hash mismatch -> conflict.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 4, withKey(4, "k1",
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 4, withKey(4, "k1",
 		createTransactionOrder(ledgerName, true, newPosting("world", "bob", "EUR", 5)))))
 	require.NoError(t, err)
 	require.False(t, r.Results[0].Replayed)
@@ -144,7 +144,7 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 	// NotFound) is frozen...
 	badRevert := func() *raftcmdpb.Order { return revertTransactionOrder(ledgerName, 9999) }
 
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 5, withKey(5, "k2", badRevert())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 5, withKey(5, "k2", badRevert())))
 	require.NoError(t, err)
 	require.Error(t, r.Results[0].Error)
 	require.False(t, r.Results[0].Replayed)
@@ -155,7 +155,7 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 	frozenFacts := domain.FailureFactsOf(initial)
 
 	// ...so a duplicate replays the SAME error instead of re-executing.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 6, withKey(6, "k2", badRevert())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 6, withKey(6, "k2", badRevert())))
 	require.NoError(t, err)
 	require.Error(t, r.Results[0].Error)
 	require.True(t, r.Results[0].Replayed)
@@ -173,7 +173,7 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 	require.Equal(t, firstMessage, replayMessage)
 	require.Equal(t, firstMetadata, replayMetadata)
 
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 7, makeProposal(7, badRevert())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 7, makeProposal(7, badRevert())))
 	require.NoError(t, err)
 	require.Error(t, r.Results[0].Error)
 	unkeyedError, ok := errors.AsType[domain.Describable](r.Results[0].Error)
@@ -196,14 +196,14 @@ func TestApplyProposal_AuditEntryCarriesIdentity(t *testing.T) {
 
 	const ledgerName = "idem-ap"
 
-	r, err := machine.ApplyEntries(ctx, dataStore, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))))
+	r, err := machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 
 	p := makeProposal(2, createTransactionOrder(ledgerName, true, newPosting("world", "alice", "EUR", 100)))
 	p.Idempotency = &commonpb.Idempotency{Key: "batch-key"}
 
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, p))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 2, p))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.Len(t, r.Results[0].Logs, 1)
@@ -258,7 +258,7 @@ func TestApplyProposal_FreezesExpiryFromClusterPolicy(t *testing.T) {
 
 	machine.State.ClusterPolicy = idempotencyTestPolicy(1, ttlMicros)
 
-	r, err := machine.ApplyEntries(ctx, dataStore, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))))
+	r, err := machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 
@@ -274,7 +274,7 @@ func TestApplyProposal_FreezesExpiryFromClusterPolicy(t *testing.T) {
 
 	// Keyed success: expires_at = created_at + policy TTL, and the audit entry
 	// chain-binds the same value.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, withKey(2, "k1", fundAlice())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 2, withKey(2, "k1", fundAlice())))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 
@@ -295,7 +295,7 @@ func TestApplyProposal_FreezesExpiryFromClusterPolicy(t *testing.T) {
 
 	// Keyed failure freezes under the same policy-derived expiry.
 	badRevert := func() *raftcmdpb.Order { return revertTransactionOrder(ledgerName, 9999) }
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 3, withKey(3, "k2", badRevert())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 3, withKey(3, "k2", badRevert())))
 	require.NoError(t, err)
 	require.Error(t, r.Results[0].Error)
 
@@ -308,14 +308,14 @@ func TestApplyProposal_FreezesExpiryFromClusterPolicy(t *testing.T) {
 	// duplicate replays the stored value, keeping its original expiry.
 	machine.State.ClusterPolicy = idempotencyTestPolicy(2, 5*ttlMicros)
 
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 4, withKey(4, "k1", fundAlice())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 4, withKey(4, "k1", fundAlice())))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.Equal(t, stored.GetExpiresAt(), loadKey("k1").GetExpiresAt(),
 		"a replay must not re-freeze the expiry under a newer policy")
 
 	// A fresh key freezes under the currently committed (raised) policy TTL.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 5, withKey(5, "k3",
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 5, withKey(5, "k3",
 		createTransactionOrder(ledgerName, true, newPosting("world", "carol", "EUR", 7)))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
@@ -338,14 +338,14 @@ func TestApplyProposal_ZeroTTLNeverExpires(t *testing.T) {
 
 	machine.State.ClusterPolicy = idempotencyTestPolicy(1, 0)
 
-	r, err := machine.ApplyEntries(ctx, dataStore, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))))
+	r, err := machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 
 	p := makeProposal(2, createTransactionOrder(ledgerName, true, newPosting("world", "alice", "EUR", 100)))
 	p.Idempotency = &commonpb.Idempotency{Key: "k1"}
 
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, p))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 2, p))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 
@@ -494,7 +494,7 @@ func TestApplyProposal_ReplayDoesNotExtendAuditChain(t *testing.T) {
 
 	const ledgerName = "idem-audit"
 
-	r, err := machine.ApplyEntries(ctx, dataStore, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))))
+	r, err := machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 
@@ -509,7 +509,7 @@ func TestApplyProposal_ReplayDoesNotExtendAuditChain(t *testing.T) {
 	}
 
 	// Fresh keyed success commits a log and writes one audit entry.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, withKey(2, "k1", fundAlice())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 2, withKey(2, "k1", fundAlice())))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	firstSeq := r.Results[0].Logs[0].GetCreatedLog().GetSequence()
@@ -518,7 +518,7 @@ func TestApplyProposal_ReplayDoesNotExtendAuditChain(t *testing.T) {
 	hashAfterCommit := append([]byte(nil), machine.State.LastAuditHash...)
 
 	// Duplicate (same key + orders) replays the reference without auditing.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 3, withKey(3, "k1", fundAlice())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 3, withKey(3, "k1", fundAlice())))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.Equal(t, firstSeq, r.Results[0].Logs[0].GetReferenceSequence(), "duplicate replays the original log")
@@ -529,7 +529,7 @@ func TestApplyProposal_ReplayDoesNotExtendAuditChain(t *testing.T) {
 
 	// A conflicting body is a new audited failure, not a replay. The
 	// original success remains the stored outcome for the key.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 4, withKey(4, "k1",
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 4, withKey(4, "k1",
 		createTransactionOrder(ledgerName, true, newPosting("world", "bob", "EUR", 5)))))
 	require.NoError(t, err)
 	var conflict *domain.ErrIdempotencyKeyConflict
@@ -539,7 +539,7 @@ func TestApplyProposal_ReplayDoesNotExtendAuditChain(t *testing.T) {
 	require.Greater(t, machine.State.NextAuditSequenceID, seqAfterCommit)
 
 	// The first success still replays after the conflict was audited.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 5, withKey(5, "k1", fundAlice())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 5, withKey(5, "k1", fundAlice())))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.True(t, r.Results[0].Replayed)
@@ -549,7 +549,7 @@ func TestApplyProposal_ReplayDoesNotExtendAuditChain(t *testing.T) {
 	// Fresh frozen failure (revert of a non-existent tx) writes one audit entry.
 	badRevert := func() *raftcmdpb.Order { return revertTransactionOrder(ledgerName, 9999) }
 
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 6, withKey(6, "k2", badRevert())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 6, withKey(6, "k2", badRevert())))
 	require.NoError(t, err)
 	require.Error(t, r.Results[0].Error)
 
@@ -558,7 +558,7 @@ func TestApplyProposal_ReplayDoesNotExtendAuditChain(t *testing.T) {
 	require.Greater(t, seqAfterFailure, seqAfterCommit, "a fresh failure must append an audit entry")
 
 	// Duplicate replays the frozen failure without auditing.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 7, withKey(7, "k2", badRevert())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 7, withKey(7, "k2", badRevert())))
 	require.NoError(t, err)
 	var replayed *domain.ReplayedFailure
 	require.ErrorAs(t, r.Results[0].Error, &replayed, "frozen failure is replayed")
@@ -726,12 +726,12 @@ func TestApplyProposal_StalePreloadCannotResurrectSupersededOutcome(t *testing.T
 		return v
 	}
 
-	r, err := machine.ApplyEntries(ctx, dataStore, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))))
+	r, err := machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 
 	// A0 (index 2, date 1_700_000_002): freeze V0. expires_at = created_at + tiny TTL.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, keyed(1_700_000_002, nil, fund(100))))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 2, keyed(1_700_000_002, nil, fund(100))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	v0 := loadKey()
@@ -740,7 +740,7 @@ func TestApplyProposal_StalePreloadCannotResurrectSupersededOutcome(t *testing.T
 
 	// A (index 3, date 1_700_000_100): plan carries V0, but V0 is now expired, so A
 	// reuses the key and executes fresh, installing a newer live outcome V1.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 3, keyed(1_700_000_100, v0, fund(100))))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 3, keyed(1_700_000_100, v0, fund(100))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.Len(t, r.Results[0].Logs, 1)
@@ -751,7 +751,7 @@ func TestApplyProposal_StalePreloadCannotResurrectSupersededOutcome(t *testing.T
 
 	// B-identical (index 4, date 1_700_000_101): stale plan (V0), same content, applies
 	// after A. The freshness guard keeps V1, so the gate replays A, not re-executes.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 4, keyed(1_700_000_101, v0, fund(100))))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 4, keyed(1_700_000_101, v0, fund(100))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.Len(t, r.Results[0].Logs, 1)
@@ -761,7 +761,7 @@ func TestApplyProposal_StalePreloadCannotResurrectSupersededOutcome(t *testing.T
 
 	// B-different (index 5, date 1_700_000_102): stale plan (V0), different content. The
 	// live V1 stands, so the gate conflicts instead of executing a second txn.
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 5, keyed(1_700_000_102, v0, fund(999))))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 5, keyed(1_700_000_102, v0, fund(999))))
 	require.NoError(t, err)
 	var conflict *domain.ErrIdempotencyKeyConflict
 	require.ErrorAs(t, r.Results[0].Error, &conflict, "different content under a live key must conflict, not execute")
@@ -774,7 +774,7 @@ func TestApplyProposal_StalePreloadCannotResurrectSupersededOutcome(t *testing.T
 	require.True(t, ok, "the live outcome survives restart in the rebuilt map")
 	require.True(t, v1.EqualVT(got), "the rebuilt map holds A's outcome, not the stale V0")
 
-	r, err = recovered.ApplyEntries(ctx, dataStore, makeEntry(t, 6, keyed(1_700_000_103, v0, fund(100))))
+	r, err = recovered.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, recovered, 6, keyed(1_700_000_103, v0, fund(100))))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.Nil(t, r.Results[0].Logs[0].GetCreatedLog(), "after restart, a stale-plan duplicate still replays")
@@ -793,7 +793,7 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 
 	const ledgerName = "forwarded-sequence"
 
-	r, err := machine.ApplyEntries(ctx, dataStore, makeEntry(t, 1, makeProposal(1,
+	r, err := machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 1, makeProposal(1,
 		createLedgerOrder(ledgerName),
 		createTransactionOrder(ledgerName, true, newPosting("world", "alice", "USD", 10)))))
 	require.NoError(t, err)
@@ -825,7 +825,7 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 	overdraw := func() *raftcmdpb.Order {
 		return createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 15))
 	}
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, keyed(2, "k-overdraw", overdraw(), forwarded())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 2, keyed(2, "k-overdraw", overdraw(), forwarded())))
 	require.NoError(t, err)
 	require.Equal(t, domain.ErrReasonInsufficientFunds, reasonOf(t, r.Results[0].Error))
 	require.False(t, r.Results[0].Replayed)
@@ -834,7 +834,7 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 	require.True(t, frozen, "a definitive failure ahead of the forwarded order is frozen")
 	require.Equal(t, funded, readBusinessProjections(t, dataStore, attrs))
 
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 3, keyed(3, "k-overdraw", overdraw(), forwarded())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 3, keyed(3, "k-overdraw", overdraw(), forwarded())))
 	require.NoError(t, err)
 	require.True(t, r.Results[0].Replayed)
 	var replayed *domain.ReplayedFailure
@@ -848,7 +848,7 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 	}
 	auditSequence := machine.State.NextAuditSequenceID
 	auditedTimestamp := machine.State.LastAppliedTimestamp
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 4, keyed(4, "k-funded", spend(), forwarded())))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 4, keyed(4, "k-funded", spend(), forwarded())))
 	require.NoError(t, err)
 	require.ErrorIs(t, r.Results[0].Error, domain.ErrPreloadUnavailable)
 	require.False(t, r.Results[0].Replayed)
@@ -861,7 +861,7 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 
 	// A re-admitted retry under the same key executes the prepared batch.
 	prepared := createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 1))
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 5, keyed(5, "k-funded", spend(), prepared)))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntryWithAccountObservations(t, machine, 5, keyed(5, "k-funded", spend(), prepared)))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.False(t, r.Results[0].Replayed)

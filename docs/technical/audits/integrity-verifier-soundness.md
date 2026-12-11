@@ -406,3 +406,23 @@ under looser limits still verify after the policy row changes or is removed.
 between two complete checkpoints, restores the second checkpoint, and checks
 the restored policy row and recovered FSM policy independently of the business
 checker result.
+
+## Account incarnation projection
+
+`internal/infra/incarnationprojection/` is the primary-store checker oracle
+for current account lifetimes. Trace its input from verified audit entries,
+items and logs through account-type changes, volume transitions and
+`purged_accounts`. It must derive birth sequence, persistence, dates, persisted
+and live cell counts, closure and later re-funding without taking expected
+values from the primary incarnation row under test. Compare expected and stored
+rows in both directions. The audit log's purge addresses are evidence to
+verify, not authority to assume that the projection was deleted correctly.
+
+Start with a healthy accepted fund, metadata write, partial drain, terminal
+drain and re-fund. On isolated copies, alter one incarnation field, delete or
+inject a row, and separately alter a purge signal while retaining the
+independent audit witness needed for each claim. Inspect typed callback events
+and terminal status, including a healthy closed-address control. A checker
+failure to detect this primary mismatch belongs here; a producer that wrote
+wrong current state or a checkpoint that lost it belongs to its owning FSM or
+persistence domain.

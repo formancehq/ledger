@@ -67,6 +67,7 @@ func KindForReason(code commonpb.ErrorReason) ErrorKind {
 		commonpb.ErrorReason_ERROR_REASON_INVALID_PATTERN,
 		commonpb.ErrorReason_ERROR_REASON_FILTER_COMPILATION_ERROR,
 		commonpb.ErrorReason_ERROR_REASON_EXECUTION_PLAN_TOO_LARGE,
+		commonpb.ErrorReason_ERROR_REASON_PROPOSAL_TOO_LARGE,
 		commonpb.ErrorReason_ERROR_REASON_CHECKPOINT_ID_REQUIRED,
 		commonpb.ErrorReason_ERROR_REASON_CLUSTER_POLICY_INVALID,
 		// A metadata-limit violation is the caller sending too much metadata,

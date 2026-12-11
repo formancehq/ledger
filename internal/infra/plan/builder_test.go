@@ -288,7 +288,13 @@ func TestBuildPreloads_EmitsDeclareOnCacheHit(t *testing.T) {
 		Key:        "label",
 	}
 	id, _ := attributes.MakeKey(metaKey.Bytes())
-	c.AccountMetadata.Put(id, attributes.Entry[*commonpb.MetadataValue]{
+	incarnationID, incarnationTag := attributes.MakeKey(metaKey.AccountKey.Bytes())
+	c.AccountIncarnations.Put(incarnationID, attributes.Entry[*commonpb.AccountIncarnation]{
+		Tag: incarnationTag, Data: &commonpb.AccountIncarnation{BirthSequence: 10},
+	})
+	cacheID := attributes.MakeIncarnationCacheKey(metaKey.Bytes(), 10)
+	c.AccountMetadata.Put(cacheID.ID, attributes.Entry[*commonpb.MetadataValue]{
+		Tag:  cacheID.Tag,
 		Data: &commonpb.MetadataValue{},
 	})
 
@@ -297,13 +303,20 @@ func TestBuildPreloads_EmitsDeclareOnCacheHit(t *testing.T) {
 
 	needs := NewCoverage()
 	needs.Add(dal.SubAttrMetadata, metaKey.Bytes())
+	needs.Add(dal.SubAttrAccountIncarnation, metaKey.AccountKey.Bytes())
 
 	build, err := p.Build(needs, []WriteOperation{{Coverage: needs}})
 	require.NoError(t, err)
 	defer build.ReleaseLoaders()
 
-	require.Len(t, build.ExecutionPlan.GetAttributes(), 1)
-	plan := build.ExecutionPlan.GetAttributes()[0]
+	require.Len(t, build.ExecutionPlan.GetAttributes(), 2)
+	var plan *raftcmdpb.AttributeCoverage
+	for _, candidate := range build.ExecutionPlan.GetAttributes() {
+		if candidate.GetAttrCode() == uint32(dal.SubAttrMetadata) {
+			plan = candidate
+		}
+	}
+	require.NotNil(t, plan)
 
 	isCoverageOnly := plan.GetValue() == nil
 	require.True(t, isCoverageOnly, "CacheHit must emit a coverage-only entry (value nil) — cache already has the value, no seed needed")
@@ -390,13 +403,20 @@ func TestBuildPreloads_EmitsDeclareOnMissingKey(t *testing.T) {
 
 	needs := NewCoverage()
 	needs.Add(dal.SubAttrMetadata, metaKey.Bytes())
+	needs.Add(dal.SubAttrAccountIncarnation, metaKey.AccountKey.Bytes())
 
 	build, err := p.Build(needs, []WriteOperation{{Coverage: needs}})
 	require.NoError(t, err)
 	defer build.ReleaseLoaders()
 
-	require.Len(t, build.ExecutionPlan.GetAttributes(), 1)
-	plan := build.ExecutionPlan.GetAttributes()[0]
+	require.Len(t, build.ExecutionPlan.GetAttributes(), 2)
+	var plan *raftcmdpb.AttributeCoverage
+	for _, candidate := range build.ExecutionPlan.GetAttributes() {
+		if candidate.GetAttrCode() == uint32(dal.SubAttrMetadata) {
+			plan = candidate
+		}
+	}
+	require.NotNil(t, plan)
 
 	isCoverageOnly := plan.GetValue() == nil
 	require.True(t, isCoverageOnly, "CacheMiss + Pebble-absent must emit a coverage-only entry — nothing to seed")
@@ -481,13 +501,20 @@ func TestBuildPreloads_EmitsDeclareOnBloomShortcut(t *testing.T) {
 
 	needs := NewCoverage()
 	needs.Add(dal.SubAttrMetadata, metaKey.Bytes())
+	needs.Add(dal.SubAttrAccountIncarnation, metaKey.AccountKey.Bytes())
 
 	build, err := p.Build(needs, []WriteOperation{{Coverage: needs}})
 	require.NoError(t, err)
 	defer build.ReleaseLoaders()
 
-	require.Len(t, build.ExecutionPlan.GetAttributes(), 1)
-	plan := build.ExecutionPlan.GetAttributes()[0]
+	require.Len(t, build.ExecutionPlan.GetAttributes(), 2)
+	var plan *raftcmdpb.AttributeCoverage
+	for _, candidate := range build.ExecutionPlan.GetAttributes() {
+		if candidate.GetAttrCode() == uint32(dal.SubAttrMetadata) {
+			plan = candidate
+		}
+	}
+	require.NotNil(t, plan)
 
 	isCoverageOnly := plan.GetValue() == nil
 	require.True(t, isCoverageOnly, "bloom-shortcut must emit a coverage-only entry (value nil) — the fast path bypasses Pebble entirely")

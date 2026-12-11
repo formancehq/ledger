@@ -36,7 +36,7 @@ func TestSentinelRaftPipelinedCommitBoundary(t *testing.T) {
 			defer first.Close()
 			require.NoError(t, first.Result.Results[0].Error)
 
-			second, err := fsm.PrepareEntries(ctx, store, makeEntry(t, 2, makeProposal(2,
+			second, err := fsm.PrepareEntries(ctx, store, makeEntryWithAccountObservations(t, fsm, 2, makeProposal(2,
 				createTransactionOrder(ledger, true, newPosting("world", "treasury", "EUR", 20)))))
 			require.NoError(t, err)
 			defer second.Close()
