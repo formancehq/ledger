@@ -192,6 +192,15 @@
           # API-server admission regressions for the operator, without Docker.
           operator-tests = mkTaskShell [ pkgs-unstable.setup-envtest ];
 
+          # Opt-in code intelligence, outside the default development and CI shells.
+          gitnexus = pkgs.mkShell {
+            packages = [
+              pkgs.git
+              pkgs-unstable.just
+              (pkgs.callPackage ./tools/gitnexus { nodejs = pkgs.nodejs_24; })
+            ];
+          };
+
           # Three-voter rc.1 binary upgrade in an isolated kind cluster.
           upgrade = pkgs.mkShell {
             packages = ciPackages ++ (with pkgs; [ kyverno-chainsaw kind kubectl docker-client gh grpcurl ]);

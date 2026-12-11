@@ -28,6 +28,10 @@ check-markdown-links:
 doc-issue-keys-check:
     bash scripts/check-repo-invariants --doc-issue-keys
 
+# Refresh the optional local code graph from inside the GitNexus shell.
+gitnexus-refresh:
+    gitnexus analyze --index-only
+
 # Compare the service contract with the current PR or merge-queue target.
 check-protocol-version:
     go -C scripts run ./checkprotocolversion --base "$PROTOCOL_BASE_SHA" --base-ref "${PROTOCOL_BASE_REF:-}"
