@@ -851,10 +851,11 @@ start and commit `JoinAsLearner` after its absence is verified and before the
 operator reduces the StatefulSet replicas. The status-based check of earlier
 releases has the same window.
 
-The operator trusts the `remove-node` result alone only when pod-0 runs
-`v3.0.0-rc.7` or later, a mandatory stopped upgrade, so no older server leads a
-cluster it manages that way. With an older image it keeps the status-based
-check.
+Only a published release tag older than `v3.0.0-rc.7` selects the status-based
+check for pod-0. For every other image reference, including development
+builds, opaque tags, digests and untagged images, the operator requires
+`remove-node` to succeed for each removed ordinal. A refusal or an exec error
+keeps the replicas and PVCs. See the [operator scale-down contract](../../../../../misc/operator/README.md#overview).
 
 ### Why a Partition Cannot Commit Two Histories
 
