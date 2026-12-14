@@ -90,8 +90,10 @@ var _ = Describe("Query Checkpoints (frozen read index completeness)", Ordered, 
 			g.Expect(err).To(Succeed())
 			leaderIndex := leaderState.GetRaftStatus().GetLastPersistedIndex()
 			for _, node := range servers {
-				state, err := node.ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+				// An unspecified node ID routes this call to the leader.
+				state, err := node.ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{NodeId: node.NodeID})
 				g.Expect(err).To(Succeed(), "node %d", node.NodeID)
+				g.Expect(state.GetLocalNode()).To(Equal(node.NodeID))
 				g.Expect(state.GetSyncProgress().GetStatus()).To(Equal("normal"), "node %d", node.NodeID)
 				g.Expect(state.GetRaftStatus().GetLastPersistedIndex()).To(BeNumerically(">=", leaderIndex), "node %d", node.NodeID)
 			}
