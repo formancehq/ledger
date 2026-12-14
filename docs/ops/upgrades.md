@@ -71,8 +71,9 @@ cluster. Its fields are renumbered, while the service protocol revision remains
 
 In RC.7, every backup Start enforces destination exclusivity for endpoint case
 aliases. The fresh-storage cutover starts a new Raft log with this apply rule.
-Both backup RPCs return the existing busy-destination error for an equivalent
-destination already in use.
+The backup RPCs return the existing busy-destination error for an equivalent
+destination already in use. Replace calls to `IncrementalBackup` with
+`Backup`, or use `StartBackup` and poll `GetBackupStatus`.
 
 Release validation exercises the Operator procedure from published RC.6 with
 populated PVCs, checks refusal of the ordinary image upgrade, and verifies

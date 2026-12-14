@@ -60,13 +60,13 @@ returns `ErrBackupInProgress` before any job record or registry entry is
 changed. A successful Start stages the job row in the apply batch under
 `CanonicalDestinationKey` and then inserts the job in the active registry.
 The existing apply commit makes the row durable. Complete and Fail still
-address the job by ID. Destination keys and payloads, job and history rows,
-and checkpoint, snapshot, audit and business formats stay the same.
+address the job by ID. The destination keys and payloads, checkpoint manifest, and business and
+audit formats stay the same. Backup job rows omit the old kind and segment
+count fields.
 
 This apply rule starts with the
 [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
-RC.7 starts a fresh Raft log and cannot replay RC.1–RC.6 logs. Both published
-backup RPCs use this admission path and keep protocol revision 40.
+RC.7 starts a fresh Raft log and cannot replay RC.1–RC.6 logs. `Backup` and `StartBackup` use this admission path and keep protocol revision 40.
 
 A manifest records the executor node as an optional hint. The next leader prefers
 that node if it is a follower and the request uses explicit credentials or the
@@ -382,16 +382,15 @@ The old export and replay implementation has been removed. Previously emitted
 backup artifacts without `formatVersion: 1` are unsupported. The Raft FSM does
 not apply previously committed incremental job orders.
 
-## Published compatibility surfaces
+## Backup API
 
-`ClusterService.IncrementalBackup` remains a published RPC during the RC. The
-server routes it to the full-checkpoint executor and returns zero export
-counts. `ledgerctl store incremental-backup` is a hidden alias for
-`store backup`. The operator CRDs expose only checkpoint runs and one
-`spec.schedule` cron expression. The old incremental Raft order is removed.
-Its former field number is intentionally not reserved: RC.7 rejects retained
-RC.6 state and starts on fresh volumes. The supported RC.7 cutover therefore
-does not present old Raft entries to this schema.
+`Backup` waits for completion. `StartBackup` returns the committed Start
+and clients can poll `GetBackupStatus`. Both publish the same checkpoint
+format. RC.7 removes `IncrementalBackup` and the CLI alias. Backup jobs and
+their history have one representation. The removed kind and segment-count
+field numbers are reserved in internal job and completion messages. The
+public history entry reaches its first release in RC.7 with the final field
+layout. The operator uses one `spec.schedule` cron expression for checkpoint runs.
 
 ## Tests and limits
 

@@ -16,10 +16,15 @@
 - The operator rejects unverifiable image tags such as `latest` when an
   RC.1–RC.6 StatefulSet or orphaned PVC could otherwise be opened by an RC.7
   binary. For hostPath storage without workload objects, use fresh directories.
-- Existing clients can still call `IncrementalBackup` and decode its response.
-  It creates a complete checkpoint and can reuse immutable SSTs already present
-  at the destination. Backup affinity and sealed credentials are available
-  immediately on fresh RC.7 cluster state; no backup capability activates.
+- RC.7 removes the `ClusterService.IncrementalBackup` RPC and its request
+  and response types. Older clients receive `Unimplemented`. Switch to
+  `Backup`, or use `StartBackup` and poll `GetBackupStatus`. In scripts,
+  replace `ledgerctl store incremental-backup` and its `ibk` alias with
+  `ledgerctl store backup --sync` to wait for completion.
+- Backup status and history omit `kind` and `segmentsUploaded`. Clients built
+  against the earlier RC.7 development schema must regenerate their bindings.
+  Each backup publishes
+  a complete checkpoint and reuses content-addressed objects already present.
 - `ledgerctl store backup` now acknowledges a committed Start and exits with
   the backup ID. Use `ledgerctl backup status <id>` to inspect the job or
   `ledgerctl store backup --sync` to wait for completion. Automation that

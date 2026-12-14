@@ -295,7 +295,7 @@ func TestBackupJobsState_ForEachActiveCallsBack(t *testing.T) {
 	t.Parallel()
 
 	s := NewBackupJobsState()
-	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+	_, _, err := s.Start(nil, 100, &raftcmdpb.BackupOrderStart{
 		JobId: 1,
 		Destination: &raftcmdpb.BackupDestination{
 			BucketId: "b1",
@@ -303,7 +303,7 @@ func TestBackupJobsState_ForEachActiveCallsBack(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	_, _, err = s.Start(nil, 101, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+	_, _, err = s.Start(nil, 101, &raftcmdpb.BackupOrderStart{
 		JobId: 2,
 		Destination: &raftcmdpb.BackupDestination{
 			BucketId: "b2",

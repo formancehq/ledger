@@ -557,55 +557,49 @@ func mustStringFlag(t *testing.T, set *pflag.FlagSet, name string) string {
 
 // Kubernetes resolves backup Secret references into these environment variables.
 // Exercise the production command tree, env binder and storage protobuf builder
-// for both RPC commands, including ambient auth and explicit CLI precedence.
+// for backup, including ambient auth and explicit CLI precedence.
 // This test changes process environment and therefore cannot run in parallel.
 func TestBackupCredentialsFromEnvironment(t *testing.T) {
-	for _, subcommand := range []string{"backup", "incremental-backup"} {
-		for _, mode := range []string{"secret-env", "ambient", "explicit-flags"} {
-			t.Run(subcommand+"/"+mode, func(t *testing.T) {
-				access, secret := "AUDIT_S3_ACCESS_69da", "AUDIT_S3_SECRET_71ca+/='\"$(false)" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
-				if mode == "ambient" {
-					access, secret = "", ""
-				}
-				t.Setenv("S3_ACCESS_KEY_ID", access)
-				t.Setenv("S3_SECRET_ACCESS_KEY", secret)
-				root := newRootCommand()
-				bindSubcommandEnv(root)
-				command, _, err := root.Find([]string{"store", subcommand})
-				require.NoError(t, err)
-				args := []string{"--s3-bucket", "audit-control"}
-				if mode == "explicit-flags" {
-					access, secret = "explicit-access", "explicit-secret"
-					args = append(args, "--s3-access-key-id", access, "--s3-secret-access-key", secret)
-				}
-				require.NoError(t, command.ParseFlags(args))
-				storage, err := cmdutil.BackupStorageFromFlags(command)
-				require.NoError(t, err)
-				require.Equal(t, "audit-control", storage.GetS3().GetBucket())
-				require.Equal(t, access, storage.GetS3().GetAccessKeyId())
-				require.Equal(t, secret, storage.GetS3().GetSecretAccessKey())
-			})
-		}
+	for _, mode := range []string{"secret-env", "ambient", "explicit-flags"} {
+		t.Run(mode, func(t *testing.T) {
+			access, secret := "AUDIT_S3_ACCESS_69da", "AUDIT_S3_SECRET_71ca+/='\"$(false)" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
+			if mode == "ambient" {
+				access, secret = "", ""
+			}
+			t.Setenv("S3_ACCESS_KEY_ID", access)
+			t.Setenv("S3_SECRET_ACCESS_KEY", secret)
+			root := newRootCommand()
+			bindSubcommandEnv(root)
+			command, _, err := root.Find([]string{"store", "backup"})
+			require.NoError(t, err)
+			args := []string{"--s3-bucket", "audit-control"}
+			if mode == "explicit-flags" {
+				access, secret = "explicit-access", "explicit-secret"
+				args = append(args, "--s3-access-key-id", access, "--s3-secret-access-key", secret)
+			}
+			require.NoError(t, command.ParseFlags(args))
+			storage, err := cmdutil.BackupStorageFromFlags(command)
+			require.NoError(t, err)
+			require.Equal(t, "audit-control", storage.GetS3().GetBucket())
+			require.Equal(t, access, storage.GetS3().GetAccessKeyId())
+			require.Equal(t, secret, storage.GetS3().GetSecretAccessKey())
+		})
 	}
 }
 
 func TestAzureBackupCredentialsFromEnvironment(t *testing.T) {
-	for _, subcommand := range []string{"backup", "incremental-backup"} {
-		t.Run(subcommand, func(t *testing.T) {
-			const accountKey = "synthetic-azure-account-key" // #nosec G101 -- Synthetic fixture used to test secret delivery.
-			t.Setenv("LEDGERCTL_AZURE_ACCOUNT_KEY", accountKey)
-			root := newRootCommand()
-			bindSubcommandEnv(root)
-			command, _, err := root.Find([]string{"store", subcommand})
-			require.NoError(t, err)
-			require.NoError(t, command.ParseFlags([]string{"--driver", "azure", "--azure-account-name", "account", "--azure-container", "container"}))
-			storage, err := cmdutil.BackupStorageFromFlags(command)
-			require.NoError(t, err)
-			require.Equal(t, "account", storage.GetAzure().GetAccountName())
-			require.Equal(t, "container", storage.GetAzure().GetContainer())
-			require.Equal(t, accountKey, storage.GetAzure().GetAccountKey())
-		})
-	}
+	const accountKey = "synthetic-azure-account-key" // #nosec G101 -- Synthetic fixture used to test secret delivery.
+	t.Setenv("LEDGERCTL_AZURE_ACCOUNT_KEY", accountKey)
+	root := newRootCommand()
+	bindSubcommandEnv(root)
+	command, _, err := root.Find([]string{"store", "backup"})
+	require.NoError(t, err)
+	require.NoError(t, command.ParseFlags([]string{"--driver", "azure", "--azure-account-name", "account", "--azure-container", "container"}))
+	storage, err := cmdutil.BackupStorageFromFlags(command)
+	require.NoError(t, err)
+	require.Equal(t, "account", storage.GetAzure().GetAccountName())
+	require.Equal(t, "container", storage.GetAzure().GetContainer())
+	require.Equal(t, accountKey, storage.GetAzure().GetAccountKey())
 }
 
 // TestRescaleFlagValidation guards the --rescale scale bound: it is a uint8, so

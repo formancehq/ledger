@@ -147,10 +147,9 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	var complete *raftcmdpb.BackupOrderComplete
 	var fail *raftcmdpb.BackupOrderFail
 	var publishIntent *raftcmdpb.BackupPublicationIntent
-	order := extractFullOrder(proposal)
-	require.NotNil(f.t, order, "the recovery fixture models the current full-backup proposal path")
+	order := extractBackupOrder(proposal)
+	require.NotNil(f.t, order, "the recovery fixture models the current backup proposal path")
 	start, complete, fail, publishIntent = order.GetStart(), order.GetComplete(), order.GetFail(), order.GetPublishIntent()
-	kind := raftcmdpb.BackupKind_BACKUP_KIND_FULL
 	isCleanup := fail != nil && fail.GetMessage() == "orphan: no live executor on this leader"
 	if isCleanup {
 		f.cleanupAttempts++
@@ -176,7 +175,7 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	switch {
 	case start != nil:
 		f.starts = append(f.starts, start.GetJobId())
-		job, _, err = f.jobs.Start(batch, f.index, kind, start)
+		job, _, err = f.jobs.Start(batch, f.index, start)
 	case publishIntent != nil:
 		err = f.jobs.PublishIntent(batch, publishIntent)
 	case complete != nil:
@@ -194,7 +193,7 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 		return nil
 	}
 	if start != nil {
-		f.t.Logf("Start committed job=%d kind=%s", job.GetJobId(), kind)
+		f.t.Logf("Start committed job=%d", job.GetJobId())
 		// The real registry must fence cleanup throughout Start apply, before
 		// any upload. A cleanup tick here must not emit a Fail proposal.
 		before := f.cleanupAttempts
@@ -250,8 +249,8 @@ func (f *recoveryFixture) seedLedger(seq uint64) {
 	require.NoError(f.t, projection.Commit())
 }
 
-func (f *recoveryFixture) full() (*infrabackup.Result, error) {
-	return f.orchestrator.RunFull(context.Background(), f.dst, f.storage, nil)
+func (f *recoveryFixture) runBackup() (*infrabackup.Result, error) {
+	return f.orchestrator.RunBackup(context.Background(), f.dst, f.storage, nil)
 }
 
 func (f *recoveryFixture) assertActive(jobID uint64) {
@@ -273,7 +272,7 @@ func (f *recoveryFixture) assertBusy(jobID uint64) {
 	f.t.Helper()
 	before := maps.Clone(f.objects)
 	puts, deletes := f.puts, f.deletes
-	_, err := f.full()
+	_, err := f.runBackup()
 	require.ErrorIs(f.t, err, state.ErrBackupInProgress)
 	require.Equal(f.t, before, f.objects, "busy attempt must not modify published bytes")
 	require.Equal(f.t, puts, f.puts)
@@ -366,7 +365,7 @@ func TestBackupRecovery_FullUploadFailureLostFail(t *testing.T) {
 	f := newRecoveryFixture(t)
 	f.seedLedger(1)
 	f.failPut, f.fault = true, "lost-fail"
-	result, err := f.full()
+	result, err := f.runBackup()
 	require.Nil(t, result)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, 1, f.putFailures)
@@ -376,7 +375,7 @@ func TestBackupRecovery_FullUploadFailureLostFail(t *testing.T) {
 	f.assertActive(jobID)
 	f.assertBusy(jobID)
 	f.recoverOrphan(jobID)
-	result, err = f.full()
+	result, err = f.runBackup()
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Positive(t, result.FilesUploaded)

@@ -18,7 +18,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// Result contains statistics from a full backup run.
+// Result contains statistics from a backup run.
 type Result struct {
 	FilesUploaded     int
 	FilesDeleted      int
@@ -79,10 +79,10 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	start := time.Now()
 	key, err := query.ReadAuditKey(store)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading audit key before full backup: %w", err)
+		return nil, nil, fmt.Errorf("reading audit key before backup: %w", err)
 	}
 	if key == nil {
-		return nil, nil, errors.New("full backup requires a committed audit key")
+		return nil, nil, errors.New("backup requires a committed audit key")
 	}
 	// This executor starts prehashing future SSTs after its first backup.
 	// Pause callbacks during a backup so its own flush does not duplicate hash IO.
@@ -172,7 +172,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	// place and removed by the post-manifest orphan prune (step 8).
 	//
 	// Existence is resolved with a single List of the checkpoint prefix rather
-	// than one GetObject/HEAD per file: a full backup hashes hundreds/thousands
+	// than one GetObject/HEAD per file: a backup hashes hundreds/thousands
 	// of SSTs and a per-file remote round trip would dominate the wall clock.
 	// The List is done once and every computed content-addressed key is compared
 	// against the returned set locally.

@@ -1763,13 +1763,11 @@ func (m *BackupJob) CloneVT() *BackupJob {
 	}
 	r := new(BackupJob)
 	r.JobId = m.JobId
-	r.Kind = m.Kind
 	r.Status = m.Status
 	r.Destination = m.Destination.CloneVT()
 	r.ExecutorNodeId = m.ExecutorNodeId
 	r.StartedAtAppliedIndex = m.StartedAtAppliedIndex
 	r.FilesUploaded = m.FilesUploaded
-	r.SegmentsUploaded = m.SegmentsUploaded
 	r.CompletedAtAppliedIndex = m.CompletedAtAppliedIndex
 	r.FailureMessage = m.FailureMessage
 	r.LastLogSequence = m.LastLogSequence
@@ -1975,7 +1973,6 @@ func (m *BackupOrderComplete) CloneVT() *BackupOrderComplete {
 	r.LastAuditSequence = m.LastAuditSequence
 	r.LastAppliedIndex = m.LastAppliedIndex
 	r.FilesUploaded = m.FilesUploaded
-	r.SegmentsUploaded = m.SegmentsUploaded
 	r.ManifestVersion = m.ManifestVersion
 	r.TotalFiles = m.TotalFiles
 	r.SstFiles = m.SstFiles
@@ -5531,9 +5528,6 @@ func (this *BackupJob) EqualVT(that *BackupJob) bool {
 	if this.JobId != that.JobId {
 		return false
 	}
-	if this.Kind != that.Kind {
-		return false
-	}
 	if this.Status != that.Status {
 		return false
 	}
@@ -5550,9 +5544,6 @@ func (this *BackupJob) EqualVT(that *BackupJob) bool {
 		return false
 	}
 	if this.FilesUploaded != that.FilesUploaded {
-		return false
-	}
-	if this.SegmentsUploaded != that.SegmentsUploaded {
 		return false
 	}
 	if this.CompletedAtAppliedIndex != that.CompletedAtAppliedIndex {
@@ -5925,9 +5916,6 @@ func (this *BackupOrderComplete) EqualVT(that *BackupOrderComplete) bool {
 		return false
 	}
 	if this.FilesUploaded != that.FilesUploaded {
-		return false
-	}
-	if this.SegmentsUploaded != that.SegmentsUploaded {
 		return false
 	}
 	if this.ManifestVersion != that.ManifestVersion {
@@ -10911,11 +10899,6 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x50
 	}
-	if m.SegmentsUploaded != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SegmentsUploaded))
-		i--
-		dAtA[i] = 0x48
-	}
 	if m.FilesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.FilesUploaded))
 		i--
@@ -10952,11 +10935,6 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Status))
 		i--
 		dAtA[i] = 0x18
-	}
-	if m.Kind != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Kind))
-		i--
-		dAtA[i] = 0x10
 	}
 	if m.JobId != 0 {
 		i -= 8
@@ -11416,11 +11394,6 @@ func (m *BackupOrderComplete) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ManifestVersion)))
 		i--
 		dAtA[i] = 0x3a
-	}
-	if m.SegmentsUploaded != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SegmentsUploaded))
-		i--
-		dAtA[i] = 0x30
 	}
 	if m.FilesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.FilesUploaded))
@@ -14604,9 +14577,6 @@ func (m *BackupJob) SizeVT() (n int) {
 	if m.JobId != 0 {
 		n += 9
 	}
-	if m.Kind != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.Kind))
-	}
 	if m.Status != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.Status))
 	}
@@ -14626,9 +14596,6 @@ func (m *BackupJob) SizeVT() (n int) {
 	}
 	if m.FilesUploaded != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.FilesUploaded))
-	}
-	if m.SegmentsUploaded != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.SegmentsUploaded))
 	}
 	if m.CompletedAtAppliedIndex != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.CompletedAtAppliedIndex))
@@ -14872,9 +14839,6 @@ func (m *BackupOrderComplete) SizeVT() (n int) {
 	}
 	if m.FilesUploaded != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.FilesUploaded))
-	}
-	if m.SegmentsUploaded != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.SegmentsUploaded))
 	}
 	l = len(m.ManifestVersion)
 	if l > 0 {
@@ -25762,25 +25726,6 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 			}
 			m.JobId = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 2:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Kind", wireType)
-			}
-			m.Kind = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.Kind |= BackupKind(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
 		case 3:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Status", wireType)
@@ -25923,25 +25868,6 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 				b := dAtA[iNdEx]
 				iNdEx++
 				m.FilesUploaded |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 9:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field SegmentsUploaded", wireType)
-			}
-			m.SegmentsUploaded = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.SegmentsUploaded |= uint64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
@@ -27182,25 +27108,6 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 				b := dAtA[iNdEx]
 				iNdEx++
 				m.FilesUploaded |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 6:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field SegmentsUploaded", wireType)
-			}
-			m.SegmentsUploaded = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.SegmentsUploaded |= uint64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}

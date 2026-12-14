@@ -57,20 +57,18 @@ func runList(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	table := pterm.TableData{{"JOB ID", "KIND", "STATUS", "BUCKET", "EXECUTOR", "SST REUSED/TOTAL", "UPLOADED BYTES"}}
+	table := pterm.TableData{{"JOB ID", "STATUS", "BUCKET", "EXECUTOR", "SST REUSED/TOTAL", "UPLOADED BYTES"}}
 	for _, entry := range entries {
 		reused := "-"
-		if entry.GetKind() == "full" {
-			if entry.GetSstFilesUploaded() <= entry.GetSstFiles() {
-				reused = fmt.Sprintf("%d/%d", entry.GetSstFiles()-entry.GetSstFilesUploaded(), entry.GetSstFiles())
-			}
+		if entry.GetSstFilesUploaded() <= entry.GetSstFiles() {
+			reused = fmt.Sprintf("%d/%d", entry.GetSstFiles()-entry.GetSstFilesUploaded(), entry.GetSstFiles())
 		}
 		status := entry.GetStatus()
 		if entry.GetFailureMessage() != "" {
 			status += ": " + entry.GetFailureMessage()
 		}
 		table = append(table, []string{
-			strconv.FormatUint(entry.GetJobId(), 10), entry.GetKind(), status,
+			strconv.FormatUint(entry.GetJobId(), 10), status,
 			entry.GetBucketId(), strconv.FormatUint(entry.GetExecutorNodeId(), 10),
 			reused, strconv.FormatInt(entry.GetBytesUploaded(), 10),
 		})

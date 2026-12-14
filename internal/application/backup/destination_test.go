@@ -74,7 +74,7 @@ func TestAdmissionDestinationKey(t *testing.T) {
 	}
 }
 
-func TestRunFull_EndpointReservationBeforeStart(t *testing.T) {
+func TestRunBackup_EndpointReservationBeforeStart(t *testing.T) {
 	t.Parallel()
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var unblock sync.Once
@@ -99,59 +99,54 @@ func TestRunFull_EndpointReservationBeforeStart(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	storage := &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
 	storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).Return(nil, "", backupinfra.ErrFileNotFound).AnyTimes()
-	go func() { defer close(done); _, firstErr = orchestrator.RunFull(t.Context(), first, storage, nil) }()
+	go func() { defer close(done); _, firstErr = orchestrator.RunBackup(t.Context(), first, storage, nil) }()
 	t.Cleanup(func() { unblock.Do(func() { close(release) }); <-done })
 	<-entered
-	_, err := orchestrator.RunFull(t.Context(), second, storage, nil)
+	_, err := orchestrator.RunBackup(t.Context(), second, storage, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
 	unblock.Do(func() { close(release) })
 	<-done
 	require.ErrorIs(t, firstErr, startErr)
-	_, err = orchestrator.RunFull(t.Context(), second, storage, nil)
+	_, err = orchestrator.RunBackup(t.Context(), second, storage, nil)
 	require.ErrorIs(t, err, startErr)
 	require.Empty(t, orchestrator.destinations)
 }
 
-func TestRunFull_RejectsRestoredEndpointAliases(t *testing.T) {
+func TestRunBackup_RejectsRestoredEndpointAliases(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []raftcmdpb.BackupKind{raftcmdpb.BackupKind_BACKUP_KIND_FULL} {
-		t.Run(kind.String(), func(t *testing.T) {
-			t.Parallel()
-			fixture := newRecoveryFixture(t)
-			fixture.dst = testDestination()
-			fixture.dst.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
-			batch := fixture.store.OpenWriteSession()
-			legacy, started, err := fixture.jobs.Start(batch, 1, kind, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: fixture.dst})
-			require.NoError(t, err)
-			require.True(t, started)
-			require.NoError(t, batch.Commit())
-			reader, err := fixture.store.NewDirectReadHandle()
-			require.NoError(t, err)
-			reloaded := state.NewBackupJobsState()
-			require.NoError(t, reloaded.RestoreFromStore(reader))
-			require.NoError(t, reader.Close())
-			fixture.jobs = reloaded
-			fixture.orchestrator.jobs = reloaded
-			fixture.cleanup.state = reloaded
-			fixture.dst = fixture.dst.CloneVT()
-			fixture.dst.GetS3().Endpoint = "http://localhost:9000"
-			require.NotEqual(t, legacy.GetDestinationKey(), state.CanonicalDestinationKey(fixture.dst), "released FSM key semantics must remain unchanged")
-			_, err = fixture.full()
-			require.ErrorIs(t, err, state.ErrBackupInProgress)
-			require.Empty(t, fixture.starts, "inherited alias must be rejected before proposal")
-			require.Zero(t, fixture.puts)
-			require.Zero(t, fixture.deletes)
-			require.Equal(t, legacy, reloaded.ActiveByDestination(legacy.GetDestination()))
-			fixture.cleanupOrphan(t.Context())
-			require.Empty(t, reloaded.Snapshot())
-			_, err = fixture.full()
-			require.NoError(t, err)
-			require.Empty(t, reloaded.Snapshot())
-		})
-	}
+	fixture := newRecoveryFixture(t)
+	fixture.dst = testDestination()
+	fixture.dst.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
+	batch := fixture.store.OpenWriteSession()
+	legacy, started, err := fixture.jobs.Start(batch, 1, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: fixture.dst})
+	require.NoError(t, err)
+	require.True(t, started)
+	require.NoError(t, batch.Commit())
+	reader, err := fixture.store.NewDirectReadHandle()
+	require.NoError(t, err)
+	reloaded := state.NewBackupJobsState()
+	require.NoError(t, reloaded.RestoreFromStore(reader))
+	require.NoError(t, reader.Close())
+	fixture.jobs = reloaded
+	fixture.orchestrator.jobs = reloaded
+	fixture.cleanup.state = reloaded
+	fixture.dst = fixture.dst.CloneVT()
+	fixture.dst.GetS3().Endpoint = "http://localhost:9000"
+	require.NotEqual(t, legacy.GetDestinationKey(), state.CanonicalDestinationKey(fixture.dst), "released FSM key semantics must remain unchanged")
+	_, err = fixture.runBackup()
+	require.ErrorIs(t, err, state.ErrBackupInProgress)
+	require.Empty(t, fixture.starts, "inherited alias must be rejected before proposal")
+	require.Zero(t, fixture.puts)
+	require.Zero(t, fixture.deletes)
+	require.Equal(t, legacy, reloaded.ActiveByDestination(legacy.GetDestination()))
+	fixture.cleanupOrphan(t.Context())
+	require.Empty(t, reloaded.Snapshot())
+	_, err = fixture.runBackup()
+	require.NoError(t, err)
+	require.Empty(t, reloaded.Snapshot())
 }
 
-func TestRunFull_WaitsForInheritedStartBeforeDestinationScan(t *testing.T) {
+func TestRunBackup_WaitsForInheritedStartBeforeDestinationScan(t *testing.T) {
 	t.Parallel()
 	fixture := newRecoveryFixture(t)
 	fixture.dst = testDestination()
@@ -170,14 +165,14 @@ func TestRunFull_WaitsForInheritedStartBeforeDestinationScan(t *testing.T) {
 	var runErr error
 	go func() {
 		defer close(done)
-		_, runErr = fixture.full()
+		_, runErr = fixture.runBackup()
 	}()
 	<-entered
 	legacy := fixture.dst.CloneVT()
 	legacy.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
 	require.Equal(t, admissionDestinationKey(legacy), admissionDestinationKey(fixture.dst))
 	batch := fixture.store.OpenWriteSession()
-	_, started, err := fixture.jobs.Start(batch, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: legacy})
+	_, started, err := fixture.jobs.Start(batch, 1, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: legacy})
 	require.NoError(t, err)
 	require.True(t, started)
 	require.NoError(t, batch.Commit())
@@ -192,7 +187,7 @@ func TestRunFull_WaitsForInheritedStartBeforeDestinationScan(t *testing.T) {
 	require.Zero(t, fixture.deletes)
 }
 
-func TestRunFull_EndpointAliasAfterUncertainProposal(t *testing.T) {
+func TestRunBackup_EndpointAliasAfterUncertainProposal(t *testing.T) {
 	t.Parallel()
 	for _, fault := range []string{"start-ack", "lost-complete", "lost-fail"} {
 		t.Run(fault, func(t *testing.T) {
@@ -204,21 +199,21 @@ func TestRunFull_EndpointAliasAfterUncertainProposal(t *testing.T) {
 			fixture.fault = fault
 			fixture.failPut = fault == "lost-fail"
 			fixture.seedLedger(1)
-			_, err := fixture.full()
+			_, err := fixture.runBackup()
 			require.Error(t, err)
 			require.Equal(t, 1, fixture.faults)
 			require.Len(t, fixture.jobs.Snapshot(), 1)
 			fixture.dst = fixture.dst.CloneVT()
 			fixture.dst.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
 			puts, deletes := fixture.puts, fixture.deletes
-			_, err = fixture.full()
+			_, err = fixture.runBackup()
 			require.ErrorIs(t, err, state.ErrBackupInProgress)
 			require.Len(t, fixture.starts, 1)
 			require.Equal(t, puts, fixture.puts)
 			require.Equal(t, deletes, fixture.deletes)
 			fixture.cleanupOrphan(t.Context())
 			require.Empty(t, fixture.jobs.Snapshot())
-			_, err = fixture.full()
+			_, err = fixture.runBackup()
 			require.NoError(t, err)
 			require.Len(t, fixture.starts, 2)
 			fixture.assertFinished()
@@ -340,7 +335,7 @@ func (objects *destinationObjects) storage(t *testing.T, client string, publishe
 	return storage
 }
 
-func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
+func TestRunBackup_EndpointCaseDestinationExclusion(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ driver, endpoint, secondAccount string }{
 		{"s3", "http://LOCALHOST:9000", ""},
@@ -363,10 +358,10 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 			jobs := state.NewBackupJobsState()
 			proposer := NewMockProposer(gomock.NewController(t))
 			proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(func(_ context.Context, proposal *raftcmdpb.Proposal) error {
-				order := extractFullOrder(proposal)
+				order := extractBackupOrder(proposal)
 				switch operation := order.GetOp().(type) {
 				case *raftcmdpb.BackupOrder_Start:
-					_, _, err := jobs.Start(nil, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, operation.Start)
+					_, _, err := jobs.Start(nil, 1, operation.Start)
 
 					return err
 				case *raftcmdpb.BackupOrder_PublishIntent:
@@ -409,7 +404,7 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 			var firstErr error
 			go func() {
 				defer close(done)
-				_, firstErr = orchestrator.RunFull(t.Context(), first, firstStorage, nil)
+				_, firstErr = orchestrator.RunBackup(t.Context(), first, firstStorage, nil)
 			}()
 			t.Cleanup(func() { unblock.Do(func() { close(release) }); <-done })
 			select {
@@ -420,13 +415,13 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 			batch := store.OpenWriteSession()
 			require.NoError(t, batch.SetBytes([]byte("en2947-committed-change"), []byte("second checkpoint")))
 			require.NoError(t, batch.Commit())
-			_, secondErr := orchestrator.RunFull(t.Context(), second, secondStorage, nil)
+			_, secondErr := orchestrator.RunBackup(t.Context(), second, secondStorage, nil)
 			objects.mu.Lock()
 			secondCalls := objects.calls["second"]
 			objects.mu.Unlock()
 			independent := second.CloneVT()
 			independent.BucketId += "-independent"
-			_, independentErr := orchestrator.RunFull(t.Context(), independent, secondStorage, nil)
+			_, independentErr := orchestrator.RunBackup(t.Context(), independent, secondStorage, nil)
 			require.NoError(t, independentErr, "an unrelated namespace must progress while the first writer is blocked")
 			unblock.Do(func() { close(release) })
 			<-done
@@ -449,7 +444,7 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 			require.ErrorIs(t, secondErr, state.ErrBackupInProgress)
 			require.Zero(t, secondCalls, "rejected writer must not access the destination")
 			require.Zero(t, missing)
-			_, err = orchestrator.RunFull(t.Context(), second, secondStorage, nil)
+			_, err = orchestrator.RunBackup(t.Context(), second, secondStorage, nil)
 			require.NoError(t, err, "the destination must be reusable after completion")
 			require.Empty(t, jobs.Snapshot())
 		})

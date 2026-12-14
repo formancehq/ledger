@@ -169,7 +169,7 @@ func firstIndex(ops []string, pred func(string) bool) int {
 }
 
 // TestRunBackup_ManifestWrittenAfterUploadsAndBeforeAnyDelete is the crash-safety
-// ordering guarantee (EN-888 / EN-1055): a full backup must upload every object
+// ordering guarantee (EN-888 / EN-1055): a backup must upload every object
 // the new manifest references BEFORE writing the manifest, and must not delete
 // any object before the manifest is committed. A crash at any point before the
 // manifest write therefore leaves the previously published manifest fully
@@ -190,7 +190,7 @@ func TestRunBackup_ManifestWrittenAfterUploadsAndBeforeAnyDelete(t *testing.T) {
 
 	storage, state := newCrashSafetyStorage(t)
 
-	// First full backup — populates data/ and the manifest.
+	// First backup — populates data/ and the manifest.
 	_, err := RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-1")
 	require.NoError(t, err)
 
@@ -301,7 +301,7 @@ func TestRunBackup_CheckpointUploadFailurePreservesPreviousManifest(t *testing.T
 // TestRunBackup_NeverOverwritesManifestReferencedObject is the immutability
 // regression (MAJOR bug found in review of PR #1543): a Pebble checkpoint
 // contains a MANIFEST-NNNNNN file that keeps the SAME local name but GROWS
-// between checkpoints. With name-keyed storage keys, the second full backup
+// between checkpoints. With name-keyed storage keys, the second backup
 // re-uploaded data/MANIFEST-NNNNNN in place — overwriting an object the
 // currently published backup manifest still referenced, BEFORE the manifest
 // swap. A crash in that window left the previous backup pointing at corrupt
@@ -309,7 +309,7 @@ func TestRunBackup_CheckpointUploadFailurePreservesPreviousManifest(t *testing.T
 //
 // With content-addressed keys, a file whose bytes change lands on a new key, so
 // no object a published manifest references is ever overwritten in place. This
-// test drives two full backups across a mutation that grows the MANIFEST and
+// test drives two backups across a mutation that grows the MANIFEST and
 // asserts zero in-place overwrites under data/. It FAILS on the pre-fix
 // (name-keyed) code and passes after.
 func TestRunBackup_NeverOverwritesManifestReferencedObject(t *testing.T) {
@@ -392,7 +392,7 @@ func TestRunBackup_NeverOverwritesManifestReferencedObject(t *testing.T) {
 // TestRunBackup_SecondBackupSucceedsEvenWhenDeletesFail is the regression test
 // for the crash-safety fix: the pre-fix code deleted stale checkpoint files and
 // old export segments BEFORE writing the new manifest. This test drives a
-// second full backup whose diff produces stale files to delete, using a storage
+// second backup whose diff produces stale files to delete, using a storage
 // whose DeleteFile always fails. The backup must still publish the new manifest
 // — proving deletes are off the critical path and cannot block (or be observed
 // before) the manifest commit.
@@ -411,7 +411,7 @@ func TestRunBackup_SecondBackupSucceedsEvenWhenDeletesFail(t *testing.T) {
 
 	storage, state := newCrashSafetyStorage(t)
 
-	// First full backup.
+	// First backup.
 	_, err := RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-1")
 	require.NoError(t, err)
 	_, err = storage.GetFile(context.Background(), ManifestKey(bucketID))
@@ -426,12 +426,12 @@ func TestRunBackup_SecondBackupSucceedsEvenWhenDeletesFail(t *testing.T) {
 	require.NoError(t, mutate.Commit())
 	require.NoError(t, store.CompactAll())
 
-	// Second full backup — DeleteFile fails for every key, but the new manifest
+	// Second backup — DeleteFile fails for every key, but the new manifest
 	// must still be committed.
 	state.setFailDeletes(true)
 
 	_, err = RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-2")
-	require.NoError(t, err, "a full backup must succeed even when every stale-file delete fails")
+	require.NoError(t, err, "a backup must succeed even when every stale-file delete fails")
 
 	manifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
 	require.NoError(t, err)

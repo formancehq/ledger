@@ -1,7 +1,7 @@
 apiVersion: ledger.formance.com/v1alpha1
 kind: Backup
 metadata:
-  name: full-bk
+  name: checkpoint-bk
 status:
   phase: Ready
   lastBackup:

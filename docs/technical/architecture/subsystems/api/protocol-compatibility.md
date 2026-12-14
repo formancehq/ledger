@@ -1,10 +1,15 @@
 # Service gRPC protocol compatibility
 
-In RC.7, both backup RPCs return the existing busy-destination error when a
-backup to an equivalent endpoint is already active. The FSM enforces the rule
-for every Start following the
+RC.7 removes `ClusterService.IncrementalBackup`. Existing clients calling it
+receive `Unimplemented`. Use `Backup` for synchronous completion or
+`StartBackup` followed by `GetBackupStatus`. Status and history omit the
+backup-kind and segment-count fields from the unreleased history schema.
+The first released history entry places `duration_ms` in field 19 instead of
+21. Regenerate clients built against earlier RC.7 development revisions. Revision
+40 remains in use under the
 [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
-This behavior keeps the published backup protobuf contracts and revision 40.
+The backup RPCs return the existing busy-destination error for equivalent
+endpoints, and the FSM enforces the rule on every Start.
 
 ## Requirement and decision
 

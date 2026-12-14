@@ -92,11 +92,11 @@ func erroringProposer(t *testing.T, err error) *MockProposer {
 	return prop
 }
 
-// extractFullOrder pulls the first TechnicalUpdate carrying a
+// extractBackupOrder pulls the first TechnicalUpdate carrying a
 // BackupOrder out of the proposal. The orchestrator wraps every
-// full-backup order in a TechnicalUpdate, so tests must traverse the
+// backup order in a TechnicalUpdate, so tests must traverse the
 // envelope rather than read a top-level field.
-func extractFullOrder(p *raftcmdpb.Proposal) *raftcmdpb.BackupOrder {
+func extractBackupOrder(p *raftcmdpb.Proposal) *raftcmdpb.BackupOrder {
 	for _, tu := range p.GetBatch().GetTechnicalUpdates() {
 		if k, ok := tu.GetKind().(*raftcmdpb.TechnicalUpdate_BackupOrder); ok {
 			return k.BackupOrder
@@ -113,7 +113,7 @@ func newOrchestrator(prop Proposer, store *dal.Store) *Orchestrator {
 	return o
 }
 
-func TestRunFull_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellation(t *testing.T) {
+func TestRunBackup_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellation(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		testRunFullCancellation(t)
@@ -146,7 +146,7 @@ func testRunFullCancellation(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := o.RunFull(ctx, first, storage, nil)
+		_, err := o.RunBackup(ctx, first, storage, nil)
 		done <- err
 	}()
 	<-entered
@@ -156,19 +156,19 @@ func testRunFullCancellation(t *testing.T) {
 	case err := <-done:
 		require.ErrorIs(t, err, context.Canceled)
 	default:
-		t.Error("RunFull must return before the pending Start is resolved")
+		t.Error("RunBackup must return before the pending Start is resolved")
 	}
 	alias := first.CloneVT()
 	alias.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
-	_, err := o.RunFull(t.Context(), alias, storage, nil)
+	_, err := o.RunBackup(t.Context(), alias, storage, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
 	close(release)
 	synctest.Wait()
-	_, err = o.RunFull(t.Context(), alias, storage, nil)
+	_, err = o.RunBackup(t.Context(), alias, storage, nil)
 	require.ErrorIs(t, err, state.ErrBackupJobIDCollision, "a known rejection releases the local reservation")
 }
 
-func TestRunFull_RetainsUncertainStartReservationUntilNewLeaderGeneration(t *testing.T) {
+func TestRunBackup_RetainsUncertainStartReservationUntilNewLeaderGeneration(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		proposer := NewMockProposer(gomock.NewController(t))
@@ -189,20 +189,20 @@ func TestRunFull_RetainsUncertainStartReservationUntilNewLeaderGeneration(t *tes
 		storage := &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
 		storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).Return(nil, "", backup.ErrFileNotFound).Times(2)
 
-		_, err := o.RunFull(t.Context(), first, storage, nil)
+		_, err := o.RunBackup(t.Context(), first, storage, nil)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		_, err = o.RunFull(t.Context(), alias, storage, nil)
+		_, err = o.RunBackup(t.Context(), alias, storage, nil)
 		require.ErrorIs(t, err, state.ErrBackupInProgress, "an ambiguous timeout must not free the destination")
 
 		o.OnLeadershipChange(false)
 		o.OnLeadershipChange(true)
 		synctest.Wait()
-		_, err = o.RunFull(t.Context(), alias, storage, nil)
+		_, err = o.RunBackup(t.Context(), alias, storage, nil)
 		require.ErrorIs(t, err, state.ErrBackupJobIDCollision, "new leader admission rescans after readiness")
 	})
 }
 
-func TestRunFull_FailsStartAppliedAfterCallerCancellationWithoutUploading(t *testing.T) {
+func TestRunBackup_FailsStartAppliedAfterCallerCancellationWithoutUploading(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		proposer := NewMockProposer(gomock.NewController(t))
@@ -215,7 +215,7 @@ func TestRunFull_FailsStartAppliedAfterCallerCancellationWithoutUploading(t *tes
 		var jobID uint64
 		firstStart := proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, cmd *raftcmdpb.Proposal) error {
-				jobID = extractFullOrder(cmd).GetStart().GetJobId()
+				jobID = extractBackupOrder(cmd).GetStart().GetJobId()
 				close(entered)
 				<-applied
 
@@ -224,7 +224,7 @@ func TestRunFull_FailsStartAppliedAfterCallerCancellationWithoutUploading(t *tes
 		)
 		proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).After(firstStart.Call).DoAndReturn(
 			func(ctx context.Context, cmd *raftcmdpb.Proposal) error {
-				fail := extractFullOrder(cmd).GetFail()
+				fail := extractBackupOrder(cmd).GetFail()
 				require.Equal(t, jobID, fail.GetJobId())
 				require.Equal(t, context.Canceled.Error(), fail.GetMessage())
 				require.NoError(t, ctx.Err())
@@ -235,7 +235,7 @@ func TestRunFull_FailsStartAppliedAfterCallerCancellationWithoutUploading(t *tes
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() {
-			_, err := o.RunFull(ctx, dst, storage, nil)
+			_, err := o.RunBackup(ctx, dst, storage, nil)
 			done <- err
 		}()
 		<-entered
@@ -245,7 +245,7 @@ func TestRunFull_FailsStartAppliedAfterCallerCancellationWithoutUploading(t *tes
 		case err := <-done:
 			require.ErrorIs(t, err, context.Canceled)
 		default:
-			t.Error("RunFull must return before apply")
+			t.Error("RunBackup must return before apply")
 		}
 		close(applied)
 		synctest.Wait()
@@ -253,7 +253,7 @@ func TestRunFull_FailsStartAppliedAfterCallerCancellationWithoutUploading(t *tes
 	})
 }
 
-func TestRunFull_DoesNotReuseReadinessAcrossLeadershipGeneration(t *testing.T) {
+func TestRunBackup_DoesNotReuseReadinessAcrossLeadershipGeneration(t *testing.T) {
 	t.Parallel()
 	proposer := NewMockProposer(gomock.NewController(t))
 	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
@@ -273,7 +273,7 @@ func TestRunFull_DoesNotReuseReadinessAcrossLeadershipGeneration(t *testing.T) {
 		},
 	)
 
-	_, err := o.RunFull(t.Context(), testDestination(), storage, nil)
+	_, err := o.RunBackup(t.Context(), testDestination(), storage, nil)
 	require.ErrorIs(t, err, context.Canceled, "Start must remain bound to the generation whose readiness was checked")
 }
 
@@ -327,15 +327,15 @@ func TestActiveDestinationScanCostShape(t *testing.T) {
 	}
 }
 
-func TestProposalBuilders_Full(t *testing.T) {
+func TestBackupProposalBuilders(t *testing.T) {
 	t.Parallel()
 
 	dst := testDestination()
 
 	p := commands.NewTechnicalCommand()
-	fullStart(7, dst, 42)(p)
-	require.NotNil(t, extractFullOrder(p))
-	start := extractFullOrder(p).GetStart()
+	backupStart(7, dst, 42)(p)
+	require.NotNil(t, extractBackupOrder(p))
+	start := extractBackupOrder(p).GetStart()
 	require.NotNil(t, start)
 	require.Empty(t, p.GetRequiredCapabilities())
 	require.Equal(t, uint64(7), start.GetJobId())
@@ -343,13 +343,13 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Equal(t, dst.GetBucketId(), start.GetDestination().GetBucketId())
 
 	p = commands.NewTechnicalCommand()
-	fullComplete(7, &backup.Result{
+	backupComplete(7, &backup.Result{
 		LastLogSequence:   1_000,
 		LastAuditSequence: 500,
 		LastAppliedIndex:  7_500,
 		FilesUploaded:     12,
 	})(p)
-	complete := extractFullOrder(p).GetComplete()
+	complete := extractBackupOrder(p).GetComplete()
 	require.NotNil(t, complete)
 	require.Equal(t, uint64(7), complete.GetJobId())
 	require.Equal(t, uint64(1_000), complete.GetLastLogSequence())
@@ -359,8 +359,8 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Empty(t, p.GetRequiredCapabilities())
 
 	p = commands.NewTechnicalCommand()
-	fullFail(7, "boom")(p)
-	fail := extractFullOrder(p).GetFail()
+	backupFail(7, "boom")(p)
+	fail := extractBackupOrder(p).GetFail()
 	require.NotNil(t, fail)
 	require.Equal(t, uint64(7), fail.GetJobId())
 	require.Equal(t, "boom", fail.GetMessage())
@@ -376,7 +376,7 @@ func TestProposeAndWait(t *testing.T) {
 		prop := recordingProposer(t, capture, nil)
 		o := newOrchestrator(prop, nil)
 
-		err := o.proposeAndWait(context.Background(), fullStart(7, testDestination(), 1))
+		err := o.proposeAndWait(context.Background(), backupStart(7, testDestination(), 1))
 		require.NoError(t, err)
 		require.Len(t, capture.all(), 1, "Propose must be called exactly once")
 	})
@@ -388,7 +388,7 @@ func TestProposeAndWait(t *testing.T) {
 		prop := erroringProposer(t, errBoom)
 		o := newOrchestrator(prop, nil)
 
-		err := o.proposeAndWait(context.Background(), fullStart(7, testDestination(), 1))
+		err := o.proposeAndWait(context.Background(), backupStart(7, testDestination(), 1))
 		require.ErrorIs(t, err, errBoom)
 	})
 
@@ -399,7 +399,7 @@ func TestProposeAndWait(t *testing.T) {
 		prop := recordingProposer(t, capture, state.ErrBackupInProgress)
 		o := newOrchestrator(prop, nil)
 
-		err := o.proposeAndWait(context.Background(), fullStart(7, testDestination(), 1))
+		err := o.proposeAndWait(context.Background(), backupStart(7, testDestination(), 1))
 		require.ErrorIs(t, err, state.ErrBackupInProgress)
 	})
 }
@@ -410,7 +410,7 @@ func TestProposeAndWait(t *testing.T) {
 // the new leader's cleanup loop frees the destination slot while the
 // old executor keeps writing, opening a two-writer race.
 //
-// We do not run a real backup here — RunFull is mostly upstream of
+// We do not run a real backup here — RunBackup is mostly upstream of
 // the leaderCtx hook anyway. The test instead asserts the contract
 // directly: runContext returns a child ctx of leaderCtx, and
 // OnLeadershipChange(false) cancels the ctx within the watcher
@@ -436,7 +436,7 @@ func TestOrchestrator_LeadershipChangeCancelsRunCtx(t *testing.T) {
 
 // TestOrchestrator_NonLeaderRunCtxStartsCancelled pins the
 // constructor's documented contract: before OnLeadershipChange(true)
-// runs at boot, RunFull must short-circuit
+// runs at boot, RunBackup must short-circuit
 // immediately rather than start a backup that nothing will Complete.
 func TestOrchestrator_NonLeaderRunCtxStartsCancelled(t *testing.T) {
 	t.Parallel()
@@ -491,7 +491,7 @@ func TestProposeTerminal(t *testing.T) {
 		capture := &proposalCapture{}
 		prop := recordingProposer(t, capture, nil)
 		o := newOrchestrator(prop, nil)
-		o.proposeTerminal(fullFail(7, "boom"), 7, "fail")
+		o.proposeTerminal(backupFail(7, "boom"), 7, "fail")
 		require.Len(t, capture.all(), 1)
 	})
 
@@ -499,7 +499,7 @@ func TestProposeTerminal(t *testing.T) {
 		t.Parallel()
 		prop := erroringProposer(t, errors.New("down"))
 		o := newOrchestrator(prop, nil)
-		o.proposeTerminal(fullFail(7, "boom"), 7, "fail") // must not panic
+		o.proposeTerminal(backupFail(7, "boom"), 7, "fail") // must not panic
 	})
 }
 
@@ -550,10 +550,10 @@ func newTempStore(t *testing.T) *dal.Store {
 	return store
 }
 
-// TestRunFull_HappyPath exercises the full checkpoint orchestration:
+// TestRunBackup_HappyPath exercises the full checkpoint orchestration:
 // Start lands with the destination, Complete uses the same job ID,
 // and the executor leaves the registry after publication.
-func TestRunFull_HappyPath(t *testing.T) {
+func TestRunBackup_HappyPath(t *testing.T) {
 	t.Parallel()
 
 	const bucketID = "bucket-full"
@@ -567,22 +567,22 @@ func TestRunFull_HappyPath(t *testing.T) {
 	o := newOrchestrator(prop, store)
 	dst := &raftcmdpb.BackupDestination{BucketId: bucketID}
 
-	res, err := o.RunFull(context.Background(), dst, storage, nil)
-	require.NoError(t, err, "first full backup against an empty store must succeed")
+	res, err := o.RunBackup(context.Background(), dst, storage, nil)
+	require.NoError(t, err, "first backup against an empty store must succeed")
 	require.NotNil(t, res)
 
 	all := capture.all()
 	require.Len(t, all, 2, "Start + Complete; no Progress proposals anymore")
 
-	start := extractFullOrder(all[0]).GetStart()
+	start := extractBackupOrder(all[0]).GetStart()
 	require.NotNil(t, start)
 	require.Equal(t, bucketID, start.GetDestination().GetBucketId())
 
-	require.NotNil(t, extractFullOrder(all[1]).GetComplete(), "last proposal must be Complete")
-	require.Equal(t, start.GetJobId(), extractFullOrder(all[1]).GetComplete().GetJobId())
+	require.NotNil(t, extractBackupOrder(all[1]).GetComplete(), "last proposal must be Complete")
+	require.Equal(t, start.GetJobId(), extractBackupOrder(all[1]).GetComplete().GetJobId())
 	require.Positive(t, res.FilesUploaded)
-	require.Equal(t, uint64(res.FilesUploaded), extractFullOrder(all[1]).GetComplete().GetFilesUploaded())
-	require.Equal(t, res.TotalBytes, extractFullOrder(all[1]).GetComplete().GetTotalBytes())
+	require.Equal(t, uint64(res.FilesUploaded), extractBackupOrder(all[1]).GetComplete().GetFilesUploaded())
+	require.Equal(t, res.TotalBytes, extractBackupOrder(all[1]).GetComplete().GetTotalBytes())
 	require.Empty(t, all[1].GetRequiredCapabilities())
 
 	// Manifest landed.
@@ -595,8 +595,8 @@ func TestRunFull_HappyPath(t *testing.T) {
 	require.False(t, o.Registry().IsAliveJob(&raftcmdpb.BackupJob{JobId: start.GetJobId()}))
 }
 
-// TestRunFull_StartRejectionShortCircuits checks destination contention.
-func TestRunFull_StartRejectionShortCircuits(t *testing.T) {
+// TestRunBackup_StartRejectionShortCircuits checks destination contention.
+func TestRunBackup_StartRejectionShortCircuits(t *testing.T) {
 	t.Parallel()
 
 	capture := &proposalCapture{}
@@ -606,7 +606,7 @@ func TestRunFull_StartRejectionShortCircuits(t *testing.T) {
 	dst := &raftcmdpb.BackupDestination{BucketId: "busy-full"}
 	storage := &stubStorage{}
 
-	_, err := o.RunFull(context.Background(), dst, storage, nil)
+	_, err := o.RunBackup(context.Background(), dst, storage, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
 	require.Len(t, capture.all(), 1)
 }

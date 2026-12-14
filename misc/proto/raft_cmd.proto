@@ -554,17 +554,6 @@ message DrainState {
 // different destinations run in parallel; two to the same destination are
 // rejected at apply time.
 
-// BackupKind distinguishes the two flavours of backup we support. They
-// share the lifecycle (Start → Progress* → Complete|Fail) but the
-// underlying upload work differs: a full backup ships every checkpoint
-// file once and re-uses unchanged ones across runs; an incremental
-// backup ships log/audit export segments since the last checkpoint.
-enum BackupKind {
-  BACKUP_KIND_UNSPECIFIED = 0;
-  BACKUP_KIND_FULL = 1;
-  BACKUP_KIND_INCREMENTAL = 2;
-}
-
 // BackupJobStatus tracks where a job is in its lifecycle. Only Running is
 // surfaced via the active-jobs map; Complete/Failed move to the history
 // store as terminal records.
@@ -626,7 +615,8 @@ message AzureBackupTarget {
 // the new cluster starts with no in-flight jobs and no fake history.
 message BackupJob {
   fixed64 job_id = 1;
-  BackupKind kind = 2;
+  reserved 2, 9;
+  reserved "kind", "segments_uploaded";
   BackupJobStatus status = 3;
   BackupDestination destination = 4;
   bytes destination_key = 5;
@@ -643,7 +633,6 @@ message BackupJob {
   // based on the partial count. The 0xFF generation rotation and the
   // observability dashboards live outside Raft.
   uint64 files_uploaded = 8;
-  uint64 segments_uploaded = 9;
   // Completion fields (only set after Complete/Fail).
   uint64 completed_at_applied_index = 10;
   string failure_message = 11;
@@ -671,8 +660,7 @@ message BackupJob {
   // the staleness signal is in-memory leader-local.
 }
 
-// BackupOrder is the carrier for one apply-time mutation of a full
-// backup. Exactly one of the oneof branches is set per proposal.
+// BackupOrder carries one apply-time backup mutation per proposal.
 message BackupOrder {
   // The cleanup loop tracks liveness from the leader-local executor registry,
   // not from FSM-side progress staleness.
@@ -720,7 +708,7 @@ message AzureBackupCredentials {
 
 // BackupOrderComplete moves the active entry to the history store and
 // frees the destination slot. The executor populates the final upload
-// counters (files_uploaded, segments_uploaded) at completion time —
+// counters at completion time —
 // the FSM stores them on the history record for operator inspection
 // but never reads them.
 message BackupOrderComplete {
@@ -729,7 +717,8 @@ message BackupOrderComplete {
   uint64 last_audit_sequence = 3;
   uint64 last_applied_index = 4;
   uint64 files_uploaded = 5;
-  uint64 segments_uploaded = 6;
+  reserved 6;
+  reserved "segments_uploaded";
   // S3 ETag observed after publication. The intent supplies the manifest.
   string manifest_version = 7;
   // Checkpoint file/SST metrics exclude object-store metadata and orphaned data.
