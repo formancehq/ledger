@@ -101,20 +101,15 @@ func NewBackupJobsState() *BackupJobsState {
 	}
 }
 
-// CanonicalDestinationKey returns the deterministic 32-byte digest of a
-// BackupDestination. The same destination always yields the same key so
-// concurrent Start orders aimed at it land on the same map slot.
+// CanonicalDestinationKey returns the deterministic 32-byte key used by
+// active and historical BackupJob rows.
 //
-// We hash a length-prefixed concatenation of every field rather than
+// We hash a length-prefixed concatenation of the identity fields rather than
 // re-marshaling the proto so the encoding is independent of protobuf
 // field-ordering ambiguity and future field additions.
 //
-// Two destinations that resolve to the same physical storage location
-// must produce the same key. For Azure that means a missing endpoint
-// canonicalises to the default `https://<account>.blob.core.windows.net/`,
-// matching what the SDK uses at runtime — otherwise an explicit-default
-// call and an empty-endpoint call would hash differently and the FSM
-// mutex would not protect concurrent writes to the same container.
+// Azure's empty endpoint is equivalent to its explicit default. Endpoint
+// aliases with different casing are also checked via PhysicalDestinationKey.
 func CanonicalDestinationKey(dst *raftcmdpb.BackupDestination) []byte {
 	h := sha256.New()
 	writePart := func(label, value string) {
@@ -161,8 +156,8 @@ func CanonicalDestinationKey(dst *raftcmdpb.BackupDestination) []byte {
 	return h.Sum(nil)
 }
 
-// PhysicalDestinationKey identifies endpoint case aliases in admission and apply.
-// It never replaces the released key stored in backup job rows.
+// PhysicalDestinationKey identifies endpoint case aliases for exclusion and
+// for the publication records they share.
 func PhysicalDestinationKey(dst *raftcmdpb.BackupDestination) string {
 	normalized := dst.CloneVT()
 	switch target := normalized.GetTarget().(type) {
@@ -333,11 +328,13 @@ func (s *BackupJobsState) PublishIntent(batch *dal.WriteSession, intent *raftcmd
 	return nil
 }
 
-// PublishedByDestination returns detached publication metadata.
+// PublishedByDestination returns detached publication metadata for the physical
+// destination, including when a checkpoint used a different endpoint spelling.
 func (s *BackupJobsState) PublishedByDestination(dst *raftcmdpb.BackupDestination) *raftcmdpb.BackupPublishedCheckpoint {
+	key := PhysicalDestinationKey(dst)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if p := s.published[string(CanonicalDestinationKey(dst))]; p != nil {
+	if p := s.published[key]; p != nil {
 		return p.CloneVT()
 	}
 
@@ -376,16 +373,9 @@ func (s *BackupJobsState) Complete(
 			ExecutorNodeId:         job.GetExecutorNodeId(),
 			StoreIncarnation:       intent.GetStoreIncarnation(),
 		}
-		data, err := record.MarshalVT()
-		if err != nil {
-			return nil, fmt.Errorf("marshal published backup state: %w", err)
+		if err := s.recordPublication(batch, job.GetDestination(), record); err != nil {
+			return nil, err
 		}
-		if batch != nil {
-			if err := batch.SetBytes(publishedDestinationKey(job.GetDestinationKey()), data); err != nil {
-				return nil, err
-			}
-		}
-		s.published[string(job.GetDestinationKey())] = record
 	}
 
 	job.Status = raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_COMPLETE
@@ -429,16 +419,9 @@ func (s *BackupJobsState) Fail(
 			return nil, ErrBackupPublicationMustBeFenced
 		}
 		record := &raftcmdpb.BackupPublishedCheckpoint{ManifestVersion: fail.GetFencedManifestVersion()}
-		data, err := record.MarshalVT()
-		if err != nil {
+		if err := s.recordPublication(batch, job.GetDestination(), record); err != nil {
 			return nil, err
 		}
-		if batch != nil {
-			if err := batch.SetBytes(publishedDestinationKey(job.GetDestinationKey()), data); err != nil {
-				return nil, err
-			}
-		}
-		s.published[string(job.GetDestinationKey())] = record
 	}
 
 	job.Status = raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_FAILED
@@ -450,6 +433,23 @@ func (s *BackupJobsState) Fail(
 	}
 
 	return job, nil
+}
+
+// recordPublication is called under the registry write lock.
+func (s *BackupJobsState) recordPublication(batch *dal.WriteSession, destination *raftcmdpb.BackupDestination, record *raftcmdpb.BackupPublishedCheckpoint) error {
+	key := PhysicalDestinationKey(destination)
+	if batch != nil {
+		data, err := record.MarshalVT()
+		if err != nil {
+			return fmt.Errorf("marshal published backup state: %w", err)
+		}
+		if err := batch.SetBytes(publishedDestinationKey(key), data); err != nil {
+			return err
+		}
+	}
+	s.published[key] = record
+
+	return nil
 }
 
 // terminate persists the job to history, deletes the active entry, and
@@ -733,7 +733,7 @@ func (s *BackupJobsState) restorePublished(reader dal.PebbleReader) error {
 	return iter.Error()
 }
 
-func publishedDestinationKey(key []byte) []byte {
+func publishedDestinationKey(key string) []byte {
 	return append([]byte{dal.ZoneClusterTransient, dal.SubTransientBackupPublishedDestination}, key...)
 }
 

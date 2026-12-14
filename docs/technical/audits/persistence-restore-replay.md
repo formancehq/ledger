@@ -9,9 +9,11 @@ Destination reservation and inherited-job exclusion belong to
 Start also checks active destinations during FSM apply. The test
 `TestApplyEntries_BackupRejectsEquivalentDestinations` verifies that the FSM
 rejects a case-equivalent Start and accepts an independent destination.
-Persisted destination keys, checkpoint manifests, and business and audit formats
-stay the same. Replicated backup jobs omit the old kind and segment counters
-starting with the RC.7 fresh-storage cutover.
+Active and history rows retain their job keys. Publication records use the
+physical destination identity. Run `TestRunBackup_EndpointAliasesSharePublicationVersion`
+to verify that successive checkpoints using spellings A, B and A advance the
+ETag, retain restorable bytes and recover one current publication record for
+both spellings. A fenced failure updates that same record.
 
 This is the companion to
 [`persistence-restore-replay.json`](./persistence-restore-replay.json).

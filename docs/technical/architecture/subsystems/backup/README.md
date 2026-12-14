@@ -19,8 +19,8 @@ publishing them; older signed proofs cannot be replayed under the new audit
 hash format.
 
 The leader proposes a `BackupOrder.Start` through Raft before it starts work.
-The FSM reserves a destination slot keyed by `CanonicalDestinationKey`; another
-backup of the same destination is rejected. The leader cancels its executor on
+The FSM checks physical destination identity before reserving a destination slot.
+An equivalent active backup is rejected. The leader cancels its executor on
 leadership loss. A successor reconciles any publication intent before releasing
 the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
@@ -65,10 +65,16 @@ FSM, scanning active jobs in memory under the registry write lock. A conflict
 returns `ErrBackupInProgress` before any job record or registry entry is
 changed. A successful Start stages the job row in the apply batch under
 `CanonicalDestinationKey` and then inserts the job in the active registry.
-The existing apply commit makes the row durable. Complete and Fail still
-address the job by ID. The destination keys and payloads, checkpoint manifest, and business and
-audit formats stay the same. Backup job rows omit the old kind and segment
-count fields.
+The existing apply commit makes the row durable. Complete and Fail address the
+job by ID. Active and history rows use the job's `CanonicalDestinationKey`.
+Publication and node inventory lookup use `PhysicalDestinationKey`, so
+equivalent endpoint spellings share one persisted reference and manifest
+version. Complete and fenced Fail stage that record in the apply batch before
+updating the in-memory publication map and moving the job to history.
+The batch commits these changes together. An apply failure before commit
+leaves the previous durable publication and job state available to recovery.
+Publication records coordinate backups within the source cluster and are
+discarded during cross-cluster restore.
 
 This apply rule starts with the
 [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).

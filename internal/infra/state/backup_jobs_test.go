@@ -480,16 +480,23 @@ func TestBackupJobsState_PublishedReferenceStaysBounded(t *testing.T) {
 func TestBackupJobsState_FencedFailureUpdatesDestinationWithoutNodeHashInventory(t *testing.T) {
 	t.Parallel()
 	s := NewBackupJobsState()
-	_, _, err := s.Start(nil, 100, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
+	destination := destA()
+	destination.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
+	alias := destination.CloneVT()
+	alias.GetS3().Endpoint = "http://localhost:9000"
+	_, _, err := s.Start(nil, 100, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destination, ExecutorNodeId: 7})
 	require.NoError(t, err)
 	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "a/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}))
 	fail := &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestVersion: "etag-fence"}
 	_, err = s.Fail(nil, 101, fail, 0)
 	require.NoError(t, err)
-	require.Nil(t, s.ActiveByDestination(destA()))
-	require.Zero(t, s.PublishedByDestination(destA()).GetExecutorNodeId())
-	require.Empty(t, s.PublishedByDestination(destA()).GetStoreIncarnation(), "a fenced checkpoint cannot seed hash reuse")
-	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
+	require.Nil(t, s.ActiveByDestination(destination))
+	record := s.PublishedByDestination(destination)
+	require.NotNil(t, record)
+	require.True(t, record.EqualVT(s.PublishedByDestination(alias)))
+	require.Zero(t, record.GetExecutorNodeId())
+	require.Empty(t, record.GetStoreIncarnation(), "a fenced checkpoint cannot seed hash reuse")
+	require.Equal(t, "etag-fence", record.GetManifestVersion())
 }
 
 func TestBackupJobsState_FencedFailureWithoutManifestRequiresBootstrap(t *testing.T) {

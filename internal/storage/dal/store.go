@@ -1317,24 +1317,14 @@ func (s *Store) cleanupTemporaryCheckpoints() {
 
 // cleanupIncomingRestore removes the incoming restore directory on startup.
 // A partial incoming checkpoint can be left if the node crashed during follower sync
-// (between PrepareIncomingRestore and RestoreCheckpoint). It is safe to delete.
-//
-// Also drops the legacy path (dataDir/checkpoints/incoming) used by older
-// builds that placed staging inside checkpointsDir; migration is one-way
-// because the dir is always volatile staging.
+// (between PrepareIncomingRestore and ActivateIncomingRestore). It is safe to delete.
 func (s *Store) cleanupIncomingRestore() {
-	paths := []string{
-		filepath.Join(s.dataDir, incomingCheckpointDir),
-		filepath.Join(s.dataDir, checkpointsDir, "incoming"),
-	}
-
-	for _, path := range paths {
-		if err := os.RemoveAll(path); err != nil {
-			s.logger.WithFields(map[string]any{
-				"path":  path,
-				"error": err,
-			}).Errorf("Failed to clean up incoming restore directory")
-		}
+	path := filepath.Join(s.dataDir, incomingCheckpointDir)
+	if err := os.RemoveAll(path); err != nil {
+		s.logger.WithFields(map[string]any{
+			"path":  path,
+			"error": err,
+		}).Errorf("Failed to clean up incoming restore directory")
 	}
 }
 
