@@ -52,8 +52,11 @@ Checkpoint IDs are assigned sequentially by the FSM (1, 2, 3, ...).
    log watermark, and the pending checkpoint position in one Pebble batch.
    A second commit clears the pending position after publication or a
    skip when the local projection has failed or the frozen audit fields
-   cannot be certified. Failed certification discards the temporary copy and
-   lets the business cursor continue. If the builder stops between the commits,
+   cannot be certified. The worker allows one backfill batch per field in the
+   unpublished copy, with a one-second deadline checked during backfill.
+   If a field remains incomplete or the deadline expires, the worker discards
+   the temporary copy, clears the pending position and continues the business
+   fold without publishing `.ready`. If the builder stops between the commits,
    it rereads the checkpoint action and retries at the same folded boundary.
    The first commit can survive with no directory, a markerless directory,
    or a marked directory. Retry reuses the folded certificates, discards

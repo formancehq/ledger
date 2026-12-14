@@ -31,6 +31,12 @@ func ReadLastAuditSequence(reader dal.PebbleReader) (uint64, error) {
 	return entry.GetSequence(), nil
 }
 
+// ReadAuditHeadSequence returns the highest audit key's sequence without
+// decoding its record. Returns zero if there are no audit entries.
+func ReadAuditHeadSequence(reader dal.PebbleReader) (uint64, error) {
+	return readLastHistorySequence(reader, dal.SubHistoryAudit)
+}
+
 // ReadLastAuditEntry returns the last audit entry from the given reader, or nil if none exist.
 func ReadLastAuditEntry(reader dal.PebbleReader) (*auditpb.AuditEntry, error) {
 	record, err := dal.ReadLastEntry[*auditpb.AuditRecord](reader, dal.ZoneHistory, dal.SubHistoryAudit)

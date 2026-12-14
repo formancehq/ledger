@@ -55,7 +55,9 @@ A query checkpoint keeps the registry from its primary checkpoint. Before
 publishing the read-index directory, the builder aligns its audit fields to
 that frozen primary copy. This covers a live drop or recreation that the shared
 worker has already seen by the time the checkpoint is built. The builder
-flushes the copy before publishing the directory's readiness marker.
+flushes the copy before publishing the directory's readiness marker. See the
+[checkpoint capture limits](../read-path/query-checkpoints.md#creation-flow)
+for how the builder handles an incomplete frozen field.
 
 Backups capture the primary registry and audit history. After restore, the
 destination rebuilds its declared fields and issues fresh local certificates.

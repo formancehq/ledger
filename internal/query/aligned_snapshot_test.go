@@ -17,6 +17,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
@@ -170,6 +171,33 @@ func TestAlignedIndexSnapshot(t *testing.T) {
 
 		require.Equal(t, lastSeq, mainSeq)
 	})
+}
+
+func TestAlignedIndexSnapshotDoesNotResolveLastLog(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	registerLedger(t, store, "l")
+	const sequence = 3
+	appendLogs(t, store, sequence, &commonpb.Log{Sequence: sequence})
+	batch := store.OpenWriteSession()
+	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
+	locator := dal.EncodeLogReference(1000)
+	require.NoError(t, batch.SetBytes(key, locator[:]))
+	require.NoError(t, batch.Commit())
+
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
+	_, err = query.ReadLastLog(handle)
+	require.ErrorContains(t, err, "reference to missing or unsuccessful audit record 1000")
+
+	rs := newTestReadStore(t)
+	setReadStoreProgress(t, rs, sequence)
+	snapshot, pin, release, err := query.AlignedIndexSnapshot(t.Context(), rs, handle, "l", func() {})
+	require.NoError(t, err)
+	defer release()
+	defer func() { require.NoError(t, snapshot.Close()) }()
+	require.EqualValues(t, sequence, pin)
 }
 
 // Alignment waits for as long as the caller allows and no longer: the bound

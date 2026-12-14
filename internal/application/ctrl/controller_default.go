@@ -1857,7 +1857,7 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 	// (a live handle opened before the fold, or a frozen pair whose read index
 	// was cut after the main store). Every candidate is materialized from this
 	// handle, where such a sequence has no entry yet: trim to the head.
-	mainAuditSequence, err := query.ReadLastAuditSequence(handle)
+	mainAuditSequence, err := query.ReadAuditHeadSequence(handle)
 	if err != nil {
 		return nil, fmt.Errorf("reading main-store audit horizon: %w", err)
 	}

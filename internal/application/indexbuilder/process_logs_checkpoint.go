@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -135,6 +136,9 @@ func (b *Builder) finishCheckpointActions(ctx context.Context, handle *dal.ReadH
 // between the manifest snapshot and the link, the whole checkpoint call fails.
 // Recreating the checkpoint re-snapshots the (now stable) LSM and succeeds.
 const checkpointLinkRetries = 5
+
+// The live fold holds the checkpoint boundary while certifying the copy.
+const checkpointAuditWait = time.Second
 
 // createReadIndexCheckpoint materializes a physical Pebble checkpoint of the read
 // index for the given query checkpoint ID, atomically and crash-safely:
@@ -274,7 +278,12 @@ func (b *Builder) alignCheckpointAuditIndexes(ctx context.Context, mainPath, rea
 		return err
 	}
 	defer func() { err = errors.Join(err, projection.Close()) }()
-	if err := CatchUpAuditSearch(ctx, main, projection, b.attrs.Index, b.auditBatchSize); err != nil {
+	certifyCtx, cancel := context.WithTimeout(ctx, checkpointAuditWait)
+	defer cancel()
+	if err := reconcileAuditSearch(certifyCtx, main, projection, b.attrs.Index, b.auditBatchSize, true); err != nil {
+		return err
+	}
+	if err := certifyCtx.Err(); err != nil {
 		return err
 	}
 

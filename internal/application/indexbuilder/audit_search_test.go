@@ -115,3 +115,52 @@ func searchCertificate(t *testing.T, store *readstore.Store) uint64 {
 
 	return horizon
 }
+
+func TestFrozenAuditBackfillYieldsBeforeDrainingHistory(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	b.notifications = signal.NewNotifications()
+	b.ConfigureAuditSearch(1)
+	b.readStore.SetAuditProjectionState(false)
+
+	const checkpointID, horizon = 43, 33
+	seedQueryCheckpointState(t, b, checkpointID, horizon, false)
+	field := indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_LOG_SEQUENCE)
+	key := indexes.KeyFor("", field).Bytes()
+	batch := b.pebbleStore.OpenWriteSession()
+	require.NoError(t, appendAuditedTestLogs(batch, []*commonpb.Log{
+		{Sequence: 1}, {Sequence: 2}, createCheckpointLog(3, checkpointID, horizon),
+	}))
+	_, err := b.attrs.Index.Set(batch, key, &commonpb.Index{
+		Id: field, CreatedAt: &commonpb.Timestamp{Data: 42}, ForwardEncodingVersion: 1,
+	})
+	require.NoError(t, err)
+	for seq := uint64(1); seq <= 3; seq++ {
+		item := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(seq).PutUint32(0).Build()
+		require.NoError(t, batch.SetProto(item, &auditpb.AuditItem{LogSequence: seq}))
+	}
+	require.NoError(t, state.SetAppliedIndex(batch, horizon))
+	require.NoError(t, batch.Commit())
+	_, err = b.pebbleStore.CreateQueryCheckpoint(checkpointID)
+	require.NoError(t, err)
+
+	batch = b.pebbleStore.OpenWriteSession()
+	require.NoError(t, b.attrs.Index.Delete(batch, key))
+	require.NoError(t, appendAuditedTestLogs(batch, []*commonpb.Log{{
+		Sequence: 4,
+		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
+			CreateLedger: &commonpb.CreatedLedgerLog{Name: "after"},
+		}},
+	}}))
+	require.NoError(t, state.SetAppliedIndex(batch, horizon+1))
+	require.NoError(t, batch.Commit())
+
+	cursor, err := b.processLogs(t.Context(), 0, time.Time{})
+	require.NoError(t, err)
+	require.EqualValues(t, 4, cursor)
+	assertAuditCursorProgress(t, b, 4, 4, "after")
+	require.Zero(t, b.pendingCheckpointLog)
+	dir := b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)
+	require.False(t, dal.CheckpointDirReady(dir))
+	require.NoDirExists(t, dir+".tmp")
+}

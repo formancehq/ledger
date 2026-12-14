@@ -42,7 +42,7 @@ func ReadLastLog(reader dal.PebbleReader) (*commonpb.Log, error) {
 }
 
 // ReadLastSequence returns the last log sequence number from the given reader.
-// Returns 0 if no logs exist. Reuses ReadLastLog to avoid duplicating the iterator logic.
+// Returns zero if no logs exist and validates the last log payload.
 func ReadLastSequence(reader dal.PebbleReader) (uint64, error) {
 	log, err := ReadLastLog(reader)
 	if err != nil {
@@ -54,6 +54,35 @@ func ReadLastSequence(reader dal.PebbleReader) (uint64, error) {
 	}
 
 	return log.GetSequence(), nil
+}
+
+// ReadLogHeadSequence returns the highest log key's sequence without resolving
+// its payload. Returns zero if there are no logs.
+func ReadLogHeadSequence(reader dal.PebbleReader) (uint64, error) {
+	return readLastHistorySequence(reader, dal.SubHistoryLog)
+}
+
+func readLastHistorySequence(reader dal.PebbleReader, sub byte) (uint64, error) {
+	lower := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).Build()
+	iter, err := dal.NewBoundedIter(reader, lower, dal.ZonePrefixUpperBound(dal.ZoneHistory, sub))
+	if err != nil {
+		return 0, fmt.Errorf("opening history sequence iterator for subzone %#x: %w", sub, err)
+	}
+	defer func() { _ = iter.Close() }()
+	if !iter.Last() {
+		return 0, iter.Error()
+	}
+
+	key := iter.Key()
+	if len(key) != len(lower)+8 {
+		return 0, fmt.Errorf("malformed history sequence key for subzone %#x: %d bytes", sub, len(key))
+	}
+	sequence := binary.BigEndian.Uint64(key[len(lower):])
+	if sequence == 0 {
+		return 0, fmt.Errorf("zero history sequence for subzone %#x", sub)
+	}
+
+	return sequence, nil
 }
 
 // ReadLogBySequence retrieves a log by its sequence number from the given reader.

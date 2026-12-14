@@ -18,6 +18,7 @@ stale. A response body without these coordinates is insufficient evidence.
 | Raft barrier `R` | The commit index returned by `ReadIndex` and awaited by the FSM. It is an admission floor, not a projection cursor. |
 | Main horizon `H` | `internal/query/aligned_snapshot.go` reads `LastAppliedIndex` from the `dal.ReadHandle` used for main-store leaves and enrichment. It must satisfy `H >= R` when `R` exists and remain fixed while projections catch up. |
 | Native sequence | The main handle's log/audit sequence used for target-specific trimming and history leases. It differs from the Raft index because an entry may emit no native item. |
+| Native history pin | Read the last log or audit sequence from its validated key in the pinned snapshot. Use a large final proposal to verify that taking the pin performs no audit record lookup. |
 | Projection position | The readstore Raft certificate, audit-index progress, or usage progress read from the immutable peer-store snapshot supplying values. Record source cursor separately from Raft certification. |
 | Served index state | Index identity, target/field, `CurrentVersion`, pending version, and readiness from the pinned read-store view. A registry version does not select the local query keyspace. |
 | Checkpoint identity | Checkpoint id, declared boundary, main/read directories, frozen certificates, ready marker, and acquisition lifetime. Live and checkpoint stores are not interchangeable evidence. |
@@ -174,11 +175,14 @@ committing a whole entry ending in checkpoint creation. Boot must find the
 pending action and retry without folding the entry again. While it is
 pending, a missing marker must not cause an early terminal Apply result.
 
-Audit-search writes share the business projection batch and resume cursor.
-An audit-search error leaves both at their earlier committed position. When
-audit search is disabled, the builder can clear the action without publishing
-`.ready`, so a fresh Apply reports a committed but unavailable checkpoint. A keyed replay exposes the historical
-outcome, and historical reads still require both certified snapshots.
+Audit-search writes for serving fields share the business projection batch
+and resume cursor. An error in that batch leaves both at their earlier
+committed position. A frozen field that exceeds the synchronous backfill
+budget leaves the checkpoint without `.ready` and releases the business
+cursor. Verify that the temporary copy is removed, later business entries
+fold and a fresh Apply reports a committed but unavailable checkpoint.
+A keyed replay exposes the historical outcome, and historical reads still
+require both certified snapshots.
 
 In the parallel workload, verify that the exact committed response releases
 the checkpoint identified in its error details and leaves other owners'

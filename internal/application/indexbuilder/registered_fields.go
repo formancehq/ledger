@@ -151,9 +151,15 @@ func (i registeredAuditProjection) backfillRegisteredFields(ctx context.Context,
 	return cursor, nil
 }
 
-// CatchUpAuditSearch reconciles the read-store copy against its fixed primary
-// snapshot. It also serves the offline maintenance command.
+// CatchUpAuditSearch reconciles an offline projection against its fixed primary
+// snapshot, draining all backfill batches unless the caller cancels.
 func CatchUpAuditSearch(ctx context.Context, primary *dal.Store, projection *readstore.Store, registry *attributes.Attribute[*commonpb.Index], batchSize int) error {
+	return reconcileAuditSearch(ctx, primary, projection, registry, batchSize, false)
+}
+
+// A checkpoint uses a single bounded batch per field. Offline rebuilds may
+// drain the full history because they do not hold the live business cursor.
+func reconcileAuditSearch(ctx context.Context, primary *dal.Store, projection *readstore.Store, registry *attributes.Attribute[*commonpb.Index], batchSize int, singlePass bool) error {
 	handle, err := primary.NewReadHandle()
 	if err != nil {
 		return err
@@ -176,6 +182,9 @@ func CatchUpAuditSearch(ctx context.Context, primary *dal.Store, projection *rea
 		cursor, err := fields.backfillRegisteredFields(ctx, handle, head, horizon)
 		if err != nil || cursor == head {
 			return err
+		}
+		if singlePass {
+			return fmt.Errorf("audit fields reached sequence %d, need %d", cursor, head)
 		}
 	}
 }

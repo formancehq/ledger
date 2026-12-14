@@ -151,7 +151,7 @@ func Execute(
 		// the event GC to respect. The snapshot is still opened: it backs the
 		// version resolver and the compile-time reads that every target shape
 		// shares.
-		mainSeq, err = ReadLastSequence(handle)
+		mainSeq, err = ReadLogHeadSequence(handle)
 		if err != nil {
 			return nil, fmt.Errorf("reading main-store sequence: %w", err)
 		}

@@ -1,6 +1,7 @@
 package query
 
 import (
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -92,4 +93,75 @@ func TestHistoryReferencesResolveOneAuditPayload(t *testing.T) {
 	require.NoError(t, batch.Commit())
 	_, err = ReadLogBySequence(ctx, store, 6)
 	require.ErrorContains(t, err, "audit record 11 does not cover log 6")
+}
+
+type historyHeadReader struct {
+	dal.PebbleReader
+
+	pointReads int
+}
+
+func (r *historyHeadReader) Get(key []byte) ([]byte, io.Closer, error) {
+	r.pointReads++
+
+	return r.PebbleReader.Get(key)
+}
+
+func TestReadLastHistorySequencesUseKeysWithoutLoadingEffects(t *testing.T) {
+	t.Parallel()
+	store, err := dal.NewStore(t.TempDir(), logging.Testing(), noop.NewMeterProvider().Meter("test"), dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	const auditSeq, logCount = 37, 1000
+	effects := &auditpb.AuditEffects{Logs: make([]*commonpb.Log, 0, logCount)}
+	locator := dal.EncodeLogReference(auditSeq)
+	batch := store.OpenWriteSession()
+	for seq := uint64(1); seq <= logCount; seq++ {
+		effects.Logs = append(effects.Logs, &commonpb.Log{Sequence: seq})
+		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
+		require.NoError(t, batch.SetBytes(key, locator[:]))
+	}
+	auditKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(auditSeq).Build()
+	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditRecord{
+		Entry: &auditpb.AuditEntry{Sequence: auditSeq, Outcome: &auditpb.AuditEntry_Success{
+			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
+		}},
+		Effects: effects, EffectsHash: effects.Digest(),
+	}))
+	require.NoError(t, batch.Commit())
+
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
+	reader := &historyHeadReader{PebbleReader: handle}
+	logHead, err := ReadLogHeadSequence(reader)
+	require.NoError(t, err)
+	require.EqualValues(t, logCount, logHead)
+	require.Zero(t, reader.pointReads)
+
+	auditHead, err := ReadAuditHeadSequence(reader)
+	require.NoError(t, err)
+	require.EqualValues(t, auditSeq, auditHead)
+}
+
+func TestReadLastHistorySequenceRejectsMalformedKeys(t *testing.T) {
+	t.Parallel()
+	store, err := dal.NewStore(t.TempDir(), logging.Testing(), noop.NewMeterProvider().Meter("test"), dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	batch := store.OpenWriteSession()
+	for _, sub := range []byte{dal.SubHistoryLog, dal.SubHistoryAudit} {
+		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint32(1).Build()
+		require.NoError(t, batch.SetBytes(key, []byte{0x80}))
+	}
+	require.NoError(t, batch.Commit())
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
+	_, err = ReadLogHeadSequence(handle)
+	require.ErrorContains(t, err, "malformed history sequence key")
+	_, err = ReadAuditHeadSequence(handle)
+	require.ErrorContains(t, err, "malformed history sequence key")
 }
