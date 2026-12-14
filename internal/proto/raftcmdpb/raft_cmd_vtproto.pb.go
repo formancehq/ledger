@@ -2201,7 +2201,6 @@ func (m *AttributeCoverage) CloneVT() *AttributeCoverage {
 	r.Id = m.Id.CloneVT()
 	r.AttrCode = m.AttrCode
 	r.Value = m.Value.CloneVT()
-	r.IncarnationEntry = m.IncarnationEntry
 	r.BirthSequence = m.BirthSequence
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
@@ -6180,9 +6179,6 @@ func (this *AttributeCoverage) EqualVT(that *AttributeCoverage) bool {
 		return false
 	}
 	if !this.Value.EqualVT(that.Value) {
-		return false
-	}
-	if this.IncarnationEntry != that.IncarnationEntry {
 		return false
 	}
 	if this.BirthSequence != that.BirthSequence {
@@ -11842,11 +11838,6 @@ func (m *AttributeCoverage) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x28
 	}
-	if m.IncarnationEntry != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.IncarnationEntry))
-		i--
-		dAtA[i] = 0x20
-	}
 	if m.Value != nil {
 		size, err := m.Value.MarshalToSizedBufferVT(dAtA[:i])
 		if err != nil {
@@ -14823,9 +14814,6 @@ func (m *AttributeCoverage) SizeVT() (n int) {
 	if m.Value != nil {
 		l = m.Value.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	if m.IncarnationEntry != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.IncarnationEntry))
 	}
 	if m.BirthSequence != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.BirthSequence))
@@ -28385,25 +28373,6 @@ func (m *AttributeCoverage) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 4:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field IncarnationEntry", wireType)
-			}
-			m.IncarnationEntry = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.IncarnationEntry |= uint32(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
 		case 5:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field BirthSequence", wireType)

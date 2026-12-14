@@ -190,12 +190,6 @@ func applyFSMPurgeProposalResult(
 	handle, err := store.NewDirectReadHandle()
 	require.NoError(t, err)
 
-	incarnationEntries := make(map[string]uint32)
-	for i, item := range canonicals {
-		if item.code == dal.SubAttrAccountIncarnation {
-			incarnationEntries[string(item.key)] = uint32(i + 1)
-		}
-	}
 	plans := make([]*raftcmdpb.AttributeCoverage, 0, len(canonicals))
 
 	for _, item := range canonicals {
@@ -219,8 +213,6 @@ func applyFSMPurgeProposalResult(
 			require.NoError(t, getErr)
 			if incarnation != nil {
 				plan.BirthSequence = incarnation.GetBirthSequence()
-				plan.IncarnationEntry = incarnationEntries[string(account.Bytes())]
-				require.NotZero(t, plan.GetIncarnationEntry())
 			}
 		}
 

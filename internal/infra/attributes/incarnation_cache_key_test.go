@@ -11,21 +11,18 @@ import (
 func TestIncarnationCacheKeySeparatesBirthsFromPrimaryIdentity(t *testing.T) {
 	t.Parallel()
 	canonical := []byte("ledger/account\x01status")
-	owner := KeyIdentity([]byte("ledger/account"))
+
 	primary := append([]byte(nil), canonical...)
-	first := MakeIncarnationCacheKey(owner, 41, KeyIdentity(canonical))
-	second := MakeIncarnationCacheKey(owner, 42, KeyIdentity(canonical))
+	first := MakeIncarnationCacheKey(KeyIdentity(canonical), 41)
+	second := MakeIncarnationCacheKey(KeyIdentity(canonical), 42)
 	primaryID, _ := MakeKey(canonical)
 
 	require.NotEqual(t, first.ID, second.ID)
 	require.NotEqual(t, first.ID, primaryID)
 	require.NotEqual(t, second.ID, primaryID)
-	require.Equal(t, first, MakeIncarnationCacheKey(owner, 41, KeyIdentity(canonical)))
+	require.Equal(t, first, MakeIncarnationCacheKey(KeyIdentity(canonical), 41))
 	require.Equal(t, primary, canonical, "cache identity must not modify the primary or Bloom key")
-	require.NotEqual(t, primaryID, MakeIncarnationCacheKey(owner, 0, KeyIdentity(canonical)).ID)
-	differentOwner := KeyIdentity([]byte("ledger/other"))
-	require.NotEqual(t, first, MakeIncarnationCacheKey(differentOwner, 41, KeyIdentity(canonical)))
-	require.NotEqual(t, MakeIncarnationCacheKey(owner, 0, KeyIdentity(canonical)), MakeIncarnationCacheKey(differentOwner, 0, KeyIdentity(canonical)))
+	require.NotEqual(t, primaryID, MakeIncarnationCacheKey(KeyIdentity(canonical), 0).ID)
 }
 
 func TestAbsentIncarnationUsesProposalOverlayButNotOldCache(t *testing.T) {
@@ -53,9 +50,9 @@ func TestKeyStoreExplicitIncarnationSlots(t *testing.T) {
 	t.Parallel()
 	store := newTestKeyStore()
 	canonical := []byte("ledger/account\x01status")
-	owner := KeyIdentity([]byte("ledger/account"))
-	oldBirth := MakeIncarnationCacheKey(owner, 41, KeyIdentity(canonical))
-	newBirth := MakeIncarnationCacheKey(owner, 42, KeyIdentity(canonical))
+
+	oldBirth := MakeIncarnationCacheKey(KeyIdentity(canonical), 41)
+	newBirth := MakeIncarnationCacheKey(KeyIdentity(canonical), 42)
 	_, written, err := store.PutWithID(canonical, oldBirth, "old")
 	require.NoError(t, err)
 	require.Equal(t, oldBirth, written)

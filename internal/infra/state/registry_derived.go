@@ -81,7 +81,7 @@ func (d *DerivedRegistry) accountCacheIdentity(account domain.AccountKey, canoni
 		return attributes.IDWithTag{}, false, err
 	}
 
-	return attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(account.Bytes()), incarnation.GetBirthSequence(), attributes.KeyIdentity(canonical)), true, nil
+	return attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(canonical), incarnation.GetBirthSequence()), true, nil
 }
 
 // Reset clears all derived stores for reuse without reallocating.

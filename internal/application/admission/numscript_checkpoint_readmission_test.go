@@ -56,7 +56,7 @@ send [USD/2 100] (source = $src destination = @merchant)`
 		incarnation, getErr := h.admission.attrs.AccountIncarnation.Get(h.admission.store, account.Bytes())
 		require.NoError(t, getErr)
 		require.NotNil(t, incarnation)
-		identity := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(account.Bytes()), incarnation.GetBirthSequence(), attributes.KeyIdentity(key.Bytes()))
+		identity := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), incarnation.GetBirthSequence())
 		batch := h.admission.store.OpenWriteSession()
 		_, putErr := h.admission.attrs.Metadata.Set(batch, key.Bytes(), commonpb.NewStringValue("reserve"))
 		require.NoError(t, putErr)

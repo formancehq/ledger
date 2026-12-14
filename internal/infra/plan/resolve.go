@@ -49,15 +49,13 @@ type resolveResult struct {
 // the incarnation-scoped cache identity for volume and account metadata.
 type accountCacheIdentity struct {
 	owner   domain.AccountKey
-	ownerID attributes.IDWithTag
 	cacheID attributes.IDWithTag
 	birth   uint64
 	present bool
 }
 
 // ErrOrphanAccountAttribute reports a primary attribute without its account
-// incarnation. The birth-scoped cache cannot safely seed that row because a
-// previous lifetime's canonical cache slot may still be reachable.
+// incarnation. The producer cannot assign a source birth to that row.
 type ErrOrphanAccountAttribute struct {
 	AttrCode  byte
 	Canonical []byte
@@ -292,7 +290,7 @@ func resolveCoverage[T interface {
 					if owner != nil {
 						hasSourceOwner = true
 						sourceBirth = owner.GetBirthSequence()
-						seedID = attributes.MakeIncarnationCacheKey(identity.ownerID, sourceBirth, attributes.IDWithTag{ID: id, Tag: tag}).ID
+						seedID = attributes.MakeIncarnationCacheKey(attributes.IDWithTag{ID: id, Tag: tag}, sourceBirth).ID
 					}
 				}
 				if err == nil {

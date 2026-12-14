@@ -21,12 +21,14 @@ transaction relationships.
 Admission declares each dependent volume or metadata key and its account
 incarnation. Coverage-only declarations use the incarnation visible at apply.
 When a dependent value needs to be loaded from disk, admission reads it and
-its owner from the same Pebble snapshot. The seed includes the source birth
-and the position of the owner’s incarnation entry in the same execution plan.
-Apply validates the reference and discards seeds from older lifetimes. Cache
-keys combine the owner’s identity, the birth and the attribute’s identity,
-including for birth zero. Canonical primary keys, coverage IDs, and Bloom
-hashes stay address based. A TRANSIENT account can have a
+its owner from the same Pebble snapshot. The seed includes the source birth.
+Apply rejects an incarnation or attribute seed whose birth is at or beyond
+the next log sequence. Older seeds can fill their original cache slot until
+rotation. Reads resolve the current incarnation and use its birth, so those
+old slots stay unreachable after closure or re-funding. Cache keys combine
+the birth and the address-based attribute ID and tag, including for birth
+zero. Primary keys, coverage IDs, and Bloom hashes stay address based.
+A TRANSIENT account can have a
 dated incarnation from an earlier persistence mode. A steady TRANSIENT
 account that stores metadata gets an owner for seed provenance without
 exposing account dates. Apply uses declared cache keys and performs no Pebble

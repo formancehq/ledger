@@ -28,8 +28,8 @@ func (p *Builder) resolveAccountCacheIdentities(nextIndex uint64, needs *Coverag
 			if err != nil {
 				return nil, err
 			}
-			ownerID := attributes.KeyIdentity(account.Bytes())
-			if _, ok := needs.Attributes[dal.SubAttrAccountIncarnation][ownerID.ID]; !ok {
+			accountID := attributes.HashU128(account.Bytes())
+			if _, ok := needs.Attributes[dal.SubAttrAccountIncarnation][accountID]; !ok {
 				return nil, fmt.Errorf("account cache identity: missing incarnation coverage for %s/%s", account.LedgerName, account.Account)
 			}
 			identity, ok := accounts[account]
@@ -41,10 +41,9 @@ func (p *Builder) resolveAccountCacheIdentities(nextIndex uint64, needs *Coverag
 				accounts[account] = identity
 			}
 			if identity.present {
-				identity.cacheID = attributes.MakeIncarnationCacheKey(ownerID, identity.birth, attributes.IDWithTag{ID: id, Tag: entry.Tag})
+				identity.cacheID = attributes.MakeIncarnationCacheKey(attributes.IDWithTag{ID: id, Tag: entry.Tag}, identity.birth)
 			}
 			identity.owner = account
-			identity.ownerID = ownerID
 			out[id] = identity
 		}
 		identities[kind] = out

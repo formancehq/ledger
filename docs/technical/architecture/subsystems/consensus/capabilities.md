@@ -38,7 +38,8 @@ stores. Incarnation coverage reuses the existing proposal and audit encodings.
 The account current-state purge extends the incarnation, plan and log payloads
 at the RC.7 fresh-storage boundary. Coverage-only declarations
 resolve the current incarnation at apply. Disk-loaded account attribute seeds
-carry their source birth and a reference to their incarnation entry in the plan.
+carry their source birth. Apply rejects births at or beyond the next log
+sequence, and reads only reach the current lifetime’s cache slots.
 Account-type-only proposals do not scan or reclassify older accounts.
 Later account writes use the final chart and can convert an existing NORMAL
 incarnation to EPHEMERAL. These changes use the fresh-volume cutover and

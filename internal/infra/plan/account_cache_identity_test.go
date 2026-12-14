@@ -30,7 +30,7 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	require.NoError(t, err)
 	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "ephemeral:a"}, Key: "status"}
 	canonicalID, _ := attributes.MakeKey(key.Bytes())
-	oldID := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.AccountKey.Bytes()), 7, attributes.KeyIdentity(key.Bytes()))
+	oldID := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), 7)
 	c.AccountMetadata.Gen1().Put(oldID.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: oldID.Tag, Data: commonpb.NewStringValue("stale")})
 
 	needs := NewCoverage()
@@ -42,7 +42,6 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	defer build.ReleaseLoaders()
 	plan := metadataPlan(t, build.ExecutionPlan)
 	require.Equal(t, canonicalID[:], plan.GetId().GetId())
-	require.Zero(t, plan.GetIncarnationEntry())
 	require.Zero(t, plan.GetBirthSequence())
 	require.Nil(t, plan.GetValue(), "absent incarnation must bypass the stale old cache")
 
@@ -54,7 +53,6 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	require.NoError(t, err)
 	defer build.ReleaseLoaders()
 	plan = metadataPlan(t, build.ExecutionPlan)
-	require.Zero(t, plan.GetIncarnationEntry())
 	require.Zero(t, plan.GetBirthSequence())
 	require.Nil(t, plan.GetValue(), "birth 7 cache slot cannot satisfy birth 8")
 }
@@ -92,11 +90,6 @@ func TestBuildAccountSeedUsesDurableBirth(t *testing.T) {
 	require.NoError(t, err)
 	defer build.ReleaseLoaders()
 	seed := metadataPlan(t, build.ExecutionPlan)
-	require.NotZero(t, seed.GetIncarnationEntry())
-	incarnation := build.ExecutionPlan.GetAttributes()[seed.GetIncarnationEntry()-1]
-	require.EqualValues(t, dal.SubAttrAccountIncarnation, incarnation.GetAttrCode())
-	require.Equal(t, id.Bytes(), incarnation.GetId().GetId())
-	require.Equal(t, tag, incarnation.GetId().GetTag())
 	require.Zero(t, seed.GetBirthSequence())
 	value := &commonpb.MetadataValue{}
 	require.NoError(t, value.UnmarshalVT(seed.GetValue().GetRawValue()))

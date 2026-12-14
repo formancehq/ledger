@@ -5782,11 +5782,8 @@ type AttributeCoverage struct {
 	AttrCode uint32                 `protobuf:"varint,2,opt,name=attr_code,json=attrCode,proto3" json:"attr_code,omitempty"`
 	// Optional seed: nil = coverage-only; non-nil = seed into the FSM cache.
 	Value *AttributeValue `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// For a disk-loaded account attribute, the 1-based position of its owning
-	// incarnation in this execution plan's attributes. Zero means no reference.
-	IncarnationEntry uint32 `protobuf:"varint,4,opt,name=incarnation_entry,json=incarnationEntry,proto3" json:"incarnation_entry,omitempty"`
 	// Birth of the account incarnation from the same snapshot as the seed.
-	// Only used when incarnation_entry identifies an owner.
+	// Only used by disk-loaded volume and account metadata seeds.
 	BirthSequence uint64 `protobuf:"varint,5,opt,name=birth_sequence,json=birthSequence,proto3" json:"birth_sequence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5841,13 +5838,6 @@ func (x *AttributeCoverage) GetValue() *AttributeValue {
 		return x.Value
 	}
 	return nil
-}
-
-func (x *AttributeCoverage) GetIncarnationEntry() uint32 {
-	if x != nil {
-		return x.IncarnationEntry
-	}
-	return 0
 }
 
 func (x *AttributeCoverage) GetBirthSequence() uint64 {
@@ -6700,12 +6690,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
 	"attributes\x18\x03 \x03(\v2\x17.raft.AttributeCoverageR\n" +
 	"attributes\x12E\n" +
-	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\xd3\x01\n" +
+	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\xa6\x01\n" +
 	"\x11AttributeCoverage\x12!\n" +
 	"\x02id\x18\x01 \x01(\v2\x11.raft.AttributeIDR\x02id\x12\x1b\n" +
 	"\tattr_code\x18\x02 \x01(\rR\battrCode\x12*\n" +
-	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\x12+\n" +
-	"\x11incarnation_entry\x18\x04 \x01(\rR\x10incarnationEntry\x12%\n" +
+	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\x12%\n" +
 	"\x0ebirth_sequence\x18\x05 \x01(\x04R\rbirthSequence\"-\n" +
 	"\x0eAttributeValue\x12\x1b\n" +
 	"\traw_value\x18\x01 \x01(\fR\brawValue\"[\n" +
