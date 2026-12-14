@@ -43,7 +43,7 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	plan := metadataPlan(t, build.ExecutionPlan)
 	require.Equal(t, canonicalID[:], plan.GetId().GetId())
 	require.Empty(t, plan.GetCanonicalKey())
-	require.False(t, plan.GetIncarnationPresent())
+	require.Nil(t, plan.BirthSequence)
 	require.Nil(t, plan.GetValue(), "absent incarnation must bypass the stale old cache")
 
 	incarnationID, incarnationTag := attributes.MakeKey(key.AccountKey.Bytes())
@@ -54,7 +54,7 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	require.NoError(t, err)
 	defer build.ReleaseLoaders()
 	plan = metadataPlan(t, build.ExecutionPlan)
-	require.False(t, plan.GetIncarnationPresent())
+	require.Nil(t, plan.BirthSequence)
 	require.Zero(t, plan.GetBirthSequence())
 	require.Nil(t, plan.GetValue(), "birth 7 cache slot cannot satisfy birth 8")
 }
@@ -93,7 +93,7 @@ func TestBuildAccountSeedUsesDurableBirth(t *testing.T) {
 	defer build.ReleaseLoaders()
 	seed := metadataPlan(t, build.ExecutionPlan)
 	require.Equal(t, key.Bytes(), seed.GetCanonicalKey())
-	require.True(t, seed.GetIncarnationPresent())
+	require.NotNil(t, seed.BirthSequence)
 	require.Equal(t, uint64(7), seed.GetBirthSequence())
 	value := &commonpb.MetadataValue{}
 	require.NoError(t, value.UnmarshalVT(seed.GetValue().GetRawValue()))

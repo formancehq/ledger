@@ -153,8 +153,7 @@ func applyTombstoneFSMProposal(
 			incarnation, getErr := attrs.AccountIncarnation.Get(handle, volume.AccountKey.Bytes())
 			require.NoError(t, getErr)
 			if incarnation != nil {
-				plan.IncarnationPresent = true
-				plan.BirthSequence = incarnation.GetBirthSequence()
+				plan.BirthSequence = new(incarnation.GetBirthSequence())
 			}
 		}
 

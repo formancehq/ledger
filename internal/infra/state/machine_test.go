@@ -313,13 +313,13 @@ func declareTestPlan(id attributes.U128, attrCode byte) *raftcmdpb.AttributeCove
 
 // declareAccountTestPlan declares a canonical account attribute and its
 // incarnation observation. Callers append both plans to the execution plan.
-func declareAccountTestPlan(key domain.AccountKey, canonical []byte, attrCode byte, birth uint64) (*raftcmdpb.AttributeCoverage, *raftcmdpb.AttributeCoverage) {
+func declareAccountTestPlan(key domain.AccountKey, canonical []byte, attrCode byte) (*raftcmdpb.AttributeCoverage, *raftcmdpb.AttributeCoverage) {
 	id, tag := attributes.MakeKey(canonical)
 	accountID, accountTag := attributes.MakeKey(key.Bytes())
 
 	return &raftcmdpb.AttributeCoverage{
 		Id: &raftcmdpb.AttributeID{Id: id.Bytes(), Tag: tag}, AttrCode: uint32(attrCode),
-		CanonicalKey: canonical, BirthSequence: birth, IncarnationPresent: birth != 0,
+		CanonicalKey: canonical,
 	}, &raftcmdpb.AttributeCoverage{
 		Id: &raftcmdpb.AttributeID{Id: accountID.Bytes(), Tag: accountTag}, AttrCode: uint32(dal.SubAttrAccountIncarnation),
 	}
@@ -450,7 +450,7 @@ func buildOrderDeclarations(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCov
 			AccountKey: domain.AccountKey{LedgerName: k.ledgerName, Account: k.account},
 			Key:        k.key,
 		}
-		metadata, incarnation := declareAccountTestPlan(mk.AccountKey, mk.Bytes(), dal.SubAttrMetadata, 0)
+		metadata, incarnation := declareAccountTestPlan(mk.AccountKey, mk.Bytes(), dal.SubAttrMetadata)
 		declared = append(declared, metadata, incarnation)
 	}
 
@@ -503,7 +503,7 @@ func buildVolumePreloads(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCovera
 					AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
 					Asset:      p.GetAsset(),
 				}
-				volume, incarnation := declareAccountTestPlan(canonicalKey.AccountKey, canonicalKey.Bytes(), dal.SubAttrVolume, 0)
+				volume, incarnation := declareAccountTestPlan(canonicalKey.AccountKey, canonicalKey.Bytes(), dal.SubAttrVolume)
 				plans = append(plans, volume, incarnation)
 			}
 		}
@@ -550,8 +550,7 @@ func makeEntryWithAccountObservations(t *testing.T, machine *Machine, index uint
 		id, tag := attributes.MakeKey(account.Bytes())
 		if row, ok := machine.Registry.Cache.AccountIncarnations.Get(id); ok && !row.Deleted {
 			require.Equal(t, tag, row.Tag)
-			plan.IncarnationPresent = true
-			plan.BirthSequence = row.Data.GetBirthSequence()
+			plan.BirthSequence = new(row.Data.GetBirthSequence())
 		}
 	}
 

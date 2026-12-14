@@ -2201,12 +2201,14 @@ func (m *AttributeCoverage) CloneVT() *AttributeCoverage {
 	r.Id = m.Id.CloneVT()
 	r.AttrCode = m.AttrCode
 	r.Value = m.Value.CloneVT()
-	r.BirthSequence = m.BirthSequence
-	r.IncarnationPresent = m.IncarnationPresent
 	if rhs := m.CanonicalKey; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
 		r.CanonicalKey = tmpBytes
+	}
+	if rhs := m.BirthSequence; rhs != nil {
+		tmpVal := *rhs
+		r.BirthSequence = &tmpVal
 	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
@@ -6190,10 +6192,7 @@ func (this *AttributeCoverage) EqualVT(that *AttributeCoverage) bool {
 	if string(this.CanonicalKey) != string(that.CanonicalKey) {
 		return false
 	}
-	if this.BirthSequence != that.BirthSequence {
-		return false
-	}
-	if this.IncarnationPresent != that.IncarnationPresent {
+	if p, q := this.BirthSequence, that.BirthSequence; (p == nil && q != nil) || (p != nil && (q == nil || *p != *q)) {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -11845,18 +11844,8 @@ func (m *AttributeCoverage) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if m.IncarnationPresent {
-		i--
-		if m.IncarnationPresent {
-			dAtA[i] = 1
-		} else {
-			dAtA[i] = 0
-		}
-		i--
-		dAtA[i] = 0x30
-	}
-	if m.BirthSequence != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BirthSequence))
+	if m.BirthSequence != nil {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(*m.BirthSequence))
 		i--
 		dAtA[i] = 0x28
 	}
@@ -14848,11 +14837,8 @@ func (m *AttributeCoverage) SizeVT() (n int) {
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	if m.BirthSequence != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.BirthSequence))
-	}
-	if m.IncarnationPresent {
-		n += 2
+	if m.BirthSequence != nil {
+		n += 1 + protohelpers.SizeOfVarint(uint64(*m.BirthSequence))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -28447,7 +28433,7 @@ func (m *AttributeCoverage) UnmarshalVT(dAtA []byte) error {
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field BirthSequence", wireType)
 			}
-			m.BirthSequence = 0
+			var v uint64
 			for shift := uint(0); ; shift += 7 {
 				if shift >= 64 {
 					return protohelpers.ErrIntOverflow
@@ -28457,31 +28443,12 @@ func (m *AttributeCoverage) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				m.BirthSequence |= uint64(b&0x7F) << shift
+				v |= uint64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
 			}
-		case 6:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field IncarnationPresent", wireType)
-			}
-			var v int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				v |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			m.IncarnationPresent = bool(v != 0)
+			m.BirthSequence = &v
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

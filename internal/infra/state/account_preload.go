@@ -54,7 +54,7 @@ func (fsm *Machine) prepareAccountPreload(plans []*raftcmdpb.AttributeCoverage) 
 
 			continue
 		}
-		if !plan.GetIncarnationPresent() {
+		if plan.BirthSequence == nil {
 			return nil, fmt.Errorf("account preload: seed for attr 0x%x has no source incarnation", kind)
 		}
 

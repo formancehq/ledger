@@ -7024,7 +7024,6 @@ type AttributeCoverageReader interface {
 	GetValue() AttributeValueReader
 	GetCanonicalKey() []byte
 	GetBirthSequence() uint64
-	GetIncarnationPresent() bool
 	Mutate() *AttributeCoverage
 }
 
@@ -7056,10 +7055,6 @@ func (r *attributeCoverageReadonly) GetCanonicalKey() []byte {
 
 func (r *attributeCoverageReadonly) GetBirthSequence() uint64 {
 	return (*AttributeCoverage)(r).GetBirthSequence()
-}
-
-func (r *attributeCoverageReadonly) GetIncarnationPresent() bool {
-	return (*AttributeCoverage)(r).GetIncarnationPresent()
 }
 
 func (r *attributeCoverageReadonly) Mutate() *AttributeCoverage {

@@ -354,8 +354,7 @@ func resolveCoverage[T interface {
 					coverage := slab.appendSeed(id, tag, attrCode, attrValue)
 					if dependent {
 						coverage.CanonicalKey = canonicalKey
-						coverage.BirthSequence = sourceBirth
-						coverage.IncarnationPresent = true
+						coverage.BirthSequence = &sourceBirth
 					}
 					plans = append(plans, coverage)
 

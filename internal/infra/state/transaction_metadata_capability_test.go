@@ -33,7 +33,7 @@ func TestApplyEntriesRejectsUntypedTransactionMetadata(t *testing.T) {
 		}
 		proposal := makeProposal(2, transaction)
 		metadataKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: "k"}
-		metadata, incarnation := declareAccountTestPlan(metadataKey.AccountKey, metadataKey.Bytes(), dal.SubAttrMetadata, 0)
+		metadata, incarnation := declareAccountTestPlan(metadataKey.AccountKey, metadataKey.Bytes(), dal.SubAttrMetadata)
 		proposal.ExecutionPlan.Attributes = uniqueTestPlans(append(proposal.ExecutionPlan.Attributes, metadata, incarnation))
 
 		before := readBusinessProjections(t, store, attrs)

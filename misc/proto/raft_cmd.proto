@@ -844,12 +844,11 @@ message AttributeCoverage {
   AttributeValue value = 3;
   // Disk-loaded account attributes carry their canonical primary key so apply
   // can derive a lifetime-scoped cache identity. Coverage-only declarations
-  // omit all three source-lifetime fields.
+  // omit the canonical key and birth sequence.
   bytes canonical_key = 4;
-  // The account incarnation from the same primary snapshot as the seed.
-  // Zero can be a legacy birth value, so presence is recorded separately.
-  uint64 birth_sequence = 5;
-  bool incarnation_present = 6;
+  // Birth of the account incarnation from the same snapshot as the seed.
+  // A present zero is a valid legacy birth.
+  optional uint64 birth_sequence = 5;
 }
 
 // AttributeValue carries the typed value to seed the FSM-side cache for

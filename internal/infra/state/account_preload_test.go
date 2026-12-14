@@ -30,8 +30,8 @@ func TestPrepareAccountPreloadValidatesBeforeSeeding(t *testing.T) {
 	metadata := &raftcmdpb.AttributeCoverage{
 		Id:       &raftcmdpb.AttributeID{Id: metadataID.Bytes(), Tag: metadataTag},
 		AttrCode: uint32(dal.SubAttrMetadata), CanonicalKey: key.Bytes(),
-		BirthSequence: 10, IncarnationPresent: true,
-		Value: &raftcmdpb.AttributeValue{RawValue: metadataRaw},
+		BirthSequence: new(uint64(10)),
+		Value:         &raftcmdpb.AttributeValue{RawValue: metadataRaw},
 	}
 	seeds, err := fsm.prepareAccountPreload([]*raftcmdpb.AttributeCoverage{metadata, incarnation})
 	require.NoError(t, err)
@@ -40,7 +40,7 @@ func TestPrepareAccountPreloadValidatesBeforeSeeding(t *testing.T) {
 	require.True(t, seeds[1].account)
 	require.Equal(t, attributes.MakeIncarnationCacheKey(key.Bytes(), 10), seeds[1].cacheID)
 
-	metadata.BirthSequence = 11
+	metadata.BirthSequence = new(uint64(11))
 	before := fsm.Registry.Cache.AccountMetadata.Size()
 	_, err = fsm.prepareAccountPreload([]*raftcmdpb.AttributeCoverage{metadata, incarnation})
 	require.ErrorContains(t, err, "source incarnation is ahead of apply")
@@ -57,10 +57,50 @@ func TestPrepareAccountPreloadValidatesBeforeSeeding(t *testing.T) {
 	require.Same(t, incarnation, seeds[0].plan)
 	metadata.Value = nil
 	metadata.CanonicalKey = nil
-	metadata.BirthSequence = 0
-	metadata.IncarnationPresent = false
+	metadata.BirthSequence = nil
 	incarnation.Value = nil
 	seeds, err = fsm.prepareAccountPreload([]*raftcmdpb.AttributeCoverage{metadata, incarnation})
 	require.NoError(t, err)
 	require.Empty(t, seeds)
+}
+
+func TestPrepareAccountPreloadDistinguishesZeroBirthFromMissingBirth(t *testing.T) {
+	t.Parallel()
+	fsm, _, _ := newTestMachine(t)
+	account := domain.AccountKey{LedgerName: "ledger", Account: "ephemeral:a"}
+	key := domain.MetadataKey{AccountKey: account, Key: "status"}
+	accountID, accountTag := attributes.MakeKey(account.Bytes())
+	metadataID, metadataTag := attributes.MakeKey(key.Bytes())
+	incarnationRaw, err := (&commonpb.AccountIncarnation{}).MarshalVT()
+	require.NoError(t, err)
+	metadataRaw, err := commonpb.NewStringValue("active").MarshalVT()
+	require.NoError(t, err)
+
+	plan := &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{
+		{
+			Id:       &raftcmdpb.AttributeID{Id: accountID.Bytes(), Tag: accountTag},
+			AttrCode: uint32(dal.SubAttrAccountIncarnation),
+			Value:    &raftcmdpb.AttributeValue{RawValue: incarnationRaw},
+		},
+		{
+			Id:            &raftcmdpb.AttributeID{Id: metadataID.Bytes(), Tag: metadataTag},
+			AttrCode:      uint32(dal.SubAttrMetadata),
+			CanonicalKey:  key.Bytes(),
+			BirthSequence: new(uint64(0)),
+			Value:         &raftcmdpb.AttributeValue{RawValue: metadataRaw},
+		},
+	}}
+
+	encoded, err := plan.MarshalVT()
+	require.NoError(t, err)
+	var decoded raftcmdpb.ExecutionPlan
+	require.NoError(t, decoded.UnmarshalVT(encoded))
+	seeds, err := fsm.prepareAccountPreload(decoded.GetAttributes())
+	require.NoError(t, err)
+	require.Len(t, seeds, 2)
+	require.Equal(t, attributes.MakeIncarnationCacheKey(key.Bytes(), 0), seeds[1].cacheID)
+
+	decoded.GetAttributes()[1].BirthSequence = nil
+	_, err = fsm.prepareAccountPreload(decoded.GetAttributes())
+	require.ErrorContains(t, err, "has no source incarnation")
 }

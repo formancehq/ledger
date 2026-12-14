@@ -87,8 +87,7 @@ func TestDeleteLedgerSentinelMultipleDeletions(t *testing.T) {
 	liveAgain := makeProposal(5, createTransactionOrder("live", true, newPosting("world", "treasury", "EUR", 50)))
 	for _, plan := range liveAgain.GetExecutionPlan().GetAttributes() {
 		if plan.GetAttrCode() == uint32(dal.SubAttrVolume) {
-			plan.IncarnationPresent = true
-			plan.BirthSequence = 4
+			plan.BirthSequence = new(uint64(4))
 		}
 	}
 	pb, err := fsm.PrepareEntries(ctx, store,
