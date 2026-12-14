@@ -55,7 +55,7 @@ the whole batch to the checkpoint's main store and read index.
 4. **Take one index snapshot for the batch.**
    - When an item needs alignment, `query.AlignedIndexSnapshot` aligns the
      snapshot against the first indexed ledger, as a single indexed read does
-     (see [read-snapshot-consistency.md](read-snapshot-consistency.md#cross-store-alignment-en-1748)).
+     (see [read-snapshot-consistency.md](read-snapshot-consistency.md#cross-store-alignment)).
      The read projection certificate is bucket-wide, so it vouches for every
      indexed ledger at the handle's horizon. The liveness gate is per ledger:
      `query.RequireLedgerLive` re-checks each other indexed ledger on the live
