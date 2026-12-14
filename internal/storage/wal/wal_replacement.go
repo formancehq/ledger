@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 
 	"go.etcd.io/etcd/server/v3/storage/wal"
-	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/raftpb"
 )
 
@@ -114,11 +113,7 @@ func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.
 
 		return err
 	}
-	walsnap := &walpb.Snapshot{
-		Index: new(snap.GetMetadata().GetIndex()), Term: new(snap.GetMetadata().GetTerm()),
-		ConfState: snap.GetMetadata().GetConfState(),
-	}
-	if err := w.SaveSnapshot(walsnap); err != nil {
+	if err := w.SaveSnapshot(snapshotRecord(snap, snap.GetMetadata().GetIndex())); err != nil {
 		return cleanup(fmt.Errorf("saving replacement WAL snapshot: %w", err))
 	}
 	if err := w.Save(state, suffix); err != nil {

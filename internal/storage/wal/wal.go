@@ -11,8 +11,11 @@ type WAL interface {
 	// CreateSnapshot, UpdateSnapshotConfState and ApplySnapshot persist a
 	// snapshot file, so each can return ErrWALDirectoryMissing. That one is
 	// terminal: the caller must stop the node rather than retry.
+	// A nil configuration carries forward the durable ConfState.
 	CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error
 	UpdateSnapshotConfState(cs *raftpb.ConfState) error
+	UpdateSnapshotConfStateAt(cs *raftpb.ConfState, index uint64) error
+	RecoverConfState() error
 	Compact(u uint64) error
 	Append(state *raftpb.HardState, entries []*raftpb.Entry) error
 	// ApplySnapshot replaces the log with a received snapshot, its HardState,

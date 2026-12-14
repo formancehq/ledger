@@ -423,6 +423,44 @@ func (c *MockWALMarkClusterJoinedCall) DoAndReturn(f func() error) *MockWALMarkC
 	return c
 }
 
+// RecoverConfState mocks base method.
+func (m *MockWAL) RecoverConfState() error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RecoverConfState")
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RecoverConfState indicates an expected call of RecoverConfState.
+func (mr *MockWALMockRecorder) RecoverConfState() *MockWALRecoverConfStateCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecoverConfState", reflect.TypeOf((*MockWAL)(nil).RecoverConfState))
+	return &MockWALRecoverConfStateCall{Call: call}
+}
+
+// MockWALRecoverConfStateCall wrap *gomock.Call
+type MockWALRecoverConfStateCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALRecoverConfStateCall) Return(arg0 error) *MockWALRecoverConfStateCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALRecoverConfStateCall) Do(f func() error) *MockWALRecoverConfStateCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALRecoverConfStateCall) DoAndReturn(f func() error) *MockWALRecoverConfStateCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // Snapshot mocks base method.
 func (m *MockWAL) Snapshot() (*raftpb.Snapshot, error) {
 	m.ctrl.T.Helper()
@@ -535,6 +573,44 @@ func (c *MockWALUpdateSnapshotConfStateCall) Do(f func(*raftpb.ConfState) error)
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
 func (c *MockWALUpdateSnapshotConfStateCall) DoAndReturn(f func(*raftpb.ConfState) error) *MockWALUpdateSnapshotConfStateCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// UpdateSnapshotConfStateAt mocks base method.
+func (m *MockWAL) UpdateSnapshotConfStateAt(cs *raftpb.ConfState, index uint64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateSnapshotConfStateAt", cs, index)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateSnapshotConfStateAt indicates an expected call of UpdateSnapshotConfStateAt.
+func (mr *MockWALMockRecorder) UpdateSnapshotConfStateAt(cs, index any) *MockWALUpdateSnapshotConfStateAtCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateSnapshotConfStateAt", reflect.TypeOf((*MockWAL)(nil).UpdateSnapshotConfStateAt), cs, index)
+	return &MockWALUpdateSnapshotConfStateAtCall{Call: call}
+}
+
+// MockWALUpdateSnapshotConfStateAtCall wrap *gomock.Call
+type MockWALUpdateSnapshotConfStateAtCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALUpdateSnapshotConfStateAtCall) Return(arg0 error) *MockWALUpdateSnapshotConfStateAtCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALUpdateSnapshotConfStateAtCall) Do(f func(*raftpb.ConfState, uint64) error) *MockWALUpdateSnapshotConfStateAtCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALUpdateSnapshotConfStateAtCall) DoAndReturn(f func(*raftpb.ConfState, uint64) error) *MockWALUpdateSnapshotConfStateAtCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

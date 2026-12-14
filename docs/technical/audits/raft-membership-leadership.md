@@ -167,6 +167,15 @@ coordinated stop and restart.
 
 ### Normal membership changes
 
+Interrupt a follower after its WAL durably commits a removal and before
+`finishReady` records it in ConfState. Compare the recovered Raft voter set,
+the deleted peer row and the incarnation tombstone after restart. Persist the
+membership index with its configuration in both snapshot representations.
+Recover from the WAL record when the snapshot file is absent. In both paths,
+keep a previously force-removed voter absent and exclude the uncommitted
+suffix. An old membership entry whose index is covered by the saved
+configuration cannot undo an emergency removal.
+
 Prove which `ConfChangeV2` was admitted and which configuration commits it.
 Inspect serialization against a pending ConfChange, learner/voter role checks,
 `ConfChangeContext`, proposal correlation, membership-row mutation, observer

@@ -260,7 +260,15 @@ func TestRemoveNodeVerifiesAbsence(t *testing.T) {
 		return setup.fsm.LastPersistedIndex() >= additionIndex
 	}, 10*time.Second, time.Millisecond, "the preempted learner addition did not apply")
 	require.Contains(t, n.confState.Load().GetLearners(), uint64(3))
-	require.NoError(t, n.ForceRemoveNode(ctx, 3))
+	// The FSM index can become visible before Raft acknowledges the same
+	// apply. The force guard correctly keeps rejecting during that window.
+	var retryErr error
+	require.Eventually(t, func() bool {
+		retryErr = n.ForceRemoveNode(ctx, 3)
+
+		return !errors.Is(retryErr, ErrForceRemovePendingConfChange)
+	}, 10*time.Second, time.Millisecond)
+	require.NoError(t, retryErr)
 	require.Empty(t, n.confState.Load().GetLearners())
 	removed, err = m.IsRemoved(3, instance3)
 	require.NoError(t, err)
