@@ -28,6 +28,20 @@ spec:
                 name: ledger-bk-repeat-cluster
               status:
                 readyReplicas: 1
+      cleanup:
+        - script:
+            content: |
+              set -eu
+              # Keep protection enabled until Chainsaw tears down this fixture.
+              claims=$(kubectl get pvc -n "$NAMESPACE" -l app.kubernetes.io/instance=bk-repeat-cluster -o name)
+              for claim in $claims; do
+                volume=$(kubectl get "$claim" -n "$NAMESPACE" -o jsonpath='{.spec.volumeName}')
+                if [ -n "$volume" ]; then
+                  kubectl annotate pv "$volume" formance.com/allow-deletion=true --overwrite
+                fi
+                kubectl annotate "$claim" -n "$NAMESPACE" formance.com/allow-deletion=true --overwrite
+              done
+            timeout: 30s
 
     - name: Provision initial data
       try:

@@ -5522,6 +5522,7 @@ type BackupOrderReader interface {
 	GetStart() BackupOrderStartReader
 	GetComplete() BackupOrderCompleteReader
 	GetFail() BackupOrderFailReader
+	GetPublishIntent() BackupPublicationIntentReader
 	WhichOp() BackupOrder_OpReaderCase
 	Mutate() *BackupOrder
 }
@@ -5552,14 +5553,23 @@ func (r *backupOrderReadonly) GetFail() BackupOrderFailReader {
 	return v.Fail.AsReader()
 }
 
+func (r *backupOrderReadonly) GetPublishIntent() BackupPublicationIntentReader {
+	v, ok := (*BackupOrder)(r).GetOp().(*BackupOrder_PublishIntent)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.PublishIntent.AsReader()
+}
+
 // BackupOrder_OpReaderCase identifies a selected oneof arm by its protobuf field number.
 type BackupOrder_OpReaderCase int32
 
 const (
-	BackupOrder_OpReaderCase_Unset    BackupOrder_OpReaderCase = 0
-	BackupOrder_OpReaderCase_Start    BackupOrder_OpReaderCase = 1
-	BackupOrder_OpReaderCase_Complete BackupOrder_OpReaderCase = 2
-	BackupOrder_OpReaderCase_Fail     BackupOrder_OpReaderCase = 3
+	BackupOrder_OpReaderCase_Unset         BackupOrder_OpReaderCase = 0
+	BackupOrder_OpReaderCase_Start         BackupOrder_OpReaderCase = 1
+	BackupOrder_OpReaderCase_Complete      BackupOrder_OpReaderCase = 2
+	BackupOrder_OpReaderCase_Fail          BackupOrder_OpReaderCase = 3
+	BackupOrder_OpReaderCase_PublishIntent BackupOrder_OpReaderCase = 4
 )
 
 func (r *backupOrderReadonly) WhichOp() BackupOrder_OpReaderCase {
@@ -5570,6 +5580,8 @@ func (r *backupOrderReadonly) WhichOp() BackupOrder_OpReaderCase {
 		return BackupOrder_OpReaderCase_Complete
 	case *BackupOrder_Fail:
 		return BackupOrder_OpReaderCase_Fail
+	case *BackupOrder_PublishIntent:
+		return BackupOrder_OpReaderCase_PublishIntent
 	default:
 		return BackupOrder_OpReaderCase_Unset
 	}
