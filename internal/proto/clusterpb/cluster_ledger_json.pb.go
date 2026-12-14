@@ -462,8 +462,6 @@ func (x *BackupHistoryEntry) MarshalJSON() ([]byte, error) {
 		LastLogSequence         uint64 `json:"lastLogSequence"`
 		LastAuditSequence       uint64 `json:"lastAuditSequence"`
 		LastAppliedIndex        uint64 `json:"lastAppliedIndex"`
-		SegmentsUploaded        uint64 `json:"segmentsUploaded"`
-		Kind                    string `json:"kind"`
 		DurationMs              int64  `json:"durationMs"`
 	}{
 		JobId:                   x.JobId,
@@ -484,8 +482,6 @@ func (x *BackupHistoryEntry) MarshalJSON() ([]byte, error) {
 		LastLogSequence:         x.LastLogSequence,
 		LastAuditSequence:       x.LastAuditSequence,
 		LastAppliedIndex:        x.LastAppliedIndex,
-		SegmentsUploaded:        x.SegmentsUploaded,
-		Kind:                    x.Kind,
 		DurationMs:              x.DurationMs,
 	})
 }
@@ -509,38 +505,6 @@ func (x *BackupResponse) MarshalJSON() ([]byte, error) {
 		LastAuditSequence: x.LastAuditSequence,
 		LastAppliedIndex:  x.LastAppliedIndex,
 		OrphansDeleted:    x.OrphansDeleted,
-	})
-}
-
-func (x *IncrementalBackupRequest) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-		BasePath string `json:"basePath"`
-		BucketId string `json:"bucketId"`
-		Storage  any    `json:"storage,omitempty,omitzero"`
-	}{
-		BasePath: x.BasePath,
-		BucketId: x.BucketId,
-		Storage:  x.Storage,
-	})
-}
-
-func (x *IncrementalBackupResponse) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-		LogEntriesExported   uint64 `json:"logEntriesExported"`
-		AuditEntriesExported uint64 `json:"auditEntriesExported"`
-		SegmentsUploaded     uint32 `json:"segmentsUploaded"`
-		DurationMs           int64  `json:"durationMs"`
-		LastLogSequence      uint64 `json:"lastLogSequence"`
-		LastAuditSequence    uint64 `json:"lastAuditSequence"`
-		OrphansDeleted       uint32 `json:"orphansDeleted"`
-	}{
-		LogEntriesExported:   x.LogEntriesExported,
-		AuditEntriesExported: x.AuditEntriesExported,
-		SegmentsUploaded:     x.SegmentsUploaded,
-		DurationMs:           x.DurationMs,
-		LastLogSequence:      x.LastLogSequence,
-		LastAuditSequence:    x.LastAuditSequence,
-		OrphansDeleted:       x.OrphansDeleted,
 	})
 }
 

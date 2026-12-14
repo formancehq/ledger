@@ -164,9 +164,10 @@ alone does not require a new page. Check audit-contract maintenance separately:
 when a trigger in `docs/technical/contributing/ai-audit.md` fires, keep the
 manifest and companion synchronized in the same PR.
 
-- New or changed durable architectural invariant: update the owning subsystem contract under `docs/technical/architecture/`.
-- API endpoint change: update `docs/technical/contributing/api-comparison.md`; update `openapi.yml` for HTTP changes; update `docs/technical/contributing/v2-to-v3-endpoint-map.json` when a route it names changes.
-- CLI behavior/flag/command change: update `docs/ops/cli.md`.
+Use the [documentation maintenance guide](docs/technical/contributing/documentation.md)
+to choose the owning source, correct existing copies, and repair drift already
+present on the target branch independently of unrelated code work.
+
 - Changed interface/behavior contract: update code comments that describe it.
 - Preserve the RC compatibility, migration and changelog obligations in the release-status section above.
 - Durability and recovery documentation must state the actual in-memory mutation order, durable-write order, and residual state after failure; do not describe the intended end state as if it were the execution sequence.

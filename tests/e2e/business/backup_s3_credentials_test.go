@@ -119,7 +119,7 @@ var _ = Describe("S3 Backup with explicit credentials", Ordered, func() {
 		Expect(resp.GetFilesUploaded()).To(BeNumerically(">", 0))
 	})
 
-	It("should preserve credentials on the deprecated incremental RPC alias", func() {
+	It("should preserve credentials on a subsequent backup", func() {
 		// Add more data
 		_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateForceTransactionAction("creds-test",
 			[]*commonpb.Posting{
@@ -129,7 +129,7 @@ var _ = Describe("S3 Backup with explicit credentials", Ordered, func() {
 		)))
 		Expect(err).To(Succeed())
 
-		resp, err := clusterClient.IncrementalBackup(ctx, &clusterpb.IncrementalBackupRequest{
+		resp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{
 			Storage: testutil.S3BackupStorage(&commonpb.S3StorageConfig{
 				Bucket:          s3CredsBucket,
 				Region:          s3CredsRegion,
@@ -141,7 +141,7 @@ var _ = Describe("S3 Backup with explicit credentials", Ordered, func() {
 		})
 		Expect(err).To(Succeed())
 		Expect(resp.GetLastLogSequence()).To(BeNumerically(">", 0))
-		Expect(resp.GetSegmentsUploaded()).To(BeZero())
+		Expect(resp.GetTotalFiles()).To(BeNumerically(">", 0))
 	})
 
 	It("should fail without explicit credentials when env vars are bogus", func() {

@@ -37,7 +37,7 @@ func TestCredentialCipherSealsRaftPayload(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(wire), "canary-access-key")
 	require.NotContains(t, string(wire), "canary-secret-key")
-	job, _, err := state.NewBackupJobsState().Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+	job, _, err := state.NewBackupJobsState().Start(nil, 100, &raftcmdpb.BackupOrderStart{
 		JobId: 42, Credentials: first, Destination: &raftcmdpb.BackupDestination{BucketId: "canary-destination", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "canary-bucket"}}},
 	})
 	require.NoError(t, err)
@@ -83,7 +83,7 @@ func TestSealedBackupCredentialsAbsentFromCheckpointFiles(t *testing.T) {
 		BucketId: "canary", Target: &raftcmdpb.BackupDestination_Azure{Azure: &raftcmdpb.AzureBackupTarget{AccountName: "account", Container: "container"}},
 	}}
 	batch := store.OpenWriteSession()
-	_, _, err = state.NewBackupJobsState().Start(batch, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, start)
+	_, _, err = state.NewBackupJobsState().Start(batch, 100, start)
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())
 	path, err := store.CreateTemporaryCheckpoint("sealed-credentials")

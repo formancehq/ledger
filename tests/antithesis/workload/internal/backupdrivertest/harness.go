@@ -95,8 +95,6 @@ func Run(t *testing.T, runDriver func(context.Context, clusterpb.ClusterServiceC
 			switch response := reply.(type) {
 			case *clusterpb.BackupResponse:
 				response.TotalFiles = 1
-			case *clusterpb.IncrementalBackupResponse:
-				response.LastLogSequence, response.LastAuditSequence = 1, 1
 			default:
 				t.Fatalf("unexpected response type %T", reply)
 			}

@@ -1,7 +1,7 @@
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: incremental-backup
+  name: repeated-checkpoint-backup
 spec:
   timeouts:
     assert: 5m
@@ -10,10 +10,10 @@ spec:
       try:
         - script:
             content: |
-              kubectl run mc-incr --rm -i --restart=Never \
+              kubectl run mc-repeat --rm -i --restart=Never \
                 --image=ghcr.io/formancehq/minio:RELEASE.2025-10-15T17-29-55Z --image-pull-policy=IfNotPresent --command \
                 --env=MC_HOST_minio=http://minioadmin:minioadmin@minio.minio.svc.cluster.local:9000 \
-                -- mc mb --ignore-existing minio/e2e-incr-backup
+                -- mc mb --ignore-existing minio/e2e-repeated-backup
             timeout: 60s
 
     - name: Deploy Cluster
@@ -25,7 +25,7 @@ spec:
               apiVersion: apps/v1
               kind: StatefulSet
               metadata:
-                name: ledger-bk-incr-cluster
+                name: ledger-bk-repeat-cluster
               status:
                 readyReplicas: 1
 
@@ -33,7 +33,7 @@ spec:
       try:
         - script:
             content: |
-              kubectl exec ledger-bk-incr-cluster-0 -n $NAMESPACE -c ledger -- \
+              kubectl exec ledger-bk-repeat-cluster-0 -n $NAMESPACE -c ledger -- \
                 /bin/sh -c './ledgerctl provision run gaming-wallet --scale 0.5 --server 127.0.0.1:8888 --insecure --auth-token "$CLUSTER_SECRET"'
             timeout: 120s
 
@@ -55,14 +55,14 @@ spec:
               status:
                 phase: Succeeded
         - assert:
-            file: assert-full-done.yaml
+            file: assert-first-done.yaml
 
     # Insert new data after the first checkpoint.
     - name: Provision additional data
       try:
         - script:
             content: |
-              kubectl exec ledger-bk-incr-cluster-0 -n $NAMESPACE -c ledger -- \
+              kubectl exec ledger-bk-repeat-cluster-0 -n $NAMESPACE -c ledger -- \
                 /bin/sh -c './ledgerctl provision run subscription --scale 0.5 --server 127.0.0.1:8888 --insecure --auth-token "$CLUSTER_SECRET"'
             timeout: 120s
 
@@ -87,7 +87,7 @@ spec:
               cd "$(git rev-parse --show-toplevel)/misc/operator"
               first_sequence=$(kubectl get backuprun first-checkpoint -n "$NAMESPACE" -o jsonpath='{.status.result.lastLogSequence}')
               second_sequence=$(kubectl get backuprun second-checkpoint -n "$NAMESPACE" -o jsonpath='{.status.result.lastLogSequence}')
-              bucket_id=$(kubectl get cluster bk-incr-cluster -n "$NAMESPACE" -o jsonpath='{.spec.clusterID}')
+              bucket_id=$(kubectl get cluster bk-repeat-cluster -n "$NAMESPACE" -o jsonpath='{.spec.clusterID}')
               test -n "$first_sequence"
               test -n "$second_sequence"
               test -n "$bucket_id"

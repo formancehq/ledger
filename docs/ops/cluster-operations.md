@@ -441,15 +441,16 @@ fi
 - **Pod management policy**: `Parallel` (all pods start simultaneously)
 - **Pod-0**: bootstraps the cluster
 - **Other pods**: join via pod-0, retrying peer discovery with backoff until pod-0 answers (no deadline)
-- **Auto-promotion**: controlled by `config.raft.learnerPromotionThreshold` in the Ledger CR spec
+- **Auto-promotion**: controlled by `spec.raft.learnerPromotionThreshold` on the `Cluster` resource
 - **Node IDs**: `POD_INDEX + 1` (Pod 0 = Node 1, Pod 1 = Node 2, etc.)
 
 ### Scaling
 
-To add nodes, update the `replicas` field in the Ledger CR:
+To add nodes to an operator-managed cluster, update `spec.replicas` on the `Cluster` resource. The operator requires an odd replica count.
+The Kubernetes API can accept an even count, but the operator reports `ConfigValid=False` and waits for a corrected spec.
 
 ```bash
-kubectl patch ledgers.ledger.formance.com my-ledger --type=merge -p '{"spec":{"replicas":5}}'
+kubectl patch clusters.ledger.formance.com my-cluster --type=merge -p '{"spec":{"replicas":5}}'
 ```
 
 New pods will join the existing cluster as learners and be auto-promoted once caught up.
