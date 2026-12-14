@@ -6,7 +6,7 @@ before its proposal reaches Raft. Each path is checked against the
 hand at `main` `c0fe3f548`; `scripts/ai-audit` needs `codex`, which the Nix
 development environment does not provide. Line numbers refer to that revision.
 Rows A25, A29, A30, A33 and A35 were brought up to date with
-[#2508](https://github.com/formancehq/ledger/pull/2508).
+[#2508](https://github.com/formancehq/ledger/pull/2508), which also added A36.
 Paths in the admission table are relative to `internal/application/admission/`.
 
 ## Classifications
@@ -74,13 +74,14 @@ the leader.
 | A26 | `admission.go:2691-2694`, `2704-2707`, `2728-2731` | Numscript library read failure | Storage I/O | Delayed | N |
 | A27 | `admission.go:1769-1775` | Recovered Numscript panic | Request bytes and the library binary | Only when skip-gated (A33) | Q |
 | A28 | `admission.go:1782-1784` | Context cancellation | Caller | No | N |
-| A29 | `admission.go:1819-1821` | Freezable failure on an inline script, keyed, with no state dependence: compile, parse, scaling, scoped balance, an execution error before any balance or metadata read | Request bytes and the compiler | Only when skip-gated (A33) | Q |
+| A29 | `admission.go:1819-1821` | Freezable failure on an inline script, keyed, raised before any balance or metadata read: compile, parse, scaling, scoped balance, an execution error | Request bytes and the compiler | Only when skip-gated (A33) | Q |
 | A30 | `admission.go:1855-1859` | Non-freezable failure on an inline script with no read attempted | Request bytes | Only when skip-gated (A33) | Q |
 | A31 | `admission.go:1819-1821`, `1834-1836`, `1848-1850`, `1865-1867` | Unkeyed state-dependent failure: execution error after a read, a `latest` failure, discovery failure | Committed balances, metadata or library | No key, so no replay; refused without audit | D |
 | A32 | `admission.go:747-753`, `792-831`, `861-868` | Preload build failure, guard or horizon rejection, full queue, proposal dropped | Node-local runtime state, I/O | Delayed. A drop after acceptance is ambiguous, and the client retries with the same key | N |
 | A33 | `admission.go:1932-1933` (gate) → A25, A27, A29, A30 | Any Numscript verdict on a `CreateTransaction` that has a reference and whitelists `TRANSACTION_REFERENCE_CONFLICT`: admission resolves and compiles it only when `predictOrderSkip` finds the reference absent | Committed reference registry, which decides whether the check runs | **Yes**: the original was skipped and committed, then the ledger deletion purged the registry ([example](admission-terminal-verdicts.md#skip-predicted-uncompilable-script-does-not-qualify-forwarded)) | F (fixed) |
 | A34 | `validate_order.go`, `skippable.go`, the request-type switches, the Numscript compiler | A release that tightens an admission-only rule | The binary version | Yes, within the TTL across an upgrade or a mixed-version leader change | D |
 | A35 | Same sites as A29 and A30 | The A29 and A30 failures on a library reference, exact or `latest`, keyed | Committed Numscript library: the version can be missing on one attempt and saved before the next | **Yes**, once A25 is fixed: the first attempt froze `NUMSCRIPT_NOT_FOUND`, then the version was saved ([example](admission-terminal-verdicts.md#unplannable-library-script-does-not-qualify-forwarded-2508)) | F (fixed by [#2508](https://github.com/formancehq/ledger/pull/2508)) |
+| A36 | Same sites as A29 | The A29 failures on an inline script when planning read a balance or metadata value first, keyed: scaling, a scoped write or a compile error past a `balance()` or `meta()` origin | Committed balances and metadata, which decide whether planning reaches the failure | **Yes**: on the first attempt planning stopped on a missing metadata value, the order was forwarded and the FSM froze an earlier order's refusal; the value was then set ([example](admission-terminal-verdicts.md#deterministic-failure-behind-a-state-read-does-not-qualify-forwarded-2508)) | F (fixed by [#2508](https://github.com/formancehq/ledger/pull/2508)) |
 
 `extractPreloadNeeds` (`admission.go:1685-1704`) never returns an error. No
 other path in the package returns an error before propose. Admission reads
@@ -106,7 +107,7 @@ changes to admission-only rules).
 
 ## Fix directions
 
-These are follow-ups, except A25, A33 and A35, which are implemented.
+These are follow-ups, except A25, A33, A35 and A36, which are implemented.
 
 | Row | Direction |
 |---|---|
@@ -119,3 +120,4 @@ These are follow-ups, except A25, A33 and A35, which are implemented.
 | A24, A31 | Decide whether the unkeyed fail-fast stays. If it does, report storage I/O as `Unavailable` instead of `KindValidation`. Otherwise forward state-dependent unkeyed failures so the FSM audits them. |
 | A34 | Require any change that tightens an admission-only rule to state its client impact on retained keys, or to place the new rule behind the dedup gate. |
 | P8 | Out of scope for the criterion: no key reaches admission. Whether the HTTP routes that drop `Idempotency-Key` should honor it is a separate API question. |
+| A36 | Fixed by [#2508](https://github.com/formancehq/ledger/pull/2508): under a key, admission forwards the failure with the re-plan marker when planning read a balance or metadata value before it. The FSM replays a frozen key or re-plans the script. A failure with no read before it keeps the refusal (A29). See [the replay contract](idempotency.md#failures-reached-through-a-state-read). |

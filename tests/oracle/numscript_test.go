@@ -756,3 +756,23 @@ func TestScript_ReplannedFailureIsStaleWhenInputChanges(t *testing.T) {
 	require.Equal(t, domain.ErrStaleInputsResolution.Reason(), funded.State.ApplyAdmitted(bulk, verdict).Reason)
 	require.Equal(t, domain.ErrNumscriptScalingUnsupported.Reason(), funded.State.Apply(bulk).Reason)
 }
+
+// A script that reaches its planning failure through a balance or metadata
+// value is never refused at admission: with another value the batch can have
+// frozen another order's refusal under the key. The FSM re-plans it to the
+// same failure. Under force no balance is read, so admission refuses.
+func TestScript_FailureAfterStateReadIsLeftToFSM(t *testing.T) {
+	t.Parallel()
+
+	live, _ := scriptFixtures(t)
+	scaling := domain.ErrNumscriptScalingUnsupported.Reason()
+
+	bulk := bulkOf(scriptReq("L", unplannableAfterReadScript, nil, false))
+	verdict := live.Admit(bulk)
+	require.Empty(t, verdict.reason)
+	require.Empty(t, verdict.forwarded)
+	require.Contains(t, verdict.replanned, 0)
+	require.Equal(t, scaling, live.ApplyAdmitted(bulk, verdict).Reason)
+
+	require.Equal(t, Admission{reason: scaling}, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, true))))
+}

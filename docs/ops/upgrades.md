@@ -943,8 +943,17 @@ error instead. A fresh keyed request keeps the failure's reason and details,
 now decided at apply, audited and frozen under the key. On RC.6 such a failure
 on a `latest` reference returned the retryable `PRELOAD_UNAVAILABLE` on every
 attempt; it is now definitive. Each such request costs one Raft entry and one
-failure audit entry. Inline scripts and unkeyed requests are still refused at
-admission.
+failure audit entry.
+
+A keyed inline script follows the same rule when its planning reads a balance
+or metadata value before a failure admission would refuse, such as a scaling
+source after a `meta()` variable. RC.7 leaders forward the order with the same
+marker. A retry whose key holds another order's refusal, frozen while that
+value stopped planning earlier, replays it; RC.6 returned the script's failure
+instead. A fresh keyed request keeps the failure's reason and details, now
+decided at apply, audited and frozen under the key, at the same cost. Inline
+scripts that fail before any such read, and unkeyed requests, are still
+refused at admission.
 
 ## Skipped-script replay recovery
 

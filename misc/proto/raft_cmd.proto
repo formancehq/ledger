@@ -96,8 +96,9 @@ message OrderTechnical {
   // numscript_planning_failed marks a CreateTransaction or ExecuteNumscript
   // whose Numscript planning failed at admission and whose failure the FSM
   // decides: an order the FSM can skip before it reaches the script (a
-  // reference with TRANSACTION_REFERENCE_CONFLICT skippable), or a Numscript
-  // library reference under an idempotency key. The order's coverage holds
+  // reference with TRANSACTION_REFERENCE_CONFLICT skippable), or, under an
+  // idempotency key, a Numscript library reference or a script that read a
+  // balance or metadata value before failing. The order's coverage holds
   // the keys planning read before it failed and input_checkpoints binds
   // their values. The FSM runs its usual prologue, so a reference conflict
   // still skips the order. Past the prologue it re-runs the same planning in

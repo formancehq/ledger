@@ -412,16 +412,18 @@ func IsScripted(ct *servicepb.CreateTransactionPayload) bool {
 
 // scriptPlan is what planning one script reaches (DiscoverNumscriptDependencies
 // then classifyResolutionFailure): the failure, "" when the script plans,
-// whether no state read caused it, the values planning read on the way, and the
-// library version a reference resolved to. Admission refuses the batch with a
-// failure no state read caused, unless the FSM has to decide it. The workload
-// always sends an idempotency key, so the keyed branches of the classification
-// are the only ones modelled.
+// whether no state read caused it, whether the script reached it through a
+// balance or metadata value (failedAfterStateRead), the values planning read
+// on the way, and the library version a reference resolved to. Admission
+// refuses the batch with a failure no state read caused, unless the FSM has to
+// decide it. The workload always sends an idempotency key, so the keyed
+// branches of the classification are the only ones modelled.
 type scriptPlan struct {
-	reason  string
-	refused bool
-	inputs  string
-	version string
+	reason    string
+	refused   bool
+	afterRead bool
+	inputs    string
+	version   string
 }
 
 // planScript plans a scripted create in state s. With ov and deltas set it is
@@ -436,8 +438,10 @@ func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *sav
 	}
 
 	store := &scriptStore{s: s, deltas: deltas, force: ct.GetForce()}
-	if _, err := parsed.result.ResolveDependencies(context.Background(), vars, store); err != nil {
-		plan := scriptPlan{inputs: store.digest(), version: version}
+
+	resolved, err := parsed.result.ResolveDependencies(context.Background(), vars, store)
+	if err != nil {
+		plan := scriptPlan{afterRead: store.readAttempted, inputs: store.digest(), version: version}
 
 		var described domain.SerializableError
 		switch {
@@ -457,7 +461,13 @@ func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *sav
 	}
 
 	if !parsed.compiles(vars) {
-		return scriptPlan{reason: domain.ErrReasonNumscriptCompileError, refused: true, inputs: store.digest(), version: version}
+		return scriptPlan{
+			reason:    domain.ErrReasonNumscriptCompileError,
+			refused:   true,
+			afterRead: len(resolved.AccountsReads) > 0 || len(resolved.MetaReads) > 0,
+			inputs:    store.digest(),
+			version:   version,
+		}
 	}
 
 	return scriptPlan{inputs: store.digest(), version: version}
@@ -709,8 +719,10 @@ func createContentReason(ct *servicepb.CreateTransactionPayload) string {
 // predicts, and its planning failure is never refused: it is handed to the
 // FSM, which skips the order or re-plans it. So is the planning failure of a
 // library reference, whose content is stored state: the key may hold an
-// outcome frozen while the version was missing. An order admission predicts
-// the FSM will skip contributes nothing.
+// outcome frozen while the version was missing. So is a failure the script
+// reached through a balance or metadata value: the key may hold an outcome
+// frozen while that value led elsewhere. An order admission predicts the FSM
+// will skip contributes nothing.
 //
 // The effects are admission's, not the FSM's: a create's postings, the account
 // metadata it carries and its reference fold in whether or not the FSM would
@@ -813,7 +825,7 @@ func (g GlobalState) admitScripts(bulk Bulk) (admission Admission) {
 
 				switch {
 				case plan.reason == "":
-				case skipPredicted || (plan.refused && (skipsOnReference || ct.GetScriptReference() != nil)):
+				case skipPredicted || (plan.refused && (skipsOnReference || ct.GetScriptReference() != nil || plan.afterRead)):
 					if admission.replanned == nil {
 						admission.replanned = map[int]scriptPlan{}
 					}

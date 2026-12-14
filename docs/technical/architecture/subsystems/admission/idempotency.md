@@ -192,8 +192,11 @@ for `latest`. The FSM replays a frozen key. Otherwise it
 the failure admission observed, audited and frozen when it is definitive. A
 failure a state read caused keeps the
 [`preload_unavailable` path](#numscript-dependency-resolution-failures). An
-inline script is refused at admission: its content is in the request, so every
-attempt fails the same way. An unkeyed request keeps the fail-fast refusal.
+inline script that fails before any balance or metadata read is refused at
+admission: its content is in the request, so every attempt fails the same way.
+One that reads state first is
+[forwarded too](#failures-reached-through-a-state-read). An unkeyed request
+keeps the fail-fast refusal.
 
 The placement follows the [replicated-state rule](validation.md#replicated-policy-refusals)
 and the [terminal-verdict criterion](admission-terminal-verdicts.md).
@@ -283,22 +286,38 @@ flowchart TD
     KEY -->|No| TERM1[Terminate: fail fast]
     KEY -->|Yes| STATE{Caused by a state read?<br/>precondition or non-freezable failure<br/>after a mutable read,<br/>or non-freezable with no provenance}
     STATE -->|Yes| FWD["Forward: preload_unavailable<br/>(FSM replays, or PRELOAD_UNAVAILABLE)"]
-    STATE -->|No| WHO{Library reference, or order the FSM<br/>can skip on its transaction reference?}
+    STATE -->|No| WHO{Library reference, order the FSM can skip<br/>on its transaction reference, or failure<br/>reached after a balance or metadata read?}
     WHO -->|Yes| REPLAN
-    WHO -->|No: inline script| TERM2[Terminate:<br/>surface the real cause]
+    WHO -->|No: inline script,<br/>no state read| TERM2[Terminate:<br/>surface the real cause]
 ```
 
-`classifyResolutionFailure` covers the middle of that flow: it marks a failure a state read caused `preload_unavailable`, and returns every other failure as an error. `resolveScriptsAndEnrichNeeds` then applies the [terminal-verdict criterion](admission-terminal-verdicts.md): the error is admission's answer for an inline script the FSM cannot skip, and is forwarded with `numscript_planning_failed` for a library reference or an order the FSM can skip on its transaction reference.
+`classifyResolutionFailure` covers the middle of that flow: it marks a failure a state read caused `preload_unavailable`, and returns every other failure as an error. `resolveScriptsAndEnrichNeeds` then applies the [terminal-verdict criterion](admission-terminal-verdicts.md): the error is admission's answer for an inline script the FSM cannot skip that read no balance or metadata value, and is forwarded with `numscript_planning_failed` for a library reference, an order the FSM can skip on its transaction reference, or a failure reached after such a read.
 
 A recovered Numscript panic and context cancellation/deadline are surfaced loudly and never forwarded — they are "should not happen" or host-level conditions (invariant #7), not business outcomes with a frozen replay to preserve.
 
-A freezable rejection (parse error, validation failure, not-found, already-exists, …) no state read caused is never marked `preload_unavailable`: no later state can change it, so a fresh key would loop on `PRELOAD_UNAVAILABLE` (EN-1557). Asset scaling (`… with scaling through …`) is a member of that class worth calling out: resolution rejects it unconditionally, independent of any balance/metadata, yet a `balance()`/`meta()` var origin bound *before* the scaling statement is walked will already have set the read-attempt flag. `convertNumscriptError` therefore maps the one publicly-exposed deterministic sentinel (`numscriptlib.ErrScalingNotSupported`) to the freezable `ErrNumscriptScalingUnsupported` (`KindValidation`), so it is classified before the provenance signal is consulted.
+A freezable rejection (parse error, validation failure, not-found, already-exists, …) no state read caused is never marked `preload_unavailable`: no later state can change it, so a fresh key would loop on `PRELOAD_UNAVAILABLE` (EN-1557). Asset scaling (`… with scaling through …`) is a member of that class worth calling out: resolution rejects it unconditionally, independent of any balance/metadata, yet a `balance()`/`meta()` var origin bound *before* the scaling statement is walked will already have set the read-attempt flag. `convertNumscriptError` therefore maps the one publicly-exposed deterministic sentinel (`numscriptlib.ErrScalingNotSupported`) to the freezable `ErrNumscriptScalingUnsupported` (`KindValidation`), so it is classified before the provenance signal is consulted. Under a key, that earlier read still decides whether planning reaches the scaling statement, so the order is forwarded for [re-planning](#failures-reached-through-a-state-read), never as `preload_unavailable`.
 
 A Numscript execution failure (`NUMSCRIPT_EXECUTION_ERROR`) is freezable but `KindPrecondition`: amounts, portions, accounts and assets can come from `balance()` or `meta()`, so the same script and vars may succeed against other state. Under an idempotency key, one raised after a mutable read is therefore state-dependent and forwarded as `preload_unavailable`. Terminating it would deny the replay of a key whose original attempt succeeded before the state changed (for example a `meta()`-referenced key deleted since). Without a key, or without a mutable read, it is returned as the execution error itself.
 
 A mutable read attempted before failing — even one that itself errored — makes a non-freezable failure state-dependent. A *forced* balance query is not such a read: under force the resolver's store short-circuits to a synthetic max without consulting the value source, so it never sets the read-attempt flag (metadata reads consult real state even under force and still do); this keeps a forced `balance()` origin followed by a deterministic error from being misclassified as state-dependent and forwarded into an indefinite retry loop. When the failure is state-dependent: with an idempotency key, the order is stamped `PreloadUnavailable` on its `OrderTechnical` (the one field invariant #10 permits mutating post-acceptance) and forwarded, so the FSM can replay a frozen outcome if the batch is a retry. If it is not, the FSM fails the order at its position with the retryable, non-frozen `ERROR_REASON_PRELOAD_UNAVAILABLE`, after checking the transaction reference of an order that can skip on it. Without a key there is no frozen outcome to preserve, so admission fails fast instead.
 
-A failure no state read caused is forwarded with `numscript_planning_failed` when the script is a library reference under a key. The FSM re-plans it over the keys admission declared and reaches the same failure, which it audits and freezes when it is definitive. For an inline script the FSM cannot skip, admission terminates immediately and surfaces the real Numscript cause.
+A failure no state read caused is forwarded with `numscript_planning_failed` when the script is a library reference under a key. The FSM re-plans it over the keys admission declared and reaches the same failure, which it audits and freezes when it is definitive. For an inline script the FSM cannot skip, admission terminates immediately and surfaces the real Numscript cause when planning read no balance or metadata value.
+
+### Failures reached through a state read
+
+A failure that no state can change can still sit behind a state read. Planning the script below stops on the missing metadata while `cfg` has no `dest`, and reaches the scaling source once it has one:
+
+```numscript
+vars { account $dest = meta(@cfg, "dest") }
+send [USD/2 100] (
+  source = @bank with scaling through @pool
+  destination = $dest
+)
+```
+
+Take a keyed batch whose first order references a missing library script and whose second order is this script. While `dest` is absent, admission forwards the second order as `preload_unavailable`, and the FSM refuses the first order and freezes `NUMSCRIPT_NOT_FOUND` under the key. Once `dest` is set, refusing the scaling failure at admission would answer the retry with a validation error in place of the frozen outcome.
+
+Under a key, admission therefore forwards with `numscript_planning_failed` every failure it would otherwise refuse when planning read state on the way (`failedAfterStateRead`). A resolution failure carries the read-attempt flag. A compile failure or a scope-qualified write is raised after resolution and carries none, so admission checks whether resolution returned any balance or metadata read dependency. The FSM replays a frozen key. Otherwise it [re-plans the script](#replay-after-a-skipped-scripted-transaction) and returns the failure admission observed, audited and frozen when it is definitive. Without a key, admission keeps the fail-fast refusal.
 
 ## TTL and Eviction
 

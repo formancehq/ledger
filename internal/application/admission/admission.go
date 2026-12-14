@@ -1777,6 +1777,16 @@ func planningFailureIsTerminal(err error) bool {
 	return isContextError(err) || numscript.IsPanic(err)
 }
 
+// failedAfterStateRead reports a planning failure the script reached through a
+// balance or metadata value: other values can lead the same script elsewhere.
+func failedAfterStateRead(err error, discovered *numscript.DiscoveryResult) bool {
+	if dre, ok := errors.AsType[*numscript.DependencyResolutionError](err); ok {
+		return dre.MutableReadAttempted
+	}
+
+	return len(discovered.ReadVolumes) > 0 || len(discovered.ReadMetadata) > 0
+}
+
 // classifyResolutionFailure decides what to do when admission cannot build the
 // preload for an order (discovery/skip-prediction failed against current state).
 // A failure that current state caused is a preparation gap. With an idempotency
@@ -1786,9 +1796,9 @@ func planningFailureIsTerminal(err error) bool {
 // the retryable, non-frozen ERROR_REASON_PRELOAD_UNAVAILABLE. Without a key
 // there is no replay to preserve, so the cheap fail-fast is kept.
 //
-// A failure no state read caused is returned as an error. It is admission's
-// answer only for a script the request carries inline; the caller forwards it
-// for a library reference under a key (see resolveScriptsAndEnrichNeeds).
+// A deterministic failure is returned as an error. Under a key the caller
+// forwards it for re-planning when the order's outcome still depends on state
+// (see resolveScriptsAndEnrichNeeds).
 //
 // refIsLatest only selects the error an unkeyed `latest` reference reports. It
 // is a standalone method (not a closure) so the classification is directly
@@ -2159,13 +2169,16 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// preserve, so it fails fast (DEPENDENCY_DISCOVERY_FAILED). See EN-1406.
 			//
 			// Admission answers a failure itself only when the FSM would reach
-			// the same failure in every state where the key is not frozen. Two
+			// the same failure in every state where the key is not frozen. Three
 			// orders fall outside that under a key, and are forwarded with the
 			// inputs planning read so apply re-plans them:
 			//   - an order the FSM can skip before it reaches the script;
 			//   - a library reference, whose content is stored state. A version
 			//     missing on one attempt (a frozen NUMSCRIPT_NOT_FOUND) can exist
-			//     on the next.
+			//     on the next;
+			//   - a script that read a balance or metadata value on its way to
+			//     the failure. With another value the order can fail elsewhere,
+			//     or be forwarded, and the batch freeze another order's refusal.
 			// A predicted skip is forwarded with or without a key.
 			terminal := planningFailureIsTerminal(err)
 			fsmDecides := skip && !terminal
@@ -2175,7 +2188,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 					continue
 				}
 
-				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply)
+				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply) || failedAfterStateRead(err, discovered)
 				if !hasIdempotencyKey || !fsmReplans || terminal {
 					return ferr
 				}

@@ -103,13 +103,13 @@ func nextPendingApply[T any](t *testing.T, h *metadataReplayHarness, done <-chan
 	}
 }
 
-// admissionRefusal returns what admission answers for the transaction when no
-// FSM branch can skip it: the reference verdict a forwarded order must match.
+// admissionRefusal returns what admission answers for the transaction when the
+// FSM has nothing to decide: the reference verdict a forwarded order must match.
 func admissionRefusal(t *testing.T, action skipReplayAction, transaction *servicepb.CreateTransactionPayload) domain.SerializableError {
 	t.Helper()
 	h := newMetadataReplayHarness(t)
-	_, err := h.admission.Admit(attributedTestContext(context.Background()), numscriptReplayBatch("reference-verdict", action("unused", false, transaction)))
-	require.Empty(t, h.proposals, "without a skippable reference the refusal is admission's")
+	_, err := h.admission.Admit(attributedTestContext(context.Background()), numscriptReplayBatch("", action("unused", false, transaction)))
+	require.Empty(t, h.proposals, "without a key or a skippable reference the refusal is admission's")
 	var failure domain.SerializableError
 	require.ErrorAs(t, err, &failure)
 

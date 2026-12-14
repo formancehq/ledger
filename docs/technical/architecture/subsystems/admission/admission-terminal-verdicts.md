@@ -213,6 +213,34 @@ re-planned by the FSM and refused with the failure admission observed, audited
 and frozen ([details](idempotency.md#replay-after-a-referenced-script-is-removed)).
 The same script sent inline qualifies: its text is in the request.
 
+### Deterministic failure behind a state read: does not qualify (forwarded, #2508)
+
+A keyed batch holds two orders. The first references `fees@1.0.0`, which does
+not exist. The second is an inline script that binds `meta(@cfg, "dest")` to a
+variable and then sends from a scaling source, which planning always rejects.
+`cfg` has no `dest`.
+
+1. Admission: planning the second order stops on the missing metadata. That
+   failure is state-dependent, so the order is forwarded with
+   `preload_unavailable`. The batch is proposed.
+2. FSM: the first order is refused with `NUMSCRIPT_NOT_FOUND`, which the key
+   freezes.
+3. `dest` is set on `cfg`. The client retries the identical bytes.
+4. Admission: planning passes the metadata read and reaches the scaling
+   source. Refusing it returns a validation error for a key that holds
+   `NUMSCRIPT_NOT_FOUND`.
+
+The scaling check is bytes-only, but admission reaches it only in the states
+where the read before it succeeds. It is not
+[evaluated unconditionally](#reading-the-criterion), so it does not qualify.
+
+Under a key, admission forwards the order with the re-plan marker whenever
+planning read a balance or metadata value before the failure. The retry in
+step 3 reaches the dedup gate and replays. A fresh key is re-planned by the FSM
+and refused with the failure admission observed, audited and frozen
+([details](idempotency.md#failures-reached-through-a-state-read)). The same
+failure with no read before it qualifies.
+
 ### Skip-predicted uncompilable script: does not qualify (forwarded)
 
 Found by the Antithesis model test (run
@@ -249,7 +277,8 @@ admission observed
 ### Uncompilable script with no skippable reasons: qualifies
 
 The same inline script with an empty `skippable_reasons` list. `predictOrderSkip`
-returns `false` without reading state, so admission compiles the script on every
+returns `false` without reading state and the script reads no balance or
+metadata value, so admission compiles the script on every
 attempt and refuses it with `NUMSCRIPT_COMPILE_ERROR`. On the FSM side, no
 branch can commit the batch without compiling this order: skip matching is not
 opted in, and the dedup gate is excluded by the quantifier. Ledger deletion,
@@ -270,7 +299,8 @@ the HLC.
 This is acceptable for three reasons:
 
 1. The forwarded classes are uncommon: a policy tightened since the original, a
-   deleted library or ledger, an opted-in skip whose prediction changed. The
+   deleted library or ledger, an opted-in skip whose prediction changed, a
+   script that fails after reading state. The
    common byte-level defects stay at admission because they qualify.
 2. Request transport caps bound the entry's size, and the work is the same as an
    accepted request's. No new history scan or lock spans consensus.

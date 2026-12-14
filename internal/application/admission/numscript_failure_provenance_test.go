@@ -116,27 +116,30 @@ func TestForwardOrFail_ProvenanceClassification(t *testing.T) {
 
 	// REGRESSION (EN-1557, flemzord's blocker): an inline script that reads a
 	// balance SUCCESSFULLY and only THEN hits an unsupported asset-scaling source
-	// must TERMINATE even with an idempotency key. Resolution binds the balance()
-	// origin (a successful read → MutableReadAttempted=true) before walking the
-	// scaling statement, so the provenance flag alone would misclassify this as
-	// state-dependent and forward it as PRELOAD_UNAVAILABLE — an unbounded loop,
-	// since no state change can make a scaling source succeed. The fix classifies
-	// scaling as a freezable validation failure so the freezable branch terminates
-	// it before the provenance branch is ever reached.
-	t.Run("inline read-then-scaling with key terminates (no forward)", func(t *testing.T) {
+	// must never be forwarded as PRELOAD_UNAVAILABLE. Resolution binds the
+	// balance() origin (a successful read → MutableReadAttempted=true) before
+	// walking the scaling statement, so the provenance flag alone would
+	// misclassify this as a preparation gap — an unbounded loop, since no state
+	// change can make a scaling source succeed. Scaling is a freezable
+	// validation failure, classified before the provenance branch. Without a
+	// key admission returns it. Under a key the read makes reaching it depend
+	// on state, so the FSM re-plans the order and returns it.
+	t.Run("inline read-then-scaling never forwards as PRELOAD_UNAVAILABLE", func(t *testing.T) {
 		t.Parallel()
 
-		admission, _ := createTestAdmission(t, createTestStore(t))
-		order := scriptOrder(testLedgerName, `
+		const script = `
 vars {
 	monetary $amt = balance(@wallet, USD/2)
 }
 send $amt (
 	source = @alice with scaling through @pool
 	destination = @bob
-)`)
+)`
 
-		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
+		admission, _ := createTestAdmission(t, createTestStore(t))
+		order := scriptOrder(testLedgerName, script)
+
+		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, false)
 
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr,
@@ -145,6 +148,12 @@ send $amt (
 			"the surfaced cause is the freezable scaling sentinel, not a retryable discovery error")
 		require.False(t, order.GetTechnical().GetPreloadUnavailable(),
 			"a read preceded the failure, but scaling is deterministic — it must NOT forward as PRELOAD_UNAVAILABLE (the loop this fix stops)")
+
+		keyed := scriptOrder(testLedgerName, script)
+		require.NoError(t, runResolveProvenance(t, admission, []*raftcmdpb.Order{keyed}, true),
+			"under a key the FSM decides a failure reached through a state read")
+		require.True(t, keyed.GetTechnical().GetNumscriptPlanningFailed())
+		require.False(t, keyed.GetTechnical().GetPreloadUnavailable())
 	})
 
 	// Contrast with the regression: a library reference with the SAME no-read
