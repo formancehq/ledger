@@ -1,4 +1,4 @@
-package grpc
+package store_test
 
 import (
 	"context"
@@ -15,13 +15,15 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/require"
-	ggrpc "google.golang.org/grpc"
 
 	"github.com/formancehq/go-libs/v5/pkg/authn/oidc"
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/store"
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
+	grpcserver "github.com/formancehq/ledger/v3/internal/adapter/grpc"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
 type backupCLIAuthServer struct {
@@ -78,12 +80,15 @@ func TestBackupCLIAuthenticatedSyncScopes(t *testing.T) {
 
 			listener, err := net.Listen("tcp4", "127.0.0.1:0")
 			require.NoError(t, err)
-			server := ggrpc.NewServer(ggrpc.UnaryInterceptor(authUnaryInterceptor(cfg, false)))
+			server, err := grpcserver.NewServiceServer(grpcserver.ServiceAuthPolicyPublic, cfg, "", 0, logging.Testing(), false, time.Second, nil, true, grpcserver.WithListener(listener))
+			require.NoError(t, err)
 			service := &backupCLIAuthServer{}
-			clusterpb.RegisterClusterServiceServer(server, service)
+			clusterpb.RegisterClusterServiceServer(server.GetServer(), service)
+			servicepb.RegisterBucketServiceServer(server.GetServer(), &servicepb.UnimplementedBucketServiceServer{})
+			require.NoError(t, server.Listen())
 			done := make(chan error, 1)
-			go func() { done <- server.Serve(listener) }()
-			t.Cleanup(func() { server.Stop(); require.NoError(t, <-done) })
+			go func() { done <- server.Serve() }()
+			t.Cleanup(func() { require.NoError(t, server.Stop()); require.NoError(t, <-done) })
 
 			cmd := store.NewBackupCommand()
 			cmd.Flags().String("server", listener.Addr().String(), "")

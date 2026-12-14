@@ -257,7 +257,8 @@ ungranted scopes must fail before execution. Exercise the actual drain,
 suspension, backup and disk measurement paths against the RC.5 operator key
 allowlist; updating Credentials cannot change the allowlist loaded by old Pods.
 Synchronous backup Jobs need `WriteCluster` to start and `ReadCluster` to poll
-completion. Exercise the real CLI against authenticated RPC policies: a write-only
+completion. The [CLI regression](../../../cmd/ledgerctl/store/backup_auth_test.go)
+exercises the real CLI against authenticated RPC policies: a write-only
 token starts the backup but fails the status read; both scopes allow completion.
 
 In-pod ledgerctl calls from Ledger and EventSink reconciliation must also

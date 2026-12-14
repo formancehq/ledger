@@ -15,7 +15,7 @@
     "misc/operator/cmd/kubectl-ledger/**",
     "cmd/ledgerctl/cluster/**",
     "cmd/ledgerctl/store/backup.go",
-    "internal/adapter/grpc/backup_cli_auth_test.go",
+    "cmd/ledgerctl/store/backup_auth_test.go",
     "cmd/ledgerctl/restore/**",
     "cmd/ledgerctl/ledgers/**",
     "cmd/ledgerctl/indexes/**",
