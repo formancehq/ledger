@@ -89,12 +89,13 @@ registry, and malformed (zero, duplicate, or unsorted) declarations are
 rejected. Operators must therefore treat a compromised binary as outside the
 trust model of this barrier.
 
-The ConfState replay index is local WAL metadata. The node records it in the
-local snapshot file and its WAL record, then strips it from snapshots handed
-to Raft. Old readers ignore the field. The recorded index changes startup
-replay on upgraded nodes. Configuration entries and FSM application retain
-their existing encoding and behavior on mixed-version clusters. This repair
-requires no capability activation.
+The atomic ConfState checkpoint is a local HardState record extension.
+Upgraded nodes read earlier snapshot and WAL formats. While old and new nodes
+run on their own volumes, each applies the same membership entries and uses
+the same snapshot and message encoding on the wire. The local checkpoint
+fields are never sent to peers. No capability activation is required. An
+older binary cannot safely reopen a volume after its first atomic membership
+record, since it may read a snapshot file that predates that configuration.
 
 ## Capabilities that change FSM semantics
 

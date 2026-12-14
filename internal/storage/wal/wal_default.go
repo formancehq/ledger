@@ -44,6 +44,10 @@ type DefaultWAL struct {
 	// processReadies and must not wait for background snapshot I/O.
 	// It precedes mu.
 	walWriteMu sync.Mutex
+	// stateWriteMu serializes HardState records written by Ready and forced
+	// removal. Ordinary appends stay independent of snapshot-file I/O.
+	// When both write locks are needed, acquire walWriteMu first.
+	stateWriteMu sync.Mutex
 
 	// HardState contains the current term and commit index
 	hardState *raftpb.HardState
@@ -51,6 +55,9 @@ type DefaultWAL struct {
 	// Snapshot stores the most recent snapshot
 	snapshot       *raftpb.Snapshot
 	confStateIndex *uint64
+	// The WAL can cover committed changes before the live tracker advertises
+	// them through snapshot. Both views are protected by mu.
+	atomicMembership *committedMembership
 
 	// compactedIndex is the last entry incorporated into the compacted log
 	// prefix. Its term remains available through compactedTerm so raft can
@@ -436,6 +443,19 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		if err != nil {
 			return nil, err
 		}
+		// ReadAll can return state that etcd retains for rotation. Keep
+		// its private record intact when stripping local metadata for Raft.
+		s.hardState = proto.CloneOf(s.hardState)
+		s.atomicMembership, err = takeCommittedMembership(s.hardState)
+		if err != nil {
+			return nil, errors.Join(err, s.wal.Close())
+		}
+		if membership := s.atomicMembership; membership != nil &&
+			membership.index >= s.snapshot.GetMetadata().GetIndex() &&
+			(s.confStateIndex == nil || membership.index >= *s.confStateIndex) {
+			s.snapshot.Metadata.ConfState = membership.state
+			s.confStateIndex = new(membership.index)
+		}
 	}
 	// etcd WAL replay starts immediately after the latest durable full
 	// snapshot. That snapshot is therefore the compacted-prefix boundary after
@@ -693,6 +713,17 @@ func (s *DefaultWAL) Snapshot() (*raftpb.Snapshot, error) {
 
 // Append appends entries to the log.
 func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry) error {
+	return s.append(hardState, entries, false)
+}
+
+func (s *DefaultWAL) AppendCommitted(hardState *raftpb.HardState, entries []*raftpb.Entry) error {
+	return s.append(hardState, entries, true)
+}
+
+func (s *DefaultWAL) append(hardState *raftpb.HardState, entries []*raftpb.Entry, commitMembership bool) error {
+	s.stateWriteMu.Lock()
+	defer s.stateWriteMu.Unlock()
+
 	s.mu.Lock()
 
 	if hardStateEqual(hardState, s.hardState) && len(entries) == 0 {
@@ -775,16 +806,37 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 		}
 	}
 
-	newHardState := s.hardState
+	previousHardState := s.hardState
+	newHardState := previousHardState
 	if !raft.IsEmptyHardState(hardState) {
-		s.hardState = hardState
 		newHardState = hardState
 	}
+	membership := s.atomicMembership
+	var changedMembership bool
+	if commitMembership && newHardState.GetCommit() > previousHardState.GetCommit() {
+		updated, err := s.membershipAtCommitLocked(previousHardState.GetCommit(), newHardState.GetCommit())
+		if err != nil {
+			s.mu.Unlock()
+
+			return fmt.Errorf("calculating committed membership: %w", err)
+		}
+		if updated != nil {
+			membership = updated
+			changedMembership = true
+		}
+	}
+	s.hardState = newHardState
 	s.mu.Unlock()
 
-	// Save to DefaultWAL
+	persisted := encodeCommittedMembership(newHardState, membership)
+
+	// etcd writes entries before HardState, but a commit-only Ready need not
+	// trigger an fsync. Make a membership commit durable before publishing it.
 	saveStart := time.Now()
-	err := s.wal.Save(newHardState, entries)
+	err := s.wal.Save(persisted, entries)
+	if err == nil && changedMembership && !raft.MustSync(newHardState, previousHardState, len(entries)) {
+		err = s.wal.Sync()
+	}
 	s.appendSaveHistogram.Record(context.Background(), time.Since(saveStart).Seconds())
 	s.appendBatchSizeHistogram.Record(context.Background(), int64(len(entries)))
 
@@ -793,9 +845,42 @@ func (s *DefaultWAL) Append(hardState *raftpb.HardState, entries []*raftpb.Entry
 			"error":            err,
 			"hardState.Commit": newHardState.GetCommit(),
 		}).Errorf("WAL Save failed")
+
+		return err
+	}
+	if changedMembership {
+		s.mu.Lock()
+		s.atomicMembership = membership
+		s.mu.Unlock()
 	}
 
-	return err
+	return nil
+}
+
+// membershipAtCommitLocked derives the new configuration from the most recent
+// checkpoint, which may be ahead of the live tracker. The caller holds mu.
+func (s *DefaultWAL) membershipAtCommitLocked(previousCommit, commit uint64) (*committedMembership, error) {
+	after := max(previousCommit, s.snapshot.GetMetadata().GetIndex())
+	cs := s.snapshot.GetMetadata().GetConfState()
+	if s.confStateIndex != nil {
+		after = max(after, *s.confStateIndex)
+	}
+	if membership := s.atomicMembership; membership != nil && (s.confStateIndex == nil || membership.index >= *s.confStateIndex) {
+		cs = membership.state
+		after = max(after, membership.index)
+	}
+
+	return membershipAtCommit(cs, s.entries, after, commit)
+}
+
+// HasPendingConfState detects a durable configuration that still has to be
+// applied by RawNode. Forced removal must wait before composing it with the
+// live tracker.
+func (s *DefaultWAL) HasPendingConfState() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.atomicMembership != nil && (s.confStateIndex == nil || s.atomicMembership.index > *s.confStateIndex)
 }
 
 // hardStateEqual returns true if a and b represent the same HardState.
@@ -909,35 +994,101 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	return nil
 }
 
-// UpdateSnapshotConfState updates the ConfState of the latest snapshot without
-// changing the snapshot data or index. This is used when cluster membership
-// changes (e.g. a learner is added) so that etcd/raft sends snapshots with
-// the correct ConfState to newly added nodes.
+// UpdateSnapshotConfState persists an unlogged configuration change without
+// advancing the log index it covers. WALs that have yet to write an atomic
+// membership record retain the legacy snapshot-file and WAL-record sequence.
 func (s *DefaultWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
+	s.stateWriteMu.Lock()
+	defer s.stateWriteMu.Unlock()
 
-	return s.updateSnapshotConfState(cs, s.confStateIndex)
+	if s.atomicMembership == nil {
+		return s.updateSnapshotConfState(cs, s.confStateIndex)
+	}
+	if s.HasPendingConfState() {
+		return errors.New("cannot update unlogged membership before committed membership applies")
+	}
+	state := s.hardState
+	if *s.confStateIndex > state.GetCommit() {
+		return errors.New("unlogged membership covers entries past the WAL commit")
+	}
+	membership, err := newCommittedMembership(*s.confStateIndex, cs)
+	if err != nil {
+		return fmt.Errorf("encoding unlogged membership: %w", err)
+	}
+	persisted := encodeCommittedMembership(state, membership)
+	if s.walClosed {
+		return errors.New("WAL is closed")
+	}
+	if err := s.wal.Save(persisted, nil); err != nil {
+		return fmt.Errorf("saving unlogged membership: %w", err)
+	}
+	if err := s.wal.Sync(); err != nil {
+		return fmt.Errorf("syncing unlogged membership: %w", err)
+	}
+
+	s.mu.Lock()
+	s.atomicMembership = membership
+	s.publishConfState(cs, s.confStateIndex)
+	s.mu.Unlock()
+
+	return nil
 }
 
-// UpdateSnapshotConfStateAt records the last logged membership entry included
-// in the configuration. An unlogged force removal uses UpdateSnapshotConfState
-// to preserve that index.
+// UpdateSnapshotConfStateAt publishes the configuration applied by RawNode
+// for outgoing snapshots. AppendCommitted already persisted the logged change.
+// A legacy Ready without atomic membership still uses snapshot persistence.
 func (s *DefaultWAL) UpdateSnapshotConfStateAt(cs *raftpb.ConfState, index uint64) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
 
-	s.mu.RLock()
+	s.mu.Lock()
 	commit := s.hardState.GetCommit()
-	s.mu.RUnlock()
 	if index > commit {
+		s.mu.Unlock()
+
 		return fmt.Errorf("ConfState index %d exceeds WAL commit %d", index, commit)
 	}
 	if s.confStateIndex != nil && index < *s.confStateIndex {
+		s.mu.Unlock()
+
 		return fmt.Errorf("ConfState index %d regresses from %d", index, *s.confStateIndex)
 	}
+	if saved := s.atomicMembership; saved != nil && index <= saved.index {
+		if index == saved.index {
+			if err := cs.Equivalent(saved.state); err != nil {
+				s.mu.Unlock()
+
+				return fmt.Errorf("live ConfState at index %d differs from committed WAL: %w", index, err)
+			}
+		}
+		s.publishConfState(cs, &index)
+		s.mu.Unlock()
+
+		return nil
+	}
+	s.mu.Unlock()
 
 	return s.updateSnapshotConfState(cs, &index)
+}
+
+// publishConfState updates the storage view without changing the snapshot's
+// index or payload. The caller holds mu.
+func (s *DefaultWAL) publishConfState(cs *raftpb.ConfState, index *uint64) {
+	s.snapshot = snapshotWithConfState(s.snapshot, cs)
+	s.confStateIndex = index
+}
+
+func snapshotWithConfState(previous *raftpb.Snapshot, cs *raftpb.ConfState) *raftpb.Snapshot {
+	return &raftpb.Snapshot{
+		Metadata: &raftpb.SnapshotMetadata{
+			Index:     new(previous.GetMetadata().GetIndex()),
+			Term:      new(previous.GetMetadata().GetTerm()),
+			ConfState: cs,
+		},
+		Data: previous.GetData(),
+	}
 }
 
 // updateSnapshotConfState runs under walWriteMu. The file supersedes earlier
@@ -951,14 +1102,7 @@ func (s *DefaultWAL) updateSnapshotConfState(cs *raftpb.ConfState, index *uint64
 		return nil
 	}
 
-	snap := &raftpb.Snapshot{
-		Metadata: &raftpb.SnapshotMetadata{
-			Index:     new(previous.GetMetadata().GetIndex()),
-			Term:      new(previous.GetMetadata().GetTerm()),
-			ConfState: cs,
-		},
-		Data: previous.GetData(),
-	}
+	snap := snapshotWithConfState(previous, cs)
 	if index != nil && (s.confStateIndex == nil || *index > *s.confStateIndex) {
 		if err := s.wal.Sync(); err != nil {
 			return fmt.Errorf("syncing committed membership entries: %w", err)
@@ -1022,6 +1166,8 @@ func (s *DefaultWAL) termLocked(i uint64) (uint64, error) {
 func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.HardState, suffix []*raftpb.Entry) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
+	s.stateWriteMu.Lock()
+	defer s.stateWriteMu.Unlock()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1067,7 +1213,11 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	if err := s.saveSnapshotFile(snap, snapIndex); err != nil {
 		return fmt.Errorf("saving snapshot file: %w", err)
 	}
-	if err := s.prepareReplacementWAL(snap, state, suffix); err != nil {
+	membership, err := membershipAtCommit(snap.GetMetadata().GetConfState(), suffix, snapIndex, state.GetCommit())
+	if err != nil {
+		return fmt.Errorf("calculating membership in replacement WAL: %w", err)
+	}
+	if err := s.prepareReplacementWAL(snap, encodeCommittedMembership(state, membership), suffix); err != nil {
 		return err
 	}
 	close(s.stopPurge)
@@ -1099,6 +1249,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	s.purgeDone, _ = fileutil.PurgeFileWithDoneNotify(zap.NewNop(), s.etcdWalDir, ".wal", 1, s.purgeInterval, s.stopPurge)
 	s.snapshot = snap
 	s.confStateIndex = new(snapIndex)
+	s.atomicMembership = membership
 	s.hardState = state
 	s.entries = append([]*raftpb.Entry(nil), suffix...)
 	s.compactedIndex, s.compactedTerm = snapIndex, snapTerm

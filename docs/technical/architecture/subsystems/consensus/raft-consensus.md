@@ -672,20 +672,35 @@ release-candidate versions continue to apply identical committed entries.
 
 #### Recovering committed membership after restart
 
-The local snapshot file and WAL snapshot record store the last index covered
-by their ConfState. This membership index can lead the snapshot index.
-Before publishing a new membership index, the node syncs the committed WAL
-prefix. Maintenance snapshots carry forward the durable configuration and
-its coverage. A received snapshot starts a new local baseline at its snapshot
-index. The local index does not travel in Raft messages.
+A normal commit that includes a configuration change writes the committed log
+prefix, then writes one WAL HardState record containing both its commit index
+and the derived ConfState with its membership index. The membership index
+identifies the last logged configuration change in that state. Ledger derives
+it with the Raft configuration changer before touching the live tracker. A
+commit-only Ready is synced explicitly if etcd would otherwise skip the sync.
+A torn HardState record leaves the preceding commit and configuration in force.
+An intact record can be used after a crash even if the live tracker and peer
+table never applied the change.
 
-An emergency removal changes the saved configuration at the existing
-membership index. Startup first repairs any force-removal intent against
-that saved configuration. It then applies only the later committed
-configuration entries to the tracker state and persists the result. Peer
-reconciliation and FSM replay run against the recovered configuration.
-Previously incorporated entries cannot re-add a force-removed voter, and an
-uncommitted suffix cannot change membership on restart.
+After durability, the orchestrator applies the logged change to RawNode and
+publishes the live configuration for outgoing snapshots. Neither publication
+nor the subsequent application to the peer table rewrites the snapshot file
+or appends a second WAL snapshot record. Ledger carries the latest membership
+record in subsequent HardState records, including across segment rotation.
+Full snapshots still write a matching file and WAL record with configuration
+metadata. A received snapshot starts a new WAL generation at its snapshot
+index. Any configuration changes committed in that Ready's suffix are saved
+with its replacement HardState. Private WAL metadata is stripped before
+HardState reaches Raft and is absent from peer messages.
+
+On open, Ledger selects its matching snapshot and overlays a HardState
+configuration that covers at least the snapshot's membership index. This
+also works when the snapshot file is missing and Ledger recovers its metadata
+from the WAL snapshot record. Startup repairs any force-removal intent against
+the recovered saved configuration before replaying any later committed entries
+from a legacy WAL. Peer reconciliation and FSM replay run against the resulting
+configuration. A previously included entry cannot resurrect a force-removed
+voter, and an uncommitted suffix cannot change membership on restart.
 
 A legacy snapshot has no membership index and can already include changes
 ahead of its snapshot index. On first open, Ledger keeps that configuration

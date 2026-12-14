@@ -76,6 +76,44 @@ func (c *MockWALAppendCall) DoAndReturn(f func(*raftpb.HardState, []*raftpb.Entr
 	return c
 }
 
+// AppendCommitted mocks base method.
+func (m *MockWAL) AppendCommitted(state *raftpb.HardState, entries []*raftpb.Entry) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AppendCommitted", state, entries)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// AppendCommitted indicates an expected call of AppendCommitted.
+func (mr *MockWALMockRecorder) AppendCommitted(state, entries any) *MockWALAppendCommittedCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AppendCommitted", reflect.TypeOf((*MockWAL)(nil).AppendCommitted), state, entries)
+	return &MockWALAppendCommittedCall{Call: call}
+}
+
+// MockWALAppendCommittedCall wrap *gomock.Call
+type MockWALAppendCommittedCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALAppendCommittedCall) Return(arg0 error) *MockWALAppendCommittedCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALAppendCommittedCall) Do(f func(*raftpb.HardState, []*raftpb.Entry) error) *MockWALAppendCommittedCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALAppendCommittedCall) DoAndReturn(f func(*raftpb.HardState, []*raftpb.Entry) error) *MockWALAppendCommittedCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // ApplySnapshot mocks base method.
 func (m *MockWAL) ApplySnapshot(snapshot *raftpb.Snapshot, hardState *raftpb.HardState, suffix []*raftpb.Entry) error {
 	m.ctrl.T.Helper()
@@ -302,6 +340,44 @@ func (c *MockWALFirstIndexCall) Do(f func() (uint64, error)) *MockWALFirstIndexC
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
 func (c *MockWALFirstIndexCall) DoAndReturn(f func() (uint64, error)) *MockWALFirstIndexCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// HasPendingConfState mocks base method.
+func (m *MockWAL) HasPendingConfState() bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasPendingConfState")
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// HasPendingConfState indicates an expected call of HasPendingConfState.
+func (mr *MockWALMockRecorder) HasPendingConfState() *MockWALHasPendingConfStateCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasPendingConfState", reflect.TypeOf((*MockWAL)(nil).HasPendingConfState))
+	return &MockWALHasPendingConfStateCall{Call: call}
+}
+
+// MockWALHasPendingConfStateCall wrap *gomock.Call
+type MockWALHasPendingConfStateCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockWALHasPendingConfStateCall) Return(arg0 bool) *MockWALHasPendingConfStateCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockWALHasPendingConfStateCall) Do(f func() bool) *MockWALHasPendingConfStateCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockWALHasPendingConfStateCall) DoAndReturn(f func() bool) *MockWALHasPendingConfStateCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

@@ -8,8 +8,7 @@ import (
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source wal.go -destination wal_generated.go -typed -package wal . WAL
 type WAL interface {
 	raft.Storage
-	// CreateSnapshot, UpdateSnapshotConfState and ApplySnapshot persist a
-	// snapshot file, so each can return ErrWALDirectoryMissing. That one is
+	// Snapshot writes can return ErrWALDirectoryMissing. That error is
 	// terminal: the caller must stop the node rather than retry.
 	// A nil configuration carries forward the durable ConfState.
 	CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error
@@ -18,6 +17,11 @@ type WAL interface {
 	RecoverConfState() error
 	Compact(u uint64) error
 	Append(state *raftpb.HardState, entries []*raftpb.Entry) error
+	// AppendCommitted saves newly committed membership with the same HardState
+	// record as the commit index. Append alone writes entries and HardState.
+	AppendCommitted(state *raftpb.HardState, entries []*raftpb.Entry) error
+	// HasPendingConfState reports durable membership that Raft has yet to apply.
+	HasPendingConfState() bool
 	// ApplySnapshot replaces the log with a received snapshot, its HardState,
 	// and the entries from the same Ready that follow it.
 	ApplySnapshot(snapshot *raftpb.Snapshot, hardState *raftpb.HardState, suffix []*raftpb.Entry) error
