@@ -286,10 +286,17 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			))
 			Expect(err).To(Succeed())
 
-			// The standalone CONTROL log purges an account whose prior
-			// metadata write will later be replayed by the history backfill.
+			// Registering a type leaves existing accounts untouched. A later
+			// metadata-only CONTROL log purges the zero-balance account whose
+			// prior metadata write will be replayed by the history backfill.
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 				actions.AddEphemeralAccountTypeAction(ledgerName, "purge", "purge:{id}")))
+			Expect(err).To(Succeed())
+			account, err := actions.GetAccount(ctx, client, ledgerName, purgedAddress)
+			Expect(err).To(Succeed())
+			Expect(account.GetMetadata()[historyKey].GetStringValue()).To(Equal("purge-me"))
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.SaveAccountMetadataAction(ledgerName, purgedAddress, map[string]string{historyKey: "purge-me"})))
 			Expect(err).To(Succeed())
 			_, err = actions.GetAccount(ctx, client, ledgerName, purgedAddress)
 			Expect(status.Code(err)).To(Equal(codes.NotFound))
