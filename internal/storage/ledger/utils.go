@@ -25,21 +25,37 @@ func isPartialAddress(address string) bool {
 	return false
 }
 
-// escapeSQL escapes a value for safe embedding in a SQL single-quoted string literal.
-func escapeSQL(s string) string {
-	return strings.ReplaceAll(s, "'", "''")
+// jsonPathSegmentEquals returns the jsonpath predicate `$[index] == "segment"`.
+//
+// The result is meant to be BOUND as a query argument (never concatenated into
+// SQL text). The segment is encoded as a JSON string literal, which is a valid
+// jsonpath string literal (same escape grammar: \", \\, \n, \uXXXX, ...), so no
+// segment content can terminate the jsonpath string or alter the predicate.
+func jsonPathSegmentEquals(index int, segment string) string {
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(segment); err != nil {
+		// Encoding a Go string never fails.
+		panic(err)
+	}
+	return fmt.Sprintf("$[%d] == %s", index, strings.TrimSuffix(buf.String(), "\n"))
 }
 
-// escapeJSONPath escapes a value for safe embedding in a JSONPath double-quoted
-// string that itself lives inside a SQL single-quoted literal.
-func escapeJSONPath(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`) // must be first
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	return escapeSQL(s)
-}
-
-func filterAccountAddress(address, key string) string {
+// filterAccountAddress builds the predicate matching an account address filter
+// value (exact or partial) against the column `key` (and `<key>_array` for
+// partial addresses).
+//
+// The returned SQL text is entirely code-authored: it only contains column
+// names, operators, `?` placeholders and integers computed by this function.
+// Every user-controlled value (the exact address, or the jsonpath built from a
+// segment) is returned in args and bound by the query builder. Partial-address
+// segments are bound as a jsonpath value and cast with ::jsonpath, so the
+// predicate stays `<key>_array @@ <jsonpath constant>` and keeps using the GIN
+// index on `<key>_array`.
+func filterAccountAddress(address, key string) (string, []any) {
 	parts := make([]string, 0)
+	args := make([]any, 0)
 
 	if isPartialAddress(address) {
 		src := strings.Split(address, ":")
@@ -51,17 +67,19 @@ func filterAccountAddress(address, key string) string {
 			if len(segment) == 0 || segment == "..." {
 				continue
 			}
-			parts = append(parts, fmt.Sprintf("%s_array @@ ('$[%d] == \"%s\"')::jsonpath", key, i, escapeJSONPath(segment)))
+			parts = append(parts, fmt.Sprintf("%s_array @@ (?)::jsonpath", key))
+			args = append(args, jsonPathSegmentEquals(i, segment))
 		}
 	} else {
-		parts = append(parts, fmt.Sprintf("%s = '%s'", key, escapeSQL(address)))
+		parts = append(parts, fmt.Sprintf("%s = ?", key))
+		args = append(args, address)
 	}
 
 	if len(parts) == 0 {
-		return "1 = 1"
+		return "1 = 1", nil
 	}
 
-	return strings.Join(parts, " and ")
+	return strings.Join(parts, " and "), args
 }
 
 // metadataOrEmpty projects an account's metadata for a filter to test, standing in
@@ -100,7 +118,9 @@ func collectAddressFilters(q interface {
 // LATERAL join subquery when canPush is true and there are addresses to filter.
 func applyLateralAddressFilter(subQuery *bun.SelectQuery, addresses []string, canPush bool) *bun.SelectQuery {
 	if len(addresses) > 0 && canPush {
-		subQuery = subQuery.Where(buildAddressFilterForLateral(addresses))
+		// The text is code-authored; every address value is bound in args.
+		where, args := buildAddressFilterForLateral(addresses)
+		subQuery = subQuery.Where(where, args...)
 	}
 	return subQuery
 }
@@ -274,15 +294,20 @@ func isNodeSafeForLateral(node map[string]any, insideNot bool) bool {
 
 // buildAddressFilterForLateral builds an OR condition of all address filters
 // to push into a LATERAL join, allowing Postgres to use the GIN index on address_array.
-func buildAddressFilterForLateral(addresses []string) string {
+// It returns code-authored SQL text with `?` placeholders and the bound args, in
+// placeholder order.
+func buildAddressFilterForLateral(addresses []string) (string, []any) {
 	if len(addresses) == 1 {
 		return filterAccountAddress(addresses[0], "address")
 	}
 	conditions := make([]string, len(addresses))
+	args := make([]any, 0)
 	for i, addr := range addresses {
-		conditions[i] = "(" + filterAccountAddress(addr, "address") + ")"
+		condition, conditionArgs := filterAccountAddress(addr, "address")
+		conditions[i] = "(" + condition + ")"
+		args = append(args, conditionArgs...)
 	}
-	return strings.Join(conditions, " OR ")
+	return strings.Join(conditions, " OR "), args
 }
 
 func explodeAddress(address string) map[string]any {
