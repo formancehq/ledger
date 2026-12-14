@@ -954,7 +954,9 @@ Send `Content-Type: application/json` and an object with a nonempty `requests`
 array. Each element has exactly one canonical camelCase `Request` variant from
 `misc/proto/bucket.proto`; `apply` contains `ledger`, `action` (one
 `LedgerAction` variant), and optional `skippableReasons`. All 27 current request
-variants and seven ledger actions are represented in `openapi.yml`. For example:
+variants and seven ledger actions are represented in `openapi.yml`.
+A nested `script` accepts `plain` and `vars`. RC.7 rejects the removed
+`contentHash` field with HTTP 400 `INVALID_REQUEST`. For example:
 
 ```http
 POST /v3/_/apply

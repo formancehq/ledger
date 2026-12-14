@@ -982,7 +982,6 @@ func (m transaction_metadataMapReadonly) Range(yield func(string, MetadataValueR
 type ScriptReader interface {
 	GetPlain() string
 	GetVars() Script_VarsMapReader
-	GetContentHash() []byte
 	Mutate() *Script
 }
 
@@ -994,10 +993,6 @@ func (r *scriptReadonly) GetPlain() string {
 
 func (r *scriptReadonly) GetVars() Script_VarsMapReader {
 	return script_varsMapReadonly((*Script)(r).GetVars())
-}
-
-func (r *scriptReadonly) GetContentHash() []byte {
-	return bytes.Clone((*Script)(r).GetContentHash())
 }
 
 func (r *scriptReadonly) Mutate() *Script {
@@ -22849,7 +22844,6 @@ func (m transactionState_metadataMapReadonly) Range(yield func(string, MetadataV
 type IdempotencyKeyValueReader interface {
 	GetFirstLogSequence() uint64
 	GetHash() []byte
-	GetHashVersion() uint32
 	GetCreatedAt() uint64
 	GetFailure() IdempotencyFailureReader
 	GetLogCount() uint32
@@ -22865,10 +22859,6 @@ func (r *idempotencyKeyValueReadonly) GetFirstLogSequence() uint64 {
 
 func (r *idempotencyKeyValueReadonly) GetHash() []byte {
 	return bytes.Clone((*IdempotencyKeyValue)(r).GetHash())
-}
-
-func (r *idempotencyKeyValueReadonly) GetHashVersion() uint32 {
-	return (*IdempotencyKeyValue)(r).GetHashVersion()
 }
 
 func (r *idempotencyKeyValueReadonly) GetCreatedAt() uint64 {

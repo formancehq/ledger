@@ -349,11 +349,6 @@ func (m *Script) CloneVT() *Script {
 		}
 		r.Vars = tmpContainer
 	}
-	if rhs := m.ContentHash; rhs != nil {
-		tmpBytes := make([]byte, len(rhs))
-		copy(tmpBytes, rhs)
-		r.ContentHash = tmpBytes
-	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -7718,7 +7713,6 @@ func (m *IdempotencyKeyValue) CloneVT() *IdempotencyKeyValue {
 	}
 	r := new(IdempotencyKeyValue)
 	r.FirstLogSequence = m.FirstLogSequence
-	r.HashVersion = m.HashVersion
 	r.CreatedAt = m.CreatedAt
 	r.Failure = m.Failure.CloneVT()
 	r.LogCount = m.LogCount
@@ -9714,9 +9708,6 @@ func (this *Script) EqualVT(that *Script) bool {
 		if vx != vy {
 			return false
 		}
-	}
-	if string(this.ContentHash) != string(that.ContentHash) {
-		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -21477,9 +21468,6 @@ func (this *IdempotencyKeyValue) EqualVT(that *IdempotencyKeyValue) bool {
 	if string(this.Hash) != string(that.Hash) {
 		return false
 	}
-	if this.HashVersion != that.HashVersion {
-		return false
-	}
 	if this.CreatedAt != that.CreatedAt {
 		return false
 	}
@@ -24591,13 +24579,6 @@ func (m *Script) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
-	}
-	if len(m.ContentHash) > 0 {
-		i -= len(m.ContentHash)
-		copy(dAtA[i:], m.ContentHash)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ContentHash)))
-		i--
-		dAtA[i] = 0x1a
 	}
 	if len(m.Vars) > 0 {
 		for k := range m.Vars {
@@ -41379,11 +41360,6 @@ func (m *IdempotencyKeyValue) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x21
 	}
-	if m.HashVersion != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.HashVersion))
-		i--
-		dAtA[i] = 0x18
-	}
 	if len(m.Hash) > 0 {
 		i -= len(m.Hash)
 		copy(dAtA[i:], m.Hash)
@@ -45050,10 +45026,6 @@ func (m *Script) SizeVT() (n int) {
 			mapEntrySize := 1 + len(k) + protohelpers.SizeOfVarint(uint64(len(k))) + 1 + len(v) + protohelpers.SizeOfVarint(uint64(len(v)))
 			n += mapEntrySize + 1 + protohelpers.SizeOfVarint(uint64(mapEntrySize))
 		}
-	}
-	l = len(m.ContentHash)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -52237,9 +52209,6 @@ func (m *IdempotencyKeyValue) SizeVT() (n int) {
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	if m.HashVersion != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.HashVersion))
-	}
 	if m.CreatedAt != 0 {
 		n += 9
 	}
@@ -55410,40 +55379,6 @@ func (m *Script) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.Vars[mapkey] = mapvalue
-			iNdEx = postIndex
-		case 3:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ContentHash", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.ContentHash = append(m.ContentHash[:0], dAtA[iNdEx:postIndex]...)
-			if m.ContentHash == nil {
-				m.ContentHash = []byte{}
-			}
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
@@ -92324,25 +92259,6 @@ func (m *IdempotencyKeyValue) UnmarshalVT(dAtA []byte) error {
 				m.Hash = []byte{}
 			}
 			iNdEx = postIndex
-		case 3:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field HashVersion", wireType)
-			}
-			m.HashVersion = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.HashVersion |= uint32(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
 		case 4:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field CreatedAt", wireType)

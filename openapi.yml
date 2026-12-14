@@ -6164,9 +6164,6 @@ components:
     AtomicApplyScript:
       additionalProperties: false
       properties:
-        contentHash:
-          format: byte
-          type: string
         plain:
           type: string
         vars:

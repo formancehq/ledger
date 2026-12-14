@@ -126,6 +126,9 @@ every operation's granular scope. Explicit allowed business skip reasons retain
 the gRPC semantics. Existing v3 bulk remains the closest v2-facing operation;
 its modes, defaults, fields and envelopes are unchanged.
 
+In RC.7, omit `script.contentHash` in Atomic Apply JSON. The strict decoder
+returns HTTP 400 `INVALID_REQUEST` if a request includes the removed field.
+
 The new endpoint reuses v2-compatible decimal posting amounts, RFC3339 times,
 ordinary JSON error envelopes and bigint response negotiation wherever their
 semantics match. It has no pagination or filtering. HTTP 200 returns ordered

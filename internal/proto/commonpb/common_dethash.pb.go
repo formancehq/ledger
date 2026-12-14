@@ -297,13 +297,6 @@ func (m *Script) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if len(m.ContentHash) > 0 {
-		i -= len(m.ContentHash)
-		copy(dAtA[i:], m.ContentHash)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ContentHash)))
-		i--
-		dAtA[i] = 0x1a
-	}
 	if len(m.Vars) > 0 {
 		keysPtr := _dethashKeyPoolGithubComFormancehqLedgerV3InternalProtoCommonpbCommonString.Get().(*[]string)
 		keys := (*keysPtr)[:0]
