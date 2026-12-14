@@ -71,6 +71,7 @@ type BucketServiceServerImpl struct {
 	attrs                 *attributes.Attributes
 	sharedState           *state.SharedState
 	responseSigners       map[signaturepb.Algorithm]signing.ResponseSigningKey
+	readAttestationSigner *signing.ResponseSigner
 	queryProfileThreshold time.Duration
 	clusterID             string
 	info                  version.Info
@@ -105,6 +106,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		attrs:                 attrs,
 		sharedState:           sharedState,
 		responseSigners:       responseSigners,
+		readAttestationSigner: responseSigner,
 		queryProfileThreshold: queryProfileThreshold,
 		clusterID:             clusterID,
 		info:                  info,
@@ -1209,7 +1211,7 @@ func (impl *BucketServiceServerImpl) BatchAggregateVolumes(ctx context.Context, 
 	// A forwarded controller may return the leader's envelope. Only the
 	// serving node's key is advertised by its Discovery response.
 	result.Attestation = nil
-	if impl.responseSigner != nil {
+	if impl.readAttestationSigner != nil {
 		// The node the client called signs, also when the read was forwarded
 		// to the leader: the client verifies with this node's Discovery key.
 		attestation := &servicepb.ReadAttestation{
@@ -1226,7 +1228,7 @@ func (impl *BucketServiceServerImpl) BatchAggregateVolumes(ctx context.Context, 
 		if err != nil {
 			return nil, fmt.Errorf("encoding read attestation: %w", err)
 		}
-		result.Attestation = impl.responseSigner.SignReadAttestation(payload)
+		result.Attestation = impl.readAttestationSigner.SignReadAttestation(payload)
 	}
 
 	return result, nil
