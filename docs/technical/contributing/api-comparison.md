@@ -4,6 +4,13 @@ This document tracks API differences and migration steps from Ledger v2 to v3.
 For the current API, use the [HTTP contract](../architecture/subsystems/api/http-api.md),
 [OpenAPI](../../../openapi.yml), and the [gRPC contract](../architecture/subsystems/api/grpc-api.md).
 
+In RC.7, use `ClusterService.Backup` or `StartBackup` with
+`GetBackupStatus` to publish a checkpoint. The former `IncrementalBackup` RPC
+returns `Unimplemented`. Status and history omit the backup kind and segment
+count. The backup RPCs return the existing busy-destination error for an active
+destination that differs only in URL scheme or host case. The FSM enforces
+the same rule on every backup Start.
+
 > **URL prefix.** All v3 business endpoints are served under the
 > `/v3` prefix (e.g. `POST /v3/{ledgerName}/transactions`). Ops endpoints
 > (`/health`, `/livez`, `/readyz`, `/clusterz`, `/_info`, `/debug/pprof`) are

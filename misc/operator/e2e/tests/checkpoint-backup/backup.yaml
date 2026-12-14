@@ -10,13 +10,13 @@ stringData:
 apiVersion: ledger.formance.com/v1alpha1
 kind: Backup
 metadata:
-  name: full-bk
+  name: checkpoint-bk
 spec:
-  clusterRef: bk-full-cluster
+  clusterRef: bk-checkpoint-cluster
   destination:
     driver: s3
     s3:
-      bucket: e2e-full-backup
+      bucket: e2e-checkpoint-backup
       region: us-east-1
       endpoint: http://minio.minio.svc.cluster.local:9000
     s3AccessKeyIdFrom:

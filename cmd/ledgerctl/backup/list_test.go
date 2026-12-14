@@ -29,7 +29,7 @@ func (s *historyTestServer) ListBackupHistory(_ context.Context, req *clusterpb.
 	}
 
 	return &clusterpb.ListBackupHistoryResponse{Entries: []*clusterpb.BackupHistoryEntry{{
-		JobId: 7, Kind: "full", Status: "complete", BucketId: "backup-destination",
+		JobId: 7, Status: "complete", BucketId: "backup-destination",
 		ExecutorNodeId: 3, SstFiles: 10, SstFilesUploaded: 2,
 		TotalBytes: 1000, BytesUploaded: 200,
 	}}}, nil

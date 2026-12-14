@@ -1,5 +1,18 @@
 # Persistence, checkpoint restore, and replay evidence contract
 
+The destination-alias regression in
+`internal/application/backup/destination_test.go` pauses a real checkpoint
+runner after manifest publication and races a second endpoint spelling against
+it. Verify the referenced objects and their hashes, not just successful jobs.
+Destination reservation and inherited-job exclusion belong to
+`concurrency-lifecycle-shutdown`. From the RC.7 fresh-storage cutover, every
+Start also checks active destinations during FSM apply. The test
+`TestApplyEntries_BackupRejectsEquivalentDestinations` verifies that the FSM
+rejects a case-equivalent Start and accepts an independent destination.
+Persisted destination keys, checkpoint manifests, and business and audit formats
+stay the same. Replicated backup jobs omit the old kind and segment counters
+starting with the RC.7 fresh-storage cutover.
+
 This is the companion to
 [`persistence-restore-replay.json`](./persistence-restore-replay.json).
 The audit covers primary-store durability, backup publication, cross-cluster

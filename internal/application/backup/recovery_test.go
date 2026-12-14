@@ -37,7 +37,7 @@ type recoveryFixture struct {
 	jobs            *state.BackupJobsState
 	orchestrator    *Orchestrator
 	cleanup         *Cleanup
-	storage         *MockStorage
+	storage         *destinationStorage
 	objects         map[string][]byte
 	dst             *raftcmdpb.BackupDestination
 	index           uint64
@@ -69,7 +69,7 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 	leader := NewMockLeaderProbe(ctrl)
 	leader.EXPECT().IsLeader().AnyTimes().Return(true)
 	f.cleanup = NewCleanup(f.jobs, proposer, leader, f.orchestrator.Registry(), logging.Testing())
-	f.storage = NewMockStorage(ctrl)
+	f.storage = &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
 	f.storage.EXPECT().PutFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
 		func(_ context.Context, key string, data io.Reader, _ int64) error {
 			// Read uploaded checkpoint files even when injecting failure.
@@ -83,6 +83,29 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 				f.putFailures++
 
 				return context.Canceled
+			}
+			f.objects[key] = body
+
+			return nil
+		})
+	f.storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, key string) (io.ReadCloser, string, error) {
+			body, ok := f.objects[key]
+			if !ok {
+				return nil, "", infrabackup.ErrFileNotFound
+			}
+
+			return io.NopCloser(bytes.NewReader(body)), "manifest-version", nil
+		})
+	f.storage.conditional.EXPECT().PutFileIfVersion(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, key string, data io.Reader, _ int64, version string) error {
+			body, err := io.ReadAll(data)
+			if err != nil {
+				return err
+			}
+			_, exists := f.objects[key]
+			if (version == "") == exists {
+				return infrabackup.ErrManifestVersionChanged
 			}
 			f.objects[key] = body
 
@@ -123,10 +146,10 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	var start *raftcmdpb.BackupOrderStart
 	var complete *raftcmdpb.BackupOrderComplete
 	var fail *raftcmdpb.BackupOrderFail
-	kind := raftcmdpb.BackupKind_BACKUP_KIND_FULL
-	order := extractFullOrder(proposal)
-	require.NotNil(f.t, order)
-	start, complete, fail = order.GetStart(), order.GetComplete(), order.GetFail()
+	var publishIntent *raftcmdpb.BackupPublicationIntent
+	order := extractBackupOrder(proposal)
+	require.NotNil(f.t, order, "the recovery fixture models the current backup proposal path")
+	start, complete, fail, publishIntent = order.GetStart(), order.GetComplete(), order.GetFail(), order.GetPublishIntent()
 	isCleanup := fail != nil && fail.GetMessage() == "orphan: no live executor on this leader"
 	if isCleanup {
 		f.cleanupAttempts++
@@ -152,7 +175,9 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	switch {
 	case start != nil:
 		f.starts = append(f.starts, start.GetJobId())
-		job, _, err = f.jobs.Start(batch, f.index, kind, start)
+		job, _, err = f.jobs.Start(batch, f.index, start)
+	case publishIntent != nil:
+		err = f.jobs.PublishIntent(batch, publishIntent)
 	case complete != nil:
 		job, err = f.jobs.Complete(batch, f.index, complete, 0)
 	case fail != nil:
@@ -164,15 +189,21 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 		return err
 	}
 	require.NoError(f.t, batch.Commit())
+	if publishIntent != nil {
+		return nil
+	}
 	if start != nil {
-		f.t.Logf("Start committed job=%d kind=%s", job.GetJobId(), kind)
+		f.t.Logf("Start committed job=%d", job.GetJobId())
 		// The real registry must fence cleanup throughout Start apply, before
 		// any upload. A cleanup tick here must not emit a Fail proposal.
 		before := f.cleanupAttempts
 		f.cleanup.tick(context.Background())
 		require.Equal(f.t, before, f.cleanupAttempts, "live executor must not be orphaned")
 	} else {
-		f.terminals = append(f.terminals, job.CloneVT())
+		terminal := job.CloneVT()
+		terminal.Credentials = nil
+		terminal.PublicationIntent = nil
+		f.terminals = append(f.terminals, terminal)
 		f.t.Logf("terminal committed job=%d status=%s", job.GetJobId(), job.GetStatus())
 	}
 	if f.faults == 0 && ((f.fault == "start-ack" && start != nil) ||
@@ -184,6 +215,21 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 	}
 
 	return nil
+}
+
+func (f *recoveryFixture) cleanupOrphan(ctx context.Context) {
+	f.t.Helper()
+	var active []*raftcmdpb.BackupJob
+	f.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
+		active = append(active, job.CloneVT())
+	})
+	require.Len(f.t, active, 1)
+	if active[0].GetPublicationIntent() != nil {
+		require.NoError(f.t, f.cleanup.reconcilePublicationWithStorage(ctx, active[0], f.storage))
+
+		return
+	}
+	f.cleanup.tick(ctx)
 }
 
 func (f *recoveryFixture) seedLedger(seq uint64) {
@@ -203,8 +249,8 @@ func (f *recoveryFixture) seedLedger(seq uint64) {
 	require.NoError(f.t, projection.Commit())
 }
 
-func (f *recoveryFixture) full() (*infrabackup.Result, error) {
-	return f.orchestrator.RunFull(context.Background(), f.dst, f.storage, nil)
+func (f *recoveryFixture) runBackup() (*infrabackup.Result, error) {
+	return f.orchestrator.RunBackup(context.Background(), f.dst, f.storage, nil)
 }
 
 func (f *recoveryFixture) assertActive(jobID uint64) {
@@ -226,7 +272,7 @@ func (f *recoveryFixture) assertBusy(jobID uint64) {
 	f.t.Helper()
 	before := maps.Clone(f.objects)
 	puts, deletes := f.puts, f.deletes
-	_, err := f.full()
+	_, err := f.runBackup()
 	require.ErrorIs(f.t, err, state.ErrBackupInProgress)
 	require.Equal(f.t, before, f.objects, "busy attempt must not modify published bytes")
 	require.Equal(f.t, puts, f.puts)
@@ -319,7 +365,7 @@ func TestBackupRecovery_FullUploadFailureLostFail(t *testing.T) {
 	f := newRecoveryFixture(t)
 	f.seedLedger(1)
 	f.failPut, f.fault = true, "lost-fail"
-	result, err := f.full()
+	result, err := f.runBackup()
 	require.Nil(t, result)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, 1, f.putFailures)
@@ -329,7 +375,7 @@ func TestBackupRecovery_FullUploadFailureLostFail(t *testing.T) {
 	f.assertActive(jobID)
 	f.assertBusy(jobID)
 	f.recoverOrphan(jobID)
-	result, err = f.full()
+	result, err = f.runBackup()
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Positive(t, result.FilesUploaded)

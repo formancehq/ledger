@@ -185,7 +185,7 @@ func TestRunBackup_AbortsOnCorruptManifest(t *testing.T) {
 	require.Error(t, err, "RunBackup must fail on a corrupt existing manifest")
 }
 
-// An invalid checkpoint file entry must not allow a full backup to replace
+// An invalid checkpoint file entry must not allow a backup to replace
 // the existing manifest.
 func TestRunBackup_AbortsOnInvalidFileEntry(t *testing.T) {
 	t.Parallel()
@@ -325,7 +325,7 @@ func TestRunBackup_ClassifiesStaleVsOrphanDeletions(t *testing.T) {
 
 	storage := newInMemoryBackupStorage()
 
-	// First full backup establishes the baseline manifest and its checkpoint
+	// First backup establishes the baseline manifest and its checkpoint
 	// objects under data/.
 	first, err := RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-1")
 	require.NoError(t, err)

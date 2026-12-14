@@ -15,7 +15,6 @@
     "misc/operator/cmd/kubectl-ledger/**",
     "cmd/ledgerctl/cluster/**",
     "cmd/ledgerctl/store/backup.go",
-    "cmd/ledgerctl/store/incremental_backup.go",
     "cmd/ledgerctl/restore/**",
     "cmd/ledgerctl/ledgers/**",
     "cmd/ledgerctl/indexes/**",
