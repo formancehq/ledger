@@ -129,7 +129,7 @@ send [USD/2 100] (source = @world destination = @users:1)`
 			orders := []*raftcmdpb.Order{requestToOrder(t, request)}
 			var result *OrdersResult
 			var processErr domain.Describable
-			result, processErr = processor.ProcessOrders(orders, mockFactory(scope), noopSink{}, nil)
+			result, processErr = processor.ProcessOrders(orders, mockFactory(scope), noopSink{})
 			if test.wantAddress == "" {
 				require.Nil(t, processErr)
 				require.NotNil(t, result)

@@ -16,7 +16,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -147,7 +146,7 @@ func TestStrictSigningRegistrationPreservesCommittedKeyAcrossProposals(t *testin
 		writeSet.Reset(&commonpb.Timestamp{Data: 1700000001})
 		factory := NewScopeFactory(writeSet, nil, logging.Testing(), nil, 0)
 		duplicate := registerOrder("same", []byte("replacement"), "other")
-		result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{duplicate}, factory, writeSet, []uint32{uint32(capabilities.StrictSigningKeyCreate)})
+		result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{duplicate}, factory, writeSet)
 		require.Nil(t, result)
 		var alreadyExists *domain.ErrSigningKeyAlreadyExists
 		require.True(t, errors.As(processErr, &alreadyExists))
@@ -163,7 +162,7 @@ func TestStrictSigningRegistrationPreservesCommittedKeyAcrossProposals(t *testin
 	factory := NewScopeFactory(writeSet, nil, logging.Testing(), nil, 0)
 	key := registerOrder("batch", []byte("first"), "parent")
 	second := registerOrder("batch", []byte("second"), "other")
-	result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{key, second}, factory, writeSet, []uint32{uint32(capabilities.StrictSigningKeyCreate)})
+	result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{key, second}, factory, writeSet)
 	require.Nil(t, result)
 	var alreadyExists *domain.ErrSigningKeyAlreadyExists
 	require.True(t, errors.As(processErr, &alreadyExists))
@@ -306,7 +305,6 @@ func (r *signingBatchRunner) restart() *keystore.KeyStore {
 		logger, registry, NewCacheSnapshotter(logger, registry, nil), r.store,
 		dal.NewSentinelFactory(r.store, false), meterProvider, recovered,
 		NewSharedState(), newNoopNotifier(r.t), nil, "test-cluster", 0, noopConfChangeHandler,
-		NoopCapabilityPolicyCommitHandler,
 	)
 	require.NoError(r.t, err)
 	require.NoError(r.t, NewRecovery(machine, r.store).RecoverState())

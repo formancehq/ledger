@@ -239,12 +239,12 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // Successive calls return independent scopes — the previous scope's
 // coverage map is never mutated. Per-order isolation is therefore
 // structural: order N's scope cannot read keys declared by order M.
-func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, _ []uint32) (*OrdersResult, domain.Describable) {
+func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
 	return p.processOrders(orders, scopeFactory, sink, false)
 }
 
 // ProcessAuditedOrders replays recorded business effects without operational quotas.
-func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, _ []uint32) (*OrdersResult, domain.Describable) {
+func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
 	return p.processOrders(orders, scopeFactory, sink, true)
 }
 
@@ -488,9 +488,8 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 // MarshalOrderBusinessIntent returns the deterministic wire bytes of an order's
 // business intent: the order with its OrderTechnical sub-message excluded. This
 // defines what the audit hash chain (AuditItem.serialized_order) and the
-// order-based idempotency hash bind. The proposal's RequiredCapabilities
-// declares revert posting order separately and is outside the idempotency
-// hash, so retries across an upgrade match their frozen outcomes.
+// order-based idempotency hash bind. Proposal-level metadata is outside
+// these bytes.
 //
 // Execution metadata normally lives on OrderTechnical, which is excluded so the
 // SAME logical request always serializes identically (idempotency dedup / replay

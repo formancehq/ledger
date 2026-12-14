@@ -98,7 +98,7 @@ func reopenJoinApplier(t *testing.T, previous *testApplierSetup, threshold uint6
 		logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store,
 		dal.NewSentinelFactory(store, false), meterProvider, nil, state.NewSharedState(),
 		newNoopNotifier(t), nil, "test-cluster", 0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler,
+		func(*raftpb.Entry, *dal.WriteSession) error { return nil },
 	)
 	require.NoError(t, err)
 	recovery := state.NewRecovery(fsm, store)

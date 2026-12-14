@@ -63,7 +63,7 @@ func TestAuditReplayRevertUsesReversePostingOrder(t *testing.T) {
 					orders[i] = new(raftcmdpb.Order)
 					require.NoError(t, orders[i].UnmarshalVT(item.GetSerializedOrder()))
 				}
-				logs, err := replayer.Replay(entry.GetTimestamp(), orders, entry.GetRequiredCapabilities()...)
+				logs, err := replayer.Replay(entry.GetTimestamp(), orders)
 				require.NoError(t, err)
 				if sequence == 2 {
 					require.Equal(t, proposal.GetRequiredCapabilities(), entry.GetRequiredCapabilities())

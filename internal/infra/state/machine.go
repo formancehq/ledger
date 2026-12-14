@@ -117,8 +117,6 @@ type Machine struct {
 	// applied index — it may be less than lastPersistedIndex captured before
 	// the crash, and Raft is expected to redeliver the missing entries.
 	lastPersistedIndex atomic.Uint64
-	// Admission only sees capability state published after Pebble commits.
-	committedCapabilities atomic.Pointer[commonpb.CapabilityState]
 
 	// writeSet is a reusable WriteSet for applyProposal. Since the FSM is
 	// single-goroutine, we can avoid per-proposal allocations by resetting
@@ -162,14 +160,8 @@ type Machine struct {
 	// cluster membership atomic with FSM state and makes the spool/WAL
 	// replay path naturally idempotent — every replay of the entry
 	// re-asserts the membership row. EN-1413.
-	confChangeHandler             func(entry *raftpb.Entry, session *dal.WriteSession) error
-	capabilityPolicyCommitHandler func(*commonpb.CapabilityState)
+	confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error
 }
-
-// NoopCapabilityPolicyCommitHandler is an explicit dependency for callers
-// that do not publish an in-memory membership gate. Production bootstrap also
-// uses it: membership reads the durable CapabilityState at admission.
-func NoopCapabilityPolicyCommitHandler(*commonpb.CapabilityState) {}
 
 // NewMachine constructs the hot-path FSM. It composes pre-built sub-objects
 // (Registry, CacheSnapshotter) so the constructor reads no Pebble and keeps
@@ -181,11 +173,7 @@ func NoopCapabilityPolicyCommitHandler(*commonpb.CapabilityState) {}
 // confChangeHandler is invoked from PrepareEntries for every
 // EntryConfChange* in the in-flight batch (see the field comment on
 // Machine). Must be non-nil.
-func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error, capabilityPolicyCommitHandler func(*commonpb.CapabilityState)) (*Machine, error) {
-	if capabilityPolicyCommitHandler == nil {
-		return nil, errors.New("capability policy commit handler is required")
-	}
-
+func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error) (*Machine, error) {
 	sentinelMode := sentinel.IsEnabled()
 	// raft.* metrics describe the consensus engine and follow the
 	// upstream etcd-raft naming convention; numscript.* metrics are
@@ -260,7 +248,6 @@ func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter
 		bloomRebuildCh:                 make(chan string, 1),
 		auditHashBuf:                   make([]byte, 0, 4096),
 		confChangeHandler:              confChangeHandler,
-		capabilityPolicyCommitHandler:  capabilityPolicyCommitHandler,
 	}
 	fsm.appliedCond = sync.NewCond(&fsm.appliedMu)
 	fsm.cacheSnapshotter = cacheSnapshotter
@@ -339,11 +326,6 @@ func (fsm *Machine) ClusterPolicy() *commonpb.ClusterPolicy {
 	return fsm.State.ClusterPolicy.CloneVT()
 }
 
-// CommittedCapabilityState returns a copy of the last durable capability state.
-func (fsm *Machine) CommittedCapabilityState() *commonpb.CapabilityState {
-	return fsm.committedCapabilities.Load().CloneVT()
-}
-
 func (fsm *Machine) CapabilityState() *commonpb.CapabilityState {
 	if fsm.State.CapabilityState == nil {
 		return nil
@@ -369,7 +351,6 @@ func (fsm *Machine) CapabilityState() *commonpb.CapabilityState {
 // internal/infra/node/applier.go.
 func (fsm *Machine) RestoreState(s *FSMState) {
 	fsm.State = s
-	fsm.committedCapabilities.Store(s.CapabilityState.CloneVT())
 }
 
 // publishApplied advances lastPersistedIndex and wakes WaitForApplied
@@ -837,9 +818,6 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 		bloomReplacementEpoch: bloomReplacementEpoch,
 		entryCount:            len(decoded),
 	}
-	if fsm.State.CapabilityState != nil {
-		pb.capabilityPolicy = fsm.State.CapabilityState.CloneVT()
-	}
 
 	// Capture sentinel data before releasing the lock.
 	if fsm.sentinelMode {
@@ -877,12 +855,8 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	fsm.Registry.BackupJobs.ClearCommittedTerminalJobs(pb.lastAppliedIndex)
 
 	pb.batch = nil // committed, prevent double-close
-	fsm.committedCapabilities.Store(pb.capabilityPolicy)
 	if pb.bloomReplacement {
 		fsm.BloomFilters.ConfirmPersistedReplacement(pb.bloomReplacementEpoch)
-	}
-	if fsm.capabilityPolicyCommitHandler != nil && pb.capabilityPolicy != nil {
-		fsm.capabilityPolicyCommitHandler(pb.capabilityPolicy)
 	}
 
 	fsm.batchCommitHistogram.Record(ctx, time.Since(commitStart).Seconds())
@@ -1649,7 +1623,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	// never re-walks `logs` to rebuild them.
 	var ordersResult *processing.OrdersResult
 	if err == nil {
-		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer, proposal.GetRequiredCapabilities())
+		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
 		if ordersResult != nil {
 			logs = ordersResult.Logs
 		}
@@ -2167,7 +2141,6 @@ type PreparedBatch struct {
 	sentinelLedgerNames        []string
 	sentinelDeletedLedgerNames map[string]struct{}
 	sentinelTracer             *SentinelTracer
-	capabilityPolicy           *commonpb.CapabilityState
 
 	entryCount int
 }

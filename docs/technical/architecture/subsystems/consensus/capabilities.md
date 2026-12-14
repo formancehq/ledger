@@ -10,9 +10,9 @@ wire declarations, detached policy state, and membership evidence remain in
 the implementation, but no RC.6 activation is a prerequisite for RC.7 writes.
 RC.7 peers advertise no legacy capabilities. IDs 1 through 5 stay allocated.
 Current policy proposals carry technical settings directly through the native
-Raft control. RC.7 admission declares no retired capability IDs on business
-proposals. The FSM publishes independent capability state after commit for
-the remaining membership and control paths.
+Raft control. RC.7 business proposals carry no capability declarations.
+Membership and control paths read the committed CapabilityState row from
+Pebble.
 The design below records the RC.1–RC.6 rollout and is not an RC.7 upgrade
 procedure. See [current control state](../storage/control-state.md) and
 [the RC.7 epoch boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).

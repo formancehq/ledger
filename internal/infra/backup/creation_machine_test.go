@@ -67,7 +67,6 @@ func newCreationTestMachine(t *testing.T) (*state.Machine, *dal.Store, *attribut
 		creationTestAuditKey,
 		0,
 		func(*raftpb.Entry, *dal.WriteSession) error { return nil },
-		state.NoopCapabilityPolicyCommitHandler,
 	)
 	require.NoError(t, err)
 	policy := &commonpb.ClusterPolicy{

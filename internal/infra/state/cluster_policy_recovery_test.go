@@ -7,6 +7,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 )
 
 // A fresh store has no committed policy, so recovery leaves the revision-0
@@ -33,11 +34,13 @@ func TestRecoverState_ClusterPolicyRoundtrip(t *testing.T) {
 		"the persisted policy must be recovered verbatim into FSMState")
 }
 
-func TestCommittedCapabilityStatePublishedAfterBatchCommit(t *testing.T) {
+func TestCapabilityStateBecomesVisibleInStoreAfterBatchCommit(t *testing.T) {
 	t.Parallel()
 	machine, store, _ := newTestMachineWithThreshold(t, 1000)
 	require.NoError(t, NewRecovery(machine, store).RecoverState())
-	require.Empty(t, machine.CommittedCapabilityState().GetActivations())
+	committed, err := query.ReadCapabilityState(store)
+	require.NoError(t, err)
+	require.Empty(t, committed.GetActivations())
 
 	activation := &commonpb.CapabilityActivation{Id: 7, Active: true}
 	proposal := &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_CapabilityActivation{
@@ -48,15 +51,15 @@ func TestCommittedCapabilityStatePublishedAfterBatchCommit(t *testing.T) {
 	defer prepared.Close()
 	require.NoError(t, prepared.Result.Results[0].Error)
 	require.Equal(t, activation.GetId(), machine.State.CapabilityState.GetActivations()[0].GetId())
-	require.Empty(t, machine.CommittedCapabilityState().GetActivations(),
-		"admission must not see an activation staged by PrepareEntries")
+	committed, err = query.ReadCapabilityState(store)
+	require.NoError(t, err)
+	require.Empty(t, committed.GetActivations(), "a staged activation must not be visible in Pebble")
 
 	require.NoError(t, machine.CommitPreparedBatch(t.Context(), prepared))
-	clone := machine.CommittedCapabilityState()
-	require.True(t, activation.EqualVT(clone.GetActivations()[0]))
-	clone.Activations[0].Id = 99
-	require.True(t, activation.EqualVT(machine.CommittedCapabilityState().GetActivations()[0]),
-		"mutating a copy must not change the published capability state")
+	committed, err = query.ReadCapabilityState(store)
+	require.NoError(t, err)
+	require.Len(t, committed.GetActivations(), 1)
+	require.True(t, activation.EqualVT(committed.GetActivations()[0]))
 }
 
 func TestRecoverStatePublishesRecoveredState(t *testing.T) {
@@ -82,7 +85,7 @@ func TestRecoverStatePublishesRecoveredState(t *testing.T) {
 	require.NotNil(t, recovered)
 	require.True(t, policy.EqualVT(recovered.ClusterPolicy))
 	require.True(t, capabilityState.EqualVT(recovered.CapabilityState))
-	require.True(t, capabilityState.EqualVT(machine.CommittedCapabilityState()))
+	require.True(t, capabilityState.EqualVT(machine.CapabilityState()))
 }
 
 // NewFSMState seeds a non-nil revision-0 default so the apply path and the

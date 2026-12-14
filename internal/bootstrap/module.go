@@ -342,7 +342,6 @@ func Module() fx.Option {
 
 						return membership.WriteConfChange(entry, session, policy)
 					},
-					state.NoopCapabilityPolicyCommitHandler,
 				)
 				if err != nil {
 					return nil, err

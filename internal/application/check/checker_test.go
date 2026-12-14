@@ -186,7 +186,7 @@ func (e *testEngine) processAndCommit(orders ...*raftcmdpb.Order) []*commonpb.Lo
 		modifiedTxStates: modifiedTxStates,
 		reverted:         make(map[string]bool),
 	}
-	resp, procErr := e.processor.ProcessOrders(proposal.GetBatch().GetOrders(), constantCheckScopeFactory{scope: store}, &emitterImpl{engine: e}, nil)
+	resp, procErr := e.processor.ProcessOrders(proposal.GetBatch().GetOrders(), constantCheckScopeFactory{scope: store}, &emitterImpl{engine: e})
 	require.NoError(e.t, procErr)
 
 	// CreatedLogs is pre-filtered by ProcessOrders.
