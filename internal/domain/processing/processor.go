@@ -564,9 +564,8 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 // handlers; system-scoped handlers don't receive it.
 func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
-	// Stage this order's admission-derived inputs hash (from OrderTechnical) for
-	// the stale-inputs check in the numscript producer, which only sees the
-	// CreateTransactionOrder.
+	// Stage the input checkpoints from OrderTechnical for Numscript replay,
+	// where the script runner sees only the inner transaction order.
 	ctx.InputCheckpoints = order.GetTechnical().GetInputCheckpoints()
 	ctx.RevertTargetDigest = order.GetTechnical().GetRevertTargetDigest()
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.

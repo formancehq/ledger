@@ -864,9 +864,6 @@ func newSignatureAdmission(t *testing.T, keyID string, publicKey ed25519.PublicK
 		attrs,
 		numscript.NewNumscriptCache(0),
 		func(context.Context) error { return nil },
-		func() (*commonpb.CapabilityState, error) {
-			return query.ReadCapabilityState(store)
-		},
 	)
 }
 

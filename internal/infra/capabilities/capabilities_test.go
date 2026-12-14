@@ -255,7 +255,7 @@ func mirrorOrder(entry *raftcmdpb.MirrorLogEntry) *raftcmdpb.Order {
 	return ledgerScopedOrder(&raftcmdpb.LedgerScopedOrder{Payload: &raftcmdpb.LedgerScopedOrder_MirrorIngest{MirrorIngest: &raftcmdpb.MirrorIngestOrder{Entry: entry}}})
 }
 
-func TestRequiresMarksTransactionUpdates(t *testing.T) {
+func TestUpdatesExistingTransaction(t *testing.T) {
 	t.Parallel()
 	txTarget := &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 1}}
 	accountTarget := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "alice"}}}
@@ -265,28 +265,22 @@ func TestRequiresMarksTransactionUpdates(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		orders []*raftcmdpb.Order
-		want   []uint32
+		want   bool
 	}{
-		{name: "transaction metadata save", orders: []*raftcmdpb.Order{saveTx}, want: []uint32{uint32(TransactionUpdatedAt)}},
-		{name: "transaction metadata delete", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
-		{name: "revert", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
+		{name: "transaction metadata save", orders: []*raftcmdpb.Order{saveTx}, want: true},
+		{name: "transaction metadata delete", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{Target: txTarget}}})}, want: true},
+		{name: "revert", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}}})}, want: true},
 		{name: "account metadata", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{AddMetadata: &raftcmdpb.SaveMetadataOrder{Target: accountTarget}}})}},
-		{name: "mirror transaction metadata save", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
-		{name: "mirror transaction metadata delete", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_DeletedMetadata{DeletedMetadata: &raftcmdpb.MirrorDeletedMetadata{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
-		{name: "mirror revert", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_RevertedTransaction{RevertedTransaction: &raftcmdpb.MirrorRevertedTransaction{}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
+		{name: "mirror transaction metadata save", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: txTarget}}})}, want: true},
+		{name: "mirror transaction metadata delete", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_DeletedMetadata{DeletedMetadata: &raftcmdpb.MirrorDeletedMetadata{Target: txTarget}}})}, want: true},
+		{name: "mirror revert", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_RevertedTransaction{RevertedTransaction: &raftcmdpb.MirrorRevertedTransaction{}}})}, want: true},
 		{name: "mirror account metadata", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: accountTarget}}})}},
 		{name: "mirror created transaction", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_CreatedTransaction{CreatedTransaction: &raftcmdpb.MirrorCreatedTransaction{}}})}},
-		{name: "mixed batch", orders: []*raftcmdpb.Order{saveTx, create}, want: []uint32{uint32(StrictAccountTypes), uint32(TransactionUpdatedAt)}},
+		{name: "mixed batch", orders: []*raftcmdpb.Order{saveTx, create}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var got []uint32
-			for _, id := range []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt} {
-				if slices.ContainsFunc(tc.orders, func(order *raftcmdpb.Order) bool { return Requires(id, order) }) {
-					got = append(got, uint32(id))
-				}
-			}
-			require.Equal(t, tc.want, got)
+			require.Equal(t, tc.want, slices.ContainsFunc(tc.orders, UpdatesExistingTransaction))
 		})
 	}
 }

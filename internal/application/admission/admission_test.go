@@ -28,7 +28,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
-	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -101,12 +100,6 @@ func createTestStoreWithoutPolicy(t *testing.T) *dal.Store {
 	return s
 }
 
-func testCommittedCapabilitiesFromStore(store *dal.Store) func() (*commonpb.CapabilityState, error) {
-	return func() (*commonpb.CapabilityState, error) {
-		return query.ReadCapabilityState(store)
-	}
-}
-
 // createTestAdmission creates an Admission instance for testing.
 // It returns both the Admission and the Attributes so tests can set up
 // transaction state directly in Pebble.
@@ -136,7 +129,6 @@ func createTestAdmission(t *testing.T, store *dal.Store) (*Admission, *attribute
 		attrs,
 		numscript.NewNumscriptCache(0),
 		func(context.Context) error { return nil },
-		testCommittedCapabilitiesFromStore(store),
 	), attrs
 }
 

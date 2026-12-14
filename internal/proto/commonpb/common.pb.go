@@ -128,10 +128,6 @@ type DynamicAuthResolver int32
 const (
 	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_UNSPECIFIED DynamicAuthResolver = 0
 	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_APPLY       DynamicAuthResolver = 1
-	// Retained for enum-number and name stability; index RPCs use fixed scopes.
-	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX              DynamicAuthResolver = 2
-	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS DynamicAuthResolver = 3
-	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_LIST_INDEXES           DynamicAuthResolver = 4
 )
 
 // Enum value maps for DynamicAuthResolver.
@@ -139,16 +135,10 @@ var (
 	DynamicAuthResolver_name = map[int32]string{
 		0: "DYNAMIC_AUTH_RESOLVER_UNSPECIFIED",
 		1: "DYNAMIC_AUTH_RESOLVER_APPLY",
-		2: "DYNAMIC_AUTH_RESOLVER_GET_INDEX",
-		3: "DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS",
-		4: "DYNAMIC_AUTH_RESOLVER_LIST_INDEXES",
 	}
 	DynamicAuthResolver_value = map[string]int32{
-		"DYNAMIC_AUTH_RESOLVER_UNSPECIFIED":            0,
-		"DYNAMIC_AUTH_RESOLVER_APPLY":                  1,
-		"DYNAMIC_AUTH_RESOLVER_GET_INDEX":              2,
-		"DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS": 3,
-		"DYNAMIC_AUTH_RESOLVER_LIST_INDEXES":           4,
+		"DYNAMIC_AUTH_RESOLVER_UNSPECIFIED": 0,
+		"DYNAMIC_AUTH_RESOLVER_APPLY":       1,
 	}
 )
 
@@ -4198,9 +4188,8 @@ func (x *BloomTypeConfig) GetFpRate() float64 {
 	return 0
 }
 
-// Released technical-update and persisted-state format. The current desired
-// settings are flat fields in ClusterPolicy; this message remains decodable
-// for historical Raft entries and retained checkpoints/backups.
+// ClusterConfig groups the technical settings used by the cache, Bloom filters,
+// and audit hashing. ClusterPolicy stores their committed values as flat fields.
 type ClusterConfig struct {
 	state                  protoimpl.MessageState `protogen:"open.v1"`
 	RotationThreshold      uint64                 `protobuf:"varint,1,opt,name=rotation_threshold,json=rotationThreshold,proto3" json:"rotation_threshold,omitempty"`
@@ -4428,8 +4417,8 @@ type ClusterPolicy struct {
 	MetadataMaxValueBytes       uint64 `protobuf:"fixed64,6,opt,name=metadata_max_value_bytes,json=metadataMaxValueBytes,proto3" json:"metadata_max_value_bytes,omitempty"`
 	MetadataMaxEntityBytes      uint64 `protobuf:"fixed64,7,opt,name=metadata_max_entity_bytes,json=metadataMaxEntityBytes,proto3" json:"metadata_max_entity_bytes,omitempty"`
 	MetadataMaxCommandBytes     uint64 `protobuf:"fixed64,8,opt,name=metadata_max_command_bytes,json=metadataMaxCommandBytes,proto3" json:"metadata_max_command_bytes,omitempty"`
-	// False denotes a policy committed before unified configuration activation.
-	// Once true, all technical settings below share this policy revision.
+	// False before the initial technical settings are committed. When true,
+	// the technical settings below share this policy revision.
 	TechnicalConfigPresent bool             `protobuf:"varint,9,opt,name=technical_config_present,json=technicalConfigPresent,proto3" json:"technical_config_present,omitempty"`
 	RotationThreshold      uint64           `protobuf:"varint,10,opt,name=rotation_threshold,json=rotationThreshold,proto3" json:"rotation_threshold,omitempty"`
 	BloomVolumes           *BloomTypeConfig `protobuf:"bytes,11,opt,name=bloom_volumes,json=bloomVolumes,proto3" json:"bloom_volumes,omitempty"`
@@ -4445,8 +4434,8 @@ type ClusterPolicy struct {
 	BloomLedgerMetadata    *BloomTypeConfig `protobuf:"bytes,21,opt,name=bloom_ledger_metadata,json=bloomLedgerMetadata,proto3" json:"bloom_ledger_metadata,omitempty"`
 	BloomPreparedQueries   *BloomTypeConfig `protobuf:"bytes,22,opt,name=bloom_prepared_queries,json=bloomPreparedQueries,proto3" json:"bloom_prepared_queries,omitempty"`
 	BloomIndexes           *BloomTypeConfig `protobuf:"bytes,23,opt,name=bloom_indexes,json=bloomIndexes,proto3" json:"bloom_indexes,omitempty"`
-	// Maximum retained terminal backup jobs. Zero in an older policy uses the
-	// deterministic legacy default until a new policy revision is committed.
+	// Maximum retained terminal backup jobs. Zero selects the deterministic
+	// default before the first configured policy is committed.
 	BackupHistoryLimit uint64 `protobuf:"fixed64,24,opt,name=backup_history_limit,json=backupHistoryLimit,proto3" json:"backup_history_limit,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -4710,8 +4699,7 @@ type UpdatedPreparedQueryLog struct {
 	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	PreviousFilter *QueryFilter           `protobuf:"bytes,3,opt,name=previous_filter,json=previousFilter,proto3" json:"previous_filter,omitempty"`
 	NewFilter      *QueryFilter           `protobuf:"bytes,4,opt,name=new_filter,json=newFilter,proto3" json:"new_filter,omitempty"`
-	// Present for updates that explicitly set a target. Historical filter-only
-	// updates omit both fields so their existing audit bytes remain unchanged.
+	// RC.7 supplies both targets for every update, including an unchanged target.
 	PreviousTarget *QueryTarget `protobuf:"varint,5,opt,name=previous_target,json=previousTarget,proto3,enum=common.QueryTarget,oneof" json:"previous_target,omitempty"`
 	NewTarget      *QueryTarget `protobuf:"varint,6,opt,name=new_target,json=newTarget,proto3,enum=common.QueryTarget,oneof" json:"new_target,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -24409,13 +24397,10 @@ const file_common_proto_rawDesc = "" +
 	"\x18AUTH_SCOPE_CLUSTER_WRITE\x10\x0e\x12 \n" +
 	"\x1cAUTH_SCOPE_EXECUTE_NUMSCRIPT\x10\x0f\x12\x1b\n" +
 	"\x17AUTH_SCOPE_INDEXES_READ\x10\x10\x12\x1c\n" +
-	"\x18AUTH_SCOPE_INDEXES_WRITE\x10\x11*\xdc\x01\n" +
+	"\x18AUTH_SCOPE_INDEXES_WRITE\x10\x11*]\n" +
 	"\x13DynamicAuthResolver\x12%\n" +
 	"!DYNAMIC_AUTH_RESOLVER_UNSPECIFIED\x10\x00\x12\x1f\n" +
-	"\x1bDYNAMIC_AUTH_RESOLVER_APPLY\x10\x01\x12#\n" +
-	"\x1fDYNAMIC_AUTH_RESOLVER_GET_INDEX\x10\x02\x120\n" +
-	",DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS\x10\x03\x12&\n" +
-	"\"DYNAMIC_AUTH_RESOLVER_LIST_INDEXES\x10\x04*Z\n" +
+	"\x1bDYNAMIC_AUTH_RESOLVER_APPLY\x10\x01*Z\n" +
 	"\n" +
 	"TargetType\x12\x17\n" +
 	"\x13TARGET_TYPE_ACCOUNT\x10\x00\x12\x1b\n" +

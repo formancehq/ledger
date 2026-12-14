@@ -24,7 +24,6 @@ type Manifest struct {
 }
 
 const CurrentManifestFormatVersion uint32 = 2
-const ManifestFormatVersion = CurrentManifestFormatVersion
 
 func (manifest Manifest) MarshalJSON() ([]byte, error) {
 	type wire Manifest
@@ -131,7 +130,7 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("decoding manifest: trailing data: %w", err)
 	}
-	if manifest.FormatVersion != ManifestFormatVersion {
+	if manifest.FormatVersion != CurrentManifestFormatVersion {
 		return nil, fmt.Errorf("unsupported backup manifest format version %d", manifest.FormatVersion)
 	}
 

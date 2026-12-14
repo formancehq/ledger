@@ -42,7 +42,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 )
@@ -93,10 +92,7 @@ func newBootstrapRetryAdmission(t *testing.T, store *dal.Store) *admission.Admis
 	}).AnyTimes()
 
 	return admission.NewAdmission(store, logger, proposer, &membership.Coordinator{},
-		builder, meters, gate, keys, shared, attrs, numscript.NewNumscriptCache(0), func(context.Context) error { return nil },
-		func() (*commonpb.CapabilityState, error) {
-			return query.ReadCapabilityState(store)
-		})
+		builder, meters, gate, keys, shared, attrs, numscript.NewNumscriptCache(0), func(context.Context) error { return nil })
 }
 
 func TestBootstrapRejectsCheckpointWithoutSourceConfig(t *testing.T) {
@@ -259,7 +255,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			manifest, err := backup.ReadManifest(ctx, storage, backup.ManifestKey("retry"))
 			require.NoError(t, err)
 			require.NoError(t, backup.ValidateCheckpointOnlyManifest(manifest))
-			require.Equal(t, backup.ManifestFormatVersion, manifest.FormatVersion)
+			require.Equal(t, backup.CurrentManifestFormatVersion, manifest.FormatVersion)
 			requireBootstrapRetryVolumes(t, source, uint64(100+deltaCount))
 
 			var corruptKey string

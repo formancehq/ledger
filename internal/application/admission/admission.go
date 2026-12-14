@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"slices"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -65,7 +64,6 @@ type Admission struct {
 	attrs                 *attributes.Attributes
 	numscriptCache        *numscript.NumscriptCache
 	waitLeaderReady       func(context.Context) error
-	committedCapabilities func() (*commonpb.CapabilityState, error)
 	// auditProjectionState is node-local admission state. It may reject a
 	// checkpoint proposal before Raft, but never affects deterministic apply.
 	auditProjectionState func() (disabled, rebuilding bool)
@@ -153,12 +151,8 @@ func NewAdmission(
 	attrs *attributes.Attributes,
 	numscriptCache *numscript.NumscriptCache,
 	waitLeaderReady func(context.Context) error,
-	committedCapabilities func() (*commonpb.CapabilityState, error),
 	opts ...func(*Admission),
 ) *Admission {
-	if committedCapabilities == nil {
-		panic("admission requires a committed capability state source")
-	}
 	a := &Admission{
 		store:                 store,
 		logger:                logger,
@@ -171,7 +165,6 @@ func NewAdmission(
 		attrs:                 attrs,
 		numscriptCache:        numscriptCache,
 		waitLeaderReady:       waitLeaderReady,
-		committedCapabilities: committedCapabilities,
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -538,10 +531,9 @@ type preparedAdmission struct {
 }
 
 type preparedBatchOrders struct {
-	orders               []*raftcmdpb.Order
-	needs                *plan.Coverage
-	perOrder             []*plan.Coverage
-	requiredCapabilities []uint32
+	orders   []*raftcmdpb.Order
+	needs    *plan.Coverage
+	perOrder []*plan.Coverage
 }
 
 func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.CallerSnapshot, req *servicepb.ApplyRequest) (*preparedAdmission, error) {
@@ -709,7 +701,6 @@ func (a *Admission) checkAdmissionMaintenance(allowInMaintenance bool) error {
 }
 
 func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch) (*preparedBatchOrders, error) {
-	// Fix the committed activation snapshot before converting requests to orders.
 	// Idempotency and signature are batch-level now
 	// (carried on the Proposal), so orders no longer hold either.
 	//
@@ -720,18 +711,14 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopOrdersPrep := a.recordPhaseOnExit(ctx, a.ordersPreparationDurationHistogram)
 	defer stopOrdersPrep()
 
-	capabilityState, err := a.committedCapabilities()
-	if err != nil {
-		return nil, fmt.Errorf("reading committed capability state: %w", err)
-	}
 	orders, overlay, err := a.requestsToOrders(ctx, batch.requests, batch.sig)
 	if err != nil {
 		return nil, fmt.Errorf("converting requests to orders: %w", err)
 	}
 	prepared := &preparedBatchOrders{orders: orders}
 
-	// Step 1: Extract preload needs and capability dependencies.
-	a.collectPreloadNeeds(prepared, overlay, capabilities.Active(capabilityState))
+	// Step 1: Extract preload needs.
+	a.collectPreloadNeeds(prepared, overlay)
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
 	// (machine.Preload installs them unconditionally), so any order carries it
@@ -766,7 +753,6 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, prepared *preparedBatchOrders) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
 	// Step 3-5: Build preloads via shared Builder (no lock)
 	cmd := commands.NewCommand(prepared.orders...)
-	cmd.RequiredCapabilities = prepared.requiredCapabilities
 	cmd.CallerSnapshot = caller
 	if batch.key != "" {
 		cmd.Idempotency = &commonpb.Idempotency{Key: batch.key}
@@ -782,7 +768,7 @@ func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *comm
 	cmdOrders := cmd.GetBatch().GetOrders()
 	for i := range prepared.orders {
 		// coverage_bits lives on OrderTechnical, which may already exist from the
-		// inputs-resolution-hash pass above; orderTechnical is nil-safe either
+		// script input checkpoint pass above; orderTechnical is nil-safe either
 		// way, so Build can be pointed straight at the field it fills.
 		operations[i] = plan.WriteOperation{
 			Coverage: prepared.perOrder[i],
@@ -1667,12 +1653,11 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 	}
 }
 
-// collectPreloadNeeds records coverage and capability dependencies.
-func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay, activeCapabilities []capabilities.CapabilityID) {
+// collectPreloadNeeds records aggregate and per-order coverage.
+func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay) {
 	orders := prepared.orders
 	aggregate := plan.NewCoverage()
 	perOrder := make([]*plan.Coverage, len(orders))
-	var required []uint32
 
 	for orderIdx, order := range orders {
 		p := plan.NewCoverage()
@@ -1684,19 +1669,12 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 			extractSystemScopedNeeds(p, orderType.SystemScoped)
 		}
 
-		for _, id := range activeCapabilities {
-			if !slices.Contains(required, uint32(id)) && capabilities.Requires(id, order) {
-				required = append(required, uint32(id))
-			}
-		}
 		perOrder[orderIdx] = p
 		aggregate.Merge(p)
 	}
-	slices.Sort(required)
 
 	prepared.needs = aggregate
 	prepared.perOrder = perOrder
-	prepared.requiredCapabilities = required
 }
 
 // orderTechnical returns the order's OrderTechnical sub-message, creating it on

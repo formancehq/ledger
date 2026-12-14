@@ -148,9 +148,11 @@ For bootstrap join, restart refresh, promotion, and membership changes, record
 the member's `(node_id, instance_id)`, advertised capability IDs, committed
 membership row, and the policy revision and active capabilities on every
 replica. A restarted member must refresh its committed evidence using peers
-recovered from membership even when no `--join` flag is present. Distinguish a
-transient old-peer `Unimplemented` refresh response from permanent identity or
-policy rejection, and prove eventual convergence through a compatible peer.
+recovered from membership even when no `--join` flag is present. Verify that
+transient `Unavailable` and `DeadlineExceeded` responses preserve committed
+evidence during retry, and that a successful refresh converges the
+membership row. RC.7 business admission emits none of the retired
+capability IDs.
 In `tests/e2e/cluster/join_oidc_network_restart_test.go`, fail OIDC discovery
 after the initial WAL ConfState snapshot, then restart the same member using
 its existing WAL and Pebble directories. Require an HTTP liveness response
@@ -230,8 +232,8 @@ the violation.
 Trace drain-status preflight on every current member, the membership operation
 lock, the Raft fence for already accepted changes, marker enqueue and apply,
 and a concurrent add, promotion or normal removal. A failed drain-status RPC
-or an unexpected node ID must stop preflight before enqueue. After
-preflight, a loss and regain of leadership must reject the old-term marker
+or an unexpected node ID must stop preflight before enqueue. The
+preflight checks reachability and node identity. After preflight, a loss and regain of leadership must reject the old-term marker
 before Raft append, even if the new leader changed membership in between.
 The same term fence applies to a release preflight. After
 enqueue, a timed-out caller cannot lift the pending membership fence until

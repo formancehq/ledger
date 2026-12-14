@@ -628,7 +628,6 @@ func Module() fx.Option {
 			func(
 				cfg Config,
 				node *node.Node,
-				machine *state.Machine,
 				store *dal.Store,
 				logger logging.Logger,
 				builder *plan.Builder,
@@ -660,7 +659,6 @@ func Module() fx.Option {
 					attrs,
 					numscript.NewNumscriptCache(cfg.NumscriptCacheSize),
 					node.WaitLeaderReady,
-					func() (*commonpb.CapabilityState, error) { return machine.CommittedCapabilityState(), nil },
 					opts...,
 				)
 			},

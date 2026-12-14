@@ -1950,7 +1950,10 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	entry.Signature = proposal.GetSignature()
 	entry.RequiredCapabilities = slices.Clone(proposal.GetRequiredCapabilities())
 
-	items := buildAuditItems(serializedOrders, logs)
+	items, err := buildAuditItems(serializedOrders, logs)
+	if err != nil {
+		return fmt.Errorf("building audit items for %s: %w", label, err)
+	}
 
 	// Hash pre-image: [header_payload || per_item_0 || ... ||
 	// per_item_N-1] hashed alongside lastAuditHash. The verifier

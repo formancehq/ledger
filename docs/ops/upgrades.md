@@ -62,8 +62,11 @@ before requesting a new image.
 Follow the [RC.7 operator cutover procedure](#rc7-operator-cutover-procedure) after these preflight checks.
 
 Outside Kubernetes, stop every RC.6 process before starting RC.7 with separate
-empty data and WAL directories. Retain the RC.6 directories and configuration
-together for rollback.
+empty data and WAL directories. If `--read-index-dir` selects a directory
+outside the data directory, use a separate empty directory for RC.7 as well.
+An old read-index cursor can prevent indexing until the new ledger's log
+catches up. If retaining the source for rollback, keep its read-index
+directory with its original data, WAL and configuration.
 
 Update clients to the RC.7 protobuf schema before calling Discovery on the new
 cluster. Its fields are renumbered, while the service protocol revision remains
@@ -95,8 +98,10 @@ See the [RC.7 changelog](../releases/v3.0.0-rc.7.md) for client impact.
    suspended with its PVCs. See [reversible suspension](../../misc/operator/README.md#reversible-suspension).
 4. Create a separate Cluster with a pinned RC.7 image, a new cluster ID,
    and fresh WAL and data PVCs. Configure backups to use a separate
-   object-store destination or prefix. Keep the RC.6 volumes and backups
-   with the source cluster.
+   object-store destination or prefix. If the deployment configures an
+   external read-index directory, give RC.7 a separate empty directory.
+   Keep the RC.6 volumes, external read indexes and backups with the source
+   cluster for as long as rollback is required.
 5. Wait for every RC.7 voter to be ready. Write and read back a test
    transaction, then take an RC.7 backup and confirm its manifest has
    `formatVersion: 2`. [Restore the backup](backup-restore.md#restore) into

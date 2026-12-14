@@ -19,7 +19,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/query"
 )
 
-func TestProductionAdmissionDeclaresMixedBatchCapabilitiesOnce(t *testing.T) {
+func TestProductionAdmissionOmitsRetiredCapabilitiesFromMixedBatch(t *testing.T) {
 	t.Parallel()
 	store := createTestStore(t)
 	capabilityState, err := query.ReadCapabilityState(store)
@@ -37,7 +37,7 @@ func TestProductionAdmissionDeclaresMixedBatchCapabilitiesOnce(t *testing.T) {
 	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, proposal *node.Proposal) (*futures.Future[state.ApplyResult], error) {
 		decoded := new(raftcmdpb.Proposal)
 		require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
-		require.Equal(t, []uint32{1, 5}, decoded.GetRequiredCapabilities())
+		require.Empty(t, decoded.GetRequiredCapabilities())
 		require.Len(t, decoded.GetBatch().GetOrders(), 3)
 		proposal.Resolve(nil, nil)
 		future := futures.New[state.ApplyResult]()
@@ -110,7 +110,7 @@ func TestCapabilityActivationDoesNotRetryAfterSubmission(t *testing.T) {
 	require.ErrorIs(t, err, capabilities.ErrActivationPending)
 }
 
-func TestAdmissionMarksEachCapabilityFromItsOwnActivation(t *testing.T) {
+func TestProductionAdmissionOmitsRetiredCapabilityFromTransactionMetadata(t *testing.T) {
 	t.Parallel()
 	store := createTestStore(t)
 	capabilityState, err := query.ReadCapabilityState(store)
@@ -148,6 +148,5 @@ func TestAdmissionMarksEachCapabilityFromItsOwnActivation(t *testing.T) {
 		_, err := admission.Admit(attributedTestContext(t.Context()), request)
 		require.NoError(t, err)
 	}
-	require.Equal(t, [][]uint32{nil, {uint32(capabilities.TransactionUpdatedAt)}}, marked,
-		"a transaction create stays unmarked while only TransactionUpdatedAt is active")
+	require.Equal(t, [][]uint32{nil, nil}, marked)
 }

@@ -31,15 +31,14 @@ authoritative audit failure (including its reason, code, and facts), so selectio
 must not depend on Go map iteration. A failed order discards its posting and
 metadata writes while preserving the failure audit entry.
 
-`StrictAccountTypes` adds STRICT account-type validation for transaction account
-metadata. The committed proposal marker selects this rule; older proposals
-retain their original behavior during replay. Validation visits accounts in
-ascending address order before staging metadata writes.
+RC.7 enforces STRICT account-type validation for transaction account
+metadata. Validation visits accounts in ascending address order before
+staging metadata writes.
 
-`TransactionUpdatedAt` stamps `TransactionState.updated_at` with the scope date (the
-source v2 log date for mirror ingests) when a marked order changes a
-transaction's metadata (a save that adds a key or changes a value, a delete
-that removes a key) or reverts it. Unmarked orders leave the field unchanged. See [capabilities](../consensus/capabilities.md).
+RC.7 stamps `TransactionState.updated_at` with the scope date (the source v2
+log date for mirror ingests) when an order changes a transaction's metadata
+or reverts it. A metadata save that adds a key or changes a value, and a
+delete that removes a key, qualify as changes.
 
 Transaction account metadata addresses are checked after the merged metadata
 shape, entity limits and command budget, before staging account metadata writes.
@@ -66,9 +65,8 @@ when upgrading affected releases. Existing stored audit failures are preserved.
 ## Documents
 
 Signing-key registration uses the committed key store plus the proposal's
-ordered pending signing-key updates. A strict, capability-marked registration
-rejects an existing ID before staging any mutation or emitting a success log;
-historical unmarked registrations retain their replay semantics.
+ordered pending signing-key updates. RC.7 rejects registration of an
+existing ID before staging any mutation or emitting a success log.
 
 | Document | Description |
 |----------|-------------|

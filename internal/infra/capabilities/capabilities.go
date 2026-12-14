@@ -104,19 +104,6 @@ var (
 	ErrCapabilityUnsupported = errors.New("capability is unsupported by a cluster member")
 )
 
-// RequiresStrictAccountTypes identifies orders whose metadata may need the
-// marked validation rule. It depends only on the replicated order shape.
-func RequiresStrictAccountTypes(order *raftcmdpb.Order) bool {
-	apply := order.GetLedgerScoped().GetApply()
-
-	return apply.GetCreateTransaction() != nil || apply.GetExecuteNumscript() != nil
-}
-
-// RequiresStrictSigningKeyCreate identifies signing-key registrations.
-func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
-	return order.GetSystemScoped().GetRegisterSigningKey() != nil
-}
-
 // UpdatesExistingTransaction identifies orders that rewrite the state of a
 // transaction created by an earlier order.
 func UpdatesExistingTransaction(order *raftcmdpb.Order) bool {
@@ -138,20 +125,6 @@ func targetsTransaction(target *commonpb.Target) bool {
 	_, ok := target.GetTarget().(*commonpb.Target_TransactionId)
 
 	return ok
-}
-
-// Requires reports whether order may need the marked apply rule of id.
-func Requires(id CapabilityID, order *raftcmdpb.Order) bool {
-	switch id {
-	case StrictAccountTypes:
-		return RequiresStrictAccountTypes(order)
-	case StrictSigningKeyCreate:
-		return RequiresStrictSigningKeyCreate(order)
-	case TransactionUpdatedAt:
-		return UpdatesExistingTransaction(order)
-	default:
-		return false
-	}
 }
 
 func (s State) Validate() error {
@@ -187,18 +160,6 @@ func ActiveIDs(state *commonpb.CapabilityState) []uint32 {
 		}
 	}
 	slices.Sort(active)
-
-	return active
-}
-
-// Active returns the typed active capability IDs from committed capability state in
-// ascending order.
-func Active(state *commonpb.CapabilityState) []CapabilityID {
-	ids := ActiveIDs(state)
-	active := make([]CapabilityID, len(ids))
-	for i, id := range ids {
-		active[i] = CapabilityID(id)
-	}
 
 	return active
 }

@@ -616,8 +616,8 @@ message BackupJob {
   int64 bytes_uploaded = 19;
   int64 sst_bytes_uploaded = 20;
   int64 sst_bytes = 21;
-  // Only a follower-assigned Start may launch the follower worker. An absent
-  // field preserves the released leader-local behavior across upgrades.
+  // True for a follower-assigned Start that may launch a follower worker.
+  // False selects leader-local execution.
   bool remote_execution = 22;
   int64 duration_ms = 23;
 

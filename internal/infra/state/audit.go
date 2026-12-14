@@ -1,6 +1,7 @@
 package state
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -54,7 +55,7 @@ func marshalOrdersForAudit(orders []*raftcmdpb.Order) [][]byte {
 // buildAuditItems creates AuditItem entries from the pre-marshalled
 // order payloads and their associated logs. For failure cases (logs is
 // nil), all items get LogSequence=0.
-func buildAuditItems(serializedOrders [][]byte, logs []*raftcmdpb.CreatedLogOrReference) []*auditpb.AuditItem {
+func buildAuditItems(serializedOrders [][]byte, logs []*raftcmdpb.CreatedLogOrReference) ([]*auditpb.AuditItem, error) {
 	items := make([]*auditpb.AuditItem, len(serializedOrders))
 
 	for i, payload := range serializedOrders {
@@ -64,17 +65,16 @@ func buildAuditItems(serializedOrders [][]byte, logs []*raftcmdpb.CreatedLogOrRe
 		}
 
 		if i < len(logs) {
-			if created := logs[i].GetCreatedLog(); created != nil {
-				item.LogSequence = created.GetSequence()
-			} else if refSeq := logs[i].GetReferenceSequence(); refSeq > 0 {
-				item.LogSequence = refSeq
+			if _, replayed := logs[i].GetType().(*raftcmdpb.CreatedLogOrReference_ReferenceSequence); replayed {
+				return nil, fmt.Errorf("replayed log reference at audit item %d", i)
 			}
+			item.LogSequence = logs[i].GetCreatedLog().GetSequence()
 		}
 
 		items[i] = item
 	}
 
-	return items
+	return items, nil
 }
 
 // extractLedgers returns the distinct ledger names targeted by a set of

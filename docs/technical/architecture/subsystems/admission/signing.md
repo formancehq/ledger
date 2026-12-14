@@ -193,7 +193,7 @@ Keys are managed by Raft-replicated orders (`processor_signing.go`):
 
 | Order | Effect |
 |-------|--------|
-| `RegisterSigningKey` | Register a new public key. Its parent is the **signer of the registration request**. Capability-marked orders reject an existing ID; historical unmarked orders replay as upserts. |
+| `RegisterSigningKey` | Register a new public key. Its parent is the **signer of the registration request**. RC.7 rejects an existing ID, including pending additions in the same proposal. |
 | `RevokeSigningKey` | Revoke a key, and with `cascade` every key descended from it (BFS over the parent relation). |
 | `SetSigningConfig` | Cluster-wide flags such as `require_signatures`. |
 
