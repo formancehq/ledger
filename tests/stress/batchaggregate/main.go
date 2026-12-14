@@ -93,7 +93,7 @@ func main() {
 	flag.DurationVar(&cfg.phase, "phase", 10*time.Second, "duration of each timed phase")
 	flag.StringVar(&cfg.out, "out", "build/batchaggregate.json", "JSON report path")
 	flag.DurationVar(&cfg.drainLimit, "drain-limit", 30*time.Second, "cancel scenario: how long to wait for the server to drain a cancelled batch")
-	flag.StringVar(&cfg.run, "run", "", "ledger name prefix; reuse it to skip seeding (default: a new prefix)")
+	flag.StringVar(&cfg.run, "run", "", "ledger name prefix; reuse it with the same fixture size after seeding completes (default: a new prefix)")
 	flag.StringVar(&cfg.scenarios, "scenarios", "latency,size,concurrency,writes,cancel", "comma-separated scenarios")
 	flag.StringVar(&cfg.latFilters, "latency-filters", "point,scan,indexed", "latency scenario: filters to measure")
 	flag.StringVar(&cfg.latItems, "latency-items", "1,2,4,8,16,32,64", "latency scenario: item counts to measure")
@@ -126,7 +126,8 @@ func runMain(cfg config) error {
 		cfg: cfg, client: servicepb.NewBucketServiceClient(conn), report: map[string]any{},
 		pprof: &http.Client{Timeout: pprofTimeout},
 	}
-	ctx := context.Background()
+	seedCtx := context.Background()
+	ctx := seedCtx
 	if cfg.consistency != "" {
 		// Stale reads skip the ReadIndex barrier, isolating query work.
 		ctx = metadata.AppendToOutgoingContext(ctx, "x-consistency", cfg.consistency)
@@ -136,7 +137,7 @@ func runMain(cfg config) error {
 		"bigAccounts": cfg.bigAccounts, "settleGroup": cfg.settleGroup, "phase": cfg.phase.String(), "run": cfg.run,
 	}
 
-	if err := b.seed(ctx); err != nil {
+	if err := b.seed(seedCtx); err != nil {
 		return fmt.Errorf("seeding: %w", err)
 	}
 
@@ -185,6 +186,8 @@ func (b *bench) writeReport() error {
 
 // ---------------------------------------------------------------- seeding
 
+const seedMarkerKey = "batchaggregate-seed"
+
 func (b *bench) seed(ctx context.Context) error {
 	for i := range b.cfg.ledgers {
 		b.small = append(b.small, fmt.Sprintf("%s-s%02d", b.cfg.run, i))
@@ -193,15 +196,19 @@ func (b *bench) seed(ctx context.Context) error {
 		b.big = append(b.big, fmt.Sprintf("%s-b%02d", b.cfg.run, i))
 	}
 
-	// A reused prefix is already seeded.
-	if _, err := b.client.AggregateVolumes(ctx, &servicepb.AggregateVolumesRequest{Ledger: b.small[0]}); err == nil {
+	all := slices.Concat(b.small, b.big)
+	marker := fmt.Sprintf("v1:%d:%d:%d:%d", b.cfg.ledgers, b.cfg.accounts, b.cfg.bigLedgers, b.cfg.bigAccounts)
+	reuse, err := b.reuseSeed(ctx, all, marker)
+	if err != nil {
+		return err
+	}
+	if reuse {
 		fmt.Printf("reusing seeded ledgers %s-*\n", b.cfg.run)
 
 		return nil
 	}
 
 	start := time.Now()
-	all := slices.Concat(b.small, b.big)
 	for _, name := range all {
 		if _, err := b.client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction(name, nil))); err != nil {
 			return fmt.Errorf("create %s: %w", name, err)
@@ -258,12 +265,47 @@ func (b *bench) seed(ctx context.Context) error {
 	if err := b.settle(ctx, all, 1); err != nil {
 		return err
 	}
+	// Publish completion only after all indexes, postings and the first settlement
+	// are ready. Each ledger carries the marker so a missing or recreated ledger
+	// cannot pass the reuse check.
+	marks := make([]*servicepb.Request, 0, len(all))
+	for _, name := range all {
+		marks = append(marks, actions.SaveLedgerMetadataAction(name, map[string]string{seedMarkerKey: marker}))
+	}
+	if _, err := b.client.Apply(ctx, servicepb.UnsignedApplyRequest("", marks...)); err != nil {
+		return fmt.Errorf("marking seed complete: %w", err)
+	}
+
 	took := time.Since(start)
 	fmt.Printf("seeded %d ledgers, %d accounts in %s (%.0f postings/s)\n",
 		len(all), postings.Load(), took.Round(time.Second), float64(postings.Load())/took.Seconds())
 	b.report["seed"] = map[string]any{"ledgers": len(all), "postings": postings.Load(), "seconds": took.Seconds()}
 
 	return nil
+}
+
+// reuseSeed accepts only an empty prefix or a complete fixture of the requested size.
+func (b *bench) reuseSeed(ctx context.Context, ledgers []string, marker string) (bool, error) {
+	var found int
+	var missing string
+	for _, name := range ledgers {
+		ledger, err := actions.GetLedger(ctx, b.client, name)
+		switch {
+		case status.Code(err) == codes.NotFound:
+			missing = name
+		case err != nil:
+			return false, fmt.Errorf("checking benchmark ledger %q: %w", name, err)
+		case ledger.GetMetadata()[seedMarkerKey].GetStringValue() != marker:
+			return false, fmt.Errorf("benchmark ledger %q has no matching seed completion marker; choose a fresh -run prefix", name)
+		default:
+			found++
+		}
+	}
+	if found > 0 && missing != "" {
+		return false, fmt.Errorf("benchmark ledger %q is missing from an existing fixture; choose a fresh -run prefix", missing)
+	}
+
+	return found > 0, nil
 }
 
 // settle credits settle:cash by amount on every ledger in one Apply, so the
