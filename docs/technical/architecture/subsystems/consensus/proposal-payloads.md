@@ -3,21 +3,21 @@
 ## RC.7 format
 
 RC.7 starts an incompatible Raft epoch on fresh WAL and data volumes. Every
-new execution command uses `Proposal.payload.batch`; current operational
-policy controls use `Proposal.payload.set_cluster_policy`. The former
-top-level `orders` and `technical_updates` tags are reserved.
-A payload-free proposal remains a
-consensus barrier. The old two-binary replay probe has been removed because
-there is no RC.5→RC.7 in-place upgrade.
+new execution command uses `Proposal.payload.batch`. Operational policy
+controls use `Proposal.payload.set_cluster_policy`. A payload-free proposal
+remains a consensus barrier. RC.7 reuses the former top-level `orders` and
+`technical_updates` tags 2 and 9 for `date` and `batch`, respectively.
 
 ```text
 Proposal
-  header: ID, HLC date, execution plan, predicted index, caller,
-          idempotency, signature
+  header:
+    id (1), date (2), execution_plan (3), predicted_index (4),
+    caller_snapshot (5), idempotency (6), signature (7),
+    required_capabilities (8)
   payload:
-    batch (11): ExecutionBatch { orders (1), technical_updates (2) }
-    set_cluster_policy (12): SetClusterPolicyProposal { policy (1) }
-    capability_activation (13): retained generic control, no RC.7 producer
+    batch (9): ExecutionBatch { orders (1), technical_updates (2) }
+    set_cluster_policy (10): SetClusterPolicyProposal { policy (1) }
+    capability_activation (11): retained generic control, no RC.7 producer
 ```
 
 Current policy proposals include technical configuration in the same revision
@@ -50,3 +50,5 @@ Unit tests cover payload immutability,
 technical-only apply, audit integrity, checkpoint boundaries, and current
 backup restore. The same-version multi-node scenario must include writes,
 leadership transfer, restart, snapshot catch-up, and checker verification.
+The separate Operator cutover scenario checks refusal to deploy RC.7 over
+populated RC.6 WAL and data PVCs, then exercises fresh-volume startup.

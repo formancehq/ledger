@@ -79,7 +79,7 @@ question rather than inventing a membership guarantee.
 
 Configuration and capability state use independent control payloads and rows.
 The revision fences all flag-derived settings in ClusterPolicy. An activation
-changes only CapabilityState; a field-12 configuration control changes only
+changes only CapabilityState. A field-10 policy control changes only
 ClusterPolicy. Test an activation committed between configuration preparation
 and apply: the resulting policy revision must not erase the activation.
 RC.7 uses fresh volumes and does not replay earlier control formats.
@@ -527,15 +527,23 @@ specs under `tests/e2e/cluster/`.
 
 ## Proposal payload cutover
 
-The proposal codec is part of this contract. Production writers serialize the
-execution and policy oneof directly after a full-stop upgrade. All source nodes
-must stop before any target starts, and old binaries must never reopen a WAL
-containing new payloads, including technical entries written during startup.
-Historical replay must retain exact audit bytes and hashes. Native policy
-controls are operational and emit neither audit nor business logs; they are never
-lowered to orders. Compare final state across formats, verify each chain and its
-expected audit count, and preserve the historical prefix byte-for-byte. Preserve
-coverage, HLC semantics and checkpoint boundaries. Test policy-only second
-checkpoint publication and mixed historical/native policy recovery. Current policy
-and operational quotas are explicitly outside business checker scope.
+The RC.7 proposal codec uses `batch` (9), `set_cluster_policy` (10),
+and `capability_activation` (11). Verify same-version restart from a
+non-empty RC.7 WAL and snapshot catch-up. Compare final state and exact
+business audit bytes and hashes with uninterrupted application of the same
+RC.7 entries. Native policy controls update operational state and emit
+neither audit entries nor business logs. Preserve coverage, technical-only
+HLC semantics, and checkpoint boundaries. Publish a second complete
+checkpoint after a policy-only change and verify that restore recovers the
+changed policy. Current policy and operational quotas remain outside
+business checker scope.
+
+For RC.6 to RC.7, exercise the Operator upgrade guard with a populated
+source WAL and data PVCs. Verify that an in-place image update is rejected
+before any source Pod or PVC is replaced. Then suspend RC.6, wait for
+all source Pods to stop, and verify that a separate RC.7 cluster starts
+and accepts writes on fresh WAL and data PVCs. The validation boundary is
+the [Operator cutover procedure](../../ops/upgrades.md#rc7-operator-cutover-procedure).
+Reopening an RC.1–RC.6 WAL under RC.7 or mixing voters across the epoch
+boundary is outside the supported procedure.
 See [proposal payloads](../architecture/subsystems/consensus/proposal-payloads.md).

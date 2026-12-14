@@ -9,7 +9,7 @@ Joining members without a durable cluster config synchronize a donor checkpoint 
 | Document | Description |
 |----------|-------------|
 | [raft-consensus.md](raft-consensus.md) | Raft consensus implementation, tick validation and effective Ready polling cadence, CP failure model, quorum sizing, leader election, generation-fenced readiness and the capability-specific leader-readiness contract, restart-safe ReadIndex request correlation, retained-log catch-up, snapshot transfer and received-snapshot suffix durability, stalled-stream detection and reconnection, failed-start cleanup, signal cancellation of learner preflight and startup/finalization deadlines, deadline-independent shutdown requests, hook joins, commit drain and terminal readiness callback cancellation and joins, transport shutdown and cleanup, and fail-stop on force-removal persistence failure. |
-| [proposal-payloads.md](proposal-payloads.md) | Current execution and policy payload, rejection of old top-level commands, same-version replay, and the RC.7 epoch boundary. |
+| [proposal-payloads.md](proposal-payloads.md) | RC.7 proposal field numbers, same-version replay, and the Operator fresh-volume cutover. |
 | [global-log.md](global-log.md) | Two-level log architecture enabling system-level atomic bulk operations. |
 | [log-integrity.md](log-integrity.md) | Continuous cross-replica comparison of persisted global log results at a shared durable Raft horizon. |
 | [hybrid-logical-clock.md](hybrid-logical-clock.md) | Monotonic HLC timestamps across leader changes and clock skew. |
