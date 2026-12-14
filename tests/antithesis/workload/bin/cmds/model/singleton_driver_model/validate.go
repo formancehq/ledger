@@ -674,26 +674,38 @@ func liveLedgerState(base oracle.GlobalState, ledger string) (oracle.LedgerState
 // is legal iff some candidate base holds both the picked (gotIn, gotOut, found)
 // volume cell and exactly the server's metadata for the address. Both must hold
 // on the SAME base — the read is one atomic snapshot.
-func (c *Checker) validateAccountRead(maxTicket uint64, ledger, addr, asset string, serverVols map[assetColor]oracle.VolumePair, wellFormed bool, serverMeta map[string]*commonpb.MetadataValue, found, collapsed bool) {
+//
+// A served account also carries its lifetime's dates (accountDatesMatch); a
+// NotFound carries none to check.
+func (c *Checker) validateAccountRead(maxTicket uint64, ledger, addr, asset string, serverVols map[assetColor]oracle.VolumePair, wellFormed bool, serverMeta map[string]*commonpb.MetadataValue, found, collapsed bool, acct *commonpb.Account) {
 	if wellFormed && c.matchesModel(maxTicket, "READ", func(base oracle.GlobalState) bool {
 		ls, live := liveLedgerState(base, ledger)
 		if !live {
 			return !found
 		}
+		if found && !accountDatesMatch(ls.Incarnation(addr), acct) {
+			return false
+		}
 
 		return accountVolumesMatch(ls, addr, serverVols, collapsed) && metadataMatches(ls, addr, serverMeta)
 	}) {
+		if found {
+			c.observeAccountDates(maxTicket, ledger, acct)
+		}
+
 		return
 	}
 
 	assert.Unreachable("singleton_driver_model: account read outside model", internal.Details{
-		"ledger":     ledger,
-		"address":    addr,
-		"asset":      asset,
-		"serverVols": renderVolumeSet(serverVols),
-		"wellFormed": wellFormed,
-		"serverMeta": renderMetaMap(serverMeta),
-		"modelMeta":  c.modelAccountMetaDump(ledger, addr),
+		"ledger":      ledger,
+		"address":     addr,
+		"asset":       asset,
+		"serverVols":  renderVolumeSet(serverVols),
+		"wellFormed":  wellFormed,
+		"serverMeta":  renderMetaMap(serverMeta),
+		"modelMeta":   c.modelAccountMetaDump(ledger, addr),
+		"serverDates": renderAccountDates(acct),
+		"modelLife":   c.modelIncarnationDump(ledger, addr),
 	})
 }
 

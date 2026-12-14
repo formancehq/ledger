@@ -23,6 +23,14 @@ func (s LedgerState) Types() Map[string, TypeState]                    { return 
 func (s LedgerState) Volumes() Map[VolumeKey, VolumePair]              { return s.volumes }
 func (s LedgerState) Metadata() Map[MetaKey, *commonpb.MetadataValue]  { return s.metadata }
 func (s LedgerState) LedgerMeta() Map[string, *commonpb.MetadataValue] { return s.ledgerMeta }
+
+// Incarnation returns addr's lifetime; the zero value for an address that
+// never had one.
+func (s LedgerState) Incarnation(addr string) Incarnation {
+	inc, _ := s.incarnations.Get(addr)
+
+	return inc
+}
 func (s LedgerState) AccountFieldTypes() Map[string, commonpb.MetadataType] {
 	return s.accountFieldTypes
 }

@@ -536,6 +536,10 @@ func (c *Checker) validateAccountQuery(maxTicket uint64, ledger string, filter *
 
 		return accountPageMatches(ls, filter, cursor, pageSize, reverse, serverAccts, next)
 	}) {
+		for _, acct := range serverAccts {
+			c.observeAccountDates(maxTicket, ledger, acct)
+		}
+
 		return
 	}
 
@@ -882,13 +886,7 @@ func accountMatchesCollapsed(ls oracle.LedgerState, addr string, serverAcct *com
 		return false
 	}
 
-	// Incarnation dates appear together once history is active; the model
-	// does not predict their values, but a served last update cannot precede
-	// insertion. First usage follows client transaction timestamps, so it is
-	// unordered with the other two.
-	inserted, updated, firstUsage := serverAcct.GetInsertionDate(), serverAcct.GetUpdatedAt(), serverAcct.GetFirstUsage()
-	if (inserted == nil) != (updated == nil) || (inserted == nil) != (firstUsage == nil) ||
-		inserted != nil && updated.GetData() < inserted.GetData() {
+	if !accountDatesMatch(ls.Incarnation(addr), serverAcct) {
 		return false
 	}
 

@@ -75,6 +75,14 @@ const (
 	coveragePromotionMessage = coveragePrefix + "mirror promotion and write recovery verified"
 )
 
+// Account-date probes: one lifetime served at two write counts, and a lifetime
+// served after its account's EPHEMERAL predecessor closed. Without them the
+// cross-read date rules could pass vacuously.
+const (
+	coverageDatesMovedMessage    = coveragePrefix + "an account lifetime was observed at two write counts"
+	coverageDatesReopenedMessage = coveragePrefix + "a reopened account lifetime was observed"
+)
+
 // Query probes are evaluated by served pages; lifecycle probes are evaluated
 // when their generated concurrent outcomes pass model validation.
 func queryCoverageMessages() []string {
@@ -101,7 +109,7 @@ func checkpointCoverageMessages() []string {
 func coverageMessages() []string {
 	out := append(queryCoverageMessages(), checkpointCoverageMessages()...)
 
-	return append(out, coverageDeletionMessage, coveragePromotionMessage)
+	return append(out, coverageDeletionMessage, coveragePromotionMessage, coverageDatesMovedMessage, coverageDatesReopenedMessage)
 }
 
 // registerCoverage declares every probe before the run loop starts, so one that

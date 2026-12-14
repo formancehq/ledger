@@ -25,6 +25,24 @@ type TypeState struct {
 	Persistence commonpb.AccountTypePersistence
 }
 
+// Incarnation is the model's view of an account's lifetime, from which the
+// served insertionDate and updatedAt derive. Dates are proposal timestamps the
+// model cannot predict; Epoch and Writes identify them instead. Every bulk is
+// one proposal with a strictly later date, so within an epoch insertionDate is
+// the date of write 1 and updatedAt the date of write Writes.
+type Incarnation struct {
+	// Epoch counts the lifetimes opened for the address, from 1.
+	Epoch uint64
+	// Writes counts the committed bulks that wrote a volume or metadata of
+	// the account in the current lifetime.
+	Writes uint64
+	// Open is false once an EPHEMERAL lifetime closed; the account then
+	// serves no dates until a write opens epoch Epoch+1.
+	Open bool
+	// Persistence is the account's type persistence as of its last write.
+	Persistence commonpb.AccountTypePersistence
+}
+
 // VolumeKey is one (address, asset, color) cell of the volume table. Color ""
 // is the uncolored bucket, segregated from every colored one.
 type VolumeKey struct {
@@ -138,6 +156,14 @@ type LedgerState struct {
 	// rewrite pending; dies with the index on removal.
 	retypeWindows Map[string, uint32]
 
+	// incarnations holds every address that ever had a lifetime, closed ones
+	// included so a reopen takes the next epoch.
+	incarnations Map[string, Incarnation]
+	// bulkMetaWritten collects the addresses whose metadata the current bulk
+	// wrote; settleIncarnations consumes and empties it at end of bulk. Empty
+	// between bulks, so it is no part of the state's identity.
+	bulkMetaWritten Map[string, bool]
+
 	// compiledChart memoizes compiled() for the current types value — nil means
 	// not yet compiled (an empty chart compiles to a non-nil empty slice). Every
 	// types rebind must reset it to nil. Derived state: never mutated in place
@@ -164,6 +190,8 @@ func NewLedgerState() LedgerState {
 		numscripts:      NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptTerm),
 		retypeWindows:   NewMap[string, uint32](stringComparer{}, retypeWindowTerm),
 		logs:            NewList[*logRecord](logTerm),
+		incarnations:    NewMap[string, Incarnation](stringComparer{}, incarnationTerm),
+		bulkMetaWritten: NewMap[string, bool](stringComparer{}, bulkWrittenTerm),
 	}
 }
 
@@ -187,6 +215,7 @@ func (s *LedgerState) collections() []interface {
 		s.types, s.volumes, s.metadata, s.ledgerMeta,
 		s.accountFieldTypes, s.ledgerFieldTypes, s.transactionFieldTypes,
 		s.txs, s.indexes, s.preparedQueries, s.numscripts, s.logs, s.retypeWindows,
+		s.incarnations,
 	}
 }
 
@@ -272,6 +301,22 @@ func volumeTerm(k VolumeKey, v VolumePair) Digest {
 func accountMetaTerm(k MetaKey, v *commonpb.MetadataValue) Digest {
 	t := newTerm("M")
 	t.str(k.Address, k.Key, MetaValueString(v))
+
+	return t.sum()
+}
+
+func incarnationTerm(addr string, inc Incarnation) Digest {
+	t := newTerm("IN")
+	t.str(addr)
+	t.u64(inc.Epoch, inc.Writes, uint64(inc.Persistence))
+	t.boolean(inc.Open)
+
+	return t.sum()
+}
+
+func bulkWrittenTerm(addr string, _ bool) Digest {
+	t := newTerm("BW")
+	t.str(addr)
 
 	return t.sum()
 }
@@ -1122,6 +1167,8 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			}
 		}
 
+		ls.settleIncarnations(cells)
+
 		next.ledgers[name] = ls
 	}
 	for name := range retired {
@@ -1657,7 +1704,7 @@ func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, t
 	}
 	for account, mm := range accountMetadata {
 		for key, val := range mm.GetValues() {
-			s.metadata = s.metadata.Set(MetaKey{Address: account, Key: key}, val)
+			s.setAccountMeta(MetaKey{Address: account, Key: key}, val)
 		}
 	}
 
@@ -1940,7 +1987,7 @@ func (s *LedgerState) applyAddAccountMetadata(addr string, md map[string]*common
 	saved := make(map[string]*commonpb.MetadataValue, len(md))
 
 	for key, val := range md {
-		s.metadata = s.metadata.Set(MetaKey{Address: addr, Key: key}, val)
+		s.setAccountMeta(MetaKey{Address: addr, Key: key}, val)
 		saved[key] = val
 	}
 
@@ -1984,6 +2031,7 @@ func (s *LedgerState) applyDeleteMetadata(cmd *commonpb.DeleteMetadataCommand) O
 		}
 
 		s.metadata = s.metadata.Delete(mk)
+		s.bulkMetaWritten = s.bulkMetaWritten.Set(mk.Address, true)
 
 		return OrderResult{OK: true}
 	case *commonpb.Target_TransactionId:
@@ -2414,6 +2462,71 @@ func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool) map[VolumeKey
 	}
 
 	return purged
+}
+
+// setAccountMeta writes one account metadata entry and marks the account
+// written by the current bulk.
+func (s *LedgerState) setAccountMeta(key MetaKey, val *commonpb.MetadataValue) {
+	s.metadata = s.metadata.Set(key, val)
+	s.bulkMetaWritten = s.bulkMetaWritten.Set(key.Address, true)
+}
+
+// settleIncarnations applies a committed bulk's writes to account lifetimes,
+// after the purge and closeEphemeralAccounts so volumes hold what the bulk
+// left. volumeCells are the cells the bulk wrote. Per written account, under
+// the chart as of the end of the bulk:
+//   - an open lifetime records the write and takes the current persistence;
+//   - otherwise any type but TRANSIENT opens the next epoch;
+//   - an EPHEMERAL lifetime closes when no volume remains, so a metadata-only
+//     write opens and closes one in the same bulk.
+//
+// A write that changes nothing (a zero amount, an identical metadata value)
+// still counts.
+func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) {
+	written := map[string]bool{}
+	for key := range volumeCells {
+		written[key.Address] = true
+	}
+	for addr := range s.bulkMetaWritten.All() {
+		written[addr] = true
+	}
+
+	s.bulkMetaWritten = NewMap[string, bool](stringComparer{}, bulkWrittenTerm)
+
+	compiled := s.compiled()
+	for _, addr := range slices.Sorted(maps.Keys(written)) {
+		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+		if t := s.match(addr, compiled); t != nil {
+			persistence = t.Persistence
+		}
+
+		inc, _ := s.incarnations.Get(addr)
+		switch {
+		case inc.Open:
+			inc.Writes++
+		case persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
+			inc = Incarnation{Epoch: inc.Epoch + 1, Writes: 1, Open: true}
+		default:
+			continue
+		}
+		inc.Persistence = persistence
+
+		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !s.holdsVolume(addr) {
+			inc.Open = false
+			inc.Writes = 0
+		}
+
+		s.incarnations = s.incarnations.Set(addr, inc)
+	}
+}
+
+// holdsVolume reports whether addr has at least one volume cell.
+func (s *LedgerState) holdsVolume(addr string) bool {
+	for k := range s.volumes.From(VolumeKey{Address: addr}) {
+		return k.Address == addr
+	}
+
+	return false
 }
 
 func checkpointTerm(key string, id uint64) Digest {

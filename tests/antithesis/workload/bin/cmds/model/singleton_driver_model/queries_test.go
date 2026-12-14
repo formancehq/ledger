@@ -11,6 +11,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
+
+	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
 )
 
 // buildLedger applies reqs as one committed bulk on an empty-chart ledger "L"
@@ -246,6 +248,9 @@ func TestAccountPageMatches_JudgesTheResumeToken(t *testing.T) {
 				Asset:   "USD",
 				Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal(input), Output: commonpb.MustBigUintFromDecimal(output)},
 			}},
+			InsertionDate: stamp(1),
+			UpdatedAt:     stamp(1),
+			FirstUsage:    stamp(1),
 		}
 	}
 
@@ -847,9 +852,9 @@ func TestTxRecordMatches_ComparesPostingColour(t *testing.T) {
 	)), "dropping the colour claims the uncolored bucket moved")
 }
 
-// assembleAccount never stamps these, so the oracle pins them absent rather
-// than waving through whatever a future change starts sending.
-func TestAccountMatches_RejectsUnmodelledTimestamps(t *testing.T) {
+// An account written by one bulk serves equal insertion and update dates;
+// firstUsage is present with them, in any order.
+func TestAccountMatches_DatesFollowTheLifetime(t *testing.T) {
 	t.Parallel()
 
 	ls := buildGlobal(t, oracletest.TxReqL("L", "world", "acc:1", "USD", 5)).Ledger("L")
@@ -860,18 +865,23 @@ func TestAccountMatches_RejectsUnmodelledTimestamps(t *testing.T) {
 			Volumes: []*commonpb.AccountVolume{
 				{Asset: "USD", Volumes: &commonpb.VolumesWithBalance{Input: commonpb.MustBigUintFromDecimal("5"), Output: commonpb.MustBigUintFromDecimal("0"), Balance: commonpb.MustSignedBigIntFromDecimal("5")}},
 			},
+			InsertionDate: stamp(2),
+			UpdatedAt:     stamp(2),
+			FirstUsage:    stamp(1),
 		}
 	}
 
 	require.True(t, accountMatches(ls, "acc:1", base()))
-	dated := base()
-	dated.InsertionDate, dated.UpdatedAt, dated.FirstUsage = stamp(2), stamp(3), stamp(1)
-	require.True(t, accountMatches(ls, "acc:1", dated))
+	later := base()
+	later.FirstUsage = stamp(9)
+	require.True(t, accountMatches(ls, "acc:1", later), "firstUsage is unordered with the other dates")
 
 	for name, mutate := range map[string]func(*commonpb.Account){
-		"first_usage":    func(a *commonpb.Account) { a.FirstUsage = stamp(1) },
-		"insertion_date": func(a *commonpb.Account) { a.InsertionDate = stamp(1) },
-		"updated_at":     func(a *commonpb.Account) { a.UpdatedAt = stamp(1) },
+		"no_first_usage":    func(a *commonpb.Account) { a.FirstUsage = nil },
+		"no_insertion_date": func(a *commonpb.Account) { a.InsertionDate = nil },
+		"no_updated_at":     func(a *commonpb.Account) { a.UpdatedAt = nil },
+		"no_dates":          func(a *commonpb.Account) { a.InsertionDate, a.UpdatedAt, a.FirstUsage = nil, nil, nil },
+		"updated_moved":     func(a *commonpb.Account) { a.UpdatedAt = stamp(3) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -881,6 +891,71 @@ func TestAccountMatches_RejectsUnmodelledTimestamps(t *testing.T) {
 			require.False(t, accountMatches(ls, "acc:1", acct))
 		})
 	}
+}
+
+func TestAccountDatesMatch(t *testing.T) {
+	t.Parallel()
+
+	written := func(writes uint64) oracle.Incarnation {
+		return oracle.Incarnation{Epoch: 1, Writes: writes, Open: true}
+	}
+	dates := func(inserted, updated uint64) *commonpb.Account {
+		return &commonpb.Account{InsertionDate: stamp(inserted), UpdatedAt: stamp(updated), FirstUsage: stamp(1)}
+	}
+
+	require.True(t, accountDatesMatch(oracle.Incarnation{}, &commonpb.Account{}), "an account without a lifetime serves no dates")
+	require.False(t, accountDatesMatch(oracle.Incarnation{}, dates(1, 1)))
+	require.False(t, accountDatesMatch(oracle.Incarnation{Epoch: 1}, dates(1, 1)), "a closed lifetime serves no dates")
+	require.False(t, accountDatesMatch(oracle.Incarnation{Epoch: 1}, &commonpb.Account{FirstUsage: stamp(1)}), "nor a firstUsage")
+	require.True(t, accountDatesMatch(written(2), dates(1, 2)))
+	require.False(t, accountDatesMatch(written(2), dates(1, 1)), "a second writing bulk moves updatedAt")
+	require.False(t, accountDatesMatch(written(2), dates(2, 1)))
+}
+
+func datesFinding(c *Checker, maxTicket uint64, ledger string, acct *commonpb.Account) internal.Details {
+	details, _ := c.observeAccountDatesLocked(maxTicket, ledger, acct)
+
+	return details
+}
+
+func TestObserveAccountDates(t *testing.T) {
+	t.Parallel()
+
+	served := func(addr string, inserted, updated uint64) *commonpb.Account {
+		return &commonpb.Account{Address: addr, InsertionDate: stamp(inserted), UpdatedAt: stamp(updated), FirstUsage: stamp(1)}
+	}
+	ephemeral := commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
+	apply := func(c *Checker, reqs ...*servicepb.Request) {
+		res := c.modelState.Apply(oracle.Bulk{Requests: reqs})
+		require.True(t, res.OK, res.Reason)
+		c.modelState = res.State
+	}
+	meta := func(v string) *servicepb.Request {
+		return oracletest.AddAccountMetaReq("e:1", "k", commonpb.NewStringValue(v))
+	}
+
+	c := NewChecker([]string{"L"}, nil)
+	apply(c, oracletest.AddTypeReqP("e", ephemeral), oracletest.TxReq("world", "e:1", "USD", 5))
+	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)))
+	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)))
+	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 11, 11)), "insertionDate is fixed for a lifetime")
+	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 10, 12)), "the same write count serves the same updatedAt")
+
+	apply(c, meta("a"))
+	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)), "a later writing bulk moves updatedAt")
+	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 10, 20)))
+
+	apply(c, oracletest.TxReq("e:1", "world", "USD", 5))
+	apply(c, oracletest.TxReq("world", "e:1", "USD", 5))
+	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)), "a reopened lifetime starts a new insertionDate")
+	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 20, 20)), "it starts after the last date of the earlier one")
+	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 40, 40)))
+
+	c.inflight[1] = oracle.Bulk{Requests: []*servicepb.Request{oracletest.TxReq("world", "e:2", "USD", 1), oracletest.AddTypeReqP("x", ephemeral)}}
+	require.NotNil(t, datesFinding(c, 1, "L", served("e:1", 1, 1)), "a bulk that cannot write the account leaves its lifetime known")
+	c.inflight[2] = oracle.Bulk{Requests: []*servicepb.Request{meta("c")}}
+	require.Nil(t, datesFinding(c, 2, "L", served("e:1", 1, 1)), "a bulk that may write the account leaves its lifetime unknown")
+	require.NotNil(t, datesFinding(c, 1, "L", served("e:1", 1, 1)), "a bulk dispatched after the read cannot precede it")
 }
 
 // Buckets are compared one for one: a colour the model does not hold is a
@@ -904,7 +979,7 @@ func TestAccountMatches_SegregatesColourBuckets(t *testing.T) {
 		}
 	}
 	account := func(vols ...*commonpb.AccountVolume) *commonpb.Account {
-		return &commonpb.Account{Address: "acc:1", Volumes: vols}
+		return &commonpb.Account{Address: "acc:1", Volumes: vols, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
 	}
 
 	require.True(t, accountMatches(ls, "acc:1", account(bucket("", "5", "5"), bucket("GRANTS", "7", "7"))))
@@ -936,7 +1011,7 @@ func TestVolumeComparisons_RejectDuplicateRows(t *testing.T) {
 		}
 	}
 
-	acct := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{usd("5", "0", "5")}}
+	acct := &commonpb.Account{Address: "acc:1", Volumes: []*commonpb.AccountVolume{usd("5", "0", "5")}, InsertionDate: stamp(1), UpdatedAt: stamp(1), FirstUsage: stamp(1)}
 	require.True(t, accountMatches(ls, "acc:1", acct))
 
 	acct.Volumes = append(acct.Volumes, usd("5", "0", "5"))
