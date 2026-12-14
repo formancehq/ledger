@@ -35,24 +35,16 @@ when given `--sync`.
 For topology and region-loss behavior, see
 [Availability and Disaster Recovery](./availability-and-recovery.md).
 
-### Endpoint case and rolling deployment
+### Exclusive backup destinations
 
-An upgraded leader rejects a second backup to an active destination even if
-the endpoint differs only in scheme or host case. Paths and IPv6 zone names
-remain case-sensitive. Both backup RPCs return the existing busy-destination
-error; retry after the running job completes or cleanup fails an orphan.
+Ledger rejects a second backup to an active destination even if the endpoint
+differs only in scheme or host case. Paths and IPv6 zone names remain
+case-sensitive. Both backup RPCs return the existing busy-destination error.
+Retry after the running job completes or cleanup fails an orphan.
 
-Pause scheduled and manual backups and drain active jobs while older leaders
-can still accept requests. Resume only with an upgraded leader. After every
-member advertises `BackupDestinationAlias`, its replicated activation makes new backup
-Starts use physical-destination exclusion in the FSM. No job-key or data
-migration is required. Before activation, rollback restores the vulnerable
-admission behavior; keep backups paused until protection is restored. After
-activation, rollback requires a binary that supports every active capability ID,
-including `BackupDestinationAlias` and its FSM apply rule. Validate or replace a backup
-suspected of concurrent publication: the fix cannot reconstruct objects already
-pruned by another writer. See
-[destination admission](../technical/architecture/subsystems/backup/README.md#destination-identity-at-admission).
+In RC.7 the FSM enforces this rule for every backup Start. Deploy it through
+the [RC.7 fresh-storage cutover](./upgrades.md#one-time-compatibility-break-in-rc7).
+See [destination admission](../technical/architecture/subsystems/backup/README.md#destination-identity-at-admission).
 
 ### Storage Backends
 

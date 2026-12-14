@@ -36,7 +36,6 @@ import (
 // those and converts them into ApplyResult.Error so the proposer learns
 // about the rejection without an FSM-level abort.
 func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, batch *dal.WriteSession, raftIndex uint64, proposal *raftcmdpb.Proposal) error {
-	physicalExclusion := slices.Contains(proposal.GetRequiredCapabilities(), uint32(capabilities.BackupDestinationAlias))
 	for i, tu := range proposals.TechnicalUpdates(proposal) {
 		scope, scopeErr := scopeFactory.NewScope(tu.GetCoverageBits())
 		if scopeErr != nil {
@@ -126,7 +125,7 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 				return fmt.Errorf("applying technical_updates[%d] idempotency eviction: %w", i, err)
 			}
 		case *raftcmdpb.TechnicalUpdate_BackupOrder:
-			if err := fsm.applyBackupOrderWithPhysicalExclusion(batch, raftIndex, raftcmdpb.BackupKind_BACKUP_KIND_FULL, kind.BackupOrder, physicalExclusion); err != nil {
+			if err := fsm.applyBackupOrder(batch, raftIndex, kind.BackupOrder); err != nil {
 				return fmt.Errorf("applying technical_updates[%d] backup order: %w", i, err)
 			}
 		default:

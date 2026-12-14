@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,7 +13,6 @@ import (
 	"go.uber.org/mock/gomock"
 
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -368,7 +366,7 @@ func TestRunFull_EndpointCaseDestinationExclusion(t *testing.T) {
 				order := extractFullOrder(proposal)
 				switch operation := order.GetOp().(type) {
 				case *raftcmdpb.BackupOrder_Start:
-					_, _, err := jobs.StartWithPhysicalExclusion(nil, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, operation.Start, slices.Contains(proposal.GetRequiredCapabilities(), uint32(capabilities.BackupDestinationAlias)))
+					_, _, err := jobs.Start(nil, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, operation.Start)
 
 					return err
 				case *raftcmdpb.BackupOrder_PublishIntent:

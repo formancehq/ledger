@@ -161,7 +161,7 @@ func CanonicalDestinationKey(dst *raftcmdpb.BackupDestination) []byte {
 	return h.Sum(nil)
 }
 
-// PhysicalDestinationKey is the admission identity for endpoint case aliases.
+// PhysicalDestinationKey identifies endpoint case aliases in admission and apply.
 // It never replaces the released key stored in backup job rows.
 func PhysicalDestinationKey(dst *raftcmdpb.BackupDestination) string {
 	normalized := dst.CloneVT()
@@ -262,18 +262,6 @@ func (s *BackupJobsState) Start(
 	kind raftcmdpb.BackupKind,
 	start *raftcmdpb.BackupOrderStart,
 ) (*raftcmdpb.BackupJob, bool, error) {
-	return s.StartWithPhysicalExclusion(batch, raftIndex, kind, start, false)
-}
-
-// StartWithPhysicalExclusion applies the capability-selected check while
-// retaining the released destination key for storage and historical replay.
-func (s *BackupJobsState) StartWithPhysicalExclusion(
-	batch *dal.WriteSession,
-	raftIndex uint64,
-	kind raftcmdpb.BackupKind,
-	start *raftcmdpb.BackupOrderStart,
-	physicalExclusion bool,
-) (*raftcmdpb.BackupJob, bool, error) {
 	if kind != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
 		return nil, false, fmt.Errorf("backup: unsupported kind %v", kind)
 	}
@@ -284,12 +272,10 @@ func (s *BackupJobsState) StartWithPhysicalExclusion(
 	if existing, ok := s.active[string(key)]; ok {
 		return existing, false, ErrBackupInProgress
 	}
-	if physicalExclusion {
-		physicalKey := PhysicalDestinationKey(start.GetDestination())
-		for _, existing := range s.active {
-			if PhysicalDestinationKey(existing.GetDestination()) == physicalKey {
-				return existing, false, ErrBackupInProgress
-			}
+	physicalKey := PhysicalDestinationKey(start.GetDestination())
+	for _, existing := range s.active {
+		if PhysicalDestinationKey(existing.GetDestination()) == physicalKey {
+			return existing, false, ErrBackupInProgress
 		}
 	}
 

@@ -30,7 +30,7 @@ Existing AWS/default-endpoint, region and reserved `base_path` equivalences
 still apply. DNS aliases and IP-versus-hostname equivalence are not resolved.
 
 Admission also compares this identity against every active FSM job, including
-jobs restored from older binaries and legacy incremental jobs. It rejects a
+jobs inherited from a previous leader or recovered on restart. It rejects a
 matching destination with `ErrBackupInProgress` before any object-store access.
 The short mutex protects only the check and local reservation; it is not held
 while waiting for Raft, uploading, publishing or pruning. Unrelated destinations
@@ -54,30 +54,19 @@ proposal work. `TestActiveDestinationScanCostShape` counts identity evaluations
 for 0, 10 and 100 jobs and early matches; `BenchmarkActiveDestinationIdentity`
 measures the same cardinalities with representative endpoints.
 
-The persisted `CanonicalDestinationKey`, destination payloads and job/history
-rows remain unchanged. `BackupDestinationAlias` selects physical-destination exclusion for
-new backup `Start` proposals. An unmarked historical `Start` keeps the released
-FSM rule during replay. A marked `Start` compares its normalized physical
-identity with every active job, including unmarked jobs, before storing a job
-under the released key. Complete and Fail retain their existing behavior.
-No persisted job migration or checkpoint, snapshot, audit or business format
-change is required.
-Protocol revision remains 40. Both published backup RPCs use this admission path.
+Every backup Start checks the same normalized destination identity in the
+FSM, scanning active jobs in memory under the registry write lock. A conflict
+returns `ErrBackupInProgress` before any job record or registry entry is
+changed. A successful Start stages the job row in the apply batch under
+`CanonicalDestinationKey` and then inserts the job in the active registry.
+The existing apply commit makes the row durable. Complete and Fail still
+address the job by ID. Destination keys and payloads, job and history rows,
+and checkpoint, snapshot, audit and business formats stay the same.
 
-During rolling deployment an upgraded leader still uses local destination
-admission before `BackupDestinationAlias` activates. It waits for its current leadership
-generation to catch up before scanning inherited jobs. New `Start` proposals
-remain unmarked until the committed cluster policy activates `BackupDestinationAlias` after
-every member advertises support; proposals prepared after activation carry the
-marker. A proposal prepared before activation retains its unmarked semantics
-even if submission or apply occurs afterward. An old
-leader retains the original vulnerability, so pause scheduled/manual backups
-while one can accept them, drain current jobs, and resume after leadership is
-upgraded. After activation, rollback requires a binary supporting every active
-capability ID, including `BackupDestinationAlias` and its FSM apply rule. A binary without
-that support cannot safely replay marked entries or boot against the active
-policy. This change cannot repair objects already deleted by competing writers.
-
+This apply rule starts with the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+RC.7 starts a fresh Raft log and cannot replay RC.1–RC.6 logs. Both published
+backup RPCs use this admission path and keep protocol revision 40.
 
 A manifest records the executor node as an optional hint. The next leader prefers
 that node if it is a follower and the request uses explicit credentials or the

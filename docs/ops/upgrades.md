@@ -67,7 +67,12 @@ together for rollback.
 
 Update clients to the RC.7 protobuf schema before calling Discovery on the new
 cluster. Its fields are renumbered, while the service protocol revision remains
-40; an earlier client can misinterpret the response or fail to decode it.
+40. An earlier client can misinterpret the response or fail to decode it.
+
+In RC.7, every backup Start enforces destination exclusivity for endpoint case
+aliases. The fresh-storage cutover starts a new Raft log with this apply rule.
+Both backup RPCs return the existing busy-destination error for an equivalent
+destination already in use.
 
 Release validation exercises the Operator procedure from published RC.6 with
 populated PVCs, checks refusal of the ordinary image upgrade, and verifies
@@ -864,11 +869,6 @@ proposal prepared before activation stays unmarked even if it commits later.
 Historical unmarked registrations continue to replay as upserts. No
 signing-key row migration is required. A downgraded binary cannot join after
 activation.
-
-`BackupDestinationAlias` controls physical backup destination exclusion. Pause
-backups while an older leader can accept them. Full Starts prepared after
-activation carry the capability. Unmarked Starts retain their released replay
-behavior. A rollback binary must support every active capability.
 
 Use this for RC updates after the mixed-version validation above passes:
 
