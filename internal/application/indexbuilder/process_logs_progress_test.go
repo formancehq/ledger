@@ -531,41 +531,64 @@ func TestProcessLogsRetriesCheckpointMaterializationWithoutReplayingCommittedBat
 		"the retried checkpoint must remain frozen before later ledger mutations")
 }
 
-func TestProcessLogsContinuesPastCheckpointWhenAuditFails(t *testing.T) {
+func TestProcessLogsContinuesPastCheckpointWhenAuditCannotCertify(t *testing.T) {
 	t.Parallel()
 
-	b := newTestBuilderWithStore(t)
-	b.notifications = signal.NewNotifications()
-	b.batchSize = 1
-	b.readStore.SetAuditProjectionFailed()
+	for _, tc := range []struct {
+		name     string
+		setState func(*readstore.Store)
+	}{
+		{"failed", (*readstore.Store).SetAuditProjectionFailed},
+		{"disabled", func(s *readstore.Store) { s.SetAuditProjectionState(true, false) }},
+		{"rebuilding", func(s *readstore.Store) { s.SetAuditProjectionState(false, true) }},
+		{"lagging", func(*readstore.Store) {}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b := newTestBuilderWithStore(t)
+				b.notifications = signal.NewNotifications()
+				b.batchSize = 1
+				tc.setState(b.readStore)
 
-	const (
-		checkpointID = uint64(46)
-		horizon      = uint64(36)
-	)
-	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{
-		{
-			Sequence: 1,
-			Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
-				CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{
-					CheckpointId: checkpointID,
-					MaxSequence:  1,
-					AppliedIndex: horizon,
-				},
-			}},
-		},
-		{Sequence: 2},
-	}))
-	require.NoError(t, state.SetAppliedIndex(batch, horizon))
-	require.NoError(t, batch.Commit())
-	seedQueryCheckpointState(t, b, checkpointID, horizon, false)
+				const (
+					checkpointID = uint64(46)
+					horizon      = uint64(36)
+				)
+				batch := b.pebbleStore.OpenWriteSession()
+				require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{
+					{
+						Sequence: 1,
+						Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
+							CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{
+								CheckpointId: checkpointID,
+								MaxSequence:  1,
+								AppliedIndex: horizon,
+							},
+						}},
+					},
+					{
+						Sequence: 2,
+						Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
+							CreateLedger: &commonpb.CreatedLedgerLog{Name: "after-uncertified-checkpoint"},
+						}},
+					},
+				}))
+				require.NoError(t, state.SetAppliedIndex(batch, horizon))
+				require.NoError(t, batch.Commit())
+				seedQueryCheckpointState(t, b, checkpointID, horizon, false)
 
-	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
-	require.NoError(t, err)
-	require.Equal(t, uint64(2), cursor,
-		"a failed audit projection must not park all subsequent normal projection progress")
-	require.False(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)))
+				cursor, err := b.processLogs(t.Context(), 0, time.Time{})
+				require.NoError(t, err)
+				require.Equal(t, uint64(2), cursor,
+					"uncertified audit progress must not park subsequent normal projection progress")
+				history, exists := b.historyStateFor("after-uncertified-checkpoint")
+				require.True(t, exists)
+				require.Equal(t, ledgerHistoryEmpty, history)
+				require.False(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)))
+			})
+		})
+	}
 }
 
 func TestProcessLogsCertifiesCheckpointHorizonBeforeLaterTarget(t *testing.T) {

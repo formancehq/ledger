@@ -44,7 +44,7 @@ func TestApplyWaitsForCreatedQueryCheckpoint(t *testing.T) {
 		}}
 	}
 	checkpointLog := func(id uint64) *commonpb.Log {
-		return &commonpb.Log{Payload: &commonpb.LogPayload{
+		return &commonpb.Log{Sequence: 8, Payload: &commonpb.LogPayload{
 			Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
 				CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: id, MaxSequence: 7},
 			},
@@ -55,7 +55,8 @@ func TestApplyWaitsForCreatedQueryCheckpoint(t *testing.T) {
 		name         string
 		logs         []*commonpb.Log
 		skipResponse bool
-		markReady    []uint64 // checkpoint IDs materialized before Apply runs
+		markReady    []uint64 // read-index markers published before Apply runs
+		noMainMarker bool
 		wantWait     bool
 	}{
 		{
@@ -68,6 +69,13 @@ func TestApplyWaitsForCreatedQueryCheckpoint(t *testing.T) {
 			logs:      []*commonpb.Log{checkpointLog(1)},
 			markReady: []uint64{1},
 			wantWait:  false,
+		},
+		{
+			name:         "the follower main marker is still pending",
+			logs:         []*commonpb.Log{checkpointLog(1)},
+			markReady:    []uint64{1},
+			noMainMarker: true,
+			wantWait:     true,
 		},
 		{
 			name:     "checkpoint as the last action of a mixed batch is found",
@@ -91,6 +99,10 @@ func TestApplyWaitsForCreatedQueryCheckpoint(t *testing.T) {
 			for _, id := range test.markReady {
 				dir := impl.store.QueryCheckpointReadIndexDir(id)
 				require.NoError(t, dal.MarkCheckpointReady(mkdirAllForCheckpoint(t, dir)))
+				if !test.noMainMarker {
+					main := impl.store.QueryCheckpointMainDir(id)
+					require.NoError(t, dal.MarkCheckpointReady(mkdirAllForCheckpoint(t, main)))
+				}
 			}
 
 			mockCtrl.EXPECT().Apply(gomock.Any(), gomock.Any()).Return(&domain.ApplyResult{Logs: test.logs}, nil)
@@ -113,6 +125,7 @@ func TestApplyWaitsForCreatedQueryCheckpoint(t *testing.T) {
 			resp, err := impl.Apply(ctx, req)
 
 			if test.wantWait {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
 				require.ErrorContains(t, err, "waiting for read index checkpoint",
 					"Apply must block on the local read-index marker before returning")
 

@@ -217,27 +217,10 @@ func (impl *BucketServiceServerImpl) apply(ctx context.Context, req *servicepb.A
 	return &servicepb.ApplyResponse{Logs: logs}, nil
 }
 
-// waitCreatedQueryCheckpoints blocks until every query checkpoint created by
-// this newly executed batch is materialized in the local read index or deleted.
-// Replayed results never enter this wait: their logs describe historical state.
-//
-// A successful Apply proves the FSM applied the checkpoint order, not that THIS
-// node — the one the client is talking to — can serve a read at the returned
-// checkpoint_id. Concurrent deletion supersedes readiness without undoing the
-// committed success. We wait on the local .ready marker and not on the index
-// builder progress cursor, whose fast path was the EN-1460 root cause: the
-// cursor is persisted in the batch that precedes the physical checkpoint
-// creation, so it reaches the target sequence ~100-150ms before the directory
-// exists. The checkpoint is materialized per-replica; reads routed to another
-// node whose builder has not yet crossed the log get a typed, retryable
-// Unavailable (ErrCheckpointNotReady) until that node materializes it inline.
-//
-// Admission rejects a batch whose checkpoint trigger is not the last order, so
-// there is at most one per response. Scanning every log keeps the wait correct
-// without depending on that invariant, and without indexing a fixed position.
-//
-// Called before response payload stripping: skip_response nils out the payload
-// that carries the checkpoint id, so a later scan would find nothing to wait on.
+// waitCreatedQueryCheckpoints waits for both local markers of a freshly
+// committed checkpoint. A committed deletion also completes the wait. Replay
+// returns historical logs without entering this path. Scan before stripping
+// payloads so skip_response still honors readiness on the leader.
 func (impl *BucketServiceServerImpl) waitCreatedQueryCheckpoints(ctx context.Context, logs []*commonpb.Log) error {
 	for _, log := range logs {
 		cp := log.GetPayload().GetCreatedQueryCheckpoint()
@@ -245,15 +228,39 @@ func (impl *BucketServiceServerImpl) waitCreatedQueryCheckpoints(ctx context.Con
 			continue
 		}
 
-		readIndexDir := impl.store.QueryCheckpointReadIndexDir(cp.GetCheckpointId())
-		if err := impl.readStore.WaitForCheckpoint(ctx, readIndexDir, func() (bool, error) {
-			return impl.queryCheckpointDeleted(cp.GetCheckpointId())
-		}); err != nil {
-			return fmt.Errorf("waiting for read index checkpoint: %w", err)
+		id := cp.GetCheckpointId()
+		mainDir := impl.store.QueryCheckpointMainDir(id)
+		readDir := impl.store.QueryCheckpointReadIndexDir(id)
+		err := impl.readStore.WaitForCheckpoint(ctx, mainDir, readDir, log.GetSequence(), func() (bool, error) {
+			return impl.queryCheckpointDeleted(id)
+		})
+		switch {
+		case errors.Is(err, readstore.ErrCheckpointMaterializationSkipped),
+			errors.Is(err, readstore.ErrReadProjectionFailed):
+			return &checkpointCommittedNotReady{id: id}
+		case err != nil:
+			return fmt.Errorf("waiting for read index checkpoint %d after Apply committed: %w", id, err)
 		}
 	}
 
 	return nil
+}
+
+// checkpointCommittedNotReady is an Apply response failure. It is never an
+// order outcome and is not recorded to the audit chain or idempotency store.
+type checkpointCommittedNotReady struct {
+	id uint64
+}
+
+func (e *checkpointCommittedNotReady) Error() string {
+	return fmt.Sprintf("Apply committed the batch, but query checkpoint %d is unavailable on the replica that handled readiness", e.id)
+}
+
+func (*checkpointCommittedNotReady) Kind() domain.ErrorKind { return domain.KindPrecondition }
+func (*checkpointCommittedNotReady) Reason() string         { return "CHECKPOINT_COMMITTED_NOT_READY" }
+
+func (e *checkpointCommittedNotReady) PublicDetails() (string, map[string]string, bool) {
+	return e.Error(), map[string]string{"checkpointId": strconv.FormatUint(e.id, 10)}, true
 }
 
 // queryCheckpointDeleted distinguishes deletion from follower lag using one

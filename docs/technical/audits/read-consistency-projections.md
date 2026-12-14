@@ -154,6 +154,12 @@ state and must be rebuilt or removed. Opening re-validates that the frozen read
 projection certifies the main horizon. A frozen mismatch is an error because it
 cannot catch up.
 
+Observe the local outcome when audit certification exceeds the checkpoint
+wait budget. The builder advances the normal cursor without publishing
+`.ready`. A fresh Apply reports a committed but unavailable checkpoint.
+A keyed replay exposes the historical outcome, and historical reads still
+require both certified snapshots.
+
 Deletion may block new acquisitions but must preserve both components until an
 existing reader releases them. Evidence must name the filesystem phase, marker,
 registry state, lease, and both horizons. Durable cross-cluster reconstruction

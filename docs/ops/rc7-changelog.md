@@ -71,3 +71,11 @@
   two. The names stay the same. Older bindings can interpret affected binary
   enum values as different reasons. Regenerate gRPC bindings for RC.7 and
   update any client code that uses numeric reason values.
+
+## Apply readiness
+
+- Query checkpoint creation now admits requests while a replica's audit
+  projection is unavailable. A fresh Apply whose batch commits but whose
+  checkpoint cannot be served reports `CHECKPOINT_COMMITTED_NOT_READY`.
+  [Query checkpoint readiness and keyed replay](../technical/architecture/subsystems/read-path/query-checkpoints.md#readiness-and-error-contract)
+  describe the response behavior.

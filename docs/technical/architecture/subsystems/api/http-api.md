@@ -1080,7 +1080,10 @@ outcomes. A post-commit checkpoint readiness, response-signing, encoding or
 transport failure cannot roll back a committed batch. Preserve its identity
 and retry according to the existing retention contract when the outcome is
 ambiguous. The service call retains checkpoint readiness and historical-replay
-behavior; calling a controller directly would skip these guarantees.
+behavior. A fresh Apply that reports `CHECKPOINT_COMMITTED_NOT_READY`
+returns HTTP 400 after committing the whole batch. The error message includes
+the checkpoint ID. See [query checkpoint readiness](../read-path/query-checkpoints.md#readiness-and-error-contract)
+for replica behavior and recovery.
 
 Adapter input space is O(request bytes), bounded by the body/depth/count
 limits. The input normalizer sorts JSON object keys when re-encoding, so its

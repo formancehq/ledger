@@ -67,6 +67,9 @@ func TestCheckpointMarkerRequiresStableAuditGeneration(t *testing.T) {
 		"a rebuild that starts during materialization must keep the checkpoint unavailable")
 
 	s.SetAuditProjectionState(false, false)
+	ready, err = s.MarkCheckpointReadyAtAuditGeneration(dir, generation)
+	require.NoError(t, err)
+	require.False(t, ready, "a completed rebuild must also invalidate the old generation")
 	_, _, generation = s.AuditProjectionStateWithGeneration()
 	ready, err = s.MarkCheckpointReadyAtAuditGeneration(dir, generation)
 	require.NoError(t, err)
@@ -131,7 +134,7 @@ func TestWaitForCheckpointFastPath(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	require.NoError(t, s.WaitForCheckpoint(ctx, dir, nil))
+	require.NoError(t, s.WaitForCheckpoint(ctx, dir, dir, 0, nil))
 }
 
 // TestWaitForCheckpointBlocksUntilMarker reproduces the EN-1460 create-side
@@ -149,7 +152,7 @@ func TestWaitForCheckpointBlocksUntilMarker(t *testing.T) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			waitErr <- s.WaitForCheckpoint(ctx, dir, nil)
+			waitErr <- s.WaitForCheckpoint(ctx, dir, dir, 0, nil)
 		}()
 
 		// The waiter must not return yet — the marker is absent. Wait returns
@@ -190,7 +193,7 @@ func TestWaitForCheckpointContextCancel(t *testing.T) {
 
 		waitErr := make(chan error, 1)
 		go func() {
-			waitErr <- s.WaitForCheckpoint(ctx, dir, nil)
+			waitErr <- s.WaitForCheckpoint(ctx, dir, dir, 0, nil)
 		}()
 
 		synctest.Wait()
@@ -224,7 +227,7 @@ func TestWaitForCheckpointDeletedWhileWaiting(t *testing.T) {
 		var deleted atomic.Bool
 		waitErr := make(chan error, 1)
 		go func() {
-			waitErr <- s.WaitForCheckpoint(ctx, dir, func() (bool, error) {
+			waitErr <- s.WaitForCheckpoint(ctx, dir, dir, 0, func() (bool, error) {
 				value := deleted.Load()
 				select {
 				case checked <- struct{}{}:
@@ -262,7 +265,7 @@ func TestWaitForCheckpointDeletionCheckError(t *testing.T) {
 	// The lifecycle check must not be bypassed by the ready-marker fast path.
 	require.NoError(t, dal.MarkCheckpointReady(dir))
 	wantErr := errors.New("checkpoint lifecycle unavailable")
-	err := s.WaitForCheckpoint(context.Background(), dir, func() (bool, error) {
+	err := s.WaitForCheckpoint(context.Background(), dir, dir, 0, func() (bool, error) {
 		return false, wantErr
 	})
 	require.ErrorIs(t, err, wantErr)
@@ -275,7 +278,7 @@ func TestWaitForCheckpointReturnsTerminalProjectionFailure(t *testing.T) {
 	s := newTestStore(t)
 	waitErr := make(chan error, 1)
 	go func() {
-		waitErr <- s.WaitForCheckpoint(context.Background(), dir, nil)
+		waitErr <- s.WaitForCheckpoint(context.Background(), dir, dir, 0, nil)
 	}()
 
 	s.SetReadProjectionFailed()

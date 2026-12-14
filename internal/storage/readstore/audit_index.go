@@ -117,6 +117,15 @@ func (s *Store) WriteAuditRaftProgress(batch *dal.WriteSession, appliedIndex uin
 
 // WaitForAuditRaftProgress blocks until the audit projection has certified H.
 func (s *Store) WaitForAuditRaftProgress(ctx context.Context, horizon uint64) error {
+	_, err := s.WaitForAuditRaftProgressGeneration(ctx, horizon)
+
+	return err
+}
+
+// WaitForAuditRaftProgressGeneration observes the certificate and the lifecycle
+// generation under the same lock. Checkpoint publication validates the returned
+// generation again after taking the snapshot.
+func (s *Store) WaitForAuditRaftProgressGeneration(ctx context.Context, horizon uint64) (uint64, error) {
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -133,13 +142,13 @@ func (s *Store) WaitForAuditRaftProgress(ctx context.Context, horizon uint64) er
 	defer s.progressMu.Unlock()
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return 0, err
 		}
 		if s.auditDisabled {
-			return ErrAuditProjectionUnavailable
+			return 0, ErrAuditProjectionUnavailable
 		}
 		if s.auditFailed {
-			return ErrAuditProjectionFailed
+			return 0, ErrAuditProjectionFailed
 		}
 		if s.auditRebuilding {
 			s.progressCond.Wait()
@@ -149,10 +158,10 @@ func (s *Store) WaitForAuditRaftProgress(ctx context.Context, horizon uint64) er
 
 		progress, err := s.ReadAuditRaftProgress()
 		if err != nil {
-			return fmt.Errorf("reading audit projection Raft progress: %w", err)
+			return 0, fmt.Errorf("reading audit projection Raft progress: %w", err)
 		}
 		if progress >= horizon {
-			return nil
+			return s.auditGeneration, nil
 		}
 
 		s.progressCond.Wait()
