@@ -784,3 +784,19 @@ func fsmPurgeSaveMetadataOrder(account, key, value string) *raftcmdpb.Order {
 		},
 	}}
 }
+
+func TestCheckerFSMMetadataClosureWithResidualVolumeCount(t *testing.T) {
+	t.Parallel()
+	machine, store, attrs := newFSMPurgeMachine(t)
+	applyFSMPurgeProposal(t, machine, store, attrs, 1, createLedgerOrder("ledger"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmPurgeTransactionOrder("world", "clearing:one", "fund"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 3, fsmPurgeTransactionOrder("clearing:one", "world", "drain"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 4, addAccountTypeOrder("ledger", "clearing", "clearing:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))
+	result := applyFSMPurgeProposalResult(t, machine, store, attrs, 5, fsmPurgeSaveMetadataOrder("clearing:one", "owner", "alice"))
+	require.NoError(t, result.Results[0].Error)
+	closing := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog()
+	require.Equal(t, uint64(1), closing.GetRangePurgedVolumeCount())
+	require.Equal(t, []string{"clearing:one"}, closing.GetPurgedAccounts())
+	require.NoError(t, store.Flush())
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "usage-only closure annotations must not change the business-log comparison")
+}

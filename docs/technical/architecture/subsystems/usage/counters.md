@@ -16,9 +16,9 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
 | `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` with a non-empty `Script.Plain` or a non-nil `NumscriptReference` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
-| `0x05` | `CounterEphemeralEvicted` | `len(LedgerLog.EphemeralVolumes)` per log — the pure-ephemeral tuples (new + purged same log) | `+len(EphemeralVolumes)` |
+| `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + RangePurgedVolumeCount`, with per-cell deduplication per proposal |
 | `0x06` | `CounterTransientUsed` | `len(AppliedProposal.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
-| `0x07` | `CounterVolume` | `len(LedgerLog.NewKeptVolumes) − len(LedgerLog.PurgedVolumes)` per log | net change in live volume-key cardinality |
+| `0x07` | `CounterVolume` | `len(LedgerLog.NewKeptVolumes) − len(LedgerLog.PurgedVolumes) − LedgerLog.RangePurgedVolumeCount` per log | net change in live volume-key cardinality |
 
 Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
 
@@ -53,6 +53,8 @@ message LedgerLog {
   repeated TouchedVolume purged_volumes    = 4;  // DRAINING only
   repeated TouchedVolume new_kept_volumes  = 5;  // new + survives
   repeated TouchedVolume ephemeral_volumes = 6;  // new + purged same log
+  repeated string purged_accounts = 7;           // complete account closure
+  fixed64 range_purged_volume_count = 8;         // residual persisted cells
 }
 ```
 
@@ -65,6 +67,32 @@ The three sets partition every volume update the log touched into DISJOINT categ
 | Pure ephemeral | undefined/tombstoned | evicted (zero balance) | `ephemeral_volumes` |
 | Normal update | defined, including `{0, 0}` | still persisted (updated value) | (none — no annotation needed) |
 | Transient | any | never persisted | (none — carried on `AppliedProposal.TransientVolumes` at batch level) |
+
+### Complete account closure
+
+A NORMAL account can retain zero-balance cells across assets and colors. After
+an account-type change, a later metadata-only write can convert and close it as
+EPHEMERAL without touching those cells. Per-cell annotations cannot enumerate
+this range deletion without expanding proposal coverage or scanning storage.
+
+The FSM derives `range_purged_volume_count` from the closing incarnation's
+remaining persisted-cell count after applying the proposal's per-cell deltas.
+It excludes cells already listed in `purged_volumes`. The count is summed per
+ledger and emitted once on that proposal's final fresh apply log, alongside
+`purged_accounts`. That log may represent metadata, an account-type change or a
+skipped order. The usagebuilder folds annotations on every fresh ledger apply
+log, including mirrored metadata, before publishing its progress cursor. A
+range-purged cell contributes −1 to VolumeCount and +1 to EphemeralEvictedCount;
+a later refund contributes a new kept cell under its fresh incarnation.
+
+The annotation is a derived, non-hash-bound log projection used only by the
+rebuildable peer usagestore. It changes no business order, primary account state
+or checker obligation. It is persisted with the closure's log in the same main
+store batch, so checkpoints preserve the source needed for usage rebuild. The
+main-store batch makes the range deletion and annotation visible atomically after
+its NoSync commit; the WAL/recovery path retains its existing durability role,
+and checkpoint flush preserves both together. Preparation or commit failure
+remains fatal with no independent usage progress.
 
 ### Why disjoint (and not overlapping)
 
@@ -125,7 +153,7 @@ The checker (invariant #8) verifies projections persisted **in the primary Pebbl
 
 Consequently, the three volume-annotation categories are deliberately **not** given a dedicated usagestore checker pass:
 
-- `NewKeptVolumes` has **no** primary-store consumer — it feeds only `CounterVolume` in the usagestore.
+- `NewKeptVolumes` and `RangePurgedVolumeCount` have **no** primary-state consumer — they feed only counters in the rebuildable usagestore. Both are explicitly excluded from main-store checker comparison as usage-only log annotations; neither is cryptographically bound by the audit hash.
 - The primary-store-relevant signal, the exclusion set `PurgedVolumes ∪ EphemeralVolumes` consumed by the indexbuilder, **is** already verified by `compareExclusionProjections` above. The indexbuilder consumes the union and is indifferent to the Purged-vs-Ephemeral split, so the union is the correct verification granularity for the primary store.
 
 Corruption of a usagestore counter is therefore a *rebuild*, not an integrity incident: the recovery contract is "drop and replay from the audit chain", and the audit chain itself **is** cryptographically verified (`verifyAuditHashChain`). Serving a derived, rebuildable value through `GetLedgerStats` / `GetTemplateUsage` does not make it authoritative primary-store state. Extending audit-derived tamper coverage to the usagestore counters (which would require threading a new-volume collector through the shared `internal/domain/replay` package, also used by backup restore) is a separately-scoped effort tracked under EN-1422 — not a prerequisite for this subsystem.

@@ -1586,6 +1586,12 @@ func (m *LedgerLog) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, error
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.RangePurgedVolumeCount != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.RangePurgedVolumeCount))
+		i--
+		dAtA[i] = 0x41
+	}
 	if len(m.PurgedAccounts) > 0 {
 		for iNdEx := len(m.PurgedAccounts) - 1; iNdEx >= 0; iNdEx-- {
 			i -= len(m.PurgedAccounts[iNdEx])

@@ -74,7 +74,7 @@ flowchart TB
   - Failure outcomes are skipped — no state change to project.
   - For successful entries, fetches the matching `AppliedProposal` (`query.ReadAppliedProposal(ctx, handle, entry.GetSequence())`) once. Its `TransientVolumes` map (per-ledger) feeds `CounterTransientUsed` — a single per-entry Get that avoids re-reading it per item.
   - Reads all `AuditItem` rows for the entry (`query.ReadAuditItems`).
-  - For each item with `LogSequence != 0` (skipping idempotent replays and non-log-producing orders), unmarshals `SerializedOrder` and dispatches on the order variant. `dispatchCreateTransaction` and `dispatchRevertTransaction` fetch the produced log via `ReadLogBySequence` to extract resolved posting count + the three volume-annotation lists — see [counters.md](counters.md) for the fields.
+  - For each item with `LogSequence != 0` (skipping idempotent replays and non-log-producing orders), unmarshals `SerializedOrder` and dispatches on the order variant. Every fresh ledger apply log, including metadata, account-type changes, skipped orders and mirrored metadata, is read via `ReadLogBySequence` to fold per-cell and complete-account closure annotations. Transaction dispatch also extracts the resolved posting count — see [counters.md](counters.md) for the fields.
 - All deltas accumulate into a per-batch `batchState` (per-ledger counter map + per-(ledger, template) usage map).
 
 ### Pass 2 — commit

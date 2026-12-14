@@ -202,9 +202,12 @@ folding that log's payload, the indexer resolves each address's cells at the
 preceding sequence and writes DELs at the log sequence. It also deletes that
 address's account metadata memberships in each active and pending encoding
 version, retaining prior event history for pinned reads while removing the
-reverse-map bookkeeping rows. Same-log metadata ADDs for a purged address are
-suppressed, since the event ordering would otherwise let ADD win a same-sequence
-tie. Generic historical replay and fast posting backfill also fold this signal,
+reverse-map bookkeeping rows. For an initial metadata build with only a pending
+version, live terminal cleanup defers to the ordered backfill: the backfill must
+retain its reverse value until it reaches the matching historical closure and
+replay every later purge before promotion. Same-log metadata writes and deletes
+for a purged address defer to that terminal handler, so they cannot consume its
+reverse context early or let ADD win a same-sequence tie. Generic historical replay and fast posting backfill also fold this signal,
 including on metadata-only logs and CONTROL logs such as account-type additions.
 Generic backfill folds the annotation without rerunning CONTROL handlers.
 Exact account existence and address-prefix

@@ -6351,8 +6351,12 @@ type LedgerLog struct {
 	// proposal boundary. Secondary stores fold this signal before publishing
 	// progress; transaction history remains indexed separately.
 	PurgedAccounts []string `protobuf:"bytes,7,rep,name=purged_accounts,json=purgedAccounts,proto3" json:"purged_accounts,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Persisted volume cells removed by complete account closure, excluding
+	// cells already represented by purged_volumes. Emitted once per ledger
+	// proposal, on its last fresh apply log, without enumerating residual cells.
+	RangePurgedVolumeCount uint64 `protobuf:"fixed64,8,opt,name=range_purged_volume_count,json=rangePurgedVolumeCount,proto3" json:"range_purged_volume_count,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *LedgerLog) Reset() {
@@ -6432,6 +6436,13 @@ func (x *LedgerLog) GetPurgedAccounts() []string {
 		return x.PurgedAccounts
 	}
 	return nil
+}
+
+func (x *LedgerLog) GetRangePurgedVolumeCount() uint64 {
+	if x != nil {
+		return x.RangePurgedVolumeCount
+	}
+	return 0
 }
 
 // TouchedVolume identifies a (ledger-local) volume cell — an account paired
@@ -23256,7 +23267,7 @@ const file_common_proto_rawDesc = "" +
 	"\x0eApplyLedgerLog\x12\x1f\n" +
 	"\vledger_name\x18\x01 \x01(\tR\n" +
 	"ledgerName\x12#\n" +
-	"\x03log\x18\x02 \x01(\v2\x11.common.LedgerLogR\x03log\"\xdc\x02\n" +
+	"\x03log\x18\x02 \x01(\v2\x11.common.LedgerLogR\x03log\"\x97\x03\n" +
 	"\tLedgerLog\x12,\n" +
 	"\x04data\x18\x01 \x01(\v2\x18.common.LedgerLogPayloadR\x04data\x12%\n" +
 	"\x04date\x18\x02 \x01(\v2\x11.common.TimestampR\x04date\x12\x0e\n" +
@@ -23264,7 +23275,8 @@ const file_common_proto_rawDesc = "" +
 	"\x0epurged_volumes\x18\x04 \x03(\v2\x15.common.TouchedVolumeR\rpurgedVolumes\x12?\n" +
 	"\x10new_kept_volumes\x18\x05 \x03(\v2\x15.common.TouchedVolumeR\x0enewKeptVolumes\x12B\n" +
 	"\x11ephemeral_volumes\x18\x06 \x03(\v2\x15.common.TouchedVolumeR\x10ephemeralVolumes\x12'\n" +
-	"\x0fpurged_accounts\x18\a \x03(\tR\x0epurgedAccounts\"U\n" +
+	"\x0fpurged_accounts\x18\a \x03(\tR\x0epurgedAccounts\x129\n" +
+	"\x19range_purged_volume_count\x18\b \x01(\x06R\x16rangePurgedVolumeCount\"U\n" +
 	"\rTouchedVolume\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12\x14\n" +
 	"\x05asset\x18\x02 \x01(\tR\x05asset\x12\x14\n" +

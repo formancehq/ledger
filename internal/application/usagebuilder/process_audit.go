@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -324,6 +325,14 @@ func (b *Builder) dispatchOrder(
 		return b.dispatchRevertTransaction(ctx, handle, ledger, logSeq, state, entry)
 	}
 
+	// Closure annotations belong to the proposal's final fresh apply log,
+	// which can be a metadata or account-type change rather than a transaction.
+	ann, err := b.readLog(ctx, handle, logSeq)
+	if err != nil {
+		return err
+	}
+	applyVolumeAnnotations(ledger, ann, state, entry)
+
 	return nil
 }
 
@@ -367,6 +376,12 @@ func (b *Builder) dispatchMirrorIngest(
 		}
 		if ann.postings > 0 {
 			state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
+		}
+		applyVolumeAnnotations(ledger, ann, state, entry)
+	default:
+		ann, err := b.readLog(ctx, handle, logSeq)
+		if err != nil {
+			return err
 		}
 		applyVolumeAnnotations(ledger, ann, state, entry)
 	}
@@ -416,6 +431,12 @@ func newEntryVolumeState() *entryVolumeState {
 // at most once inside it. Without this dedup, an account touched by N orders
 // of the same batch would be counted N times.
 func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
+	// This scalar is emitted once per ledger proposal and excludes per-cell
+	// purges, so it needs neither tuple deduplication nor a scan of closed cells.
+	if ann.rangePurged > 0 {
+		state.addCounter(ledger, usagestore.CounterVolume, -ann.rangePurged)
+		state.addCounter(ledger, usagestore.CounterEphemeralEvicted, ann.rangePurged)
+	}
 	for _, v := range ann.newKept {
 		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
 		if _, ok := entry.seenNewKept[k]; ok {
@@ -580,6 +601,7 @@ func (b *Builder) dispatchRevertTransaction(
 // stamped on the transaction (client-provided or falling back to the
 // proposal date). Nil for non-transaction logs.
 type logVolumeAnnotations struct {
+	rangePurged counterDelta
 	postings    int
 	purged      []*commonpb.TouchedVolume // len — draining only
 	newKept     []*commonpb.TouchedVolume // new + kept
@@ -615,6 +637,11 @@ func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq u
 		return logVolumeAnnotations{}, nil
 	}
 
+	rangePurged := ledgerLog.GetRangePurgedVolumeCount()
+	if rangePurged > math.MaxInt64 {
+		return logVolumeAnnotations{}, fmt.Errorf("invariant: range-purged volume count %d in log at seq %d exceeds signed counter limit", rangePurged, logSeq)
+	}
+
 	// PurgedVolumes / NewKeptVolumes / EphemeralVolumes live on LedgerLog
 	// directly (not on the payload variant). The three lists are DISJOINT
 	// at the FSM emission site, but a single (account, asset) key can
@@ -622,9 +649,10 @@ func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq u
 	// each order tracks the volumes IT touched. The counter side of the
 	// pipeline deduplicates per audit entry — see applyVolumeDelta.
 	result := logVolumeAnnotations{
-		purged:    ledgerLog.GetPurgedVolumes(),
-		newKept:   ledgerLog.GetNewKeptVolumes(),
-		ephemeral: ledgerLog.GetEphemeralVolumes(),
+		purged:      ledgerLog.GetPurgedVolumes(),
+		rangePurged: counterDelta(rangePurged),
+		newKept:     ledgerLog.GetNewKeptVolumes(),
+		ephemeral:   ledgerLog.GetEphemeralVolumes(),
 	}
 
 	if ledgerLog.GetData() == nil {

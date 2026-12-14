@@ -1858,6 +1858,7 @@ func (m *LedgerLog) CloneVT() *LedgerLog {
 	r.Data = m.Data.CloneVT()
 	r.Date = m.Date.CloneVT()
 	r.Id = m.Id
+	r.RangePurgedVolumeCount = m.RangePurgedVolumeCount
 	if rhs := m.PurgedVolumes; rhs != nil {
 		tmpContainer := make([]*TouchedVolume, len(rhs))
 		for k, v := range rhs {
@@ -12251,6 +12252,9 @@ func (this *LedgerLog) EqualVT(that *LedgerLog) bool {
 		if vx != vy {
 			return false
 		}
+	}
+	if this.RangePurgedVolumeCount != that.RangePurgedVolumeCount {
+		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -28691,6 +28695,12 @@ func (m *LedgerLog) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.RangePurgedVolumeCount != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.RangePurgedVolumeCount))
+		i--
+		dAtA[i] = 0x41
 	}
 	if len(m.PurgedAccounts) > 0 {
 		for iNdEx := len(m.PurgedAccounts) - 1; iNdEx >= 0; iNdEx-- {
@@ -46796,6 +46806,9 @@ func (m *LedgerLog) SizeVT() (n int) {
 			l = len(s)
 			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 		}
+	}
+	if m.RangePurgedVolumeCount != 0 {
+		n += 9
 	}
 	n += len(m.unknownFields)
 	return n
@@ -65714,6 +65727,16 @@ func (m *LedgerLog) UnmarshalVT(dAtA []byte) error {
 			}
 			m.PurgedAccounts = append(m.PurgedAccounts, string(dAtA[iNdEx:postIndex]))
 			iNdEx = postIndex
+		case 8:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field RangePurgedVolumeCount", wireType)
+			}
+			m.RangePurgedVolumeCount = 0
+			if (iNdEx + 8) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.RangePurgedVolumeCount = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
+			iNdEx += 8
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

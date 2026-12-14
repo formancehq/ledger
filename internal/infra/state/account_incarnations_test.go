@@ -1,6 +1,7 @@
 package state
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -414,4 +415,43 @@ func TestApplyProposalRejectsMissingIncarnationCoverage(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, incarnation)
 	require.Equal(t, uint64(1), incarnation.GetVolumeCount())
+}
+
+func TestClosedIncarnationAnnotatesResidualVolumes(t *testing.T) {
+	t.Parallel()
+	for _, draining := range []bool{false, true} {
+		t.Run(fmt.Sprintf("draining=%t", draining), func(t *testing.T) {
+			machine, _, _ := newTestMachine(t)
+			b := machine.writeSet
+			b.Reset(&commonpb.Timestamp{Data: 100})
+			key := domain.AccountKey{LedgerName: "ledger", Account: "account:one"}
+			live := uint64(0)
+			part := volumePartitionResult{}
+			if draining {
+				live = 1
+				part.purged = []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{{
+					Key: domain.NewVolumeKey(key.LedgerName, key.Account, "USD", ""),
+					Old: kv.Some(&raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1)}),
+				}}
+			}
+			b.Derived.AccountIncarnations.Put(key, &commonpb.AccountIncarnation{
+				Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
+				VolumeCount: 3, LiveVolumeCount: live,
+			})
+			require.NoError(t, b.adjustIncarnationVolumeCounts(part))
+			logs, err := b.annotateLogs(part, []*raftcmdpb.CreatedLogOrReference{{
+				Type: &raftcmdpb.CreatedLogOrReference_CreatedLog{CreatedLog: &commonpb.Log{
+					Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{
+						LedgerName: key.LedgerName, Log: &commonpb.LedgerLog{},
+					}}},
+				}},
+			}})
+			require.NoError(t, err)
+			want := uint64(3)
+			if draining {
+				want--
+			}
+			require.Equal(t, want, logs[0].GetPayload().GetApply().GetLog().GetRangePurgedVolumeCount())
+		})
+	}
 }

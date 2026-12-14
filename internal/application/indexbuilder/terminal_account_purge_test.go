@@ -340,3 +340,107 @@ func TestTerminalAccountPurgePendingBuildKeepsBackfillContext(t *testing.T) {
 	require.NoError(t, b.wb.Flush())
 	require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 40))
 }
+
+func TestTerminalAccountPurgePendingMetadataBuildKeepsBackfillContext(t *testing.T) {
+	t.Parallel()
+	for _, deleted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deleted=%t", deleted), func(t *testing.T) {
+			b := newTestBuilderWithStore(t)
+			const ledger, account, key = "test", "accounts:a", "status"
+			id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, key)
+			canonical := indexes.Canonical(id)
+			b.indexVersions = map[string]map[string]readstore.IndexVersionState{ledger: {canonical: {PendingVersion: 1, HighWater: 1}}}
+			live := newLedgerIndexConfig()
+			live.byCanonical[canonical] = &commonpb.Index{Id: id}
+			task := &backfillTask{ledger: ledger, index: id, bbKey: backfillBBKey(ledger, id)}
+			replay := b.buildBackfillConfig(task)
+			proposals := newTestAppliedProposalSync(testAppliedProposal(1, 1, 40, ledger))
+			fold := func(cfg *ledgerIndexConfig, seq uint64, value string, purge bool) {
+				t.Helper()
+				log := makeSavedAccountMetadataLog(seq, ledger, account, key, value)
+				if purge {
+					if deleted {
+						log = makeAcctDeletedMetadataLog(seq, ledger, seq, account, key)
+					}
+					log.GetPayload().GetApply().GetLog().PurgedAccounts = []string{account}
+				}
+				b.initBatch(b.readStore.NewBatch())
+				require.NoError(t, b.indexLogEntry(cfg, log, proposals))
+				require.NoError(t, b.wb.Flush())
+			}
+			prefix := func(value string) []byte {
+				encoded := readstore.EncodeMetadataValue(nil, commonpb.NewStringValue(value))
+
+				return append(readstore.MetadataIndexPrefixV(dal.NewKeyBuilder(), ledger, readstore.NamespaceAccount, key, 1), encoded...)
+			}
+			exists := readstore.EntityExistsNonNullPrefixV(dal.NewKeyBuilder(), ledger, readstore.NamespaceAccount, key, 1)
+			reverse := readstore.AccountReverseMapKeyV(dal.NewKeyBuilder(), ledger, account, key, 1)
+
+			fold(replay, 1, "old", false)
+			// The live stream reaches a later lifetime's terminal purge while the
+			// ordered backfill still needs this reverse value to close the first one.
+			fold(live, 20, "closing", true)
+			fold(replay, 2, "closing", true)
+			require.Equal(t, []string{account}, metadataMembersAtPin(t, b, prefix("old"), 1))
+			require.Empty(t, metadataMembersAtPin(t, b, prefix("old"), 2))
+			require.Equal(t, []string{account}, metadataMembersAtPin(t, b, exists, 1))
+			require.Empty(t, metadataMembersAtPin(t, b, exists, 2))
+
+			fold(replay, 10, "new", false)
+			fold(replay, 20, "closing", true)
+			require.Equal(t, []string{account}, metadataMembersAtPin(t, b, prefix("new"), 10))
+			require.Empty(t, metadataMembersAtPin(t, b, prefix("new"), 20))
+			require.Empty(t, metadataMembersAtPin(t, b, exists, 20))
+			_, closer, err := b.readStore.DB().Get(reverse)
+			if closer != nil {
+				require.NoError(t, closer.Close())
+			}
+			require.ErrorIs(t, err, pebble.ErrNotFound)
+
+			// Promotion hands reverse bookkeeping back to the live stream.
+			require.NoError(t, b.completeBackfill(task))
+			current, pending := b.versionFor(ledger, canonical)
+			require.Equal(t, uint32(1), current)
+			require.Zero(t, pending)
+			fold(live, 30, "ready", false)
+			fold(live, 40, "closing", true)
+			require.Equal(t, []string{account}, metadataMembersAtPin(t, b, prefix("ready"), 30))
+			require.Empty(t, metadataMembersAtPin(t, b, prefix("ready"), 40))
+			require.Empty(t, metadataMembersAtPin(t, b, exists, 40))
+		})
+	}
+}
+
+func TestTerminalAccountPurgeLiveFoldPreservesRefundMetadata(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	b.notifications = signal.NewNotifications()
+	b.batchSize = DefaultBatchSize
+	const ledger, account, key = "test", "accounts:a", "status"
+	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, key)
+	persistLedgerAndIndexRegistry(t, b, ledger, id)
+	cfg := newLedgerIndexConfig()
+	cfg.byCanonical[indexes.Canonical(id)] = &commonpb.Index{Id: id}
+	b.indexConfig[ledger] = cfg
+	writeLogToFSM(t, b, &commonpb.Log{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
+		CreateLedger: &commonpb.CreatedLedgerLog{Name: ledger},
+	}}})
+	writeLogToFSM(t, b, makeSavedAccountMetadataLog(2, ledger, account, key, "old"))
+	purge := makeSavedAccountMetadataLog(3, ledger, account, key, "closing")
+	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{account}
+	purge.GetPayload().GetApply().GetLog().RangePurgedVolumeCount = 2
+	writeLogToFSM(t, b, purge)
+	writeLogToFSM(t, b, makeSavedAccountMetadataLog(4, ledger, account, key, "refunded"))
+	writeAppliedProposalToFSM(t, b, 1, 2, 4)
+	cursor, err := b.processLogs(t.Context(), 0, time.Time{})
+	require.NoError(t, err)
+	require.Equal(t, uint64(4), cursor)
+	prefix := func(value string) []byte {
+		encoded := readstore.EncodeMetadataValue(nil, commonpb.NewStringValue(value))
+
+		return append(readstore.MetadataIndexPrefixV(dal.NewKeyBuilder(), ledger, readstore.NamespaceAccount, key, 1), encoded...)
+	}
+	require.Equal(t, []string{account}, metadataMembersAtPin(t, b, prefix("old"), 2))
+	require.Empty(t, metadataMembersAtPin(t, b, prefix("old"), 3))
+	require.Equal(t, []string{account}, metadataMembersAtPin(t, b, prefix("refunded"), 4))
+}

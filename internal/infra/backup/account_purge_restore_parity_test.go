@@ -144,6 +144,13 @@ func TestBackup_WriteTimeAccountConversionSecondCheckpointParity(t *testing.T) {
 		return actions.CreateTransactionAction(ledger, []*commonpb.Posting{actions.NewPosting(source, destination, big.NewInt(5), "USD")}, nil, nil)
 	}
 	source.apply(move("world", account))
+	// NORMAL retains this zero-balance cell; terminal closure must preserve
+	// its range-purge usage annotation in the second checkpoint's log.
+	for _, endpoints := range [][2]string{{"world", account}, {account, "world"}} {
+		source.apply(actions.CreateTransactionAction(ledger, []*commonpb.Posting{
+			actions.NewPosting(endpoints[0], endpoints[1], big.NewInt(2), "EUR"),
+		}, nil, nil))
+	}
 	source.apply(actions.SaveAccountMetadataAction(ledger, account, map[string]string{"owner": "before"}))
 	attrs := attributes.New()
 	key := domain.AccountKey{LedgerName: ledger, Account: account}
@@ -158,6 +165,11 @@ func TestBackup_WriteTimeAccountConversionSecondCheckpointParity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, unchanged)
 	source.apply(move(account, "world"))
+	handle, err := sourceStore.NewReadHandle()
+	require.NoError(t, err)
+	closingSequence, err := query.ReadLastSequence(handle)
+	require.NoError(t, err)
+	require.NoError(t, handle.Close())
 	require.NoError(t, sourceStore.Flush())
 	_, err = RunBackup(ctx, logging.Testing(), sourceStore, storage, bucket, "second")
 	require.NoError(t, err)
@@ -179,7 +191,15 @@ func TestBackup_WriteTimeAccountConversionSecondCheckpointParity(t *testing.T) {
 	}
 	verifyClosed(sourceStore)
 	verifyClosed(restored)
-	for _, id := range []uint64{1, 2} {
+	for _, store := range []*dal.Store{sourceStore, restored} {
+		closing, err := query.ReadLogBySequence(ctx, store, closingSequence)
+		require.NoError(t, err)
+		require.Equal(t, uint64(1), closing.GetPayload().GetApply().GetLog().GetRangePurgedVolumeCount())
+		residual, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, account, "EUR", "").Bytes())
+		require.NoError(t, err)
+		require.Nil(t, residual)
+	}
+	for _, id := range []uint64{1, 2, 3, 4} {
 		tx, err := attrs.Transaction.Get(restored, (domain.TransactionKey{LedgerName: ledger, ID: id}).Bytes())
 		require.NoError(t, err)
 		require.NotNil(t, tx)

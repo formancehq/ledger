@@ -142,6 +142,8 @@ func TestResetLogForReuse_RoundTrip(t *testing.T) {
 
 	// Serialize two different logs.
 	log1 := buildTestLog()
+	log1.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"bank"}
+	log1.GetPayload().GetApply().GetLog().RangePurgedVolumeCount = 3
 	data1, err := log1.MarshalVT()
 	require.NoError(t, err)
 
@@ -192,6 +194,8 @@ func TestResetLogForReuse_RoundTrip(t *testing.T) {
 	apply := m.GetPayload().GetApply()
 	assert.Equal(t, "other-ledger", apply.GetLedgerName())
 	assert.Equal(t, uint64(77), apply.GetLog().GetId())
+	assert.Empty(t, apply.GetLog().GetPurgedAccounts(), "the next lifetime must not inherit the previous closure")
+	assert.Zero(t, apply.GetLog().GetRangePurgedVolumeCount(), "omitted range-purge count must not survive reuse")
 
 	ct := apply.GetLog().GetData().GetCreatedTransaction()
 	require.NotNil(t, ct)

@@ -316,3 +316,9 @@ post-promotion live closure. Newer committed and buffered events must survive an
 earlier prune; canceled batches must discard their masks and preserve durable
 context. Performance evidence distinguishes per-lifetime cell work from retained
 historical touch counts and Pebble seek costs.
+
+Consecutive same-kind logs must also exercise production VT decoding with reuse.
+A terminal-purge log followed by a non-purge refund must reset omitted
+`purged_accounts` and `range_purged_volume_count` annotations. Require the new
+lifetime's metadata membership at its pin, rather than only testing the reset
+helper in isolation; stale annotations must not suppress or close the refund.

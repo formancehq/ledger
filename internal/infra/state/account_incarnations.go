@@ -188,6 +188,12 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 		if row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && live == 0 {
 			b.Derived.AccountIncarnations.Delete(key)
 			b.closedAccounts = append(b.closedAccounts, key)
+			// count excludes the individually annotated purged cells. The remaining
+			// persisted zero-balance cells disappear only in the account range purge.
+			if b.rangePurgedVolumeCounts == nil {
+				b.rangePurgedVolumeCounts = make(map[string]uint64)
+			}
+			b.rangePurgedVolumeCounts[key.LedgerName] += count
 
 			continue
 		}

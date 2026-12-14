@@ -122,7 +122,11 @@ this manifest.
 - The checker reads only the pinned primary snapshot. Reverse-map rows,
   `IndexVersionState`, other peer index contents and `usagestore` counters are
   outside its verdict. Treat peer index integrity as the documented gap owned
-  by `read-consistency-projections`, not as checker coverage.
+  by `read-consistency-projections`, not as checker coverage. `NewKeptVolumes`
+  and `RangePurgedVolumeCount` are usage-only log annotations outside primary
+  comparison and audit hashing; their counter arithmetic belongs to
+  `accounting-invariants`. This exemption does not include `PurgedAccounts`
+  or primary incarnation state, whose audit-derived verification remains required.
 - Deletion and retention qualify comparisons. In particular, idempotency
   eviction is permitted and an audit record does not alone prove its outcome
   row must still exist. Establish the active retention contract before proposing

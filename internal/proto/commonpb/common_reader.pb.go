@@ -6404,6 +6404,7 @@ type LedgerLogReader interface {
 	GetNewKeptVolumes() TouchedVolumeListReader
 	GetEphemeralVolumes() TouchedVolumeListReader
 	GetPurgedAccounts() []string
+	GetRangePurgedVolumeCount() uint64
 	Mutate() *LedgerLog
 }
 
@@ -6443,6 +6444,10 @@ func (r *ledgerLogReadonly) GetEphemeralVolumes() TouchedVolumeListReader {
 
 func (r *ledgerLogReadonly) GetPurgedAccounts() []string {
 	return slices.Clone((*LedgerLog)(r).GetPurgedAccounts())
+}
+
+func (r *ledgerLogReadonly) GetRangePurgedVolumeCount() uint64 {
+	return (*LedgerLog)(r).GetRangePurgedVolumeCount()
 }
 
 func (r *ledgerLogReadonly) Mutate() *LedgerLog {

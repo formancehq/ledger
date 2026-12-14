@@ -94,7 +94,8 @@ func readHighestLogKey(reader dal.PebbleReader) (uint64, error) {
 
 // auditComparableLog removes fields that cannot be reproduced from the
 // chain-bound business order. Post-processing projections injected by
-// WriteSet.Merge are checked independently by the exclusion/usage passes.
+// WriteSet.Merge are checked independently by the exclusion/lifecycle passes
+// or feed only the rebuildable peer usagestore.
 // Query-checkpoint applied_index is Raft execution metadata: it is deliberately
 // excluded from AuditItem.serialized_order, so audit replay has no trustworthy
 // value to compare it with. Its consistency with the checkpoint projection is
@@ -107,6 +108,7 @@ func auditComparableLog(log *commonpb.Log, sequence uint64) *commonpb.Log {
 		apply.Log.NewKeptVolumes = nil
 		apply.Log.EphemeralVolumes = nil
 		apply.Log.PurgedAccounts = nil
+		apply.Log.RangePurgedVolumeCount = 0
 	}
 	if cp := ret.GetPayload().GetCreatedQueryCheckpoint(); cp != nil {
 		cp.AppliedIndex = 0

@@ -845,6 +845,10 @@ message LedgerLog {
   // proposal boundary. Secondary stores fold this signal before publishing
   // progress; transaction history remains indexed separately.
   repeated string purged_accounts = 7;
+  // Persisted volume cells removed by complete account closure, excluding
+  // cells already represented by purged_volumes. Emitted once per ledger
+  // proposal, on its last fresh apply log, without enumerating residual cells.
+  fixed64 range_purged_volume_count = 8;
 }
 
 // TouchedVolume identifies a (ledger-local) volume cell — an account paired

@@ -115,9 +115,10 @@ type WriteSet struct {
 	// (machine.go:1539 before machine.go:1568). A technical-only proposal has
 	// no orders, hence no volume updates, so the absence of an entry at Merge
 	// time is impossible by design rather than an expected miss.
-	gatedLedgerTypes    map[string]gatedLedgerType
-	incarnationsEnabled bool
-	closedAccounts      []domain.AccountKey
+	gatedLedgerTypes        map[string]gatedLedgerType
+	incarnationsEnabled     bool
+	closedAccounts          []domain.AccountKey
+	rangePurgedVolumeCounts map[string]uint64
 
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
@@ -615,6 +616,7 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 				return nil, fmt.Errorf("invariant: purged account %q has no ledger log in its proposal", account.Account)
 			}
 			ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, account.Account)
+			ledgerLog.RangePurgedVolumeCount = b.rangePurgedVolumeCounts[account.LedgerName]
 		}
 	}
 
@@ -989,6 +991,7 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.gatedLedgerTypes = nil
 	b.incarnationsEnabled = false
 	b.closedAccounts = b.closedAccounts[:0]
+	clear(b.rangePurgedVolumeCounts)
 	b.volumes.Reset()
 	for i := range b.purgedByLog {
 		b.purgedByLog[i] = nil

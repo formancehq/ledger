@@ -43,3 +43,12 @@ func queryCheckpointLog(appliedIndex uint64) *commonpb.Log {
 		},
 	}
 }
+
+func TestAuditComparableLogIgnoresRangePurgedVolumeCount(t *testing.T) {
+	t.Parallel()
+	replayed := &commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{Log: &commonpb.LedgerLog{}}}}}
+	stored := replayed.CloneVT()
+	stored.GetPayload().GetApply().GetLog().RangePurgedVolumeCount = 3
+	require.True(t, auditComparableLog(stored, 1).EqualVT(auditComparableLog(replayed, 1)))
+	require.Equal(t, uint64(3), stored.GetPayload().GetApply().GetLog().GetRangePurgedVolumeCount(), "comparison must not mutate the source log")
+}

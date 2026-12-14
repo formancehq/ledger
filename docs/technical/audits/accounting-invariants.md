@@ -103,6 +103,13 @@ new-kept, ephemeral and transient cells have different storage and annotation
 paths. The independent oracle retains the arithmetic value and separately models
 whether the row should exist. Missing a deliberately purged zero row is not lost
 money; keeping a wrong non-zero value or computing the wrong derived count is.
+For NORMAL-to-EPHEMERAL conversion, exercise a metadata-only closing write and
+an earlier write followed by a final chart change. Retained zero-balance cells
+in untouched assets/colors must decrement volume cardinality and increment
+evictions through the residual range-purge count, separately from per-cell
+purges. Compare the produced persisted annotation and current usage at its
+exact audit cursor, then refund and rebuild to detect double counts or stale
+lifetime cardinality.
 
 ## Ownership and exclusions
 

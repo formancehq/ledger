@@ -1577,7 +1577,7 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 // the backfilling index enabled.
 func (b *Builder) buildBackfillConfig(task *backfillTask) *ledgerIndexConfig {
 	cfg := newLedgerIndexConfig()
-	cfg.assetBackfill = true
+	cfg.initialBackfill = true
 	if task.index == nil {
 		return cfg
 	}

@@ -47,6 +47,10 @@ func (b *Builder) indexPayload(
 
 		return nil
 	case *commonpb.LedgerLogPayload_DeletedMetadata:
+		if account := p.DeletedMetadata.GetTarget().GetAccount().GetAddr(); excludedVolumes.isPurgedAccount(account) {
+			return nil
+		}
+
 		return b.indexDeletedMetadata(kb, cfg, ledgerName, p.DeletedMetadata)
 	case *commonpb.LedgerLogPayload_SetMetadataFieldType:
 		// Defer the rewrite to a background task instead of scanning
@@ -485,7 +489,7 @@ func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, 
 // an initial build is pending. A live purge must not remove an older backfill
 // batch's context before that task reaches the matching historical closure.
 func (b *Builder) accountAssetReverseEnabled(cfg *ledgerIndexConfig, ledger string) bool {
-	if cfg.assetBackfill {
+	if cfg.initialBackfill {
 		return true
 	}
 	current, pending := b.versionFor(ledger, indexes.Canonical(indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)))
@@ -520,8 +524,9 @@ func (b *Builder) indexPurgedAccountMembership(cfg *ledgerIndexConfig, ledger, a
 
 // indexPurgedAccounts removes current account projections at a terminal
 // purge signal. Metadata DELs preserve earlier pinned membership; reverse-map
-// rows are builder bookkeeping and are removed immediately. Historical
-// account-to-transaction mappings remain append-only.
+// rows are builder bookkeeping and are removed immediately by their owning
+// stream. Initial backfill owns pending-only metadata until promotion.
+// Historical account-to-transaction mappings remain append-only.
 func (b *Builder) indexPurgedAccounts(cfg *ledgerIndexConfig, ledger string, accounts []string) error {
 	if cfg == nil || len(accounts) == 0 {
 		return nil
@@ -536,6 +541,12 @@ func (b *Builder) indexPurgedAccounts(cfg *ledgerIndexConfig, ledger string, acc
 				continue
 			}
 			key := meta.Metadata.GetKey()
+			current, pending := b.versionFor(ledger, indexes.Canonical(index.GetId()))
+			if !cfg.initialBackfill && current == 0 && pending != 0 {
+				// Ordered backfill still needs this reverse value to close an
+				// earlier lifetime. It will replay this purge before promotion.
+				continue
+			}
 			if err := b.dualDeleteMetadataEntry(b.kb, ledger, readstore.NamespaceAccount, key,
 				commonpb.TargetType_TARGET_TYPE_ACCOUNT, []byte(account),
 				func(version uint32) []byte {

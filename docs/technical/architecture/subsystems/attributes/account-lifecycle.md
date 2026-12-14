@@ -16,7 +16,11 @@ its established write semantics. Transaction and audit history are retained.
 incarnation; a normal zero-balance address keeps its prior point-read behavior.
 The apply log records the closed addresses so the rebuildable read index can
 remove current account membership and metadata keys while retaining historical
-transaction relationships.
+transaction relationships. For usage counters, its final fresh apply log also
+records the remaining persisted-cell count removed by the account range purge,
+excluding individually annotated purged cells. This scalar uses the already
+covered incarnation count and requires no enumeration of residual assets or
+colors; see [usage counters](../usage/counters.md#complete-account-closure).
 
 Admission declares each dependent volume or metadata key and its account
 incarnation. Coverage-only declarations use the incarnation visible at apply.
