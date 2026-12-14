@@ -169,7 +169,7 @@ func TestApplyEntries_BackupRejectsEquivalentDestinations(t *testing.T) {
 	fsm, store, _ := newTestMachine(t)
 	start := func(id uint64, endpoint string) *raftcmdpb.Proposal {
 		p := makeProposal(id)
-		p.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{
+		p.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{
 			BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 				JobId: id,
 				Destination: &raftcmdpb.BackupDestination{BucketId: "same", Target: &raftcmdpb.BackupDestination_S3{
@@ -189,7 +189,7 @@ func TestApplyEntries_BackupRejectsEquivalentDestinations(t *testing.T) {
 		{2, start(2, "HTTP://LOCALHOST:9000"), true},
 		{3, start(3, "http://localhost:9001"), false},
 	} {
-		result, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, entry.index, payloadProposal(t, entry.proposal)))
+		result, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, entry.index, entry.proposal))
 		require.NoError(t, err)
 		if entry.busy {
 			require.ErrorIs(t, result.Results[0].Error, ErrBackupInProgress)
