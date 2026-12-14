@@ -165,8 +165,8 @@ a signed response log. The attestation is detached from the visible response:
 `VerifyReadAttestation` authenticates only its envelope, not the response a
 caller will use.
 
-A verifier obtains the public key and key ID from `Discovery` on the same
-serving node, checks that the envelope key ID matches, verifies the signature,
+A verifier selects the Ed25519 entry with the envelope's key ID in
+`Discovery.response_signing_keys` on the serving node. It verifies the signature,
 decodes the authenticated payload as `ReadAttestation`, then compares its
 items and checkpoint ID with the request and its results, log sequence, audit
 sequence and audit hash with the visible response. It also checks the cluster

@@ -561,8 +561,8 @@ The RPC has already completed when the response is verified. A verification fail
 
 With `--response-signing-key` configured, the node serving
 `BucketService.BatchAggregateVolumes` signs one detached `ReadAttestation` for
-the entire batch. Obtain `response_signing.public_key` and `key_id` from that
-node's `Discovery` response. Check the envelope key ID, verify the signature
+the entire batch. In that node's `Discovery.response_signing_keys`, select the
+Ed25519 entry matching the envelope's key ID. Use its public key to verify the signature
 over the exact prefix `formance.ledger.read-attestation.v1\x00` followed by
 the envelope payload, and decode the payload as `ReadAttestation`. Compare
 its ordered items and `checkpoint_id` with the request, then compare its

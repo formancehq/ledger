@@ -34,6 +34,7 @@ var _ = Describe("Read attestation", Ordered, func() {
 		ctx       context.Context
 		client    servicepb.BucketServiceClient
 		publicKey ed25519.PublicKey
+		keyID     string
 	)
 
 	items := []*servicepb.AggregateVolumesItem{
@@ -66,7 +67,12 @@ var _ = Describe("Read attestation", Ordered, func() {
 
 		discovery, err := client.Discovery(ctx, &servicepb.DiscoveryRequest{})
 		Expect(err).To(Succeed())
-		publicKey = ed25519.PublicKey(discovery.GetResponseSigning().GetPublicKey())
+		Expect(discovery.GetResponseSigningKeys()).To(HaveLen(1))
+		key := discovery.GetResponseSigningKeys()[0]
+		Expect(key.GetAlgorithm()).To(Equal(signaturepb.Algorithm_ALGORITHM_ED25519))
+		keyID = key.GetKeyId()
+		Expect(keyID).NotTo(BeEmpty())
+		publicKey = ed25519.PublicKey(key.GetPublicKey())
 		Expect(publicKey).To(Equal(ed25519.NewKeyFromSeed(seed).Public()))
 	})
 
@@ -74,6 +80,7 @@ var _ = Describe("Read attestation", Ordered, func() {
 		GinkgoHelper()
 		resp, err := client.BatchAggregateVolumes(ctx, &servicepb.BatchAggregateVolumesRequest{Items: items})
 		Expect(err).To(Succeed())
+		Expect(resp.GetAttestation().GetKeyId()).To(Equal(keyID))
 		Expect(signing.VerifyReadAttestation(resp.GetAttestation(), publicKey)).To(Succeed())
 
 		var attestation servicepb.ReadAttestation
