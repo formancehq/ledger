@@ -315,6 +315,19 @@ func (s *DerivedKeyStore[K, T]) Delete(canonical K) {
 	s.deletions[canonical] = struct{}{}
 }
 
+// writeIdentity retains the canonical fallback for transient absence markers.
+// Reads must instead treat an absent incarnation as not found.
+func (s *DerivedKeyStore[K, T]) writeIdentity(key K, canonical []byte) (IDWithTag, error) {
+	if s.cacheIdentity != nil {
+		identity, present, err := s.cacheIdentity(key)
+		if err != nil || present {
+			return identity, err
+		}
+	}
+
+	return KeyIdentity(canonical), nil
+}
+
 func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 	// Reuse scratch for serializing canonical keys during Put/Delete,
 	// but allocate independent copies for each Update.CanonicalKey.
@@ -326,22 +339,11 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 		s.scratch = k.AppendBytes(s.scratch[:0])
 		canonical := append([]byte(nil), s.scratch...)
 
-		var overwrite kv.Optional[T]
-		var idWithTag IDWithTag
-		var err error
-		if s.cacheIdentity != nil {
-			identity, present, identityErr := s.cacheIdentity(k)
-			if identityErr != nil {
-				return nil, nil, identityErr
-			}
-			if present {
-				overwrite, idWithTag, err = s.writer.PutWithID(canonical, identity, v)
-			} else {
-				overwrite, idWithTag, err = s.writer.Put(canonical, v)
-			}
-		} else {
-			overwrite, idWithTag, err = s.writer.Put(canonical, v)
+		identity, err := s.writeIdentity(k, canonical)
+		if err != nil {
+			return nil, nil, err
 		}
+		overwrite, idWithTag, err := s.writer.PutWithID(canonical, identity, v)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -361,22 +363,11 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 		s.scratch = k.AppendBytes(s.scratch[:0])
 		canonical := append([]byte(nil), s.scratch...)
 
-		var id U128
-		var tag uint64
-		var err error
-		if s.cacheIdentity != nil {
-			identity, present, identityErr := s.cacheIdentity(k)
-			if identityErr != nil {
-				return nil, nil, identityErr
-			}
-			if present {
-				id, tag, err = s.writer.TombstoneWithID(canonical, identity)
-			} else {
-				id, tag, err = s.writer.Tombstone(canonical)
-			}
-		} else {
-			id, tag, err = s.writer.Tombstone(canonical)
+		identity, err := s.writeIdentity(k, canonical)
+		if err != nil {
+			return nil, nil, err
 		}
+		id, tag, err := s.writer.TombstoneWithID(canonical, identity)
 		if err != nil {
 			// Genuinely absent: writer.Tombstone returns ErrNotFound when the
 			// underlying AttributeCache misses on the key in BOTH generations

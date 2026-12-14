@@ -66,7 +66,7 @@ func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.
 	lastClosure := make(map[domain.AccountKey]int)
 	for i, r := range results {
 		for _, account := range r.closedAccounts {
-			lastClosure[account] = i
+			lastClosure[account.AccountKey] = i
 		}
 		for _, ledger := range r.deletedLedgerNames {
 			lastDeletion[ledger] = i

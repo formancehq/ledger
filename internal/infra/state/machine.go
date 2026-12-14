@@ -2207,9 +2207,9 @@ type ApplyResult struct {
 	// volumeUpdates and createdLogs are captured for post-commit verification.
 	// Not exported because they are only used internally by ApplyEntries.
 	volumeUpdates      []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
-	purgedVolumeKeys   []domain.VolumeKey  // keys removed by ephemeral purge
-	closedAccounts     []domain.AccountKey // owned closure list; WriteSet.Reset reuses its backing array
-	deletedLedgerNames []string            // ledgers removed by successful deletion cascades
+	purgedVolumeKeys   []domain.VolumeKey // keys removed by ephemeral purge
+	closedAccounts     []accountClosure   // owned closure list; WriteSet.Reset reuses its backing array
+	deletedLedgerNames []string           // ledgers removed by successful deletion cascades
 	createdLogs        []*commonpb.Log
 	ledgerNames        []string // ledger names touched by this proposal (for post-commit balance check)
 

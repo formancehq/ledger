@@ -44,6 +44,20 @@ func TestAbsentIncarnationUsesProposalOverlayButNotOldCache(t *testing.T) {
 	derived.Reset()
 	_, err = derived.Get(key)
 	require.ErrorIs(t, err, domain.ErrNotFound)
+
+	derived.Put(key, "absence-marker")
+	updates, _, err := derived.Merge()
+	require.NoError(t, err)
+	require.Equal(t, KeyIdentity([]byte(key.name)).ID, updates[0].ID)
+	derived.Reset()
+	_, err = derived.Get(key)
+	require.ErrorIs(t, err, domain.ErrNotFound, "canonical writes must remain unreachable without an incarnation")
+	derived.Delete(key)
+	_, deletions, err := derived.Merge()
+	require.NoError(t, err)
+	require.Len(t, deletions, 1, "absence markers must still be tombstoned in the canonical slot")
+	_, _, err = store.Get([]byte(key.name))
+	require.ErrorIs(t, err, domain.ErrNotFound)
 }
 
 func TestKeyStoreExplicitIncarnationSlots(t *testing.T) {

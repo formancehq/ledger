@@ -12,6 +12,13 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
+// accountClosure keeps the residual row count with the account it describes.
+type accountClosure struct {
+	domain.AccountKey
+
+	rangePurgedVolumeCount uint64
+}
+
 // ensureAccountIncarnations observes the final account write set for this
 // proposal. It opens an incarnation for each touched normal or ephemeral
 // account, and updates any existing incarnation when its account is touched.
@@ -187,13 +194,9 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 		}
 		if row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && live == 0 {
 			b.Derived.AccountIncarnations.Delete(key)
-			b.closedAccounts = append(b.closedAccounts, key)
 			// count excludes the individually annotated purged cells. The remaining
 			// persisted zero-balance cells disappear only in the account range purge.
-			if b.rangePurgedVolumeCounts == nil {
-				b.rangePurgedVolumeCounts = make(map[string]uint64)
-			}
-			b.rangePurgedVolumeCounts[key.LedgerName] += count
+			b.closedAccounts = append(b.closedAccounts, accountClosure{AccountKey: key, rangePurgedVolumeCount: count})
 
 			continue
 		}

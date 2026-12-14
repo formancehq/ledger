@@ -455,3 +455,41 @@ func TestClosedIncarnationAnnotatesResidualVolumes(t *testing.T) {
 		})
 	}
 }
+
+func TestClosedIncarnationsAnnotateFinalLogPerLedger(t *testing.T) {
+	t.Parallel()
+	machine, _, _ := newTestMachine(t)
+	b := machine.writeSet
+	b.Reset(&commonpb.Timestamp{Data: 100})
+	for i, ledger := range []string{"first", "second", "first"} {
+		b.Derived.AccountIncarnations.Put(domain.AccountKey{LedgerName: ledger, Account: fmt.Sprintf("account:%d", i)}, &commonpb.AccountIncarnation{
+			Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
+			VolumeCount: uint64(i + 1),
+		})
+	}
+	require.NoError(t, b.adjustIncarnationVolumeCounts(volumePartitionResult{}))
+	var refs []*raftcmdpb.CreatedLogOrReference
+	for _, ledger := range []string{"first", "second", "first"} {
+		refs = append(refs, &raftcmdpb.CreatedLogOrReference{
+			Type: &raftcmdpb.CreatedLogOrReference_CreatedLog{CreatedLog: &commonpb.Log{
+				Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{
+					LedgerName: ledger, Log: &commonpb.LedgerLog{},
+				}}},
+			}},
+		})
+	}
+	logs, err := b.annotateLogs(volumePartitionResult{}, refs)
+	require.NoError(t, err)
+	first := logs[0].GetPayload().GetApply().GetLog()
+	require.Empty(t, first.GetPurgedAccounts())
+	require.Zero(t, first.GetRangePurgedVolumeCount())
+	second := logs[1].GetPayload().GetApply().GetLog()
+	require.Equal(t, []string{"account:1"}, second.GetPurgedAccounts())
+	require.Equal(t, uint64(2), second.GetRangePurgedVolumeCount())
+	last := logs[2].GetPayload().GetApply().GetLog()
+	require.Equal(t, []string{"account:0", "account:2"}, last.GetPurgedAccounts())
+	require.Equal(t, uint64(4), last.GetRangePurgedVolumeCount())
+	b.Reset(&commonpb.Timestamp{Data: 200})
+	require.Empty(t, b.closedAccounts)
+	require.Equal(t, uint64(4), last.GetRangePurgedVolumeCount(), "reset must not alter captured annotations")
+}

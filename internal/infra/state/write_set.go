@@ -115,10 +115,9 @@ type WriteSet struct {
 	// (machine.go:1539 before machine.go:1568). A technical-only proposal has
 	// no orders, hence no volume updates, so the absence of an entry at Merge
 	// time is impossible by design rather than an expected miss.
-	gatedLedgerTypes        map[string]gatedLedgerType
-	incarnationsEnabled     bool
-	closedAccounts          []domain.AccountKey
-	rangePurgedVolumeCounts map[string]uint64
+	gatedLedgerTypes    map[string]gatedLedgerType
+	incarnationsEnabled bool
+	closedAccounts      []accountClosure
 
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
@@ -299,7 +298,7 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 		return err
 	}
 	for _, account := range b.closedAccounts {
-		if err := deleteAccountCurrentAttributes(batch, account); err != nil {
+		if err := deleteAccountCurrentAttributes(batch, account.AccountKey); err != nil {
 			return fmt.Errorf("purging ephemeral account %q: %w", account.Account, err)
 		}
 	}
@@ -344,7 +343,7 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 	if len(b.closedAccounts) > 0 {
 		closed := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
 		for _, account := range b.closedAccounts {
-			closed[account] = struct{}{}
+			closed[account.AccountKey] = struct{}{}
 		}
 		// The account range tombstone below removes both old and newly staged
 		// primary metadata. Do not merge new metadata under the absent
@@ -616,7 +615,7 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 				return nil, fmt.Errorf("invariant: purged account %q has no ledger log in its proposal", account.Account)
 			}
 			ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, account.Account)
-			ledgerLog.RangePurgedVolumeCount = b.rangePurgedVolumeCounts[account.LedgerName]
+			ledgerLog.RangePurgedVolumeCount += account.rangePurgedVolumeCount
 		}
 	}
 
@@ -991,7 +990,6 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.gatedLedgerTypes = nil
 	b.incarnationsEnabled = false
 	b.closedAccounts = b.closedAccounts[:0]
-	clear(b.rangePurgedVolumeCounts)
 	b.volumes.Reset()
 	for i := range b.purgedByLog {
 		b.purgedByLog[i] = nil
