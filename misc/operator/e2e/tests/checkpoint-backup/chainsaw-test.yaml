@@ -30,6 +30,20 @@ spec:
                 name: ledger-bk-checkpoint-cluster
               status:
                 readyReplicas: 1
+      cleanup:
+        - script:
+            content: |
+              set -eu
+              # Keep protection enabled until Chainsaw tears down this fixture.
+              claims=$(kubectl get pvc -n "$NAMESPACE" -l app.kubernetes.io/instance=bk-incr-cluster -o name)
+              for claim in $claims; do
+                volume=$(kubectl get "$claim" -n "$NAMESPACE" -o jsonpath='{.spec.volumeName}')
+                if [ -n "$volume" ]; then
+                  kubectl annotate pv "$volume" formance.com/allow-deletion=true --overwrite
+                fi
+                kubectl annotate "$claim" -n "$NAMESPACE" formance.com/allow-deletion=true --overwrite
+              done
+            timeout: 30s
 
     # 3. Load sample data via ledgerctl provision.
     - name: Provision data
