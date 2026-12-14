@@ -173,6 +173,26 @@ preceding event. Buffer writes insert older backfill events into that ordered
 history; ordinary live events append. Each posting-derived event writes two
 event keys. Neither lookup nor mirror
 write touches the FSM hot path. Both zones use the same lease-bounded GC.
+At a terminal purge, the builder also removes reverse events through that log's
+sequence in the same batch as the forward DELs. Reverse rows are bookkeeping,
+so earlier query pins continue to use retained forward events. Buffered closed
+cells are discarded, and the batch masks deleted committed rows. Repeated
+closures therefore visit cells from the current lifetime rather than all prior
+lifetimes, even during startup catch-up without GC. Each visited cell adds one
+range tombstone; cumulative cell visits and range tombstones are linear in the
+distinct cells touched across completed lifetimes. Buffered histories add
+logarithmic searches per cell, and Pebble seeks depend on table layout. The
+first closure may reclaim accumulated reverse groups.
+Newer events are preserved when pruning an earlier sequence.
+
+While an account-asset index has only a pending version, live folding still
+appends forward posting events but leaves reverse bookkeeping and terminal
+membership reconstruction to its ordered backfill. Otherwise a live purge could
+erase an earlier backfill batch's funding before replay reaches its closure.
+Both backfill engines own that context until they catch up to the live cursor;
+only then can promotion make the index ready and return ownership to live
+folding. Failed or canceled batches discard their tombstones and masks, leaving
+the previously committed context available to retry.
 RC.7 creates both zones within its fresh-storage epoch. The writer
 deduplicates identical events within a batch and never probes committed
 membership. A late historical backfill can append an earlier sequence after a

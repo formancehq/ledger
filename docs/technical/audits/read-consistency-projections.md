@@ -283,7 +283,11 @@ and [read-store event keys](../architecture/subsystems/read-path/readstore-event
 A `purged_accounts` log closes current metadata membership and every held
 account-asset cell at that log sequence, while immutable transaction-address
 and role mappings remain. The account-first event mirror is the bounded
-enumerator for held cells; compare it with forward events at the same pin
+enumerator for cells needed by its owning ordered stream at each purge.
+Terminal pruning may discard closed reverse history immediately; forward events
+must retain membership at earlier admissible query pins. During a pending-only
+build, backfill exclusively owns reverse writes and pruning until it catches up
+to the live cursor before promotion. Compare the resulting forward memberships
 after live folding, historical backfill, restart and GC. Same-log metadata
 adds for a closed address must not win a sequence tie. A later incarnation
 may add new current membership without reviving the earlier one.
@@ -302,3 +306,13 @@ survive that type-only proposal. Later writes use the final chart and can
 convert an older NORMAL account to EPHEMERAL. At terminal closure, require
 current membership to disappear while historical transaction mappings remain.
 Use a newly opened matching ephemeral account as the closure control.
+
+Terminal pruning evidence must increase distinct colors across closed lifetimes
+without GC, in both committed and unflushed batches. Require no retained reverse
+groups or buffered closed cells, including after a first purge masks committed
+history. Split backfill funding and a metadata-only closure across batches,
+interleave a later live purge, and require correct historical forward pins and
+post-promotion live closure. Newer committed and buffered events must survive an
+earlier prune; canceled batches must discard their masks and preserve durable
+context. Performance evidence distinguishes per-lifetime cell work from retained
+historical touch counts and Pebble seek costs.

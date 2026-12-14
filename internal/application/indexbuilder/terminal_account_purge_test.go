@@ -2,6 +2,7 @@ package indexbuilder
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -176,13 +177,13 @@ func TestDropAccountAssetIndexPurgesBothMembershipKeyspaces(t *testing.T) {
 	b.initBatch(b.readStore.NewBatch())
 	b.wb.SetEventSequence(1)
 	for _, name := range []string{ledger, other} {
-		require.NoError(t, b.writeAccountByAssetDedup(b.kb, name, account, "", "USD", 2, readstore.IndexEventAdd))
+		require.NoError(t, b.writeAccountByAssetDedup(b.kb, name, account, "", "USD", 2, readstore.IndexEventAdd, true))
 	}
 	require.NoError(t, b.wb.Flush())
 
 	b.initBatch(b.readStore.NewBatch())
 	b.wb.SetEventSequence(2)
-	require.NoError(t, b.writeAccountByAssetDedup(b.kb, ledger, account, "RED", "USD", 2, readstore.IndexEventAdd))
+	require.NoError(t, b.writeAccountByAssetDedup(b.kb, ledger, account, "RED", "USD", 2, readstore.IndexEventAdd, true))
 	require.NoError(t, b.handleDroppedIndexLog(b.kb, ledger, &commonpb.DroppedIndexLog{Id: id}))
 	cells, err := b.wb.LiveAssetCells(b.readStore.DB(), ledger, account, 2)
 	require.NoError(t, err)
@@ -253,4 +254,89 @@ func TestTerminalAccountPurgeLiveFoldMetadataOnly(t *testing.T) {
 	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), ledger, "USD", 2)
 	require.Equal(t, []string{"accounts:a", "world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 2))
 	require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 3))
+}
+
+// Catch-up does not run event GC. Reusing an address with distinct colors must
+// not retain every closed lifetime in the purge enumerator.
+func TestTerminalAccountPurgeBoundsPriorLifetimes(t *testing.T) {
+	t.Parallel()
+	for _, flush := range []bool{false, true} {
+		t.Run(fmt.Sprintf("flush=%t", flush), func(t *testing.T) {
+			b := newTestBuilderWithStore(t)
+			cfg := acctAssetConfig()
+			b.initBatch(b.readStore.NewBatch())
+			for lifetime := range 128 {
+				seq := uint64(lifetime*2 + 1)
+				color := fmt.Sprintf("COLOR%c%c", 'A'+rune(lifetime/26), 'A'+rune(lifetime%26))
+				b.wb.SetEventSequence(seq)
+				require.NoError(t, b.writeAccountByAssetDedup(b.kb, "test", "accounts:a", color, "USD", 2, readstore.IndexEventAdd, true))
+				b.wb.SetEventSequence(seq + 1)
+				require.NoError(t, b.indexPurgedAccountMembership(cfg, "test", "accounts:a"))
+				if flush || lifetime == 127 {
+					require.NoError(t, b.wb.Flush())
+					prefix := readstore.AssetByAccountPrefix(dal.NewKeyBuilder(), "test", "accounts:a")
+					require.Zero(t, countReadstorePrefix(t, b, prefix), "closed lifetime %d must leave no reverse groups", lifetime)
+					b.initBatch(b.readStore.NewBatch())
+				}
+			}
+			require.NoError(t, b.wb.Batch().Cancel())
+			// The historical query side keeps the earlier membership and closure.
+			prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), "test", "USD", 2)
+			require.Equal(t, []string{"accounts:a"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 1))
+			require.Empty(t, scanAccountByAssetAtPin(t, b.readStore, prefix, 256))
+		})
+	}
+}
+
+func TestTerminalAccountPurgePendingBuildKeepsBackfillContext(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	const ledger, account = "test", "accounts:a"
+	id := indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
+	canonical := indexes.Canonical(id)
+	b.indexVersions = map[string]map[string]readstore.IndexVersionState{ledger: {canonical: {PendingVersion: 1, HighWater: 1}}}
+	live := acctAssetConfig()
+	task := &backfillTask{ledger: ledger, index: id, bbKey: readstore.BackfillBuiltinKey(ledger, readstore.BackfillKindAcctBuiltin, byte(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET))}
+	replay := b.buildBackfillConfig(task)
+	fund := func(cfg *ledgerIndexConfig, seq uint64, color string) {
+		t.Helper()
+		b.wb.SetEventSequence(seq)
+		require.NoError(t, b.indexPostingAddressMappings(b.kb, cfg, ledger, seq, "world", account, "USD/2", color, false, false, false, nil))
+	}
+	closeAccount := func(cfg *ledgerIndexConfig, seq uint64) {
+		t.Helper()
+		b.wb.SetEventSequence(seq)
+		require.NoError(t, b.indexPurgedAccountMembership(cfg, ledger, account))
+	}
+	b.initBatch(b.readStore.NewBatch())
+	fund(replay, 1, "OLD")
+	require.NoError(t, b.wb.Flush())
+	// A live lifetime closes between the backfill's funding and metadata-only
+	// closure batches. It must leave the replay's reverse context intact.
+	b.initBatch(b.readStore.NewBatch())
+	fund(live, 10, "NEW")
+	closeAccount(live, 20)
+	require.NoError(t, b.wb.Flush())
+	b.initBatch(b.readStore.NewBatch())
+	closeAccount(replay, 2)
+	require.NoError(t, b.wb.Flush())
+	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), ledger, "USD", 2)
+	require.Equal(t, []string{account, "world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 1))
+	require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 2))
+	b.initBatch(b.readStore.NewBatch())
+	fund(replay, 10, "NEW")
+	closeAccount(replay, 20)
+	require.NoError(t, b.wb.Flush())
+	require.Equal(t, []string{account, "world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 10))
+	require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 20))
+	// After promotion the live stream owns the completed reverse context.
+	require.NoError(t, b.completeBackfill(task))
+	current, pending := b.versionFor(ledger, canonical)
+	require.Equal(t, uint32(1), current)
+	require.Zero(t, pending)
+	b.initBatch(b.readStore.NewBatch())
+	fund(live, 30, "READY")
+	closeAccount(live, 40)
+	require.NoError(t, b.wb.Flush())
+	require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 40))
 }

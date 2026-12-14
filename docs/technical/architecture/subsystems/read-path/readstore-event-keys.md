@@ -95,6 +95,15 @@ that is a test, not a claim.
 
 In `0x0C` and its account-first mirror `0x0E`, a group is one cell, so an
 evicted cell is reclaimed whole and both zones shrink to cells still held.
+The reverse mirror is builder-only bookkeeping: terminal account purge also
+range-deletes each cell's reverse events through the purge sequence, without
+waiting for a query lease. Forward events remain available at earlier admissible
+query pins. Buffered events and committed-row masks follow those deletions in
+the same batch. During an initial build, only ordered backfill writes and prunes
+the reverse mirror; live folding may still append forward posting events.
+Backfill must reach the live cursor before readiness promotion. This keeps
+reverse enumeration bounded by the current lifetime's distinct cells rather
+than all closed lifetimes, including when catch-up runs before GC.
 
 The budget applies inside a group. Each slice compares adjacent events below
 the watermark and commits deletion of superseded predecessors. If a slice

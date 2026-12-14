@@ -18,6 +18,11 @@ type AccountAssetCell struct {
 	Color     string
 }
 
+type assetCellPrune struct {
+	through uint64
+	all     bool // every committed event for this account is masked
+}
+
 type accountAssetBatchEvent struct {
 	cell AccountAssetCell
 	seq  uint64
@@ -65,7 +70,9 @@ func (wb *WriteBatch) recordAssetCellEvent(ledger, account, asset string, precis
 
 // LiveAssetCells resolves the account's cells at pin, including uncommitted
 // events in this batch. The overlay matters when a later log in one fold batch
-// purges an account funded by an earlier log in that same batch.
+// purges an account funded by an earlier log in that same batch. This is
+// builder bookkeeping: PruneAssetCells discards closed reverse history, so
+// historical queries must resolve the forward event index instead.
 func (wb *WriteBatch) LiveAssetCells(reader dal.PebbleReader, ledger, account string, pin uint64) (result []AccountAssetCell, err error) {
 	prefix := AssetByAccountPrefix(dal.NewKeyBuilder(), ledger, account)
 	it, err := reader.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: IncrementBytes(prefix)})
@@ -78,7 +85,8 @@ func (wb *WriteBatch) LiveAssetCells(reader dal.PebbleReader, ledger, account st
 		}
 	}()
 	latest := make(map[AccountAssetCell]accountAssetBatchEvent)
-	if !wb.deletedAssetLedgers[ledger] {
+	pruned := wb.assetCellPrunes[ledger][account]
+	if !wb.deletedAssetLedgers[ledger] && !pruned.all {
 		for it.First(); it.Valid(); {
 			first, ok := parseIndexEventRow(it.Key(), len(prefix))
 			if !ok {
@@ -99,7 +107,9 @@ func (wb *WriteBatch) LiveAssetCells(reader dal.PebbleReader, ledger, account st
 				if !found {
 					return nil, fmt.Errorf("invariant: asset-by-account cell %x has no event at or below pin %d after its first one", group, pin)
 				}
-				latest[cell] = accountAssetBatchEvent{cell, row.seq, row.op}
+				if row.seq > pruned.through {
+					latest[cell] = accountAssetBatchEvent{cell, row.seq, row.op}
+				}
 			}
 			it.SeekGE(accountAssetSkipKey(prefix, group))
 		}
@@ -138,4 +148,79 @@ func (wb *WriteBatch) LiveAssetCells(reader dal.PebbleReader, ledger, account st
 	})
 
 	return out, nil
+}
+
+// PruneAssetCells removes builder-only reverse events through a terminal purge.
+// Forward events retain historical query membership. Future events from a live
+// fold ahead of backfill remain intact, both in Pebble and in the overlay.
+func (wb *WriteBatch) PruneAssetCells(reader dal.PebbleReader, ledger, account string, seq uint64) (err error) {
+	prefix := AssetByAccountPrefix(dal.NewKeyBuilder(), ledger, account)
+	previous := wb.assetCellPrunes[ledger][account]
+	cells := make(map[AccountAssetCell]struct{})
+	all := true
+	if !wb.deletedAssetLedgers[ledger] && !previous.all {
+		it, openErr := reader.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: IncrementBytes(prefix)})
+		if openErr != nil {
+			return openErr
+		}
+		defer func() {
+			if closeErr := it.Close(); err == nil && closeErr != nil {
+				err = closeErr
+			}
+		}()
+		for it.First(); it.Valid(); {
+			first, ok := parseIndexEventRow(it.Key(), len(prefix))
+			if !ok {
+				return fmt.Errorf("malformed asset-by-account event key %x", it.Key())
+			}
+			group := bytes.Clone(first.group)
+			cell, err := decodeAssetCell(group)
+			if err != nil {
+				return err
+			}
+			cells[cell] = struct{}{}
+			row, found, err := accountAssetCellRow(it, it.SeekLT(accountAssetSkipKey(prefix, group)), len(prefix), group)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("invariant: asset-by-account cell %x disappeared during pruning", group)
+			}
+			if row.seq > max(seq, previous.through) {
+				all = false
+			}
+			it.SeekGE(accountAssetSkipKey(prefix, group))
+		}
+		if err := it.Error(); err != nil {
+			return err
+		}
+	}
+	for cell := range wb.assetCellEvents[ledger][account] {
+		cells[cell] = struct{}{}
+	}
+	kb := dal.NewKeyBuilder()
+	for cell := range cells {
+		start := bytes.Clone(AssetByAccountEventKey(kb, ledger, account, cell.AssetBase, cell.Precision, cell.Color, 0, IndexEventDel))
+		end := AssetByAccountEventKey(kb, ledger, account, cell.AssetBase, cell.Precision, cell.Color, seq, IndexEventAdd+1)
+		if err := wb.batch.DeleteRangeNoSync(start, end); err != nil {
+			return err
+		}
+		wb.count++
+	}
+	for cell, events := range wb.assetCellEvents[ledger][account] {
+		position := sort.Search(len(events), func(i int) bool { return events[i].seq > seq })
+		if position == len(events) {
+			delete(wb.assetCellEvents[ledger][account], cell)
+		} else {
+			wb.assetCellEvents[ledger][account][cell] = slices.Clone(events[position:])
+		}
+	}
+	accounts := wb.assetCellPrunes[ledger]
+	if accounts == nil {
+		accounts = make(map[string]assetCellPrune)
+		wb.assetCellPrunes[ledger] = accounts
+	}
+	accounts[account] = assetCellPrune{through: max(seq, previous.through), all: all}
+
+	return nil
 }

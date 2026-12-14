@@ -21,6 +21,8 @@ import (
 // without importing newer audit metadata from the main-store registry.
 type ledgerIndexConfig struct {
 	byCanonical map[string]*commonpb.Index
+	// assetBackfill identifies the ordered owner of reverse cells during an initial build.
+	assetBackfill bool
 }
 
 // newLedgerIndexConfig creates a new ledgerIndexConfig with the map initialized.

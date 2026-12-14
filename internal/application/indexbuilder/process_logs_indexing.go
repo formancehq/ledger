@@ -7,6 +7,7 @@ import (
 	"github.com/cockroachdb/pebble/v2"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -403,14 +404,14 @@ func (b *Builder) indexPostingAddressMappings(
 
 		if !sourceExcluded {
 			op := cellEventOp(evicted, source, asset, color)
-			if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision, op); err != nil {
+			if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision, op, b.accountAssetReverseEnabled(cfg, ledger)); err != nil {
 				return err
 			}
 		}
 
 		if !destinationExcluded {
 			op := cellEventOp(evicted, destination, asset, color)
-			if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision, op); err != nil {
+			if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision, op, b.accountAssetReverseEnabled(cfg, ledger)); err != nil {
 				return err
 			}
 		}
@@ -460,13 +461,19 @@ func cellEventOp(evicted map[domain.AccountAssetKey]struct{}, account, asset, co
 // writeAccountByAssetDedup appends each cell event once per sequence in this
 // batch. Earlier backfill sequences can arrive after later live folds, so
 // committed membership cannot be used to suppress an event.
-func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, color, assetBase string, precision uint8, op byte) error {
+func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, color, assetBase string, precision uint8, op byte, reverse bool) error {
 	key := readstore.AccountByAssetEventKey(kb, ledger, assetBase, precision, account, color, b.wb.EventSequence(), op)
 	sk := string(key)
 	if _, ok := b.seenAcctAsset[sk]; ok {
 		return nil
 	}
-	if err := b.wb.WriteAccountByAssetIndex(kb, ledger, account, color, assetBase, precision, op); err != nil {
+	var err error
+	if reverse {
+		err = b.wb.WriteAccountByAssetIndex(kb, ledger, account, color, assetBase, precision, op)
+	} else {
+		err = b.wb.WriteAccountByAssetForwardEvent(kb, ledger, account, color, assetBase, precision, op)
+	}
+	if err != nil {
 		return err
 	}
 	b.seenAcctAsset[sk] = struct{}{}
@@ -474,12 +481,24 @@ func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, 
 	return nil
 }
 
+// accountAssetReverseEnabled keeps reverse cells on one ordered stream while
+// an initial build is pending. A live purge must not remove an older backfill
+// batch's context before that task reaches the matching historical closure.
+func (b *Builder) accountAssetReverseEnabled(cfg *ledgerIndexConfig, ledger string) bool {
+	if cfg.assetBackfill {
+		return true
+	}
+	current, pending := b.versionFor(ledger, indexes.Canonical(indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)))
+
+	return current != 0 || pending == 0
+}
+
 // indexPurgedAccountMembership ends every held cell of a terminally purged
 // account at the current log sequence. The account-first mirror bounds the
 // lookup to this address and resolves prior live and uncommitted events at
 // the sequence before the purge. Historical transaction mappings are intact.
 func (b *Builder) indexPurgedAccountMembership(cfg *ledgerIndexConfig, ledger, account string) error {
-	if !cfg.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET) {
+	if !cfg.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET) || !b.accountAssetReverseEnabled(cfg, ledger) {
 		return nil
 	}
 	seq := b.wb.EventSequence()
@@ -491,12 +510,12 @@ func (b *Builder) indexPurgedAccountMembership(cfg *ledgerIndexConfig, ledger, a
 		return err
 	}
 	for _, cell := range cells {
-		if err := b.writeAccountByAssetDedup(b.kb, ledger, account, cell.Color, cell.AssetBase, cell.Precision, readstore.IndexEventDel); err != nil {
+		if err := b.writeAccountByAssetDedup(b.kb, ledger, account, cell.Color, cell.AssetBase, cell.Precision, readstore.IndexEventDel, true); err != nil {
 			return err
 		}
 	}
 
-	return nil
+	return b.wb.PruneAssetCells(b.readStore.DB(), ledger, account, seq)
 }
 
 // indexPurgedAccounts removes current account projections at a terminal

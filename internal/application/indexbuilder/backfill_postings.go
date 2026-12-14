@@ -79,6 +79,8 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 		return fmt.Errorf("invariant: processBackfillPostings reached with non-posting index %v", task.index.GetKind())
 	}
 
+	cfg.assetBackfill = true
+
 	var parsed parsedLog
 
 	// Position the iterator at the first entry.

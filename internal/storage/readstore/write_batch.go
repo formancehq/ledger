@@ -20,6 +20,7 @@ type WriteBatch struct {
 	eventZones          EventZoneMask
 	assetCellEvents     map[string]map[string]map[AccountAssetCell][]accountAssetBatchEvent
 	deletedAssetLedgers map[string]bool
+	assetCellPrunes     map[string]map[string]assetCellPrune
 
 	// rmapOverlay is a read-your-writes view of the reverse-map mutations made in
 	// the current (uncommitted) batch: reverseKey -> encoded value last written
@@ -103,6 +104,7 @@ func (wb *WriteBatch) Init(batch *dal.WriteSession) {
 	wb.eventZones = 0
 	wb.assetCellEvents = make(map[string]map[string]map[AccountAssetCell][]accountAssetBatchEvent)
 	wb.deletedAssetLedgers = make(map[string]bool)
+	wb.assetCellPrunes = make(map[string]map[string]assetCellPrune)
 }
 
 // WriteLedgerHistoryState persists the indexbuilder-owned ledger history byte
@@ -163,6 +165,7 @@ func (wb *WriteBatch) Reset() {
 	wb.eventZones = 0
 	wb.assetCellEvents = nil
 	wb.deletedAssetLedgers = nil
+	wb.assetCellPrunes = nil
 }
 
 // put sets a key-value pair in the batch.
@@ -248,6 +251,7 @@ func (wb *WriteBatch) ClearAccountAssetMembership(ledgerName string) {
 	// A same-batch recreation must not inherit membership from the deleted
 	// incarnation through the uncommitted reverse-event overlay.
 	delete(wb.assetCellEvents, ledgerName)
+	delete(wb.assetCellPrunes, ledgerName)
 	wb.deletedAssetLedgers[ledgerName] = true
 }
 
@@ -264,6 +268,7 @@ func (wb *WriteBatch) Flush() error {
 	wb.eventZones = 0
 	wb.assetCellEvents = nil
 	wb.deletedAssetLedgers = nil
+	wb.assetCellPrunes = nil
 	wb.rmapDeletedRanges = nil
 
 	return err
@@ -297,6 +302,24 @@ func (wb *WriteBatch) WriteDestinationAccountTxMapping(kb *dal.KeyBuilder, ledge
 // Historical backfill may append an earlier sequence after a live fold; event
 // resolution at the pin handles either write order without a committed Get.
 func (wb *WriteBatch) WriteAccountByAssetIndex(kb *dal.KeyBuilder, ledgerName, account, color, assetBase string, precision uint8, op byte) error {
+	if err := wb.WriteAccountByAssetForwardEvent(kb, ledgerName, account, color, assetBase, precision, op); err != nil {
+		return err
+	}
+	seq := wb.EventSequence()
+	if err := wb.put(AssetByAccountEventKey(kb, ledgerName, account, assetBase, precision, color, seq, op), nil); err != nil {
+		return err
+	}
+	wb.eventZones |= eventZoneAccountByAsset
+	wb.eventZones |= eventZoneAssetByAccount
+	wb.recordAssetCellEvent(ledgerName, account, assetBase, precision, color, seq, op)
+
+	return nil
+}
+
+// WriteAccountByAssetForwardEvent appends query history without reverse
+// bookkeeping. While an initial index build is pending, only its ordered
+// backfill owns the reverse context needed to reconstruct terminal purges.
+func (wb *WriteBatch) WriteAccountByAssetForwardEvent(kb *dal.KeyBuilder, ledgerName, account, color, assetBase string, precision uint8, op byte) error {
 	if !validEventOp(op) {
 		return fmt.Errorf("invariant: account-by-asset event op %#x", op)
 	}
@@ -309,12 +332,7 @@ func (wb *WriteBatch) WriteAccountByAssetIndex(kb *dal.KeyBuilder, ledgerName, a
 	if err := wb.put(key, nil); err != nil {
 		return err
 	}
-	if err := wb.put(AssetByAccountEventKey(kb, ledgerName, account, assetBase, precision, color, seq, op), nil); err != nil {
-		return err
-	}
 	wb.eventZones |= eventZoneAccountByAsset
-	wb.eventZones |= eventZoneAssetByAccount
-	wb.recordAssetCellEvent(ledgerName, account, assetBase, precision, color, seq, op)
 
 	return nil
 }

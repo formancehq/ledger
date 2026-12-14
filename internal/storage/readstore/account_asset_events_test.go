@@ -316,3 +316,113 @@ func TestAssetByAccountBufferedHistoryResolvesOutOfOrderPins(t *testing.T) {
 		}
 	}
 }
+
+func TestAssetByAccountPruningPreservesFutureAndBatchOrder(t *testing.T) {
+	t.Parallel()
+	for _, committed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("committed=%t", committed), func(t *testing.T) {
+			store := newTestStore(t)
+			wb := NewWriteBatch()
+			wb.Init(store.NewBatch())
+			kb := dal.NewKeyBuilder()
+			write := func(seq uint64, color string, op byte) {
+				t.Helper()
+				wb.SetEventSequence(seq)
+				require.NoError(t, wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:a", color, "USD", 2, op))
+			}
+			write(10, "FUTURE", IndexEventAdd)
+			write(11, "FUTURE", IndexEventDel)
+			write(20, "FUTURE", IndexEventAdd)
+			if committed {
+				require.NoError(t, wb.Flush())
+				wb.Init(store.NewBatch())
+			}
+			// Historical backfill runs behind the live fold. Its closure must only
+			// remove the past prefix of each cell, including a reused future cell.
+			write(1, "OLD", IndexEventAdd)
+			write(1, "FUTURE", IndexEventAdd)
+			require.Len(t, mustLiveCells(t, wb, store, "accounts:a", 1), 2)
+			require.NoError(t, wb.PruneAssetCells(store.DB(), "ledger", "accounts:a", 2))
+			require.Empty(t, mustLiveCells(t, wb, store, "accounts:a", 2))
+			require.Equal(t, []AccountAssetCell{{"USD", 2, "FUTURE"}}, mustLiveCells(t, wb, store, "accounts:a", 10))
+			require.Empty(t, mustLiveCells(t, wb, store, "accounts:a", 11))
+			require.Equal(t, []AccountAssetCell{{"USD", 2, "FUTURE"}}, mustLiveCells(t, wb, store, "accounts:a", 20))
+			// A write following the tombstone remains visible even at an older seq.
+			write(1, "LATE", IndexEventAdd)
+			require.Contains(t, mustLiveCells(t, wb, store, "accounts:a", 2), AccountAssetCell{"USD", 2, "LATE"})
+			require.NoError(t, wb.PruneAssetCells(store.DB(), "ledger", "accounts:a", 3))
+			require.NoError(t, wb.Flush())
+			wb.Init(store.NewBatch())
+			require.Equal(t, []AccountAssetCell{{"USD", 2, "FUTURE"}}, mustLiveCells(t, wb, store, "accounts:a", 20))
+			require.NoError(t, wb.PruneAssetCells(store.DB(), "ledger", "accounts:a", 21))
+			require.Empty(t, wb.assetCellEvents["ledger"]["accounts:a"])
+			require.True(t, wb.assetCellPrunes["ledger"]["accounts:a"].all)
+			require.NoError(t, wb.Batch().Cancel())
+			// Canceled tombstones and masks must not survive rebinding the batch.
+			wb.Init(store.NewBatch())
+			require.Equal(t, []AccountAssetCell{{"USD", 2, "FUTURE"}}, mustLiveCells(t, wb, store, "accounts:a", 20))
+			require.NoError(t, wb.Batch().Cancel())
+		})
+	}
+}
+
+func TestAssetByAccountPruningBoundsBufferedLifetimes(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	wb := NewWriteBatch()
+	wb.Init(store.NewBatch())
+	kb := dal.NewKeyBuilder()
+	// Committed closed history stays visible to the reader until Flush. The
+	// first prune must mask it for every later closure in this batch.
+	wb.SetEventSequence(1)
+	require.NoError(t, wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:a", "COMMITTED", "USD", 2, IndexEventDel))
+	require.NoError(t, wb.Flush())
+	wb.Init(store.NewBatch())
+	for lifetime := range 256 {
+		seq := uint64(lifetime*2 + 3)
+		color := fmt.Sprintf("COLOR%c%c", 'A'+rune(lifetime/26), 'A'+rune(lifetime%26))
+		wb.SetEventSequence(seq)
+		require.NoError(t, wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:a", color, "USD", 2, IndexEventAdd))
+		require.Len(t, mustLiveCells(t, wb, store, "accounts:a", seq), 1)
+		require.NoError(t, wb.PruneAssetCells(store.DB(), "ledger", "accounts:a", seq+1))
+		require.Empty(t, wb.assetCellEvents["ledger"]["accounts:a"], "lookup work must not grow with closed lifetimes")
+		require.True(t, wb.assetCellPrunes["ledger"]["accounts:a"].all, "committed groups must not be revisited")
+	}
+	require.NoError(t, wb.Batch().Cancel())
+}
+
+// One operation funds and terminally closes a fresh colored cell, committing
+// each lifetime without event GC as startup catch-up does across batches.
+func BenchmarkAssetByAccountClosedLifetimes(b *testing.B) {
+	store := newTestStore(b)
+	wb := NewWriteBatch()
+	kb := dal.NewKeyBuilder()
+	seq := uint64(1)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		var color []byte
+		for value := seq; value != 0; value /= 26 {
+			color = append(color, 'A'+byte(value%26))
+		}
+		wb.Init(store.NewBatch())
+		wb.SetEventSequence(seq)
+		if err := wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:a", string(color), "USD", 2, IndexEventAdd); err != nil {
+			b.Fatal(err)
+		}
+		cells, err := wb.LiveAssetCells(store.DB(), "ledger", "accounts:a", seq)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(cells) != 1 {
+			b.Fatalf("got %d cells, want one", len(cells))
+		}
+		if err := wb.PruneAssetCells(store.DB(), "ledger", "accounts:a", seq+1); err != nil {
+			b.Fatal(err)
+		}
+		if err := wb.Flush(); err != nil {
+			b.Fatal(err)
+		}
+		seq += 2
+	}
+}
