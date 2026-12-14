@@ -33,3 +33,11 @@
   previously treated command success as a completed backup must add `--sync`
   or poll status. The operator's BackupRun Jobs use `--sync`.
 - The gRPC protocol revision stays at 40.
+
+## Cluster API
+
+- `GetClusterState` now reports the leader's own `Nodes[].serviceAddress` as
+  its peer service address (`--grpc-peer-port`), like every other row.
+  Earlier RCs reported the public gRPC port for the leader's own row only.
+  Clients that read this field to reach the public API must derive the
+  public address from their own configuration.
