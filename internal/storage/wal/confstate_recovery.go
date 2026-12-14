@@ -1,8 +1,10 @@
 package wal
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/confchange"
@@ -65,6 +67,94 @@ func snapshotRecord(snap *raftpb.Snapshot, index uint64) *walpb.Snapshot {
 	putConfStateIndex(record, index)
 
 	return record
+}
+
+// HardState records carry a local membership checkpoint as an unknown
+// bytes field. Only the persisted copy contains it.
+const committedMembershipField protowire.Number = 100000
+
+type committedMembership struct {
+	index uint64
+	state *raftpb.ConfState
+	field []byte
+}
+
+func newCommittedMembership(index uint64, state *raftpb.ConfState) (*committedMembership, error) {
+	record := &walpb.Snapshot{Index: new(index), ConfState: state}
+	payload, err := proto.Marshal(record)
+	if err != nil {
+		return nil, err
+	}
+	field := protowire.AppendTag(nil, committedMembershipField, protowire.BytesType)
+	field = protowire.AppendBytes(field, payload)
+
+	return &committedMembership{index: index, state: state, field: field}, nil
+}
+
+func encodeCommittedMembership(state *raftpb.HardState, membership *committedMembership) *raftpb.HardState {
+	if membership == nil {
+		return state
+	}
+	persisted := proto.CloneOf(state)
+	fields := persisted.ProtoReflect().GetUnknown()
+	persisted.ProtoReflect().SetUnknown(append(fields, membership.field...))
+
+	return persisted
+}
+
+func takeCommittedMembership(state *raftpb.HardState) (*committedMembership, error) {
+	message := state.ProtoReflect()
+	var membership *committedMembership
+	var other []byte
+	for fields := message.GetUnknown(); len(fields) != 0; {
+		number, kind, size := protowire.ConsumeField(fields)
+		if size < 0 {
+			return nil, protowire.ParseError(size)
+		}
+		if number == committedMembershipField {
+			_, _, tagSize := protowire.ConsumeTag(fields)
+			payload, payloadSize := protowire.ConsumeBytes(fields[tagSize:size])
+			if kind != protowire.BytesType || payloadSize < 0 || membership != nil {
+				return nil, errors.New("invalid WAL HardState membership field")
+			}
+			var record walpb.Snapshot
+			if err := proto.Unmarshal(payload, &record); err != nil {
+				return nil, fmt.Errorf("decoding WAL HardState membership: %w", err)
+			}
+			if record.Index == nil || record.GetConfState() == nil || record.GetIndex() > state.GetCommit() {
+				return nil, errors.New("invalid membership checkpoint in WAL HardState")
+			}
+			membership = &committedMembership{
+				index: record.GetIndex(), state: record.GetConfState(), field: fields[:size:size],
+			}
+		} else {
+			other = append(other, fields[:size]...)
+		}
+		fields = fields[size:]
+	}
+	message.SetUnknown(other)
+
+	return membership, nil
+}
+
+func membershipAtCommit(cs *raftpb.ConfState, entries []*raftpb.Entry, after, through uint64) (*committedMembership, error) {
+	start, _ := slices.BinarySearchFunc(entries, after+1, func(entry *raftpb.Entry, index uint64) int {
+		return cmp.Compare(entry.GetIndex(), index)
+	})
+	for i := start; i < len(entries) && entries[i].GetIndex() <= through; i++ {
+		switch entries[i].GetType() {
+		case raftpb.EntryConfChange, raftpb.EntryConfChangeV2:
+			recovered, index, err := replayConfState(cs, entries[i:], after, through)
+			if err != nil {
+				return nil, err
+			}
+
+			return newCommittedMembership(index, recovered)
+		default:
+		}
+	}
+
+	return nil, nil
 }
 
 // RecoverConfState applies committed membership entries beyond the local

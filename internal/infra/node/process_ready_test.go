@@ -32,7 +32,9 @@ func TestProcessReadyPersistsBeforeSendingAndDefersLocalWork(t *testing.T) {
 		newTestMembership(t), setup.responseSink)
 	require.NoError(t, err)
 
-	cc := &raftpb.ConfChangeV2{}
+	cc := &raftpb.ConfChangeV2{
+		Changes: []*raftpb.ConfChangeSingle{{Type: new(raftpb.ConfChangeAddLearnerNode), NodeId: new(uint64(2))}},
+	}
 	data, err := proto.Marshal(cc)
 	require.NoError(t, err)
 	entry := &raftpb.Entry{Index: proto.Uint64(1), Term: proto.Uint64(1), Type: new(raftpb.EntryConfChangeV2), Data: data}
@@ -44,6 +46,7 @@ func TestProcessReadyPersistsBeforeSendingAndDefersLocalWork(t *testing.T) {
 		hs, _, stateErr := setup.wal.InitialState()
 		require.NoError(t, stateErr)
 		require.Equal(t, uint64(1), hs.GetTerm())
+		require.True(t, setup.wal.HasPendingConfState(), "membership must be durable before sending")
 		entries, entriesErr := setup.wal.Entries(1, 2, 0)
 		require.NoError(t, entriesErr)
 		require.Equal(t, []*raftpb.Entry{entry}, entries)

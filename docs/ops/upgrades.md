@@ -104,6 +104,20 @@ configuration changes but before its binary is upgraded, it may fail to start
 until upgraded. Persisted, Raft, snapshot, backup, and audit formats and gRPC
 protocol revision 40 are unchanged.
 
+## Atomic Raft membership checkpoints
+
+The new binary reads existing Raft WALs and snapshots on the same volumes.
+Ordinary membership commits keep the existing Raft entry and snapshot
+encodings on the wire, so old and new nodes can exchange them during a rolling
+upgrade on compatible release lines. There is no client protocol, backup
+artifact, or business audit format change.
+
+The first atomic membership checkpoint written to a node's WAL closes the
+binary rollback window for that WAL. An older binary can load the snapshot
+file but miss membership that the new binary saved with the WAL commit
+instead. Keep the target binary for recovery of an upgraded volume and follow
+the [preflight rollback rules](#preflight) for any rollback plan.
+
 ## Release requirement from v3.0.0-rc.1
 
 This guide names capabilities by their constants in

@@ -192,17 +192,23 @@ the process. The Pebble batch is not attempted. Applying an inverse add change
 is deliberately not used: it would create new progress, not restore the removed
 member's prior replication state.
 
-`UpdateSnapshotConfState` first replaces its in-memory snapshot, then performs
-two durable writes: it atomically replaces the snapshot file, then appends the
-matching etcd WAL snapshot record. A failure before file replacement leaves both
-the live Raft tracker and the WAL's in-memory ConfState reduced, while the old
-snapshot file remains the restart authority. Because a
-ConfState-only update retains the same snapshot term/index, a failure before the
-file replacement restarts with the old ConfState, while a failure after the
-replacement can restart with the new ConfState even if the following record
-write reports an error. Restart makes that durable snapshot authoritative. The
-running node is terminated for either error outcome, so neither residual state
-can serve concurrently with a contradictory live tracker.
+On a WAL with an atomic membership record, force removal waits for any
+commit-advancing Ready to finish and for already durable membership to reach
+the live tracker. Waiting never requires an uncommitted entry to commit.
+After the synced intent and live tracker mutation, Ledger writes and syncs
+one HardState record with the reduced ConfState and the existing commit and
+membership indexes. The storage view for outgoing snapshots changes after the
+sync, and the Pebble cleanup batch follows. Startup uses the previous
+configuration if the new record is absent or torn, and repairs the intent if
+the complete record survived and excludes the peer.
+
+Before the first atomic membership record, the force path uses the legacy
+sequence. It replaces its in-memory snapshot, atomically replaces the
+snapshot file and appends the matching WAL snapshot record. A failure before
+file replacement leaves the old durable configuration. After replacement the
+new snapshot file can be authoritative even if the matching WAL write failed,
+because the same snapshot term and index are already present in the WAL.
+The process stops on either persistence error.
 
 Background maintenance takes the configuration-change lock while reading
 ConfState and publishing a WAL snapshot. Force removal holds that same lock

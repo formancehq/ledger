@@ -393,6 +393,10 @@ type Node struct {
 	// forceRemoveConflict. Only the orchestrate goroutine touches either.
 	readyEntriesInFlight    []*raftpb.Entry
 	confChangeAwaitingReady bool
+	// Only the orchestrator reads these. A commit-advancing Ready can save a
+	// new voter set before finishReady applies it to the live tracker.
+	readyPersistsCommit bool
+	lastReadyCommit     uint64
 	// localResponseCh receives MsgStorageAppendResp / MsgStorageApplyResp
 	// messages (and any msgsAfterAppend responses they carry) produced by the
 	// async-storage path. The orchestrate goroutine drains it and Step()s each
@@ -1318,6 +1322,7 @@ func (node *Node) run(ctx context.Context, ready func()) error {
 	// crash; seeding from the uncapped FSM cursor would make maintenance believe
 	// Raft had acknowledged entries it will replay first.
 	node.lastRaftApplied.Store(applied)
+	node.lastReadyCommit = hardState.GetCommit()
 
 	status := node.rawNode.Status()
 
@@ -1666,7 +1671,7 @@ func (node *Node) persistReady(ctx context.Context, rd raft.Ready) error {
 	// ApplySnapshot persists its HardState and suffix with the replacement WAL.
 	if raft.IsEmptySnap(rd.Snapshot) {
 		now := time.Now()
-		if err := node.wal.Append(rd.HardState, rd.Entries); err != nil {
+		if err := node.wal.AppendCommitted(rd.HardState, rd.Entries); err != nil {
 			return fmt.Errorf("appending entries to storage: %w", err)
 		}
 		node.appendEntriesHistogram.Record(ctx, time.Since(now).Seconds())
@@ -1802,6 +1807,7 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 	rd := result.rd
 	// processReady appended these entries to the WAL before returning.
 	node.readyEntriesInFlight = nil
+	node.readyPersistsCommit = false
 
 	// etcd/raft pauses replication to a peer while its Progress is in
 	// StateSnapshot. It leaves that state only on MsgSnapStatus (raised by
@@ -1910,8 +1916,8 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 			})
 		}
 	}
-	// Persist the exact log index covered by ConfState, even when the
-	// change had no effect on the voter or learner set.
+	// Publish the live configuration at the exact logged membership index.
+	// The committable suffix was persisted before RawNode's tracker changed.
 	if len(result.confChanges) > 0 {
 		last := result.confChanges[len(result.confChanges)-1].index
 		if err := node.wal.UpdateSnapshotConfStateAt(node.confState.Load(), last); err != nil {
@@ -2371,6 +2377,8 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 func (node *Node) emitReady() {
 	rd := node.rawNode.Ready()
 	node.readyEntriesInFlight = rd.Entries
+	node.readyPersistsCommit = rd.GetCommit() > node.lastReadyCommit || !raft.IsEmptySnap(rd.Snapshot)
+	node.lastReadyCommit = max(node.lastReadyCommit, rd.GetCommit(), rd.Snapshot.GetMetadata().GetIndex())
 	// A Ready carries every entry RawNode has not handed out yet.
 	node.confChangeAwaitingReady = false
 	node.readies <- rd
@@ -4028,7 +4036,7 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 
 // scanLogTail calls pass until it stops returning errForceRemoveScanIncomplete
 // or errForceRemoveLogUnsettled. Each pass runs one bounded orchestrate
-// command; a pass that finds a ConfChange not yet carried by a Ready waits
+// command; a pass that needs to wait for Ready processing waits
 // forceRemoveSettlePollInterval before the next.
 func scanLogTail(ctx context.Context, pass func() error) error {
 	for {
@@ -4046,8 +4054,7 @@ func scanLogTail(ctx context.Context, pass func() error) error {
 			return err
 		}
 
-		// A ConfChange is still waiting for its Ready. The next Ready carries
-		// it to the WAL within a processing tick.
+		// Let the orchestrator finish the Ready before retrying.
 		select {
 		case <-ctx.Done():
 			return context.Cause(ctx)
@@ -4146,8 +4153,8 @@ type forceRemoveScan struct {
 	batchEntries int
 }
 
-// errForceRemoveLogUnsettled means part of the leader's log tail is not
-// readable yet; ForceRemoveNode retries.
+// errForceRemoveLogUnsettled means the leader has not finished persisting a
+// Ready or applying its membership; ForceRemoveNode retries.
 var errForceRemoveLogUnsettled = errors.New("raft log tail not yet handed to storage")
 
 func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *forceRemoveScan) error {
@@ -4168,6 +4175,13 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 		if _, ok := status.Progress[nodeID]; !ok {
 			// Already absent, and no unapplied entry would add it.
 			return nil
+		}
+
+		// A forced removal must compose with the live tracker. A Ready
+		// advancing commit can already have saved a different configuration,
+		// or can still be writing it on the storage goroutine.
+		if node.readyPersistsCommit || node.wal.HasPendingConfState() {
+			return errForceRemoveLogUnsettled
 		}
 
 		// Look up the target peer's identity before applying the
