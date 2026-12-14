@@ -24,11 +24,14 @@ const (
 // Current lifetime of an account address. Ephemeral lifetimes close when their
 // last persisted volume is purged; metadata survives closure.
 type AccountIncarnation struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Persistence   AccountTypePersistence `protobuf:"varint,1,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`
-	InsertedAt    *Timestamp             `protobuf:"bytes,2,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
-	UpdatedAt     *Timestamp             `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	VolumeCount   uint64                 `protobuf:"varint,4,opt,name=volume_count,json=volumeCount,proto3" json:"volume_count,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Persistence AccountTypePersistence `protobuf:"varint,1,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`
+	InsertedAt  *Timestamp             `protobuf:"bytes,2,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
+	UpdatedAt   *Timestamp             `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	VolumeCount uint64                 `protobuf:"varint,4,opt,name=volume_count,json=volumeCount,proto3" json:"volume_count,omitempty"`
+	// Earliest effective date of a write in this lifetime. See
+	// domain.VisitAccountWrites for the date each write contributes.
+	FirstUsage    *Timestamp `protobuf:"bytes,5,opt,name=first_usage,json=firstUsage,proto3" json:"first_usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -91,18 +94,27 @@ func (x *AccountIncarnation) GetVolumeCount() uint64 {
 	return 0
 }
 
+func (x *AccountIncarnation) GetFirstUsage() *Timestamp {
+	if x != nil {
+		return x.FirstUsage
+	}
+	return nil
+}
+
 var File_account_incarnation_proto protoreflect.FileDescriptor
 
 const file_account_incarnation_proto_rawDesc = "" +
 	"\n" +
-	"\x19account_incarnation.proto\x12\x06common\x1a\fcommon.proto\"\xdf\x01\n" +
+	"\x19account_incarnation.proto\x12\x06common\x1a\fcommon.proto\"\x93\x02\n" +
 	"\x12AccountIncarnation\x12@\n" +
 	"\vpersistence\x18\x01 \x01(\x0e2\x1e.common.AccountTypePersistenceR\vpersistence\x122\n" +
 	"\vinserted_at\x18\x02 \x01(\v2\x11.common.TimestampR\n" +
 	"insertedAt\x120\n" +
 	"\n" +
 	"updated_at\x18\x03 \x01(\v2\x11.common.TimestampR\tupdatedAt\x12!\n" +
-	"\fvolume_count\x18\x04 \x01(\x04R\vvolumeCountB9Z7github.com/formancehq/ledger/v3/internal/proto/commonpbb\x06proto3"
+	"\fvolume_count\x18\x04 \x01(\x04R\vvolumeCount\x122\n" +
+	"\vfirst_usage\x18\x05 \x01(\v2\x11.common.TimestampR\n" +
+	"firstUsageB9Z7github.com/formancehq/ledger/v3/internal/proto/commonpbb\x06proto3"
 
 var (
 	file_account_incarnation_proto_rawDescOnce sync.Once
@@ -126,11 +138,12 @@ var file_account_incarnation_proto_depIdxs = []int32{
 	1, // 0: common.AccountIncarnation.persistence:type_name -> common.AccountTypePersistence
 	2, // 1: common.AccountIncarnation.inserted_at:type_name -> common.Timestamp
 	2, // 2: common.AccountIncarnation.updated_at:type_name -> common.Timestamp
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	2, // 3: common.AccountIncarnation.first_usage:type_name -> common.Timestamp
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_account_incarnation_proto_init() }

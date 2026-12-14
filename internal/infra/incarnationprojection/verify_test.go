@@ -23,8 +23,12 @@ func TestMetadataOnlyNumscriptLogTouchesAccountsWithWrites(t *testing.T) {
 		},
 	}}}
 	touched := make(map[domain.AccountKey]struct{})
-	require.NoError(t, (&folder{}).processLog(log, touched, make(map[string]struct{})))
+	firstUsages := make(map[domain.AccountKey]*commonpb.Timestamp)
+	require.NoError(t, (&folder{}).processLog(log, &commonpb.Timestamp{Data: 7}, touched, firstUsages, make(map[string]struct{})))
 	require.Equal(t, map[domain.AccountKey]struct{}{
 		{LedgerName: "ledger", Account: "users:alice"}: {},
 	}, touched)
+	require.Equal(t, map[domain.AccountKey]*commonpb.Timestamp{
+		{LedgerName: "ledger", Account: "users:alice"}: {Data: 7},
+	}, firstUsages)
 }

@@ -5,12 +5,34 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/antithesishq/antithesis-sdk-go/assert"
+
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+// absorbFirstUsages records the earliest effective date of each account write
+// in an applied ledger log.
+func (b *WriteSet) absorbFirstUsages(apply *commonpb.ApplyLedgerLog) {
+	ledger := apply.GetLedgerName()
+	domain.VisitAccountWrites(apply.GetLog().GetData(), b.Date, func(account string, at *commonpb.Timestamp) {
+		if at == nil {
+			assert.Unreachable("account write has an effective date", map[string]any{"ledger": ledger, "account": account})
+
+			return
+		}
+		if b.firstUsages == nil {
+			b.firstUsages = make(map[domain.AccountKey]*commonpb.Timestamp)
+		}
+		key := domain.AccountKey{LedgerName: ledger, Account: account}
+		if current := b.firstUsages[key]; current == nil || at.GetData() < current.GetData() {
+			b.firstUsages[key] = at
+		}
+	})
+}
 
 // ensureAccountIncarnations observes the final account write set for this
 // proposal. It opens an incarnation for each touched normal or ephemeral
@@ -70,11 +92,19 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope) domain.Desc
 		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
 			return domain.StoreFailure("checking account incarnation coverage", err)
 		}
+		firstUsage := b.firstUsages[key]
+		if firstUsage == nil {
+			firstUsage = date
+		}
 		if incarnation, err := b.Derived.AccountIncarnations.Get(key); err == nil {
-			if incarnation.GetUpdatedAt().GetData() != date.GetData() || incarnation.GetPersistence() != persistence {
+			lowersFirstUsage := incarnation.GetFirstUsage() == nil || firstUsage.GetData() < incarnation.GetFirstUsage().GetData()
+			if incarnation.GetUpdatedAt().GetData() != date.GetData() || incarnation.GetPersistence() != persistence || lowersFirstUsage {
 				updated := incarnation.CloneVT()
 				updated.UpdatedAt = date.CloneVT()
 				updated.Persistence = persistence
+				if lowersFirstUsage {
+					updated.FirstUsage = firstUsage.CloneVT()
+				}
 				b.Derived.AccountIncarnations.Put(key, updated)
 			}
 
@@ -89,6 +119,7 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope) domain.Desc
 			Persistence: persistence,
 			InsertedAt:  date.CloneVT(),
 			UpdatedAt:   date.CloneVT(),
+			FirstUsage:  firstUsage.CloneVT(),
 		})
 	}
 

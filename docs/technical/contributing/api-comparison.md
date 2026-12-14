@@ -451,7 +451,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Get account volumes | ✅ | ✅ | Returns input/output/balance per asset |
 | Analyze accounts | ✅ | ❌ | Suggest Chart of Accounts from address patterns |
 | Aggregate volumes | ✅ | ✅ | Per-asset aggregated volumes for filtered accounts (direct RPC, no prepared query needed). Exact totals, including above 2^256 (`BigUint` on gRPC since `v3.0.0-rc.5`) |
-| Account date fields (`firstUsage`/`insertionDate`/`updatedAt`) | ⚠️ | ✅ | `insertionDate` and `updatedAt` are returned for normal and live ephemeral accounts with an incarnation. `firstUsage`, date filters, and date ordering remain absent ([details](#6--account-date-fields-first_usage-insertion_date-updated_at)) |
+| Account date fields (`firstUsage`/`insertionDate`/`updatedAt`) | ⚠️ | ✅ | All three are returned for normal and live ephemeral accounts with an incarnation. Date filters and date ordering remain absent ([details](#6--account-date-fields-first_usage-insertion_date-updated_at)) |
 | **Logs** |
 | List logs | ✅ | ✅ | HTTP `GET /v3/{ledgerName}/logs` accepts text or structured JSON `id` filters (exact/range); the gRPC stream accepts the equivalent `QueryFilter` protobuf. `ledger == "foo"` selects one ledger when its opt-in index is ready. |
 | **Import/Export** |
@@ -1203,18 +1203,24 @@ clients perform that encoding themselves; the server decodes exactly once.
 cohort queries ("accounts created this month"), dormancy sweeps, and
 date-ordered account pagination.
 
-**Current status:** the account incarnation prototype supplies two response
+**Current status:** the account incarnation supplies all three response
 fields. The original decision to omit date filtering and ordering is tracked
 in [ledger#2025](https://github.com/formancehq/ledger/issues/2025).
 
-- **Partial response.** The existing `Account.insertion_date` and `updated_at`
-  proto fields are hydrated from the account incarnation on get and list reads.
-  Normal and live ephemeral accounts expose them when an incarnation is stored.
-  Purging an ephemeral account's last retained volume closes its incarnation
-  and removes its dates; reopening it starts new dates. Accounts without a
-  stored incarnation, including transient accounts, omit the fields.
-  `first_usage` is still unset. The dates describe accepted account writes in
-  this ledger, not the original ledger's account-row dates.
+- **Response fields.** The existing `Account.first_usage`, `insertion_date`
+  and `updated_at` proto fields are hydrated from the account incarnation on
+  get and list reads. Normal and live ephemeral accounts expose them when an
+  incarnation is stored. Purging an ephemeral account's last retained volume
+  closes its incarnation and removes its dates; reopening it starts new dates.
+  Accounts without a stored incarnation, including transient accounts, omit
+  the fields. `insertion_date` and `updated_at` describe accepted account
+  writes in this ledger, not the original ledger's account-row dates.
+- **`first_usage`** is the earliest effective date of any account write in the
+  incarnation. A created or reverted transaction's writes, postings and
+  account metadata, take effect at that transaction's timestamp. Every other
+  account write takes effect at its apply date. A later write with an earlier
+  effective date lowers the value, as in the original ledger. A client-supplied
+  future timestamp therefore yields a `first_usage` after `insertion_date`.
 - **Not filterable.** The generated per-target validity table sets
   `ConditionKindBuiltinUint: false` for `QUERY_TARGET_ACCOUNTS`
   (`internal/proto/commonpb/common_queryfilter_validity.pb.go`), so no
@@ -1225,23 +1231,11 @@ in [ledger#2025](https://github.com/formancehq/ledger/issues/2025).
   `parseMetadataKey` and 400s as `$match: unsupported field "first_usage"`.
 - **Not paginatable.** Account cursor pagination is by address.
 
-**Why `first_usage` and date queries remain absent:** the original ledger maintains
-`first_usage` with a read-modify-write upsert — its `UpsertAccounts` statement
-reads the stored row and lowers the value whenever the incoming write carries an
-earlier one (`internal/storage/ledger/accounts.go:170` on `release/v2.4`; the
-statement and its aliases are v2 Postgres and have no counterpart in this
-codebase). v3's admission
-path deliberately stopped injecting prior values into the preload — the same
-change that disabled `MetadataCount`
-(`internal/application/ctrl/controller_default.go:552-555`). A first-touch
-stamp would not strictly need that upsert (the FSM already distinguishes new
-from pre-existing cells via `isNewVolumeUpdate`, off the preloaded prior value),
-but it is still not a flag flip: accounts are addressed only as `VolumeKey` or
-`MetadataKey`, both *embedding* `AccountKey` rather than being keyed by it, so
-an account-level date needs a distinct attribute key. The incarnation attribute
-provides that key for response dates. The audit-based store checker verifies
-the incarnation projection; an index would still be needed for date filtering
-or ordering. RC.7 requires a fresh schema-4 cluster. See the
+**Why date queries remain absent:** the incarnation attribute is keyed by
+account, which gives the FSM a covered row to read and lower `first_usage`
+on, and the audit-based store checker verifies the whole projection. Date
+filtering or ordering would still need an index over these dates. RC.7
+requires a fresh schema-4 cluster. See the
 [storage break procedure](../../ops/upgrades.md#signing-schema-4-boundary-next-rc).
 Typed `datetime` account metadata covers the *filtering* use cases on machinery
 that already exists. Date *ordering* is not replaced — see the read side below.
@@ -1354,9 +1348,11 @@ v3 writes instead:
   every accepted account write, is a different semantic: it moves where v2
   would have stood still.
 
-**Nothing in the mirror path carries `first_usage` across.** Copying the v2
-value into the typed `datetime` metadata key at cut-over is the only lossless
-option. Reconstruction after the fact is possible because history is permanent,
+**The mirror path does not copy the stored v2 `first_usage`.** On a mirrored
+ledger, the incarnation's `first_usage` follows mirrored transactions, which
+keep their v2 timestamps. A mirrored metadata-only write takes the mirror's
+apply time, not v2's `transaction_date()`. Copying the v2 value into the typed
+`datetime` metadata key at cut-over is the only lossless option. Reconstruction after the fact is possible because history is permanent,
 but it has to reproduce what v2 actually does, and v2 writes the field in two
 distinct ways (`release/v2.4`):
 

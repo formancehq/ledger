@@ -13,4 +13,7 @@ message AccountIncarnation {
   Timestamp inserted_at = 2;
   Timestamp updated_at = 3;
   uint64 volume_count = 4;
+  // Earliest effective date of a write in this lifetime. See
+  // domain.VisitAccountWrites for the date each write contributes.
+  Timestamp first_usage = 5;
 }
