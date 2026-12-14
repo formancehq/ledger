@@ -281,8 +281,8 @@ var _ = Describe("Remove node", func() {
 
 			// Force-remove both stopped followers. The deadline turns a hang into
 			// a failure here instead of consuming the suite timeout. No
-			// membership change is pending at this point; preemption and late
-			// commits are covered by the force-removal tests in internal/infra/node.
+			// membership change is pending at this point. Concurrent membership
+			// waits and late commits are covered by the force-removal tests in internal/infra/node.
 			for _, fid := range followerIDs {
 				removeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				_, err := servers[lid-1].ClusterClient.RemoveNode(removeCtx, &clusterpb.RemoveNodeRequest{

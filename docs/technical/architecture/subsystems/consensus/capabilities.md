@@ -72,9 +72,9 @@ Restart and snapshot self-address refreshes cannot add support IDs: they retain
 only the intersection of the persisted same-incarnation evidence and the local
 binary's supported IDs. The activation worker first commits any missing leader
 self evidence through RefreshMembership, including in a single-member cluster.
-A background self refresh has a bounded attempt. If quorum is unavailable,
-it releases the membership change lock so an operator can force-remove the
-unreachable voters; the worker retries on its next reconciliation tick.
+A background self refresh has a bounded caller deadline. Force removal can
+proceed while a submitted refresh waits for quorum. The worker retries on a
+later reconciliation tick if it still needs to advertise evidence.
 A failed or merely proposed refresh cannot make an activation ready. Address
 refresh still writes routing before publishing its cache; a failed write leaves
 the old cache unchanged. Snapshot refresh intersects the newly installed rows,
@@ -102,14 +102,11 @@ before activation commits.
 
 The membership coordinator fences membership changes through apply, and the
 serialized Node.Propose gate rechecks member evidence before index allocation.
-Emergency `ForceRemoveNode` may preempt a consensus-based membership change
-holding the coordinator. It may also preempt a capability activation while the
-activation waits for its membership barrier, before it is proposed. Once the
-activation is proposed, it is no longer preemptible, so the force path waits
-for a submitted activation to apply. Preemption is
-leader-local locking behavior and changes no Raft entry, persisted format, or
-apply path, so it needs no capability ID. See
-[force removal preemption](raft-consensus.md#force-removal-preempts-consensus-based-membership-changes).
+Emergency `ForceRemoveNode` can pass a consensus-based membership change
+waiting for commit or apply. It can preempt a capability activation while the
+activation waits for its membership barrier. After the activation submits,
+the force path waits for the activation to apply or for the proposal to fail.
+See [force removal during membership changes](raft-consensus.md#force-removal-during-consensus-based-membership-changes).
 The same gate pauses all audited order batches whenever all current members
 support a locally implemented but inactive capability. The capability remains
 inactive in the committed view until activation applies, and membership is

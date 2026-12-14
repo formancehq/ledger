@@ -22,6 +22,7 @@ import (
 func requireCompletePromotion(t *testing.T, n *Node) (*raftpb.Entry, *raftpb.ConfChangeV2) {
 	t.Helper()
 	ready := n.rawNode.Ready()
+	n.observeConfChangeSubmission(ready.Entries)
 	var promotions []*raftpb.Entry
 	for _, entry := range ready.Entries {
 		if entry.GetType() == raftpb.EntryConfChangeV2 {
@@ -225,6 +226,7 @@ func TestPromoteLearner_CommitsLeaderCachedAddresses(t *testing.T) {
 	require.True(t, n.rawNode.Status().Progress[2].IsLearner)
 	require.NoError(t, n.checkAndPromoteLearners())
 	ready := n.rawNode.Ready()
+	n.observeConfChangeSubmission(ready.Entries)
 	var entries []*raftpb.Entry
 	for _, e := range ready.Entries {
 		if e.GetType() == raftpb.EntryConfChangeV2 {
