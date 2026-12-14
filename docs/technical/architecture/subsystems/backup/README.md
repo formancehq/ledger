@@ -34,12 +34,15 @@ jobs restored from older binaries and legacy incremental jobs. It rejects a
 matching destination with `ErrBackupInProgress` before any object-store access.
 The short mutex protects only the check and local reservation; it is not held
 while waiting for Raft, uploading, publishing or pruning. Unrelated destinations
-remain independent. A rejected or failed attempt releases its own local
-reservation. A cancelled caller does not cancel the wait for Start's FSM result:
-the leader keeps the local reservation until that result is known, then uses
-the leader-scoped context to stop waiting if leadership is lost. If Start
-committed but a terminal proposal did not, the durable
-RUNNING job still blocks retries until cleanup commits Fail.
+remain independent. The synchronous backup RPC returns on caller cancellation.
+An already submitted Start is tracked for up to 30 seconds or until leadership
+is lost. If Start is rejected, the leader releases the local reservation. If
+Start applies after caller cancellation, the synchronous attempt records a
+failure before uploading. If the Start wait times out, the outcome can still
+be unknown. The reservation stays in place until the leadership generation
+ends. A newly ready leader scans inherited jobs before accepting a new Start.
+If Start committed but a terminal proposal did not, the durable RUNNING job
+still blocks retries until cleanup commits Fail.
 The destination mutex is separate from the leadership-context mutex, so the
 synchronous leadership-loss callback can cancel uploads during a scan. The FSM
 registry lock is held only while copying immutable active destination pointers;

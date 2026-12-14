@@ -49,7 +49,12 @@ import (
 // background context covers both gaps with a single budget.
 const TerminalProposeTimeout = 30 * time.Second
 
-type backupStartFailure struct{ cause error }
+const backupStartTimeout = 30 * time.Second
+
+type backupStartFailure struct {
+	cause    error
+	timedOut bool
+}
 
 func (e *backupStartFailure) Error() string { return fmt.Sprintf("propose backup start: %v", e.cause) }
 func (e *backupStartFailure) Unwrap() error { return e.cause }
@@ -436,7 +441,22 @@ func (o *Orchestrator) waitForLeaderReady(ctx context.Context, generation contex
 // credentials carries the provider authentication for the selected executor
 // without making it part of the destination identity.
 func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
-	return o.runFull(ctx, dst, storage, credentials, nil)
+	type outcome struct {
+		result *backup.Result
+		err    error
+	}
+	done := make(chan outcome, 1)
+	dst, credentials = dst.CloneVT(), credentials.CloneVT()
+	go func() {
+		result, err := o.runFull(ctx, dst, storage, credentials, nil)
+		done <- outcome{result, err}
+	}()
+	select {
+	case completed := <-done:
+		return completed.result, completed.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 type startOutcome struct {
@@ -467,7 +487,7 @@ func (o *Orchestrator) StartFull(ctx context.Context, dst *raftcmdpb.BackupDesti
 	}
 }
 
-func (o *Orchestrator) runFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
+func (o *Orchestrator) runFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (_ *backup.Result, attemptErr error) {
 	o.mu.Lock()
 	generation := o.leaderCtx
 	o.mu.Unlock()
@@ -478,7 +498,18 @@ func (o *Orchestrator) runFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	if admissionErr != nil {
 		return nil, fmt.Errorf("admit backup destination: %w", admissionErr)
 	}
-	defer o.releaseDestination(destinationKey)
+	defer func() {
+		var startFailure *backupStartFailure
+		if errors.As(attemptErr, &startFailure) && startFailure.timedOut {
+			// A timeout cannot rule out late apply. Keep the reservation until
+			// the next leader generation, whose readiness check catches up
+			// before scanning the active jobs.
+			context.AfterFunc(generation, func() { o.releaseDestination(destinationKey) })
+
+			return
+		}
+		o.releaseDestination(destinationKey)
+	}()
 
 	var previous *backup.Manifest
 	var version string
@@ -591,6 +622,9 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, generation cont
 			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().RemoteExecution = true
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if onStarted != nil {
 		// Once admission has selected a destination and registered liveness,
 		// the durable Start must not depend on the caller still holding its RPC.
@@ -599,8 +633,12 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, generation cont
 		cancelRun()
 		runCtx, cancelRun, generation = o.runContextForGeneration(context.Background(), generation)
 	}
-	if err := o.proposeAndWait(generation, start); err != nil {
-		return nil, &backupStartFailure{cause: err}
+	startCtx, cancelStart := context.WithTimeout(generation, backupStartTimeout)
+	err := o.proposeAndWait(startCtx, start)
+	timedOut := errors.Is(startCtx.Err(), context.DeadlineExceeded)
+	cancelStart()
+	if err != nil {
+		return nil, &backupStartFailure{cause: err, timedOut: timedOut}
 	}
 	if onStarted != nil {
 		job := o.jobs.ActiveByDestination(dst)
@@ -623,6 +661,8 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, generation cont
 	var publishedVersion string
 	var publicationPending bool
 	switch {
+	case runCtx.Err() != nil:
+		runErr = runCtx.Err()
 	case executor != o.nodeID:
 		job := o.jobs.ActiveByDestination(dst)
 		if job == nil || job.GetJobId() != jobID || job.GetExecutorNodeId() != executor {

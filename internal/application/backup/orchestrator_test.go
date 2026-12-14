@@ -116,10 +116,17 @@ func newOrchestrator(prop Proposer, store *dal.Store) *Orchestrator {
 
 func TestRunFull_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellation(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		testRunFullCancellation(t)
+	})
+}
+
+func testRunFullCancellation(t *testing.T) {
+	t.Helper()
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	proposer := NewMockProposer(gomock.NewController(t))
-	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
+	firstStart := proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, cmd *raftcmdpb.Proposal) error {
 			require.Equal(t, []uint32{uint32(capabilities.BackupDestinationAlias)}, cmd.GetRequiredCapabilities())
 			close(entered)
@@ -129,6 +136,7 @@ func TestRunFull_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellatio
 			return state.ErrBackupInProgress
 		},
 	)
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).After(firstStart.Call).Return(state.ErrBackupJobIDCollision)
 	o := newOrchestrator(proposer, nil)
 	first := testDestination()
 	first.GetS3().Endpoint = "http://localhost:9000"
@@ -144,17 +152,106 @@ func TestRunFull_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellatio
 	}()
 	<-entered
 	cancel()
+	synctest.Wait()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	default:
+		t.Error("RunFull must return before the pending Start is resolved")
+	}
 	alias := first.CloneVT()
 	alias.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
 	_, err := o.RunFull(t.Context(), alias, storage, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
-	select {
-	case err := <-done:
-		t.Fatalf("first Start returned before its outcome was known: %v", err)
-	default:
-	}
 	close(release)
-	require.ErrorIs(t, <-done, state.ErrBackupInProgress)
+	synctest.Wait()
+	_, err = o.RunFull(t.Context(), alias, storage, nil)
+	require.ErrorIs(t, err, state.ErrBackupJobIDCollision, "a known rejection releases the local reservation")
+}
+
+func TestRunFull_RetainsUncertainStartReservationUntilNewLeaderGeneration(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		proposer := NewMockProposer(gomock.NewController(t))
+		firstStart := proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, _ *raftcmdpb.Proposal) error {
+				<-ctx.Done()
+
+				return ctx.Err()
+			},
+		)
+		proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).After(firstStart.Call).Return(state.ErrBackupJobIDCollision)
+		o := newOrchestrator(proposer, nil)
+		first := testDestination()
+		first.GetS3().Endpoint = "http://localhost:9000"
+		alias := first.CloneVT()
+		alias.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
+		ctrl := gomock.NewController(t)
+		storage := &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
+		storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).Return(nil, "", backup.ErrFileNotFound).Times(2)
+
+		_, err := o.RunFull(t.Context(), first, storage, nil)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		_, err = o.RunFull(t.Context(), alias, storage, nil)
+		require.ErrorIs(t, err, state.ErrBackupInProgress, "an ambiguous timeout must not free the destination")
+
+		o.OnLeadershipChange(false)
+		o.OnLeadershipChange(true)
+		synctest.Wait()
+		_, err = o.RunFull(t.Context(), alias, storage, nil)
+		require.ErrorIs(t, err, state.ErrBackupJobIDCollision, "new leader admission rescans after readiness")
+	})
+}
+
+func TestRunFull_FailsStartAppliedAfterCallerCancellationWithoutUploading(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		proposer := NewMockProposer(gomock.NewController(t))
+		o := newOrchestrator(proposer, nil)
+		dst := testDestination()
+		ctrl := gomock.NewController(t)
+		storage := &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
+		storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).Return(nil, "", backup.ErrFileNotFound).Times(1)
+		entered, applied := make(chan struct{}), make(chan struct{})
+		var jobID uint64
+		firstStart := proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, cmd *raftcmdpb.Proposal) error {
+				jobID = extractFullOrder(cmd).GetStart().GetJobId()
+				close(entered)
+				<-applied
+
+				return nil
+			},
+		)
+		proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).After(firstStart.Call).DoAndReturn(
+			func(ctx context.Context, cmd *raftcmdpb.Proposal) error {
+				fail := extractFullOrder(cmd).GetFail()
+				require.Equal(t, jobID, fail.GetJobId())
+				require.Equal(t, context.Canceled.Error(), fail.GetMessage())
+				require.NoError(t, ctx.Err())
+
+				return nil
+			},
+		)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, err := o.RunFull(ctx, dst, storage, nil)
+			done <- err
+		}()
+		<-entered
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, context.Canceled)
+		default:
+			t.Error("RunFull must return before apply")
+		}
+		close(applied)
+		synctest.Wait()
+		require.Empty(t, o.destinations)
+	})
 }
 
 func TestRunFull_DoesNotReuseReadinessAcrossLeadershipGeneration(t *testing.T) {
