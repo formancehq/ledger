@@ -694,10 +694,12 @@ the normal pipelined path.
 The sentinel's expected-volume reduction follows the durable batch's lifecycle
 order: a successful `WriteSet` deletion cascade invalidates that ledger's
 updates from earlier results and the same result (the cascade is staged after
-projection writes). Ephemeral purges invalidate individual keys; surviving
-keys retain their latest expected values. `ApplyResult` owns a copy of the
-deleted ledger names because the next proposal reuses the `WriteSet` backing
-array. Rejected proposals supply no successful deletion cascade.
+projection writes). Account closure invalidates every earlier or same-result
+cell for that account; later re-funding is checked under its new lifetime.
+Ephemeral cell purges invalidate individual keys; surviving keys retain their
+latest expected values. `ApplyResult` owns a copy of the deleted ledger names and closed account keys because the next proposal reuses
+the `WriteSet` backing arrays. Rejected proposals supply no successful deletion
+cascade.
 The post-commit aggregate scan also requires a successfully deleted ledger to
 have no volume rows. This catches a partial cascade whose remaining volumes
 are balanced, including when deletion is the only order in a batch. A residual

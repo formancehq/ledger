@@ -989,9 +989,10 @@ func (s *CacheSnapshotter) hasPersistedBloomBlocks(store dal.RecoveryReader) (bo
 	return present, nil
 }
 
-// replayBloomFromCache iterates all entries in cache gen0 and gen1 and adds
-// their canonical keys to the bloom filters. This fills the gap between the
-// last rotation flush (when bloom blocks were persisted) and the current state.
+// replayBloomFromCache adds canonical-keyed cache slots from gen0 and gen1
+// to the Bloom filters, filling gaps since the last rotation flush. Volume
+// and account-metadata slots use birth-scoped IDs and are excluded: their
+// canonical blocks are persisted with each successful proposal.
 // Adding duplicates is harmless for a bloom filter.
 //
 // The filter snapshot is captured once so that all attribute types are resolved
@@ -1005,6 +1006,12 @@ func (s *CacheSnapshotter) replayBloomFromCache(ctx context.Context) error {
 	snap := s.bloomFilters.Snapshot()
 
 	for _, slot := range s.slots {
+		if slot.CacheType() == dal.SubAttrVolume || slot.CacheType() == dal.SubAttrMetadata {
+			// These keys include the incarnation birth, whereas Bloom uses
+			// canonical address-based hashes. Their complete canonical Bloom
+			// blocks commit with each successful proposal, before the seal advances.
+			continue
+		}
 		f := snap.FilterForAttrType(slot.CacheType())
 		if f == nil {
 			continue

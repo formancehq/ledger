@@ -163,8 +163,15 @@ That account-first range lets a terminal account purge enumerate its held
 cells at the preceding native sequence without scanning other accounts. The
 lookup combines committed events with the current uncommitted fold batch so
 funding and purge in one batch resolve identically to separate batches.
-The work is proportional to that account's event history and live cell count;
-each posting-derived event writes two event keys. Neither lookup nor mirror
+The committed lookup visits each retained cell once and uses at most two
+seeks per cell to resolve the pin and skip the remaining history. Its iterator
+operation count is independent of the number of retained touches; Pebble seek
+cost still depends on the table layout. The uncommitted overlay groups events
+by cell and binary-searches each cell's ordered history, so a lookup costs one
+logarithmic search per distinct buffered cell instead of scanning every
+preceding event. Buffer writes insert older backfill events into that ordered
+history; ordinary live events append. Each posting-derived event writes two
+event keys. Neither lookup nor mirror
 write touches the FSM hot path. Both zones use the same lease-bounded GC.
 RC.7 creates both zones within its fresh-storage epoch. The writer
 deduplicates identical events within a batch and never probes committed

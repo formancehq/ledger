@@ -3037,9 +3037,10 @@ paths:
       description: |
         Adds a new account type to a ledger's chart of accounts. Account types define
         address patterns for account validation. Requires `ledger:WriteMetadata` scope.
-        Adding an EPHEMERAL type closes matching NORMAL accounts with zero persisted
-        balance in the same atomic proposal. The request returns 400 if its plan
-        exceeds the configured entry limit.
+        This type-only change preserves existing accounts and their current state.
+        Later account writes use the final chart of their successful proposal;
+        when the final chart classifies an existing NORMAL account as EPHEMERAL,
+        it closes if no live volume cells remain, including on metadata-only writes.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:
@@ -3215,9 +3216,10 @@ paths:
       summary: Remove an account type
       description: |
         Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
-        Zero-balance accounts that become EPHEMERAL close in the same atomic proposal.
-        The request may be rejected for retry if the candidate scan becomes stale,
-        or rejected with 400 if its plan exceeds the configured limit.
+        This type-only change preserves existing accounts and their current state.
+        Later account writes use the final chart of their successful proposal;
+        accounts that then become EPHEMERAL close if no live volume cells remain,
+        including on metadata-only writes.
       operationId: v3RemoveAccountType
       x-speakeasy-name-override: RemoveAccountType
       tags:

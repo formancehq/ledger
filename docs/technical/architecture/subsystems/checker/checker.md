@@ -436,6 +436,20 @@ Single-pass forward iteration over the audit chain and the per-ledger log rows. 
 
 Cost is dominated by Pebble I/O over the audit and ledger-log ranges; expect it to scale linearly with the number of audit entries plus the number of replayed log payloads.
 
+The incarnation fold updates persisted and live cell counts from each touched
+cell's first state and final state within a proposal. It does not scan all
+retained cells when an account receives a posting or metadata write. Cell work
+is proportional to the proposal's distinct touched cells, including repeated
+postings to one cell; metadata-only writes preserve counts without volume
+reads. Account closure discards the scratch account range before any later
+re-funding starts a new lifetime. The separate log-replay fold maintains a
+scratch live-cell membership range, refreshed once per proposal from distinct
+touched volume keys after per-cell purges. It tests that range's first key for
+account closure rather than scanning retained zero cells. Account and ledger
+range deletion remove membership alongside current volumes; later writes rebuild
+it from the new scratch state. No stored incarnation or purge signal seeds
+this independent oracle.
+
 ## Adding a new projection
 
 The contract every new persisted projection must satisfy:

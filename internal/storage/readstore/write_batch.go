@@ -18,7 +18,7 @@ type WriteBatch struct {
 	// wrote. The indexbuilder snapshots it immediately before Flush and advances
 	// its in-memory GC write epochs only after the commit succeeds.
 	eventZones          EventZoneMask
-	assetCellEvents     map[string]map[string][]accountAssetBatchEvent
+	assetCellEvents     map[string]map[string]map[AccountAssetCell][]accountAssetBatchEvent
 	deletedAssetLedgers map[string]bool
 
 	// rmapOverlay is a read-your-writes view of the reverse-map mutations made in
@@ -101,7 +101,7 @@ func (wb *WriteBatch) Init(batch *dal.WriteSession) {
 	wb.rmapDeletedRanges = nil
 	wb.eventSeq = 0
 	wb.eventZones = 0
-	wb.assetCellEvents = make(map[string]map[string][]accountAssetBatchEvent)
+	wb.assetCellEvents = make(map[string]map[string]map[AccountAssetCell][]accountAssetBatchEvent)
 	wb.deletedAssetLedgers = make(map[string]bool)
 }
 

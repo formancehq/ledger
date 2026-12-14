@@ -194,7 +194,7 @@ type folder struct {
 	volumes  *volumeTracker
 }
 
-func (f *folder) applyPostings(ledger string, data *commonpb.LedgerLogPayload, touched, volumeTouched map[domain.AccountKey]struct{}, before map[domain.VolumeKey]bool) error {
+func (f *folder) applyPostings(ledger string, data *commonpb.LedgerLogPayload, touched, volumeTouched map[domain.AccountKey]struct{}, before map[domain.VolumeKey]volumePresence) error {
 	if data == nil {
 		return nil
 	}
@@ -220,7 +220,7 @@ func (f *folder) applyPostings(ledger string, data *commonpb.LedgerLogPayload, t
 				return err
 			}
 			if _, ok := before[key]; !ok {
-				before[key] = value != nil
+				before[key] = presenceOf(value)
 			}
 			if value == nil {
 				value = &volumeTotals{input: new(big.Int), output: new(big.Int)}
@@ -254,10 +254,9 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		return errors.New("audit item count mismatch")
 	}
 	touched := make(map[domain.AccountKey]struct{})
-	volumeDeltas := make(map[domain.AccountKey]int64)
 	volumeTouched := make(map[domain.AccountKey]struct{})
 	metadataWritten := make(map[domain.AccountKey]map[string]struct{})
-	before := make(map[domain.VolumeKey]bool)
+	before := make(map[domain.VolumeKey]volumePresence)
 	deletedHere := make(map[string]struct{})
 	lastByLedger := make(map[string]uint64)
 	storedPurge := make(map[uint64][]string)
@@ -283,32 +282,9 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 			}
 		}
 	}
-	for key := range before {
-		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
-			persistence = matched.GetPersistence()
-		}
-		value, err := f.volumes.get(key)
-		if err != nil {
-			return err
-		}
-		if value != nil && ((value.input.Cmp(value.output) == 0 && persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL) || (persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !before[key])) {
-			if err := f.volumes.delete(key); err != nil {
-				return err
-			}
-		}
-		afterValue, err := f.volumes.get(key)
-		if err != nil {
-			return err
-		}
-		after := afterValue != nil
-		if before[key] != after {
-			if after {
-				volumeDeltas[key.AccountKey]++
-			} else {
-				volumeDeltas[key.AccountKey]--
-			}
-		}
+	volumeDeltas, liveDeltas, err := f.finalizeVolumes(before)
+	if err != nil {
+		return err
 	}
 	expectedPurge := make(map[string][]string)
 	for key := range touched {
@@ -325,14 +301,14 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
 			hasMetadata := len(metadataWritten[key]) > 0
-			if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), success.GetMinLogSequence(), persistence, volumeDeltas[key], false, hasMetadata); err != nil {
+			if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], false, hasMetadata); err != nil {
 				return err
 			}
 
 			continue
 		}
 		_, volumeWrite := volumeTouched[key]
-		if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), success.GetMinLogSequence(), persistence, volumeDeltas[key], volumeWrite); err != nil {
+		if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], volumeWrite); err != nil {
 			return err
 		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
@@ -362,6 +338,58 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 	}
 
 	return nil
+}
+
+// volumePresence captures the first state of a cell in a proposal. Keeping
+// presence and liveness separate preserves NORMAL zero-balance cells.
+type volumePresence struct {
+	present bool
+	live    bool
+}
+
+func presenceOf(value *volumeTotals) volumePresence {
+	return volumePresence{present: value != nil, live: value != nil && value.input.Cmp(value.output) != 0}
+}
+
+// finalizeVolumes applies the final proposal chart and derives count changes
+// only from touched cells. No account-wide scan is needed for either postings
+// or metadata-only writes, even when an account retains many colors.
+func (f *folder) finalizeVolumes(before map[domain.VolumeKey]volumePresence) (map[domain.AccountKey]int64, map[domain.AccountKey]int64, error) {
+	volumeDeltas := make(map[domain.AccountKey]int64)
+	liveDeltas := make(map[domain.AccountKey]int64)
+	for key, initial := range before {
+		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
+			persistence = matched.GetPersistence()
+		}
+		value, err := f.volumes.get(key)
+		if err != nil {
+			return nil, nil, err
+		}
+		if value != nil && ((value.input.Cmp(value.output) == 0 && persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL) || (persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !initial.present)) {
+			if err := f.volumes.delete(key); err != nil {
+				return nil, nil, err
+			}
+			value = nil
+		}
+		after := presenceOf(value)
+		if initial.present != after.present {
+			if after.present {
+				volumeDeltas[key.AccountKey]++
+			} else {
+				volumeDeltas[key.AccountKey]--
+			}
+		}
+		if initial.live != after.live {
+			if after.live {
+				liveDeltas[key.AccountKey]++
+			} else {
+				liveDeltas[key.AccountKey]--
+			}
+		}
+	}
+
+	return volumeDeltas, liveDeltas, nil
 }
 
 type proposalAccountWrites struct {
@@ -470,11 +498,11 @@ func (f *folder) processLog(log *commonpb.Log, writes proposalAccountWrites) err
 	return nil
 }
 
-func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta int64, volumeWrite bool) error {
-	return f.touchWithVolumeDeltaMode(key, date, birthSequence, persistence, delta, volumeWrite, true)
+func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64, volumeWrite bool) error {
+	return f.touchWithVolumeDeltaMode(key, date, birthSequence, persistence, delta, liveDelta, volumeWrite, true)
 }
 
-func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta int64, volumeWrite, createIfMissing bool) error {
+func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64, volumeWrite, createIfMissing bool) error {
 	if date == nil {
 		return errors.New("accepted audit entry has no timestamp")
 	}
@@ -514,12 +542,15 @@ func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date *commonpb.
 	} else {
 		row.VolumeCount += uint64(delta)
 	}
-	live, err := f.volumes.liveCount(key)
-	if err != nil {
-		return err
+	if liveDelta < 0 && uint64(-liveDelta) > row.GetLiveVolumeCount() {
+		return errors.New("historical account incarnation live volume count underflow")
 	}
-	row.LiveVolumeCount = live
-	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && live == 0 {
+	if liveDelta < 0 {
+		row.LiveVolumeCount -= uint64(-liveDelta)
+	} else {
+		row.LiveVolumeCount += uint64(liveDelta)
+	}
+	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && row.GetLiveVolumeCount() == 0 {
 		if err := f.volumes.deleteAccount(key); err != nil {
 			return err
 		}

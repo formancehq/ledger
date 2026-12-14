@@ -3,6 +3,7 @@ package readstore
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -35,10 +36,31 @@ func decodeAssetCell(group []byte) (AccountAssetCell, error) {
 func (wb *WriteBatch) recordAssetCellEvent(ledger, account, asset string, precision uint8, color string, seq uint64, op byte) {
 	accounts := wb.assetCellEvents[ledger]
 	if accounts == nil {
-		accounts = make(map[string][]accountAssetBatchEvent)
+		accounts = make(map[string]map[AccountAssetCell][]accountAssetBatchEvent)
 		wb.assetCellEvents[ledger] = accounts
 	}
-	accounts[account] = append(accounts[account], accountAssetBatchEvent{AccountAssetCell{asset, precision, color}, seq, op})
+	cells := accounts[account]
+	if cells == nil {
+		cells = make(map[AccountAssetCell][]accountAssetBatchEvent)
+		accounts[account] = cells
+	}
+	cell := AccountAssetCell{asset, precision, color}
+	event := accountAssetBatchEvent{cell, seq, op}
+	events := cells[cell]
+	// Live folding appends in sequence order. A historical backfill may write
+	// older sequences afterwards, so keep each cell ordered for pinned lookup.
+	if len(events) == 0 || events[len(events)-1].seq < seq || events[len(events)-1].seq == seq && events[len(events)-1].op < op {
+		cells[cell] = append(events, event)
+
+		return
+	}
+	position := sort.Search(len(events), func(i int) bool {
+		return events[i].seq > seq || events[i].seq == seq && events[i].op >= op
+	})
+	if position < len(events) && events[position] == event {
+		return
+	}
+	cells[cell] = slices.Insert(events, position, event)
 }
 
 // LiveAssetCells resolves the account's cells at pin, including uncommitted
@@ -57,31 +79,45 @@ func (wb *WriteBatch) LiveAssetCells(reader dal.PebbleReader, ledger, account st
 	}()
 	latest := make(map[AccountAssetCell]accountAssetBatchEvent)
 	if !wb.deletedAssetLedgers[ledger] {
-		for it.First(); it.Valid(); it.Next() {
-			row, ok := parseIndexEventRow(it.Key(), len(prefix))
+		for it.First(); it.Valid(); {
+			first, ok := parseIndexEventRow(it.Key(), len(prefix))
 			if !ok {
 				return nil, fmt.Errorf("malformed asset-by-account event key %x", it.Key())
 			}
-			if row.seq > pin {
-				continue
-			}
-			cell, err := decodeAssetCell(row.group)
+			group := bytes.Clone(first.group)
+			cell, err := decodeAssetCell(group)
 			if err != nil {
 				return nil, err
 			}
-			latest[cell] = accountAssetBatchEvent{cell, row.seq, row.op}
+			// Seek within a cell instead of walking its retained history. In
+			// particular, startup catch-up runs before event GC can reclaim it.
+			if first.seq <= pin {
+				row, found, err := accountAssetCellRow(it, it.SeekLT(accountAssetCellPinBound(prefix, group, pin)), len(prefix), group)
+				if err != nil {
+					return nil, err
+				}
+				if !found {
+					return nil, fmt.Errorf("invariant: asset-by-account cell %x has no event at or below pin %d after its first one", group, pin)
+				}
+				latest[cell] = accountAssetBatchEvent{cell, row.seq, row.op}
+			}
+			it.SeekGE(accountAssetSkipKey(prefix, group))
 		}
 		if err := it.Error(); err != nil {
 			return nil, err
 		}
 	}
-	for _, event := range wb.assetCellEvents[ledger][account] {
-		if event.seq > pin {
+	for cell, events := range wb.assetCellEvents[ledger][account] {
+		// One binary search per distinct buffered cell; repeated closures do
+		// not rescan all earlier events in the current catch-up batch.
+		position := sort.Search(len(events), func(i int) bool { return events[i].seq > pin })
+		if position == 0 {
 			continue
 		}
-		previous, ok := latest[event.cell]
+		event := events[position-1]
+		previous, ok := latest[cell]
 		if !ok || event.seq > previous.seq || event.seq == previous.seq && event.op > previous.op {
-			latest[event.cell] = event
+			latest[cell] = event
 		}
 	}
 	out := make([]AccountAssetCell, 0, len(latest))

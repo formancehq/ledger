@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -231,5 +232,87 @@ func BenchmarkAccountAssetPinnedQueryHotGroups(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// Catch-up can retain thousands of funding/draining events for one cell before
+// GC runs. Terminal purge resolution must allocate and visit by distinct cells,
+// rather than decoding every retained event on each account closure.
+func TestAssetByAccountPurgeLookupSkipsRetainedHistory(t *testing.T) {
+	// AllocsPerRun requires isolation from parallel tests.
+	store := newTestStore(t)
+	kb := dal.NewKeyBuilder()
+	batch := store.DB().NewBatch()
+	for seq := uint64(1); seq <= 2000; seq++ {
+		op := IndexEventAdd
+		if seq%2 == 0 {
+			op = IndexEventDel
+		}
+		require.NoError(t, batch.Set(AssetByAccountEventKey(kb, "ledger", "accounts:a", "USD", 2, "", seq, op), nil, nil))
+	}
+	// Adjacent cell names and precisions must not be skipped with the history.
+	for _, cell := range []AccountAssetCell{{"USD", 2, "RED"}, {"USD", 2, "REDDER"}, {"USD", 3, ""}, {"EUR", 2, ""}} {
+		require.NoError(t, batch.Set(AssetByAccountEventKey(kb, "ledger", "accounts:a", cell.AssetBase, cell.Precision, cell.Color, 5, IndexEventAdd), nil, nil))
+	}
+	require.NoError(t, batch.Commit(pebble.NoSync))
+	require.NoError(t, batch.Close())
+	wb := NewWriteBatch()
+	for _, pin := range []uint64{0, 4, 5, 1999, 2000, math.MaxUint64} {
+		var cells []AccountAssetCell
+		var err error
+		allocations := testing.AllocsPerRun(1, func() {
+			cells, err = wb.LiveAssetCells(store.DB(), "ledger", "accounts:a", pin)
+		})
+		require.NoError(t, err)
+		require.Less(t, allocations, float64(200), "pin %d: lookup allocations must not grow with retained cell history", pin)
+		want := []AccountAssetCell{}
+		if pin >= 5 {
+			want = append(want, AccountAssetCell{"EUR", 2, ""}, AccountAssetCell{"USD", 2, "RED"}, AccountAssetCell{"USD", 2, "REDDER"}, AccountAssetCell{"USD", 3, ""})
+		}
+		if pin > 0 && pin < 2000 && pin%2 == 1 {
+			want = append(want, AccountAssetCell{"USD", 2, ""})
+			slices.SortFunc(want, func(a, b AccountAssetCell) int {
+				if n := strings.Compare(a.AssetBase, b.AssetBase); n != 0 {
+					return n
+				}
+				if a.Precision != b.Precision {
+					return int(a.Precision) - int(b.Precision)
+				}
+
+				return strings.Compare(a.Color, b.Color)
+			})
+		}
+		require.Equal(t, want, cells, "pin %d", pin)
+	}
+}
+
+func TestAssetByAccountBufferedHistoryResolvesOutOfOrderPins(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	wb := NewWriteBatch()
+	wb.Init(store.NewBatch())
+	t.Cleanup(func() { require.NoError(t, wb.Batch().Cancel()) })
+	kb := dal.NewKeyBuilder()
+	for _, seq := range []uint64{1000, 500, 1500, 1, 2000, 500} {
+		wb.SetEventSequence(seq)
+		op := IndexEventAdd
+		if seq == 500 || seq == 2000 {
+			op = IndexEventDel
+		}
+		require.NoError(t, wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:a", "", "USD", 2, op))
+	}
+	// Same-sequence ADD wins, independent of buffered insertion order.
+	wb.SetEventSequence(1000)
+	require.NoError(t, wb.WriteAccountByAssetIndex(kb, "ledger", "accounts:a", "", "USD", 2, IndexEventDel))
+	for _, tc := range []struct {
+		pin  uint64
+		live bool
+	}{{0, false}, {1, true}, {499, true}, {500, false}, {999, false}, {1000, true}, {1999, true}, {2000, false}} {
+		cells := mustLiveCells(t, wb, store, "accounts:a", tc.pin)
+		if tc.live {
+			require.Equal(t, []AccountAssetCell{{"USD", 2, ""}}, cells)
+		} else {
+			require.Empty(t, cells)
+		}
 	}
 }

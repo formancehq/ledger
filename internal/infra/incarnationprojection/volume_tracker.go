@@ -77,24 +77,3 @@ func (t *volumeTracker) deleteLedger(ledger string) error {
 
 	return t.db.DeleteRange(prefix, dal.PrefixUpperBound(prefix), pebble.NoSync)
 }
-
-func (t *volumeTracker) liveCount(key domain.AccountKey) (uint64, error) {
-	prefix := append(key.Bytes(), dal.CanonicalKeySepVolume)
-	iter, err := t.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: dal.PrefixUpperBound(prefix)})
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = iter.Close() }()
-	var count uint64
-	for iter.First(); iter.Valid(); iter.Next() {
-		var pair raftcmdpb.VolumePair
-		if err := pair.UnmarshalVT(iter.Value()); err != nil {
-			return 0, err
-		}
-		if pair.GetInput().ToBigInt().Cmp(pair.GetOutput().ToBigInt()) != 0 {
-			count++
-		}
-	}
-
-	return count, iter.Error()
-}

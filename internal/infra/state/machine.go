@@ -1815,6 +1815,9 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	// Update bloom filters with newly written keys (before batch.Commit).
 	if fsm.BloomFilters != nil {
 		fsm.BloomFilters.AddCanonicalKeys(buffer.BloomUpdates())
+		if err := fsm.BloomFilters.PersistAccountBlocks(batch, buffer.BloomUpdates()); err != nil {
+			return nil, fmt.Errorf("persisting canonical account Bloom blocks: %w", err)
+		}
 	}
 
 	// Cross-check: volume deltas must match postings in the committed logs.
@@ -1900,6 +1903,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		QueryCheckpointDeleted: queryCheckpointDeleted,
 		volumeUpdates:          buffer.KeptVolumeUpdates(),
 		purgedVolumeKeys:       buffer.PurgedVolumeKeys(),
+		closedAccounts:         slices.Clone(buffer.closedAccounts),
 		deletedLedgerNames:     buffer.DeletedLedgerNames(),
 		createdLogs:            createdLogs,
 		ledgerNames:            ledgerNames,
@@ -2203,8 +2207,9 @@ type ApplyResult struct {
 	// volumeUpdates and createdLogs are captured for post-commit verification.
 	// Not exported because they are only used internally by ApplyEntries.
 	volumeUpdates      []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
-	purgedVolumeKeys   []domain.VolumeKey // keys removed by ephemeral purge
-	deletedLedgerNames []string           // ledgers removed by successful deletion cascades
+	purgedVolumeKeys   []domain.VolumeKey  // keys removed by ephemeral purge
+	closedAccounts     []domain.AccountKey // owned closure list; WriteSet.Reset reuses its backing array
+	deletedLedgerNames []string            // ledgers removed by successful deletion cascades
 	createdLogs        []*commonpb.Log
 	ledgerNames        []string // ledger names touched by this proposal (for post-commit balance check)
 

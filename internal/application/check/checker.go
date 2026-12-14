@@ -435,6 +435,9 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
 			return err
 		}
+		if err := replay.updateLiveVolumes(); err != nil {
+			return err
+		}
 		for key := range proposalTouched {
 			matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName])
 			if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
@@ -720,6 +723,12 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						data := payload.Apply.GetLog().GetData()
 						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, data, payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
 							return nil, fmt.Errorf("replaying log %d: %w", seq, err)
+						}
+						if ephemeralPurgeBuffer == nil {
+							// Without audit proposal boundaries, keep scratch work log-sized.
+							if err := replay.updateLiveVolumes(); err != nil {
+								return nil, fmt.Errorf("reducing replay live volumes at log %d: %w", seq, err)
+							}
 						}
 						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched)
 

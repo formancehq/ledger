@@ -174,6 +174,15 @@ normalize or safely tolerate an otherwise valid local history.
 
 ### Bloom projection provenance and commit boundary
 
+Volume and account-metadata Bloom identities stay canonical while cache IDs
+include incarnation births. Canonical account blocks selected by successful proposal writes must commit
+before the ready batch seal advances; salted cache IDs cannot reconstruct
+canonical membership. Write after a rotation, restart before the next rotation,
+evict both cache generations and admit a later credit/metadata read. Compare
+the original totals and metadata, not just readiness or salted cache hits.
+The added persistence work is bounded by proposal keys and their distinct
+blocks, without scanning filter capacity or all attributes on a sealed restart.
+
 Treat persisted Bloom blocks as a complete projection only when the projection
 seal matches the durable applied index and the committed filter shape. A missing
 or stale seal, including after an older binary writes during rollback, requires
@@ -202,7 +211,13 @@ a broader cache convergence result.
 
 The volume sentinel must reduce successful effects in commit order. A ledger
 deletion invalidates earlier and same-proposal updates because its cascade is
-staged after projection writes. Ephemeral purges invalidate individual keys;
+staged after projection writes. Account closure invalidates all earlier and
+same-result cells for its address, including a NORMAL drain followed by type
+addition and a metadata-only closure. Later re-funding remains checked under
+its new lifetime. Capture closed accounts independently of the reused WriteSet
+slice. Exercise `TestAccountClosureSentinelLifecycle` and corrupt a surviving
+re-funded value to prove the exact-value sentinel still detects it.
+Ephemeral purges invalidate individual keys;
 unrelated ledgers and later surviving updates retain their exact expected
 values. Captured deletion names must not alias the next proposal's reused
 `WriteSet` slice, and rejected orders must not be treated as deletion effects.
