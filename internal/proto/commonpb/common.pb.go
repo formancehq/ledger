@@ -669,10 +669,10 @@ func (MirrorSyncState) EnumDescriptor() ([]byte, []int) {
 // (domain.ReasonCode / domain.ReasonString) with no hand-maintained table.
 // FailureDetails declares this on each variant so the error kind can be
 // re-derived from the reason (domain.KindForReason) at replay and check time.
-// Since v3.0.0-rc.1, these persisted values are append-only. Never renumber or
-// reuse a published number; reserve removed values and migrate stored data when
-// required. Completeness against
-// domain errors is enforced by TestEveryDomainErrorImplementsDescribable.
+// The RC.7 storage and protocol cutover compacts this enum. After RC.7,
+// published numbers are append-only. Reserve removed values and migrate stored
+// data when required. TestEveryDomainErrorImplementsDescribable checks
+// completeness against domain errors.
 type ErrorReason int32
 
 const (
@@ -749,43 +749,43 @@ const (
 	// exists the FSM emits THIS reason: retryable (Kind=Unavailable), NOT frozen —
 	// a preparation gap, never an authoritative business verdict. See EN-1406.
 	ErrorReason_ERROR_REASON_PRELOAD_UNAVAILABLE ErrorReason = 59
-	ErrorReason_ERROR_REASON_BALANCE_NOT_FOUND   ErrorReason = 61
+	ErrorReason_ERROR_REASON_BALANCE_NOT_FOUND   ErrorReason = 60
 	// ERROR_REASON_STALE_CLUSTER_POLICY: a cluster-policy update carried a
 	// revision lower than the applied one. Deterministic rejection — a newer
 	// policy already won; the leader-side reconciler re-evaluates on the next
 	// tick. See EN-1827.
-	ErrorReason_ERROR_REASON_STALE_CLUSTER_POLICY ErrorReason = 62
+	ErrorReason_ERROR_REASON_STALE_CLUSTER_POLICY ErrorReason = 61
 	// ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT: two cluster-policy updates
 	// carried the same revision with different payloads. The control plane must
 	// assign a fresh revision per distinct policy, so this is a contract
 	// violation surfaced deterministically on every node. See EN-1827.
-	ErrorReason_ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT ErrorReason = 63
+	ErrorReason_ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT ErrorReason = 62
 	// ERROR_REASON_CLUSTER_POLICY_INVALID: a cluster-policy update carried a
 	// structurally invalid payload (missing policy, or query_checkpoint_limit
 	// below 1). See EN-1827.
-	ErrorReason_ERROR_REASON_CLUSTER_POLICY_INVALID ErrorReason = 64
+	ErrorReason_ERROR_REASON_CLUSTER_POLICY_INVALID ErrorReason = 63
 	// ERROR_REASON_CHECKPOINT_LIMIT_REACHED: a CreateQueryCheckpoint was rejected
 	// because the live query-checkpoint count is at the replicated policy limit.
 	// Creation never evicts; an existing checkpoint must be deleted first. See
 	// EN-1501.
-	ErrorReason_ERROR_REASON_CHECKPOINT_LIMIT_REACHED ErrorReason = 65
+	ErrorReason_ERROR_REASON_CHECKPOINT_LIMIT_REACHED ErrorReason = 64
 	// ERROR_REASON_CHECKPOINT_NOT_FOUND: a DeleteQueryCheckpoint targeted an id
 	// that is not live (never created, or already deleted). See EN-1501.
-	ErrorReason_ERROR_REASON_CHECKPOINT_NOT_FOUND ErrorReason = 66
+	ErrorReason_ERROR_REASON_CHECKPOINT_NOT_FOUND ErrorReason = 65
 	// ERROR_REASON_SEQUENCE_EXHAUSTED: an authoritative transaction, ledger-log,
 	// global-log, or audit sequence reached its final allocatable value. The
 	// operation is rejected before uint64 wrap can publish a zero/reused key.
 	// Permanent (Kind=ResourceExhausted): retrying cannot create another ID.
 	// See EN-1860.
-	ErrorReason_ERROR_REASON_SEQUENCE_EXHAUSTED ErrorReason = 67
+	ErrorReason_ERROR_REASON_SEQUENCE_EXHAUSTED ErrorReason = 66
 	// A fresh CreateIndex targets an existing ledger/canonical IndexID.
-	ErrorReason_ERROR_REASON_INDEX_ALREADY_EXISTS ErrorReason = 68
+	ErrorReason_ERROR_REASON_INDEX_ALREADY_EXISTS ErrorReason = 67
 	// ERROR_REASON_METADATA_LIMIT_EXCEEDED: a command carried — or a Numscript
 	// program produced — metadata beyond a ceiling of the canonical metadata size
 	// contract (entry count, key bytes, value bytes, per-entity bytes, or
 	// per-command bytes). Permanent (Kind=Validation): the caller must send less
 	// metadata, so a retry of the same payload cannot succeed. See EN-1829.
-	ErrorReason_ERROR_REASON_METADATA_LIMIT_EXCEEDED ErrorReason = 69
+	ErrorReason_ERROR_REASON_METADATA_LIMIT_EXCEEDED ErrorReason = 68
 	// ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH: a revert targeted a
 	// transaction created by an earlier order in the same atomic batch. Admission
 	// resolves a revert's original postings from the local store only, and the
@@ -794,15 +794,15 @@ const (
 	// (Kind=Validation): the whole batch is rejected, so the create never lands
 	// and re-admitting the identical batch reproduces the same observation.
 	// Submit the revert in a later batch.
-	ErrorReason_ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH ErrorReason = 70
-	ErrorReason_ERROR_REASON_SINK_CONTROLLER_MISMATCH       ErrorReason = 71
+	ErrorReason_ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH ErrorReason = 69
+	ErrorReason_ERROR_REASON_SINK_CONTROLLER_MISMATCH       ErrorReason = 70
 	// ERROR_REASON_NUMSCRIPT_COMPILE_ERROR: a script that parsed and resolved
 	// cannot run on the Numscript VM — a static-semantics error the compiler's
 	// typechecker catches, a feature used without its flag, an unsupported
 	// construct, exceeded VM capacity, or a var value that does not bind.
 	// Deterministic for a given script and vars (Kind=Validation); rejected at
 	// admission, never proposed.
-	ErrorReason_ERROR_REASON_NUMSCRIPT_COMPILE_ERROR ErrorReason = 73
+	ErrorReason_ERROR_REASON_NUMSCRIPT_COMPILE_ERROR ErrorReason = 71
 	// ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR: the script failed on its own
 	// terms, during dependency resolution or execution — an invalid account
 	// name, a missing or mistyped var, a negative amount, an allotment that does
@@ -810,9 +810,9 @@ const (
 	// amount wider than 256 bits, and the like. Values can come from balance() or
 	// meta(), so the same script may succeed against other state
 	// (Kind=Precondition).
-	ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR ErrorReason = 74
+	ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR ErrorReason = 72
 	// A fresh signing-key registration targets an existing ID.
-	ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS ErrorReason = 75
+	ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS ErrorReason = 73
 )
 
 // Enum value maps for ErrorReason.
@@ -878,20 +878,20 @@ var (
 		57: "ERROR_REASON_MIRROR_V2_LOG_ID_INVALID",
 		58: "ERROR_REASON_STALE_INPUTS_RESOLUTION",
 		59: "ERROR_REASON_PRELOAD_UNAVAILABLE",
-		61: "ERROR_REASON_BALANCE_NOT_FOUND",
-		62: "ERROR_REASON_STALE_CLUSTER_POLICY",
-		63: "ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT",
-		64: "ERROR_REASON_CLUSTER_POLICY_INVALID",
-		65: "ERROR_REASON_CHECKPOINT_LIMIT_REACHED",
-		66: "ERROR_REASON_CHECKPOINT_NOT_FOUND",
-		67: "ERROR_REASON_SEQUENCE_EXHAUSTED",
-		68: "ERROR_REASON_INDEX_ALREADY_EXISTS",
-		69: "ERROR_REASON_METADATA_LIMIT_EXCEEDED",
-		70: "ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH",
-		71: "ERROR_REASON_SINK_CONTROLLER_MISMATCH",
-		73: "ERROR_REASON_NUMSCRIPT_COMPILE_ERROR",
-		74: "ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR",
-		75: "ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS",
+		60: "ERROR_REASON_BALANCE_NOT_FOUND",
+		61: "ERROR_REASON_STALE_CLUSTER_POLICY",
+		62: "ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT",
+		63: "ERROR_REASON_CLUSTER_POLICY_INVALID",
+		64: "ERROR_REASON_CHECKPOINT_LIMIT_REACHED",
+		65: "ERROR_REASON_CHECKPOINT_NOT_FOUND",
+		66: "ERROR_REASON_SEQUENCE_EXHAUSTED",
+		67: "ERROR_REASON_INDEX_ALREADY_EXISTS",
+		68: "ERROR_REASON_METADATA_LIMIT_EXCEEDED",
+		69: "ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH",
+		70: "ERROR_REASON_SINK_CONTROLLER_MISMATCH",
+		71: "ERROR_REASON_NUMSCRIPT_COMPILE_ERROR",
+		72: "ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR",
+		73: "ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":                      0,
@@ -954,20 +954,20 @@ var (
 		"ERROR_REASON_MIRROR_V2_LOG_ID_INVALID":         57,
 		"ERROR_REASON_STALE_INPUTS_RESOLUTION":          58,
 		"ERROR_REASON_PRELOAD_UNAVAILABLE":              59,
-		"ERROR_REASON_BALANCE_NOT_FOUND":                61,
-		"ERROR_REASON_STALE_CLUSTER_POLICY":             62,
-		"ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT": 63,
-		"ERROR_REASON_CLUSTER_POLICY_INVALID":           64,
-		"ERROR_REASON_CHECKPOINT_LIMIT_REACHED":         65,
-		"ERROR_REASON_CHECKPOINT_NOT_FOUND":             66,
-		"ERROR_REASON_SEQUENCE_EXHAUSTED":               67,
-		"ERROR_REASON_INDEX_ALREADY_EXISTS":             68,
-		"ERROR_REASON_METADATA_LIMIT_EXCEEDED":          69,
-		"ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH":   70,
-		"ERROR_REASON_SINK_CONTROLLER_MISMATCH":         71,
-		"ERROR_REASON_NUMSCRIPT_COMPILE_ERROR":          73,
-		"ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR":        74,
-		"ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS":       75,
+		"ERROR_REASON_BALANCE_NOT_FOUND":                60,
+		"ERROR_REASON_STALE_CLUSTER_POLICY":             61,
+		"ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT": 62,
+		"ERROR_REASON_CLUSTER_POLICY_INVALID":           63,
+		"ERROR_REASON_CHECKPOINT_LIMIT_REACHED":         64,
+		"ERROR_REASON_CHECKPOINT_NOT_FOUND":             65,
+		"ERROR_REASON_SEQUENCE_EXHAUSTED":               66,
+		"ERROR_REASON_INDEX_ALREADY_EXISTS":             67,
+		"ERROR_REASON_METADATA_LIMIT_EXCEEDED":          68,
+		"ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH":   69,
+		"ERROR_REASON_SINK_CONTROLLER_MISMATCH":         70,
+		"ERROR_REASON_NUMSCRIPT_COMPILE_ERROR":          71,
+		"ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR":        72,
+		"ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS":       73,
 	}
 )
 
@@ -19029,10 +19029,10 @@ type IdempotencyKeyValue struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	FirstLogSequence uint64                 `protobuf:"fixed64,1,opt,name=first_log_sequence,json=firstLogSequence,proto3" json:"first_log_sequence,omitempty"` // sequence of the proposal's first committed log
 	Hash             []byte                 `protobuf:"bytes,2,opt,name=hash,proto3" json:"hash,omitempty"`
-	CreatedAt        uint64                 `protobuf:"fixed64,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"` // HLC microseconds (from Raft entry timestamp)
-	Failure          *IdempotencyFailure    `protobuf:"bytes,5,opt,name=failure,proto3" json:"failure,omitempty"`                        // set instead of the log refs when the first apply was a definitive business failure
-	LogCount         uint32                 `protobuf:"varint,6,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`     // number of contiguous logs the proposal committed; 0 with failure set
-	ExpiresAt        uint64                 `protobuf:"fixed64,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // HLC microseconds; 0 = never expires. Frozen at write time from the committed policy TTL (created_at + IdempotencyTtlMicros).
+	CreatedAt        uint64                 `protobuf:"fixed64,3,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"` // HLC microseconds (from Raft entry timestamp)
+	Failure          *IdempotencyFailure    `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`                        // set instead of the log refs when the first apply was a definitive business failure
+	LogCount         uint32                 `protobuf:"varint,5,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`     // number of contiguous logs the proposal committed; 0 with failure set
+	ExpiresAt        uint64                 `protobuf:"fixed64,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // HLC microseconds; 0 = never expires. Frozen at write time from the committed policy TTL (created_at + IdempotencyTtlMicros).
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -23289,17 +23289,17 @@ const file_common_proto_rawDesc = "" +
 	" \x01(\v2\".common.AccountTypeNotFoundDetailsB\x04\x80\xbd\x18\"H\x00R\x13accountTypeNotFound\x12r\n" +
 	"\x1daccount_type_pattern_too_long\x18\v \x01(\v2(.common.AccountTypePatternTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\x19accountTypePatternTooLong\x12H\n" +
 	"\rasset_invalid\x18\f \x01(\v2\x1b.common.AssetInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\fassetInvalid\x12R\n" +
-	"\x11balance_not_found\x18\r \x01(\v2\x1e.common.BalanceNotFoundDetailsB\x04\x80\xbd\x18=H\x00R\x0fbalanceNotFound\x12a\n" +
+	"\x11balance_not_found\x18\r \x01(\v2\x1e.common.BalanceNotFoundDetailsB\x04\x80\xbd\x18<H\x00R\x0fbalanceNotFound\x12a\n" +
 	"\x16checkpoint_id_required\x18\x0e \x01(\v2#.common.CheckpointIdRequiredDetailsB\x04\x80\xbd\x181H\x00R\x14checkpointIdRequired\x12g\n" +
-	"\x18checkpoint_limit_reached\x18\x0f \x01(\v2%.common.CheckpointLimitReachedDetailsB\x04\x80\xbd\x18AH\x00R\x16checkpointLimitReached\x12[\n" +
-	"\x14checkpoint_not_found\x18\x10 \x01(\v2!.common.CheckpointNotFoundDetailsB\x04\x80\xbd\x18BH\x00R\x12checkpointNotFound\x12H\n" +
+	"\x18checkpoint_limit_reached\x18\x0f \x01(\v2%.common.CheckpointLimitReachedDetailsB\x04\x80\xbd\x18@H\x00R\x16checkpointLimitReached\x12[\n" +
+	"\x14checkpoint_not_found\x18\x10 \x01(\v2!.common.CheckpointNotFoundDetailsB\x04\x80\xbd\x18AH\x00R\x12checkpointNotFound\x12H\n" +
 	"\rcolor_invalid\x18\x11 \x01(\v2\x1b.common.ColorInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\fcolorInvalid\x12I\n" +
 	"\x0ecolor_too_long\x18\x12 \x01(\v2\x1b.common.ColorTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\fcolorTooLong\x12T\n" +
 	"\x11empty_transaction\x18\x13 \x01(\v2\x1f.common.EmptyTransactionDetailsB\x04\x80\xbd\x18\rH\x00R\x10emptyTransaction\x12g\n" +
 	"\x18idempotency_key_conflict\x18\x14 \x01(\v2%.common.IdempotencyKeyConflictDetailsB\x04\x80\xbd\x18\x04H\x00R\x16idempotencyKeyConflict\x12B\n" +
 	"\vid_required\x18\x15 \x01(\v2\x19.common.IdRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\n" +
 	"idRequired\x12[\n" +
-	"\x14index_already_exists\x18\x16 \x01(\v2!.common.IndexAlreadyExistsDetailsB\x04\x80\xbd\x18DH\x00R\x12indexAlreadyExists\x12L\n" +
+	"\x14index_already_exists\x18\x16 \x01(\v2!.common.IndexAlreadyExistsDetailsB\x04\x80\xbd\x18CH\x00R\x12indexAlreadyExists\x12L\n" +
 	"\x0findex_not_found\x18\x17 \x01(\v2\x1c.common.IndexNotFoundDetailsB\x04\x80\xbd\x18\x1aH\x00R\rindexNotFound\x12g\n" +
 	"\x18index_target_unsupported\x18\x18 \x01(\v2%.common.IndexTargetUnsupportedDetailsB\x04\x80\xbd\x18\rH\x00R\x16indexTargetUnsupported\x12W\n" +
 	"\x12insufficient_funds\x18\x19 \x01(\v2 .common.InsufficientFundsDetailsB\x04\x80\xbd\x18\tH\x00R\x11insufficientFunds\x12d\n" +
@@ -23319,72 +23319,72 @@ const file_common_proto_rawDesc = "" +
 	"\x12metadata_key_empty\x18' \x01(\v2\x1f.common.MetadataKeyEmptyDetailsB\x04\x80\xbd\x18\rH\x00R\x10metadataKeyEmpty\x12h\n" +
 	"\x19metadata_key_invalid_char\x18( \x01(\v2%.common.MetadataKeyInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x16metadataKeyInvalidChar\x12^\n" +
 	"\x15metadata_key_required\x18) \x01(\v2\".common.MetadataKeyRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x13metadataKeyRequired\x12d\n" +
-	"\x17metadata_limit_exceeded\x18* \x01(\v2$.common.MetadataLimitExceededDetailsB\x04\x80\xbd\x18EH\x00R\x15metadataLimitExceeded\x12U\n" +
+	"\x17metadata_limit_exceeded\x18* \x01(\v2$.common.MetadataLimitExceededDetailsB\x04\x80\xbd\x18DH\x00R\x15metadataLimitExceeded\x12U\n" +
 	"\x12metadata_not_found\x18+ \x01(\v2\x1f.common.MetadataNotFoundDetailsB\x04\x80\xbd\x18\x12H\x00R\x10metadataNotFound\x12~\n" +
 	"!metadata_value_contains_null_byte\x18, \x01(\v2,.common.MetadataValueContainsNullByteDetailsB\x04\x80\xbd\x18\rH\x00R\x1dmetadataValueContainsNullByte\x12b\n" +
 	"\x17mirror_http_url_invalid\x18- \x01(\v2#.common.MirrorHttpUrlInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\x14mirrorHttpUrlInvalid\x12k\n" +
 	"\x1amirror_iam_region_required\x18. \x01(\v2&.common.MirrorIamRegionRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x17mirrorIamRegionRequired\x12b\n" +
 	"\x17mirror_iam_requires_tls\x18/ \x01(\v2#.common.MirrorIamRequiresTlsDetailsB\x04\x80\xbd\x18\rH\x00R\x14mirrorIamRequiresTls\x12n\n" +
 	"\x1bmirror_rewrite_rule_invalid\x180 \x01(\v2'.common.MirrorRewriteRuleInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\x18mirrorRewriteRuleInvalid\x12g\n" +
-	"\x18numscript_asset_mismatch\x181 \x01(\v2%.common.NumscriptAssetMismatchDetailsB\x04\x80\xbd\x18JH\x00R\x16numscriptAssetMismatch\x12X\n" +
-	"\x13numscript_bad_arity\x182 \x01(\v2 .common.NumscriptBadArityDetailsB\x04\x80\xbd\x18JH\x00R\x11numscriptBadArity\x12e\n" +
-	"\x18numscript_bad_meta_value\x183 \x01(\v2$.common.NumscriptBadMetaValueDetailsB\x04\x80\xbd\x18JH\x00R\x15numscriptBadMetaValue\x12^\n" +
-	"\x15numscript_bad_portion\x184 \x01(\v2\".common.NumscriptBadPortionDetailsB\x04\x80\xbd\x18JH\x00R\x13numscriptBadPortion\x12\x87\x01\n" +
-	"$numscript_cannot_cast_scoped_account\x185 \x01(\v2/.common.NumscriptCannotCastScopedAccountDetailsB\x04\x80\xbd\x18JH\x00R numscriptCannotCastScopedAccount\x12x\n" +
-	"\x1fnumscript_cannot_cast_to_string\x186 \x01(\v2*.common.NumscriptCannotCastToStringDetailsB\x04\x80\xbd\x18JH\x00R\x1bnumscriptCannotCastToString\x12\x8a\x01\n" +
-	"%numscript_cannot_store_scoped_account\x187 \x01(\v20.common.NumscriptCannotStoreScopedAccountDetailsB\x04\x80\xbd\x18JH\x00R!numscriptCannotStoreScopedAccount\x12n\n" +
-	"\x1bnumscript_compile_bad_arity\x188 \x01(\v2'.common.NumscriptCompileBadArityDetailsB\x04\x80\xbd\x18IH\x00R\x18numscriptCompileBadArity\x12\x8e\x01\n" +
-	"'numscript_compile_cannot_cast_to_string\x189 \x01(\v21.common.NumscriptCompileCannotCastToStringDetailsB\x04\x80\xbd\x18IH\x00R\"numscriptCompileCannotCastToString\x12\xa0\x01\n" +
-	"-numscript_compile_cannot_store_scoped_account\x18: \x01(\v27.common.NumscriptCompileCannotStoreScopedAccountDetailsB\x04\x80\xbd\x18IH\x00R(numscriptCompileCannotStoreScopedAccount\x12\x8c\x01\n" +
-	"%numscript_compile_duplicate_remaining\x18; \x01(\v21.common.NumscriptCompileDuplicateRemainingDetailsB\x04\x80\xbd\x18IH\x00R\"numscriptCompileDuplicateRemaining\x12\x89\x01\n" +
-	"$numscript_compile_duplicate_variable\x18< \x01(\v20.common.NumscriptCompileDuplicateVariableDetailsB\x04\x80\xbd\x18IH\x00R!numscriptCompileDuplicateVariable\x12\x8f\x01\n" +
-	"&numscript_compile_experimental_feature\x18= \x01(\v22.common.NumscriptCompileExperimentalFeatureDetailsB\x04\x80\xbd\x18IH\x00R#numscriptCompileExperimentalFeature\x12\x80\x01\n" +
-	"!numscript_compile_invalid_feature\x18> \x01(\v2-.common.NumscriptCompileInvalidFeatureDetailsB\x04\x80\xbd\x18IH\x00R\x1enumscriptCompileInvalidFeature\x12\x90\x01\n" +
-	"'numscript_compile_invalid_meta_position\x18? \x01(\v22.common.NumscriptCompileInvalidMetaPositionDetailsB\x04\x80\xbd\x18IH\x00R#numscriptCompileInvalidMetaPosition\x12w\n" +
-	"\x1enumscript_compile_invalid_type\x18@ \x01(\v2*.common.NumscriptCompileInvalidTypeDetailsB\x04\x80\xbd\x18IH\x00R\x1bnumscriptCompileInvalidType\x12\x96\x01\n" +
-	")numscript_compile_invalid_uncapped_source\x18A \x01(\v24.common.NumscriptCompileInvalidUncappedSourceDetailsB\x04\x80\xbd\x18IH\x00R%numscriptCompileInvalidUncappedSource\x12\x93\x01\n" +
-	"(numscript_compile_invalid_variable_value\x18B \x01(\v23.common.NumscriptCompileInvalidVariableValueDetailsB\x04\x80\xbd\x18IH\x00R$numscriptCompileInvalidVariableValue\x12\x83\x01\n" +
-	"\"numscript_compile_missing_variable\x18C \x01(\v2..common.NumscriptCompileMissingVariableDetailsB\x04\x80\xbd\x18IH\x00R\x1fnumscriptCompileMissingVariable\x12z\n" +
-	"\x1fnumscript_compile_type_mismatch\x18D \x01(\v2+.common.NumscriptCompileTypeMismatchDetailsB\x04\x80\xbd\x18IH\x00R\x1cnumscriptCompileTypeMismatch\x12\x83\x01\n" +
-	"\"numscript_compile_unbound_variable\x18E \x01(\v2..common.NumscriptCompileUnboundVariableDetailsB\x04\x80\xbd\x18IH\x00R\x1fnumscriptCompileUnboundVariable\x12\x83\x01\n" +
-	"\"numscript_compile_unknown_function\x18F \x01(\v2..common.NumscriptCompileUnknownFunctionDetailsB\x04\x80\xbd\x18IH\x00R\x1fnumscriptCompileUnknownFunction\x12m\n" +
+	"\x18numscript_asset_mismatch\x181 \x01(\v2%.common.NumscriptAssetMismatchDetailsB\x04\x80\xbd\x18HH\x00R\x16numscriptAssetMismatch\x12X\n" +
+	"\x13numscript_bad_arity\x182 \x01(\v2 .common.NumscriptBadArityDetailsB\x04\x80\xbd\x18HH\x00R\x11numscriptBadArity\x12e\n" +
+	"\x18numscript_bad_meta_value\x183 \x01(\v2$.common.NumscriptBadMetaValueDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptBadMetaValue\x12^\n" +
+	"\x15numscript_bad_portion\x184 \x01(\v2\".common.NumscriptBadPortionDetailsB\x04\x80\xbd\x18HH\x00R\x13numscriptBadPortion\x12\x87\x01\n" +
+	"$numscript_cannot_cast_scoped_account\x185 \x01(\v2/.common.NumscriptCannotCastScopedAccountDetailsB\x04\x80\xbd\x18HH\x00R numscriptCannotCastScopedAccount\x12x\n" +
+	"\x1fnumscript_cannot_cast_to_string\x186 \x01(\v2*.common.NumscriptCannotCastToStringDetailsB\x04\x80\xbd\x18HH\x00R\x1bnumscriptCannotCastToString\x12\x8a\x01\n" +
+	"%numscript_cannot_store_scoped_account\x187 \x01(\v20.common.NumscriptCannotStoreScopedAccountDetailsB\x04\x80\xbd\x18HH\x00R!numscriptCannotStoreScopedAccount\x12n\n" +
+	"\x1bnumscript_compile_bad_arity\x188 \x01(\v2'.common.NumscriptCompileBadArityDetailsB\x04\x80\xbd\x18GH\x00R\x18numscriptCompileBadArity\x12\x8e\x01\n" +
+	"'numscript_compile_cannot_cast_to_string\x189 \x01(\v21.common.NumscriptCompileCannotCastToStringDetailsB\x04\x80\xbd\x18GH\x00R\"numscriptCompileCannotCastToString\x12\xa0\x01\n" +
+	"-numscript_compile_cannot_store_scoped_account\x18: \x01(\v27.common.NumscriptCompileCannotStoreScopedAccountDetailsB\x04\x80\xbd\x18GH\x00R(numscriptCompileCannotStoreScopedAccount\x12\x8c\x01\n" +
+	"%numscript_compile_duplicate_remaining\x18; \x01(\v21.common.NumscriptCompileDuplicateRemainingDetailsB\x04\x80\xbd\x18GH\x00R\"numscriptCompileDuplicateRemaining\x12\x89\x01\n" +
+	"$numscript_compile_duplicate_variable\x18< \x01(\v20.common.NumscriptCompileDuplicateVariableDetailsB\x04\x80\xbd\x18GH\x00R!numscriptCompileDuplicateVariable\x12\x8f\x01\n" +
+	"&numscript_compile_experimental_feature\x18= \x01(\v22.common.NumscriptCompileExperimentalFeatureDetailsB\x04\x80\xbd\x18GH\x00R#numscriptCompileExperimentalFeature\x12\x80\x01\n" +
+	"!numscript_compile_invalid_feature\x18> \x01(\v2-.common.NumscriptCompileInvalidFeatureDetailsB\x04\x80\xbd\x18GH\x00R\x1enumscriptCompileInvalidFeature\x12\x90\x01\n" +
+	"'numscript_compile_invalid_meta_position\x18? \x01(\v22.common.NumscriptCompileInvalidMetaPositionDetailsB\x04\x80\xbd\x18GH\x00R#numscriptCompileInvalidMetaPosition\x12w\n" +
+	"\x1enumscript_compile_invalid_type\x18@ \x01(\v2*.common.NumscriptCompileInvalidTypeDetailsB\x04\x80\xbd\x18GH\x00R\x1bnumscriptCompileInvalidType\x12\x96\x01\n" +
+	")numscript_compile_invalid_uncapped_source\x18A \x01(\v24.common.NumscriptCompileInvalidUncappedSourceDetailsB\x04\x80\xbd\x18GH\x00R%numscriptCompileInvalidUncappedSource\x12\x93\x01\n" +
+	"(numscript_compile_invalid_variable_value\x18B \x01(\v23.common.NumscriptCompileInvalidVariableValueDetailsB\x04\x80\xbd\x18GH\x00R$numscriptCompileInvalidVariableValue\x12\x83\x01\n" +
+	"\"numscript_compile_missing_variable\x18C \x01(\v2..common.NumscriptCompileMissingVariableDetailsB\x04\x80\xbd\x18GH\x00R\x1fnumscriptCompileMissingVariable\x12z\n" +
+	"\x1fnumscript_compile_type_mismatch\x18D \x01(\v2+.common.NumscriptCompileTypeMismatchDetailsB\x04\x80\xbd\x18GH\x00R\x1cnumscriptCompileTypeMismatch\x12\x83\x01\n" +
+	"\"numscript_compile_unbound_variable\x18E \x01(\v2..common.NumscriptCompileUnboundVariableDetailsB\x04\x80\xbd\x18GH\x00R\x1fnumscriptCompileUnboundVariable\x12\x83\x01\n" +
+	"\"numscript_compile_unknown_function\x18F \x01(\v2..common.NumscriptCompileUnknownFunctionDetailsB\x04\x80\xbd\x18GH\x00R\x1fnumscriptCompileUnknownFunction\x12m\n" +
 	"\x1anumscript_content_required\x18G \x01(\v2'.common.NumscriptContentRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x18numscriptContentRequired\x12p\n" +
-	"\x1bnumscript_currency_mismatch\x18H \x01(\v2(.common.NumscriptCurrencyMismatchDetailsB\x04\x80\xbd\x18JH\x00R\x19numscriptCurrencyMismatch\x12e\n" +
-	"\x18numscript_divide_by_zero\x18I \x01(\v2$.common.NumscriptDivideByZeroDetailsB\x04\x80\xbd\x18JH\x00R\x15numscriptDivideByZero\x12y\n" +
-	"\x1enumscript_experimental_feature\x18J \x01(\v2+.common.NumscriptExperimentalFeatureDetailsB\x04\x80\xbd\x18JH\x00R\x1cnumscriptExperimentalFeature\x12w\n" +
-	"\x1enumscript_invalid_account_name\x18K \x01(\v2*.common.NumscriptInvalidAccountNameDetailsB\x04\x80\xbd\x18JH\x00R\x1bnumscriptInvalidAccountName\x12\x8e\x01\n" +
-	"'numscript_invalid_allotment_in_send_all\x18L \x01(\v21.common.NumscriptInvalidAllotmentInSendAllDetailsB\x04\x80\xbd\x18JH\x00R\"numscriptInvalidAllotmentInSendAll\x12z\n" +
-	"\x1fnumscript_invalid_allotment_sum\x18M \x01(\v2+.common.NumscriptInvalidAllotmentSumDetailsB\x04\x80\xbd\x18JH\x00R\x1cnumscriptInvalidAllotmentSum\x12d\n" +
-	"\x17numscript_invalid_asset\x18N \x01(\v2$.common.NumscriptInvalidAssetDetailsB\x04\x80\xbd\x18JH\x00R\x15numscriptInvalidAsset\x12d\n" +
-	"\x17numscript_invalid_color\x18O \x01(\v2$.common.NumscriptInvalidColorDetailsB\x04\x80\xbd\x18JH\x00R\x15numscriptInvalidColor\x12j\n" +
-	"\x19numscript_invalid_feature\x18P \x01(\v2&.common.NumscriptInvalidFeatureDetailsB\x04\x80\xbd\x18JH\x00R\x17numscriptInvalidFeature\x12\x83\x01\n" +
-	"\"numscript_invalid_monetary_literal\x18Q \x01(\v2..common.NumscriptInvalidMonetaryLiteralDetailsB\x04\x80\xbd\x18JH\x00R\x1fnumscriptInvalidMonetaryLiteral\x12t\n" +
-	"\x1dnumscript_invalid_nested_meta\x18R \x01(\v2).common.NumscriptInvalidNestedMetaDetailsB\x04\x80\xbd\x18JH\x00R\x1anumscriptInvalidNestedMeta\x12}\n" +
-	" numscript_invalid_number_literal\x18S \x01(\v2,.common.NumscriptInvalidNumberLiteralDetailsB\x04\x80\xbd\x18JH\x00R\x1dnumscriptInvalidNumberLiteral\x12\x8c\x01\n" +
-	"%numscript_invalid_remaining_allotment\x18T \x01(\v21.common.NumscriptInvalidRemainingAllotmentDetailsB\x04\x80\xbd\x18JH\x00R\"numscriptInvalidRemainingAllotment\x12d\n" +
-	"\x17numscript_invalid_scope\x18U \x01(\v2$.common.NumscriptInvalidScopeDetailsB\x04\x80\xbd\x18JH\x00R\x15numscriptInvalidScope\x12a\n" +
-	"\x16numscript_invalid_type\x18V \x01(\v2#.common.NumscriptInvalidTypeDetailsB\x04\x80\xbd\x18JH\x00R\x14numscriptInvalidType\x12\x9c\x01\n" +
-	"+numscript_invalid_unbounded_scaling_address\x18W \x01(\v26.common.NumscriptInvalidUnboundedScalingAddressDetailsB\x04\x80\xbd\x18JH\x00R'numscriptInvalidUnboundedScalingAddress\x12\x87\x01\n" +
-	"$numscript_invalid_unbounded_send_all\x18X \x01(\v2/.common.NumscriptInvalidUnboundedSendAllDetailsB\x04\x80\xbd\x18JH\x00R numscriptInvalidUnboundedSendAll\x12\x80\x01\n" +
-	"!numscript_invalid_uncapped_source\x18Y \x01(\v2-.common.NumscriptInvalidUncappedSourceDetailsB\x04\x80\xbd\x18JH\x00R\x1enumscriptInvalidUncappedSource\x12j\n" +
+	"\x1bnumscript_currency_mismatch\x18H \x01(\v2(.common.NumscriptCurrencyMismatchDetailsB\x04\x80\xbd\x18HH\x00R\x19numscriptCurrencyMismatch\x12e\n" +
+	"\x18numscript_divide_by_zero\x18I \x01(\v2$.common.NumscriptDivideByZeroDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptDivideByZero\x12y\n" +
+	"\x1enumscript_experimental_feature\x18J \x01(\v2+.common.NumscriptExperimentalFeatureDetailsB\x04\x80\xbd\x18HH\x00R\x1cnumscriptExperimentalFeature\x12w\n" +
+	"\x1enumscript_invalid_account_name\x18K \x01(\v2*.common.NumscriptInvalidAccountNameDetailsB\x04\x80\xbd\x18HH\x00R\x1bnumscriptInvalidAccountName\x12\x8e\x01\n" +
+	"'numscript_invalid_allotment_in_send_all\x18L \x01(\v21.common.NumscriptInvalidAllotmentInSendAllDetailsB\x04\x80\xbd\x18HH\x00R\"numscriptInvalidAllotmentInSendAll\x12z\n" +
+	"\x1fnumscript_invalid_allotment_sum\x18M \x01(\v2+.common.NumscriptInvalidAllotmentSumDetailsB\x04\x80\xbd\x18HH\x00R\x1cnumscriptInvalidAllotmentSum\x12d\n" +
+	"\x17numscript_invalid_asset\x18N \x01(\v2$.common.NumscriptInvalidAssetDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptInvalidAsset\x12d\n" +
+	"\x17numscript_invalid_color\x18O \x01(\v2$.common.NumscriptInvalidColorDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptInvalidColor\x12j\n" +
+	"\x19numscript_invalid_feature\x18P \x01(\v2&.common.NumscriptInvalidFeatureDetailsB\x04\x80\xbd\x18HH\x00R\x17numscriptInvalidFeature\x12\x83\x01\n" +
+	"\"numscript_invalid_monetary_literal\x18Q \x01(\v2..common.NumscriptInvalidMonetaryLiteralDetailsB\x04\x80\xbd\x18HH\x00R\x1fnumscriptInvalidMonetaryLiteral\x12t\n" +
+	"\x1dnumscript_invalid_nested_meta\x18R \x01(\v2).common.NumscriptInvalidNestedMetaDetailsB\x04\x80\xbd\x18HH\x00R\x1anumscriptInvalidNestedMeta\x12}\n" +
+	" numscript_invalid_number_literal\x18S \x01(\v2,.common.NumscriptInvalidNumberLiteralDetailsB\x04\x80\xbd\x18HH\x00R\x1dnumscriptInvalidNumberLiteral\x12\x8c\x01\n" +
+	"%numscript_invalid_remaining_allotment\x18T \x01(\v21.common.NumscriptInvalidRemainingAllotmentDetailsB\x04\x80\xbd\x18HH\x00R\"numscriptInvalidRemainingAllotment\x12d\n" +
+	"\x17numscript_invalid_scope\x18U \x01(\v2$.common.NumscriptInvalidScopeDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptInvalidScope\x12a\n" +
+	"\x16numscript_invalid_type\x18V \x01(\v2#.common.NumscriptInvalidTypeDetailsB\x04\x80\xbd\x18HH\x00R\x14numscriptInvalidType\x12\x9c\x01\n" +
+	"+numscript_invalid_unbounded_scaling_address\x18W \x01(\v26.common.NumscriptInvalidUnboundedScalingAddressDetailsB\x04\x80\xbd\x18HH\x00R'numscriptInvalidUnboundedScalingAddress\x12\x87\x01\n" +
+	"$numscript_invalid_unbounded_send_all\x18X \x01(\v2/.common.NumscriptInvalidUnboundedSendAllDetailsB\x04\x80\xbd\x18HH\x00R numscriptInvalidUnboundedSendAll\x12\x80\x01\n" +
+	"!numscript_invalid_uncapped_source\x18Y \x01(\v2-.common.NumscriptInvalidUncappedSourceDetailsB\x04\x80\xbd\x18HH\x00R\x1enumscriptInvalidUncappedSource\x12j\n" +
 	"\x19numscript_invalid_version\x18Z \x01(\v2&.common.NumscriptInvalidVersionDetailsB\x04\x80\xbd\x18 H\x00R\x17numscriptInvalidVersion\x12q\n" +
-	"\x1cnumscript_metadata_not_found\x18[ \x01(\v2(.common.NumscriptMetadataNotFoundDetailsB\x04\x80\xbd\x18JH\x00R\x19numscriptMetadataNotFound\x12d\n" +
-	"\x17numscript_missing_funds\x18\\ \x01(\v2$.common.NumscriptMissingFundsDetailsB\x04\x80\xbd\x18JH\x00R\x15numscriptMissingFunds\x12m\n" +
-	"\x1anumscript_missing_variable\x18] \x01(\v2'.common.NumscriptMissingVariableDetailsB\x04\x80\xbd\x18JH\x00R\x18numscriptMissingVariable\x12n\n" +
+	"\x1cnumscript_metadata_not_found\x18[ \x01(\v2(.common.NumscriptMetadataNotFoundDetailsB\x04\x80\xbd\x18HH\x00R\x19numscriptMetadataNotFound\x12d\n" +
+	"\x17numscript_missing_funds\x18\\ \x01(\v2$.common.NumscriptMissingFundsDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptMissingFunds\x12m\n" +
+	"\x1anumscript_missing_variable\x18] \x01(\v2'.common.NumscriptMissingVariableDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptMissingVariable\x12n\n" +
 	"\x1bnumscript_name_invalid_char\x18^ \x01(\v2'.common.NumscriptNameInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x18numscriptNameInvalidChar\x12d\n" +
 	"\x17numscript_name_required\x18_ \x01(\v2$.common.NumscriptNameRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x15numscriptNameRequired\x12b\n" +
 	"\x17numscript_name_too_long\x18` \x01(\v2#.common.NumscriptNameTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\x14numscriptNameTooLong\x12j\n" +
-	"\x19numscript_negative_amount\x18a \x01(\v2&.common.NumscriptNegativeAmountDetailsB\x04\x80\xbd\x18JH\x00R\x17numscriptNegativeAmount\x12m\n" +
-	"\x1anumscript_negative_balance\x18b \x01(\v2'.common.NumscriptNegativeBalanceDetailsB\x04\x80\xbd\x18JH\x00R\x18numscriptNegativeBalance\x12m\n" +
-	"\x1anumscript_negative_portion\x18c \x01(\v2'.common.NumscriptNegativePortionDetailsB\x04\x80\xbd\x18JH\x00R\x18numscriptNegativePortion\x12X\n" +
+	"\x19numscript_negative_amount\x18a \x01(\v2&.common.NumscriptNegativeAmountDetailsB\x04\x80\xbd\x18HH\x00R\x17numscriptNegativeAmount\x12m\n" +
+	"\x1anumscript_negative_balance\x18b \x01(\v2'.common.NumscriptNegativeBalanceDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptNegativeBalance\x12m\n" +
+	"\x1anumscript_negative_portion\x18c \x01(\v2'.common.NumscriptNegativePortionDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptNegativePortion\x12X\n" +
 	"\x13numscript_not_found\x18d \x01(\v2 .common.NumscriptNotFoundDetailsB\x04\x80\xbd\x18\x1eH\x00R\x11numscriptNotFound\x12^\n" +
 	"\x15numscript_parse_error\x18e \x01(\v2\".common.NumscriptParseErrorDetailsB\x04\x80\xbd\x18\fH\x00R\x13numscriptParseError\x12\x80\x01\n" +
-	"!numscript_posting_amount_overflow\x18f \x01(\v2-.common.NumscriptPostingAmountOverflowDetailsB\x04\x80\xbd\x18JH\x00R\x1enumscriptPostingAmountOverflow\x12\x80\x01\n" +
-	"!numscript_posting_negative_amount\x18g \x01(\v2-.common.NumscriptPostingNegativeAmountDetailsB\x04\x80\xbd\x18JH\x00R\x1enumscriptPostingNegativeAmount\x12v\n" +
+	"!numscript_posting_amount_overflow\x18f \x01(\v2-.common.NumscriptPostingAmountOverflowDetailsB\x04\x80\xbd\x18HH\x00R\x1enumscriptPostingAmountOverflow\x12\x80\x01\n" +
+	"!numscript_posting_negative_amount\x18g \x01(\v2-.common.NumscriptPostingNegativeAmountDetailsB\x04\x80\xbd\x18HH\x00R\x1enumscriptPostingNegativeAmount\x12v\n" +
 	"\x1dnumscript_scaling_unsupported\x18h \x01(\v2*.common.NumscriptScalingUnsupportedDetailsB\x04\x80\xbd\x18\rH\x00R\x1bnumscriptScalingUnsupported\x12[\n" +
-	"\x14numscript_type_error\x18i \x01(\v2!.common.NumscriptTypeErrorDetailsB\x04\x80\xbd\x18JH\x00R\x12numscriptTypeError\x12m\n" +
-	"\x1anumscript_unbound_function\x18j \x01(\v2'.common.NumscriptUnboundFunctionDetailsB\x04\x80\xbd\x18JH\x00R\x18numscriptUnboundFunction\x12m\n" +
-	"\x1anumscript_unbound_variable\x18k \x01(\v2'.common.NumscriptUnboundVariableDetailsB\x04\x80\xbd\x18JH\x00R\x18numscriptUnboundVariable\x12}\n" +
+	"\x14numscript_type_error\x18i \x01(\v2!.common.NumscriptTypeErrorDetailsB\x04\x80\xbd\x18HH\x00R\x12numscriptTypeError\x12m\n" +
+	"\x1anumscript_unbound_function\x18j \x01(\v2'.common.NumscriptUnboundFunctionDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptUnboundFunction\x12m\n" +
+	"\x1anumscript_unbound_variable\x18k \x01(\v2'.common.NumscriptUnboundVariableDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptUnboundVariable\x12}\n" +
 	" numscript_version_already_exists\x18l \x01(\v2,.common.NumscriptVersionAlreadyExistsDetailsB\x04\x80\xbd\x18\x1fH\x00R\x1dnumscriptVersionAlreadyExists\x12q\n" +
 	"\x1cpostings_and_script_conflict\x18m \x01(\v2(.common.PostingsAndScriptConflictDetailsB\x04\x80\xbd\x18\rH\x00R\x19postingsAndScriptConflict\x12t\n" +
 	"\x1dprepared_query_already_exists\x18n \x01(\v2).common.PreparedQueryAlreadyExistsDetailsB\x04\x80\xbd\x18\x18H\x00R\x1apreparedQueryAlreadyExists\x12{\n" +
@@ -23394,7 +23394,7 @@ const file_common_proto_rawDesc = "" +
 	"\x18prepared_query_not_found\x18r \x01(\v2$.common.PreparedQueryNotFoundDetailsB\x04\x80\xbd\x18\x19H\x00R\x15preparedQueryNotFound\x12d\n" +
 	"\x17prepared_query_required\x18s \x01(\v2$.common.PreparedQueryRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x15preparedQueryRequired\x12\x80\x01\n" +
 	"!prepared_query_target_unsupported\x18t \x01(\v2-.common.PreparedQueryTargetUnsupportedDetailsB\x04\x80\xbd\x18\rH\x00R\x1epreparedQueryTargetUnsupported\x12u\n" +
-	"\x1erevert_target_created_in_batch\x18u \x01(\v2).common.RevertTargetCreatedInBatchDetailsB\x04\x80\xbd\x18FH\x00R\x1arevertTargetCreatedInBatch\x12m\n" +
+	"\x1erevert_target_created_in_batch\x18u \x01(\v2).common.RevertTargetCreatedInBatchDetailsB\x04\x80\xbd\x18EH\x00R\x1arevertTargetCreatedInBatch\x12m\n" +
 	"\x1ascoped_balance_unsupported\x18v \x01(\v2'.common.ScopedBalanceUnsupportedDetailsB\x04\x80\xbd\x18\rH\x00R\x18scopedBalanceUnsupported\x12t\n" +
 	"\x1dscript_and_reference_conflict\x18w \x01(\v2).common.ScriptAndReferenceConflictDetailsB\x04\x80\xbd\x18\rH\x00R\x1ascriptAndReferenceConflict\x12N\n" +
 	"\x0fscript_required\x18x \x01(\v2\x1d.common.ScriptRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x0escriptRequired\x12l\n" +
@@ -23404,7 +23404,7 @@ const file_common_proto_rawDesc = "" +
 	"\x1asigning_key_invalid_length\x18| \x01(\v2&.common.SigningKeyInvalidLengthDetailsB\x04\x80\xbd\x18\rH\x00R\x17signingKeyInvalidLength\x12X\n" +
 	"\x13sink_already_exists\x18} \x01(\v2 .common.SinkAlreadyExistsDetailsB\x04\x80\xbd\x18\x0fH\x00R\x11sinkAlreadyExists\x12f\n" +
 	"\x19sink_batch_size_too_large\x18~ \x01(\v2$.common.SinkBatchSizeTooLargeDetailsB\x04\x80\xbd\x18\x11H\x00R\x15sinkBatchSizeTooLarge\x12g\n" +
-	"\x18sink_controller_mismatch\x18\x7f \x01(\v2%.common.SinkControllerMismatchDetailsB\x04\x80\xbd\x18GH\x00R\x16sinkControllerMismatch\x12J\n" +
+	"\x18sink_controller_mismatch\x18\x7f \x01(\v2%.common.SinkControllerMismatchDetailsB\x04\x80\xbd\x18FH\x00R\x16sinkControllerMismatch\x12J\n" +
 	"\x0esink_not_found\x18\x80\x01 \x01(\v2\x1b.common.SinkNotFoundDetailsB\x04\x80\xbd\x18\x10H\x00R\fsinkNotFound\x12O\n" +
 	"\x0ftarget_required\x18\x81\x01 \x01(\v2\x1d.common.TargetRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x0etargetRequired\x12t\n" +
 	"\x1ctransaction_already_reverted\x18\x82\x01 \x01(\v2).common.TransactionAlreadyRevertedDetailsB\x04\x80\xbd\x18\bH\x00R\x1atransactionAlreadyReverted\x12_\n" +
@@ -23419,18 +23419,18 @@ const file_common_proto_rawDesc = "" +
 	"\x1aaccount_metadata_key_empty\x18\x8a\x01 \x01(\v2&.common.AccountMetadataKeyEmptyDetailsB\x04\x80\xbd\x18\rH\x00R\x17accountMetadataKeyEmpty\x12\x7f\n" +
 	"!account_metadata_key_invalid_char\x18\x8b\x01 \x01(\v2,.common.AccountMetadataKeyInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x1daccountMetadataKeyInvalidChar\x12\x95\x01\n" +
 	")account_metadata_value_contains_null_byte\x18\x8c\x01 \x01(\v23.common.AccountMetadataValueContainsNullByteDetailsB\x04\x80\xbd\x18\rH\x00R$accountMetadataValueContainsNullByte\x12{\n" +
-	"\x1faccount_metadata_limit_exceeded\x18\x8d\x01 \x01(\v2+.common.AccountMetadataLimitExceededDetailsB\x04\x80\xbd\x18EH\x00R\x1caccountMetadataLimitExceeded\x12o\n" +
-	"\x1bmetadata_key_limit_exceeded\x18\x8e\x01 \x01(\v2'.common.MetadataKeyLimitExceededDetailsB\x04\x80\xbd\x18EH\x00R\x18metadataKeyLimitExceeded\x12\x85\x01\n" +
-	"#account_metadata_key_limit_exceeded\x18\x8f\x01 \x01(\v2..common.AccountMetadataKeyLimitExceededDetailsB\x04\x80\xbd\x18EH\x00R\x1faccountMetadataKeyLimitExceeded\x12t\n" +
+	"\x1faccount_metadata_limit_exceeded\x18\x8d\x01 \x01(\v2+.common.AccountMetadataLimitExceededDetailsB\x04\x80\xbd\x18DH\x00R\x1caccountMetadataLimitExceeded\x12o\n" +
+	"\x1bmetadata_key_limit_exceeded\x18\x8e\x01 \x01(\v2'.common.MetadataKeyLimitExceededDetailsB\x04\x80\xbd\x18DH\x00R\x18metadataKeyLimitExceeded\x12\x85\x01\n" +
+	"#account_metadata_key_limit_exceeded\x18\x8f\x01 \x01(\v2..common.AccountMetadataKeyLimitExceededDetailsB\x04\x80\xbd\x18DH\x00R\x1faccountMetadataKeyLimitExceeded\x12t\n" +
 	"\x1cnumscript_insufficient_funds\x18\x90\x01 \x01(\v2).common.NumscriptInsufficientFundsDetailsB\x04\x80\xbd\x18\tH\x00R\x1anumscriptInsufficientFunds\x12\x8f\x01\n" +
-	"'numscript_divide_by_zero_with_numerator\x18\x91\x01 \x01(\v21.common.NumscriptDivideByZeroWithNumeratorDetailsB\x04\x80\xbd\x18JH\x00R\"numscriptDivideByZeroWithNumerator\x12\x85\x01\n" +
-	"#numscript_scoped_metadata_not_found\x18\x92\x01 \x01(\v2..common.NumscriptScopedMetadataNotFoundDetailsB\x04\x80\xbd\x18JH\x00R\x1fnumscriptScopedMetadataNotFound\x12\x81\x01\n" +
-	"!numscript_scoped_negative_balance\x18\x93\x01 \x01(\v2-.common.NumscriptScopedNegativeBalanceDetailsB\x04\x80\xbd\x18JH\x00R\x1enumscriptScopedNegativeBalance\x12o\n" +
+	"'numscript_divide_by_zero_with_numerator\x18\x91\x01 \x01(\v21.common.NumscriptDivideByZeroWithNumeratorDetailsB\x04\x80\xbd\x18HH\x00R\"numscriptDivideByZeroWithNumerator\x12\x85\x01\n" +
+	"#numscript_scoped_metadata_not_found\x18\x92\x01 \x01(\v2..common.NumscriptScopedMetadataNotFoundDetailsB\x04\x80\xbd\x18HH\x00R\x1fnumscriptScopedMetadataNotFound\x12\x81\x01\n" +
+	"!numscript_scoped_negative_balance\x18\x93\x01 \x01(\v2-.common.NumscriptScopedNegativeBalanceDetailsB\x04\x80\xbd\x18HH\x00R\x1enumscriptScopedNegativeBalance\x12o\n" +
 	"\x1bnumscript_version_not_found\x18\x94\x01 \x01(\v2'.common.NumscriptVersionNotFoundDetailsB\x04\x80\xbd\x18\x1eH\x00R\x18numscriptVersionNotFound\x12r\n" +
 	"\x1cmirror_asset_mapping_invalid\x18\x95\x01 \x01(\v2(.common.MirrorAssetMappingInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\x19mirrorAssetMappingInvalid\x12\x84\x01\n" +
 	"\"metadata_only_transaction_metadata\x18\x96\x01 \x01(\v2..common.MetadataOnlyTransactionMetadataDetailsB\x04\x80\xbd\x18\rH\x00R\x1fmetadataOnlyTransactionMetadata\x12e\n" +
 	"\x17metadata_only_reference\x18\x97\x01 \x01(\v2$.common.MetadataOnlyReferenceDetailsB\x04\x80\xbd\x18\rH\x00R\x15metadataOnlyReference\x12l\n" +
-	"\x1asigning_key_already_exists\x18\x9a\x01 \x01(\v2&.common.SigningKeyAlreadyExistsDetailsB\x04\x80\xbd\x18KH\x00R\x17signingKeyAlreadyExists\x12x\n" +
+	"\x1asigning_key_already_exists\x18\x9a\x01 \x01(\v2&.common.SigningKeyAlreadyExistsDetailsB\x04\x80\xbd\x18IH\x00R\x17signingKeyAlreadyExists\x12x\n" +
 	"\x1enumscript_description_too_long\x18\x98\x01 \x01(\v2*.common.NumscriptDescriptionTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\x1bnumscriptDescriptionTooLong\x12\x84\x01\n" +
 	"\"numscript_description_invalid_char\x18\x99\x01 \x01(\v2..common.NumscriptDescriptionInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x1fnumscriptDescriptionInvalidCharB\x06\n" +
 	"\x04kind\"\x1c\n" +
@@ -24155,11 +24155,11 @@ const file_common_proto_rawDesc = "" +
 	"\x12first_log_sequence\x18\x01 \x01(\x06R\x10firstLogSequence\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\fR\x04hash\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\x04 \x01(\x06R\tcreatedAt\x124\n" +
-	"\afailure\x18\x05 \x01(\v2\x1a.common.IdempotencyFailureR\afailure\x12\x1b\n" +
-	"\tlog_count\x18\x06 \x01(\rR\blogCount\x12\x1d\n" +
+	"created_at\x18\x03 \x01(\x06R\tcreatedAt\x124\n" +
+	"\afailure\x18\x04 \x01(\v2\x1a.common.IdempotencyFailureR\afailure\x12\x1b\n" +
+	"\tlog_count\x18\x05 \x01(\rR\blogCount\x12\x1d\n" +
 	"\n" +
-	"expires_at\x18\a \x01(\x06R\texpiresAt\"F\n" +
+	"expires_at\x18\x06 \x01(\x06R\texpiresAt\"F\n" +
 	"\x12IdempotencyFailure\x120\n" +
 	"\adetails\x18\x01 \x01(\v2\x16.common.FailureDetailsR\adetails\"B\n" +
 	"\x19TransactionReferenceValue\x12%\n" +
@@ -24516,20 +24516,20 @@ const file_common_proto_rawDesc = "" +
 	"%ERROR_REASON_MIRROR_V2_LOG_ID_INVALID\x109\x12(\n" +
 	"$ERROR_REASON_STALE_INPUTS_RESOLUTION\x10:\x12$\n" +
 	" ERROR_REASON_PRELOAD_UNAVAILABLE\x10;\x12\"\n" +
-	"\x1eERROR_REASON_BALANCE_NOT_FOUND\x10=\x12%\n" +
-	"!ERROR_REASON_STALE_CLUSTER_POLICY\x10>\x121\n" +
-	"-ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT\x10?\x12'\n" +
-	"#ERROR_REASON_CLUSTER_POLICY_INVALID\x10@\x12)\n" +
-	"%ERROR_REASON_CHECKPOINT_LIMIT_REACHED\x10A\x12%\n" +
-	"!ERROR_REASON_CHECKPOINT_NOT_FOUND\x10B\x12#\n" +
-	"\x1fERROR_REASON_SEQUENCE_EXHAUSTED\x10C\x12%\n" +
-	"!ERROR_REASON_INDEX_ALREADY_EXISTS\x10D\x12(\n" +
-	"$ERROR_REASON_METADATA_LIMIT_EXCEEDED\x10E\x12/\n" +
-	"+ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH\x10F\x12)\n" +
-	"%ERROR_REASON_SINK_CONTROLLER_MISMATCH\x10G\x12(\n" +
-	"$ERROR_REASON_NUMSCRIPT_COMPILE_ERROR\x10I\x12*\n" +
-	"&ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR\x10J\x12+\n" +
-	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10K*Q\n" +
+	"\x1eERROR_REASON_BALANCE_NOT_FOUND\x10<\x12%\n" +
+	"!ERROR_REASON_STALE_CLUSTER_POLICY\x10=\x121\n" +
+	"-ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT\x10>\x12'\n" +
+	"#ERROR_REASON_CLUSTER_POLICY_INVALID\x10?\x12)\n" +
+	"%ERROR_REASON_CHECKPOINT_LIMIT_REACHED\x10@\x12%\n" +
+	"!ERROR_REASON_CHECKPOINT_NOT_FOUND\x10A\x12#\n" +
+	"\x1fERROR_REASON_SEQUENCE_EXHAUSTED\x10B\x12%\n" +
+	"!ERROR_REASON_INDEX_ALREADY_EXISTS\x10C\x12(\n" +
+	"$ERROR_REASON_METADATA_LIMIT_EXCEEDED\x10D\x12/\n" +
+	"+ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH\x10E\x12)\n" +
+	"%ERROR_REASON_SINK_CONTROLLER_MISMATCH\x10F\x12(\n" +
+	"$ERROR_REASON_NUMSCRIPT_COMPILE_ERROR\x10G\x12*\n" +
+	"&ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR\x10H\x12+\n" +
+	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10I*Q\n" +
 	"\x14ChartEnforcementMode\x12\x1c\n" +
 	"\x18CHART_ENFORCEMENT_STRICT\x10\x00\x12\x1b\n" +
 	"\x17CHART_ENFORCEMENT_AUDIT\x10\x01*i\n" +
