@@ -77,6 +77,7 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 		minioEndpoint  string
 		insertedAt     uint64
 		updatedAt      uint64
+		firstUsage     uint64
 	)
 
 	// replayTx is the keyed commit re-sent to check the replay path: world -> acc
@@ -246,6 +247,7 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 			insertedAt = acct.GetInsertionDate().GetData()
 			Expect(insertedAt).To(BeNumerically(">", 0))
 			Expect(acct.GetUpdatedAt().GetData()).To(Equal(insertedAt))
+			Expect(acct.GetFirstUsage().GetData()).To(Equal(insertedAt))
 
 			// The first checkpoint carries the ledger and initial key. Later keyed
 			// commits must be captured by the second checkpoint, preserving the
@@ -279,11 +281,13 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 		})
 
 		It("updates the existing account incarnation after the first checkpoint", func() {
-			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
-				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
-					actions.NewPosting("world", preservedAccount, big.NewInt(42), "EUR"),
-				}, nil, nil),
-			))
+			// The backdated transaction lowers first usage below the value the
+			// first checkpoint holds.
+			backdated := actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
+				actions.NewPosting("world", preservedAccount, big.NewInt(42), "EUR"),
+			}, nil, nil)
+			backdated.GetApply().GetAction().GetCreateTransaction().Timestamp = &commonpb.Timestamp{Data: insertedAt - 1}
+			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", backdated))
 			Expect(err).To(Succeed())
 
 			acct, err := actions.GetAccount(ctx, client, ledgerName, preservedAccount)
@@ -292,6 +296,8 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 			Expect(acct.GetInsertionDate().GetData()).To(Equal(insertedAt))
 			updatedAt = acct.GetUpdatedAt().GetData()
 			Expect(updatedAt).To(BeNumerically(">", insertedAt))
+			firstUsage = acct.GetFirstUsage().GetData()
+			Expect(firstUsage).To(Equal(insertedAt - 1))
 		})
 
 		It("publishes the later checkpoint", func() {
@@ -362,6 +368,7 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 			Expect(incarnation).NotTo(BeNil())
 			Expect(incarnation.GetInsertedAt().GetData()).To(Equal(insertedAt))
 			Expect(incarnation.GetUpdatedAt().GetData()).To(Equal(updatedAt))
+			Expect(incarnation.GetFirstUsage().GetData()).To(Equal(firstUsage))
 			Expect(incarnation.GetVolumeCount()).To(Equal(uint64(2)))
 		})
 	})
@@ -434,6 +441,7 @@ var _ = Describe("Restore idempotency keys", Ordered, func() {
 			Expect(err).To(Succeed())
 			Expect(acct.GetInsertionDate().GetData()).To(Equal(insertedAt))
 			Expect(acct.GetUpdatedAt().GetData()).To(Equal(updatedAt))
+			Expect(acct.GetFirstUsage().GetData()).To(Equal(firstUsage))
 			Expect(acct.GetVolumes()).To(HaveLen(2))
 			eur := acct.FindVolume("EUR", "")
 			Expect(eur).NotTo(BeNil())
