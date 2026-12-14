@@ -1538,22 +1538,44 @@ idempotent: an index id with no registry entry on the ledger (never created,
 or already dropped) also returns `204` and appends a `DROP_INDEX` log entry.
 Only an unknown ledger returns `404`.
 
-#### Bucket-wide index reads
+#### Bucket audit indexes
 
 All index registry and status reads require `ledger:ReadIndexes`, for both
 ledger-targeted and bucket-wide routes. `ReadLedger` and `ReadOps` alone do not
 open these routes. Create and drop require `ledger:WriteIndexes`.
 
-Cluster-wide observability (registry entries whose owning ledger is empty, aggregated indexer progress):
+A new bucket has no secondary audit indexes. Each `audit:<field>` index is
+registered once for the bucket and serves audit queries across its ledgers.
+Its registry entry has an empty `ledger`.
+
+```http
+POST /v3/_/indexes
+Content-Type: application/json
+
+{
+  "id": "audit:timestamp"
+}
+```
+
+Creation returns `201 Created` after registration. Each replica backfills the
+field asynchronously. Use the per-index status route to observe local backfill
+progress. `currentVersion > 0` with `pendingVersion == 0` means the replica has
+completed the backfill.
 
 ```http
 GET /v3/_/indexes                        # ?scope=all (default) | bucket
-GET /v3/_/indexes/status?ledger=         # aggregate: LastIndexedSequence, Lag, IndexFileSize
-GET /v3/_/indexes/{canonicalId}          # single bucket-scoped Index entry
-GET /v3/_/indexes/{canonicalId}/status   # single bucket-scoped IndexEntry
+GET /v3/_/indexes/status?ledger=         # aggregate indexer progress
+GET /v3/_/indexes/{canonicalId}          # bucket index registry entry
+GET /v3/_/indexes/{canonicalId}/status   # per-replica index status
 ```
 
-The bucket-scoped single-index routes are a hook — no production write hits `SubAttrIndex` with an empty ledger today. The audit index (cross-ledger by nature) lives in a dedicated read-store keyspace and will be exposed on `GET /v3/audit-entries` per EN-1481, not through this hook.
+```http
+DELETE /v3/_/indexes/{canonicalId}
+```
+
+Deletion returns `204 No Content` after the drop commits, including when the
+index is already absent. See the [audit index contract](../indexer/audit-indexes.md)
+for supported fields and filtered-query behavior.
 
 ### Signing policy
 
