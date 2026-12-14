@@ -82,8 +82,6 @@ message OrderTechnical {
   // using length-delimited fields. Repeated reads add no checkpoint. Apply
   // compares each checkpoint before following a dependent read.
   repeated bytes input_checkpoints = 4;
-  reserved 6, 7;
-  reserved "account_type_reclassification_candidates", "account_type_reclassification_horizon";
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a
