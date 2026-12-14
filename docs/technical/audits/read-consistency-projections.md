@@ -160,6 +160,14 @@ wait budget. The builder advances the normal cursor without publishing
 A keyed replay exposes the historical outcome, and historical reads still
 require both certified snapshots.
 
+A follower can inherit the creation log and registry row from a donor snapshot
+without running local main capture. To prove a missed capture, observe the
+live primary snapshot strictly past the creation's same-cluster Raft index
+and check the marker after that observation. At equality the applier can
+still be capturing. For a terminal readiness result, verify deletion with
+fresh primary evidence after the marker checks. A deletion committed between
+the initial registry check and marker cleanup supersedes the failure.
+
 Deletion may block new acquisitions but must preserve both components until an
 existing reader releases them. Evidence must name the filesystem phase, marker,
 registry state, lease, and both horizons. Durable cross-cluster reconstruction

@@ -49,9 +49,11 @@ Checkpoint IDs are assigned sequentially by the FSM (1, 2, 3, ...).
    log is always the only log of its builder batch, and the indexed cursor (and
    the AppliedProposal cursor with it) is committed **after** the
    materialization or a local decision to skip it, in a batch of its own. The
-   first batch commits only the certificate. A builder that dies anywhere between resumes at
-   the checkpoint log, re-indexes nothing (the log writes no rows) and
-   materializes again — a marked directory makes that a no-op. Residual state
+   first batch commits only the certificate. A builder that dies between those
+   commits resumes at the checkpoint log and re-indexes nothing because the log
+   writes no rows. To publish a missing marker on retry, the audit projection
+   must certify the horizon within the wait budget. A marked directory is
+   already complete. Residual state
    after a crash is therefore a cursor one log behind plus nothing, an unmarked
    directory (temp or final, discarded on the re-cross) or a marked one.
 7. Both stores are opened read-only when a query specifies `checkpoint_id`, and
@@ -92,20 +94,30 @@ Checkpoint IDs are assigned sequentially by the FSM (1, 2, 3, ...).
 
 ## Readiness and Error Contract
 
-Both halves materialize asynchronously and **per-replica** (steps 4 and 6), by different components that can reach the checkpoint log at different moments. Readiness on a node is signalled solely by the two local `.ready` markers — one per directory, each vouching only for its own — and a read requires both. Openability is **not** a readiness signal: an unmarked directory can open cleanly while incomplete, so the markers are checked before the read-only open rather than inferred from it. There is **no** cross-node readiness map and **no** background reconciler: each half finishes an interrupted materialization itself on restart, while its recovery boundary remains intact (steps 4 and 6).
+Both halves materialize asynchronously on each replica (steps 4 and 6).
+Each component publishes its own `.ready` marker. Reads require both markers
+because an incomplete directory can still open successfully. Recovery runs
+locally at restart while the corresponding recovery boundary is intact.
 
 - A fresh `Apply` scans the committed logs for a creation and waits for both
   local markers, or a concurrent deletion, before signing or stripping
   response payloads. Normal projections can advance while a local checkpoint
-  stays unavailable. The native cursor is evidence that the builder consumed
-  the creation log, while the markers establish readiness.
+  stays unavailable. The markers establish readiness. The native cursor
+  shows whether the builder consumed the creation log.
 - A follower forwards to the leader, which waits for its own markers first.
   After a successful leader response the follower waits for its own markers
   if it received the creation log. With `skip_response=true` the leader strips
   that payload, so only the leader waits.
-- If the builder consumes the creation log without a read-index marker, or the
-  normal projection fails during the wait, a fresh `Apply` reports
+- If the builder consumes the creation log without a read-index marker, the
+  normal projection fails before publishing that marker, or the local primary
+  store passes the creation index without a main marker, a fresh `Apply` reports
   `CHECKPOINT_COMMITTED_NOT_READY` (gRPC `FailedPrecondition`, HTTP 400).
+  For the primary check, the waiter samples a fresh local snapshot and then
+  checks the marker. At the creation index the applier can still be capturing
+  the main store. A follower that installs a later donor snapshot can have
+  the registry row and log without ever applying the creation entry locally.
+  The waiter compares indexes only for a registry row with a known creation
+  index from the current cluster.
   The full batch has committed. The checkpoint ID is in the message and the
   gRPC `ErrorInfo.metadata.checkpointId`. On a forwarded call the error may
   come from the leader before the follower checks its own markers.
@@ -128,9 +140,11 @@ Both halves materialize asynchronously and **per-replica** (steps 4 and 6), by d
   checks a fresh, consistent main-store snapshot: an absent checkpoint row
   with a next checkpoint ID greater than this ID proves it was allocated and
   subsequently deleted. Absence before allocation is follower lag and continues
-  waiting. The wait rechecks after read-index progress and at most every 100 ms,
-  so deletion still ends it if indexing stalls. It returns the committed
-  creation success, without recreating files. A deletion racing after readiness
+  waiting. The wait rechecks after read-index progress, at most every 100 ms,
+  and immediately before returning a terminal readiness error. This gives
+  deletion precedence if it committed before the waiter observed a missing
+  marker. The wait returns the committed creation success without recreating
+  files. A deletion racing after readiness
   can still make a subsequent read return `NotFound`; success is not a resource
   lease. The registry deletion commits before filesystem cleanup, so the wait
   can end while cleanup is still removing directories. No durable tombstone or
@@ -161,7 +175,17 @@ Both halves materialize asynchronously and **per-replica** (steps 4 and 6), by d
 - **Transient live materialization failures are retried before later mutations.** The projection batch commits before filesystem materialization; the native cursor commits only after it. If materialization fails, the builder retains the checkpoint id and audit horizon in memory and retries that side effect at the start of the next `processLogs` call, before re-reading from the cursor still parked at the checkpoint log. It does not replay the committed batch, which could duplicate lifecycle mutations. Later logs, backfills, and event GC remain behind this retry boundary so the frozen readstore still represents the original checkpoint horizon.
 - **A damaged directory fails permanently instead of retrying forever.** Both markers present means each half was complete when it was published, so a read-only open that then fails is damage, not lag: the error surfaces as-is and reaches the client as a sanitized permanent `Unknown` carrying a correlation ID (the node log holds the cause), never the retryable `Unavailable` that `actions.GRPCRetryPolicy` would attempt five times. Recovery is the same delete-and-recreate as the cases below. Readers already waiting on that open receive the same error; the shared entry is withdrawn as the error publishes, so the next reader to arrive opens again (step 8). A transient cause such as a descriptor or disk-space limit is not distinguished from damage.
 - **A panicking open is a failed read, not a wedged checkpoint.** Pebble v2.1.4 releases its directory lock while unwinding an open-time panic, and a panic out of the read-index open unwinds the main store the same call already opened. The recovered panic is logged with its stack and surfaces as an error to the readers sharing that open; the entry is withdrawn as it publishes, so a later reader opens again. No node restart is needed.
-- **A crash inside a materialization is finished on restart; nothing else degrades to wrong data.** There is no historical reconstruction — each half instead keeps its recovery source intact until it is marked: the live main store stays at `H` while the Applier is gated, and the read index's cursor stays before the checkpoint log (steps 4 and 6). A replica that dies at any point of either materialization reopens, rebuilds the missing half from that source, and serves the checkpoint. Reads meanwhile return the retryable `Unavailable`. A replica that missed the creation entry or consumed the checkpoint log without certifying it may remain `Unavailable`. In either case it lacks an exact local recovery boundary. For those the operator/client deletes and recreates the checkpoint (the `AcquireCheckpoint` client helper does so on timeout); deleting it makes reads return `NotFound`.
+- **Restart can retry an interrupted materialization.** Main-store recovery
+  requires the live store to remain at `H`. Read-index recovery requires the
+  cursor to remain before the creation log and the audit projection to certify
+  the horizon within the wait budget on retry (steps 4 and 6). Reads return
+  `Unavailable` while either marker is missing. If the replica missed the
+  creation entry and its primary store has passed `H`, or if the read builder
+  consumed the log without a marker, the exact local recovery boundary is
+  gone. Restore normal and audit projection health, then delete the unavailable
+  declaration and create a new checkpoint. The `AcquireCheckpoint` client
+  helper deletes and recreates on timeout. Deletion makes reads of the old
+  checkpoint return `NotFound`.
 
 The `.ready` markers and the checkpoint directories are rebuildable filesystem lifecycle state (a projection of the audit log), not a persisted Pebble projection, so they are outside the checker's scope.
 

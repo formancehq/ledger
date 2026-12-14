@@ -231,8 +231,8 @@ func (impl *BucketServiceServerImpl) waitCreatedQueryCheckpoints(ctx context.Con
 		id := cp.GetCheckpointId()
 		mainDir := impl.store.QueryCheckpointMainDir(id)
 		readDir := impl.store.QueryCheckpointReadIndexDir(id)
-		err := impl.readStore.WaitForCheckpoint(ctx, mainDir, readDir, log.GetSequence(), func() (bool, error) {
-			return impl.queryCheckpointDeleted(id)
+		err := impl.readStore.WaitForCheckpoint(ctx, mainDir, readDir, log.GetSequence(), func() (readstore.CheckpointPrimaryState, error) {
+			return impl.queryCheckpointPrimaryState(id)
 		})
 		switch {
 		case errors.Is(err, readstore.ErrCheckpointMaterializationSkipped),
@@ -263,23 +263,37 @@ func (e *checkpointCommittedNotReady) PublicDetails() (string, map[string]string
 	return e.Error(), map[string]string{"checkpointId": strconv.FormatUint(e.id, 10)}, true
 }
 
-// queryCheckpointDeleted distinguishes deletion from follower lag using one
-// fresh snapshot. IDs below the next-ID counter have already been allocated;
-// an absent row for such an ID proves that creation was superseded by deletion.
-func (impl *BucketServiceServerImpl) queryCheckpointDeleted(id uint64) (deleted bool, err error) {
+// queryCheckpointPrimaryState uses one fresh local snapshot to distinguish
+// deletion, follower lag, and a live store that has passed the capture boundary.
+func (impl *BucketServiceServerImpl) queryCheckpointPrimaryState(id uint64) (primary readstore.CheckpointPrimaryState, err error) {
 	handle, err := impl.store.NewReadHandle()
 	if err != nil {
-		return false, fmt.Errorf("opening checkpoint lifecycle snapshot: %w", err)
+		return primary, fmt.Errorf("opening checkpoint lifecycle snapshot: %w", err)
 	}
 	defer func() { err = errors.Join(err, handle.Close()) }()
 
 	checkpoint, err := query.ReadQueryCheckpoint(handle, id)
-	if err != nil || checkpoint != nil {
-		return false, err
+	if err != nil {
+		return primary, err
 	}
-	nextID, err := query.ReadNextQueryCheckpointID(handle)
+	if checkpoint == nil {
+		nextID, err := query.ReadNextQueryCheckpointID(handle)
 
-	return nextID > id, err
+		// IDs below the next-ID counter have already been allocated.
+		return readstore.CheckpointPrimaryState{Deleted: nextID > id}, err
+	}
+
+	// Use the local registry's Raft index. Restored rows can carry an index
+	// from another cluster and an unknown (zero) index cannot prove a miss.
+	createdAtIndex := checkpoint.GetAppliedIndex()
+	if createdAtIndex == 0 || checkpoint.GetRestoredFromBackup() {
+		return primary, nil
+	}
+	appliedIndex, err := query.ReadLastAppliedIndex(handle)
+
+	// The applier is gated at equality while capture runs. A donor snapshot
+	// can jump past the creation entry without running that local capture.
+	return readstore.CheckpointPrimaryState{PastCreation: appliedIndex > createdAtIndex}, err
 }
 
 // adoptForwardedSnapshotIfTrusted attaches the request's

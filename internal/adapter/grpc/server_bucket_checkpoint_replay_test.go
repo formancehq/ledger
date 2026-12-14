@@ -100,23 +100,23 @@ func TestApplyCheckpointReplayWhileOriginalWaits(t *testing.T) {
 func TestQueryCheckpointDeletedDistinguishesFollowerLag(t *testing.T) {
 	t.Parallel()
 	impl, _ := newCheckpointWaitHarness(t)
-	deleted, err := impl.queryCheckpointDeleted(1)
+	primary, err := impl.queryCheckpointPrimaryState(1)
 	require.NoError(t, err)
-	require.False(t, deleted, "missing before local creation is replication lag")
+	require.False(t, primary.Deleted, "missing before local creation is replication lag")
 	// Test-only fixture writes emulate the atomic FSM create and delete batches.
 	batch := impl.store.OpenWriteSession()
 	require.NoError(t, state.SaveQueryCheckpoint(batch, &raftcmdpb.QueryCheckpointState{CheckpointId: 1}))
 	require.NoError(t, state.StoreNextQueryCheckpointID(batch, 2))
 	require.NoError(t, batch.Commit())
-	deleted, err = impl.queryCheckpointDeleted(1)
+	primary, err = impl.queryCheckpointPrimaryState(1)
 	require.NoError(t, err)
-	require.False(t, deleted, "allocated checkpoint remains live")
+	require.False(t, primary.Deleted, "allocated checkpoint remains live")
 	batch = impl.store.OpenWriteSession()
 	require.NoError(t, state.DeleteQueryCheckpointFromBatch(batch, 1))
 	require.NoError(t, batch.Commit())
-	deleted, err = impl.queryCheckpointDeleted(1)
+	primary, err = impl.queryCheckpointPrimaryState(1)
 	require.NoError(t, err)
-	require.True(t, deleted, "absent previously allocated checkpoint was deleted")
+	require.True(t, primary.Deleted, "absent previously allocated checkpoint was deleted")
 }
 
 func TestApplyCheckpointDeletedWhileFreshCreationWaits(t *testing.T) {

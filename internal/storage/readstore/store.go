@@ -28,8 +28,8 @@ type Config = pebblecfg.Config
 // a terminal local invariant failure and can no longer certify new horizons.
 var ErrReadProjectionFailed = errors.New("read projection failed")
 
-// ErrCheckpointMaterializationSkipped means the business index has consumed
-// the checkpoint log and has no ready read-index directory to serve.
+// ErrCheckpointMaterializationSkipped means either local store passed the
+// checkpoint's creation boundary without publishing its ready marker.
 var ErrCheckpointMaterializationSkipped = errors.New("checkpoint materialization skipped")
 
 // DefaultConfig returns the default Pebble configuration for the read index.
@@ -1044,11 +1044,18 @@ func decodeBackfillProgress(all map[string]uint64, err error) ([]BackfillEntry, 
 	return entries, nil
 }
 
+// CheckpointPrimaryState is evidence from a fresh local primary snapshot.
+type CheckpointPrimaryState struct {
+	Deleted      bool
+	PastCreation bool
+}
+
 // WaitForCheckpoint waits for both local markers or for proof of deletion.
-// The native cursor may establish that the builder skipped this creation,
-// but only the markers establish readiness. A zero sequence disables the
-// skipped check. A nil deletion predicate waits for materialization alone.
-func (s *Store) WaitForCheckpoint(ctx context.Context, mainDir, readDir string, sequence uint64, isDeleted func() (bool, error)) error {
+// A primary snapshot past the creation index or a read cursor that consumed
+// the creation log can prove a missed capture when its marker is absent.
+// A zero sequence disables the read cursor check. A nil primary callback
+// disables primary-state checks.
+func (s *Store) WaitForCheckpoint(ctx context.Context, mainDir, readDir string, sequence uint64, primaryState func() (CheckpointPrimaryState, error)) error {
 	// Broadcast on cancellation while holding progressMu. Taking the lock is
 	// what closes the missed-wakeup window: the wait loop below holds progressMu
 	// across both the ctx.Err() check and cond.Wait(), and Wait() atomically
@@ -1061,7 +1068,7 @@ func (s *Store) WaitForCheckpoint(ctx context.Context, mainDir, readDir string, 
 		// Main-store deletion does not publish read-index progress. Poll only
 		// lifecycle-aware waits so deletion remains observable when indexing stalls.
 		var ticks <-chan time.Time
-		if isDeleted != nil {
+		if primaryState != nil {
 			ticker := time.NewTicker(100 * time.Millisecond)
 			defer ticker.Stop()
 			ticks = ticker.C
@@ -1088,13 +1095,12 @@ func (s *Store) WaitForCheckpoint(ctx context.Context, mainDir, readDir string, 
 			return ctx.Err()
 		}
 
-		if isDeleted != nil {
-			deleted, err := isDeleted()
-			if err != nil {
+		var primary CheckpointPrimaryState
+		if primaryState != nil {
+			var err error
+			primary, err = primaryState()
+			if err != nil || primary.Deleted {
 				return err
-			}
-			if deleted {
-				return nil
 			}
 		}
 
@@ -1107,19 +1113,30 @@ func (s *Store) WaitForCheckpoint(ctx context.Context, mainDir, readDir string, 
 			consumed = progress >= sequence
 		}
 
-		// Check the marker after sampling the cursor: publication precedes
-		// cursor commit, so a ready marker cannot race this skipped verdict.
-		if dal.CheckpointDirReady(readDir) {
-			if dal.CheckpointDirReady(mainDir) {
-				return nil
+		// Sample both markers after their respective progress observations.
+		// Capture precedes later primary applies and read cursor advancement.
+		mainReady := dal.CheckpointDirReady(mainDir)
+		readReady := dal.CheckpointDirReady(readDir)
+		var terminal error
+		switch {
+		case mainReady && readReady:
+			return nil
+		case !mainReady && primary.PastCreation, !readReady && consumed:
+			terminal = ErrCheckpointMaterializationSkipped
+		case !readReady && s.readFailed:
+			terminal = ErrReadProjectionFailed
+		}
+		if terminal != nil {
+			// Deletion can commit after the first snapshot and remove a marker
+			// before we check it. Its result takes precedence over local failure.
+			if primaryState != nil {
+				latest, err := primaryState()
+				if err != nil || latest.Deleted {
+					return err
+				}
 			}
-		} else {
-			if consumed {
-				return ErrCheckpointMaterializationSkipped
-			}
-			if s.readFailed {
-				return ErrReadProjectionFailed
-			}
+
+			return terminal
 		}
 
 		s.progressCond.Wait()

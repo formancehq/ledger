@@ -15,7 +15,9 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/application/ctrl/ctrlmock"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -46,7 +48,7 @@ func TestApplyWaitsForCreatedQueryCheckpoint(t *testing.T) {
 	checkpointLog := func(id uint64) *commonpb.Log {
 		return &commonpb.Log{Sequence: 8, Payload: &commonpb.LogPayload{
 			Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
-				CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: id, MaxSequence: 7},
+				CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: id, MaxSequence: 7, AppliedIndex: 42},
 			},
 		}}
 	}
@@ -102,6 +104,10 @@ func TestApplyWaitsForCreatedQueryCheckpoint(t *testing.T) {
 				if !test.noMainMarker {
 					main := impl.store.QueryCheckpointMainDir(id)
 					require.NoError(t, dal.MarkCheckpointReady(mkdirAllForCheckpoint(t, main)))
+				} else {
+					// The applier committed creation and is still frozen at
+					// its index. The index builder finished its half first.
+					seedCheckpointPrimary(t, impl, id, 42, 42)
 				}
 			}
 
@@ -136,6 +142,56 @@ func TestApplyWaitsForCreatedQueryCheckpoint(t *testing.T) {
 			require.Len(t, resp.GetLogs(), len(test.logs))
 		})
 	}
+}
+
+func TestForwardedFreshCheckpointReportsMissedMainCapture(t *testing.T) {
+	t.Parallel()
+
+	const id, createdAt, sequence = 1, 42, 8
+	leader, mockCtrl := newCheckpointWaitHarness(t)
+	follower, _ := newCheckpointWaitHarness(t)
+	follower.ctrl = NewLedgerGrpcClient(dialBucketServer(t, checkpointAuthenticatedPeer{leader}))
+
+	for _, dir := range []string{
+		leader.store.QueryCheckpointMainDir(id),
+		leader.store.QueryCheckpointReadIndexDir(id),
+		follower.store.QueryCheckpointReadIndexDir(id),
+	} {
+		require.NoError(t, dal.MarkCheckpointReady(mkdirAllForCheckpoint(t, dir)))
+	}
+	// With the post-donor primary state installed, the read builder can fold
+	// the log, but the follower skipped the entry that captures main.
+	seedCheckpointPrimary(t, follower, id, createdAt, createdAt+1)
+	batch := follower.readStore.NewBatch()
+	require.NoError(t, follower.readStore.WriteProgress(batch, sequence))
+	require.NoError(t, batch.Commit())
+	require.False(t, dal.CheckpointDirReady(follower.store.QueryCheckpointMainDir(id)))
+
+	mockCtrl.EXPECT().Apply(gomock.Any(), gomock.Any()).Return(&domain.ApplyResult{Logs: []*commonpb.Log{{
+		Sequence: sequence,
+		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
+			CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: id, MaxSequence: sequence - 1, AppliedIndex: createdAt},
+		}},
+	}}}, nil)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	resp, err := follower.Apply(ctx, servicepb.UnsignedApplyRequest("missed-capture", &servicepb.Request{
+		Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}},
+	}))
+	require.Nil(t, resp)
+	var unavailable *checkpointCommittedNotReady
+	require.ErrorAs(t, err, &unavailable)
+	require.EqualValues(t, id, unavailable.id)
+}
+
+func seedCheckpointPrimary(t *testing.T, impl *BucketServiceServerImpl, id, createdAt, horizon uint64) {
+	t.Helper()
+	batch := impl.store.OpenWriteSession()
+	require.NoError(t, state.SaveQueryCheckpoint(batch, &raftcmdpb.QueryCheckpointState{CheckpointId: id, AppliedIndex: createdAt}))
+	require.NoError(t, state.StoreNextQueryCheckpointID(batch, id+1))
+	require.NoError(t, state.SetAppliedIndex(batch, horizon))
+	require.NoError(t, batch.Commit())
 }
 
 func newCheckpointWaitHarness(t *testing.T) (*BucketServiceServerImpl, *ctrlmock.MockController) {
