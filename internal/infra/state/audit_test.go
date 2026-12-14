@@ -73,7 +73,7 @@ func TestApplyProposalPersistsRequiredCapabilities(t *testing.T) {
 		proposal := makeProposal(uint64(i+1), createLedgerOrder("capability-audit"))
 		// Exercise the FSM write path directly with synthetic declarations.
 		proposal.RequiredCapabilities = ids
-		result, err := machine.ApplyEntries(t.Context(), store, makeEntryWithAccountObservations(t, machine, uint64(i+1), proposal))
+		result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, uint64(i+1), proposal))
 		require.NoError(t, err)
 		require.True(t, result.Results[0].AuditEntryWritten)
 		if i == 0 {
@@ -119,7 +119,7 @@ func TestApplyProposalRejectsAuditExhaustionBeforeStateOrDurableMutation(t *test
 	machine, dataStore, _ := newTestMachine(t)
 	machine.State.NextAuditSequenceID = math.MaxUint64
 	stateBefore := *machine.State
-	entry := makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder("never-created")))
+	entry := makeEntry(t, 1, makeProposal(1, createLedgerOrder("never-created")))
 
 	_, err := machine.ApplyEntries(context.Background(), dataStore, entry)
 	var exhausted *domain.ErrSequenceExhausted
@@ -151,7 +151,7 @@ func TestApplyProposalRejectsLogSequenceExhaustionWithoutPublishingBusinessWrite
 		result, err := machine.ApplyEntries(
 			context.Background(),
 			dataStore,
-			makeEntryWithAccountObservations(t, machine, i, proposal),
+			makeEntry(t, i, proposal),
 		)
 		require.NoError(t, err)
 		require.Len(t, result.Results, 1)
@@ -222,7 +222,7 @@ func TestAuditLogOnSuccess(t *testing.T) {
 
 	// Create a ledger
 	result, err := machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))),
+		makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))),
 	)
 	require.NoError(t, err)
 	require.Len(t, result.Results, 1)
@@ -230,7 +230,7 @@ func TestAuditLogOnSuccess(t *testing.T) {
 
 	// Create a successful transaction
 	result, err = machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 2, makeProposal(2,
+		makeEntry(t, 2, makeProposal(2,
 			createTransactionOrder(ledgerName, true,
 				newPosting("world", "bank", "USD", 1000),
 			),
@@ -273,14 +273,14 @@ func TestAuditLogOnFailure(t *testing.T) {
 
 	// Create a ledger
 	result, err := machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))),
+		makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))),
 	)
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 
 	// Try to create a transaction with insufficient funds (no force)
 	result, err = machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 2, makeProposal(2,
+		makeEntry(t, 2, makeProposal(2,
 			createTransactionOrder(ledgerName, false,
 				newPosting("empty:account", "bank", "USD", 99999),
 			),
@@ -317,14 +317,14 @@ func TestAuditLogSequenceMonotonic(t *testing.T) {
 
 	// Create a ledger + several transactions
 	result, err := machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))),
+		makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))),
 	)
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 
 	for i := uint64(2); i <= 5; i++ {
 		result, err = machine.ApplyEntries(ctx, dataStore,
-			makeEntryWithAccountObservations(t, machine, i, makeProposal(i,
+			makeEntry(t, i, makeProposal(i,
 				createTransactionOrder(ledgerName, true,
 					newPosting("world", "bank", "USD", 100),
 				),
@@ -354,14 +354,14 @@ func TestAuditLogAfterSequenceFilter(t *testing.T) {
 
 	// Create a ledger + 3 transactions (= 4 audit entries)
 	result, err := machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))),
+		makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))),
 	)
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 
 	for i := uint64(2); i <= 4; i++ {
 		result, err = machine.ApplyEntries(ctx, dataStore,
-			makeEntryWithAccountObservations(t, machine, i, makeProposal(i,
+			makeEntry(t, i, makeProposal(i,
 				createTransactionOrder(ledgerName, true,
 					newPosting("world", "bank", "USD", 100),
 				),
@@ -397,13 +397,13 @@ func TestAuditSequenceAdvances(t *testing.T) {
 
 	// Create a ledger + transaction to increment audit sequence
 	result, err := machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))),
+		makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))),
 	)
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 
 	result, err = machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 2, makeProposal(2,
+		makeEntry(t, 2, makeProposal(2,
 			createTransactionOrder(ledgerName, true,
 				newPosting("world", "bank", "USD", 1000),
 			),

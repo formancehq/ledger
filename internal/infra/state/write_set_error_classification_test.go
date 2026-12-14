@@ -319,7 +319,12 @@ func TestValidateTransientVolumes_BaseReadFaultSurfaces(t *testing.T) {
 		Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
 	})
 	require.NoError(t, err)
-	injectTagCollision(t, machine.Registry.Volumes.KeyStore(), volKey.Bytes(), &raftcmdpb.VolumePair{})
+	cacheID := attributes.MakeIncarnationCacheKey(
+		attributes.KeyIdentity(volKey.AccountKey.Bytes()), 0, attributes.KeyIdentity(volKey.Bytes()),
+	)
+	machine.Registry.Cache.Volumes.Put(cacheID.ID, attributes.Entry[*raftcmdpb.VolumePair]{
+		Tag: cacheID.Tag ^ 1, Data: &raftcmdpb.VolumePair{},
+	})
 
 	// Build a proposal-wide gated scope that admits the ledger and the volume key.
 	ledgerID, _ := attributes.MakeKey(ledgerKey.Bytes())

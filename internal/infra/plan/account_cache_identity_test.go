@@ -30,7 +30,7 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	require.NoError(t, err)
 	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "ephemeral:a"}, Key: "status"}
 	canonicalID, _ := attributes.MakeKey(key.Bytes())
-	oldID := attributes.MakeIncarnationCacheKey(key.Bytes(), 7)
+	oldID := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.AccountKey.Bytes()), 7, attributes.KeyIdentity(key.Bytes()))
 	c.AccountMetadata.Gen1().Put(oldID.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: oldID.Tag, Data: commonpb.NewStringValue("stale")})
 
 	needs := NewCoverage()
@@ -42,7 +42,7 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	defer build.ReleaseLoaders()
 	plan := metadataPlan(t, build.ExecutionPlan)
 	require.Equal(t, canonicalID[:], plan.GetId().GetId())
-	require.Empty(t, plan.GetCanonicalKey())
+	require.Zero(t, plan.GetIncarnationEntry())
 	require.Nil(t, plan.BirthSequence)
 	require.Nil(t, plan.GetValue(), "absent incarnation must bypass the stale old cache")
 
@@ -92,7 +92,11 @@ func TestBuildAccountSeedUsesDurableBirth(t *testing.T) {
 	require.NoError(t, err)
 	defer build.ReleaseLoaders()
 	seed := metadataPlan(t, build.ExecutionPlan)
-	require.Equal(t, key.Bytes(), seed.GetCanonicalKey())
+	require.NotZero(t, seed.GetIncarnationEntry())
+	incarnation := build.ExecutionPlan.GetAttributes()[seed.GetIncarnationEntry()-1]
+	require.EqualValues(t, dal.SubAttrAccountIncarnation, incarnation.GetAttrCode())
+	require.Equal(t, id.Bytes(), incarnation.GetId().GetId())
+	require.Equal(t, tag, incarnation.GetId().GetTag())
 	require.NotNil(t, seed.BirthSequence)
 	require.Equal(t, uint64(7), seed.GetBirthSequence())
 	value := &commonpb.MetadataValue{}

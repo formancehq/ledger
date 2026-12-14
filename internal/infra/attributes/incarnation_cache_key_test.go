@@ -11,17 +11,21 @@ import (
 func TestIncarnationCacheKeySeparatesBirthsFromPrimaryIdentity(t *testing.T) {
 	t.Parallel()
 	canonical := []byte("ledger/account\x01status")
+	owner := KeyIdentity([]byte("ledger/account"))
 	primary := append([]byte(nil), canonical...)
-	first := MakeIncarnationCacheKey(canonical, 41)
-	second := MakeIncarnationCacheKey(canonical, 42)
+	first := MakeIncarnationCacheKey(owner, 41, KeyIdentity(canonical))
+	second := MakeIncarnationCacheKey(owner, 42, KeyIdentity(canonical))
 	primaryID, _ := MakeKey(canonical)
 
 	require.NotEqual(t, first.ID, second.ID)
 	require.NotEqual(t, first.ID, primaryID)
 	require.NotEqual(t, second.ID, primaryID)
-	require.Equal(t, first, MakeIncarnationCacheKey(canonical, 41))
+	require.Equal(t, first, MakeIncarnationCacheKey(owner, 41, KeyIdentity(canonical)))
 	require.Equal(t, primary, canonical, "cache identity must not modify the primary or Bloom key")
-	require.Equal(t, IDWithTag{ID: primaryID, Tag: Tag64(canonical)}, MakeIncarnationCacheKey(canonical, 0))
+	require.NotEqual(t, primaryID, MakeIncarnationCacheKey(owner, 0, KeyIdentity(canonical)).ID)
+	differentOwner := KeyIdentity([]byte("ledger/other"))
+	require.NotEqual(t, first, MakeIncarnationCacheKey(differentOwner, 41, KeyIdentity(canonical)))
+	require.NotEqual(t, MakeIncarnationCacheKey(owner, 0, KeyIdentity(canonical)), MakeIncarnationCacheKey(differentOwner, 0, KeyIdentity(canonical)))
 }
 
 func TestAbsentIncarnationUsesProposalOverlayButNotOldCache(t *testing.T) {
@@ -49,8 +53,9 @@ func TestKeyStoreExplicitIncarnationSlots(t *testing.T) {
 	t.Parallel()
 	store := newTestKeyStore()
 	canonical := []byte("ledger/account\x01status")
-	oldBirth := MakeIncarnationCacheKey(canonical, 41)
-	newBirth := MakeIncarnationCacheKey(canonical, 42)
+	owner := KeyIdentity([]byte("ledger/account"))
+	oldBirth := MakeIncarnationCacheKey(owner, 41, KeyIdentity(canonical))
+	newBirth := MakeIncarnationCacheKey(owner, 42, KeyIdentity(canonical))
 	_, written, err := store.PutWithID(canonical, oldBirth, "old")
 	require.NoError(t, err)
 	require.Equal(t, oldBirth, written)

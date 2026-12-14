@@ -138,14 +138,19 @@ func applyTombstoneFSMProposal(
 	handle, err := store.NewDirectReadHandle()
 	require.NoError(t, err)
 
+	incarnationEntries := make(map[string]uint32)
+	for i, item := range items {
+		if item.code == dal.SubAttrAccountIncarnation {
+			incarnationEntries[string(item.key)] = uint32(i + 1)
+		}
+	}
 	plans := make([]*raftcmdpb.AttributeCoverage, 0, len(items))
 
 	for _, item := range items {
 		id, tag := attributes.MakeKey(item.key)
 		plan := &raftcmdpb.AttributeCoverage{
-			Id:           &raftcmdpb.AttributeID{Id: id[:], Tag: tag},
-			AttrCode:     uint32(item.code),
-			CanonicalKey: item.key,
+			Id:       &raftcmdpb.AttributeID{Id: id[:], Tag: tag},
+			AttrCode: uint32(item.code),
 		}
 		if item.code == dal.SubAttrVolume {
 			var volume domain.VolumeKey
@@ -154,6 +159,8 @@ func applyTombstoneFSMProposal(
 			require.NoError(t, getErr)
 			if incarnation != nil {
 				plan.BirthSequence = new(incarnation.GetBirthSequence())
+				plan.IncarnationEntry = incarnationEntries[string(volume.AccountKey.Bytes())]
+				require.NotZero(t, plan.GetIncarnationEntry())
 			}
 		}
 

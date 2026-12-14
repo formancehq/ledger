@@ -14,8 +14,9 @@ func TestIncarnationCacheKeyDoesNotExposePreviousBirth(t *testing.T) {
 	c, err := New(100, nil)
 	require.NoError(t, err)
 	canonical := []byte("ledger/account\x01status")
-	oldBirth := attributes.MakeIncarnationCacheKey(canonical, 41)
-	newBirth := attributes.MakeIncarnationCacheKey(canonical, 42)
+	owner := attributes.KeyIdentity([]byte("ledger/account"))
+	oldBirth := attributes.MakeIncarnationCacheKey(owner, 41, attributes.KeyIdentity(canonical))
+	newBirth := attributes.MakeIncarnationCacheKey(owner, 42, attributes.KeyIdentity(canonical))
 	oldValue := commonpb.NewStringValue("old")
 	c.AccountMetadata.Gen0().Put(oldBirth.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: oldBirth.Tag, Data: oldValue})
 

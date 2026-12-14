@@ -23,7 +23,7 @@ func TestEphemeralAccountPurgeRemovesCurrentStateAcrossAssets(t *testing.T) {
 	apply := func(index uint64, orders ...*raftcmdpb.Order) {
 		t.Helper()
 		result, err := machine.ApplyEntries(t.Context(), store,
-			makeEntryWithAccountObservations(t, machine, index, makeProposal(index, orders...)))
+			makeEntry(t, index, makeProposal(index, orders...)))
 		require.NoError(t, err)
 		require.NoError(t, result.Results[0].Error)
 	}
@@ -90,7 +90,7 @@ func TestAccountTypeAdditionDefersConversionUntilNextWrite(t *testing.T) {
 	apply := func(index uint64, proposal *raftcmdpb.Proposal) {
 		t.Helper()
 		result, err := machine.ApplyEntries(t.Context(), store,
-			makeEntryWithAccountObservations(t, machine, index, proposal))
+			makeEntry(t, index, proposal))
 		require.NoError(t, err)
 		require.NoError(t, result.Results[0].Error)
 	}

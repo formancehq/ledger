@@ -2,26 +2,17 @@ package attributes
 
 import "encoding/binary"
 
-// MakeIncarnationCacheKey identifies one account attribute within one account
-// lifetime. birth must be a stable, globally unique sequence assigned when
-// the incarnation opens; timestamps cannot provide this uniqueness guarantee.
-// Zero identifies a legacy incarnation and preserves its canonical cache ID.
-// The returned ID is for the in-memory and 0xFF caches only. Pebble's 0xF1
-// attribute key and the Bloom filter continue to use canonical unchanged.
-func MakeIncarnationCacheKey(canonical []byte, birth uint64) IDWithTag {
-	if birth == 0 {
-		id, tag := MakeKey(canonical)
+// MakeIncarnationCacheKey binds a volume or metadata attribute to its owner
+// and birth, including legacy birth zero. Primary keys and Bloom hashes
+// retain their address-based identity.
+func MakeIncarnationCacheKey(owner IDWithTag, birth uint64, attribute IDWithTag) IDWithTag {
+	var key [1 + 16 + 8 + 8 + 16 + 8]byte
+	key[0] = 0x02
+	copy(key[1:17], owner.ID[:])
+	binary.BigEndian.PutUint64(key[17:25], owner.Tag)
+	binary.BigEndian.PutUint64(key[25:33], birth)
+	copy(key[33:49], attribute.ID[:])
+	binary.BigEndian.PutUint64(key[49:57], attribute.Tag)
 
-		return IDWithTag{ID: id, Tag: tag}
-	}
-
-	// The versioned domain byte prevents this cache identity from aliasing the
-	// existing canonical-key hash, even if canonical begins with token bytes.
-	buf := make([]byte, 1+8+len(canonical))
-	buf[0] = 0x01
-	binary.BigEndian.PutUint64(buf[1:9], birth)
-	copy(buf[9:], canonical)
-	id, tag := MakeKey(buf)
-
-	return IDWithTag{ID: id, Tag: tag}
+	return KeyIdentity(key[:])
 }

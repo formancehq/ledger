@@ -319,7 +319,6 @@ func declareAccountTestPlan(key domain.AccountKey, canonical []byte, attrCode by
 
 	return &raftcmdpb.AttributeCoverage{
 		Id: &raftcmdpb.AttributeID{Id: id.Bytes(), Tag: tag}, AttrCode: uint32(attrCode),
-		CanonicalKey: canonical,
 	}, &raftcmdpb.AttributeCoverage{
 		Id: &raftcmdpb.AttributeID{Id: accountID.Bytes(), Tag: accountTag}, AttrCode: uint32(dal.SubAttrAccountIncarnation),
 	}
@@ -536,27 +535,6 @@ func makeEntry(t *testing.T, index uint64, proposal *raftcmdpb.Proposal) *raftpb
 	}
 }
 
-// makeEntryWithAccountObservations models admission's incarnation read for
-// proposals constructed after earlier entries have applied in the test.
-func makeEntryWithAccountObservations(t *testing.T, machine *Machine, index uint64, proposal *raftcmdpb.Proposal) *raftpb.Entry {
-	t.Helper()
-	for _, plan := range proposal.GetExecutionPlan().GetAttributes() {
-		kind := byte(plan.GetAttrCode())
-		if kind != dal.SubAttrVolume && kind != dal.SubAttrMetadata {
-			continue
-		}
-		account, err := canonicalAccountKey(uint32(kind), plan.GetCanonicalKey())
-		require.NoError(t, err)
-		id, tag := attributes.MakeKey(account.Bytes())
-		if row, ok := machine.Registry.Cache.AccountIncarnations.Get(id); ok && !row.Deleted {
-			require.Equal(t, tag, row.Tag)
-			plan.BirthSequence = new(row.Data.GetBirthSequence())
-		}
-	}
-
-	return makeEntry(t, index, proposal)
-}
-
 func createLedgerOrder(name string) *raftcmdpb.Order {
 	return &raftcmdpb.Order{
 		Type: &raftcmdpb.Order_LedgerScoped{
@@ -703,7 +681,7 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 	// Entry 1: create the ledger
 	// ---------------------------------------------------------------
 	result, err := machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledgerName))),
+		makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledgerName))),
 	)
 	require.NoError(t, err)
 	require.Len(t, result.Results, 1)
@@ -714,7 +692,7 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 	// All transactions use force=true (bypasses balance checks).
 	// ---------------------------------------------------------------
 	result, err = machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 2, makeProposal(2,
+		makeEntry(t, 2, makeProposal(2,
 			createTransactionOrder(ledgerName, true,
 				newPosting("world", "customer:carol", "EUR", 1000),
 			),
@@ -739,7 +717,7 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 	// a non-existent transaction causes the entire proposal to fail.
 	// ---------------------------------------------------------------
 	result, err = machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 3, makeProposal(3,
+		makeEntry(t, 3, makeProposal(3,
 			createTransactionOrder(ledgerName, true,
 				newPosting("customer:dave", "merchant:bob", "EUR", 300),
 			),
@@ -759,7 +737,7 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 	// Entry 4 - Batch 3 (SUCCESS): Dave makes valid purchases
 	// ---------------------------------------------------------------
 	result, err = machine.ApplyEntries(ctx, dataStore,
-		makeEntryWithAccountObservations(t, machine, 4, makeProposal(4,
+		makeEntry(t, 4, makeProposal(4,
 			createTransactionOrder(ledgerName, true,
 				newPosting("customer:dave", "merchant:bob", "EUR", 300),
 			),
@@ -812,7 +790,7 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 		if !ok || incarnation.Deleted {
 			t.Fatalf("missing account incarnation for %s", account)
 		}
-		identity := attributes.MakeIncarnationCacheKey(key.Bytes(), incarnation.Data.GetBirthSequence())
+		identity := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.AccountKey.Bytes()), incarnation.Data.GetBirthSequence(), attributes.KeyIdentity(key.Bytes()))
 		pair, _, err := machine.Registry.Volumes.KeyStore().GetWithID(key.Bytes(), identity)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("unexpected error reading cache volumes for %s: %v", account, err)

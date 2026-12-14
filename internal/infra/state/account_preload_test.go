@@ -29,7 +29,7 @@ func TestPrepareAccountPreloadValidatesBeforeSeeding(t *testing.T) {
 	}
 	metadata := &raftcmdpb.AttributeCoverage{
 		Id:       &raftcmdpb.AttributeID{Id: metadataID.Bytes(), Tag: metadataTag},
-		AttrCode: uint32(dal.SubAttrMetadata), CanonicalKey: key.Bytes(),
+		AttrCode: uint32(dal.SubAttrMetadata), IncarnationEntry: 2,
 		BirthSequence: new(uint64(10)),
 		Value:         &raftcmdpb.AttributeValue{RawValue: metadataRaw},
 	}
@@ -38,7 +38,7 @@ func TestPrepareAccountPreloadValidatesBeforeSeeding(t *testing.T) {
 	require.Len(t, seeds, 2)
 	require.Same(t, incarnation, seeds[0].plan, "incarnation seed must precede dependent metadata")
 	require.True(t, seeds[1].account)
-	require.Equal(t, attributes.MakeIncarnationCacheKey(key.Bytes(), 10), seeds[1].cacheID)
+	require.Equal(t, attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.AccountKey.Bytes()), 10, attributes.KeyIdentity(key.Bytes())), seeds[1].cacheID)
 
 	metadata.BirthSequence = new(uint64(11))
 	before := fsm.Registry.Cache.AccountMetadata.Size()
@@ -56,7 +56,7 @@ func TestPrepareAccountPreloadValidatesBeforeSeeding(t *testing.T) {
 	require.Len(t, seeds, 1)
 	require.Same(t, incarnation, seeds[0].plan)
 	metadata.Value = nil
-	metadata.CanonicalKey = nil
+	metadata.IncarnationEntry = 0
 	metadata.BirthSequence = nil
 	incarnation.Value = nil
 	seeds, err = fsm.prepareAccountPreload([]*raftcmdpb.AttributeCoverage{metadata, incarnation})
@@ -83,11 +83,11 @@ func TestPrepareAccountPreloadDistinguishesZeroBirthFromMissingBirth(t *testing.
 			Value:    &raftcmdpb.AttributeValue{RawValue: incarnationRaw},
 		},
 		{
-			Id:            &raftcmdpb.AttributeID{Id: metadataID.Bytes(), Tag: metadataTag},
-			AttrCode:      uint32(dal.SubAttrMetadata),
-			CanonicalKey:  key.Bytes(),
-			BirthSequence: new(uint64(0)),
-			Value:         &raftcmdpb.AttributeValue{RawValue: metadataRaw},
+			Id:               &raftcmdpb.AttributeID{Id: metadataID.Bytes(), Tag: metadataTag},
+			AttrCode:         uint32(dal.SubAttrMetadata),
+			IncarnationEntry: 1,
+			BirthSequence:    new(uint64(0)),
+			Value:            &raftcmdpb.AttributeValue{RawValue: metadataRaw},
 		},
 	}}
 
@@ -98,9 +98,23 @@ func TestPrepareAccountPreloadDistinguishesZeroBirthFromMissingBirth(t *testing.
 	seeds, err := fsm.prepareAccountPreload(decoded.GetAttributes())
 	require.NoError(t, err)
 	require.Len(t, seeds, 2)
-	require.Equal(t, attributes.MakeIncarnationCacheKey(key.Bytes(), 0), seeds[1].cacheID)
+	require.Equal(t, attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.AccountKey.Bytes()), 0, attributes.KeyIdentity(key.Bytes())), seeds[1].cacheID)
 
-	decoded.GetAttributes()[1].BirthSequence = nil
+	metadata := decoded.GetAttributes()[1]
+	metadata.IncarnationEntry = 0
+	_, err = fsm.prepareAccountPreload(decoded.GetAttributes())
+	require.ErrorContains(t, err, "out of range")
+
+	metadata.IncarnationEntry = 3
+	_, err = fsm.prepareAccountPreload(decoded.GetAttributes())
+	require.ErrorContains(t, err, "out of range")
+
+	metadata.IncarnationEntry = 2
+	_, err = fsm.prepareAccountPreload(decoded.GetAttributes())
+	require.ErrorContains(t, err, "is not an account incarnation")
+
+	metadata.IncarnationEntry = 1
+	metadata.BirthSequence = nil
 	_, err = fsm.prepareAccountPreload(decoded.GetAttributes())
 	require.ErrorContains(t, err, "has no source incarnation")
 }

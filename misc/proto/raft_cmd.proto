@@ -840,10 +840,9 @@ message AttributeCoverage {
   uint32 attr_code = 2;
   // Optional seed: nil = coverage-only; non-nil = seed into the FSM cache.
   AttributeValue value = 3;
-  // Disk-loaded account attributes carry their canonical primary key so apply
-  // can derive a lifetime-scoped cache identity. Coverage-only declarations
-  // omit the canonical key and birth sequence.
-  bytes canonical_key = 4;
+  // For a disk-loaded account attribute, the 1-based position of its owning
+  // incarnation in this execution plan's attributes. Zero means no reference.
+  uint32 incarnation_entry = 4;
   // Birth of the account incarnation from the same snapshot as the seed.
   // A present zero is a valid legacy birth.
   optional uint64 birth_sequence = 5;

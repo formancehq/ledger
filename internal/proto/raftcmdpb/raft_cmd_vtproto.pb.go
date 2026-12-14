@@ -2201,11 +2201,7 @@ func (m *AttributeCoverage) CloneVT() *AttributeCoverage {
 	r.Id = m.Id.CloneVT()
 	r.AttrCode = m.AttrCode
 	r.Value = m.Value.CloneVT()
-	if rhs := m.CanonicalKey; rhs != nil {
-		tmpBytes := make([]byte, len(rhs))
-		copy(tmpBytes, rhs)
-		r.CanonicalKey = tmpBytes
-	}
+	r.IncarnationEntry = m.IncarnationEntry
 	if rhs := m.BirthSequence; rhs != nil {
 		tmpVal := *rhs
 		r.BirthSequence = &tmpVal
@@ -6189,7 +6185,7 @@ func (this *AttributeCoverage) EqualVT(that *AttributeCoverage) bool {
 	if !this.Value.EqualVT(that.Value) {
 		return false
 	}
-	if string(this.CanonicalKey) != string(that.CanonicalKey) {
+	if this.IncarnationEntry != that.IncarnationEntry {
 		return false
 	}
 	if p, q := this.BirthSequence, that.BirthSequence; (p == nil && q != nil) || (p != nil && (q == nil || *p != *q)) {
@@ -11849,12 +11845,10 @@ func (m *AttributeCoverage) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x28
 	}
-	if len(m.CanonicalKey) > 0 {
-		i -= len(m.CanonicalKey)
-		copy(dAtA[i:], m.CanonicalKey)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.CanonicalKey)))
+	if m.IncarnationEntry != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.IncarnationEntry))
 		i--
-		dAtA[i] = 0x22
+		dAtA[i] = 0x20
 	}
 	if m.Value != nil {
 		size, err := m.Value.MarshalToSizedBufferVT(dAtA[:i])
@@ -14833,9 +14827,8 @@ func (m *AttributeCoverage) SizeVT() (n int) {
 		l = m.Value.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	l = len(m.CanonicalKey)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	if m.IncarnationEntry != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.IncarnationEntry))
 	}
 	if m.BirthSequence != nil {
 		n += 1 + protohelpers.SizeOfVarint(uint64(*m.BirthSequence))
@@ -28396,10 +28389,10 @@ func (m *AttributeCoverage) UnmarshalVT(dAtA []byte) error {
 			}
 			iNdEx = postIndex
 		case 4:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field CanonicalKey", wireType)
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field IncarnationEntry", wireType)
 			}
-			var byteLen int
+			m.IncarnationEntry = 0
 			for shift := uint(0); ; shift += 7 {
 				if shift >= 64 {
 					return protohelpers.ErrIntOverflow
@@ -28409,26 +28402,11 @@ func (m *AttributeCoverage) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				byteLen |= int(b&0x7F) << shift
+				m.IncarnationEntry |= uint32(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
 			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.CanonicalKey = append(m.CanonicalKey[:0], dAtA[iNdEx:postIndex]...)
-			if m.CanonicalKey == nil {
-				m.CanonicalKey = []byte{}
-			}
-			iNdEx = postIndex
 		case 5:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field BirthSequence", wireType)

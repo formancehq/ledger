@@ -49,6 +49,7 @@ type resolveResult struct {
 // the incarnation-scoped cache identity for volume and account metadata.
 type accountCacheIdentity struct {
 	owner   domain.AccountKey
+	ownerID attributes.IDWithTag
 	cacheID attributes.IDWithTag
 	birth   uint64
 	present bool
@@ -291,7 +292,7 @@ func resolveCoverage[T interface {
 					if owner != nil {
 						hasSourceOwner = true
 						sourceBirth = owner.GetBirthSequence()
-						seedID = attributes.MakeIncarnationCacheKey(canonicalKey, sourceBirth).ID
+						seedID = attributes.MakeIncarnationCacheKey(identity.ownerID, sourceBirth, attributes.IDWithTag{ID: id, Tag: tag}).ID
 					}
 				}
 				if err == nil {
@@ -353,7 +354,6 @@ func resolveCoverage[T interface {
 
 					coverage := slab.appendSeed(id, tag, attrCode, attrValue)
 					if dependent {
-						coverage.CanonicalKey = canonicalKey
 						coverage.BirthSequence = &sourceBirth
 					}
 					plans = append(plans, coverage)

@@ -624,13 +624,16 @@ dispatch, coverage, or the existing proposal cutover boundary.
 
 Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
 for the incarnation boundary. The canonical volume and metadata keys still
-identify coverage and primary rows; the cache slot additionally includes the
-incarnation birth sequence. Coverage-only declarations use the owner at apply.
-Disk-loaded seeds bind child bytes to the owner birth read from the same
-snapshot. Withhold the purge commit while a re-fund is prepared and verify
-that a cold read of old metadata cannot seed the new birth. Concurrent NORMAL
-first funding must succeed. A steady TRANSIENT account can store metadata
-under an undated owner.
+identify coverage and primary rows. The cache slot also includes the owner
+identity and birth sequence. Coverage-only declarations use the owner at apply.
+Disk-loaded seeds carry the birth read from the same snapshot as the value and
+a reference to the incarnation entry in the final execution plan. Check that
+apply rejects missing, out-of-range and wrong-kind references before loading
+seeds. A reference to the wrong account must never populate the correct owner’s
+cache slot, even when both births are equal. Withhold the purge commit while a
+re-fund is prepared and verify that a cold read of old metadata cannot seed the
+new birth. Concurrent NORMAL first funding must succeed. A steady TRANSIENT
+account can store metadata under an undated owner.
 
 For terminal `EPHEMERAL` closure, compare the live volume-cell count across all
 assets and colors with the final proposal write set. Include metadata-only

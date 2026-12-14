@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
@@ -479,5 +480,43 @@ func (p *Builder) buildPreloadsAt(nextIndex uint64, snap cache.ConfigSnapshot, n
 		}
 	}
 
+	if err := bindIncarnationEntries(executionPlan.GetAttributes(), identities); err != nil {
+		return nil, token, err
+	}
+
 	return executionPlan, token, nil
+}
+
+// bindIncarnationEntries runs after the final attribute order is known.
+func bindIncarnationEntries(plans []*raftcmdpb.AttributeCoverage, identities map[byte]map[attributes.U128]accountCacheIdentity) error {
+	if !slices.ContainsFunc(plans, func(plan *raftcmdpb.AttributeCoverage) bool {
+		return plan.BirthSequence != nil
+	}) {
+		return nil
+	}
+	positions := make(map[attributes.IDWithTag]uint32)
+	for i, plan := range plans {
+		if plan.GetAttrCode() == uint32(dal.SubAttrAccountIncarnation) {
+			id := attributes.IDWithTag{ID: attributes.U128FromBytes(plan.GetId().GetId()), Tag: plan.GetId().GetTag()}
+			positions[id] = uint32(i + 1) // #nosec G115 -- Raft proposals are bounded by the protobuf message size.
+		}
+	}
+	for _, plan := range plans {
+		if plan.BirthSequence == nil {
+			continue
+		}
+		kind := plan.GetAttrCode()
+		id := attributes.U128FromBytes(plan.GetId().GetId())
+		identity, ok := identities[byte(kind)][id] // #nosec G115 -- attribute codes come from the builder's byte-keyed resolver map.
+		if !ok {
+			return fmt.Errorf("account preload: missing owner identity for attribute %s", id.Hex())
+		}
+		position, ok := positions[identity.ownerID]
+		if !ok {
+			return fmt.Errorf("account preload: missing incarnation entry for attribute %s", id.Hex())
+		}
+		plan.IncarnationEntry = position
+	}
+
+	return nil
 }

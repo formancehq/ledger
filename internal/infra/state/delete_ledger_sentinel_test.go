@@ -34,19 +34,19 @@ func TestDeleteLedgerSentinel(t *testing.T) {
 					require.NoError(t, applied.Error)
 				}
 			}
-			apply(makeEntryWithAccountObservations(t, fsm, 1, makeProposal(1, createLedgerOrder(ledger), createLedgerOrder(survivor))))
+			apply(makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger), createLedgerOrder(survivor))))
 			tx := createTransactionOrder(ledger, true, newPosting("world", "treasury", "EUR", 100))
 			liveTx := createTransactionOrder(survivor, true, newPosting("world", "treasury", "EUR", 200))
 			del := deleteLedgerOrder(ledger)
 			switch mode {
 			case "same_proposal":
-				apply(makeEntryWithAccountObservations(t, fsm, 2, makeProposal(2, tx, liveTx, del)))
+				apply(makeEntry(t, 2, makeProposal(2, tx, liveTx, del)))
 			case "same_batch":
-				apply(makeEntryWithAccountObservations(t, fsm, 2, makeProposal(2, tx, liveTx)),
-					makeEntryWithAccountObservations(t, fsm, 3, makeProposal(3, del)))
+				apply(makeEntry(t, 2, makeProposal(2, tx, liveTx)),
+					makeEntry(t, 3, makeProposal(3, del)))
 			case "separate_batches":
-				apply(makeEntryWithAccountObservations(t, fsm, 2, makeProposal(2, tx, liveTx)))
-				apply(makeEntryWithAccountObservations(t, fsm, 3, makeProposal(3, del)))
+				apply(makeEntry(t, 2, makeProposal(2, tx, liveTx)))
+				apply(makeEntry(t, 3, makeProposal(3, del)))
 			}
 			for _, account := range []string{"world", "treasury"} {
 				pair, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, account, "EUR", "").Bytes())
@@ -78,25 +78,19 @@ func TestDeleteLedgerSentinelMultipleDeletions(t *testing.T) {
 	fsm.sentinel = dal.NewSentinelFactory(store, true)
 	fsm.sentinelMode = true
 	ctx := context.Background()
-	_, err := fsm.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, fsm, 1, makeProposal(1,
+	_, err := fsm.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1,
 		createLedgerOrder("first"), createLedgerOrder("second"), createLedgerOrder("live"))))
 	require.NoError(t, err)
 
-	// The fifth entry is assembled before the second entry applies. Its live
-	// accounts are born by the second entry's first log (sequence 4).
+	// The fifth entry is assembled before the second entry applies.
 	liveAgain := makeProposal(5, createTransactionOrder("live", true, newPosting("world", "treasury", "EUR", 50)))
-	for _, plan := range liveAgain.GetExecutionPlan().GetAttributes() {
-		if plan.GetAttrCode() == uint32(dal.SubAttrVolume) {
-			plan.BirthSequence = new(uint64(4))
-		}
-	}
 	pb, err := fsm.PrepareEntries(ctx, store,
-		makeEntryWithAccountObservations(t, fsm, 2, makeProposal(2,
+		makeEntry(t, 2, makeProposal(2,
 			createTransactionOrder("first", true, newPosting("world", "treasury", "EUR", 100)),
 			createTransactionOrder("second", true, newPosting("world", "treasury", "EUR", 100)),
 			createTransactionOrder("live", true, newPosting("world", "treasury", "EUR", 200)))),
-		makeEntryWithAccountObservations(t, fsm, 3, makeProposal(3, deleteLedgerOrder("first"))),
-		makeEntryWithAccountObservations(t, fsm, 4, makeProposal(4, deleteLedgerOrder("second"))),
+		makeEntry(t, 3, makeProposal(3, deleteLedgerOrder("first"))),
+		makeEntry(t, 4, makeProposal(4, deleteLedgerOrder("second"))),
 		makeEntry(t, 5, liveAgain))
 	require.NoError(t, err)
 	for _, result := range pb.Result.Results {
@@ -131,14 +125,14 @@ func TestDeleteLedgerSentinelDetectsSurvivorCorruption(t *testing.T) {
 			fsm.sentinel = dal.NewSentinelFactory(store, true)
 			fsm.sentinelMode = true
 			ctx := context.Background()
-			_, err := fsm.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, fsm, 1, makeProposal(1,
+			_, err := fsm.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1,
 				createLedgerOrder("deleted"), createLedgerOrder("live"))))
 			require.NoError(t, err)
 			pb, err := fsm.PrepareEntries(ctx, store,
-				makeEntryWithAccountObservations(t, fsm, 2, makeProposal(2,
+				makeEntry(t, 2, makeProposal(2,
 					createTransactionOrder("deleted", true, newPosting("world", "treasury", "EUR", 100)),
 					createTransactionOrder("live", true, newPosting("world", "treasury", "EUR", 200)))),
-				makeEntryWithAccountObservations(t, fsm, 3, makeProposal(3, deleteLedgerOrder("deleted"))))
+				makeEntry(t, 3, makeProposal(3, deleteLedgerOrder("deleted"))))
 			require.NoError(t, err)
 			for _, result := range pb.Result.Results {
 				require.NoError(t, result.Error)
@@ -179,15 +173,15 @@ func TestDeleteLedgerSentinelDetectsBalancedDeletedVolumeLeftovers(t *testing.T)
 			fsm.sentinelMode = true
 			ctx := context.Background()
 			const ledger = "deleted-with-leftovers"
-			_, err := fsm.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, fsm, 1, makeProposal(1, createLedgerOrder(ledger))))
+			_, err := fsm.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
 			require.NoError(t, err)
-			tx := makeEntryWithAccountObservations(t, fsm, 2, makeProposal(2,
+			tx := makeEntry(t, 2, makeProposal(2,
 				createTransactionOrder(ledger, true, newPosting("world", "treasury", "EUR", 100))))
 			if mode == "delete_only_batch" {
 				_, err = fsm.ApplyEntries(ctx, store, tx)
 				require.NoError(t, err)
 			}
-			entries := []*raftpb.Entry{makeEntryWithAccountObservations(t, fsm, 3, makeProposal(3, deleteLedgerOrder(ledger)))}
+			entries := []*raftpb.Entry{makeEntry(t, 3, makeProposal(3, deleteLedgerOrder(ledger)))}
 			if mode == "same_batch" {
 				entries = append([]*raftpb.Entry{tx}, entries...)
 			}
@@ -221,11 +215,11 @@ func TestDeleteLedgerSentinelRejectedProposal(t *testing.T) {
 	fsm.sentinel = dal.NewSentinelFactory(store, true)
 	fsm.sentinelMode = true
 	ctx := context.Background()
-	_, err := fsm.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, fsm, 1, makeProposal(1, createLedgerOrder("live"))))
+	_, err := fsm.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, createLedgerOrder("live"))))
 	require.NoError(t, err)
 	pb, err := fsm.PrepareEntries(ctx, store,
-		makeEntryWithAccountObservations(t, fsm, 2, makeProposal(2, createTransactionOrder("live", true, newPosting("world", "treasury", "EUR", 100)))),
-		makeEntryWithAccountObservations(t, fsm, 3, makeProposal(3, deleteLedgerOrder("live"), createLedgerOrder("live"))))
+		makeEntry(t, 2, makeProposal(2, createTransactionOrder("live", true, newPosting("world", "treasury", "EUR", 100)))),
+		makeEntry(t, 3, makeProposal(3, deleteLedgerOrder("live"), createLedgerOrder("live"))))
 	require.NoError(t, err)
 	require.Len(t, pb.Result.Results, 2)
 	require.NoError(t, pb.Result.Results[0].Error)

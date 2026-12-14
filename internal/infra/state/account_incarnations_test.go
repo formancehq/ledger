@@ -349,7 +349,7 @@ func TestApplyProposalWorldIncarnationTracksMetadataWrites(t *testing.T) {
 			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: action},
 		}}}
 		proposal := makeProposal(index, order)
-		result, err := machine.ApplyEntries(t.Context(), store, makeEntryWithAccountObservations(t, machine, index, proposal))
+		result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, proposal))
 		require.NoError(t, err)
 		require.NoError(t, result.Results[0].Error)
 	}
