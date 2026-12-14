@@ -22911,13 +22911,13 @@ const file_common_proto_rawDesc = "" +
 	"\x13post_commit_volumes\x18\f \x01(\v2\x19.common.PostCommitVolumesR\x11postCommitVolumes\x1aR\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
-	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"\x99\x01\n" +
+	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"\x85\x01\n" +
 	"\x06Script\x12\x14\n" +
 	"\x05plain\x18\x01 \x01(\tR\x05plain\x12,\n" +
 	"\x04vars\x18\x02 \x03(\v2\x18.common.Script.VarsEntryR\x04vars\x1a7\n" +
 	"\tVarsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\x03\x10\x04R\fcontent_hash\"'\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"'\n" +
 	"\aBigUint\x12\x1c\n" +
 	"\tmagnitude\x18\x01 \x01(\fR\tmagnitude\"Y\n" +
 	"\fSignedBigInt\x12\x1a\n" +
@@ -24150,7 +24150,7 @@ const file_common_proto_rawDesc = "" +
 	"updated_at\x18\b \x01(\v2\x11.common.TimestampR\tupdatedAt\x1aR\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
-	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"\xfc\x01\n" +
+	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"\xe8\x01\n" +
 	"\x13IdempotencyKeyValue\x12,\n" +
 	"\x12first_log_sequence\x18\x01 \x01(\x06R\x10firstLogSequence\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\fR\x04hash\x12\x1d\n" +
@@ -24159,7 +24159,7 @@ const file_common_proto_rawDesc = "" +
 	"\afailure\x18\x05 \x01(\v2\x1a.common.IdempotencyFailureR\afailure\x12\x1b\n" +
 	"\tlog_count\x18\x06 \x01(\rR\blogCount\x12\x1d\n" +
 	"\n" +
-	"expires_at\x18\a \x01(\x06R\texpiresAtJ\x04\b\x03\x10\x04R\fhash_version\"F\n" +
+	"expires_at\x18\a \x01(\x06R\texpiresAt\"F\n" +
 	"\x12IdempotencyFailure\x120\n" +
 	"\adetails\x18\x01 \x01(\v2\x16.common.FailureDetailsR\adetails\"B\n" +
 	"\x19TransactionReferenceValue\x12%\n" +
@@ -24453,7 +24453,7 @@ const file_common_proto_rawDesc = "" +
 	"\x12LEDGER_MODE_MIRROR\x10\x01*Q\n" +
 	"\x0fMirrorSyncState\x12\x1d\n" +
 	"\x19MIRROR_SYNC_STATE_SYNCING\x10\x00\x12\x1f\n" +
-	"\x1bMIRROR_SYNC_STATE_FOLLOWING\x10\x01*\x97\x18\n" +
+	"\x1bMIRROR_SYNC_STATE_FOLLOWING\x10\x01*\xc1\x17\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"ERROR_REASON_LEDGER_ALREADY_EXISTS\x10\x01\x12!\n" +
@@ -24529,7 +24529,7 @@ const file_common_proto_rawDesc = "" +
 	"%ERROR_REASON_SINK_CONTROLLER_MISMATCH\x10G\x12(\n" +
 	"$ERROR_REASON_NUMSCRIPT_COMPILE_ERROR\x10I\x12*\n" +
 	"&ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR\x10J\x12+\n" +
-	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10K\"\x04\b<\x10<\"\x04\bH\x10H*\x1fERROR_REASON_AGGREGATE_OVERFLOW*'ERROR_REASON_INVALID_CALLER_ATTRIBUTION*Q\n" +
+	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10K*Q\n" +
 	"\x14ChartEnforcementMode\x12\x1c\n" +
 	"\x18CHART_ENFORCEMENT_STRICT\x10\x00\x12\x1b\n" +
 	"\x17CHART_ENFORCEMENT_AUDIT\x10\x01*i\n" +

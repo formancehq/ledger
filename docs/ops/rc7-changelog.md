@@ -32,3 +32,13 @@
   previously treated command success as a completed backup must add `--sync`
   or poll status. The operator's BackupRun Jobs use `--sync`.
 - The gRPC protocol revision stays at 40.
+
+## Protobuf schema
+
+- RC.7 removes the unused script content hash and the idempotency hash version
+  marker. Regenerated bindings omit `Script.content_hash`. Older protobuf
+  bindings decode a missing content hash as empty. The RC.7 client cutover
+  requirements still apply.
+- RC.7 removes reservation metadata from its production protobuf descriptors.
+  The affected numbers remain unused, and the fields and enum values still
+  declared keep their numbers.
