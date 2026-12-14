@@ -387,10 +387,10 @@ not apply previously committed incremental job orders.
 `Backup` waits for completion. `StartBackup` returns the committed Start
 and clients can poll `GetBackupStatus`. Both publish the same checkpoint
 format. RC.7 removes `IncrementalBackup` and the CLI alias. Backup jobs and
-their history have one representation. The removed kind and segment-count
-field numbers are reserved in internal job and completion messages. The
-public history entry reaches its first release in RC.7 with the final field
-layout. The operator uses one `spec.schedule` cron expression for checkpoint runs.
+their history have one representation. RC.7 numbers the job and completion
+fields consecutively after dropping the kind and segment counters. The new
+layout applies to fresh RC.7 state. The public history entry also reaches its
+first release in RC.7. The operator uses one `spec.schedule` cron expression for checkpoint runs.
 
 ## Tests and limits
 
