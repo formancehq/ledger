@@ -716,6 +716,20 @@ func NewNode(
 		return nil, err
 	}
 
+	// Repair the local intent against the saved configuration first. Then
+	// replay committed membership before Pebble or Raft consumes ConfState.
+	if err := wal.RecoverConfState(); err != nil {
+		return nil, fmt.Errorf("recovering committed membership: %w", err)
+	}
+	_, recoveredConfState, err := wal.InitialState()
+	if err != nil {
+		return nil, fmt.Errorf("loading recovered membership: %w", err)
+	}
+	if confStateContainsNode(initialConfState, cfg.NodeID) && !confStateContainsNode(recoveredConfState, cfg.NodeID) {
+		return nil, fmt.Errorf("node-id %d was removed by committed membership replay", cfg.NodeID)
+	}
+	initialConfState = recoveredConfState
+
 	// EN-1413: drop any Pebble peer row whose NodeID is no longer in the
 	// durable ConfState. Covers two crash windows: an interrupted
 	// ForceRemoveNode (ConfState updated, Unregister not yet committed)
@@ -983,7 +997,7 @@ func (node *Node) maybeCompactAtStartup(ctx context.Context) error {
 
 	compactionStart := time.Now()
 
-	if err := node.wal.CreateSnapshot(appliedIndex, node.confState.Load(), nil); err != nil {
+	if err := node.wal.CreateSnapshot(appliedIndex, nil, nil); err != nil {
 		return fmt.Errorf("saving snapshot: %w", err)
 	}
 
@@ -1092,7 +1106,7 @@ func (node *Node) doMaintenance() error {
 	if !node.confChangeMu.TryLockOrdinary() {
 		return nil
 	}
-	err = node.wal.CreateSnapshot(capturedIndex, node.confState.Load(), nil)
+	err = node.wal.CreateSnapshot(capturedIndex, nil, nil)
 	node.confChangeMu.UnlockOrdinary()
 	if err != nil {
 		// The WAL directory is gone: every later acknowledgement is unrecoverable,
@@ -1894,17 +1908,12 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 			})
 		}
 	}
-	// If the ConfState changed (e.g. a learner was added), update the WAL
-	// snapshot's ConfState immediately. Without this, etcd/raft would send
-	// the stale snapshot (which lacks the new node) before the applier's
-	// async snapshot creation finishes, causing the new node to reject it.
-	if cs := node.confState.Load(); cs != nil {
-		snap, _ := node.wal.Snapshot()
-		if !confStatesEqual(cs, snap.GetMetadata().GetConfState()) {
-			err := node.wal.UpdateSnapshotConfState(cs)
-			if err != nil {
-				return fmt.Errorf("updating snapshot confstate: %w", err)
-			}
+	// Persist the exact log index covered by ConfState, even when the
+	// change had no effect on the voter or learner set.
+	if len(result.confChanges) > 0 {
+		last := result.confChanges[len(result.confChanges)-1].index
+		if err := node.wal.UpdateSnapshotConfStateAt(node.confState.Load(), last); err != nil {
+			return fmt.Errorf("updating snapshot ConfState: %w", err)
 		}
 	}
 

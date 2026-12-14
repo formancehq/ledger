@@ -50,7 +50,8 @@ type DefaultWAL struct {
 	hardState *raftpb.HardState
 
 	// Snapshot stores the most recent snapshot
-	snapshot *raftpb.Snapshot
+	snapshot       *raftpb.Snapshot
+	confStateIndex *uint64
 
 	// compactedIndex is the last entry incorporated into the compacted log
 	// prefix. Its term remains available through compactedTerm so raft can
@@ -286,6 +287,10 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		}
 
 		if loadedSnap != nil {
+			s.confStateIndex, err = takeConfStateIndex(loadedSnap)
+			if err != nil {
+				return nil, fmt.Errorf("reading local snapshot ConfState index: %w", err)
+			}
 			s.snapshot = loadedSnap
 			s.logger.
 				WithFields(map[string]any{
@@ -299,6 +304,10 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 				Term:  new(s.snapshot.GetMetadata().GetTerm()),
 			}
 		} else if recovered := recoverConfStateFromWALRecords(walSnaps); recovered != nil {
+			s.confStateIndex, err = takeConfStateIndex(recovered)
+			if err != nil {
+				return nil, fmt.Errorf("reading WAL snapshot record ConfState index: %w", err)
+			}
 			// Snap file lost (crash during non-atomic write, corrupted, or deleted).
 			// Recover the ConfState from the latest WAL snapshot record so the node
 			// can rejoin the cluster instead of failing with "first start requires
@@ -334,7 +343,11 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			}
 
 			// Persist the recovered snapshot so subsequent restarts succeed normally.
-			if saveErr := s.snapshotter.Save(s.snapshot); saveErr != nil {
+			save := s.snapshotter.Save
+			if s.confStateIndex != nil {
+				save = func(snap *raftpb.Snapshot) error { return s.saveSnapshotFile(snap, *s.confStateIndex) }
+			}
+			if saveErr := save(s.snapshot); saveErr != nil {
 				s.logger.WithFields(map[string]any{"error": saveErr}).
 					Errorf("Failed to persist recovered snapshot (node will retry recovery on next restart)")
 			}
@@ -838,6 +851,13 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 		}
 	}
 
+	confIndex := index
+	if cs == nil {
+		cs = s.snapshot.GetMetadata().GetConfState()
+		if s.confStateIndex != nil {
+			confIndex = max(confIndex, *s.confStateIndex)
+		}
+	}
 	snap := &raftpb.Snapshot{
 		Metadata: &raftpb.SnapshotMetadata{
 			Index:     new(index),
@@ -854,7 +874,7 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 
 	// The snapshot is published once its file is durable, so a failed save
 	// leaves the previous snapshot in place and the same index can be retried.
-	if err := s.snapshotter.Save(snap); err != nil {
+	if err := s.saveSnapshotFile(snap, confIndex); err != nil {
 		return fmt.Errorf("saving snapshot file: %w", err)
 	}
 
@@ -863,11 +883,7 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	// is still on disk and LoadNewestAvailable will fall back to it.
 	// Without this ordering, a crash would leave zero matching snap files,
 	// causing the node to enter the fresh-start branch and lose cache state.
-	if err := s.wal.SaveSnapshot(&walpb.Snapshot{
-		Index:     new(snap.GetMetadata().GetIndex()),
-		Term:      new(snap.GetMetadata().GetTerm()),
-		ConfState: cs,
-	}); err != nil {
+	if err := s.wal.SaveSnapshot(snapshotRecord(snap, confIndex)); err != nil {
 		return fmt.Errorf("saving snapshot record: %w", err)
 	}
 
@@ -878,6 +894,7 @@ func (s *DefaultWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []b
 	// snapshot.
 	s.mu.Lock()
 	s.snapshot = snap
+	s.confStateIndex = new(confIndex)
 	if becomesCompactedBoundary {
 		s.compactedIndex = index
 		s.compactedTerm = term
@@ -901,45 +918,71 @@ func (s *DefaultWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
 	s.walWriteMu.Lock()
 	defer s.walWriteMu.Unlock()
 
-	s.mu.Lock()
+	return s.updateSnapshotConfState(cs, s.confStateIndex)
+}
 
-	// Nothing to update if there is no snapshot yet.
-	if s.snapshot.GetMetadata().GetIndex() == 0 && len(s.snapshot.GetMetadata().GetConfState().GetVoters()) == 0 {
-		s.mu.Unlock()
+// UpdateSnapshotConfStateAt records the last logged membership entry included
+// in the configuration. An unlogged force removal uses UpdateSnapshotConfState
+// to preserve that index.
+func (s *DefaultWAL) UpdateSnapshotConfStateAt(cs *raftpb.ConfState, index uint64) error {
+	s.walWriteMu.Lock()
+	defer s.walWriteMu.Unlock()
 
+	s.mu.RLock()
+	commit := s.hardState.GetCommit()
+	s.mu.RUnlock()
+	if index > commit {
+		return fmt.Errorf("ConfState index %d exceeds WAL commit %d", index, commit)
+	}
+	if s.confStateIndex != nil && index < *s.confStateIndex {
+		return fmt.Errorf("ConfState index %d regresses from %d", index, *s.confStateIndex)
+	}
+
+	return s.updateSnapshotConfState(cs, &index)
+}
+
+// updateSnapshotConfState runs under walWriteMu. The file supersedes earlier
+// records at the same snapshot index as soon as its rename is durable, so
+// make the committed prefix durable before publishing an advanced cursor.
+func (s *DefaultWAL) updateSnapshotConfState(cs *raftpb.ConfState, index *uint64) error {
+	s.mu.RLock()
+	previous := s.snapshot
+	s.mu.RUnlock()
+	if previous.GetMetadata().GetIndex() == 0 && len(previous.GetMetadata().GetConfState().GetVoters()) == 0 {
 		return nil
 	}
 
-	// Clone the snapshot so we don't mutate the previous value in place;
-	// callers may still hold references (e.g. Snapshot() returned it).
 	snap := &raftpb.Snapshot{
 		Metadata: &raftpb.SnapshotMetadata{
-			Index:     new(s.snapshot.GetMetadata().GetIndex()),
-			Term:      new(s.snapshot.GetMetadata().GetTerm()),
+			Index:     new(previous.GetMetadata().GetIndex()),
+			Term:      new(previous.GetMetadata().GetTerm()),
 			ConfState: cs,
 		},
-		Data: s.snapshot.GetData(),
+		Data: previous.GetData(),
 	}
+	if index != nil && (s.confStateIndex == nil || *index > *s.confStateIndex) {
+		if err := s.wal.Sync(); err != nil {
+			return fmt.Errorf("syncing committed membership entries: %w", err)
+		}
+	}
+	s.mu.Lock()
 	s.snapshot = snap
+	s.confStateIndex = index
 	s.mu.Unlock()
 
-	err := s.snapshotter.Save(snap)
-	if err != nil {
+	record := &walpb.Snapshot{Index: new(snap.GetMetadata().GetIndex()), Term: new(snap.GetMetadata().GetTerm()), ConfState: cs}
+	if index != nil {
+		if err := s.saveSnapshotFile(snap, *index); err != nil {
+			return fmt.Errorf("saving snapshot: %w", err)
+		}
+		record = snapshotRecord(snap, *index)
+	} else if err := s.snapshotter.Save(snap); err != nil {
 		return fmt.Errorf("saving snapshot: %w", err)
 	}
 
-	err = s.wal.SaveSnapshot(&walpb.Snapshot{
-		Index:     new(snap.GetMetadata().GetIndex()),
-		Term:      new(snap.GetMetadata().GetTerm()),
-		ConfState: cs,
-	})
-	if err != nil {
-		return fmt.Errorf("saving snapshot: %w", err)
+	if err := s.wal.SaveSnapshot(record); err != nil {
+		return fmt.Errorf("saving snapshot record: %w", err)
 	}
-
-	s.logger.WithFields(map[string]any{
-		"index": snap.GetMetadata().GetIndex(),
-	}).Infof("Snapshot ConfState updated")
 
 	return nil
 }
@@ -1022,7 +1065,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 
 	// The full snapshot must be durable before a WAL generation can refer to it.
 	// Until the first directory rename the previous WAL remains the recovery source.
-	if err := s.snapshotter.Save(snap); err != nil {
+	if err := s.saveSnapshotFile(snap, snapIndex); err != nil {
 		return fmt.Errorf("saving snapshot file: %w", err)
 	}
 	if err := s.prepareReplacementWAL(snap, state, suffix); err != nil {
@@ -1056,6 +1099,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 	s.stopPurge = make(chan struct{})
 	s.purgeDone, _ = fileutil.PurgeFileWithDoneNotify(zap.NewNop(), s.etcdWalDir, ".wal", 1, s.purgeInterval, s.stopPurge)
 	s.snapshot = snap
+	s.confStateIndex = new(snapIndex)
 	s.hardState = state
 	s.entries = append([]*raftpb.Entry(nil), suffix...)
 	s.compactedIndex, s.compactedTerm = snapIndex, snapTerm

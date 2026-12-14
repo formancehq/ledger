@@ -237,8 +237,9 @@ The intent is a dedicated Pebble key, separate from the replaceable peer row.
 Its write and WAL sync precede the live Raft mutation. Tombstone, peer deletion,
 and intent deletion share one Pebble batch. The intent survives local restart
 and in-cluster snapshots, and is discarded on cross-cluster restore with the
-source cluster membership. If durable ConfState still contains the member,
-startup discards the intent and retains the peer.
+source cluster membership. If the saved ConfState still contains the member,
+startup discards the intent and retains the peer. This decision precedes
+[replay of later committed membership](raft-consensus.md#recovering-committed-membership-after-restart).
 
 #### Follower learning about a force-remove
 

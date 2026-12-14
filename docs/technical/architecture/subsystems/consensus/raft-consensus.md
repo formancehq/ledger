@@ -669,6 +669,29 @@ observing commit releases its local reservation. The entry may survive in the
 journal and apply under a new leader. The new leader waits for its term's
 no-op to apply before admitting membership changes.
 
+#### Recovering committed membership after restart
+
+The local snapshot file and WAL snapshot record store the last index covered
+by their ConfState. This membership index can lead the snapshot index.
+Before publishing a new membership index, the node syncs the committed WAL
+prefix. Maintenance snapshots carry forward the durable configuration and
+its coverage. A received snapshot starts a new local baseline at its snapshot
+index. The local index does not travel in Raft messages.
+
+An emergency removal changes the saved configuration at the existing
+membership index. Startup first repairs any force-removal intent against
+that saved configuration. It then applies only the later committed
+configuration entries to the tracker state and persists the result. Peer
+reconciliation and FSM replay run against the recovered configuration.
+Previously incorporated entries cannot re-add a force-removed voter, and an
+uncommitted suffix cannot change membership on restart.
+
+A legacy snapshot has no membership index and can already include changes
+ahead of its snapshot index. On first open, Ledger keeps that configuration
+and records the current durable commit as its baseline. This preserves legacy
+force removals. A mismatch that had already survived a crash on a legacy
+binary cannot be reconstructed from this baseline alone.
+
 #### Force removal during consensus-based membership changes
 
 `ForceRemoveNode` takes the admission lock independently of the ordinary
@@ -782,15 +805,8 @@ Two other change types targeting the node do not block the call:
   it. The second case covers a refresh that changed the instance ID: an
   `AddLearner` retry with a new identity queues an `UpdateNode`, and the
   tombstone names the identity at removal time. Replay records the nodes its
-  entries added. The cleanup keeps every other row: after a crash between the
-  durable commit and the ConfState update, replay writes a committed addition
-  that the durable ConfState does not list yet, even for a node removed
-  earlier under another identity. That case comes from a crash after the WAL
-  made the commit index durable and before `finishReady` applied the entry.
-  Replay applies the entry to the FSM but not to Raft, and RawNode restarts
-  with `Applied` past it, so the durable ConfState never gains the node and a
-  later restart drops its row through `ReconcileAgainstConfState`. That replay
-  gap predates the force-removal guard and is not closed by this cleanup.
+  entries added. Startup recovers logged membership before it reconciles
+  peer rows. The cleanup keeps every other row.
   This cleanup runs only when startup replays
   the WAL. A node that synchronizes from a leader checkpoint instead replays
   its spool afterwards, and a late refresh in that spool can still rewrite the

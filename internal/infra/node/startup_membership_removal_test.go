@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/protobuf/proto"
@@ -16,7 +17,7 @@ import (
 
 // A crash after processReady appends the committed removal but before
 // finishReady persists ConfState leaves the snapshot describing the old voter
-// set. WAL replay removes the peer row before startup membership validation.
+// set. Startup must rebuild both the Raft configuration and the peer rows.
 func TestNewNodeAcceptsReplayedRemovalBeforeConfStatePersistence(t *testing.T) {
 	t.Parallel()
 
@@ -51,4 +52,14 @@ func TestNewNodeAcceptsReplayedRemovalBeforeConfStatePersistence(t *testing.T) {
 	removed, err := m.IsRemoved(2, identity)
 	require.NoError(t, err)
 	require.True(t, removed, "replayed removal must persist its tombstone")
+	restarted, err := raft.NewRawNode(&raft.Config{
+		ID: 1, ElectionTick: 10, HeartbeatTick: 1, Storage: setup.wal, MaxInflightMsgs: 1,
+		Applied: n.fsm.LastAppliedIndex(), Logger: NewLoggerAdapter(logging.Testing()),
+	})
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), restarted.BasicStatus().Applied)
+	require.Equal(t, map[uint64]struct{}{1: {}}, restarted.Status().Config.Voters.IDs())
+	_, config, err := setup.wal.InitialState()
+	require.NoError(t, err)
+	require.Equal(t, []uint64{1}, config.GetVoters(), "repaired ConfState must also be persisted")
 }

@@ -145,6 +145,13 @@ registry, and malformed (zero, duplicate, or unsorted) declarations are
 rejected. Operators must therefore treat a compromised binary as outside the
 trust model of this barrier.
 
+The ConfState replay index is local WAL metadata. The node records it in the
+local snapshot file and its WAL record, then strips it from snapshots handed
+to Raft. Old readers ignore the field. The recorded index changes startup
+replay on upgraded nodes. Configuration entries and FSM application retain
+their existing encoding and behavior on mixed-version clusters. This repair
+requires no capability activation.
+
 ## Capabilities that change FSM semantics
 
 Active state lives in a separate bounded aggregate. Activation commits directly

@@ -247,6 +247,14 @@ func TestRemoveNodeKeepsCommitDetailWhenCallerCancelsBeforeApply(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.NoError(t, n.wal.Append(ready.HardState, ready.Entries))
+	// The leader counts its own append only after the entry is durable.
+	n.rawNode.Advance(ready)
+	require.True(t, n.rawNode.HasReady())
+	committedReady := n.rawNode.Ready()
+	require.Len(t, committedReady.CommittedEntries, 1)
+	require.Equal(t, entry.GetIndex(), committedReady.CommittedEntries[0].GetIndex())
+	require.Equal(t, entry.GetIndex(), committedReady.GetCommit())
+	require.NoError(t, n.wal.Append(committedReady.HardState, committedReady.Entries))
 	require.NoError(t, n.finishReady(readyResult{confChanges: []committedConfChange{
 		{index: entry.GetIndex(), change: cc},
 	}}, make(chan struct{})))

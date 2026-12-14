@@ -70,6 +70,8 @@ func TestFinishReadyCommittedUpdatePublishesPeerRegistration(t *testing.T) {
 		Data:  data,
 	}
 
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(1))}, []*raftpb.Entry{entry}))
+
 	require.NoError(t, n.finishReady(readyResult{
 		rd: raft.Ready{CommittedEntries: []*raftpb.Entry{entry}},
 		confChanges: []committedConfChange{{

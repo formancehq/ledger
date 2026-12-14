@@ -56,7 +56,7 @@ func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) 
 	realWAL := n.wal
 	prefix, err := realWAL.Entries(1, entry.GetIndex(), ^uint64(0))
 	require.NoError(t, err)
-	require.NoError(t, realWAL.Append(nil, []*raftpb.Entry{entry}))
+	require.NoError(t, realWAL.Append(&raftpb.HardState{Term: new(entry.GetTerm()), Vote: new(uint64(1)), Commit: new(entry.GetIndex())}, []*raftpb.Entry{entry}))
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	t.Cleanup(func() {
@@ -67,12 +67,11 @@ func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) 
 		}
 	})
 	blockedWAL := wal.NewMockWAL(gomock.NewController(t))
-	blockedWAL.EXPECT().Snapshot().DoAndReturn(realWAL.Snapshot)
-	blockedWAL.EXPECT().UpdateSnapshotConfState(gomock.Any()).DoAndReturn(func(cs *raftpb.ConfState) error {
+	blockedWAL.EXPECT().UpdateSnapshotConfStateAt(gomock.Any(), entry.GetIndex()).DoAndReturn(func(cs *raftpb.ConfState, index uint64) error {
 		close(entered)
 		<-release
 
-		return realWAL.UpdateSnapshotConfState(cs)
+		return realWAL.UpdateSnapshotConfStateAt(cs, index)
 	})
 	n.wal = blockedWAL
 	finished := make(chan error, 1)
