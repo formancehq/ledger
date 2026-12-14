@@ -371,6 +371,7 @@ const (
 	ErrReasonTransactionStateInconsistent  = "TRANSACTION_STATE_INCONSISTENT"
 	ErrReasonCheckpointIDRequired          = "CHECKPOINT_ID_REQUIRED"
 	ErrReasonCheckpointNotReady            = "CHECKPOINT_NOT_READY"
+	ErrReasonCheckpointCommittedNotReady   = "CHECKPOINT_COMMITTED_NOT_READY"
 	ErrReasonNumscriptRuntime              = "NUMSCRIPT_RUNTIME"
 	ErrReasonVolumeNotMaterialized         = "VOLUME_NOT_MATERIALIZED"
 	ErrReasonStaleInputsResolution         = "STALE_INPUTS_RESOLUTION"

@@ -257,7 +257,9 @@ func (e *checkpointCommittedNotReady) Error() string {
 }
 
 func (*checkpointCommittedNotReady) Kind() domain.ErrorKind { return domain.KindPrecondition }
-func (*checkpointCommittedNotReady) Reason() string         { return "CHECKPOINT_COMMITTED_NOT_READY" }
+func (*checkpointCommittedNotReady) Reason() string {
+	return domain.ErrReasonCheckpointCommittedNotReady
+}
 
 func (e *checkpointCommittedNotReady) PublicDetails() (string, map[string]string, bool) {
 	return e.Error(), map[string]string{"checkpointId": strconv.FormatUint(e.id, 10)}, true

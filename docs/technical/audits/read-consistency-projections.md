@@ -160,6 +160,12 @@ wait budget. The builder advances the normal cursor without publishing
 A keyed replay exposes the historical outcome, and historical reads still
 require both certified snapshots.
 
+In the parallel workload, verify that the exact committed response releases
+the checkpoint identified in its error details and leaves other owners'
+checkpoints alone. In the singleton model, verify that replay uses the same
+request and idempotency key and that the recovered logs advance the model in
+commit order. An unrelated precondition still follows the failure path.
+
 A follower can inherit the creation log and registry row from a donor snapshot
 without running local main capture. To prove a missed capture, observe the
 live primary snapshot strictly past the creation's same-cluster Raft index
