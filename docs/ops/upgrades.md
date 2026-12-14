@@ -59,7 +59,7 @@ targets, including stable releases. Pin the image tag so the Operator can
 determine its version. If only PVCs remain, restore the source workload
 before requesting a new image.
 
-Follow the [RC.7 cutover procedure](#rc7-incompatible-epoch-exception) after these preflight checks.
+Follow the [RC.7 operator cutover procedure](#rc7-operator-cutover-procedure) after these preflight checks.
 
 Outside Kubernetes, stop every RC.6 process before starting RC.7 with separate
 empty data and WAL directories. Retain the RC.6 directories and configuration
@@ -81,6 +81,35 @@ writes on fresh PVCs. Run the exact target build from a clean checkout with
 `UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 TARGET_REF=HEAD nix develop .#upgrade --command just test-release-operator-upgrade`.
 
 See the [RC.7 changelog](../releases/v3.0.0-rc.7.md) for client impact.
+
+### RC.7 operator cutover procedure
+
+1. Install the target Operator and its CRDs. Keep the source Cluster pinned
+   to RC.6 and retain access to its original image, WAL and data PVCs, and
+   backup destination for rollback.
+2. Stop client writes and pause backup schedules on RC.6. Wait for any
+   running backups to finish.
+3. Set `spec.disabled: true` on the source Cluster. Wait for
+   `status.suspension.phase` to report `Suspended`, and verify that no source
+   Pods remain and the source PVCs are still bound. Leave the source Cluster
+   suspended with its PVCs. See [reversible suspension](../../misc/operator/README.md#reversible-suspension).
+4. Create a separate Cluster with a pinned RC.7 image, a new cluster ID,
+   and fresh WAL and data PVCs. Configure backups to use a separate
+   object-store destination or prefix. Keep the RC.6 volumes and backups
+   with the source cluster.
+5. Wait for every RC.7 voter to be ready. Write and read back a test
+   transaction, then take an RC.7 backup and confirm its manifest has
+   `formatVersion: 2`. [Restore the backup](backup-restore.md#restore) into
+   an isolated RC.7 cluster on fresh storage and read back the test
+   transaction there.
+6. Switch client traffic to RC.7 after the restore check passes.
+
+To roll back, first stop client writes and pause backup schedules on RC.7.
+Suspend the RC.7 Cluster and wait until it reports `Suspended` and all its
+Pods have stopped. Then set `spec.disabled: false` on the retained RC.6
+Cluster with its original image and volumes. Wait for it to return to
+`Running` before restoring traffic and backup schedules. Writes accepted
+by RC.7 are absent from the resumed RC.6 cluster.
 
 ## Granular index scopes
 
