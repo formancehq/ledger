@@ -272,11 +272,12 @@ Apply: account-type add/remove, metadata-field-type set/remove, default
 enforcement-mode set, and prepared-query update/delete. This matches the
 existing batch idempotency behavior of other v3 HTTP writes.
 
-Adding an EPHEMERAL type or removing a more-specific type does not convert
-existing NORMAL incarnations or remove their current state. Later writes
-retain that persistence when the chart matches EPHEMERAL. Newly opened
-incarnations use the proposal's final account-type chart. Account-type
-admission does not scan existing incarnations.
+Adding an EPHEMERAL type or removing a more-specific type does not scan or
+immediately convert existing accounts. Later account writes use the proposal's
+final chart and can convert existing NORMAL incarnations to EPHEMERAL. A
+converted account closes in that proposal when its live cell count is zero,
+including after a metadata-only write. Newly opened incarnations use the same
+final chart.
 
 ### LedgerInfo reads (EN-2780 / EN-1635)
 

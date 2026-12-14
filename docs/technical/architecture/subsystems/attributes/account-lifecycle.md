@@ -29,18 +29,18 @@ account that stores metadata gets an owner for seed provenance without
 exposing account dates. Apply uses declared cache keys and performs no Pebble
 reads to discover purge candidates.
 
-An account-type change does not convert an existing `NORMAL` incarnation to
-`EPHEMERAL`. Adding an EPHEMERAL type or removing a more-specific type leaves
-those incarnations and their current state intact. Later writes
-also retain their NORMAL persistence when the chart matches EPHEMERAL.
-An existing NORMAL account therefore keeps its zero-balance volume cells and
-metadata. Other persistence transitions, including `TRANSIENT` to `EPHEMERAL`,
-retain their established behavior.
+An account-type-only proposal does not scan or reclassify existing accounts.
+Adding an EPHEMERAL type or removing a more-specific type leaves older
+incarnations and their current state untouched in that proposal.
 
-A newly opened incarnation takes its persistence from the final
-chart of its successful proposal. Writes staged before a chart change in the
-same proposal still use that final chart when they open an account. Coverage
-from an earlier order does not imply that the order created an account.
+Later account writes use the final chart of their successful proposal. A
+matching existing NORMAL incarnation then becomes EPHEMERAL, and closes in
+that proposal if its live cell count is zero. This also applies to a
+metadata-only write on an older zero-balance account. A newly opened
+incarnation uses the same final chart. Writes staged before a chart change in
+the same proposal still use that final chart. Coverage from an earlier order
+does not imply that the order created or changed an account. TRANSIENT
+persistence keeps its established write behavior.
 
 Account-type admission does not enumerate existing incarnations or attach a
 scan horizon or candidate list. Its coverage and proposal size do not grow
@@ -49,6 +49,6 @@ in the proposal's final write set, using their declared incarnation coverage.
 
 Canonical audit replay and the primary-store checker derive the same
 persistence and purge state from verified audit history. Complete checkpoints
-retain the same current-state result, including older NORMAL accounts under a
-new EPHEMERAL chart. Funding a previously closed EPHEMERAL address opens a
+retain the same current-state result, including untouched older accounts and
+accounts converted or closed by later writes. Funding a previously closed EPHEMERAL address opens a
 fresh lifetime.

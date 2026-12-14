@@ -121,9 +121,9 @@ func TestBackup_AccountPurgeSecondCheckpointParity(t *testing.T) {
 	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, findings[len(findings)-1].GetErrorType())
 }
 
-// A chart change after the first checkpoint cannot enroll an older account
-// in ephemeral cleanup, including after restore and subsequent writes.
-func TestBackup_ExistingNormalAccountSecondCheckpointParity(t *testing.T) {
+// A chart change alone leaves old state untouched, while a later drain uses
+// the new EPHEMERAL chart. The second checkpoint must preserve that purge.
+func TestBackup_WriteTimeAccountConversionSecondCheckpointParity(t *testing.T) {
 	t.Parallel()
 	const ledger, account, bucket = "normal-restore", "clearing:old", "normal-restore-bucket"
 	ctx := t.Context()
@@ -144,15 +144,19 @@ func TestBackup_ExistingNormalAccountSecondCheckpointParity(t *testing.T) {
 		return actions.CreateTransactionAction(ledger, []*commonpb.Posting{actions.NewPosting(source, destination, big.NewInt(5), "USD")}, nil, nil)
 	}
 	source.apply(move("world", account))
-	source.apply(actions.SaveAccountMetadataAction(ledger, account, map[string]string{"owner": "preserve"}))
+	source.apply(actions.SaveAccountMetadataAction(ledger, account, map[string]string{"owner": "before"}))
 	attrs := attributes.New()
 	key := domain.AccountKey{LedgerName: ledger, Account: account}
 	before, err := attrs.AccountIncarnation.Get(sourceStore, key.Bytes())
 	require.NoError(t, err)
+	require.NotNil(t, before)
 	require.NoError(t, sourceStore.Flush())
 	_, err = RunBackup(ctx, logging.Testing(), sourceStore, storage, bucket, "first")
 	require.NoError(t, err)
 	source.apply(actions.AddEphemeralAccountTypeAction(ledger, "clearing", "clearing:{id}"))
+	unchanged, err := attrs.AccountIncarnation.Get(sourceStore, key.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, before, unchanged)
 	source.apply(move(account, "world"))
 	require.NoError(t, sourceStore.Flush())
 	_, err = RunBackup(ctx, logging.Testing(), sourceStore, storage, bucket, "second")
@@ -161,28 +165,34 @@ func TestBackup_ExistingNormalAccountSecondCheckpointParity(t *testing.T) {
 	require.NoError(t, err)
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
 	auditKeyCheckerClean(t, restored)
-	verify := func(store *dal.Store) {
+	verifyClosed := func(store *dal.Store) {
 		t.Helper()
 		row, err := attrs.AccountIncarnation.Get(store, key.Bytes())
 		require.NoError(t, err)
-		require.NotNil(t, row)
-		require.Equal(t, before.GetBirthSequence(), row.GetBirthSequence())
-		require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, row.GetPersistence())
-		require.Zero(t, row.GetLiveVolumeCount())
+		require.Nil(t, row)
 		volume, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, account, "USD", "").Bytes())
 		require.NoError(t, err)
-		require.NotNil(t, volume)
-		require.Equal(t, volume.GetInput(), volume.GetOutput())
+		require.Nil(t, volume)
 		metadata, err := attrs.Metadata.Get(store, (domain.MetadataKey{AccountKey: key, Key: "owner"}).Bytes())
 		require.NoError(t, err)
-		require.Equal(t, commonpb.NewStringValue("preserve"), metadata)
+		require.Nil(t, metadata)
 	}
-	verify(sourceStore)
-	verify(restored)
+	verifyClosed(sourceStore)
+	verifyClosed(restored)
+	for _, id := range []uint64{1, 2} {
+		tx, err := attrs.Transaction.Get(restored, (domain.TransactionKey{LedgerName: ledger, ID: id}).Bytes())
+		require.NoError(t, err)
+		require.NotNil(t, tx)
+	}
 	require.NoError(t, attributes.PrepareForBackup(restored))
 	destination := newScriptedNode(t, restored)
 	destination.apply(move("world", account))
+	reborn, err := attrs.AccountIncarnation.Get(restored, key.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, reborn)
+	require.Greater(t, reborn.GetBirthSequence(), before.GetBirthSequence())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, reborn.GetPersistence())
 	destination.apply(move(account, "world"))
-	verify(restored)
+	verifyClosed(restored)
 	auditKeyCheckerClean(t, restored)
 }

@@ -83,7 +83,7 @@ func TestEphemeralAccountPurgeRemovesCurrentStateAcrossAssets(t *testing.T) {
 	require.Equal(t, uint64(1), reopened.GetLiveVolumeCount())
 }
 
-func TestAccountTypeAdditionRetainsExistingZeroBalanceAccount(t *testing.T) {
+func TestAccountTypeAdditionDefersConversionUntilNextWrite(t *testing.T) {
 	t.Parallel()
 	machine, store, attrs := newTestMachine(t)
 	const ledger, address = "reclassify", "clearing:one"
@@ -119,12 +119,16 @@ func TestAccountTypeAdditionRetainsExistingZeroBalanceAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, volume)
 	apply(5, makeProposal(5, createTransactionOrder(ledger, true, newPosting("world", address, "USD", 5))))
-	apply(6, makeProposal(6, createTransactionOrder(ledger, true, newPosting(address, "world", "USD", 5))))
-	retained, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+	converted, err := attrs.AccountIncarnation.Get(store, key.Bytes())
 	require.NoError(t, err)
-	require.Equal(t, before.GetBirthSequence(), retained.GetBirthSequence())
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, retained.GetPersistence())
+	require.NotNil(t, converted)
+	require.Equal(t, before.GetBirthSequence(), converted.GetBirthSequence())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, converted.GetPersistence())
+	apply(6, makeProposal(6, createTransactionOrder(ledger, true, newPosting(address, "world", "USD", 5))))
+	closed, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+	require.NoError(t, err)
+	require.Nil(t, closed)
 	volume, err = attrs.Volume.Get(store, domain.NewVolumeKey(ledger, address, "USD", "").Bytes())
 	require.NoError(t, err)
-	require.NotNil(t, volume)
+	require.Nil(t, volume)
 }

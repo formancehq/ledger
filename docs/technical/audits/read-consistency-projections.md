@@ -297,6 +297,8 @@ checkpoint retention belong to the FSM and persistence domains; this domain
 owns peer projection certification and served membership.
 
 Adding an EPHEMERAL type or removing a more-specific type must not emit a purge
-for an older NORMAL incarnation. Compare current account metadata and
-has-asset membership before the chart change and after later normal-account
-writes. Use a newly opened matching ephemeral account as the closure control.
+for an untouched older incarnation. Current metadata and has-asset membership
+survive that type-only proposal. Later writes use the final chart and can
+convert an older NORMAL account to EPHEMERAL. At terminal closure, require
+current membership to disappear while historical transaction mappings remain.
+Use a newly opened matching ephemeral account as the closure control.

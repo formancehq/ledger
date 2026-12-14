@@ -74,7 +74,7 @@ func TestAddEphemeralAccountTypeDoesNotInferBirthFromSkippablePosting(t *testing
 	require.Nil(t, row)
 }
 
-func TestRemoveNormalAccountTypeRetainsExistingAccounts(t *testing.T) {
+func TestRemoveNormalAccountTypeDefersConversionUntilNextWrite(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(t.Context())
@@ -132,18 +132,32 @@ func TestRemoveNormalAccountTypeRetainsExistingAccounts(t *testing.T) {
 	metadata, err := attrs.Metadata.Get(store, metadataKey(drained).Bytes())
 	require.NoError(t, err)
 	require.Equal(t, beforeMeta, metadata)
-	// Later writes must not silently convert an older normal lifetime either.
-	admit(move(funded, "world"), move("world", drained), move(drained, "world"))
-	admit(actions.SaveAccountMetadataAction(ledger, drained, map[string]string{"status": "after"}))
-	for _, address := range []string{drained, funded, untouched} {
-		retained, err := attrs.AccountIncarnation.Get(store, volumeKey(address).AccountKey.Bytes())
+	// Type removal alone retains old state; a later write uses the new chart.
+	admit(move("world", drained))
+	converted, err := attrs.AccountIncarnation.Get(store, drainedKey.AccountKey.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, converted)
+	require.Equal(t, before.GetBirthSequence(), converted.GetBirthSequence())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, converted.GetPersistence())
+	admit(move(funded, "world"), move(drained, "world"))
+	for _, address := range []string{drained, funded} {
+		closed, err := attrs.AccountIncarnation.Get(store, volumeKey(address).AccountKey.Bytes())
 		require.NoError(t, err)
-		require.NotNil(t, retained)
-		require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, retained.GetPersistence())
-		retainedVolume, err := attrs.Volume.Get(store, volumeKey(address).Bytes())
+		require.Nil(t, closed)
+		volume, err := attrs.Volume.Get(store, volumeKey(address).Bytes())
 		require.NoError(t, err)
-		require.NotNil(t, retainedVolume)
+		require.Nil(t, volume)
+		metadata, err := attrs.Metadata.Get(store, metadataKey(address).Bytes())
+		require.NoError(t, err)
+		require.Nil(t, metadata)
 	}
+	retained, err := attrs.AccountIncarnation.Get(store, volumeKey(untouched).AccountKey.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, retained)
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, retained.GetPersistence())
+	metadata, err = attrs.Metadata.Get(store, metadataKey(untouched).Bytes())
+	require.NoError(t, err)
+	require.Equal(t, commonpb.NewStringValue("preserve"), metadata)
 	// New accounts use the fallback and still close when drained.
 	const fresh = "clearing:fresh"
 	admit(move("world", fresh))

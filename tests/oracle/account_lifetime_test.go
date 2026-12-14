@@ -12,29 +12,34 @@ import (
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
 )
 
-func TestNormalAccountLifetimeSurvivesEphemeralChart(t *testing.T) {
+func TestNormalAccountLifetimeChangesOnlyOnLaterWrites(t *testing.T) {
 	t.Parallel()
 	initial := NewGlobalState().Apply(bulkOf(
 		oracletest.TxReq("world", "e:funded", "USD", 5),
+		oracletest.TxReq("world", "e:metadata", "USD", 0),
 		oracletest.AddAccountMetaReq("e:metadata", "owner", commonpb.NewStringValue("old")),
+		oracletest.AddAccountMetaReq("e:untouched", "owner", commonpb.NewStringValue("untouched")),
 	))
 	require.True(t, initial.OK)
 	before := initial.State.Fingerprint()
 	changed := initial.State.Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL)))
 	require.True(t, changed.OK)
+	unchanged := changed.State.Ledger("L")
+	require.True(t, unchanged.volumes.Has(VolumeKey{"e:funded", "USD", ""}))
+	require.Equal(t, commonpb.NewStringValue("old"), unchanged.AccountMetadata("e:metadata")["owner"])
 	drained := changed.State.Apply(bulkOf(
 		oracletest.TxReq("e:funded", "world", "USD", 5),
-		oracletest.TxReq("world", "e:metadata", "USD", 3),
-		oracletest.TxReq("e:metadata", "world", "USD", 3),
+		oracletest.AddAccountMetaReq("e:metadata", "owner", commonpb.NewStringValue("later")),
 		oracletest.TxReq("world", "e:new", "USD", 2),
 		oracletest.TxReq("e:new", "world", "USD", 2),
 	))
 	require.True(t, drained.OK)
 	ls := drained.State.Ledger("L")
-	require.True(t, ls.volumes.Has(VolumeKey{"e:funded", "USD", ""}))
-	require.True(t, ls.volumes.Has(VolumeKey{"e:metadata", "USD", ""}))
+	require.False(t, ls.volumes.Has(VolumeKey{"e:funded", "USD", ""}))
+	require.False(t, ls.volumes.Has(VolumeKey{"e:metadata", "USD", ""}))
 	require.False(t, ls.volumes.Has(VolumeKey{"e:new", "USD", ""}))
-	require.Equal(t, commonpb.NewStringValue("old"), ls.AccountMetadata("e:metadata")["owner"])
+	require.Empty(t, ls.AccountMetadata("e:metadata"))
+	require.Equal(t, commonpb.NewStringValue("untouched"), ls.AccountMetadata("e:untouched")["owner"])
 	require.Equal(t, before, initial.State.Fingerprint(), "forks cannot mutate prior lifetime state")
 }
 
@@ -56,22 +61,22 @@ func TestAccountLifetimeUsesFinalChartAndClosesMetadata(t *testing.T) {
 	require.True(t, drained.OK)
 	drainedLedger := drained.State.Ledger("L")
 	require.Empty(t, drainedLedger.AccountMetadata("e:new"))
-	// A later NORMAL lifetime at the same address must not inherit EPHEMERAL cleanup.
+	// A later write uses the final chart even for an existing NORMAL lifetime.
 	normal := drained.State.Apply(bulkOf(oracletest.RemoveTypeReq("e"), oracletest.TxReq("world", "e:new", "USD", 2)))
 	require.True(t, normal.OK)
 	final := normal.State.Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL), oracletest.TxReq("e:new", "world", "USD", 2)))
 	require.True(t, final.OK)
-	require.True(t, final.State.Ledger("L").volumes.Has(VolumeKey{"e:new", "USD", ""}))
+	require.False(t, final.State.Ledger("L").volumes.Has(VolumeKey{"e:new", "USD", ""}))
 }
 
-func TestAccountLifetimeRemovalPreservesNormalFallback(t *testing.T) {
+func TestAccountLifetimeRemovalAppliesFallbackOnLaterWrite(t *testing.T) {
 	t.Parallel()
 	normal := oracletest.AddTypeReq("normal")
 	normal.GetAddAccountType().AccountType.Pattern = "e:{id}"
 	fallback := oracletest.AddTypeReqP("fallback", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL)
 	fallback.GetAddAccountType().AccountType.Pattern = "{pool}:{id}"
 	var s = NewGlobalState()
-	for _, reqs := range [][]*servicepb.Request{
+	for i, reqs := range [][]*servicepb.Request{
 		{normal, fallback},
 		{oracletest.TxReq("world", "e:old", "USD", 5)},
 		{oracletest.RemoveTypeReq("normal")},
@@ -80,6 +85,9 @@ func TestAccountLifetimeRemovalPreservesNormalFallback(t *testing.T) {
 		got := s.Apply(bulkOf(reqs...))
 		require.True(t, got.OK, got.Reason)
 		s = got.State
+		if i == 2 {
+			require.True(t, s.Ledger("L").volumes.Has(VolumeKey{"e:old", "USD", ""}), "type removal does not scan or purge older accounts")
+		}
 	}
-	require.True(t, s.Ledger("L").volumes.Has(VolumeKey{"e:old", "USD", ""}))
+	require.False(t, s.Ledger("L").volumes.Has(VolumeKey{"e:old", "USD", ""}))
 }

@@ -288,10 +288,6 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
 			persistence = matched.GetPersistence()
 		}
-		persistence, err = f.accountPersistence(key.AccountKey, persistence)
-		if err != nil {
-			return err
-		}
 		value, err := f.volumes.get(key)
 		if err != nil {
 			return err
@@ -326,10 +322,6 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
 			persistence = matched.GetPersistence()
-		}
-		persistence, err = f.accountPersistence(key, persistence)
-		if err != nil {
-			return err
 		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
 			hasMetadata := len(metadataWritten[key]) > 0
@@ -476,30 +468,6 @@ func (f *folder) processLog(log *commonpb.Log, writes proposalAccountWrites) err
 	}
 
 	return nil
-}
-
-// accountPersistence preserves an existing NORMAL lifetime when the
-// current chart selects EPHEMERAL. The source projection never seeds this fold.
-func (f *folder) accountPersistence(key domain.AccountKey, persistence commonpb.AccountTypePersistence) (commonpb.AccountTypePersistence, error) {
-	if persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-		return persistence, nil
-	}
-	row := f.rows[key]
-	if row == nil {
-		_, closed := f.closed[key]
-		if _, deleted := f.deletes[key.LedgerName]; !deleted && !closed && f.seen.mayContain(key.Bytes()) {
-			var err error
-			row, err = f.attrs.AccountIncarnation.Get(f.current, key.Bytes())
-			if err != nil {
-				return persistence, err
-			}
-		}
-	}
-	if row != nil && row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
-		return row.GetPersistence(), nil
-	}
-
-	return persistence, nil
 }
 
 func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta int64, volumeWrite bool) error {

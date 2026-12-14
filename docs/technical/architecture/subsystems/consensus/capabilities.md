@@ -35,12 +35,13 @@ incomplete coverage before commit, including a plan with zero incarnation
 entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 4
 stores. Incarnation coverage reuses the existing proposal and audit encodings.
 
-The account current-state purge extends the incarnation, plan, order-technical,
-and log payloads at the RC.7 fresh-storage boundary. Coverage-only declarations
+The account current-state purge extends the incarnation, plan and log payloads
+at the RC.7 fresh-storage boundary. Coverage-only declarations
 resolve the current incarnation at apply. Disk-loaded seeds carry their source
-birth. Existing NORMAL incarnations do not become EPHEMERAL after a
-chart change. These changes use the fresh-volume cutover and require no
-capability activation.
+birth. Account-type-only proposals do not scan or reclassify older accounts.
+Later account writes use the final chart and can convert an existing NORMAL
+incarnation to EPHEMERAL. These changes use the fresh-volume cutover and
+require no capability activation.
 
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.

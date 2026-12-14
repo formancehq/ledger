@@ -1178,10 +1178,9 @@ func TestGlobalState_Apply_HistoricalAddressExclusions(t *testing.T) {
 			res := setup.State.Apply(bulkOf(reqs...))
 			require.True(t, res.OK)
 			ls := res.State.Ledger("L")
-			retainedNormal := tc.preexisting && tc.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
-			retainedMetadata := tc.metadata && (retainedNormal || tc.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT)
-			require.Equal(t, retainedNormal || retainedMetadata, ls.HasAccount("a:1"), "NORMAL lifetimes and transient metadata remain resident")
-			require.Equal(t, retainedNormal, ls.volumes.Has(VolumeKey{Address: "a:1", Asset: "USD"}))
+			retainedMetadata := tc.metadata && tc.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
+			require.Equal(t, retainedMetadata, ls.HasAccount("a:1"), "only transient metadata survives the final drain")
+			require.False(t, ls.volumes.Has(VolumeKey{Address: "a:1", Asset: "USD"}))
 			require.Equal(t, retainedMetadata, len(ls.AccountMetadata("a:1")) != 0)
 			for i := firstNew; i < ls.Txs().Len(); i++ {
 				bits := ls.Txs().Get(i).IndexedAddrs()["a:1"]
@@ -1194,7 +1193,7 @@ func TestGlobalState_Apply_HistoricalAddressExclusions(t *testing.T) {
 				}
 				require.Equal(t, want, bits, "transaction %d", i+1)
 			}
-			require.Equal(t, retainedNormal, ls.HoldsAsset("a:1", "USD", 0), "existing NORMAL cells survive an EPHEMERAL chart")
+			require.False(t, ls.HoldsAsset("a:1", "USD", 0), "a cell purged under the final chart is no longer held")
 		})
 	}
 }

@@ -14,9 +14,10 @@
   and colors. Their current volumes, metadata, incarnation, and indexed account
   membership are removed together; transaction and audit history remain.
   Funding the same address later opens a fresh incarnation. Adding a matching
-  EPHEMERAL type or removing a more-specific type does not convert existing
-  NORMAL incarnations, including on later writes. Newly opened
-  incarnations use the final account-type chart of their proposal.
+  EPHEMERAL type or removing a more-specific type does not scan or immediately
+  convert older accounts. Later writes use the final account-type chart and
+  can convert an existing NORMAL incarnation to EPHEMERAL, closing it at zero
+  live cells. Newly opened incarnations use the same final chart.
 - `GetAccount` now returns 404 for an EPHEMERAL address without a current
   incarnation, including after purge. Normal zero-balance accounts retain
   their prior point-read behavior. This is a breaking response-status change;

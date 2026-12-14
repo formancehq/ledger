@@ -150,7 +150,8 @@ transactions, exercise future admission, and run `CheckStore`. A clean checker
 verdict supports but does not replace the direct parity comparison; verifier
 blind spots belong to `integrity-verifier-soundness`.
 
-An EPHEMERAL chart change leaves older NORMAL incarnations intact,
-including after later writes. Capture that change and a later normal-account
-drain in the second checkpoint. Restore and compare the retained incarnation,
-zero-balance cells and metadata alongside a new ephemeral account's closure.
+An account-type-only proposal leaves older incarnations intact. Later writes
+use the final chart and can convert an older NORMAL account to EPHEMERAL.
+Capture that change and a later drain in the second checkpoint. Restore and
+compare an untouched older account's retained state with the converted
+account's closure, metadata deletion and historical transactions.
