@@ -43,7 +43,7 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	plan := metadataPlan(t, build.ExecutionPlan)
 	require.Equal(t, canonicalID[:], plan.GetId().GetId())
 	require.Zero(t, plan.GetIncarnationEntry())
-	require.Nil(t, plan.BirthSequence)
+	require.Zero(t, plan.GetBirthSequence())
 	require.Nil(t, plan.GetValue(), "absent incarnation must bypass the stale old cache")
 
 	incarnationID, incarnationTag := attributes.MakeKey(key.AccountKey.Bytes())
@@ -54,7 +54,7 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	require.NoError(t, err)
 	defer build.ReleaseLoaders()
 	plan = metadataPlan(t, build.ExecutionPlan)
-	require.Nil(t, plan.BirthSequence)
+	require.Zero(t, plan.GetIncarnationEntry())
 	require.Zero(t, plan.GetBirthSequence())
 	require.Nil(t, plan.GetValue(), "birth 7 cache slot cannot satisfy birth 8")
 }
@@ -72,14 +72,14 @@ func TestBuildAccountSeedUsesDurableBirth(t *testing.T) {
 	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "ephemeral:a"}, Key: "status"}
 	owner := key.AccountKey.Bytes()
 	batch := store.OpenWriteSession()
-	_, err = attrs.AccountIncarnation.Set(batch, owner, &commonpb.AccountIncarnation{BirthSequence: 7})
+	_, err = attrs.AccountIncarnation.Set(batch, owner, &commonpb.AccountIncarnation{})
 	require.NoError(t, err)
-	_, err = attrs.Metadata.Set(batch, key.Bytes(), commonpb.NewStringValue("from birth 7"))
+	_, err = attrs.Metadata.Set(batch, key.Bytes(), commonpb.NewStringValue("from birth zero"))
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())
 
 	// The re-fund is visible to admission's cache while the primary commit
-	// still serves birth 7 and its untouched metadata.
+	// still serves birth zero and its untouched metadata.
 	id, tag := attributes.MakeKey(owner)
 	c.AccountIncarnations.Put(id, attributes.Entry[*commonpb.AccountIncarnation]{
 		Tag: tag, Data: &commonpb.AccountIncarnation{BirthSequence: 8},
@@ -97,11 +97,10 @@ func TestBuildAccountSeedUsesDurableBirth(t *testing.T) {
 	require.EqualValues(t, dal.SubAttrAccountIncarnation, incarnation.GetAttrCode())
 	require.Equal(t, id.Bytes(), incarnation.GetId().GetId())
 	require.Equal(t, tag, incarnation.GetId().GetTag())
-	require.NotNil(t, seed.BirthSequence)
-	require.Equal(t, uint64(7), seed.GetBirthSequence())
+	require.Zero(t, seed.GetBirthSequence())
 	value := &commonpb.MetadataValue{}
 	require.NoError(t, value.UnmarshalVT(seed.GetValue().GetRawValue()))
-	require.Equal(t, commonpb.NewStringValue("from birth 7"), value)
+	require.Equal(t, commonpb.NewStringValue("from birth zero"), value)
 }
 
 func TestBuildRejectsPrimaryAccountAttributeWithoutIncarnation(t *testing.T) {

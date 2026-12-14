@@ -844,8 +844,8 @@ message AttributeCoverage {
   // incarnation in this execution plan's attributes. Zero means no reference.
   uint32 incarnation_entry = 4;
   // Birth of the account incarnation from the same snapshot as the seed.
-  // A present zero is a valid legacy birth.
-  optional uint64 birth_sequence = 5;
+  // Only used when incarnation_entry identifies an owner.
+  uint64 birth_sequence = 5;
 }
 
 // AttributeValue carries the typed value to seed the FSM-side cache for

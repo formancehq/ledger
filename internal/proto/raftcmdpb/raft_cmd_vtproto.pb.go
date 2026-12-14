@@ -2202,10 +2202,7 @@ func (m *AttributeCoverage) CloneVT() *AttributeCoverage {
 	r.AttrCode = m.AttrCode
 	r.Value = m.Value.CloneVT()
 	r.IncarnationEntry = m.IncarnationEntry
-	if rhs := m.BirthSequence; rhs != nil {
-		tmpVal := *rhs
-		r.BirthSequence = &tmpVal
-	}
+	r.BirthSequence = m.BirthSequence
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -6188,7 +6185,7 @@ func (this *AttributeCoverage) EqualVT(that *AttributeCoverage) bool {
 	if this.IncarnationEntry != that.IncarnationEntry {
 		return false
 	}
-	if p, q := this.BirthSequence, that.BirthSequence; (p == nil && q != nil) || (p != nil && (q == nil || *p != *q)) {
+	if this.BirthSequence != that.BirthSequence {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -11840,8 +11837,8 @@ func (m *AttributeCoverage) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if m.BirthSequence != nil {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(*m.BirthSequence))
+	if m.BirthSequence != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BirthSequence))
 		i--
 		dAtA[i] = 0x28
 	}
@@ -14830,8 +14827,8 @@ func (m *AttributeCoverage) SizeVT() (n int) {
 	if m.IncarnationEntry != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.IncarnationEntry))
 	}
-	if m.BirthSequence != nil {
-		n += 1 + protohelpers.SizeOfVarint(uint64(*m.BirthSequence))
+	if m.BirthSequence != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.BirthSequence))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -28411,7 +28408,7 @@ func (m *AttributeCoverage) UnmarshalVT(dAtA []byte) error {
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field BirthSequence", wireType)
 			}
-			var v uint64
+			m.BirthSequence = 0
 			for shift := uint(0); ; shift += 7 {
 				if shift >= 64 {
 					return protohelpers.ErrIntOverflow
@@ -28421,12 +28418,11 @@ func (m *AttributeCoverage) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				v |= uint64(b&0x7F) << shift
+				m.BirthSequence |= uint64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
 			}
-			m.BirthSequence = &v
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

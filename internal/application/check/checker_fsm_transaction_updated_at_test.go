@@ -57,7 +57,7 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 			incarnation, getErr := attrs.AccountIncarnation.Get(handle, account.Bytes())
 			require.NoError(t, getErr)
 			if incarnation != nil {
-				plan.BirthSequence = new(incarnation.GetBirthSequence())
+				plan.BirthSequence = incarnation.GetBirthSequence()
 				plan.IncarnationEntry = incarnationEntries[string(account.Bytes())]
 				require.NotZero(t, plan.GetIncarnationEntry())
 			}

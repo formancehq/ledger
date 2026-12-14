@@ -46,10 +46,6 @@ func (fsm *Machine) prepareAccountPreload(plans []*raftcmdpb.AttributeCoverage) 
 
 			continue
 		}
-		if plan.BirthSequence == nil {
-			return nil, fmt.Errorf("account preload: seed for attr 0x%x has no source incarnation", kind)
-		}
-
 		entry := plan.GetIncarnationEntry()
 		if entry == 0 || uint64(entry) > uint64(len(plans)) {
 			return nil, fmt.Errorf("account preload: incarnation entry %d is out of range", entry)

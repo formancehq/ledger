@@ -489,9 +489,12 @@ func (p *Builder) buildPreloadsAt(nextIndex uint64, snap cache.ConfigSnapshot, n
 
 // bindIncarnationEntries runs after the final attribute order is known.
 func bindIncarnationEntries(plans []*raftcmdpb.AttributeCoverage, identities map[byte]map[attributes.U128]accountCacheIdentity) error {
-	if !slices.ContainsFunc(plans, func(plan *raftcmdpb.AttributeCoverage) bool {
-		return plan.BirthSequence != nil
-	}) {
+	isAccountSeed := func(plan *raftcmdpb.AttributeCoverage) bool {
+		kind := plan.GetAttrCode()
+
+		return plan.GetValue() != nil && (kind == uint32(dal.SubAttrVolume) || kind == uint32(dal.SubAttrMetadata))
+	}
+	if !slices.ContainsFunc(plans, isAccountSeed) {
 		return nil
 	}
 	positions := make(map[attributes.IDWithTag]uint32)
@@ -502,7 +505,7 @@ func bindIncarnationEntries(plans []*raftcmdpb.AttributeCoverage, identities map
 		}
 	}
 	for _, plan := range plans {
-		if plan.BirthSequence == nil {
+		if !isAccountSeed(plan) {
 			continue
 		}
 		kind := plan.GetAttrCode()

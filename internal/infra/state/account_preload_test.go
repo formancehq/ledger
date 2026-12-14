@@ -30,7 +30,7 @@ func TestPrepareAccountPreloadValidatesBeforeSeeding(t *testing.T) {
 	metadata := &raftcmdpb.AttributeCoverage{
 		Id:       &raftcmdpb.AttributeID{Id: metadataID.Bytes(), Tag: metadataTag},
 		AttrCode: uint32(dal.SubAttrMetadata), IncarnationEntry: 2,
-		BirthSequence: new(uint64(10)),
+		BirthSequence: 10,
 		Value:         &raftcmdpb.AttributeValue{RawValue: metadataRaw},
 	}
 	seeds, err := fsm.prepareAccountPreload([]*raftcmdpb.AttributeCoverage{metadata, incarnation})
@@ -40,7 +40,7 @@ func TestPrepareAccountPreloadValidatesBeforeSeeding(t *testing.T) {
 	require.True(t, seeds[1].account)
 	require.Equal(t, attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.AccountKey.Bytes()), 10, attributes.KeyIdentity(key.Bytes())), seeds[1].cacheID)
 
-	metadata.BirthSequence = new(uint64(11))
+	metadata.BirthSequence = 11
 	before := fsm.Registry.Cache.AccountMetadata.Size()
 	_, err = fsm.prepareAccountPreload([]*raftcmdpb.AttributeCoverage{metadata, incarnation})
 	require.ErrorContains(t, err, "source incarnation is ahead of apply")
@@ -57,14 +57,14 @@ func TestPrepareAccountPreloadValidatesBeforeSeeding(t *testing.T) {
 	require.Same(t, incarnation, seeds[0].plan)
 	metadata.Value = nil
 	metadata.IncarnationEntry = 0
-	metadata.BirthSequence = nil
+	metadata.BirthSequence = 0
 	incarnation.Value = nil
 	seeds, err = fsm.prepareAccountPreload([]*raftcmdpb.AttributeCoverage{metadata, incarnation})
 	require.NoError(t, err)
 	require.Empty(t, seeds)
 }
 
-func TestPrepareAccountPreloadDistinguishesZeroBirthFromMissingBirth(t *testing.T) {
+func TestPrepareAccountPreloadZeroBirthRequiresIncarnationReference(t *testing.T) {
 	t.Parallel()
 	fsm, _, _ := newTestMachine(t)
 	account := domain.AccountKey{LedgerName: "ledger", Account: "ephemeral:a"}
@@ -86,8 +86,8 @@ func TestPrepareAccountPreloadDistinguishesZeroBirthFromMissingBirth(t *testing.
 			Id:               &raftcmdpb.AttributeID{Id: metadataID.Bytes(), Tag: metadataTag},
 			AttrCode:         uint32(dal.SubAttrMetadata),
 			IncarnationEntry: 1,
-			BirthSequence:    new(uint64(0)),
-			Value:            &raftcmdpb.AttributeValue{RawValue: metadataRaw},
+
+			Value: &raftcmdpb.AttributeValue{RawValue: metadataRaw},
 		},
 	}}
 
@@ -112,9 +112,4 @@ func TestPrepareAccountPreloadDistinguishesZeroBirthFromMissingBirth(t *testing.
 	metadata.IncarnationEntry = 2
 	_, err = fsm.prepareAccountPreload(decoded.GetAttributes())
 	require.ErrorContains(t, err, "is not an account incarnation")
-
-	metadata.IncarnationEntry = 1
-	metadata.BirthSequence = nil
-	_, err = fsm.prepareAccountPreload(decoded.GetAttributes())
-	require.ErrorContains(t, err, "has no source incarnation")
 }
