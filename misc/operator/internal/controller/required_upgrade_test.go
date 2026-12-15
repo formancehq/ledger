@@ -23,6 +23,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	clientgotesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -257,6 +258,49 @@ func TestStoppedUpgradeConvergesOperatorCredentialsBeforeWorkloadGate(t *testing
 	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: operatorCredentialsName(cluster)}, credentials))
 	require.Equal(t, operatorCredentialScopes, credentials.Spec.Scopes)
 	require.True(t, apierrors.IsNotFound(c.Get(ctx, types.NamespacedName{Name: resourceName(cluster.Name), Namespace: cluster.Namespace}, &appsv1.StatefulSet{})))
+}
+
+// A Credentials refresh failure before the stop gate must not stall an
+// in-progress upgrade: the gate still runs and the Credentials stay untouched.
+func TestStoppedUpgradeGateRunsWhenOperatorCredentialsRefreshFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cluster := newMinimalCluster()
+	cluster.UID = types.UID("cluster-uid")
+	cluster.Spec.Image.Tag = "v3.0.0-rc.6"
+	cluster.Spec.TLS = &ledgerv1alpha1.TLSConfig{Enabled: true}
+	cluster.Spec.Auth = &ledgerv1alpha1.AuthorizationConfig{Enabled: new(true)}
+	cluster.Spec.Replicas = new(int32(1))
+	applyDefaults(cluster)
+	cluster.Labels = map[string]string{labelOperatorCredential: operatorCredentialsSelectorValue(cluster)}
+	cluster.Status.Upgrade = &ledgerv1alpha1.ClusterUpgradeStatus{
+		Source: "v3.0.0-rc.5", Target: cluster.Spec.Image.Tag,
+		StatefulSetUID: "old-sts", TargetSpecHash: computePodSpecHash(&cluster.Spec, false),
+		ExpectedReplicas: 1, DrainEpoch: "upgrade-epoch", Phase: "Preflighting",
+	}
+	// Same name, but not owned by this Cluster: the refresh fails every time.
+	foreignCredentials := &ledgerv1alpha1.Credentials{
+		ObjectMeta: metav1.ObjectMeta{Name: operatorCredentialsName(cluster)},
+		Spec: ledgerv1alpha1.CredentialsSpec{
+			Scopes:   slices.Clone(rc5OperatorCredentialScopes),
+			Selector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "other"}},
+		},
+	}
+	scheme := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(cluster).WithObjects(cluster, foreignCredentials).Build()
+	recorder := record.NewFakeRecorder(8)
+	r := &ClusterReconciler{Client: c, Scheme: scheme, OperatorVersion: "v3.0.0-rc.6", Recorder: recorder}
+
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}})
+	require.ErrorContains(t, err, "source StatefulSet disappeared before drain preflight", "the stop gate must run despite the Credentials error")
+	require.NotContains(t, err.Error(), "not owned by Cluster")
+	require.Contains(t, <-recorder.Events, "OperatorCredentialsRefreshFailed")
+
+	credentials := &ledgerv1alpha1.Credentials{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: operatorCredentialsName(cluster)}, credentials))
+	require.Equal(t, rc5OperatorCredentialScopes, credentials.Spec.Scopes, "a foreign Credentials must not be rewritten")
 }
 
 func TestStoppedUpgradeRejectsUnidentifiedSource(t *testing.T) {

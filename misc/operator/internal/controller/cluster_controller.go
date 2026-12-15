@@ -405,9 +405,20 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 	// Cluster held by the gate keeps an older release's scope list until the
 	// upgrade completes. Deleting the Credentials when auth is disabled stays
 	// after the gate: old Pods may still need the key to drain.
+	//
+	// This pass only refreshes scopes, and per-command ledgerctl tokens do not
+	// depend on it, so a failure is reported and the gate still runs. Returning
+	// here would let a persistent Credentials error, such as a same-named
+	// Credentials this Cluster does not own, stall an in-progress upgrade and
+	// keep a Draining Cluster write-blocked. The reconcile after the gate
+	// still returns the error.
 	if clusterAuthEnabled(ledger) {
 		if _, err := r.reconcileOperatorCredentials(ctx, ledger); err != nil {
-			return ctrl.Result{}, fmt.Errorf("reconciling operator Credentials before the stop gate: %w", err)
+			logger.Error(err, "failed to refresh operator Credentials before the stop gate")
+			if r.Recorder != nil {
+				r.Recorder.Event(ledger, corev1.EventTypeWarning, "OperatorCredentialsRefreshFailed",
+					fmt.Sprintf("refreshing operator Credentials before the stop gate: %v", err))
+			}
 		}
 	}
 	// A persisted scale-down cleanup marker lives on the source StatefulSet.
