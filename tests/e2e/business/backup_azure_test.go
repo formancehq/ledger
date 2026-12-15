@@ -127,7 +127,7 @@ var _ = Describe("Azure Blob Backup", Ordered, func() {
 		})
 	}
 
-	It("should create a full backup on Azure with checkpoint manifest", func() {
+	It("should create a backup on Azure with checkpoint manifest", func() {
 		_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction("azure-backup-test", nil)))
 		Expect(err).To(Succeed())
 

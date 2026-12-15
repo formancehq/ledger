@@ -26,91 +26,78 @@ import (
 // the real cleanup executor and uploaded bytes independently of this client seam.
 func TestRetryBackup_CommittedStartLostResponse(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		operation string
-		kind      raftcmdpb.BackupKind
-	}{
-		{"Backup", raftcmdpb.BackupKind_BACKUP_KIND_FULL},
-		{"Backup (second checkpoint)", raftcmdpb.BackupKind_BACKUP_KIND_FULL},
-		{"IncrementalBackup alias", raftcmdpb.BackupKind_BACKUP_KIND_FULL},
-		{"Backup (third checkpoint)", raftcmdpb.BackupKind_BACKUP_KIND_FULL},
-	} {
-		t.Run(tc.operation, func(t *testing.T) {
-			t.Parallel()
-			store, err := dal.NewStore(t.TempDir(), logging.Testing(), noop.NewMeterProvider().Meter("test"), dal.DefaultConfig())
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			jobs := state.NewBackupJobsState()
-			dst := &raftcmdpb.BackupDestination{BucketId: "retry", Target: &raftcmdpb.BackupDestination_S3{
-				S3: &raftcmdpb.S3BackupTarget{Bucket: "backups", Endpoint: "http://minio:9000"},
-			}}
+	store, err := dal.NewStore(t.TempDir(), logging.Testing(), noop.NewMeterProvider().Meter("test"), dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	jobs := state.NewBackupJobsState()
+	dst := &raftcmdpb.BackupDestination{BucketId: "retry", Target: &raftcmdpb.BackupDestination_S3{
+		S3: &raftcmdpb.S3BackupTarget{Bucket: "backups", Endpoint: "http://minio:9000"},
+	}}
 
-			synctest.Test(t, func(t *testing.T) {
-				started := time.Now()
-				var attempts uint64
-				cleanupCount := 0
-				var result uint64
-				invoke := func(_ context.Context, _ string, _, _ any, _ *grpc.ClientConn, _ ...grpc.CallOption) error {
-					attempts++
-					// Deliver the orphan cleanup only after its real 30s cadence.
-					// No wall-clock sleep or early unlock is used to make retries pass.
-					if cleanupCount == 0 && time.Since(started) >= 30*time.Second {
-						batch := store.OpenWriteSession()
-						_, err := jobs.Fail(batch, 100, &raftcmdpb.BackupOrderFail{JobId: 1, Message: "orphan executor"}, 0)
-						require.NoError(t, err)
-						require.NoError(t, batch.Commit())
-						cleanupCount++
-						t.Logf("cleanup committed after %s", time.Since(started))
-					}
-					batch := store.OpenWriteSession()
-					job, _, err := jobs.Start(batch, attempts, tc.kind, &raftcmdpb.BackupOrderStart{
-						JobId: attempts, Destination: dst, ExecutorNodeId: 1,
-					})
-					if err != nil {
-						require.NoError(t, batch.Cancel())
-						require.ErrorIs(t, err, state.ErrBackupInProgress)
-						t.Logf("attempt %d at %s: %v", attempts, time.Since(started), err)
-
-						return status.Error(codes.FailedPrecondition, fmt.Sprintf("propose backup start: %v", err))
-					}
-					require.NoError(t, batch.Commit())
-					if attempts == 1 {
-						// Reload from disk before replying: the lost reply follows a
-						// committed Start, not an uncommitted in-memory mutation.
-						jobs.Reset()
-						reader, err := store.NewDirectReadHandle()
-						require.NoError(t, err)
-						require.NoError(t, jobs.RestoreFromStore(reader))
-						require.NoError(t, reader.Close())
-						require.Equal(t, uint64(1), jobs.ActiveByDestination(dst).GetJobId())
-						t.Log("Start committed and reloaded; apply acknowledgment lost")
-
-						return status.Error(codes.Unavailable, "waiting for FSM apply: context canceled")
-					}
-					batch = store.OpenWriteSession()
-					_, err = jobs.Complete(batch, 101, &raftcmdpb.BackupOrderComplete{JobId: job.GetJobId()}, 0)
-					require.NoError(t, err)
-					require.NoError(t, batch.Commit())
-					result = job.GetJobId()
-
-					return nil
-				}
-				// This is the same automatic transient retry used by NewGRPCConn.
-				automaticRetry := retryUnaryInterceptor(retryMaxAttempts, false)
-				got, err := RetryBackup(t.Context(), tc.operation, func(ctx context.Context) (uint64, error) {
-					err := automaticRetry(ctx, tc.operation, nil, nil, nil, invoke)
-
-					return result, err
-				})
-				require.NoError(t, err, "%s must recover from the committed ambiguous attempt, not report unexpected busy", tc.operation)
-				require.Equal(t, uint64(11), attempts)
-				require.Equal(t, uint64(11), got)
-				require.Equal(t, 1, cleanupCount)
-				require.Empty(t, jobs.Snapshot())
-				t.Logf("recovered at %s after %d RPC attempts; final job=%d; active slots=0", time.Since(started), attempts, got)
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		var attempts uint64
+		cleanupCount := 0
+		var result uint64
+		invoke := func(_ context.Context, _ string, _, _ any, _ *grpc.ClientConn, _ ...grpc.CallOption) error {
+			attempts++
+			// Deliver the orphan cleanup only after its real 30s cadence.
+			// No wall-clock sleep or early unlock is used to make retries pass.
+			if cleanupCount == 0 && time.Since(started) >= 30*time.Second {
+				batch := store.OpenWriteSession()
+				_, err := jobs.Fail(batch, 100, &raftcmdpb.BackupOrderFail{JobId: 1, Message: "orphan executor"}, 0)
+				require.NoError(t, err)
+				require.NoError(t, batch.Commit())
+				cleanupCount++
+				t.Logf("cleanup committed after %s", time.Since(started))
+			}
+			batch := store.OpenWriteSession()
+			job, _, err := jobs.Start(batch, attempts, &raftcmdpb.BackupOrderStart{
+				JobId: attempts, Destination: dst, ExecutorNodeId: 1,
 			})
+			if err != nil {
+				require.NoError(t, batch.Cancel())
+				require.ErrorIs(t, err, state.ErrBackupInProgress)
+				t.Logf("attempt %d at %s: %v", attempts, time.Since(started), err)
+
+				return status.Error(codes.FailedPrecondition, fmt.Sprintf("propose backup start: %v", err))
+			}
+			require.NoError(t, batch.Commit())
+			if attempts == 1 {
+				// Reload from disk before replying: the lost reply follows a
+				// committed Start, not an uncommitted in-memory mutation.
+				jobs.Reset()
+				reader, err := store.NewDirectReadHandle()
+				require.NoError(t, err)
+				require.NoError(t, jobs.RestoreFromStore(reader))
+				require.NoError(t, reader.Close())
+				require.Equal(t, uint64(1), jobs.ActiveByDestination(dst).GetJobId())
+				t.Log("Start committed and reloaded; apply acknowledgment lost")
+
+				return status.Error(codes.Unavailable, "waiting for FSM apply: context canceled")
+			}
+			batch = store.OpenWriteSession()
+			_, err = jobs.Complete(batch, 101, &raftcmdpb.BackupOrderComplete{JobId: job.GetJobId()}, 0)
+			require.NoError(t, err)
+			require.NoError(t, batch.Commit())
+			result = job.GetJobId()
+
+			return nil
+		}
+		// This is the same automatic transient retry used by NewGRPCConn.
+		automaticRetry := retryUnaryInterceptor(retryMaxAttempts, false)
+		got, err := RetryBackup(t.Context(), "Backup", func(ctx context.Context) (uint64, error) {
+			err := automaticRetry(ctx, "Backup", nil, nil, nil, invoke)
+
+			return result, err
 		})
-	}
+		require.NoError(t, err, "Backup must recover from the committed ambiguous attempt")
+		require.Equal(t, uint64(11), attempts)
+		require.Equal(t, uint64(11), got)
+		require.Equal(t, 1, cleanupCount)
+		require.Empty(t, jobs.Snapshot())
+		t.Logf("recovered at %s after %d RPC attempts; final job=%d; active slots=0", time.Since(started), attempts, got)
+	})
 }
 
 func TestRetryBackup_OnlyDestinationBusyIsRetried(t *testing.T) {

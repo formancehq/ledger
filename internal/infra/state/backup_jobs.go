@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -160,6 +161,42 @@ func CanonicalDestinationKey(dst *raftcmdpb.BackupDestination) []byte {
 	return h.Sum(nil)
 }
 
+// PhysicalDestinationKey identifies endpoint case aliases in admission and apply.
+// It never replaces the released key stored in backup job rows.
+func PhysicalDestinationKey(dst *raftcmdpb.BackupDestination) string {
+	normalized := dst.CloneVT()
+	switch target := normalized.GetTarget().(type) {
+	case *raftcmdpb.BackupDestination_S3:
+		target.S3.Endpoint = physicalEndpoint(target.S3.GetEndpoint())
+	case *raftcmdpb.BackupDestination_Azure:
+		target.Azure.AccountName = strings.ToLower(target.Azure.GetAccountName())
+		endpoint := target.Azure.GetEndpoint()
+		if endpoint == "" {
+			endpoint = fmt.Sprintf("https://%s.blob.core.windows.net", target.Azure.GetAccountName())
+		}
+		target.Azure.Endpoint = physicalEndpoint(endpoint)
+	}
+
+	return string(CanonicalDestinationKey(normalized))
+}
+
+func physicalEndpoint(endpoint string) string {
+	trimmed := strings.TrimRight(endpoint, "/")
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return trimmed
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	if strings.HasPrefix(parsed.Host, "[") && strings.Contains(parsed.Host, "%") {
+		address, zone, _ := strings.Cut(parsed.Host, "%")
+		parsed.Host = strings.ToLower(address) + "%" + zone
+	} else {
+		parsed.Host = strings.ToLower(parsed.Host)
+	}
+
+	return parsed.String()
+}
+
 // canonicalEndpoint normalises any endpoint URL into a single form so
 // purely cosmetic differences (e.g. a trailing slash) do not hash into
 // distinct destination slots. The storage client treats
@@ -216,24 +253,26 @@ func canonicalAzureEndpoint(accountName, endpoint string) string {
 	return canonicalEndpoint(endpoint)
 }
 
-// Start opens a new full backup job for the given destination and
+// Start opens a new backup job for the given destination and
 // executor. Returns (job, true, nil) on success and (existing, false,
 // ErrBackupInProgress) when the destination is already running a job.
 func (s *BackupJobsState) Start(
 	batch *dal.WriteSession,
 	raftIndex uint64,
-	kind raftcmdpb.BackupKind,
 	start *raftcmdpb.BackupOrderStart,
 ) (*raftcmdpb.BackupJob, bool, error) {
-	if kind != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
-		return nil, false, fmt.Errorf("backup: unsupported kind %v", kind)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	key := CanonicalDestinationKey(start.GetDestination())
 	if existing, ok := s.active[string(key)]; ok {
 		return existing, false, ErrBackupInProgress
+	}
+	physicalKey := PhysicalDestinationKey(start.GetDestination())
+	for _, existing := range s.active {
+		if PhysicalDestinationKey(existing.GetDestination()) == physicalKey {
+			return existing, false, ErrBackupInProgress
+		}
 	}
 
 	// job_id must be unique across all active destinations: the lifecycle
@@ -249,11 +288,10 @@ func (s *BackupJobsState) Start(
 	// reuse of that pooled object would overwrite the Destination
 	// fields we just stored in long-lived FSM state, corrupting
 	// history records and CanonicalDestinationKey re-derivation. The
-	// other proposal fields we copy (JobId, kind, ExecutorNodeId)
+	// other proposal fields we copy (JobId, ExecutorNodeId)
 	// are scalars, no aliasing concern.
 	job := &raftcmdpb.BackupJob{
 		JobId:                 start.GetJobId(),
-		Kind:                  kind,
 		Status:                raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
 		Destination:           start.GetDestination().CloneVT(),
 		DestinationKey:        key,
@@ -281,7 +319,7 @@ func (s *BackupJobsState) PublishIntent(batch *dal.WriteSession, intent *raftcmd
 	if job == nil {
 		return ErrBackupJobNotFound
 	}
-	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL || job.GetPublicationIntent() != nil || intent.GetPreparedManifestKey() == "" || len(intent.GetPreparedManifestSha256()) != 32 || intent.GetPreparedManifestSize() <= 0 || intent.GetStoreIncarnation() == "" {
+	if job.GetPublicationIntent() != nil || intent.GetPreparedManifestKey() == "" || len(intent.GetPreparedManifestSha256()) != 32 || intent.GetPreparedManifestSize() <= 0 || intent.GetStoreIncarnation() == "" {
 		return errors.New("backup: invalid or duplicate publication intent")
 	}
 	intentCopy := intent.CloneVT()
@@ -356,7 +394,6 @@ func (s *BackupJobsState) Complete(
 	job.LastAuditSequence = complete.GetLastAuditSequence()
 	job.LastAppliedIndex = complete.GetLastAppliedIndex()
 	job.FilesUploaded = complete.GetFilesUploaded()
-	job.SegmentsUploaded = complete.GetSegmentsUploaded()
 	job.TotalFiles = complete.GetTotalFiles()
 	job.SstFiles = complete.GetSstFiles()
 	job.SstFilesUploaded = complete.GetSstFilesUploaded()
@@ -447,7 +484,7 @@ func (s *BackupJobsState) terminate(batch *dal.WriteSession, job *raftcmdpb.Back
 	// external status reads keep seeing a running job until that batch commits.
 	if batch != nil {
 		pending := &raftcmdpb.BackupJob{
-			JobId: job.GetJobId(), Kind: job.GetKind(), Status: raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
+			JobId: job.GetJobId(), Status: raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
 			Destination: job.GetDestination().CloneVT(), ExecutorNodeId: job.GetExecutorNodeId(),
 			StartedAtAppliedIndex: job.GetStartedAtAppliedIndex(), PublicationIntent: job.GetPublicationIntent().CloneVT(),
 		}
@@ -543,6 +580,19 @@ func (s *BackupJobsState) ForEachActive(fn func(*raftcmdpb.BackupJob)) {
 	for _, job := range s.active {
 		fn(job)
 	}
+}
+
+// ActiveDestinations copies immutable destination pointers while holding the
+// registry lock; callers may normalize and hash them after the lock is released.
+func (s *BackupJobsState) ActiveDestinations() []*raftcmdpb.BackupDestination {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*raftcmdpb.BackupDestination, 0, len(s.active))
+	for _, job := range s.active {
+		out = append(out, job.GetDestination())
+	}
+
+	return out
 }
 
 // Reset clears the in-memory map. Called during snapshot restore before

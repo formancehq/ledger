@@ -29,6 +29,16 @@ is backward-compatible with existing Raft entries and needs no capability ID.
 An older binary does not perform this repair; operators must upgrade the node
 before restarting it after a failed force-removal batch.
 
+## RC.7 backup cutover
+
+RC.7 gives every backup Start the same destination-exclusion rule. Its
+checkpoint lifecycle uses one job type and drops the former kind and segment
+counter fields. The remaining fields are numbered consecutively in persisted
+job rows and Raft completion orders. This is part of the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+RC.7 starts a fresh Raft log after all source voters stop. Every voter applies
+the same rule from the first Start, with no backup capability to activate.
+
 ## Wire contract
 
 `common.ClusterPolicy` carries the replicated activation state.

@@ -22,7 +22,7 @@ const DefaultCleanupInterval = 30 * time.Second
 
 //go:generate mockgen -typed -write_source_comment=false -write_package_comment=false -source=cleanup.go -destination=cleanup_generated_test.go -package=backup
 
-// StaleProvider is the slice of the FSM state used by the cleanup loop.
+// StaleProvider is the slice of FSM state used by cleanup and destination admission.
 // It is satisfied by *state.BackupJobsState; the indirection keeps the
 // cleanup loop testable without spinning up a Machine.
 type StaleProvider interface {
@@ -133,16 +133,10 @@ func (c *Cleanup) tick(ctx context.Context) {
 		return
 	}
 
-	// Collect the IDs of orphan jobs while holding the FSM's read lock
+	// Collect copies of orphan jobs while holding the FSM's read lock
 	// (via ForEachActive), then release before proposing — Propose can
 	// block on Raft and we don't want to keep the lock during that.
-	type orphan struct {
-		jobID uint64
-		kind  raftcmdpb.BackupKind
-		job   *raftcmdpb.BackupJob
-	}
-
-	var orphans []orphan
+	var orphans []*raftcmdpb.BackupJob
 
 	c.state.ForEachActive(func(job *raftcmdpb.BackupJob) {
 		if job.GetStatus() != raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING {
@@ -156,24 +150,24 @@ func (c *Cleanup) tick(ctx context.Context) {
 
 		c.logger.WithFields(map[string]any{
 			"jobID":          jobID,
-			"kind":           job.GetKind().String(),
 			"executorNodeId": job.GetExecutorNodeId(),
 		}).Infof("backup job has no live executor lease; reconciling or failing orphan")
 
-		orphans = append(orphans, orphan{jobID: jobID, kind: job.GetKind(), job: job.CloneVT()})
+		orphans = append(orphans, job.CloneVT())
 	})
 
-	for _, o := range orphans {
-		if o.job.GetPublicationIntent() != nil {
-			if err := c.reconcilePublication(ctx, o.job); err != nil {
-				c.logger.WithFields(map[string]any{"jobID": o.jobID, "error": err}).Errorf("cleanup: publication reconciliation failed (will retry next tick)")
+	for _, job := range orphans {
+		jobID := job.GetJobId()
+		if job.GetPublicationIntent() != nil {
+			if err := c.reconcilePublication(ctx, job); err != nil {
+				c.logger.WithFields(map[string]any{"jobID": jobID, "error": err}).Errorf("cleanup: publication reconciliation failed (will retry next tick)")
 			}
 
 			continue
 		}
-		if err := c.failOrphan(ctx, o.jobID, o.kind); err != nil {
+		if err := c.failOrphan(ctx, jobID); err != nil {
 			c.logger.WithFields(map[string]any{
-				"jobID": o.jobID,
+				"jobID": jobID,
 				"error": err,
 			}).Errorf("cleanup: failed to propose orphan-fail (will retry next tick)")
 		}
@@ -232,7 +226,7 @@ func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raft
 		result.LastLogSequence = manifest.Checkpoint.LastLogSequence
 		result.LastAuditSequence = manifest.Checkpoint.LastAuditSequence
 
-		return c.proposePublicationTerminal(ctx, fullCompleteWithVersion(job.GetJobId(), &result, version))
+		return c.proposePublicationTerminal(ctx, backupCompleteWithVersion(job.GetJobId(), &result, version))
 	}
 	if version == intent.GetExpectedManifestVersion() || version == "" {
 		manifest.PublicationFence = fmt.Sprintf("%016x-%016x", job.GetJobId(), job.GetStartedAtAppliedIndex())
@@ -257,7 +251,7 @@ func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raft
 	// The manifest can exceed the Raft frame limit as the SST inventory
 	// grows. Persist only the fenced version; the next backup bootstraps the
 	// manifest from object storage instead of copying it through Raft again.
-	fail := fullFailFenced(job.GetJobId(), version)
+	fail := backupFailFenced(job.GetJobId(), version)
 
 	return c.proposePublicationTerminal(ctx, fail)
 }
@@ -273,23 +267,20 @@ func (c *Cleanup) proposePublicationTerminal(ctx context.Context, populate func(
 	return nil
 }
 
-func fullFailFenced(jobID uint64, version string) func(*raftcmdpb.Proposal) {
+func backupFailFenced(jobID uint64, version string) func(*raftcmdpb.Proposal) {
 	return func(p *raftcmdpb.Proposal) {
-		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{
+		wrapBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{
 			JobId: jobID, Message: "orphan: publication fenced after leader change", FencedManifestVersion: version,
 		}}})(p)
 	}
 }
 
-func (c *Cleanup) failOrphan(ctx context.Context, jobID uint64, kind raftcmdpb.BackupKind) error {
+func (c *Cleanup) failOrphan(ctx context.Context, jobID uint64) error {
 	cmd := commands.NewTechnicalCommand()
 	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentBackup)
 	failMessage := "orphan: no live executor on this leader"
 
-	if kind != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
-		return fmt.Errorf("unknown backup kind: %v", kind)
-	}
-	fullFail(jobID, failMessage)(cmd)
+	backupFail(jobID, failMessage)(cmd)
 
 	// Route through the high-level Proposer (the bootstrap adapter
 	// calls proposeTechnical). Both the Raft accept and FSM apply waits

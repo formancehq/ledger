@@ -96,7 +96,7 @@ func TestPruneOrphans_LeavesNestedChainObjects(t *testing.T) {
 
 // TestRunBackup_PreservesNestedChain is the end-to-end regression for the
 // destructive case: a complete backup chain whose bucket-id nests under another
-// chain's data/ root must survive that other chain's full backup,
+// chain's data/ root must survive that other chain's backup,
 // manifest included.
 //
 // Before the ownership rule, the parent's prune deleted every object of the
@@ -124,7 +124,7 @@ func TestRunBackup_PreservesNestedChain(t *testing.T) {
 
 			storage := newInMemoryBackupStorage()
 
-			// The child chain completes a full backup first.
+			// The child chain completes a backup first.
 			_, err := RunBackup(context.Background(), logging.Testing(), store, storage, tc.child, "child-1")
 			require.NoError(t, err)
 
@@ -139,7 +139,7 @@ func TestRunBackup_PreservesNestedChain(t *testing.T) {
 
 			require.Greater(t, len(childKeys), 2, "child chain must have real objects to lose")
 
-			// The parent chain now runs its own full backup and prunes its data root.
+			// The parent chain now runs its own backup and prunes its data root.
 			_, err = RunBackup(context.Background(), logging.Testing(), store, storage, tc.parent, "parent-1")
 			require.NoError(t, err)
 

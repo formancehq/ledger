@@ -2309,7 +2309,7 @@ ledgerctl s cp
 
 Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.
 
-Both `store backup` and `store incremental-backup` accept static S3 credentials
+`store backup` accepts static S3 credentials
 through `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, the existing environment
 aliases of their storage flags. Explicit flags take precedence. Kubernetes
 backup Jobs populate these variables from Secret references so S3 credential
@@ -2366,17 +2366,6 @@ ledgerctl store backup --driver azure --azure-account-name myaccount --azure-acc
 
 # Short form
 ledgerctl s bk --driver s3 --s3-bucket my-bucket
-```
-
-#### store incremental-backup (deprecated alias)
-
-This hidden compatibility command invokes the same full checkpoint path as
-`store backup`. It accepts the same destination flags and prints the normal
-checkpoint result, including `filesUploaded` and `totalFiles`. Use `store backup`
-for new automation.
-
-```bash
-ledgerctl store incremental-backup --driver s3 --s3-bucket my-bucket
 ```
 
 For periodic backups that must observe completion, schedule
@@ -5468,7 +5457,7 @@ ledgerctl backup list --limit 20 --json
 
 `--limit 0` (the default) returns all retained entries; a larger limit is
 capped by the committed backup history limit. The table shows the job ID,
-backup kind, status, destination bucket, executor node, reused/total SST
+status, destination bucket, executor node, reused/total SST
 count, and bytes uploaded by that job. `--json` and `--yaml`
 include all recorded counters, applied indexes, and failure messages.
 History is cluster-local and does

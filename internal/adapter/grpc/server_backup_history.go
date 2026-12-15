@@ -55,9 +55,6 @@ func (impl *ClusterServiceServerImpl) ListBackupHistory(_ context.Context, req *
 }
 
 func backupJobEntry(job *raftcmdpb.BackupJob) (*clusterpb.BackupHistoryEntry, error) {
-	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
-		return nil, fmt.Errorf("unexpected backup kind %s", job.GetKind())
-	}
 	var phase string
 	switch job.GetStatus() {
 	case raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING:
@@ -75,15 +72,15 @@ func backupJobEntry(job *raftcmdpb.BackupJob) (*clusterpb.BackupHistoryEntry, er
 
 	return &clusterpb.BackupHistoryEntry{
 		JobId: job.GetJobId(), BucketId: job.GetDestination().GetBucketId(),
-		ExecutorNodeId: job.GetExecutorNodeId(), Status: phase, Kind: "full", FailureMessage: job.GetFailureMessage(),
+		ExecutorNodeId: job.GetExecutorNodeId(), Status: phase, FailureMessage: job.GetFailureMessage(),
 		StartedAtAppliedIndex: job.GetStartedAtAppliedIndex(), CompletedAtAppliedIndex: job.GetCompletedAtAppliedIndex(),
 		FilesUploaded: job.GetFilesUploaded(), TotalFiles: job.GetTotalFiles(),
 		SstFiles: job.GetSstFiles(), SstFilesUploaded: job.GetSstFilesUploaded(),
 		TotalBytes: job.GetTotalBytes(), BytesUploaded: job.GetBytesUploaded(),
 		SstBytes: job.GetSstBytes(), SstBytesUploaded: job.GetSstBytesUploaded(),
 		LastLogSequence: job.GetLastLogSequence(), LastAuditSequence: job.GetLastAuditSequence(),
-		LastAppliedIndex: job.GetLastAppliedIndex(), SegmentsUploaded: job.GetSegmentsUploaded(),
-		DurationMs: job.GetDurationMs(),
+		LastAppliedIndex: job.GetLastAppliedIndex(),
+		DurationMs:       job.GetDurationMs(),
 	}, nil
 }
 
