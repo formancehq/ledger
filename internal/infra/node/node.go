@@ -3993,7 +3993,7 @@ func (node *Node) isRemovalPending(nodeID uint64, instanceID []byte) bool {
 //
 // A consensus-based membership change waiting for a lost quorum would hold
 // confChangeMu forever, so this call cancels it rather than waiting for it.
-// It still waits for a pending cluster policy apply.
+// It can pass a pending cluster policy apply while retaining its fence.
 //
 // Cancelling a change does not remove its entry from the log. Shrinking the
 // voter set can make the leader alone a quorum, so that entry may commit
@@ -4005,10 +4005,11 @@ func (node *Node) isRemovalPending(nodeID uint64, instanceID []byte) bool {
 // nil without any mutation once the same scan finds no unapplied entry that
 // would add it.
 func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
-	if err := node.confChangeMu.LockPreempting(ctx); err != nil {
+	release, err := node.confChangeMu.AcquireForceRemoval(ctx)
+	if err != nil {
 		return err
 	}
-	defer node.confChangeMu.Unlock()
+	defer release()
 
 	var scan forceRemoveScan
 

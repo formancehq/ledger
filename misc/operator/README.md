@@ -17,6 +17,16 @@ for preflight, recovery and rollback limits. Other adjacent data-preserving RC
 upgrades roll. The same guide names the transitions that also need a maintenance
 barrier.
 
+If RC.7 uses the [fresh-storage cutover](../../docs/ops/upgrades.md#one-time-compatibility-break-in-rc7),
+stop the RC.6 cluster and start RC.7 on fresh volumes through that procedure.
+Before release, verify that an ordinary image upgrade cannot start RC.7 on
+the retained RC.6 volumes.
+
+RC.3 to RC.4 crosses a mandatory boundary because RC.3 cannot execute native
+proposal payloads and encodes mirror asset mappings differently. Upgrade the
+operator before changing the Ledger image; the drain barrier is available from
+RC.3.
+
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
 and existing server flags. Activation is automatic after all members advertise
@@ -27,6 +37,17 @@ RC.6 to RC.7 also crosses a mandatory stop boundary for checkpoint-based
 Numscript input validation: no RC.6 voter may coexist with an RC.7 voter.
 The RC.7 procedure starts the new cluster on fresh data and WAL volumes.
 Retain the RC.6 volumes for rollback.
+
+The Kind/Chainsaw `rc-upgrade` scenario takes source and target image tags and
+an expected `rolling` or `stopped` mode. The operator E2E recipe runs it for
+the published rc.2→rc.3 rolling transition, rc.3→local rc.4 stopped transition,
+and rc.4→local rc.5 stopped transition, verifying workload identity, PVC
+retention, and nonempty business history after each upgrade.
+
+Changes to immutable volume claim templates also require a canonical pinned
+Ledger image tag. The operator rejects moving tags such as `latest` before
+deleting the StatefulSet, so an interrupted recreation cannot pull a different
+Ledger version onto retained volumes.
 
 ## Overview
 

@@ -306,6 +306,7 @@ metrics make no claim about a policy proposal in flight.
 | `raft.node.ready.wait.duration` | Histogram | s | Time the processReadies goroutine waits for the next Ready from Raft. |
 | `raft.node.ready_terminated.wait.duration` | Histogram | s | Time spent waiting for the orchestrate loop to consume a processed Ready (`readyTerminated`). |
 | `raft.read_index.duration` | Histogram | s | Time spent in ReadIndex plus WaitForApplied for linearizable reads. |
+| `raft.force_remove.conflict_scan.duration` | Histogram | s | Time spent scanning the unapplied Raft log tail during one ForceRemoveNode orchestrate pass. |
 
 ### Applier Metrics
 

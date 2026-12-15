@@ -106,7 +106,9 @@ that waits for a lost quorum must not block it: the force path cancels such a
 holder with `ErrConfChangePreempted` and the caller receives a retryable
 error. A capability activation or drain is preemptible only until it submits
 its entry: its barrier and drain preflight waits must not block the force path,
-and a submitted activation must keep the lock until it applies. A drain
+and a submitted activation keeps its fence for ordinary changes until it
+applies. Force removal may pass the submitted activation while preserving that
+fence. A drain
 releases the lock once its marker is queued; check that the queued or applied
 marker still rejects every consensus-based membership change, and that a
 force removal during the marker's consensus wait fails the old all-member
@@ -125,6 +127,8 @@ Removal of an absent node must succeed only when no unapplied entry would add
 it; check that neither path reports a node removed while its learner addition
 is pending, and that the operator relies on that result only for servers that
 verify it.
+Check that a preempted ConfChange committing later, against the reduced
+configuration, still passes its idempotency and identity checks.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
 then the snapshot-file replacement, WAL snapshot record, and synchronized
 Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or
