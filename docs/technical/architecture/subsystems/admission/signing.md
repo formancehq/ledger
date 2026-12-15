@@ -41,10 +41,10 @@ algorithm rather than relying on the header as proof of negotiation.
 A future client registering a nonzero-algorithm key should check the returned
 `RegisteredSigningKeyLog.algorithm` before trusting the registration. The same
 rule applies to requested response algorithms. Current admission rejects every
-nonzero registration algorithm. Once `StrictSigningKeyCreate` is active, Raft
-apply rejects registration of any active key ID, regardless of algorithm,
-including a duplicate staged earlier in the same batch. A durable historical
-key-ID reuse fence is required if key IDs must remain unique after revocation.
+nonzero registration algorithm. From the first RC.7 order, Raft apply rejects
+registration of any active key ID, regardless of algorithm, including a
+duplicate staged earlier in the same batch. A durable historical key-ID reuse
+fence is required if key IDs must remain unique after revocation.
 
 This change does **not** enable another algorithm. Every key, including Ed25519,
 uses `SubGlobSigningKey` with a versioned, length-framed algorithm, complete
@@ -199,14 +199,15 @@ Keys are managed by Raft-replicated orders (`processor_signing.go`):
 
 The **first** `RegisterSigningKey` is the bootstrap: it has no parent because no signing key exists yet to authorise it. `authorizeUnsignedBatch()` in admission allows that single unsigned bootstrap to land. Every subsequent registration must be signed by an existing key.
 
-After `StrictSigningKeyCreate` activates, admission marks each
-registration proposal. At Raft apply, its registrations reject an ID already present in
-the committed key store or staged earlier in the same batch with typed
-`SIGNING_KEY_ALREADY_EXISTS` (`AlreadyExists` / HTTP 409). The rejection leaves
-the public key, parent, signing authority and success log unchanged. Revoking
-an ID first permits registering it again. Idempotent retries replay their
-recorded result before execution. Historical unmarked orders keep upsert
-semantics on WAL and audit replay, including a changed parent. See
+RC.7 enforces strict creation on every registration at Raft apply.
+An ID already present in the committed key store or staged earlier in the
+same batch yields `SIGNING_KEY_ALREADY_EXISTS` (`AlreadyExists` / HTTP 409).
+The existing registration stays valid. To replace key material or change the
+parent, revoke the ID first, then register it with a valid signer. Idempotent
+retries replay their recorded result before execution. Earlier releases
+supported upserts for unmarked registrations. The
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7)
+starts a new Raft and audit history. See
 [Cascade and the effective parent](#cascade-and-the-effective-parent).
 
 ### Cascade and the effective parent
@@ -218,7 +219,7 @@ Which keys are descendants is decided by the **effective** parent relation: the 
 Two consequences inside a single signed batch, both following from "the last registration decides":
 
 - A key revoked earlier in the batch and then **re-registered** under the revoke target **is** cascaded. The registration supersedes the removal, so the key is back in the subtree when the cascade runs.
-- In historical unmarked batches, a key **reassigned** earlier in the batch is cascaded according to its new parent. Reassignment removes the old edge, but a parent inside the revoked subtree still carries the cascade to it.
+- A key revoked and then **registered under a new parent** is cascaded if the new parent is inside the subtree. A parent outside the subtree leaves the key outside the cascade.
 
 Since the parent is the batch signer, reassignment means submitting the registration in a batch signed by the intended new parent, and an empty parent is reachable only for the unsigned bootstrap registration — once any key exists, `authorizeUnsignedBatch` rejects unsigned registration, so every registration is signed and therefore parented. The FSM still handles an empty `ParentKeyId` deterministically: recovery rebuilds roots from parent-less persisted rows.
 
@@ -226,7 +227,7 @@ A batch boundary does not change either answer: the same ordered operations prod
 
 Revocation's only persistent representation is **row absence** — the stored row carries no revoked flag — so a cascade that misses a key leaves a fully working credential behind. Signature verification looks the requested key ID up in the `KeyStore` and verifies against that key's own public key; it never walks up to the parent, so revoking a parent does not by itself disable a surviving child.
 
-The parent graph is not validated: registration shape-checks the two key IDs and never confirms the parent exists, so `register a under b` followed by `register b under a` is accepted end to end and makes the graph cyclic. The cascade walk carries a visited set for that reason — it runs inside Raft apply, where a non-terminating walk would wedge every replica at once and replay on every restart. A cycle is an operator mistake, not a supported topology.
+Registration validates the shape of the two key IDs. Revoking a key and registering it under a surviving descendant can create a cycle. The cascade walk carries a visited set for that reason — it runs inside Raft apply, where a non-terminating walk would wedge every replica at once and replay on every restart. A cycle is an operator mistake, not a supported topology.
 
 The audit-side re-derivation in `check.signingVerifier` folds the same orders in the same sequence and walks the same relation, so it reaches the same descendant set without reproducing any batch-local bookkeeping. It never reads `cascaded_key_ids` off the log — re-deriving the cascade is the point of the pass, and trusting the recorded list would let a tampered projection justify itself.
 
