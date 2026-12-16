@@ -120,9 +120,6 @@
   "deletedLedgerMetadata": {
     "deletedLedgerMetadata": {}
   },
-  "setClusterPolicy": {
-    "setClusterPolicy": {}
-  },
   "applyMetadata": {
     "apply": {
       "ledgerName": "test-ledger",

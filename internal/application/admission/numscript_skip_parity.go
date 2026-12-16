@@ -15,7 +15,7 @@ import (
 // sub-processor returns a whitelisted skippable error (matchOrderSkip), leaving
 // no balance / metadata / reference / reverted trace for later orders. If
 // admission folded that skipped order's effects into batchEffects anyway, a
-// later Numscript's inputs_resolution_hash would embed phantom predecessor
+// later Numscript's input checkpoints would bind phantom predecessor
 // effects and be rejected STALE_INPUTS_RESOLUTION forever.
 //
 // The prediction is a PURE function of the order plus the resolved batch state

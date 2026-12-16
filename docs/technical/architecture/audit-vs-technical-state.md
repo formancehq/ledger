@@ -153,7 +153,7 @@ stored format, restore classification or committed-entry semantics.
 
 `AuditItem.serialized_order` stores the audit-bound bytes of the order — the
 order with its `OrderTechnical` sub-message (`coverage_bits`,
-`inputs_resolution_hash`, `preload_unavailable`, `revert_target_digest`) excluded. These fields are
+`input_checkpoints`, `preload_unavailable`, `revert_target_digest`) excluded. These fields are
 admission-derived execution metadata that rides in the Raft entry for the FSM apply
 path but is not part of the accepted user intent, so it must not participate in the
 audit hash. The exclusion is defined in `processing.MarshalOrderBusinessIntent`
@@ -221,8 +221,8 @@ cache the preload seeded — never from the order.
 
 **Revert is the canonical example.** `RevertTransactionOrder` carries only
 `transaction_id`, `force`, `at_effective_date`, and `metadata`.
-`RevertReversePostingOrder` is selected when the final proposal contains a revert, persists in the audit
-header, and selects the same posting sequence on replay.
+RC.7 reverses the target posting sequence for every revert, including audit
+replay, without a capability-3 declaration.
 The original postings the FSM reverses are **not** on the order: admission
 preloads the target `TransactionState` (`addTransactionTargetNeeds`) and
 `processRevertTransaction` reads `origState.GetPostings()` through the coverage

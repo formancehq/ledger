@@ -1,8 +1,6 @@
 package node
 
 import (
-	"slices"
-
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
@@ -33,11 +31,9 @@ type Proposal struct {
 	expectedTerm         uint64
 	requiredCapabilities []capabilities.CapabilityID
 	hasBusinessOrders    bool
-	// activePolicyCapabilities is populated by the proposal factory for
-	// SetClusterPolicy proposals/orders and capability activation transitions.
-	// Keeping the typed candidate alongside the
-	// serialized command lets the leader validate activation evidence before
-	// handing the bytes to Raft without decoding the command a second time.
+	// activePolicyCapabilities carries the capability requested by an
+	// activation control so the leader can validate membership evidence
+	// before handing the bytes to Raft.
 	activePolicyCapabilities []capabilities.CapabilityID
 }
 
@@ -55,16 +51,10 @@ func newProposal(commandID uint64, data []byte, required []capabilities.Capabili
 	}
 }
 
-// NewProposal serializes the producer's prepared command and its capability
-// marker. The producer selects the marker from a committed policy snapshot.
+// NewProposal serializes the prepared command and retains its explicit
+// capability declarations for Raft admission. RC.7 business producers
+// leave those declarations empty.
 func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, error) {
-	// Technical config in a policy control always requires the unified config
-	// capability. Business-order markers remain selected from committed policy.
-	if command.GetSetClusterPolicy().GetPolicy().GetTechnicalConfigPresent() &&
-		!slices.Contains(command.GetRequiredCapabilities(), uint32(capabilities.UnifiedClusterConfig)) {
-		command.RequiredCapabilities = append(command.RequiredCapabilities, uint32(capabilities.UnifiedClusterConfig))
-		slices.Sort(command.GetRequiredCapabilities())
-	}
 	selected := make([]capabilities.CapabilityID, len(command.GetRequiredCapabilities()))
 	for i, id := range command.GetRequiredCapabilities() {
 		selected[i] = capabilities.CapabilityID(id)
@@ -77,24 +67,6 @@ func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, erro
 	proposal.hasBusinessOrders = len(proposals.BatchOrders(command)) != 0
 	if transition := command.GetCapabilityActivation(); transition != nil {
 		proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(transition.GetId()))
-	}
-	if policy := command.GetSetClusterPolicy().GetPolicy(); policy != nil {
-		for _, activation := range policy.GetCapabilityActivations() {
-			if activation != nil && activation.GetActive() {
-				proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(activation.GetId()))
-			}
-		}
-	}
-	for _, order := range command.GetOrders() {
-		policy := order.GetSystemScoped().GetSetClusterPolicy().GetPolicy()
-		if policy == nil {
-			continue
-		}
-		for _, activation := range policy.GetCapabilityActivations() {
-			if activation != nil && activation.GetActive() {
-				proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(activation.GetId()))
-			}
-		}
 	}
 
 	return proposal, nil
@@ -121,16 +93,14 @@ func (p *Proposal) SetPredictedIndex(index uint64) {
 	p.data = protowireutil.AppendFixed64(p.data, predictedIndexField, index)
 }
 
-// RequiredCapabilities returns the capabilities selected during preparation
-// for the serialized proposal. Admission reuses this typed value instead
-// of decoding the serialized proposal a second time.
+// RequiredCapabilities returns the command's explicit declarations as
+// typed IDs for the Raft admission checks.
 func (p *Proposal) RequiredCapabilities() []capabilities.CapabilityID {
 	return append([]capabilities.CapabilityID(nil), p.requiredCapabilities...)
 }
 
-// ActivePolicyCapabilities returns the active capabilities requested by a
-// SetClusterPolicy proposal or order, if any. The values are derived by NewProposal from
-// the typed command and are not read from the serialized payload.
+// ActivePolicyCapabilities returns the capability requested by an
+// activation control, if present.
 func (p *Proposal) ActivePolicyCapabilities() []capabilities.CapabilityID {
 	return append([]capabilities.CapabilityID(nil), p.activePolicyCapabilities...)
 }

@@ -121,7 +121,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		// First boot: persist current config
 		logger.Infof("First boot detected, persisting configuration for future safety checks (schema version %d)", CurrentStorageSchemaVersion)
 
-		return persistControlState(store, current)
+		return initializeControlState(store, current)
 	}
 
 	// Schema version check — never bypassable, even with --unsafe-skip-config-validation.
@@ -175,7 +175,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 				}).Infof("WARNING: configuration mismatch overridden by --unsafe-skip-config-validation")
 			}
 			// Force-overwrite persisted config
-			return persistControlState(store, current)
+			return initializeControlState(store, current)
 		}
 		// Return the first mismatch as a fatal error
 		return mismatches[0]
@@ -192,7 +192,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 	return nil
 }
 
-func persistControlState(store *dal.Store, config *commonpb.PersistedConfig) error {
+func initializeControlState(store *dal.Store, config *commonpb.PersistedConfig) error {
 	policy, err := query.ReadClusterPolicy(store)
 	if err != nil {
 		return err
@@ -200,12 +200,22 @@ func persistControlState(store *dal.Store, config *commonpb.PersistedConfig) err
 	if policy == nil {
 		policy = &commonpb.ClusterPolicy{}
 	}
-	if err := capabilities.ValidateSupportedActive(policy, capabilities.SupportedIDs()); err != nil {
+	capabilityState, err := query.ReadCapabilityState(store)
+	if err != nil {
+		return err
+	}
+	if capabilityState == nil {
+		capabilityState = &commonpb.CapabilityState{}
+	}
+	if err := capabilities.ValidateSupportedActive(capabilityState, capabilities.SupportedIDs()); err != nil {
 		return err
 	}
 	batch := store.OpenWriteSession()
 	defer func() { _ = batch.Cancel() }()
 	if err := state.SaveClusterPolicy(batch, policy); err != nil {
+		return err
+	}
+	if err := state.SaveCapabilityState(batch, capabilityState); err != nil {
 		return err
 	}
 	if err := SavePersistedConfig(batch, config); err != nil {

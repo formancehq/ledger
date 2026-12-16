@@ -32,12 +32,6 @@ import (
 
 func TestControlStateThroughRunAndRestart(t *testing.T) {
 	t.Parallel()
-	expectedActiveIDs := []uint32{
-		uint32(capabilities.StrictAccountTypes),
-		uint32(capabilities.StrictSigningKeyCreate),
-		uint32(capabilities.RevertReversePostingOrder),
-		uint32(capabilities.TransactionUpdatedAt),
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	lease := testserver.AllocateNodeLease()
@@ -61,6 +55,16 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 		require.NoError(t, err)
 
 		return policy
+	}
+	readCapabilities := func() *commonpb.CapabilityState {
+		t.Helper()
+		store, err := dal.NewStore(dataDir, logging.Testing(), noop.NewMeterProvider().Meter("activation-test"), dal.DefaultConfig())
+		require.NoError(t, err)
+		defer func() { require.NoError(t, store.Close()) }()
+		state, err := query.ReadCapabilityState(store)
+		require.NoError(t, err)
+
+		return state
 	}
 	start := func(extra ...string) (servicepb.BucketServiceClient, clusterpb.ClusterServiceClient, func()) {
 		t.Helper()
@@ -94,7 +98,7 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 	testserver.WaitForWriteAdmission(t, ctx, client)
 	_, err := client.Apply(ctx, request("before-drain"))
 	require.NoError(t, err)
-	const epoch = "capability-activation"
+	const epoch = "rc7-drain"
 	begin, err := cluster.BeginDrain(ctx, &clusterpb.BeginDrainRequest{Epoch: epoch})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
@@ -110,7 +114,7 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 	require.True(t, ok, "expected a structured drain refusal, got %v", err)
 	require.Equal(t, domain.ErrReasonMaintenanceMode, drained.Reason)
 	stop()
-	require.Equal(t, expectedActiveIDs, capabilities.ActiveIDs(readPolicy()))
+	require.Empty(t, capabilities.ActiveIDs(readCapabilities()))
 
 	client, cluster, stop = start()
 	require.Eventually(t, func() bool {
@@ -132,7 +136,7 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 		require.NoError(t, err)
 	}()
 	policy := readPolicy()
-	require.Equal(t, expectedActiveIDs, capabilities.ActiveIDs(policy))
+	require.Empty(t, capabilities.ActiveIDs(readCapabilities()))
 	require.Equal(t, uint64(1), policy.GetRevision())
 	require.Equal(t, uint64(10), policy.GetQueryCheckpointLimit())
 }

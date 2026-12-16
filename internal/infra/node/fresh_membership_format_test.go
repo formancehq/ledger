@@ -12,13 +12,13 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
 )
 
-func TestNewNodeMarksFreshMembershipFormatBeforeRegisteringPeers(t *testing.T) {
+func TestNewNodePreservesDistinctPeerEndpoints(t *testing.T) {
 	t.Parallel()
 	setup := newTestApplierSetup(t)
 	require.NoError(t, setup.wal.UpdateSnapshotConfState(&raftpb.ConfState{}))
 	store := membership.NewPeerStore(setup.store)
-	m, err := membership.NewMembershipWithServicePort(store, noopMemTransport{}, noopMemPool{},
-		1, "self:7777", "self:8889", 8889, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+	m, err := membership.NewMembership(store, noopMemTransport{}, noopMemPool{},
+		1, "self:7777", "self:8889", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 
 	n, err := NewNode(NodeConfig{
@@ -34,10 +34,9 @@ func TestNewNodeMarksFreshMembershipFormatBeforeRegisteringPeers(t *testing.T) {
 	stored, err := store.LoadAll()
 	require.NoError(t, err)
 	require.Equal(t, "peer:8891", stored[2].ServiceAddress)
-	// A fresh node must have written the format marker; a subsequent
-	// constructor must preserve the distinct peer endpoint too.
-	restarted, err := membership.NewMembershipWithServicePort(store, noopMemTransport{}, noopMemPool{},
-		1, "self:7777", "self:8889", 8889, []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+	// A subsequent constructor must preserve the distinct peer endpoint too.
+	restarted, err := membership.NewMembership(store, noopMemTransport{}, noopMemPool{},
+		1, "self:7777", "self:8889", []byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
 	require.NoError(t, err)
 	require.Equal(t, "peer:8891", restarted.PeerAddresses()[2].ServiceAddress)
 	require.Equal(t, []byte("peer-instance-id"), restarted.PeerAddresses()[2].InstanceID)

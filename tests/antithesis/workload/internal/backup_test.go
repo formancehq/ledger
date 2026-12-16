@@ -20,7 +20,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// Repeated checkpoints and the published legacy RPC alias share this path. The proposal seam commits
+// Repeated checkpoints share this path. The proposal seam commits
 // Start before losing its response: busy comes from real durable backup state,
 // not a preprogrammed sequence of RPC errors. Orchestrator recovery tests cover
 // the real cleanup executor and uploaded bytes independently of this client seam.

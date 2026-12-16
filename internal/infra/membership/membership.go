@@ -5,9 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"slices"
-	"strconv"
 	"sync"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -68,18 +66,17 @@ type Membership struct {
 	selfNodeID      uint64
 	selfRaftAddr    string
 	selfServiceAddr string
-	servicePort     int
 	selfInstanceID  []byte
 	logger          logging.Logger
 
 	mu        sync.RWMutex
 	addresses map[uint64]ConfChangeContext
-	// capabilityGate is updated from the committed ClusterPolicy projection.
+	// capabilityGate is updated from committed CapabilityState.
 	// It is intentionally kept beside the membership cache so Add/Promote
 	// admission observes one lock-consistent view of active requirements and
 	// member identity evidence.
 	requiredCapabilities     []uint32
-	capabilityPolicyProvider func() (*commonpb.ClusterPolicy, error)
+	capabilityPolicyProvider func() (*commonpb.CapabilityState, error)
 	// started gates transport / service-pool wiring. Until Start fires
 	// (OnStart hook, after the local Raft gRPC server is listening),
 	// Set / Remove / Register / Rehydrate mutate only the cache — the
@@ -148,23 +145,11 @@ func (m *Membership) RegisterInitialPeers(peers []InitialPeer) error {
 // boot with an empty cache while the WAL ConfState still claims the
 // cluster has voters.
 // NoopClusterPolicyProvider is an explicit dependency for isolated membership
-// users that do not have a durable ClusterPolicy projection (for example unit
+// users that do not have a durable CapabilityState row (for example unit
 // tests). Production bootstrap injects the Pebble-backed provider.
-func NoopClusterPolicyProvider() (*commonpb.ClusterPolicy, error) { return nil, nil }
+func NoopClusterPolicyProvider() (*commonpb.CapabilityState, error) { return nil, nil }
 
-func NewMembership(store *PeerStore, transport Transport, pool Pool, selfNodeID uint64, selfRaftAddr, selfServiceAddr string, selfInstanceID []byte, logger logging.Logger, policyProvider func() (*commonpb.ClusterPolicy, error)) (*Membership, error) {
-	return newMembership(store, transport, pool, selfNodeID, selfRaftAddr, selfServiceAddr, 0, selfInstanceID, logger, policyProvider)
-}
-
-// NewMembershipWithServicePort is the production constructor for clusters
-// that use a dedicated peer service port. Legacy membership rows are migrated
-// by Rehydrate after WAL replay or snapshot installation, then explicit peer
-// service ports are preserved on every reload.
-func NewMembershipWithServicePort(store *PeerStore, transport Transport, pool Pool, selfNodeID uint64, selfRaftAddr, selfServiceAddr string, servicePort int, selfInstanceID []byte, logger logging.Logger, policyProvider func() (*commonpb.ClusterPolicy, error)) (*Membership, error) {
-	return newMembership(store, transport, pool, selfNodeID, selfRaftAddr, selfServiceAddr, servicePort, selfInstanceID, logger, policyProvider)
-}
-
-func newMembership(store *PeerStore, transport Transport, pool Pool, selfNodeID uint64, selfRaftAddr, selfServiceAddr string, servicePort int, selfInstanceID []byte, logger logging.Logger, policyProvider func() (*commonpb.ClusterPolicy, error)) (*Membership, error) {
+func NewMembership(store *PeerStore, transport Transport, pool Pool, selfNodeID uint64, selfRaftAddr, selfServiceAddr string, selfInstanceID []byte, logger logging.Logger, policyProvider func() (*commonpb.CapabilityState, error)) (*Membership, error) {
 	if policyProvider == nil {
 		return nil, errors.New("cluster policy provider is required")
 	}
@@ -174,23 +159,6 @@ func newMembership(store *PeerStore, transport Transport, pool Pool, selfNodeID 
 	addresses, err := store.LoadAll()
 	if err != nil {
 		return nil, fmt.Errorf("loading peers from pebble: %w", err)
-	}
-	// TODO(rc.6): remove this in-memory legacy normalization once every
-	// supported rc.4 store has crossed the rc.5 membership migration.
-	// NewNode can start from this cache without calling Rehydrate when its
-	// store is out of sync, so the peer pool must never be wired to a legacy
-	// public service port during that window.
-	if servicePort != 0 {
-		revision, err := store.membershipFormatRevision()
-		if err != nil {
-			return nil, fmt.Errorf("reading membership format: %w", err)
-		}
-		if revision < membershipFormatRevisionPeerPort {
-			addresses, err = normalizeLegacyServiceAddresses(addresses, servicePort, selfNodeID, selfServiceAddr)
-			if err != nil {
-				return nil, err
-			}
-		}
 	}
 	logger.WithFields(map[string]any{
 		"peerCount": len(addresses),
@@ -203,39 +171,11 @@ func newMembership(store *PeerStore, transport Transport, pool Pool, selfNodeID 
 		selfNodeID:               selfNodeID,
 		selfRaftAddr:             selfRaftAddr,
 		selfServiceAddr:          selfServiceAddr,
-		servicePort:              servicePort,
 		selfInstanceID:           bytes.Clone(selfInstanceID),
 		logger:                   logger,
 		capabilityPolicyProvider: policyProvider,
 		addresses:                addresses,
 	}, nil
-}
-
-func normalizeLegacyServiceAddresses(addresses map[uint64]ConfChangeContext, servicePort int, selfNodeID uint64, selfServiceAddr string) (map[uint64]ConfChangeContext, error) {
-	// The supported rc.4 → rc.5 upgrade uses one Operator-managed StatefulSet
-	// template, so every member has the same peer service port. Manually
-	// configured per-node ports are outside this RC migration contract.
-	if servicePort == 0 {
-		return addresses, nil
-	}
-	normalized := make(map[uint64]ConfChangeContext, len(addresses))
-
-	for nodeID, addr := range addresses {
-		if nodeID == selfNodeID && addr.ServiceAddress == selfServiceAddr {
-			normalized[nodeID] = addr
-
-			continue
-		}
-		host, _, err := net.SplitHostPort(addr.ServiceAddress)
-		if err != nil {
-			return nil, fmt.Errorf("invalid legacy service address for peer %d: %w", nodeID, err)
-		}
-
-		addr.ServiceAddress = net.JoinHostPort(host, strconv.Itoa(servicePort))
-		normalized[nodeID] = addr
-	}
-
-	return normalized, nil
 }
 
 // Start wires every peer currently in the cache into the transport +
@@ -380,14 +320,14 @@ func (m *Membership) CapabilityGate() (required []uint32) {
 
 // ValidateTransitionEvidence checks a registration context against the latest
 // locally published gate. The FSM write path revalidates the same evidence
-// against the committed policy, which closes races with policy application.
+// against committed capability state, closing races with activation apply.
 func (m *Membership) ValidateTransitionEvidence(ctx *ConfChangeContext) error {
 	m.mu.RLock()
 	required := append([]uint32(nil), m.requiredCapabilities...)
 	provider := m.capabilityPolicyProvider
 	m.mu.RUnlock()
 
-	// Read the durable policy at the admission boundary as well as the
+	// Read the durable capability state at the admission boundary as well as the
 	// published cache.  The cache is updated immediately after the Pebble
 	// commit; consulting the provider closes the small window where a newly
 	// activated capability is durable but the in-memory gate has not caught up
@@ -400,7 +340,7 @@ func (m *Membership) ValidateTransitionEvidence(ctx *ConfChangeContext) error {
 		}
 		if policy != nil {
 			required = required[:0]
-			for _, activation := range policy.GetCapabilityActivations() {
+			for _, activation := range policy.GetActivations() {
 				if activation != nil && activation.GetActive() {
 					required = append(required, activation.GetId())
 				}
@@ -758,10 +698,6 @@ func confStateContains(cs *raftpb.ConfState, nodeID uint64) bool {
 // atomic is more important than allowing concurrent membership reads during
 // that lifecycle reconciliation.
 func (m *Membership) Rehydrate() error {
-	if err := m.store.migrateLegacyServiceAddressesFromPort(m.servicePort, m.selfNodeID, m.selfServiceAddr); err != nil {
-		return fmt.Errorf("migrating membership format: %w", err)
-	}
-
 	fresh, err := m.store.LoadAll()
 	if err != nil {
 		return fmt.Errorf("loading peers from pebble: %w", err)
@@ -799,12 +735,6 @@ func (m *Membership) Rehydrate() error {
 	}).Infof("Rehydrated cluster membership from Pebble")
 
 	return nil
-}
-
-// MarkNativeFormat records that a fresh RC.4 node writes peer addresses from
-// its first registration. It runs before the initial peer rows are persisted.
-func (m *Membership) MarkNativeFormat() error {
-	return m.store.markNativeMembershipFormat()
 }
 
 // OnSnapshotInstalled refreshes the cache from Pebble after a leader
@@ -881,10 +811,10 @@ func (m *Membership) OnSnapshotInstalled() {
 //
 // Promotions repeat the existing peer registration, making replay independent
 // of the node-local membership cache.
-// WriteConfChange uses the committed policy when no effective policy is given.
-// An explicit policy, including nil, is the state at this entry's position in
-// the FSM batch and avoids validating against an older committed policy.
-func (m *Membership) WriteConfChange(entry *raftpb.Entry, session *dal.WriteSession, effectivePolicy ...*commonpb.ClusterPolicy) error {
+// WriteConfChange uses committed capability state when no effective state is given.
+// An explicit state, including nil, is the state at this entry's position in
+// the FSM batch and avoids validating against an older committed activation.
+func (m *Membership) WriteConfChange(entry *raftpb.Entry, session *dal.WriteSession, effectivePolicy ...*commonpb.CapabilityState) error {
 	if len(effectivePolicy) > 1 {
 		return errors.New("at most one effective policy may be supplied")
 	}
@@ -895,7 +825,7 @@ func (m *Membership) WriteConfChange(entry *raftpb.Entry, session *dal.WriteSess
 	return m.writeConfChange(entry, session, nil, false)
 }
 
-func (m *Membership) writeConfChange(entry *raftpb.Entry, session *dal.WriteSession, effectivePolicy *commonpb.ClusterPolicy, hasEffectivePolicy bool) error {
+func (m *Membership) writeConfChange(entry *raftpb.Entry, session *dal.WriteSession, effectivePolicy *commonpb.CapabilityState, hasEffectivePolicy bool) error {
 	cc, ok, err := UnmarshalConfChangeV2(entry)
 	if err != nil {
 		return fmt.Errorf("decoding ConfChange entry: %w", err)
@@ -928,8 +858,8 @@ func (m *Membership) writeConfChange(entry *raftpb.Entry, session *dal.WriteSess
 		if policy != nil || hasEffectivePolicy {
 			required := make([]uint32, 0)
 			if policy != nil {
-				required = make([]uint32, 0, len(policy.GetCapabilityActivations()))
-				for _, activation := range policy.GetCapabilityActivations() {
+				required = make([]uint32, 0, len(policy.GetActivations()))
+				for _, activation := range policy.GetActivations() {
 					if activation != nil && activation.GetActive() {
 						required = append(required, activation.GetId())
 					}

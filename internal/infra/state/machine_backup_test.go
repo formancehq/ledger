@@ -15,7 +15,8 @@ func TestBackupStatusRemainsAddressableAcrossTerminalBatchCommit(t *testing.T) {
 	fsm, store, _ := newTestMachine(t)
 	dst := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
 	proposal := func(id uint64, order *raftcmdpb.BackupOrder) *raftcmdpb.Proposal {
-		return &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}
+		return &raftcmdpb.Proposal{
+			Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}}, Id: id}
 	}
 	start := proposal(1, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: 42, Destination: dst, ExecutorNodeId: 7}}})
 	_, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, 1, start))
@@ -53,7 +54,8 @@ func TestBackupStartNeedsNoCapability(t *testing.T) {
 	fsm, store, _ := newTestMachine(t)
 	dst := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
 	start := func(id uint64) *raftcmdpb.Proposal {
-		return &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: id, Destination: dst, ExecutorNodeId: 7}}}}}}}
+		return &raftcmdpb.Proposal{
+			Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: id, Destination: dst, ExecutorNodeId: 7}}}}}}}}, Id: id}
 	}
 	apply := func(index uint64, p *raftcmdpb.Proposal) error {
 		t.Helper()
@@ -64,8 +66,10 @@ func TestBackupStartNeedsNoCapability(t *testing.T) {
 	}
 
 	require.NoError(t, apply(1, start(11)))
-	require.NoError(t, apply(2, &raftcmdpb.Proposal{Id: 12, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 11, PreparedManifestKey: "bucket/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}}}}}}}))
-	require.NoError(t, apply(3, &raftcmdpb.Proposal{Id: 13, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 11, ManifestVersion: "etag-new"}}}}}}}))
+	require.NoError(t, apply(2, &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 11, PreparedManifestKey: "bucket/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}}}}}}}}, Id: 12}))
+	require.NoError(t, apply(3, &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 11, ManifestVersion: "etag-new"}}}}}}}}, Id: 13}))
 	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst))
 	require.Equal(t, "etag-new", fsm.Registry.BackupJobs.PublishedByDestination(dst).GetManifestVersion())
 	require.NoError(t, apply(4, start(14)))
@@ -81,7 +85,8 @@ func TestBackupOrphanFailAndPublicationIntentApplyInEitherOrder(t *testing.T) {
 			fsm, store, _ := newTestMachine(t)
 			dst := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
 			proposal := func(id uint64, order *raftcmdpb.BackupOrder) *raftcmdpb.Proposal {
-				return &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}
+				return &raftcmdpb.Proposal{
+					Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}}, Id: id}
 			}
 			start := proposal(1, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: 42, Destination: dst, ExecutorNodeId: 7}}})
 			applied, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, 1, start))
@@ -164,7 +169,7 @@ func TestApplyEntries_BackupRejectsEquivalentDestinations(t *testing.T) {
 	fsm, store, _ := newTestMachine(t)
 	start := func(id uint64, endpoint string) *raftcmdpb.Proposal {
 		p := makeProposal(id)
-		p.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{
+		p.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{
 			BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 				JobId: id,
 				Destination: &raftcmdpb.BackupDestination{BucketId: "same", Target: &raftcmdpb.BackupDestination_S3{
@@ -184,7 +189,7 @@ func TestApplyEntries_BackupRejectsEquivalentDestinations(t *testing.T) {
 		{2, start(2, "HTTP://LOCALHOST:9000"), true},
 		{3, start(3, "http://localhost:9001"), false},
 	} {
-		result, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, entry.index, payloadProposal(t, entry.proposal)))
+		result, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, entry.index, entry.proposal))
 		require.NoError(t, err)
 		if entry.busy {
 			require.ErrorIs(t, result.Results[0].Error, ErrBackupInProgress)
@@ -274,9 +279,8 @@ func TestApplyBackupOrder_HistoryEntryWrittenOnComplete(t *testing.T) {
 	require.Equal(t, uint64(42), job.GetLastLogSequence())
 }
 
-// TestApplyBackupOrder_NilOpFailsLoudly pins CLAUDE.md invariant #7
-// on the backup carrier: a malformed proposal with no oneof set
-// must surface as a fatal apply error, never as a silent no-op.
+// TestApplyBackupOrder_NilOpFailsLoudly pins invariant #7: a malformed
+// proposal with no oneof set must surface as a fatal apply error.
 func TestApplyBackupOrder_NilOpFailsLoudly(t *testing.T) {
 	t.Parallel()
 

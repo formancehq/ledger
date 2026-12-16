@@ -132,13 +132,11 @@ audit. See [the replay contract](idempotency.md#replay-after-metadata-limits-tig
 
 ### 5. Preload coverage extraction
 
-`prepareBatchOrders()` reads a committed policy snapshot before converting
-requests to orders. It then calls `collectPreloadNeeds()` once for the batch.
-The collector fills `preparedBatchOrders.needs` with proposal-wide
-`plan.Coverage`, `perOrder` with the coverage used to compute `coverage_bits`,
-and `requiredCapabilities` with the selected proposal marker when the snapshot
-activates the capability and an order requires it. The selected marker is
-copied into the proposal before serialization.
+`prepareBatchOrders()` converts requests to orders, then calls
+`collectPreloadNeeds()` once for the batch. The collector fills
+`preparedBatchOrders.needs` with proposal-wide `plan.Coverage` and `perOrder`
+with the coverage used to compute `coverage_bits`. RC.7 applies the current
+business rules without capability declarations on these proposals.
 
 For `CreateTransaction` and `ExecuteNumscript`, admission declares coverage
 for caller-supplied account metadata and each target account's incarnation.

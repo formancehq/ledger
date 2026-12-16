@@ -23,9 +23,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
-	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/pkg/worker"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/spool"
@@ -1722,19 +1720,9 @@ func findApplyBoundaryDecoded(decoded []state.DecodedEntry, threshold uint64) in
 }
 
 func changesRotationThreshold(decoded state.DecodedEntry, threshold uint64) bool {
-	if decoded.Proposal == nil {
-		return false
-	}
-	if policy := decoded.Proposal.GetSetClusterPolicy().GetPolicy(); policy.GetTechnicalConfigPresent() && policy.GetRotationThreshold() != threshold {
-		return true
-	}
-	for _, update := range proposals.TechnicalUpdates(decoded.Proposal) {
-		if config, ok := update.GetKind().(*raftcmdpb.TechnicalUpdate_ClusterConfig); ok && config.ClusterConfig.GetRotationThreshold() != threshold {
-			return true
-		}
-	}
+	policy := decoded.Proposal.GetSetClusterPolicy().GetPolicy()
 
-	return false
+	return policy.GetTechnicalConfigPresent() && policy.GetRotationThreshold() != threshold
 }
 
 // maintenanceTask is the body of a gated maintenance task. It receives the

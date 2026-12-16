@@ -166,8 +166,7 @@ func newTestApplierSetupWithHandlers(t *testing.T, sink LocalResponses, notifier
 	fsm, err := state.NewMachine(
 		logger, nodeRegistry, nodeSnapshotter, pebbleStore, dal.NewSentinelFactory(pebbleStore, false), meterProvider,
 		nil, sharedState, notifier, nil, "test-cluster", 0,
-		handler,
-		state.NoopCapabilityPolicyCommitHandler)
+		handler)
 	require.NoError(t, err)
 
 	recovery := state.NewRecovery(fsm, pebbleStore)

@@ -355,11 +355,7 @@ func TestStore_CleanupOldCheckpoints_RemovesOrphansBelowTracker(t *testing.T) {
 	require.Contains(t, remaining, "102", "newly-created 102 must be kept")
 }
 
-// TestStore_LegacyIncomingMigration asserts the boot-time cleanup of the
-// legacy follower-sync staging path (dataDir/checkpoints/incoming) used by
-// older builds. Newer builds stage at dataDir/incoming-checkpoint; the
-// legacy path is volatile-only so it can be removed unconditionally.
-func TestStore_LegacyIncomingMigration(t *testing.T) {
+func TestStore_CleansPartialIncomingCheckpointOnStartup(t *testing.T) {
 	t.Parallel()
 
 	ctx := logging.TestingContext()
@@ -367,19 +363,16 @@ func TestStore_LegacyIncomingMigration(t *testing.T) {
 	meter := noop.NewMeterProvider().Meter("test")
 
 	dataDir := t.TempDir()
-	legacyIncoming := filepath.Join(dataDir, "checkpoints", "incoming")
-	require.NoError(t, os.MkdirAll(legacyIncoming, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(legacyIncoming, "junk"), []byte("x"), 0o644))
+	incoming := filepath.Join(dataDir, "incoming-checkpoint")
+	require.NoError(t, os.MkdirAll(incoming, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(incoming, "partial"), []byte("x"), 0o644))
 
 	s, err := NewStore(dataDir, logger, meter, DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 
-	_, err = os.Stat(legacyIncoming)
-	require.True(t, os.IsNotExist(err), "legacy checkpoints/incoming must be removed at boot")
-
-	_, err = os.Stat(filepath.Join(dataDir, "incoming-checkpoint"))
-	require.True(t, os.IsNotExist(err), "new staging path must not be pre-created")
+	_, err = os.Stat(incoming)
+	require.ErrorIs(t, err, os.ErrNotExist, "startup must remove partial follower-sync staging")
 }
 
 // TestStore_PrepareIncomingRestoreLocation pins the new staging path so a

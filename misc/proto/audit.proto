@@ -85,8 +85,9 @@ message AuditItem {
   // proto. This decouples the hash chain from the Order schema and the vtprotobuf
   // marshaller version.
   bytes serialized_order = 2;
-  // Sequence of the log produced by this order. Zero if the order was
-  // an idempotent replay or if the proposal failed.
+  // Sequence of the log produced by this order. Zero if the order produced no
+  // log or the proposal failed. A proposal-level idempotency replay writes no
+  // audit entry.
   fixed64 log_sequence = 3;
 }
 

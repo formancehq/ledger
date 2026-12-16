@@ -905,7 +905,7 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 
 4. **gRPC `Unavailable` statuses** (`errorCode: UNAVAILABLE`) — an internal forwarding failure surfaced by the read path: a forwarded stream torn down mid-transfer (peer connection churn during a syncing follower's leader fallback), or a peer connection missing from the pool. `errorMessage` uses a generic public message.
 
-5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a newly prepared revert requires `RevertReversePostingOrder` while an older member still lacks it. Once every member advertises it, admission waits for activation; the request may instead reach its deadline. Retry the same request and idempotency key after activation.
+5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a future request declaring a capability may be rejected while a member lacks it. RC.7 reverts do not declare capability 3 and cannot trigger this response for that reason.
 
 #### Response Format
 
@@ -954,7 +954,9 @@ Send `Content-Type: application/json` and an object with a nonempty `requests`
 array. Each element has exactly one canonical camelCase `Request` variant from
 `misc/proto/bucket.proto`; `apply` contains `ledger`, `action` (one
 `LedgerAction` variant), and optional `skippableReasons`. All 27 current request
-variants and seven ledger actions are represented in `openapi.yml`. For example:
+variants and seven ledger actions are represented in `openapi.yml`.
+A nested `script` accepts `plain` and `vars`. RC.7 rejects the removed
+`contentHash` field with HTTP 400 `INVALID_REQUEST`. For example:
 
 ```http
 POST /v3/_/apply

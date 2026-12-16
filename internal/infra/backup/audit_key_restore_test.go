@@ -65,7 +65,7 @@ func recoveredAuditKeyMachine(t *testing.T, store *dal.Store) *state.Machine {
 	registry := state.NewStateRegistry(c, attributes.New())
 	m, err := state.NewMachine(logging.Testing(), registry, state.NewCacheSnapshotter(logging.Testing(), registry, nil), store,
 		dal.NewSentinelFactory(store, false), meter, keystore.NewKeyStore(), state.NewSharedState(),
-		creationTestNotifier{}, nil, "", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+		creationTestNotifier{}, nil, "", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 	require.NoError(t, err)
 	require.NoError(t, state.NewRecovery(m, store).RecoverState())
 
@@ -122,6 +122,7 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 	batch := restored.OpenWriteSession()
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, config))
 	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{}))
+	require.NoError(t, state.SaveCapabilityState(batch, &commonpb.CapabilityState{}))
 	require.NoError(t, batch.Commit())
 	keyB, err := query.ReadAuditKey(restored)
 	require.NoError(t, err)
