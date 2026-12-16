@@ -103,6 +103,27 @@ func TestNew(t *testing.T) {
 	}
 }
 
+func TestCreatePreservesParentDirectorySyncError(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "wal")
+	syncErr := errors.New("parent directory sync failed")
+	var parentFile *os.File
+	w, err := create(zaptest.NewLogger(t), dir, nil, func(file *os.File) error {
+		parentFile = file
+
+		return syncErr
+	})
+	require.ErrorIs(t, err, syncErr)
+	require.Nil(t, w)
+	_, err = parentFile.Stat()
+	require.ErrorIs(t, err, os.ErrClosed)
+	require.NoDirExists(t, dir)
+	broken, err := filepath.Glob(dir + ".broken.*")
+	require.NoError(t, err)
+	require.Len(t, broken, 1, "the failed WAL is quarantined")
+}
+
 func TestCreateNewWALFile(t *testing.T) {
 	tests := []struct {
 		name     string

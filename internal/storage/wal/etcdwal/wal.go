@@ -98,6 +98,10 @@ type WAL struct {
 // recorded at the head of each WAL file, and can be retrieved with ReadAll
 // after the file is Open.
 func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
+	return create(lg, dirpath, metadata, fileutil.Fsync)
+}
+
+func create(lg *zap.Logger, dirpath string, metadata []byte, syncParent func(*os.File) error) (*WAL, error) {
 	if Exist(dirpath) {
 		return nil, os.ErrExist
 	}
@@ -210,21 +214,21 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 		return nil, perr
 	}
 	dirCloser := func() error {
-		if perr = pdir.Close(); perr != nil {
+		if closeErr := pdir.Close(); closeErr != nil {
 			lg.Warn(
 				"failed to close the parent data directory file",
 				zap.String("parent-dir-path", filepath.Dir(w.dir)),
 				zap.String("dir-path", w.dir),
-				zap.Error(perr),
+				zap.Error(closeErr),
 			)
 
-			return perr
+			return closeErr
 		}
 
 		return nil
 	}
 	start := time.Now()
-	if perr = fileutil.Fsync(pdir); perr != nil {
+	if perr = syncParent(pdir); perr != nil {
 		_ = dirCloser() // Keep the original fsync failure.
 		lg.Warn(
 			"failed to fsync the parent data directory file",
@@ -236,8 +240,8 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 		return nil, perr
 	}
 	walFsyncSec.Observe(time.Since(start).Seconds())
-	if err = dirCloser(); err != nil {
-		return nil, err
+	if perr = dirCloser(); perr != nil {
+		return nil, perr
 	}
 
 	return w, nil
