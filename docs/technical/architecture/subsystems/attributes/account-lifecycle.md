@@ -9,7 +9,15 @@ unique when a checkpoint is restored into another cluster.
 For `EPHEMERAL`, a successful proposal closes the incarnation when its live
 cell count reaches zero across **all** assets and colors. Closure removes the
 incarnation, every current volume cell, and all current account metadata in the
-same Pebble write batch. This includes metadata-only ephemeral accounts. A
+same Pebble write batch. Saving metadata is rejected with
+`EPHEMERAL_ACCOUNT_UNFUNDED` if the account has no nonzero balance at the end
+of the atomic proposal. This prevents acknowledging metadata that closure
+would immediately discard. Fund the account in the same transaction or atomic
+batch, or save metadata while it remains open. This applies to standalone
+saves, transaction account metadata, and Numscript account metadata. A rejected
+proposal publishes no business mutations; its definitive failure is audited
+and retained for keyed retries. Previously stored metadata is still removed
+when a later proposal settles the account without saving new metadata. A
 `NORMAL` account retains its current state at zero balance. `TRANSIENT` keeps
 its established write semantics. Transaction and audit history are retained.
 `GetAccount` returns 404 for an EPHEMERAL address without a current
@@ -45,7 +53,8 @@ incarnations and their current state untouched in that proposal.
 Later account writes use the final chart of their successful proposal. A
 matching existing NORMAL incarnation then becomes EPHEMERAL, and closes in
 that proposal if its live cell count is zero. This also applies to a
-metadata-only write on an older zero-balance account. A newly opened
+metadata deletion on an older zero-balance account. A metadata save on
+that account instead rejects the proposal unless it also funds the account. A newly opened
 incarnation uses the same final chart. Writes staged before a chart change in
 the same proposal still use that final chart. Coverage from an earlier order
 does not imply that the order created or changed an account. TRANSIENT
@@ -61,3 +70,16 @@ persistence and purge state from verified audit history. Complete checkpoints
 retain the same current-state result, including untouched older accounts and
 accounts converted or closed by later writes. Funding a previously closed EPHEMERAL address opens a
 fresh lifetime.
+
+The metadata guard runs before `Merge`, using declared incarnation counts and
+base/final values for staged volume cells. It performs no Pebble reads and
+adds no admission coverage, persisted projection, or storage scan. For M
+metadata accounts and V touched cells belonging to ephemeral metadata accounts,
+its auxiliary space is O(M + V) and sorting costs O(M log M + V log V); it
+also visits the proposal's staged metadata and volume keys once. Proposals
+without account metadata saves return immediately. Error selection is ordered
+by ledger and account, and coverage/storage faults precede business rejection.
+The error maps to HTTP 400 and gRPC `FailedPrecondition`, with `ledger` and
+`account` facts. The change is part of the RC.7 fresh-storage cutover; protobuf
+reason and detail additions preserve existing field identities and protocol
+revision 40.

@@ -172,14 +172,14 @@ func TestAccountClosureAnnotatesUntouchedRetainedCells(t *testing.T) {
 
 				return posting
 			}
-			apply(2, createTransactionOrder(ledger, true, newPosting("world", address, "USD", 10), colored("world", address, 5)))
+			apply(2, createTransactionOrder(ledger, true, newPosting("world", address, "USD", 10), colored("world", address, 5)), ephemeralMetadataOrder(ledger, address))
 			apply(3, createTransactionOrder(ledger, true, newPosting(address, "world", "USD", 10), colored(address, "world", 5)))
 			chart := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger: ledger, Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddAccountType{AddAccountType: &raftcmdpb.AddAccountTypeOrder{AccountType: &commonpb.AccountType{Name: "clearing", Pattern: "clearing:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}}}}},
 			}}}
 			metadata := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-				Ledger: ledger, Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{AddMetadata: &raftcmdpb.SaveMetadataOrder{
-					Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: address}}}, Metadata: map[string]*commonpb.MetadataValue{"owner": commonpb.NewStringValue("alice")},
+				Ledger: ledger, Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{
+					Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: address}}}, Key: "owner",
 				}}}},
 			}}}
 			var logs []*raftcmdpb.CreatedLogOrReference

@@ -6976,6 +6976,7 @@ type FailureDetailsReader interface {
 	GetSigningKeyAlreadyExists() SigningKeyAlreadyExistsDetailsReader
 	GetNumscriptDescriptionTooLong() NumscriptDescriptionTooLongDetailsReader
 	GetNumscriptDescriptionInvalidChar() NumscriptDescriptionInvalidCharDetailsReader
+	GetEphemeralAccountUnfunded() EphemeralAccountUnfundedDetailsReader
 	WhichKind() FailureDetails_KindReaderCase
 	Mutate() *FailureDetails
 }
@@ -8214,6 +8215,14 @@ func (r *failureDetailsReadonly) GetNumscriptDescriptionInvalidChar() NumscriptD
 	return v.NumscriptDescriptionInvalidChar.AsReader()
 }
 
+func (r *failureDetailsReadonly) GetEphemeralAccountUnfunded() EphemeralAccountUnfundedDetailsReader {
+	v, ok := (*FailureDetails)(r).GetKind().(*FailureDetails_EphemeralAccountUnfunded)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.EphemeralAccountUnfunded.AsReader()
+}
+
 // FailureDetails_KindReaderCase identifies a selected oneof arm by its protobuf field number.
 type FailureDetails_KindReaderCase int32
 
@@ -8373,6 +8382,7 @@ const (
 	FailureDetails_KindReaderCase_SigningKeyAlreadyExists                  FailureDetails_KindReaderCase = 154
 	FailureDetails_KindReaderCase_NumscriptDescriptionTooLong              FailureDetails_KindReaderCase = 152
 	FailureDetails_KindReaderCase_NumscriptDescriptionInvalidChar          FailureDetails_KindReaderCase = 153
+	FailureDetails_KindReaderCase_EphemeralAccountUnfunded                 FailureDetails_KindReaderCase = 155
 )
 
 func (r *failureDetailsReadonly) WhichKind() FailureDetails_KindReaderCase {
@@ -8685,6 +8695,8 @@ func (r *failureDetailsReadonly) WhichKind() FailureDetails_KindReaderCase {
 		return FailureDetails_KindReaderCase_NumscriptDescriptionTooLong
 	case *FailureDetails_NumscriptDescriptionInvalidChar:
 		return FailureDetails_KindReaderCase_NumscriptDescriptionInvalidChar
+	case *FailureDetails_EphemeralAccountUnfunded:
+		return FailureDetails_KindReaderCase_EphemeralAccountUnfunded
 	default:
 		return FailureDetails_KindReaderCase_Unset
 	}
@@ -27393,4 +27405,76 @@ func (m accountMetadataUpdated_accountMetadataMapReadonly) Range(yield func(stri
 			return
 		}
 	}
+}
+
+// EphemeralAccountUnfundedDetailsReader provides read-only access to EphemeralAccountUnfundedDetails.
+// Call Mutate() to obtain a mutable clone.
+type EphemeralAccountUnfundedDetailsReader interface {
+	GetLedger() string
+	GetAccount() string
+	Mutate() *EphemeralAccountUnfundedDetails
+}
+
+type ephemeralAccountUnfundedDetailsReadonly EphemeralAccountUnfundedDetails
+
+func (r *ephemeralAccountUnfundedDetailsReadonly) GetLedger() string {
+	return (*EphemeralAccountUnfundedDetails)(r).GetLedger()
+}
+
+func (r *ephemeralAccountUnfundedDetailsReadonly) GetAccount() string {
+	return (*EphemeralAccountUnfundedDetails)(r).GetAccount()
+}
+
+func (r *ephemeralAccountUnfundedDetailsReadonly) Mutate() *EphemeralAccountUnfundedDetails {
+	return (*EphemeralAccountUnfundedDetails)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this EphemeralAccountUnfundedDetails.
+func (m *EphemeralAccountUnfundedDetails) AsReader() EphemeralAccountUnfundedDetailsReader {
+	if m == nil {
+		return nil
+	}
+	return (*ephemeralAccountUnfundedDetailsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this EphemeralAccountUnfundedDetails.
+func (m *EphemeralAccountUnfundedDetails) Mutate() *EphemeralAccountUnfundedDetails {
+	return m.CloneVT()
+}
+
+// EphemeralAccountUnfundedDetailsListReader provides read-only iteration over []*EphemeralAccountUnfundedDetails.
+type EphemeralAccountUnfundedDetailsListReader interface {
+	Len() int
+	Get(i int) EphemeralAccountUnfundedDetailsReader
+	Range(yield func(int, EphemeralAccountUnfundedDetailsReader) bool)
+}
+
+type ephemeralAccountUnfundedDetailsListReadonly []*EphemeralAccountUnfundedDetails
+
+func (l ephemeralAccountUnfundedDetailsListReadonly) Len() int { return len(l) }
+
+func (l ephemeralAccountUnfundedDetailsListReadonly) Get(i int) EphemeralAccountUnfundedDetailsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l ephemeralAccountUnfundedDetailsListReadonly) Range(yield func(int, EphemeralAccountUnfundedDetailsReader) bool) {
+	for i, v := range l {
+		var r EphemeralAccountUnfundedDetailsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewEphemeralAccountUnfundedDetailsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewEphemeralAccountUnfundedDetailsListReader(s []*EphemeralAccountUnfundedDetails) EphemeralAccountUnfundedDetailsListReader {
+	return ephemeralAccountUnfundedDetailsListReadonly(s)
 }

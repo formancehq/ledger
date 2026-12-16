@@ -1039,6 +1039,7 @@ message FailureDetails {
     SigningKeyAlreadyExistsDetails signing_key_already_exists = 154 [(failure_reason) = ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS];
     NumscriptDescriptionTooLongDetails numscript_description_too_long = 152 [(failure_reason) = ERROR_REASON_VALIDATION];
     NumscriptDescriptionInvalidCharDetails numscript_description_invalid_char = 153 [(failure_reason) = ERROR_REASON_VALIDATION];
+    EphemeralAccountUnfundedDetails ephemeral_account_unfunded = 155 [(failure_reason) = ERROR_REASON_EPHEMERAL_ACCOUNT_UNFUNDED];
   }
 }
 
@@ -2293,6 +2294,7 @@ enum ErrorReason {
   ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 72;
   // A fresh signing-key registration targets an existing ID.
   ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 73;
+  ERROR_REASON_EPHEMERAL_ACCOUNT_UNFUNDED = 74;
 }
 
 // IdempotencyFailure captures a definitive business rejection so a retried key
@@ -2933,4 +2935,9 @@ message CapabilityActivation {
 // no transaction ID, postings, or TransactionState are created.
 message AccountMetadataUpdated {
   map<string, MetadataMap> account_metadata = 1;
+}
+
+message EphemeralAccountUnfundedDetails {
+  optional string ledger = 1;
+  optional string account = 2;
 }

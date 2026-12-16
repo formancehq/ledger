@@ -206,3 +206,78 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 
 	return nil
 }
+
+// validateEphemeralMetadata checks final balances before Merge mutates the
+// parent cache. Only staged metadata and volume keys are visited; incarnation
+// counts cover untouched assets and colors without widening proposal coverage.
+func (b *WriteSet) validateEphemeralMetadata(scope processing.Scope) domain.Describable {
+	accounts := make(map[domain.AccountKey]struct{})
+	for key := range b.Derived.AccountMetadata.DirtyValues() {
+		accounts[key.AccountKey] = struct{}{}
+	}
+	if len(accounts) == 0 {
+		return nil
+	}
+	keys := make([]domain.AccountKey, 0, len(accounts))
+	for key := range accounts {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, func(a, c domain.AccountKey) int {
+		return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
+	})
+	type counts struct{ live, added, removed uint64 }
+	live := make(map[domain.AccountKey]counts)
+	for _, key := range keys {
+		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
+			return domain.StoreFailure("checking ephemeral metadata incarnation coverage", err)
+		}
+		row, err := b.Derived.AccountIncarnations.Get(key)
+		if err != nil {
+			return domain.StoreFailure("reading ephemeral metadata incarnation", err)
+		}
+		if row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			live[key] = counts{live: row.GetLiveVolumeCount()}
+		}
+	}
+	if len(live) == 0 {
+		return nil
+	}
+	volumes := make([]domain.VolumeKey, 0)
+	for key := range b.Derived.Volumes.DirtyValues() {
+		if _, ok := live[key.AccountKey]; ok {
+			volumes = append(volumes, key)
+		}
+	}
+	slices.SortFunc(volumes, compareVolumeKeys)
+	for _, key := range volumes {
+		if err := scope.CheckCoverage(dal.SubAttrVolume, key); err != nil {
+			return domain.StoreFailure("checking ephemeral metadata volume coverage", err)
+		}
+		base, err := b.Derived.Volumes.GetBase(key)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return domain.StoreFailure("reading ephemeral metadata base volume", err)
+		}
+		count := live[key.AccountKey]
+		if err == nil && !isVolumeZeroBalance(base) {
+			count.removed++
+		}
+		if !isVolumeZeroBalance(b.Derived.Volumes.DirtyValues()[key]) {
+			count.added++
+		}
+		live[key.AccountKey] = count
+	}
+	for _, key := range keys {
+		count, ok := live[key]
+		if !ok {
+			continue
+		}
+		if count.removed > count.live {
+			return domain.StoreFailure("validating ephemeral metadata", errors.New("invariant: account incarnation live volume count underflow"))
+		}
+		if count.live-count.removed == 0 && count.added == 0 {
+			return &domain.ErrEphemeralAccountUnfunded{Ledger: key.LedgerName, Account: key.Account}
+		}
+	}
+
+	return nil
+}

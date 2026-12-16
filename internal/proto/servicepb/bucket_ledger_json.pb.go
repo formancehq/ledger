@@ -1077,6 +1077,8 @@ func (x *LedgerApplyRequest) MarshalJSON() ([]byte, error) {
 						return "ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR"
 					case commonpb.ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS:
 						return "ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS"
+					case commonpb.ErrorReason_ERROR_REASON_EPHEMERAL_ACCOUNT_UNFUNDED:
+						return "ERROR_REASON_EPHEMERAL_ACCOUNT_UNFUNDED"
 					default:
 						return int32(x.SkippableReasons[i])
 					}

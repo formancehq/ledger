@@ -45,6 +45,17 @@ Later account writes use the final chart and can convert an existing NORMAL
 incarnation to EPHEMERAL. These changes use the fresh-volume cutover and
 require no capability activation.
 
+RC.7 also rejects metadata saves on an EPHEMERAL account with zero final
+balance, using `EPHEMERAL_ACCOUNT_UNFUNDED`. Funding and metadata in the same
+atomic proposal remain valid. The new error reason and typed failure details
+are additive protobuf members: existing numbers, field identities, successful
+proposal payloads, and service revision 40 remain unchanged. The apply outcome
+for an unfunded save intentionally changes under the RC.7 fresh-storage
+cutover, where old and new voters cannot coexist; it is not a mixed-version
+rolling change and requires no capability ID. Failure replay retains the
+new typed outcome without re-executing the rejected business writes. See
+[account lifetime](../attributes/account-lifecycle.md).
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for

@@ -18,6 +18,12 @@
   convert older accounts. Later writes use the final account-type chart and
   can convert an existing NORMAL incarnation to EPHEMERAL, closing it at zero
   live cells. Newly opened incarnations use the same final chart.
+- Saving metadata on an ephemeral account whose final balances are all zero
+  now rejects the entire atomic request with `EPHEMERAL_ACCOUNT_UNFUNDED`
+  (HTTP 400 / gRPC `FailedPrecondition`), instead of succeeding and immediately
+  purging the metadata. Fund the account in the same transaction or atomic
+  batch, or update metadata while it remains open. The protocol revision
+  remains 40.
 - `GetAccount` now returns 404 for an EPHEMERAL address without a current
   incarnation, including after purge. Normal zero-balance accounts retain
   their prior point-read behavior. This is a breaking response-status change;

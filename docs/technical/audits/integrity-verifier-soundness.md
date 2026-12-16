@@ -430,7 +430,10 @@ values from the primary incarnation row under test. Compare expected and stored
 rows in both directions. An account-type-only proposal must not convert an
 older incarnation or emit a purge for it. Later account writes use the final
 chart and can convert that incarnation to EPHEMERAL. Compare untouched current
-state with terminal cleanup after a later drain or metadata-only write. A
+state with terminal cleanup after a later drain or metadata deletion. A
+metadata save at zero final balance must instead reject with
+`EPHEMERAL_ACCOUNT_UNFUNDED`, preserve the prior lifetime, and compare clean
+with its typed audit failure. A
 forged purge signal for an untouched older account must fail.
 The audit log's purge addresses are evidence to verify, not authority to assume
 that the projection was deleted correctly.
@@ -454,7 +457,7 @@ new-color posting may decode them. These are disposable checker scratch rows,
 not an exemption for malformed source projections. Pair that cost oracle with
 `TestTouchedCellLiveDeltasPreserveAccountLifecycle` for NORMAL zero-cell
 retention, partial and terminal drains, repeated postings, later re-funding and
-metadata-only conversion to EPHEMERAL. Keep the existing full checker healthy
+conversion to EPHEMERAL triggered by metadata deletion. Keep the existing full checker healthy
 and tamper controls as evidence for end-to-end verdicts.
 
 

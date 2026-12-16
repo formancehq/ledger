@@ -51,12 +51,12 @@ func TestBackup_HistoricalAddressSearchAfterSecondCheckpoint(t *testing.T) {
 				actions.CreateAddressIndexAction(ledger, commonpb.AddressRole_ADDRESS_ROLE_ANY),
 				actions.CreateAddressIndexAction(ledger, commonpb.AddressRole_ADDRESS_ROLE_SOURCE),
 				actions.CreateAddressIndexAction(ledger, commonpb.AddressRole_ADDRESS_ROLE_DESTINATION))
-			if withMetadata {
-				source.apply(actions.SaveAccountMetadataAction(ledger, address, map[string]string{"owner": "customer"}))
-			}
 			source.apply(actions.CreateTransactionAction(ledger, []*commonpb.Posting{
 				actions.NewPosting("world", address, big.NewInt(100), "USD"),
 			}, nil, nil))
+			if withMetadata {
+				source.apply(actions.SaveAccountMetadataAction(ledger, address, map[string]string{"owner": "customer"}))
+			}
 			volumeKey := domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: address}, Asset: "USD"}
 			before, err := attributes.New().Volume.Get(sourceStore, volumeKey.Bytes())
 			require.NoError(t, err)

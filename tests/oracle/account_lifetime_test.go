@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
@@ -29,7 +30,7 @@ func TestNormalAccountLifetimeChangesOnlyOnLaterWrites(t *testing.T) {
 	require.Equal(t, commonpb.NewStringValue("old"), unchanged.AccountMetadata("e:metadata")["owner"])
 	drained := changed.State.Apply(bulkOf(
 		oracletest.TxReq("e:funded", "world", "USD", 5),
-		oracletest.AddAccountMetaReq("e:metadata", "owner", commonpb.NewStringValue("later")),
+		deleteLifetimeMetadata("e:metadata", "owner"),
 		oracletest.TxReq("world", "e:new", "USD", 2),
 		oracletest.TxReq("e:new", "world", "USD", 2),
 	))
@@ -49,10 +50,12 @@ func TestAccountLifetimeUsesFinalChartAndClosesMetadata(t *testing.T) {
 		oracletest.AddAccountMetaReq("e:new", "owner", commonpb.NewStringValue("fresh")),
 		oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
 	))
-	require.True(t, born.OK)
+	require.False(t, born.OK)
+	require.Equal(t, domain.ErrReasonEphemeralAccountUnfunded, born.Reason)
 	bornLedger := born.State.Ledger("L")
 	require.Empty(t, bornLedger.AccountMetadata("e:new"))
 	funded := born.State.Apply(bulkOf(
+		oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
 		oracletest.TxReq("world", "e:new", "USD", 5),
 		oracletest.AddAccountMetaReq("e:new", "owner", commonpb.NewStringValue("funded")),
 	))
@@ -90,4 +93,12 @@ func TestAccountLifetimeRemovalAppliesFallbackOnLaterWrite(t *testing.T) {
 		}
 	}
 	require.False(t, s.Ledger("L").volumes.Has(VolumeKey{"e:old", "USD", ""}))
+}
+
+func deleteLifetimeMetadata(address, key string) *servicepb.Request {
+	return &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: "L", Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_DeleteMetadata{DeleteMetadata: &commonpb.DeleteMetadataCommand{
+			Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: address}}}, Key: key,
+		}}},
+	}}}
 }

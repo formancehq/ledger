@@ -450,7 +450,14 @@ func TestCheckerFSMTypeAdditionClassifiesOnLaterWrite(t *testing.T) {
 func TestCheckerFSMTypeAdditionClassifiesOnLaterMetadataWrite(t *testing.T) {
 	t.Parallel()
 	machine, store, attrs, account := setupFSMTypeAdditionRetainingNormalAccount(t)
-	applyFSMPurgeProposal(t, machine, store, attrs, 5, fsmPurgeSaveMetadataOrder(account.Account, "status", "closed"))
+	rejected := applyFSMPurgeProposalResult(t, machine, store, attrs, 5, fsmPurgeSaveMetadataOrder(account.Account, "status", "closed"))
+	var unfunded *domain.ErrEphemeralAccountUnfunded
+	require.ErrorAs(t, rejected.Results[0].Error, &unfunded)
+	require.Empty(t, rejected.Results[0].Logs)
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "the audited rejection must preserve the prior lifetime")
+	// Deletion still converts and closes the empty lifetime without saving
+	// metadata that would be discarded at the proposal boundary.
+	applyFSMPurgeProposal(t, machine, store, attrs, 6, fsmPurgeDeleteMetadataOrder(account.Account, "owner"))
 
 	incarnation, err := attrs.AccountIncarnation.Get(store, account.Bytes())
 	require.NoError(t, err)
@@ -790,13 +797,25 @@ func TestCheckerFSMMetadataClosureWithResidualVolumeCount(t *testing.T) {
 	t.Parallel()
 	machine, store, attrs := newFSMPurgeMachine(t)
 	applyFSMPurgeProposal(t, machine, store, attrs, 1, createLedgerOrder("ledger"))
-	applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmPurgeTransactionOrder("world", "clearing:one", "fund"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmPurgeTransactionOrder("world", "clearing:one", "fund"), fsmPurgeSaveMetadataOrder("clearing:one", "owner", "alice"))
 	applyFSMPurgeProposal(t, machine, store, attrs, 3, fsmPurgeTransactionOrder("clearing:one", "world", "drain"))
 	applyFSMPurgeProposal(t, machine, store, attrs, 4, addAccountTypeOrder("ledger", "clearing", "clearing:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))
-	result := applyFSMPurgeProposalResult(t, machine, store, attrs, 5, fsmPurgeSaveMetadataOrder("clearing:one", "owner", "alice"))
+	rejected := applyFSMPurgeProposalResult(t, machine, store, attrs, 5, fsmPurgeSaveMetadataOrder("clearing:one", "owner", "updated"))
+	var unfunded *domain.ErrEphemeralAccountUnfunded
+	require.ErrorAs(t, rejected.Results[0].Error, &unfunded)
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+	result := applyFSMPurgeProposalResult(t, machine, store, attrs, 6, fsmPurgeDeleteMetadataOrder("clearing:one", "owner"))
 	require.NoError(t, result.Results[0].Error)
 	closing := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog()
 	require.Equal(t, []string{"clearing:one"}, closing.GetPurgedAccounts())
 	require.NoError(t, store.Flush())
 	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "usage-only closure annotations must not change the business-log comparison")
+}
+
+func fsmPurgeDeleteMetadataOrder(account, key string) *raftcmdpb.Order {
+	order := fsmPurgeSaveMetadataOrder(account, key, "")
+	target := order.GetLedgerScoped().GetApply().GetAddMetadata().GetTarget()
+	order.GetLedgerScoped().GetApply().Data = &raftcmdpb.LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{Target: target, Key: key}}
+
+	return order
 }

@@ -392,3 +392,9 @@ func (e *ErrCheckpointNotFound) FailureDetails() *commonpb.FailureDetails {
 		CheckpointId: new(e.CheckpointID),
 	}}}
 }
+
+func (e *ErrEphemeralAccountUnfunded) FailureDetails() *commonpb.FailureDetails {
+	return &commonpb.FailureDetails{Kind: &commonpb.FailureDetails_EphemeralAccountUnfunded{
+		EphemeralAccountUnfunded: &commonpb.EphemeralAccountUnfundedDetails{Ledger: new(e.Ledger), Account: new(e.Account)},
+	}}
+}

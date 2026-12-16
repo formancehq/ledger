@@ -564,11 +564,11 @@ type frozenOutcome struct {
 // replay can no longer resolve to the id the server actually returned. Only the
 // outcome identity a replay reveals (per-order id) needs fingerprinting, not
 // the whole result.
-func frozenOutcomeTerm(key string, fo *frozenOutcome) Digest {
+func frozenOutcomeTerm(key string, outcome *frozenOutcome) Digest {
 	t := newTerm("IK")
 	t.str(key)
-	t.u64(uint64(len(fo.orders)))
-	for i, o := range fo.orders {
+	t.u64(uint64(len(outcome.orders)))
+	for i, o := range outcome.orders {
 		revertedID := uint64(0)
 		if o.Revert != nil {
 			revertedID = o.Revert.revertedID
@@ -908,12 +908,12 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	// committed outcome: same body replays it verbatim with no new state; a
 	// different body under the same key is a conflict.
 	if bulk.IdempotencyKey != "" {
-		if fo, ok := g.idempotency.Get(bulk.IdempotencyKey); ok {
-			if !RequestsEqual(fo.requests, bulk.Requests) {
+		if outcome, ok := g.idempotency.Get(bulk.IdempotencyKey); ok {
+			if !RequestsEqual(outcome.requests, bulk.Requests) {
 				return ApplyResult{OK: false, Reason: domain.ErrReasonIdempotencyKeyConflict, State: g}
 			}
 
-			return ApplyResult{OK: true, State: g, Orders: fo.orders}
+			return ApplyResult{OK: true, State: g, Orders: outcome.orders}
 		}
 	}
 
@@ -921,6 +921,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	orders := make([]OrderResult, 0, len(bulk.Requests))
 	touched := map[string]map[VolumeKey]bool{}
 	accountTouches := map[string]map[string]struct{}{}
+	metadataWrites := map[string]map[MetaKey]struct{}{}
 	retired := map[string]struct{}{}
 
 	// Per-order cells, kept beside the per-ledger union: the FSM hangs each
@@ -1012,6 +1013,25 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		}
 
 		if oc.OK && oc.Skipped == nil {
+			writes := metadataWrites[name]
+			if writes == nil {
+				writes = map[MetaKey]struct{}{}
+				metadataWrites[name] = writes
+			}
+			for address, metadata := range oc.AccountMetadata {
+				for key := range metadata.GetValues() {
+					writes[MetaKey{Address: address, Key: key}] = struct{}{}
+				}
+			}
+			action := req.GetApply().GetAction()
+			if add := action.GetAddMetadata(); add.GetTarget().GetAccount() != nil {
+				for key := range add.GetMetadata() {
+					writes[MetaKey{Address: add.GetTarget().GetAccount().GetAddr(), Key: key}] = struct{}{}
+				}
+			}
+			if del := action.GetDeleteMetadata(); del.GetTarget().GetAccount() != nil {
+				delete(writes, MetaKey{Address: del.GetTarget().GetAccount().GetAddr(), Key: del.GetKey()})
+			}
 			accounts := accountTouches[name]
 			if accounts == nil {
 				accounts = map[string]struct{}{}
@@ -1025,7 +1045,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 					accounts[address] = struct{}{}
 				}
 			}
-			action := req.GetApply().GetAction()
 			if add := action.GetAddMetadata(); add.GetTarget().GetAccount() != nil && len(add.GetMetadata()) != 0 {
 				accounts[add.GetTarget().GetAccount().GetAddr()] = struct{}{}
 			}
@@ -1079,16 +1098,45 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		if reason, violated := ls.transientViolation(&base, cells); violated {
 			return ApplyResult{OK: false, Reason: reason, State: g, Orders: orders}
 		}
+	}
+	// Independently inspect final model volumes rather than copying the FSM's
+	// incarnation-count calculation. Deleting a staged key cancels its save.
+	for name, writes := range metadataWrites {
+		ls := next.ledgers[name]
+		compiled := ls.compiled()
+		for key := range writes {
+			matched := ls.match(key.Address, compiled)
+			if matched == nil || matched.Persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+				continue
+			}
+			live := false
+			for cell, volume := range ls.volumes.From(VolumeKey{Address: key.Address}) {
+				if cell.Address != key.Address {
+					break
+				}
+				if volume.Input.Cmp(&volume.Output) != 0 {
+					live = true
 
+					break
+				}
+			}
+			if !live {
+				return ApplyResult{Reason: domain.ErrReasonEphemeralAccountUnfunded, State: g, Orders: orders}
+			}
+		}
+	}
+	for name, cells := range touched {
+		ls := next.ledgers[name]
+		base := g.Ledger(name)
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
 		purged := ls.purgeZeroBalance(cells)
 		ls.closeEphemeralAccounts(accountTouches[name])
 
 		ann := ls.classifyVolumes(&base, cells, purged)
-		for _, ot := range orderTouches {
-			if ot.ledger == name {
-				ls.annotateLog(ot.logIdx, ot.cells, ann)
+		for _, touch := range orderTouches {
+			if touch.ledger == name {
+				ls.annotateLog(touch.logIdx, touch.cells, ann)
 			}
 		}
 
@@ -1790,9 +1838,9 @@ func (s *LedgerState) applyPostings(postings []*commonpb.Posting, force bool, to
 
 // applyPostingsInto is applyPostings accumulating into an existing pcv map.
 func (s *LedgerState) applyPostingsInto(pcv map[VolumeKey]VolumePair, postings []*commonpb.Posting, force bool, touched map[VolumeKey]bool) (map[VolumeKey]VolumePair, string) {
-	bump := func(key VolumeKey, addIn, addOut *uint256.Int) {
+	bump := func(key VolumeKey, inputAdded, addOut *uint256.Int) {
 		cur := s.vol(key)
-		cur.Input.Add(&cur.Input, addIn)
+		cur.Input.Add(&cur.Input, inputAdded)
 		cur.Output.Add(&cur.Output, addOut)
 		s.volumes = s.volumes.Set(key, cur)
 		touched[key] = true
@@ -2204,7 +2252,7 @@ func (s *LedgerState) applyDropIndex(req *servicepb.DropIndexRequest) OrderResul
 	return OrderResult{OK: true}
 }
 
-// applySetMetadataFieldType declares (or re-declares) a metadata field's type.
+// applySetMetadataFieldType declares (or redeclares) a metadata field's type.
 //
 // Stored values are immutable: declaring a type only records the declared type
 // and never rewrites stored values. The declared type is applied at read time, so

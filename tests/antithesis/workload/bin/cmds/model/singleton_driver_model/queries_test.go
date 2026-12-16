@@ -959,6 +959,7 @@ func TestMatchTxAddress_PurgedCellKeepsHistory(t *testing.T) {
 			setup := []*servicepb.Request{oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL)}
 			switch residency {
 			case "metadata":
+				setup = append(setup, oracletest.TxReqL("L", "world", "e:1", "USD", 5))
 				setup = append(setup, oracletest.AddAccountMetaReq("e:1", "resident", &commonpb.MetadataValue{Type: &commonpb.MetadataValue_BoolValue{BoolValue: true}}))
 			case "asset":
 				setup = append(setup, oracletest.TxReqL("L", "world", "e:1", "EUR", 7))
@@ -967,10 +968,16 @@ func TestMatchTxAddress_PurgedCellKeepsHistory(t *testing.T) {
 			}
 			gs := buildGlobal(t, setup...)
 			firstNew := gs.Ledger("L").Txs().Len()
-			res := gs.Apply(oracle.Bulk{Requests: []*servicepb.Request{
+			requests := []*servicepb.Request{
 				oracletest.TxReqL("L", "world", "e:1", "USD", 5),
 				oracletest.TxReqL("L", "e:1", "world", "USD", 5),
-			}})
+			}
+			if residency == "metadata" {
+				// Metadata was saved while open. Drain the setup balance too
+				// so the original pair remains searchable after full closure.
+				requests = append(requests, oracletest.TxReqL("L", "e:1", "world", "USD", 5))
+			}
+			res := gs.Apply(oracle.Bulk{Requests: requests})
 			require.True(t, res.OK)
 			ls := res.State.Ledger("L")
 			require.Equal(t, residency != "metadata", ls.HasAccount("e:1"), "metadata alone cannot keep an ephemeral lifetime alive")

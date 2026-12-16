@@ -1735,12 +1735,15 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 			raftIndex, proposal.GetId(), scopeErr)
 	}
 
-	transientErr := buffer.ValidateTransientVolumes(validateScope)
-	if transientErr == nil {
-		transientErr = buffer.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
+	validationErr := buffer.ValidateTransientVolumes(validateScope)
+	if validationErr == nil {
+		validationErr = buffer.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
+	}
+	if validationErr == nil {
+		validationErr = buffer.validateEphemeralMetadata(validateScope)
 	}
 
-	if err := transientErr; err != nil {
+	if err := validationErr; err != nil {
 		if _, uncommitted := errors.AsType[domain.UncommittedFailure](err); uncommitted {
 			fsm.State.LastAppliedTimestamp = previousTimestamp
 			result.Error = &domain.BusinessError{Err: err}
@@ -1749,20 +1752,20 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		}
 		audited, ok := errors.AsType[domain.SerializableError](err)
 		if !ok {
-			assert.Unreachable("non-auditable transient validation failure reached the audit path", map[string]any{
+			assert.Unreachable("non-auditable proposal validation failure reached the audit path", map[string]any{
 				"raftIndex":  raftIndex,
 				"proposalID": proposal.GetId(),
 				"reason":     err.Reason(),
 			})
 
-			return nil, fmt.Errorf("invariant: transient validation failure %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
+			return nil, fmt.Errorf("invariant: proposal validation failure %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
 				err.Reason(), raftIndex, proposal.GetId(), err)
 		}
 
-		transientFailureEntry := auditpb.AuditEntryFromVTPool()
-		transientFailureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
-		appendErr := writeAuditEntry(transientFailureEntry, nil, "transient validation failure")
-		transientFailureEntry.ReturnToVTPool()
+		validationFailureEntry := auditpb.AuditEntryFromVTPool()
+		validationFailureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
+		appendErr := writeAuditEntry(validationFailureEntry, nil, "proposal validation failure")
+		validationFailureEntry.ReturnToVTPool()
 		if appendErr != nil {
 			return nil, appendErr
 		}

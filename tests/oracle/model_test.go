@@ -1165,6 +1165,11 @@ func TestGlobalState_Apply_HistoricalAddressExclusions(t *testing.T) {
 			}
 			setupReqs := []*servicepb.Request{oracletest.AddTypeReqP("a", tc.persistence)}
 			if tc.metadata {
+				if tc.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !tc.preexisting {
+					// Metadata needs an open account; the subsequent wash still
+					// adds and removes its own funds before the terminal drain.
+					setupReqs = append(setupReqs, oracletest.TxReq("world", "a:1", "USD", 5))
+				}
 				setupReqs = append(setupReqs, oracletest.AddAccountMetaReq("a:1", "resident", &commonpb.MetadataValue{Type: &commonpb.MetadataValue_BoolValue{BoolValue: true}}))
 			}
 			setup := gs.Apply(bulkOf(setupReqs...))
@@ -1175,6 +1180,9 @@ func TestGlobalState_Apply_HistoricalAddressExclusions(t *testing.T) {
 				reqs = append(reqs, oracletest.TxReq("world", "a:1", "USD", 5))
 			}
 			reqs = append(reqs, oracletest.TxReq("a:1", "world", "USD", 5))
+			if tc.metadata && tc.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !tc.preexisting {
+				reqs = append(reqs, oracletest.TxReq("a:1", "world", "USD", 5))
+			}
 			res := setup.State.Apply(bulkOf(reqs...))
 			require.True(t, res.OK)
 			ls := res.State.Ledger("L")

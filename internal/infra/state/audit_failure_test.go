@@ -395,6 +395,12 @@ func auditFailureCases() []auditFailureCase {
 			wantContext: map[string]string{"account": "user:dave", "asset": "USD/2", "color": "RESERVED", "side": "input", "amount": "9", "current": "8"},
 		},
 		{
+			name:        "EphemeralAccountUnfunded",
+			err:         &domain.ErrEphemeralAccountUnfunded{Ledger: "ledger", Account: "holds:a"},
+			wantReason:  domain.ErrReasonEphemeralAccountUnfunded,
+			wantContext: map[string]string{"ledger": "ledger", "account": "holds:a"},
+		},
+		{
 			name:        "BalanceNotFound",
 			err:         &domain.ErrBalanceNotFound{Account: "user:erin", Asset: "USD/2"},
 			wantReason:  domain.ErrReasonBalanceNotFound,

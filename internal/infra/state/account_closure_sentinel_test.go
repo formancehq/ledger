@@ -31,7 +31,7 @@ func TestAccountClosureSentinelLifecycle(t *testing.T) {
 				}
 			}
 			apply(makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))),
-				makeEntry(t, 2, makeProposal(2, createTransactionOrder(ledger, true, newPosting("world", address, "USD", 10), newPosting("world", "clearing:two", "USD", 10)))))
+				makeEntry(t, 2, makeProposal(2, createTransactionOrder(ledger, true, newPosting("world", address, "USD", 10), newPosting("world", "clearing:two", "USD", 10)), ephemeralMetadataOrder(ledger, address), ephemeralMetadataOrder(ledger, "clearing:two"))))
 			addType := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger: ledger, Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
 					Data: &raftcmdpb.LedgerApplyOrder_AddAccountType{AddAccountType: &raftcmdpb.AddAccountTypeOrder{
@@ -41,13 +41,13 @@ func TestAccountClosureSentinelLifecycle(t *testing.T) {
 			}}}
 			metadata := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger: ledger, Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-					Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{AddMetadata: &raftcmdpb.SaveMetadataOrder{
-						Target:   &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: address}}},
-						Metadata: map[string]*commonpb.MetadataValue{"owner": commonpb.NewStringValue("alice")},
+					Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{
+						Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: address}}},
+						Key:    "owner",
 					}},
 				}},
 			}}}
-			// A NORMAL drain survives until the later metadata-only proposal
+			// A NORMAL drain survives until the later metadata deletion proposal
 			// classifies and closes the account. All entries share one commit.
 			entries := []*raftpb.Entry{
 				makeEntry(t, 3, makeProposal(3, createTransactionOrder(ledger, true, newPosting(address, "world", "USD", 10), newPosting("clearing:two", "world", "USD", 10)))),
@@ -55,7 +55,7 @@ func TestAccountClosureSentinelLifecycle(t *testing.T) {
 				makeEntry(t, 5, makeProposal(5, metadata)),
 			}
 			otherMetadata := metadata.CloneVT()
-			otherMetadata.GetLedgerScoped().GetApply().GetAddMetadata().GetTarget().GetAccount().Addr = "clearing:two"
+			otherMetadata.GetLedgerScoped().GetApply().GetDeleteMetadata().GetTarget().GetAccount().Addr = "clearing:two"
 			entries = append(entries, makeEntry(t, 6, makeProposal(6, otherMetadata)))
 			if refund {
 				entries = append(entries, makeEntry(t, 7, makeProposal(7, createTransactionOrder(ledger, true, newPosting("world", address, "USD", 7)))))
