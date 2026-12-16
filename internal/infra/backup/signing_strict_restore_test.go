@@ -54,7 +54,7 @@ func TestBackup_StrictSigningRegistrationSurvivesRecoveryAndSecondCheckpoint(t *
 	}
 	proposal := func(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
 		return &raftcmdpb.Proposal{
-			Id: id, Orders: orders, Date: &commonpb.Timestamp{Data: 1700000000 + id},
+			Id: id, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}, Date: &commonpb.Timestamp{Data: 1700000000 + id},
 			ExecutionPlan:        &raftcmdpb.ExecutionPlan{},
 			CallerSnapshot:       commands.SystemCallerSnapshot(commands.ComponentClusterConfig),
 			RequiredCapabilities: []uint32{uint32(capabilities.StrictSigningKeyCreate)},

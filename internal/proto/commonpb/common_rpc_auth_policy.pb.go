@@ -56,8 +56,6 @@ func RPCAuthPolicyForMethod(fullMethod string) (*MethodAuthPolicy, error) {
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}}, nil
 	case "/cluster.ClusterService/ListBackupHistory":
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}}, nil
-	case "/cluster.ClusterService/IncrementalBackup":
-		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}}, nil
 	case "/cluster.ClusterService/ListQueryCheckpoints":
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}}, nil
 	case "/cluster.ClusterService/GetQueryCheckpointInfo":
@@ -162,7 +160,6 @@ func AllRPCAuthPolicies() map[string]*MethodAuthPolicy {
 		"/cluster.ClusterService/StartBackup":                &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
 		"/cluster.ClusterService/GetBackupStatus":            &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
 		"/cluster.ClusterService/ListBackupHistory":          &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
-		"/cluster.ClusterService/IncrementalBackup":          &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
 		"/cluster.ClusterService/ListQueryCheckpoints":       &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
 		"/cluster.ClusterService/GetQueryCheckpointInfo":     &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
 		"/cluster.ClusterService/GetQueryCheckpointSchedule": &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},

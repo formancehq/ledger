@@ -155,6 +155,9 @@ send [USD/2 100] (source = $src destination = @merchant)`
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
 		require.NotEmpty(t, order.GetTechnical().GetInputCheckpoints())
 		require.True(t, needs.Has(dal.SubAttrVolume, domain.NewVolumeKey(testLedgerName, account, "USD/2", "").Bytes()))
+		config := domain.AccountKey{LedgerName: testLedgerName, Account: "config"}.Bytes()
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, config), "read-only meta() must cover its account incarnation")
+		require.True(t, perOrder[0].Has(dal.SubAttrAccountIncarnation, config), "the metadata reader's order must cover its account incarnation")
 
 		return order
 	}
@@ -477,7 +480,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 	require.True(t, needs.Has(dal.SubAttrNumscriptContent,
 		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes()))
 	require.False(t, needs.Has(dal.SubAttrVolume, destKey.Bytes()), "an unresolved script has no dependencies to plan")
-	require.Nil(t, bare[0].GetTechnical().GetInputsResolutionHash())
+	require.Empty(t, bare[0].GetTechnical().GetInputCheckpoints())
 	require.Equal(t, []plan.AbsentKey{absentKey(dal.SubAttrNumscriptContent,
 		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes())}, perOrder[0].Absent)
 	require.Equal(t, "1.0.0", createTxOf(bare[0]).GetNumscriptReference().GetVersion())
@@ -563,7 +566,7 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 				require.Equal(t, []plan.AbsentKey{want}, perOrder[0].Absent)
 				require.Empty(t, needs.Absent, "absences are bound to the order, not the aggregate")
 				require.False(t, batch[0].GetTechnical().GetPreloadUnavailable())
-				require.Nil(t, batch[0].GetTechnical().GetInputsResolutionHash())
+				require.Empty(t, batch[0].GetTechnical().GetInputCheckpoints())
 			})
 		}
 	}

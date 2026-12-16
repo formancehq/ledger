@@ -1,25 +1,16 @@
-// Package proposals reads current payloads and historical Raft entries without
-// mutating their accepted intent. New producers only populate Proposal.payload.
+// Package proposals reads the current proposal payload without mutating its
+// accepted intent.
 package proposals
 
 import "github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 
-// BatchOrders returns execution orders. The legacy fields are read only when
-// the entry predates the payload envelope; a native policy has no orders.
+// BatchOrders returns execution orders from the current payload envelope.
 func BatchOrders(p *raftcmdpb.Proposal) []*raftcmdpb.Order {
-	if p.GetPayload() != nil {
-		return p.GetBatch().GetOrders()
-	}
-
-	return p.GetOrders()
+	return p.GetBatch().GetOrders()
 }
 
 func TechnicalUpdates(p *raftcmdpb.Proposal) []*raftcmdpb.TechnicalUpdate {
-	if p.GetPayload() != nil {
-		return p.GetBatch().GetTechnicalUpdates()
-	}
-
-	return p.GetTechnicalUpdates()
+	return p.GetBatch().GetTechnicalUpdates()
 }
 
 // IntentCount counts operations, including an unaudited native policy control.

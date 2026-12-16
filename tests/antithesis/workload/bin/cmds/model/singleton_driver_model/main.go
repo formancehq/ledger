@@ -381,29 +381,7 @@ func dispatchBulk(src *generation.Source, ctx context.Context, client servicepb.
 
 	req := applyRequest(bulk)
 
-	var (
-		resp *servicepb.ApplyResponse
-		err  error
-	)
-
-	// Retry until the answer is definitive. A maintenance rejection is not one
-	// (see internal.retryableRPCError): breaking there would record a committed
-	// bulk as one that never happened.
-	for {
-		resp, err = client.Apply(ctx, req)
-		if err == nil || ctx.Err() != nil {
-			break
-		}
-
-		if !internal.IsTransient(err) && !internal.IsCanceled(err) {
-			break
-		}
-
-		select {
-		case <-ctx.Done():
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
+	resp, err := applyModelRequest(ctx, client, req)
 
 	dumpBatch(ticket, req, resp, err)
 	if probeDone != nil {

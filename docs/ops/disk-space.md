@@ -63,14 +63,9 @@ from different collection cycles while filesystem capacity changes.
 
 The `Admission` layer is the entry point for all write operations (create ledger, create transaction, metadata updates, etc.). It checks the health state before processing any request:
 
-```go
-func (a *Admission) Admit(ctx context.Context, requests ...*servicepb.Request) ([]*commonpb.Log, error) {
-    if !a.healthChecker.IsHealthy() {
-        return nil, health.ErrUnhealthy
-    }
-    // ... process requests
-}
-```
+The shared admission path consults the health verdict before preparing and
+proposing a write. The public `Admit` method accepts a single `ApplyRequest`;
+internal control proposals have separate entry points into that shared path.
 
 When the cluster is unhealthy, all write operations are rejected with a `health.ErrUnhealthy` error. Read operations (get ledger, get account, get transaction) are **not** affected.
 
@@ -105,7 +100,7 @@ A threshold of `0.8` means the volume is considered full when 80% of its total c
 ### CLI Example
 
 ```bash
-ledger run \
+ledger-server run \
   --node-id 1 \
   --cluster-id prod-ledger \
   --bootstrap \
@@ -114,15 +109,20 @@ ledger run \
   --health-data-threshold 0.8
 ```
 
-### Helm Chart
+### Kubernetes operator
+
+Set health thresholds in the Cluster resource, not the operator Helm values:
 
 ```yaml
-config:
+spec:
   health:
-    interval: "30s"       # Health check interval
-    walThreshold: 0.8     # WAL volume threshold (80%)
-    dataThreshold: 0.8    # Data volume threshold (80%)
+    interval: "30s"
+    walThreshold: "0.8"
+    dataThreshold: "0.8"
 ```
+
+Threshold fields are strings in the Cluster API. See
+[deployment](deployment.md#disk-space-limiting) for the complete resource.
 
 ## Behavior
 

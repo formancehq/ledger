@@ -32,9 +32,11 @@ func TestEN3393ReproduceIdenticalCommittedEntries(t *testing.T) {
 			machine, store, _ := newTestMachineWithThreshold(t, tc.initial)
 			installTestClusterPolicy(machine)
 			for i, threshold := range []uint64{1000, 5000} {
+				policy := idempotencyTestPolicy(uint64(i+2), 1000)
+				policy.SetTechnicalConfig(&commonpb.ClusterConfig{RotationThreshold: threshold})
 				proposal := commands.NewCommand()
-				proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-				proposal.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: threshold}}}}
+				proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
+				proposal.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: policy}}
 				prepared, err := machine.PrepareEntries(context.Background(), store, makeEntry(t, uint64(i+1), proposal))
 				require.NoError(t, err)
 				require.NoError(t, machine.CommitPreparedBatch(context.Background(), prepared))
@@ -64,9 +66,11 @@ func TestEN3393CheckpointRestoresDonorEpochBeforeNextEntry(t *testing.T) {
 	t.Parallel()
 	leader, leaderStore, _ := newTestMachineWithThreshold(t, 1000)
 	for i, threshold := range []uint64{1000, 5000} {
+		policy := idempotencyTestPolicy(uint64(i+2), 1000)
+		policy.SetTechnicalConfig(&commonpb.ClusterConfig{RotationThreshold: threshold})
 		proposal := commands.NewCommand()
-		proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-		proposal.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: threshold}}}}
+		proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
+		proposal.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: policy}}
 		prepared, err := leader.PrepareEntries(t.Context(), leaderStore, makeEntry(t, uint64(i+1), proposal))
 		require.NoError(t, err)
 		require.NoError(t, leader.CommitPreparedBatch(t.Context(), prepared))

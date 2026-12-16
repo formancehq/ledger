@@ -43,8 +43,7 @@ vertically and optimize the workload before considering more voters.
 
 The in-repository operator targets development and testing; the supported
 production installation is the Formance Stack Operator. When using the
-in-repository operator, use its current `Cluster` resource, not the legacy
-`Ledger` cluster examples that remain elsewhere in the documentation. It
+in-repository operator, use its `Cluster` resource. It
 always sets the StatefulSet PVC retention policy, which requires the
 [`StatefulSetAutoDeletePVC` feature](https://kubernetes.io/blog/2023/05/04/kubernetes-1-27-statefulset-pvc-auto-deletion-beta/)
 (enabled by default since Kubernetes 1.27,
@@ -237,7 +236,7 @@ compression to L4-L5, and spends more CPU on L6, where most long-lived data
 normally resides. Keep this default until measurements identify CPU, storage
 capacity, or storage bandwidth as the limiting resource.
 
-| Profile | Behavior with the currently pinned Pebble 2.1.4 | Workload fit | Main cost |
+| Profile | Behavior with the Pebble fork pinned in `go.mod` | Workload fit | Main cost |
 |---------|-------------------------------------------------|--------------|-----------|
 | `none` | Stores blocks without block compression | Only after profiling proves that even the compression attempt is material and the data is already incompressible | Maximum disk footprint, read I/O, backup size, and compaction I/O |
 | `snappy` | Attempts Snappy for data, values, indexes, filters, and metadata, retaining blocks uncompressed when reduction is insufficient | Predictable low-CPU compatibility profile | Usually a lower compression ratio than adaptive profiles |

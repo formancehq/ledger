@@ -2,14 +2,13 @@
 
 ## Overview
 
-Prepared queries are **named, parameterizable query templates** registered cluster-wide per ledger. A client creates a prepared query once, optionally with a filter expression, then references it by name at execution time. A query without a filter matches every entity in its target. The server compiles non-nil filters against the current ledger schema, runs the query against the read store, and streams the result back.
+Prepared queries are **named, parameterizable query templates** registered cluster-wide per ledger. A client creates a prepared query once, optionally with a filter expression, then references it by name at execution time. A query without a filter matches every entity in its target. At execution the server compiles non-nil filters against the locally servable index bindings and returns a page or aggregate in one response. Main-store-only query shapes do not consult the read index.
 
-The motivation is twofold:
-
-1. **Pre-validation**: the filter expression is parsed and checked at creation time, against the ledger's declared metadata schema. Invalid queries are rejected before any client ever tries to execute them.
-2. **Stable accelerators**: a named query is a fixed shape, which lets the indexer build and maintain accelerators (e.g. the bloom filter integration landed by EN-1321) that wouldn't be possible for ad-hoc queries.
-
-The fuller design rationale lives in [`drafts/prepared-queries.md`](../../../../drafts/prepared-queries.md). This page documents the current implementation.
+Creation validates the name, executable target, filter structure, and
+per-target conditions before persisting the definition. It does not compile
+against metadata declarations or verify local index readiness. Those checks
+happen at execution, so a successfully registered query can still fail when
+its schema, parameters, or required index is unsuitable.
 
 ## Lifecycle
 
@@ -31,17 +30,17 @@ Apply backend.
 
 Source: `internal/domain/processing/processor_prepared_query.go`.
 
-Storage is per-ledger under the attributes zone, keyed by `PreparedQueryKey{LedgerName, Name}` (`internal/domain/keys.go:384`). The canonical key layout is the standard 64-byte padded ledger name followed by the query name string.
+Storage is per-ledger under the attributes zone, keyed by `PreparedQueryKey{LedgerName, Name}` (`internal/domain/keys.go`). The canonical key layout is the standard 64-byte padded ledger name followed by the query name string.
 
-There is no explicit version field. An update can replace the target and filter
-atomically. Its audit log records the previous and new filter and, for an
-explicit-target update, both targets. Older orders without a target retain the
-stored target and their historical audit encoding. Clients see only the current
-definition via `ListPreparedQueries`; the audit chain is the historical source.
+There is no explicit version field. An update sets the target and filter
+atomically. Its audit log records the previous and new target and filter.
+Clients see the current definition via `ListPreparedQueries`. The audit chain
+records its history.
 
 ## Filter expressions
 
-Prepared queries carry a `QueryFilter` proto built from a textual filter language. The parser lives in `internal/pkg/filterexpr/parser.go`:
+Prepared queries carry a `QueryFilter` proto. Clients can construct it directly
+or parse the textual or structured JSON forms described in [query-filter.md](query-filter.md). The parser lives in `internal/pkg/filterexpr/parser.go`:
 
 ```
 Filter   := OrExpr
@@ -51,23 +50,26 @@ UnaryExpr:= 'not' UnaryExpr | Primary
 Primary  := '(' Filter ')' | Condition
 Condition: metadata[key] == value
          | metadata[key] in (v1, v2, ...)
-         | metadata[key] between (lo, hi)
-         | address == "foo:*"
+         | metadata[key] between lo and hi
+         | address ^= "foo:"
          | source == ...
          | destination == ...
-         | exists metadata[key]
-         | exists transaction <reference>
+         | metadata[key] exists
+         | reference == "transaction-reference"
 ```
 
-The structural operators `and`, `or`, `not`, `in`, and `between` cannot be bare values. Field/noun words (`metadata`, `address`, `source`, `destination`, `ledger`, `exists`) and boolean literals (`true`, `false`) can be bare values in the positions the grammar permits. Every keyword can be a parameter name after `$`. A bare identifier is plain-alphanumeric (`[a-zA-Z_][a-zA-Z0-9_]*`); any key or value containing a special character (`-`, `:`, `.`, `/`, spaces, …) must be quoted (e.g. `metadata["x-request-id"] == "user:42"`). The one structured exception is the asset reference in `has asset BASE/PRECISION` (e.g. `USD/2`), whose `/` is part of the grammar. Nesting depth is capped at 200 tokens to keep parsing bounded.
+The structural operators `and`, `or`, `not`, `in`, and `between` cannot be bare values. Field/noun words (`metadata`, `address`, `source`, `destination`, `ledger`, `exists`) and boolean literals (`true`, `false`) can be bare values in the positions the grammar permits. Every keyword can be a parameter name after `$`. A bare identifier is plain-alphanumeric (`[a-zA-Z_][a-zA-Z0-9_]*`); any key or value containing a special character (`-`, `:`, `.`, `/`, spaces, …) must be quoted (e.g. `metadata["x-request-id"] == "user:42"`). The one structured exception is the asset reference in `has asset BASE/PRECISION` (e.g. `USD/2`), whose `/` is part of the grammar. The parser rejects input when the count of `(` plus occurrences of `not`
+exceeds `MaxParseDepth` (200); this conservative textual guard is separate
+from the filter-tree depth limit of 100.
 
-The parser produces a `*commonpb.QueryFilter` — a typed proto that the FSM stores verbatim. The compiler (`internal/query/compile.go:90`) turns that proto into an iterator tree at execution time, gated through `requireIndexReady` so an index in mid-rewrite returns `ErrIndexBuilding` rather than producing partial results.
+The parser produces a `*commonpb.QueryFilter` — a typed proto that the FSM stores verbatim. The compiler (`internal/query/compile.go`) turns that proto into an iterator tree at execution time, gated through `requireIndexReady` so an index in mid-rewrite returns `ErrIndexBuilding` rather than producing partial results.
 
 ## Validation
 
 Two layers, following the project-wide pattern (see [admission / validation.md](../admission/validation.md)):
 
-**Admission (structural)** — `ValidatePreparedQueryName` (`internal/domain/validation.go:131`): non-empty, printable ASCII, ≤ 256 bytes. The filter is also parsed at admission, so a syntactic error is rejected immediately. Both checks happen before the order ever reaches Raft.
+**Admission (structural)** — `ValidatePreparedQueryName` (`internal/domain/validation.go`): non-empty, printable ASCII, ≤ 256 bytes. HTTP and CLI parse textual input before submission; admission validates the
+protobuf filter structure and target. Both checks happen before the order ever reaches Raft.
 
 **FSM (behavioural)** — `processCreatePreparedQuery` (`processor_prepared_query.go:28-59`):
 
@@ -151,7 +153,7 @@ These accelerators are correctness-neutral: turning them off (e.g. by a saturate
 
 **Per-ledger uniqueness.** Two ledgers can each have a prepared query named `top-customers`; the key is `(LedgerName, Name)`. There is no global namespace.
 
-**No cross-ledger queries.** A prepared query targets one ledger by construction. Cross-ledger reads are a separate read-path concern handled at the controller level (see [`project_cross_ledger_queries`](../../../../../AGENTS.md)).
+**No cross-ledger queries.** A prepared query targets one ledger by construction. This API has no cross-ledger execution mode.
 
 **`ListPreparedQueries` is unpaged.** It takes only the ledger and returns every prepared query of that ledger in one response; it carries no cursor. Listing is a single-ledger scan.
 
@@ -179,7 +181,7 @@ The canonical shape (each node has **exactly one** top-level `$`-operator key):
     is an `$and` of a lower + an upper bound on the same field (the decoder folds it
     back into one range condition).
   - `{"$exists": {"metadata": "<key>"}}` — metadata key present.
-  - `{"$exists": {"asset": "<assetRef>"}}` — account has held the asset (`BASE` or
+  - `{"$exists": {"asset": "<assetRef>"}}` — account holds a volume cell of the asset at the read pin (`BASE` or
     `BASE/PRECISION`, e.g. `USD/2`); this is how `AccountHasAssetCondition` is expressed.
 
 Fields: `metadata[<key>]`, `address`/`source`/`destination`, `reference`,
@@ -252,9 +254,8 @@ compile layer is the backstop (it rejects those conditions on non-LOGS targets a
 execute time). Update clients send the intended target with the replacement
 filter, so public `id` is decoded before the order enters Raft. The FSM
 validates the filter against the target carried by the order and atomically
-stores both. Historical targetless orders retain the stored target and validate
-against it during replay. Admission rejects new targetless requests and never
-reads the stored target.
+stores both. Admission rejects targetless requests without reading the stored
+target.
 
 ## Recent changes
 
@@ -270,4 +271,5 @@ reads the stored target.
 
 - **History**: there is no public read API for prior versions of a prepared query. The audit chain has them, but client tooling does not surface them.
 - **Cross-ledger aggregation**: see the design notes referenced above.
-- **Plan stability across schema changes**: today a `SetMetadataFieldType` on a key used by a prepared query is permitted and the next execution will compile against the new schema. There is no "validate against pre-existing queries" check on schema changes.
+- **Plan stability across schema changes**: today a `SetMetadataFieldType` on a key used by a prepared query is permitted and execution uses the locally servable index version and its bound type, which
+can remain the previous type until the rewrite is ready. There is no "validate against pre-existing queries" check on schema changes.

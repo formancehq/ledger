@@ -117,11 +117,6 @@ func (x *DeleteLedgerRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func (x *DeleteLedgerResponse) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-	}{})
-}
-
 func (x *ListLedgersRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		Options any `json:"options,omitempty,omitzero"`

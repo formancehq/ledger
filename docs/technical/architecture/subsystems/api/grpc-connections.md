@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Ledger v3 uses gRPC for inter-node communication within the Raft cluster. This document describes the connection architecture and the measures implemented to ensure the fastest possible automatic reconnection during rolling deployments or network failures.
+The Ledger v3 uses gRPC for inter-node communication within the Raft cluster. This document describes the connection architecture and the measures implemented to support automatic reconnection during rolling deployments or network failures.
 
 ## Three gRPC Servers per Node
 
@@ -74,7 +74,7 @@ graph TB
             MedQ[Medium Queue]
             LowQ[Low Queue]
         end
-        Merger[Priority Merger]
+        Merger[Node priority selection]
     end
     
     Transport --> ConnPool
@@ -133,7 +133,7 @@ The transport layer wraps the Raft connection pool and manages Raft-specific mes
 
 ### Overview
 
-The transport layer implements a **3-level priority system** to ensure critical Raft messages (like heartbeats) are processed quickly, even under high load. This prevents election timeouts and maintains cluster stability.
+The transport layer implements a **3-level priority system** to ensure critical Raft messages (like heartbeats) are processed quickly, even under high load. This reduces contention between heartbeats, votes, and bulk replication; it does not guarantee that an election timeout cannot occur.
 
 ```mermaid
 graph TB
@@ -156,8 +156,8 @@ graph TB
         HighR[High Priority Recv Queue]
         MedR[Medium Priority Recv Queue]
         LowR[Low Priority Recv Queue]
-        Merge[Priority Merger]
-        Out[Recv Channel]
+        Merge[Node priority selection]
+        Out[Raft Step]
     end
     
     Send --> Classify
@@ -199,18 +199,16 @@ Messages are classified based on their Raft message type:
 
 Each peer connection maintains **3 separate gRPC bidirectional streams**, one for each priority level:
 
-```go
-// In handleConnection()
-highStream, _ := client.StreamMessages(highCtx)   // priority=high in metadata
-mediumStream, _ := client.StreamMessages(medCtx)  // priority=medium in metadata  
-lowStream, _ := client.StreamMessages(lowCtx)     // priority=low in metadata
-```
+`peerConnection.handleConnection` opens high, medium, and low streams in
+order. A creation failure aborts the attempt and closes already opened streams;
+the connection loop then retries. Each stream carries its priority name along
+with node/cluster identities and advertised endpoints.
 
 The priority is transmitted via gRPC metadata:
 
 ```go
 ctx := metadata.AppendToOutgoingContext(ctx, 
-    "nodeID", strconv.FormatUint(nodeID, 10),
+    "nodeID", strconv.FormatUint(nodeID, 16),
     "priority", "high",  // or "medium", "low"
 )
 ```
@@ -221,7 +219,7 @@ Using separate streams per priority prevents **head-of-line blocking**:
 
 - Without separation: A large `MsgApp` (data message) could block heartbeats
 - With separation: Heartbeats flow independently on their dedicated stream
-- Result: Leader liveness is preserved even under high replication load
+- Result: Replication data competes less directly with heartbeat delivery; scheduler, network and shared-connection limits still apply
 
 #### Message Batching
 
@@ -239,72 +237,23 @@ This reduces network overhead by combining multiple messages into a single gRPC 
 
 #### Sending Side (Per Peer)
 
-Each peer connection has 3 queues for outgoing message batches:
-
-```go
-type peerConnection struct {
-    highPriorityCh   Queue[[]raftpb.Message]  // Heartbeats
-    mediumPriorityCh Queue[[]raftpb.Message]  // Votes, responses
-    lowPriorityCh    Queue[[]raftpb.Message]  // Data messages
-}
-```
+`peerConnection` owns three `chan []*raftpb.Message` queues, one per priority.
+Queue limits and overflow reports are tracked independently. See
+`internal/infra/node/transport.go` for the queue and stop ownership.
 
 #### Receiving Side (Transport)
 
-The transport has 3 queues for incoming message batches, plus a merged output queue:
-
-```go
-type DefaultTransport struct {
-    // Incoming batches by priority
-    highPriorityRecvCh   Queue[[]raftpb.Message]
-    mediumPriorityRecvCh Queue[[]raftpb.Message]
-    lowPriorityRecvCh    Queue[[]raftpb.Message]
-    
-    // Merged output for Recv()
-    recvOut Queue[raftpb.Message]
-}
-```
+`DefaultTransport` exposes three receive channels through `RecvHighPriority`,
+`RecvMediumPriority`, and `RecvLowPriority`. There is no merged `recvOut`
+queue or `mergeRecvQueues` goroutine.
 
 ### Priority Merger
 
-The `mergeRecvQueues()` goroutine merges the 3 priority queues into a single output channel, respecting priority order:
-
-```go
-func (t *DefaultTransport) mergeRecvQueues() {
-    for {
-        // Try high priority first
-        select {
-        case msgs := <-t.highPriorityRecvCh.Recv():
-            sendBatch(msgs)
-        default:
-            // Then try high or medium
-            select {
-            case msgs := <-t.highPriorityRecvCh.Recv():
-                sendBatch(msgs)
-            case msgs := <-t.mediumPriorityRecvCh.Recv():
-                sendBatch(msgs)
-            default:
-                // Finally, try any priority (blocking)
-                select {
-                case msgs := <-t.highPriorityRecvCh.Recv():
-                    sendBatch(msgs)
-                case msgs := <-t.mediumPriorityRecvCh.Recv():
-                    sendBatch(msgs)
-                case msgs := <-t.lowPriorityRecvCh.Recv():
-                    sendBatch(msgs)
-                }
-            }
-        }
-    }
-}
-```
-
-**Algorithm**: 
-1. Non-blocking check for high priority messages
-2. If none, non-blocking check for high or medium
-3. If none, blocking wait for any priority
-
-This ensures high-priority messages are always processed first when available.
+The node's orchestrate loop in `internal/infra/node/node.go` consumes these
+channels directly. It first tries high priority, then high or medium, then
+waits on all priorities alongside the loop's other work. Each received batch
+is stepped into Raft. This favors queued high-priority messages but does not
+preempt a batch already being processed or guarantee scheduling latency.
 
 ### Server-Side Message Classification
 
@@ -334,7 +283,7 @@ t.pushToRecvQueue(2, lowPriorityMsgs)    // low
 
 | Benefit | Description |
 |---------|-------------|
-| **Cluster Stability** | Heartbeats are never delayed by large data transfers |
+| **Cluster Stability** | Dedicated streams reduce contention from large data transfers |
 | **Fast Elections** | Vote messages have priority over data replication |
 | **Improved Throughput** | Batching reduces per-message overhead |
 | **Head-of-Line Prevention** | Separate streams prevent blocking |
@@ -354,13 +303,15 @@ grpc.WithConnectParams(grpc.ConnectParams{
         Jitter:     0.2,                      // 20% jitter to avoid thundering herd
         MaxDelay:   time.Second,              // Never wait more than 1 second
     },
-    MinConnectTimeout: time.Second,
+    MinConnectTimeout: 0,
 })
 ```
 
-**Critical Design Decision**: `MaxDelay` is set to 1 second, which is **less than the Raft election timeout** (default: 1 second with 10 election ticks × 100ms). This ensures that:
-- Reconnection attempts happen frequently enough to restore connectivity before a new election
-- The cluster remains stable during brief network interruptions
+The current pool passes `MinConnectTimeout: 0` and defaults `MaxDelay` to one
+second. The default election setting is also one second (10 ticks × 100 ms),
+so the backoff maximum is not strictly below that base timeout. Backoff alone
+cannot guarantee reconnection before an election: failure detection, DNS,
+handshake and scheduling add time.
 
 ### DNS-Based Service Discovery
 
@@ -417,7 +368,7 @@ Benefits:
 - **Reduced latency**: No connection setup overhead per message
 - **Persistent connection**: Maintains open channels for immediate message delivery
 - **Bi-directional acknowledgment**: Each Raft message batch gets an explicit response
-- **Priority isolation**: Heartbeats never blocked by large data transfers
+- **Priority isolation**: Heartbeats have a dedicated stream
 - **Message batching**: Multiple messages combined in single gRPC call
 
 ### Connection State Machine
@@ -501,27 +452,11 @@ case. An inbound stream alone does not prove its reverse stream is stale.
 
 ### Message Draining During Disconnection
 
-While disconnected, the connection loop drains pending messages:
-
-```go
-drainLoop:
-for {
-    select {
-    case <-conn.closeCh:
-        close(ch)
-        return
-    case <-conn.sendCh.Recv():
-        // Message dropped, report peer unreachable
-        conn.unreachableCh.Push(conn.peerID)
-    case <-conn.reconnected:
-        // Server signaled reconnection, break immediately
-    case <-time.After(time.Until(waitingDelayBeforeReconnect)):
-        break drainLoop
-    }
-}
-```
-
-This prevents message queue buildup and allows the Raft layer to handle the unreachable peer appropriately (e.g., by sending a snapshot when the peer returns).
+After a failed connection attempt, the loop drains all three send queues and
+reports the peer unreachable. It waits up to one second unless stopped or
+an inbound reconnection hint arrives. Both timeout and hint paths restart the
+shared pool connection before retrying. Dropped messages are recovered by
+Raft's replication protocol; they are not retained indefinitely in this queue.
 
 ## Health Monitoring
 
@@ -557,8 +492,8 @@ This helps detect connection issues where messages are sent but responses are no
 
 | Parameter | Value | Reason |
 |-----------|-------|--------|
-| `MaxDelay` (backoff) | ≤ 1 second | Must be less than election timeout |
-| `MinConnectTimeout` | 1 second | Balance between fast failure detection and network delays |
+| `MaxDelay` (backoff) | 1 second by default | Limits reconnect backoff; does not bound total outage |
+| `MinConnectTimeout` | 0 in the pool configuration | Passed to gRPC; not a promised one-second dial deadline |
 | `BaseDelay` (backoff) | 100ms | Start with short delay for quick recovery |
 | `Jitter` | 0.2 (20%) | Prevent thundering herd on mass reconnection |
 

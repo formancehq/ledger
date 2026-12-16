@@ -20,8 +20,6 @@ cluster.GetNodeTimeRequest
 cluster.GetQueryCheckpointInfoRequest
 cluster.GetQueryCheckpointScheduleRequest
 cluster.GetQueryCheckpointScheduleResponse
-cluster.IncrementalBackupRequest
-cluster.IncrementalBackupResponse
 cluster.IndexProgress
 cluster.ListQueryCheckpointsRequest
 cluster.ListQueryCheckpointsResponse
@@ -571,7 +569,6 @@ raft.DropIndexOrder
 raft.EventsSinkUpdate
 raft.ExecutionPlan
 raft.IdempotencyEviction
-raft.IncrementalBackupOrder
 raft.LedgerApplyOrder
 raft.LedgerBoundaries
 raft.LedgerScopedOrder

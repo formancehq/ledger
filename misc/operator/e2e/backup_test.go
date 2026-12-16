@@ -15,16 +15,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestFullBackup_S3Objects verifies that the full backup chainsaw test
+// TestCheckpointBackup_S3Objects verifies that the checkpoint backup chainsaw test
 // actually created objects in MinIO. Run after chainsaw tests.
-func TestFullBackup_S3Objects(t *testing.T) {
-	bucket := "e2e-full-backup"
+func TestCheckpointBackup_S3Objects(t *testing.T) {
+	bucket := "e2e-checkpoint-backup"
 
 	out, err := s3Client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
 		Bucket: aws.String(bucket),
 	})
 	require.NoError(t, err, "listing objects in bucket %s", bucket)
-	assert.NotEmpty(t, out.Contents, "full backup should have created objects in S3 bucket %s", bucket)
+	assert.NotEmpty(t, out.Contents, "checkpoint backup should have created objects in S3 bucket %s", bucket)
 
 	for _, obj := range out.Contents {
 		t.Logf("  %s (%d bytes)", *obj.Key, *obj.Size)
@@ -34,7 +34,7 @@ func TestFullBackup_S3Objects(t *testing.T) {
 // TestRepeatedCheckpointBackup_S3Objects verifies the second checkpoint
 // left a restorable object inventory in MinIO.
 func TestRepeatedCheckpointBackup_S3Objects(t *testing.T) {
-	bucket := "e2e-incr-backup"
+	bucket := "e2e-repeated-backup"
 	bucketID := os.Getenv("BACKUP_BUCKET_ID")
 	require.NotEmpty(t, bucketID, "current cluster bucket ID is required")
 	firstSequence, err := strconv.ParseUint(os.Getenv("FIRST_CHECKPOINT_SEQUENCE"), 10, 64)
@@ -70,7 +70,7 @@ func TestRepeatedCheckpointBackup_S3Objects(t *testing.T) {
 		FormatVersion uint32 `json:"formatVersion"`
 	}
 	require.NoError(t, json.Unmarshal(manifestBytes, &manifest))
-	require.Equal(t, uint32(1), manifest.FormatVersion)
+	require.Equal(t, uint32(2), manifest.FormatVersion)
 	require.Equal(t, secondSequence, manifest.Checkpoint.LastLogSequence, "manifest must publish the second BackupRun checkpoint")
 	require.NotEmpty(t, manifest.Checkpoint.Files)
 	for name, file := range manifest.Checkpoint.Files {

@@ -17,7 +17,7 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 
 ## Related
 
-- [Read path](../read-path/) — the read counterpart that bypasses Raft via ReadIndex.
+- [Read path](../read-path/) — the read counterpart that uses a Raft ReadIndex barrier for consistent live reads.
 - [FSM](../fsm/) — the apply-side that admission proposes into.
 - [Checker & audit](../checker/) — the audit chain admission's commands are bound by.
 

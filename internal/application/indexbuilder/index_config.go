@@ -21,6 +21,8 @@ import (
 // without importing newer audit metadata from the main-store registry.
 type ledgerIndexConfig struct {
 	byCanonical map[string]*commonpb.Index
+	// initialBackfill identifies the ordered owner of reverse bookkeeping during an initial build.
+	initialBackfill bool
 }
 
 // newLedgerIndexConfig creates a new ledgerIndexConfig with the map initialized.
@@ -682,6 +684,15 @@ func (b *Builder) handleDroppedIndexLog(kb *dal.KeyBuilder, ledger string, log *
 	// building) — see PinnedVersionResolver.
 	if err := b.tombstoneVersionState(ledger, canonical); err != nil {
 		return err
+	}
+
+	if id.GetAccountBuiltin() == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET {
+		if err := b.deleteAccountAssetIndexes(ledger); err != nil {
+			return err
+		}
+		b.clearAccountAssetDedupAfterLedgerDelete()
+
+		return nil
 	}
 
 	if meta, ok := id.GetKind().(*commonpb.IndexID_Metadata); ok && meta.Metadata != nil {

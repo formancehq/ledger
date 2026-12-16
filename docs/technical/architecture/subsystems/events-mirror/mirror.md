@@ -437,9 +437,10 @@ compile: …` or `persisted asset mappings do not compile: …` as the sync erro
 and ingests nothing.
 
 **Fixing a stalled mirror.** Mirror source configuration is immutable, so
-mappings cannot be added to an existing mirror. Delete the mirror ledger and
-recreate it with the needed `asset_mappings` or `drop` rules; it re-ingests the
-source from the first log.
+mappings cannot be added to an existing mirror. Create a replacement mirror under a new ledger name with the needed
+`asset_mappings` or `drop` rules; it re-ingests the source from the first log.
+A deleted ledger name remains tombstoned and cannot be reused. Retire the old
+mirror once the replacement and cutover are verified.
 
 ## The Raft command
 
@@ -553,7 +554,7 @@ This applies to any mode; it is documented here because mirror ledgers are the p
 
 | Trigger | Worker behaviour |
 |---------|------------------|
-| Manual delete | Manager stops the worker on reconcile. The status / source-head rows remain in Pebble until the covering cleanup purge runs. |
+| Manual delete | Manager stops the worker on reconcile. The deletion apply range-deletes status/source-head rows along with ledger data. |
 | Source unreachable | `FetchLogs` returns an error → the worker writes the error into `MirrorStatus` via a small technical-update proposal, then retries with exponential backoff (`worker.go:253-275`). |
 | Translation error (e.g. malformed v2 log) | Same path — error persisted, batch is **not** advanced, retried until the operator intervenes or the source heals. |
 | Promotion | Manager stops the worker. The boundary's `last_mirror_v2_log_id` is preserved for audit. |

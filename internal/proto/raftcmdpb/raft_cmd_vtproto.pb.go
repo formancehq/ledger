@@ -73,11 +73,6 @@ func (m *OrderTechnical) CloneVT() *OrderTechnical {
 		copy(tmpBytes, rhs)
 		r.CoverageBits = tmpBytes
 	}
-	if rhs := m.InputsResolutionHash; rhs != nil {
-		tmpBytes := make([]byte, len(rhs))
-		copy(tmpBytes, rhs)
-		r.InputsResolutionHash = tmpBytes
-	}
 	if rhs := m.RevertTargetDigest; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -335,15 +330,6 @@ func (m *SystemScopedOrder_DeleteQueryCheckpointSchedule) CloneVT() isSystemScop
 	return r
 }
 
-func (m *SystemScopedOrder_SetClusterPolicy) CloneVT() isSystemScopedOrder_Payload {
-	if m == nil {
-		return (*SystemScopedOrder_SetClusterPolicy)(nil)
-	}
-	r := new(SystemScopedOrder_SetClusterPolicy)
-	r.SetClusterPolicy = m.SetClusterPolicy.CloneVT()
-	return r
-}
-
 func (m *CreatePreparedQueryOrder) CloneVT() *CreatePreparedQueryOrder {
 	if m == nil {
 		return (*CreatePreparedQueryOrder)(nil)
@@ -368,10 +354,7 @@ func (m *UpdatePreparedQueryOrder) CloneVT() *UpdatePreparedQueryOrder {
 	r := new(UpdatePreparedQueryOrder)
 	r.Name = m.Name
 	r.Filter = m.Filter.CloneVT()
-	if rhs := m.Target; rhs != nil {
-		tmpVal := *rhs
-		r.Target = &tmpVal
-	}
+	r.Target = m.Target
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -508,23 +491,6 @@ func (m *SetMaintenanceModeOrder) CloneVT() *SetMaintenanceModeOrder {
 }
 
 func (m *SetMaintenanceModeOrder) CloneMessageVT() proto.Message {
-	return m.CloneVT()
-}
-
-func (m *SetClusterPolicyOrder) CloneVT() *SetClusterPolicyOrder {
-	if m == nil {
-		return (*SetClusterPolicyOrder)(nil)
-	}
-	r := new(SetClusterPolicyOrder)
-	r.Policy = m.Policy.CloneVT()
-	if len(m.unknownFields) > 0 {
-		r.unknownFields = make([]byte, len(m.unknownFields))
-		copy(r.unknownFields, m.unknownFields)
-	}
-	return r
-}
-
-func (m *SetClusterPolicyOrder) CloneMessageVT() proto.Message {
 	return m.CloneVT()
 }
 
@@ -1427,7 +1393,6 @@ func (m *SetClusterPolicyProposal) CloneVT() *SetClusterPolicyProposal {
 	}
 	r := new(SetClusterPolicyProposal)
 	r.Policy = m.Policy.CloneVT()
-	r.ConfigurationOnly = m.ConfigurationOnly
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -1451,20 +1416,6 @@ func (m *Proposal) CloneVT() *Proposal {
 	r.CallerSnapshot = m.CallerSnapshot.CloneVT()
 	r.Idempotency = m.Idempotency.CloneVT()
 	r.Signature = m.Signature.CloneVT()
-	if rhs := m.Orders; rhs != nil {
-		tmpContainer := make([]*Order, len(rhs))
-		for k, v := range rhs {
-			tmpContainer[k] = v.CloneVT()
-		}
-		r.Orders = tmpContainer
-	}
-	if rhs := m.TechnicalUpdates; rhs != nil {
-		tmpContainer := make([]*TechnicalUpdate, len(rhs))
-		for k, v := range rhs {
-			tmpContainer[k] = v.CloneVT()
-		}
-		r.TechnicalUpdates = tmpContainer
-	}
 	if rhs := m.RequiredCapabilities; rhs != nil {
 		tmpContainer := make([]uint32, len(rhs))
 		copy(tmpContainer, rhs)
@@ -1559,15 +1510,6 @@ func (m *TechnicalUpdate_IdempotencyEviction) CloneVT() isTechnicalUpdate_Kind {
 	}
 	r := new(TechnicalUpdate_IdempotencyEviction)
 	r.IdempotencyEviction = m.IdempotencyEviction.CloneVT()
-	return r
-}
-
-func (m *TechnicalUpdate_ClusterConfig) CloneVT() isTechnicalUpdate_Kind {
-	if m == nil {
-		return (*TechnicalUpdate_ClusterConfig)(nil)
-	}
-	r := new(TechnicalUpdate_ClusterConfig)
-	r.ClusterConfig = m.ClusterConfig.CloneVT()
 	return r
 }
 
@@ -1764,13 +1706,11 @@ func (m *BackupJob) CloneVT() *BackupJob {
 	}
 	r := new(BackupJob)
 	r.JobId = m.JobId
-	r.Kind = m.Kind
 	r.Status = m.Status
 	r.Destination = m.Destination.CloneVT()
 	r.ExecutorNodeId = m.ExecutorNodeId
 	r.StartedAtAppliedIndex = m.StartedAtAppliedIndex
 	r.FilesUploaded = m.FilesUploaded
-	r.SegmentsUploaded = m.SegmentsUploaded
 	r.CompletedAtAppliedIndex = m.CompletedAtAppliedIndex
 	r.FailureMessage = m.FailureMessage
 	r.LastLogSequence = m.LastLogSequence
@@ -1976,7 +1916,6 @@ func (m *BackupOrderComplete) CloneVT() *BackupOrderComplete {
 	r.LastAuditSequence = m.LastAuditSequence
 	r.LastAppliedIndex = m.LastAppliedIndex
 	r.FilesUploaded = m.FilesUploaded
-	r.SegmentsUploaded = m.SegmentsUploaded
 	r.ManifestVersion = m.ManifestVersion
 	r.TotalFiles = m.TotalFiles
 	r.SstFiles = m.SstFiles
@@ -2284,6 +2223,7 @@ func (m *AttributeValue) CloneVT() *AttributeValue {
 		return (*AttributeValue)(nil)
 	}
 	r := AttributeValueFromVTPool()
+	r.BirthSequence = m.BirthSequence
 	if rhs := m.RawValue; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -2513,9 +2453,6 @@ func (this *OrderTechnical) EqualVT(that *OrderTechnical) bool {
 		return false
 	}
 	if string(this.CoverageBits) != string(that.CoverageBits) {
-		return false
-	}
-	if string(this.InputsResolutionHash) != string(that.InputsResolutionHash) {
 		return false
 	}
 	if this.PreloadUnavailable != that.PreloadUnavailable {
@@ -3130,31 +3067,6 @@ func (this *SystemScopedOrder_DeleteQueryCheckpointSchedule) EqualVT(thatIface i
 	return true
 }
 
-func (this *SystemScopedOrder_SetClusterPolicy) EqualVT(thatIface isSystemScopedOrder_Payload) bool {
-	that, ok := thatIface.(*SystemScopedOrder_SetClusterPolicy)
-	if !ok {
-		return false
-	}
-	if this == that {
-		return true
-	}
-	if this == nil && that != nil || this != nil && that == nil {
-		return false
-	}
-	if p, q := this.SetClusterPolicy, that.SetClusterPolicy; p != q {
-		if p == nil {
-			p = &SetClusterPolicyOrder{}
-		}
-		if q == nil {
-			q = &SetClusterPolicyOrder{}
-		}
-		if !p.EqualVT(q) {
-			return false
-		}
-	}
-	return true
-}
-
 func (this *CreatePreparedQueryOrder) EqualVT(that *CreatePreparedQueryOrder) bool {
 	if this == that {
 		return true
@@ -3186,7 +3098,7 @@ func (this *UpdatePreparedQueryOrder) EqualVT(that *UpdatePreparedQueryOrder) bo
 	if !this.Filter.EqualVT(that.Filter) {
 		return false
 	}
-	if p, q := this.Target, that.Target; (p == nil && q != nil) || (p != nil && (q == nil || *p != *q)) {
+	if this.Target != that.Target {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -3342,25 +3254,6 @@ func (this *SetMaintenanceModeOrder) EqualVT(that *SetMaintenanceModeOrder) bool
 
 func (this *SetMaintenanceModeOrder) EqualMessageVT(thatMsg proto.Message) bool {
 	that, ok := thatMsg.(*SetMaintenanceModeOrder)
-	if !ok {
-		return false
-	}
-	return this.EqualVT(that)
-}
-func (this *SetClusterPolicyOrder) EqualVT(that *SetClusterPolicyOrder) bool {
-	if this == that {
-		return true
-	} else if this == nil || that == nil {
-		return false
-	}
-	if !this.Policy.EqualVT(that.Policy) {
-		return false
-	}
-	return string(this.unknownFields) == string(that.unknownFields)
-}
-
-func (this *SetClusterPolicyOrder) EqualMessageVT(thatMsg proto.Message) bool {
-	that, ok := thatMsg.(*SetClusterPolicyOrder)
 	if !ok {
 		return false
 	}
@@ -4906,9 +4799,6 @@ func (this *SetClusterPolicyProposal) EqualVT(that *SetClusterPolicyProposal) bo
 	if !this.Policy.EqualVT(that.Policy) {
 		return false
 	}
-	if this.ConfigurationOnly != that.ConfigurationOnly {
-		return false
-	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -4938,23 +4828,6 @@ func (this *Proposal) EqualVT(that *Proposal) bool {
 	if this.Id != that.Id {
 		return false
 	}
-	if len(this.Orders) != len(that.Orders) {
-		return false
-	}
-	for i, vx := range this.Orders {
-		vy := that.Orders[i]
-		if p, q := vx, vy; p != q {
-			if p == nil {
-				p = &Order{}
-			}
-			if q == nil {
-				q = &Order{}
-			}
-			if !p.EqualVT(q) {
-				return false
-			}
-		}
-	}
 	if !this.Date.EqualVT(that.Date) {
 		return false
 	}
@@ -4972,23 +4845,6 @@ func (this *Proposal) EqualVT(that *Proposal) bool {
 	}
 	if !this.Signature.EqualVT(that.Signature) {
 		return false
-	}
-	if len(this.TechnicalUpdates) != len(that.TechnicalUpdates) {
-		return false
-	}
-	for i, vx := range this.TechnicalUpdates {
-		vy := that.TechnicalUpdates[i]
-		if p, q := vx, vy; p != q {
-			if p == nil {
-				p = &TechnicalUpdate{}
-			}
-			if q == nil {
-				q = &TechnicalUpdate{}
-			}
-			if !p.EqualVT(q) {
-				return false
-			}
-		}
 	}
 	if len(this.RequiredCapabilities) != len(that.RequiredCapabilities) {
 		return false
@@ -5182,31 +5038,6 @@ func (this *TechnicalUpdate_IdempotencyEviction) EqualVT(thatIface isTechnicalUp
 		}
 		if q == nil {
 			q = &IdempotencyEviction{}
-		}
-		if !p.EqualVT(q) {
-			return false
-		}
-	}
-	return true
-}
-
-func (this *TechnicalUpdate_ClusterConfig) EqualVT(thatIface isTechnicalUpdate_Kind) bool {
-	that, ok := thatIface.(*TechnicalUpdate_ClusterConfig)
-	if !ok {
-		return false
-	}
-	if this == that {
-		return true
-	}
-	if this == nil && that != nil || this != nil && that == nil {
-		return false
-	}
-	if p, q := this.ClusterConfig, that.ClusterConfig; p != q {
-		if p == nil {
-			p = &commonpb.ClusterConfig{}
-		}
-		if q == nil {
-			q = &commonpb.ClusterConfig{}
 		}
 		if !p.EqualVT(q) {
 			return false
@@ -5540,9 +5371,6 @@ func (this *BackupJob) EqualVT(that *BackupJob) bool {
 	if this.JobId != that.JobId {
 		return false
 	}
-	if this.Kind != that.Kind {
-		return false
-	}
 	if this.Status != that.Status {
 		return false
 	}
@@ -5559,9 +5387,6 @@ func (this *BackupJob) EqualVT(that *BackupJob) bool {
 		return false
 	}
 	if this.FilesUploaded != that.FilesUploaded {
-		return false
-	}
-	if this.SegmentsUploaded != that.SegmentsUploaded {
 		return false
 	}
 	if this.CompletedAtAppliedIndex != that.CompletedAtAppliedIndex {
@@ -5934,9 +5759,6 @@ func (this *BackupOrderComplete) EqualVT(that *BackupOrderComplete) bool {
 		return false
 	}
 	if this.FilesUploaded != that.FilesUploaded {
-		return false
-	}
-	if this.SegmentsUploaded != that.SegmentsUploaded {
 		return false
 	}
 	if this.ManifestVersion != that.ManifestVersion {
@@ -6396,6 +6218,9 @@ func (this *AttributeValue) EqualVT(that *AttributeValue) bool {
 	if string(this.RawValue) != string(that.RawValue) {
 		return false
 	}
+	if this.BirthSequence != that.BirthSequence {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -6681,7 +6506,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			dAtA[i] = 0
 		}
 		i--
-		dAtA[i] = 0x30
+		dAtA[i] = 0x28
 	}
 	if len(m.InputCheckpoints) > 0 {
 		for iNdEx := len(m.InputCheckpoints) - 1; iNdEx >= 0; iNdEx-- {
@@ -6689,7 +6514,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			copy(dAtA[i:], m.InputCheckpoints[iNdEx])
 			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.InputCheckpoints[iNdEx])))
 			i--
-			dAtA[i] = 0x2a
+			dAtA[i] = 0x22
 		}
 	}
 	if len(m.RevertTargetDigest) > 0 {
@@ -6697,7 +6522,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		copy(dAtA[i:], m.RevertTargetDigest)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.RevertTargetDigest)))
 		i--
-		dAtA[i] = 0x22
+		dAtA[i] = 0x1a
 	}
 	if m.PreloadUnavailable {
 		i--
@@ -6707,14 +6532,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			dAtA[i] = 0
 		}
 		i--
-		dAtA[i] = 0x18
-	}
-	if len(m.InputsResolutionHash) > 0 {
-		i -= len(m.InputsResolutionHash)
-		copy(dAtA[i:], m.InputsResolutionHash)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.InputsResolutionHash)))
-		i--
-		dAtA[i] = 0x12
+		dAtA[i] = 0x10
 	}
 	if len(m.CoverageBits) > 0 {
 		i -= len(m.CoverageBits)
@@ -7216,25 +7034,6 @@ func (m *SystemScopedOrder_DeleteQueryCheckpointSchedule) MarshalToSizedBufferVT
 	}
 	return len(dAtA) - i, nil
 }
-func (m *SystemScopedOrder_SetClusterPolicy) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *SystemScopedOrder_SetClusterPolicy) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	i := len(dAtA)
-	if m.SetClusterPolicy != nil {
-		size, err := m.SetClusterPolicy.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0x5a
-	}
-	return len(dAtA) - i, nil
-}
 func (m *CreatePreparedQueryOrder) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -7308,10 +7107,10 @@ func (m *UpdatePreparedQueryOrder) MarshalToSizedBufferVT(dAtA []byte) (int, err
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if m.Target != nil {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(*m.Target))
+	if m.Target != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Target))
 		i--
-		dAtA[i] = 0x20
+		dAtA[i] = 0x18
 	}
 	if m.Filter != nil {
 		size, err := m.Filter.MarshalToSizedBufferVT(dAtA[:i])
@@ -7654,49 +7453,6 @@ func (m *SetMaintenanceModeOrder) MarshalToSizedBufferVT(dAtA []byte) (int, erro
 		}
 		i--
 		dAtA[i] = 0x8
-	}
-	return len(dAtA) - i, nil
-}
-
-func (m *SetClusterPolicyOrder) MarshalVT() (dAtA []byte, err error) {
-	if m == nil {
-		return nil, nil
-	}
-	size := m.SizeVT()
-	dAtA = make([]byte, size)
-	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
-	if err != nil {
-		return nil, err
-	}
-	return dAtA[:n], nil
-}
-
-func (m *SetClusterPolicyOrder) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *SetClusterPolicyOrder) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	if m == nil {
-		return 0, nil
-	}
-	i := len(dAtA)
-	_ = i
-	var l int
-	_ = l
-	if m.unknownFields != nil {
-		i -= len(m.unknownFields)
-		copy(dAtA[i:], m.unknownFields)
-	}
-	if m.Policy != nil {
-		size, err := m.Policy.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0xa
 	}
 	return len(dAtA) - i, nil
 }
@@ -9994,16 +9750,6 @@ func (m *SetClusterPolicyProposal) MarshalToSizedBufferVT(dAtA []byte) (int, err
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if m.ConfigurationOnly {
-		i--
-		if m.ConfigurationOnly {
-			dAtA[i] = 1
-		} else {
-			dAtA[i] = 0
-		}
-		i--
-		dAtA[i] = 0x10
-	}
 	if m.Policy != nil {
 		size, err := m.Policy.MarshalToSizedBufferVT(dAtA[:i])
 		if err != nil {
@@ -10063,19 +9809,7 @@ func (m *Proposal) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.RequiredCapabilities)*4))
 		i--
-		dAtA[i] = 0x52
-	}
-	if len(m.TechnicalUpdates) > 0 {
-		for iNdEx := len(m.TechnicalUpdates) - 1; iNdEx >= 0; iNdEx-- {
-			size, err := m.TechnicalUpdates[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
-			if err != nil {
-				return 0, err
-			}
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
-			dAtA[i] = 0x4a
-		}
+		dAtA[i] = 0x42
 	}
 	if m.Signature != nil {
 		size, err := m.Signature.MarshalToSizedBufferVT(dAtA[:i])
@@ -10085,7 +9819,7 @@ func (m *Proposal) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x42
+		dAtA[i] = 0x3a
 	}
 	if m.Idempotency != nil {
 		size, err := m.Idempotency.MarshalToSizedBufferVT(dAtA[:i])
@@ -10095,7 +9829,7 @@ func (m *Proposal) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x3a
+		dAtA[i] = 0x32
 	}
 	if m.CallerSnapshot != nil {
 		size, err := m.CallerSnapshot.MarshalToSizedBufferVT(dAtA[:i])
@@ -10105,13 +9839,13 @@ func (m *Proposal) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x32
+		dAtA[i] = 0x2a
 	}
 	if m.PredictedIndex != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.PredictedIndex))
 		i--
-		dAtA[i] = 0x29
+		dAtA[i] = 0x21
 	}
 	if m.ExecutionPlan != nil {
 		size, err := m.ExecutionPlan.MarshalToSizedBufferVT(dAtA[:i])
@@ -10121,7 +9855,7 @@ func (m *Proposal) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x22
+		dAtA[i] = 0x1a
 	}
 	if m.Date != nil {
 		size, err := m.Date.MarshalToSizedBufferVT(dAtA[:i])
@@ -10131,19 +9865,7 @@ func (m *Proposal) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x1a
-	}
-	if len(m.Orders) > 0 {
-		for iNdEx := len(m.Orders) - 1; iNdEx >= 0; iNdEx-- {
-			size, err := m.Orders[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
-			if err != nil {
-				return 0, err
-			}
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
-			dAtA[i] = 0x12
-		}
+		dAtA[i] = 0x12
 	}
 	if m.Id != 0 {
 		i -= 8
@@ -10169,7 +9891,7 @@ func (m *Proposal_Batch) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x5a
+		dAtA[i] = 0x4a
 	}
 	return len(dAtA) - i, nil
 }
@@ -10188,7 +9910,7 @@ func (m *Proposal_SetClusterPolicy) MarshalToSizedBufferVT(dAtA []byte) (int, er
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x62
+		dAtA[i] = 0x52
 	}
 	return len(dAtA) - i, nil
 }
@@ -10207,7 +9929,7 @@ func (m *Proposal_CapabilityActivation) MarshalToSizedBufferVT(dAtA []byte) (int
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x6a
+		dAtA[i] = 0x5a
 	}
 	return len(dAtA) - i, nil
 }
@@ -10317,25 +10039,6 @@ func (m *TechnicalUpdate_IdempotencyEviction) MarshalToSizedBufferVT(dAtA []byte
 	}
 	return len(dAtA) - i, nil
 }
-func (m *TechnicalUpdate_ClusterConfig) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *TechnicalUpdate_ClusterConfig) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	i := len(dAtA)
-	if m.ClusterConfig != nil {
-		size, err := m.ClusterConfig.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0x2a
-	}
-	return len(dAtA) - i, nil
-}
 func (m *TechnicalUpdate_BackupOrder) MarshalToVT(dAtA []byte) (int, error) {
 	size := m.SizeVT()
 	return m.MarshalToSizedBufferVT(dAtA[:size])
@@ -10351,7 +10054,7 @@ func (m *TechnicalUpdate_BackupOrder) MarshalToSizedBufferVT(dAtA []byte) (int, 
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x32
+		dAtA[i] = 0x2a
 	}
 	return len(dAtA) - i, nil
 }
@@ -10366,7 +10069,7 @@ func (m *TechnicalUpdate_AuditKey) MarshalToSizedBufferVT(dAtA []byte) (int, err
 	copy(dAtA[i:], m.AuditKey)
 	i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.AuditKey)))
 	i--
-	dAtA[i] = 0x42
+	dAtA[i] = 0x32
 	return len(dAtA) - i, nil
 }
 func (m *TechnicalUpdate_DrainMarker) MarshalToVT(dAtA []byte) (int, error) {
@@ -10384,7 +10087,7 @@ func (m *TechnicalUpdate_DrainMarker) MarshalToSizedBufferVT(dAtA []byte) (int, 
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x4a
+		dAtA[i] = 0x3a
 	}
 	return len(dAtA) - i, nil
 }
@@ -10403,7 +10106,7 @@ func (m *TechnicalUpdate_DrainRelease) MarshalToSizedBufferVT(dAtA []byte) (int,
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x52
+		dAtA[i] = 0x42
 	}
 	return len(dAtA) - i, nil
 }
@@ -10825,7 +10528,7 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xd8
+		dAtA[i] = 0xb8
 	}
 	if m.RemoteExecution {
 		i--
@@ -10837,56 +10540,54 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xd0
+		dAtA[i] = 0xb0
 	}
 	if m.SstBytes != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytes))
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xc8
+		dAtA[i] = 0xa8
 	}
 	if m.SstBytesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytesUploaded))
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xc0
+		dAtA[i] = 0xa0
 	}
 	if m.BytesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BytesUploaded))
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xb8
+		dAtA[i] = 0x98
 	}
 	if m.TotalBytes != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalBytes))
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xb0
+		dAtA[i] = 0x90
 	}
 	if m.SstFilesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFilesUploaded))
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xa8
+		dAtA[i] = 0x88
 	}
 	if m.SstFiles != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFiles))
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xa0
+		dAtA[i] = 0x80
 	}
 	if m.TotalFiles != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalFiles))
 		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0x98
+		dAtA[i] = 0x78
 	}
 	if m.Credentials != nil {
 		size, err := m.Credentials.MarshalToSizedBufferVT(dAtA[:i])
@@ -10896,9 +10597,7 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0x92
+		dAtA[i] = 0x72
 	}
 	if m.PublicationIntent != nil {
 		size, err := m.PublicationIntent.MarshalToSizedBufferVT(dAtA[:i])
@@ -10908,63 +10607,56 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0x8a
+		dAtA[i] = 0x6a
 	}
 	if m.LastAppliedIndex != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.LastAppliedIndex))
 		i--
-		dAtA[i] = 0x70
+		dAtA[i] = 0x60
 	}
 	if m.LastAuditSequence != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.LastAuditSequence))
 		i--
-		dAtA[i] = 0x68
+		dAtA[i] = 0x58
 	}
 	if m.LastLogSequence != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.LastLogSequence))
 		i--
-		dAtA[i] = 0x60
+		dAtA[i] = 0x50
 	}
 	if len(m.FailureMessage) > 0 {
 		i -= len(m.FailureMessage)
 		copy(dAtA[i:], m.FailureMessage)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.FailureMessage)))
 		i--
-		dAtA[i] = 0x5a
+		dAtA[i] = 0x4a
 	}
 	if m.CompletedAtAppliedIndex != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.CompletedAtAppliedIndex))
 		i--
-		dAtA[i] = 0x50
-	}
-	if m.SegmentsUploaded != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SegmentsUploaded))
-		i--
-		dAtA[i] = 0x48
+		dAtA[i] = 0x40
 	}
 	if m.FilesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.FilesUploaded))
 		i--
-		dAtA[i] = 0x40
+		dAtA[i] = 0x38
 	}
 	if m.StartedAtAppliedIndex != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.StartedAtAppliedIndex))
 		i--
-		dAtA[i] = 0x38
+		dAtA[i] = 0x30
 	}
 	if m.ExecutorNodeId != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ExecutorNodeId))
 		i--
-		dAtA[i] = 0x30
+		dAtA[i] = 0x28
 	}
 	if len(m.DestinationKey) > 0 {
 		i -= len(m.DestinationKey)
 		copy(dAtA[i:], m.DestinationKey)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.DestinationKey)))
 		i--
-		dAtA[i] = 0x2a
+		dAtA[i] = 0x22
 	}
 	if m.Destination != nil {
 		size, err := m.Destination.MarshalToSizedBufferVT(dAtA[:i])
@@ -10974,15 +10666,10 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x22
+		dAtA[i] = 0x1a
 	}
 	if m.Status != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Status))
-		i--
-		dAtA[i] = 0x18
-	}
-	if m.Kind != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Kind))
 		i--
 		dAtA[i] = 0x10
 	}
@@ -11401,54 +11088,49 @@ func (m *BackupOrderComplete) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.DurationMs != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.DurationMs))
 		i--
-		dAtA[i] = 0x78
+		dAtA[i] = 0x70
 	}
 	if m.SstBytes != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytes))
 		i--
-		dAtA[i] = 0x70
+		dAtA[i] = 0x68
 	}
 	if m.SstBytesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytesUploaded))
 		i--
-		dAtA[i] = 0x68
+		dAtA[i] = 0x60
 	}
 	if m.BytesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BytesUploaded))
 		i--
-		dAtA[i] = 0x60
+		dAtA[i] = 0x58
 	}
 	if m.TotalBytes != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalBytes))
 		i--
-		dAtA[i] = 0x58
+		dAtA[i] = 0x50
 	}
 	if m.SstFilesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFilesUploaded))
 		i--
-		dAtA[i] = 0x50
+		dAtA[i] = 0x48
 	}
 	if m.SstFiles != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFiles))
 		i--
-		dAtA[i] = 0x48
+		dAtA[i] = 0x40
 	}
 	if m.TotalFiles != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalFiles))
 		i--
-		dAtA[i] = 0x40
+		dAtA[i] = 0x38
 	}
 	if len(m.ManifestVersion) > 0 {
 		i -= len(m.ManifestVersion)
 		copy(dAtA[i:], m.ManifestVersion)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ManifestVersion)))
 		i--
-		dAtA[i] = 0x3a
-	}
-	if m.SegmentsUploaded != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SegmentsUploaded))
-		i--
-		dAtA[i] = 0x30
+		dAtA[i] = 0x32
 	}
 	if m.FilesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.FilesUploaded))
@@ -12257,6 +11939,11 @@ func (m *AttributeValue) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.BirthSequence != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BirthSequence))
+		i--
+		dAtA[i] = 0x10
+	}
 	if len(m.RawValue) > 0 {
 		i -= len(m.RawValue)
 		copy(dAtA[i:], m.RawValue)
@@ -12626,23 +12313,13 @@ var vtprotoPool_Proposal = sync.Pool{
 
 func (m *Proposal) ResetVT() {
 	if m != nil {
-		for _, mm := range m.Orders {
-			mm.ResetVT()
-		}
-		f0 := m.Orders[:0]
 		m.ExecutionPlan.ReturnToVTPool()
-		for _, mm := range m.TechnicalUpdates {
-			mm.ResetVT()
-		}
-		f1 := m.TechnicalUpdates[:0]
-		f2 := m.RequiredCapabilities[:0]
+		f0 := m.RequiredCapabilities[:0]
 		if oneof, ok := m.Payload.(*Proposal_Batch); ok {
 			oneof.Batch.ReturnToVTPool()
 		}
 		m.Reset()
-		m.Orders = f0
-		m.TechnicalUpdates = f1
-		m.RequiredCapabilities = f2
+		m.RequiredCapabilities = f0
 	}
 }
 func (m *Proposal) ReturnToVTPool() {
@@ -12827,10 +12504,6 @@ func (m *OrderTechnical) SizeVT() (n int) {
 	var l int
 	_ = l
 	l = len(m.CoverageBits)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	l = len(m.InputsResolutionHash)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
@@ -13136,18 +12809,6 @@ func (m *SystemScopedOrder_DeleteQueryCheckpointSchedule) SizeVT() (n int) {
 	}
 	return n
 }
-func (m *SystemScopedOrder_SetClusterPolicy) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.SetClusterPolicy != nil {
-		l = m.SetClusterPolicy.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	return n
-}
 func (m *CreatePreparedQueryOrder) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -13176,8 +12837,8 @@ func (m *UpdatePreparedQueryOrder) SizeVT() (n int) {
 		l = m.Filter.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	if m.Target != nil {
-		n += 1 + protohelpers.SizeOfVarint(uint64(*m.Target))
+	if m.Target != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.Target))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -13292,20 +12953,6 @@ func (m *SetMaintenanceModeOrder) SizeVT() (n int) {
 	_ = l
 	if m.Enabled {
 		n += 2
-	}
-	n += len(m.unknownFields)
-	return n
-}
-
-func (m *SetClusterPolicyOrder) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.Policy != nil {
-		l = m.Policy.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -14281,9 +13928,6 @@ func (m *SetClusterPolicyProposal) SizeVT() (n int) {
 		l = m.Policy.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	if m.ConfigurationOnly {
-		n += 2
-	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -14296,12 +13940,6 @@ func (m *Proposal) SizeVT() (n int) {
 	_ = l
 	if m.Id != 0 {
 		n += 9
-	}
-	if len(m.Orders) > 0 {
-		for _, e := range m.Orders {
-			l = e.SizeVT()
-			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-		}
 	}
 	if m.Date != nil {
 		l = m.Date.SizeVT()
@@ -14325,12 +13963,6 @@ func (m *Proposal) SizeVT() (n int) {
 	if m.Signature != nil {
 		l = m.Signature.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	if len(m.TechnicalUpdates) > 0 {
-		for _, e := range m.TechnicalUpdates {
-			l = e.SizeVT()
-			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-		}
 	}
 	if len(m.RequiredCapabilities) > 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(len(m.RequiredCapabilities)*4)) + len(m.RequiredCapabilities)*4
@@ -14427,18 +14059,6 @@ func (m *TechnicalUpdate_IdempotencyEviction) SizeVT() (n int) {
 	_ = l
 	if m.IdempotencyEviction != nil {
 		l = m.IdempotencyEviction.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	return n
-}
-func (m *TechnicalUpdate_ClusterConfig) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.ClusterConfig != nil {
-		l = m.ClusterConfig.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	return n
@@ -14655,9 +14275,6 @@ func (m *BackupJob) SizeVT() (n int) {
 	if m.JobId != 0 {
 		n += 9
 	}
-	if m.Kind != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.Kind))
-	}
 	if m.Status != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.Status))
 	}
@@ -14678,9 +14295,6 @@ func (m *BackupJob) SizeVT() (n int) {
 	if m.FilesUploaded != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.FilesUploaded))
 	}
-	if m.SegmentsUploaded != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.SegmentsUploaded))
-	}
 	if m.CompletedAtAppliedIndex != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.CompletedAtAppliedIndex))
 	}
@@ -14699,14 +14313,14 @@ func (m *BackupJob) SizeVT() (n int) {
 	}
 	if m.PublicationIntent != nil {
 		l = m.PublicationIntent.SizeVT()
-		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	if m.Credentials != nil {
 		l = m.Credentials.SizeVT()
-		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	if m.TotalFiles != 0 {
-		n += 2 + protohelpers.SizeOfVarint(uint64(m.TotalFiles))
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.TotalFiles))
 	}
 	if m.SstFiles != 0 {
 		n += 2 + protohelpers.SizeOfVarint(uint64(m.SstFiles))
@@ -14923,9 +14537,6 @@ func (m *BackupOrderComplete) SizeVT() (n int) {
 	}
 	if m.FilesUploaded != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.FilesUploaded))
-	}
-	if m.SegmentsUploaded != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.SegmentsUploaded))
 	}
 	l = len(m.ManifestVersion)
 	if l > 0 {
@@ -15275,6 +14886,9 @@ func (m *AttributeValue) SizeVT() (n int) {
 	l = len(m.RawValue)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BirthSequence != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.BirthSequence))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -15626,40 +15240,6 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 			}
 			iNdEx = postIndex
 		case 2:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field InputsResolutionHash", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.InputsResolutionHash = append(m.InputsResolutionHash[:0], dAtA[iNdEx:postIndex]...)
-			if m.InputsResolutionHash == nil {
-				m.InputsResolutionHash = []byte{}
-			}
-			iNdEx = postIndex
-		case 3:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreloadUnavailable", wireType)
 			}
@@ -15679,7 +15259,7 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.PreloadUnavailable = bool(v != 0)
-		case 4:
+		case 3:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field RevertTargetDigest", wireType)
 			}
@@ -15713,7 +15293,7 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 				m.RevertTargetDigest = []byte{}
 			}
 			iNdEx = postIndex
-		case 5:
+		case 4:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field InputCheckpoints", wireType)
 			}
@@ -15745,7 +15325,7 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 			m.InputCheckpoints = append(m.InputCheckpoints, make([]byte, postIndex-iNdEx))
 			copy(m.InputCheckpoints[len(m.InputCheckpoints)-1], dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 6:
+		case 5:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptPlanningFailed", wireType)
 			}
@@ -16760,47 +16340,6 @@ func (m *SystemScopedOrder) UnmarshalVT(dAtA []byte) error {
 				m.Payload = &SystemScopedOrder_DeleteQueryCheckpointSchedule{DeleteQueryCheckpointSchedule: v}
 			}
 			iNdEx = postIndex
-		case 11:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field SetClusterPolicy", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if oneof, ok := m.Payload.(*SystemScopedOrder_SetClusterPolicy); ok {
-				if err := oneof.SetClusterPolicy.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-			} else {
-				v := &SetClusterPolicyOrder{}
-				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-				m.Payload = &SystemScopedOrder_SetClusterPolicy{SetClusterPolicy: v}
-			}
-			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -17007,11 +16546,11 @@ func (m *UpdatePreparedQueryOrder) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 4:
+		case 3:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Target", wireType)
 			}
-			var v commonpb.QueryTarget
+			m.Target = 0
 			for shift := uint(0); ; shift += 7 {
 				if shift >= 64 {
 					return protohelpers.ErrIntOverflow
@@ -17021,12 +16560,11 @@ func (m *UpdatePreparedQueryOrder) UnmarshalVT(dAtA []byte) error {
 				}
 				b := dAtA[iNdEx]
 				iNdEx++
-				v |= commonpb.QueryTarget(b&0x7F) << shift
+				m.Target |= commonpb.QueryTarget(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
 			}
-			m.Target = &v
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -17725,93 +17263,6 @@ func (m *SetMaintenanceModeOrder) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.Enabled = bool(v != 0)
-		default:
-			iNdEx = preIndex
-			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
-			if err != nil {
-				return err
-			}
-			if (skippy < 0) || (iNdEx+skippy) < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if (iNdEx + skippy) > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
-			iNdEx += skippy
-		}
-	}
-
-	if iNdEx > l {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
-}
-func (m *SetClusterPolicyOrder) UnmarshalVT(dAtA []byte) error {
-	l := len(dAtA)
-	iNdEx := 0
-	for iNdEx < l {
-		preIndex := iNdEx
-		var wire uint64
-		for shift := uint(0); ; shift += 7 {
-			if shift >= 64 {
-				return protohelpers.ErrIntOverflow
-			}
-			if iNdEx >= l {
-				return io.ErrUnexpectedEOF
-			}
-			b := dAtA[iNdEx]
-			iNdEx++
-			wire |= uint64(b&0x7F) << shift
-			if b < 0x80 {
-				break
-			}
-		}
-		fieldNum := int32(wire >> 3)
-		wireType := int(wire & 0x7)
-		if wireType == 4 {
-			return fmt.Errorf("proto: SetClusterPolicyOrder: wiretype end group for non-group")
-		}
-		if fieldNum <= 0 {
-			return fmt.Errorf("proto: SetClusterPolicyOrder: illegal tag %d (wire type %d)", fieldNum, wire)
-		}
-		switch fieldNum {
-		case 1:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Policy", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if m.Policy == nil {
-				m.Policy = &commonpb.ClusterPolicy{}
-			}
-			if err := m.Policy.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
-			}
-			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -23902,26 +23353,6 @@ func (m *SetClusterPolicyProposal) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 2:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ConfigurationOnly", wireType)
-			}
-			var v int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				v |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			m.ConfigurationOnly = bool(v != 0)
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -23985,47 +23416,6 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 			iNdEx += 8
 		case 2:
 			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Orders", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if len(m.Orders) == cap(m.Orders) {
-				m.Orders = append(m.Orders, &Order{})
-			} else {
-				m.Orders = m.Orders[:len(m.Orders)+1]
-				if m.Orders[len(m.Orders)-1] == nil {
-					m.Orders[len(m.Orders)-1] = &Order{}
-				}
-			}
-			if err := m.Orders[len(m.Orders)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
-			}
-			iNdEx = postIndex
-		case 3:
-			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Date", wireType)
 			}
 			var msglen int
@@ -24060,7 +23450,7 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 4:
+		case 3:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ExecutionPlan", wireType)
 			}
@@ -24096,7 +23486,7 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 5:
+		case 4:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PredictedIndex", wireType)
 			}
@@ -24106,7 +23496,7 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 			}
 			m.PredictedIndex = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 6:
+		case 5:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field CallerSnapshot", wireType)
 			}
@@ -24142,7 +23532,7 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 7:
+		case 6:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Idempotency", wireType)
 			}
@@ -24178,7 +23568,7 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 8:
+		case 7:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Signature", wireType)
 			}
@@ -24214,48 +23604,7 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 9:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field TechnicalUpdates", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if len(m.TechnicalUpdates) == cap(m.TechnicalUpdates) {
-				m.TechnicalUpdates = append(m.TechnicalUpdates, &TechnicalUpdate{})
-			} else {
-				m.TechnicalUpdates = m.TechnicalUpdates[:len(m.TechnicalUpdates)+1]
-				if m.TechnicalUpdates[len(m.TechnicalUpdates)-1] == nil {
-					m.TechnicalUpdates[len(m.TechnicalUpdates)-1] = &TechnicalUpdate{}
-				}
-			}
-			if err := m.TechnicalUpdates[len(m.TechnicalUpdates)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
-			}
-			iNdEx = postIndex
-		case 10:
+		case 8:
 			if wireType == 5 {
 				var v uint32
 				if (iNdEx + 4) > l {
@@ -24307,7 +23656,7 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 			} else {
 				return fmt.Errorf("proto: wrong wireType = %d for field RequiredCapabilities", wireType)
 			}
-		case 11:
+		case 9:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Batch", wireType)
 			}
@@ -24348,7 +23697,7 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 				m.Payload = &Proposal_Batch{Batch: v}
 			}
 			iNdEx = postIndex
-		case 12:
+		case 10:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SetClusterPolicy", wireType)
 			}
@@ -24389,7 +23738,7 @@ func (m *Proposal) UnmarshalVT(dAtA []byte) error {
 				m.Payload = &Proposal_SetClusterPolicy{SetClusterPolicy: v}
 			}
 			iNdEx = postIndex
-		case 13:
+		case 11:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field CapabilityActivation", wireType)
 			}
@@ -24640,47 +23989,6 @@ func (m *TechnicalUpdate) UnmarshalVT(dAtA []byte) error {
 			iNdEx = postIndex
 		case 5:
 			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ClusterConfig", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if oneof, ok := m.Kind.(*TechnicalUpdate_ClusterConfig); ok {
-				if err := oneof.ClusterConfig.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-			} else {
-				v := &commonpb.ClusterConfig{}
-				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-				m.Kind = &TechnicalUpdate_ClusterConfig{ClusterConfig: v}
-			}
-			iNdEx = postIndex
-		case 6:
-			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field BackupOrder", wireType)
 			}
 			var msglen int
@@ -24720,7 +24028,7 @@ func (m *TechnicalUpdate) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &TechnicalUpdate_BackupOrder{BackupOrder: v}
 			}
 			iNdEx = postIndex
-		case 8:
+		case 6:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field AuditKey", wireType)
 			}
@@ -24753,7 +24061,7 @@ func (m *TechnicalUpdate) UnmarshalVT(dAtA []byte) error {
 			copy(v, dAtA[iNdEx:postIndex])
 			m.Kind = &TechnicalUpdate_AuditKey{AuditKey: v}
 			iNdEx = postIndex
-		case 9:
+		case 7:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field DrainMarker", wireType)
 			}
@@ -24794,7 +24102,7 @@ func (m *TechnicalUpdate) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &TechnicalUpdate_DrainMarker{DrainMarker: v}
 			}
 			iNdEx = postIndex
-		case 10:
+		case 8:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field DrainRelease", wireType)
 			}
@@ -25842,25 +25150,6 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 			iNdEx += 8
 		case 2:
 			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Kind", wireType)
-			}
-			m.Kind = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.Kind |= BackupKind(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 3:
-			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Status", wireType)
 			}
 			m.Status = 0
@@ -25878,7 +25167,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 4:
+		case 3:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Destination", wireType)
 			}
@@ -25914,7 +25203,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 5:
+		case 4:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field DestinationKey", wireType)
 			}
@@ -25948,7 +25237,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 				m.DestinationKey = []byte{}
 			}
 			iNdEx = postIndex
-		case 6:
+		case 5:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ExecutorNodeId", wireType)
 			}
@@ -25967,7 +25256,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 7:
+		case 6:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field StartedAtAppliedIndex", wireType)
 			}
@@ -25986,7 +25275,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 8:
+		case 7:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field FilesUploaded", wireType)
 			}
@@ -26005,26 +25294,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 9:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field SegmentsUploaded", wireType)
-			}
-			m.SegmentsUploaded = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.SegmentsUploaded |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 10:
+		case 8:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field CompletedAtAppliedIndex", wireType)
 			}
@@ -26043,7 +25313,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 11:
+		case 9:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field FailureMessage", wireType)
 			}
@@ -26075,7 +25345,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 			}
 			m.FailureMessage = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 12:
+		case 10:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field LastLogSequence", wireType)
 			}
@@ -26094,7 +25364,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 13:
+		case 11:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field LastAuditSequence", wireType)
 			}
@@ -26113,7 +25383,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 14:
+		case 12:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field LastAppliedIndex", wireType)
 			}
@@ -26132,7 +25402,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 17:
+		case 13:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PublicationIntent", wireType)
 			}
@@ -26168,7 +25438,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 18:
+		case 14:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Credentials", wireType)
 			}
@@ -26204,7 +25474,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 19:
+		case 15:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field TotalFiles", wireType)
 			}
@@ -26223,7 +25493,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 20:
+		case 16:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstFiles", wireType)
 			}
@@ -26242,7 +25512,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 21:
+		case 17:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstFilesUploaded", wireType)
 			}
@@ -26261,7 +25531,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 22:
+		case 18:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field TotalBytes", wireType)
 			}
@@ -26280,7 +25550,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 23:
+		case 19:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field BytesUploaded", wireType)
 			}
@@ -26299,7 +25569,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 24:
+		case 20:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstBytesUploaded", wireType)
 			}
@@ -26318,7 +25588,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 25:
+		case 21:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstBytes", wireType)
 			}
@@ -26337,7 +25607,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 26:
+		case 22:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field RemoteExecution", wireType)
 			}
@@ -26357,7 +25627,7 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.RemoteExecution = bool(v != 0)
-		case 27:
+		case 23:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field DurationMs", wireType)
 			}
@@ -27265,25 +26535,6 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 		case 6:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field SegmentsUploaded", wireType)
-			}
-			m.SegmentsUploaded = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.SegmentsUploaded |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 7:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ManifestVersion", wireType)
 			}
@@ -27315,7 +26566,7 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 			}
 			m.ManifestVersion = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 8:
+		case 7:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field TotalFiles", wireType)
 			}
@@ -27334,7 +26585,7 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 9:
+		case 8:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstFiles", wireType)
 			}
@@ -27353,7 +26604,7 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 10:
+		case 9:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstFilesUploaded", wireType)
 			}
@@ -27372,7 +26623,7 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 11:
+		case 10:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field TotalBytes", wireType)
 			}
@@ -27391,7 +26642,7 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 12:
+		case 11:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field BytesUploaded", wireType)
 			}
@@ -27410,7 +26661,7 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 13:
+		case 12:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstBytesUploaded", wireType)
 			}
@@ -27429,7 +26680,7 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 14:
+		case 13:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstBytes", wireType)
 			}
@@ -27448,7 +26699,7 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 15:
+		case 14:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field DurationMs", wireType)
 			}
@@ -29361,6 +28612,25 @@ func (m *AttributeValue) UnmarshalVT(dAtA []byte) error {
 				m.RawValue = []byte{}
 			}
 			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BirthSequence", wireType)
+			}
+			m.BirthSequence = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.BirthSequence |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

@@ -19,6 +19,9 @@ idempotency result. An existing frozen outcome may still be replayed before
 the branch is reached. Evidence must distinguish those cases and show that a
 same-key retry after repair can establish one definitive outcome, while a
 same-key retry of an earlier committed outcome does not execute it again.
+Verify that the retained-key path returns before writing audit items.
+`TestBuildAuditItemsRejectsReplayedLogReference` covers the invariant
+failure if a replay reference reaches that boundary.
 
 ## Historical retries with missing posting amounts
 
@@ -172,7 +175,7 @@ the value, and prove that the key replays the refusal when the script now
 reaches a scaling source or a compile failure. Prove that a fresh keyed request
 with that script is refused at apply, audited and frozen, and that the same
 failure with no read before it is refused at admission. The `AttributeCoverage.expected_absent_for_orders` list binding the missing key
-to its order relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution metadata: audit items
+to its order relies on the RC.7 fresh-storage cutover. It is Raft-only execution metadata: audit items
 keep the business order and the audit entry records the definitive failure.
 Refused orders have no business effects, so restore reconstruction is unchanged.
 See [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
@@ -200,7 +203,7 @@ admission and apply and prove a retryable stale rejection with no audit entry,
 frozen key or coverage miss, and that its retry reaches the definitive refusal.
 Prove that a failure the FSM cannot commit, such as an unclassified compile
 error, rejects the batch with the compile reason and freezes nothing. The
-marker relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution
+marker relies on the RC.7 fresh-storage cutover. It is Raft-only execution
 metadata: audit items keep the business order. See
 [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction).
 

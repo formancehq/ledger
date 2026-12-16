@@ -2,11 +2,11 @@
 
 ## Introduction
 
-The cluster must be able to remove a Raft member with the guarantee that the removed member cannot silently rejoin. Today it can: `checkAndPromoteLearners` re-promotes any learner that catches up, without knowing whether the operator meant to remove that node. During a scale-down, the removed pod is still alive (the StatefulSet has not shrunk yet), reconnects, is added back as a learner by the leader, and is auto-promoted within ~100 ms. From the operator's perspective the scale-down silently fails, and the cluster oscillates between configurations.
-
-This document specifies the **removed-member registry**: a replicated set of `(nodeID, instanceID)` tuples that identifies members explicitly removed from the cluster, checked at every rejoin attempt.
-
-The bug this addresses is tracked as [EN-1045](https://formance-team.atlassian.net/browse/EN-1045).
+The removed-member registry prevents a removed process from silently rejoining
+under the same `(nodeID, instanceID)` identity. Without this guard, a still-live
+Pod could re-register and be auto-promoted before scale-down removed it. A fresh
+replacement has a new instance ID and can join without clearing the old
+identity's tombstone.
 
 ## Design Goals
 
@@ -28,14 +28,14 @@ The bug this addresses is tracked as [EN-1045](https://formance-team.atlassian.n
 
 A member's identity is extended from `nodeID uint64` to the tuple `(nodeID, instanceID)`:
 
-- **`nodeID`** — kept as today: `pod-ordinal + 1`. Stays ergonomic for `ledgerctl`, logs, and dashboards.
+- **`nodeID`** — the operator uses `pod-ordinal + 1`; other deployments configure a nonzero uint64. This stays ergonomic for `ledgerctl`, logs, and dashboards.
 - **`instanceID`** — a 16-byte random UUID **generated once at the very first boot** of a node and persisted alongside the WAL. It is stable across restarts of the same pod (same WAL, same PVC) and different across pods that have been reprovisioned (fresh WAL, fresh PVC).
 
-The `instanceID` discriminates the exact case EN-1045 confuses today:
+The `instanceID` discriminates the removed-process versus replacement distinction:
 
 | Scenario | Same `nodeID`? | Same `instanceID`? | Should rejoin? |
 |---|---|---|---|
-| Removed pod still alive, tries to reconnect | Yes | Yes | **No** (bug today: yes) |
+| Removed pod still alive, tries to reconnect | Yes | Yes | **No** |
 | Fresh pod at reused ordinal after scale-up | Yes | No | **Yes** |
 | Fresh pod after PVC reprovision (chaos, GitOps drift) | Yes | No | Yes (surfaces the WAL-loss to the operator via [EN-1436](https://formance-team.atlassian.net/browse/EN-1436)'s fail-fast path — orthogonal to this design) |
 
@@ -242,7 +242,9 @@ startup discards the intent and retains the peer.
 
 #### Follower learning about a force-remove
 
-Followers do not apply the leader's local `ApplyConfChange` — force is leader-local by design. They receive the new ConfState AND the updated FSM state (including `RemovedMembers`) via the next Raft snapshot they get, using the same channel that today already propagates the force-remove ConfState. No new propagation mechanism is introduced.
+Followers do not apply the leader's local `ApplyConfChange` — force is leader-local by design. They learn the new ConfState through Raft snapshot metadata and obtain the
+updated primary-store rows, including `RemovedMembers`, through the separate
+Pebble checkpoint synchronization. No new propagation mechanism is introduced.
 
 ### Enforcement Points
 
@@ -259,7 +261,7 @@ Both checks are leader-only, outside the FSM hot path, so they read straight fro
 The peer stores its `instanceID` next to the WAL, in a small file `INSTANCE_ID` (16 raw bytes). Lifecycle:
 
 - **First boot** (no WAL, no marker): `bootstrap/module.go` generates a random UUID and writes `INSTANCE_ID` **before** calling `JoinAsLearner`. The join RPC carries the freshly written value.
-- **Subsequent boot** (WAL present, `INSTANCE_ID` present): value is read from disk and used for any RPC that identifies the peer (currently just `JoinAsLearner`; extended for the followup rejoin path from EN-1436).
+- **Subsequent boot** (WAL present, `INSTANCE_ID` present): value is read from disk and used for any RPC that identifies the peer (including `JoinAsLearner`, discovery and restart membership refresh).
 - **Subsequent boot** (WAL present, `INSTANCE_ID` missing): impossible under normal operation and fatal. `EnsureInstanceID` detects `CLUSTER_JOINED`, the WAL creation marker, or an existing WAL/snapshot directory and refuses to generate a replacement identity. Rotating the identity while retaining local consensus state would split this peer's identity from the value already replicated in other members' rows; recovery requires restoring the original marker or reprovisioning the WAL/PVC as a genuinely fresh instance.
 
 Persistence uses the same directory as the existing `CLUSTER_JOINED` marker (`cfg.RaftConfig.WalDir`), colocated because the two markers share the same lifetime property: they identify a specific `(pod, PVC)` incarnation. Reprovisioning the PVC drops both markers together, which is the correct behavior — a wiped PVC is a genuinely new instance.
@@ -280,8 +282,8 @@ The invariant is enforced at every boundary:
 - Administrative and bootstrap admission never pre-wire transport or service addresses. The existing voters can commit a learner addition without that learner. The committed-change observer updates the cache and attempts endpoint wiring before resolving the successful proposal; connection/probe failures remain logged and nonfatal, so success confirms committed membership rather than reachability. Rejected admission preserves the prior connections. A submitted proposal may still commit after RPC cancellation, in which case its committed routing takes effect.
 - `Membership.Set` refreshes transport connections when an `UpdateNode` changes the Raft address by calling `wireAdd` without a preceding `wireRemove`. This preserves the existing send loop, its queued messages, and the committed replacement target so a transient optional-TLS probe failure can recover without stranding the peer. `DefaultTransport.AddPeer` updates the pooled connection address while the loop and its retry owner remain intact. A service-address-only change is handled through `Pool.AddPeer` and also retains the existing Raft connection.
 - `RemoveNode`, `ForceRemoveNode`, discovery, and promotion validate before acting. Both manual and automatic promotions capture the existing learner identity and addresses from the leader's in-memory Membership cache (`PeerAddresses()`) on the orchestrate goroutine and include them in the committed AddNode payload. The committed addresses are therefore the leader's cached view, not the target node's self-reported endpoints. A learner that restarted with new advertised endpoints and the same instance identity cannot propagate them before auto-promotion: administrative `AddLearner` with an unchanged identity returns `AlreadyInCluster` when progress exists (Match > 0 after catch-up). The committed promotion payload therefore carries the pre-restart addresses from the leader's cache; post-promotion checkpoints served by the promoted node may advertise stale endpoints until the next restart or a future `AddLearner` with a new identity. This is a known limitation. AddNode, AddLearner, and UpdateNode require both addresses; absent or correlation-only AddNode payloads are rejected before either the FSM batch writes or RawNode membership mutates. The FSM validates only the committed payload and repeats the peer registration without reading a node-local cache or Pebble.
-- **Snapshots**: serialized alongside other Global-zone keys — no special-case handling.
-- **Cache preload**: the consensus-path FSM apply *writes* to `RemovedMembers` but does not read from it, so [invariant #6](../../../../../CLAUDE.md#invariants) does not require a `plan.Coverage` read declaration. The `JoinAsLearner` admission and `checkAndPromoteLearners` reads happen on the leader-only code path (before the FSM apply of any downstream proposal), so they are not subject to invariants #6 or #9 — they read `RemovedMembers` directly from the leader's in-memory KeyStore.
+- **Checkpoints**: persisted in `ZoneClusterPersistent` and carried by in-cluster Pebble checkpoint transfer.
+- **Cache preload**: the consensus-path FSM apply *writes* to `RemovedMembers` but does not read from it, so [invariant #6](../../../../../CLAUDE.md#invariants) does not require a `plan.Coverage` read declaration. The `JoinAsLearner` admission and `checkAndPromoteLearners` reads happen on the leader-only code path (before the FSM apply of any downstream proposal), so they are not subject to invariants #6 or #9 — they perform leader-local membership admission reads against the persisted registry.
 - **Not covered by invariant #8**: `RemovedMembers` is a projection of Raft topology events, **not** of the hash-chained business audit. It cannot be reconstructed by replaying `AuditItem`s (ConfChanges never enter the audit chain). Its integrity relies on:
   - Consensus path: [invariant #2](../../../../../CLAUDE.md#invariants) (FSM determinism) — every node applies the same `ConfChangeRemoveNode`, produces the same entry.
   - Force path: leader-local Pebble batch (see [Crash windows](#crash-windows-force-path-only) for the bounded gap); followers converge via the next snapshot.
@@ -326,7 +328,8 @@ sequenceDiagram
     Note over L,F: Every node (leader + followers) now applies the same entry
     L->>FSM: Apply(ConfChangeRemoveNode + ctx)
     F->>FSM: Apply(ConfChangeRemoveNode + ctx)
-    FSM->>FSM: raft.ApplyConfChange + RemovedMembers[3, instanceID]<br/>(single Pebble batch, via membership package)
+    L->>L: ApplyConfChange to RawNode and persist ConfState
+    FSM->>FSM: Delete peer + write RemovedMembers[3, instanceID]<br/>(single Pebble batch, via membership package)
     L->>Op: OK
 ```
 
@@ -379,31 +382,21 @@ as a recovery step. A fresh ordinal 0 takes the operator's `--bootstrap` path;
 if other members survive, replacing it requires an explicit join to a
 surviving peer. The operator does not select that path automatically.
 
-## Testing
+## Regression evidence
 
-### Unit
+Current tests include:
 
-- `ConfChangeContext` (JSON) encoding/decoding round-trip with `InstanceID` populated for RemoveNode.
-- `RemovedMembers.Contains` matches on `(nodeID, instanceID)` and misses on partial matches.
-- `checkAndPromoteLearners` refuses to promote a blacklisted learner.
-- `JoinAsLearner` returns `FailedPrecondition` for a blacklisted peer, `OK` for a fresh instance at the same ordinal.
-- `ForceRemoveNode` schedules the follow-up `MarkNodeRemoved` proposal.
+- `internal/infra/membership/peer_store_removed_test.go` and
+  `remove_node_blacklist_test.go`: durable tuple tombstones and peer removal.
+- `internal/infra/node/learner_admission_test.go`: removed and active incarnation
+  admission rules.
+- `internal/infra/node/remove_node_post_commit_test.go`: durable-apply waits and
+  missing-tombstone protection.
+- `internal/infra/node/force_remove_durability_test.go` and
+  `force_remove_intent_test.go`: failed cleanup repair after restart.
 
-### E2E
-
-New test in `tests/e2e/`:
-
-- Boot a 3-node cluster.
-- Simulate the EN-1045 sequence: pause STS scale-down, issue `remove-node 3`, keep pod-2 alive, verify the leader refuses to re-add it as learner.
-- Then let the STS shrink, then scale back up: verify the fresh pod-2 with a new PVC joins normally.
-
-### Antithesis
-
-New singleton driver `tests/antithesis/workload/bin/cmds/singleton_driver_scaledown_alive/main.go`:
-
-- Fault: keep the removed pod's process alive for N seconds after `remove-node`.
-- Assertion: within a bounded window, `voters` equals the operator-desired set.
-- Reproduces the exact trace from the ticket; must fail on `release/v3.0` before the fix and pass after.
+Force removal does not schedule a `MarkNodeRemoved` proposal; its intent and
+synchronized local cleanup batch implement the force-path boundary above.
 
 ## Alternatives Considered
 

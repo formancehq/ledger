@@ -185,7 +185,7 @@ func newHookCommitDrainNode(t *testing.T, notifier state.Notifier, options ...no
 	registry := state.NewStateRegistry(cacheStore, attributes.New())
 	machine, err := state.NewMachine(logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store,
 		dal.NewSentinelFactory(store, false), meters, nil, state.NewSharedState(), notifier, nil, "hook-drain", 0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+		func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 	require.NoError(t, err)
 	t.Cleanup(machine.Close)
 	recovery := state.NewRecovery(machine, store)

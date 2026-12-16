@@ -221,7 +221,7 @@ schema-rewrite barrier.
 | Layer | Operation | Current response/behavior |
 |---|---|---|
 | gRPC | `GetMetadataSchemaStatus` | Maps account, transaction, and ledger keys to `declared_type` only. The historical method name remains, but no status field exists. |
-| gRPC | `SetMetadataFieldType` / `RemoveMetadataFieldType` | Change one declaration without rewriting primary values. |
+| gRPC | `BucketService.Apply` with `SetMetadataFieldTypeRequest` / `RemoveMetadataFieldTypeRequest` | Change one declaration without rewriting primary values. |
 | HTTP | `GET /v3/{ledgerName}/metadata-schema` | Returns camelCase `declaredType` entries. |
 | HTTP | `PUT` / `DELETE /v3/{ledgerName}/metadata-schema/{targetType}/{key}` | Set or remove one declaration. |
 | CLI | `ledgerctl ledgers get-schema` | Displays key and declared type columns only. |

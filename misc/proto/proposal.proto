@@ -31,8 +31,6 @@ message AppliedProposal {
   fixed64 sequence = 1;
 
   // Inclusive [min, max] range of log sequences produced by this proposal.
-  // When every order was an idempotency replay (no new log produced), both
-  // values are zero.
   fixed64 min_log_sequence = 2;
   fixed64 max_log_sequence = 3;
 

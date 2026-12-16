@@ -14,8 +14,8 @@ import (
 // hash64 is a well-formed stand-in for the hex sha256 CheckpointFileKey appends.
 func hash64() string { return strings.Repeat("ab", sha256HexLen/2) }
 
-// TestKeyBuildersProduceOwnedKeys pins the checkpoint key builder to the
-// recogniser that guards pruning. If a shape changes and the
+// TestKeyBuildersProduceOwnedKeys pins the checkpoint key builder to its
+// pruning recogniser. If the shape changes and the
 // recogniser is not updated with it, the prune silently stops deleting that
 // chain's own orphans — a leak rather than a loud failure — so this is the
 // anti-drift gate for that pairing.
@@ -96,11 +96,11 @@ func TestPruneOrphans_LeavesNestedChainObjects(t *testing.T) {
 
 // TestRunBackup_PreservesNestedChain is the end-to-end regression for the
 // destructive case: a complete backup chain whose bucket-id nests under another
-// chain's data/ root must survive that other chain's full backup,
+// chain's data/ root must survive that other chain's backup,
 // manifest included.
 //
 // Before the ownership rule, the parent's prune deleted every object of the
-// child chain because the listing by prefix returns them.
+// child chain — the listing by prefix returns them.
 func TestRunBackup_PreservesNestedChain(t *testing.T) {
 	t.Parallel()
 
@@ -124,7 +124,7 @@ func TestRunBackup_PreservesNestedChain(t *testing.T) {
 
 			storage := newInMemoryBackupStorage()
 
-			// The child chain completes a full backup first.
+			// The child chain completes a backup first.
 			_, err := RunBackup(context.Background(), logging.Testing(), store, storage, tc.child, "child-1")
 			require.NoError(t, err)
 
@@ -139,7 +139,7 @@ func TestRunBackup_PreservesNestedChain(t *testing.T) {
 
 			require.Greater(t, len(childKeys), 2, "child chain must have real objects to lose")
 
-			// The parent chain now runs its own full backup and prunes its data root.
+			// The parent chain now runs its own backup and prunes its data root.
 			_, err = RunBackup(context.Background(), logging.Testing(), store, storage, tc.parent, "parent-1")
 			require.NoError(t, err)
 

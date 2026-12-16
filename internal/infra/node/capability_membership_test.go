@@ -52,7 +52,9 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 			command := <-raftNode.clusterCommandCh
 			require.NoError(t, command.fn())
 			var change *raftpb.Entry
-			for _, entry := range raftNode.rawNode.Ready().Entries {
+			raftReady := raftNode.rawNode.Ready()
+			raftNode.observeConfChangeSubmission(raftReady.Entries)
+			for _, entry := range raftReady.Entries {
 				if entry.GetType() == raftpb.EntryConfChangeV2 {
 					change = entry
 				}
@@ -89,6 +91,8 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 func TestSelfMembershipRefreshCancellationReleasesConfChangeLock(t *testing.T) {
 	t.Parallel()
 	raftNode := newConfiguredPeersTestNode(t)
+	raftNode.runDone = make(chan struct{})
+	t.Cleanup(func() { close(raftNode.runDone) })
 	raftNode.logger = logging.Testing()
 	raftNode.config = NodeConfig{NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id")}
 	raftNode.confState.Store(&raftpb.ConfState{Voters: []uint64{1}})

@@ -100,7 +100,11 @@ Moving a behavioural check out of the FSM into admission would silently delete t
 
 The FSM applies orders in batch order. If order N fails behaviourally, the whole proposal returns `Failure` for that batch — orders N+1…M are not applied. The audit entry captures the failure at order N; the client sees per-request error reporting in the response.
 
-(There is no partial-success mode: the cluster either applies the full batch or none of it. This is required for the idempotency replay cache to behave correctly — the cache stores one outcome per proposal, not one per order.)
+An order may opt into its declared whitelist of skippable business reasons.
+A matching failure discards that order’s overlay, emits `OrderSkippedLog`, and
+continues; an unhandled failure rolls back the batch’s business effects. The
+idempotency outcome still belongs to the whole proposal. See
+[skippable orders](../fsm/skippable-orders.md).
 
 ## The domain package
 
@@ -111,7 +115,7 @@ The FSM applies orders in batch order. If order N fails behaviourally, the whole
 The standard pattern in tests is to assert on the domain sentinel, not the gRPC status code:
 
 ```go
-err := admission.Admit(ctx, batch)
+_, err := admission.Admit(ctx, batch)
 require.ErrorIs(t, err, domain.ErrAccountAddressEmpty)
 ```
 

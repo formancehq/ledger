@@ -315,15 +315,24 @@ func TestValidateTransientVolumes_BaseReadFaultSurfaces(t *testing.T) {
 	})
 
 	// Inject a fault on the BASE (parent KeyStore) read for that key.
-	injectTagCollision(t, machine.Registry.Volumes.KeyStore(), volKey.Bytes(), &raftcmdpb.VolumePair{})
+	_, _, err = machine.Registry.AccountIncarnations.KeyStore().Put(volKey.AccountKey.Bytes(), &commonpb.AccountIncarnation{
+		Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
+	})
+	require.NoError(t, err)
+	cacheID := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(volKey.Bytes()), 0)
+	machine.Registry.Cache.Volumes.Put(cacheID.ID, attributes.Entry[*raftcmdpb.VolumePair]{
+		Tag: cacheID.Tag ^ 1, Data: &raftcmdpb.VolumePair{},
+	})
 
 	// Build a proposal-wide gated scope that admits the ledger and the volume key.
 	ledgerID, _ := attributes.MakeKey(ledgerKey.Bytes())
 	volID, _ := attributes.MakeKey(volKey.Bytes())
+	incarnationID, _ := attributes.MakeKey(volKey.AccountKey.Bytes())
 	plan := &raftcmdpb.ExecutionPlan{
 		Attributes: []*raftcmdpb.AttributeCoverage{
 			declareTestPlan(ledgerID, dal.SubAttrLedger),
 			declareTestPlan(volID, dal.SubAttrVolume),
+			declareTestPlan(incarnationID, dal.SubAttrAccountIncarnation),
 		},
 	}
 	scope, err := NewScopeFactory(buf, plan, machine.logger, machine.preloadMissCounter, 1).NewProposalScope()

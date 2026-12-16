@@ -1,17 +1,80 @@
 package main
 
 import (
+	"context"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 )
+
+func TestApplyModelRequestFoldsCommittedCheckpointAfterKeyedReplay(t *testing.T) {
+	t.Parallel()
+	bulk := bulkOf(actions.CreateQueryCheckpointAction())
+	bulk.IdempotencyKey = "checkpoint-create"
+	request := applyRequest(bulk)
+	client := &scriptedApplyClient{
+		responses: []*servicepb.ApplyResponse{nil, checkpointCreateResponse(1, 1)},
+		errors:    []error{committedCheckpointError(t), nil},
+	}
+	response, err := applyModelRequest(t.Context(), client, request)
+	require.NoError(t, err)
+	require.Equal(t, []*servicepb.ApplyRequest{request, request}, client.requests)
+	require.Same(t, request, client.requests[1], "the replay must use the original request and key")
+
+	c := NewChecker([]string{"L"}, nil)
+	ticket := c.registerInflight(bulk)
+	c.handleObservation(observation{ticket: ticket, bulk: bulk, resp: response, observeTicket: ticket})
+	require.Empty(t, c.pending)
+	require.Contains(t, c.checkpoints, uint64(1))
+	require.Equal(t, uint64(2), c.modelState.NextQueryCheckpointID())
+}
+
+func TestApplyModelRequestPreservesCheckpointFailureClassification(t *testing.T) {
+	t.Parallel()
+	request := servicepb.UnsignedApplyRequest("checkpoint-create", actions.CreateQueryCheckpointAction())
+	rejected := reasonErr(t, codes.FailedPrecondition, domain.ErrReasonCheckpointLimitReached)
+	client := &scriptedApplyClient{errors: []error{rejected}}
+	_, err := applyModelRequest(t.Context(), client, request)
+	require.ErrorIs(t, err, rejected)
+	require.Equal(t, 1, client.calls)
+
+	client = &scriptedApplyClient{errors: []error{committedCheckpointError(t), rejected}}
+	_, err = applyModelRequest(t.Context(), client, request)
+	var replayFailure *checkpointReplayFailure
+	require.ErrorAs(t, err, &replayFailure)
+	require.ErrorIs(t, err, rejected)
+	require.Equal(t, uint64(1), replayFailure.id)
+	require.Equal(t, 2, client.calls)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	client = &scriptedApplyClient{errors: []error{committedCheckpointError(t)}}
+	_, err = applyModelRequest(ctx, client, request)
+	require.ErrorAs(t, err, &replayFailure)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, client.calls)
+}
+
+func committedCheckpointError(t *testing.T) error {
+	t.Helper()
+	st, err := status.New(codes.FailedPrecondition, "committed checkpoint").WithDetails(&errdetails.ErrorInfo{
+		Domain: "ledger", Reason: domain.ErrReasonCheckpointCommittedNotReady,
+		Metadata: map[string]string{"checkpointId": "1"},
+	})
+	require.NoError(t, err)
+
+	return st.Err()
+}
 
 func TestCheckpointCreateGateSerializesPredictedIDProbes(t *testing.T) {
 	t.Parallel()

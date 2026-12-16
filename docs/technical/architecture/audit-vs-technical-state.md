@@ -19,7 +19,7 @@ record, or a read-side projection:
 | Business truth | Changes balances, transactions, metadata, reversions, ledger lifecycle, indexes, or any user-visible business decision. | `AuditEntry`, `Log`, `Volume`, `Metadata`, `Transaction`, `Reference`, reversion bitsets, idempotency outcomes, index registry. | The command must produce an audit entry, and persisted projections must be checked by `internal/application/check`. |
 | Governance truth | Changes who can write, how writes are accepted, or how business evidence is produced. It may not change balances directly, but it changes the control plane around business truth. | Signing keys, maintenance mode, ledger default enforcement mode, query-checkpoint schedules, hash algorithm selection. | Prefer an audited order. If a persisted projection of governance state can be altered after the fact so admission or lifecycle code accepts or rejects future writes differently, it must be checker-verified or read back from an audit-bound source — not merely trusted because an audited order once recorded the intent. The signing-key and signing-config rows (`SubGlobSigningKey`, `SubGlobSigningConfig`) **discharge** that obligation: `signingVerifier` (`internal/application/check/signing.go`) re-derives the framed key rows and the flag from chain-bound signing orders on every `Check()` run — see [checker/checker.md](subsystems/checker/checker.md). The query-checkpoint schedule and next-ID rows are likewise compared with audited checkpoint and schedule history. `ledgerPolicyVerifier` verifies `LedgerInfo.default_enforcement_mode`, schema, account types, mode, mirror source, name and deletion state in both canonical and global ledger rows against the existing isolated FSM replay of successful verified audit proposals; retained tombstones are included. Maintenance mode (`SubGlobMaintenanceMode`) does **not**: it is persisted, read back into shared state on recovery, gates write acceptance, and has no compare pass, so it remains a tracked gap. Non-persisted operator controls (in-memory toggles) do not carry this obligation. |
 | Operational consensus state | Coordinates background work or external delivery, but does not itself define ledger business truth. | Event sink cursors/status, backup job state, removed-member registry, mirror status/source-head, cluster operational quotas and TTL (exemption below). | Raft replication applies the same logical proposal on every replica; it is sufficient **only** when a value corrupted before it is proposed cannot silently change a business result. Raft cannot detect a value tampered or corrupted before it is proposed (its logical effect then applies everywhere) — any such projection needs checker coverage regardless of replication. |
-| Rebuildable local projection | Speeds reads or background work and can be regenerated from audit-bound data. **A projection only belongs here if it is genuinely thrown away and rebuilt** — not merely rebuildable in principle. | Bloom filters (discarded and rebuilt on the backup/restore path — `internal/infra/attributes/prepare.go` deletes the persisted blocks so restore rebuilds them from a full attribute scan — and on a bloom-config change applied via cluster config, where `applyClusterConfigUpdate` (`internal/infra/state/machine_technical_updates.go`) purges the `SubGlobBloom` blocks, calls `BloomFilters.Rebuild`, and signals `StartAsyncBloomPopulate`; note that on normal restart / follower sync they are instead *restored from the persisted Pebble blocks*, so those blocks are durably trusted between backups — see the floor note below), cache mirrors, snapshots/spool. | Rebuild path is the control **when the projection is actually rebuilt as part of a lifecycle path**. A *durably persisted* projection **in the main store** that is trusted between rebuilds and can shape a business-visible result (e.g. persisted bloom blocks reloaded on restart — see below) additionally needs main-store checker coverage, because nothing rebuilds it before it is served. A projection in a *peer* per-replica store (the readstore inverted index) is instead the index builder's rebuild-health concern, out of main-store checker scope as a rule. See "Readstore and Indexes" below. |
+| Rebuildable local projection | Speeds reads or background work and can be regenerated from audit-bound data. **A projection only belongs here if it is genuinely thrown away and rebuilt** — not merely rebuildable in principle. | Bloom filters (discarded and rebuilt on the backup/restore path — `internal/infra/attributes/prepare.go` deletes the persisted blocks so restore rebuilds them from a full attribute scan — and on a bloom-config change applied via cluster config, where `applyClusterConfigUpdate` (`internal/infra/state/machine_technical_updates.go`) purges the `SubGlobBloom` blocks, calls `BloomFilters.Rebuild`, and signals `StartAsyncBloomPopulate`; note that on normal restart / follower sync they are instead *restored from the persisted Pebble blocks*, so those blocks are durably trusted between backups — see the floor note below), cache mirrors. | Rebuild path is the control **when the projection is actually rebuilt as part of a lifecycle path**. A *durably persisted* projection **in the main store** that is trusted between rebuilds and can shape a business-visible result (e.g. persisted bloom blocks reloaded on restart — see below) additionally needs main-store checker coverage, because nothing rebuilds it before it is served. A projection in a *peer* per-replica store (the readstore inverted index) is instead the index builder's rebuild-health concern, out of main-store checker scope as a rule. See "Readstore and Indexes" below. |
 
 The boundary is about impact, not package location. A value under a technical
 keyspace can become business-impacting if future code starts using it to decide
@@ -129,15 +129,13 @@ projections were exactly that kind of gap and no longer are: `signingVerifier`
 Maintenance mode has the identical shape and is deliberately deferred, so it is
 the governance gap that remains.
 
-The transaction pass has a narrower, field-level gap: it re-derives
-`TransactionState`, but that projection does not contain the `inserted_at` and
-`updated_at` fields stored in ledger-log `Transaction` payloads. Mirror orders
-hash-bind their source date as of EN-1854, yet no checker pass currently compares
-those two derived log fields against it. This is an existing primary-store
-projection gap, not an exemption created by the mirror-date change.
-The later-change stamp `TransactionState.updated_at`, written by orders marked
-with `TransactionUpdatedAt`, is part of the re-derived projection and is verified against
-the chain-bound order.
+The checker compares replayed business logs with their stored counterparts,
+including transaction `inserted_at` and `updated_at`. `auditComparableLog`
+normalizes execution-derived volume annotations and checkpoint applied indexes,
+not transaction dates. Current `TransactionState.updated_at` is also checked
+against the chain-bound order when the audit fold is complete. An incomplete
+fold cannot supply expectations beyond its verified horizon; see
+[the checker contract](subsystems/checker/checker.md).
 
 Canonical `SubAttrLedger` and global `SubGlobLedgerInfo` are both primary-store
 projections, even though one serves cached FSM reads and the other serves query
@@ -153,8 +151,8 @@ stored format, restore classification or committed-entry semantics.
 
 `AuditItem.serialized_order` stores the audit-bound bytes of the order — the
 order with its `OrderTechnical` sub-message (`coverage_bits`,
-`inputs_resolution_hash`, `preload_unavailable`, `revert_target_digest`,
-`input_checkpoints`, `numscript_planning_failed`) excluded. These fields are
+`input_checkpoints`, `preload_unavailable`, `revert_target_digest`,
+`numscript_planning_failed`) excluded. These fields are
 admission-derived execution metadata that rides in the Raft entry for the FSM apply
 path but is not part of the accepted user intent, so it must not participate in the
 audit hash. The exclusion is defined in `processing.MarshalOrderBusinessIntent`
@@ -224,8 +222,8 @@ cache the preload seeded — never from the order.
 
 **Revert is the canonical example.** `RevertTransactionOrder` carries only
 `transaction_id`, `force`, `at_effective_date`, and `metadata`.
-`RevertReversePostingOrder` is selected when the final proposal contains a revert, persists in the audit
-header, and selects the same posting sequence on replay.
+RC.7 reverses the target posting sequence for every revert, including audit
+replay, without a capability-3 declaration.
 The original postings the FSM reverses are **not** on the order: admission
 preloads the target `TransactionState` (`addTransactionTargetNeeds`) and
 `processRevertTransaction` reads `origState.GetPostings()` through the coverage
@@ -286,9 +284,8 @@ audited boundary.
 
 Two lifecycle notes for the worker/recovery side:
 
-- **Empty / never-ingested ledger:** no boundary row exists, the nil-safe
-  getter yields `0`, and the worker fetches logs after ID `0` — i.e. from
-  source ID 1.
+- **Empty / never-ingested ledger:** creation installs a boundary row with
+  `last_mirror_v2_log_id` equal to `0`; no source log has yet advanced it.
 - **Deleted ledger:** `DeleteLedger` removes the boundary row at apply time on
   both the live path and the checker's replay, so no cursor-specific cleanup
   window remains.
@@ -338,7 +335,7 @@ The readstore inverted index is a **separate, per-replica Pebble store** (opened
 independently in `internal/storage/readstore`), **not** written through the FSM
 apply path. Each node's index builder (`internal/application/indexbuilder`)
 populates it **locally** from the replicated log/audit stream, and
-`IndexVersionState.CurrentVersion` (readiness) is explicitly per-replica. It is therefore a **peer secondary store, outside the main-store checker's scope** (invariant #8), like the forthcoming `usagestore` counter cache (EN-1334). `Check()` opens only the primary store and verifies the `SubAttrIndex` registry there. It does not inspect the readstore reverse map (`0x03`) or index contents. Their detection and repair remain open work for the index builder (`EN-1514` / `EN-1323`).
+`IndexVersionState.CurrentVersion` (readiness) is explicitly per-replica. It is therefore a **peer secondary store, outside the main-store checker's scope** (invariant #8), like the existing `usagestore` counter cache. `Check()` opens only the primary store and verifies the `SubAttrIndex` registry there. It does not inspect the readstore reverse map (`0x03`) or index contents. Their detection and repair remain open work for the index builder (`EN-1514` / `EN-1323`).
 
 Once a per-replica index is READY (`IndexVersionState.CurrentVersion` non-zero)
 the query compiler in `internal/query/compile.go` compiles reference, metadata,

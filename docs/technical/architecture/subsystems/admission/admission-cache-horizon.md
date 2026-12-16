@@ -23,21 +23,12 @@ The ≥ 2 case is the "cache horizon exceeded" condition this document is about.
 
 ## Why we reject instead of preload
 
-In the ≥ 2 regime, two cache rotations are predicted to fire on the FSM side
-between this proposal's propose-time and its apply-time. Each rotation does
-the canonical `gen0 → gen1, drop old gen1, gen0 := ∅` move. So any value
-loaded *now* and emitted in a `MirrorPreload` plan would land in `gen0` and
-then:
-
-1. First rotation: `gen0` (with the preloaded value) becomes `gen1`.
-2. Second rotation: `gen1` (still holding the preloaded value) is **dropped**.
-
-By the time the order applies, the cache has no record of the preload —
-reads would miss the value the proposer guaranteed. The FSM-side coverage
-gate (`Scope.CheckCoverage`) would still admit the read, but the underlying
-`KeyStore.Get` would return `ErrNotFound` for a key admission promised would
-be available. This is the class of bug invariant #1 ("cache is the source of
-authority") is designed to make impossible.
+In the ≥ 2 regime, the predicted apply generation is outside both generations
+currently represented by the cache. Neither generation can certify a retained
+value at that horizon, so the shared resolver refuses the plan. Seeds are
+installed during apply, not when admission reads Pebble; the rejection is not
+caused by two rotations occurring after admission has already seeded the cache.
+See [preload](../fsm/preload.md) for generation-boundary and seed checks.
 
 Returning `CacheUnreachable` and rejecting the proposal at admission keeps
 the contract honest: the proposal never enters Raft, no audit trail is owed,
@@ -60,13 +51,11 @@ responsibility for this proposal.
 
 ## When can it fire?
 
-Under a correctly tuned rotation threshold (`--cache-rotation-threshold`,
-default 1000) and an FSM apply rate that keeps up with proposals, the
-≥ 2-generation horizon should never be reached: admission's `nextIndex`
-would have to sit at least `2 × threshold` indices past the FSM's
-last-applied index. In a healthy single-leader cluster that means
-**2000+ in-flight proposals** between admit and apply — well outside
-the normal operating envelope.
+The guard compares generation numbers, not a fixed in-flight request count.
+With threshold `K`, reaching a generation two ahead can require between `K+1`
+and `2K` index positions depending on the current position in its generation.
+Configuration/empty entries also consume Raft indexes, so an index gap is not
+an exact count of client proposals. The default threshold is 1000.
 
 Recurring `ErrCacheHorizonExceeded` is therefore an *operational* signal:
 
