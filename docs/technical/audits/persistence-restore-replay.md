@@ -151,7 +151,13 @@ verdict supports but does not replace the direct parity comparison; verifier
 blind spots belong to `integrity-verifier-soundness`.
 
 An account-type-only proposal leaves older incarnations intact. Later writes
-use the final chart and can convert an older NORMAL account to EPHEMERAL.
+use the chart visible to that operation and can convert an older NORMAL account to EPHEMERAL.
 Capture that change and a later drain in the second checkpoint. Restore and
 compare an untouched older account's retained state with the converted
 account's closure, metadata deletion and historical transactions.
+
+Also close and re-fund the address in distinct operations of the same atomic
+proposal before the second checkpoint. `TestBackup_PerOperationRefundSecondCheckpointParity`
+requires fresh cumulative volumes, a later birth, no prior metadata and retained
+new metadata after restore, alongside historical transactions and `CheckStore`.
+The intermediate closure remains recorded on its own operation's log.

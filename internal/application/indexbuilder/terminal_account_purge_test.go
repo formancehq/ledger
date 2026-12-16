@@ -443,3 +443,32 @@ func TestTerminalAccountPurgeLiveFoldPreservesRefundMetadata(t *testing.T) {
 	require.Empty(t, metadataMembersAtPin(t, b, prefix("old"), 3))
 	require.Equal(t, []string{account}, metadataMembersAtPin(t, b, prefix("refunded"), 4))
 }
+
+func TestTerminalAccountPurgeSameBatchRefundRestoresAssetMembership(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	const ledger, account = "test", "accounts:a"
+	cfg := acctAssetConfig()
+	b.initBatch(b.readStore.NewBatch())
+	fund := func(seq uint64, color string) {
+		t.Helper()
+		b.wb.SetEventSequence(seq)
+		require.NoError(t, b.indexPostingAddressMappings(b.kb, cfg, ledger, seq,
+			"world", account, "USD/2", color, false, false, false, nil))
+	}
+	fund(1, "OLD")
+	b.wb.SetEventSequence(2)
+	require.NoError(t, b.indexPurgedAccounts(cfg, ledger, []string{account}))
+	fund(3, "NEW")
+	b.wb.SetEventSequence(4)
+	require.NoError(t, b.indexPurgedAccounts(cfg, ledger, []string{account}))
+	fund(5, "FINAL")
+	require.NoError(t, b.wb.Flush())
+	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), ledger, "USD", 2)
+	for _, pin := range []uint64{1, 3, 5} {
+		require.Equal(t, []string{account, "world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, pin))
+	}
+	for _, pin := range []uint64{2, 4} {
+		require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, pin))
+	}
+}

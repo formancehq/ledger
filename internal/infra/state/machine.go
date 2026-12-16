@@ -1736,12 +1736,6 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	}
 
 	validationErr := buffer.ValidateTransientVolumes(validateScope)
-	if validationErr == nil {
-		validationErr = buffer.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
-	}
-	if validationErr == nil {
-		validationErr = buffer.validateEphemeralMetadata(validateScope)
-	}
 
 	if err := validationErr; err != nil {
 		if _, uncommitted := errors.AsType[domain.UncommittedFailure](err); uncommitted {

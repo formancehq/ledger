@@ -12,8 +12,18 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
+
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -23,14 +33,6 @@ import (
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 )
 
 // This suite pins the dropped-index loss the model test surfaced
@@ -287,7 +289,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(err).To(Succeed())
 
 			// Registering a type leaves existing accounts untouched. A later
-			// metadata-only CONTROL log purges the zero-balance account whose
+			// metadata-deletion CONTROL log purges the zero-balance account whose
 			// prior metadata write will be replayed by the history backfill.
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 				actions.AddEphemeralAccountTypeAction(ledgerName, "purge", "purge:{id}")))
@@ -296,7 +298,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(err).To(Succeed())
 			Expect(account.GetMetadata()[historyKey].GetStringValue()).To(Equal("purge-me"))
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
-				actions.SaveAccountMetadataAction(ledgerName, purgedAddress, map[string]string{historyKey: "purge-me"})))
+				actions.DeleteAccountMetadataAction(ledgerName, purgedAddress, historyKey)))
 			Expect(err).To(Succeed())
 			_, err = actions.GetAccount(ctx, client, ledgerName, purgedAddress)
 			Expect(status.Code(err)).To(Equal(codes.NotFound))

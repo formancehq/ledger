@@ -920,17 +920,15 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	next := g.clone()
 	orders := make([]OrderResult, 0, len(bulk.Requests))
 	touched := map[string]map[VolumeKey]bool{}
-	accountTouches := map[string]map[string]struct{}{}
-	metadataWrites := map[string]map[MetaKey]struct{}{}
 	retired := map[string]struct{}{}
 
-	// Per-order cells, kept beside the per-ledger union: the FSM hangs each
-	// log's volume annotations on the cells THAT order touched, so the union
-	// alone cannot reproduce them.
+	// Keep operation-level partitions beside the per-ledger union so closure
+	// and reopening cannot retroactively change earlier log annotations.
 	type orderTouch struct {
-		ledger string
-		logIdx int
-		cells  map[VolumeKey]bool
+		ledger      string
+		logIdx      int
+		cells       map[VolumeKey]bool
+		annotations volumeAnnotations
 	}
 
 	var orderTouches []orderTouch
@@ -1013,11 +1011,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		}
 
 		if oc.OK && oc.Skipped == nil {
-			writes := metadataWrites[name]
-			if writes == nil {
-				writes = map[MetaKey]struct{}{}
-				metadataWrites[name] = writes
-			}
+			writes := map[MetaKey]struct{}{}
 			for address, metadata := range oc.AccountMetadata {
 				for key := range metadata.GetValues() {
 					writes[MetaKey{Address: address, Key: key}] = struct{}{}
@@ -1032,11 +1026,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			if del := action.GetDeleteMetadata(); del.GetTarget().GetAccount() != nil {
 				delete(writes, MetaKey{Address: del.GetTarget().GetAccount().GetAddr(), Key: del.GetKey()})
 			}
-			accounts := accountTouches[name]
-			if accounts == nil {
-				accounts = map[string]struct{}{}
-				accountTouches[name] = accounts
-			}
+			accounts := map[string]struct{}{}
 			for key := range orderCells {
 				accounts[key.Address] = struct{}{}
 			}
@@ -1052,6 +1042,31 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 				address := del.GetTarget().GetAccount().GetAddr()
 				accounts[address] = struct{}{}
 			}
+
+			// Eligibility and closure belong to this operation, before any later funding.
+			compiled := ls.compiled()
+			for key := range writes {
+				matched := ls.match(key.Address, compiled)
+				if matched == nil || matched.Persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+					continue
+				}
+				live := false
+				for cell, volume := range ls.volumes.From(VolumeKey{Address: key.Address}) {
+					if cell.Address != key.Address {
+						break
+					}
+					if volume.Input.Cmp(&volume.Output) != 0 {
+						live = true
+
+						break
+					}
+				}
+				if !live {
+					return ApplyResult{Reason: domain.ErrReasonEphemeralAccountUnfunded, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonEphemeralAccountUnfunded})}
+				}
+			}
+			ls.purgeZeroBalance(orderCells, true)
+			ls.closeEphemeralAccounts(accounts)
 		}
 
 		logsBefore := ls.logs.Len()
@@ -1074,7 +1089,13 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 		if ls.logs.Len() > logsBefore {
 			oc.LogID = uint64(ls.logs.Len())
-			orderTouches = append(orderTouches, orderTouch{ledger: name, logIdx: ls.logs.Len() - 1, cells: orderCells})
+			operationPurged := map[VolumeKey]bool{}
+			for key := range orderCells {
+				if !ls.volumes.Has(key) {
+					operationPurged[key] = true
+				}
+			}
+			orderTouches = append(orderTouches, orderTouch{ledger: name, logIdx: ls.logs.Len() - 1, cells: orderCells, annotations: ls.classifyVolumes(&beforeOrder, orderCells, operationPurged)})
 		}
 
 		// applyOne rebinds ls's persistent collections; write the updated value
@@ -1088,9 +1109,8 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		}
 	}
 
-	// End-of-bulk write-set semantics, per touched ledger: a TRANSIENT cell left
-	// non-zero rejects the whole bulk; otherwise zero-balance EPHEMERAL/TRANSIENT
-	// cells are purged.
+	// TRANSIENT retains end-of-bulk validation; EPHEMERAL closure and zero-cell
+	// removal have already run at each operation boundary.
 	for name, cells := range touched {
 		ls := next.ledgers[name]
 		base := g.Ledger(name)
@@ -1099,44 +1119,43 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			return ApplyResult{OK: false, Reason: reason, State: g, Orders: orders}
 		}
 	}
-	// Independently inspect final model volumes rather than copying the FSM's
-	// incarnation-count calculation. Deleting a staged key cancels its save.
-	for name, writes := range metadataWrites {
-		ls := next.ledgers[name]
-		compiled := ls.compiled()
-		for key := range writes {
-			matched := ls.match(key.Address, compiled)
-			if matched == nil || matched.Persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-				continue
-			}
-			live := false
-			for cell, volume := range ls.volumes.From(VolumeKey{Address: key.Address}) {
-				if cell.Address != key.Address {
-					break
-				}
-				if volume.Input.Cmp(&volume.Output) != 0 {
-					live = true
-
-					break
-				}
-			}
-			if !live {
-				return ApplyResult{Reason: domain.ErrReasonEphemeralAccountUnfunded, State: g, Orders: orders}
-			}
-		}
-	}
 	for name, cells := range touched {
 		ls := next.ledgers[name]
 		base := g.Ledger(name)
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
-		purged := ls.purgeZeroBalance(cells)
-		ls.closeEphemeralAccounts(accountTouches[name])
+		purged := ls.purgeZeroBalance(cells, false)
+		// Operation closure may already have removed a touched cell.
+		for key := range cells {
+			if !ls.volumes.Has(key) {
+				purged[key] = true
+			}
+		}
 
 		ann := ls.classifyVolumes(&base, cells, purged)
 		for _, touch := range orderTouches {
 			if touch.ledger == name {
-				ls.annotateLog(touch.logIdx, touch.cells, ann)
+				// TRANSIENT retains its batch partition; other cells use the
+				// operation boundary, including close/reopen within this batch.
+				op := touch.annotations
+				for key := range touch.cells {
+					matched := ls.match(key.Address, ls.compiled())
+					if matched != nil && matched.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+						delete(op.purged, key)
+						delete(op.newKept, key)
+						delete(op.ephemeral, key)
+						if ann.purged[key] {
+							op.purged[key] = true
+						}
+						if ann.newKept[key] {
+							op.newKept[key] = true
+						}
+						if ann.ephemeral[key] {
+							op.ephemeral[key] = true
+						}
+					}
+				}
+				ls.annotateLog(touch.logIdx, touch.cells, op)
 			}
 		}
 
@@ -1401,10 +1420,10 @@ func (s *LedgerState) appendLog(req *servicepb.Request, txID uint64) {
 	})
 }
 
-// volumeAnnotations are the three per-log volume lists the FSM derives at end
-// of bulk (write_set_new_volumes.go): a purged cell that held a non-zero value
-// before the bulk drained to zero, one that was created and zeroed inside the
-// bulk is ephemeral, and a surviving cell that did not exist before is newly
+// volumeAnnotations partition touched cells at the operation boundary (or
+// the proposal boundary for TRANSIENT): a pre-existing drained cell is purged,
+// one created and zeroed within that boundary is ephemeral, and a surviving
+// cell that did not exist before is newly
 // kept. Existence comes from map membership rather than the numeric value: a
 // persisted {0, 0} cell already exists, while a purged cell is absent.
 type volumeAnnotations struct {
@@ -1413,9 +1432,8 @@ type volumeAnnotations struct {
 	ephemeral map[VolumeKey]bool
 }
 
-// classifyVolumes runs the model's copy of that partition over the cells this
-// bulk touched in one ledger. purged names the cells purgeZeroBalance dropped;
-// s is the post-purge state and base the pre-bulk one.
+// classifyVolumes partitions touched cells against a boundary's starting state.
+// purged includes cells removed by zero-cell purge or complete account closure.
 //
 // A steady-state TRANSIENT cell — one matching a transient type whose pre-bulk
 // value is absent or zero — is carved out: partitionVolumes files it under
@@ -2390,9 +2408,9 @@ func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
 	}
 }
 
-// purgeZeroBalance drops touched EPHEMERAL/TRANSIENT cells that landed at a zero
-// balance, mirroring the server's post-commit write-set sweep (PR #151).
-func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool) map[VolumeKey]bool {
+// purgeZeroBalance drops zero cells using the operation chart for EPHEMERAL,
+// while TRANSIENT retains its end-of-proposal sweep.
+func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool, ephemeral bool) map[VolumeKey]bool {
 	purged := map[VolumeKey]bool{}
 	compiled := s.compiled()
 
@@ -2407,9 +2425,8 @@ func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool) map[VolumeKey
 			continue
 		}
 
-		switch t.Persistence {
-		case commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-			commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
+		if (ephemeral && t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL) ||
+			(!ephemeral && t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT) {
 			if vp.Input.Cmp(&vp.Output) == 0 {
 				s.volumes = s.volumes.Delete(key)
 				purged[key] = true

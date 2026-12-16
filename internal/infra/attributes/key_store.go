@@ -165,7 +165,7 @@ func (s *KeyStore[K, T]) GetWithID(canonical []byte, identity IDWithTag) (value 
 // with a different canonical key) returns (zero, false) — treating it
 // as "not in cache for this key" is the only safe answer: returning the
 // other entry would let the caller make a decision against unrelated
-// data (paul-nicolas review on #359). Mirrors Get's collision handling.
+// data (paul-nicolas review on #359). Mirrors the collision handling in Get.
 func (s *KeyStore[K, T]) GetEntry(canonical []byte) (Entry[T], bool) {
 	id, tag := s.hasher.MakeKey(canonical)
 
@@ -240,9 +240,10 @@ type DerivedKeyStore[K Key, T any] struct {
 	parent ParentReader[K, T]
 	writer *KeyStore[K, T]
 
-	values    map[K]T
-	deletions map[K]struct{}
-	scratch   []byte // reusable buffer for Get — single-goroutine use only
+	operationPrevious map[K]overlayPrevious[T]
+	values            map[K]T
+	deletions         map[K]struct{}
+	scratch           []byte // reusable buffer for Get — single-goroutine use only
 	// cacheIdentity selects an incarnation-scoped cache slot. A false result
 	// means no incarnation exists: reads bypass the parent cache, while a
 	// write can still use the canonical slot for transient absence markers.
@@ -256,6 +257,7 @@ func (s *DerivedKeyStore[K, T]) SetCacheIdentityResolver(resolve func(K) (IDWith
 }
 
 func (s *DerivedKeyStore[K, T]) Put(canonical K, value T) {
+	s.recordOperation(canonical)
 	delete(s.deletions, canonical)
 	s.values[canonical] = value
 }
@@ -311,6 +313,7 @@ func (s *DerivedKeyStore[K, T]) GetBase(canonical K) (value T, err error) {
 }
 
 func (s *DerivedKeyStore[K, T]) Delete(canonical K) {
+	s.recordOperation(canonical)
 	delete(s.values, canonical)
 	s.deletions[canonical] = struct{}{}
 }
@@ -429,6 +432,7 @@ func NewDerivedKeyStore[K Key, T any](store *KeyStore[K, T]) *DerivedKeyStore[K,
 
 // Reset clears the local overlay for reuse without reallocating maps.
 func (s *DerivedKeyStore[K, T]) Reset() {
+	s.operationPrevious = nil
 	clear(s.values)
 	clear(s.deletions)
 }
@@ -447,4 +451,57 @@ type Deletion[K Key] struct {
 	ID           U128
 	Tag          uint64
 	CanonicalKey []byte
+}
+
+// overlayPrevious retains an operation's first local state without reading the parent.
+type overlayPrevious[T any] struct {
+	value            T
+	present, deleted bool
+}
+
+// BeginOperation starts a bounded journal of subsequent overlay mutations.
+func (s *DerivedKeyStore[K, T]) BeginOperation() {
+	s.operationPrevious = make(map[K]overlayPrevious[T])
+}
+func (s *DerivedKeyStore[K, T]) recordOperation(key K) {
+	if s.operationPrevious == nil {
+		return
+	}
+	if _, exists := s.operationPrevious[key]; exists {
+		return
+	}
+	value, present := s.values[key]
+	_, deleted := s.deletions[key]
+	s.operationPrevious[key] = overlayPrevious[T]{value: value, present: present, deleted: deleted}
+}
+
+// OperationPrevious returns the local state at operation start. Parent reads remain the caller's responsibility.
+func (s *DerivedKeyStore[K, T]) OperationPrevious(key K) (T, bool, bool) {
+	previous := s.operationPrevious[key]
+
+	return previous.value, previous.present, previous.deleted
+}
+
+// OperationOverlay selects only keys mutated by the current operation.
+func (s *DerivedKeyStore[K, T]) OperationOverlay() (map[K]T, map[K]struct{}) {
+	values := make(map[K]T)
+	deletions := make(map[K]struct{})
+	for key := range s.operationPrevious {
+		if value, exists := s.values[key]; exists {
+			values[key] = value
+		}
+		if _, exists := s.deletions[key]; exists {
+			deletions[key] = struct{}{}
+		}
+	}
+
+	return values, deletions
+}
+
+// ExchangeOverlay swaps local overlays without publishing to the parent cache.
+func (s *DerivedKeyStore[K, T]) ExchangeOverlay(values map[K]T, deletions map[K]struct{}) (map[K]T, map[K]struct{}) {
+	oldValues, oldDeletions := s.values, s.deletions
+	s.values, s.deletions = values, deletions
+
+	return oldValues, oldDeletions
 }

@@ -1783,14 +1783,14 @@ func (*ErrExecutionPlanTooLarge) Kind() ErrorKind { return KindValidation }
 func (*ErrExecutionPlanTooLarge) Reason() string  { return ErrReasonExecutionPlanTooLarge }
 
 // ErrEphemeralAccountUnfunded rejects metadata that would be discarded when
-// an ephemeral account closes at the end of the atomic proposal.
+// an ephemeral account closes at the end of the operation.
 type ErrEphemeralAccountUnfunded struct {
 	Ledger  string
 	Account string
 }
 
 func (e *ErrEphemeralAccountUnfunded) Error() string {
-	return fmt.Sprintf("cannot save metadata on unfunded ephemeral account %q in ledger %q: fund it in the same atomic request or save metadata while it is open", e.Account, e.Ledger)
+	return fmt.Sprintf("cannot save metadata on unfunded ephemeral account %q in ledger %q: fund it in the same transaction or an earlier operation", e.Account, e.Ledger)
 }
 func (*ErrEphemeralAccountUnfunded) Kind() ErrorKind { return KindPrecondition }
 func (*ErrEphemeralAccountUnfunded) Reason() string  { return ErrReasonEphemeralAccountUnfunded }

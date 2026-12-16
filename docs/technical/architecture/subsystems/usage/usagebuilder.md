@@ -72,9 +72,9 @@ flowchart TB
     H --> I[dispatchOrder — switch on Apply payload]
     I --> J[Fetch log via ReadLogBySequence for posting / volume counts]
     J --> K[Accumulate ledger/account/template changes in batchState]
-    K --> G
-    G -->|EOF for entry| P[Derive remaining counts and clear purged accounts]
-    P --> C
+    K --> P[Derive remaining counts and clear accounts closed by this operation]
+    P --> G
+    G -->|EOF for entry| C
     C -->|batchCount reached OR EOF| L[commitBatch: apply deltas + advance cursor]
 ```
 
@@ -88,10 +88,13 @@ flowchart TB
   - Failure outcomes are skipped — no state change to project.
   - For successful entries, fetches the matching `AppliedProposal` (`query.ReadAppliedProposal(ctx, handle, entry.GetSequence())`) once. Its `TransientVolumes` map (per-ledger) feeds `CounterTransientUsed` — a single per-entry Get that avoids re-reading it per item.
   - Reads all `AuditItem` rows for the entry (`query.ReadAuditItems`).
-  - For each item with `LogSequence != 0` (skipping idempotent replays and non-log-producing orders), unmarshals `SerializedOrder` and dispatches on the order variant. Every fresh ledger apply log, including metadata, account-type changes, skipped orders and mirrored metadata, is read via `ReadLogBySequence` to fold per-cell and complete-account closure annotations. Transaction dispatch also extracts the resolved posting count — see [counters.md](counters.md) for the fields.
-  - After every item has been folded, processes `purged_accounts` using the
-    persisted per-account baseline and accumulated per-cell deltas. Closure
-    clears the baseline for later lifetimes in the same usage batch.
+  - For each item with `LogSequence != 0` (skipping idempotent replays and non-log-producing orders), unmarshals `SerializedOrder` and dispatches on the order variant. Every fresh ledger apply log, including metadata, account-type changes and mirrored metadata, is read via `ReadLogBySequence` to fold per-cell and complete-account closure annotations. Transaction dispatch also extracts the resolved posting count — see [counters.md](counters.md) for the fields.
+  - Immediately after each item is folded, processes its `purged_accounts`
+    using the persisted per-account baseline and accumulated per-cell deltas.
+    Closure clears the baseline before later operations can recreate the same
+    address, including within that proposal. Volume annotations are
+    deduplicated within each operation log, so repeated lifetimes count
+    independently.
 - All changes accumulate into a per-batch `batchState` (ledger counters,
   per-account volume counts and per-template usage). See
   [complete account closure](counters.md#complete-account-closure) for arithmetic

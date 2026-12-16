@@ -23,7 +23,7 @@ func ephemeralMetadataOrder(ledger, address string) *raftcmdpb.Order {
 	}}}
 }
 
-func TestEphemeralMetadataRequiresFinalNonzeroBalance(t *testing.T) {
+func TestEphemeralMetadataRequiresOperationNonzeroBalance(t *testing.T) {
 	t.Parallel()
 	const ledger, address = "metadata", "holds:one"
 	for _, tc := range []struct {
@@ -38,11 +38,11 @@ func TestEphemeralMetadataRequiresFinalNonzeroBalance(t *testing.T) {
 		{name: "purged standalone", mode: "purged", reject: true},
 		{name: "transaction unrelated to metadata account", mode: "unrelated", reject: true},
 		{name: "funding transaction", mode: "transaction"},
-		{name: "metadata before funding in batch", mode: "before"},
+		{name: "metadata before funding in batch", mode: "before", reject: true},
 		{name: "metadata after funding in batch", mode: "after"},
 		{name: "open account update", funded: true},
 		{name: "partial drain keeps other asset", funded: true, mode: "partial"},
-		{name: "terminal drain with metadata", funded: true, mode: "drain", reject: true},
+		{name: "terminal drain with metadata", funded: true, mode: "drain"},
 		{name: "zero net funding", mode: "zero", reject: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,7 +139,11 @@ func TestEphemeralMetadataRequiresFinalNonzeroBalance(t *testing.T) {
 				require.NoError(t, apply(ephemeralMetadataOrder(ledger, address)).Error)
 			} else {
 				require.NoError(t, result.Error)
-				require.Equal(t, "alice", value.GetStringValue())
+				if tc.mode == "drain" {
+					require.Nil(t, value)
+				} else {
+					require.Equal(t, "alice", value.GetStringValue())
+				}
 			}
 		})
 	}
@@ -161,7 +165,7 @@ func TestEphemeralMetadataFailureReplay(t *testing.T) {
 	require.NoError(t, err)
 	var unfunded *domain.ErrEphemeralAccountUnfunded
 	require.ErrorAs(t, rejected.Results[0].Error, &unfunded)
-	require.Equal(t, address, unfunded.Account, "error selection follows address order, not order execution")
+	require.Equal(t, "holds:z", unfunded.Account, "the first failing operation determines the error")
 	funded, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, makeProposal(3,
 		createTransactionOrder(ledger, true, newPosting("world", address, "USD", 10)))))
 	require.NoError(t, err)

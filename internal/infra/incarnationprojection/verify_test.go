@@ -133,3 +133,60 @@ func mustGetVolume(t *testing.T, volumes *volumeTracker, key domain.VolumeKey) *
 
 	return value
 }
+
+func TestTransientLogicalCellsRetainProposalBoundary(t *testing.T) {
+	t.Parallel()
+	for _, persisted := range []bool{false, true} {
+		t.Run(strconv.FormatBool(persisted), func(t *testing.T) {
+			t.Parallel()
+			volumes, err := newVolumeTracker(t.TempDir())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, volumes.close()) })
+			key := domain.AccountKey{LedgerName: "ledger", Account: "users:alice"}
+			cell := domain.NewVolumeKey(key.LedgerName, key.Account, "USD", "red")
+			f := &folder{volumes: volumes, seen: newAccountSeen(), attrs: attributes.New(), rows: make(map[domain.AccountKey]*commonpb.AccountIncarnation), compiled: make(map[string][]accounttype.CompiledType)}
+			f.compiled["ledger"] = accounttype.CompileTypes(map[string]*commonpb.AccountType{
+				"users": {Name: "users", Pattern: "users:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
+			})
+			step := func(from, to string, amount uint64) {
+				t.Helper()
+				before := make(map[domain.VolumeKey]volumePresence)
+				require.NoError(t, f.applyPostings("ledger", postingPayload(from, to, "red", amount), make(map[domain.AccountKey]struct{}), make(map[domain.AccountKey]struct{}), before))
+				deltas, live, err := f.finalizeVolumes(before)
+				require.NoError(t, err)
+				require.NoError(t, f.touchWithVolumeDeltaMode(key, &commonpb.Timestamp{Data: 2}, 2, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, deltas[key], live[key], false, false))
+			}
+			if persisted {
+				// Simulate the prior committed NORMAL lifetime, then its type conversion.
+				before := make(map[domain.VolumeKey]volumePresence)
+				require.NoError(t, f.applyPostings("ledger", postingPayload("world", key.Account, "red", 5), make(map[domain.AccountKey]struct{}), make(map[domain.AccountKey]struct{}), before))
+				f.rows[key] = &commonpb.AccountIncarnation{BirthSequence: 1, VolumeCount: 1, LiveVolumeCount: 1}
+				step(key.Account, "world", 5)
+				require.Equal(t, uint64(1), f.rows[key].GetVolumeCount())
+				require.Zero(t, f.rows[key].GetLiveVolumeCount())
+				step("world", key.Account, 3)
+			} else {
+				step("world", key.Account, 5)
+				require.NotNil(t, mustGetVolume(t, volumes, cell), "logical balance remains available to the next operation")
+				step(key.Account, "world", 5)
+			}
+			require.NoError(t, f.finalizeTransientVolumes(&commonpb.Timestamp{Data: 2}))
+			if persisted {
+				require.Equal(t, uint64(1), f.rows[key].GetVolumeCount())
+				require.Equal(t, uint64(1), f.rows[key].GetLiveVolumeCount())
+				value := mustGetVolume(t, volumes, cell)
+				require.Equal(t, "8", value.input.String())
+				require.Equal(t, "5", value.output.String())
+				step(key.Account, "world", 3)
+				require.Equal(t, uint64(1), f.rows[key].GetVolumeCount(), "terminal zero is retained until proposal finalization")
+				require.NoError(t, f.finalizeTransientVolumes(&commonpb.Timestamp{Data: 2}))
+				require.Zero(t, f.rows[key].GetVolumeCount())
+				require.Zero(t, f.rows[key].GetLiveVolumeCount())
+				require.Nil(t, mustGetVolume(t, volumes, cell))
+			} else {
+				require.Nil(t, mustGetVolume(t, volumes, cell))
+				require.NotContains(t, f.rows, key)
+			}
+		})
+	}
+}

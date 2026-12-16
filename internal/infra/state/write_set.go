@@ -16,6 +16,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
@@ -47,6 +48,17 @@ type clusterPolicyUpdate struct {
 }
 
 type WriteSet struct {
+	operationPersisted  map[domain.VolumeKey]bool
+	operationTransient  map[domain.VolumeKey]bool
+	finalizingOperation bool
+	accountVolumeKeys   map[domain.AccountKey]map[domain.VolumeKey]struct{}
+	accountMetadataKeys map[domain.AccountKey]map[domain.MetadataKey]struct{}
+
+	operation        *operationState
+	operationUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
+	operationParts   []volumePartitionResult
+	operationTypes   map[domain.VolumeKey]gatedLedgerType
+
 	fsm                 *Machine
 	attrs               *attributes.Attributes
 	Date                *commonpb.Timestamp
@@ -294,13 +306,13 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 	if err != nil {
 		return err
 	}
-	if err := b.flushAttributes(batch, genByte, d); err != nil {
-		return err
-	}
 	for _, account := range b.closedAccounts {
 		if err := deleteAccountCurrentAttributes(batch, account.AccountKey); err != nil {
 			return fmt.Errorf("purging ephemeral account %q: %w", account.Account, err)
 		}
+	}
+	if err := b.flushAttributes(batch, genByte, d); err != nil {
+		return err
 	}
 	if err := b.flushPerLedger(batch, dirtyWords); err != nil {
 		return err
@@ -326,7 +338,8 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 		return d, fmt.Errorf("failed to merge ledgers: %w", err)
 	}
 
-	d.volumeUpdates, _, err = b.Derived.Volumes.Merge()
+	var volumeDeletions []attributes.Deletion[domain.VolumeKey]
+	d.volumeUpdates, volumeDeletions, err = b.Derived.Volumes.Merge()
 	if err != nil {
 		return d, fmt.Errorf("failed to merge volumes: %w", err)
 	}
@@ -335,12 +348,31 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 	if err != nil {
 		return d, fmt.Errorf("partitioning volumes: %w", err)
 	}
-	if b.incarnationsEnabled {
+	if len(b.operationParts) > 0 {
+		transientRemoval := volumePartitionResult{}
+		for _, update := range d.partResult.purged {
+			entry := b.operationTypes[update.Key]
+			matched := accounttype.FindMatchingType(update.Key.Account, entry.compiled)
+			if matched != nil && matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+				removal := update
+				removal.Old = kv.Some(update.New)
+				transientRemoval.purged = append(transientRemoval.purged, removal)
+			}
+		}
+		if err := b.adjustIncarnationVolumeCounts(transientRemoval); err != nil {
+			return d, fmt.Errorf("adjusting final transient volume counts: %w", err)
+		}
+		for _, deletion := range volumeDeletions {
+			d.partResult.purged = append(d.partResult.purged, attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{Key: deletion.Key, ID: deletion.ID, Tag: deletion.Tag, CanonicalKey: deletion.CanonicalKey})
+		}
+		d.volumeUpdates = b.operationUpdates
+	}
+	if b.incarnationsEnabled && len(b.operationParts) == 0 {
 		if err := b.adjustIncarnationVolumeCounts(d.partResult); err != nil {
 			return d, fmt.Errorf("adjusting account incarnation volume counts: %w", err)
 		}
 	}
-	if len(b.closedAccounts) > 0 {
+	if len(b.closedAccounts) > 0 && len(b.operationParts) == 0 {
 		closed := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
 		for _, account := range b.closedAccounts {
 			closed[account.AccountKey] = struct{}{}
@@ -482,6 +514,13 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 		persistedUpdates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(d.partResult.kept)+len(d.partResult.purged))
 		persistedUpdates = append(persistedUpdates, d.partResult.kept...)
 		persistedUpdates = append(persistedUpdates, d.partResult.purged...)
+		if b.operation != nil {
+			persistedUpdates = nil
+			for _, part := range b.operationParts {
+				persistedUpdates = append(persistedUpdates, part.kept...)
+				persistedUpdates = append(persistedUpdates, part.purged...)
+			}
+		}
 		if err := checkDoubleEntryInvariant(persistedUpdates); err != nil {
 			assert.Unreachable("persisted volume updates conserve double entry", map[string]any{
 				"updates": len(persistedUpdates), "error": err.Error(),
@@ -565,6 +604,14 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 	b.newKeptByLog = buildTouchedByLog(slots, newKeptSet)
 	b.ephemeralByLog = buildTouchedByLog(slots, ephemeralSet)
 
+	lastTouches := make(map[domain.VolumeKey]int)
+	if len(b.operationParts) > 0 {
+		for i, keys := range slots {
+			for _, key := range keys {
+				lastTouches[key] = i
+			}
+		}
+	}
 	createdLogs := make([]*commonpb.Log, 0, len(logsOrRefs))
 	for i, lr := range logsOrRefs {
 		log := lr.GetCreatedLog()
@@ -575,6 +622,23 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 			continue
 		}
 
+		if len(b.operationParts) > 0 {
+			// TRANSIENT keeps its proposal-wide purge boundary.
+			if i < len(b.purgedByLog) {
+				for _, touched := range b.purgedByLog[i] {
+					key := domain.NewVolumeKey(log.GetPayload().GetApply().GetLedgerName(), touched.GetAccount(), touched.GetAsset(), touched.GetColor())
+					entry := b.operationTypes[key]
+					matched := accounttype.FindMatchingType(key.Account, entry.compiled)
+					if matched != nil && matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && lastTouches[key] == i {
+						ledgerLog := log.GetPayload().GetApply().GetLog()
+						ledgerLog.PurgedVolumes = append(ledgerLog.PurgedVolumes, touched)
+					}
+				}
+			}
+			createdLogs = append(createdLogs, log)
+
+			continue
+		}
 		hasPurged := i < len(b.purgedByLog) && len(b.purgedByLog[i]) > 0
 		hasNewKept := i < len(b.newKeptByLog) && len(b.newKeptByLog[i]) > 0
 		hasEphemeral := i < len(b.ephemeralByLog) && len(b.ephemeralByLog[i]) > 0
@@ -602,7 +666,7 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 
 		createdLogs = append(createdLogs, log)
 	}
-	if len(b.closedAccounts) > 0 {
+	if len(b.closedAccounts) > 0 && len(b.operationParts) == 0 {
 		lastApply := make(map[string]*commonpb.LedgerLog)
 		for _, log := range createdLogs {
 			if apply := log.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
@@ -966,6 +1030,14 @@ func NewWriteSet(fsm *Machine) *WriteSet {
 // coverage gate lives one layer up on gatedScope; WriteSet itself is the
 // raw engine (Derived → KeyStore → cache).
 func (b *WriteSet) Reset(at *commonpb.Timestamp) {
+	b.operation = nil
+	b.operationTransient = nil
+	b.operationPersisted = nil
+	b.accountVolumeKeys = nil
+	b.accountMetadataKeys = nil
+	b.operationUpdates = nil
+	b.operationParts = nil
+	b.operationTypes = nil
 	b.Date = at
 	b.NextSequenceID = b.fsm.State.NextSequenceID
 	b.NextAuditSequenceID = b.fsm.State.NextAuditSequenceID
@@ -1196,6 +1268,7 @@ func (b *WriteSet) ResolveNumscriptContent(ledgerName string, name, version stri
 // purgedByLog for how the recorded touches are consumed at Merge time.
 func (b *WriteSet) BeginOrder(orderIndex int) {
 	b.volumes.BeginSlot(orderIndex)
+	b.beginOperation()
 }
 
 // storageFault pairs a "should-not-happen" storage/coverage failure hit during
@@ -1284,12 +1357,23 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 			b.gatedLedgerTypes[key.LedgerName] = entry
 		}
 
+		if b.finalizingOperation {
+			continue
+		}
+		if b.operation != nil {
+			if classified, exists := b.operationTypes[key]; exists {
+				entry = classified
+			}
+		}
 		if !entry.found {
 			continue
 		}
 
 		matched := accounttype.FindMatchingType(key.Account, entry.compiled)
 		if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+			continue
+		}
+		if b.operationPersisted[key] {
 			continue
 		}
 

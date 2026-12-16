@@ -1288,33 +1288,22 @@ func TestCheckerComprehensive(t *testing.T) {
 	require.Empty(t, errors, "store built from valid operations should have no integrity errors")
 }
 
-func TestCheckerReplaysEphemeralPurgeAtProposalBoundary(t *testing.T) {
+func TestCheckerReplaysEphemeralPurgeAtOperationBoundary(t *testing.T) {
 	t.Parallel()
-
-	engine := newTestEngine(t)
-
-	engine.processAndCommit(createLedgerOrder("ledger"))
-	engine.processAndCommit(addAccountTypeOrder(
-		"ledger",
-		"orders",
-		"orders:{id}",
-		commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
+	machine, store, attrs := newFSMPurgeMachine(t)
+	applyFSMPurgeProposal(t, machine, store, attrs, 1, createLedgerOrder("ledger"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 2, addAccountTypeOrder(
+		"ledger", "orders", "orders:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
 	))
-
-	fund := createTransactionOrder("ledger", true,
-		newPosting("world", "orders:1", "USD", 5),
-	)
-	drain := createTransactionOrder("ledger", true,
-		newPosting("orders:1", "world", "USD", 5),
-	)
-	refund := createTransactionOrder("ledger", true,
-		newPosting("world", "orders:1", "USD", 3),
-	)
-
-	engine.processAndCommit(fund, drain, refund)
-
-	errors := collectCheckErrors(t, engine.store, engine.attrs)
-	require.Empty(t, errors, "ephemeral purge must use the proposal boundary, not each transaction log")
+	fund := createTransactionOrder("ledger", true, newPosting("world", "orders:1", "USD", 5))
+	drain := createTransactionOrder("ledger", true, newPosting("orders:1", "world", "USD", 5))
+	refund := createTransactionOrder("ledger", true, newPosting("world", "orders:1", "USD", 3))
+	applyFSMPurgeProposal(t, machine, store, attrs, 3, fund, drain, refund)
+	volume, err := attrs.Volume.Get(store, domain.NewVolumeKey("ledger", "orders:1", "USD", "").Bytes())
+	require.NoError(t, err)
+	require.Equal(t, uint64(3), volume.GetInput().ToBigInt().Uint64())
+	require.Zero(t, volume.GetOutput().ToBigInt().Sign())
+	require.Empty(t, collectCheckErrors(t, store, attrs), "ephemeral purge must occur before the next operation refunds the address")
 }
 
 // TestCheckerDetectsSequenceGap verifies the checker detects missing log entries.

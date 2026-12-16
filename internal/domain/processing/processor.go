@@ -425,6 +425,12 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			Payload:  payload,
 		}
 
+		if finalizer, ok := sink.(OperationFinalizer); ok {
+			if err := finalizer.FinalizeOperation(orderScope, log); err != nil {
+				return nil, err
+			}
+		}
+
 		logs[i] = &raftcmdpb.CreatedLogOrReference{
 			Type: &raftcmdpb.CreatedLogOrReference_CreatedLog{
 				CreatedLog: log,

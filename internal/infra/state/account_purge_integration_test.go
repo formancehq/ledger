@@ -136,7 +136,7 @@ func TestAccountTypeAdditionDefersConversionUntilNextWrite(t *testing.T) {
 
 func TestAccountClosureAnnotatesUntouchedRetainedCells(t *testing.T) {
 	t.Parallel()
-	for _, trigger := range []string{"metadata", "drain", "final-chart"} {
+	for _, trigger := range []string{"metadata", "drain", "final-chart", "chart-before-write"} {
 		t.Run(trigger, func(t *testing.T) {
 			t.Parallel()
 			machine, store, attrs := newTestMachine(t)
@@ -185,6 +185,20 @@ func TestAccountClosureAnnotatesUntouchedRetainedCells(t *testing.T) {
 			var logs []*raftcmdpb.CreatedLogOrReference
 			if trigger == "final-chart" {
 				logs = apply(4, metadata, chart)
+				for _, lr := range logs {
+					require.Empty(t, lr.GetCreatedLog().GetPayload().GetApply().GetLog().GetPurgedAccounts())
+				}
+				row, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, address, "USD", "").Bytes())
+				require.NoError(t, err)
+				require.NotNil(t, row, "a later chart change cannot retroactively purge an earlier write")
+				owner, err := attrs.AccountIncarnation.Get(store, (domain.AccountKey{LedgerName: ledger, Account: address}).Bytes())
+				require.NoError(t, err)
+				require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, owner.GetPersistence())
+
+				return
+			}
+			if trigger == "chart-before-write" {
+				logs = apply(4, chart, metadata)
 			} else {
 				apply(4, chart)
 				if trigger == "drain" {
@@ -214,7 +228,7 @@ func TestAccountClosureAnnotatesUntouchedRetainedCells(t *testing.T) {
 				require.Nil(t, row)
 			}
 			refundIndex := uint64(6)
-			if trigger == "final-chart" {
+			if trigger == "chart-before-write" {
 				refundIndex = 5
 			}
 			if trigger == "drain" {

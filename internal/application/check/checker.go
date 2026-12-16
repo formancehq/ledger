@@ -425,21 +425,25 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	}
 
 	var ephemeralPurgeBuffer *domainreplay.EphemeralPurgeBuffer
-	proposalTouched := make(map[domain.AccountKey]struct{})
+	operationTouched := make(map[domain.AccountKey]struct{})
 	if hasProposalEnd {
 		ephemeralPurgeBuffer = domainreplay.NewEphemeralPurgeBuffer()
 	}
-	flushPurge := func() error {
+	flushPurge := func(operation bool) error {
 		if ephemeralPurgeBuffer == nil {
 			return nil
 		}
-		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+		if operation {
+			if err := ephemeralPurgeBuffer.FlushOperation(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+				return err
+			}
+		} else if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
 			return err
 		}
 		if err := replay.updateLiveVolumes(); err != nil {
 			return err
 		}
-		for key := range proposalTouched {
+		for key := range operationTouched {
 			matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName])
 			if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
 				continue
@@ -454,7 +458,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				}
 			}
 		}
-		clear(proposalTouched)
+		clear(operationTouched)
 
 		return nil
 	}
@@ -542,7 +546,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 
 		for ephemeralPurgeBuffer != nil && hasProposalEnd && seq > nextProposalEnd {
-			if err := flushPurge(); err != nil {
+			if err := flushPurge(false); err != nil {
 				return nil, fmt.Errorf("flushing replay ephemeral purge at missing log boundary %d: %w", nextProposalEnd, err)
 			}
 
@@ -731,12 +735,12 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 								return nil, fmt.Errorf("reducing replay live volumes at log %d: %w", seq, err)
 							}
 						}
-						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched)
+						recordPurgeTouchedAccounts(ledgerName, data, operationTouched)
 
 						// Verify the transaction's post-commit volume snapshot
 						// against the replay state NOW: ReplayLedgerLog has applied
 						// this entry's postings but the buffered ephemeral purge only
-						// flushes at the proposal boundary below, so the replay holds
+						// flushes after this operation below, so the replay holds
 						// the exact pre-purge state the FSM captured. The buffered
 						// path is active whenever any transaction exists (every apply
 						// has a successful audit entry → a proposal boundary → a
@@ -815,8 +819,12 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		// Apply.Log, or nil Data — where verifySkippedOrder is unreachable.
 		dispatchElisionCheck(seq, log, expectedSkippable, chainBound, callback)
 
+		if err := flushPurge(true); err != nil {
+			return nil, fmt.Errorf("finalizing replay lifecycle at operation %d: %w", seq, err)
+		}
+
 		if ephemeralPurgeBuffer != nil && hasProposalEnd && seq == nextProposalEnd {
-			if err := flushPurge(); err != nil {
+			if err := flushPurge(false); err != nil {
 				return nil, fmt.Errorf("flushing replay ephemeral purge at log %d: %w", seq, err)
 			}
 
@@ -867,7 +875,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	}
 
 	if ephemeralPurgeBuffer != nil {
-		if err := flushPurge(); err != nil {
+		if err := flushPurge(false); err != nil {
 			return nil, fmt.Errorf("flushing final replay ephemeral purge: %w", err)
 		}
 	}

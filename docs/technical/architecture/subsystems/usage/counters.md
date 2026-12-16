@@ -16,9 +16,9 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
 | `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
-| `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with per-cell deduplication per proposal |
+| `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with per-cell deduplication per operation |
 | `0x06` | `CounterTransientUsed` | `len(AppliedProposal.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
-| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` minus `PurgedVolumes` per proposal, minus remaining cells of closed accounts | net change in live volume-key cardinality |
+| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` minus `PurgedVolumes` per operation, minus remaining cells of closed accounts | net change in live volume-key cardinality |
 
 Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
 
@@ -77,20 +77,21 @@ an account-type change, a later metadata-only write can convert and close it as
 EPHEMERAL without touching those cells. Per-cell annotations cannot enumerate
 this range deletion without expanding proposal coverage or scanning storage.
 
-The FSM emits `purged_accounts` once per ledger proposal on its final fresh
-apply log. That log may represent metadata, an account-type change, a skipped
-order or mirrored metadata. The usagebuilder maintains a persisted cell count
-per `(ledger, account)` from the same deduplicated `new_kept_volumes` (+1) and
+The FSM emits `purged_accounts` on the successful operation log that closes
+the account. That log may represent a transaction, metadata, an account-type
+change or mirrored metadata. Later operations in the same proposal may
+recreate the address as a fresh lifetime. The usagebuilder maintains a persisted cell count
+per `(ledger, account)` from the same per-operation deduplicated `new_kept_volumes` (+1) and
 `purged_volumes` (−1) transitions used for the ledger volume counter. Pure
 ephemeral cells contribute no persisted count.
 
-After folding every log in a successful proposal, the builder resolves each
+After folding each operation log in a successful proposal, the builder resolves each
 closed account's remaining count from its usage-store baseline plus batch-local
 changes. It subtracts that count from VolumeCount, adds it to
 EphemeralEvictedCount, and clears the account count. Individually purged cells
-have already been deducted, so closure cannot count them twice. Later proposals
+have already been deducted, so closure cannot count them twice. Later operations
 may recreate the same address; the new lifetime starts at zero, including when
-closure and recreation share one usage-builder batch. Ledger deletion clears
+closure and recreation share one proposal or usage-builder batch. Ledger deletion clears
 its account counts and accumulated changes before any same-name recreation.
 The builder never consults current primary account state to derive this count:
 that state may be ahead of the replay cursor, deleted, or from a newer lifetime.
@@ -135,20 +136,19 @@ The disjoint encoding pays exactly `len(ephemeral)` per log instead of `2 × len
 
 ### FSM emission
 
-`internal/infra/state/write_set.go` computes the three sets during `Merge`:
-
-1. `partitionVolumes(volumeUpdates)` (existing) yields `partResult.{kept, purged, transient}`.
-2. `splitPurged(partResult.purged)` (new, in `write_set_new_volumes.go`) partitions `purged` further into:
-   - **ephemeral**: `!Old.IsDefined()` — the key had no prior persisted state, was touched, immediately purged.
-   - **draining**: `Old.IsDefined()` — it had a prior persisted value, reached zero balance, and was evicted.
-3. `makeNewKeptKeySet(partResult.kept)` (new) yields the subset of `kept` where `!Old.IsDefined()` — the same defined-versus-tombstoned distinction — i.e. new persistent volumes.
-4. `buildTouchedByLog(volumes.Slots(), setX)` (new, generalised from the previous `buildPurgedByLog`) intersects the per-order touched-volume tracking with each of the three sets to produce the per-log annotation lists. Deduplication + deterministic sort by (account, asset, color) keeps the log payload byte-identical across nodes.
+`internal/infra/state` computes the three sets at each successful operation
+boundary, using the cell state before that operation and its resulting state.
+The current account type controls that operation's purge decision; later chart
+changes do not reclassify earlier operations. A retained cell updated again
+has no new-kept annotation. A cell closed and subsequently recreated can have
+another new-kept annotation, even within the same proposal. Each list is
+deduplicated and deterministically sorted by account, asset and color.
 
 The three lists are injected into each `LedgerLog` inside the same `createdLogs` build loop that also injects `purged_volumes`. Note the audit hash chain does **not** cover `LedgerLog` content — it binds the audit header plus each item's order index, log sequence, and serialized order (see [Checker consumer](#checker-consumer) for what this means for tamper detection of the derived counters).
 
 ### The preload contract this depends on
 
-The classification "new vs existing" is decided by the preloaded prior value at merge time. `Update.Old.IsDefined()` distinguishes a persisted row, including a legitimate `{0, 0}` row, from a fresh or deliberately purged cell. Purge/transient paths retain a cache tombstone rather than a live zero value: admission still sees a cache hit, while FSM reads normalize the tombstone to `ErrNotFound` and `readVolumeOrZero` synthesizes the zero balance. This distinction survives account-type changes and cache snapshot/restore without adding a parallel persistence signal. It is safe **because volume and ledger-type preloads are structurally required by the FSM**; the contract is documented as invariants #6 and #9 in AGENTS.md.
+The classification "new vs existing" is decided by the prior value at the operation boundary. `Update.Old.IsDefined()` distinguishes a persisted row, including a legitimate `{0, 0}` row, from a fresh or deliberately purged cell. Purge/transient paths retain a cache tombstone rather than a live zero value: admission still sees a cache hit, while FSM reads normalize the tombstone to `ErrNotFound` and `readVolumeOrZero` synthesizes the zero balance. This distinction survives account-type changes and cache snapshot/restore without adding a parallel persistence signal. It is safe **because volume and ledger-type preloads are structurally required by the FSM**; the contract is documented as invariants #6 and #9 in AGENTS.md.
 
 The comparable metadata preload was removed opportunistically once the indexer no longer needed it — the corresponding `MetadataCount` counter had to be dropped (see the EN-1420 commit) because `Old.IsDefined()` no longer distinguished "new key" from "overwrite" on the metadata merge. The volume analog holds because the FSM cannot function without those old values.
 
