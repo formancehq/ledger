@@ -127,11 +127,14 @@ created by the published source binary, then verifies non-empty replay and
 post-upgrade writes on the target. A locally built source candidate is useful
 preflight evidence but does not replace the published-source upgrade test.
 
-If RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
-use the separate cutover criteria. With populated volumes from the published
+RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+Use the separate cutover criteria. With populated volumes from the published
 RC.6 binary, verify that an ordinary image upgrade cannot start RC.7 on those
 volumes. Verify the explicit cutover stops the source, starts the target on
-fresh volumes, and allows writes.
+fresh volumes, and allows writes. Backup Jobs use the checkpoint-only
+`ledgerctl store backup` command; the removed incremental-backup CLI is not a
+current execution path. Test that an old backup manifest cannot be used as an
+RC.7 restore source or overwritten by a new RC.7 backup.
 
 ## Derived object ownership boundary
 

@@ -80,9 +80,9 @@ func TestDeleteLedger_MissingBoundaryCoverageSurfacesCoverageMiss(t *testing.T) 
 	// SubAttrBoundary declaration makeProposal would normally add.
 	ledgerID, _ := attributes.MakeKey(domain.LedgerKey{Name: ledgerName}.Bytes())
 	proposal := &raftcmdpb.Proposal{
-		Id:     2,
-		Orders: []*raftcmdpb.Order{deleteLedgerOrder(ledgerName)},
-		Date:   &commonpb.Timestamp{Data: 1700000002},
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{deleteLedgerOrder(ledgerName)}}},
+		Id:      2,
+		Date:    &commonpb.Timestamp{Data: 1700000002},
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{
 			Attributes: []*raftcmdpb.AttributeCoverage{
 				declareTestPlan(ledgerID, dal.SubAttrLedger),

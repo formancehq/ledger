@@ -85,14 +85,14 @@ resolution at pin 5 must find the earlier event. A query pinned before
 Membership is per held cell: an evicted cell resolves to DEL without hiding
 another color of the same account, and an EPHEMERAL cell funded and drained in
 one proposal resolves exactly as when the drain comes in a later proposal. A
-read store without the account-asset format marker must be rebuilt at boot
-before any `has asset` read is served, and a frozen checkpoint without the
-marker must refuse `has asset`. See
+read store is built within a boot-validated RC.7 cluster. The main-store
+schema gate rejects old volumes before serving reads; RC.6 index rows and
+frozen checkpoints are not imported into the fresh epoch. See
 `TestAccountAssetBackfillRepairsLaterLiveFirstTouch`,
 `TestAccountAssetMembershipFollowsHeldCells`,
-`TestNewUpgradesAccountAssetFormat`,
-`TestBootRebuildsAccountAssetIndexAfterFormatUpgrade` and
-`TestCompile_AccountHasAsset_RefusesUnmarkedReadIndex` for regression seams.
+`TestAccountAssetBackfillRestoresEvictionsReclaimedByGC`,
+`TestAccountAssetBackfillLifecycle` and the storage version boot tests for
+regression seams.
 
 ### Generated history classification and readiness
 

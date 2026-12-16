@@ -114,7 +114,7 @@ func TestBackup_TransactionUpdatedAtRestoreParity(t *testing.T) {
 	manifest, err := ReadManifest(ctx, storage, ManifestKey(bucketID))
 	require.NoError(t, err)
 	require.NotNil(t, manifest.Checkpoint)
-	require.Equal(t, ManifestFormatVersion, manifest.FormatVersion)
+	require.Equal(t, CurrentManifestFormatVersion, manifest.FormatVersion)
 
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
 	got := readUpdatedAtRestoreTransactions(t, restored)

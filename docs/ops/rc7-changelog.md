@@ -2,11 +2,10 @@
 
 ## Backup and restore compatibility
 
-- RC.7 backup writes checkpoint manifests with `formatVersion: 1`. Restore
-  rejects earlier unversioned checkpoint manifests and manifests with legacy
-  exports or policy sidecars.
+- RC.7 backup writes checkpoint manifests with `formatVersion: 2`. Restore
+  rejects earlier manifests and manifests with legacy exports or policy sidecars.
 - RC.7 removes the legacy incremental Raft backup order and cannot replay
-  histories containing it. The [RC.7 backup cutover](upgrades.md#rc7-backup-cutover)
+  histories containing it. The [RC.7 backup cutover](upgrades.md#rc7-incompatible-epoch-exception)
   starts on fresh data and Raft WAL volumes. RC.6 business data, audit history,
   and cluster state stay on the retained source volumes. RC.7 uses consecutive
   field numbers for internal backup jobs and Raft completion orders. Use fresh
@@ -41,3 +40,19 @@
   Earlier RCs reported the public gRPC port for the leader's own row only.
   Clients that read this field to reach the public API must derive the
   public address from their own configuration.
+
+## Protobuf schema
+
+- RC.7 removes the unused script content hash and the idempotency hash version
+  marker. Regenerated bindings omit `Script.content_hash`. Older protobuf
+  bindings decode a missing content hash as empty. The RC.7 client cutover
+  requirements still apply.
+- RC.7 removes reservation metadata from its production protobuf descriptors
+  and compacts `IdempotencyKeyValue` and `ErrorReason`. Idempotency tags for
+  creation time, failure, log count, and expiration are now 3–6. Start with
+  fresh volumes when switching from a build with the previous layout, and
+  restore only from backups written with the new layout.
+- `ErrorReason` values 61–71 move down by one, and values 73–75 move down by
+  two. The names stay the same. Older bindings can interpret affected binary
+  enum values as different reasons. Regenerate gRPC bindings for RC.7 and
+  update any client code that uses numeric reason values.

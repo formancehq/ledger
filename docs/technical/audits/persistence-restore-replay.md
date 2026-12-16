@@ -9,9 +9,11 @@ Destination reservation and inherited-job exclusion belong to
 Start also checks active destinations during FSM apply. The test
 `TestApplyEntries_BackupRejectsEquivalentDestinations` verifies that the FSM
 rejects a case-equivalent Start and accepts an independent destination.
-Persisted destination keys, checkpoint manifests, and business and audit formats
-stay the same. Replicated backup jobs omit the old kind and segment counters
-starting with the RC.7 fresh-storage cutover.
+Active and history rows retain their job keys. Publication records use the
+physical destination identity. Run `TestRunBackup_EndpointAliasesSharePublicationVersion`
+to verify that successive checkpoints using spellings A, B and A advance the
+ETag, retain restorable bytes and recover one current publication record for
+both spellings. A fenced failure updates that same record.
 
 This is the companion to
 [`persistence-restore-replay.json`](./persistence-restore-replay.json).
@@ -43,22 +45,30 @@ invented transaction, reference, or next-ID advance. Run `CheckStore` and a
 subsequent admitted scripted operation. `TestBackup_NumscriptRestoreParity`
 exercises this composition.
 
-Both gRPC restore and offline bootstrap reject unversioned manifests, unsupported
-versions, and legacy fields such as exports or a policy sidecar. Staging reset, path containment, file
+RC.7 backup manifests require `formatVersion: 2`. Both gRPC restore and
+offline bootstrap reject older manifests, including those with exports or a
+separate cluster-policy override. A new backup also refuses to overwrite an
+older destination manifest. Staging reset, path containment, file
 size/hash validation, source persisted-config presence, and failure residue
 remain part of the restore contract. Neither entry point runs Checker before
 activation. Operators may run `CheckStore` after normal startup and before
 opening client traffic. Audit parity evidence still runs `CheckStore` as an
-independent oracle; it is not an activation gate.
-RC.7 removes the incremental Raft backup order and its replay path.
+independent oracle; it is not an activation gate. RC.7 starts with fresh Raft
+and data volumes and does not apply earlier RC incremental backup orders or
+recover their post-checkpoint deltas. Earlier artifacts require the matching
+older binary and volumes. Old export objects remain untouched by RC.7 backup
+pruning.
 The audit must still prove current checkpoint restore parity and that both
 entry points fail closed on the unsupported manifest.
 
-After unified cluster-configuration activation, the checkpoint must carry the
+In the RC.7 epoch, the checkpoint must carry the
 revisioned flat technical fields in `ClusterPolicy` and the derived `PersistedClusterState` row
 together. Recovery checks equality before swapping FSM state. Restore a second
 checkpoint taken after a policy revision that changes technical settings, then
 compare the policy, derived row, cache threshold and Bloom shape on the target.
+Also commit a capability activation before a later policy revision, take a
+second checkpoint, and compare the restored independent CapabilityState row
+with the source. A policy update must neither erase nor recreate activations.
 
 ## State classification
 

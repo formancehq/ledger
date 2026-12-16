@@ -1,5 +1,11 @@
 # Backup and restore
 
+Starting with the incompatible RC.7 epoch, backup manifests carry
+`formatVersion: 2`. Restore and a new backup attempt both refuse an existing
+manifest without this version before replacing its manifest or pruning remote
+objects. Operators must use a separate destination for the new epoch; old
+objects remain available to their matching older binary.
+
 ## Current contract
 
 A backup is one complete Pebble checkpoint, published to S3 or Azure Blob Storage
@@ -13,8 +19,8 @@ publishing them; older signed proofs cannot be replayed under the new audit
 hash format.
 
 The leader proposes a `BackupOrder.Start` through Raft before it starts work.
-The FSM reserves a destination slot keyed by `CanonicalDestinationKey`; another
-backup of the same destination is rejected. The leader cancels its executor on
+The FSM checks physical destination identity before reserving a destination slot.
+An equivalent active backup is rejected. The leader cancels its executor on
 leadership loss. A successor reconciles any publication intent before releasing
 the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
@@ -59,10 +65,16 @@ FSM, scanning active jobs in memory under the registry write lock. A conflict
 returns `ErrBackupInProgress` before any job record or registry entry is
 changed. A successful Start stages the job row in the apply batch under
 `CanonicalDestinationKey` and then inserts the job in the active registry.
-The existing apply commit makes the row durable. Complete and Fail still
-address the job by ID. The destination keys and payloads, checkpoint manifest, and business and
-audit formats stay the same. Backup job rows omit the old kind and segment
-count fields.
+The existing apply commit makes the row durable. Complete and Fail address the
+job by ID. Active and history rows use the job's `CanonicalDestinationKey`.
+Publication and node inventory lookup use `PhysicalDestinationKey`, so
+equivalent endpoint spellings share one persisted reference and manifest
+version. Complete and fenced Fail stage that record in the apply batch before
+updating the in-memory publication map and moving the job to history.
+The batch commits these changes together. An apply failure before commit
+leaves the previous durable publication and job state available to recovery.
+Publication records coordinate backups within the source cluster and are
+discarded during cross-cluster restore.
 
 This apply rule starts with the
 [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
@@ -285,7 +297,8 @@ For filesystem destinations, `internal/infra/backup/manager.go` enforces this or
 2. Read the previous manifest and list destination objects.
 3. Upload every object the new manifest needs but storage lacks.
 4. Publish the new manifest.
-5. Prune checkpoint objects no longer referenced.
+5. Prune checkpoint objects no longer referenced. Old export objects are left
+   untouched; RC.7 never writes or manages them.
 
 No deletion precedes step 4. If upload or manifest publication fails, the
 previous manifest still points to its intact objects. An upload can leave an
@@ -308,7 +321,7 @@ could remove a newer backup's files. Monitor storage growth and use an explicit
 retention design before enabling pruning. A current-format manifest without
 an executor hint selects the leader for the next backup. Restore ignores the hint.
 The prepared manifest is written as a content-addressed object before its
-bounded reference enters Raft. Published manifests carry `formatVersion: 1`.
+bounded reference enters Raft. Published manifests carry `formatVersion: 2`.
 Older manifests, including those with incremental exports or a policy sidecar,
 are rejected. Restore ignores the optional publication fence.
 
@@ -379,8 +392,12 @@ Cross-cluster preparation classifies the checkpoint's Pebble zones as follows:
 | `ZoneCache` | Deleted | The destination re-seeds its own cache from preserved state. |
 
 The old export and replay implementation has been removed. Previously emitted
-backup artifacts without `formatVersion: 1` are unsupported. The Raft FSM does
-not apply previously committed incremental job orders.
+incremental backup artifacts are intentionally unsupported and their remote
+objects remain untouched; see the recovery steps in
+`docs/ops/backup-restore.md`. Earlier RC data requires the matching older
+binary and volumes; RC.7 cannot recover an old artifact's post-checkpoint
+delta. RC.7 requires fresh Raft state and does not replay incremental job
+orders committed by earlier RCs.
 
 ## Backup API
 

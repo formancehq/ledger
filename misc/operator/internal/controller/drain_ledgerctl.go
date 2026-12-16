@@ -45,11 +45,9 @@ type ledgerctlEndDrainResponse struct {
 
 type ledgerctlLocalDrainStatus struct {
 	LocalNode          protoJSONUint64 `json:"localNode"`
-	SupportsDrain      bool            `json:"supportsDrain"`
 	DrainEpoch         string          `json:"drainEpoch"`
 	DrainIndex         protoJSONUint64 `json:"drainIndex"`
 	ReleaseIndex       protoJSONUint64 `json:"releaseIndex"`
-	SupportsRelease    bool            `json:"supportsRelease"`
 	LastPersistedIndex protoJSONUint64 `json:"lastPersistedIndex"`
 	SyncStatus         string          `json:"syncStatus"`
 }
@@ -166,15 +164,12 @@ func (c *ledgerctlDrainCluster) NodeStatus(ctx context.Context, id uint64) (drai
 	if localID != id {
 		return drainNodeStatus{}, fmt.Errorf("pod %d reported invalid node %d", ordinal, localID)
 	}
-	if !state.SupportsDrain {
-		return drainNodeStatus{}, fmt.Errorf("node %d has not confirmed drain support", id)
-	}
 	index := uint64(state.DrainIndex)
 	persisted := uint64(state.LastPersistedIndex)
 	releaseIndex := uint64(state.ReleaseIndex)
 
 	return drainNodeStatus{NodeID: id, DrainEpoch: state.DrainEpoch, DrainIndex: index,
-		ReleaseIndex: releaseIndex, SupportsRelease: state.SupportsRelease, LastPersistedIndex: persisted, SyncStatus: state.SyncStatus}, nil
+		ReleaseIndex: releaseIndex, LastPersistedIndex: persisted, SyncStatus: state.SyncStatus}, nil
 }
 
 func parseDrainMembers(raw []protoJSONUint64) ([]uint64, error) {

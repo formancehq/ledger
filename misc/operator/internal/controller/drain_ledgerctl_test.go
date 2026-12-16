@@ -28,7 +28,7 @@ func TestLedgerctlDrainReadsLocalDurableCursors(t *testing.T) {
 					return nil, fmt.Errorf("node 2 queried through %s", pod)
 				}
 
-				return &execResult{Stdout: `{"localNode":2,"supportsDrain":true,"supportsRelease":true,"drainEpoch":"e1","drainIndex":42,"releaseIndex":0,"lastPersistedIndex":42,"syncStatus":"normal"}`}, nil
+				return &execResult{Stdout: `{"localNode":2,"drainEpoch":"e1","drainIndex":42,"releaseIndex":0,"lastPersistedIndex":42,"syncStatus":"normal"}`}, nil
 			default:
 				return &execResult{Stdout: `{"state":"Leader","drainEpoch":"e1","drainIndex":42,"nodes":[{"id":1},{"id":2}]}`}, nil
 			}
@@ -88,7 +88,7 @@ func TestLedgerctlReadsReleasedStatusWithOmittedZeroFields(t *testing.T) {
 		cluster: &ledgerv1alpha1.Cluster{},
 		exec: func(_ context.Context, _ *rest.Config, _ kubernetes.Interface, _, _, _ string, command []string) (*execResult, error) {
 			if strings.Contains(command[2], "'drain-status'") {
-				return &execResult{Stdout: `{"localNode":"1","supportsDrain":true,"supportsRelease":true,"releaseIndex":"52","lastPersistedIndex":"52","syncStatus":"normal"}`}, nil
+				return &execResult{Stdout: `{"localNode":"1","releaseIndex":"52","lastPersistedIndex":"52","syncStatus":"normal"}`}, nil
 			}
 
 			return &execResult{Stdout: `{"state":"Leader","nodes":[{"id":"1"}]}`}, nil
@@ -125,21 +125,9 @@ func TestLedgerctlDrainRejectsWrongLocalNode(t *testing.T) {
 	c := &ledgerctlDrainCluster{
 		cluster: &ledgerv1alpha1.Cluster{},
 		exec: func(context.Context, *rest.Config, kubernetes.Interface, string, string, string, []string) (*execResult, error) {
-			return &execResult{Stdout: `{"localNode":"1","supportsDrain":true,"drainIndex":"42","lastPersistedIndex":"42"}`}, nil
+			return &execResult{Stdout: `{"localNode":"1","drainIndex":"42","lastPersistedIndex":"42"}`}, nil
 		},
 	}
 	_, err := c.NodeStatus(t.Context(), 2)
 	require.ErrorContains(t, err, "reported invalid node")
-}
-
-func TestLedgerctlDrainRejectsMemberWithoutCapability(t *testing.T) {
-	t.Parallel()
-	c := &ledgerctlDrainCluster{
-		cluster: &ledgerv1alpha1.Cluster{},
-		exec: func(context.Context, *rest.Config, kubernetes.Interface, string, string, string, []string) (*execResult, error) {
-			return &execResult{Stdout: `{"localNode":"2","supportsDrain":false,"drainIndex":"42","lastPersistedIndex":"42"}`}, nil
-		},
-	}
-	_, err := c.NodeStatus(t.Context(), 2)
-	require.ErrorContains(t, err, "has not confirmed drain support")
 }

@@ -93,7 +93,7 @@ func newScriptedNode(t *testing.T, store *dal.Store) *scriptedNode {
 
 	machine, err := state.NewMachine(logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store,
 		dal.NewSentinelFactory(store, false), meters, keyStore, sharedState, creationTestNotifier{}, nil,
-		"", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+		"", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 	require.NoError(t, err)
 	require.NoError(t, state.NewRecovery(machine, store).RecoverState())
 
@@ -114,10 +114,7 @@ func newScriptedNode(t *testing.T, store *dal.Store) *scriptedNode {
 		admission: admission.NewAdmission(store, logger,
 			&applyingProposer{t: t, machine: machine, store: store, tracker: tracker}, &membership.Coordinator{},
 			builder, meters, writeGate, keyStore, sharedState, attrs,
-			numscript.NewNumscriptCache(0), func(context.Context) error { return nil },
-			func() (commonpb.ClusterPolicyReader, error) {
-				return machine.CommittedClusterPolicy(), nil
-			}),
+			numscript.NewNumscriptCache(0), func(context.Context) error { return nil }),
 	}
 }
 

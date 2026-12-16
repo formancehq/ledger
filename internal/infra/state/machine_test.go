@@ -49,7 +49,7 @@ func newTestMachineWithThreshold(t *testing.T, generationThreshold uint64) (*Mac
 	registry := NewStateRegistry(c, attrs)
 	snapshotter := NewCacheSnapshotter(logger, registry, nil)
 
-	machine, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+	machine, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 	require.NoError(t, err)
 
 	// NewMachine no longer performs the initial recoverState — the caller is
@@ -113,7 +113,7 @@ func recoverMachineOnStore(t *testing.T, dataStore *dal.Store) *Machine {
 	registry := NewStateRegistry(c, attributes.New())
 	snapshotter := NewCacheSnapshotter(logger, registry, nil)
 
-	m, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+	m, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 	require.NoError(t, err)
 	require.NoError(t, NewRecovery(m, dataStore).RecoverState())
 
@@ -235,7 +235,7 @@ func TestPrepareEntriesRejectsInvalidAttributionWithoutBusinessPayload(t *testin
 func makeProposal(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
 	return &raftcmdpb.Proposal{
 		Id:             id,
-		Orders:         orders,
+		Payload:        &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
 		Date:           &commonpb.Timestamp{Data: 1700000000 + id},
 		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{
@@ -267,7 +267,7 @@ func sealProposal(p *raftcmdpb.Proposal) *raftcmdpb.Proposal {
 	// Set only the coverage bits: replacing the sub-message would drop the
 	// other admission-derived fields a test stamped, such as a revert's
 	// target observation digest.
-	for _, order := range p.GetOrders() {
+	for _, order := range p.GetBatch().GetOrders() {
 		if order.GetTechnical() == nil {
 			order.Technical = &raftcmdpb.OrderTechnical{}
 		}
@@ -275,7 +275,7 @@ func sealProposal(p *raftcmdpb.Proposal) *raftcmdpb.Proposal {
 		order.Technical.CoverageBits = bits
 	}
 
-	for _, tu := range p.GetTechnicalUpdates() {
+	for _, tu := range p.GetBatch().GetTechnicalUpdates() {
 		tu.CoverageBits = bits
 	}
 
@@ -931,7 +931,7 @@ func TestNextLedgerIDRecovery(t *testing.T) {
 	// Create first machine and 3 ledgers.
 	reg1 := NewStateRegistry(c, attrs)
 	snap1 := NewCacheSnapshotter(logger, reg1, nil)
-	machine1, err := NewMachine(logger, reg1, snap1, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+	machine1, err := NewMachine(logger, reg1, snap1, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 	require.NoError(t, err)
 	require.NoError(t, NewRecovery(machine1, dataStore).RecoverState())
 
@@ -967,7 +967,7 @@ func TestNextLedgerIDRecovery(t *testing.T) {
 
 	reg2 := NewStateRegistry(c2, attrs2)
 	snap2 := NewCacheSnapshotter(logger, reg2, nil)
-	machine2, err := NewMachine(logger, reg2, snap2, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+	machine2, err := NewMachine(logger, reg2, snap2, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 	require.NoError(t, err)
 	require.NoError(t, NewRecovery(machine2, dataStore).RecoverState())
 
@@ -1027,7 +1027,7 @@ func TestPrepareEntriesTraceLogPipeliningLag(t *testing.T) {
 		registry := NewStateRegistry(c, attributes.New())
 		snapshotter := NewCacheSnapshotter(logger, registry, nil)
 
-		machine, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+		machine, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 		require.NoError(t, err)
 		require.NoError(t, NewRecovery(machine, dataStore).RecoverState())
 

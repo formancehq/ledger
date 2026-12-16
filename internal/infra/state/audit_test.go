@@ -19,6 +19,16 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
+func TestBuildAuditItemsRejectsReplayedLogReference(t *testing.T) {
+	t.Parallel()
+
+	items, err := buildAuditItems([][]byte{[]byte("order")}, []*raftcmdpb.CreatedLogOrReference{
+		{Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{ReferenceSequence: 7}},
+	})
+	require.ErrorContains(t, err, "replayed log reference at audit item 0")
+	require.Nil(t, items)
+}
+
 // An old leader can carry an opaque selector into Raft without declaring the
 // new capability. Every voter must retain the released audit preimage for it.
 func TestApplyUnmarkedSignedEnvelopeKeepsLegacyAuditHash(t *testing.T) {

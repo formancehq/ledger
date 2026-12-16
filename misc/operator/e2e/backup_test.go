@@ -70,7 +70,7 @@ func TestRepeatedCheckpointBackup_S3Objects(t *testing.T) {
 		FormatVersion uint32 `json:"formatVersion"`
 	}
 	require.NoError(t, json.Unmarshal(manifestBytes, &manifest))
-	require.Equal(t, uint32(1), manifest.FormatVersion)
+	require.Equal(t, uint32(2), manifest.FormatVersion)
 	require.Equal(t, secondSequence, manifest.Checkpoint.LastLogSequence, "manifest must publish the second BackupRun checkpoint")
 	require.NotEmpty(t, manifest.Checkpoint.Files)
 	for name, file := range manifest.Checkpoint.Files {

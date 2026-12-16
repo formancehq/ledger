@@ -28,6 +28,20 @@ spec:
                 name: ledger-ri-cluster
               status:
                 readyReplicas: 1
+      cleanup:
+        - &allow-volume-deletion
+          script:
+            content: |
+              set -eu
+              claims=$(kubectl get pvc -n "$NAMESPACE" -l app.kubernetes.io/instance=ri-cluster -o name)
+              for claim in $claims; do
+                volume=$(kubectl get "$claim" -n "$NAMESPACE" -o jsonpath='{.spec.volumeName}')
+                if [ -n "$volume" ]; then
+                  kubectl annotate pv "$volume" formance.com/allow-deletion=true --overwrite
+                fi
+                kubectl annotate "$claim" -n "$NAMESPACE" formance.com/allow-deletion=true --overwrite
+              done
+            timeout: 30s
 
     - name: Provision initial data
       try:
@@ -74,13 +88,18 @@ spec:
     # Destroy everything.
     - name: Destroy Cluster and PVCs
       try:
+        - *allow-volume-deletion
         - script:
             content: |
-              kubectl delete backup ri-bk -n $NAMESPACE --ignore-not-found
-              kubectl delete cluster ri-cluster -n $NAMESPACE --wait=true --timeout=60s
-              kubectl wait --for=delete pod/ledger-ri-cluster-0 -n $NAMESPACE --timeout=60s 2>/dev/null || true
-              kubectl delete pvc wal-ledger-ri-cluster-0 data-ledger-ri-cluster-0 -n $NAMESPACE --ignore-not-found
-            timeout: 120s
+              set -eu
+              source_bucket_id=$(kubectl get cluster ri-cluster -n "$NAMESPACE" -o jsonpath='{.spec.clusterID}')
+              test -n "$source_bucket_id"
+              kubectl create configmap ri-source-backup -n "$NAMESPACE" --from-literal=bucketID="$source_bucket_id"
+              kubectl delete backup ri-bk -n "$NAMESPACE" --ignore-not-found
+              kubectl delete cluster ri-cluster -n "$NAMESPACE" --wait=true --timeout=60s
+              kubectl wait --for=delete pod/ledger-ri-cluster-0 -n "$NAMESPACE" --timeout=60s
+              kubectl delete pvc wal-ledger-ri-cluster-0 data-ledger-ri-cluster-0 -n "$NAMESPACE" --ignore-not-found --wait=true --timeout=60s
+            timeout: 180s
 
     # Restore from the second checkpoint backup.
     - name: Deploy Cluster in restore mode
@@ -100,8 +119,12 @@ spec:
       try:
         - script:
             content: |
-              kubectl exec ledger-ri-cluster-0 -n $NAMESPACE -c ledger -- \
+              set -eu
+              source_bucket_id=$(kubectl get configmap ri-source-backup -n "$NAMESPACE" -o jsonpath='{.data.bucketID}')
+              test -n "$source_bucket_id"
+              kubectl exec ledger-ri-cluster-0 -n "$NAMESPACE" -c ledger -- \
                 /bin/sh -c './ledgerctl restore download \
+                  --bucket-id "$1" \
                   --s3-bucket e2e-restore-second \
                   --s3-endpoint http://minio.minio.svc.cluster.local:9000 \
                   --s3-region us-east-1 \
@@ -109,7 +132,7 @@ spec:
                   --s3-secret-access-key minioadmin \
                   --server 127.0.0.1:8888 \
                   --insecure \
-                  --auth-token "$CLUSTER_SECRET"'
+                  --auth-token "$CLUSTER_SECRET"' sh "$source_bucket_id"
             timeout: 120s
         - script:
             content: |

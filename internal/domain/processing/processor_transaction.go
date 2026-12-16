@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -164,11 +163,10 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	var err domain.Describable
 	if isNumscript {
 		producer := &numscriptPostingProducer{
-			cache:                ctx.NumscriptCache,
-			ledgerName:           ledger,
-			assetCache:           ctx.AssetCache,
-			inputsResolutionHash: ctx.InputsResolutionHash,
-			inputCheckpoints:     ctx.InputCheckpoints,
+			cache:            ctx.NumscriptCache,
+			ledgerName:       ledger,
+			assetCache:       ctx.AssetCache,
+			inputCheckpoints: ctx.InputCheckpoints,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {
@@ -393,9 +391,6 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 }
 
 func validateTransactionAccountMetadataAddresses(ledger string, metadata map[string]*commonpb.MetadataMap, ctx *Context) domain.Describable {
-	if !ctx.hasCapability(capabilities.StrictAccountTypes) {
-		return domain.ValidateAccountMetadataAddresses(metadata)
-	}
 	compiled := compiledTypesFor(ctx.CompiledTypes, ledger, ctx.LedgerInfo)
 	for _, account := range slices.Sorted(maps.Keys(metadata)) {
 		if err := domain.ValidateAccountAddress(account); err != nil {

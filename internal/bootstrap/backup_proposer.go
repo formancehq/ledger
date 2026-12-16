@@ -33,8 +33,9 @@ func newBackupProposer(builder *plan.Builder, proposer plan.Proposer) *backupPro
 }
 
 // Propose pushes the proposal through proposeTechnical with empty Coverage
-// per TU. The backup apply handler (state.applyBackupOrder) does not read from the FSM cache — it
-// only mutates BackupJobsState's in-memory map and writes to Pebble — so
+// per TU. The backup apply handler (state.applyBackupOrder) does not read
+// from the FSM cache — it
+// only mutate BackupJobsState's in-memory map and write to Pebble — so
 // the coverage_bits stay empty and the scope passed to the handler
 // admits nothing.
 func (b *backupProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) error {

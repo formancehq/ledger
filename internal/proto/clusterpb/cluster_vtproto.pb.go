@@ -138,13 +138,11 @@ func (m *DrainStatus) CloneVT() *DrainStatus {
 	}
 	r := new(DrainStatus)
 	r.LocalNode = m.LocalNode
-	r.SupportsDrain = m.SupportsDrain
 	r.DrainEpoch = m.DrainEpoch
 	r.DrainIndex = m.DrainIndex
 	r.LastPersistedIndex = m.LastPersistedIndex
 	r.SyncStatus = m.SyncStatus
 	r.ReleaseIndex = m.ReleaseIndex
-	r.SupportsRelease = m.SupportsRelease
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -249,7 +247,6 @@ func (m *ClusterState) CloneVT() *ClusterState {
 	r.IndexProgress = m.IndexProgress.CloneVT()
 	r.ClusterConfig = m.ClusterConfig.CloneVT()
 	r.NodeVersion = m.NodeVersion
-	r.SupportsDrain = m.SupportsDrain
 	r.DrainEpoch = m.DrainEpoch
 	r.DrainIndex = m.DrainIndex
 	if rhs := m.Nodes; rhs != nil {
@@ -1128,9 +1125,6 @@ func (this *DrainStatus) EqualVT(that *DrainStatus) bool {
 	if this.LocalNode != that.LocalNode {
 		return false
 	}
-	if this.SupportsDrain != that.SupportsDrain {
-		return false
-	}
 	if this.DrainEpoch != that.DrainEpoch {
 		return false
 	}
@@ -1144,9 +1138,6 @@ func (this *DrainStatus) EqualVT(that *DrainStatus) bool {
 		return false
 	}
 	if this.ReleaseIndex != that.ReleaseIndex {
-		return false
-	}
-	if this.SupportsRelease != that.SupportsRelease {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -1347,9 +1338,6 @@ func (this *ClusterState) EqualVT(that *ClusterState) bool {
 		return false
 	}
 	if this.NodeVersion != that.NodeVersion {
-		return false
-	}
-	if this.SupportsDrain != that.SupportsDrain {
 		return false
 	}
 	if this.DrainEpoch != that.DrainEpoch {
@@ -2575,57 +2563,37 @@ func (m *DrainStatus) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if m.SupportsRelease {
-		i--
-		if m.SupportsRelease {
-			dAtA[i] = 1
-		} else {
-			dAtA[i] = 0
-		}
-		i--
-		dAtA[i] = 0x40
-	}
 	if m.ReleaseIndex != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.ReleaseIndex))
 		i--
-		dAtA[i] = 0x39
+		dAtA[i] = 0x31
 	}
 	if len(m.SyncStatus) > 0 {
 		i -= len(m.SyncStatus)
 		copy(dAtA[i:], m.SyncStatus)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.SyncStatus)))
 		i--
-		dAtA[i] = 0x32
+		dAtA[i] = 0x2a
 	}
 	if m.LastPersistedIndex != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.LastPersistedIndex))
 		i--
-		dAtA[i] = 0x29
+		dAtA[i] = 0x21
 	}
 	if m.DrainIndex != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.DrainIndex))
 		i--
-		dAtA[i] = 0x21
+		dAtA[i] = 0x19
 	}
 	if len(m.DrainEpoch) > 0 {
 		i -= len(m.DrainEpoch)
 		copy(dAtA[i:], m.DrainEpoch)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.DrainEpoch)))
 		i--
-		dAtA[i] = 0x1a
-	}
-	if m.SupportsDrain {
-		i--
-		if m.SupportsDrain {
-			dAtA[i] = 1
-		} else {
-			dAtA[i] = 0
-		}
-		i--
-		dAtA[i] = 0x10
+		dAtA[i] = 0x12
 	}
 	if m.LocalNode != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.LocalNode))
@@ -2963,24 +2931,14 @@ func (m *ClusterState) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.DrainIndex))
 		i--
-		dAtA[i] = 0x69
+		dAtA[i] = 0x61
 	}
 	if len(m.DrainEpoch) > 0 {
 		i -= len(m.DrainEpoch)
 		copy(dAtA[i:], m.DrainEpoch)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.DrainEpoch)))
 		i--
-		dAtA[i] = 0x62
-	}
-	if m.SupportsDrain {
-		i--
-		if m.SupportsDrain {
-			dAtA[i] = 1
-		} else {
-			dAtA[i] = 0
-		}
-		i--
-		dAtA[i] = 0x58
+		dAtA[i] = 0x5a
 	}
 	if len(m.NodeVersion) > 0 {
 		i -= len(m.NodeVersion)
@@ -4968,9 +4926,6 @@ func (m *DrainStatus) SizeVT() (n int) {
 	if m.LocalNode != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.LocalNode))
 	}
-	if m.SupportsDrain {
-		n += 2
-	}
 	l = len(m.DrainEpoch)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
@@ -4987,9 +4942,6 @@ func (m *DrainStatus) SizeVT() (n int) {
 	}
 	if m.ReleaseIndex != 0 {
 		n += 9
-	}
-	if m.SupportsRelease {
-		n += 2
 	}
 	n += len(m.unknownFields)
 	return n
@@ -5163,9 +5115,6 @@ func (m *ClusterState) SizeVT() (n int) {
 	l = len(m.NodeVersion)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	if m.SupportsDrain {
-		n += 2
 	}
 	l = len(m.DrainEpoch)
 	if l > 0 {
@@ -6445,26 +6394,6 @@ func (m *DrainStatus) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 		case 2:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field SupportsDrain", wireType)
-			}
-			var v int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				v |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			m.SupportsDrain = bool(v != 0)
-		case 3:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field DrainEpoch", wireType)
 			}
@@ -6496,7 +6425,7 @@ func (m *DrainStatus) UnmarshalVT(dAtA []byte) error {
 			}
 			m.DrainEpoch = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 4:
+		case 3:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field DrainIndex", wireType)
 			}
@@ -6506,7 +6435,7 @@ func (m *DrainStatus) UnmarshalVT(dAtA []byte) error {
 			}
 			m.DrainIndex = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 5:
+		case 4:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field LastPersistedIndex", wireType)
 			}
@@ -6516,7 +6445,7 @@ func (m *DrainStatus) UnmarshalVT(dAtA []byte) error {
 			}
 			m.LastPersistedIndex = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 6:
+		case 5:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SyncStatus", wireType)
 			}
@@ -6548,7 +6477,7 @@ func (m *DrainStatus) UnmarshalVT(dAtA []byte) error {
 			}
 			m.SyncStatus = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 7:
+		case 6:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ReleaseIndex", wireType)
 			}
@@ -6558,26 +6487,6 @@ func (m *DrainStatus) UnmarshalVT(dAtA []byte) error {
 			}
 			m.ReleaseIndex = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 8:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field SupportsRelease", wireType)
-			}
-			var v int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				v |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			m.SupportsRelease = bool(v != 0)
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -7715,26 +7624,6 @@ func (m *ClusterState) UnmarshalVT(dAtA []byte) error {
 			m.NodeVersion = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		case 11:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field SupportsDrain", wireType)
-			}
-			var v int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				v |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			m.SupportsDrain = bool(v != 0)
-		case 12:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field DrainEpoch", wireType)
 			}
@@ -7766,7 +7655,7 @@ func (m *ClusterState) UnmarshalVT(dAtA []byte) error {
 			}
 			m.DrainEpoch = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 13:
+		case 12:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field DrainIndex", wireType)
 			}
