@@ -1892,6 +1892,11 @@ ledgerctl transactions analyze --ledger my-ledger --json
 
 Manage account types (pattern-based account validation).
 
+Account types define address structure and volume persistence. They do not
+populate default metadata; set it explicitly with Numscript `set_account_meta`
+or the transaction's `accountMetadata`. Those writes are explicit business
+operations, not automatic first-use initialization.
+
 **Aliases:** `at`, `types`
 
 #### account-types add
@@ -1991,6 +1996,18 @@ ledgerctl account-types set-default-enforcement --ledger my-ledger --mode AUDIT
 ```
 
 ---
+
+### Adopting strict account validation
+
+Configure account types while the ledger uses `AUDIT`, validate the addresses
+your clients produce outside Ledger, update non-conforming clients, then use
+`account-types set-default-enforcement --mode STRICT`. `AUDIT` accepts unmatched
+addresses silently: it emits no violation report to drive that validation.
+`world` remains allowed, and a ledger with no account types does not enforce
+pattern matching. Configuration changes apply to subsequent processing; they
+do not scan and certify every existing account. The current ledger
+configuration determines validation, rather than a chart version selected by
+each request. Account-type changes are retained in the audit/log history.
 
 ### accounts aggregate-volumes
 

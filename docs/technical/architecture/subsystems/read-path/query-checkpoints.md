@@ -2,6 +2,13 @@
 
 Query checkpoints are coordinated point-in-time snapshots of both the main Pebble store and the read index. They enable consistent historical queries without affecting live operations.
 
+Historical reads select a checkpoint that was actually captured. They do not
+reconstruct arbitrary past timestamps from the live store: current attribute
+values and derived indexes do not retain every superseded value. Keeping the
+audit/log history permanently does not turn a live query into a historical state
+query. Capture checkpoints at the reconciliation or reporting boundaries that
+must remain queryable, and delete them when their storage is no longer needed.
+
 ## Lifecycle
 
 1. **Create** via `ledgerctl query-checkpoint create` or automatic cron schedule.
