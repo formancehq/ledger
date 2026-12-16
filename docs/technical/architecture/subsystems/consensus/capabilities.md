@@ -485,7 +485,7 @@ no capability ID or stopped-upgrade boundary is needed. During a rolling
 upgrade, the leader's admission version determines whether a fresh request
 without an amount is accepted.
 
-The query checkpoint schedule time zone check (EN-3428) needs no capability
+The query checkpoint schedule time zone check needs no capability
 ID or stopped-upgrade boundary. A new server rejects a cron whose `TZ=` or
 `CRON_TZ=` prefix names any zone other than `UTC` before proposing it, and
 apply is unchanged. The check ships with the
