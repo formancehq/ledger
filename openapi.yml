@@ -1373,7 +1373,7 @@ paths:
         Returns aggregated volumes (input/output/balance per asset) across all accounts in the ledger.
         Supports filtering accounts with the generic `filter` parameter, grouping by account prefixes,
         and max-precision merging.
-        Requires `ledger:ReadAccount` scope.
+        Requires `ledger:ReadAccount` scope. The server applies a 30-second deadline.
       operationId: v3AggregateVolumes
       x-speakeasy-name-override: AggregateVolumes
       tags:
@@ -1434,6 +1434,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          description: The aggregation exceeded the server deadline (AGGREGATE_TIMEOUT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '415':

@@ -803,6 +803,27 @@ type ResolvedIndexVersion struct {
 // registry, see requireIndexReady).
 type IndexVersionResolver func(canonical string) (ResolvedIndexVersion, bool, error)
 
+// StablePinnedVersionResolver keeps each successfully resolved index and its
+// binding fixed across serial reads at one pin, even if a promotion flushes
+// between reads. Scope it to one snapshot and one ledger.
+func (s *Store) StablePinnedVersionResolver(reader dal.PebbleGetter, ledgerName string, pin uint64) IndexVersionResolver {
+	resolve := s.PinnedVersionResolver(reader, ledgerName, pin)
+	versions := make(map[string]ResolvedIndexVersion)
+
+	return func(canonical string) (ResolvedIndexVersion, bool, error) {
+		if version, ok := versions[canonical]; ok {
+			return version, true, nil
+		}
+
+		version, ok, err := resolve(canonical)
+		if err == nil && ok && version.Version != 0 {
+			versions[canonical] = version
+		}
+
+		return version, ok, err
+	}
+}
+
 // PinnedVersionResolver is the pin-aware variant: a version promoted by a
 // schema rewrite is only servable at pins at or above its activation
 // sequence, because the rewrite stamps every event it writes with the one

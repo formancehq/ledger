@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -96,8 +97,8 @@ func TestAggregateVolumesMainStoreOnlyFilterDoesNotWaitForReadProjection(t *test
 	require.NoError(t, err)
 	defer func() { _ = rs.Close() }()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
 
 	meter := noop.NewMeterProvider().Meter("test")
 	ctrl := NewDefaultController(nil, store, logging.NopZap(), attrs, rs, nil, meter, nil)
@@ -110,4 +111,39 @@ func TestAggregateVolumesMainStoreOnlyFilterDoesNotWaitForReadProjection(t *test
 		"a main-store-only aggregation must remain independent of a lagging projection")
 	require.Len(t, result.GetVolumes(), 1)
 	require.Equal(t, commonpb.NewBigUintFromUint64(10).GetMagnitude(), result.GetVolumes()[0].GetInput().GetMagnitude())
+}
+
+func TestAggregateVolumesHonorsCancellation(t *testing.T) {
+	t.Parallel()
+
+	store := newCtrlTestStore(t)
+	attrs := attributes.New()
+	batch := store.OpenWriteSession()
+	require.NoError(t, state.SaveLedger(batch, "ledger", &commonpb.LedgerInfo{Name: "ledger"}))
+	_, err := attrs.Volume.Set(batch, domain.NewVolumeKey("ledger", "alice", "USD", "").Bytes(), &raftcmdpb.VolumePair{
+		Input: commonpb.NewUint256FromUint64(10),
+	})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+
+	rs, err := readstore.New(t.TempDir(), logging.NopZap(), readstore.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rs.Close()) })
+	controller := NewDefaultController(nil, store, logging.NopZap(), attrs, rs, nil, noop.NewMeterProvider().Meter("test"), nil)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, filter := range map[string]*commonpb.QueryFilter{
+		"unfiltered": nil,
+		"filtered": {Filter: &commonpb.QueryFilter_Address{Address: &commonpb.AddressMatch{
+			Match: &commonpb.AddressMatch_HardcodedExact{HardcodedExact: "alice"},
+		}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := controller.AggregateVolumes(ctx, "ledger", filter, query.AggregateOptions{})
+			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorContains(t, err, "aggregating volumes")
+			require.Nil(t, result)
+		})
+	}
 }

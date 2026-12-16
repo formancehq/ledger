@@ -8,6 +8,14 @@ The four read RPCs use fixed `ReadIndexes` policies, independent of the
 request's ledger filter. These choices do not change service method names or
 messages.
 
+## Request decoding
+
+The shared gRPC protobuf codec limits decoding to 512 nested messages. The
+decoder rejects deeper payloads before dispatch to handlers or authentication
+interceptors. This transport limit counts protobuf messages, including
+envelopes and nested filter wrappers. The query compiler separately enforces
+the documented 100-node path limit on filter trees.
+
 ## Overview
 
 The gRPC API provides a programmatic interface for interacting with the ledger cluster. It is used for:

@@ -1115,6 +1115,9 @@ func (impl *BucketServiceServerImpl) GetLedgerStats(ctx context.Context, req *se
 }
 
 func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *servicepb.AggregateVolumesRequest) (*commonpb.AggregateResult, error) {
+	callerCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, ctrl.MaxAggregateVolumesDuration)
+	defer cancel()
 	ctx, profile := withTransportQueryProfile(ctx)
 	defer impl.emitProfile(ctx, profile)
 
@@ -1124,7 +1127,7 @@ func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *
 
 	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
 	if err != nil {
-		return nil, err
+		return nil, aggregateLimitError(callerCtx, ctx, err, "aggregate volumes")
 	}
 	defer cleanup()
 
@@ -1136,7 +1139,7 @@ func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *
 	})
 	profile.LeaveExecute()
 
-	return result, err
+	return result, aggregateLimitError(callerCtx, ctx, err, "aggregate volumes")
 }
 
 // BatchAggregateVolumes evaluates every item against one read snapshot
@@ -1160,7 +1163,7 @@ func (impl *BucketServiceServerImpl) BatchAggregateVolumes(ctx context.Context, 
 
 	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
 	if err != nil {
-		return nil, batchAggregateLimitError(callerCtx, ctx, err)
+		return nil, aggregateLimitError(callerCtx, ctx, err, "batch aggregate")
 	}
 	defer cleanup()
 
@@ -1168,18 +1171,18 @@ func (impl *BucketServiceServerImpl) BatchAggregateVolumes(ctx context.Context, 
 	result, err := c.BatchAggregateVolumes(ctx, req.GetItems())
 	profile.LeaveExecute()
 	if err != nil {
-		return nil, batchAggregateLimitError(callerCtx, ctx, err)
+		return nil, aggregateLimitError(callerCtx, ctx, err, "batch aggregate")
 	}
 
 	return result, nil
 }
 
-// batchAggregateLimitError keeps the server-imposed work limit terminal. The
+// aggregateLimitError keeps the server-imposed work limit terminal. The
 // generic context-error classifier maps internal timeouts to Unavailable,
-// which would retry an over-budget batch with a fresh budget.
-func batchAggregateLimitError(callerCtx, batchCtx context.Context, err error) error {
-	if errors.Is(err, context.DeadlineExceeded) && callerCtx.Err() == nil && errors.Is(batchCtx.Err(), context.DeadlineExceeded) {
-		return status.Error(codes.DeadlineExceeded, "batch aggregate duration limit exceeded")
+// which would retry an over-budget read with a fresh budget.
+func aggregateLimitError(callerCtx, aggregateCtx context.Context, err error, operation string) error {
+	if errors.Is(err, context.DeadlineExceeded) && callerCtx.Err() == nil && errors.Is(aggregateCtx.Err(), context.DeadlineExceeded) {
+		return status.Error(codes.DeadlineExceeded, operation+" duration limit exceeded")
 	}
 
 	return err
