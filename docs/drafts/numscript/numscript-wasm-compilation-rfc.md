@@ -1,5 +1,8 @@
 # RFC: Numscript WASM Compilation Pipeline
 
+> Historical design proposal, not the current release contract. For supported
+> behavior, start with the [documentation index](../../README.md).
+
 - **Status:** Draft
 - **Audience:** Numscript implementers, host environment integrators (Ledger v3, SDKs, tooling)
 - **Scope:** Compiling Numscript to a serializable, executable representation via WebAssembly, with upfront variable validation, zero-allocation numeric types, and a host-agnostic execution model.

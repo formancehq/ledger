@@ -1,6 +1,16 @@
 # Ledger v3 Documentation
 
-Formance Ledger v3 is a distributed, high-performance financial ledger built on Raft consensus with embedded Pebble storage. Single binary, no external dependencies, 106K+ transactions per second.
+Formance Ledger v3 is a distributed financial ledger built on Raft consensus
+with embedded Pebble storage. Start with the operations guides to deploy a node
+or cluster; see the benchmark report for measurements from a specific workload.
+
+## Start here
+
+- **Run Ledger:** [local or Kubernetes deployment](ops/deployment.md).
+- **Integrate a client:** [HTTP API](technical/architecture/subsystems/api/http-api.md), [gRPC API](technical/architecture/subsystems/api/grpc-api.md), and [request signing](ops/signing.md).
+- **Move from v2:** [API differences and migration](technical/contributing/api-comparison.md).
+- **Operate safely:** [backups](ops/backup-restore.md), [upgrades](ops/upgrades.md), and [availability and recovery](ops/availability-and-recovery.md).
+- **Contribute:** [developer setup](technical/contributing/getting-started.md).
 
 ## Documentation authority
 
@@ -49,6 +59,6 @@ Experimental ideas, advanced concepts, and future design proposals. These docume
 | Architecture overview | [technical/architecture/overview.md](./technical/architecture/overview.md) |
 | API comparison (v2 parity) | [technical/contributing/api-comparison.md](./technical/contributing/api-comparison.md) |
 | Query filtering (QueryFilter) | [technical/architecture/subsystems/read-path/query-filter.md](./technical/architecture/subsystems/read-path/query-filter.md) |
-| Benchmarks (106K tx/s) | [sales/benchmarks.md](./sales/benchmarks.md) |
+| Historical benchmark results | [sales/benchmarks.md](./sales/benchmarks.md) |
 | Getting started | [technical/contributing/getting-started.md](./technical/contributing/getting-started.md) |
 | Operator | [misc/operator/README.md](../misc/operator/README.md) |

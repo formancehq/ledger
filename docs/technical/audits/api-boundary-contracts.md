@@ -143,8 +143,11 @@ bypass. P0/P1/P2 need a concrete failure path. Every first-pass finding remains 
 hypothesis until an independent challenge tries to disprove it.
 
 The output projection need not round-trip internal types. In particular,
-LedgerLog JSON loses some typed metadata distinctions by design and is not a
-backup/replay representation. JSON number precision must be assessed using exact
+Default scalar LedgerLog metadata loses some protobuf type distinctions by
+design; the explicit typed-metadata opt-in preserves those variants. Neither
+public output is a backup/replay representation. Shared HTTP writers use the
+request-scoped JSON encoder and must propagate nested options; dedicated
+protojson sub-projections retain only their owning field contracts. JSON number precision must be assessed using exact
 values, not a test oracle that has already rounded through `float64`.
 
 For generated SDK evidence (EN-2685, EN-2781), bind the specification, generator and

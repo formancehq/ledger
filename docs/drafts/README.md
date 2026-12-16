@@ -5,7 +5,7 @@ This directory contains draft documents, RFCs (Request for Comments), and explor
 ## Documents
 
 ### [Problems Solved from v2](../sales/v2-vs-v3.md)
-Summary of key problems and limitations from Ledger v2 that have been addressed in this v3 POC.
+Summary of key problems and limitations from Ledger v2 that have been addressed in Ledger v3.
 
 ### [System Limitations](../sales/limitations.md)
 Current system limitations based on ID types: maximum ledgers, transactions, and logs.
@@ -25,15 +25,18 @@ Exploratory documentation on advanced features and concepts.
 Design draft for advanced read capabilities: ListAccounts with prefix filtering, AggregateBalances, ListLogs per ledger, ledger stats, point-in-time reads, and transactions-by-account index. Leverages Pebble's sorted key layout for efficient range scans.
 
 ### [Safe Reuse Between Admission Planning and FSM Apply (RFC)](./apply-simulation-rfc.md)
-Investigation spike (EN-1545), currently **BLOCKED** on EN-1406 / EN-1532 / EN-1288. Neutrally compares bounded options for reducing the divergence between admission's planning pass and the FSM apply path — (A) current design + targeted options, (B) shared typed non-reading helpers, (C) transcript/sidecar with an explicit preflight manifest, (D) a universal `simulate(order, StateReader, WriteSink)` interpreter (evaluated as the **no-go** control). Per the authoritative EN-1545 decision, the universal simulator is not adopted; no-go is an explicitly valid outcome. No single recommendation is asserted pending re-validation once the blocking dependencies settle.
+Historical investigation of ways to share typed logic between admission planning
+and FSM apply. The recorded decision rejects a universal simulator and leaves
+bounded alternatives for further investigation. This is not an implementation
+guide.
 
 ### [Chart of Accounts](./chart-of-accounts.md)
-RFC for declarative account address validation. Defines a per-ledger chart of accounts with fixed and variable segments, regex constraints, default metadata, and configurable enforcement modes (strict/audit). Replaces the v2 magic JSON format with an idiomatic, protobuf-typeable structure.
+RFC for declarative account address validation. Explores account segments, constraints, and enforcement modes. For the implemented API, use the [API comparison](../technical/contributing/api-comparison.md); the proposal is not the current contract.
 
 ## Graduated to Documentation
 
 - **Typed Metadata** — moved to [architecture/typed-metadata.md](../technical/architecture/subsystems/read-path/typed-metadata.md)
-- **Data Retention & Cold Storage** — implemented as chapters/cold storage, then removed before release (EN-1945); history is now permanent in the primary store
+- **Data Retention & Cold Storage** — implemented as chapters/cold storage, then removed before release; history is now permanent in the primary store
 - **Numscript Library** — moved to [architecture/numscript-library.md](../technical/architecture/subsystems/scripting/numscript-library.md)
 
 ---

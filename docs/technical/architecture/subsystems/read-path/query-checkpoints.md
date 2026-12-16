@@ -5,7 +5,7 @@ Query checkpoints are coordinated point-in-time snapshots of both the main Pebbl
 ## Lifecycle
 
 1. **Create** via `ledgerctl query-checkpoint create` or automatic cron schedule.
-2. **Query** using `checkpoint_id` on any read RPC. Every read that exposes the
+2. **Query** using `checkpoint_id` on the supported read requests. Every read that exposes the
    field honors it: `GetTransaction`, `ListTransactions`, `GetAccount`,
    `ListAccounts`, `GetLedger`, `GetLedgerStats`, `AggregateVolumes`,
    `GetNumscript`, `ListNumscripts`, `GetLog`, `ListLogs`, and `InspectIndex`.
@@ -86,7 +86,7 @@ Checkpoint IDs are assigned sequentially by the FSM (1, 2, 3, ...).
    - **Readers waiting on another reader's open honor their context**, and the
      open unwinds any handle it has taken on a panic as well as on an error — one
      left open would hold the directory lock against every later reader. A panic
-     inside `pebble.Open` is unwound by Pebble itself: the pinned v2.1.4
+     inside `pebble.Open` is unwound by Pebble itself: the pinned Pebble fork
      implementation defers releasing its directory lock before propagating the
      panic. Ledger logs the recovered panic and returns an error to affected
      readers; the shared entry is withdrawn as that error publishes, so a reader
@@ -174,7 +174,7 @@ locally at restart while the corresponding recovery boundary is intact.
 - **A read for a checkpoint id that does not exist returns `NotFound`.** If there is no `.ready` marker *and* no `QueryCheckpointState` entry for the id, `openCheckpointStores` returns `NotFound` (permanent) so clients stop retrying — distinct from the retryable `Unavailable` above. A deletion committed before the read is refused at lease acquisition and resolves the same way; a deletion committed after it cannot unlink under the open (see step 7), so a read-only open that fails with both markers present is damage, never a race.
 - **Transient live materialization failures are retried before later mutations.** The projection batch commits before filesystem materialization; the native cursor commits only after it. If materialization fails, the builder retains the checkpoint id and audit horizon in memory and retries that side effect at the start of the next `processLogs` call, before re-reading from the cursor still parked at the checkpoint log. It does not replay the committed batch, which could duplicate lifecycle mutations. Later logs, backfills, and event GC remain behind this retry boundary so the frozen readstore still represents the original checkpoint horizon.
 - **A damaged directory fails permanently instead of retrying forever.** Both markers present means each half was complete when it was published, so a read-only open that then fails is damage, not lag: the error surfaces as-is and reaches the client as a sanitized permanent `Unknown` carrying a correlation ID (the node log holds the cause), never the retryable `Unavailable` that `actions.GRPCRetryPolicy` would attempt five times. Recovery is the same delete-and-recreate as the cases below. Readers already waiting on that open receive the same error; the shared entry is withdrawn as the error publishes, so the next reader to arrive opens again (step 8). A transient cause such as a descriptor or disk-space limit is not distinguished from damage.
-- **A panicking open is a failed read, not a wedged checkpoint.** Pebble v2.1.4 releases its directory lock while unwinding an open-time panic, and a panic out of the read-index open unwinds the main store the same call already opened. The recovered panic is logged with its stack and surfaces as an error to the readers sharing that open; the entry is withdrawn as it publishes, so a later reader opens again. No node restart is needed.
+- **A panicking open is a failed read, not a wedged checkpoint.** The pinned Pebble fork releases its directory lock while unwinding an open-time panic, and a panic out of the read-index open unwinds the main store the same call already opened. The recovered panic is logged with its stack and surfaces as an error to the readers sharing that open; the entry is withdrawn as it publishes, so a later reader opens again. No node restart is needed.
 - **Restart can retry an interrupted materialization.** Main-store recovery
   requires the live store to remain at `H`. Read-index recovery requires the
   cursor to remain before the creation log and the audit projection to certify
@@ -250,7 +250,7 @@ seconds if checkpoints are not deleted.
 
 The `QueryCheckpointScheduler` runs on every node but only triggers checkpoint creation on the **Raft leader**. When the cron fires, the leader proposes a `CreateQueryCheckpoint` order through the admission layer directly, as a leader-internal system actor. That is not a gRPC handler, so it is outside the Apply-only rule; `ledgerctl query-checkpoint create` reaches the same order through `Apply`.
 
-1. The schedule is persisted in Pebble (key prefix `0xE4`) and replicated via Raft.
+1. The schedule is persisted in Pebble (key `{0x06, 0x0D}` (`ZoneGlobal` / `SubGlobQueryCheckpointSchedule`)) and replicated via Raft.
 2. When the schedule changes, a notification signal wakes the scheduler goroutine to recompute the next fire time.
 3. On leader change, the new leader's scheduler is already running and will fire at the next scheduled time.
 
@@ -339,9 +339,9 @@ ledgerctl query-checkpoint get-schedule
 
 | Prefix | Key | Value |
 |--------|-----|-------|
-| `0xE2` | `[KeyPrefixQueryCheckpoint][checkpointID BE]` | `QueryCheckpointState` protobuf (`max_sequence`, `created_at`, `applied_index`, plus technical `restored_from_backup` provenance) |
-| `0xE3` | `[KeyPrefixNextQueryCheckpointID]` | `uint64` — next checkpoint ID counter |
-| `0xE4` | `[KeyPrefixQueryCheckpointSchedule]` | Cron expression string (empty = disabled) |
+| `0x06, 0x0A` | `[ZoneGlobal][SubGlobQueryCheckpoint][checkpointID BE]` | `QueryCheckpointState` protobuf (`max_sequence`, `created_at`, `applied_index`, plus technical `restored_from_backup` provenance) |
+| `0x06, 0x0B` | `[ZoneGlobal][SubGlobNextQueryCheckpointID]` | `uint64` — next checkpoint ID counter |
+| `0x06, 0x0D` | `[ZoneGlobal][SubGlobQueryCheckpointSchedule]` | Cron expression string (empty = disabled) |
 
 Physical checkpoint data is stored outside Pebble:
 

@@ -10,7 +10,9 @@ Source: `internal/infra/bloom/bloom.go`.
 
 ## Per-attribute filters
 
-There are **12 independent filters**, one per attribute kind — the same kinds the [coverage gate](../fsm/coverage-gate.md) enumerates:
+There are **12 configured filters** for the attribute kinds below. The
+[coverage gate](../fsm/coverage-gate.md) additionally includes account
+incarnations; that kind does not have a configured Bloom slot:
 
 ```
 Volume, Metadata, Reference, Ledger, Boundary, Transaction,
@@ -93,7 +95,7 @@ publishes a not-ready snapshot before a full population; admission then reads
 Pebble until the rebuild completes. Local Bloom settings are only desired
 values used by the leader's cluster-config reconciler.
 
-`PopulateFromStore()` (`bloom.go:536`) scans the attribute zones at boot and re-adds every key to the relevant filter. This handles three cases:
+`PopulateFromStore()` (`bloom.go:536`) scans the attribute zones at boot and re-adds every key to the relevant filter. This handles these cases:
 
 1. The node has never run before (no persisted bloom rows).
 2. A snapshot was installed — the bloom rows from the donor node may not match this node's view.
@@ -150,6 +152,8 @@ A rising `false_positives / lookups` ratio (above ~1%) is the usual operator tri
 
 ## What the bloom does not do
 
-- **It is not a tombstone source.** `MayContain == false` means "never inserted", which for a monotone bloom is equivalent to "key has never been written". It cannot represent "key was deleted" because the filter doesn't support deletion.
+- **It is not a tombstone source.** For a ready, complete filter, `MayContain == false` proves the key is absent
+  from the installed attribute store. It does not prove a key has never existed: a
+  full rebuild scans current rows and may forget keys deleted before the scan. It cannot represent "key was deleted" because the filter doesn't support deletion.
 - **It does not gate the FSM.** The coverage gate (`Scope.GetX`) is the structural apply-time guarantee, while the bloom only optimises the preload-time loader. This does not make Bloom readiness optional: publishing an incomplete filter as ready can suppress a required Pebble preload and produce an incorrect business result. A not-ready filter is always safe because admission ignores it.
 - **It is not consulted on the apply path.** The FSM holds a `*dal.WriteSession` with no read methods — see [invariant #3](../../../../../AGENTS.md). Bloom is preload-only.

@@ -194,7 +194,7 @@ The interval is exercised by two reproducible benchmarks:
 Run both on the pinned development toolchain with:
 
 ```sh
-go test ./internal/storage/usagestore ./internal/application/usagebuilder \
+bash scripts/agent-validation-env --ephemeral nix develop --command go test ./internal/storage/usagestore ./internal/application/usagebuilder \
   -run '^$' -bench 'Benchmark(StoreFlushCadence|UsageBuilderCatchUp30SecondWindow)$' \
   -benchtime=1x -count=3
 ```
@@ -215,7 +215,7 @@ machine-dependent, while the operation counts are the stable comparison.
 
 ## Snapshot / restore
 
-The usagestore is not part of Pebble snapshots or backups: it is a projection that is trivially rebuildable from the audit chain. On restore, the running usagebuilder catches up organically from its last successfully flushed cursor; if the primary store was rolled back beneath that cursor, `usagestore.Reset()` durably clears the projection before the next boot/tick repopulates it from audit sequence 0.
+The usagestore is not part of main-store checkpoints or backups: it is a projection that is trivially rebuildable from the audit chain. On restore, the running usagebuilder catches up organically from its last successfully flushed cursor; if the primary store was rolled back beneath that cursor, `usagestore.Reset()` durably clears the projection before the next boot/tick repopulates it from audit sequence 0.
 
 The audit chain remains the source of truth in every case.
 

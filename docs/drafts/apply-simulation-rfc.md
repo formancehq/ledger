@@ -1,5 +1,8 @@
 # RFC: Safe reuse between admission planning and FSM apply
 
+> Historical design proposal, not the current release contract. For supported
+> behavior, start with the [documentation index](../README.md).
+
 - **Status:** Draft — **BLOCKED** investigation spike (EN-1545). This is a v3.1 architecture RFC and a **proof/investigation ticket only**: it must produce evidence and a go/no-go recommendation, and must not change production behavior.
 - **Target:** Ledger v3.1 (explicitly **not** v3.0; not on the v3.0 critical path).
 - **Audience:** Ledger FSM / admission implementers and reviewers.

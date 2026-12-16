@@ -14,7 +14,7 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 |----|------|--------|-----------------|
 | `0x01` | `CounterPosting` | `Transaction.Postings` (`CreatedTransaction`) + `RevertTransaction.Postings` (`RevertedTransaction`) | `+len(Postings)` per applicable log |
 | `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
-| `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` with a non-empty `Script.Plain` or a non-nil `NumscriptReference` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
+| `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
 | `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with per-cell deduplication per proposal |
 | `0x06` | `CounterTransientUsed` | `len(AppliedProposal.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
@@ -30,7 +30,10 @@ Per-Numscript-template records live under a separate key shape:
 [usagestore prefix][ledger 64B][template_name]  → TemplateUsage { fixed64 count; Timestamp last_used }
 ```
 
-Populated when a `CreateTransactionOrder` carries a non-nil `NumscriptReference`. `last_used` is the order's `Timestamp` (deterministic — same on every replica). Multiple invocations in the same batch fold via max on `last_used` and sum on `count`.
+Populated when a successful `CreateTransactionOrder` or `ExecuteNumscriptOrder`
+carries a library reference. `last_used` uses the caller-supplied timestamp when
+present, otherwise the effective transaction timestamp or metadata-only log date
+(deterministic on every replica). Multiple invocations in the same batch fold via max on `last_used` and sum on `count`.
 
 Read path: `GET /v3/{ledger}/numscripts/{name}/usage` (`internal/adapter/http/handlers_get_numscript_usage.go`) — returns the persisted `TemplateUsage` proto or a zero-valued one when the template has never been invoked (not a 404).
 
@@ -38,7 +41,7 @@ Read path: `GET /v3/{ledger}/numscripts/{name}/usage` (`internal/adapter/http/ha
 
 Six of the seven counters plus template usage need FSM-side annotations on the log or the audit chain. Two categories:
 
-- **Straight from the raw order** (posting, revert, numscript-exec, reference, template usage): no FSM enrichment needed — the fields are already on `raftcmdpb.CreateTransactionOrder` / `RevertTransactionOrder`, which the usagebuilder unmarshalls from `AuditItem.SerializedOrder`.
+- **From orders and their produced logs** (posting, revert, numscript-exec, reference, template usage): the order supplies intent such as library references; the produced log supplies resolved postings, success/skip classification, and fallback dates. Scripted posting counts cannot be derived from raw orders alone.
 - **Volume annotations on the log** (ephemeral evicted, volume count): the FSM computes three DISJOINT per-log lists during `WriteSet.Merge` and injects them into the `LedgerLog` message.
 
 ### `LedgerLog` volume annotations
@@ -173,7 +176,7 @@ Full keyspace conventions in `internal/storage/usagestore/keys.go`. The `[ledger
 
 ### Indexer consumer
 
-`internal/application/indexbuilder/applied_proposal_sync.go`'s `extractPurgedVolumes` returns the UNION of `LedgerLog.PurgedVolumes ∪ LedgerLog.EphemeralVolumes` because both categories share the same downstream treatment (Pebble entry gone → skip acct→tx mapping). The protowire fast path (`protowire_postings.go`) parses field 6 alongside field 4 and exposes `GetEphemeralVolumes` on `parsedLog`.
+`internal/application/indexbuilder/applied_proposal_sync.go`'s `extractPurgedVolumes` returns the UNION of `LedgerLog.PurgedVolumes ∪ LedgerLog.EphemeralVolumes` because both categories share the same downstream treatment (Pebble entry gone → update current asset membership while preserving historical transaction mappings). The protowire fast path (`protowire_postings.go`) parses field 6 alongside field 4 and exposes `GetEphemeralVolumes` on `parsedLog`.
 
 ### Checker consumer
 

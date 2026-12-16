@@ -287,10 +287,10 @@ The log hash chain uses BLAKE3 by default (cryptographic, tamper-resistant). For
 
 ```bash
 # Use XXH3-128 for faster hashing (non-cryptographic)
-ledger run --hash-algorithm xxh3 [other flags...]
+ledger-server run --hash-algorithm xxh3 [other flags...]
 
 # Default: BLAKE3 (cryptographic)
-ledger run --hash-algorithm blake3 [other flags...]
+ledger-server run --hash-algorithm blake3 [other flags...]
 ```
 
 The setting is cluster-wide and replicated via Raft. Changing it takes effect on the next log produced — existing logs retain their original hash and remain verifiable via the `hash_version` field stored on each log. See [audit hash chain — Hash primitive](../technical/architecture/subsystems/checker/audit-chain.md#hash-primitive) for details.

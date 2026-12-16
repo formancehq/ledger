@@ -274,7 +274,7 @@ The conceptual marker for a homogeneous proposal is:
 
 ```text
 old proposal:  required_capabilities = []
-new proposal:  required_capabilities = [MirrorIngestRejectInvalidAssetV2]
+new proposal:  required_capabilities = [StrictAccountTypes]
 ```
 
 The FSM must use the persisted declaration to select the behavior. It must not
@@ -555,7 +555,7 @@ evidence, and unreachable members. The representative cost shape is measured
 by:
 
 ```text
-go test ./internal/infra/capabilities -run '^$' -bench BenchmarkEvaluate -benchmem -count=5
+bash scripts/agent-validation-env --ephemeral nix develop --command go test ./internal/infra/capabilities -run '^$' -bench BenchmarkEvaluate -benchmem -count=5
 ```
 
 The benchmark uses three and seven members with zero, one, and four required

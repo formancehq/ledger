@@ -6,7 +6,7 @@ This document describes the storage driver for the Store in the Ledger v3.
 
 The Store is responsible for persisting:
 - **System logs** - Immutable record of all system-wide operations (by global sequence)
-- **Ledger info** - Ledger metadata (by numeric ledger ID)
+- **Ledger info** - Ledger configuration (by ledger name)
 - **Idempotency entries** - Track processed requests to prevent duplicates (direct prefix)
 - **Transaction updates** - Per-ledger transaction state (init, revert, metadata changes)
 - **Attributes** - Generation-cached key-value pairs for volumes, metadata, reversions, etc.
@@ -65,11 +65,13 @@ Every Pebble key starts with a **zone byte** that groups data by access pattern,
 | Zone | Byte | Description |
 |------|------|-------------|
 | Attributes | `0x01` | Hot-path attribute data (volumes, metadata, boundaries, etc.) |
-| Cache | `0x02` | Generation-based cache for fast restart (0xFF zone) |
-| Per-Ledger | `0x03` | Per-ledger state (reversions, pending cleanups, mirror source head and status) |
+| Cache | `0x02` | Generation-based cache mirror for fast restart |
+| Per-Ledger | `0x03` | Per-ledger state (reversions, reserved prepared-query state, mirror source head and status) |
 | History | `0x04` | Permanent history (logs, audit entries) |
 | Idempotency | `0x05` | Deduplication keys with TTL |
-| Global | `0x06` | Singleton system state (applied index, ledger info, signing, config) |
+| Global | `0x06` | Business/governance and operational global state |
+| Cluster Transient | `0x07` | Cluster-local job/publication/drain state |
+| Cluster Persistent | `0x08` | Applied index, identity, peers and Bloom blocks |
 
 #### Attributes zone (`0x01`)
 
@@ -90,6 +92,8 @@ Each attribute type has a single entry per canonical key (last-write-wins).
 | `0x09` | Numscript Versions | `[ledgerName 64B][name]` |
 | `0x0A` | Numscript Contents | `[ledgerName 64B][name]\x00[version]` |
 | `0x0B` | Prepared Queries | `[ledgerName 64B][name]` |
+| `0x0C` | Index registry | See `domain.IndexKey` |
+| `0x0D` | Account incarnations | `[ledgerName 64B][account]` |
 
 > **Note:** All ledger-scoped attribute keys are prefixed by the fixed-width **64-byte, zero-padded ledger name** (`LedgerScopedPrefix`), which gives uniform prefix-scan semantics (e.g. scanning by `(ledgerName, account)` returns every color of a volume). `LedgerKey` (Ledger Info and Boundaries) uses the bare ledger-name string, because those entries are looked up by name. For volumes the color is placed **between** account and asset (`[account]\x00[color]\x00[asset_base]`) so a `(ledgerName, account)` prefix scan still returns all colors of an account.
 
@@ -109,14 +113,12 @@ Special keys:
 
 #### Per-Ledger zone (`0x03`)
 
-Key format: `[0x03][SubPL][ledgerID BE 4B][...]`
+Key format: `[0x03][SubPL][ledgerName padded 64B][...]`
 
 | Sub-prefix | Data |
 |------------|------|
 | `0x01` | Reversion bitset words |
-| `0x02` | Pending ledger cleanups |
-| `0x03` | Prepared queries (per-ledger) |
-| `0x04` | Mirror source head |
+| `0x02` | Reserved prepared-query state |
 | `0x03` | Mirror source head |
 | `0x04` | Mirror status |
 
@@ -137,27 +139,18 @@ History zone data is permanent: it is never purged.
 
 | Sub-prefix | Key Format | Data |
 |------------|-----------|------|
-| `0x01` | `[0x05][0x01][key_string]` | `IdempotencyKeyValue` protobuf |
-| `0x02` | `[0x05][0x02][timestamp (8B BE)][key_string]` | Time index for TTL eviction |
+| `0x01` | `[0x05][0x01][key_hash 16B]` | `IdempotencyKeyValue` protobuf |
+| `0x02` | `[0x05][0x02][expires_at (8B BE)][key_hash 16B]` | Time index for TTL eviction |
 
 #### Global zone (`0x06`)
 
-Singleton keys for system-wide state:
-
-| Sub-prefix | Data |
-|------------|------|
-| `0x01` | Last applied Raft index (`uint64 BE`) |
-| `0x02` | Last applied HLC timestamp (`uint64 BE`) |
-| `0x03` | Ledger info entries (keyed by ledger name string) |
-| `0x04` | Signing keys (Ed25519 public keys) |
-| `0x05` | Signing config (require signatures flag) |
-| `0x06`-`0x08` | Sink cursors, events config, sink status |
-| `0x09` | Maintenance mode flag |
-| `0x0A` | Persisted config (node-id, cluster-id validation) |
-| `0x0B`-`0x0D` | Query checkpoints, next checkpoint ID, checkpoint schedule |
-| `0x0E` | Cluster config (rotation threshold, bloom config) |
-| `0x0F` | Bloom filter persisted blocks |
-| `0x13` | Next ledger ID counter (`uint32`) |
+Global sub-prefixes are defined in
+[`dal/store.go`](../../../../../internal/storage/dal/store.go). The same
+`SubGlob*` naming family also includes keys whose owning zone is
+`ZoneClusterPersistent`; the sub-prefix name alone does not determine the zone.
+For example, the last applied index is cluster-persistent, while the HLC and
+audit key are global. Signing rows are algorithm-bound length-framed values,
+not unframed Ed25519 bytes.
 
 ### Balance Storage Model
 
@@ -180,7 +173,7 @@ Each write overwrites the previous value. The in-memory cache tracks two generat
 ### Directory Structure
 
 ```
-data/runtime/
+<data-dir>/
 ├── live/                    # Active database directory
 │   ├── 000001.sst
 │   ├── 000002.sst
@@ -190,7 +183,7 @@ data/runtime/
 ├── checkpoints/             # Checkpoint directories for snapshots
 │   ├── 0/                   # Initial checkpoint
 │   └── N/                   # Subsequent checkpoints
-└── CURRENT_CHECKPOINT       # File containing current checkpoint ID
+└── ...                      # Checkpoint metadata is managed by the store
 ```
 
 ### Startup and Checkpoint System
@@ -204,7 +197,7 @@ With incremental cache persistence (cache zone written in each Pebble batch), th
 
 ### L0 Compaction Management
 
-The `L0CompactionThreshold` is set low (default 4) so that Pebble auto-compacts aggressively and L0 never accumulates excessively. This eliminates the need for manual startup or periodic compaction.
+The `L0CompactionThreshold` is set low (default 4) so that Pebble auto-compacts aggressively to begin compaction early; sustained load can still outpace compaction. This eliminates the need for manual startup or periodic compaction.
 
 The key space is divided into zones with different compaction characteristics:
 
@@ -213,7 +206,7 @@ The key space is divided into zones with different compaction characteristics:
 - **Cache zone** (`0x02`) — `DeleteRange` tombstones from generation-rotation pruning are pushed down the LSM by Pebble's automatic compaction.
 - **Global zone** (`0x06`) — tiny singleton keys, Pebble handles natively.
 
-**Pebble automatic compaction** runs when L0 reaches the threshold (default 4). This handles steady-state write workloads and keeps L0 clean at all times. A synchronous full-keyspace compaction can be triggered on demand (`Store.CompactAll`, exposed via the `Compact` RPC).
+**Pebble automatic compaction** runs when L0 reaches the threshold (default 4). This handles steady-state write workloads but cannot guarantee bounded L0 under overload. A synchronous full-keyspace compaction can be triggered on demand (`Store.CompactAll`, exposed via the `Compact` RPC).
 
 Source files: `internal/storage/dal/compact.go`.
 
@@ -234,7 +227,7 @@ Pebble exposes detailed metrics accessible via the API through OpenTelemetry:
 Pebble can be configured using command-line flags:
 
 ```bash
-./ledger serve \
+ledgerctl server \
   --pebble-memtable-size=256Mi \
   --pebble-memtable-stop-writes-threshold=6 \
   --pebble-l0-compaction-threshold=4 \
@@ -253,7 +246,7 @@ The main Pebble store always keeps its WAL enabled so membership writes can be m
 Or via environment variables:
 
 ```bash
-PEBBLE_MEMTABLE_SIZE=268435456 ./ledger serve
+PEBBLE_MEMTABLE_SIZE=268435456 ledgerctl server
 ```
 
 ---
@@ -265,7 +258,7 @@ Ledgers are created without specifying storage - Pebble is the only storage back
 ### HTTP API
 
 ```bash
-curl -X POST http://localhost:9000/my-ledger \
+curl -X POST http://localhost:9000/v3/my-ledger \
   -H "Content-Type: application/json" \
   -d '{
     "metadata": {
@@ -280,23 +273,13 @@ curl -X POST http://localhost:9000/my-ledger \
 
 ### Store and Batch
 
-The `Store` (`internal/storage/dal/store.go`) manages the Pebble database lifecycle, checkpoints, and read operations. It provides:
-
-- **Log operations**: `GetLogBySequence`, `ListTransactionIDs`
-- **Idempotency**: `GetSequenceForIdempotencyKey`
-- **Ledger queries**: `GetLedgerInfo`, `ListLedgers`
-- **Transaction queries**: `GetTransactionByID` (reconstructs from updates)
-- **Audit**: `ListAuditEntries`
-- **Snapshots**: `CreateSnapshot`, `CreateBackup`
-
-The `Batch` (`internal/storage/dal/batch.go`) provides atomic write operations:
-
-- `SetAppliedIndex` / `SetLastAppliedTimestamp` — Raft progress tracking
-- `AppendLogs` — System logs with idempotency index
-- `SaveLedger` — Ledger info persistence
-- `StoreTransactionUpdate` — Transaction state changes
-- `AppendAuditEntries` — Audit trail entries
-- `Set` / `DeleteRange` — Low-level operations used by the attribute system
+`dal.Store` owns database lifecycle, read-handle creation, checkpoints, and
+store maintenance. `dal.WriteSession` provides capability-restricted writes;
+query helpers live in `internal/query`, while FSM persistence helpers such as
+`AppendLogs` live in `internal/infra/state/batch.go`. This separation keeps
+arbitrary Pebble reads out of the FSM hot path. The current APIs are defined
+at those sources; they are not methods such as `GetTransactionByID` or
+`GetSequenceForIdempotencyKey` on the Store.
 
 ### Write session ownership
 
@@ -346,10 +329,10 @@ prepared a backup, avoiding extra reads on nodes that never execute one.
 | Store | `internal/storage/dal/store.go` |
 | Batch | `internal/storage/dal/batch.go` |
 | Config | `internal/storage/dal/config.go` |
-| Smart Compactor | `internal/storage/dal/smart_compactor.go` |
+| Compaction | `internal/storage/dal/compact.go` |
 | Metrics | `internal/storage/dal/metrics.go` |
 | SST prehash | `internal/storage/dal/sst_prehasher.go` |
-| Types (keys) | `internal/storage/dal/types.go` |
+| Storage zones and sub-prefixes | `internal/storage/dal/store.go` |
 | Key builder | `internal/storage/dal/key_builder.go` |
 
 ---

@@ -1,5 +1,8 @@
 # Advanced Concepts
 
+> Historical design proposal, not the current release contract. For supported
+> behavior, start with the [documentation index](../README.md).
+
 ## Overview
 
 This document covers advanced concepts and implementation details of the Ledger v3 POC system.

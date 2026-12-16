@@ -4,7 +4,7 @@
 
 Admission (`internal/application/admission`) prepares proposals for the Raft proposer. Client `Apply` requests become audited execution batches; the leader's cluster-policy reconciler emits a separate operational-control payload. Both forms must be applicable deterministically on every replica.
 
-In one sentence: **admission turns external requests into preloaded, structurally-validated, signed Raft proposals; the FSM decides refusals governed by mutable, Raft-replicated policy**.
+In one sentence: **admission turns external requests into preloaded, structurally validated Raft proposals carrying optional client batch signatures; the FSM decides refusals governed by mutable, Raft-replicated policy**.
 
 For client `Apply`, admission verifies signatures, validates structure, and resolves the state needed before consensus. Internal policy reconciliation carries no client signature or business orders.
 
@@ -158,7 +158,10 @@ idempotency-eviction scheduler each declare their own.
 
 For every script-backed `CreateTransaction` or `ExecuteNumscript` order, `resolveScriptsAndEnrichNeeds()` resolves the `NumscriptReference` against an intra-batch overlay (programs being created in the same batch) and falls back to the persisted numscript library. Each resolved program is parsed for its account / metadata / volume dependencies; those become additional coverage entries on the `plan.Coverage` that step 5 already produced — this stage enriches that aggregate and the matching per-order entry in place, it does not build a new one. That is why it runs second: it takes the aggregate and per-order slices as parameters. A script that emits account metadata but no postings can commit those updates through `ExecuteNumscript`, subject to the usual validation. The same script submitted through `CreateTransaction` returns `EMPTY_TRANSACTION`.
 
-This stage is the reason numscript is admission-time work, not FSM work: the FSM's apply path is forbidden from reading Pebble (see [FSM cache layers](../fsm/cache-layers.md)), so the program's dependencies must be turned into declared `plan.Coverage` entries before consensus.
+Dependency discovery must run before consensus because FSM apply cannot read
+Pebble (see [FSM cache layers](../fsm/cache-layers.md)). The FSM still compiles
+and executes the accepted script against its covered inputs; admission does
+not replace deterministic execution.
 
 ### 7. Build the execution plan
 
@@ -168,13 +171,14 @@ This stage is the reason numscript is admission-time work, not FSM work: the FSM
 
 ### 8. Marshal + predicted-index trick
 
-The proposal is serialized with `vtprotobuf.MarshalCopy(cmd)` (`internal/pkg/vtmarshal`) **before** the proposal guard is acquired, so the heavy CPU work happens outside the critical section. Then, once the guard is acquired (next step) and the predicted Raft index is known under the lock, `AppendProposalPredictedIndex(buf, idx)` (`internal/infra/plan/predicted_index.go`) appends the index as raw wire bytes (a `fixed64`, under the field number read from the `Proposal` descriptor at init rather than a hardcoded literal) onto the already-marshalled buffer — no re-marshalling of the whole proposal just to stamp a single field. The trick is what keeps the critical section short while still letting the predicted index live inside the signed proposal payload.
+The proposal is serialized with `vtprotobuf.MarshalCopy(cmd)` (`internal/pkg/vtmarshal`) **before** the proposal guard is acquired, so the heavy CPU work happens outside the critical section. Then, once the guard is acquired (next step) and the predicted Raft index is known under the lock, `AppendProposalPredictedIndex(buf, idx)` (`internal/infra/plan/predicted_index.go`) appends the index as raw wire bytes (a `fixed64`, under the field number read from the `Proposal` descriptor at init rather than a hardcoded literal) onto the already-marshalled buffer — no re-marshalling of the whole proposal just to stamp a single field. The trick is what keeps the critical section short while still carrying the predicted index in the Raft proposal; it is technical execution
+metadata outside the client-signed ApplyBatch.
 
 ### 9. Acquire guard → propose → release
 
 Under the proposal guard lock:
 
-1. Re-check the cache generation hasn't rotated since the preload (`build.nextIndexGen == nextIndexGenAfter`). On a rare miss, rebuild the preload still under the lock.
+1. Re-check the generation of the predicted next index (`build.nextIndexGen == nextIndexGenAfter`); this does not lock or freeze the FSM cache. On a rare miss, rebuild the preload still under the lock.
 2. Call `proposer.Propose(ctx, proposal)` (`internal/infra/node`). Raft assigns the proposal a real index, increments the tracker.
 3. Release the guard. The future returned by `Propose` is what admission waits on.
 
@@ -222,7 +226,8 @@ PR.
 Ordinary requests use a two-stage check:
 
 - **Admission**: the idempotency key's *shape* is validated (UTF-8, length ≤ 256). The key becomes part of the proposal's `plan.Coverage` — on its separate `IdempotencyKeys` channel, not as a cache attribute — so the FSM can look it up.
-- **FSM**: `processProposal` consults the replay cache (`SubIdempKeys` in Pebble). A hit returns the stored outcome reference (sequence + outcome) without re-executing the orders. A miss falls through to normal processing, and the outcome gets recorded under the same key on the way out.
+- **FSM**: `applyProposal` consults the dedicated in-memory idempotency bridge populated
+  from persisted `SubIdempKeys` outcomes and proposal reloads. A hit returns the stored outcome reference (sequence + outcome) without re-executing the orders. A miss falls through to normal processing, and the outcome gets recorded under the same key on the way out.
 
 This split exists because the *uniqueness* check requires committed state. Metadata policy checks run in the existing handlers after that uniqueness check.
 

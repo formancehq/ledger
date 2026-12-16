@@ -62,34 +62,10 @@ supervise process exit. A peer that fails before reaching a barrier must abort
 its siblings and report every peer's combined stdout/stderr; shell spin loops
 and unbounded marker waits are not permitted.
 
-**Example**:
-```go
-func TestValidateBucketConfig(t *testing.T) {
-    tests := []struct {
-        name    string
-        driver  string
-        config  map[string]interface{}
-        wantErr bool
-    }{
-        {
-            name:   "valid pebble",
-            driver: "pebble",
-            config: map[string]interface{}{},
-            wantErr: false,
-        },
-        // ...
-    }
-    
-    for _, tt := range tests {
-        t.Run(tt.name, func(t *testing.T) {
-            err := service.ValidateBucketConfig(tt.driver, tt.config)
-            if (err != nil) != tt.wantErr {
-                t.Errorf("ValidateBucketConfig() error = %v, wantErr %v", err, tt.wantErr)
-            }
-        })
-    }
-}
-```
+For a small table-driven example using real domain validation, see
+[`validation_test.go`](../../../internal/domain/validation_test.go). Follow the
+package's existing parallel-test conventions and keep test helpers in test
+files or test-only packages.
 
 ### Fuzz Tests
 
@@ -123,7 +99,7 @@ sequence gaps. CI runs the `Postgres` selection in `internal/adapter/v2` and
 through the same recipe available locally:
 
 ```bash
-nix develop .#ci --command just test-postgres-mirror-coverage
+bash scripts/agent-validation-env --ephemeral nix develop .#ci --command just test-postgres-mirror-coverage
 ```
 
 The recipe writes `build/coverage/postgres-mirror.out`, which CI uploads and
@@ -134,23 +110,9 @@ service, set `LEDGER_TEST_POSTGRES_DSN` to its administrator URI; each case
 creates and drops its own database. The source-privilege test also creates and
 drops a temporary role. Never point this override at a production service.
 
-**Example**:
-```go
-//go:build integration
-
-func TestStoreIntegration(t *testing.T) {
-    store := setupStore(t)
-    defer cleanupStore(t, store)
-    
-    log := &ledger.Log{...}
-    err := store.AppendLogs(ctx, 0, log)
-    require.NoError(t, err)
-    
-    cursor, err := store.GetAllLogs(ctx, 0, 0)
-    require.NoError(t, err)
-    // ...
-}
-```
+Use the existing integration tests in `internal/adapter/v2/` and
+`internal/application/mirror/` as examples of fixture ownership and cleanup.
+Test-only helpers belong in test files or test-only packages.
 
 ### Operator API-server regressions
 
@@ -305,7 +267,7 @@ server := lease.NewService(cmdserver.NewRunCommandWithBindings,
 )
 ```
 
-The lease binds three loopback sockets up front and **keeps them open**. A port
+The lease binds four loopback sockets (HTTP, public gRPC, peer gRPC, and Raft) up front and **keeps them open**. A port
 number alone is not a reservation: any scheme that probes a port and releases it
 leaves a window in which another process — typically a sibling test binary
 starting at the same moment — binds the same number first. That is what EN-1784
@@ -335,7 +297,8 @@ Three rules follow:
 A spec that builds its own instrument list instead of using
 `DefaultTestInstruments` still passes leased values through the low-level
 instruments — `testserver.WithHTTPPort(ports.HTTP())`,
-`WithRaftPort(ports.Raft())`, `WithGRPCPort(ports.GRPC())`. Those take a plain
+`WithRaftPort(ports.Raft())`, `WithGRPCPort(ports.GRPC())`, and
+`WithGRPCPeerPort(ports.Peer())`. Those take a plain
 `int`, so a literal would still compile there. So would one passed to
 `testserver.WithJoin(raftAddr)`, or one written into an RPC field that carries an
 address — for example `AddLearnerRequest.RaftAddress`, which is a plain string.
@@ -359,7 +322,7 @@ justify.
 
 The package `pkg/testserver` provides helpers:
 
-- `AllocateNodeLease()`: Lease the node's HTTP, gRPC and Raft ports, binding
+- `AllocateNodeLease()`: Lease the node's HTTP, public gRPC, peer gRPC, and Raft ports, binding
   the sockets the node will serve
 - `AllocateDeadAddress()`: Claim a loopback address that nothing listens on
 - `DefaultTestInstruments()`: Build the standard instrument set for a node
@@ -647,13 +610,13 @@ workload.
 
 ```bash
 # Single node, fast inner loop (default 60s). No fault injection.
-just test-model
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-model
 
 # 3-node cluster with rolling restarts (default 180s) — the CI gate.
 # Kills one node at a time keeping quorum; a killed node stays down long
 # enough that it rejoins via snapshot install, exercising snapshot transfer
 # and follower restore.
-just test-model-cluster
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-model-cluster
 
 # Custom duration / topology via the runner directly:
 tests/antithesis/run_model_test.sh --nodes 5 300
@@ -712,7 +675,7 @@ invalid skip opt-in. A selected request does not satisfy a probe: the observed
 outcome must pass oracle validation.
 
 Probe names are data-driven, so the instrumentor cannot catalogue them; they
-are registered through `assert.AssertRaw`, as `internal/block/block.go` does.
+are registered through `assert.AssertRaw`, as `tests/antithesis/workload/internal/block/block.go` does.
 
 Because these probes are false by design on most queries, the runner treats
 assertion classes differently: a false `Always` / `AlwaysOrUnreachable` /
@@ -943,13 +906,13 @@ BeforeEach(func() {
 ### Unit Tests
 
 ```bash
-go test ./...
+bash scripts/agent-validation-env --ephemeral nix develop --command go test ./...
 ```
 
 ### Integration Tests
 
 ```bash
-go test -tags integration ./...
+bash scripts/agent-validation-env --ephemeral nix develop --command go test -tags integration ./...
 ```
 
 Tests built with event-sink feature tags such as `kafka` or `clickhouse` start Testcontainers from package `TestMain`, so they require Docker access even when using `-run '^$'` for compile-only checks.
@@ -960,7 +923,7 @@ CI includes the offline bootstrap command tests in the optional-feature coverage
 recipe below. Run just these command tests with the `s3` tag:
 
 ```bash
-nix develop .#ci --command go test -race -tags s3 ./cmd/ledgerctl/store -count=1 -timeout 5m
+bash scripts/agent-validation-env --ephemeral nix develop .#ci --command go test -race -tags s3 ./cmd/ledgerctl/store -count=1 -timeout 5m
 ```
 
 These command tests use an in-process object-store HTTP endpoint, without Docker
@@ -1000,8 +963,8 @@ runs in-process, and the current internal Azure and Databricks tests require
 no cloud credentials. Reproduce the CI step with:
 
 ```bash
-nix develop .#ci --command just test-internal-coverage
-nix develop .#ci --command just test-store-coverage
+bash scripts/agent-validation-env --ephemeral nix develop .#ci --command just test-internal-coverage
+bash scripts/agent-validation-env --ephemeral nix develop .#ci --command just test-store-coverage
 ```
 
 The jobs upload `unit.out`, `internal.out`, and `store.out` separately. The
@@ -1065,10 +1028,10 @@ for the detailed coverage and limits.
 
 ```bash
 # With Ginkgo
-ginkgo run -tags e2e ./tests/e2e
+bash scripts/agent-validation-env --ephemeral nix develop --command ginkgo run -r -tags e2e ./tests/e2e
 
 # Or with go test
-go test -tags e2e ./tests/e2e/...
+bash scripts/agent-validation-env --ephemeral nix develop --command go test -tags e2e ./tests/e2e/...
 ```
 
 #### Feature-gated suites
@@ -1091,7 +1054,7 @@ server and requires no MinIO or Docker when run alone. CI's `Tests-Internal` job
 it in the optional-feature internal suite. Run just this regression with:
 
 ```bash
-nix develop --command go test -race -tags s3 ./internal/bootstrap \
+bash scripts/agent-validation-env --ephemeral nix develop --command go test -race -tags s3 ./internal/bootstrap \
   -run '^TestRestoreDownloadStopsWithFxApplication$' -count=1 -timeout 2m
 ```
 
@@ -1102,7 +1065,7 @@ pipeline. The recipe's no-argument form retains the combined package selection
 for local coverage. Reproduce the CI set locally with:
 
 ```bash
-just test-e2e-full
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-full
 ```
 
 `just lint` does not pass the `e2e` tag, so it excludes these packages even
@@ -1138,18 +1101,18 @@ explicitly, downloading the etcd and kube-apiserver binaries on first use. See
 the [suite description](#operator-api-server-regressions) above:
 
 ```bash
-nix develop .#operator-tests --command just operator-test-admission
-nix develop .#operator-tests --command just operator-test-integration
+bash scripts/agent-validation-env --ephemeral nix develop .#operator-tests --command just operator-test-admission
+bash scripts/agent-validation-env --ephemeral nix develop .#operator-tests --command just operator-test-integration
 ```
 
 ### Specific Tests
 
 ```bash
-# Single test
-ginkgo run -tags e2e ./tests/e2e -focus "should continue to work"
+# Focus specs in the actual Business suite package
+bash scripts/agent-validation-env --ephemeral nix develop --command ginkgo run -tags e2e --focus "<spec name>" ./tests/e2e/business
 
-# Tests with debug
-DEBUG=true ginkgo run -tags e2e ./tests/e2e
+# Run the light Business suite with debug logs
+DEBUG=true bash scripts/agent-validation-env --ephemeral nix develop --command ginkgo run -tags e2e ./tests/e2e/business
 ```
 
 ## Coverage
@@ -1157,8 +1120,9 @@ DEBUG=true ginkgo run -tags e2e ./tests/e2e
 ### Generate Coverage
 
 ```bash
-go test -coverprofile=coverage.out ./...
-go tool cover -html=coverage.out
+mkdir -p build/coverage
+bash scripts/agent-validation-env --ephemeral nix develop --command go test -coverprofile=build/coverage/local.out ./...
+bash scripts/agent-validation-env --ephemeral nix develop --command go tool cover -html=build/coverage/local.out
 ```
 
 The `just` coverage recipes (`test-coverage`, `test-internal-coverage`,
@@ -1214,28 +1178,30 @@ still need Docker and the optional services/credentials described above.
 
 1. Installs CRDs from `config/crd/bases/`
 2. Creates a controller-runtime manager with metrics disabled
-3. Registers `ClusterReconciler`
+3. Registers Cluster, VolumeExpansion, Credentials, and Backup reconcilers
 4. Starts the manager in a background goroutine
 
-Each test gets an isolated namespace via `createTestNamespace(t)`. Helpers `newCluster` and `newLedgerDefaults` create minimal valid CRs.
+`BackupRunReconciler` is deliberately not registered in this shared manager:
+its execution path needs real pods. Individual tests exercise selected
+BackupRun transitions directly; real-cluster E2E covers execution.
+
+Each test gets an isolated namespace via `createTestNamespace(t)`. The `newCluster` helper creates a minimal valid Cluster.
 
 ### Test Files
 
 | File | Coverage |
 |------|----------|
 | `reconcile_basic_test.go` | ServiceAccount, Services, StatefulSet creation, image defaults, ports, volumes, env vars, ownerRefs |
-| `reconcile_defaults_test.go` | LedgerDefaults merge, override, not-found degraded, update propagation |
 | `reconcile_validation_test.go` | Even replicas, ingress without hosts, validation recovery |
 | `reconcile_status_test.go` | Phase=Pending, observedGeneration |
 | `reconcile_ingress_test.go` | HTTP/gRPC Ingress (nginx, traefik), cleanup on disable, default paths |
-| `reconcile_pdb_test.go` | PDB creation and cleanup |
 | `reconcile_update_test.go` | Spec hash rolling updates |
 
 ### Writing New Tests
 
 - Use `requireEventually(t, condition, msg)` (10s timeout, 250ms poll) to wait for reconciliation
 - envtest has no kubelet — pods never become Ready, so `ReadyReplicas` stays 0
-- Cluster-scoped resources (LedgerDefaults) need `t.Cleanup` for deletion
+- Register cleanup for any cluster-scoped resources created by a test
 - Assertion helpers (`requireOwnerRef`, `requirePort`, `requireEnvVar`, etc.) are in `reconcile_basic_test.go`
 
 ## Performance Tests
@@ -1251,7 +1217,7 @@ Performance tests use k6 for load testing. See `tests/perf/README.md` for comple
 k6 run tests/perf/scripts/world_to_bank.js
 
 # With environment variables
-LEDGER_URL=http://localhost:9000 \
+HTTP_ADDR=http://localhost:9000 \
 LEDGER_NAME=my-ledger \
 DURATION=60s \
 VUS=20 \
@@ -1266,80 +1232,39 @@ done
 
 ### Running k6 Tests with the Kubernetes Operator
 
-The development environment includes the **k6-operator** which allows running k6 tests as Kubernetes-native workloads. This is particularly useful for:
-
-- Running distributed load tests across multiple pods
-- Integrating load tests into CI/CD pipelines
-- Automated benchmarking in the development cluster
+Use the existing Pulumi benchmark program rather than copying an incomplete
+`TestRun` manifest. The program supplies the archived script's local imports,
+Ledger resources, and benchmark lifecycle configuration. See
+[performance benchmarks](performance-benchmarks.md) for CI profiles,
+submission, cancellation, and the ownership of cleanup after submission.
 
 #### Using the k6 Operator
 
-1. **Deploy the development environment** (includes k6-operator):
-   ```bash
-   cd misc/devenv
-   pulumi up
-   ```
-
-2. **Create a TestRun resource**:
-   ```yaml
-   apiVersion: k6.io/v1alpha1
-   kind: TestRun
-   metadata:
-     name: ledger-benchmark
-     namespace: bench
-   spec:
-     parallelism: 4
-     script:
-       configMap:
-         name: k6-test-script
-         file: world_to_bank.js
-     arguments: -e LEDGER_URL=http://ledger-exp.ledger:9000 -e LEDGER_NAME=benchmark
-   ```
-
-3. **Monitor the test**:
-   ```bash
-   kubectl get testrun -n bench
-   kubectl logs -f -l k6_cr=ledger-benchmark -n bench
-   ```
+For the local benchmark configuration and prerequisites, see
+[`tests/perf/README.md`](../../../tests/perf/README.md). Cluster submissions
+create real workloads and volumes; unit tests of the Pulumi program use mocks
+and do not submit a run.
 
 #### Benchmark Operator Integration
 
-The development environment also includes a **benchmark-operator** that watches for `TestRun` completions and automatically:
-- Generates Grafana dashboard snapshots
-- Creates Markdown reports with test results
-- Stores artifacts for later analysis
-
-See [Deployment - Development Environment](../../ops/deployment.md#development-environment-pulumi) for more details on the available tools.
+The benchmark operator owns the admitted run's execution group, deadline,
+workload and storage cleanup, and retained reports/snapshots. Cancelling the
+submitting GitHub job does not cancel the Benchmark. Follow the UID-guarded
+cancellation procedure in [performance benchmarks](performance-benchmarks.md#setup).
 
 ### Go Benchmarks (for unit tests)
 
 For Go benchmarks integrated in unit tests:
 
 ```bash
-go test -bench=. -benchmem ./...
+bash scripts/agent-validation-env --ephemeral nix develop --command go test -bench=. -benchmem ./...
 ```
 
 ## Load Tests
 
-E2E tests can be used for load testing:
-
-```go
-It("should handle high load", func() {
-    const numTransactions = 1000
-    var wg sync.WaitGroup
-    
-    for i := 0; i < numTransactions; i++ {
-        wg.Add(1)
-        go func() {
-            defer wg.Done()
-            _, err := client.Transactions.CreateTransaction(...)
-            Expect(err).To(Succeed())
-        }()
-    }
-    
-    wg.Wait()
-})
-```
+Use the existing k6 workloads under `tests/perf/scripts/` for throughput and
+latency measurements. E2E tests establish correctness; their fixture and
+assertion overhead does not provide a production throughput baseline.
 
 ## Debugging Tests
 
@@ -1348,33 +1273,27 @@ It("should handle high load", func() {
 Enable debug logs:
 
 ```bash
-DEBUG=true ginkgo run -tags e2e ./tests/e2e -v
+DEBUG=true bash scripts/agent-validation-env --ephemeral nix develop --command ginkgo run -r -tags e2e -v ./tests/e2e
 ```
 
 ### Pause on Error
 
-Use `GinkgoT().Fail()` to pause for inspection:
-
-```go
-if err != nil {
-    GinkgoT().Fail() // Pause here for inspection
-}
-```
+`GinkgoT().Fail()` marks a test as failed; it does not pause execution for
+inspection. Use a debugger breakpoint at the failing operation, or retain
+bounded diagnostic output from the failing fixture.
 
 ### Manual Inspection
 
-To inspect the cluster state during a test:
-
-1. Don't cleanup immediately
-2. Use `time.Sleep` temporarily for inspection
-3. Access HTTP endpoints directly
+Inspect the test's allocated endpoint and capture its logs and state before
+cleanup. Preserve deterministic synchronization and registered cleanup; do not
+add sleeps to make a test wait for manual inspection.
 
 ## Schemathesis API conformance
 
 Run the CI gate against a disposable single-node server without Docker:
 
 ```bash
-nix develop .#ci --command bash -c 'MAX_EXAMPLES=10 SCHEMATHESIS_WORKERS=1 just test-schemathesis'
+bash scripts/agent-validation-env --ephemeral nix develop .#ci --command bash -c 'MAX_EXAMPLES=10 SCHEMATHESIS_WORKERS=1 just test-schemathesis'
 ```
 
 The harness runs its Python regression tests before the endpoint checks. Header
@@ -1423,28 +1342,15 @@ artifacts locally, extract each into a directory named after its artifact and
 run:
 
 ```bash
-nix develop .#ci --command just go-test-flakes build/flake-input 1
+bash scripts/agent-validation-env --ephemeral nix develop .#ci --command just go-test-flakes build/flake-input 1
 ```
 
-### GitHub Actions (Example)
+### GitHub Actions
 
-```yaml
-name: Tests
-
-on: [push, pull_request]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-go@v4
-        with:
-          go-version: '1.27.3'
-      - run: go test ./...
-      - run: go test -tags integration ./...
-      - run: ginkgo run -tags e2e ./tests/e2e
-```
+The actual suite selection, pinned environment setup, and required aggregate
+checks live in [the Default workflow](../../../.github/workflows/main.yml).
+Use its recipes to reproduce a gate; a separate workflow built with host Go
+would not reproduce the repository's Nix environment, tags, or coverage inputs.
 
 ## Next Steps
 

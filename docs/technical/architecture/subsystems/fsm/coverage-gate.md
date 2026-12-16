@@ -24,12 +24,13 @@ Scope (gatedScope)
 ├── NumscriptVersions() / NumscriptContents()
 ├── PreparedQueries()
 ├── LedgerMetadata()
-└── Indexes()
+├── Indexes()
+└── AccountIncarnations()
 ```
 
 Source: `internal/infra/state/scope.go:79-113` (struct), `internal/infra/state/accessor.go:99-107` (`gatedAccessor.Get`).
 
-`gatedAccessor.Get(key)` checks `CheckCoverage(kind, key.Bytes())` first, then delegates to the underlying `rawAccessor` if the key is admitted. On miss, it returns `ErrCoverageMiss{Attribute, CanonicalHex, IDHex, RaftIndex}` (`scope.go:34-54`) — a `domain.Describable` business error, not an FSM invariant break.
+`gatedAccessor.Get(key)` checks `CheckCoverage(kind, key)` first, then delegates to the underlying `rawAccessor` if the key is admitted. On miss, it returns `ErrCoverageMiss{Attribute, CanonicalHex, IDHex, RaftIndex}` (`scope.go:34-54`) — a `domain.Describable` business error, not an FSM invariant break.
 
 `CheckCoverage` (`scope.go:341-353`) does the actual lookup:
 
@@ -42,12 +43,12 @@ A dense `[len(cacheAttrKinds)][]U128` array (`scope.go:430-439`) holds the allow
 
 ## What is gated
 
-The full enumeration of gated kinds (`cacheAttrKinds` in `internal/infra/state/scope.go`) — 12 in total, one per `dal.SubAttr*` code in the resolver registry:
+The full enumeration of gated kinds (`cacheAttrKinds` in `internal/infra/state/scope.go`) — 13 in total, one per `dal.SubAttr*` code in the resolver registry:
 
 ```
 Volume, Metadata, Reference, Ledger, Boundary,
 SinkConfig, NumscriptVersion, Transaction, NumscriptContent,
-PreparedQuery, LedgerMetadata, Index
+PreparedQuery, LedgerMetadata, Index, AccountIncarnation
 ```
 
 If a new attribute kind is added to the `attrCode` resolver registry (`internal/infra/plan/attribute_resolvers.go`), a matching entry must land in `cacheAttrKinds` here, and a new `gatedAccessor` must be wired into `Scope`. The two registries live in **different packages** — declaration in `internal/infra/plan`, enforcement in `internal/infra/state` — so nothing structural stops them drifting; only review does. Keep them in lock-step.
@@ -129,7 +130,7 @@ Some operations naturally want to scan: "delete every metadata row attached to t
 The accepted solutions, in order of preference:
 
 1. **Declare the relevant `plan.Coverage` upfront.** If admission can enumerate the set of keys at propose time, it does, and the apply path becomes a normal gated read.
-2. **Defer to a lifecycle path.** `batch.deleteLedgerData` queues a Pebble `DeleteRange` over the ledger's key range and `MarkLedgerForCleanup` updates `LedgerInfo.DeletedAt`. The FSM itself never iterates the cache for the doomed ledger; read paths consult `DeletedAt` and short-circuit. See `internal/domain/processing/processor_ledger.go:99-113`.
+2. **Defer to a lifecycle path.** `processDeleteLedger` stages `LedgerInfo.DeletedAt` and deletes boundaries through the covered scope. `WriteSet.Absorb` records the cleanup signal; `DeleteLedgerData` queues Pebble range deletions during Merge. The FSM itself never iterates the cache for the doomed ledger; read paths consult `DeletedAt` and short-circuit. See `internal/domain/processing/processor_ledger.go:99-113`.
 3. **Reject the design.** If neither of the above fits, the operation does not belong in the FSM hot path.
 
 There is **no documented exception** — every other path either declares its needs or defers. The temptation to wrap a raw `KeyStore` scan in a "convenience method" on `WriteSet` (and pretend it's gate-equivalent) is exactly what the rule guards against; helpers like that are the violation, not the resolution.

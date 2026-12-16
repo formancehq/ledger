@@ -134,7 +134,8 @@ The effective ceilings live in the Raft-replicated `common.ClusterPolicy`, not
 in node-local flags. FSM apply consults them, so a node-local value would breach
 the deterministic-FSM configuration boundary. The flags shape only the policy a
 **leader proposes**; `reconcileClusterPolicy` (`internal/bootstrap/module.go`)
-turns them into an audited `SetClusterPolicy` order.
+turns them into a native `SetClusterPolicyProposal` operational control,
+without a business audit entry.
 
 Because the reconciler proposes only when the desired revision exceeds the
 applied one, **changing a ceiling requires bumping `--cluster-policy-revision`**,

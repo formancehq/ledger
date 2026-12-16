@@ -31,8 +31,10 @@ provisioning operation; it does not change restrictions on subsequent writes or
 turn mirror ingestion into a source of ledger metadata.
 
 The shared HTTP metadata converter preserves exact integer values, infers
-supported scalar types, rejects fractional numbers, objects and arrays, and
-omits JSON null entries. Omitted, empty and null metadata produce no metadata
+supported scalar types, rejects fractional numbers, arrays and unsupported
+objects, and omits JSON null entries. Recognized explicit protobuf JSON
+metadata value objects preserve their selected oneof type; see
+[explicit metadata values](http-api.md#explicit-metadata-values). Omitted, empty and null metadata produce no metadata
 writes. Explicit protobuf `NullValue` follows the existing typed-value contract.
 Initial schema declarations remain index/query hints: creation stores supported
 values verbatim even when their supplied type differs from the declared type.
@@ -70,9 +72,9 @@ presence in both directions, so a mutable log/projection cannot justify itself.
 An already reported broken audit chain suppresses comparison against its
 incomplete prefix.
 
-Protocol revision 20 adds creation request and log semantics. A revision-19
-server would ignore the field, so communicating gRPC clients and servers must
-be rebuilt with the matching revision.
+Creation metadata was introduced before the first RC at protocol revision 20;
+a revision-19 server ignored the field. For the current revision and client
+upgrade rules, use the [service protocol contract](protocol-compatibility.md).
 
 ## Cost and evidence
 

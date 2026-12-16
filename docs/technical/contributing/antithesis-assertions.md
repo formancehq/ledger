@@ -206,7 +206,7 @@ bash scripts/agent-check
 bash scripts/agent-validation-env --ephemeral nix develop --command \
   go test -race ./internal/infra/state ./internal/domain/processing \
   ./internal/query ./internal/application/ctrl
-just test-antithesis-assertions
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-antithesis-assertions
 AI_REVIEW_BASE_SHA=<exact-base-sha> bash scripts/agent-check-pr
 ```
 

@@ -1,5 +1,8 @@
 # RFC: Numscript Typed Metadata Integration
 
+> Historical design proposal, not the current release contract. For supported
+> behavior, start with the [documentation index](../../README.md).
+
 - **Status:** Draft
 - **Target:** Ledger v3
 - **Audience:** Numscript / Ledger implementers
