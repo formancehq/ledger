@@ -55,7 +55,8 @@ func TestAuditEntryCursorCommitsWholeProjection(t *testing.T) {
 	apply := func(index uint64, orders ...*raftcmdpb.Order) *state.ApplyEntriesResult {
 		t.Helper()
 		proposal := &raftcmdpb.Proposal{
-			Id: index, Orders: orders,
+			Id:             index,
+			Payload:        &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
 			Date:           &commonpb.Timestamp{Data: 1700000000 + index},
 			CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
 			ExecutionPlan:  &raftcmdpb.ExecutionPlan{},
@@ -209,7 +210,7 @@ func newAuditCursorMachine(t *testing.T, b *Builder) *state.Machine {
 	machine, err := state.NewMachine(b.logger, registry, state.NewCacheSnapshotter(b.logger, registry, nil),
 		store, dal.NewSentinelFactory(store, false), meters, keystore.NewKeyStore(), state.NewSharedState(),
 		b.notifications, nil, "audit-cursor", 0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+		func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 	require.NoError(t, err)
 	t.Cleanup(machine.Close)
 	require.NoError(t, state.NewRecovery(machine, store).RecoverState())
