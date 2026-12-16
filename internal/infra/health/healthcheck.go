@@ -63,7 +63,16 @@ var errGateNotReady domain.Classifiable = errWriteGateNotReady{}
 // nil when none is available.
 type peerConnections interface {
 	GetConnection(peerID uint64) *grpc.ClientConn
+	// RestartConnection tears down and re-dials the peer's connection.
+	RestartConnection(peerID uint64) error
 }
+
+// peerRestartAfterFailures is the number of consecutive failed disk usage polls
+// after which the connection to a peer is re-dialed. A gRPC channel can stay
+// unusable without ever reporting a failure state (for example when it keeps
+// an address that no longer belongs to the peer after a restart), and nothing
+// else replaces it when the pool runs without TLS.
+const peerRestartAfterFailures = 3
 
 // HealthChecker periodically samples disk usage and clock skew across cluster
 // nodes and maintains the write-gate state (gateState). It runs on every node
@@ -87,6 +96,10 @@ type HealthChecker struct {
 	leadershipEpoch atomic.Uint64
 	pollFailures    metric.Int64Counter
 	checkNow        chan struct{}
+
+	// peerFailures counts consecutive failed polls per peer. Only the check
+	// goroutine touches it.
+	peerFailures map[uint64]int
 
 	w worker.Worker
 }
@@ -323,6 +336,7 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 			}).Errorf("Failed to get disk usage from peer")
 
 			hc.pollFailures.Add(context.Background(), 1, metric.WithAttributes(attribute.String("peer", strconv.FormatUint(peerID, 10))))
+			hc.restartStuckPeer(peerID)
 
 			reports = append(reports, nodeUsageReport{
 				nodeID:   peerID,
@@ -332,6 +346,8 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 			// must prevent an existing state from being cleared without evidence.
 			samples = append(samples, VolumeSample{})
 		} else {
+			delete(hc.peerFailures, peerID)
+
 			walVolume := resp.GetWalVolume()
 			dataVolume := resp.GetDataVolume()
 			walUsed := walVolume.GetUsedBytes()
@@ -583,6 +599,32 @@ func (hc *HealthChecker) logIfAtBlock(nodeID uint64, walUsed, walTotal uint64, w
 
 // exceedsClockSkew queries a peer's physical clock and returns true if the skew
 // exceeds the configured threshold.
+// restartStuckPeer re-dials the connection to a peer once its polls have failed
+// peerRestartAfterFailures times in a row, then starts counting again.
+func (hc *HealthChecker) restartStuckPeer(peerID uint64) {
+	if hc.peerFailures == nil {
+		hc.peerFailures = make(map[uint64]int)
+	}
+
+	hc.peerFailures[peerID]++
+	if hc.peerFailures[peerID] < peerRestartAfterFailures {
+		return
+	}
+
+	delete(hc.peerFailures, peerID)
+
+	if err := hc.servicePool.RestartConnection(peerID); err != nil {
+		hc.logger.WithFields(map[string]any{
+			"node_id": peerID,
+			"error":   err,
+		}).Errorf("Failed to restart connection to peer")
+
+		return
+	}
+
+	hc.logger.WithFields(map[string]any{"node_id": peerID}).Infof("Restarted connection to peer after repeated failed polls")
+}
+
 func (hc *HealthChecker) exceedsClockSkew(baseCtx context.Context, client clusterpb.ClusterServiceClient, nodeID uint64) bool {
 	callCtx, callCancel := context.WithTimeout(baseCtx, healthCheckCallTimeout)
 	defer callCancel()

@@ -89,3 +89,17 @@ func (mr *MockpeerConnectionsMockRecorder) GetConnection(peerID any) *gomock.Cal
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetConnection", reflect.TypeOf((*MockpeerConnections)(nil).GetConnection), peerID)
 }
+
+// RestartConnection mocks base method.
+func (m *MockpeerConnections) RestartConnection(peerID uint64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RestartConnection", peerID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RestartConnection indicates an expected call of RestartConnection.
+func (mr *MockpeerConnectionsMockRecorder) RestartConnection(peerID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RestartConnection", reflect.TypeOf((*MockpeerConnections)(nil).RestartConnection), peerID)
+}
