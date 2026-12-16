@@ -29,7 +29,7 @@ func TestListBackupHistoryNewestFirstAndBounded(t *testing.T) {
 	destination := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
 	for id := uint64(1); id <= 2; id++ {
 		batch := store.OpenWriteSession()
-		_, _, err := jobs.Start(batch, id*10, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: id, Destination: destination, ExecutorNodeId: 7})
+		_, _, err := jobs.Start(batch, id*10, &raftcmdpb.BackupOrderStart{JobId: id, Destination: destination, ExecutorNodeId: 7})
 		require.NoError(t, err)
 		_, err = jobs.Fail(batch, id*10+1, &raftcmdpb.BackupOrderFail{JobId: id, Message: "upload failed"}, 2)
 		require.NoError(t, err)
@@ -43,19 +43,17 @@ func TestListBackupHistoryNewestFirstAndBounded(t *testing.T) {
 	require.Equal(t, "failed", response.GetEntries()[0].GetStatus())
 	require.Equal(t, "upload failed", response.GetEntries()[0].GetFailureMessage())
 	require.Equal(t, "bucket", response.GetEntries()[0].GetBucketId())
-	require.Equal(t, "full", response.GetEntries()[0].GetKind())
 
 	batch := store.OpenWriteSession()
-	_, _, err = jobs.Start(batch, 30, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 3, Destination: destination, ExecutorNodeId: 7})
+	_, _, err = jobs.Start(batch, 30, &raftcmdpb.BackupOrderStart{JobId: 3, Destination: destination, ExecutorNodeId: 7})
 	require.NoError(t, err)
-	_, err = jobs.Complete(batch, 31, &raftcmdpb.BackupOrderComplete{JobId: 3, SegmentsUploaded: 4}, 3)
+	_, err = jobs.Complete(batch, 31, &raftcmdpb.BackupOrderComplete{JobId: 3, FilesUploaded: 4}, 3)
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())
 	response, err = server.ListBackupHistory(t.Context(), &clusterpb.ListBackupHistoryRequest{Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, response.GetEntries(), 1)
-	require.Equal(t, "full", response.GetEntries()[0].GetKind())
-	require.Equal(t, uint64(4), response.GetEntries()[0].GetSegmentsUploaded())
+	require.Equal(t, uint64(4), response.GetEntries()[0].GetFilesUploaded())
 	batch = store.OpenWriteSession()
 	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{BackupHistoryLimit: 2}))
 	require.NoError(t, batch.Commit())
@@ -71,8 +69,7 @@ func TestListBackupHistoryNewestFirstAndBounded(t *testing.T) {
 func TestBackupJobEntryExposesActiveAndTerminalPhasesWithoutCredentials(t *testing.T) {
 	t.Parallel()
 	job := &raftcmdpb.BackupJob{
-		JobId: 9, Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL,
-		Destination:           &raftcmdpb.BackupDestination{BucketId: "bucket"},
+		JobId: 9, Destination: &raftcmdpb.BackupDestination{BucketId: "bucket"},
 		Status:                raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
 		StartedAtAppliedIndex: 42,
 		Credentials:           &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "secret"}}},
@@ -117,7 +114,7 @@ func TestGetLeaderBackupStatusWaitsForRaft(t *testing.T) {
 
 	response, err = server.getLeaderBackupStatus(ctx, startIndex, func(context.Context) (*node.ReadBarrierInfo, error) {
 		batch := store.OpenWriteSession()
-		_, _, err := jobs.Start(batch, startIndex, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+		_, _, err := jobs.Start(batch, startIndex, &raftcmdpb.BackupOrderStart{
 			JobId: 9, Destination: destination, ExecutorNodeId: 7,
 		})
 		require.NoError(t, err)

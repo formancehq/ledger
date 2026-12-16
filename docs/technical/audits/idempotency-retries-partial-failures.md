@@ -19,6 +19,9 @@ idempotency result. An existing frozen outcome may still be replayed before
 the branch is reached. Evidence must distinguish those cases and show that a
 same-key retry after repair can establish one definitive outcome, while a
 same-key retry of an earlier committed outcome does not execute it again.
+Verify that the retained-key path returns before writing audit items.
+`TestBuildAuditItemsRejectsReplayedLogReference` covers the invariant
+failure if a replay reference reaches that boundary.
 
 ## Historical retries with missing posting amounts
 

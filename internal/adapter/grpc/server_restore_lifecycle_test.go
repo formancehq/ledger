@@ -566,7 +566,7 @@ func restoreCheckpointFixture(t *testing.T) (*backup.Manifest, map[string][]byte
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
 
-	return &backup.Manifest{Checkpoint: &backup.CheckpointManifest{Files: files}}, objects
+	return &backup.Manifest{FormatVersion: backup.CurrentManifestFormatVersion, Checkpoint: &backup.CheckpointManifest{Files: files}}, objects
 }
 
 // TestRestoreDownloadRejectsCorruptedCheckpointObject pins that a checkpoint

@@ -17,11 +17,13 @@ This model is dynamic: nodes discover the cluster at startup, no static peer lis
 The first node in the cluster must start with the `--bootstrap` flag:
 
 ```bash
-ledger run \
+ledger-server run \
   --node-id 1 \
   --cluster-id prod-ledger \
   --bootstrap \
   --bind-addr 127.0.0.1:7777 \
+  --wal-dir ./wal/node-1 \
+  --data-dir ./data/node-1 \
   --grpc-port 8888
 ```
 
@@ -52,18 +54,20 @@ The `--bootstrap` flag must only be used **once**, on the **first node**, on its
 Subsequent nodes join the cluster with `--join`, pointing to any existing cluster member's **RaftServer** address (the inter-node Raft transport port, not the external gRPC service port):
 
 ```bash
-ledger run \
+ledger-server run \
   --node-id 2 \
   --cluster-id prod-ledger \
   --join 127.0.0.1:7777 \
   --bind-addr 127.0.0.1:7778 \
+  --wal-dir ./wal/node-2 \
+  --data-dir ./data/node-2 \
   --http-port 9001 \
   --grpc-port 8890 \
   --grpc-peer-port 8891
 ```
 
-When multiple nodes run on the same host, every listener must use a distinct
-port. The bootstrap node uses the default HTTP, public gRPC, and peer ports
+When multiple nodes run on the same host, each node needs separate WAL and
+data directories, and every listener must use a distinct port. The bootstrap node uses the default HTTP, public gRPC, and peer ports
 (`9000`, `8888`, and `8889`); the joining node therefore uses `9001`, `8890`,
 and `8891`. The public gRPC port and the peer gRPC port must also be distinct
 within each node.
@@ -407,7 +411,13 @@ Where:
 - `threshold`: the `--learner-promotion-threshold` flag value (default: 100)
 - `commitIndex`: the current commit index of the cluster
 
-When eligible, the leader proposes a `ConfChangeV2` with `ConfChangeAddNode`, which promotes the learner to a full voter. This ConfChange goes through normal Raft consensus.
+The leader must also be ready, outside a drain, and able to acquire the
+configuration-change slot. It verifies the learner's membership identity and
+refuses identities with a pending or recorded removal. Promotion attempts for
+the same learner are rate-limited to once every two seconds.
+
+When eligible, the leader proposes a `ConfChangeV2` with `ConfChangeAddNode`,
+which promotes the learner to a full voter through normal Raft consensus.
 
 ### Configuration
 
@@ -441,15 +451,16 @@ fi
 - **Pod management policy**: `Parallel` (all pods start simultaneously)
 - **Pod-0**: bootstraps the cluster
 - **Other pods**: join via pod-0, retrying peer discovery with backoff until pod-0 answers (no deadline)
-- **Auto-promotion**: controlled by `config.raft.learnerPromotionThreshold` in the Ledger CR spec
+- **Auto-promotion**: controlled by `spec.raft.learnerPromotionThreshold` on the `Cluster` resource
 - **Node IDs**: `POD_INDEX + 1` (Pod 0 = Node 1, Pod 1 = Node 2, etc.)
 
 ### Scaling
 
-To add nodes, update the `replicas` field in the Ledger CR:
+To add nodes to an operator-managed cluster, update `spec.replicas` on the `Cluster` resource. The operator requires an odd replica count.
+The Kubernetes API can accept an even count, but the operator reports `ConfigValid=False` and waits for a corrected spec.
 
 ```bash
-kubectl patch ledgers.ledger.formance.com my-ledger --type=merge -p '{"spec":{"replicas":5}}'
+kubectl patch clusters.ledger.formance.com my-cluster --type=merge -p '{"spec":{"replicas":5}}'
 ```
 
 New pods will join the existing cluster as learners and be auto-promoted once caught up.
@@ -597,15 +608,12 @@ off-cluster backup instead. See
 
 **How it works:**
 
-`ForceRemoveNode` first takes the membership lock. If a consensus-based
-membership change holds that lock while waiting for the lost quorum, the force
-path cancels it rather than waiting. A capability-reconciler refresh and a
-pending `remove-node` without `--force` are both examples. A cancelled
-`remove-node` call fails with `Unavailable` and can be retried. A cluster
-policy activation still waiting for its membership barrier is also cancelled
-without proposing anything, and its reconciler retries it later. Once an
-activation has proposed its entry, it is not cancelled, and the force path waits for it to apply or for this node to
-lose leadership.
+A consensus-based membership change waiting for quorum leaves emergency
+admission available. If force removal restores quorum, the original
+membership request can finish when its entry commits and applies. A cluster
+policy activation waiting for its membership barrier is cancelled before
+submitting its activation entry. Once the activation submits, the force path
+waits for its result.
 
 The force path refuses with `FailedPrecondition` while an unapplied membership
 change in the leader's log would add or promote the target, for example a
@@ -908,7 +916,7 @@ activation itself does not consume a revision.
 | Parameter | CLI Flag | Effect of change |
 |-----------|----------|-----------------|
 | Cache rotation threshold | `--cache-rotation-threshold` | Controls how many Raft entries per cache generation. Lower = less memory, more Pebble reads. Higher = more memory, fewer preloads. |
-| Bloom filter dimensions | `--bloom-*-expected-keys`, `--bloom-*-fp-rate` | Rebuilds affected filters from committed state. |
+| Bloom filter dimensions | `--bloom-*-expected-keys`, `--bloom-*-fp-rate` | Rebuilds all enabled filters from committed state. |
 | Audit hash algorithm | `--hash-algorithm` | Selects the hash function for future audit entries. |
 
 ### Immutable Parameters
@@ -1003,25 +1011,25 @@ ledgerctl cluster status
 
 When a config change resets the cache (threshold changed), there is a **race window** between the admission layer (which builds preloads against the old cache state) and the FSM (which resets the cache when applying the config change).
 
-Proposals admitted just before the config change may carry a stale `cache_epoch`. The FSM detects this and rejects the proposal with `Unavailable`, causing the client to **retry automatically** via the gRPC retry policy.
+Proposals admitted just before the config change may carry a stale `cache_epoch`.
+The FSM rejects these with `Unavailable`, so clients must rebuild and retry the
+request. `ledgerctl` configures bounded gRPC retries for `Unavailable`; a custom
+client must configure its own retry handling. The retry can still fail if its
+attempt or deadline budget is exhausted. Use idempotency keys when retrying writes.
 
-**Impact:**
-
-- A small number of in-flight requests may experience a single retry (~1-10 ms additional latency).
-- No data loss or corruption -- the retry rebuilds preloads against the fresh cache state.
-- This only happens once per config change, during the brief window between the config proposal entering the Raft log and the FSM applying it.
-
-**Mitigation:** If zero-downtime is critical, apply the config change during a low-traffic period. The rejection window is typically under 100 ms.
+The number of affected requests and additional latency depend on traffic,
+backoff, and deadlines. Plan capacity for the cold-cache preload work after the
+configuration change.
 
 ### What Happens to the Cache
 
 When the rotation threshold changes, the cache boundaries shift. The FSM:
 
 1. **Resets** the in-memory cache (Gen0 and Gen1 cleared).
-2. **Purges** the persisted cache snapshot zone (0xFF) in Pebble.
+2. **Purges** the persisted cache snapshot zone (`0x02`) in Pebble.
 3. **Increments** the cache epoch (persisted in `PersistedClusterState`).
 
-After the reset, the preloader falls back to Pebble reads (0xF1 zone) for all cache misses. The cache rebuilds naturally as new entries are applied. This causes a temporary increase in Pebble reads until the cache is warm again.
+After the reset, the preloader falls back to Pebble attribute reads (`0x01` zone) for all cache misses. The cache rebuilds naturally as new entries are applied. This causes a temporary increase in Pebble reads until the cache is warm again.
 
 ## Related Documentation
 
@@ -1029,6 +1037,6 @@ After the reset, the preloader falls back to Pebble reads (0xF1 zone) for all ca
 - [Data Flows](../technical/architecture/data-flows.md) - Spool mechanics, entry processing
 - [Spool](../technical/architecture/subsystems/storage/spool.md) - Spool technical implementation
 - [Deployment](./deployment.md) - Helm chart configuration, CLI flags
-- [CLI Reference](./cli.md) - `cluster promote-learner` and other cluster commands
+- [CLI Reference](./cli.md) - cluster administration commands
 - [Memory Management](./memory.md) - Cache rotation threshold memory impact
 - [Availability and Disaster Recovery](./availability-and-recovery.md) - Failure-domain placement and quorum-loss recovery

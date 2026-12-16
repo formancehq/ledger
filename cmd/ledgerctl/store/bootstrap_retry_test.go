@@ -42,7 +42,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 )
@@ -63,7 +62,7 @@ func newBootstrapRetryAdmission(t *testing.T, store *dal.Store) *admission.Admis
 	notifier.EXPECT().NotifyConfigChanged().AnyTimes()
 	machine, err := state.NewMachine(logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store,
 		dal.NewSentinelFactory(store, false), meters, keys, shared, notifier, nil,
-		"", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+		"", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 	require.NoError(t, err)
 	require.NoError(t, state.NewRecovery(machine, store).RecoverState())
 	next := machine.State.LastAppliedIndex + 1
@@ -93,12 +92,7 @@ func newBootstrapRetryAdmission(t *testing.T, store *dal.Store) *admission.Admis
 	}).AnyTimes()
 
 	return admission.NewAdmission(store, logger, proposer, &membership.Coordinator{},
-		builder, meters, gate, keys, shared, attrs, numscript.NewNumscriptCache(0), func(context.Context) error { return nil },
-		func() (commonpb.ClusterPolicyReader, error) {
-			policy, err := query.ReadClusterPolicy(store)
-
-			return policy.AsReader(), err
-		})
+		builder, meters, gate, keys, shared, attrs, numscript.NewNumscriptCache(0), func(context.Context) error { return nil })
 }
 
 func TestBootstrapRejectsCheckpointWithoutSourceConfig(t *testing.T) {
@@ -247,6 +241,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{
 				NodeId: 1, ClusterId: "source-cluster", StorageSchemaVersion: bootstrap.CurrentStorageSchemaVersion,
 			}))
+			require.NoError(t, state.SaveCapabilityState(batch, &commonpb.CapabilityState{}))
 			require.NoError(t, batch.Commit())
 			require.NoError(t, source.Flush())
 			_, err = backup.RunBackup(ctx, logger, source, storage, "retry", "full")
@@ -260,7 +255,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			manifest, err := backup.ReadManifest(ctx, storage, backup.ManifestKey("retry"))
 			require.NoError(t, err)
 			require.NoError(t, backup.ValidateCheckpointOnlyManifest(manifest))
-			require.Equal(t, backup.ManifestFormatVersion, manifest.FormatVersion)
+			require.Equal(t, backup.CurrentManifestFormatVersion, manifest.FormatVersion)
 			requireBootstrapRetryVolumes(t, source, uint64(100+deltaCount))
 
 			var corruptKey string

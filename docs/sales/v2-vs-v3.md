@@ -141,7 +141,7 @@ For API behavior, use the generated API documentation and the relevant [API subs
 
 ---
 
-## 10. HTTP bulk versus gRPC cross-ledger apply
+## 10. Choose the appropriate batch API
 
 The API surfaces do not have identical scope.
 
@@ -155,7 +155,11 @@ The HTTP bulk route is ledger-scoped. The `ledgerName` comes from the request pa
 
 `atomic=true` therefore means **atomic within that HTTP route's ledger**. It does not make an HTTP bulk request cross-ledger.
 
-For cross-ledger atomic batches, use the gRPC `Apply` surface.
+For cross-ledger atomic batches, use gRPC `Apply` or HTTP
+`POST /v3/_/apply`. The HTTP Apply route accepts the ordered request union
+rather than the ledger-scoped bulk action array. See the
+[atomic HTTP Apply contract](../technical/architecture/subsystems/api/http-api.md#atomic-http-apply)
+for its body, signing, authorization, and response rules.
 
 See [HTTP API](../technical/architecture/subsystems/api/http-api.md), [gRPC API](../technical/architecture/subsystems/api/grpc-api.md), and [Global Log Architecture](../technical/architecture/subsystems/consensus/global-log.md).
 
@@ -194,7 +198,7 @@ Moving from v2 to v3 is not only a database substitution. Review at least:
 5. backup and restore procedures;
 6. monitoring and alerting;
 7. consistency expectations for reads;
-8. whether callers require cross-ledger atomic operations and therefore need the gRPC API.
+8. whether callers need ledger-scoped bulk or cross-ledger Apply, available through gRPC and HTTP.
 
 The authoritative operational and technical details live under [`docs/technical/`](../technical/) and [`docs/ops/`](../ops/).
 

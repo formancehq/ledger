@@ -11,13 +11,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 )
 
-// ErrConfChangePreempted is the cancellation cause of an operation whose
-// membership lock was reclaimed by an emergency force path before it submitted
-// its change: a consensus-based membership change, or a capability activation
-// or drain marker still waiting on its preconditions. An entry it already
-// proposed, such as a ConfChange or a membership barrier, may still commit
-// later if quorum returns; callers treat it like any other cancelled wait and
-// may retry.
+// ErrConfChangePreempted identifies a capability activation or drain preflight
+// interrupted by emergency removal. An earlier membership barrier may still
+// commit when quorum returns.
 var ErrConfChangePreempted = errors.New("membership change preempted by force removal")
 
 // preemptPollInterval bounds how long a preempting caller waits between
@@ -27,10 +23,9 @@ const preemptPollInterval = 10 * time.Millisecond
 // Coordinator serializes Raft membership changes with cluster policy updates.
 // Its lock is held until a proposed policy has applied.
 //
-// Consensus-based membership changes hold the lock until their ConfChange
-// commits, which never happens without a quorum. They acquire it through
-// LockPreemptible so the emergency force path, which must work without a
-// quorum, can cancel them with LockPreempting instead of queueing behind them.
+// The ordinary reservation spans a consensus-based membership change.
+// The emergency force path takes only Mutex, which ordinary changes take
+// briefly on the Raft loop when deciding whether to submit a proposal.
 //
 // Cluster policy and drain holders first wait for prior membership changes to
 // apply, and drain also queries every member. Those waits can last as long as
@@ -42,6 +37,9 @@ const preemptPollInterval = 10 * time.Millisecond
 type Coordinator struct {
 	sync.Mutex
 
+	ordinaryOnce sync.Once
+	ordinary     chan struct{}
+
 	waitForPriorMembership func(context.Context) error
 	stop                   <-chan struct{}
 	terminal               <-chan struct{}
@@ -52,24 +50,76 @@ type Coordinator struct {
 	preempt  context.CancelCauseFunc
 }
 
-// LockPreemptible acquires the lock for a consensus-based membership change.
-// The returned context is cancelled with ErrConfChangePreempted when
-// LockPreempting needs the lock. The caller must run its change under the
-// returned context and call unlock exactly once.
-func (c *Coordinator) LockPreemptible(ctx context.Context) (context.Context, func()) {
-	c.Lock()
-	holderCtx, cancel := context.WithCancelCause(ctx)
-	c.holderMu.Lock()
-	c.preempt = cancel
-	c.holderMu.Unlock()
-
-	return holderCtx, func() {
-		c.holderMu.Lock()
-		c.preempt = nil
-		c.holderMu.Unlock()
-		cancel(nil)
-		c.Unlock()
+// TryReserveOrdinary reserves the next ordinary membership operation.
+func (c *Coordinator) TryReserveOrdinary() bool {
+	c.ordinaryOnce.Do(c.initOrdinary)
+	select {
+	case c.ordinary <- struct{}{}:
+		return true
+	default:
+		return false
 	}
+}
+
+func (c *Coordinator) ReserveOrdinary(ctx context.Context) error {
+	c.ordinaryOnce.Do(c.initOrdinary)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case c.ordinary <- struct{}{}:
+	}
+	if err := ctx.Err(); err != nil {
+		c.ReleaseOrdinary()
+
+		return err
+	}
+
+	return nil
+}
+
+func (c *Coordinator) ReleaseOrdinary() {
+	<-c.ordinary
+}
+
+func (c *Coordinator) initOrdinary() {
+	c.ordinary = make(chan struct{}, 1)
+}
+
+// TryLockOrdinary acquires both fences without blocking the Raft loop or
+// maintenance while a membership operation or emergency removal is in flight.
+func (c *Coordinator) TryLockOrdinary() bool {
+	if !c.TryReserveOrdinary() {
+		return false
+	}
+	if !c.TryLock() {
+		c.ReleaseOrdinary()
+
+		return false
+	}
+
+	return true
+}
+
+func (c *Coordinator) UnlockOrdinary() {
+	c.Unlock()
+	c.ReleaseOrdinary()
+}
+
+func lockContext(ctx context.Context, mu *sync.Mutex) error {
+	for !mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(preemptPollInterval):
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		mu.Unlock()
+
+		return err
+	}
+
+	return nil
 }
 
 // SubmitLock is the membership lock of an operation that waits on
@@ -119,7 +169,7 @@ func (l *SubmitLock) Release() {
 	}
 	l.released = true
 	l.c.clearPreempt()
-	l.c.Unlock()
+	l.c.UnlockOrdinary()
 }
 
 // Close releases the lock if Release has not, then cancels Context().
@@ -129,12 +179,13 @@ func (l *SubmitLock) Close() {
 }
 
 func (c *Coordinator) lockUntilSubmit(ctx context.Context) (context.Context, func() error, context.CancelCauseFunc, error) {
-	for !c.TryLock() {
-		select {
-		case <-ctx.Done():
-			return nil, nil, nil, ctx.Err()
-		case <-time.After(preemptPollInterval):
-		}
+	if err := c.ReserveOrdinary(ctx); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := lockContext(ctx, &c.Mutex); err != nil {
+		c.ReleaseOrdinary()
+
+		return nil, nil, nil, err
 	}
 	holderCtx, cancel := context.WithCancelCause(ctx)
 	c.holderMu.Lock()
@@ -224,7 +275,7 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 	fail := func(err error) (func(*futures.Future[state.ApplyResult]), error) {
 		c.clearPreempt()
 		cancel(nil)
-		c.Unlock()
+		c.UnlockOrdinary()
 
 		return nil, err
 	}
@@ -245,12 +296,12 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 
 func (c *Coordinator) releaseAfter(future *futures.Future[state.ApplyResult]) {
 	if future == nil {
-		c.Unlock()
+		c.UnlockOrdinary()
 
 		return
 	}
 	go func() {
-		defer c.Unlock()
+		defer c.UnlockOrdinary()
 		waitCtx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go func() {

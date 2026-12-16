@@ -82,6 +82,8 @@ func TestDeleteLedgerSentinelMultipleDeletions(t *testing.T) {
 		createLedgerOrder("first"), createLedgerOrder("second"), createLedgerOrder("live"))))
 	require.NoError(t, err)
 
+	// The fifth entry is assembled before the second entry applies.
+	liveAgain := makeProposal(5, createTransactionOrder("live", true, newPosting("world", "treasury", "EUR", 50)))
 	pb, err := fsm.PrepareEntries(ctx, store,
 		makeEntry(t, 2, makeProposal(2,
 			createTransactionOrder("first", true, newPosting("world", "treasury", "EUR", 100)),
@@ -89,8 +91,7 @@ func TestDeleteLedgerSentinelMultipleDeletions(t *testing.T) {
 			createTransactionOrder("live", true, newPosting("world", "treasury", "EUR", 200)))),
 		makeEntry(t, 3, makeProposal(3, deleteLedgerOrder("first"))),
 		makeEntry(t, 4, makeProposal(4, deleteLedgerOrder("second"))),
-		makeEntry(t, 5, makeProposal(5,
-			createTransactionOrder("live", true, newPosting("world", "treasury", "EUR", 50)))))
+		makeEntry(t, 5, liveAgain))
 	require.NoError(t, err)
 	for _, result := range pb.Result.Results {
 		require.NoError(t, result.Error)

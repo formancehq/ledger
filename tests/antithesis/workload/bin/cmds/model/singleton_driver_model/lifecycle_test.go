@@ -37,9 +37,10 @@ type scriptedApplyClient struct {
 	responses []*servicepb.ApplyResponse
 	errors    []error
 	calls     int
+	requests  []*servicepb.ApplyRequest
 }
 
-func (c *scriptedApplyClient) Apply(context.Context, *servicepb.ApplyRequest, ...grpc.CallOption) (*servicepb.ApplyResponse, error) {
+func (c *scriptedApplyClient) Apply(_ context.Context, request *servicepb.ApplyRequest, _ ...grpc.CallOption) (*servicepb.ApplyResponse, error) {
 	if c.calls >= len(c.errors) {
 		// Silently answering an unscripted call would let a stray Apply pass as
 		// a success in every test sharing this client.
@@ -52,6 +53,7 @@ func (c *scriptedApplyClient) Apply(context.Context, *servicepb.ApplyRequest, ..
 	}
 	err := c.errors[c.calls]
 	c.calls++
+	c.requests = append(c.requests, request)
 
 	return response, err
 }

@@ -43,8 +43,6 @@ type AppliedProposal struct {
 	// path. Acts both as the Pebble key and as a pointer for cross-references.
 	Sequence uint64 `protobuf:"fixed64,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	// Inclusive [min, max] range of log sequences produced by this proposal.
-	// When every order was an idempotency replay (no new log produced), both
-	// values are zero.
 	MinLogSequence uint64 `protobuf:"fixed64,2,opt,name=min_log_sequence,json=minLogSequence,proto3" json:"min_log_sequence,omitempty"`
 	MaxLogSequence uint64 `protobuf:"fixed64,3,opt,name=max_log_sequence,json=maxLogSequence,proto3" json:"max_log_sequence,omitempty"`
 	// Volumes (account+asset) whose values were transient (never persisted)

@@ -60,10 +60,12 @@ This reads `.proto` files, generates Go code using `protoc-gen-go`, `protoc-gen-
 
 ### Prerequisites
 
+Use the pinned development environment from [Getting started](getting-started.md).
+`flake.nix` provides `protoc` and its Go plugins; do not install `@latest`
+generators, which can produce output different from CI.
+
 ```bash
-go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
-go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
-go install github.com/planetscale/vtprotobuf/cmd/protoc-gen-go-vtproto@v0.6.1-0.20240319094008-0393e58bdf10
+bash scripts/agent-validation-env --ephemeral nix develop --command just generate-proto
 ```
 
 ## Modifying Protocol Definitions
@@ -172,7 +174,7 @@ message. Do not add names to the baseline to silence findings. Types introduced
 after this baseline remain subject to these conventions; a later compatible
 removal requiring gaps or reservations needs an explicit, reviewed baseline
 update with release evidence before lint can accept it. Never renumber a
-published type to satisfy lint.
+published type to satisfy lint outside the RC.7 exception.
 
 The service wire freeze remains enforced independently by
 `just check-protocol-version`; lint does not prove persisted-format or rolling
@@ -199,17 +201,11 @@ The `pool` feature is also enabled (generation command uses `features=marshal+un
 - Server-side gRPC codec registered in `internal/adapter/grpc/server.go` via `init()`
 - Client (`cmd/ledgerctl/`) uses standard protobuf (no codec import needed)
 
-**Hot-path usage** (direct VT method calls):
-
-| File | Usage |
-|------|-------|
-| `internal/application/admission/admission.go` | Proposal marshal (`vtmarshal.MarshalCopy`) |
-| `internal/infra/state/machine.go` | Proposal unmarshal, snapshot marshal/unmarshal |
-| `internal/infra/attributes/attributes.go` | Attribute value marshal/unmarshal |
-| `internal/storage/dal/batch.go` | Batch size estimation (`SizeVT`) |
-| `internal/storage/dal/store.go` | Value unmarshal (`UnmarshalVT`) |
-| `internal/domain/processing/processor.go` | Order hash (`CloneVT`) |
-| `internal/infra/state/write_set_counters.go`, `internal/infra/state/registry_derived.go` | Clone functions (`CloneVT` references) |
+For representative direct VT usage, see `internal/infra/attributes/attributes.go`
+(attribute serialization), `internal/storage/dal/batch.go` (size calculation and
+buffer marshalling), and `internal/storage/dal/store.go` (value unmarshalling).
+Search for `MarshalVT`, `MarshalToSizedBufferVT`, `UnmarshalVT`, and `CloneVT`
+when tracing another path; wrappers may own serialization outside the caller.
 
 ## Uint256 Wire Format
 
@@ -272,7 +268,7 @@ Mirror mode introduces several protobuf types across multiple files:
 
 ### Technical Update Fields (Non-Order Pattern)
 
-Not all FSM operations are modeled as orders. Internal operations that do not produce user-visible log entries are wrapped in `TechnicalUpdate` entries under `Proposal.batch.technical_updates` on the Raft wire. The FSM also reads the historical `Proposal.technical_updates` field for replay. The new wire format requires a full-stop upgrade; see [proposal payloads](../architecture/subsystems/consensus/proposal-payloads.md). Each update has its own coverage bitset and one payload selected by the `TechnicalUpdate.kind` oneof. This avoids polluting the `Order`/`LedgerApplyOrder` oneofs while preserving the same preload-coverage isolation.
+Not all FSM operations are modeled as orders. Internal operations that do not produce user-visible log entries are wrapped in `TechnicalUpdate` entries under `Proposal.payload.batch.technical_updates` on the Raft wire. RC.7 starts on fresh WAL and data volumes, and replay reads only current-format proposals. Each update has its own coverage bitset and one payload selected by the `TechnicalUpdate.kind` oneof. This avoids polluting the `Order`/`LedgerApplyOrder` oneofs while preserving the same preload-coverage isolation. See [proposal payloads](../architecture/subsystems/consensus/proposal-payloads.md).
 
 Examples of this pattern:
 - `MirrorSyncUpdate`

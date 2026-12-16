@@ -84,7 +84,8 @@ func mirrorIngestProposal(id uint64, ingest *raftcmdpb.Order) *raftcmdpb.Proposa
 		for _, account := range []string{posting.GetSource(), posting.GetDestination()} {
 			if _, ok := incarnations[account]; !ok {
 				incarnations[account] = struct{}{}
-				proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, declareTestIncarnationPlan(ledger, account))
+				accountID, _ := attributes.MakeKey(domain.AccountKey{LedgerName: ledger, Account: account}.Bytes())
+				proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, declareTestPlan(accountID, dal.SubAttrAccountIncarnation))
 			}
 			key := domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Asset: posting.GetAsset()}
 			if _, ok := seen[key]; ok {

@@ -11,7 +11,7 @@ parameter has two interchangeable serializations:
 Both serializations compile to the same `*commonpb.QueryFilter` and pass the
 per-target validity gate `domain.ValidateFilterForTarget`. Over HTTP a caller
 may send either form; the parser sniffs the first non-whitespace byte to decide
-how to decode (`filterexpr.DecodeDualFormat`, `internal/pkg/filterexpr/decode.go:57`).
+how to decode (`filterexpr.DecodeDualFormat`, `internal/pkg/filterexpr/decode.go`).
 gRPC consumes the structured proto only — the client pre-parses the textual form
 into a `*commonpb.QueryFilter` before the call.
 
@@ -41,7 +41,7 @@ account, transaction, or log is now on the canonical surface.
 |----------|---|---|---|---|---|
 | `GET /v3/{ledger}/accounts` | filter (ACCOUNTS) | — | `after`(addr), `pageSize`, `reverse` | — | canonical |
 | `GET /v3/{ledger}/transactions` | filter (TRANSACTIONS) | `startDate`,`endDate` | `after`(txID), `pageSize`, `reverse` | — | canonical |
-| `GET /v3/{ledger}/logs` | filter (LOGS) | `startDate`,`endDate` | `after`(logID), `pageSize` | — | canonical |
+| `GET /v3/{ledger}/logs` | filter (LOGS) | `startDate`,`endDate` | `after`(logID), `pageSize`, `reverse` | — | canonical |
 | `GET /v3/_/audit-entries` | filter (AUDIT) | — | `after`(seq), `pageSize`, `reverse` | — | canonical |
 | `GET /v3/{ledger}/volumes` | filter (ACCOUNTS) | — | — | `useMaxPrecision`, `collapseColors`, `groupByPrefixes` | canonical |
 | `GET /v3/{ledger}/accounts/{addr}` | — | — | — | `collapseColors` | option-only |
@@ -49,7 +49,7 @@ account, transaction, or log is now on the canonical surface.
 | `GET /v3/_/indexes` | — | — | — | `scope` | option-only |
 | `.../indexes/{id}/inspect` | — | — | `cursor`, `pageSize` | `mode` | option-only |
 | `analyze-accounts` / `analyze-transactions` | — | — | — | `variableThreshold` | option-only |
-| prepared-query `execute` | — (stored; see note) | — | `cursor`, `pageSize` | `parameters`, `mode` | body-driven |
+| prepared-query `execute` | — (stored; see note) | — | `cursor`, `pageSize`, `reverse` | `parameters`, `mode` | body-driven |
 
 The four roles:
 
@@ -58,16 +58,17 @@ The four roles:
 - **typed coercion** — an RFC3339 date shorthand (`startDate`/`endDate`) coerced
   into a builtin timestamp/date range.
 - **pagination** — opaque/typed cursor controls (`after`/`cursor`/`reverse`/`pageSize`),
-  default page 100, capped at 1000.
+  default entity-list page 100, capped at 1000. Index inspection has its
+  own cap of 10000; see [index statistics](../indexer/indexes.md#statistics-computed-on-demand).
 - **endpoint/output option** — shapes output or scope, not selection.
 
 > **The prepared-query `filter` is not a request parameter.** A prepared query's
 > `filter` is defined once on the create/update path
 > (`CreatePreparedQueryRequest.query` / `UpdatePreparedQueryRequest.filter`,
 > `misc/proto/bucket.proto`) and stored server-side. The `execute` body
-> (`internal/adapter/http/handlers_execute_prepared_query.go:32`) carries **no**
+> (`internal/adapter/http/handlers_execute_prepared_query.go`) carries **no**
 > `filter` — only `parameters` (bind values for the stored definition),
-> pagination (`cursor`, `pageSize`) and `mode`. A `filter` sent at execute time
+> pagination (`cursor`, `pageSize`, `reverse`) and `mode`. A `filter` sent at execute time
 > is silently ignored.
 
 ## 3. Textual vs structured expressiveness
@@ -158,7 +159,7 @@ GET /v3/{ledger}/transactions?filter=%7B%22%24match%22%3A%7B%22reference%22%3A%2
 ## 5. Combination semantics
 
 Multiple filter inputs combine with a **pure AND** (`combineFilters`,
-`internal/adapter/http/list_filter.go:56`). There is no conflict detection and no
+`internal/adapter/http/list_filter.go`). There is no conflict detection and no
 cross-condition normalization. `startDate`/`endDate` AND-combine with the `filter`
 parameter. `$or`/`$not` exist only *inside* a single filter expression — they do
 not compose across separate query parameters.

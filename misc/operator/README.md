@@ -2,20 +2,24 @@
 
 Kubernetes operator for deploying and managing high-availability [Formance Ledger](https://github.com/formancehq/ledger) instances using Raft consensus.
 
-The embedded operator requires a complete StatefulSet stop when an image
-upgrade crosses one of its listed release boundaries (`mandatoryStopVersions`).
-RC.7 requires a fresh cluster for account incarnations, signing, and backup. The
-controller rejects an image update from an earlier RC to schema 4 before
-changing resources. See the [schema-4 boundary](../../docs/ops/upgrades.md#signing-schema-4-boundary-next-rc).
-The [server upgrade guide](../../docs/ops/upgrades.md#release-requirement-from-v300-rc1)
-lists each boundary and why it needs a stop. At such a boundary the operator
-uses the drain barrier to stop writes and wait for durable replication,
+The embedded operator requires a complete StatefulSet stop for the
+data-preserving release boundaries listed in `mandatoryStopVersions` before
+RC.7. It uses the drain barrier to stop writes and wait for durable replication,
 retains the existing PVCs, waits for the old StatefulSet and Pods to disappear,
 then recreates the StatefulSet with the requested image. See the
+[server upgrade guide](../../docs/ops/upgrades.md#release-requirement-from-v300-rc1)
+for the boundaries and the
 [stopped restart procedure](../../docs/ops/upgrades.md#operator-required-stopped-restart)
 for preflight, recovery and rollback limits. Other adjacent data-preserving RC
-upgrades roll. The same guide names the transitions that also need a maintenance
-barrier.
+upgrades roll.
+
+RC.6 to RC.7 uses a separate
+[fresh-storage cutover](../../docs/ops/upgrades.md#one-time-compatibility-break-in-rc7).
+Stop every RC.6 voter, then start a new RC.7 cluster with empty WAL and data
+volumes. An ordinary image change or stopped restart retains RC.6 PVCs and
+cannot perform this cutover. Keep the RC.6 binary and volumes if its data must
+remain accessible; RC.6 cannot run on volumes written by RC.7. Before release,
+verify that the operator blocks attempts to start RC.7 on retained RC.6 claims.
 
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
@@ -23,10 +27,9 @@ and existing server flags. Activation is automatic after all members advertise
 support; there is no activation setting in the Cluster CRD. Binary rollback
 closes when a volume's schema migration commits, not when a capability activates.
 
-RC.6 to RC.7 also crosses a mandatory stop boundary for checkpoint-based
-Numscript input validation: no RC.6 voter may coexist with an RC.7 voter.
-The RC.7 procedure starts the new cluster on fresh data and WAL volumes.
-Retain the RC.6 volumes for rollback.
+RC.7 introduces checkpoint-based Numscript input validation in its new storage
+epoch. Its schema-4 signing format also requires the fresh-storage
+cutover. RC.7 does not replay RC.6 orders or reuse their WAL and data volumes.
 
 ## Overview
 

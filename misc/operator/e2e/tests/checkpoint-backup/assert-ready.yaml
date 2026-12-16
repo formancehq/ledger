@@ -1,0 +1,14 @@
+apiVersion: ledger.formance.com/v1alpha1
+kind: Backup
+metadata:
+  name: checkpoint-bk
+status:
+  phase: Ready
+  lastBackup:
+    (time != null): true
+    (totalFiles >= `0`): true
+  conditions:
+    - type: ConfigValid
+      status: "True"
+    - type: BackupHealthy
+      status: "True"

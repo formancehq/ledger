@@ -38,7 +38,60 @@ func withQueryCheckpointLimit(n uint64) testservice.InstrumentationFunc {
 	}
 }
 
+func withDisabledAuditIndex(_ context.Context, cfg *testservice.RunConfiguration) error {
+	cfg.AppendArgs("--disable-audit-index")
+
+	return nil
+}
+
 var _ = Describe("Query Checkpoints", func() {
+	It("commits a scheduled query checkpoint while audit indexing is disabled", func() {
+		ctx, node := testutil.SetupSingleNode(testservice.InstrumentationFunc(withDisabledAuditIndex))
+		_, err := node.Client.Apply(ctx, servicepb.UnsignedApplyRequest("", setQueryCheckpointScheduleAction("@every 1s")))
+		Expect(err).To(Succeed())
+
+		Eventually(func(g Gomega) {
+			checkpoints, err := node.ClusterClient.ListQueryCheckpoints(ctx, &clusterpb.ListQueryCheckpointsRequest{})
+			g.Expect(err).To(Succeed())
+			g.Expect(checkpoints.GetCheckpoints()).NotTo(BeEmpty())
+		}).WithTimeout(5 * time.Second).Should(Succeed())
+	})
+
+	It("commits an atomic batch with a query checkpoint while audit indexing is disabled", func() {
+		ctx, node := testutil.SetupSingleNode(testservice.InstrumentationFunc(withDisabledAuditIndex))
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		const ledger = "checkpoint-without-audit-index"
+		req := servicepb.UnsignedApplyRequest("checkpoint-without-audit-index",
+			actions.CreateLedgerAction(ledger, nil), actions.CreateQueryCheckpointAction())
+
+		_, err := node.Client.Apply(ctx, req)
+		st := status.Convert(err)
+		Expect(st.Code()).To(Equal(codes.FailedPrecondition))
+		Expect(st.Details()).To(ContainElement(HaveField("Reason", "CHECKPOINT_COMMITTED_NOT_READY")))
+		Expect(st.Details()).To(ContainElement(HaveField("Metadata", HaveKeyWithValue("checkpointId", "1"))))
+
+		// A repeated key recovers both logs from the original commit. A fresh
+		// execution would hit ledger-already-exists before the checkpoint.
+		replayed, err := node.Client.Apply(ctx, req)
+		Expect(err).To(Succeed())
+		Expect(replayed.GetLogs()).To(HaveLen(2))
+		Expect(replayed.GetLogs()[0].GetPayload().GetCreateLedger()).NotTo(BeNil())
+		id, _, ok := actions.GetCreatedQueryCheckpoint(replayed)
+		Expect(ok).To(BeTrue())
+		Expect(id).To(Equal(uint64(1)))
+
+		checkpoints, err := node.ClusterClient.ListQueryCheckpoints(ctx, &clusterpb.ListQueryCheckpointsRequest{})
+		Expect(err).To(Succeed())
+		Expect(checkpoints.GetCheckpoints()).To(HaveLen(1))
+
+		_, err = node.Client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: ledger, Read: &commonpb.ReadOptions{CheckpointId: id}})
+		Expect(status.Code(err)).To(Equal(codes.Unavailable))
+		Expect(status.Convert(err).Details()).To(ContainElement(HaveField("Reason", domain.ErrReasonCheckpointNotReady)))
+
+		_, err = node.Client.GetLedger(ctx, &servicepb.GetLedgerRequest{Ledger: ledger})
+		Expect(err).To(Succeed())
+	})
 
 	Context("Create, query, and delete checkpoints", Ordered, func() {
 		var (

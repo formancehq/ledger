@@ -371,6 +371,7 @@ const (
 	ErrReasonTransactionStateInconsistent  = "TRANSACTION_STATE_INCONSISTENT"
 	ErrReasonCheckpointIDRequired          = "CHECKPOINT_ID_REQUIRED"
 	ErrReasonCheckpointNotReady            = "CHECKPOINT_NOT_READY"
+	ErrReasonCheckpointCommittedNotReady   = "CHECKPOINT_COMMITTED_NOT_READY"
 	ErrReasonNumscriptRuntime              = "NUMSCRIPT_RUNTIME"
 	ErrReasonVolumeNotMaterialized         = "VOLUME_NOT_MATERIALIZED"
 	ErrReasonStaleInputsResolution         = "STALE_INPUTS_RESOLUTION"
@@ -1115,23 +1116,12 @@ func (e *ErrIndexBuilding) Error() string { return "index is still building: " +
 func (*ErrIndexBuilding) Kind() ErrorKind { return KindUnavailable }
 func (*ErrIndexBuilding) Reason() string  { return ErrReasonIndexBuilding }
 
-// ErrCheckpointNotReady — a read targets a query checkpoint of which either
-// half has not been materialized on this replica yet. A checkpoint has two
-// physical directories — the main store, written by the applier, and the read
-// index, written by the index builder — each vouched for by its own readiness
-// marker and each able to lag the other. CreateQueryCheckpoint returns the
-// checkpoint ID once both are marked on the creator node; on any other replica
-// either half may still be catching up to the checkpoint's log sequence. All of
-// it is transient: the caller should retry until both directories are marked
-// ready. A replica that crashes mid-materialization finishes the half it was
-// building on restart (the applier rebuilds the main store from the live store,
-// still at the checkpoint's applied index; the index builder re-crosses the
-// checkpoint log, which its cursor had not yet passed). Only a replica that
-// never applied the checkpoint's creation, or whose audit projection is
-// disabled or failed, keeps answering this until the checkpoint is deleted and
-// recreated. Mirrors
-// ErrIndexBuilding — maps to KindUnavailable so gRPC clients retry deterministically
-// instead of receiving an opaque, non-retryable Unknown.
+// ErrCheckpointNotReady reports that a registered query checkpoint has a
+// missing local marker. Readers require both the main and read index markers
+// before opening the frozen pair. A replica can retry interrupted work while
+// it retains the exact capture boundary. If the replica missed that boundary
+// or the builder passed it without certification, the checkpoint can remain
+// unavailable there until it is deleted and recreated.
 type ErrCheckpointNotReady struct {
 	CheckpointID uint64
 }

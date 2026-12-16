@@ -508,8 +508,9 @@ func TestWorkerPublishesTerminalFailureWhenHistoryReplayIsIncomplete(t *testing.
 	require.ErrorIs(t, b.readStore.WaitForRaftProgress(context.Background(), 1), readstore.ErrReadProjectionFailed)
 	require.ErrorIs(t, b.readStore.WaitForCheckpoint(
 		context.Background(),
-		filepath.Join(t.TempDir(), "pending"),
-		nil,
+		filepath.Join(t.TempDir(), "pending-main"),
+		filepath.Join(t.TempDir(), "pending-read"),
+		0, nil,
 	), readstore.ErrReadProjectionFailed)
 }
 
@@ -537,8 +538,9 @@ func TestWorkerPublishesTerminalFailureForReplayTimeHistoryError(t *testing.T) {
 	require.ErrorIs(t, b.readStore.WaitForRaftProgress(context.Background(), 1), readstore.ErrReadProjectionFailed)
 	require.ErrorIs(t, b.readStore.WaitForCheckpoint(
 		context.Background(),
-		filepath.Join(t.TempDir(), "pending"),
-		nil,
+		filepath.Join(t.TempDir(), "pending-main"),
+		filepath.Join(t.TempDir(), "pending-read"),
+		0, nil,
 	), readstore.ErrReadProjectionFailed)
 }
 
@@ -560,8 +562,9 @@ func TestWorkerPublishesTerminalFailureForBootHistoryInvariant(t *testing.T) {
 	require.ErrorIs(t, b.readStore.WaitForRaftProgress(context.Background(), 1), readstore.ErrReadProjectionFailed)
 	require.ErrorIs(t, b.readStore.WaitForCheckpoint(
 		context.Background(),
-		filepath.Join(t.TempDir(), "pending"),
-		nil,
+		filepath.Join(t.TempDir(), "pending-main"),
+		filepath.Join(t.TempDir(), "pending-read"),
+		0, nil,
 	), readstore.ErrReadProjectionFailed)
 }
 

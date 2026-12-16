@@ -19,9 +19,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
-	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/spool"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
@@ -100,7 +98,7 @@ func reopenJoinApplier(t *testing.T, previous *testApplierSetup, threshold uint6
 		logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store,
 		dal.NewSentinelFactory(store, false), meterProvider, nil, state.NewSharedState(),
 		newNoopNotifier(t), nil, "test-cluster", 0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler,
+		func(*raftpb.Entry, *dal.WriteSession) error { return nil },
 	)
 	require.NoError(t, err)
 	recovery := state.NewRecovery(fsm, store)
@@ -176,11 +174,7 @@ func TestFreshJoinRestartAfterPreConfigCheckpointKeepsGate(t *testing.T) {
 	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(2))},
 		[]*raftpb.Entry{{Index: new(uint64(1)), Term: new(uint64(1))}, {Index: new(uint64(2)), Term: new(uint64(1))}}))
 	require.NoError(t, setup.wal.CreateSnapshot(2, confState, nil))
-	config := commands.NewCommand()
-	config.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-	config.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
-		ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 1000},
-	}}}
+	config := rotationPolicyProposal(2, 1000)
 	configData, err := config.MarshalVT()
 	require.NoError(t, err)
 	business, _ := makeCreateLedgerEntry(t, 4, "after-restart-checkpoint")
@@ -249,11 +243,7 @@ func TestNewNodeFreshLearnerRequiresCheckpointBeforeRetainedLogReplay(t *testing
 		Voters: []uint64{2}, Learners: []uint64{1},
 	}))
 
-	proposal := commands.NewCommand()
-	proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-	proposal.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
-		ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 1000},
-	}}}
+	proposal := rotationPolicyProposal(2, 1000)
 	data, err := proposal.MarshalVT()
 	require.NoError(t, err)
 	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(1))}, []*raftpb.Entry{{

@@ -87,6 +87,42 @@ func TestAccountAssetMembershipFollowsHeldCells(t *testing.T) {
 	}
 }
 
+func TestPurgedAccountMembershipSeesUncommittedCells(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	cfg := acctAssetConfig()
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(10)
+	require.NoError(t, b.writeAccountByAssetDedup(b.kb, "test", "accounts:a", "", "USD", 2, readstore.IndexEventAdd, true))
+	require.NoError(t, b.writeAccountByAssetDedup(b.kb, "test", "accounts:a", "RED", "USD", 2, readstore.IndexEventAdd, true))
+	require.NoError(t, b.writeAccountByAssetDedup(b.kb, "test", "accounts:b", "", "USD", 2, readstore.IndexEventAdd, true))
+	b.wb.SetEventSequence(20)
+	require.NoError(t, b.indexPurgedAccountMembership(cfg, "test", "accounts:a"))
+	require.NoError(t, b.wb.Flush())
+	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), "test", "USD", 2)
+	require.Equal(t, []string{"accounts:a", "accounts:b"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 19))
+	require.Equal(t, []string{"accounts:b"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 20))
+}
+
+func TestPurgedAccountMembershipSameLogPosting(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	cfg := acctAssetConfig()
+	log := makeCreatedTxLog(20, "test", 1, []*commonpb.Posting{{Source: "accounts:a", Destination: "world", Asset: "USD/2"}})
+	ll := log.GetPayload().GetApply().GetLog()
+	ll.PurgedVolumes = []*commonpb.TouchedVolume{{Account: "accounts:a", Asset: "USD/2"}}
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(log.GetSequence())
+	excluded := &postingExclusions{evicted: extractPurgedVolumes(ll)}
+	// The posting must write a DEL rather than a same-sequence ADD, because
+	// ADD wins a same-sequence tie in event-key order.
+	require.NoError(t, b.indexPayload(b.kb, cfg, "test", ll.GetData().GetPayload(), excluded))
+	require.NoError(t, b.indexPurgedAccountMembership(cfg, "test", "accounts:a"))
+	require.NoError(t, b.wb.Flush())
+	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), "test", "USD", 2)
+	require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 20))
+}
+
 // The live fold writes a drain's DEL while the backfill is still behind its
 // funding log, and event GC reclaims that DEL. The backfill replays every log
 // up to the live cursor, so it writes the DEL again after the older ADD and the
@@ -145,86 +181,6 @@ func TestAccountAssetBackfillRestoresEvictionsReclaimedByGC(t *testing.T) {
 
 	current, pending := b.versionFor(ledger, canonical)
 	require.Equal(t, uint32(1), current)
-	require.Zero(t, pending)
-	require.Equal(t, map[string]struct{}{"multi": {}, "world": {}}, scanAccountByAsset(t, b.readStore, ledger, "USD", 2))
-}
-
-// A read store from before per-cell events is upgraded when it is reopened;
-// boot then schedules the initial build and the backfill restores membership
-// from history.
-func TestBootRebuildsAccountAssetIndexAfterFormatUpgrade(t *testing.T) {
-	t.Parallel()
-
-	b := newTestBuilderWithStore(t)
-	rsDir := t.TempDir()
-	openStore := func() {
-		store, err := readstore.New(rsDir, noopLogger{}, readstore.DefaultConfig())
-		require.NoError(t, err)
-		b.readStore = store
-	}
-	openStore()
-	t.Cleanup(func() { _ = b.readStore.Close() })
-
-	const ledger = "test"
-	id := indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
-	canonical := indexes.Canonical(id)
-	persistLedgerAndIndexRegistry(t, b, ledger, id)
-	for _, log := range heldCellsHistory(ledger) {
-		writeLogToFSM(t, b, log)
-	}
-	writeAppliedProposalToFSM(t, b, 1, 1, 6)
-	globalCursor, err := query.ReadLastSequence(mustReadHandle(t, b))
-	require.NoError(t, err)
-
-	persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
-	b.initBatch(b.readStore.NewBatch())
-	b.wb.SetEventSequence(1)
-	require.NoError(t, b.handleCreatedIndexLog(ledger, &commonpb.CreatedIndexLog{Id: id}))
-	require.NoError(t, b.wb.Flush())
-	driveBackfills := func() {
-		t.Helper()
-		b.backfillBudget = time.Second
-		stop := make(chan struct{})
-		for range 10 {
-			if len(b.backfillTasks) == 0 {
-				break
-			}
-			b.processBackfills(context.Background(), stop, globalCursor)
-		}
-		require.Empty(t, b.backfillTasks)
-	}
-	driveBackfills()
-	current, _ := b.versionFor(ledger, canonical)
-	require.Equal(t, uint32(1), current)
-
-	// Reproduce an older store: no marker and a colorless touch row for a
-	// drained account.
-	kb := dal.NewKeyBuilder()
-	legacy := kb.Reset().PutByte(readstore.PrefixAccountByAsset).PutLedgerNameFixed(ledger).
-		PutStringNull("USD").PutByte(2).PutStringNull("e:split").PutUint64(1).PutByte(readstore.IndexEventAdd).Build()
-	seed := b.readStore.NewBatch()
-	require.NoError(t, seed.DeleteKey(readstore.AccountAssetFormatKey()))
-	require.NoError(t, seed.SetBytes(legacy, nil))
-	require.NoError(t, b.readStore.WriteProgress(seed, globalCursor))
-	require.NoError(t, seed.Commit())
-	// The read store runs without a WAL: only flushed writes survive Close.
-	require.NoError(t, b.readStore.DB().Flush())
-	require.NoError(t, b.readStore.Close())
-	openStore()
-
-	state, ok, err := b.readStore.ReadIndexVersionState(ledger, canonical)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Zero(t, state.CurrentVersion)
-	require.Equal(t, uint32(2), state.PendingVersion)
-
-	_, _, err = b.bootInit(context.Background())
-	require.NoError(t, err)
-	require.Len(t, b.backfillTasks, 1)
-	driveBackfills()
-
-	current, pending := b.versionFor(ledger, canonical)
-	require.Equal(t, uint32(2), current)
 	require.Zero(t, pending)
 	require.Equal(t, map[string]struct{}{"multi": {}, "world": {}}, scanAccountByAsset(t, b.readStore, ledger, "USD", 2))
 }

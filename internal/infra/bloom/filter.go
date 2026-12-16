@@ -75,6 +75,12 @@ type blockedFilter struct {
 	k      int // number of hash probes
 }
 
+// blockIndex selects the single block addressed by a hash. It is shared by
+// membership operations and request-sized persistence.
+func (f *blockedFilter) blockIndex(h uint64) uint32 {
+	return reducerange(uint32(h), uint32(len(f.blocks))) // #nosec G115 -- Split the 64-bit hash; newBlockedFilter bounds the block count to uint32.
+}
+
 // newBlockedFilter creates a blocked Bloom filter with the given number of bits
 // and hash functions. nbits is rounded up to a multiple of BlockBits.
 func newBlockedFilter(nbits uint64, nhashes int) *blockedFilter {
@@ -113,8 +119,8 @@ func newBlockedFilterOptimized(capacity uint64, fpRate float64) *blockedFilter {
 // block. Safe to call concurrently with Has (lock-free atomics), but only
 // from a single writer goroutine.
 func (f *blockedFilter) Add(h uint64) uint32 {
-	h1, h2 := uint32(h>>32), uint32(h)            // #nosec G115 -- Split the 64-bit hash into its upper and lower 32-bit words.
-	idx := reducerange(h2, uint32(len(f.blocks))) // #nosec G115 -- newBlockedFilter bounds the block count to the uint32 range.
+	h1, h2 := uint32(h>>32), uint32(h) // #nosec G115 -- Split the 64-bit hash into its upper and lower 32-bit words.
+	idx := f.blockIndex(h)
 	b := &f.blocks[idx]
 
 	for i := 1; i < f.k; i++ {
@@ -130,8 +136,8 @@ func (f *blockedFilter) Add(h uint64) uint32 {
 // Has reports whether a key with hash value h might be in the set.
 // Thread-safe for concurrent readers (lock-free atomic loads).
 func (f *blockedFilter) Has(h uint64) bool {
-	h1, h2 := uint32(h>>32), uint32(h)            // #nosec G115 -- Split the 64-bit hash into its upper and lower 32-bit words.
-	idx := reducerange(h2, uint32(len(f.blocks))) // #nosec G115 -- newBlockedFilter bounds the block count to the uint32 range.
+	h1, h2 := uint32(h>>32), uint32(h) // #nosec G115 -- Split the 64-bit hash into its upper and lower 32-bit words.
+	idx := f.blockIndex(h)
 	b := &f.blocks[idx]
 
 	for i := 1; i < f.k; i++ {

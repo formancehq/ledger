@@ -28,7 +28,7 @@ func publicationTestJob(t *testing.T, storage backupinfra.Storage, expectedVersi
 	key, digest, size, err := storePreparedManifest(t.Context(), storage, "bucket", data)
 	require.NoError(t, err)
 
-	return &raftcmdpb.BackupJob{JobId: 42, Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL, Destination: &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "test"}}}, StartedAtAppliedIndex: 10, PublicationIntent: &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: key, PreparedManifestSha256: digest, PreparedManifestSize: size, ExpectedManifestVersion: expectedVersion, FilesUploaded: 2}}, manifest
+	return &raftcmdpb.BackupJob{JobId: 42, Destination: &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "test"}}}, StartedAtAppliedIndex: 10, PublicationIntent: &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: key, PreparedManifestSha256: digest, PreparedManifestSize: size, ExpectedManifestVersion: expectedVersion, FilesUploaded: 2}}, manifest
 }
 
 type checkpointGetStorage struct {

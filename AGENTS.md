@@ -26,13 +26,14 @@ The operator's `mandatoryStopVersions` lists those boundaries; the
 [upgrade guide](docs/ops/upgrades.md#release-requirement-from-v300-rc1) gives
 each one's reason and procedure.
 
-If RC.7 uses the storage exception to discard RC.6 state, use an explicit,
-documented, tested cutover on fresh volumes. The existing stopped-upgrade
-flow retains volumes. If RC.7 preserves RC.6 state through migration, document
-and test that migration separately. Before release, document the selected
-procedure, affected volumes and backup formats, any data loss, and the
-rollback boundary. Never erase data implicitly on startup. Do not assume
-RC.6 and RC.7 voters can coexist.
+RC.6 to RC.7 is an exception to the data-preserving RC upgrade contract. Do
+not treat the existing stopped-upgrade flow as a storage reset: it retains
+volumes. RC.7 requires an explicit, documented, tested destructive cutover.
+Before release, define the affected volumes and backup formats, operator
+behavior, data-loss scope, and rollback boundary. Never erase data implicitly
+on startup. Deploy RC.7 with fresh WAL and data volumes. The operator refuses
+to reuse earlier RC volumes. Restore accepts only RC.7 version-2 checkpoint
+manifests. Never mix RC.7 voters with voters from earlier RCs.
 
 - Classify persisted, Raft, snapshot, backup, and audit changes against the RC
   baseline. RC.7 may explicitly drop RC.1–RC.6 storage compatibility under the
@@ -86,8 +87,7 @@ Critical persisted configuration such as node/cluster identity and storage schem
 2. Identify the code areas the task will touch.
 3. Read the matching documentation from `docs/technical/agent-context.md`.
 4. Read additional docs only when the task, code, or impact analysis shows they are relevant.
-5. Treat `docs/drafts/**` as non-authoritative unless the task explicitly asks to implement a draft/RFC.
-6. Treat `docs/sales/**` as product material, not an engineering specification.
+5. Treat `docs/sales/**` as product material, not an engineering specification.
 
 Do not preload the whole documentation tree. Prefer the smallest authoritative context that covers the change.
 
@@ -164,15 +164,14 @@ alone does not require a new page. Check audit-contract maintenance separately:
 when a trigger in `docs/technical/contributing/ai-audit.md` fires, keep the
 manifest and companion synchronized in the same PR.
 
-- New or changed durable architectural invariant: update the owning subsystem contract under `docs/technical/architecture/`.
-- API endpoint change: update `docs/technical/contributing/api-comparison.md`; update `openapi.yml` for HTTP changes; update `docs/technical/contributing/v2-to-v3-endpoint-map.json` when a route it names changes.
-- CLI behavior/flag/command change: update `docs/ops/cli.md`.
+Use the [documentation maintenance guide](docs/technical/contributing/documentation.md)
+to choose the owning source, correct existing copies, and repair drift already
+present on the target branch independently of unrelated code work.
+
 - Changed interface/behavior contract: update code comments that describe it.
 - Preserve the RC compatibility, migration and changelog obligations in the release-status section above.
 - Durability and recovery documentation must state the actual in-memory mutation order, durable-write order, and residual state after failure; do not describe the intended end state as if it were the execution sequence.
 - Documentation is written in English.
-
-Do not use `docs/drafts/**` as evidence of current behavior unless the task explicitly references that design.
 
 ## Shared validation caches
 

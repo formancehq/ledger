@@ -107,9 +107,7 @@ func (v *signingVerifier) applyOrder(order *raftcmdpb.Order) {
 	case *raftcmdpb.SystemScopedOrder_RegisterSigningKey:
 		register := payload.RegisterSigningKey
 
-		// Successful historical orders may upsert, while strict orders only
-		// arrive here when the key was absent. The bytes are copied because
-		// the order may be reused or
+		// The bytes are copied because the order may be reused or
 		// mutated after this returns — an aliased expectation would follow that
 		// mutation and end up comparing a row against itself.
 		v.keys[register.GetKeyId()] = signingKeyExpectation{
