@@ -200,5 +200,5 @@ func TestJustfileLintAllowsParallelRunners(t *testing.T) {
 		invocations++
 		require.Contains(t, line, "--allow-parallel-runners", "justfile lint invocation can fail on a shared TMPDIR: %s", strings.TrimSpace(line))
 	}
-	require.Equal(t, 3, invocations)
+	require.Equal(t, 4, invocations)
 }

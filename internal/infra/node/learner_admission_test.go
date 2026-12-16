@@ -96,6 +96,7 @@ func TestAddLearnerZeroProgressRefreshProposesCompleteReplacement(t *testing.T) 
 		cmd := <-n.clusterCommandCh
 		require.NoError(t, cmd.fn())
 		ready := n.rawNode.Ready()
+		n.observeConfChangeSubmission(ready.Entries)
 		var changes []*raftpb.Entry
 		for _, entry := range ready.Entries {
 			if entry.GetType() == raftpb.EntryConfChangeV2 {
@@ -154,6 +155,7 @@ func TestRefreshMembershipProposesUpdateForExistingIdentity(t *testing.T) {
 	cmd := <-n.clusterCommandCh
 	require.NoError(t, cmd.fn())
 	ready := n.rawNode.Ready()
+	n.observeConfChangeSubmission(ready.Entries)
 	var changes []*raftpb.Entry
 	for _, entry := range ready.Entries {
 		if entry.GetType() == raftpb.EntryConfChangeV2 {

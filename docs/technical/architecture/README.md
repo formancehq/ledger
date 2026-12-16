@@ -1,6 +1,6 @@
 # Architecture Documentation
 
-Architecture documentation is organised by **subsystem** — each `subsystems/<name>/` directory mirrors a code boundary (`internal/application/<name>`, `internal/infra/<name>`, `internal/storage/<name>`) and is self-contained with its own README.
+Architecture documentation is organised by **subsystem** — each `subsystems/<name>/` directory groups the relevant code boundaries listed below and is self-contained with its own README.
 
 Cross-cutting concerns (overall design, data flows shared across subsystems, the data model, the audit-and-checker invariants, low-level wire formats) live at the root.
 
@@ -43,9 +43,16 @@ Cross-cutting concerns (overall design, data flows shared across subsystems, the
 | [data-model.md](data-model.md) | Ledgers, transactions, postings — the core domain shape. |
 | [data-model/color-of-money.md](data-model/color-of-money.md) | Per-bucket "color of money" balance segregation — key encoding, numscript contract, collapse modes. |
 | [audit-vs-technical-state.md](audit-vs-technical-state.md) | Boundary between business truth, governance truth, operational state, and rebuildable projections. |
-| [repository-invariant-gates.md](repository-invariant-gates.md) | Deterministic source and CI-topology checks that turn selected contributor and FSM rules into executable gates. |
-| [primitives/uint256-wire-format.md](primitives/uint256-wire-format.md) | Fixed-size monetary-amount wire format used everywhere on the boundary. |
+| [core/plan-intent-verification.md](core/plan-intent-verification.md) | Coverage-only plans, seed ownership, and cache tombstone consistency. |
+| [repository-invariant-gates.md](repository-invariant-gates.md) | Source, documentation, and CI checks that enforce selected contributor and FSM rules. |
+| [primitives/uint256-wire-format.md](primitives/uint256-wire-format.md) | Fixed-width posting/persisted-bucket amounts and the distinction from unbounded API aggregate totals. |
 
 ## Conventions
 
-Whenever you introduce a new technical mechanism, subsystem, or non-obvious invariant, add a dedicated page under the matching subsystem directory and link it from that subsystem's README (and update this top-level table if a brand-new subsystem is being added). See [AGENTS.md / Documentation Maintenance](../../../AGENTS.md#documentation-maintenance) for the rule.
+Update the owning contract when a change affects API/CLI behavior, configuration,
+operator procedures, durability, restore, or an architectural invariant. Internal
+helpers and behavior-preserving refactors do not automatically require a new
+page. Link new owning pages from the relevant subsystem README and update this
+map when navigation changes. Follow the
+[documentation maintenance guide](../contributing/documentation.md) and
+[AGENTS.md](../../../AGENTS.md#documentation-maintenance).

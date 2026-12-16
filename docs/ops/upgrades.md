@@ -1,5 +1,121 @@
 # Server Binary Upgrades
 
+Start with the [release policy](#release-requirement-from-v300-rc1) and
+[preflight checks](#preflight). For a release candidate, upgrade to the next RC
+in sequence.
+
+| Path | Procedure |
+|---|---|
+| Rolling upgrade | [Rolling procedure](#rolling-procedure) |
+| Operator-required stop that retains volumes | [Stopped restart](#operator-required-stopped-restart) |
+| Full stop without the operator, with compatible storage | [Coordinated restart](#coordinated-restart) |
+| RC.6 to RC.7 | [One-time RC.7 compatibility exception](#one-time-compatibility-break-in-rc7) and [Pebble WAL configuration removal](#rc7-breaking-change-pebble-wal-configuration-removal) |
+
+## RC.7 breaking change: Pebble WAL configuration removal
+
+Before upgrading to a build containing the membership durability fix, remove
+every explicit `--pebble-disable-wal` server argument, including
+`--pebble-disable-wal=false`. The new binary no longer accepts the flag and
+will fail to start if it remains in a command or deployment template.
+
+For operator-managed clusters, remove both `spec.pebble.disableWAL` and
+`spec.readIndex.pebble.disableWAL` from Cluster manifests before applying the
+new CRD. Both paths use the same `PebbleConfig` schema, so strict field
+validation rejects either removed property. Keep the main Pebble WAL enabled:
+initial peer-directory writes must be durable before the Raft ConfState snapshot
+advances. The disposable audit replay store remains ephemeral.
+
+This change can use existing volumes. It requires no storage migration or
+fresh-volume cutover of its own. Persisted, Raft, snapshot, backup, and audit
+formats stay the same. Published Ledger HTTP and gRPC contracts are unchanged,
+including gRPC protocol revision 40.
+
+## Signing schema-4 boundary (next RC)
+
+Ledger RC.7 uses the [one-time compatibility exception](#one-time-compatibility-break-in-rc7)
+for account incarnations, the signing-key row, signed audit hashes, and the backup format.
+RC.7 requires schema 4.
+Starting it on an older store or restoring an RC.1–RC.6 checkpoint fails.
+The new cluster starts without the old business records, audit history, Raft
+log, snapshots or cluster configuration. Its restore paths accept schema-4
+checkpoints.
+
+RC.7 also rejects a data directory with a restore finalized by an older binary
+if it has not yet completed its first normal boot. An older `RESTORED` marker
+does not identify the checkpoint schema, and an unmarked seed checkpoint cannot
+be adopted. Use the original release to boot the older restore, or finalize a
+schema-4 backup into a fresh directory for RC.7.
+
+The Operator-managed procedure below requires PVC-backed WAL and data storage.
+Check that `spec.persistence.retentionPolicy.whenScaled` and `whenDeleted` are
+`Retain` or omitted (the `Retain` default), and that the StatefulSet has
+converged with those policies before stopping the source. Reversible
+suspension rejects `hostPath` and either explicit `Delete` policy. Do not use
+this procedure for a `hostPath` source; it needs a separately tested stop and
+fresh-storage cutover before RC.7 can be deployed.
+
+The Operator rejects in-place upgrades from earlier RCs to schema-4
+targets, including stable releases. Pin the image tag so the Operator can
+determine its version. If only PVCs remain, restore the source workload
+before requesting a new image.
+
+Follow the [RC.7 operator cutover procedure](#rc7-operator-cutover-procedure) after these preflight checks.
+
+Outside Kubernetes, stop every RC.6 process before starting RC.7 with separate
+empty data and WAL directories. If `--read-index-dir` selects a directory
+outside the data directory, use a separate empty directory for RC.7 as well.
+An old read-index cursor can prevent indexing until the new ledger's log
+catches up. If retaining the source for rollback, keep its read-index
+directory with its original data, WAL and configuration.
+
+Update clients to the RC.7 protobuf schema before calling Discovery on the new
+cluster. Its fields are renumbered, while the service protocol revision remains
+40. An earlier client can misinterpret the response or fail to decode it.
+
+In RC.7, every backup Start enforces destination exclusivity for endpoint case
+aliases. The fresh-storage cutover starts a new Raft log with this apply rule.
+The backup RPCs return the existing busy-destination error for an equivalent
+destination already in use. Replace calls to `IncrementalBackup` with
+`Backup`, or use `StartBackup` and poll `GetBackupStatus`.
+
+Release validation exercises the Operator procedure from published RC.6 with
+populated PVCs, checks refusal of the ordinary image upgrade, and verifies
+writes on fresh PVCs. Run the exact target build from a clean checkout with
+`UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 TARGET_REF=HEAD nix develop .#upgrade --command just test-release-operator-upgrade`.
+
+See the [RC.7 changelog](../releases/v3.0.0-rc.7.md) for client impact.
+
+### RC.7 operator cutover procedure
+
+1. Install the target Operator and its CRDs. Keep the source Cluster pinned
+   to RC.6 and retain access to its original image, WAL and data PVCs, and
+   backup destination for rollback.
+2. Stop client writes and pause backup schedules on RC.6. Wait for any
+   running backups to finish.
+3. Set `spec.disabled: true` on the source Cluster. Wait for
+   `status.suspension.phase` to report `Suspended`, and verify that no source
+   Pods remain and the source PVCs are still bound. Leave the source Cluster
+   suspended with its PVCs. See [reversible suspension](../../misc/operator/README.md#reversible-suspension).
+4. Create a separate Cluster with a pinned RC.7 image, a new cluster ID,
+   and fresh WAL and data PVCs. Configure backups to use a separate
+   object-store destination or prefix. If the deployment configures an
+   external read-index directory, give RC.7 a separate empty directory.
+   Keep the RC.6 volumes, external read indexes and backups with the source
+   cluster for as long as rollback is required.
+5. Wait for every RC.7 voter to be ready. Write and read back a test
+   transaction, then take an RC.7 backup and confirm its manifest has
+   `formatVersion: 2`. [Restore the backup](backup-restore.md#restore) into
+   an isolated RC.7 cluster on fresh storage and read back the test
+   transaction there.
+6. Switch client traffic to RC.7 after the restore check passes.
+
+To roll back, first stop client writes and pause backup schedules on RC.7.
+Suspend the RC.7 Cluster and wait until it reports `Suspended` and all its
+Pods have stopped. Then set `spec.disabled: false` on the retained RC.6
+Cluster with its original image and volumes. Wait for it to return to
+`Running` before restoring traffic and backup schedules. Writes accepted
+by RC.7 are absent from the resumed RC.6 cluster.
+
 ## Granular index scopes
 
 New `ledger:ReadIndexes` grants ledger-targeted and bucket-wide index
@@ -30,31 +146,6 @@ protocol revision 40 are unchanged.
 
 ## Release requirement from v3.0.0-rc.1
 
-This guide names capabilities by their constants in
-[`capabilities.go`](../../internal/infra/capabilities/capabilities.go), which
-maps each one to the number shown in error messages.
-
-The new transaction and Numscript account-metadata validation activates with
-`StrictAccountTypes` after all members advertise support. Before activation commits,
-CreateTransaction and ExecuteNumscript proposals remain unmarked and retain
-their original metadata validation. A proposal whose preparation observes
-committed activation carries `StrictAccountTypes` in the Raft proposal and
-audit entry.
-An in-flight proposal prepared just before activation commits can still be
-submitted unmarked afterward; its marker determines apply and replay behavior.
-Historical unmarked proposals retain their original validation.
-Live CreateLedger apply keeps the initial account-type validation shipped in
-RC.5, including for unmarked proposals from an RC.5 leader. Historical audit
-replay retains the earlier creation rule only for unmarked entries; marked
-entries use the strengthened validation. The RC.5 to RC.6 boundary requires
-the published-RC rolling validation below before RC.6 can be released. Do not
-activate the capability on a partially upgraded cluster.
-
-`TransactionUpdatedAt` makes a transaction's `updatedAt` follow later metadata saves,
-metadata deletes and reverts. It activates under the same rule. Changes
-committed before activation stay unmarked and leave `updatedAt` at the
-transaction's insertion date; existing transactions are not rewritten.
-
 `v3.0.0-rc.1` is the first supported v3 persisted-state baseline, except for
 the one-time RC.6 to RC.7 compatibility break below. Other v3 releases,
 including another RC and the stable release, must provide a tested forward
@@ -64,7 +155,30 @@ migration when a format changes. A full data wipe or external reconstruction
 is not an acceptable upgrade outside the RC.7 exception. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
 
-### One-time compatibility break in RC.7
+<a id="one-time-compatibility-break-in-rc7"></a>
+### RC.7 incompatible epoch exception
+
+`v3.0.0-rc.7` is a maintainer-authorized exception to the RC compatibility
+rules below. It starts a new storage and protocol epoch within the v3.0 RC
+line. It does not upgrade retained WAL or data volumes from RC.1–RC.6, restore
+their backup manifests, replay their Raft or audit history, or support mixed
+voters or older clients. Start a new cluster with empty WAL and data volumes.
+The operator refuses an image upgrade that would reuse an older StatefulSet's
+PVCs and does not delete PVCs or remote backup objects. Retain the previous
+binary and volumes if historical data must remain accessible. There is no
+binary rollback on volumes written by RC.7; recovery uses a backup created by
+RC.7 and its matching binary. This exception does not waive crash recovery,
+same-version Raft replay, audit verification, or current-format backup restore.
+The RC.1–RC.6 migration and rolling-upgrade procedures later in this guide
+describe those released transitions only. They are not an RC.6→RC.7 procedure.
+
+For RC.7, the latest account-type, signing-key, revert-posting-order, and
+transaction-`updatedAt` rules apply to every newly committed order. No old
+capability activation or mixed-version rehearsal is required or supported at
+this epoch boundary. Historical RC.1–RC.6 capability procedures below are
+retained only to explain those published releases.
+
+#### Maintainer decision and release requirements
 
 The Ledger maintainer approved this one-time storage exception to release RC.7
 sooner. A migration that preserves data is likely possible with downtime.
@@ -92,51 +206,27 @@ RC.8 and later releases must preserve state and the API contract established
 by RC.7, subject to the normal release policy. Never wipe storage implicitly
 at startup.
 
-If RC.7 uses the storage exception to discard RC.6 state, use an explicit
-cutover that stops every source node before starting RC.7 on fresh volumes.
-The normal rolling and stopped upgrade flows retain existing volumes and
-cannot be used for this cutover. If RC.7 preserves RC.6 state through migration,
-document and test the migration separately before using the existing volumes.
-Before tagging RC.7, test the selected procedure and its operator support.
+For the RC.7 release described here, use an explicit cutover that stops every
+source node before starting RC.7 on fresh volumes. No in-place migration from
+RC.6 is provided. The normal rolling and stopped upgrade flows retain existing
+volumes and cannot be used for this cutover. A data-preserving migration would
+require a separately implemented, documented, and tested procedure before it
+could be used. Before tagging RC.7, test the fresh-volume procedure and its
+operator support.
 The release notes must cover any discarded data and volumes, the backup
 formats RC.7 can restore, the operator procedure, and the rollback boundary.
 After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
 and RC.6 binaries.
 
-### Account-by-asset index after RC.5
+### Account-by-asset index in RC.7
 
-`has asset` lists the accounts that hold a volume cell of the asset, in any
-color. An EPHEMERAL account stops matching once its cells for that asset are
-purged, whether the proposal that funded it or a later one drained it; a
-TRANSIENT account matches only through a cell persisted before its type became
-TRANSIENT, until that cell is drained; a NORMAL account keeps its cell at zero
-balance and keeps matching. RC.5 listed every account that had touched the
-asset, except TRANSIENT cells and an EPHEMERAL account funded and drained
-within one proposal, so the answer depended on how orders were grouped. Clients that expected drained
-EPHEMERAL accounts in `has asset` results no longer receive them.
-
-The read index records one event per volume cell. RC.5 rows carry neither
-color nor eviction and cannot be converted. On its first start, each upgraded
-replica deletes its account-by-asset rows when it opens its read store, before
-serving any query, and rebuilds every `account-asset` index from the retained
-log. The rebuild is local and automatic: no index is
-dropped or recreated through Raft, and no operator step is needed. Until a
-replica's rebuild completes, its `has asset` queries fail with
-`INDEX_BUILDING`; other filters are unaffected. A restart during the rebuild
-resumes it. During a rolling upgrade, RC.5 replicas keep their previous
-answers. Query checkpoints created before the upgrade keep their RC.5 rows and
-answer `has asset` with `INDEX_NOT_FOUND`, or with `INDEX_BUILDING` when the
-index was still building at capture. A checkpoint is frozen, so neither state
-changes: create a new checkpoint after the replica's rebuild completes to query
-it.
-No persisted business data, Raft entry, audit record, or protocol revision
-changes, and no stopped upgrade is needed.
-
-Rolling a replica back to RC.5 after it started on this release is not
-supported: RC.5 reads the account-by-asset zone as one row per account and
-cannot interpret per-cell events. This follows the [Preflight](#preflight)
-rule that an older binary never starts on storage already opened by a newer
-one.
+`has asset` lists accounts with a volume cell for the asset, in any color.
+EPHEMERAL accounts stop matching after their cells are purged; TRANSIENT
+accounts match only while a cell persisted before the type change remains;
+NORMAL accounts retain a zero-balance cell. RC.7 writes one read-index event
+per volume cell in its fresh storage epoch. RC.6 index rows cannot be read or
+converted by RC.7, and no RC.6-to-RC.7 index rebuild is offered. See the
+[read-index format](../technical/architecture/subsystems/read-path/readstore-event-keys.md).
 
 **Maintainer-approved backup artifact exception (PR #2600):** the
 checkpoint-only backup release does not restore incremental export manifests
@@ -200,6 +290,21 @@ RC.4 also drops the Numscript library version `description` when it applies a
 save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
+The `rc.5` to `rc.6` transition requires a full stop for the published
+`ValidateRestore` RPC removal. RC.7 introduces Numscript input checkpoints and the schema-4
+signing format
+on the fresh-storage cutover described above. New RC.7 orders
+carry eight-byte checkpoints chained from the preceding checkpoint and the
+sorted new inputs in each query batch. Repeated reads add no checkpoint. Apply
+compares them during coverage-gated resolution before following a changed
+dependency. A metadata shift that redirects a balance read returns retryable
+`STALE_INPUTS_RESOLUTION`; RC.6 classifies the same coverage miss as fatal.
+The operator blocks an RC.6 image upgrade on retained volumes. Stop RC.6 and
+start a new RC.7 cluster on fresh WAL and data volumes. RC.7 does not replay
+RC.6 orders or use RC.6 volumes for recovery. After RC.7 accepts writes,
+recover with RC.7 from its own volumes or a backup supported by RC.7. Clients
+can retry a stale response against the new cluster; this checkpoint change
+does not change the request shape or service protocol revision.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
@@ -209,14 +314,13 @@ Reverse-order reverts use `RevertReversePostingOrder`, distinct from
 `StrictAccountTypes` for STRICT account-metadata validation and
 `StrictSigningKeyCreate` for strict signing-key creation.
 After every member runs a binary that advertises `RevertReversePostingOrder`,
-its replicated activation must commit before revert proposals marked with it
-can be submitted to Raft.
-During coexistence, an RC.5 leader can still admit unmarked reverts with the
-historical posting order. An upgraded leader prepares reverts with `RevertReversePostingOrder` and
-rejects them before Raft submission while an RC.5 member lacks support.
-While an older member lacks `RevertReversePostingOrder`, reverts prepared by an upgraded leader are
-rejected before Raft admission with gRPC `Unavailable` and
-`CAPABILITY_UNAVAILABLE` (HTTP 503).
+its replicated activation must commit before new revert proposals can declare
+it.
+The stopped upgrade prevents RC.5 and RC.6 voters from coexisting. If an
+unsupported older member is present, an upgraded leader rejects reverts
+prepared with `RevertReversePostingOrder` before Raft submission with gRPC `Unavailable` and
+`CAPABILITY_UNAVAILABLE` (HTTP 503); this guard does not make a mixed-version
+rollout safe.
 Once every member advertises `RevertReversePostingOrder`, admission waits and re-prepares until
 activation commits. A request deadline can expire during that wait; retry with
 the original idempotency key after activation. Historical unmarked reverts
@@ -282,7 +386,7 @@ capability state into a separate record. Use the operator-required stopped resta
 stop all RC.4 voters and learners before starting RC.5 on the retained volumes.
 Startup migrates schema 2 to 3 atomically, then synchronizes the WAL before
 recovery, workers or listeners start. No history scan or external reconstruction
-is required. Keep the ordinary `ledger run` flags; there is no activation flag.
+is required. Keep the ordinary `ledger-server run` flags; there is no activation flag.
 This release registers `StrictAccountTypes` for STRICT account-metadata validation
 in CreateTransaction and ExecuteNumscript. Proposals whose preparation observes
 committed activation carry it. Pre-activation proposals, including those
@@ -298,9 +402,9 @@ after all current members advertise support; admission rejects marked reverts
 until that activation commits. Historical unmarked reverts retain their
 original posting order during apply and audit replay.
 
-This target binary also registers `UnifiedClusterConfig`. Its
-activation gates the later move of technical settings into flat `ClusterPolicy` fields;
-keep those flags unchanged during the binary rollout.
+During the earlier rollout, `UnifiedClusterConfig` gated the move of
+technical settings into flat `ClusterPolicy` fields. Keep those flags unchanged
+when rehearsing that historical binary rollout.
 
 `TransactionUpdatedAt` stamps a transaction's `updatedAt` on later metadata saves,
 metadata deletes and reverts; unmarked historical changes keep the insertion
@@ -362,18 +466,20 @@ state, except for the explicit PR #2600 backup artifact exception above and the
 
 The upgrade classes below describe existing procedures. RC changes use the
 rolling class when the two binaries can safely coexist. The `rc.3` → `rc.4`
-proposal-payload cutover and `rc.4` → `rc.5` peer-service migration and
-aggregate-totals wire change are explicit operator-required stopped restarts.
+proposal-payload cutover, `rc.4` → `rc.5` peer-service migration and
+aggregate-totals wire change, and `rc.5` → `rc.6` restore RPC removal
+are explicit operator-required stopped restarts.
 Each requires a durable drain, a full stop, and a complete restart without a
-mixed-version window. The RC.7 fresh-storage cutover is a separate procedure.
+mixed-version window. RC.7 also forbids mixed voters because of the Numscript
+resolution change. Its schema-4 upgrade uses the fresh-storage cutover.
 
 | Class | When it applies | Procedure |
 |-------|-----------------|-----------|
 | Rolling | Default between adjacent RCs on the same release line. | Restart followers one at a time, wait for each to catch up, transfer leadership to an upgraded voter, then restart the old leader. |
-| Operator-required stopped restart | An adjacent RC crossing a listed operator boundary; `rc.3` to `rc.4` and `rc.4` to `rc.5` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
+| Operator-required stopped restart | An adjacent data-preserving RC crossing a listed operator boundary; `rc.3` to `rc.4`, `rc.4` to `rc.5`, and `rc.5` to `rc.6` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
 | Coordinated restart | A separate compatibility line that cannot safely mix binaries. | Enable maintenance mode, wait for every voter to apply the maintenance barrier durably, stop every node, replace all binaries, then restart without a mixed-version window. Preserve or migrate the released data. |
 | Migrate or restore | A separate line with a changed persisted or backup format, or development state before the first RC. | Follow a tested migration or restore a backup supported by the target release. A wipe or external rebuild is permitted only for unsupported pre-RC development state. Verify the complete state before serving writes. |
-| Fresh-storage cutover | RC.6 to RC.7 when the storage exception is used. | Stop the source cluster, initialize the target on fresh volumes, and verify startup and writes. Follow the documented operator procedure and rollback boundary. |
+| Fresh-storage cutover | RC.6 to RC.7. | Suspend the source Cluster and confirm all source Pods have stopped. Create a separate RC.7 Cluster with fresh WAL and data PVCs, then verify startup and writes. Retain the RC.6 binary and PVCs for access to its historical data; never start RC.6 on RC.7 volumes. |
 
 For data-preserving RC upgrades, demonstrate the selected upgrade class from the
 immediately preceding RC binary to the target binary in one cluster, including
@@ -852,28 +958,11 @@ rehearses a specific local commit without fetching the release branch. The
 release-branch example refuses to run while `release/v3.0` lacks the integrated
 harness.
 
-For the RC.5 to RC.6 capability boundary, run the separate live rolling mode
-against the published RC.5 tag and the exact candidate commit:
-
-```bash
-UPGRADE_ROLLING_CAPABILITY=1 just test-rolling-upgrade v3.0.0-rc.5 <candidate-sha>
-```
-
-This mode replaces voters one at a time without maintenance. It commits
-transactions and a transaction metadata change while an RC.5 leader and a
-candidate voter coexist, transfers leadership to the candidate voter, commits
-another transaction through the RC.5 node, then upgrades the remaining voters
-and waits for `StrictAccountTypes`, `StrictSigningKeyCreate`,
-`RevertReversePostingOrder` and `TransactionUpdatedAt` to activate. It verifies
-a keyed historical revert under RC.5 semantics, a frozen retry after activation
-without another audit entry, a fresh chained revert with audit declaration
-`[3,5]`, a post-activation transaction and metadata change, unmarked
-mixed-version audit entries, a mixed-version `updatedAt` left at the insertion
-date and a post-activation one moved past it, equal account and transaction state and the
-audit/store checker on all three nodes. The source
-must be a published release and the candidate must contain this harness. Record
-the command and retained evidence in the RC.6 release validation report before
-claiming rolling compatibility; adding the test alone is not that evidence.
+The rolling-upgrade harness below applies only to release pairs with a
+validated coexistence contract. Do not run it as an RC.6→RC.7 acceptance
+check: RC.7 requires an empty-volume cluster. Validate RC.7 by starting fresh,
+committing writes, restarting every voter, replaying its WAL, installing a
+same-version snapshot, checking the audit chain, and restoring an RC.7 backup.
 
 The test creates a dedicated kind cluster and Chainsaw namespace. Three Pods
 mount separate persistent WAL and data claims and boot from an image containing
@@ -891,7 +980,6 @@ window, disables maintenance, and verifies the original
 account, commits another transaction, checks its readback on every voter, and
 runs the audit and derived-state checker on each voter. Missing observations or
 an unexpected write success fail the run.
-
 This local test does not cover backup restore, snapshot installation, operator
 rollout, or every business operation and persisted record type. It requires
 Docker and Nix; the `.#upgrade` shell supplies kind, kubectl, Chainsaw, and jq.
@@ -953,27 +1041,39 @@ installation, backup/restore, rollback, or the dormant stopped-upgrade path.
 The pinned binary-level rc.1 test and relevant model, restore and migration
 suites remain separate gates.
 
-The same harness has separate `rc3-to-rc4` and `rc4-to-rc5` transitions for
-the mandatory operator-required stopped restarts:
+The same harness has separate `rc3-to-rc4`, `rc4-to-rc5`, and `rc5-to-rc6`
+transitions for mandatory operator-required stopped restarts. Its
+`rc6-to-rc7` transition exercises the fresh-storage cutover:
 
 ```bash
 UPGRADE_TRANSITION=rc3-to-rc4 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 UPGRADE_TRANSITION=rc4-to-rc5 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
+UPGRADE_TRANSITION=rc5-to-rc6 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
+UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 ```
 
-Each transition runs the same stopped-restart checks with its own source and
-target:
+RC.6 and RC.7 voters must never coexist. Retain the operator harness evidence
+for the fresh-storage cutover in the RC.7 release validation report. The
+`rc6-to-rc7` scenario first verifies that an ordinary image change is blocked
+without replacing RC.6 Pods or PVCs. It then suspends RC.6, waits for all its
+Pods to stop, and starts a separate RC.7 Cluster on new PVCs. It verifies
+startup and commits a new transaction; it does not replay RC.6 data.
+
+Each transition uses its own published source and local target:
 
 | Transition | Published source | Operator boundary | Local target tag |
 |------------|------------------|-------------------|------------------|
 | `rc3-to-rc4` | `v3.0.0-rc.3` | `v3.0.0-rc.4` | rc.4 |
 | `rc4-to-rc5` | `v3.0.0-rc.4` | `v3.0.0-rc.5` | rc.5 |
+| `rc5-to-rc6` | `v3.0.0-rc.5` | `v3.0.0-rc.6` | rc.6 |
+| `rc6-to-rc7` | `v3.0.0-rc.6` | fresh-storage cutover | rc.7 |
 
 Run each transition after its source RC has been published, against a release
-branch whose operator lists the target RC as a mandatory stop boundary. The
+branch whose operator recognizes the target RC boundary. The
 target operator and Ledger are built from one exact release-branch HEAD and
 tagged locally as the target RC; the harness publishes no tag
-or image. This path requires the operator's drain barrier to advance past
+or image. The data-preserving stopped-restart path requires the operator's
+drain barrier to advance past
 `Draining`, observes the StatefulSet and all old Pods absent before accepting
 any target Pod, and checks that the replacement StatefulSet has a new UID while
 PVC UIDs persist. It restarts a target voter to exercise replay, verifies the
@@ -981,9 +1081,12 @@ pre-upgrade account, commits another transaction, checks Raft progress and
 runs each voter's audit/derived-state checker after drain release. It fails
 against an operator without the target boundary or if the mandatory stop is
 skipped, so it is a release gate for the target change, not evidence that
-the source RC itself needs a stop. Each target release still needs
-format-specific migration, snapshot, backup/restore and rollback validation
-outside this scenario.
+the source RC itself needs a stop. The RC.7 cutover instead requires every
+source Pod to stop before the new Cluster is created, and keeps the source
+volumes separate for rollback. The RC.7 path follows the
+[fresh-storage procedure](#signing-schema-4-boundary-next-rc). Other target
+releases still need format-specific migration, snapshot, backup/restore and
+rollback validation outside this scenario.
 
 ## Coordinated Restart
 
@@ -1063,16 +1166,13 @@ drain and stop every RC.4 member before starting any RC.5 member.
 
 ### Restore validation RPC removal
 
-The RC.5-to-RC.6 transition requires a stopped upgrade because the published
-`RestoreService.ValidateRestore` RPC and its messages are removed at unchanged
-protocol revision 40. Stop every RC.5 server before starting RC.6; operators
-not managing the cluster must enforce the same boundary. Existing clients that
-call `ValidateRestore` receive `Unimplemented` from RC.6, and clients rebuilt
-against RC.6 no longer have that method. Complete any restore on an older
-restore-mode server or replace that server before using the new finalization
-flow. After startup, run `ledgerctl store check` before opening client traffic
-if business and audit integrity checking is required. This exception changes
-no persisted, Raft, snapshot, backup, or audit format.
+`RestoreService.ValidateRestore` was removed at protocol revision 40. Existing
+clients that call it receive `Unimplemented`, and rebuilt clients no longer
+have that method. RC.7 also removes the `ClusterService.IncrementalBackup`
+RPC; old callers receive `Unimplemented`. A fresh RC.7 cluster must use the
+current restore finalization flow and version-2 checkpoint backups. Run
+`ledgerctl store check` before opening client traffic when business and audit
+integrity checking is required.
 
 ### REST and gRPC input validation
 
@@ -1125,17 +1225,11 @@ needed.
 
 ### `ledgerctl` tracing inside ledger pods
 
-`ledgerctl` now reads the server's go-libs trace variables
-(`OTEL_TRACES_EXPORTER_OTLP_*`, `OTEL_TRACES`) when no standard
-`OTEL_EXPORTER_OTLP_*` endpoint is set. Earlier releases sent spans to
-`localhost:4317` in a ledger pod and waited the full 5s flush timeout before
-exiting. After the upgrade, a `kubectl exec` invocation exports its spans to
-the pod's collector, so it no longer waits on exit while that collector is
-reachable. An unreachable collector still costs up to the 5s flush timeout;
-set `OTEL_SDK_DISABLED=true` to skip tracing. Operator-run invocations already set
-the standard variables and are unchanged. This is a CLI-only change: no
-persisted state, Raft entry, audit record or wire format changes, and no
-stopped upgrade is needed. See [Distributed tracing](./cli.md#distributed-tracing-opentelemetry).
+When upgrading from RC.5 to RC.6, `ledgerctl` commands run with `kubectl exec` can reuse the
+pod's configured trace collector instead of falling back to localhost.
+Operator-run commands already set a standard endpoint and are unchanged. This
+CLI-only change requires no stopped upgrade or configuration change. For
+endpoint selection and failure behavior, see [Distributed tracing](./cli.md#distributed-tracing-opentelemetry).
 
 ### Query checkpoint schedule time zones
 

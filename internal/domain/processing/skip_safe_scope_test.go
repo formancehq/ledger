@@ -36,7 +36,7 @@ func TestSkipSafeScope_TrapsNonBufferedMutations(t *testing.T) {
 		name string
 		call func()
 	}{
-		{"AddSigningKey", func() { trap.AddSigningKey("k1", []byte("pub"), "parent") }},
+		{"AddSigningKey", func() { trap.AddSigningKey("k1", 0, []byte("pub"), "parent") }},
 		{"RemoveSigningKey", func() { trap.RemoveSigningKey("k1") }},
 		{"SetRequireSignatures", func() { trap.SetRequireSignatures(true) }},
 		{"SetMaintenanceMode", func() { trap.SetMaintenanceMode(true) }},
@@ -45,6 +45,7 @@ func TestSkipSafeScope_TrapsNonBufferedMutations(t *testing.T) {
 		{"SaveQueryCheckpoint", func() { trap.SaveQueryCheckpoint(&raftcmdpb.QueryCheckpointState{}) }},
 		{"DeleteQueryCheckpoint", func() { trap.DeleteQueryCheckpoint(7) }},
 		{"SetClusterPolicy", func() { trap.SetClusterPolicy(&commonpb.ClusterPolicy{}) }},
+		{"SetCapabilityState", func() { trap.SetCapabilityState(&commonpb.CapabilityState{}) }},
 	}
 
 	for _, tc := range cases {
@@ -106,6 +107,8 @@ func TestSkipSafeScope_ReadsAndBufferedWritesPassThrough(t *testing.T) {
 	// GetClusterPolicy is a read and passes through.
 	s.parent.EXPECT().GetClusterPolicy().Return(&commonpb.ClusterPolicy{Revision: 3}).Times(1)
 	require.Equal(t, uint64(3), trap.GetClusterPolicy().GetRevision())
+	s.parent.EXPECT().GetCapabilityState().Return(&commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}}}).Times(1)
+	require.Equal(t, uint32(7), trap.GetCapabilityState().GetActivations()[0].GetId())
 
 	// PutReverted is buffered.
 	tk := domain.TransactionKey{LedgerName: "L", ID: 1}

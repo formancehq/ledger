@@ -95,6 +95,23 @@ func ScanLatestCheckpointID(dataDir string) (latestID uint64, found bool, err er
 	return latestID, found, nil
 }
 
+// PendingRestoreCheckpoint reports whether normal startup would seed the live
+// store from checkpoint 0. An existing live store or its rollback copy wins
+// over a checkpoint, just as in NewStore.
+func PendingRestoreCheckpoint(dataDir string) (bool, error) {
+	for _, name := range []string{liveDir, liveDiscardDir} {
+		if _, err := os.Stat(filepath.Join(dataDir, name)); err == nil {
+			return false, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("checking %s directory: %w", name, err)
+		}
+	}
+
+	id, found, err := ScanLatestCheckpointID(dataDir)
+
+	return found && id == 0, err
+}
+
 // ValidateFreshRestoreTarget reports whether dataDir is safe to restore into,
 // reclaiming the one tolerable leftover. A restore stages a checkpoint and a
 // RESTORED marker; the next boot aligns the new raft log's WAL snapshot with
@@ -142,6 +159,7 @@ func ValidateFreshRestoreTarget(dataDir string) error {
 // It stores balances and account metadata.
 type Store struct {
 	dbMu              sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
+	incarnationMu     sync.Mutex   // serializes first creation of the local SST namespace ID
 	snapshotMu        sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
 	db                *pebble.DB
 	opts              *pebble.Options
@@ -152,6 +170,7 @@ type Store struct {
 	maxCheckpoints    int
 	stallState        *WriteStallState
 	iopsCounters      *IOPSCounters
+	sstPrehasher      *sstPrehasher
 
 	queryCheckpointMu       sync.Mutex
 	queryCheckpointReaders  map[uint64]uint64
@@ -233,18 +252,19 @@ const (
 
 // Attribute sub-prefixes (zone 0x01), ordered by hot-path write frequency.
 const (
-	SubAttrVolume           byte = 0x01
-	SubAttrMetadata         byte = 0x02
-	SubAttrTransaction      byte = 0x03
-	SubAttrLedger           byte = 0x04
-	SubAttrBoundary         byte = 0x05
-	SubAttrReference        byte = 0x06
-	SubAttrLedgerMetadata   byte = 0x07
-	SubAttrSinkConfig       byte = 0x08
-	SubAttrNumscriptVersion byte = 0x09
-	SubAttrNumscriptContent byte = 0x0A
-	SubAttrPreparedQuery    byte = 0x0B
-	SubAttrIndex            byte = 0x0C
+	SubAttrVolume             byte = 0x01
+	SubAttrMetadata           byte = 0x02
+	SubAttrTransaction        byte = 0x03
+	SubAttrLedger             byte = 0x04
+	SubAttrBoundary           byte = 0x05
+	SubAttrReference          byte = 0x06
+	SubAttrLedgerMetadata     byte = 0x07
+	SubAttrSinkConfig         byte = 0x08
+	SubAttrNumscriptVersion   byte = 0x09
+	SubAttrNumscriptContent   byte = 0x0A
+	SubAttrPreparedQuery      byte = 0x0B
+	SubAttrIndex              byte = 0x0C
+	SubAttrAccountIncarnation byte = 0x0D
 )
 
 // Cache sub-prefixes (zone 0x02).
@@ -278,10 +298,15 @@ const (
 
 // Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
 // retained; the zone byte determines their restore lifetime.
+// CurrentStorageSchemaVersion fences account incarnations, the signing-key row,
+// the audit hash, and the removed incremental backup Raft order.
+const CurrentStorageSchemaVersion uint32 = 4
+
 const (
-	SubGlobLastAppliedIndex      byte = 0x01
-	SubGlobLastAppliedTimestamp  byte = 0x02
-	SubGlobLedgerInfo            byte = 0x03
+	SubGlobLastAppliedIndex     byte = 0x01
+	SubGlobLastAppliedTimestamp byte = 0x02
+	SubGlobLedgerInfo           byte = 0x03
+	// SubGlobSigningKey stores one length-framed algorithm, public key and parent.
 	SubGlobSigningKey            byte = 0x04
 	SubGlobSigningConfig         byte = 0x05
 	SubGlobSinkCursor            byte = 0x06
@@ -314,7 +339,7 @@ const (
 	// docs/technical/architecture/subsystems/consensus/removed-member-registry.md.
 	SubGlobRemovedMembers byte = 0x12
 	// SubGlobClusterPolicy keeps flag-derived configuration at its original key.
-	// Schema-3 startup extracts embedded capabilities to SubGlobCapabilityState.
+	// RC.7 stores independent replicated activations in SubGlobCapabilityState.
 	SubGlobClusterPolicy byte = 0x13
 	// SubGlobLastIdempotencyEvictionCutoff stores the monotonic high-water scan
 	// horizon of every applied IdempotencyEviction: [ZoneGlobal][…] → uint64 BE
@@ -332,10 +357,7 @@ const (
 	// from a complete scan. It lives outside SubGlobBloom so the prior binary's
 	// block reader ignores it during rollback.
 	SubGlobBloomProjectionSeal byte = 0x16
-	// SubGlobMembershipFormat stores the format revision for the persisted
-	// cluster membership directory.
-	SubGlobMembershipFormat byte = 0x17
-	SubGlobCapabilityState  byte = 0x18
+	SubGlobCapabilityState     byte = 0x18
 	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
 	// an unlogged force removal mutates Raft membership.
 	SubGlobForceRemoveIntent byte = 0x19
@@ -360,11 +382,14 @@ const (
 	// It survives in-cluster recovery/snapshot sync and is cleared when a
 	// backup is restored into a different cluster.
 	SubTransientDrainState byte = 0x03
+	// Published checkpoint metadata is technical cluster state. It is removed
+	// by cross-cluster restore, unlike the checkpoint's business data.
+	SubTransientBackupPublishedDestination byte = 0x04
+	// 0x05 was used for the duplicate per-node backup publication record.
 )
 
 // ---------------------------------------------------------------------------
-// Legacy constants — kept as aliases for backward compatibility in call sites.
-// New code should use Zone* / SubAttr* / SubCache* directly.
+// Canonical key encoding constants.
 // ---------------------------------------------------------------------------
 
 // Canonical key separators used inside attribute canonical keys
@@ -437,13 +462,24 @@ func NewStore(
 	meter metric.Meter,
 	cfg Config,
 ) (*Store, error) {
+	return newStore(dataDir, logger, meter, cfg, false)
+}
+
+// NewEphemeralStore opens a disposable store without a WAL. It must not be
+// used for Raft-backed state, where peer membership needs durable writes.
+func NewEphemeralStore(dataDir string, logger logging.Logger, meter metric.Meter, cfg Config) (*Store, error) {
+	return newStore(dataDir, logger, meter, cfg, true)
+}
+
+func newStore(dataDir string, logger logging.Logger, meter metric.Meter, cfg Config, disableWAL bool) (*Store, error) {
 	stallState := NewWriteStallState()
 	pebbleLogger := NewPebbleLogger(logger)
+	sstPrehasher := newSSTPrehasher(filepath.Join(dataDir, liveDir), logger)
 
 	opts := &pebble.Options{
 		Logger:             pebbleLogger,
 		FormatMajorVersion: pebble.FormatNewest,
-		EventListener:      newStoreEventListener(logger, pebbleLogger, meter, stallState),
+		EventListener:      newStoreEventListener(logger, pebbleLogger, meter, stallState, sstPrehasher),
 		// 1) Absorb more writes before flush => fewer SST files, fewer compactions.
 		MemTableSize:                cfg.MemTableSize,
 		MemTableStopWritesThreshold: cfg.MemTableStopWritesThreshold,
@@ -471,7 +507,7 @@ func NewStore(
 
 		// 6) WAL configuration
 		WALMinSyncInterval: func() time.Duration { return cfg.WALMinSyncInterval },
-		DisableWAL:         cfg.DisableWAL,
+		DisableWAL:         disableWAL,
 	}
 
 	// 7) WAL failover: automatically switch WAL writes to a secondary directory
@@ -616,6 +652,7 @@ func NewStore(
 		maxCheckpoints:          cfg.MaxCheckpoints,
 		stallState:              stallState,
 		iopsCounters:            iopsCounters,
+		sstPrehasher:            sstPrehasher,
 		queryCheckpointReaders:  make(map[uint64]uint64),
 		deletedQueryCheckpoints: make(map[uint64]struct{}),
 	}
@@ -636,12 +673,13 @@ func NewStore(
 	return store, nil
 }
 
-func newStoreEventListener(logger logging.Logger, pebbleLogger pebble.Logger, meter metric.Meter, stallState *WriteStallState) *pebble.EventListener {
+func newStoreEventListener(logger logging.Logger, pebbleLogger pebble.Logger, meter metric.Meter, stallState *WriteStallState, prehasher *sstPrehasher) *pebble.EventListener {
 	events := NewPebbleEventLogger(logger, "live")
 	// TeeEventListener fills nil callbacks with no-ops. Install Pebble's fatal
 	// corruption handler first so composing metrics and logs cannot silence it.
 	events.EnsureDefaults(pebbleLogger)
 	listener := pebble.TeeEventListener(*NewMetricsListener(meter, stallState), *events)
+	listener = pebble.TeeEventListener(listener, *prehasher.listener())
 
 	return &listener
 }
@@ -649,6 +687,33 @@ func newStoreEventListener(logger logging.Logger, pebbleLogger pebble.Logger, me
 // DataDir returns the base data directory path for this store.
 func (s *Store) DataDir() string {
 	return s.dataDir
+}
+
+// PauseSSTPrehash avoids hashing a new SST concurrently with the backup's
+// checkpoint walk. Pauses nest for backups to different destinations.
+func (s *Store) PauseSSTPrehash() {
+	if s.sstPrehasher != nil {
+		s.sstPrehasher.beginBackup()
+	}
+}
+
+// ResumeSSTPrehash starts hashing new completed SSTs after the first backup.
+// Nodes that have never executed a backup do no extra IO.
+func (s *Store) ResumeSSTPrehash() {
+	if s.sstPrehasher != nil {
+		s.sstPrehasher.endBackup()
+	}
+}
+
+// LookupPrehashedSST returns a digest only when the checkpoint file is the
+// same physical SST that the background worker read. A miss is safe and causes
+// the backup to hash the checkpoint file in its normal path.
+func (s *Store) LookupPrehashedSST(name string, checkpointInfo os.FileInfo) (string, bool) {
+	if s.sstPrehasher == nil {
+		return "", false
+	}
+
+	return s.sstPrehasher.lookup(name, checkpointInfo)
 }
 
 // Flush forces a flush of Pebble's memtables to SSTs on disk.
@@ -825,6 +890,9 @@ func CloseSafe(closeFn func() error) (err error) {
 func (s *Store) Close() error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
+	if s.sstPrehasher != nil {
+		s.sstPrehasher.close()
+	}
 
 	db := s.db
 	if db != nil {
@@ -1249,24 +1317,14 @@ func (s *Store) cleanupTemporaryCheckpoints() {
 
 // cleanupIncomingRestore removes the incoming restore directory on startup.
 // A partial incoming checkpoint can be left if the node crashed during follower sync
-// (between PrepareIncomingRestore and RestoreCheckpoint). It is safe to delete.
-//
-// Also drops the legacy path (dataDir/checkpoints/incoming) used by older
-// builds that placed staging inside checkpointsDir; migration is one-way
-// because the dir is always volatile staging.
+// (between PrepareIncomingRestore and ActivateIncomingRestore). It is safe to delete.
 func (s *Store) cleanupIncomingRestore() {
-	paths := []string{
-		filepath.Join(s.dataDir, incomingCheckpointDir),
-		filepath.Join(s.dataDir, checkpointsDir, "incoming"),
-	}
-
-	for _, path := range paths {
-		if err := os.RemoveAll(path); err != nil {
-			s.logger.WithFields(map[string]any{
-				"path":  path,
-				"error": err,
-			}).Errorf("Failed to clean up incoming restore directory")
-		}
+	path := filepath.Join(s.dataDir, incomingCheckpointDir)
+	if err := os.RemoveAll(path); err != nil {
+		s.logger.WithFields(map[string]any{
+			"path":  path,
+			"error": err,
+		}).Errorf("Failed to clean up incoming restore directory")
 	}
 }
 
@@ -1487,6 +1545,15 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	// Verify the checkpoint exists
 	if _, err := os.Stat(checkpointDir); err != nil {
 		return fmt.Errorf("checkpoint %d not found: %w", checkpointID, err)
+	}
+	// The replacement may carry the same SST numbers as this node's previous
+	// DB but completely different bytes. Invalidate its Raft hash inventory
+	// before the first possible live/ swap; a rollback only causes rehashing.
+	if _, err := s.rotateStoreIncarnation(); err != nil {
+		return fmt.Errorf("rotating store incarnation before restore: %w", err)
+	}
+	if s.sstPrehasher != nil {
+		s.sstPrehasher.reset()
 	}
 
 	liveDirectory := filepath.Join(s.dataDir, liveDir)

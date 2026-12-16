@@ -622,68 +622,6 @@ func NewDeleteLedgerRequestListReader(s []*DeleteLedgerRequest) DeleteLedgerRequ
 	return deleteLedgerRequestListReadonly(s)
 }
 
-// DeleteLedgerResponseReader provides read-only access to DeleteLedgerResponse.
-// Call Mutate() to obtain a mutable clone.
-type DeleteLedgerResponseReader interface {
-	Mutate() *DeleteLedgerResponse
-}
-
-type deleteLedgerResponseReadonly DeleteLedgerResponse
-
-func (r *deleteLedgerResponseReadonly) Mutate() *DeleteLedgerResponse {
-	return (*DeleteLedgerResponse)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this DeleteLedgerResponse.
-func (m *DeleteLedgerResponse) AsReader() DeleteLedgerResponseReader {
-	if m == nil {
-		return nil
-	}
-	return (*deleteLedgerResponseReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this DeleteLedgerResponse.
-func (m *DeleteLedgerResponse) Mutate() *DeleteLedgerResponse {
-	return m.CloneVT()
-}
-
-// DeleteLedgerResponseListReader provides read-only iteration over []*DeleteLedgerResponse.
-type DeleteLedgerResponseListReader interface {
-	Len() int
-	Get(i int) DeleteLedgerResponseReader
-	Range(yield func(int, DeleteLedgerResponseReader) bool)
-}
-
-type deleteLedgerResponseListReadonly []*DeleteLedgerResponse
-
-func (l deleteLedgerResponseListReadonly) Len() int { return len(l) }
-
-func (l deleteLedgerResponseListReadonly) Get(i int) DeleteLedgerResponseReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l deleteLedgerResponseListReadonly) Range(yield func(int, DeleteLedgerResponseReader) bool) {
-	for i, v := range l {
-		var r DeleteLedgerResponseReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewDeleteLedgerResponseListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewDeleteLedgerResponseListReader(s []*DeleteLedgerResponse) DeleteLedgerResponseListReader {
-	return deleteLedgerResponseListReadonly(s)
-}
-
 // ListLedgersRequestReader provides read-only access to ListLedgersRequest.
 // Call Mutate() to obtain a mutable clone.
 type ListLedgersRequestReader interface {
@@ -838,6 +776,7 @@ type ApplyRequestReader interface {
 	GetSigned() signaturepb.SignedApplyBatchReader
 	GetForwardedCallerSnapshot() commonpb.CallerSnapshotReader
 	GetSkipResponse() bool
+	GetResponseSignatureAlgorithm() signaturepb.Algorithm
 	WhichVariant() ApplyRequest_VariantReaderCase
 	Mutate() *ApplyRequest
 }
@@ -870,6 +809,10 @@ func (r *applyRequestReadonly) GetForwardedCallerSnapshot() commonpb.CallerSnaps
 
 func (r *applyRequestReadonly) GetSkipResponse() bool {
 	return (*ApplyRequest)(r).GetSkipResponse()
+}
+
+func (r *applyRequestReadonly) GetResponseSignatureAlgorithm() signaturepb.Algorithm {
+	return (*ApplyRequest)(r).GetResponseSignatureAlgorithm()
 }
 
 // ApplyRequest_VariantReaderCase identifies a selected oneof arm by its protobuf field number.
@@ -2001,6 +1944,7 @@ func NewRemoveEventsSinkRequestListReader(s []*RemoveEventsSinkRequest) RemoveEv
 type RegisterSigningKeyRequestReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
+	GetAlgorithm() signaturepb.Algorithm
 	Mutate() *RegisterSigningKeyRequest
 }
 
@@ -2012,6 +1956,10 @@ func (r *registerSigningKeyRequestReadonly) GetKeyId() string {
 
 func (r *registerSigningKeyRequestReadonly) GetPublicKey() []byte {
 	return bytes.Clone((*RegisterSigningKeyRequest)(r).GetPublicKey())
+}
+
+func (r *registerSigningKeyRequestReadonly) GetAlgorithm() signaturepb.Algorithm {
+	return (*RegisterSigningKeyRequest)(r).GetAlgorithm()
 }
 
 func (r *registerSigningKeyRequestReadonly) Mutate() *RegisterSigningKeyRequest {
@@ -3952,21 +3900,13 @@ func NewServerInfoListReader(s []*ServerInfo) ServerInfoListReader { return serv
 // DiscoveryResponseReader provides read-only access to DiscoveryResponse.
 // Call Mutate() to obtain a mutable clone.
 type DiscoveryResponseReader interface {
-	GetResponseSigning() ResponseSigningInfoReader
 	GetServerInfo() ServerInfoReader
 	GetClusterPolicy() commonpb.ClusterPolicyReader
+	GetResponseSigningKeys() ResponseSigningInfoListReader
 	Mutate() *DiscoveryResponse
 }
 
 type discoveryResponseReadonly DiscoveryResponse
-
-func (r *discoveryResponseReadonly) GetResponseSigning() ResponseSigningInfoReader {
-	v := (*DiscoveryResponse)(r).GetResponseSigning()
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
 
 func (r *discoveryResponseReadonly) GetServerInfo() ServerInfoReader {
 	v := (*DiscoveryResponse)(r).GetServerInfo()
@@ -3982,6 +3922,10 @@ func (r *discoveryResponseReadonly) GetClusterPolicy() commonpb.ClusterPolicyRea
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *discoveryResponseReadonly) GetResponseSigningKeys() ResponseSigningInfoListReader {
+	return NewResponseSigningInfoListReader((*DiscoveryResponse)(r).GetResponseSigningKeys())
 }
 
 func (r *discoveryResponseReadonly) Mutate() *DiscoveryResponse {
@@ -4043,6 +3987,7 @@ func NewDiscoveryResponseListReader(s []*DiscoveryResponse) DiscoveryResponseLis
 type ResponseSigningInfoReader interface {
 	GetPublicKey() []byte
 	GetKeyId() string
+	GetAlgorithm() signaturepb.Algorithm
 	Mutate() *ResponseSigningInfo
 }
 
@@ -4054,6 +3999,10 @@ func (r *responseSigningInfoReadonly) GetPublicKey() []byte {
 
 func (r *responseSigningInfoReadonly) GetKeyId() string {
 	return (*ResponseSigningInfo)(r).GetKeyId()
+}
+
+func (r *responseSigningInfoReadonly) GetAlgorithm() signaturepb.Algorithm {
+	return (*ResponseSigningInfo)(r).GetAlgorithm()
 }
 
 func (r *responseSigningInfoReadonly) Mutate() *ResponseSigningInfo {

@@ -26,7 +26,6 @@ func TestHealthCheckIntervalStartup(t *testing.T) {
 
 		return
 	}
-	t.Parallel()
 
 	const intervalError = "Error: validating config: --health-check-interval must be greater than zero"
 	// A later validation error keeps valid-interval cases from starting any

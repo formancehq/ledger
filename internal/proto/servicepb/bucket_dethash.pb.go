@@ -217,17 +217,6 @@ func (m *DeleteLedgerRequest) MarshalDeterministicVT(dAtA []byte) []byte {
 	return append(dAtA, b...)
 }
 
-func (m *DeleteLedgerResponse) MarshalDeterministicVT(dAtA []byte) []byte {
-	if m == nil {
-		return dAtA
-	}
-	b, err := m.MarshalVT()
-	if err != nil {
-		panic("MarshalDeterministicVT: " + err.Error())
-	}
-	return append(dAtA, b...)
-}
-
 func (m *ListLedgersRequest) MarshalDeterministicVT(dAtA []byte) []byte {
 	if m == nil {
 		return dAtA
@@ -268,6 +257,11 @@ func (m *ApplyRequest) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, er
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.ResponseSignatureAlgorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ResponseSignatureAlgorithm))
+		i--
+		dAtA[i] = 0x28
 	}
 	if m.SkipResponse {
 		i--

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"slices"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -20,6 +19,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/adapter/auth"
+	"github.com/formancehq/ledger/v3/internal/application/coverage"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
@@ -64,9 +64,6 @@ type Admission struct {
 	attrs                 *attributes.Attributes
 	numscriptCache        *numscript.NumscriptCache
 	waitLeaderReady       func(context.Context) error
-	// auditProjectionState is node-local admission state. It may reject a
-	// checkpoint proposal before Raft, but never affects deterministic apply.
-	auditProjectionState func() (disabled, rebuilding bool)
 
 	// clusterPolicyCommitted latches once the replicated cluster policy is
 	// observed committed (revision > 0). The steady-state write path then skips
@@ -126,15 +123,6 @@ var phaseBucketBoundaries = []float64{
 func WithMetrics() func(*Admission) {
 	return func(a *Admission) {
 		a.metricsEnabled = true
-	}
-}
-
-// WithAuditProjectionState prevents every admission trigger (public Apply,
-// ClusterService and the automatic scheduler) from committing a query
-// checkpoint whose audit projection cannot be materialized on this node.
-func WithAuditProjectionState(state func() (disabled, rebuilding bool)) func(*Admission) {
-	return func(a *Admission) {
-		a.auditProjectionState = state
 	}
 }
 
@@ -531,10 +519,9 @@ type preparedAdmission struct {
 }
 
 type preparedBatchOrders struct {
-	orders               []*raftcmdpb.Order
-	needs                *plan.Coverage
-	perOrder             []*plan.Coverage
-	requiredCapabilities []uint32
+	orders   []*raftcmdpb.Order
+	needs    *plan.Coverage
+	perOrder []*plan.Coverage
 }
 
 func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.CallerSnapshot, req *servicepb.ApplyRequest) (*preparedAdmission, error) {
@@ -560,9 +547,8 @@ func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.
 func (a *Admission) prepareClusterPolicy(ctx context.Context, caller *commonpb.CallerSnapshot, policy *commonpb.ClusterPolicy) (*preparedAdmission, error) {
 	command := commands.NewCommand()
 	configuration := policy.CloneVT()
-	configuration.CapabilityActivations = nil
 	command.Payload = &raftcmdpb.Proposal_SetClusterPolicy{
-		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: configuration, ConfigurationOnly: true},
+		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: configuration},
 	}
 
 	return a.prepareControl(ctx, caller, command)
@@ -607,7 +593,6 @@ func (a *Admission) admit(ctx context.Context, prepare func(context.Context, *co
 	if err := a.waitLeaderReady(ctx); err != nil {
 		return nil, fmt.Errorf("waiting for leader readiness: %w", err)
 	}
-
 	// Exclude caller, write-gate, and leader-readiness waits from command duration.
 	start := time.Now()
 	defer func() {
@@ -620,40 +605,20 @@ func (a *Admission) admit(ctx context.Context, prepare func(context.Context, *co
 			a.recordActionOutcome(ctx, orders, &err)
 		}
 	}()
-	for {
-		prepared, prepareErr := prepare(ctx, caller.Snapshot())
-		if prepared != nil {
-			orders = prepared.orders
-		}
-		if prepareErr != nil {
-			return nil, prepareErr
-		}
-		fsmFuture, cleanup, proposeErr := propose(ctx, prepared.command, prepared.build)
-		if proposeErr != nil {
-			if !errors.Is(proposeErr, capabilities.ErrActivationPending) {
-				return nil, proposeErr
-			}
-			timer := time.NewTimer(clusterPolicyReadyPollInterval)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-
-				return nil, fmt.Errorf("waiting for capability activation: %w", ctx.Err())
-			case <-timer.C:
-			}
-			if err := a.writeGate.CheckWritesAllowed(); err != nil {
-				return nil, err
-			}
-			if err := a.waitLeaderReady(ctx); err != nil {
-				return nil, err
-			}
-
-			continue
-		}
-		defer cleanup()
-
-		return a.resolveAdmissionResult(ctx, prepared.command, fsmFuture)
+	prepared, prepareErr := prepare(ctx, caller.Snapshot())
+	if prepared != nil {
+		orders = prepared.orders
 	}
+	if prepareErr != nil {
+		return nil, prepareErr
+	}
+	fsmFuture, cleanup, proposeErr := propose(ctx, prepared.command, prepared.build)
+	if proposeErr != nil {
+		return nil, proposeErr
+	}
+	defer cleanup()
+
+	return a.resolveAdmissionResult(ctx, prepared.command, fsmFuture)
 }
 
 func (a *Admission) proposeClusterPolicy(ctx context.Context, command *raftcmdpb.Proposal, build *plan.BuildResult) (*futures.Future[state.ApplyResult], func(), error) {
@@ -677,10 +642,6 @@ func (a *Admission) prepareExecutionBatchAdmission(ctx context.Context, req *ser
 		return verifiedBatch{}, err
 	}
 	if err := a.checkAdmissionMaintenance(allRequestsAreMaintenanceMode(batch.requests)); err != nil {
-		return verifiedBatch{}, err
-	}
-
-	if err := a.checkQueryCheckpointProjectionReady(batch.requests); err != nil {
 		return verifiedBatch{}, err
 	}
 
@@ -724,7 +685,6 @@ func (a *Admission) checkAdmissionMaintenance(allowInMaintenance bool) error {
 }
 
 func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch) (*preparedBatchOrders, error) {
-	// Fix the committed activation snapshot before converting requests to orders.
 	// Idempotency and signature are batch-level now
 	// (carried on the Proposal), so orders no longer hold either.
 	//
@@ -735,19 +695,14 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopOrdersPrep := a.recordPhaseOnExit(ctx, a.ordersPreparationDurationHistogram)
 	defer stopOrdersPrep()
 
-	policy, err := query.ReadClusterPolicy(a.store)
-	if err != nil {
-		return nil, fmt.Errorf("reading committed capability policy: %w", err)
-	}
 	orders, overlay, err := a.requestsToOrders(ctx, batch.requests, batch.sig)
 	if err != nil {
 		return nil, fmt.Errorf("converting requests to orders: %w", err)
 	}
 	prepared := &preparedBatchOrders{orders: orders}
 
-	// Step 1: Extract preload needs and capability dependencies.
-	a.collectPreloadNeeds(prepared, overlay, capabilities.Active(policy))
-
+	// Step 1: Extract preload needs.
+	a.collectPreloadNeeds(prepared, overlay)
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
 	// (machine.Preload installs them unconditionally), so any order carries it
@@ -782,7 +737,6 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, prepared *preparedBatchOrders) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
 	// Step 3-5: Build preloads via shared Builder (no lock)
 	cmd := commands.NewCommand(prepared.orders...)
-	cmd.RequiredCapabilities = prepared.requiredCapabilities
 	cmd.CallerSnapshot = caller
 	if batch.key != "" {
 		cmd.Idempotency = &commonpb.Idempotency{Key: batch.key}
@@ -798,7 +752,7 @@ func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *comm
 	cmdOrders := cmd.GetBatch().GetOrders()
 	for i := range prepared.orders {
 		// coverage_bits lives on OrderTechnical, which may already exist from the
-		// inputs-resolution-hash pass above; orderTechnical is nil-safe either
+		// script input checkpoint pass above; orderTechnical is nil-safe either
 		// way, so Build can be pointed straight at the field it fills.
 		operations[i] = plan.WriteOperation{
 			Coverage: prepared.perOrder[i],
@@ -897,7 +851,6 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 		if errors.Is(err, capabilities.ErrActivationPending) || errors.Is(err, capabilities.ErrCapabilityUnsupported) {
 			return nil, nil, err
 		}
-
 		// Distinguish proposer error (queue full / shutdown) from
 		// marshal / guard errors via the runner's phase sentinels.
 		// The marshal and guard wrappers carry their own diagnostic
@@ -946,8 +899,8 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 		guard.ReleaseLoaders()
 		a.proposeQueueInflight.Add(-1)
 
-		// The proposal was already enqueued. Keep its completion handle so
-		// capability activation retains the membership fence after cancellation.
+		// The proposal was already enqueued. Keep its completion handle so the
+		// caller can observe its final outcome after cancellation.
 		return fsmFuture, nil, err
 	}
 
@@ -1047,30 +1000,6 @@ func (a *Admission) resolveAdmissionResult(ctx context.Context, cmd *raftcmdpb.P
 	return &domain.ApplyResult{Logs: logs, Replayed: result.Replayed}, nil
 }
 
-func (a *Admission) checkQueryCheckpointProjectionReady(reqs []*servicepb.Request) error {
-	if a.auditProjectionState == nil {
-		return nil
-	}
-
-	for _, req := range reqs {
-		if req.GetCreateQueryCheckpoint() == nil {
-			continue
-		}
-
-		disabled, rebuilding := a.auditProjectionState()
-		if disabled {
-			return &domain.BusinessError{Err: domain.ErrAuditDisabled}
-		}
-		if rebuilding {
-			return &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit (rebuilding)"}}
-		}
-
-		return nil
-	}
-
-	return nil
-}
-
 // Barrier proposes a no-op command through Raft and waits for it to be applied.
 // When Barrier returns, all previously proposed entries are guaranteed applied
 // due to Raft log ordering. Returns the Raft commit index at which the barrier was applied.
@@ -1143,12 +1072,15 @@ func (a *Admission) resolveBatch(ctx context.Context, req *servicepb.ApplyReques
 	case *servicepb.ApplyRequest_Signed:
 		sb := v.Signed
 
-		pubKey := a.keyStore.GetPublicKey(sb.GetKeyId())
-		if pubKey == nil {
+		key, found := a.keyStore.GetKey(sb.GetKeyId())
+		if !found {
 			return verifiedBatch{}, fmt.Errorf("%w: %s", signing.ErrUnknownKeyID, sb.GetKeyId())
 		}
+		if key.Algorithm != sb.GetAlgorithm() {
+			return verifiedBatch{}, fmt.Errorf("%w: key %s", signing.ErrKeyAlgorithmMismatch, sb.GetKeyId())
+		}
 
-		if err := signing.Verify(sb, pubKey); err != nil {
+		if err := signing.Verify(sb, key.Bytes); err != nil {
 			return verifiedBatch{}, err
 		}
 
@@ -1406,20 +1338,19 @@ func wrapSystemScoped(order *raftcmdpb.Order, ss *raftcmdpb.SystemScopedOrder) {
 // `domain.StoreFailure`, so the audit chain records `COVERAGE_MISS`
 // rather than a storage fault (EN-1379).
 func addVolumeNeed(p *plan.Coverage, ledgerName, account, asset, color string) {
-	p.Add(dal.SubAttrVolume, domain.VolumeKey{
-		AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-		Asset:      asset,
-		Color:      color,
-	}.Bytes())
+	coverage.AddVolumeNeed(p, ledgerName, account, asset, color)
+}
+
+// addAccountMetadataNeed covers the metadata row and the account lifetime.
+// A metadata-only write can open a normal account without touching a volume.
+func addAccountMetadataNeed(p *plan.Coverage, ledgerName, account, key string) {
+	coverage.AddAccountMetadataNeed(p, ledgerName, account, key)
 }
 
 // addTransactionTargetNeeds preloads the TransactionState entry for a
 // TargetTransaction so the FSM can read it from cache.
 func addTransactionTargetNeeds(p *plan.Coverage, ledgerName string, txID uint64) {
-	p.Add(dal.SubAttrTransaction, domain.TransactionKey{
-		LedgerName: ledgerName,
-		ID:         txID,
-	}.Bytes())
+	coverage.AddTransactionTargetNeed(p, ledgerName, txID)
 }
 
 // extractLedgerScopedNeeds populates the preload Coverage for a ledger-scoped
@@ -1450,68 +1381,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 	case *raftcmdpb.LedgerScopedOrder_MirrorIngest:
 		p.Add(dal.SubAttrLedger, ledgerBytes)
 		p.Add(dal.SubAttrBoundary, ledgerBytes)
-
-		mi := payload.MirrorIngest
-
-		var postings []*commonpb.Posting
-		if ct := mi.GetEntry().GetCreatedTransaction(); ct != nil {
-			postings = ct.GetPostings()
-		} else if rt := mi.GetEntry().GetRevertedTransaction(); rt != nil {
-			postings = rt.GetReversePostings()
-		}
-
-		for _, posting := range postings {
-			addVolumeNeed(p, ledgerName, posting.GetSource(), posting.GetAsset(), posting.GetColor())
-			addVolumeNeed(p, ledgerName, posting.GetDestination(), posting.GetAsset(), posting.GetColor())
-		}
-
-		if ct := mi.GetEntry().GetCreatedTransaction(); ct != nil {
-			for account, mm := range ct.GetAccountMetadata() {
-				for key := range mm.GetValues() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-						Key:        key,
-					}.Bytes())
-				}
-			}
-		}
-
-		if sm := mi.GetEntry().GetSavedMetadata(); sm != nil {
-			switch target := sm.GetTarget().GetTarget().(type) {
-			case *commonpb.Target_Account:
-				for key := range sm.GetMetadata() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: target.Account.GetAddr()},
-						Key:        key,
-					}.Bytes())
-				}
-			case *commonpb.Target_TransactionId:
-				addTransactionTargetNeeds(p, ledgerName, target.TransactionId)
-			}
-		}
-
-		if dm := mi.GetEntry().GetDeletedMetadata(); dm != nil {
-			switch target := dm.GetTarget().GetTarget().(type) {
-			case *commonpb.Target_Account:
-				// Mirror-ingested v2 DELETE_METADATA log applies via
-				// processMirrorDeletedMetadata → AccountMetadata.Delete
-				// → KeyStore.Tombstone. Declare coverage; Tombstone
-				// lazy-fabricates a Gen0 tombstone from Gen1's tag when
-				// only Gen1 has the entry.
-				p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-					AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: target.Account.GetAddr()},
-					Key:        dm.GetKey(),
-				}.Bytes())
-			case *commonpb.Target_TransactionId:
-				// Transaction metadata lives inside the TransactionState
-				// map — no strict-tombstone path, no extra coverage needed.
-				addTransactionTargetNeeds(p, ledgerName, target.TransactionId)
-			}
-		}
-
-		if rt := mi.GetEntry().GetRevertedTransaction(); rt != nil {
-			addTransactionTargetNeeds(p, ledgerName, rt.GetRevertedTransactionId())
-		}
+		coverage.AddMirrorIngestNeeds(p, ledgerName, payload.MirrorIngest)
 	case *raftcmdpb.LedgerScopedOrder_CreatePreparedQuery:
 		p.Add(dal.SubAttrLedger, ledgerBytes)
 		p.Add(dal.SubAttrPreparedQuery, domain.PreparedQueryKey{LedgerName: ledgerName, Name: payload.CreatePreparedQuery.GetQuery().GetName()}.Bytes())
@@ -1555,9 +1425,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 			}
 			for account, mm := range applyData.ExecuteNumscript.GetAccountMetadata() {
 				for key := range mm.GetValues() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account}, Key: key,
-					}.Bytes())
+					addAccountMetadataNeed(p, ledgerName, account, key)
 				}
 			}
 		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
@@ -1576,10 +1444,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 			// themselves are discovered later by the script pass.
 			for account, mm := range applyData.CreateTransaction.GetAccountMetadata() {
 				for key := range mm.GetValues() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-						Key:        key,
-					}.Bytes())
+					addAccountMetadataNeed(p, ledgerName, account, key)
 				}
 			}
 
@@ -1623,10 +1488,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 		case *raftcmdpb.LedgerApplyOrder_AddMetadata:
 			if target, ok := applyData.AddMetadata.GetTarget().GetTarget().(*commonpb.Target_Account); ok {
 				for key := range applyData.AddMetadata.GetMetadata() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: target.Account.GetAddr()},
-						Key:        key,
-					}.Bytes())
+					addAccountMetadataNeed(p, ledgerName, target.Account.GetAddr(), key)
 				}
 			}
 
@@ -1641,10 +1503,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 				// coverage (invariant #6 / #9); Tombstone lazy-
 				// fabricates a Gen0 tombstone from Gen1's tag if a
 				// concurrent Save + rotation raced with admission.
-				p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-					AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: target.Account.GetAddr()},
-					Key:        applyData.DeleteMetadata.GetKey(),
-				}.Bytes())
+				addAccountMetadataNeed(p, ledgerName, target.Account.GetAddr(), applyData.DeleteMetadata.GetKey())
 			}
 
 			if tx, ok := applyData.DeleteMetadata.GetTarget().GetTarget().(*commonpb.Target_TransactionId); ok {
@@ -1741,8 +1600,7 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 		*raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint,
 		*raftcmdpb.SystemScopedOrder_DeleteQueryCheckpoint,
 		*raftcmdpb.SystemScopedOrder_SetQueryCheckpointSchedule,
-		*raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule,
-		*raftcmdpb.SystemScopedOrder_SetClusterPolicy:
+		*raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule:
 		// Nothing to preload; payload identifier silenced via underscore
 		// — the case exists purely so the default catches genuinely new
 		// variants.
@@ -1755,12 +1613,11 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 	}
 }
 
-// collectPreloadNeeds records coverage and capability dependencies.
-func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay, activeCapabilities []capabilities.CapabilityID) {
+// collectPreloadNeeds records aggregate and per-order coverage.
+func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay) {
 	orders := prepared.orders
 	aggregate := plan.NewCoverage()
 	perOrder := make([]*plan.Coverage, len(orders))
-	var required []uint32
 
 	for orderIdx, order := range orders {
 		p := plan.NewCoverage()
@@ -1772,30 +1629,19 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 			extractSystemScopedNeeds(p, orderType.SystemScoped)
 		}
 
-		for _, id := range activeCapabilities {
-			if !slices.Contains(required, uint32(id)) && capabilities.Requires(id, order) {
-				required = append(required, uint32(id))
-			}
-		}
-		if capabilities.RequiresRevertReversePostingOrder(order) && !slices.Contains(required, uint32(capabilities.RevertReversePostingOrder)) {
-			required = append(required, uint32(capabilities.RevertReversePostingOrder))
-		}
-
 		perOrder[orderIdx] = p
 		aggregate.Merge(p)
 	}
-	slices.Sort(required)
 
 	prepared.needs = aggregate
 	prepared.perOrder = perOrder
-	prepared.requiredCapabilities = required
 }
 
 // orderTechnical returns the order's OrderTechnical sub-message, creating it on
 // first use.
 //
 // Every admission-derived technical field goes through it — coverage bits, the
-// inputs-resolution hash, the preload-unavailable marker, the revert-target
+// input checkpoints, the preload-unavailable marker, the revert-target
 // digest — so the passes can run in any order and a new field cannot forget the
 // nil guard. Writing here does not touch the order's logical identity:
 // OrderTechnical is excluded wholesale from the idempotency and business-intent
@@ -1991,7 +1837,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// (matchOrderSkip), so that order applies NO state change. Admission must
 		// mirror that decision here — a predecessor predicted to skip contributes
 		// nothing to the batch overlay, or a later Numscript's
-		// inputs_resolution_hash would embed the phantom effects of an order the
+		// input checkpoints would bind the phantom effects of an order the
 		// FSM actually dropped and be rejected STALE_INPUTS_RESOLUTION forever
 		// (EN-1406). The prediction is a pure function of the order plus the
 		// resolved batch state layered over Pebble.
@@ -2183,7 +2029,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// its reference exactly as the FSM will (processCreateTransaction
 			// stores it in TransactionReferences), identically to the scripted
 			// path below — otherwise the later duplicate would be folded as if it
-			// applied, poisoning the inputs-resolution hash with phantom state.
+			// applied, poisoning the input checkpoints with phantom state.
 			if txRef := createTx.CreateTransaction.GetReference(); txRef != "" {
 				effects.recordReference(domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: txRef})
 			}
@@ -2244,24 +2090,20 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// previous value before writing (indexbuilder relies on it, #186)
 			// via a coverage-gated read.
 			for key := range discovered.ReadMetadata {
-				canonical := key.Bytes()
-				p.Add(dal.SubAttrMetadata, canonical)
-				orderNeeds.Add(dal.SubAttrMetadata, canonical)
+				addAccountMetadataNeed(p, key.LedgerName, key.Account, key.Key)
+				addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
 			}
 
 			for key := range discovered.WriteMetadata {
-				canonical := key.Bytes()
-				p.Add(dal.SubAttrMetadata, canonical)
-				orderNeeds.Add(dal.SubAttrMetadata, canonical)
+				addAccountMetadataNeed(p, key.LedgerName, key.Account, key.Key)
+				addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
 			}
 
 			// Bind the resolved inputs to the order's technical sub-message. The
-			// FSM re-resolves against preloaded values and rejects with
-			// ErrStaleInputsResolution if the hash differs (inputs changed between
-			// admission and apply). Nil for fully-static scripts (nothing read) —
-			// the FSM then skips the check. Technical is created nil-safely and
-			// shared with the coverage-bits pass (order-independent).
-			orderTechnical(order).InputsResolutionHash = discovered.InputsHash
+			// FSM re-resolves against preloaded values and checks each query-batch
+			// checkpoint before the next dependent query. Scripts without state reads
+			// carry no checkpoints. Technical is shared with the coverage-bits pass.
+			orderTechnical(order).InputCheckpoints = discovered.Checkpoints
 
 			// Fold this script's effects into the batch accumulator so a later
 			// order in the same atomic batch resolves against them (EN-1406 P1-1).
@@ -2430,7 +2272,7 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 				UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{
 					Name:   reqType.UpdatePreparedQuery.GetName(),
 					Filter: reqType.UpdatePreparedQuery.GetFilter(),
-					Target: reqType.UpdatePreparedQuery.GetTarget().Enum(),
+					Target: reqType.UpdatePreparedQuery.GetTarget(),
 				},
 			},
 		})
@@ -2592,6 +2434,7 @@ func (a *Admission) systemRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 				RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{
 					KeyId:       reqType.RegisterSigningKey.GetKeyId(),
 					PublicKey:   reqType.RegisterSigningKey.GetPublicKey(),
+					Algorithm:   reqType.RegisterSigningKey.GetAlgorithm(),
 					ParentKeyId: parentKeyID,
 				},
 			},
@@ -2786,7 +2629,7 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 		// digest-binding passes, NOT attached to the order: the FSM re-derives
 		// the postings from the coverage-gated TransactionState, so the
 		// audit-bound order carries caller intent but no state-derived target
-		// postings. The proposal's RequiredCapabilities declares posting order.
+		// postings. RC.7 always reverses the target posting sequence.
 		//
 		// A miss (missing ledger or missing tx) is an absent observation, not an
 		// error, and the proposal still enters Raft; the FSM apply is the audit

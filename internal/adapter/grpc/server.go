@@ -37,6 +37,7 @@ import (
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
@@ -571,6 +572,12 @@ func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) er
 	if st := grpcerr.SigningStatus(err); st != nil {
 		return st.Err()
 	}
+	if errors.Is(err, signing.ErrKeyAlgorithmMismatch) {
+		return status.Error(codes.PermissionDenied, err.Error())
+	}
+	if errors.Is(err, signing.ErrUnsupportedAlgorithm) {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
 
 	// A RemoveNode response can outlive the Raft mutation it initiated: the
 	// ConfChange is committed before the async FSM batch makes the durable
@@ -594,10 +601,10 @@ func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) er
 		return st.Err()
 	}
 
-	// Removing an already-absent node is a stable membership postcondition,
-	// not an internal server failure. Operators can treat NotFound as
-	// idempotent success, while callers that need certainty can confirm via
-	// GetClusterState.
+	// An operation on a node that is not a member, such as a refresh. Removal
+	// does not return it: RemoveNode verifies that no unapplied entry would add
+	// an absent node and then succeeds, or fails with FailedPrecondition. Older
+	// servers returned NotFound for an absent removal target.
 	if errors.Is(err, node.ErrNodeNotInCluster) {
 		st := status.New(codes.NotFound, err.Error())
 
@@ -685,6 +692,13 @@ func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) er
 	// (with the STALE_RAFT_PROGRESS detail and remediation); this generic
 	// mapping covers the admin cluster.AddLearner path.
 	if errors.Is(err, node.ErrNodeStaleProgress) {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
+
+	// A force removal refused because an unapplied ConfChange would re-add
+	// the node succeeds after the operator removes the other unreachable
+	// voters and the change applies.
+	if errors.Is(err, node.ErrForceRemovePendingConfChange) {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 

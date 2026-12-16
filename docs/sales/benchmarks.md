@@ -1,6 +1,11 @@
 # Performance Benchmarks
 
-## Latest Results (2026-01-29, Staging)
+This report records an earlier staging run. It is not a performance guarantee
+for the current release. The charts below preserve the reported observations;
+the server revision and complete run configuration are not recorded here, so
+the figures cannot be reproduced from this page alone.
+
+## Historical Results (2026-01-29, Staging)
 
 | Metric | Value |
 |--------|-------|
@@ -35,7 +40,7 @@
 | Node 2 | Follower | ~20% |
 | Node 3 | Leader | ~30-45% |
 
-The Raft leader consumes ~50% more CPU than followers due to proposal processing overhead. CPU utilization remains under 50% even at peak load.
+The reported leader CPU range is higher than the followers’ range. These observations alone do not establish the cause or the capacity available under a different workload.
 
 ### Memory Usage
 
@@ -48,12 +53,16 @@ The Raft leader consumes ~50% more CPU than followers due to proposal processing
 
 | Parameter | Value |
 |-----------|-------|
-| Script | `any_unbounded_to_any.js` |
+| Script | [`any_unbounded_to_any.js`](../../tests/perf/scripts/any_unbounded_to_any.js) |
 | Parallelism | 3 pods |
 | Virtual Users | 100 |
 | Stages | 1m ramp-up, 5m steady, 1m ramp-down |
 | Bulk Size | 50 transactions/request |
 | Atomic Mode | Enabled |
+
+The reported run used `BULK_SIZE=50` and `BULK_ATOMIC=true`. The current script
+defaults to a bulk size of 1, so select these values explicitly when comparing
+workloads.
 
 The script simulates transactions from variable sources to variable destinations with unbounded overdraft. Each iteration sends a bulk of 50 transactions with unique source/destination pairs.
 
@@ -64,12 +73,12 @@ The script simulates transactions from variable sources to variable destinations
 
 Each HTTP request is a bulk operation containing 50 transactions.
 
-## Key Takeaways
+## Interpreting the results
 
 - **High throughput**: >100K tx/s sustained on a 3-node cluster with 8 cores per node
-- **Low latency**: p99 < 75ms even under maximum load
+- **Low latency**: p99 < 75ms in the reported workload
 - **Stability**: No visible degradation during the 7-minute test
-- **CPU efficiency**: <50% utilization leaves headroom for additional load
+- **CPU observations**: reported utilization stayed below 50%; this does not establish additional capacity
 - **Balanced distribution**: All 3 nodes process the same load (Raft replication)
 
 ## Charts

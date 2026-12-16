@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -136,23 +137,15 @@ func appendAuditItems(b *dal.WriteSession, auditSequence uint64, items ...*audit
 	return nil
 }
 
-// SaveSigningKey stores an Ed25519 public key in the batch.
-// The value format is [publicKey (32 bytes)][parentKeyID (UTF-8 variable)].
-// Backward-compatible: existing 32-byte values are treated as root keys (no parent).
-func SaveSigningKey(b *dal.WriteSession, keyID string, publicKey []byte, parentKeyID string) error {
-	b.KeyBuilder.
-		PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKey).
-		PutString(keyID)
-
-	value := publicKey
-	if parentKeyID != "" {
-		value = make([]byte, len(publicKey)+len(parentKeyID))
-		copy(value, publicKey)
-		copy(value[len(publicKey):], parentKeyID)
-	}
-
-	err := b.SetBytes(b.KeyBuilder.Consume(), value)
+// SaveSigningKey stores a length-framed algorithm, public key and parent under
+// the single signing-key prefix.
+func SaveSigningKey(b *dal.WriteSession, keyID string, key keystore.PublicKey, parentKeyID string) error {
+	value, err := keystore.EncodeSigningKeyRow(key, parentKeyID)
 	if err != nil {
+		return fmt.Errorf("encoding signing key: %w", err)
+	}
+	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKey).PutString(keyID)
+	if err := b.SetBytes(b.KeyBuilder.Consume(), value); err != nil {
 		return fmt.Errorf("saving signing key: %w", err)
 	}
 
@@ -208,19 +201,14 @@ func saveClusterState(b *dal.WriteSession, state *commonpb.PersistedClusterState
 	return b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, state)
 }
 
-// SaveClusterPolicy atomically saves the existing policy and detached capabilities.
-// The assembled message is a compatibility view, not another stored authority.
+// SaveClusterPolicy saves only revisioned configuration. Capability state has
+// its own replicated lifecycle and is written by SaveCapabilityState.
 func SaveClusterPolicy(b *dal.WriteSession, policy *commonpb.ClusterPolicy) error {
-	configuration := policy.CloneVT()
-	configuration.CapabilityActivations = nil
-	if err := b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, configuration); err != nil {
-		return err
-	}
-	if err := b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobCapabilityState}, &commonpb.CapabilityState{Activations: policy.GetCapabilityActivations()}); err != nil {
-		return err
-	}
+	return b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, policy)
+}
 
-	return nil
+func SaveCapabilityState(b *dal.WriteSession, state *commonpb.CapabilityState) error {
+	return b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobCapabilityState}, state)
 }
 
 // SaveQueryCheckpointSchedule stores the query checkpoint schedule cron expression in the batch.
@@ -492,6 +480,7 @@ var ledgerScopedAttrTypes = []byte{
 	dal.SubAttrNumscriptContent,
 	dal.SubAttrPreparedQuery,
 	dal.SubAttrIndex,
+	dal.SubAttrAccountIncarnation,
 }
 
 // DeleteLedgerData removes all per-ledger data from Pebble for the given ledger.

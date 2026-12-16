@@ -100,11 +100,11 @@ Interfaces with mockgen: `Transport` (`internal/infra/node/transport.go`), `Cont
 
 **Before changing a protobuf field's encoding or adding a field, audit the hand-rolled wire sites** — grep the read side (`protowire.Consume*`) as well as the write side (`protowireutil` / `AppendTag`). `internal/application/indexbuilder/protowire_postings.go` hardcodes field numbers when decoding `Log` / `LogPayload` / `ApplyLedgerLog` / `LedgerLog` / `Transaction` / `TouchedVolume` / `Posting`, and a stale literal there fails **silently**: the parser skips the unrecognised field and yields empty postings, with nothing failing at compile time. `internal/infra/plan/predicted_index.go` reads its field number from the descriptor so the number self-heals, but its `fixed64` wire type is hardcoded. See [protobuf.md](contributing/protobuf.md#wire-changes-audit-the-hand-rolled-wire-sites-first).
 
-See [docs/technical/contributing/protobuf.md](docs/technical/contributing/protobuf.md) for full details (file locations, vtprotobuf, Uint256 wire format, adding new command models).
+See [docs/technical/contributing/protobuf.md](contributing/protobuf.md) for full details (file locations, vtprotobuf, Uint256 wire format, adding new command models).
 
 ## Conventions
 
-For full conventions with examples, see [docs/technical/contributing/conventions.md](docs/technical/contributing/conventions.md).
+For full conventions with examples, see [docs/technical/contributing/conventions.md](contributing/conventions.md).
 
 Key rules:
 1. **One file per command** and **one file per HTTP handler**
@@ -118,7 +118,7 @@ Key rules:
 ## File Structure
 
 - **Server**: `cmd/server/` - main server binary entry point
-- **CLI**: `cmd/ledgerctl/` - one file per sub-command. See [docs/ops/cli.md](docs/ops/cli.md).
+- **CLI**: `cmd/ledgerctl/` - one file per sub-command. See [docs/ops/cli.md](../ops/cli.md).
 - **Domain**: `internal/domain/` - value objects, **business errors emitted by the FSM**, domain services (`processing/`, `accounttype/`, `analysis/`, `replay/`), and cryptographic primitives (`crypto/signing/`, `crypto/keystore/`). Errors in this package are FSM-generated business outcomes (e.g. `ErrInsufficientFund`, `ErrEmptyTransaction`, `ErrLedgerNameRequired`). Admission / integration / config validators live in `internal/application/<layer>/errors.go` and use `domain.NewValidationSentinel` to build their own sentinels — do NOT pile non-FSM errors into `internal/domain`.
 - **Bootstrap**: `internal/bootstrap/` - composition root (fx wiring, config, TLS, persisted config)
 - **Application**: `internal/application/` - use cases (`admission/`, `ctrl/`, `events/`, `check/`, `indexbuilder/`, `mirror/`)
@@ -155,7 +155,7 @@ Tests with event-sink feature tags (`kafka`, `clickhouse`) start Testcontainers 
 
 ## Testing Conventions
 
-See [docs/technical/contributing/testing.md](docs/technical/contributing/testing.md) for full testing guidelines.
+See [docs/technical/contributing/testing.md](contributing/testing.md) for full testing guidelines.
 
 Key rules:
 - **Never use `time.Sleep`** in tests - use `require.Eventually`
@@ -182,21 +182,21 @@ go test -tags "e2e,clickhouse" ./tests/e2e/... -timeout 20m
 
 ## Configuration Safety Checks
 
-The server persists critical config (`node-id`, `cluster-id`, `idempotency-ttl`, `storage-schema-version`) in Pebble under the Global zone on first boot and validates on subsequent boots. Mismatch on `node-id`/`cluster-id` is fatal. Use `--unsafe-skip-config-validation` to bypass (dangerous). Schema version mismatches are never bypassable, even with `--unsafe-skip-config-validation`. See [docs/ops/deployment.md](docs/ops/deployment.md) and [docs/ops/cli.md](docs/ops/cli.md) for details.
+The server persists critical config (`node-id`, `cluster-id`, `idempotency-ttl`, `storage-schema-version`) in Pebble under the Global zone on first boot and validates on subsequent boots. Mismatch on `node-id`/`cluster-id` is fatal. Use `--unsafe-skip-config-validation` to bypass (dangerous). Schema version mismatches are never bypassable, even with `--unsafe-skip-config-validation`. See [docs/ops/deployment.md](../ops/deployment.md) and [docs/ops/cli.md](../ops/cli.md) for details.
 
 Key files: `internal/bootstrap/persisted_config.go`, `internal/bootstrap/config_validation.go`, `internal/bootstrap/module.go`.
 
 ## Request Signing
 
-Ed25519 request signing for authenticity and integrity. See [docs/ops/signing.md](docs/ops/signing.md) for operations and [docs/ops/maintenance-mode.md](docs/ops/maintenance-mode.md) for maintenance mode.
+Ed25519 request signing for authenticity and integrity. See [docs/ops/signing.md](../ops/signing.md) for operations and [docs/ops/maintenance-mode.md](../ops/maintenance-mode.md) for maintenance mode.
 
 ## Architecture
 
-See [docs/technical/architecture/](docs/technical/architecture/) for detailed architecture documentation. Key design principles:
+See [docs/technical/architecture/](architecture/) for detailed architecture documentation. Key design principles:
 
 - **Single Raft group** manages all ledgers
 - **FSMs must be fast** - they run in the critical path of Raft consensus
-- **Uber fx** for dependency injection - see [docs/technical/contributing/getting-started.md](docs/technical/contributing/getting-started.md)
+- **Uber fx** for dependency injection - see [docs/technical/contributing/getting-started.md](contributing/getting-started.md)
 - **Formance go-libs** for service lifecycle, OTLP, HTTP server
 
 - I would like you to respect the concepts of DRY (Don't Repeat Yourself).

@@ -42,17 +42,17 @@ func (c *testDrainCluster) NodeStatus(_ context.Context, id uint64) (drainNodeSt
 	return c.status[id], nil
 }
 
-func TestPreflightDrainRequiresReleaseSupportBeforeMarker(t *testing.T) {
+func TestPreflightDrainRequiresMatchingNodeBeforeMarker(t *testing.T) {
 	t.Parallel()
 	c := &testDrainCluster{
 		current: drainDecision{Members: []uint64{1, 2}},
 		status: map[uint64]drainNodeStatus{
-			1: {NodeID: 1, SupportsRelease: true},
-			2: {NodeID: 2},
+			1: {NodeID: 1},
+			2: {NodeID: 3},
 		},
 	}
-	require.ErrorContains(t, preflightDrain(t.Context(), c), "node 2 has not confirmed drain release support")
-	c.status[2] = drainNodeStatus{NodeID: 2, SupportsRelease: true}
+	require.ErrorContains(t, preflightDrain(t.Context(), c), "node 2 reported an unexpected node ID")
+	c.status[2] = drainNodeStatus{NodeID: 2}
 	require.NoError(t, preflightDrain(t.Context(), c))
 }
 
@@ -106,18 +106,18 @@ func TestEnsureDrainReleasedRequiresEveryMemberDurableApply(t *testing.T) {
 		release: drainReleaseDecision{Epoch: "e1", Index: 51, Members: []uint64{1, 2}},
 		current: drainDecision{Members: []uint64{2, 1}},
 		status: map[uint64]drainNodeStatus{
-			1: {NodeID: 1, SupportsRelease: true, ReleaseIndex: 51, LastPersistedIndex: 51, SyncStatus: "normal"},
-			2: {NodeID: 2, SupportsRelease: true, ReleaseIndex: 51, LastPersistedIndex: 50, SyncStatus: "normal"},
+			1: {NodeID: 1, ReleaseIndex: 51, LastPersistedIndex: 51, SyncStatus: "normal"},
+			2: {NodeID: 2, ReleaseIndex: 51, LastPersistedIndex: 50, SyncStatus: "normal"},
 		},
 	}
 	ready, err := ensureDrainReleased(t.Context(), c, "e1")
 	require.NoError(t, err)
 	require.False(t, ready)
-	c.status[2] = drainNodeStatus{NodeID: 2, SupportsRelease: true, ReleaseIndex: 51, LastPersistedIndex: 51, SyncStatus: "normal"}
+	c.status[2] = drainNodeStatus{NodeID: 2, ReleaseIndex: 51, LastPersistedIndex: 51, SyncStatus: "normal"}
 	ready, err = ensureDrainReleased(t.Context(), c, "e1")
 	require.NoError(t, err)
 	require.True(t, ready)
-	c.status[2] = drainNodeStatus{NodeID: 2, SupportsRelease: true, DrainEpoch: "e1", DrainIndex: 52, ReleaseIndex: 51, LastPersistedIndex: 52, SyncStatus: "normal"}
+	c.status[2] = drainNodeStatus{NodeID: 2, DrainEpoch: "e1", DrainIndex: 52, ReleaseIndex: 51, LastPersistedIndex: 52, SyncStatus: "normal"}
 	_, err = ensureDrainReleased(t.Context(), c, "e1")
 	require.ErrorContains(t, err, "expected drain release")
 }

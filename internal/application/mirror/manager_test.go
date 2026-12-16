@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
@@ -34,9 +35,9 @@ func quietV2Source(t *testing.T) string {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(v2.V2LogPage{
+		assert.NoError(t, json.NewEncoder(w).Encode(v2.V2LogPage{
 			Cursor: v2.V2LogCursor{PageSize: 10, HasMore: false},
-		})
+		}))
 	}))
 	t.Cleanup(srv.Close)
 

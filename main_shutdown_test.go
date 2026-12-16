@@ -66,7 +66,6 @@ func TestSIGTERMShutdownDeadline(t *testing.T) {
 		return
 	}
 
-	t.Parallel()
 	for _, stalled := range []bool{true, false} {
 		name := "completed_body"
 		if stalled {

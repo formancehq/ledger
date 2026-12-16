@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -60,6 +61,66 @@ func TestUnclassifiedCompilerFailureIsUncommitted(t *testing.T) {
 	require.True(t, uncommitted)
 	_, auditable := err.(domain.SerializableError)
 	require.False(t, auditable)
+}
+
+func capacityScript(header func(n int) string, line string, n int) string {
+	var b strings.Builder
+	if header != nil {
+		b.WriteString(header(n))
+	}
+	for i := range n {
+		fmt.Fprintf(&b, line, i)
+	}
+
+	return b.String()
+}
+
+func capacityVars(typ, prefix string) func(n int) string {
+	return func(n int) string {
+		var b strings.Builder
+		b.WriteString("vars {\n")
+		for i := range n {
+			fmt.Fprintf(&b, "  %s $%s%d\n", typ, prefix, i)
+		}
+		b.WriteString("}\n")
+
+		return b.String()
+	}
+}
+
+// A script over a VM capacity limit is an uncommitted compile rejection whose
+// public message is the library's description of the exceeded bound.
+func TestCompilerCapacityFailureShowsTheExceededBound(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		bound  string
+		script string
+	}{
+		{"string registers", "register bank overflow: more than 255 registers live at once in the string bank", capacityScript(capacityVars("account", "a"), "send [USD 1] ( source = $a%d destination = @out )\n", 254)},
+		{"int registers", "register bank overflow: more than 255 registers live at once in the int bank", capacityScript(capacityVars("number", "n"), "send [USD $n%d] ( source = @world destination = @out )\n", 253)},
+		{"jump offset", "jump overflow: a jump spans more than 65535 instructions", "send [USD 1] ( source = @world destination = {\n" + capacityScript(nil, "max [USD 1] to @a%d\n", 3450) + "remaining to @r\n} )\n"},
+		{"string constants", "constant pool overflow: more than 65536 string constants", capacityScript(nil, "set_tx_meta(\"k%d\", \"v\")\n", 65535)},
+		{"int constants", "constant pool overflow: more than 65536 int constants", capacityScript(nil, "set_tx_meta(\"k\", %d)\n", 65537)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := compileFromText(NewNumscriptCache(1), tc.script, nil)
+			require.NotNil(t, err)
+			require.Equal(t, domain.ErrReasonNumscriptCompileError, err.Reason())
+			require.Equal(t, domain.KindValidation, err.Kind())
+			_, uncommitted := err.(domain.UncommittedFailure)
+			require.True(t, uncommitted)
+			_, auditable := err.(domain.SerializableError)
+			require.False(t, auditable)
+
+			message, metadata, _ := domain.PublicErrorDetails(err)
+			require.Equal(t, "numscript compile error: "+tc.bound, message)
+			require.Empty(t, metadata)
+		})
+	}
 }
 
 // TestSafeResolveDependencies_DescribableSurvivesLibrary verifies that a typed

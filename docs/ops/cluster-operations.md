@@ -17,11 +17,13 @@ This model is dynamic: nodes discover the cluster at startup, no static peer lis
 The first node in the cluster must start with the `--bootstrap` flag:
 
 ```bash
-ledger run \
+ledger-server run \
   --node-id 1 \
   --cluster-id prod-ledger \
   --bootstrap \
   --bind-addr 127.0.0.1:7777 \
+  --wal-dir ./wal/node-1 \
+  --data-dir ./data/node-1 \
   --grpc-port 8888
 ```
 
@@ -52,18 +54,20 @@ The `--bootstrap` flag must only be used **once**, on the **first node**, on its
 Subsequent nodes join the cluster with `--join`, pointing to any existing cluster member's **RaftServer** address (the inter-node Raft transport port, not the external gRPC service port):
 
 ```bash
-ledger run \
+ledger-server run \
   --node-id 2 \
   --cluster-id prod-ledger \
   --join 127.0.0.1:7777 \
   --bind-addr 127.0.0.1:7778 \
+  --wal-dir ./wal/node-2 \
+  --data-dir ./data/node-2 \
   --http-port 9001 \
   --grpc-port 8890 \
   --grpc-peer-port 8891
 ```
 
-When multiple nodes run on the same host, every listener must use a distinct
-port. The bootstrap node uses the default HTTP, public gRPC, and peer ports
+When multiple nodes run on the same host, each node needs separate WAL and
+data directories, and every listener must use a distinct port. The bootstrap node uses the default HTTP, public gRPC, and peer ports
 (`9000`, `8888`, and `8889`); the joining node therefore uses `9001`, `8890`,
 and `8891`. The public gRPC port and the peer gRPC port must also be distinct
 within each node.
@@ -407,7 +411,13 @@ Where:
 - `threshold`: the `--learner-promotion-threshold` flag value (default: 100)
 - `commitIndex`: the current commit index of the cluster
 
-When eligible, the leader proposes a `ConfChangeV2` with `ConfChangeAddNode`, which promotes the learner to a full voter. This ConfChange goes through normal Raft consensus.
+The leader must also be ready, outside a drain, and able to acquire the
+configuration-change slot. It verifies the learner's membership identity and
+refuses identities with a pending or recorded removal. Promotion attempts for
+the same learner are rate-limited to once every two seconds.
+
+When eligible, the leader proposes a `ConfChangeV2` with `ConfChangeAddNode`,
+which promotes the learner to a full voter through normal Raft consensus.
 
 ### Configuration
 
@@ -441,15 +451,16 @@ fi
 - **Pod management policy**: `Parallel` (all pods start simultaneously)
 - **Pod-0**: bootstraps the cluster
 - **Other pods**: join via pod-0, retrying peer discovery with backoff until pod-0 answers (no deadline)
-- **Auto-promotion**: controlled by `config.raft.learnerPromotionThreshold` in the Ledger CR spec
+- **Auto-promotion**: controlled by `spec.raft.learnerPromotionThreshold` on the `Cluster` resource
 - **Node IDs**: `POD_INDEX + 1` (Pod 0 = Node 1, Pod 1 = Node 2, etc.)
 
 ### Scaling
 
-To add nodes, update the `replicas` field in the Ledger CR:
+To add nodes to an operator-managed cluster, update `spec.replicas` on the `Cluster` resource. The operator requires an odd replica count.
+The Kubernetes API can accept an even count, but the operator reports `ConfigValid=False` and waits for a corrected spec.
 
 ```bash
-kubectl patch ledgers.ledger.formance.com my-ledger --type=merge -p '{"spec":{"replicas":5}}'
+kubectl patch clusters.ledger.formance.com my-cluster --type=merge -p '{"spec":{"replicas":5}}'
 ```
 
 New pods will join the existing cluster as learners and be auto-promoted once caught up.
@@ -528,9 +539,9 @@ ledgerctl cluster status
 
 - After removal, the removed node will no longer receive Raft messages or log entries
 - The removed node should be stopped by the operator after the removal is confirmed
-- Retrying an already-committed removal returns gRPC `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`; verify `cluster status` and treat absence as the successful postcondition
+- Retrying an already-committed removal succeeds without any change. For a node absent from the configuration, the leader first checks that no unapplied configuration change would add it, such as a learner addition still waiting for quorum, and returns `FailedPrecondition` if one would; retry after it applies. Servers before `v3.0.0-rc.7` returned gRPC `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`, and absence in `cluster status` was the postcondition
 - If the caller stops waiting after the ConfChange commits but before its FSM batch is durable, the RPC returns `Unavailable` with reason `RAFT_NODE_REMOVAL_COMMITTED` and the committed Raft index. The removed identity remains blocked from rejoining while apply catches up.
-- During Kubernetes scale-down, the operator checks structured `cluster status --json` for every removed ordinal, including Pending or missing replacement Pods, and again after any removal error. Pod state never proves that a stable node ID is absent. Replicas are reduced and PVC deletions are issued only after each ordinal is already absent or its removal succeeds; an unresolved membership check/removal retains replicas and PVCs. Earlier removals may already have committed and are recognized on retry. See the [operator scale-down contract](../../misc/operator/README.md#overview).
+- During Kubernetes scale-down with a pod-0 image of `v3.0.0-rc.7` or later, or any image that is not a published release tag, the operator calls `remove-node` for every removed ordinal, including Pending or missing replacement Pods, and only its success proves the node is gone; a status read could report a node absent while its addition is still pending. With a published release image older than `v3.0.0-rc.7` it checks structured `cluster status --json` before each removal and again after any removal error. Pod state never proves that a stable node ID is absent. Replicas are reduced and PVC deletions are issued only after each ordinal is already absent or its removal succeeds; an unresolved membership check/removal retains replicas and PVCs. Earlier removals may already have committed and are recognized on retry. See the [operator scale-down contract](../../misc/operator/README.md#overview).
 - Removing a voter reduces the cluster quorum size; ensure the remaining cluster can still form a majority
 - For a 3-node cluster, removing one voter leaves a 2-node cluster where both nodes must be available for writes
 
@@ -597,16 +608,34 @@ off-cluster backup instead. See
 
 **How it works:**
 
+A consensus-based membership change waiting for quorum leaves emergency
+admission available. If force removal restores quorum, the original
+membership request can finish when its entry commits and applies. A cluster
+policy activation waiting for its membership barrier is cancelled before
+submitting its activation entry. Once the activation submits, the force path
+waits for its result.
+
+The force path refuses with `FailedPrecondition` while an unapplied membership
+change in the leader's log would add or promote the target, for example a
+promotion of the target that was waiting for the lost quorum. If it ran, that
+change could commit right after the removal and make the dead node a voter
+again. The error names the change and its log index. Force-remove the other
+unreachable voters first; the promotion then applies, and the retry succeeds.
+The Kubernetes operator does this itself: during scale-down it defers a refused
+node and retries it after removing the other crashed nodes.
+
+The force path then:
+
 1. `ForceRemoveNode` validates the required member identity and durably records it and the removal timestamp in a dedicated, synced Pebble intent key, then directly calls `rawNode.ApplyConfChange()` on the leader, bypassing the Raft log. This immediately recalculates the live quorum and can advance the live commit index before persistence.
 2. The updated `ConfState` is persisted to the WAL snapshot immediately (before the peer row is deleted, so a crash between the two heals to "voter absent, orphan address" rather than "voter present, unreachable")
-3. `Membership.CompleteForceRemove` atomically deletes the peer row and intent from Pebble and writes its removed-member tombstone, then drops the peer from the in-memory cache + transport + service pool in lockstep
-4. Pebble's WAL is synced to make the peer deletion, tombstone, and intent deletion durable. After the command succeeds, Raft processing resumes with the reduced quorum.
+3. `Membership.CompleteForceRemove` uses one synchronized Pebble batch to delete the peer row and intent and write the removed-member tombstone. After that batch succeeds, it drops the peer from the in-memory cache, transport, and service pool. Raft processing resumes with the reduced quorum.
 
 The live etcd/raft tracker mutation in step 1 cannot be rolled back safely. If
-the WAL persistence in step 2, the Pebble batch in step 3, or the sync in step 4 fails, the command returns an error and the node
+the WAL persistence in step 2 or the Pebble batch write or sync in step 3
+fails, the command returns an error and the node
 immediately enters a terminal state: it rejects new Raft commands and proposals,
 stops its Raft tasks, and terminates. A WAL failure skips peer cleanup; a
-Pebble batch failure leaves the peer row for startup repair.
+Pebble batch failure can leave the peer row and intent for startup repair.
 Restart uses the membership in the latest durable snapshot. A failure before
 the atomic snapshot-file replacement restores the previous voter set; a later
 WAL-record failure can restart with the new voter set because the replacement
@@ -614,9 +643,10 @@ file matches the snapshot's existing term/index. Both outcomes are safe because
 the failed process stops before executing more work. After restart, inspect the
 cluster state and retry only if the target is still present and the storage
 fault has been resolved. When durable ConfState excludes the peer, startup
-atomically deletes the marked peer row and writes its removed-member tombstone before
-serving joins. If this repair fails, startup fails. A retry is neither needed
-nor possible when the member is already absent.
+uses the same synchronized batch to delete the marked peer row and intent
+and write the removed-member tombstone before serving joins. If this repair
+fails, startup fails. A retry is not needed when the member is already absent;
+it succeeds without any change.
 
 **When to use:**
 
@@ -886,7 +916,7 @@ activation itself does not consume a revision.
 | Parameter | CLI Flag | Effect of change |
 |-----------|----------|-----------------|
 | Cache rotation threshold | `--cache-rotation-threshold` | Controls how many Raft entries per cache generation. Lower = less memory, more Pebble reads. Higher = more memory, fewer preloads. |
-| Bloom filter dimensions | `--bloom-*-expected-keys`, `--bloom-*-fp-rate` | Rebuilds affected filters from committed state. |
+| Bloom filter dimensions | `--bloom-*-expected-keys`, `--bloom-*-fp-rate` | Rebuilds all enabled filters from committed state. |
 | Audit hash algorithm | `--hash-algorithm` | Selects the hash function for future audit entries. |
 
 ### Immutable Parameters
@@ -981,25 +1011,25 @@ ledgerctl cluster status
 
 When a config change resets the cache (threshold changed), there is a **race window** between the admission layer (which builds preloads against the old cache state) and the FSM (which resets the cache when applying the config change).
 
-Proposals admitted just before the config change may carry a stale `cache_epoch`. The FSM detects this and rejects the proposal with `Unavailable`, causing the client to **retry automatically** via the gRPC retry policy.
+Proposals admitted just before the config change may carry a stale `cache_epoch`.
+The FSM rejects these with `Unavailable`, so clients must rebuild and retry the
+request. `ledgerctl` configures bounded gRPC retries for `Unavailable`; a custom
+client must configure its own retry handling. The retry can still fail if its
+attempt or deadline budget is exhausted. Use idempotency keys when retrying writes.
 
-**Impact:**
-
-- A small number of in-flight requests may experience a single retry (~1-10 ms additional latency).
-- No data loss or corruption -- the retry rebuilds preloads against the fresh cache state.
-- This only happens once per config change, during the brief window between the config proposal entering the Raft log and the FSM applying it.
-
-**Mitigation:** If zero-downtime is critical, apply the config change during a low-traffic period. The rejection window is typically under 100 ms.
+The number of affected requests and additional latency depend on traffic,
+backoff, and deadlines. Plan capacity for the cold-cache preload work after the
+configuration change.
 
 ### What Happens to the Cache
 
 When the rotation threshold changes, the cache boundaries shift. The FSM:
 
 1. **Resets** the in-memory cache (Gen0 and Gen1 cleared).
-2. **Purges** the persisted cache snapshot zone (0xFF) in Pebble.
+2. **Purges** the persisted cache snapshot zone (`0x02`) in Pebble.
 3. **Increments** the cache epoch (persisted in `PersistedClusterState`).
 
-After the reset, the preloader falls back to Pebble reads (0xF1 zone) for all cache misses. The cache rebuilds naturally as new entries are applied. This causes a temporary increase in Pebble reads until the cache is warm again.
+After the reset, the preloader falls back to Pebble attribute reads (`0x01` zone) for all cache misses. The cache rebuilds naturally as new entries are applied. This causes a temporary increase in Pebble reads until the cache is warm again.
 
 ## Related Documentation
 
@@ -1007,6 +1037,6 @@ After the reset, the preloader falls back to Pebble reads (0xF1 zone) for all ca
 - [Data Flows](../technical/architecture/data-flows.md) - Spool mechanics, entry processing
 - [Spool](../technical/architecture/subsystems/storage/spool.md) - Spool technical implementation
 - [Deployment](./deployment.md) - Helm chart configuration, CLI flags
-- [CLI Reference](./cli.md) - `cluster promote-learner` and other cluster commands
+- [CLI Reference](./cli.md) - cluster administration commands
 - [Memory Management](./memory.md) - Cache rotation threshold memory impact
 - [Availability and Disaster Recovery](./availability-and-recovery.md) - Failure-domain placement and quorum-loss recovery

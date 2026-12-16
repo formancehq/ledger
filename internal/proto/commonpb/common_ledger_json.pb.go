@@ -3,6 +3,10 @@
 
 package commonpb
 
+import (
+	signaturepb "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
+)
+
 import jsonv2 "encoding/json/v2"
 
 func (x *NullValue) MarshalJSON() ([]byte, error) {
@@ -186,10 +190,19 @@ func (x *RegisteredSigningKeyLog) MarshalJSON() ([]byte, error) {
 		KeyId       string `json:"keyId"`
 		PublicKey   []byte `json:"publicKey"`
 		ParentKeyId string `json:"parentKeyId"`
+		Algorithm   any    `json:"algorithm"`
 	}{
 		KeyId:       x.KeyId,
 		PublicKey:   x.PublicKey,
 		ParentKeyId: x.ParentKeyId,
+		Algorithm: func() any {
+			switch x.Algorithm {
+			case signaturepb.Algorithm_ALGORITHM_ED25519:
+				return "ALGORITHM_ED25519"
+			default:
+				return int32(x.Algorithm)
+			}
+		}(),
 	})
 }
 
@@ -213,10 +226,19 @@ func (x *SigningKey) MarshalJSON() ([]byte, error) {
 		KeyId       string `json:"keyId"`
 		PublicKey   []byte `json:"publicKey"`
 		ParentKeyId string `json:"parentKeyId"`
+		Algorithm   any    `json:"algorithm"`
 	}{
 		KeyId:       x.KeyId,
 		PublicKey:   x.PublicKey,
 		ParentKeyId: x.ParentKeyId,
+		Algorithm: func() any {
+			switch x.Algorithm {
+			case signaturepb.Algorithm_ALGORITHM_ED25519:
+				return "ALGORITHM_ED25519"
+			default:
+				return int32(x.Algorithm)
+			}
+		}(),
 	})
 }
 
@@ -249,14 +271,6 @@ func (x *SetMaintenanceModeLog) MarshalJSON() ([]byte, error) {
 		Enabled bool `json:"enabled"`
 	}{
 		Enabled: x.Enabled,
-	})
-}
-
-func (x *SetClusterPolicyLog) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-		Policy any `json:"policy,omitempty,omitzero"`
-	}{
-		Policy: x.Policy,
 	})
 }
 
@@ -323,7 +337,6 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		MetadataMaxValueBytes       uint64 `json:"metadataMaxValueBytes"`
 		MetadataMaxEntityBytes      uint64 `json:"metadataMaxEntityBytes"`
 		MetadataMaxCommandBytes     uint64 `json:"metadataMaxCommandBytes"`
-		CapabilityActivations       any    `json:"capabilityActivations"`
 		TechnicalConfigPresent      bool   `json:"technicalConfigPresent"`
 		RotationThreshold           uint64 `json:"rotationThreshold"`
 		BloomVolumes                any    `json:"bloomVolumes,omitempty,omitzero"`
@@ -339,6 +352,7 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		BloomLedgerMetadata         any    `json:"bloomLedgerMetadata,omitempty,omitzero"`
 		BloomPreparedQueries        any    `json:"bloomPreparedQueries,omitempty,omitzero"`
 		BloomIndexes                any    `json:"bloomIndexes,omitempty,omitzero"`
+		BackupHistoryLimit          uint64 `json:"backupHistoryLimit"`
 	}{
 		Revision:                    x.Revision,
 		IdempotencyTtlMicros:        x.IdempotencyTtlMicros,
@@ -348,23 +362,17 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		MetadataMaxValueBytes:       x.MetadataMaxValueBytes,
 		MetadataMaxEntityBytes:      x.MetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     x.MetadataMaxCommandBytes,
-		CapabilityActivations: func() any {
-			if x.CapabilityActivations == nil {
-				return []any{}
-			}
-			return x.CapabilityActivations
-		}(),
-		TechnicalConfigPresent: x.TechnicalConfigPresent,
-		RotationThreshold:      x.RotationThreshold,
-		BloomVolumes:           x.BloomVolumes,
-		BloomMetadata:          x.BloomMetadata,
-		BloomReferences:        x.BloomReferences,
-		BloomLedgers:           x.BloomLedgers,
-		BloomBoundaries:        x.BloomBoundaries,
-		BloomTransactions:      x.BloomTransactions,
-		BloomSinkConfigs:       x.BloomSinkConfigs,
-		BloomNumscriptVersions: x.BloomNumscriptVersions,
-		BloomNumscriptContents: x.BloomNumscriptContents,
+		TechnicalConfigPresent:      x.TechnicalConfigPresent,
+		RotationThreshold:           x.RotationThreshold,
+		BloomVolumes:                x.BloomVolumes,
+		BloomMetadata:               x.BloomMetadata,
+		BloomReferences:             x.BloomReferences,
+		BloomLedgers:                x.BloomLedgers,
+		BloomBoundaries:             x.BloomBoundaries,
+		BloomTransactions:           x.BloomTransactions,
+		BloomSinkConfigs:            x.BloomSinkConfigs,
+		BloomNumscriptVersions:      x.BloomNumscriptVersions,
+		BloomNumscriptContents:      x.BloomNumscriptContents,
 		HashAlgorithm: func() any {
 			switch x.HashAlgorithm {
 			case HashAlgorithm_HASH_ALGORITHM_BLAKE3:
@@ -378,6 +386,7 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		BloomLedgerMetadata:  x.BloomLedgerMetadata,
 		BloomPreparedQueries: x.BloomPreparedQueries,
 		BloomIndexes:         x.BloomIndexes,
+		BackupHistoryLimit:   x.BackupHistoryLimit,
 	})
 }
 

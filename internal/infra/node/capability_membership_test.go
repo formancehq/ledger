@@ -52,7 +52,9 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 			command := <-raftNode.clusterCommandCh
 			require.NoError(t, command.fn())
 			var change *raftpb.Entry
-			for _, entry := range raftNode.rawNode.Ready().Entries {
+			raftReady := raftNode.rawNode.Ready()
+			raftNode.observeConfChangeSubmission(raftReady.Entries)
+			for _, entry := range raftReady.Entries {
 				if entry.GetType() == raftpb.EntryConfChangeV2 {
 					change = entry
 				}
@@ -84,6 +86,34 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 			require.Equal(t, []capabilities.CapabilityID{1}, ready)
 		})
 	}
+}
+
+func TestSelfMembershipRefreshCancellationReleasesConfChangeLock(t *testing.T) {
+	t.Parallel()
+	raftNode := newConfiguredPeersTestNode(t)
+	raftNode.runDone = make(chan struct{})
+	t.Cleanup(func() { close(raftNode.runDone) })
+	raftNode.logger = logging.Testing()
+	raftNode.config = NodeConfig{NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id")}
+	raftNode.confState.Store(&raftpb.ConfState{Voters: []uint64{1}})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- raftNode.RefreshSelfMembership(ctx, []uint32{1}) }()
+	var command *clusterCommand
+	require.Eventually(t, func() bool {
+		select {
+		case command = <-raftNode.clusterCommandCh:
+			return true
+		default:
+			return false
+		}
+	}, 10*time.Second, time.Millisecond)
+	command.errCh <- command.fn()
+	cancel()
+	require.ErrorIs(t, receiveForceRemoveError(t, result), context.Canceled)
+	require.True(t, raftNode.confChangeMu.TryLock(), "a cancelled background refresh must not block force removal")
+	raftNode.confChangeMu.Unlock()
 }
 
 func TestCapabilityMembershipFenceHeldUntilPolicyApply(t *testing.T) {

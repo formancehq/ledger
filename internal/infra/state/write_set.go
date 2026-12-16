@@ -12,17 +12,20 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // signingKeyUpdate represents a pending signing key change to be applied during Merge.
 type signingKeyUpdate struct {
 	keyID       string
+	algorithm   signaturepb.Algorithm
 	publicKey   []byte // nil for removals
 	parentKeyID string
 	remove      bool
@@ -60,6 +63,7 @@ type WriteSet struct {
 	pendingSigningConfigUpdate    *signingConfigUpdate
 	pendingMaintenanceModeUpdate  *maintenanceModeUpdate
 	pendingClusterPolicyUpdate    *clusterPolicyUpdate
+	pendingCapabilityStateUpdate  *commonpb.CapabilityState
 	queryCheckpointScheduleUpdate *string
 	sinkConfigChanged             bool
 
@@ -111,7 +115,9 @@ type WriteSet struct {
 	// (machine.go:1539 before machine.go:1568). A technical-only proposal has
 	// no orders, hence no volume updates, so the absence of an entry at Merge
 	// time is impossible by design rather than an expected miss.
-	gatedLedgerTypes map[string]gatedLedgerType
+	gatedLedgerTypes    map[string]gatedLedgerType
+	incarnationsEnabled bool
+	closedAccounts      []accountClosure
 
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
@@ -146,7 +152,7 @@ type WriteSet struct {
 	// mirrorConfigChanged is true when a processor emitted a mirror-config
 	// change (CreateLedger Mirror or PromoteLedger). Read by applyProposal
 	// to populate ApplyResult.MirrorConfigChanged in O(1) instead of by
-	// walking proposal.GetOrders().
+	// walking proposal.GetBatch().GetOrders().
 	mirrorConfigChanged bool
 
 	// queryCheckpointCreated / queryCheckpointDeleted hold the id of the
@@ -154,7 +160,7 @@ type WriteSet struct {
 	// Absorb sets them from the CreatedQueryCheckpoint / DeletedQueryCheckpoint
 	// log payloads, applyProposal reads them in O(1) to populate
 	// ApplyResult.QueryCheckpointCreated / Deleted instead of walking
-	// pendingQueryCheckpointSaves and proposal.GetOrders() respectively.
+	// pendingQueryCheckpointSaves and proposal.GetBatch().GetOrders() respectively.
 	queryCheckpointCreated uint64
 	queryCheckpointDeleted uint64
 
@@ -228,6 +234,8 @@ type mergeDrained struct {
 	preparedQueryUpdates      []attributes.Update[domain.PreparedQueryKey, *commonpb.PreparedQuery]
 	preparedQueryDeletions    []attributes.Deletion[domain.PreparedQueryKey]
 	indexUpdates              []attributes.Update[domain.IndexKey, *commonpb.Index]
+	incarnationUpdates        []attributes.Update[domain.AccountKey, *commonpb.AccountIncarnation]
+	incarnationDeletions      []attributes.Deletion[domain.AccountKey]
 	indexDeletions            []attributes.Deletion[domain.IndexKey]
 }
 
@@ -289,6 +297,11 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 	if err := b.flushAttributes(batch, genByte, d); err != nil {
 		return err
 	}
+	for _, account := range b.closedAccounts {
+		if err := deleteAccountCurrentAttributes(batch, account.AccountKey); err != nil {
+			return fmt.Errorf("purging ephemeral account %q: %w", account.Account, err)
+		}
+	}
 	if err := b.flushPerLedger(batch, dirtyWords); err != nil {
 		return err
 	}
@@ -317,11 +330,39 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 	if err != nil {
 		return d, fmt.Errorf("failed to merge volumes: %w", err)
 	}
-
 	// Partition volumes by persistence mode: normal (kept), ephemeral (purged), transient (skipped).
 	d.partResult, err = b.partitionVolumes(d.volumeUpdates)
 	if err != nil {
 		return d, fmt.Errorf("partitioning volumes: %w", err)
+	}
+	if b.incarnationsEnabled {
+		if err := b.adjustIncarnationVolumeCounts(d.partResult); err != nil {
+			return d, fmt.Errorf("adjusting account incarnation volume counts: %w", err)
+		}
+	}
+	if len(b.closedAccounts) > 0 {
+		closed := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
+		for _, account := range b.closedAccounts {
+			closed[account.AccountKey] = struct{}{}
+		}
+		// The account range tombstone below removes both old and newly staged
+		// primary metadata. Do not merge new metadata under the absent
+		// incarnation's canonical cache identity: that would revive it on a
+		// later re-fund.
+		for key := range b.Derived.AccountMetadata.DirtyValues() {
+			if _, ok := closed[key.AccountKey]; ok {
+				delete(b.Derived.AccountMetadata.DirtyValues(), key)
+			}
+		}
+		for key := range b.Derived.AccountMetadata.DirtyDeletions() {
+			if _, ok := closed[key.AccountKey]; ok {
+				delete(b.Derived.AccountMetadata.DirtyDeletions(), key)
+			}
+		}
+	}
+	d.incarnationUpdates, d.incarnationDeletions, err = b.Derived.AccountIncarnations.Merge()
+	if err != nil {
+		return d, fmt.Errorf("failed to merge account incarnations: %w", err)
 	}
 
 	d.metadataUpdates, d.metadataDeletions, err = b.Derived.AccountMetadata.Merge()
@@ -561,6 +602,21 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 
 		createdLogs = append(createdLogs, log)
 	}
+	if len(b.closedAccounts) > 0 {
+		lastApply := make(map[string]*commonpb.LedgerLog)
+		for _, log := range createdLogs {
+			if apply := log.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
+				lastApply[apply.GetLedgerName()] = apply.GetLog()
+			}
+		}
+		for _, account := range b.closedAccounts {
+			ledgerLog := lastApply[account.LedgerName]
+			if ledgerLog == nil {
+				return nil, fmt.Errorf("invariant: purged account %q has no ledger log in its proposal", account.Account)
+			}
+			ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, account.Account)
+		}
+	}
 
 	return createdLogs, nil
 }
@@ -626,6 +682,9 @@ func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d merg
 	if err := flushAttributeAndCache(b.attrs.Index, batch, genByte, dal.SubAttrIndex, d.indexUpdates, d.indexDeletions, &b.bloomUpdates.Indexes, "indexes"); err != nil {
 		return err
 	}
+	if err := flushAttributeAndCache(b.attrs.AccountIncarnation, batch, genByte, dal.SubAttrAccountIncarnation, d.incarnationUpdates, d.incarnationDeletions, nil, "account incarnations"); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -641,7 +700,8 @@ func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, partResul
 	}
 
 	for _, update := range partResult.kept {
-		b.bloomUpdates.Volumes = append(b.bloomUpdates.Volumes, update.ID)
+		primaryID, _ := attributes.MakeKey(update.CanonicalKey)
+		b.bloomUpdates.Volumes = append(b.bloomUpdates.Volumes, primaryID)
 	}
 
 	if err := b.applyEphemeralPurge(batch, genByte, partResult.purged); err != nil {
@@ -717,7 +777,8 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		}
 	}
 
-	// SubGlobSigningKey (0x04) — Pebble write paired with in-memory keyStore
+	// SubGlobSigningKey (0x04) — Pebble write
+	// paired with in-memory keyStore
 	// mutation; a batch.Commit failure leaves the keyStore mutated and
 	// unsynced with Pebble, matching the prior behaviour.
 	for _, update := range b.pendingSigningKeyUpdates {
@@ -731,13 +792,16 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 				b.fsm.keyStore.RemovePublicKey(update.keyID)
 			}
 		} else {
-			err := SaveSigningKey(batch, update.keyID, update.publicKey, update.parentKeyID)
-			if err != nil {
+			if err := SaveSigningKey(batch, update.keyID, keystore.PublicKey{
+				Algorithm: update.algorithm, Bytes: update.publicKey,
+			}, update.parentKeyID); err != nil {
 				return fmt.Errorf("saving signing key: %w", err)
 			}
 
 			if b.fsm.keyStore != nil {
-				b.fsm.keyStore.AddPublicKey(update.keyID, update.publicKey, update.parentKeyID)
+				b.fsm.keyStore.AddKey(update.keyID, keystore.PublicKey{
+					Algorithm: update.algorithm, Bytes: update.publicKey,
+				}, update.parentKeyID)
 			}
 		}
 	}
@@ -770,6 +834,12 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		}
 
 		b.fsm.State.UpdateClusterPolicy(b.pendingClusterPolicyUpdate.policy)
+	}
+	if b.pendingCapabilityStateUpdate != nil {
+		if err := SaveCapabilityState(batch, b.pendingCapabilityStateUpdate); err != nil {
+			return fmt.Errorf("saving capability state: %w", err)
+		}
+		b.fsm.State.CapabilityState = b.pendingCapabilityStateUpdate
 	}
 
 	// SubGlobQueryCheckpoint (0x0A) — saves then deletes, both on the same
@@ -908,6 +978,7 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.pendingSigningConfigUpdate = nil
 	b.pendingMaintenanceModeUpdate = nil
 	b.pendingClusterPolicyUpdate = nil
+	b.pendingCapabilityStateUpdate = nil
 	b.queryCheckpointScheduleUpdate = nil
 	b.sinkConfigChanged = false
 	b.pendingMirrorSyncs = b.pendingMirrorSyncs[:0]
@@ -916,6 +987,8 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.keptVolumeUpdates = b.keptVolumeUpdates[:0]
 	b.transientVolumes = nil
 	b.gatedLedgerTypes = nil
+	b.incarnationsEnabled = false
+	b.closedAccounts = b.closedAccounts[:0]
 	b.volumes.Reset()
 	for i := range b.purgedByLog {
 		b.purgedByLog[i] = nil
@@ -1224,18 +1297,21 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 		// If so, the account had volumes before being marked transient —
 		// skip the zero-balance assertion.
 		//
-		// We need the BASE volume (pre-batch), not the in-batch overlay,
-		// so we read via Derived.Volumes.Parent() rather than scope.
-		// The gate is enforced explicitly via scope.CheckCoverage to
-		// preserve the coverage invariant on this otherwise-engine-
-		// internal read.
+		// We need the BASE volume (pre-batch), not the in-batch overlay.
+		// Both the volume and its account incarnation are declared before
+		// resolving the lifetime-scoped cache identity.
 		if err := scope.CheckCoverage(dal.SubAttrVolume, key); err != nil {
 			storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("coverage check on transient base volume", err)})
 
 			continue
 		}
+		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key.AccountKey); err != nil {
+			storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("coverage check on transient base incarnation", err)})
 
-		baseVol, _, baseErr := b.Derived.Volumes.Parent().GetKey(key)
+			continue
+		}
+
+		baseVol, baseErr := b.Derived.Volumes.GetBase(key)
 		if baseErr != nil && !errors.Is(baseErr, domain.ErrNotFound) {
 			// A non-ErrNotFound fault means the base read failed — the
 			// zero-balance assertion below would run on an unread base and
@@ -1333,9 +1409,10 @@ func (b *WriteSet) PutIdempotencyKey(key domain.IdempotencyKey, value *commonpb.
 	b.Derived.Idempotency.Put(key.Key, value)
 }
 
-func (b *WriteSet) AddSigningKey(keyID string, publicKey []byte, parentKeyID string) {
+func (b *WriteSet) AddSigningKey(keyID string, algorithm signaturepb.Algorithm, publicKey []byte, parentKeyID string) {
 	b.pendingSigningKeyUpdates = append(b.pendingSigningKeyUpdates, signingKeyUpdate{
 		keyID:       keyID,
+		algorithm:   algorithm,
 		publicKey:   publicKey,
 		parentKeyID: parentKeyID,
 	})
@@ -1453,6 +1530,18 @@ func (b *WriteSet) SetClusterPolicy(policy *commonpb.ClusterPolicy) {
 	b.pendingClusterPolicyUpdate = &clusterPolicyUpdate{
 		policy: policy,
 	}
+}
+
+func (b *WriteSet) GetCapabilityState() *commonpb.CapabilityState {
+	if b.pendingCapabilityStateUpdate != nil {
+		return b.pendingCapabilityStateUpdate
+	}
+
+	return b.fsm.State.CapabilityState
+}
+
+func (b *WriteSet) SetCapabilityState(state *commonpb.CapabilityState) {
+	b.pendingCapabilityStateUpdate = state
 }
 
 func (b *WriteSet) GetSinkConfig(name string) (commonpb.SinkConfigReader, error) {

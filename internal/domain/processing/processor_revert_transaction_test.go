@@ -8,7 +8,6 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -158,12 +157,12 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, expectedSource string
-		marked, force, spent bool
+		force, spent         bool
 		wantFailure          bool
 	}{
-		{name: "new order restores chain", marked: true, expectedSource: "B"},
-		{name: "spent destination still fails", marked: true, spent: true, wantFailure: true},
-		{name: "historical order replays in original order", force: true, expectedSource: "A"},
+		{name: "new order restores chain", expectedSource: "B"},
+		{name: "spent destination still fails", spent: true, wantFailure: true},
+		{name: "force also restores chain in reverse", force: true, expectedSource: "B"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -204,13 +203,6 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 			decoded := new(raftcmdpb.RevertTransactionOrder)
 			require.NoError(t, decoded.UnmarshalVT(encoded))
 			payload, err := processRevertTransaction("L", decoded, &Context{
-				requiredCapabilities: func() []uint32 {
-					if tc.marked {
-						return []uint32{uint32(capabilities.RevertReversePostingOrder)}
-					}
-
-					return nil
-				}(),
 				Scope: store, Boundaries: &raftcmdpb.LedgerBoundaries{NextTransactionId: 2},
 				LedgerInfo:         (&commonpb.LedgerInfo{}).AsReader(),
 				RevertTargetDigest: domain.RevertTargetDigest(postings, true),
@@ -226,10 +218,8 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 			require.Nil(t, err)
 			reverted := payload.GetRevertedTransaction().GetRevertTransaction()
 			require.Equal(t, tc.expectedSource, reverted.GetPostings()[0].GetSource())
-			if tc.marked {
-				require.Equal(t, "0", volumes["A"].GetInput().ToBigInt().Sub(volumes["A"].GetInput().ToBigInt(), volumes["A"].GetOutput().ToBigInt()).String())
-				require.Equal(t, volumes["B"].GetInput().ToBigInt().String(), volumes["B"].GetOutput().ToBigInt().String())
-			}
+			require.Equal(t, "0", volumes["A"].GetInput().ToBigInt().Sub(volumes["A"].GetInput().ToBigInt(), volumes["A"].GetOutput().ToBigInt()).String())
+			require.Equal(t, volumes["B"].GetInput().ToBigInt().String(), volumes["B"].GetOutput().ToBigInt().String())
 		})
 	}
 }

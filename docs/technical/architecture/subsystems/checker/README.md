@@ -52,8 +52,8 @@ through cluster config (`applyClusterConfigUpdate` in
 `internal/infra/state/machine_technical_updates.go` purges the `SubGlobBloom`
 blocks, calls `BloomFilters.Rebuild`, and signals `StartAsyncBloomPopulate`). On the normal restart / follower-sync
 path bloom blocks are instead *restored from the persisted Pebble blocks*
-(`CacheSnapshotter.RestoreFromStore` / `restoreBloomFilters`; the full scan runs
-only on first boot when no blocks exist), so those blocks are a durably trusted
+(`CacheSnapshotter.RestoreFromStore` / `restoreBloomFilters`; a full scan runs when compatible blocks or a completeness seal are missing,
+when the seal is stale, or when the configuration requires rebuilding), so those blocks are a durably trusted
 projection between backups and are **not** covered by the rebuild control. Raft
 replication is not a substitute either: it only guarantees every replica applies
 the same logical proposal (it does not even guarantee byte-identical serialization
@@ -80,8 +80,8 @@ user-visible results and with no `compare*` pass), persisted bloom blocks on
 the restart path, and maintenance mode (`SubGlobMaintenanceMode`, read into
 shared state on recovery by `recovery.go` and consulted before a write is
 accepted, with no `compare*` pass) — are tracked integrity gaps, not approved
-exemptions. The two signing projections (`SubGlobSigningKey`,
-`SubGlobSigningConfig`) were on that list until EN-1515 and are now verified by
+exemptions. The signing projections (`SubGlobSigningKey`,
+`SubGlobSigningConfig`) are verified by
 `signingVerifier` (`internal/application/check/signing.go`) against the
 chain-bound signing orders; maintenance mode has the identical shape and gap but
 is deliberately deferred.

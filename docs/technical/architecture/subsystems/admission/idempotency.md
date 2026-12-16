@@ -46,14 +46,10 @@ When processing a request with an idempotency key:
    - `CreatedAt`: HLC microsecond timestamp from the Raft entry
    - `ExpiresAt`: absolute HLC-microsecond expiry, frozen from the committed policy TTL (`created_at + ttl`; 0 = never)
 
-```go
-type IdempotencyKeyValue struct {
-    LogSequence uint64  // Global sequence number of the original log
-    Hash        []byte  // BLAKE3 hash of the request content
-    CreatedAt   uint64  // HLC microseconds (from Raft entry timestamp)
-    ExpiresAt   uint64  // absolute HLC-microsecond expiry (0 = never)
-}
-```
+The complete [`IdempotencyKeyValue` schema](../../../../../misc/proto/common.proto)
+stores a contiguous success log range (`first_log_sequence`, `log_count`) or a
+typed definitive failure, plus the content hash and creation/expiry timestamps.
+It is not a single-log-only cache.
 
 ### Behavior Matrix
 
@@ -150,7 +146,7 @@ Idempotency keys also govern a narrower, forward-vs-terminate decision admission
 ### The two signals
 
 1. **Selector mutability.** Under the numscript-library versioning model (see [Version Resolution](../scripting/numscript-library.md#version-resolution)), a script reference is either an exact immutable semver, the literal `latest`, or an inline script body. A `latest` reference can resolve to a *different, previously-saved* version on a later attempt, so a `latest` failure stays forwardable under an idempotency key even when the currently-selected version failed before reading any state. An inline script or an exact pinned version is deterministic: the same input always produces the same failure.
-2. **Read-attempt provenance.** `RecordingStore.MutableReadAttempted()` (`internal/domain/processing/numscript/store.go`) reports whether resolution delegated any balance/metadata lookup to the inner store before failing — **including a lookup that itself returned an error**. This is carried out of `DiscoverNumscriptDependencies` through the typed `DependencyResolutionError` (`internal/domain/processing/numscript/resolution_error.go`). The pre-existing `RecordingStore.ReadNothing()` is insufficient for this purpose: it reflects only *successfully recorded* values, so it cannot distinguish "no read was attempted" from "a read was attempted and failed" — exactly the case that matters here.
+2. **Read-attempt provenance.** `CheckpointStore.MutableReadAttempted()` (`internal/domain/processing/numscript/checkpoint_store.go`) reports whether resolution delegated any balance/metadata lookup to the inner store before failing — **including a lookup that itself returned an error**. This is carried out of `DiscoverNumscriptDependencies` through the typed `DependencyResolutionError` (`internal/domain/processing/numscript/resolution_error.go`). The presence of checkpoints only records successful reads, so it cannot distinguish an unattempted read from a failed read.
 
 ### Decision flow
 
@@ -194,7 +190,7 @@ When no mutable read was attempted, only a `latest` selector keeps the same forw
 | `--idempotency-ttl` | `24h` | Seeds the *desired* idempotency TTL in the cluster policy (0 = no expiration; a positive value must be at least `1µs`) |
 | `--idempotency-eviction-interval` | `60s` | How often the leader proposes eviction |
 
-`--idempotency-ttl` is node-local admission-side configuration: it names the desired TTL that the reconciler proposes into the Raft-replicated [cluster policy](../fsm/deterministic-fsm.md#35-raft-replicated-cluster-policy). The FSM never reads the flag during apply. Instead, each apply freezes the outcome's absolute `expires_at` once, from the TTL in the committed policy (`FSMState.ClusterPolicy.IdempotencyTtlMicros`), as `created_at + ttl` (0 = never; overflow saturates). Because the expiry is stamped from committed state and stored on the outcome, every node computes the same value and the expiry decision (`IsExpired`) reads no node-local configuration — the FSM-determinism requirement. Changing the TTL is a cluster-policy revision bump, not a boot-config change, so it needs no `--unsafe-skip-config-validation`.
+`--idempotency-ttl` is node-local admission-side configuration: it names the desired TTL that the reconciler proposes into the Raft-replicated [cluster policy](../fsm/deterministic-fsm.md#36-raft-replicated-cluster-policy). The FSM never reads the flag during apply. Instead, each apply freezes the outcome's absolute `expires_at` once, from the TTL in the committed policy (`FSMState.ClusterPolicy.IdempotencyTtlMicros`), as `created_at + ttl` (0 = never; overflow saturates). Because the expiry is stamped from committed state and stored on the outcome, every node computes the same value and the expiry decision (`IsExpired`) reads no node-local configuration — the FSM-determinism requirement. Changing the TTL is a cluster-policy revision bump, not a boot-config change, so it needs no `--unsafe-skip-config-validation`.
 
 The policy stores whole microseconds. Boot validation rejects a positive TTL below `1µs`, because truncation would turn it into the `0` never-expire sentinel.
 
@@ -209,9 +205,13 @@ Expired idempotency keys are cleaned up via a dedicated Raft command (`Idempoten
 
 ### Memory Bounds
 
-The in-memory map grows between eviction commands and shrinks on each eviction:
-- With interval=60s and 1000 IK/s: ~60K entries x ~80B = ~5MB
-- With interval=60s and 10K IK/s: ~600K entries x ~80B = ~48MB
+The bridge retains live outcomes for their TTL, not only until the next eviction
+tick. At a sustained rate of `r` new keys per second and retention `T`, expect
+roughly `r × T` live entries, plus expired entries waiting for bounded eviction.
+With the default 24-hour TTL, 1,000 new keys/s implies about 86.4 million retained
+outcomes before accounting for backlog. Actual memory depends on hash, outcome,
+key and map overhead; failure payloads vary in size. TTL zero has no expiration
+bound. Eviction interval alone is not a memory-capacity limit.
 
 ## Storage Architecture
 
@@ -267,7 +267,7 @@ if value != nil {
 Include the idempotency key in the `Idempotency-Key` HTTP header:
 
 ```bash
-curl -X POST http://localhost:9000/my-ledger/transactions \
+curl -X POST http://localhost:9000/v3/my-ledger/transactions \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: unique-request-id-123" \
   -d '{
@@ -279,7 +279,8 @@ curl -X POST http://localhost:9000/my-ledger/transactions \
 
 ### gRPC API
 
-Include the idempotency key in the `idempotency_key` field of the request.
+Include the idempotency key in `ApplyBatch.idempotency_key`; it identifies the
+whole ordered batch, not an individual `Request`.
 
 ## Supported Operations
 
@@ -302,7 +303,7 @@ All write operations support idempotency keys:
 
 | Rule | Limit | Error |
 |------|-------|-------|
-| Maximum length | 256 characters | `VALIDATION` (HTTP 400 / gRPC `INVALID_ARGUMENT`) |
+| Maximum length | 256 UTF-8 bytes | `VALIDATION` (HTTP 400 / gRPC `INVALID_ARGUMENT`) |
 
 ## Error Handling
 
@@ -325,7 +326,9 @@ When a conflict is detected (same key, different content, within TTL):
 1. **Use unique keys**: UUIDs or composite keys (e.g., `{client-id}-{request-id}`)
 2. **Be aware of TTL**: Keys expire after the configured TTL (default 24h)
 3. **Don't reuse keys**: Even for "similar" operations
-4. **Handle conflicts**: Implement retry logic with new keys on conflict
+4. **Handle conflicts**: Investigate key reuse and the original outcome before
+   submitting a different operation under a new key. Replacing the key is a new
+   attempt and does not resolve an unknown earlier outcome.
 
 ## Related Documentation
 

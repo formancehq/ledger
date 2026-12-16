@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -25,6 +26,20 @@ python3 scripts/go-test-results.py capture operator-integration go -C misc/opera
 )
 
 func main() {
+	repoRoot := strings.TrimSpace(os.Getenv("LEDGER_REPO_ROOT"))
+	if repoRoot == "" {
+		root, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "check-operator-tests-reachability: locating repository root: %v\n", err)
+			os.Exit(1)
+		}
+		repoRoot = strings.TrimSpace(string(root))
+	}
+	if err := os.Chdir(repoRoot); err != nil {
+		fmt.Fprintf(os.Stderr, "check-operator-tests-reachability: chdir repository root: %v\n", err)
+		os.Exit(1)
+	}
+
 	checks := []struct {
 		path  string
 		check func([]byte) error

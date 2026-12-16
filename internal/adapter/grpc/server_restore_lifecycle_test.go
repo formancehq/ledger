@@ -528,7 +528,7 @@ func restoreCheckpointFixture(t *testing.T) (*backup.Manifest, map[string][]byte
 	require.NoError(t, err)
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
-		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
 	require.NoError(t, batch.Commit())
 	require.NoError(t, store.Close())
 
@@ -566,7 +566,7 @@ func restoreCheckpointFixture(t *testing.T) (*backup.Manifest, map[string][]byte
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
 
-	return &backup.Manifest{Checkpoint: &backup.CheckpointManifest{Files: files}}, objects
+	return &backup.Manifest{FormatVersion: backup.CurrentManifestFormatVersion, Checkpoint: &backup.CheckpointManifest{Files: files}}, objects
 }
 
 // TestRestoreDownloadRejectsCorruptedCheckpointObject pins that a checkpoint

@@ -81,7 +81,7 @@ _e2e-install-operator tag:
 # Build the ledger image from the local working tree with the optional features
 # exercised by the operator E2E scenarios.
 _e2e-build-ledger:
-    docker build -t ledger:e2e --build-arg BUILD_TAGS=s3,nats {{ledger-v3-path}}
+    docker build -t ledger:e2e --build-arg BUILD_TAGS=s3,azure,nats {{ledger-v3-path}}
 
 e2e-cluster-down:
     kind delete cluster --name ledger-e2e

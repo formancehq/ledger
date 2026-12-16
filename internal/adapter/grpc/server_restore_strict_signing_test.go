@@ -19,7 +19,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -36,19 +35,26 @@ func (strictSigningRestoreNotifier) NotifyLogsCommitted(uint64) {}
 func (strictSigningRestoreNotifier) NotifyConfigChanged()       {}
 
 func strictSigningRestoreMachine(t *testing.T, store *dal.Store, auditKey string) *state.Machine {
+	m, _ := strictSigningRestoreMachineWithKeys(t, store, auditKey)
+
+	return m
+}
+
+func strictSigningRestoreMachineWithKeys(t *testing.T, store *dal.Store, auditKey string) (*state.Machine, *keystore.KeyStore) {
 	t.Helper()
 	meter := noop.NewMeterProvider()
 	c, err := cache.New(1000, meter.Meter("strict-signing-restore"))
 	require.NoError(t, err)
 	registry := state.NewStateRegistry(c, attributes.New())
+	keys := keystore.NewKeyStore()
 	m, err := state.NewMachine(logging.Testing(), registry,
 		state.NewCacheSnapshotter(logging.Testing(), registry, nil), store,
-		dal.NewSentinelFactory(store, false), meter, keystore.NewKeyStore(),
+		dal.NewSentinelFactory(store, false), meter, keys,
 		state.NewSharedState(), strictSigningRestoreNotifier{}, nil, auditKey, 0,
-		func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+		func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 	require.NoError(t, err)
 
-	return m
+	return m, keys
 }
 
 func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
@@ -60,7 +66,7 @@ func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
 	seed := source.OpenWriteSession()
 	require.NoError(t, seed.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(auditKey)))
 	require.NoError(t, seed.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
-		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
 	require.NoError(t, seed.Commit())
 	machine := strictSigningRestoreMachine(t, source, auditKey)
 	machine.State.UpdateClusterPolicy(&commonpb.ClusterPolicy{
@@ -83,14 +89,9 @@ func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
 			Payload: &raftcmdpb.SystemScopedOrder_RevokeSigningKey{RevokeSigningKey: &raftcmdpb.RevokeSigningKeyOrder{KeyId: id}},
 		}}}
 	}
-	proposal := func(id uint64, strict bool, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
-		p := &raftcmdpb.Proposal{Id: id, Orders: orders, Date: &commonpb.Timestamp{Data: 1700000000 + id},
+	proposal := func(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
+		return &raftcmdpb.Proposal{Id: id, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}, Date: &commonpb.Timestamp{Data: 1700000000 + id},
 			ExecutionPlan: &raftcmdpb.ExecutionPlan{}, CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterConfig)}
-		if strict {
-			p.RequiredCapabilities = []uint32{uint32(capabilities.StrictSigningKeyCreate)}
-		}
-
-		return p
 	}
 	apply := func(m *state.Machine, store *dal.Store, index uint64, p *raftcmdpb.Proposal) state.ApplyResult {
 		t.Helper()
@@ -106,20 +107,20 @@ func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
 	}
 	original := bytes.Repeat([]byte{0x11}, 32)
 	replacement := bytes.Repeat([]byte{0x22}, 32)
-	require.NoError(t, apply(machine, source, 1, proposal(1, false, register("root-a", "", original))).Error)
-	require.NoError(t, apply(machine, source, 2, proposal(2, false, register("root-b", "", original))).Error)
-	require.NoError(t, apply(machine, source, 3, proposal(3, false, register("target", "root-a", original))).Error)
+	require.NoError(t, apply(machine, source, 1, proposal(1, register("root-a", "", original))).Error)
+	require.NoError(t, apply(machine, source, 2, proposal(2, register("root-b", "", original))).Error)
+	require.NoError(t, apply(machine, source, 3, proposal(3, register("target", "root-a", original))).Error)
 	first, err := source.CreateTemporaryCheckpoint("strict-first")
 	require.NoError(t, err)
 	require.DirExists(t, first)
-	rejected := proposal(4, true, register("staged", "root-a", original), register("target", "root-b", replacement))
+	rejected := proposal(4, register("staged", "root-a", original), register("target", "root-b", replacement))
 	rejected.Idempotency = &commonpb.Idempotency{Key: "strict-restore-failure"}
 	failure := apply(machine, source, 4, rejected)
 	var duplicate *domain.ErrSigningKeyAlreadyExists
 	require.ErrorAs(t, failure.Error, &duplicate)
 	require.Empty(t, failure.Logs)
 	require.True(t, failure.AuditEntryWritten)
-	require.NoError(t, apply(machine, source, 5, proposal(5, true,
+	require.NoError(t, apply(machine, source, 5, proposal(5,
 		revoke("target"), register("target", "root-b", replacement))).Error)
 
 	// FinalizeRestore is the production path: it prepares the second checkpoint,

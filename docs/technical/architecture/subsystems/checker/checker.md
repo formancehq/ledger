@@ -4,9 +4,9 @@
 
 The checker (`internal/application/check`) verifies that the data persisted in Pebble matches what the [audit hash chain](audit-chain.md) says it should hold. It is invoked **on demand** through the `BucketService.CheckStore` gRPC streaming RPC — there is no built-in cron — and emits a stream of `CheckStoreEvent`s, one per finding, plus periodic `progress` events.
 
-Its job is to verify audit-bound business truth and the persisted projections derived from it. Operational consensus state such as native cluster policy is outside the business audit and checker; its durability and restore behavior have separate contracts. A business projection the checker does not verify is an integrity gap unless it is rebuilt or explicitly exempted by its lifecycle contract.
+Its job is to verify audit-bound business truth and the persisted projections derived from it. Operational consensus state such as native cluster policy is not compared with business audit history; its durability and restore behavior have separate contracts. Account incarnations are verified for stores using storage schema 4. The incarnation pass derives volume row presence and live nonzero cells from audited postings at proposal boundaries. An account-type-only proposal does not reclassify existing incarnations. Later account writes use the final proposal chart, including conversion of an existing NORMAL incarnation to EPHEMERAL and closure when its live cell count reaches zero. Newly opened incarnations use the same chart. TRANSIENT persistence retains its established behavior. It does not trust stored new/purged-volume annotations when deciding whether an ephemeral account closed. It also compares each stored `purged_accounts` execution signal with those independently derived closures. The main replay removes current account volume and metadata projections on closure while retaining transaction history. A business projection the checker does not verify is an integrity gap unless it is rebuilt or explicitly exempted by its lifecycle contract.
 
-`Checker.Check` runs four ordered phases: `pinCheckSnapshot` pins the primary-store snapshot and reads the log head from the primary Log key; `verifyCheckAudit` verifies the audit chain and builds the business oracle even when there are no logs; `replayLogs` scans logs once, emits replay findings and progress, and derives expected state; `compareProjections` checks stored rows against that state. The replay store and primary snapshot stay open through the projection phase. This ordering is part of the streamed event contract: audit findings precede replay progress, and projection findings follow it.
+`Checker.Check` runs five ordered phases: `pinCheckSnapshot` pins the primary-store snapshot and reads the log head from the primary Log key; `verifyCheckAudit` verifies the audit chain and builds the business oracle even when there are no logs; `replayLogs` scans logs once, emits replay findings and progress, and derives expected state; `compareProjections` checks stored rows against that state; `incarnationprojection.Verify` compares schema-4 incarnations with the verified audit history. The replay store and primary snapshot stay open through both projection phases. This ordering is part of the streamed event contract: audit findings precede replay progress, and projection findings follow it.
 
 ## Numscript projection ownership
 
@@ -54,7 +54,7 @@ message CheckStoreEvent {
 }
 ```
 
-The request is empty (the check always runs over the entire cluster state, single-pass). The response is streamed so errors surface immediately and large clusters don't have to wait for completion to see early signal. A single hash mismatch stops the walk for that branch (the chain is irrecoverably broken from that point); all other mismatches are non-fatal and the pass continues.
+The request is empty (the check always runs over the entire cluster state, single-pass). The response is streamed so errors surface immediately and large clusters don't have to wait for completion to see early signal. A single hash mismatch stops the walk for that branch (the chain is irrecoverably broken from that point). Other projection findings do not fail the RPC; the incarnation comparison reports its first divergent key and stops that pass.
 
 Entry point: `NewChecker(...).Check(ctx, callback)` (`Check()` in `internal/application/check/checker.go`). The checker takes a single Pebble read handle (`store.NewReadHandle()`) on the **main store**, so every pass observes a consistent point-in-time snapshot of it.
 
@@ -75,12 +75,13 @@ Each pass takes a persisted projection, re-derives the expected value by replayi
 | 9 | `compareMirrorV2LogID` | Stored `LedgerBoundaries.last_mirror_v2_log_id` **equals** the max audited `MirrorIngest.v2_log_id` per ledger (full equality) | Audit chain (`recordMirrorIngestMutations`) | `MIRROR_V2LOGID_MISMATCH` (any divergence) |
 | 10 | `compareReversions` | Stored reversion bitsets (`ZonePerLedger`/`SubPLReversions`, the rows the already-reverted gate reads) equal the audit-derived reverted set, both ways; stored rows for non-live ledgers and malformed or noncanonical physical keys are flagged | Replayed `RevertedTransaction` logs | `REVERTED_MISMATCH` |
 | 11 | `compareNumscripts` | `SubAttrNumscriptContent` immutable version entries and `SubAttrNumscriptVersion` latest pointers (the greatest stored semver) match the saved versions | Replay of `SavedNumscript` / `DeleteLedger` logs | `NUMSCRIPT_MISMATCH` |
-| 12 | `signingVerifier.compare` | The `SubGlobSigningKey` rows (public-key bytes + `parent_key_id`) and the `SubGlobSigningConfig` require-signatures flag, compared in both directions | Fold of the chain-bound `RegisterSigningKey` / `RevokeSigningKey` / `SetSigningConfig` orders over the audit range | `SIGNING_KEY_MISMATCH`, `SIGNING_CONFIG_MISMATCH`, `SIGNING_VERIFICATION_INCOMPLETE` |
+| 12 | `signingVerifier.compare` | Length-framed `SubGlobSigningKey` rows (algorithm, complete public-key bytes and `parent_key_id`), plus the `SubGlobSigningConfig` require-signatures flag, compared in both directions | Fold of the chain-bound `RegisterSigningKey` / `RevokeSigningKey` / `SetSigningConfig` orders over the audit range | `SIGNING_KEY_MISMATCH`, `SIGNING_CONFIG_MISMATCH`, `SIGNING_VERIFICATION_INCOMPLETE` |
 | 13 | log key/value sequence agreement | Each `Log` row's `sequence` field equals the sequence encoded in its Pebble key. Log rows are not hash-bound, and `query.ReadLastSequence` reads the value's field, so a single edited field used to resize the whole run; the checker no longer reads it at all (see [Stored log bounds](#stored-log-bounds)). The row is reported **and still replayed** under its key sequence: the field is not an input to replay, so the divergence is one finding rather than the head of a cascade | The Pebble key, which every projection is keyed on | `LOG_SEQUENCE_MISMATCH` |
 | 14 | `logBoundsVerifier.compare` | The stored `Log` KEY sequences agree with the range the audit chain accounts for, in **both** directions and **independently**: a deleted log **tail**, which the interior gap scan of pass 1 cannot see, and rows above everything the audit produced. Bounds the audited interval from **above only** — its lower end is pinned in the log loop, which reports a row at reserved key sequence 0 (a position `NextSequenceID` never allocates, and one no other pass can see) | Union of the chain-verified `AuditSuccess` `[min_log_sequence, max_log_sequence]` ranges, each validated against its own entry's chain-verified `AuditItem` sequences | `SEQUENCE_GAP` (tail), `LOG_UNAUDITED`, `LOG_VERIFICATION_INCOMPLETE` |
 | 15 | `ledgerPolicyVerifier.compare` | Canonical `SubAttrLedger` and global `SubGlobLedgerInfo` rows, each keyed independently: presence, name, schema, account types, default enforcement, mode, mirror source and deletion timestamp | Ledger policies exported from the isolated FSM replay of successful chain-verified audit proposals | `MISSING_LEDGER`, `UNAUDITED_LEDGER`, `SCHEMA_MISMATCH`, `ACCOUNT_TYPE_MISMATCH`, `DEFAULT_ENFORCEMENT_MODE_MISMATCH`, `LEDGER_INFO_MISMATCH` |
 | 16 | `compareBoundaries` | Stored `LedgerBoundaries.next_transaction_id` and `next_log_id`, including missing and surplus rows | Final boundaries exported from the existing isolated FSM replay of successful chain-verified audit proposals; comparison requires a complete replay | `BOUNDARY_MISMATCH` |
 | 17 | Audit-item physical identity and membership | Every retained item has an exact canonical key, nonzero parent sequence, an existing parent with matching sequence identity, and matching item order index, including zero-log items | Independent scan of the entire `AuditItem` prefix on the pinned primary snapshot; parent membership is structural evidence only | `HASH_MISMATCH` |
+| 18 | `incarnationprojection.Verify` | Durable account incarnation rows in both directions for storage schema 4, after the full audit chain verifies | Independent reconstruction from the verified audit history into a disposable bounded store; skipped when the chain or isolated replay is incomplete | `ACCOUNT_INCARNATION_MISMATCH` (first divergent key) |
 
 The query-checkpoint projection comparison also checks
 `SubGlobNextQueryCheckpointID` and `SubGlobQueryCheckpointSchedule` against the
@@ -109,12 +110,12 @@ Notes:
 
 Two projections sit under the Global zone (`0x06`) and are verified together by `signingVerifier` (`internal/application/check/signing.go`):
 
-- **`SubGlobSigningKey`** (sub `0x04`) — one row per registered key, keyed `[0x06][0x04][keyID]` and valued `[publicKey 32B][parentKeyID variable]`. A root key stores a bare 32-byte value; anything shorter than 32 bytes cannot be decoded at all.
+- **`SubGlobSigningKey`** (sub `0x04`) — one row per registered key, keyed `[0x06][0x04][keyID]`. Every value, including a root key, uses `EncodeSigningKeyRow`: `[version 0x01: 1B][algorithm: 4B big-endian][publicKeyLength: 4B big-endian][publicKey: publicKeyLength bytes][parentKeyIDLength: 4B big-endian][parentKeyID: parentKeyIDLength bytes]`. A root key has a zero-length parent ID. `DecodeSigningKeyRow` rejects a wrong version, empty public key, truncated lengths, and trailing bytes.
 - **`SubGlobSigningConfig`** (sub `0x05`) — a fixed 2-byte key holding a single `0x01` / `0x00` byte, the cluster-wide require-signatures flag. An absent row decodes as `false`.
 
 They matter because `state.Recovery` (`internal/infra/state/recovery.go`) loads them straight into the runtime key store and the `requireSignatures` gate, and admission consults both to accept or reject every write. A row edited on disk therefore changes **who may write** — and before EN-1515 `CheckStore` reported such a store healthy.
 
-**The expectation comes from chain-bound orders and nothing else.** The fold decodes `AuditItem.SerializedOrder` — the business-intent bytes whose entry hash `verifyAuditHashChain` has already verified — and dispatches the `RegisterSigningKey`, `RevokeSigningKey` and `SetSigningConfig` variants of `SystemScopedOrder`. `LogPayload` rows are never consulted (signing orders produce no ledger log), and only orders carried by **successful** entries are folded: a rejected order left no trace in the projection, so folding it would manufacture a divergence. Historical unmarked registrations are upserts, matching legacy FSM replay. Capability-marked registrations reject an existing ID with `SIGNING_KEY_ALREADY_EXISTS`; the rejected order has no projection effect and is not folded. Revoking an ID before registering it again permits reuse. Folding successful orders in sequence models both historical upserts and strict creation.
+**The expectation comes from chain-bound orders and nothing else.** The fold decodes `AuditItem.SerializedOrder` — the business-intent bytes whose entry hash `verifyAuditHashChain` has already verified — and dispatches the `RegisterSigningKey`, `RevokeSigningKey` and `SetSigningConfig` variants of `SystemScopedOrder`. `LogPayload` rows are never consulted (signing orders produce no ledger log), and only orders carried by **successful** entries are folded: a rejected order left no trace in the projection, so folding it would manufacture a divergence. The RC.7 FSM rejects registration of an existing ID with `SIGNING_KEY_ALREADY_EXISTS` for every order. The rejection leaves the projection intact. Revoking an ID before registering it again permits reuse.
 
 The expectation is **never** seeded from the live projection: a projection seed would verify old, never-touched keys against a copy of themselves. The audit chain is the only source.
 
@@ -127,7 +128,7 @@ The set of *edges*, however, is load-bearing, and this is the one place the casc
 `descendantsOf` therefore walks the expected parent map and nothing else. The fold applies the same orders in the same sequence as the FSM, so the expected map **is** the effective ordered state, and no per-proposal snapshot, superseded-edge list or removal set is needed to reproduce the live relation. Two consequences inside one proposal, both from "the last registration decides":
 
 - a key revoked earlier in the proposal and then **re-registered** under the revoke target **is** cascaded — the registration supersedes the removal, so the key is back in the subtree when the walk runs;
-- a key **reassigned** by a historical unmarked registration, or revoked and registered under a new parent in a strict proposal, is cascaded according to where its new parent sits. The old edge is gone, but the walk is transitive, so a new parent that is itself inside the revoked subtree still carries the cascade to it; only a parent the walk never reaches takes the key out of range.
+- a key revoked and then registered under a new parent is cascaded according to where its new parent sits. The old edge is gone, but the walk is transitive, so a new parent that is itself inside the revoked subtree still carries the cascade to it; only a parent the walk never reaches takes the key out of range.
 
 A proposal boundary changes neither answer: the same ordered operations yield the same surviving key set whether they are submitted as one signed batch or several.
 
@@ -165,8 +166,8 @@ The log stream is the one dataset that is neither hash-bound nor re-derivable: a
 
 **The premise: the audited log ranges are one contiguous interval from 1.** Over a chain-verified range, the union of `[success.min_log_sequence, success.max_log_sequence]` across the successes with `max > 0` is contiguous and starts at sequence 1, so its upper end is the expected highest stored key. The producer side is what makes this hold:
 
-- Log sequences have exactly **two** producing call sites, both in `RequestProcessor.ProcessOrders` (`internal/domain/processing/processor.go` — the skip-log path and the normal-log path). Both allocate through `Scope.IncrementNextSequenceID`, a plain `+1`, and both fold the allocated id into `OrdersResult.Min/MaxLogSequence` in the same statement block, so no allocation escapes the range it is reported in.
-- A **no-log outcome** — today an idempotent mirror replay, or a historical `SetClusterPolicy` order re-proposal at the applied revision — returns *before* allocating, so it consumes no id. A proposal whose orders all take it succeeds and writes a success entry declaring `[0, 0]`. This is **not** the proposal-level idempotency-key replay of the bullet below, which never reaches the audit path at all.
+- Log sequences have exactly **two** producing call sites, both in `RequestProcessor.ProcessOrders` (`internal/domain/processing/processor.go` — the skip-log path and the normal-log path). Both allocate through `Scope.IncrementNextSequenceID`, an exhaustion-checked transition, and both fold the allocated id into `OrdersResult.Min/MaxLogSequence` in the same statement block, so no allocation escapes the range it is reported in.
+- A **no-log outcome**, such as an idempotent mirror replay, returns *before* allocating, so it consumes no id. A proposal whose orders all take it succeeds and writes a success entry declaring `[0, 0]`. This is **not** the proposal-level idempotency-key replay of the bullet below, which never reaches the audit path at all.
 - A **failed proposal** never reaches `WriteSet.Merge`, which is the only place `FSMState.NextSequenceID` is advanced (`internal/infra/state/write_set.go`); `WriteSet.Reset` re-seeds the counter from FSM state per proposal, so the ticked ids are discarded and the next proposal reuses them. The failure entry it writes carries no success range at all.
 - An **idempotent proposal replay** returns the recorded outcome without running the pipeline: no new log, no audit entry (`internal/infra/state/machine.go`).
 - The **per-order overlay** used by skippable orders never allocates a log sequence — `ProcessOrders` allocates on the parent scope — so a dropped overlay leaks no id.
@@ -183,7 +184,7 @@ A hole or an inversion in those ranges is therefore unreachable by contract. Per
 
 Each divergence is reported as **one aggregated event**, not one per sequence: a truncated or injected tail can be millions of rows. The two counts are derived differently, and the asymmetry is load-bearing — on the missing side the count is the width of the interval, because the chain proves the FSM allocated every position in it; on the unaudited side there is no such proof, so the count is the rows actually observed. Reporting the width there would over-count a sparse injection and claim its empty positions hold unaudited rows.
 
-**The declared range is checked against the items that produced it.** `AuditSuccess.{min,max}_log_sequence` and `AuditItem.log_sequence` are two hash-bound statements about the same apply; the hash proves each was persisted as supplied, not that they describe the same thing. Trusting the header alone made a chain-valid success declaring `1..4` with no items at all an oracle for four `Log` rows no order ever produced, and the whole run reported nothing. `observeSuccess` therefore requires the **distinct** item sequences falling inside `[min, max]` to be exactly `{min, …, max}`. Stated over distinct in-range values so it does not fire on the three legitimate shapes that are not one-item-per-position: an item at `log_sequence` 0 (the no-log outcome inside an otherwise log-producing proposal — which is also why `order_count` is not compared to the item count), an item below `min` (a legacy pre-`f9ee1e829` back-reference, filtered on the same window the signing fold uses), and two items sharing one in-range sequence. The range itself is never walked: a forged entry can declare `1..MaxUint64`, so the check iterates the items, whose cost is bounded by rows that exist.
+**The declared range is checked against the items that produced it.** `AuditSuccess.{min,max}_log_sequence` and `AuditItem.log_sequence` are two hash-bound statements about the same apply; the hash proves each was persisted as supplied, not that they describe the same thing. Trusting the header alone made a chain-valid success declaring `1..4` with no items at all an oracle for four `Log` rows no order ever produced, and the whole run reported nothing. Every positive item sequence must appear exactly once inside `[min, max]`, and the positive sequences must cover the entire range. A duplicate, an out-of-range sequence, or a missing position causes `LOG_VERIFICATION_INCOMPLETE` and suppresses bounds derived from that history. An item at sequence 0 represents a no-log outcome and is skipped for this check. The range itself is never walked: a forged entry can declare `1..MaxUint64`, so the check iterates the items, whose cost is bounded by rows that exist.
 
 **`logBoundsVerifier.compare` bounds the interval from above only; its lower end is pinned in the log loop.** The interval the premise describes is `[1, expectedMax]`, and the comparison checks the stored head against `expectedMax` alone — a `Log` row at sequence 0 moves neither side of it. On a store whose real head is *N* the head stays at *N*; on a store where the forged row is the only one, stored and expected heads both read 0, indistinguishable from an empty store. The interior gap scan of pass 1 cannot see it either: that scan is seeded at `expectedSeq` 1 and never looks beneath it, and the row's own `sequence` field can agree with its key, so pass 14 stays silent too. Sequence 0 is nonetheless a position no proposal can allocate — `NewFSMState` seeds `NextSequenceID: 1` (`internal/infra/state/fsmstate.go`), recovery only ever raises it, and `observeSuccess` pins the first audited range's minimum at 1 — so the row is unaudited by construction. The log loop therefore reports a row at key sequence 0 as `LOG_UNAUDITED`, read off the key and emitted *unconditionally* — independently of the audit fold, which has already run by then: a row at 0 is unaudited whether or not the chain verified. The row is still replayed, on the same grounds as a divergent `sequence` field (pass 14).
 
@@ -217,7 +218,9 @@ Three building blocks under `internal/domain/replay/`:
 | `SimulateEphemeralPurge` | Re-runs the ephemeral-purge calculation the FSM applied at proposal time: which volumes that were touched by transient accounts must be purged from the live state and accumulated as exclusions. Used by `compareExclusionProjections`. |
 | `partitionVolumes` | Helper used during replay to split per-transaction volume contributions between "persistent" (kept) and "transient" (purged) — mirroring exactly the apply-time split. |
 
-Replay reads from a Pebble-backed `replayStore` with merge operators so a multi-million-row accumulation stays `O(1)` per write rather than `O(log n)`.
+Replay accumulates into a Pebble-backed `replayStore` with merge operators.
+This bounds process memory compared with keeping every accumulated value in
+Go maps; it does not make overall LSM write or compaction cost O(1).
 
 The chain-verified FSM pass also uses an isolated `AuditReplayer` store. That
 directory is process-local and disposable: it is never reopened after a crash
@@ -399,6 +402,7 @@ enum CheckStoreErrorType {
   LOG_UNAUDITED               = 30;
   LOG_PAYLOAD_MISMATCH        = 31;
   LEDGER_INFO_MISMATCH        = 32;
+  ACCOUNT_INCARNATION_MISMATCH = 33;
 }
 ```
 
@@ -413,16 +417,13 @@ A short list, because it matters for the threat model:
 - **LedgerInfo creation timestamp and numeric ID**: the ledger policy pass
   excludes these fields; comparison of the covered policy fields does not
   certify the entire LedgerInfo value.
-- **Transaction `inserted_at` / `updated_at` in ledger-log payloads**: the
-  transaction pass verifies `TransactionState`, which deliberately does not
-  contain the creation values of these read-model fields. It does verify
-  `TransactionState.updated_at`, the later-change stamp written by orders
-  marked with `TransactionUpdatedAt`, against the chain-bound order. When the audit fold
-  is incomplete, that field is excluded from the comparison on both sides. For mirror ingests the source date is
-  hash-bound in `MirrorLogEntry`, but no checker pass currently re-derives the
-  two persisted `Transaction` fields from that order and compares them with the
-  ledger log. This is an existing primary-store projection gap; EN-1854 changes
-  the authoritative source value without claiming to close that checker gap.
+- **Incomplete audit replay**: final-state comparisons requiring a complete
+  business oracle are suppressed after a chain or replay failure. When replay
+  is complete, `auditComparableLog` compares transaction payloads, including
+  insertion and update dates, with the canonical audit-derived log and reports
+  `LOG_PAYLOAD_MISMATCH`. `TransactionState.updated_at` also has its dedicated
+  comparison for every applicable transaction update. The former transaction-date payload gap is
+  therefore closed by exact log replay.
 - **`IndexVersionState`** (per-replica): legitimately diverges during a rewrite — see [indexer / indexes.md](../indexer/indexes.md).
 - **Bloom filters**: a probabilistic cache; the checker verifies the underlying attribute store, not the persisted Bloom blocks. Recovery scans that store when blocks are missing, unsealed, carry a seal stale against the durable applied index, or are incompatible with the committed Bloom configuration. Only compatible blocks with a current seal are restored directly. The remaining checker gap for trusted blocks is described in [audit vs. technical state](../../audit-vs-technical-state.md).
 - **Read store index *contents* (inverted index for queries)**: rebuildable from scratch by the [indexer](../indexer/), so a divergence is recoverable without an audit — but the *source* attributes the indexer projects from are checked. Whether any index row holds the right *value* is unverified, tracked under `EN-1514` / `EN-1323`.
@@ -433,6 +434,20 @@ A short list, because it matters for the threat model:
 Single-pass forward iteration over the audit chain and the per-ledger log rows. Replay accumulates into a Pebble-backed scratch. There is no "fast" vs "thorough" mode toggle — the chain check is non-optional, and once you've paid for it, the projection compares are cheap by comparison.
 
 Cost is dominated by Pebble I/O over the audit and ledger-log ranges; expect it to scale linearly with the number of audit entries plus the number of replayed log payloads.
+
+The incarnation fold updates persisted and live cell counts from each touched
+cell's first state and final state within a proposal. It does not scan all
+retained cells when an account receives a posting or metadata write. Cell work
+is proportional to the proposal's distinct touched cells, including repeated
+postings to one cell; metadata-only writes preserve counts without volume
+reads. Account closure discards the scratch account range before any later
+re-funding starts a new lifetime. The separate log-replay fold maintains a
+scratch live-cell membership range, refreshed once per proposal from distinct
+touched volume keys after per-cell purges. It tests that range's first key for
+account closure rather than scanning retained zero cells. Account and ledger
+range deletion remove membership alongside current volumes; later writes rebuild
+it from the new scratch state. No stored incarnation or purge signal seeds
+this independent oracle.
 
 ## Adding a new projection
 
@@ -462,4 +477,5 @@ compares `SubGlobClusterPolicy` nor uses it for metadata ceilings or checkpoint
 capacity during isolated business replay. Historical policy orders still replay
 to preserve released log positions. Actual metadata, accounting, semantic
 constraints, checkpoint records and frozen idempotency outcomes remain verified.
+Account-incarnation verification depends on the storage schema, not on operational policy. A store with an unsupported persisted schema fails verification.
 See [the explicit exemption](../../audit-vs-technical-state.md#operational-cluster-policy).

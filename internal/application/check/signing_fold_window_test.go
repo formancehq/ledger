@@ -145,6 +145,7 @@ func TestVerifyAuditHashChain_SigningFoldIgnoresLegacyReplayReferences(t *testin
 	_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newChainBoundState(), folds, func(*servicepb.CheckStoreEvent) {})
 	require.NoError(t, err)
 
+	require.Contains(t, folds.bounds.incompleteReason, "outside its log range")
 	require.NotContains(t, verifier.keys, "legacy-key",
 		"a legacy replay reference outside the entry's fresh-log window must not resurrect a revoked key")
 	require.True(t, verifier.requireSignatures,

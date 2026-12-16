@@ -139,6 +139,20 @@ func AccountByAssetEventKey(kb *dal.KeyBuilder, ledgerName, assetBase string, pr
 		Consume()
 }
 
+// AssetByAccountPrefix bounds reverse membership lookup to one account.
+func AssetByAccountPrefix(kb *dal.KeyBuilder, ledgerName, account string) []byte {
+	return kb.Reset().PutByte(PrefixAssetByAccount).PutLedgerNameFixed(ledgerName).
+		PutStringNull(account).Snapshot()
+}
+
+// AssetByAccountEventKey mirrors an account-by-asset event under an
+// account-first key. Its group is assetBase\x00precision\x00color\x00.
+func AssetByAccountEventKey(kb *dal.KeyBuilder, ledgerName, account, assetBase string, precision uint8, color string, seq uint64, op byte) []byte {
+	return kb.Reset().PutByte(PrefixAssetByAccount).PutLedgerNameFixed(ledgerName).
+		PutStringNull(account).PutStringNull(assetBase).PutByte(precision).
+		PutStringNull(color).PutUint64(seq).PutByte(op).Consume()
+}
+
 // accountOfAssetCell returns the account of an account-by-asset event group
 // (account\x00color), or false when the group lacks the color separator.
 func accountOfAssetCell(group []byte) ([]byte, bool) {

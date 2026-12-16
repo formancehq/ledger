@@ -26,7 +26,10 @@ A rule is `{scope, actions[], stop}`. The `scope` field is a proto oneof — exa
 
 Rules are evaluated top-to-bottom on every log entry. A rule whose scope doesn't match the entry's variant is silently skipped. When `stop` is true and the rule matches (scope + predicate), no further rules are evaluated.
 
-CEL is used **only** for the `match` predicate. Actions are typed protobuf messages executed by a Go dispatcher; they carry their parameters (`key`, `value`, `pattern`, `replacement`, …) directly. No expression evaluation at action time.
+CEL evaluates `match` predicates and optional metadata `value_expr` expressions.
+Actions are typed protobuf messages dispatched by Go; literal values and regex
+replacements do not require CEL. Computed expressions see the entry after
+preceding actions have mutated it.
 
 ## Example
 
@@ -84,10 +87,11 @@ For `acquirer:acme:worker:001:bank` this sets that account's `acquirer-type` met
 
 ## Actions
 
-Actions never call CEL. Each carries plain parameters:
+Actions carry literal parameters or, for metadata setters, a compiled CEL
+`value_expr`:
 
 - **rewriteAddress(pattern, replacement)** — RE2 replace across every address slot on the current variant (posting sources/destinations, target, account-metadata keys on Created). Pattern must be a valid RE2 expression; empty pattern is rejected.
-- **setMetadata(key, value | value_expr, [type])** — set the transaction/entry metadata key. `value` is a literal string validated at admission; `value_expr` is a CEL expression compiled against the current variant and evaluated at commit time (e.g. `value_expr: log.reference` copies the transaction reference into a metadata key). CEL runtime errors on `value_expr` fail the batch loudly (unlike `match` errors which skip); the produced string is re-validated against the metadata charset since it wasn't checked at admission. Optional `type`: one of `string` (default), `int64`, `bool`, `uint64`, `int8/16/32`, `uint8/16/32`, `datetime` — coerces the produced string into the matching typed `MetadataValue` via the platform conversion matrix (a value that doesn't parse becomes a null value preserving the original string).
+- **setMetadata(key, value | value_expr, [type])** — set the transaction/entry metadata key. `value` is a literal string validated at admission; `value_expr` is a CEL expression compiled against the current variant and evaluated during leader-side translation before Raft submission (e.g. `value_expr: log.reference` copies the transaction reference into a metadata key). CEL runtime errors on `value_expr` fail the batch loudly (unlike `match` errors which skip); the produced string is re-validated against the metadata charset since it wasn't checked at admission. Optional `type`: one of `string` (default), `int64`, `bool`, `uint64`, `int8/16/32`, `uint8/16/32`, `datetime` — coerces the produced string into the matching typed `MetadataValue` via the platform conversion matrix (a value that doesn't parse becomes a null value preserving the original string).
 - **deleteMetadata(key)** — delete a metadata key.
 - **setAccountMetadata(account, key, value | value_expr, [type])** — Created only. Same literal/expression choice + optional type as `setMetadata`.
 - **deleteAccountMetadata(account, key)** — Created only.

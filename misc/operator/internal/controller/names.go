@@ -66,6 +66,10 @@ func clusterSecretName(crName string) string {
 	return resourceName(crName) + "-cluster-secret"
 }
 
+func backupCredentialsKeySecretName(crName string) string {
+	return resourceName(crName) + "-backup-credentials-key"
+}
+
 // operatorCredentialsSecretName returns the per-cluster replica Secret created
 // by the Credentials reconciler for the operator credential.
 func operatorCredentialsSecretName(credentialsName string) string {

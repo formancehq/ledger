@@ -4,7 +4,7 @@ Numscript is a domain-specific language (DSL) for expressing financial transacti
 
 ## Overview
 
-This ledger implementation uses the official Numscript library from `github.com/formancehq/numscript`: its parser and dependency resolver analyze scripts at admission, admission compiles scripts to validate and predict effects, and each FSM replica compiles the committed script text and executes it with the register VM — the only execution engine (see [the scripting subsystem](../architecture/subsystems/scripting/numscript-library.md)). All experimental features are **available** (the server imposes no restrictions), but each script must **explicitly opt in** using the `#![feature("...")]` pragma.
+This ledger implementation uses the official Numscript library from `github.com/formancehq/numscript`: its parser and dependency resolver analyze scripts at admission, admission compiles scripts to validate and predict effects, and each FSM replica compiles the committed script text and executes it with the register VM — the only execution engine (see [the scripting subsystem](../architecture/subsystems/scripting/numscript-library.md)). The parser accepts experimental feature opt-ins through the `#![feature("...")]` pragma. Runtime support still follows Ledger's data model: asset colors are supported, while scope-qualified balances and metadata are rejected (see [dependency resolution](#volume-preloading-dependency-resolution)).
 
 ### Key Capabilities
 
@@ -384,25 +384,24 @@ ledgerctl numscripts execute --ledger demo \
 ```bash
 # Fund from world
 ledgerctl numscripts execute --ledger demo \
-  --file numscript/examples/world_funding.num \
+  --file misc/numscript/examples/world_funding.num \
   --var "destination=treasury" \
   --var "amount=USD/2 100000"
 
 # Simple transfer
 ledgerctl numscripts execute --ledger demo \
-  --file numscript/examples/simple_transfer.num \
+  --file misc/numscript/examples/simple_transfer.num \
   --var "source=treasury" \
   --var "destination=users:alice" \
   --var "amount=USD/2 1000"
 
 # Payment with fees
 ledgerctl numscripts execute --ledger demo \
-  --file numscript/examples/payment_with_fees.num \
-  --var "source=users:alice" \
-  --var "merchant=merchants:shop" \
+  --file misc/numscript/examples/payment_with_fees.num \
+  --var "buyer=users:alice" \
+  --var "seller=merchants:shop" \
   --var "platform=platform:fees" \
-  --var "amount=USD/2 1000" \
-  --var "fee_percent=10%"
+  --var "amount=USD/2 1000"
 ```
 
 ## HTTP API Usage
@@ -410,7 +409,7 @@ ledgerctl numscripts execute --ledger demo \
 ### Create Transaction with Script
 
 ```bash
-curl -X POST "http://localhost:8080/demo/transactions" \
+curl -X POST "http://localhost:9000/demo/transactions" \
   -H "Content-Type: application/json" \
   -d '{
     "script": {
@@ -448,6 +447,41 @@ If the Numscript syntax is invalid:
 }
 ```
 
+### VM Capacity Limits
+
+The Numscript VM's bytecode encoding bounds how large a compiled script can
+be. A script over a limit is rejected at admission with
+`NUMSCRIPT_COMPILE_ERROR`. The message is the Numscript library's description
+of the exceeded bound; the error has no structured facts:
+
+```json
+{
+  "errorCode": "NUMSCRIPT_COMPILE_ERROR",
+  "errorMessage": "numscript compile error: register bank overflow: more than 255 registers live at once in the string bank"
+}
+```
+
+| Bound | Limit | What counts |
+|---|---|---|
+| String register bank | 255 live values | Account, asset and string values held at the same time, including every `account`, `asset` and `string` variable and the asset of every `monetary` variable |
+| Int register bank | 255 live values | Numbers and amounts held at the same time, including every `number` variable and the amount of every `monetary` variable |
+| Portion register bank | 255 live values | Portions held at the same time, including every `portion` variable |
+| Bool register bank | 255 live values | Booleans the compiled program holds at the same time |
+| Jump offset | 65,535 instructions | Instructions one forward jump can skip. A jump stays within one statement, so only a very large statement reaches it, such as about 3,450 `max` clauses in one in-order destination |
+| String constant pool | 65,536 constants | Distinct string literals: account names, assets, metadata keys and string values |
+| Int constant pool | 65,536 constants | Distinct number literals |
+
+A value is live from the instruction that loads it until its last use.
+Every `vars {}` variable is loaded when the program starts, so it occupies a
+register until the statement that uses it last. A script with about 250
+account variables can therefore exhaust the string bank even when each
+variable is used once. A literal address is loaded where it is used, so it
+does not hold a register across the script.
+
+The limits depend only on the script text, never on its variable values or
+on ledger state. The message wording belongs to the Numscript library and can
+change between releases; match on `NUMSCRIPT_COMPILE_ERROR`, not on the text.
+
 ## Volume Preloading (Dependency Resolution)
 
 When a Numscript transaction is submitted, the accounts and metadata it touches must be preloaded into the FSM cache at admission time. However, which accounts a script touches can depend on the script's inputs (a `meta()`-resolved account, a `balance()`-derived amount), creating a chicken-and-egg problem: we need to preload before apply, but the touched set can depend on current state.
@@ -467,41 +501,84 @@ Admission calls `ParseResult.ResolveDependencies(ctx, vars, store)`, which walks
 The wrapper lives in `internal/domain/processing/numscript/discover.go` (`DiscoverNumscriptDependencies`), the `Store` adapter and value-recording layer in `internal/domain/processing/numscript/store.go`:
 
 1. **Parse** the script through the NumscriptCache — the same parsed entry the admission-side compile hangs off (`lruEntry.compileParsed`), so parse and compile both run once per cached script.
-2. **Resolve** dependencies against a `RecordingStore` wrapping the admission-time value source.
-3. **Map** the resolved account/metadata dependencies to Ledger volume/metadata preload keys `(ledger, account, asset)` / `(ledger, account, key)` — Ledger does not partition volumes or metadata by color/scope.
+2. **Resolve** dependencies against a `CheckpointStore` wrapping the admission-time value source.
+3. **Map** the resolved account/metadata dependencies to Ledger volume/metadata preload keys `(ledger, account, asset, color)` / `(ledger, account, key)`. Volumes are partitioned by color; scope-qualified balances and metadata are unsupported.
 4. **Preload** the union of read and write keys so every FSM read/mutate resolves from cache.
 
 `meta()`, `oneof` (all branches), and multiple `send` blocks are all handled by the resolver — none is rejected. `ErrMetaNotSupported` and `ErrNonDeterministicScript` no longer exist.
 
-#### Color/scope-qualified balances are rejected (reads **and** writes)
+#### Asset colors and unsupported scopes
 
-Ledger volumes and account metadata have **no** color/scope dimension: every color/scope view of `(account, asset)` resolves to the *same* underlying volume, and every scope-qualified metadata read collapses to the same `(account, key)` entry. Serving such a qualified view would hand the script a full-balance view *per color* (letting it spend the same funds once per color) on the read side, or silently collapse a colored credit/debit onto the unqualified volume (a silent semantic loss) on the write side. Until Ledger gains a first-class color/scope dimension (EN-1334), **every** color/scope-qualified balance or metadata access is rejected with `domain.ErrColoredBalanceUnsupported` (a validation sentinel — admission fails the transaction as a business error before proposing, and the authoritative FSM path rejects it identically):
+Color is a Ledger volume dimension. Balance reads and postings select a
+separate `(ledger, account, asset, color)` bucket; an empty color selects the
+uncolored bucket. Admission includes that color in preload keys, and FSM
+execution preserves it in postings and volume updates.
 
-- **reads** — the `Store` (`internal/domain/processing/numscript/store.go`) rejects any `balance()`/`overdraft()`/`meta()` read carrying a non-empty `Color` or `Scope`;
-- **writes** — `DiscoverNumscriptDependencies` (`discover.go`) rejects any color/scope-qualified `AccountsWrites`/`MetaWrites` dependency, and the FSM posting loop (`processor_transaction_numscript.go`) rejects any colored/scoped posting at apply time.
+Scope is not a Ledger balance or metadata dimension. Scope-qualified reads
+are rejected by `Store`; dependency discovery rejects scoped write targets,
+and the authoritative FSM path rejects scoped postings and metadata writes
+with `domain.ErrScopedBalanceUnsupported`. This also applies to an unbounded
+source: skipping a balance read does not make its scoped write valid.
 
-This is **uniform**: source or destination, bounded or unbounded. In particular an **unbounded colored source** such as `send [COIN 100] (source = @world \ "RED" ...)` is *not* a harmless no-op — it moves RED-colored `COIN`, so the destination is credited a RED volume that would collapse onto the single uncolored `COIN` volume. It is a color/scope-qualified **write** and is rejected like any other, even though `@world` reads no balance. There is no "allowed" colored shape today; the guard is closed until the color/scope dimension lands.
+The guards live in `internal/domain/processing/numscript/store.go`,
+`discover.go`, and `internal/domain/processing/processor_transaction_numscript.go`.
 
 #### Intra-batch effect accumulation
 
 When several orders arrive in one atomic batch, the FSM applies them **sequentially** against a single mutated `WriteSet`, so a later order sees the balances and metadata written by earlier orders in the same batch. Admission mirrors this during discovery: each order is resolved against the pre-batch Pebble snapshot **with the accumulated effects of every preceding order layered on top** (`internal/application/admission/numscript_source.go`, `batchEffects`). Concretely, the balance/metadata effect of every preceding **mutating** order is folded — not just `CreateTransaction`:
 
-- **`CreateTransaction`** — script/postings net `(input − output)` **balance deltas** per `(ledger, account, asset)`, plus `set_account_meta` writes; the caller-supplied `AccountMetadata` is folded **after** the script's writes because the FSM merges it with precedence over `set_account_meta` for the same key;
+- **`CreateTransaction`** — script/postings net `(input − output)` **balance deltas** per `(ledger, account, asset, color)`, plus `set_account_meta` writes; the caller-supplied `AccountMetadata` is folded **after** the script's writes because the FSM merges it with precedence over `set_account_meta` for the same key;
 - **`RevertTransaction`** — the reversed-posting balance deltas (original destination → source, original source → destination), the inverse of the original postings, matching `processRevertTransaction`;
 - **`AddMetadata`** (account target) — the metadata value it writes;
 - **`DeleteMetadata`** (account target) — a **tombstone** for the key, so a later `meta()` resolves *absent* even if the pre-batch snapshot still holds a value.
 
+Effects are predictions, not committed outcomes. A predecessor predicted to
+skip contributes no effects. If admission's trial VM execution fails with a
+business runtime error, discovery still proposes the order with its resolved
+coverage and contributes no predicted script effects; FSM execution determines
+the definitive result. An internal library panic is surfaced instead of being
+treated as that best-effort case.
+
 The next order's `admissionValueSource` then reads a balance as `snapshot value + accumulated delta`, and a metadata key as the batch's last write if any — a set returns its value as present, a tombstone returns absent (last-writer-wins) — so it resolves against exactly the state the FSM will present it.
 
-Without this, a batch where order N spends funds order N−1 credits (or reads metadata order N−1 wrote or deleted) would resolve N against a stale (pre-batch) state and mis-predict its outcome — a permanent `STALE_INPUTS_RESOLUTION` on every retry. Layering the effects keeps admission's resolution — and therefore the preload key set and the `inputs_resolution_hash` — consistent with sequential FSM apply.
+Without this, a batch where order N spends funds order N−1 credits (or reads metadata order N−1 wrote or deleted) would resolve N against a stale (pre-batch) state and mis-predict its outcome — a permanent `STALE_INPUTS_RESOLUTION` on every retry. Layering the effects keeps admission's resolution — and therefore the preload key set and `input_checkpoints` — consistent with sequential FSM apply.
 
 ### Stale-inputs Detection
 
 When resolution's outcome depends on a current value (a `meta()`-resolved account, a `balance()`-derived amount), the preloaded key set is correct only for the *admission-time* state. If that value changes before the FSM applies the transaction, the preload set may be wrong.
 
-To catch this, the `RecordingStore` records every balance/metadata value the resolution actually read and produces a deterministic BLAKE3 `Hash()` over the sorted records. Admission stores the hash on the order's technical sub-message (`OrderTechnical.inputs_resolution_hash`) — it is an admission-derived hint excluded from the idempotency identity, not part of the business `CreateTransactionOrder`. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), recomputes the hash, and compares. A mismatch (or a resolution error on a script admission already resolved) returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, the second admission re-resolves against the new values and re-preloads.
+For new orders, admission records the values resolution reads in a `CheckpointStore` and writes chained eight-byte XXH3 digests into the order's technical sub-message. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), comparing digests as resolution proceeds. A mismatch returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, and admission re-resolves against the new values.
 
-The hash covers only values that *determined* the resolution — not every preloaded balance. A plain bounded source is a read *dependency* (it must be preloaded so the apply-path balance check can run) but its value does not change which keys are discovered, so it is not part of the hash. Fully-static scripts read nothing at resolution time and carry no hash; the FSM then skips the check.
+New orders carry `OrderTechnical.input_checkpoints`: chained eight-byte XXH3 digests
+of the distinct typed keys and values observed so far, including absent
+metadata. Each digest binds the previous checkpoint and the sorted new keys in
+its query batch. Admission appends a digest only when a query batch introduces a new
+key. Apply compares each new-key digest before the next dependent query and
+checks repeated keys against their previously seen values. Changed metadata returns
+retryable stale before resolution reaches an undeclared balance. If a repeated
+read changes during admission, discovery fails before proposal. For an unkeyed
+request, admission wraps the failure in `ErrDependencyDiscoveryFailed`, but the
+public response retains its `ErrStaleInputsResolution` cause: retryable
+`STALE_INPUTS_RESOLUTION` / `Unavailable`. For a keyed request, admission
+forwards an order marked `preload_unavailable` so the FSM can replay a frozen
+result or return `PRELOAD_UNAVAILABLE`. Apply-time drift also returns
+`STALE_INPUTS_RESOLUTION`, so that public reason alone does not identify which
+phase detected the change. A matching prefix
+followed by an undeclared read remains a fatal admission under-declaration.
+Checkpoint bytes grow with the number of batches that add a
+new key, while repeated reads of the same key add no bytes. Static scripts
+carry none. RC.7 starts on fresh storage and does not replay orders from
+earlier release candidates. Checkpoints are excluded from audit and idempotency
+business-intent hashes.
+
+This design uses the first eight bytes of XXH3-128 for each checkpoint.
+XXH3 is non-cryptographic, so the shorter payload increases the chance that
+different input sets compare equal, especially when an input can be chosen
+adversarially. A missed comparison can leave a changed dependency classified
+as a coverage failure. The tradeoff and its release review are recorded in
+[ADR 0005](../adr/0005-numscript-distinct-input-checkpoints.md).
+
+The digest covers only values that *determined* the resolution — not every preloaded balance. A plain bounded source is a read *dependency* (it must be preloaded so the apply-path balance check can run) but its value does not change which keys are discovered, so it is not part of the digest. Fully-static scripts read nothing at resolution time and carry no checkpoint; the FSM then skips the check.
 
 ### Preload-unavailable forwarding (idempotent-replay safety)
 
@@ -509,7 +586,7 @@ Stale-inputs detection handles the case where discovery *succeeds* but the value
 
 So discovery failure is treated as a **preparation gap, not a verdict**:
 
-- **Admission** — if the batch carries an idempotency key, admission does *not* fail fast. It marks the order `OrderTechnical.preload_unavailable = true` and forwards it (empty coverage, no `inputs_resolution_hash`). Without a key there is no replay to preserve, so it keeps the cheap fail-fast (`DEPENDENCY_DISCOVERY_FAILED`).
+- **Admission** — if the batch carries an idempotency key, admission does *not* fail fast. It marks the order `OrderTechnical.preload_unavailable = true` and forwards it (empty coverage, no input checkpoints). Without a key there is no replay to preserve, so it keeps the cheap fail-fast (`DEPENDENCY_DISCOVERY_FAILED`).
 - **FSM** — the per-proposal idempotency dedup runs *before* `ProcessOrders`, so a **replay short-circuits to the frozen outcome**. Without a replay, `ProcessOrders` executes the batch in sequence and fails the forwarded order **at its own position** with `ErrPreloadUnavailable` (`ERROR_REASON_PRELOAD_UNAVAILABLE`, `Kind=Unavailable`). An earlier order that fails definitively (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, …) therefore produces that audited, frozen verdict: admission's overlay folds earlier orders' effects without checking funds, so a script reading a balance the earlier order would overdraw is forwarded, and the FSM must not let that preparation gap mask the real rejection. `PRELOAD_UNAVAILABLE` surfaces only when every order before the forwarded one would have applied; the batch is atomic, so those effects are discarded with it. A `skippable_reasons` whitelist never turns a forwarded order into a skip.
 
 That reason is **retryable and deliberately neither auditable nor freezable**: a preparation gap is not an executed business outcome. A non-replay preload-unavailable writes no audit entry or idempotency result; the client retries and eventually re-admits successfully or replays an outcome frozen by another proposal. `preload_unavailable` rides in `OrderTechnical`, so it is excluded from the idempotency hash — a forwarded retry hashes identically to the original, which lets the FSM dedup match and replay.
@@ -533,7 +610,7 @@ Cache metrics are exposed via OpenTelemetry:
 
 1. **Reuse scripts**: Use variables to parameterize scripts rather than generating unique scripts
 2. **Keep scripts simple**: Complex scripts with many sources/destinations take longer to execute
-3. **Minimize balance queries**: Each balance query requires storage access
+3. **Minimize balance queries**: Dependency resolution reads admission state; FSM execution reads the declared, preloaded cache. More distinct inputs increase resolution work, coverage, and proposal size.
 
 ## Related Documentation
 

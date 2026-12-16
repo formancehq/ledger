@@ -4,14 +4,16 @@ This document specifies the event system for Ledger v3, providing at-least-once 
 
 ## Overview
 
-The event system emits domain events for every mutation committed to the ledger. Events are **derived from the global log** (not published inline during the write path), ensuring at-least-once delivery with no event loss across restarts or leader changes.
+The event system emits domain events for the supported business-log variants
+listed below, subject to each sink’s event-type selection. Operational and
+unsupported log variants produce no event. Events are **derived from the global log** (not published inline during the write path), ensuring at-least-once delivery with no event loss across restarts or leader changes.
 
 ### Design Principles
 
-1. **At-least-once delivery**: Every committed log produces exactly one event. After crashes or leader changes, events may be re-delivered but never lost.
+1. **At-least-once delivery**: Each selected supported log maps to one event. After crashes or leader changes, events may be re-delivered but never lost.
 2. **Ordered**: Events are emitted in global log sequence order. Consumers can rely on the `sequence` field for ordering and deduplication.
-3. **Leader-only**: Only the Raft leader emits events, avoiding duplicates across cluster nodes.
-4. **Decoupled from write path**: Event emission does not block or slow down the Raft consensus/apply path.
+3. **Leader-only**: Only the current leader runs emitters; failover or an uncertain publish can still cause duplicates.
+4. **Decoupled from write path**: External publication is asynchronous; cursor/status updates still consume Raft work and storage.
 5. **Configurable format**: Event payloads are serialized as JSON or Protobuf, configured per-sink.
 
 ## Event Types
@@ -52,7 +54,7 @@ Every event shares a common envelope:
 ```protobuf
 message Event {
   EventType type = 1;                // Event type enum
-  string ledger = 2;                 // Ledger name (empty for system events like CREATED_LEDGER)
+  string ledger = 2;                 // Ledger name (the affected ledger name for CREATED_LEDGER and ledger events)
   common.Timestamp date = 3;         // Event timestamp (HLC)
   fixed64 log_sequence = 4;          // Global log sequence (monotonic, unique)
   common.Log log = 5;                // Public projection of log entry with payload
@@ -131,7 +133,7 @@ format uses binary protobuf encoding.
 
 ### Protobuf Format
 
-When `format=protobuf` in the events config, the event is serialized as binary protobuf using vtprotobuf (`MarshalVT`) for zero-allocation performance. Consumers must use the `Event` proto definition to deserialize.
+When `format=protobuf` in the events config, the event is serialized as binary protobuf using vtprotobuf (`MarshalVT`). Consumers must use the `Event` proto definition to deserialize.
 
 ## Architecture
 
@@ -164,8 +166,8 @@ The event system consists of two main components in `internal/application/events
 │                     ▼                 ▼                                 │
 │              ┌────────────────────┐  ┌────────────────────┐              │
 │              │ Emitter "a"        │  │ Emitter "b"        │  ...        │
-│              │ cursor: [06][08]   │  │ cursor: [06][08]   │              │
-│              │ status: [06][0A]   │  │ status: [06][0A]   │              │
+│              │ cursor: [06][06]   │  │ cursor: [06][06]   │              │
+│              │ status: [06][08]   │  │ status: [06][08]   │              │
 │              └──────────┬─────────┘  └──────────┬─────────┘              │
 │                     ▼                 ▼                                 │
 │              ┌────────────┐    ┌────────────┐                          │
@@ -189,8 +191,8 @@ This ensures:
 - **At-least-once**: Since the cursor is advanced after sink acknowledgment, a crash between publish and cursor commit may re-emit a small number of events (bounded by batch size).
 
 Key formats:
-- Per-sink cursor: `[0x06][0x08][sink_name]` (`ZoneGlobal` + `SubGlobSinkCursor`) → `uint64` (big-endian encoded sequence)
-- Per-sink error status: `[0x06][0x0A][sink_name]` (`ZoneGlobal` + `SubGlobSinkStatus`) → `SinkStatus` protobuf
+- Per-sink cursor: `[0x06][0x06][sink_name]` (`ZoneGlobal` + `SubGlobSinkCursor`) → `uint64` (big-endian encoded sequence)
+- Per-sink error status: `[0x06][0x08][sink_name]` (`ZoneGlobal` + `SubGlobSinkStatus`) → `SinkStatus` protobuf
 
 ### Sink Error Status
 
@@ -199,7 +201,7 @@ that cannot connect can otherwise appear healthy indefinitely at cursor zero.
 The status is operational consensus state; its Raft update does not affect
 business orders or the deterministic FSM apply path.
 
-When a sink fails to be constructed or its emitter cannot complete startup, the leader's Manager reports a `sink startup: ` error via Raft with its occurrence time. It compares the current replicated message before proposing so unchanged retries do not add another log entry. Before deciding whether to report or clear a startup error, the Manager waits for an empty technical update to apply; this orders the status read after previously accepted updates whose callers stopped waiting. A delivery error remains authoritative until successful publication; a new startup failure is logged but does not replace it. After a successful start, the Manager clears only an observed startup error and holds the emitter until the clear applies. Publish failures are reported by the emitter through the same `EventsSinkUpdate` technical update. The FSM stores a `SinkStatus` protobuf under `[0x06][0x0A][sink_name]` (`ZoneGlobal` + `SubGlobSinkStatus`); a successful publish clears its error.
+When a sink fails to be constructed or its emitter cannot complete startup, the leader's Manager reports a `sink startup: ` error via Raft with its occurrence time. It compares the current replicated message before proposing so unchanged retries do not add another log entry. Before deciding whether to report or clear a startup error, the Manager waits for an empty technical update to apply; this orders the status read after previously accepted updates whose callers stopped waiting. A delivery error remains authoritative until successful publication; a new startup failure is logged but does not replace it. After a successful start, the Manager clears only an observed startup error and holds the emitter until the clear applies. Publish failures are reported by the emitter through the same `EventsSinkUpdate` technical update. The FSM stores a `SinkStatus` protobuf under `[0x06][0x08][sink_name]` (`ZoneGlobal` + `SubGlobSinkStatus`); a successful publish clears its error.
 
 Startup status proposals have a bounded wait and are canceled when the captured
 leadership generation ends. The Manager holds a newly started emitter before
@@ -283,10 +285,10 @@ sequenceDiagram
 
     alt Success
         E->>Raft: proposeSinkUpdate(cursor, clearError)
-        Raft->>FSM: Persist cursor at {0x06, 0x08}
+        Raft->>FSM: Persist cursor at {0x06, 0x06}
     else Failure
         E->>Raft: reportError(message, timestamp)
-        Raft->>FSM: Persist error at {0x06, 0x0A}
+        Raft->>FSM: Persist error at {0x06, 0x08}
         E->>E: Retry with backoff
     end
 ```
@@ -313,7 +315,7 @@ buffered notification coalesces both transitions. `Stop` closes the leadership
 gate before draining the loop so a late transition cannot recreate emitters
 during Fx teardown.
 
-### Sink initialization and cancellation (EN-2921)
+### Sink initialization and cancellation
 
 Sink construction belongs to the captured leadership generation. Before calling
 a factory, the Manager obtains that generation's context and passes it through
@@ -366,7 +368,7 @@ The emitter batches events for efficiency:
 
 - **Max batch size**: Configurable (default: 64 events)
 - **Max batch delay**: Configurable (default: 10ms)
-- **Flush triggers**: Batch full, delay expired, or shutdown signal
+- **Flush triggers**: Batch size reached or the current log scan ends; `BatchDelay` controls fallback polling between scans
 
 The cursor is advanced only after the entire batch is successfully published to the sink.
 
@@ -429,7 +431,7 @@ in [the CLI guide](../../../../ops/cli.md#databricks-sequence-column-upgrade).
 The sink continues to deliver at least once and advances its cursor only after
 a successful insert, so an incompatible table retains the cursor and retries.
 
-### NATS ledger-name routing (EN-2023)
+### NATS ledger-name routing
 
 Every admitted ledger name must route without blocking later selected events.
 NATS subjects use `{topic}.{ledgerToken}.{lowercaseEventType}`. The ledger token
@@ -528,12 +530,12 @@ message HttpSinkConfig {
 message DatabricksSinkConfig {
   string server_hostname = 1;    // e.g. "adb-123456.azuredatabricks.net"
   string http_path = 2;          // SQL Warehouse HTTP path (e.g. "/sql/1.0/warehouses/abc123")
-  string catalog = 4;            // Unity Catalog name (e.g. "main")
-  string schema = 5;             // Schema name (e.g. "default")
-  string table = 6;              // Table name (default: "ledger_events")
-  int32 port = 7;                // Port number (default: 443)
+  string catalog = 3;            // Unity Catalog name (e.g. "main")
+  string schema = 4;             // Schema name (e.g. "default")
+  string table = 5;              // Table name (default: "ledger_events")
+  int32 port = 6;                // Port number (default: 443)
   oneof auth {                   // Exactly one auth method must be set
-    string token = 3;                  // Personal Access Token (PAT)
+    string token = 7;                  // Personal Access Token (PAT)
     DatabricksOAuthM2M oauth_m2m = 8;  // OAuth M2M / service principal
   }
 }
@@ -544,7 +546,7 @@ message DatabricksOAuthM2M {
 }
 ```
 
-Each `SinkConfig` carries its own `format`, `batch_size`, `batch_delay_ms`, and `event_types` — there is no global events config. `controller_id` stores the opaque identity of the EventSink CR that created the sink; manually added sinks leave it empty. The Manager creates **one Emitter per named sink**, each with its own cursor (`[0x06][0x08][name]`) and status (`[0x06][0x0A][name]`). Sinks progress independently — a failing sink does not block others. New sink types can be added as additional variants in the `SinkConfig.oneof type`.
+Each `SinkConfig` carries its own `format`, `batch_size`, `batch_delay_ms`, and `event_types` — there is no global events config. `controller_id` stores the opaque identity of the EventSink CR that created the sink; manually added sinks leave it empty. The Manager creates **one Emitter per named sink**, each with its own cursor (`[0x06][0x06][name]`) and status (`[0x06][0x08][name]`). Sinks progress independently — a failing sink does not block others. New sink types can be added as additional variants in the `SinkConfig.oneof type`.
 
 #### Adding and Removing Sinks
 
@@ -680,10 +682,13 @@ Client → gRPC Apply(RemoveEventsSinkRequest) → Admission → Raft consensus
 
 ### Consumer Deduplication
 
-Consumers should use the `sequence` field for idempotent processing:
+Consumers should use `logSequence` for idempotent processing. A highest-seen
+watermark is sufficient only when that consumer observes a single ordered
+stream; partitioned or concurrent consumers need deduplication scoped to their
+delivery ordering:
 
 ```
-if event.sequence <= lastProcessedSequence {
+if event.logSequence <= lastProcessedSequence {
     skip  // Already processed
 }
 ```
@@ -708,7 +713,7 @@ if eventsConfigChanged {
 }
 ```
 
-The FSM emits to a single `Notifier` interface; the bootstrap layer wires a `signal.FanOut` that dispatches to three independent `*signal.Notifications` instances: `events`, `mirror`, and `index`. The `signal.Notifications` struct is created independently (no dependency on Node or Manager) to break the fx circular dependency between the Node (which contains the FSM) and the Manager (which needs the Node as a Proposer).
+The FSM emits to a single `Notifier` interface; the bootstrap layer wires a `signal.FanOut` that dispatches to four independent `*signal.Notifications` instances: `events`, `mirror`, `index`, and `usage`. The `signal.Notifications` struct is created independently (no dependency on Node or Manager) to break the fx circular dependency between the Node (which contains the FSM) and the Manager (which needs the Node as a Proposer).
 
 ### fx Integration
 
@@ -725,7 +730,7 @@ fx.Invoke(func(lc fx.Lifecycle, manager *events.Manager) {
 })
 ```
 
-Named fx tags (`name:"events"` / `name:"mirror"` / `name:"index"`) disambiguate the three `*signal.Notifications` instances without requiring wrapper types. The Manager only activates emitters when the node becomes leader AND at least one sink is configured.
+Named fx tags (`name:"events"` / `name:"mirror"` / `name:"index"` / `name:"usage"`) disambiguate the four `*signal.Notifications` instances without requiring wrapper types. The Manager only activates emitters when the node becomes leader AND at least one sink is configured.
 
 ## Package Structure
 
@@ -757,21 +762,16 @@ internal/proto/eventspb/                # Generated protobuf code
 
 ## Observability
 
-### Metrics
+### Status and logging
 
-| Metric | Type | Description |
-|---|---|---|
-| `ledger.events.emitted` | Counter | Total events emitted (by type) |
-| `ledger.events.errors` | Counter | Total emission errors (by sink) |
-| `ledger.events.lag` | Gauge | Sequence lag (head - cursor) |
-| `ledger.events.batch_size` | Histogram | Events per batch |
-| `ledger.events.latency` | Histogram | Time from log commit to event emission |
+`GetEventsSinks` returns each configured sink's replicated cursor and error.
+Use those values with the current global log head to assess processing lag;
+a cursor advance can include filtered logs and is not an external-delivery
+certificate. The current emitter does not register the formerly documented
+`ledger.events.*` counters or histograms.
 
-### Logging
-
-- `INFO`: Emitter started/stopped, cursor position on startup
-- `WARN`: Sink publish error (will retry)
-- `DEBUG`: Each batch published (sequence range, count)
+Emitter startup/shutdown and publish failures are logged. Successful batch
+publication is logged at trace level with the count and last sequence.
 
 ## Sequence Diagram: Normal Flow
 
@@ -803,7 +803,7 @@ sequenceDiagram
     Emitter->>Sink: Publish([Event seq=42])
     Sink-->>Emitter: ACK
     Emitter->>Raft: Propose EventsSinkUpdate(cursor=42, clear_error)
-    Raft->>FSM: Apply → PebbleDB [0x06][0x08][sink_name] = 42
+    Raft->>FSM: Apply → PebbleDB [0x06][0x06][sink_name] = 42
 ```
 
 ## Sequence Diagram: Crash Recovery
@@ -825,7 +825,7 @@ sequenceDiagram
     Emitter->>Sink: Publish([Event seq=41, 42, 43])
     Sink-->>Emitter: ACK
     Emitter->>Raft: Propose EventsSinkUpdate(cursor=43, clear_error)
-    Raft->>FSM: Apply → PebbleDB [0x06][0x08][sink_name] = 43
+    Raft->>FSM: Apply → PebbleDB [0x06][0x06][sink_name] = 43
 
     Note over Emitter: Switch to live tailing mode
 ```
@@ -833,7 +833,7 @@ sequenceDiagram
 ## Future Considerations
 
 - **Exactly-once semantics**: Could be achieved with transactional sinks (e.g., Kafka transactions) combined with the sequence-based deduplication.
-- **Event filtering**: Allow consumers to subscribe to specific event types or ledgers.
+- **Ledger-level filtering**: Per-sink event-type filtering already exists; ledger selection would need a separate contract.
 - **Event replay API**: A gRPC endpoint to replay events from a given sequence (useful for bootstrapping new consumers).
 - **Backpressure**: If the sink is slow, the emitter should apply backpressure (bounded buffer) rather than consuming unbounded memory.
 

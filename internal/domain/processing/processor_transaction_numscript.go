@@ -1,7 +1,6 @@
 package processing
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,13 +18,10 @@ import (
 )
 
 type numscriptPostingProducer struct {
-	cache      *numscript.NumscriptCache
-	ledgerName string
-	assetCache map[string]cachedAssetPrecision
-	// inputsResolutionHash is the admission-derived hash for this order (from
-	// OrderTechnical, staged on Context by the dispatcher) — the baseline the
-	// stale-inputs check re-resolves against. Empty means nothing to check.
-	inputsResolutionHash []byte
+	cache            *numscript.NumscriptCache
+	ledgerName       string
+	assetCache       map[string]cachedAssetPrecision
+	inputCheckpoints [][]byte
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
@@ -33,16 +29,10 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		return nil, domain.ErrScriptRequired
 	}
 
-	// Stale-inputs check: admission bound the balance/metadata values its
-	// dependency resolution read into OrderTechnical.inputs_resolution_hash
-	// (staged on p.inputsResolutionHash by the dispatcher). Re-resolve
-	// here against the coverage-gated Scope (preloaded cache values only — no
-	// Pebble reads, invariant #3) and compare. A mismatch means an input value
-	// changed between admission and apply, so the preloaded key set may be
-	// wrong; reject with the retryable ErrStaleInputsResolution so the client
-	// re-admits against the new values. An empty stored hash means admission's
-	// resolution read nothing to bind (fully static script) — nothing to check.
-	if expected := p.inputsResolutionHash; len(expected) > 0 {
+	// Re-resolve against the coverage-gated Scope (preloaded cache values only).
+	// Compare each distinct-input checkpoint before the next dependent query.
+	// A mismatch is retryable so admission can rebuild the dependency coverage.
+	if len(p.inputCheckpoints) > 0 {
 		// Parse the script (uses cache to avoid re-parsing): dependency
 		// re-resolution walks the AST; execution below runs the VM.
 		parsed, err := p.cache.GetOrParse(script.GetPlain())
@@ -54,14 +44,17 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		maps.Copy(vars, script.GetVars())
 
 		valueSource := &scopeValueSource{store: s, ledgerName: ledgerName}
-		recording := numscript.NewRecordingStore(numscript.NewStore(valueSource, force), force)
 
 		// SafeResolveDependencies recovers panics from the numscript library so a
 		// crafted input can never escape onto the deterministic Raft apply loop
 		// (which has no recover of its own) — an escaped panic would crash and
 		// could diverge nodes. Not every resolve error is a stale input, so the
 		// three failure classes are triaged below.
-		if _, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), vars, recording); resolveErr != nil {
+		checkpointing := numscript.NewCheckpointStore(numscript.NewStore(valueSource, force), p.inputCheckpoints, force)
+		if _, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), vars, checkpointing); resolveErr != nil {
+			if errors.Is(resolveErr, domain.ErrStaleInputsResolution) {
+				return nil, domain.ErrStaleInputsResolution
+			}
 			// (1) A recovered panic is a "should not happen" (invariant #7) and
 			// must surface loudly, NOT be softened to stale.
 			if numscript.IsPanic(resolveErr) {
@@ -82,19 +75,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			// so this file need not import internal/infra/state (which imports
 			// processing — import cycle).
 			//
-			// Accepted limitation (EN-1406): when the resolved dependency set is a
-			// function of mutable metadata (e.g. `account $src = meta(@cfg,"acct")`)
-			// and that metadata changed between admission and apply, re-resolution
-			// derives a different account whose balance was never declared, so this
-			// coverage miss is really a stale-input shift that a re-admission would
-			// fix — yet it is classified fatal (KindInternal) rather than retryable
-			// STALE. We keep it fatal on purpose: at the miss point we cannot
-			// cheaply distinguish a value-derived shift (should be retryable) from a
-			// genuine static under-declaration / preload-construction bug (must stay
-			// fatal per invariant #7, else the client spins re-admitting the same
-			// missing declaration). Downgrading only ErrCoverageMiss to stale would
-			// close the value-shift case but risks masking the latter as an infinite
-			// retry loop, so that refinement is deferred to an explicit design call.
+			// Each completed query batch is checked before the next dependent query.
+			// A changed value has already returned retryable stale, so a coverage
+			// miss here is an under-declaration.
 			// Return the extracted violation rather than resolveErr: today
 			// convertNumscriptError has already flattened the chain to the bare
 			// Describable, so the two are the same value — but that flattening
@@ -111,7 +94,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			return nil, domain.ErrStaleInputsResolution
 		}
 
-		if !bytes.Equal(expected, recording.Hash()) {
+		if err := checkpointing.Complete(); err != nil {
 			return nil, domain.ErrStaleInputsResolution
 		}
 	}
@@ -385,6 +368,6 @@ func (s *scopeValueSource) Metadata(account, key string) (string, bool, error) {
 	// StringValue("") and an untyped/nil value. Returning present=false on
 	// str=="" would make a valid meta() read of an empty string resolve as
 	// absent, diverging from the admission-side admissionValueSource and
-	// poisoning the resolution hash with the absent sentinel.
+	// poisoning the input checkpoints with the absent sentinel.
 	return commonpb.MetadataValueToString(valueReader.Mutate()), true, nil
 }

@@ -144,14 +144,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		}
 	}
 
-	incrementalBackupRequest := func() *clusterpb.IncrementalBackupRequest {
-		return &clusterpb.IncrementalBackupRequest{
-			Storage:  s3Storage(),
-			BucketId: "test-cluster",
-		}
-	}
-
-	It("should create a full backup on S3 with checkpoint manifest", func() {
+	It("should create a backup on S3 with checkpoint manifest", func() {
 		// Create a ledger with data
 		_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction("s3-backup-test", nil)))
 		Expect(err).To(Succeed())
@@ -164,7 +157,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		)))
 		Expect(err).To(Succeed())
 
-		// Trigger full backup via gRPC
+		// Trigger backup via gRPC
 		resp, err := clusterClient.Backup(ctx, backupRequest())
 		Expect(err).To(Succeed())
 		Expect(resp.GetTotalFiles()).To(BeNumerically(">", 0))
@@ -182,7 +175,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		Expect(manifest.Checkpoint.LastAuditSequence).To(BeNumerically(">", 0))
 		Expect(manifest.Checkpoint.LastLogSequence).To(Equal(resp.GetLastLogSequence()))
 		Expect(manifest.Checkpoint.LastAuditSequence).To(Equal(resp.GetLastAuditSequence()))
-		Expect(manifest.Exports).To(BeEmpty())
+		Expect(manifest.FormatVersion).To(Equal(backup.CurrentManifestFormatVersion))
 
 		// Verify all checkpoint files exist on S3 at their content-addressed keys.
 		for _, cf := range manifest.Checkpoint.Files {
@@ -212,7 +205,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 			Expect(err).To(Succeed())
 		}
 
-		// Trigger another full backup
+		// Trigger another backup
 		resp, err := clusterClient.Backup(ctx, backupRequest())
 		Expect(err).To(Succeed())
 		Expect(resp.GetTotalFiles()).To(BeNumerically(">", 0))
@@ -235,7 +228,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		}
 	})
 
-	It("should make the deprecated incremental RPC publish a checkpoint", func() {
+	It("should publish a fresh checkpoint on the third backup", func() {
 		manifestBefore, err := readS3BackupManifest(ctx, s3Client)
 		Expect(err).To(Succeed())
 		Expect(manifestBefore.Checkpoint).NotTo(BeNil())
@@ -245,14 +238,13 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateForceTransactionAction("s3-backup-test",
 			[]*commonpb.Posting{actions.NewPosting("world", "users:charlie", big.NewInt(500), "GBP")}, nil)))
 		Expect(err).To(Succeed())
-		response, err := clusterClient.IncrementalBackup(ctx, incrementalBackupRequest())
+		response, err := clusterClient.Backup(ctx, backupRequest())
 		Expect(err).To(Succeed())
-		Expect(response.GetSegmentsUploaded()).To(BeZero())
 		Expect(response.GetLastLogSequence()).To(BeNumerically(">", beforeLog))
 		Expect(response.GetLastAuditSequence()).To(BeNumerically(">", beforeAudit))
 		manifest, err := readS3BackupManifest(ctx, s3Client)
 		Expect(err).To(Succeed())
-		Expect(manifest.Exports).To(BeEmpty())
+		Expect(manifest.FormatVersion).To(Equal(backup.CurrentManifestFormatVersion))
 		Expect(manifest.Checkpoint.Files).NotTo(BeEmpty())
 		Expect(manifest.Checkpoint.LastLogSequence).To(Equal(response.GetLastLogSequence()))
 		Expect(manifest.Checkpoint.LastAuditSequence).To(Equal(response.GetLastAuditSequence()))

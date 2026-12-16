@@ -127,11 +127,14 @@ created by the published source binary, then verifies non-empty replay and
 post-upgrade writes on the target. A locally built source candidate is useful
 preflight evidence but does not replace the published-source upgrade test.
 
-If RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
-use the separate cutover criteria. With populated volumes from the published
+RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+Use the separate cutover criteria. With populated volumes from the published
 RC.6 binary, verify that an ordinary image upgrade cannot start RC.7 on those
 volumes. Verify the explicit cutover stops the source, starts the target on
-fresh volumes, and allows writes.
+fresh volumes, and allows writes. Backup Jobs use the checkpoint-only
+`ledgerctl store backup` command; the removed incremental-backup CLI is not a
+current execution path. Test that an old backup manifest cannot be used as an
+RC.7 restore source or overwritten by a new RC.7 backup.
 
 ## Derived object ownership boundary
 
@@ -197,6 +200,34 @@ container startup, so Running does not establish delivery or backup success.
 Subsequent container starts resolve current Secret values; existing process
 environments do not change on Secret updates. Check these transitions separately
 from confidentiality, which is owned by `sensitive-data-exposure-boundaries`.
+
+## Per-Cluster backup encryption key boundary
+
+The operator-managed backup credentials key Secret is distinct from the
+per-Backup S3 authentication Secrets. Its 64-character hex key is referenced by
+the Ledger workload. On a fresh Cluster, reconciliation persists the Secret,
+then patches the Cluster with the key's SHA-256 fingerprint using an optimistic
+lock, then proceeds to workload reconciliation. A failed fingerprint Patch must
+leave the workload untouched. If Secret creation committed but its response was
+lost, or the Patch failed, a fresh reconciler must reuse the existing Secret
+bytes and record their fingerprint rather than generate another key.
+
+A recorded fingerprint binds later reconciliations to that key: a missing,
+malformed or replaced Secret must stop reconciliation before workload mutation.
+Without a fingerprint, an existing valid Secret is adopted. This adoption
+cannot prove that its key matches historical Raft ciphertext; an upgrade of a
+pre-fingerprint Cluster requires separate evidence that the original Secret was
+retained. When the Secret is absent and the StatefulSet still references it, or
+Pods or PVCs remain after StatefulSet loss, reconciliation must refuse to
+generate a replacement. Restoring the original Secret must allow recovery.
+
+For each durable prefix, inspect the Secret data and UID, Cluster annotation,
+StatefulSet template, and retained Pod/PVC identities after a new reconcile.
+Inject API write failures and lost responses before and after the Secret write
+and fingerprint Patch; assert stable key bytes, no second key generation and no
+workload rollout on refusal. Kubernetes object assertions establish operator
+behavior; claims about decrypting already committed Raft jobs require a
+persisted-state test with the original key.
 
 ## TLS disable recovery boundary
 
@@ -919,6 +950,35 @@ Also cover a source resourceVersion-only update. The final source read cannot
 fence an independent update after that read; no cross-object transaction or
 native-GC guarantee may be claimed.
 
+### Scale-down removal evidence
+
+The operator selects its membership postcondition from pod-0's ledger image.
+From `v3.0.0-rc.7`, a mandatory stopped upgrade, `raftScaleDown` runs
+`remove-node` for every removed ordinal and trusts only its exit status: the
+server verifies absence under its membership lock, succeeds without change for
+an absent node, and refuses with `FailedPrecondition` while an unapplied
+addition of the node is pending. Only a published release tag older than
+`v3.0.0-rc.7` keeps the status-based check. Every other image, including a
+development build, an opaque tag, a digest or an untagged image, fails closed
+in verified mode: against an older server the removal of an absent node fails
+and keeps replicas and PVCs. The mode is read after the leadership transfer
+exec, so a pod-0 read error fails the reconcile before any `remove-node` exec,
+not before every Raft exec. Verify that a status read never overrides a refusal or an exec error
+in verified mode, and that no image except a published pre-rc.7 release tag
+selects the status-based check.
+
+A partial removal resumes from the persisted preparation, not from new
+evidence: replicas stay unchanged until every removed ordinal succeeds, a crashed
+node refused while another crashed voter's removal is pending is retried once
+after that removal, and in verified mode a fresh reconciler runs `remove-node`
+again for every removed ordinal. A verifying server succeeds without change
+for an already-absent node, and any refusal or exec error retains replicas
+and PVCs. In legacy mode, a fresh reconciler may skip `remove-node` for an
+ordinal once its status check shows the node absent. Neither
+mode fences a Pending Pod that first joins after its removal is verified and
+before replicas are reduced; record that window as residual risk owned with
+`raft-membership-leadership`.
+
 For a requested hostPath/PVC backend transition, require CRD admission to reject
 both directions for WAL and data, including edits coupled to drain or an RC
 image update. With an existing owned StatefulSet, require the runtime guard to
@@ -1014,7 +1074,7 @@ actually inspected, and do not publish to Jira as part of this audit.
 | Adjacent domain | Boundary |
 | --- | --- |
 | `configuration-startup-contracts` | Owns static admitted/defaulted Cluster-spec-to-server args/environment value translation, parameter validation and consumer wiring. This domain retains workload selection, repeated reconciliation and durable rollout/rotation transitions. Deduplicate shared symptoms by root cause and required correction. |
-| `raft-membership-leadership` | Owns Raft safety and internal membership algorithms. This domain owns the controller's membership postcondition checks and ordering with replicas/PVCs. |
+| `raft-membership-leadership` | Owns Raft safety and internal membership algorithms, including the server's verification of absence behind `remove-node`. This domain owns the controller's membership postcondition checks, its choice of removal evidence by pod-0 version, and ordering with replicas/PVCs. |
 | `persistence-restore-replay` | Owns checkpoint, replay and restore data correctness. This domain owns restore-mode/CLI/volume handoffs and backup Job/result/CR orchestration. |
 | `idempotency-retries-partial-failures` | Owns service/API retry semantics. This domain owns reconciliation identity and interpretation of ambiguous Kubernetes/exec/Job outcomes. |
 | `concurrency-lifecycle-shutdown` | Owns internal goroutine, cancellation and shutdown ownership. This domain owns persisted control-plane progress across controller replacement. |

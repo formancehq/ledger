@@ -134,7 +134,8 @@ The effective ceilings live in the Raft-replicated `common.ClusterPolicy`, not
 in node-local flags. FSM apply consults them, so a node-local value would breach
 the deterministic-FSM configuration boundary. The flags shape only the policy a
 **leader proposes**; `reconcileClusterPolicy` (`internal/bootstrap/module.go`)
-turns them into an audited `SetClusterPolicy` order.
+turns them into a native `SetClusterPolicyProposal` operational control,
+without a business audit entry.
 
 Because the reconciler proposes only when the desired revision exceeds the
 applied one, **changing a ceiling requires bumping `--cluster-policy-revision`**,
@@ -160,7 +161,7 @@ qualification. The existing 1 MiB command ceiling from #2081 remains the
 replication bound; raising value or entity ceilings would also increase Raft,
 audit, cache and downstream memory exposure for every accepted write.
 
-### EN-2105 RC qualification
+### RC qualification
 
 The [September 17 connector inventory](https://github.com/formancehq/connectivity-plugins-poc/issues/628)
 is a failure snapshot, not a current fleet-wide maximum or a proof that a

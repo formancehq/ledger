@@ -12,17 +12,19 @@ The manifest adds scope and evidence requirements to the native deep-audit
 workflow. It does not change product behavior, add a runner, or authorize an
 audit before this contract has been reviewed and merged.
 
-For `StrictAccountTypes`, compare marked and unmarked CreateTransaction proposals with
-the same untyped account metadata. The marked proposal must reject the smallest
-unmatched address in STRICT mode before metadata writes, including when
-Numscript produced the metadata. The unmarked historical proposal must keep
-its accepted result during checker replay after activation. AUDIT mode keeps
-accepting the same metadata.
+In RC.7, STRICT account types reject the smallest unmatched address before
+transaction account-metadata writes, including Numscript-produced metadata.
+AUDIT mode accepts the same metadata. Compare FSM apply with checker replay
+on RC.7 orders; no earlier RC proposal is replayed into this epoch.
 
-For `TransactionUpdatedAt`, apply the same transaction metadata save, metadata delete
-and revert with and without the marker. Only the marked orders may write
-`TransactionState.updated_at`, and the checker must re-derive the same value
-from the audit chain.
+The supported RC.6-to-RC.7 boundary is enforced by the operator: it rejects
+an upgrade on retained WAL/data claims and requires a separate RC.7 cluster
+with fresh volumes. A manually introduced older voter is unsupported; this
+audit does not require an additional Raft admission gate for that case.
+
+For `TransactionState.updated_at`, apply transaction metadata save, metadata
+delete and revert through native and mirror paths. Each RC.7 order writes the
+documented date, and the checker must re-derive it from the audit chain.
 
 ## Equivalence oracle
 
@@ -56,23 +58,18 @@ authoritative output.
 
 ## Declaration-to-enforcement proof
 
-For signing-key strict creation, proposal capability `StrictSigningKeyCreate` is both the apply
-semantic input and the admission gate. It is selected from committed policy
-during preparation, as for `StrictAccountTypes`.
+For signing-key strict creation, RC.7 applies the strict rule unconditionally.
 The signing key store is committed FSM state, while pending updates are folded
-in proposal order. Compare marked duplicate failures across replicas, old
-unmarked upsert replay, revocation followed by registration, and the absence
+in proposal order. Compare duplicate failures across replicas,
+revocation followed by registration, and the absence
 of any key/parent/authority mutation on failure. This key-store lookup is a
 dedicated `processing.Scope` operation, not a cache-keyed attribute read.
 
-For reverse-order reverts, proposal capability `RevertReversePostingOrder` selects the posting
-sequence during apply and audit replay. Compare a marked chained revert with
-an unmarked historical revert at the same committed inputs: marked proposals
-reverse the original sequence as well as each posting's direction, while
-unmarked proposals retain the original sequence. Verify that an upgraded
-leader cannot submit a marked revert while an older member lacks support,
-and that activation does not reinterpret an already committed unmarked revert
-or its keyed audit result.
+For reverse-order reverts, RC.7 reverses the original posting sequence and
+each posting's direction. Compare apply and checker replay of the same RC.7
+chained revert, including its keyed audit result. The capability framework
+remains available for future transitions; no current business rule depends on
+an active capability.
 
 Every cache-keyed read needs a complete chain at the audited SHA:
 
@@ -101,6 +98,12 @@ Idempotency coverage uses its documented dedicated channel rather than an
 attribute slot. Non-cache committed state can have another scoped contract; do
 not force it into this matrix, but verify that its access remains deterministic.
 
+Incarnation validation derives the affected accounts from the staged write
+set after transient-volume validation. An empty set of incarnation
+declarations must still reject a proposal with account writes when those
+writes require incarnation coverage. Compare this case with a fully covered
+proposal and verify that rejection leaves no business effects or audit entry.
+
 ### Declarations derived from a read, not from the request
 
 Step 1 is correct by construction only when the producer declares keys it can
@@ -119,15 +122,15 @@ observation into the proposal, the handler re-derives it from a key it is
 reads — not that the gate catches it afterwards. Reaching the gate for this cause
 is itself the finding, because the gate's documented meaning is an admission bug.
 
-The ordering half of that chain holds only where the observation keys on a
-dependency the plan declares unconditionally, as a revert's target state does.
-Numscript is the documented exception and is not a finding on its own: its
-re-resolution can derive an account from changed metadata and perform the gated
-read before the inputs hash is compared, so that miss is deliberately left fatal
-— see [preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
-What *is* a finding is widening that exception, softening it into a retryable
-outcome, or introducing a new read-derived declaration that carries neither the
-binding nor the ordering.
+The ordering half of that chain holds for a revert's always-declared target
+and for Numscript's chained eight-byte XXH3-128 checkpoints of distinct
+typed inputs. ADR 0005 records the accepted collision tradeoff. Admission
+stores a new checkpoint only when a query batch discovers a key; apply compares
+new checkpoints and checks repeated values before re-resolution can follow
+changed metadata to an undeclared key. A shifted value must be retryable; a
+matching checkpoint prefix followed by an undeclared read must remain fatal.
+Exercise repeated and batched reads and a successful second admission; see
+[preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
 
 The comparison also sits behind, not in front of, the handler's existing checks
 on the same dependency. A revert whose target is unknown, already reverted, or
@@ -171,6 +174,15 @@ normalize or safely tolerate an otherwise valid local history.
 
 ### Bloom projection provenance and commit boundary
 
+Volume and account-metadata Bloom identities stay canonical while cache IDs
+include incarnation births. Canonical account blocks selected by successful proposal writes must commit
+before the ready batch seal advances; salted cache IDs cannot reconstruct
+canonical membership. Write after a rotation, restart before the next rotation,
+evict both cache generations and admit a later credit/metadata read. Compare
+the original totals and metadata, not just readiness or salted cache hits.
+The added persistence work is bounded by proposal keys and their distinct
+blocks, without scanning filter capacity or all attributes on a sealed restart.
+
 Treat persisted Bloom blocks as a complete projection only when the projection
 seal matches the durable applied index and the committed filter shape. A missing
 or stale seal, including after an older binary writes during rollback, requires
@@ -199,7 +211,13 @@ a broader cache convergence result.
 
 The volume sentinel must reduce successful effects in commit order. A ledger
 deletion invalidates earlier and same-proposal updates because its cascade is
-staged after projection writes. Ephemeral purges invalidate individual keys;
+staged after projection writes. Account closure invalidates all earlier and
+same-result cells for its address, including a NORMAL drain followed by type
+addition and a metadata-only closure. Later re-funding remains checked under
+its new lifetime. Capture closed accounts independently of the reused WriteSet
+slice. Exercise `TestAccountClosureSentinelLifecycle` and corrupt a surviving
+re-funded value to prove the exact-value sentinel still detects it.
+Ephemeral purges invalidate individual keys;
 unrelated ledgers and later surviving updates retain their exact expected
 values. Captured deletion names must not alias the next proposal's reused
 `WriteSet` slice, and rejected orders must not be treated as deletion effects.
@@ -435,9 +453,9 @@ or residual risk rather than duplicating its finding.
   subsequent deterministic transition must still agree.
 - Apply-time writes to a `dal.WriteSession` are allowed. Apply-time reads from
   the main store are not.
-- Coverage misses are documented deterministic business rejections of malformed
-  plans, not proof that replicas diverged. Investigate their producer and
-  mutation ordering before assigning severity.
+- Coverage misses are deterministic internal `UncommittedFailure` rejections,
+  not audited business outcomes or proof that replicas diverged. Investigate
+  their producer and mutation ordering before assigning severity.
 - The domain does not require compatibility with formats before
   `v3.0.0-rc.1`. Compare released binaries against the documented upgrade path;
   compare mixed binaries only when the target release supports a rolling upgrade.
@@ -504,17 +522,15 @@ are outside FSM determinism and belong to the runtime and persistence audits.
 Compare identical marker, duplicate, post-cutoff order and release proposals
 on equivalent FSMs with cold and recovered state. Verify decision bytes, applied
 indexes and business/audit effects, then repeat across the supported rolling
-upgrade boundary. Preflight must reject an old member that cannot decode or
-apply these entries; the Raft audit owns that cluster admission gate.
+upgrade boundary. The RC.7 drain preflight checks peer reachability and node
+identity. The operator owns the fresh-volume RC.6-to-RC.7 boundary.
 
 ## Prepared-query target updates (EN-2601)
 
-An explicit `UpdatePreparedQueryOrder.target` changes the stored target and
-filter in one covered FSM mutation. The audit log carries both target values.
-An old order without the optional field retains its stored target and produces
-the historical filter-only log, including during audit replay. Compare the
-same committed order across voters at a supported upgrade boundary; target
-changes must not be admitted while old and new processors can coexist.
+`UpdatePreparedQueryOrder.target` changes the stored target and filter in one
+covered FSM mutation. The audit log carries both target values. RC.7 does not
+replay pre-cutover orders. Compare log bytes and target and filter readback
+after replay of the same RC.7 order on equivalent FSMs.
 
 ## Query checkpoint schedule time zones (EN-3428)
 
@@ -591,11 +607,12 @@ module boundaries and pinned tooling preserved; a native audit never edits the
 tracked checkout. Record unexecuted checks as plans and unavailable evidence as
 residual risk.
 
-For a generator change affecting a released format, retain nonempty intent and
-audit fixtures from the preceding supported RC with their recorded bytes and
-hashes. Candidate-generated expectations cannot prove historical compatibility.
-Verify old/new interpretation during supported mixed-version apply, preserve
-existing history, and record unavailable release fixtures as residual risk.
+For a generator change affecting an RC.7 or later released format, retain
+nonempty intent and audit fixtures from the preceding supported RC with their
+recorded bytes and hashes. Candidate-generated expectations cannot prove
+historical compatibility. Verify old/new interpretation during supported
+mixed-version apply after RC.7 and record unavailable release fixtures as
+residual risk. RC.6-to-RC.7 is an explicit fresh-storage boundary.
 
 These paths extend the existing determinism and immutable-order contract.
 `api-boundary-contracts` owns published wire compatibility, projection fidelity
@@ -626,3 +643,37 @@ the borrowed traversal allocation assertion and allocation benchmarks.
 selected nil constraints, empty regex versus unset, and sorted error selection.
 These facade changes must not alter wire encoding, persisted state, raw FSM
 dispatch, coverage, or the existing proposal cutover boundary.
+
+## Account lifetime and purge evidence
+
+Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
+for the incarnation boundary. The canonical volume and metadata keys still
+identify coverage and primary rows. The cache slot combines the attribute ID
+and tag with the incarnation birth. Coverage-only declarations use the owner
+at apply. Disk-loaded seeds carry the birth read from the same snapshot as the
+value. Check that apply rejects incarnation and attribute seeds at or beyond
+the next log sequence before mutating the cache. Withhold the purge commit
+while a re-fund is prepared and verify that an old seed can fill its original
+slot without becoming visible to the new birth. Concurrent NORMAL first
+funding must succeed. A steady TRANSIENT account can store metadata under an
+undated owner.
+
+For terminal `EPHEMERAL` closure, compare the live volume-cell count across all
+assets and colors with the final proposal write set. Include metadata-only
+writes, same-proposal birth and closure, partial drains, rejected/skipped
+orders, and re-funding after closure. The cache and primary-store deletion must
+be one deterministic transition; FSM apply may not scan Pebble to discover
+metadata or volume keys. Add an EPHEMERAL type or remove a more-specific NORMAL
+type to expose an EPHEMERAL fallback. Require existing incarnations to remain
+unchanged until an account write touches them. Later funding, draining or
+metadata writes use the final chart, including conversion to EPHEMERAL and
+closure at zero live cells. A newly opened matching account must still close
+at zero live cells. Account-type admission must not enumerate
+stored incarnations or grow its plan with matching account cardinality.
+Checker detection and checkpoint retention belong to their own audit domains.
+
+The model oracle in `tests/oracle/` applies the final chart only to accounts
+written by the successful proposal. Its state forks must preserve untouched
+current state while later writes can convert and close older accounts. The
+deterministic account-lifetime tests cover type-only preservation, final-chart
+selection and terminal metadata cleanup independently of a stochastic run.

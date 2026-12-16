@@ -1,6 +1,6 @@
 # Operator index attribution from audit
 
-## Contract and decision (EN-2002)
+## Contract and decision
 
 For a managed `Ledger.spec.indexes`, the operator must recover indexes it created
 after a controller restart or a failed Kubernetes status write. Existing external

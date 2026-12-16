@@ -31,10 +31,28 @@ import (
 // and fails a forwarded preload_unavailable order at its position in the batch,
 // where rc.4 rejects the whole batch before executing any order. Stop every
 // rc.4 node before starting rc.5. validateRCUpgrade checks adjacency, and
-// scripts/checkprotocolversion parses this literal. RC.6 removes the published
-// ValidateRestore RPC at the unchanged service protocol revision, so old and
-// new restore-mode servers must not overlap during the upgrade.
-var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6"}
+// rc.6 removes the published ValidateRestore RPC at the unchanged service
+// protocol revision, so old and new restore-mode servers must not overlap.
+// RC.7 introduces Numscript input checkpoints after the published RC.6, whose
+// aggregate-hash apply path would classify the same order differently. Stop
+// RC.6 voters before checkpoint orders can be proposed. RC.7 requires fresh
+// volumes instead of the stopped upgrade path and changes signing persistence,
+// Discovery, and backup RPCs. validateRCUpgrade rejects old-to-RC.7 updates.
+// Keep the boundary listed so scripts/checkprotocolversion
+// parses this literal.
+var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6", "v3.0.0-rc.7"}
+
+// RC.7 starts a new storage and protocol epoch within the v3.0 RC line.
+// Existing StatefulSets retain their PVCs across stopped upgrades, so they
+// cannot be reconciled into this epoch. Operators must provision fresh volumes.
+const freshStorageBoundary = "v3.0.0-rc.7"
+
+func crossesFreshStorageBoundary(source, target string) bool {
+	from, to := canonicalVersion(source), canonicalVersion(target)
+	boundary := canonicalVersion(freshStorageBoundary)
+
+	return from != nil && to != nil && from.LessThan(boundary) && !to.LessThan(boundary)
+}
 
 const requiredUpgradePoll = 5 * time.Second
 
@@ -178,6 +196,9 @@ func (r *stoppedUpgradeReconciler) storageReader() client.Reader {
 
 func (r *stoppedUpgradeReconciler) reconcile(ctx context.Context, ledger *ledgerv1alpha1.Cluster, sts *appsv1.StatefulSet, claims stoppedUpgradeClaimLifecycle) (proceed bool, result ctrl.Result, err error) {
 	state := ledger.Status.Upgrade
+	if state != nil && crossesFreshStorageBoundary(state.Source, state.Target) {
+		return false, ctrl.Result{}, fmt.Errorf("cannot resume Ledger upgrade from %s to %s on existing volumes: RC.7 requires new WAL and data volumes; the operator will not delete PVCs", state.Source, state.Target)
+	}
 	if state == nil {
 		if err := claims.releaseFinalizer(ctx, ledger); err != nil {
 			return false, ctrl.Result{}, err
@@ -200,6 +221,9 @@ func (r *stoppedUpgradeReconciler) reconcile(ctx context.Context, ledger *ledger
 		}
 		if requiresPinnedUpgradeTarget(source, ledger.Spec.Image.Tag, boundaries) {
 			return false, ctrl.Result{}, fmt.Errorf("cannot verify mandatory stopped upgrade from %s to image tag %q; pin a canonical version tag", source, ledger.Spec.Image.Tag)
+		}
+		if crossesFreshStorageBoundary(source, ledger.Spec.Image.Tag) {
+			return false, ctrl.Result{}, fmt.Errorf("cannot upgrade Ledger from %s to %s on existing volumes: RC.7 requires new WAL and data volumes; the operator will not delete PVCs", source, ledger.Spec.Image.Tag)
 		}
 		if !requiresStoppedUpgrade(source, ledger.Spec.Image.Tag, boundaries) {
 			return true, ctrl.Result{}, nil
@@ -439,7 +463,8 @@ func (r *stoppedUpgradeReconciler) reconcile(ctx context.Context, ledger *ledger
 		if err != nil {
 			return false, ctrl.Result{}, err
 		}
-		ready, err := ensureDrainReleased(ctx, r.upgradeDrainCluster(live, sts), state.DrainEpoch)
+		upgradeCluster := r.upgradeDrainCluster(live, sts)
+		ready, err := ensureDrainReleased(ctx, upgradeCluster, state.DrainEpoch)
 		if err != nil {
 			return false, ctrl.Result{}, fmt.Errorf("releasing stopped-upgrade drain: %w", err)
 		}

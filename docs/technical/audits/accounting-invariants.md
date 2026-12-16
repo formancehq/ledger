@@ -28,9 +28,9 @@ posting, replay, aggregate and model helpers. It must keep full transaction
 fingerprints: id, effective timestamp, ordered postings, metadata, reference,
 reversion links and outcome. A successful revert creates a new transaction whose
 postings exchange every source and destination of the immutable target while
-preserving amount, asset and color. A new proposal declaring `RevertReversePostingOrder` traverses the target
-postings from last to first; a historical proposal without it retains the target
-sequence during replay. Check the source floor after each compensating posting,
+preserving amount, asset and color. An RC.7 proposal traverses the target
+postings from last to first even without capability 3, including during audit
+replay. Check the source floor after each compensating posting,
 including a chained non-forced case and a spent-destination control. A skipped or rejected order contributes no
 successful transaction or volume delta.
 
@@ -103,6 +103,15 @@ new-kept, ephemeral and transient cells have different storage and annotation
 paths. The independent oracle retains the arithmetic value and separately models
 whether the row should exist. Missing a deliberately purged zero row is not lost
 money; keeping a wrong non-zero value or computing the wrong derived count is.
+For NORMAL-to-EPHEMERAL conversion, exercise a metadata-only closing write and
+an earlier write followed by a final chart change. Retained zero-balance cells
+in untouched assets/colors must decrement volume cardinality and increment
+evictions through the persisted per-account usage count remaining after
+proposal-wide deduplicated per-cell purges. Compare closure logs, per-account
+projection rows and current usage at its exact audit cursor, then refund and
+rebuild to detect double counts or stale lifetime cardinality. Include closure
+and refund both within one usage batch and across batch/restart boundaries;
+closed rows must disappear and ledger deletion/recreation must reset baselines.
 
 ## Ownership and exclusions
 

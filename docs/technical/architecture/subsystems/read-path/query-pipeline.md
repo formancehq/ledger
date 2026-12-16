@@ -2,7 +2,7 @@
 
 ## Overview
 
-Indexed entity-list reads go through four stages: a **Raft `ReadIndex`** barrier
+Indexed entity-list reads combine: a **Raft `ReadIndex`** barrier
 for linearizability, a fixed main-store horizon, per-projection **Raft progress**
 waits, coordinated **Pebble snapshots**, and a **composable iterator pipeline**.
 The result is streamed back through gRPC with cursor-based pagination. Point
@@ -46,7 +46,7 @@ sequenceDiagram
 
 ## Entry points
 
-`internal/adapter/grpc/server_bucket.go` — every read RPC:
+Representative read entry points in `internal/adapter/grpc/server_bucket.go`:
 
 | RPC | Server method (line) | Controller method |
 |-----|----------------------|-------------------|
@@ -116,7 +116,7 @@ was used.
 
 ## Linearizability — `ReadIndex`
 
-`internal/infra/node/read_index.go:101` — `ReadIndexAndWait(ctx)`:
+`internal/infra/node/read_index.go` — `ReadIndexAndWait(ctx)`:
 
 1. Call `node.ReadIndex(ctx)` — Raft sends a heartbeat round-trip to confirm quorum and returns the current commit index.
 2. `fsm.WaitForApplied(commitIndex)` — block until the local FSM has applied every entry up to that commit index.
@@ -183,7 +183,7 @@ horizon. The projection may be ahead, so `query.MainHorizonKeep` still trims by
 the main snapshot's native log sequence for TRANSACTIONS and LOGS (ACCOUNTS are
 served as folded). The Raft certificate does not replace this native trimming
 cursor. The detailed per-target rules live in
-[read-snapshot-consistency.md](read-snapshot-consistency.md#cross-store-alignment-en-1748).
+[read-snapshot-consistency.md](read-snapshot-consistency.md#cross-store-alignment).
 The main handle and reclamation reservation live with the returned cursor; the
 projection snapshot and read lease are released after index iteration.
 
@@ -197,11 +197,11 @@ applies to the `ListAccounts` and `ListTransactions` paths.
 
 ## The generic list pipeline
 
-`internal/application/ctrl/list_entities.go:57` — `listEntities[T]` is the shared dispatcher for everything that returns a page of entities:
+`internal/application/ctrl/list_entities.go` — `listEntities[T]` is the shared dispatcher for everything that returns a page of entities:
 
 1. Resolve the ledger (`query.GetLedgerByName`) and its declared-metadata schema (so filter conditions can be typed).
-2. Compile the filter (if any) into an iterator tree (`internal/query/compile.go:90`).
-3. Build the leaf iterators against the read store at the version returned by `SnapshotVersionResolver` (so an index undergoing rewrite still serves under `v_current`).
+2. Compile the filter (if any) into an iterator tree (`internal/query/compile.go`).
+3. Build the leaf iterators against the read store at the version returned by the pin-aware `PinnedVersionResolver` (so an index undergoing rewrite still serves under `v_current`).
 4. Apply the cursor — position iterators strictly past the resume key, in the read direction the transport resolved with `Cursor.ReadReverse`.
 5. Read up to `pageSize + 1` entities; the +1 is the *peek* that lets the streamer detect whether more pages exist without advertising a phantom page.
 6. Enrich each candidate entity with its volumes / metadata / transaction body from the main store.
@@ -213,11 +213,11 @@ applies to the `ListAccounts` and `ListTransactions` paths.
 
 | Operator | File | Purpose |
 |----------|------|---------|
-| `PebbleAccountIterator`, `PebbleReverseTxIterator`, `LedgerLogIterator`, `PrefixIterator`/`ReversePrefixIterator`, … | `iterator_*.go` | Leaf scans over one read-store prefix. Direction-specific: a Pebble cursor walked `First`/`Next` is not the one walked `Last`/`Prev`. |
+| `PebbleAccountIterator`, `PebbleReverseTxIterator`, `LedgerLogIterator`, `PrefixIterator`/`ReversePrefixIterator`, … | `iterator_*.go` | Leaf scans over one main-store or read-store prefix. Direction-specific: a Pebble cursor walked `First`/`Next` is not the one walked `Last`/`Prev`. |
 | `BoundedEntityIterator` with `LedgerLogRangeIterator`/`PebbleTxRangeIterator` wrappers | `iterator_bounded_entity.go` | Streams fixed-width entity ranges without materialization, enforcing key shape and half-open bounds. |
 | `AndIterator[D]` | `combinator_and.go` | Merge-intersect of sorted child iterators. |
 | `OrIterator[D]` | `combinator_or.go` | Merge-union. |
-| `NotIterator[D]` | `combinator_not.go` | Difference against the entity-existence index (`0x02`). |
+| `NotIterator[D]` | `combinator_not.go` | Difference against the target universe (main-store accounts/transactions or projected ledger logs). |
 | `FilterIterator[D]` | `combinator_filter.go` | Predicate wrapper (for example the main-store horizon trim). |
 | `SliceIterator[D]` | `combinator_slice.go` | Borrowed view over an already sorted, materialized result. |
 | address-prefix iterator | `iterator_pebble.go` | Leaf scan with a chart-of-accounts prefix predicate. |
@@ -411,8 +411,8 @@ snapshot remain unchanged.
 |---------|-------|
 | gRPC entry + auth | `internal/adapter/grpc/server_bucket.go` |
 | Controller read methods | `internal/application/ctrl/controller_default.go` |
-| `ReadIndexAndWait` | `internal/infra/node/read_index.go:101` |
-| Generic list | `internal/application/ctrl/list_entities.go:57` |
+| `ReadIndexAndWait` | `internal/infra/node/read_index.go` |
+| Generic list | `internal/application/ctrl/list_entities.go` |
 | Filter compile (both directions) | `internal/query/compile.go` |
 | Directional leaves | `internal/query/leaves.go` |
 | Iterator algebra | `internal/storage/readstore/iterator_*.go` |

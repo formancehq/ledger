@@ -7,6 +7,13 @@ the capture point and intended to survive cross-cluster restore must be present
 in that checkpoint. A later backup captures a new complete checkpoint; restore
 does not replay history between two checkpoints.
 
+For an ephemeral account whose last live volume drains after the first
+checkpoint, the second checkpoint contains the deletion of its current volume,
+metadata, and incarnation rows. Historical transactions remain. Restore takes
+those rows directly from the second checkpoint; Checker independently verifies
+the purge from audited postings, and a later funding write opens a new
+incarnation with a later birth sequence.
+
 ```text
 live(at capture) == restore(checkpoint(at capture))
 ```
@@ -28,19 +35,18 @@ backup.
 ## Publication and restore
 
 The backup enumerates and hashes every checkpoint file, uploads objects absent
-from the content-addressed destination, publishes one manifest with the new
-checkpoint and sequence metadata, then prunes unreferenced objects. The manifest
-write is the publication boundary: an incomplete upload must leave the prior
-manifest restorable. A failed prune may leave harmless orphans for a retry.
+from the content-addressed destination, then publishes one `formatVersion: 2`
+manifest with the new checkpoint and sequence metadata. Object-store
+publication uses a Raft intent and a conditional manifest write; it does not
+prune unreferenced objects. Filesystem backup prunes checkpoint objects after
+publication. The manifest write is the publication boundary: an incomplete
+upload must leave the prior manifest restorable.
 
-Both gRPC restore and offline bootstrap require checkpoint files and reject old
-manifests with export segments or a separate cluster policy override. The user
-must create a new checkpoint backup with the updated binary before restoring
-from that destination. Compatibility with the old backup artifact is deliberately
-not maintained during the RC; persisted Ledger and Raft data retain their normal
-upgrade requirements. This is the narrow maintainer-approved PR #2600 artifact
-exception: loss of the source before a new checkpoint is published leaves the
-old artifact's post-checkpoint delta unrecoverable by the target binary.
+Both gRPC restore and offline bootstrap require version-2 checkpoint manifests.
+They reject earlier manifests, including those with export segments or a
+separate cluster-policy override. RC.7 also refuses earlier WAL and data
+volumes. Operators must retain the matching older binary and its volumes to
+read an old artifact; RC.7 cannot reconstruct its post-checkpoint delta.
 
 `PrepareForBackup` discards source cluster-local state after the download and
 before activation. The audit secret remains with the chain. Source Raft applied

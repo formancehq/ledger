@@ -1,6 +1,13 @@
 # FSM
 
-The deterministic state machine (`internal/infra/state`, `internal/infra/plan`, `internal/infra/preload`) that every node runs in lock-step with Raft commit. The apply path is CPU-bound and read-only against Pebble — its only inputs are the in-memory attribute cache, the preloaded `plan.Coverage` state, and the command itself.
+The deterministic state machine (`internal/infra/state`, `internal/infra/plan`, `internal/infra/preload`) that every node runs in lock-step with Raft commit. The business processing path is CPU-bound and has no Pebble-read capability — its only inputs are the in-memory attribute cache, the preloaded `plan.Coverage` state, and the command itself.
+
+New Numscript orders carry chained distinct-input digests in their technical
+payload. Apply compares a digest after each new-key batch and checks repeated
+values before the resolver's next dependent query. A changed
+value is retryable while a matching prefix followed by an undeclared read stays
+fatal. See
+[coverage-gate.md](coverage-gate.md).
 
 The audit hash key is generated outside apply and committed once as a
 technical update before any audited order. Apply installs those committed
@@ -9,12 +16,14 @@ loads the key from the primary store and checks it against the genesis hash
 before swapping FSM state; an audit history without a matching key is an
 invariant failure.
 
-Revert posting order is selected by the persisted proposal capability declaration.
-New `RevertReversePostingOrder` proposals apply compensating postings from last to first, so
+Every signed audit entry binds its algorithm number into one hash preimage,
+including zero for Ed25519. Schema 4 rejects earlier stores; there is no
+signing-specific capability declaration or mixed-version apply path.
+
+RC.7 applies revert compensating postings from last to first, so
 funds from a chain's destination reach an intermediate account before it is
-debited. Historical proposals without `RevertReversePostingOrder` retain their original order on WAL
-and audit replay. The processor reads the declaration, never from node-local
-configuration or the current capability policy.
+debited. The order is unconditional for RC.7 proposals and audit replay;
+the processor does not consult node-local configuration or capability state.
 
 Numscript-generated transaction metadata is validated in ascending key order at
 apply. If several entries are invalid, the first selected error becomes the
@@ -22,15 +31,14 @@ authoritative audit failure (including its reason, code, and facts), so selectio
 must not depend on Go map iteration. A failed order discards its posting and
 metadata writes while preserving the failure audit entry.
 
-`StrictAccountTypes` adds STRICT account-type validation for transaction account
-metadata. The committed proposal marker selects this rule; older proposals
-retain their original behavior during replay. Validation visits accounts in
-ascending address order before staging metadata writes.
+RC.7 enforces STRICT account-type validation for transaction account
+metadata. Validation visits accounts in ascending address order before
+staging metadata writes.
 
-`TransactionUpdatedAt` stamps `TransactionState.updated_at` with the scope date (the
-source v2 log date for mirror ingests) when a marked order changes a
-transaction's metadata (a save that adds a key or changes a value, a delete
-that removes a key) or reverts it. Unmarked orders leave the field unchanged. See [capabilities](../consensus/capabilities.md).
+RC.7 stamps `TransactionState.updated_at` with the scope date (the source v2
+log date for mirror ingests) when an order changes a transaction's metadata
+or reverts it. A metadata save that adds a key or changes a value, and a
+delete that removes a key, qualify as changes.
 
 Transaction account metadata addresses are checked after the merged metadata
 shape, entity limits and command budget, before staging account metadata writes.
@@ -57,9 +65,8 @@ when upgrading affected releases. Existing stored audit failures are preserved.
 ## Documents
 
 Signing-key registration uses the committed key store plus the proposal's
-ordered pending signing-key updates. A strict, capability-marked registration
-rejects an existing ID before staging any mutation or emitting a success log;
-historical unmarked registrations retain their replay semantics.
+ordered pending signing-key updates. RC.7 rejects registration of an
+existing ID before staging any mutation or emitting a success log.
 
 | Document | Description |
 |----------|-------------|

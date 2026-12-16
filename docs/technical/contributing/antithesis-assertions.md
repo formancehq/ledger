@@ -108,7 +108,7 @@ failures. No assertion adds a storage read to the FSM apply path.
 
 | Constant property | Guard |
 |---|---|
-| `admission declared every FSM attribute access` | The coverage gate refuses an undeclared access. |
+| `admission declared every FSM attribute access` | The coverage gate reports any denied attribute access. Numscript compares each available checkpoint before continuing to a dependent query, so a changed declared input normally returns retryable stale before reaching the gate; a miss after matching checkpoints is a genuine under-declaration. |
 | `revert target has allocated transaction state` | An allocated transaction is missing its projection, after the ordinary unknown-ID guard. |
 | `revert target has nonempty original postings` | An allocated revert target has empty postings. |
 | `effective-date revert target has a timestamp` | An effective-date revert target has no timestamp. |
@@ -206,7 +206,7 @@ bash scripts/agent-check
 bash scripts/agent-validation-env --ephemeral nix develop --command \
   go test -race ./internal/infra/state ./internal/domain/processing \
   ./internal/query ./internal/application/ctrl
-just test-antithesis-assertions
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-antithesis-assertions
 AI_REVIEW_BASE_SHA=<exact-base-sha> bash scripts/agent-check-pr
 ```
 

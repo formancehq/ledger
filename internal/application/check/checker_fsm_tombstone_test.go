@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -67,7 +68,6 @@ func newTombstoneFSMMachine(t *testing.T) (*state.Machine, *dal.Store, *attribut
 		tombstoneFSMAuditKey,
 		0,
 		func(*raftpb.Entry, *dal.WriteSession) error { return nil },
-		state.NoopCapabilityPolicyCommitHandler,
 	)
 	require.NoError(t, err)
 
@@ -122,8 +122,17 @@ func applyTombstoneFSMProposal(
 		for _, posting := range order.GetLedgerScoped().GetApply().GetCreateTransaction().GetPostings() {
 			for _, account := range []string{posting.GetSource(), posting.GetDestination()} {
 				add(dal.SubAttrVolume, domain.NewVolumeKey(ledger, account, posting.GetAsset(), "").Bytes())
+				add(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: ledger, Account: account}.Bytes())
 			}
 		}
+	}
+	for _, item := range slices.Clone(items) {
+		if item.code != dal.SubAttrVolume {
+			continue
+		}
+		var volume domain.VolumeKey
+		require.NoError(t, volume.Unmarshal(item.key))
+		add(dal.SubAttrAccountIncarnation, volume.AccountKey.Bytes())
 	}
 
 	handle, err := store.NewDirectReadHandle()
@@ -136,6 +145,16 @@ func applyTombstoneFSMProposal(
 		plan := &raftcmdpb.AttributeCoverage{
 			Id:       &raftcmdpb.AttributeID{Id: id[:], Tag: tag},
 			AttrCode: uint32(item.code),
+		}
+		var birthSequence uint64
+		if item.code == dal.SubAttrVolume {
+			var volume domain.VolumeKey
+			require.NoError(t, volume.Unmarshal(item.key))
+			incarnation, getErr := attrs.AccountIncarnation.Get(handle, volume.AccountKey.Bytes())
+			require.NoError(t, getErr)
+			if incarnation != nil {
+				birthSequence = incarnation.GetBirthSequence()
+			}
 		}
 
 		var raw []byte
@@ -159,12 +178,18 @@ func applyTombstoneFSMProposal(
 			if value != nil {
 				raw, err = value.MarshalVT()
 			}
+		case dal.SubAttrAccountIncarnation:
+			value, getErr := attrs.AccountIncarnation.Get(handle, item.key)
+			require.NoError(t, getErr)
+			if value != nil {
+				raw, err = value.MarshalVT()
+			}
 		}
 
 		require.NoError(t, err)
 
 		if raw != nil {
-			plan.Value = &raftcmdpb.AttributeValue{RawValue: raw}
+			plan.Value = &raftcmdpb.AttributeValue{RawValue: raw, BirthSequence: birthSequence}
 		}
 
 		plans = append(plans, plan)
@@ -182,9 +207,9 @@ func applyTombstoneFSMProposal(
 	}
 
 	proposal := &raftcmdpb.Proposal{
-		Id:     index,
-		Orders: orders,
-		Date:   &commonpb.Timestamp{Data: 1700000000 + index},
+		Id:      index,
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
+		Date:    &commonpb.Timestamp{Data: 1700000000 + index},
 		CallerSnapshot: &commonpb.CallerSnapshot{
 			Principal: &commonpb.CallerSnapshot_AuthDisabled{AuthDisabled: &commonpb.AuthDisabledCaller{}},
 		},

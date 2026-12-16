@@ -14,35 +14,11 @@ For detailed information on the Pebble storage backend, see [Storage Drivers](st
 
 ## Storage Architecture
 
-```mermaid
-graph TB
-    subgraph "Raft Storage"
-        WAL[WAL<br/>Write-Ahead Log<br/>+ HardState]
-        Snapshot[Raft Snapshot<br/>FSM State]
-        Marker[WAL Creation Marker]
-    end
-    
-    subgraph "Application Storage"
-        Store[Store<br/>All Ledgers]
-    end
-    
-    subgraph "Directory Structure"
-        RaftDir[raft/]
-        EtcdDir[etcd/]
-        SpoolDir[spool/]
-        DataDir[data/]
-        RuntimeDB[runtime.db or runtime/]
-    end
-    
-    WAL --> EtcdDir
-    Snapshot --> RaftDir
-    Marker --> RaftDir
-    EtcdDir --> RaftDir
-    RaftDir --> DataDir
-    SpoolDir --> DataDir
-    Store --> RuntimeDB
-    RuntimeDB --> DataDir
-```
+Raft storage and application storage have separate ownership. The Raft WAL
+stores entries and HardState; Raft snapshot files contain consensus metadata.
+The main Pebble store holds business state and cache mirrors. Complete Pebble
+checkpoints provide the business-data transfer for follower synchronization.
+The read and usage stores are separately maintained projections.
 
 ## WAL (Write-Ahead Log)
 
@@ -58,6 +34,10 @@ The WAL replay reports each bounded batch's index range before application and
 its duration and applied index afterward. If startup stops mid-batch, the last
 "Applying startup WAL batch" record identifies the range in progress. Entry
 payloads and customer data are never logged.
+
+The WAL snapshot scan makes up to three attempts if a WAL segment disappears
+while it is opening the listed files. It logs each retry and fails startup
+if the scan still fails. Other scan errors fail startup immediately.
 
 The main Pebble store, read index, and usage store label background compaction
 and flush events with their store name. Ordinary compactions and flushes are
@@ -80,9 +60,11 @@ in binary units (KiB, MiB, GiB) for quick inspection.
 
 ### Concept
 
-The WAL is the main log used by Raft to guarantee entry durability. It uses the `etcd/server/v3/storage/wal` library which provides:
+The WAL is the main log used by Raft to guarantee entry durability.
+[ADR 0006](../../../adr/0006-import-etcd-wal.md) explains why Ledger imports
+etcd’s WAL package. The package provides:
 
-- **Durability**: All writes are synchronized on disk
+- **Durability**: Entry/term/vote updates synchronize as required by `raft.MustSync`; commit-only HardState advances can remain unsynced
 - **Performance**: Sequential writes optimized
 - **Recovery**: Automatic replay at startup
 
@@ -95,7 +77,7 @@ data/
 │   │   ├── 0000000000000000-0000000000000000.wal
 │   │   ├── 0000000000000001-0000000000000001.wal
 │   │   └── ...
-│   ├── raft-state.pb                                 # Snapshot state (protobuf)
+│   ├── snap/                                         # Raft snapshot files
 │   └── WAL_CREATION_COMPLETED                        # WAL creation marker
 └── runtime/ (Pebble)
 ```
@@ -119,9 +101,9 @@ When a new entry is proposed:
 
 At startup, the WAL is replayed to rebuild the memory cache:
 
-1. The latest full FSM snapshot is loaded
+1. The latest durable Raft snapshot metadata is loaded
 2. WAL entries after that snapshot are replayed
-3. The in-memory entry cache is rebuilt and the FSM state is restored
+3. The in-memory Raft entry cache is rebuilt; the FSM separately recovers from Pebble
 
 The latest durable snapshot is also the compacted-prefix boundary after a
 restart. A compaction margin retained by the previous process is not
@@ -138,8 +120,8 @@ HardState (term, vote and commit), and only the same Ready entries after the
 snapshot index. It syncs that WAL before retiring the old one. The in-memory
 log is replaced only after the new WAL is active and `ReadAll` confirms it is
 readable. This read does not compare the recovered HardState or entry suffix
-with the Ready. The node then installs the FSM
-snapshot and releases peer and storage acknowledgements.
+with the Ready. The node then updates the FSM snapshot frontier, schedules checkpoint
+synchronization as needed, and releases peer and storage acknowledgements.
 
 The active path remains `raft/etcd/`, readable by older RC binaries. The
 replacement is prepared at `raft/etcd.next/`. After the new WAL is durable,
@@ -206,40 +188,12 @@ retried without deleting a WAL that contains votes or entries.
 
 #### 2. Atomic Snapshot File Writes
 
-The snapshot state file is written atomically using the "write-to-temp-then-rename" pattern:
-
-```go
-// 1. Write to temporary file
-stateFile, err := os.Create(s.stateFile + ".tmp")
-stateFile.Write(fileData)
-
-// 2. Sync to ensure data is on disk
-stateFile.Sync()
-
-// 3. Close the file
-stateFile.Close()
-
-// 4. Atomic rename (atomic on POSIX systems)
-os.Rename(s.stateFile+".tmp", s.stateFile)
-```
-
-**Recovery scenarios**:
-
-| Crash Point | State After Restart |
-|-------------|---------------------|
-| Before `Sync()` | `.tmp` file may be incomplete, original file intact |
-| After `Sync()`, before `Rename()` | `.tmp` file complete but unused, original file intact |
-| After `Rename()` | New file is the current state |
-
-In all cases, the system starts with a valid state file.
-
-#### Snapshot State File Format
-
-The snapshot state file uses a length-prefixed binary format:
-
-```
-[snapshotLength (8 bytes, big-endian)][snapshotData (protobuf)]
-```
+Snapshot files use the repository's `Snapshotter` in
+`internal/storage/wal/snapshotter.go`. It writes a temporary file, syncs its
+contents, closes it, renames it into the snapshot directory, and synchronizes
+the directory before reporting success. Snapshot publication also requires its
+matching WAL record; see [the snapshot persistence contract](../consensus/raft-consensus.md#snapshot-creation).
+Do not treat a rename alone as a power-loss durability guarantee.
 
 ## HardState
 
@@ -271,9 +225,9 @@ The WAL's `Append()` method checks if synchronization is needed using `raft.Must
 
 ### Concept
 
-Snapshots are restoration points that contain:
-- The complete FSM state at a given index
-- Necessary metadata to restore the state
+Raft snapshots contain consensus metadata at an applied frontier. Separate
+Pebble checkpoints contain the primary business state and cache mirror needed
+for full store restoration.
 
 ### Snapshot Creation
 
@@ -281,7 +235,7 @@ Snapshots are created automatically by a periodic background maintenance timer (
 
 ### Snapshot Contents
 
-The snapshot captures the complete in-memory FSM cache state:
+A complete Pebble checkpoint captures the persisted FSM state and cache mirror:
 - Dual-generation attribute cache (gen0 + gen1) with all:
   - Input/output volumes per account/asset
   - Account and ledger metadata
@@ -289,7 +243,9 @@ The snapshot captures the complete in-memory FSM cache state:
   - Ledger boundaries (next log ID, next transaction ID, and per-ledger counters)
   - Transaction references and transaction state
 - Per-ledger reversion bitsets (persisted separately in Pebble zone `0x03`, reconstructed on restore)
-- Global state (applied index, timestamp, sequence IDs) persisted in Pebble zone `0x06`
+- Global and cluster-persistent state: timestamp/configuration in `0x06`,
+  applied index and cluster identity in `0x08`; sequence counters are recovered
+  from their owning persisted records/history
 
 ### Snapshot Mechanism
 
@@ -309,13 +265,12 @@ Reversions are **not** part of the cache snapshot. They are stored per-word in P
 
 ### Restoration from Snapshot
 
-When a node starts or recovers:
-
-1. The most recent snapshot is loaded
-2. The FSM state is restored from the snapshot
-3. For each ledger with missing logs, logs are streamed from the leader using gRPC
-4. Commands buffered during synchronization are replayed from the spool
-5. The final state is reached
+At startup the applier resets the old Spool, checks the local main store,
+restores its cache and replays committed WAL entries when usable. If a received
+Raft snapshot or fresh join requires business state, it installs a donor's
+complete checkpoint and replays the running synchronization's Spool suffix.
+There is no per-ledger log streaming stage. See
+[follower synchronization](follower-sync.md).
 
 ## Spool: Command Buffer During Synchronization
 
@@ -329,23 +284,9 @@ When a node is synchronizing from a snapshot (e.g., after joining the cluster or
 
 **Spool Operations**:
 
-```go
-// Append committed Raft entries to the spool during synchronization
-func (s *spool) AppendCommittedEntries(ctx context.Context, entries ...raftpb.Entry) error
-
-// End returns the current end position of the spool
-func (s *spool) End() (*Position, error)
-
-// ReplayUntil replays spool entries up to the given position, skipping entries
-// already applied (index <= lastApplied), calling applyFn for each new entry
-func (s *spool) ReplayUntil(ctx context.Context, end Position, lastApplied uint64, applyFn func(raftpb.Entry) error) error
-
-// Prune removes spool segments where all entries have been applied
-func (s *spool) Prune(lastApplied uint64) error
-
-// Close releases spool resources
-func (s *spool) Close() error
-```
+The current pointer-based interface, including `PruneStats` and startup
+`Reset`, is documented in [Spool](spool.md#interface) and defined in
+`internal/storage/spool/spool.go`.
 
 **Spool File Format**:
 - Each record contains a magic number (`0x53504F4C` = "SPOL")
@@ -356,36 +297,19 @@ func (s *spool) Close() error
 
 ### Synchronization Manager
 
-The Node manages the synchronization process between the Raft log and the FSM directly (integrated within `internal/infra/node/node.go` and `internal/infra/state/machine.go`).
-
-**Responsibilities**:
-- Manages the "syncing" state flag (`statusNormal` / `statusSyncing`)
-- Buffers commands to the spool during synchronization
-- Replays spool commands after snapshot restoration
-- Provides snapshot creation and restoration
-
-**Synchronization Flow**:
-
-1. **Snapshot received**: FSM's `InstallSnapshot()` is called to restore in-memory state
-2. **Syncing mode activated**: `status = statusSyncing` - incoming entries are spooled
-3. **Store synchronization**: FSM's `SynchronizeWithLeader()` handles:
-   - **Ledger reconciliation**: Delete stale ledgers, register new ones
-   - **Log streaming**: For each ledger, missing logs are streamed from the leader via gRPC
-   - **Store update**: Logs are applied to bring balances and metadata up to date
-4. **Spool replay**: Commands from the spool are replayed via `finalizeSynchronization()`
-5. **Syncing mode deactivated**: `status = statusNormal` after replay completes
-6. **Spool pruned**: Old spool entries are cleaned up
-
-**Key Methods**:
-- `FSM.InstallSnapshot()`: Fast in-memory state restoration from snapshot data
-- `FSM.SynchronizeWithLeader()`: Brings store up to date with leader's data
-- `FSM.IsStoreUpToDate()`: Checks if store needs synchronization
+The Node-owned `Applier` controls apply gating and Spool replay.
+`state.Synchronizer` owns checkpoint replacement and FSM recovery coordination.
+`InstallSnapshot` updates the expected Raft frontier; `IsStoreUpToDate` decides
+whether local recovery is sufficient; `SynchronizeWithLeader` installs a donor
+checkpoint. The full state machine and donor selection live in
+[data flows](../../data-flows.md#follower-synchronization).
 
 ## Store
 
 ### Concept
 
-The Store is responsible for persistent storage of transaction logs and derived attributes (volumes, metadata, idempotency keys, etc.). **All ledgers share the same Store instance**, with attribute data keyed by numeric ledger ID via U128 hash keys.
+The Store is responsible for persistent storage of transaction logs and derived attributes (volumes, metadata, idempotency keys, etc.). **All ledgers share the same Store instance**, with primary attribute data keyed by canonical ledger-name-prefixed bytes.
+U128 identifiers address the in-memory cache and its persisted mirror.
 
 For detailed information on available storage backends and their configuration, see [Storage Drivers](storage-drivers.md).
 
@@ -396,15 +320,17 @@ All Pebble keys start with a zone byte that groups data by access pattern:
 | Zone | Byte | Purpose | Lifecycle |
 |------|------|---------|-----------|
 | **Attributes** | `0x01` | Volumes, metadata, boundaries, tx state, references, sink configs, numscript | Hot storage |
-| **Cache** | `0x02` | Generation-based 0xFF cache for fast restart | Rotated per generation |
+| **Cache** | `0x02` | Generation-based cache mirror for fast restart | Rotated per generation |
 | **Per-Ledger** | `0x03` | Reversions, prepared queries, mirror state | Per-ledger lifecycle |
 | **History** | `0x04` | Logs + audit entries/items + applied proposals | Permanent |
 | **Idempotency** | `0x05` | Deduplication keys + time index | TTL-based eviction |
-| **Global** | `0x06` | Applied index/timestamp, ledger info, signing, cluster config, bloom | Lives forever |
+| **Global** | `0x06` | Timestamp, ledger info, signing, policy/configuration, audit key | Owning state lifecycle |
+| **Cluster Transient** | `0x07` | Backup jobs/publication and drain state | Cleared on cross-cluster restore |
+| **Cluster Persistent** | `0x08` | Applied index, identity, peers and Bloom blocks | Retained within a cluster; reset during cross-cluster preparation |
 
 See [Storage Drivers](storage-drivers.md) for the complete key schema.
 
-### Decision record — permanent history (EN-1945)
+### Decision record — permanent history
 
 History is permanent: every log, audit entry/item, and applied proposal stays
 in the main store for the life of the bucket. An earlier design segmented
@@ -444,10 +370,10 @@ The `AttributeLoader` coordinates concurrent attribute loading to prevent duplic
 - **Caching**: Loaded values are cached with their boundary until the command is applied
 - **Cleanup**: Values are removed from the loader after the FSM cache is updated
 
-**Attribute types coordinated**:
-- **Input volumes**: Balance inputs per account/asset
-- **Output volumes**: Balance outputs per account/asset
-- **Idempotency keys**: Idempotency key values
+Typed loaders cover volume pairs, metadata, transaction state, ledger state,
+references, and the other registered cache attributes. Input and output are one
+`VolumePair`, not separate loaders. Idempotency uses a separate reload channel;
+see [preload](../fsm/preload.md).
 
 > **Note:** Reversions do not use an `AttributeLoader` — they are stored as an in-memory bitset that is always authoritative. No preloading from Pebble is needed.
 
@@ -455,19 +381,25 @@ For detailed documentation on the `AttributeLoader` design, see [Deterministic F
 
 ## Directory Structure
 
+`--data-dir` and `--wal-dir` select separate roots; do not infer their absolute
+locations from the schematic below. The operator normally mounts them on
+separate volumes.
+
+```text
+<data-dir>/
+  live/                  # Active main Pebble database
+  checkpoints/           # Main-store checkpoint directories
+  spool/                 # Committed-entry spool segments
+<wal-dir>/
+  etcd/                  # etcd WAL segments, including HardState
+  snap/                  # Raft snapshot files
+  INSTANCE_ID            # Node process/storage incarnation identity
+  WAL_CREATION_COMPLETED # Completed WAL initialization
 ```
-data/
-├── raft/                          # Raft data
-│   ├── etcd/                      # etcd WAL directory
-│   │   └── *.wal                  # WAL segments (include HardState)
-│   ├── raft-state.pb              # Snapshot state (protobuf)
-│   └── WAL_CREATION_COMPLETED     # WAL creation marker
-├── spool                          # Spool file for sync
-└── runtime/                       # All ledgers data (Pebble)
-    ├── live/                      # Active database
-    ├── checkpoints/               # Checkpoint directories for snapshots
-    └── CURRENT_CHECKPOINT         # Current checkpoint ID file
-```
+
+Read/usage stores and query-checkpoint artifacts have their own directories;
+see their subsystem guides. Data and WAL roots are both needed for an ordinary
+node restart; a cross-cluster backup restore establishes a new Raft domain.
 
 ## Durability and Guarantees
 
@@ -489,7 +421,7 @@ The system can recover completely from:
 
 - **Atomicity**: Complete transactions or nothing
 - **Consistency**: Consistent state guaranteed by Raft
-- **Isolation**: Locks per account for balances
+- **Isolation**: Ordered deterministic FSM execution with proposal-local overlays
 - **Durability**: Writes synchronized on disk
 
 ## Performance and Optimizations
@@ -498,7 +430,7 @@ The system can recover completely from:
 
 - **Raft Entries**: Cache in memory for fast access
 - **FSM State**: All ledger states kept in memory
-- **Balances**: Read from database (no cache, consistent reads)
+- **Balances**: FSM reads covered cached values; API reads use a pinned local store view under their consistency mode
 
 ### Compaction
 

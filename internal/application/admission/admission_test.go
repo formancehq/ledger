@@ -27,6 +27,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -64,6 +65,7 @@ func commitClusterPolicy(t *testing.T, store *dal.Store, revision uint64) {
 		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
 	}))
+	require.NoError(t, state.SaveCapabilityState(batch, &commonpb.CapabilityState{}))
 	require.NoError(t, batch.Commit())
 }
 
@@ -134,6 +136,17 @@ func attributedTestContext(ctx context.Context) context.Context {
 	return internalauth.WithSystemActor(ctx, commands.ComponentClusterPolicy)
 }
 
+func TestAccountNeedsAlwaysIncludeIncarnation(t *testing.T) {
+	t.Parallel()
+	account := domain.AccountKey{LedgerName: testLedgerName, Account: "user:alice"}.Bytes()
+	needs := plan.NewCoverage()
+	addVolumeNeed(needs, testLedgerName, "user:alice", "USD", "")
+	addAccountMetadataNeed(needs, testLedgerName, "user:alice", "status")
+	require.True(t, needs.Has(dal.SubAttrAccountIncarnation, account))
+	require.Equal(t, 1, needs.Count(dal.SubAttrVolume))
+	require.Equal(t, 1, needs.Count(dal.SubAttrMetadata))
+}
+
 func TestExtractNeededVolumes(t *testing.T) {
 	t.Parallel()
 
@@ -184,6 +197,8 @@ func TestExtractNeededVolumes(t *testing.T) {
 
 		require.True(t, needs.Has(dal.SubAttrVolume, worldKey.Bytes()), "should have world volume key")
 		require.True(t, needs.Has(dal.SubAttrVolume, aliceKey.Bytes()), "should have alice volume key")
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: "test-ledger", Account: "world"}.Bytes()))
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: "test-ledger", Account: "user:alice"}.Bytes()))
 	})
 
 	t.Run("extracts volumes for revert transaction", func(t *testing.T) {
@@ -1514,7 +1529,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		existingPubKey, _ := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("existing", existingPubKey, "")
+		adm.keyStore.AddKey("existing", keystore.PublicKey{Bytes: existingPubKey}, "")
 
 		newPubKey, _ := generateTestKeyPair(t)
 
@@ -1537,7 +1552,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		pubKey, _ := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("my-key", pubKey, "")
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{Bytes: pubKey}, "")
 
 		req := servicepb.UnsignedApplyRequest("", &servicepb.Request{
 			Type: &servicepb.Request_RevokeSigningKey{
@@ -1557,7 +1572,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		pubKey, _ := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("my-key", pubKey, "")
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{Bytes: pubKey}, "")
 
 		req := servicepb.UnsignedApplyRequest("", &servicepb.Request{
 			Type: &servicepb.Request_SetSigningConfig{
@@ -1577,7 +1592,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		existingPubKey, existingPrivKey := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("existing", existingPubKey, "")
+		adm.keyStore.AddKey("existing", keystore.PublicKey{Bytes: existingPubKey}, "")
 
 		newPubKey, _ := generateTestKeyPair(t)
 
@@ -1639,7 +1654,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		pubKey, privKey := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("my-key", pubKey, "")
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{Bytes: pubKey}, "")
 		adm.sharedState.SetRequireSignatures(true)
 
 		req := &servicepb.Request{
@@ -1675,6 +1690,21 @@ func TestResolveBatch(t *testing.T) {
 		require.ErrorIs(t, err, signing.ErrUnknownKeyID)
 	})
 
+	t.Run("key algorithm cannot be selected by the envelope", func(t *testing.T) {
+		t.Parallel()
+		store := createTestStore(t)
+		adm, _ := createTestAdmission(t, store)
+		pubKey, privKey := generateTestKeyPair(t)
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{
+			Algorithm: signaturepb.Algorithm(1), Bytes: pubKey,
+		}, "")
+		req := &servicepb.Request{Type: &servicepb.Request_CreateLedger{
+			CreateLedger: &servicepb.CreateLedgerRequest{Name: "test"},
+		}}
+		_, err := adm.resolveBatch(context.Background(), signedBatchRequest(t, req, "my-key", privKey))
+		require.ErrorIs(t, err, signing.ErrKeyAlgorithmMismatch)
+	})
+
 	t.Run("invalid signature rejected", func(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
@@ -1683,7 +1713,7 @@ func TestResolveBatch(t *testing.T) {
 		pubKey, _ := generateTestKeyPair(t)
 		_, otherPrivKey := generateTestKeyPair(t)
 
-		adm.keyStore.AddPublicKey("my-key", pubKey, "")
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{Bytes: pubKey}, "")
 
 		req := &servicepb.Request{
 			Type: &servicepb.Request_CreateLedger{
@@ -1715,7 +1745,7 @@ func TestResolveBatch(t *testing.T) {
 		parentPubKey, parentPrivKey := generateTestKeyPair(t)
 		_, replacementPrivKey := generateTestKeyPair(t)
 
-		adm.keyStore.AddPublicKey("P", parentPubKey, "")
+		adm.keyStore.AddKey("P", keystore.PublicKey{Bytes: parentPubKey}, "")
 
 		req := &servicepb.Request{
 			Type: &servicepb.Request_RevokeSigningKey{
@@ -1757,7 +1787,7 @@ func TestPolicyAdmissionDoesNotWaitForBusinessAuditKey(t *testing.T) {
 	got, err := admission.prepareClusterPolicy(ctx, &commonpb.CallerSnapshot{}, policy)
 	require.NoError(t, err, "operational policy does not enter audit-key or policy readiness waits")
 	require.True(t, policy.EqualVT(got.command.GetSetClusterPolicy().GetPolicy()))
-	require.True(t, got.command.GetSetClusterPolicy().GetConfigurationOnly())
+	require.NotNil(t, got.command.GetSetClusterPolicy().GetPolicy())
 	require.Nil(t, got.command.GetBatch())
 	require.Empty(t, got.orders)
 	require.Empty(t, got.build.ExecutionPlan.GetAttributes(), "policy admission must not preload business state")

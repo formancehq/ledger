@@ -9,6 +9,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
 // skipSafeScope is a Scope decorator that fails loudly on any mutation
@@ -122,7 +123,7 @@ func (s *skipSafeScope) PutReverted(key domain.TransactionKey, reverted bool) {
 // Signing keys — writes are NOT buffered; reads pass through.
 // ──────────────────────────────────────────────────────────────────────────
 
-func (s *skipSafeScope) AddSigningKey(keyID string, publicKey []byte, parentKeyID string) {
+func (s *skipSafeScope) AddSigningKey(keyID string, algorithm signaturepb.Algorithm, publicKey []byte, parentKeyID string) {
 	trapUnbuffered("AddSigningKey", map[string]any{"keyID": keyID})
 }
 
@@ -156,6 +157,14 @@ func (s *skipSafeScope) SetMaintenanceMode(enabled bool) {
 
 func (s *skipSafeScope) GetClusterPolicy() *commonpb.ClusterPolicy {
 	return s.inner.GetClusterPolicy()
+}
+
+func (s *skipSafeScope) GetCapabilityState() *commonpb.CapabilityState {
+	return s.inner.GetCapabilityState()
+}
+
+func (s *skipSafeScope) SetCapabilityState(state *commonpb.CapabilityState) {
+	trapUnbuffered("SetCapabilityState", map[string]any{"activations": len(state.GetActivations())})
 }
 
 func (s *skipSafeScope) SetClusterPolicy(policy *commonpb.ClusterPolicy) {

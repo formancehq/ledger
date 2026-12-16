@@ -4,10 +4,10 @@ info:
   description: |
     API for Ledger v3, a distributed accounting ledger with Raft consensus.
     Signed and ordinary transaction mutations use application/json, including
-    MIME parameters. Either Formance-Signing-Key-Id or Formance-Signature header,
+    MIME parameters. Any Formance-Signing-Key-Id, Formance-Signature or Formance-Signature-Algorithm header,
     even if empty, selects the signed wrapper containing request and payload on
     the supporting operations. Both headers are then required exactly once
-    and nonempty. With neither header present, the ordinary unsigned REST body applies.
+    and nonempty. With no signing header present, the ordinary unsigned REST body applies.
     Signing headers with a non-JSON or missing content type, or on other /v3
     operations, reject with HTTP 415 and an ErrorResponse JSON body.
     Metadata fields accept explicit protobuf JSON oneof objects alongside legacy scalar
@@ -79,6 +79,10 @@ paths:
         still be audited and frozen. Success returns ordered public logs,
         including optional server response signatures. A post-commit readiness,
         signing, encoding or transport failure cannot roll back committed work.
+        If a fresh batch commits a checkpoint that cannot be served on the
+        replica handling readiness, the response is HTTP 400 with errorCode
+        CHECKPOINT_COMMITTED_NOT_READY and the checkpoint ID in the message.
+        A replay with the retained key returns the original logs.
         This operation does not change the existing ledger bulk modes.
       security:
         - BearerAuth: []
@@ -88,6 +92,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
         - $ref: '#/components/parameters/BigIntAsString'
       requestBody:
         required: true
@@ -918,6 +923,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: true
         content:
@@ -965,8 +971,8 @@ paths:
       description: |
         Creates a new transaction in the specified ledger. A Numscript supplied here must produce postings. Requires `ledger:write` scope.
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -993,6 +999,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: true
         content:
@@ -1313,7 +1320,9 @@ paths:
   /v3/{ledgerName}/accounts/{address}:
     get:
       summary: Get an account
-      description: Retrieves account information including metadata for a specific account address. Requires `ledger:read` scope.
+      description: |
+        Retrieves account information including metadata for a specific account address. Requires `ledger:read` scope.
+        An EPHEMERAL address without a current incarnation returns 404, including after its last non-zero balance is drained.
       operationId: v3GetAccount
       x-speakeasy-name-override: GetAccount
       tags:
@@ -1590,8 +1599,8 @@ paths:
       description: |
         Saves metadata for a specific transaction in the ledger. Requires `ledger:WriteMetadata` scope (included in the default `ledger:write` mapping).
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -1617,6 +1626,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: true
         content:
@@ -1702,8 +1712,8 @@ paths:
       description: |
         Deletes a metadata key for a specific transaction in the ledger. Requires `ledger:WriteMetadata` scope (included in the default `ledger:write` mapping).
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -1730,9 +1740,10 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: false
-        description: Required when either signing header is present; request must be null. Unsigned DELETE remains bodyless.
+        description: Required when any signing header is present; request must be null. Unsigned DELETE remains bodyless.
         content:
           application/json:
             schema:
@@ -1774,8 +1785,8 @@ paths:
         `null` option uses its default. The complete body, including trailing
         whitespace, counts towards the 4 MiB limit; exceeding it returns 413.
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -1810,6 +1821,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: false
         content:
@@ -2607,8 +2619,8 @@ paths:
              runner after a prior failure): contribute nothing — the
              originating error drives the rollup.
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -2639,6 +2651,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
         - name: continueOnFailure
           in: query
           schema:
@@ -3028,6 +3041,10 @@ paths:
       description: |
         Adds a new account type to a ledger's chart of accounts. Account types define
         address patterns for account validation. Requires `ledger:WriteMetadata` scope.
+        This type-only change preserves existing accounts and their current state.
+        Later account writes use the final chart of their successful proposal;
+        when the final chart classifies an existing NORMAL account as EPHEMERAL,
+        it closes if no live volume cells remain, including on metadata-only writes.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:
@@ -3201,7 +3218,12 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
     delete:
       summary: Remove an account type
-      description: Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
+      description: |
+        Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
+        This type-only change preserves existing accounts and their current state.
+        Later account writes use the final chart of their successful proposal;
+        accounts that then become EPHEMERAL close if no live volume cells remain,
+        including on metadata-only writes.
       operationId: v3RemoveAccountType
       x-speakeasy-name-override: RemoveAccountType
       tags:
@@ -4240,11 +4262,11 @@ components:
       in: header
       required: false
       description: |
-        Signing key ID. Either signing header, even if empty, selects the signed
+        Signing key ID. Any signing header, even if empty, selects the signed
         wrapper under application/json (including MIME parameters). Both headers
-        are then required exactly once and nonempty. With neither header present,
+        are then required exactly once and nonempty. With no signing header present,
         ordinary unsigned decoding applies. Missing, empty or repeated signing headers
-        return 400. A non-JSON or missing content type with either header returns
+        return 400. A non-JSON or missing content type with any signing header returns
         415. JWT authentication and scopes remain independent.
       schema:
         type: string
@@ -4256,15 +4278,29 @@ components:
       required: false
       description: |
         Standard-base64 Ed25519 signature over the exact decoded body payload
-        (serialized protobuf ApplyBatch bytes). Either signing header, even if
+        (serialized protobuf ApplyBatch bytes). Any signing header, even if
         empty, selects the signed wrapper under application/json (including MIME
         parameters). Both headers are then required exactly once and nonempty.
-        With neither header present, ordinary unsigned decoding applies. The signature must
-        decode to 64 bytes. Missing, empty, repeated, invalid-base64 or wrong-length
-        signatures return 400. A non-JSON or missing content type returns 415.
+        With no signing header present, ordinary unsigned decoding applies.
+        The signature must have the selected algorithm length (64 bytes for Ed25519).
+        Missing, empty, repeated, invalid-base64 or wrong-length signatures return 400.
+        A non-JSON or missing content type returns 415.
       schema:
         type: string
         format: byte
+
+    RequestSignatureAlgorithm:
+      name: Formance-Signature-Algorithm
+      in: header
+      required: false
+      description: |
+        Decimal signature.Algorithm enum number. Omit or send 0 for Ed25519.
+        Any signing header selects the signed wrapper. Unknown, malformed or
+        repeated values return 400; no algorithm fallback is performed.
+        Signature length is validated for the selected algorithm.
+      schema:
+        type: string
+        pattern: '^(0|[1-9][0-9]*)$'
 
     PageSize:
       name: pageSize
@@ -5822,6 +5858,13 @@ components:
     AtomicApplyRegisterSigningKeyRequest:
       additionalProperties: false
       properties:
+        algorithm:
+          anyOf:
+            - enum: [ALGORITHM_ED25519]
+              type: string
+            - format: int32
+              type: integer
+          description: Protobuf enum name or numeric enum value. Only Ed25519 (0) is currently accepted.
         keyId:
           type: string
         publicKey:
@@ -6136,9 +6179,6 @@ components:
     AtomicApplyScript:
       additionalProperties: false
       properties:
-        contentHash:
-          format: byte
-          type: string
         plain:
           type: string
         vars:
@@ -7852,6 +7892,14 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/MetadataValue'
           description: Account metadata (typed values)
+        insertionDate:
+          type: string
+          format: date-time
+          description: First accepted write to this account's current incarnation in this ledger. Available for normal and live ephemeral accounts with a stored incarnation. Closing an ephemeral incarnation removes this date; reopening starts a new date.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Latest accepted write to a volume or metadata of this account's current incarnation in this ledger. Available for normal and live ephemeral accounts with a stored incarnation. Closing an ephemeral incarnation removes this date; reopening starts a new date.
         volumes:
           type: array
           items:

@@ -58,3 +58,15 @@ func TestGRPCPublicDetailsExcludeNumscriptDiagnostics(t *testing.T) {
 	require.Equal(t, domain.ErrReasonNumscriptRuntime, info.GetReason())
 	require.Empty(t, info.GetMetadata())
 }
+
+func TestGRPCNumscriptCompileCapacityShowsTheExceededBound(t *testing.T) {
+	t.Parallel()
+
+	err := domain.NewNumscriptCompileCapacityExceeded("jump overflow: a jump spans more than 65535 instructions")
+	st := status.Convert(convertToGRPCError(&domain.BusinessError{Err: err}, logging.Testing()))
+	require.Equal(t, codes.InvalidArgument, st.Code())
+	require.Equal(t, "numscript compile error: jump overflow: a jump spans more than 65535 instructions", st.Message())
+	info := extractErrorInfo(t, st)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, info.GetReason())
+	require.Empty(t, info.GetMetadata())
+}

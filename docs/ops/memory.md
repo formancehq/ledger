@@ -18,7 +18,7 @@ At startup the server logs an estimated memory breakdown and warns if it exceeds
 | [Numscript cache](#numscript-cache) | ~5 MiB | `--numscript-cache-size` | Yes |
 | [gRPC buffers](#grpc-buffers) | ~82 MiB/conn | -- | No (constants) |
 | [Go runtime](#go-runtime) | ~200 MiB | `GOMEMLIMIT` | Partially |
-| **Typical 3-node total** | **~3.2 GiB** | | |
+| **Estimated per node in a 3-node cluster** | **~3.2 GiB** | | |
 
 ---
 
@@ -74,7 +74,6 @@ These have indirect or minor memory impact:
 | `--pebble-bytes-per-sync` | 1 MiB | Bytes written before fsync during flush/compaction |
 | `--pebble-wal-bytes-per-sync` | 1 MiB | WAL bytes written before fsync |
 | `--pebble-wal-min-sync-interval` | 0 | Min delay between WAL syncs (0 = immediate) |
-| `--pebble-disable-wal` | false | Disables WAL entirely (**dangerous**: data loss on crash) |
 
 ---
 
@@ -87,7 +86,7 @@ These have indirect or minor memory impact:
 
 **Worst-case memory:** `cache-size + memtable-size * stop-writes-threshold` = 64 MiB + 64 MiB * 4 = **320 MiB**
 
-The read index is a separate Pebble database (distinct from the main data store) that holds inverted indexes for listing and query operations. It is a **derived view** rebuilt from Raft logs, so its WAL is disabled — data loss on crash is safe because the index can be reconstructed.
+The read index is a separate Pebble database (distinct from the main data store) that holds inverted indexes for listing and query operations. It is a **derived view** maintained from persisted business logs in the main store; it is not rebuilt by reading the Raft WAL. Its own Pebble WAL is disabled, and the index builder resumes from its durable progress marker after a restart.
 
 Pebble uses lockfree memtables for writes (no exclusive write lock) and supports online compaction without requiring a close/reopen cycle.
 

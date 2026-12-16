@@ -100,7 +100,7 @@ func TestClickHouseSinkIntegration_AccountMetadataMigration(t *testing.T) {
 			// the same typed destination schema. The source stores an exact
 			// UInt256; quoting its fixture input only lets 24.x ingest it.
 			exported := clickHouseMigrationHTTP(t, ctx, statements[5], nil)
-			command := exec.CommandContext(ctx, "go", "run", "../../../scripts/clickhouse-account-metadata")
+			command := exec.CommandContext(ctx, "go", "-C", "../../../scripts", "run", "./clickhouse-account-metadata")
 			command.Stdin = bytes.NewReader(exported)
 			var converted, stderr bytes.Buffer
 			command.Stdout, command.Stderr = &converted, &stderr

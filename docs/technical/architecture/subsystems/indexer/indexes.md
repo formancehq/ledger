@@ -22,7 +22,7 @@ Each index is described by a `common.Index` proto, persisted in the `SubAttrInde
 | `ledger` | Empty for bucket-scoped indexes (e.g. address ranges); set for ledger-scoped indexes. |
 | `forward_encoding_version` | **Cluster-wide** version bumped on every audit event that requires the indexer to rewrite the forward index (`CreateIndex`, `SetMetadataFieldType`). |
 
-Source: `internal/proto/commonpb/common.pb.go:2527-2550`.
+Source: `internal/proto/commonpb/common.pb.go`.
 
 Build progress is deliberately absent from the registry row: it is a per-replica concern. Queries consult the per-replica `IndexVersionState.CurrentVersion`, and the status API derives its display from that state next to the row's cluster-wide `forward_encoding_version`.
 
@@ -66,6 +66,12 @@ type IndexVersionState struct {
     CurrentTypeDeclared bool                  // false = bound to no declared type; rows keep each value's natural encoding
     PendingType         commonpb.MetadataType // the retype's target: the type PendingVersion's rows are encoded under
     PendingTypeDeclared bool
+
+    PreviousVersion            uint32 // retained predecessor; 0 = none
+    PreviousType               commonpb.MetadataType
+    PreviousTypeDeclared       bool
+    PreviousActivationSequence uint64
+    PreviousValidThrough       uint64 // last fold sequence received by predecessor
 }
 ```
 
@@ -79,10 +85,10 @@ version — binding and keyspace flip as one.
 
 ### Storage encoding
 
-Fixed 22 B header, followed by a variable-length opaque tail. The field remains encoded, but the current indexbuilder does not mutate it; both index-backfill and schema-rewrite cursors are persisted separately under `BackfillKey`.
+Fixed 43-byte header, followed by a variable-length opaque tail. The field remains encoded, but the current indexbuilder does not mutate it; both index-backfill and schema-rewrite cursors are persisted separately under `BackfillKey`.
 
 ```
-[ current_version (4B BE) ][ pending_version (4B BE) ][ activation_sequence (8B BE) ][ high_water (4B BE) ][ current_type (1B) ][ pending_type (1B) ][ opaque_tail … ]
+[ current_version (4B BE) ][ pending_version (4B BE) ][ activation_sequence (8B BE) ][ high_water (4B BE) ][ current_type (1B) ][ pending_type (1B) ][ previous_version (4B BE) ][ previous_activation (8B BE) ][ previous_type (1B) ][ previous_valid_through (8B BE) ][ opaque_tail … ]
 ```
 
 A type byte holds `0` for "no declared type bound" and `1 + MetadataType`
@@ -107,7 +113,7 @@ The atomic switch is a single Pebble batch commit that flips `Pending → Curren
 A rewrite is driven by `indexbuilder.Builder` (`internal/application/indexbuilder/`). The relevant entry points:
 
 - `handleCreatedIndexLog` — allocates `next = HighWater + 1`. If the durable ledger-history tracker is `EMPTY`, the index is promoted directly to `CurrentVersion=next`; if it is `NON_EMPTY`, the index gets `CurrentVersion=0`, `PendingVersion=next`, a persisted version-state row, and a `backfillTask` (`internal/application/indexbuilder/index_config.go`).
-- `backfillTask` — opaque cursor that replays historical logs into `v_pending`, persisting progress in Pebble so a node restart resumes mid-rewrite (`internal/application/indexbuilder/backfill.go:21-32`).
+- `backfillTask` — opaque cursor that replays historical logs into `v_pending`, persisting progress in Pebble so a node restart resumes mid-rewrite (`internal/application/indexbuilder/backfill.go`).
 - `completeBackfill` — when the cursor reaches the global indexer cursor, the **atomic switch** runs: `CurrentVersion ← PendingVersion`, `PendingVersion ← 0`, in one Pebble batch (`backfill.go:1197+`).
 - `handleDroppedIndexLog` — removes the index from the in-memory config, cancels in-flight work, tombstones `IndexVersionState` while preserving `HighWater`, and purges metadata forward (`0x01`), existence (`0x02`), and reverse-map (`0x03`) rows in the same fold batch (`index_config.go`).
 
@@ -137,7 +143,7 @@ The protobuf oneof annotations in `common.proto` are the build-enforced classifi
 
 `log_date` covers CONTROL as well as HISTORY. While a ledger is `EMPTY`, date rows are staged for every ledger-local CONTROL log even before the index is declared, which lets an EMPTY `log_date` creation promote immediately without omitting earlier configuration logs or its own `CreateIndex` log. If the first HISTORY arrives before `log_date` exists, that speculative prefix is deleted in the same fold and a future `NON_EMPTY` creation uses the complete backfill. An incarnation that remains `EMPTY` and never declares `log_date` deliberately retains this speculative prefix: discarding it earlier would make a later direct promotion omit the preceding CONTROL logs. Its retained size is therefore `O(CONTROL logs for the incarnation)` until `log_date` is created, the first HISTORY arrives, or the ledger is deleted.
 
-### Log-date completeness (EN-1987)
+### Log-date completeness
 
 A date-filtered `ListLogs` must cover the same ledger-local log universe as
 the unfiltered listing, including schema/index configuration logs and the
@@ -167,7 +173,7 @@ What is deliberately **not** restored by a main-store backup: the per-replica `I
 
 ## Statistics (computed on demand)
 
-There is **no persisted statistics structure**. The figures returned by `InspectIndex` are recomputed by scanning the live Pebble keyspace at the version the caller asks for.
+There is **no persisted statistics structure**. The figures returned by `InspectIndex` are recomputed by scanning the aligned Pebble snapshot at the version resolved for the caller's fixed main-store pin.
 
 For a default-consistency call, routing obtains a Raft read barrier and
 `InspectIndex` waits until the local read projection certifies the fixed main
@@ -225,11 +231,11 @@ request returns 10000 values or facets, `has_more`, and a next cursor.
 2. Count keys under `EntityExistsNonNullPrefixV(...)` → `EntitiesWithKey`.
 3. Count keys under `EntityExistsNullPrefixV(...)` → `EntitiesWithNull`.
 
-Source: `internal/storage/readstore/inspect.go:228-296`.
+Source: `internal/storage/readstore/inspect.go`.
 
-The scan is unbuffered — each call rereads the full prefix. This is fine because inspect is a low-frequency operator/UI tool, not a query-planner input: the v3 query path uses **prepared queries** ([prepared-queries draft](../../../../drafts/prepared-queries.md)) rather than a cost-based planner over statistics.
+The scan is unbuffered — each call rereads the full prefix. This is fine because inspect is a low-frequency operator/UI tool, not a query-planner input: the compiler builds iterators directly from filters and does not use a cost-based planner over these statistics. Prepared queries use that same compiler; see the [current query contract](../read-path/prepared-queries.md).
 
-### Inspect consistency traceability (EN-1946)
+### Inspect consistency traceability
 
 - **Need:** operators must not receive index statistics assembled from a main-store
   state and index membership from a different committed state.
@@ -261,7 +267,7 @@ retryable `ErrIndexBuilding`; neither case scans an empty or future keyspace. A 
 
 ## Bloom Filter Metrics (Not Index Stats)
 
-Bloom filters are a separate optimisation that lives in front of the attribute caches. They expose OTel counters (`internal/infra/bloom/bloom.go:641-659`):
+Bloom filters are a separate optimisation that lives in front of the attribute caches. They expose OTel counters (`internal/infra/bloom/bloom.go`):
 
 | Counter | Meaning |
 |---------|---------|
@@ -276,7 +282,7 @@ These are **monitoring signals**, not persisted state and not visible through an
 
 Because the index registry and the per-replica version state are projections (only the originating audit logs — `CreateIndex`, `SetMetadataFieldType`, `RemovedMetadataFieldType`, `DropIndex`, `DeleteLedger` — are hash-bound), the checker re-derives the expected set of indexes from the audit chain and compares it to the stored `SubAttrIndex` registry.
 
-- `compareIndexes` (`internal/application/check/checker.go:667+`) verifies **presence + identity** (the `IndexID` matches).
+- `compareIndexes` (`internal/application/check/checker.go`) verifies **presence + identity** (the `IndexID` matches).
 - Build progress is **not part of the comparison** — it is not registry state. Queries gate on the per-replica `IndexVersionState.CurrentVersion` (see [No Cluster-Wide `IndexReady`](indexer.md#no-cluster-wide-indexready) in the indexer page).
 - Mismatches emit `CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH`.
 

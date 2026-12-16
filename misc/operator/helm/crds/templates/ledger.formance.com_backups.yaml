@@ -32,7 +32,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: Backup manages scheduled backups of a Cluster to S3 via ledgerctl.
+        description: Backup manages scheduled backups of a Cluster to object storage
+          via ledgerctl.
         properties:
           apiVersion:
             description: |-
@@ -60,6 +61,38 @@ spec:
               destination:
                 description: Destination defines where backups are stored.
                 properties:
+                  azure:
+                    description: Azure configuration (required when driver is "azure").
+                    properties:
+                      accountName:
+                        minLength: 1
+                        type: string
+                      container:
+                        minLength: 1
+                        type: string
+                      endpoint:
+                        description: Endpoint overrides the Azure service URL, for
+                          example for Azurite.
+                        type: string
+                    required:
+                    - accountName
+                    - container
+                    type: object
+                  azureAccountKeyFrom:
+                    description: |-
+                      AzureAccountKeyFrom references an Azure storage account key in a Secret.
+                      If omitted, the Ledger server uses DefaultAzureCredential.
+                    properties:
+                      key:
+                        description: Key is the key within the Secret.
+                        type: string
+                      name:
+                        description: Name is the Secret name.
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
                   bucketId:
                     description: |-
                       BucketID is the namespace prefix for backup files.
@@ -67,9 +100,10 @@ spec:
                     type: string
                   driver:
                     default: s3
-                    description: 'Driver is the backup storage driver: "s3".'
+                    description: 'Driver is the backup storage driver: "s3" or "azure".'
                     enum:
                     - s3
+                    - azure
                     type: string
                   s3:
                     description: S3 configuration (required when driver is "s3").
@@ -119,6 +153,9 @@ spec:
                 required:
                 - driver
                 type: object
+                x-kubernetes-validations:
+                - message: azure configuration is required when driver is azure
+                  rule: self.driver != 'azure' || has(self.azure)
               failedRunsHistoryLimit:
                 default: 1
                 description: |-
@@ -144,8 +181,8 @@ spec:
               timeout:
                 default: 1h
                 description: |-
-                  Timeout caps how long the `ledgerctl store backup` RPC may run before the client
-                  aborts. The operator forwards it as `--timeout` to the Job's
+                  Timeout caps how long the Job's `ledgerctl store backup --sync` waits
+                  for completion. The operator forwards it as `--timeout` to the Job's
                   ledgerctl invocation; tune it for the size of the ledger and the
                   throughput of the destination bucket. Defaults to 1h, which is
                   enough for tens of GB on S3 while still bounding stuck runs.

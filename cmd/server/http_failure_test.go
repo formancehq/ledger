@@ -35,7 +35,6 @@ func TestHTTPServeFailureStopsServerProcess(t *testing.T) {
 
 		return
 	}
-	t.Parallel()
 
 	for _, mode := range []string{"normal", "restore"} {
 		t.Run(mode, func(t *testing.T) {

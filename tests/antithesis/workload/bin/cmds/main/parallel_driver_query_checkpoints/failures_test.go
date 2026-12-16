@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net"
+	"strconv"
 	"sync/atomic"
 	"testing"
 
@@ -79,6 +80,7 @@ func TestQueryCheckpointDriverRejectsOtherErrors(t *testing.T) {
 	}{
 		{"unrelated precondition", codes.FailedPrecondition, domain.ErrReasonInsufficientFunds},
 		{"precondition without reason", codes.FailedPrecondition, ""},
+		{"committed checkpoint reason without ID", codes.FailedPrecondition, domain.ErrReasonCheckpointCommittedNotReady},
 		{"wrong code for capacity", codes.Internal, domain.ErrReasonCheckpointLimitReached},
 		{"internal", codes.Internal, ""},
 		{"unknown", codes.Unknown, ""},
@@ -115,18 +117,20 @@ func TestQueryCheckpointDriverCleansOwnedCheckpointAfterReadFailure(t *testing.T
 		foreignIDs = append(foreignIDs, id)
 	}
 	for _, tc := range []struct {
-		name             string
-		listError        error
-		omitList         bool
-		infoError        error
-		finding          string
-		deleteError      bool
-		cancelBeforeList bool
+		name                 string
+		listError            error
+		omitList             bool
+		infoError            error
+		finding              string
+		deleteError          bool
+		cancelBeforeList     bool
+		committedUnavailable bool
 	}{
 		{name: "list failure", listError: status.Error(codes.Internal, "injected list failure"), finding: "ListQueryCheckpoints should not fail"},
 		{name: "lagging list", omitList: true},
 		{name: "info failure", infoError: status.Error(codes.FailedPrecondition, "injected info failure"), finding: "GetQueryCheckpointInfo should not fail"},
 		{name: "normal lifecycle"},
+		{name: "committed checkpoint without local readiness", committedUnavailable: true},
 		{name: "canceled driver context", cancelBeforeList: true, finding: "ListQueryCheckpoints should not fail"},
 		{name: "cleanup failure", listError: status.Error(codes.Internal, "injected list failure"), finding: "ListQueryCheckpoints should not fail", deleteError: true},
 		{name: "normal delete failure", finding: "DeleteQueryCheckpoint should not fail", deleteError: true},
@@ -134,6 +138,8 @@ func TestQueryCheckpointDriverCleansOwnedCheckpointAfterReadFailure(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			var createdID atomic.Uint64
 			var deletes atomic.Int32
+			var reads atomic.Int32
+			var rejectedReadiness atomic.Bool
 			proxy := &checkpointProxy{
 				apply: func(callCtx context.Context, req *servicepb.ApplyRequest) (*servicepb.ApplyResponse, error) {
 					for _, request := range req.GetUnsigned().GetRequests() {
@@ -150,11 +156,23 @@ func TestQueryCheckpointDriverCleansOwnedCheckpointAfterReadFailure(t *testing.T
 					response, err := client.Apply(callCtx, req)
 					if id, _, ok := actions.GetCreatedQueryCheckpoint(response); ok {
 						createdID.Store(id)
+						if tc.committedUnavailable && rejectedReadiness.CompareAndSwap(false, true) {
+							st, detailErr := status.New(codes.FailedPrecondition, "checkpoint unavailable after commit").WithDetails(&errdetails.ErrorInfo{
+								Domain: "ledger", Reason: domain.ErrReasonCheckpointCommittedNotReady,
+								Metadata: map[string]string{"checkpointId": strconv.FormatUint(id, 10)},
+							})
+							if detailErr != nil {
+								return nil, detailErr
+							}
+
+							return nil, st.Err()
+						}
 					}
 
 					return response, err
 				},
 				list: func(callCtx context.Context, req *clusterpb.ListQueryCheckpointsRequest) (*clusterpb.ListQueryCheckpointsResponse, error) {
+					reads.Add(1)
 					if tc.listError != nil {
 						return nil, tc.listError
 					}
@@ -165,6 +183,7 @@ func TestQueryCheckpointDriverCleansOwnedCheckpointAfterReadFailure(t *testing.T
 					return cluster.ListQueryCheckpoints(callCtx, req)
 				},
 				info: func(callCtx context.Context, req *clusterpb.GetQueryCheckpointInfoRequest) (*clusterpb.QueryCheckpointInfo, error) {
+					reads.Add(1)
 					if tc.infoError != nil {
 						return nil, tc.infoError
 					}
@@ -184,6 +203,10 @@ func TestQueryCheckpointDriverCleansOwnedCheckpointAfterReadFailure(t *testing.T
 				requireNoCheckpointFindings(t, assertions)
 			}
 			require.EqualValues(t, 1, deletes.Load(), "exactly one delete must target the invocation's acknowledged checkpoint")
+			if tc.committedUnavailable {
+				requireCheckpointEvent(t, assertions, "query checkpoint committed without local readiness")
+				require.Zero(t, reads.Load(), "local readiness failure should only trigger cleanup")
+			}
 			if tc.deleteError {
 				if tc.listError != nil {
 					requireCheckpointFinding(t, assertions, "owned query checkpoint cleanup returned unexpected error")

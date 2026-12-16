@@ -44,7 +44,7 @@ func registeredCheckpoint(id, appliedIndex uint64) *raftcmdpb.QueryCheckpointSta
 // requireFrozenMainStore asserts the checkpoint's main store is marked, has no
 // temp sibling, and froze the live state: the applied index and the registry
 // row itself.
-func requireFrozenMainStore(t *testing.T, store *dal.Store, id uint64) {
+func requireFrozenMainStore(t *testing.T, store *dal.Store, id, wantAppliedIndex uint64) {
 	t.Helper()
 
 	dir := store.QueryCheckpointMainDir(id)
@@ -57,7 +57,7 @@ func requireFrozenMainStore(t *testing.T, store *dal.Store, id uint64) {
 
 	appliedIndex, err := query.ReadLastAppliedIndex(frozen)
 	require.NoError(t, err)
-	require.Equal(t, recoveryTestAppliedIndex, appliedIndex, "the frozen store must carry the checkpoint's applied index")
+	require.Equal(t, wantAppliedIndex, appliedIndex, "the frozen store must carry the checkpoint's applied index")
 
 	row, err := query.ReadQueryCheckpoint(frozen, id)
 	require.NoError(t, err)
@@ -110,7 +110,7 @@ func TestRecoverQueryCheckpointMainStoresRebuildsEveryCrashResidue(t *testing.T)
 			require.False(t, dal.CheckpointDirReady(store.QueryCheckpointMainDir(1)), "the residue must read as unmaterialized")
 
 			require.NoError(t, recoverQueryCheckpointMainStores(store, logging.Testing(), recoveryTestAppliedIndex))
-			requireFrozenMainStore(t, store, 1)
+			requireFrozenMainStore(t, store, 1, recoveryTestAppliedIndex)
 		})
 	}
 }
@@ -128,7 +128,7 @@ func TestRecoverQueryCheckpointMainStoresLeavesMarkedStoreUntouched(t *testing.T
 	require.NoError(t, recoverQueryCheckpointMainStores(store, logging.Testing(), recoveryTestAppliedIndex))
 
 	require.FileExists(t, sentinel, "a marked main store must not be rebuilt")
-	requireFrozenMainStore(t, store, 1)
+	requireFrozenMainStore(t, store, 1, recoveryTestAppliedIndex)
 }
 
 func TestRecoverQueryCheckpointMainStoresSkipsCheckpointsNotAtTheLiveIndex(t *testing.T) {
@@ -143,7 +143,7 @@ func TestRecoverQueryCheckpointMainStoresSkipsCheckpointsNotAtTheLiveIndex(t *te
 	require.NoError(t, recoverQueryCheckpointMainStores(store, logging.Testing(), recoveryTestAppliedIndex))
 
 	require.NoDirExists(t, store.QueryCheckpointMainDir(1), "a checkpoint applied at another index cannot be rebuilt from this live store")
-	requireFrozenMainStore(t, store, 2)
+	requireFrozenMainStore(t, store, 2, recoveryTestAppliedIndex)
 	require.NoDirExists(t, store.QueryCheckpointMainDir(3), "a restored checkpoint's index belongs to the source cluster")
 }
 
@@ -166,6 +166,5 @@ func TestRecoverAndReplayRebuildsUnmaterializedQueryCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, upToDate)
 
-	require.True(t, dal.CheckpointDirReady(setup.store.QueryCheckpointMainDir(7)))
-	require.NoDirExists(t, setup.store.QueryCheckpointMainDir(7)+".tmp")
+	requireFrozenMainStore(t, setup.store, 7, liveAppliedIndex)
 }

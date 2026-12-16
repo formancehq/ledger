@@ -256,16 +256,18 @@ middleware on every `/v3` route and forbids it on ops routes.
 The transaction create, Numscript execute, revert, metadata-save,
 metadata-delete, atomic bulk and atomic Apply routes use `application/json`
 for signed and ordinary unsigned bodies;
-MIME parameters are accepted. The presence of either `Formance-Signing-Key-Id`
-or `Formance-Signature`, even if empty, selects the signed wrapper. When
-neither header is present, the ordinary unsigned REST body is used.
+MIME parameters are accepted. The presence of `Formance-Signing-Key-Id`,
+`Formance-Signature` or `Formance-Signature-Algorithm`, even if empty, selects
+the signed wrapper. When none is present, the ordinary unsigned REST body is used.
 The JSON envelope has required `request` (the ordinary
 body, or explicit null for transaction metadata DELETE) and `payload`
 (standard-base64 exact serialized protobuf batch). The `Formance-Signing-Key-Id`
 and `Formance-Signature` headers supply the key ID and standard-base64 Ed25519
-signature; the adapter assembles the existing `SignedApplyBatch`. Both headers
-are required exactly once with nonempty values, and the decoded signature must
-be 64 bytes. Other business routes reject either signing header with 415;
+signature; the optional algorithm header is a decimal enum number (absent or
+`0` means Ed25519). The adapter assembles the existing `SignedApplyBatch`.
+The key ID and signature headers are required exactly once with nonempty values;
+unknown, malformed or repeated algorithm values and invalid signature lengths
+return 400. Other business routes reject any signing header with 415;
 signing headers with a non-JSON or missing content type also return 415,
 preventing unsigned fallback. The supporting route registrations install
 wrapper decoding before their ordinary query-name validation; unsupported routes
@@ -274,7 +276,7 @@ signing support to other operations. OpenAPI uses `anyOf` for the ordinary body
 and signed wrapper under `application/json`: generic object schemas can overlap,
 while runtime header presence determines which decoder applies. Unsigned metadata
 DELETE remains bodyless; the optional JSON body describes the wrapper required
-when either signing header is supplied.
+when any signing header is supplied.
 
 The adapter constructs the ordinary `ApplyBatch` from the URL, decoded request
 and `Idempotency-Key`, decodes the supplied payload as untrusted protobuf, and
@@ -536,8 +538,9 @@ token, or a key that is not a valid position for the endpoint, is
 
 Non-bulk writes return JSON `ErrorResponse` on 429, preserving `errorCode` and
 `errorMessage` for both local and reconstructed leader failures. Disk gating uses
-`WRITES_BLOCKED_DISK_FULL` (`writes blocked disk full`),
-including a missing or obsolete gate verdict. Authoritative identifier allocation
+`WRITES_BLOCKED_DISK_FULL` (`writes blocked disk full`). A missing or obsolete
+leadership gate verdict instead returns retryable 503 while fresh health is
+established. Authoritative identifier allocation
 uses `SEQUENCE_EXHAUSTED` (`sequence exhausted: counter="<counter>"`).
 Disk blocking can clear; allocator exhaustion is permanent for that allocator.
 Neither branch supplies `Retry-After`, and clients must not retry unconditionally.
@@ -697,13 +700,12 @@ recognizes only this decoder's reconstructed errors; invalid pairs and foreign
 or raw transport statuses retain their existing handling. The originating
 server's `PublicErrorDetails` selection is preserved rather than re-created.
 
-The decorator wraps the connection rather than the generated client's 37
-methods (11 of them server-streaming), because six of the `BucketGrpcClient`
-list methods return a lazy cursor — `ListLedgers`, `ListTransactions`,
-`ListAccounts`, `ListLogs`, `ListAuditEntries`, `ListIndexes` — and surface the
-leader's error from a later `Recv()`, after the method itself already returned
-`nil`; and because every method generated in future routes through `Invoke` or
-`NewStream` regardless.
+The decorator wraps the connection rather than each generated method.
+`BucketGrpcClient` list methods such as `ListLedgers`, `ListTransactions`,
+`ListAccounts`, `ListLogs`, `ListAuditEntries`, `ListSigningKeys`, and
+`ListIndexes` return lazy cursors, so a leader error may arrive from a later
+`Recv()` after the initial method returned successfully. Future generated
+methods also cross `Invoke` or `NewStream` without another per-method wrapper.
 
 Forwarded **reads** cross the same seam, but only while a node is syncing
 (`readCtrl` falls back to the leader on `ErrNodeSyncing`/`ErrNotLeader`), so
@@ -743,9 +745,9 @@ failure correctly without minting one — and a guard whose only candidate reaso
 would be the generic `VALIDATION` is precisely such a layer, since that reason
 restates the kind rather than adding to it. A `Describable` declares its own
 `Kind()`, but that kind must equal `KindForReason(ReasonCode(Reason()))` — the
-switch stays the single source of reason→kind truth, because a frozen failure
-replays from the persisted reason alone and must re-derive the same
-classification. `TestEveryDomainErrorImplementsDescribable` and the
+switch stays the single source of reason→kind truth. A frozen failure derives
+its reason from the persisted typed `FailureDetails` arm and must re-derive the
+same classification. `TestEveryDomainErrorImplementsDescribable` and the
 `buildAuditFailure` table both pin that agreement.
 
 ### The Error Boundary Contract
@@ -903,7 +905,7 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 
 4. **gRPC `Unavailable` statuses** (`errorCode: UNAVAILABLE`) — an internal forwarding failure surfaced by the read path: a forwarded stream torn down mid-transfer (peer connection churn during a syncing follower's leader fallback), or a peer connection missing from the pool. `errorMessage` uses a generic public message.
 
-5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a newly prepared revert requires `RevertReversePostingOrder` while an older member still lacks it. Once every member advertises it, admission waits for activation; the request may instead reach its deadline. Retry the same request and idempotency key after activation.
+5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a future request declaring a capability may be rejected while a member lacks it. RC.7 reverts do not declare capability 3 and cannot trigger this response for that reason.
 
 #### Response Format
 
@@ -921,7 +923,9 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 
 The `Retry-After` header value is set to `1` second, indicating that clients should wait at least 1 second before retrying the request.
 
-**Note**: This is a conservative value. In practice, leader elections typically complete within a few hundred milliseconds, but the 1-second delay ensures the cluster has time to stabilize.
+The one-second value is a retry hint, not an election-duration or recovery
+bound. A missing quorum, blocked storage, maintenance, or an unfinished upgrade
+can keep the operation unavailable for longer.
 
 #### Client Behavior
 
@@ -934,8 +938,8 @@ Clients should:
 
 #### Best Practices
 
-- **Read operations**: Can be served by any node (if implemented), avoiding leader dependency
-- **Write operations**: Must go through the leader, so will fail during leader elections
+- **Read operations**: Follow the selected [read consistency](#read-consistency); default reads still require a quorum barrier even when served locally.
+- **Write operations**: Require a leader and its admission prerequisites; retryable unavailability does not prove a previous attempt failed to commit.
 - **Idempotency**: Ensure write operations are idempotent to safely retry after leader election
 - **Monitoring**: Track `503` responses to monitor cluster health and leader election frequency
 
@@ -951,8 +955,10 @@ It does not split the batch or add a second transaction mechanism.
 Send `Content-Type: application/json` and an object with a nonempty `requests`
 array. Each element has exactly one canonical camelCase `Request` variant from
 `misc/proto/bucket.proto`; `apply` contains `ledger`, `action` (one
-`LedgerAction` variant), and optional `skippableReasons`. All 27 current request
-variants and seven ledger actions are represented in `openapi.yml`. For example:
+`LedgerAction` variant), and optional `skippableReasons`. `openapi.yml` describes
+the supported request and ledger-action variants.
+A nested `script` accepts `plain` and `vars`. RC.7 rejects the removed
+`contentHash` field with HTTP 400 `INVALID_REQUEST`. For example:
 
 ```http
 POST /v3/_/apply
@@ -1025,6 +1031,7 @@ The `/_` path does not impose an unrelated read-ops or universal write scope.
 | Ledger create/delete/promote, numscripts | `ledger:WriteLedger` |
 | Index create/drop | `ledger:WriteIndexes` |
 | Transaction create/revert | `ledger:WriteTransaction` |
+| Numscript execution | `ledger:ExecuteNumscript` |
 | Metadata/schema and account-type changes | `ledger:WriteMetadata` |
 | Prepared-query changes | `ledger:WriteQuery` |
 | Signing keys/config, event sinks, maintenance | `ledger:WriteOps` |
@@ -1035,10 +1042,11 @@ Configured anonymous scopes and authentication-disabled mode retain their
 existing behavior. Any denied element prevents dispatch of the whole batch.
 A signing key does not replace JWT scopes or the authenticated caller.
 
-Either signing header selects the existing JSON `{request, payload}` wrapper;
+Any signing header, including the algorithm header, selects the existing JSON
+`{request, payload}` wrapper;
 `request` is the complete object above, and `payload` is standard-base64 exact
-serialized protobuf `ApplyBatch`. Both signing headers must occur exactly once
-and be nonempty. The adapter requires full decoded-message equality, including
+serialized protobuf `ApplyBatch`. The key-ID and signature headers must occur exactly once
+and be nonempty; an optional algorithm header follows the shared validation. The adapter requires full decoded-message equality, including
 all operation fields, count/order, typed metadata, skip reasons and the header
 key, before forwarding original signed bytes unchanged to admission. Admission
 owns key lookup, Ed25519 verification and mandatory-signing policy. See
@@ -1076,7 +1084,10 @@ outcomes. A post-commit checkpoint readiness, response-signing, encoding or
 transport failure cannot roll back a committed batch. Preserve its identity
 and retry according to the existing retention contract when the outcome is
 ambiguous. The service call retains checkpoint readiness and historical-replay
-behavior; calling a controller directly would skip these guarantees.
+behavior. A fresh Apply that reports `CHECKPOINT_COMMITTED_NOT_READY`
+returns HTTP 400 after committing the whole batch. The error message includes
+the checkpoint ID. See [query checkpoint readiness](../read-path/query-checkpoints.md#readiness-and-error-contract)
+for replica behavior and recovery.
 
 Adapter input space is O(request bytes), bounded by the body/depth/count
 limits. The input normalizer sorts JSON object keys when re-encoding, so its
@@ -1205,10 +1216,11 @@ Content-Type: application/json
 {
   "data": {
     "name": "my-ledger",
-    "id": 1,
     "metadata": {
       "key": "value"
     },
+    "mode": "NORMAL",
+    "defaultEnforcementMode": "STRICT",
     "createdAt": "2024-01-01T00:00:00Z"
   }
 }
@@ -1225,8 +1237,8 @@ GET /v3/{ledgerName}
 {
   "data": {
     "name": "my-ledger",
-    "id": 1,
-    "metadata": {},
+    "mode": "NORMAL",
+    "defaultEnforcementMode": "STRICT",
     "createdAt": "2024-01-01T00:00:00Z"
   }
 }
@@ -1247,14 +1259,14 @@ Paged by name, ascending unless `reverse=true` (see [Paged list](#paged-list)).
   "data": [
     {
       "name": "ledger1",
-      "id": 1,
-      "metadata": {},
+      "mode": "NORMAL",
+      "defaultEnforcementMode": "STRICT",
       "createdAt": "2024-01-01T00:00:00Z"
     },
     {
       "name": "ledger2",
-      "id": 2,
-      "metadata": {},
+      "mode": "NORMAL",
+      "defaultEnforcementMode": "STRICT",
       "createdAt": "2024-01-01T00:00:00Z"
     }
   ]
@@ -1294,8 +1306,8 @@ Idempotency-Key: optional-key
 }
 ```
 
-**Query Parameters**:
-- `dryRun=true`: Validate without applying
+See [compact write acknowledgements](#compact-write-acknowledgements) for
+`skipResponse`. This route does not accept a `dryRun` query parameter.
 
 **Response**:
 ```json
@@ -1367,11 +1379,12 @@ Bulk internal failures are logged and stamped on the recording request span
 with a validated correlation ID, including sequential and atomic apply failures.
 Unknown errors expose only `internal server error (correlation ID: <id>)` in
 `errorDescription`; the existing `ERROR` code and bulk envelope stay unchanged.
-Typed internal failures keep their reason and use stable public facts. Numscript
-diagnostic text remains available only in server logs.
+Typed internal failures keep their reason and use stable public facts. Apart from
+compile capacity rejections, Numscript diagnostic text remains available only in
+server logs.
 The `continueOnFailure` rollup and retry semantics are unaffected.
 
-- `atomic=true`: Execute the batch atomically (all or nothing). Signed bulk requires this mode and a nonempty array; see [Signed transaction requests](#signed-transaction-requests).
+- `atomic=true`: Execute the batch atomically (all or nothing). Signed bulk requires this mode and a nonempty array; see [Signed mutation requests](#signed-mutation-requests).
 
 ### Account Metadata
 
@@ -1387,18 +1400,7 @@ Content-Type: application/json
 }
 ```
 
-**Response**:
-```json
-{
-  "data": {
-    "address": "account-address",
-    "metadata": {
-      "key1": "value1",
-      "key2": "value2"
-    }
-  }
-}
-```
+**Response**: `204 No Content`
 
 #### Delete Account Metadata
 
@@ -1552,7 +1554,10 @@ GET /v3/_/indexes/{canonicalId}          # single bucket-scoped Index entry
 GET /v3/_/indexes/{canonicalId}/status   # single bucket-scoped IndexEntry
 ```
 
-The bucket-scoped single-index routes are a hook — no production write hits `SubAttrIndex` with an empty ledger today. The audit index (cross-ledger by nature) lives in a dedicated read-store keyspace and will be exposed on `GET /v3/audit-entries` per EN-1481, not through this hook.
+The bucket-scoped single-index routes are a hook: no production write hits
+`SubAttrIndex` with an empty ledger. The cross-ledger audit index uses a separate
+read-store keyspace and serves filters on `GET /v3/_/audit-entries`, rather than
+appearing in these index registry routes.
 
 ### Signing policy
 
@@ -1736,7 +1741,7 @@ Cluster operations are available via the `ClusterService` gRPC API (port 8888) a
 - `GetDiskUsage`: Local node disk usage
 - `GetNodeTime`: Node's physical clock time
 - `TransferLeadership`: Transfer Raft leadership to another node
-- `Backup`: Point-in-time backup as tar archive
+- `Backup`: Synchronous complete checkpoint backup to the selected object store
 - `AddLearner`: Add a non-voting node to the cluster
 - `PromoteLearner`: Promote a learner to full voter
 
@@ -1776,25 +1781,17 @@ For detailed documentation, examples, and client code, see [gRPC API](grpc-api.m
 
 ### Controller
 
-The main interface for read and write operations:
-
-```go
-// internal/application/ctrl/controller.go
-type Controller interface {
-    Apply(ctx context.Context, requests ...*servicepb.Request) ([]*commonpb.Log, error)
-    GetAccount(ctx context.Context, ledger string, address string) (*commonpb.Account, error)
-    GetTransaction(ctx context.Context, ledger string, txID uint64) (*commonpb.Transaction, error)
-    GetLedgerByName(ctx context.Context, name string) (*commonpb.LedgerInfo, error)
-    ListLedgers(ctx context.Context) (data.Cursor[*commonpb.LedgerInfo], error)
-    ListTransactions(ctx context.Context, ledger string, pageSize uint32, afterTxID uint64) (data.Cursor[*commonpb.Transaction], error)
-}
-```
+`internal/application/ctrl/controller.go` owns the current interface. Writes
+accept a complete service `ApplyRequest`, preserving its signed/unsigned batch
+and idempotency identity. Read methods carry their own options and return the
+owning query types or cursors; use that interface when implementing a caller
+rather than copying an abbreviated signature from this guide.
 
 ### Routed Controller
 
 The `RoutedController` wraps the `Controller` to handle leader forwarding:
 - **Write operations** (`Apply`): Forwarded to the leader via gRPC if the node is a follower
-- **Read operations** (`GetAccount`, `GetTransaction`, etc.): Served locally from the Pebble store
+- **Read operations** (`GetAccount`, `GetTransaction`, etc.): Follow the [read-consistency routing](#read-consistency), normally serving a local snapshot after the barrier and falling back to the leader while syncing
 
 ## Request Forwarding
 
@@ -1809,20 +1806,13 @@ When a node receives a write request but is not the leader:
 
 ### Implementation
 
-The `RoutedController` checks if the node is the leader. If not, it forwards the request to the leader's service port via gRPC:
-
-```go
-// Simplified from internal/bootstrap/controller_routed.go
-func (r *RoutedController) Apply(ctx context.Context, requests ...*servicepb.Request) ([]*commonpb.Log, error) {
-    if r.isLeader() {
-        return r.localController.Apply(ctx, requests...)
-    }
-    // Forward to leader via ServiceConnectionPool
-    leaderClient := r.getLeaderClient()
-    resp, err := leaderClient.Apply(ctx, &servicepb.ApplyRequest{Envelopes: servicepb.UnsignedEnvelopes(requests...)})
-    return resp.Logs, err
-}
-```
+`RoutedController.Apply` in `internal/bootstrap/controller_routed.go` accepts the
+complete `ApplyRequest`. It selects the local controller on the leader or a
+leader controller backed by the authenticated peer-service connection pool.
+The forwarding path preserves the batch's signed or unsigned identity and the
+server-produced replay indication; it does not reconstruct the request as a
+new unsigned batch. The connection's `grpcerr` decoder preserves the error
+boundary across the hop.
 
 ## Response serialization
 
@@ -1831,7 +1821,6 @@ The response writer selects the encoder from its payload contract:
 | Writer | Encoder | Use for |
 |---|---|---|
 | `writeOK` / `writeCreated` / `writeOKChecked` / `writePageOK` | request-scoped `encoding/json/v2` (`internal/adapter/json`) | Public custom JSON projections and hand-written DTOs, including nested large integers |
-| `writeOK` / `writeCreated` / `writeOKChecked` / `writePageOK` | `encoding/json/v2` | Public DTOs and protobuf messages with generated or hand-written JSON projections |
 
 **The rule: custom JSON projections define the public shape.** Shared writers
 receive the request and apply large-integer negotiation automatically. Use
@@ -1839,10 +1828,9 @@ receive the request and apply large-integer negotiation automatically. Use
 and hand-written DTOs are both encoded through the same `encoding/json/v2`
 path.
 
-The camelCase convention cannot arbitrate between the two — both encoders
-satisfy it. Custom projections and nested negotiated types determine which
-encoder preserves the public contract.
-`internal/adapter/http/encoder_contract_test.go` enforces the split.
+CamelCase naming alone does not establish a correct projection: nested amounts,
+timestamps, hashes and oneof payloads must retain their public codecs.
+`internal/adapter/http/encoder_contract_test.go` pins that writer contract.
 
 Prefer `writeOKChecked` over `writeOK` when the marshaller can fail (e.g. it marshals a metadata map): `writeOK` streams, so a mid-encode failure appends an error object to an already-committed 200.
 
@@ -1893,7 +1881,7 @@ component schemas; `DropAction` is the sole intentionally empty object.
 | `DELETE_METADATA` | Metadata target and key |
 | `SET_METADATA_FIELD_TYPE` | Metadata field type assignment |
 | `REMOVED_METADATA_FIELD_TYPE` | Metadata field type removal |
-| `ORDER_SKIPPED` | Reason and optional context |
+| `ORDER_SKIPPED` | Derived reason, stable code, and public facts |
 | `FILL_GAP` | `originalId`: uint64 encoded as a JSON number |
 | `CREATE_INDEX` | Index creation payload |
 | `DROP_INDEX` | Index removal payload |
@@ -1912,17 +1900,19 @@ shape. V3 retains typed metadata, colored volumes, and
 events retain their enclosing global-log structure. These JSON changes do not
 change protobuf messages, persisted data, or audit hashes.
 
-All protobuf signed and unsigned 64-bit scalar fields are emitted as decimal
+In this ledger-log projection, signed and unsigned 64-bit scalar fields are emitted as decimal
 JSON numbers (for example, `18446744073709551615`), including
 `FILL_GAP.originalId`, transaction IDs and metadata integer values. Clients
 must preserve full integer precision when reading these numbers; JavaScript
 clients should use a lossless JSON-number parser when values can exceed 2^53.
 
 This contract defines an output projection. The internal ledger-log type has
-no custom JSON decoder. Metadata integers are emitted as JSON numbers,
-and null-valued keys remain present. The emitted JSON does not retain
+no custom JSON decoder. In default scalar metadata mode, metadata integers are
+JSON numbers and null-valued keys remain present. That scalar mode does not retain
 positive-integer signedness, the distinction between datetime values and
-strings, or `NullValue.original`. It is not an audit replay or backup format.
+strings, or `NullValue.original`. The [typed metadata opt-in](#explicit-metadata-values)
+preserves those variants, but neither public projection is an audit replay or
+backup format.
 
 ## OpenAPI Documentation
 
@@ -1934,15 +1924,9 @@ The OpenAPI specification is available in `openapi.yml`. It can be used for:
 
 ### Visualization
 
-Use a tool like Swagger UI or Redoc to visualize the API:
-
-```bash
-# With Swagger UI
-docker run -p 8080:8080 -e SWAGGER_JSON=/openapi.yml -v $(pwd)/openapi.yml:/openapi.yml swaggerapi/swagger-ui
-
-# With Redoc
-npx @redocly/cli preview-docs openapi.yml
-```
+Load `openapi.yml` into Swagger UI or Redoc to browse operations and schemas.
+Use the committed specification for the revision you deploy. SDK generation
+and its pinned tools are described in [`tests/sdk/README.md`](../../../../../tests/sdk/README.md).
 
 ## Next Steps
 

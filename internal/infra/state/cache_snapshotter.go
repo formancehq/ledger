@@ -338,6 +338,7 @@ func NewCacheSnapshotter(logger logging.Logger, registry *StateRegistry, bloomFi
 	preparedQueries := newProtoSnapshotSlot(dal.SubAttrPreparedQuery, c.PreparedQueries, func() *commonpb.PreparedQuery { return &commonpb.PreparedQuery{} })
 	ledgerMetadata := newProtoSnapshotSlot(dal.SubAttrLedgerMetadata, c.LedgerMetadata, func() *commonpb.MetadataValue { return &commonpb.MetadataValue{} })
 	indexEntries := newProtoSnapshotSlot(dal.SubAttrIndex, c.Indexes, func() *commonpb.Index { return &commonpb.Index{} })
+	accountIncarnations := newProtoSnapshotSlot(dal.SubAttrAccountIncarnation, c.AccountIncarnations, func() *commonpb.AccountIncarnation { return &commonpb.AccountIncarnation{} })
 
 	return &CacheSnapshotter{
 		logger:       logger,
@@ -346,21 +347,22 @@ func NewCacheSnapshotter(logger logging.Logger, registry *StateRegistry, bloomFi
 		slots: []cacheSnapshotSlot{
 			volumes, metadata, ledgers, boundaries, references,
 			transactions, sinks, numscriptVersions, numscriptContents,
-			preparedQueries, ledgerMetadata, indexEntries,
+			preparedQueries, ledgerMetadata, indexEntries, accountIncarnations,
 		},
 		slotByAttrCode: map[byte]cacheSnapshotSlot{
-			dal.SubAttrVolume:           volumes,
-			dal.SubAttrMetadata:         metadata,
-			dal.SubAttrLedger:           ledgers,
-			dal.SubAttrBoundary:         boundaries,
-			dal.SubAttrReference:        references,
-			dal.SubAttrTransaction:      transactions,
-			dal.SubAttrSinkConfig:       sinks,
-			dal.SubAttrNumscriptVersion: numscriptVersions,
-			dal.SubAttrNumscriptContent: numscriptContents,
-			dal.SubAttrPreparedQuery:    preparedQueries,
-			dal.SubAttrLedgerMetadata:   ledgerMetadata,
-			dal.SubAttrIndex:            indexEntries,
+			dal.SubAttrVolume:             volumes,
+			dal.SubAttrMetadata:           metadata,
+			dal.SubAttrLedger:             ledgers,
+			dal.SubAttrBoundary:           boundaries,
+			dal.SubAttrReference:          references,
+			dal.SubAttrTransaction:        transactions,
+			dal.SubAttrSinkConfig:         sinks,
+			dal.SubAttrNumscriptVersion:   numscriptVersions,
+			dal.SubAttrNumscriptContent:   numscriptContents,
+			dal.SubAttrPreparedQuery:      preparedQueries,
+			dal.SubAttrLedgerMetadata:     ledgerMetadata,
+			dal.SubAttrIndex:              indexEntries,
+			dal.SubAttrAccountIncarnation: accountIncarnations,
 		},
 		bloomExecutor: worker.NewSingleTaskExecutor(logger),
 	}
@@ -383,6 +385,13 @@ func (s *CacheSnapshotter) MirrorPreload(batch *dal.WriteSession, gen0Byte, gen1
 	return slot.MirrorPreload(batch, gen0Byte, gen1Byte, attrID, value.GetRawValue())
 }
 
+// MirrorPreloadWithID seeds an incarnation-scoped cache slot. The caller has
+// already validated the plan's canonical coverage ID and birth observation;
+// only this cache identity is used for the in-memory and 0xFF mirrors.
+func (s *CacheSnapshotter) MirrorPreloadWithID(batch *dal.WriteSession, gen0Byte, gen1Byte byte, identity attributes.IDWithTag, attrCode byte, value *raftcmdpb.AttributeValue) error {
+	return s.MirrorPreload(batch, gen0Byte, gen1Byte, &raftcmdpb.AttributeID{Id: identity.ID.Bytes(), Tag: identity.Tag}, attrCode, value)
+}
+
 func (s *CacheSnapshotter) ValidatePreload(attrID *raftcmdpb.AttributeID, attrCode byte, value *raftcmdpb.AttributeValue) error {
 	slot, ok := s.slotByAttrCode[attrCode]
 	if !ok {
@@ -390,6 +399,12 @@ func (s *CacheSnapshotter) ValidatePreload(attrID *raftcmdpb.AttributeID, attrCo
 	}
 
 	return slot.ValidatePreload(attrID, value.GetRawValue())
+}
+
+// ValidatePreloadWithID checks the cache slot the apply path will actually
+// populate, rather than the canonical coverage slot used by the scope gate.
+func (s *CacheSnapshotter) ValidatePreloadWithID(identity attributes.IDWithTag, attrCode byte, value *raftcmdpb.AttributeValue) error {
+	return s.ValidatePreload(&raftcmdpb.AttributeID{Id: identity.ID.Bytes(), Tag: identity.Tag}, attrCode, value)
 }
 
 // persistLeanProtoEntries writes all entries from a KV store to 0xFF in lean format.
@@ -974,9 +989,10 @@ func (s *CacheSnapshotter) hasPersistedBloomBlocks(store dal.RecoveryReader) (bo
 	return present, nil
 }
 
-// replayBloomFromCache iterates all entries in cache gen0 and gen1 and adds
-// their canonical keys to the bloom filters. This fills the gap between the
-// last rotation flush (when bloom blocks were persisted) and the current state.
+// replayBloomFromCache adds canonical-keyed cache slots from gen0 and gen1
+// to the Bloom filters, filling gaps since the last rotation flush. Volume
+// and account-metadata slots use birth-scoped IDs and are excluded: their
+// canonical blocks are persisted with each successful proposal.
 // Adding duplicates is harmless for a bloom filter.
 //
 // The filter snapshot is captured once so that all attribute types are resolved
@@ -990,6 +1006,12 @@ func (s *CacheSnapshotter) replayBloomFromCache(ctx context.Context) error {
 	snap := s.bloomFilters.Snapshot()
 
 	for _, slot := range s.slots {
+		if slot.CacheType() == dal.SubAttrVolume || slot.CacheType() == dal.SubAttrMetadata {
+			// These keys include the incarnation birth, whereas Bloom uses
+			// canonical address-based hashes. Their complete canonical Bloom
+			// blocks commit with each successful proposal, before the seal advances.
+			continue
+		}
 		f := snap.FilterForAttrType(slot.CacheType())
 		if f == nil {
 			continue

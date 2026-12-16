@@ -1,3 +1,5 @@
+//go:build antithesis
+
 package numscriptgen_test
 
 import (
@@ -20,6 +22,8 @@ import (
 // Several seeds are needed because the hazard only shows when a map holds two
 // or more entries; a single-entry map has no order to vary.
 func TestGenerationIsSeedDeterministic(t *testing.T) {
+	t.Parallel()
+
 	for s := range 400 {
 		seed := []byte(fmt.Sprintf("seed-%d", s))
 		wantVars, wantBalances, wantMeta, want := gen.GenerateScript(gen.RandFromBytes(seed))

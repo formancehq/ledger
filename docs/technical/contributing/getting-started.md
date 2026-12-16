@@ -9,14 +9,16 @@
 
 ```bash
 # Clone the repository
-git clone <repo-url> && cd ledger
-
-# Generate flake.lock (first time only)
-nix flake update
+git clone https://github.com/formancehq/ledger.git
+cd ledger
 
 # Allow direnv to load the Nix environment (first time only)
 direnv allow
 ```
+
+Use the committed `flake.lock`; `nix flake update` changes dependency versions
+and is not a setup step. If you do not use direnv, enter the environment with
+`nix develop`.
 
 After setup, `direnv` automatically loads the Nix development environment whenever you `cd` into the project directory.
 
@@ -28,7 +30,7 @@ Repository scripts and contributor workflows must not rely on host-installed CLI
 
 | Shell | Command | Contents |
 |---|---|---|
-| `default` | `nix develop` (loaded by direnv) | `ci` plus everyday local tools: `trufflehog` and `uv` (pre-commit hooks set up by `.envrc`), the `ginkgo` CLI, `grpcurl`, `acli` (Jira publication) and `setup-envtest`. The shell hook exports `KUBEBUILDER_ASSETS`. |
+| `default` | `nix develop` (loaded by direnv) | `ci` plus everyday local tools: `trufflehog` and `uv` (pre-commit hooks set up by `.envrc`), the `ginkgo` CLI, `grpcurl`, `acli` (Jira publication) and `setup-envtest`. Operator integration recipes resolve `KUBEBUILDER_ASSETS` on demand so shell startup stays fast. |
 | `ci` | `nix develop .#ci` | Only the tools CI jobs run: Go, Just, golangci-lint, protoc and its plugins, mockgen, jsonnet, `jq`, Python, Helm, GoReleaser Pro. |
 | `release` | `nix develop .#release --command just release` | `ci` plus Syft for tagged release archive SBOMs. |
 | `sdk` | `nix develop .#sdk --command just test-sdk-bigint` | `ci` plus Speakeasy and Node.js. |
@@ -40,14 +42,14 @@ Add a tool to `ci` only when a workflow step, or a recipe or script that a workf
 Go uses the upstream `go_1_27` package from the locked stable `nixpkgs` input,
 so CI can reuse its binary cache instead of rebuilding an imported compiler
 recipe. Mockgen uses the same Go 1.27 builder so it can load the root module.
-The `sylr-nur` input provides golangci-lint
-`v2.15.0+sylr.3`, a fork of 2.15.0 built with Go 1.27 and a newer
-`golang.org/x/tools`. Nix fetches the fork's prebuilt release binary, so the
-linter is never compiled locally or in CI.
+Both flakes install golangci-lint `v2.16.0`, built with Go 1.27, from the
+upstream GitHub release archives. Each flake pins the version and the
+per-platform SHA-256 from the release's `checksums.txt`, so the linter is
+never compiled locally or in CI. To upgrade, change `golangciLintVersion` and
+the three hashes in both `flake.nix` and `misc/operator/flake.nix`.
 The locked stable input provides 2.12.2, whose shared-cache behavior is unsafe
 across worktrees; see [local validation](local-validation.md#golangci-lint-cross-worktree-safety).
-The fork publishes no Intel macOS binary, so neither flake supports
-`x86_64-darwin`. Mockgen retains its Go 1.27 builder and
+Neither flake supports `x86_64-darwin`. Mockgen retains its Go 1.27 builder and
 can still require compilation when its store path is absent from the cache.
 Updating stable also updates the other tools selected from that input; check
 generated outputs with `just pre-commit`. The unstable and NUR inputs remain
@@ -89,14 +91,13 @@ ledger/
 
 ```bash
 # Build the server and client
-just build
-just build-client
+bash scripts/agent-validation-env --ephemeral nix develop --command just build build-client
 
 # Start a single node locally
-just run
+bash scripts/agent-validation-env --ephemeral nix develop --command just run
 
 # Or manually
-go run . run \
+bash scripts/agent-validation-env --ephemeral nix develop --command go run . run \
   --node-id 1 \
   --cluster-id local-dev \
   --bootstrap \
@@ -110,34 +111,50 @@ go run . run \
 
 ```bash
 # Unit tests
-just test
+bash scripts/agent-validation-env --ephemeral nix develop --command just test
 
-# End-to-end tests
-just test-e2e
+# Docker-free in-process business and cluster tests
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-local
 ```
 
 ## Development Workflow
 
 1. Make your changes
-2. Run the fast baseline: `bash scripts/agent-check`
+2. For early feedback, run the fast baseline with `bash scripts/agent-check`.
 3. Run focused tests for the changed package or subsystem
-4. Before publishing a PR candidate, run `AI_REVIEW_BASE_SHA=<base-sha> bash scripts/agent-check-pr`
+4. For validation without publishing, run
+   `AI_REVIEW_BASE_SHA=<base-sha> bash scripts/agent-check-pr`.
 
-For an ordinary agent push, use
+Keep implementation, validation, and publication in the same dedicated
+worktree. For an ordinary agent push, use
 `AI_REVIEW_BASE_SHA=<base-sha> bash scripts/agent-push origin <branch>`.
 For the first push before a PR exists, also set `AI_REVIEW_BASE_REF=<base-branch>`
 and use the current SHA of that branch on `origin`. The target branch must not
 already exist on the remote. Once the PR exists, the command checks the SHA
 against the PR base instead.
-The command runs the same PR validation with the pinned Nix tools and requires
+The command runs PR validation with the pinned Nix tools before each push and requires
 a clean worktree before and after normalization. If the tools are unavailable
 or normalization changes files, the command stops before `git push`. Commit
 the generated changes and rerun it. Conflict rebases use their separate
 force-with-lease procedure.
 
-The PR command selects applicable normalization and focused tests from the
-exact diff. Use `bash scripts/agent-check-full` only as an explicit broad
-fallback. See [Local validation](local-validation.md).
+The PR command includes the baseline and selects normalization and focused
+tests from the exact diff. Use `agent-check-pr --normalize` with the exact base
+when you need to prepare generated changes for a commit. The final validation
+run includes the applicable normalization. Use `bash scripts/agent-check-full`
+only as an explicit broad fallback. See [Local validation](local-validation.md).
+
+Use a descriptive name for a change in repository documentation; keep ticket
+references in the PR or tracker. The repository invariant checker scans text
+files under `docs/` for the configured tracker prefixes. It reports the file,
+line, and column. The scan includes examples and links. Changelogs named
+`CHANGELOG.md` can retain ticket references for release history.
+
+The [historical exceptions](../../../scripts/doc-issue-key-exceptions.txt)
+allow only the recorded count of each key in each file. Remove the matching
+exception when cleaning up a historical reference. Architecture and decision
+record headings cannot reuse those exceptions. Run the focused check with
+`just doc-issue-keys-check`; `just pre-commit` runs it automatically.
 
 ## Dependency Injection with fx
 

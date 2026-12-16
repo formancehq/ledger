@@ -7,6 +7,11 @@ whether a corrupted projection can pass verification, not whether every possible
 transaction or restore operation is correct. It introduces no runner, schema,
 product guarantee or authorization to run an audit.
 
+Business-intent hash evidence lives in `internal/domain/processing/hash*.go`
+and `processor*.go`, already included in the manifest. There is no separate
+`internal/domain/auditintent/` package. Follow these implementations and their
+checker consumers when testing whether replay binds the accepted order.
+
 ## Evidence contract
 
 For an audited metadata-only Numscript execution, the checker must re-execute
@@ -18,11 +23,19 @@ semantic validation; otherwise a healthy committed operation can fail replay
 against an empty or later policy. Pair a clean store with controlled metadata
 tampering and inspect both callback findings and the terminal error.
 
-For a transaction metadata save, metadata delete or revert in an audit entry
-marked with `TransactionUpdatedAt`, the checker derives the expected
-`TransactionState.updated_at` from the chain-bound order: the entry date for a
-native order and the `MirrorLogEntry` date for a mirror ingest. Pair a clean
-store with a tampered stamp and expect a transaction-state mismatch.
+The checker derives `TransactionState.updated_at` from the chain-bound order
+for each effective transaction metadata save, metadata delete or revert with a
+positive log sequence in the verified success range. It uses the audit entry
+date for a native order and the `MirrorLogEntry` date for mirror ingest. RC.7
+requires no capability marker. Skipped and no-op mutations preserve the previous
+timestamp.
+
+`TestCheckerFSMTransactionUpdatedAt` covers clean mutations, including a no-op
+save. `TestCheckerFSMDetectsTamperedTransactionUpdatedAt` covers a changed stored
+timestamp. `TestCheckerFSMTransactionUpdatedAtAfterAuditBreak` checks that the
+checker reports the hash mismatch and suppresses timestamp comparisons that
+depend on the broken chain. `TestBackup_TransactionUpdatedAtRestoreParity` checks
+native timestamp parity after incremental restore.
 
 For referenced, conflict-skippable `ExecuteNumscript` orders, a suppressed
 replay leaves the order-derived caller account metadata uncertain: the
@@ -57,9 +70,11 @@ A post-persistence corruption fixture need not be producible through admitted
 commands: detecting such corruption is the verifier's purpose. Its initial
 healthy state and the claimed consumer path must nevertheless be realistic.
 Distinguish a corrupt projection with intact evidence from an attacker replacing
-both truth and projection. The ClusterID-derived hash key is not an independent
-secret or external anchor. Do not invent detection guarantees for coordinated
-history truncation or complete history replacement without retained evidence.
+both truth and projection. The checker uses the committed 32-byte audit key, not the operational cluster
+ID. A key retained alongside the protected store is not an independent external
+anchor against replacing both the key and history. Do not invent detection
+guarantees for coordinated history truncation or complete history replacement
+without retained evidence.
 
 The audit chain covers committed business outcomes, including definitive
 failures. `UncommittedFailure` leaves no audit entry, item, log or frozen
@@ -86,7 +101,7 @@ root cause across multiple affected passes or callers.
 | Boundary | Sources and required evidence |
 | --- | --- |
 | Pass selection and verdict | `internal/application/check/checker.go`: trace `Check`, every comparison and early exit. Inventory current calls, not a frozen count from the documentation table. `Check` returns execution errors and emits corruption through its callback; progress and a nil return are not alone a healthy verdict. |
-| Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `applied_proposal.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. |
+| Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `applied_proposal.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. Every signed entry binds its algorithm number in the signature sub-payload, including zero for Ed25519. Check that changing the selector changes the hash and that schema-4 boot refuses older persisted histories before replay. |
 | Reconstruction | `checker.go`, `replay_store.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
 | Projection coverage | Inventory volumes, metadata, transactions and post-commit volumes, reversions, exclusions, idempotency outcomes, indexes, mirror position, numscript content/latest pointers, ledger presence/schema/account types/boundaries/references, signing and query checkpoints from actual calls. For query checkpoints include live rows, the next-ID allocator and schedule; derive the allocator from all audited creations even after deletion, and fold schedule set/delete in order. Map each field to expected-source and stored-row scans, including deletion and unmatched rows. This discovery list must be refreshed on the audited SHA. |
 | Storage boundary | `internal/storage/dal/`, `internal/infra/attributes/`: primary snapshot and cursor semantics. The checker does not read peer-store data for a verdict. Broad globs are counterevidence sources, not a general storage or index audit. |
@@ -114,7 +129,11 @@ this manifest.
 - The checker reads only the pinned primary snapshot. Reverse-map rows,
   `IndexVersionState`, other peer index contents and `usagestore` counters are
   outside its verdict. Treat peer index integrity as the documented gap owned
-  by `read-consistency-projections`, not as checker coverage.
+  by `read-consistency-projections`, not as checker coverage. `NewKeptVolumes`
+  is a usage-only log annotation outside primary comparison and audit hashing;
+  persisted per-account usage counts are likewise peer state. Their arithmetic belongs to
+  `accounting-invariants`. This exemption does not include `PurgedAccounts`
+  or primary incarnation state, whose audit-derived verification remains required.
 - Deletion and retention qualify comparisons. In particular, idempotency
   eviction is permitted and an audit record does not alone prove its outcome
   row must still exist. Establish the active retention contract before proposing
@@ -269,9 +288,10 @@ challenge or Jira orchestration itself.
   Do not convert these historical defects into new ones.
 - Prepared-query, persisted-bloom restart, maintenance-mode and cluster-config
   hash-algorithm gaps are already described in Audit-Bound vs Technical State.
-  Transaction log `inserted_at` / `updated_at` verification is also a documented
-  gap associated with EN-1854's source-date change. These are deduplication
-  subjects even when the accessible documentation does not name a unique ticket;
+  Transaction log `inserted_at` / `updated_at` are compared through
+  `auditComparableLog`; they are not current verification gaps. The remaining
+  documented gaps are deduplication subjects even when the accessible
+  documentation does not name a unique ticket;
   do not invent an issue ID or silently recategorize them as exemptions.
 - [PR #1907](https://github.com/formancehq/ledger/pull/1907), EN-1827, was open
   for frozen idempotency expiry. Refresh its actual status and scope before
@@ -383,16 +403,67 @@ tests only the primary-store index registry comparison.
 
 ## Operational policy exemption
 
-Native policy controls have no business audit representation. Historical policy
-orders and their exact hash preimages remain readable and replayable. The current
-policy row is an explicit operational exemption, not an unchecked business
-projection. Replay accepted intent without metadata or checkpoint quotas and
-without reading this row. Verify actual effects, semantic rules, frozen
-idempotency outcomes and historical audit integrity. Retain tamper regressions
-for business projections; policy absence or different current limits alone must
-not produce a business-integrity finding.
+RC.7 applies cluster policy through native `SetClusterPolicy` proposals, which
+emit no business audit entries or logs. The checker verifies the business
+history produced after the [RC.7 fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+The operational policy row is exempt from business checker verification. Replay
+accepted business effects independently of that row and its metadata and
+checkpoint quotas. Verify semantic rules, signing, accounting, checkpoint
+records, frozen idempotency outcomes and audit integrity.
 
-Restore evidence must include a policy-only mutation followed by a second
-complete checkpoint, and a legacy policy log followed by a native override.
-Discovery and recovery validate the
-restored operational state independently of a clean business checker result.
+`TestCheckClusterPolicyIsOperationalState` checks that business effects accepted
+under looser limits still verify after the policy row changes or is removed.
+`TestCheckClusterPolicyWithoutBusinessHistory` checks a policy-only store.
+`TestProposalPayloadPolicyCheckpointRestore` applies a native policy change
+between two complete checkpoints, restores the second checkpoint, and checks
+the restored policy row and recovered FSM policy independently of the business
+checker result.
+
+## Account incarnation projection
+
+`internal/infra/incarnationprojection/` is the primary-store checker oracle
+for current account lifetimes. Trace its input from verified audit entries,
+items and logs through account-type changes, volume transitions and
+`purged_accounts`. It must derive birth sequence, persistence, dates, persisted
+and live cell counts, closure and later re-funding without taking expected
+values from the primary incarnation row under test. Compare expected and stored
+rows in both directions. An account-type-only proposal must not convert an
+older incarnation or emit a purge for it. Later account writes use the final
+chart and can convert that incarnation to EPHEMERAL. Compare untouched current
+state with terminal cleanup after a later drain or metadata-only write. A
+forged purge signal for an untouched older account must fail.
+The audit log's purge addresses are evidence to verify, not authority to assume
+that the projection was deleted correctly.
+
+Start with a healthy accepted fund, metadata write, partial drain, terminal
+drain and re-fund. On isolated copies, alter one incarnation field, delete or
+inject a row, and separately alter a purge signal while retaining the
+independent audit witness needed for each claim. Inspect typed callback events
+and terminal status, including a healthy closed-address control. A checker
+failure to detect this primary mismatch belongs here; a producer that wrote
+wrong current state or a checkpoint that lost it belongs to its owning FSM or
+persistence domain.
+
+The incarnation fold's cell-count work is bounded by the distinct cells touched
+by a proposal. Capture the first before-state and final after-state, including
+multiple postings to the same cell. Metadata-only writes preserve those counts
+without reading retained volumes. The anti-scan regression
+`TestAccountTouchDoesNotReadUntouchedVolumeCells` places malformed untouched
+scratch rows at small and larger cardinalities: neither metadata writes nor a
+new-color posting may decode them. These are disposable checker scratch rows,
+not an exemption for malformed source projections. Pair that cost oracle with
+`TestTouchedCellLiveDeltasPreserveAccountLifecycle` for NORMAL zero-cell
+retention, partial and terminal drains, repeated postings, later re-funding and
+metadata-only conversion to EPHEMERAL. Keep the existing full checker healthy
+and tamper controls as evidence for end-to-end verdicts.
+
+
+Apply the same retained-cell cost boundary to the independent log-replay fold.
+`TestReplayAccountLivenessDoesNotScanRetainedCells` poisons an untouched zero
+scratch row after the posting reduction; repeated metadata-only liveness checks
+must inspect only the live-membership range. Preserve
+`TestReplayLiveVolumeMembershipFollowsLifecycle` for repeated postings, retained
+zero cells, drain, re-funding, move, per-cell deletion, account purge and ledger
+deletion with another ledger as a control. Membership is disposable scratch,
+refreshed from the independent replay volumes after each proposal's cell purges;
+it must not trust stored incarnation counts or execution annotations.

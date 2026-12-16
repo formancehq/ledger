@@ -37,6 +37,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -68,7 +69,7 @@ type BucketServiceServerImpl struct {
 	readStore             *readstore.Store
 	attrs                 *attributes.Attributes
 	sharedState           *state.SharedState
-	responseSigner        *signing.ResponseSigner
+	responseSigners       map[signaturepb.Algorithm]signing.ResponseSigningKey
 	queryProfileThreshold time.Duration
 	clusterID             string
 	info                  version.Info
@@ -79,6 +80,10 @@ type BucketServiceServerImpl struct {
 }
 
 func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service) servicepb.BucketServiceServer {
+	responseSigners := make(map[signaturepb.Algorithm]signing.ResponseSigningKey)
+	if responseSigner != nil {
+		responseSigners[responseSigner.Algorithm()] = responseSigner
+	}
 	meter := meterProvider.Meter("grpc")
 	applyDuration, _ := meter.Float64Histogram("grpc.apply.duration",
 		metric.WithUnit("s"),
@@ -96,7 +101,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		readStore:             rs,
 		attrs:                 attrs,
 		sharedState:           sharedState,
-		responseSigner:        responseSigner,
+		responseSigners:       responseSigners,
 		queryProfileThreshold: queryProfileThreshold,
 		clusterID:             clusterID,
 		info:                  info,
@@ -140,6 +145,14 @@ func (impl *BucketServiceServerImpl) Apply(ctx context.Context, req *servicepb.A
 // apply is the Apply handler body. It reports the batch size through
 // batchSize as soon as it is known, so the caller records it on every exit.
 func (impl *BucketServiceServerImpl) apply(ctx context.Context, req *servicepb.ApplyRequest, batchSize *int) (*servicepb.ApplyResponse, error) {
+	responseAlgorithm := req.GetResponseSignatureAlgorithm()
+	if !signing.Supported(responseAlgorithm) {
+		return nil, status.Errorf(codes.FailedPrecondition, "unsupported response signing algorithm: %d", req.GetResponseSignatureAlgorithm())
+	}
+	responseSigner := impl.responseSigners[responseAlgorithm]
+	if responseAlgorithm != signaturepb.Algorithm_ALGORITHM_ED25519 && (responseSigner == nil || req.GetSkipResponse()) {
+		return nil, status.Errorf(codes.FailedPrecondition, "requested response signing algorithm %d is unavailable", responseAlgorithm)
+	}
 	ctx, err := impl.adoptForwardedSnapshotIfTrusted(ctx, req)
 	if err != nil {
 		return nil, err
@@ -183,10 +196,13 @@ func (impl *BucketServiceServerImpl) apply(ctx context.Context, req *servicepb.A
 	skipResponse := req.GetSkipResponse()
 
 	if !skipResponse {
-		// Sign response logs with server Ed25519 key
-		if impl.responseSigner != nil {
+		if responseSigner != nil {
 			for _, log := range logs {
-				log.ResponseSignature = impl.responseSigner.SignLog(log)
+				signed := responseSigner.SignLog(log)
+				if signed == nil || signed.GetAlgorithm() != responseAlgorithm || signed.GetKeyId() != responseSigner.KeyID() {
+					return nil, status.Error(codes.Internal, "response signer returned an invalid envelope")
+				}
+				log.ResponseSignature = signed
 			}
 		}
 	}
@@ -201,27 +217,10 @@ func (impl *BucketServiceServerImpl) apply(ctx context.Context, req *servicepb.A
 	return &servicepb.ApplyResponse{Logs: logs}, nil
 }
 
-// waitCreatedQueryCheckpoints blocks until every query checkpoint created by
-// this newly executed batch is materialized in the local read index or deleted.
-// Replayed results never enter this wait: their logs describe historical state.
-//
-// A successful Apply proves the FSM applied the checkpoint order, not that THIS
-// node — the one the client is talking to — can serve a read at the returned
-// checkpoint_id. Concurrent deletion supersedes readiness without undoing the
-// committed success. We wait on the local .ready marker and not on the index
-// builder progress cursor, whose fast path was the EN-1460 root cause: the
-// cursor is persisted in the batch that precedes the physical checkpoint
-// creation, so it reaches the target sequence ~100-150ms before the directory
-// exists. The checkpoint is materialized per-replica; reads routed to another
-// node whose builder has not yet crossed the log get a typed, retryable
-// Unavailable (ErrCheckpointNotReady) until that node materializes it inline.
-//
-// Admission rejects a batch whose checkpoint trigger is not the last order, so
-// there is at most one per response. Scanning every log keeps the wait correct
-// without depending on that invariant, and without indexing a fixed position.
-//
-// Called before response payload stripping: skip_response nils out the payload
-// that carries the checkpoint id, so a later scan would find nothing to wait on.
+// waitCreatedQueryCheckpoints waits for both local markers of a freshly
+// committed checkpoint. A committed deletion also completes the wait. Replay
+// returns historical logs without entering this path. Scan before stripping
+// payloads so skip_response still honors readiness on the leader.
 func (impl *BucketServiceServerImpl) waitCreatedQueryCheckpoints(ctx context.Context, logs []*commonpb.Log) error {
 	for _, log := range logs {
 		cp := log.GetPayload().GetCreatedQueryCheckpoint()
@@ -229,34 +228,74 @@ func (impl *BucketServiceServerImpl) waitCreatedQueryCheckpoints(ctx context.Con
 			continue
 		}
 
-		readIndexDir := impl.store.QueryCheckpointReadIndexDir(cp.GetCheckpointId())
-		if err := impl.readStore.WaitForCheckpoint(ctx, readIndexDir, func() (bool, error) {
-			return impl.queryCheckpointDeleted(cp.GetCheckpointId())
-		}); err != nil {
-			return fmt.Errorf("waiting for read index checkpoint: %w", err)
+		id := cp.GetCheckpointId()
+		mainDir := impl.store.QueryCheckpointMainDir(id)
+		readDir := impl.store.QueryCheckpointReadIndexDir(id)
+		err := impl.readStore.WaitForCheckpoint(ctx, mainDir, readDir, log.GetSequence(), func() (readstore.CheckpointPrimaryState, error) {
+			return impl.queryCheckpointPrimaryState(id)
+		})
+		switch {
+		case errors.Is(err, readstore.ErrCheckpointMaterializationSkipped),
+			errors.Is(err, readstore.ErrReadProjectionFailed):
+			return &checkpointCommittedNotReady{id: id}
+		case err != nil:
+			return fmt.Errorf("waiting for read index checkpoint %d after Apply committed: %w", id, err)
 		}
 	}
 
 	return nil
 }
 
-// queryCheckpointDeleted distinguishes deletion from follower lag using one
-// fresh snapshot. IDs below the next-ID counter have already been allocated;
-// an absent row for such an ID proves that creation was superseded by deletion.
-func (impl *BucketServiceServerImpl) queryCheckpointDeleted(id uint64) (deleted bool, err error) {
+// checkpointCommittedNotReady is an Apply response failure. It is never an
+// order outcome and is not recorded to the audit chain or idempotency store.
+type checkpointCommittedNotReady struct {
+	id uint64
+}
+
+func (e *checkpointCommittedNotReady) Error() string {
+	return fmt.Sprintf("Apply committed the batch, but query checkpoint %d is unavailable on the replica that handled readiness", e.id)
+}
+
+func (*checkpointCommittedNotReady) Kind() domain.ErrorKind { return domain.KindPrecondition }
+func (*checkpointCommittedNotReady) Reason() string {
+	return domain.ErrReasonCheckpointCommittedNotReady
+}
+
+func (e *checkpointCommittedNotReady) PublicDetails() (string, map[string]string, bool) {
+	return e.Error(), map[string]string{"checkpointId": strconv.FormatUint(e.id, 10)}, true
+}
+
+// queryCheckpointPrimaryState uses one fresh local snapshot to distinguish
+// deletion, follower lag, and a live store that has passed the capture boundary.
+func (impl *BucketServiceServerImpl) queryCheckpointPrimaryState(id uint64) (primary readstore.CheckpointPrimaryState, err error) {
 	handle, err := impl.store.NewReadHandle()
 	if err != nil {
-		return false, fmt.Errorf("opening checkpoint lifecycle snapshot: %w", err)
+		return primary, fmt.Errorf("opening checkpoint lifecycle snapshot: %w", err)
 	}
 	defer func() { err = errors.Join(err, handle.Close()) }()
 
 	checkpoint, err := query.ReadQueryCheckpoint(handle, id)
-	if err != nil || checkpoint != nil {
-		return false, err
+	if err != nil {
+		return primary, err
 	}
-	nextID, err := query.ReadNextQueryCheckpointID(handle)
+	if checkpoint == nil {
+		nextID, err := query.ReadNextQueryCheckpointID(handle)
 
-	return nextID > id, err
+		// IDs below the next-ID counter have already been allocated.
+		return readstore.CheckpointPrimaryState{Deleted: nextID > id}, err
+	}
+
+	// Use the local registry's Raft index. Restored rows can carry an index
+	// from another cluster and an unknown (zero) index cannot prove a miss.
+	createdAtIndex := checkpoint.GetAppliedIndex()
+	if createdAtIndex == 0 || checkpoint.GetRestoredFromBackup() {
+		return primary, nil
+	}
+	appliedIndex, err := query.ReadLastAppliedIndex(handle)
+
+	// The applier is gated at equality while capture runs. A donor snapshot
+	// can jump past the creation entry without running that local capture.
+	return readstore.CheckpointPrimaryState{PastCreation: appliedIndex > createdAtIndex}, err
 }
 
 // adoptForwardedSnapshotIfTrusted attaches the request's
@@ -1264,12 +1303,15 @@ func (impl *BucketServiceServerImpl) Discovery(_ context.Context, _ *servicepb.D
 			ProtocolVersion: grpcprotocol.Version,
 		},
 	}
-	if impl.responseSigner != nil {
-		resp.ResponseSigning = &servicepb.ResponseSigningInfo{
-			PublicKey: impl.responseSigner.PublicKey(),
-			KeyId:     impl.responseSigner.KeyID(),
+	for algorithm, signer := range impl.responseSigners {
+		info := &servicepb.ResponseSigningInfo{
+			PublicKey: signer.PublicKeyBytes(), KeyId: signer.KeyID(), Algorithm: algorithm,
 		}
+		resp.ResponseSigningKeys = append(resp.ResponseSigningKeys, info)
 	}
+	sort.Slice(resp.GetResponseSigningKeys(), func(i, j int) bool {
+		return resp.GetResponseSigningKeys()[i].GetAlgorithm() < resp.GetResponseSigningKeys()[j].GetAlgorithm()
+	})
 
 	return resp, nil
 }

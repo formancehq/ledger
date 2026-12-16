@@ -90,6 +90,9 @@ func TestWorkerAssetMappingProposesColoredPostingAndCoverage(t *testing.T) {
 		require.True(t, aggregate.Has(dal.SubAttrVolume, domain.NewVolumeKey("mirrored", account, "USDT/6", "ETHEREUM").Bytes()), account)
 		require.False(t, aggregate.Has(dal.SubAttrVolume, domain.NewVolumeKey("mirrored", account, "USDT/6", "").Bytes()), account)
 	}
+	for _, account := range []string{"world", "users:001"} {
+		require.True(t, aggregate.Has(dal.SubAttrAccountIncarnation, (domain.AccountKey{LedgerName: "mirrored", Account: account}).Bytes()))
+	}
 }
 
 func TestWorkerStartupInventoryBlocksIngestion(t *testing.T) {

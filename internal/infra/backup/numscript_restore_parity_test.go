@@ -93,7 +93,7 @@ func newScriptedNode(t *testing.T, store *dal.Store) *scriptedNode {
 
 	machine, err := state.NewMachine(logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store,
 		dal.NewSentinelFactory(store, false), meters, keyStore, sharedState, creationTestNotifier{}, nil,
-		"", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+		"", 0, func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 	require.NoError(t, err)
 	require.NoError(t, state.NewRecovery(machine, store).RecoverState())
 
@@ -379,7 +379,6 @@ set_tx_meta("route", "inline")`, map[string]string{"amt": "USD/2 300"}, nil))
 	manifest, err := ReadManifest(ctx, storage, ManifestKey(bucketID))
 	require.NoError(t, err)
 	require.NotNil(t, manifest.Checkpoint)
-	require.Empty(t, manifest.Exports)
 
 	// The restored cluster reads the second complete checkpoint.
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)

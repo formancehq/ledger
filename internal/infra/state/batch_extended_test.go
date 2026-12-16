@@ -10,6 +10,7 @@ import (
 	libtime "github.com/formancehq/go-libs/v5/pkg/types/time"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -359,8 +360,8 @@ func TestReadSigningKeysCursorFunc(t *testing.T) {
 	}
 
 	batch := s.OpenWriteSession()
-	require.NoError(t, SaveSigningKey(batch, "root-key", pubKey1, ""))
-	require.NoError(t, SaveSigningKey(batch, "child-key", pubKey2, "root-key"))
+	require.NoError(t, SaveSigningKey(batch, "root-key", keystore.PublicKey{Bytes: pubKey1}, ""))
+	require.NoError(t, SaveSigningKey(batch, "child-key", keystore.PublicKey{Bytes: pubKey2}, "root-key"))
 	require.NoError(t, batch.Commit())
 
 	cursor, err = query.ReadSigningKeysCursor(context.Background(), handle)

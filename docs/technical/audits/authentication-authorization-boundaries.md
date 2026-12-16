@@ -142,6 +142,17 @@ entry. `TestHTTPAuthenticatedCallerUsesVerifiedCredentialSource` covers all
 three supported OIDC algorithms and static Ed25519. Existing committed
 snapshots are not rewritten or reclassified by this capture correction.
 
+Current attribution validation uses `internal/domain/attribution/attribution.go`.
+Business and technical writes require one validated explicit principal;
+anonymous and auth-disabled writes have their own variants rather than a nil
+caller. Admission resolves this capability before the write gate, and the FSM
+validates replicated attribution before cache rotation or business mutation.
+Empty Raft entries and explicit no-op barriers are exempt. A trusted peer with
+no forwarded original caller resolves to the `cluster-peer` system principal;
+authentication-disabled mode derives its local explicit principal. Treat the
+dated preparation snapshot below as history, not as permission to accept
+caller-less writes.
+
 ## Ownership and exclusions
 
 Static Ed25519 IDs must be nonempty and unique by exact string equality, even
@@ -230,7 +241,7 @@ and produces no product audit report.
 
 Initial metadata on normal or mirror creation is authorized by ledger:WriteLedger with the creation itself; subsequent metadata saves retain ledger:WriteMetadata.
 
-Can a caller with LedgerWrite create a ledger with initial metadata without MetadataWrite, while the same caller cannot use the later metadata-save operation without its required scope?
+Can a caller with ledger:WriteLedger create a ledger with initial metadata without ledger:WriteMetadata, while the same caller cannot use the later metadata-save operation without its required scope?
 
 See [the creation contract](../architecture/subsystems/api/atomic-ledger-creation.md) for the authorized semantics and regression evidence. Treat HTTP response/forwarding, actual FSM readback, keyed replay, second complete checkpoint after a meaningful mutation, and primary-projection tampering as separate evidence oracles; a helper-only test does not prove every boundary.
 
@@ -243,11 +254,13 @@ must reach the existing `resolveBatch` verifier with `ApplyRequest.signed` and
 the unchanged `SignedApplyBatch`; HTTP adds no independent signing authority.
 HTTP assembles it from body `payload` and exactly one nonempty
 `Formance-Signing-Key-Id` / `Formance-Signature` header each. Missing, duplicate,
-malformed or wrong-length signature headers reject 400. Either signing header
+malformed or wrong-length signature headers reject 400. The optional
+`Formance-Signature-Algorithm` header rejects malformed, repeated or unsupported
+values with 400. Any signing header
 with a non-JSON or missing content type or on an unsupported route rejects 415,
 preventing a signed attempt from silently executing unsigned. Signed requests use
-application/json (including MIME parameters); either header's presence, even if
-empty, selects the wrapper. With neither header present, ordinary unsigned decoding applies.
+application/json (including MIME parameters); any of the three headers' presence,
+even if empty, selects the wrapper. With none present, ordinary unsigned decoding applies.
 Trace the installed route guards and caller capture with authorized and denied controls,
 not merely a well-formed signed envelope. A mismatch between the complete signed
 batch and the HTTP-derived batch must prevent backend dispatch. Every atomic
@@ -265,7 +278,7 @@ including absent/foreign/wrong-status controls. Public HTTP codes are the signin
 reasons, distinct from JWT UNAUTHENTICATED/PERMISSION_DENIED; bare/foreign auth
 errors retain 500. Key lifecycle
 and cryptographic primitive analysis remain excluded. See
-[HTTP signing](../architecture/subsystems/api/http-api.md#signed-transaction-requests).
+[HTTP signing](../architecture/subsystems/api/http-api.md#signed-mutation-requests).
 
 ## Atomic HTTP Apply
 

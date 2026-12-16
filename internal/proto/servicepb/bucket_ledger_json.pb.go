@@ -5,6 +5,7 @@ package servicepb
 
 import (
 	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	signaturepb "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
 import jsonv2 "encoding/json/v2"
@@ -116,11 +117,6 @@ func (x *DeleteLedgerRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func (x *DeleteLedgerResponse) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-	}{})
-}
-
 func (x *ListLedgersRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		Options any `json:"options,omitempty,omitzero"`
@@ -143,31 +139,58 @@ func (x *ApplyRequest) MarshalJSON() ([]byte, error) {
 	switch oneofValueVariant := x.Variant.(type) {
 	case *ApplyRequest_Unsigned:
 		return jsonv2.Marshal(struct {
-			Unsigned                any  `json:"unsigned"`
-			ForwardedCallerSnapshot any  `json:"forwardedCallerSnapshot,omitempty,omitzero"`
-			SkipResponse            bool `json:"skipResponse"`
+			Unsigned                   any  `json:"unsigned"`
+			ForwardedCallerSnapshot    any  `json:"forwardedCallerSnapshot,omitempty,omitzero"`
+			SkipResponse               bool `json:"skipResponse"`
+			ResponseSignatureAlgorithm any  `json:"responseSignatureAlgorithm"`
 		}{
 			Unsigned:                oneofValueVariant.Unsigned,
 			ForwardedCallerSnapshot: x.ForwardedCallerSnapshot,
 			SkipResponse:            x.SkipResponse,
+			ResponseSignatureAlgorithm: func() any {
+				switch x.ResponseSignatureAlgorithm {
+				case signaturepb.Algorithm_ALGORITHM_ED25519:
+					return "ALGORITHM_ED25519"
+				default:
+					return int32(x.ResponseSignatureAlgorithm)
+				}
+			}(),
 		})
 	case *ApplyRequest_Signed:
 		return jsonv2.Marshal(struct {
-			Signed                  any  `json:"signed"`
-			ForwardedCallerSnapshot any  `json:"forwardedCallerSnapshot,omitempty,omitzero"`
-			SkipResponse            bool `json:"skipResponse"`
+			Signed                     any  `json:"signed"`
+			ForwardedCallerSnapshot    any  `json:"forwardedCallerSnapshot,omitempty,omitzero"`
+			SkipResponse               bool `json:"skipResponse"`
+			ResponseSignatureAlgorithm any  `json:"responseSignatureAlgorithm"`
 		}{
 			Signed:                  oneofValueVariant.Signed,
 			ForwardedCallerSnapshot: x.ForwardedCallerSnapshot,
 			SkipResponse:            x.SkipResponse,
+			ResponseSignatureAlgorithm: func() any {
+				switch x.ResponseSignatureAlgorithm {
+				case signaturepb.Algorithm_ALGORITHM_ED25519:
+					return "ALGORITHM_ED25519"
+				default:
+					return int32(x.ResponseSignatureAlgorithm)
+				}
+			}(),
 		})
 	default:
 		return jsonv2.Marshal(struct {
-			ForwardedCallerSnapshot any  `json:"forwardedCallerSnapshot,omitempty,omitzero"`
-			SkipResponse            bool `json:"skipResponse"`
+			ForwardedCallerSnapshot    any  `json:"forwardedCallerSnapshot,omitempty,omitzero"`
+			SkipResponse               bool `json:"skipResponse"`
+			ResponseSignatureAlgorithm any  `json:"responseSignatureAlgorithm"`
 		}{
 			ForwardedCallerSnapshot: x.ForwardedCallerSnapshot,
 			SkipResponse:            x.SkipResponse,
+			ResponseSignatureAlgorithm: func() any {
+				switch x.ResponseSignatureAlgorithm {
+				case signaturepb.Algorithm_ALGORITHM_ED25519:
+					return "ALGORITHM_ED25519"
+				default:
+					return int32(x.ResponseSignatureAlgorithm)
+				}
+			}(),
 		})
 	}
 }
@@ -438,9 +461,18 @@ func (x *RegisterSigningKeyRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		KeyId     string `json:"keyId"`
 		PublicKey []byte `json:"publicKey"`
+		Algorithm any    `json:"algorithm"`
 	}{
 		KeyId:     x.KeyId,
 		PublicKey: x.PublicKey,
+		Algorithm: func() any {
+			switch x.Algorithm {
+			case signaturepb.Algorithm_ALGORITHM_ED25519:
+				return "ALGORITHM_ED25519"
+			default:
+				return int32(x.Algorithm)
+			}
+		}(),
 	})
 }
 
@@ -791,13 +823,18 @@ func (x *ServerInfo) MarshalJSON() ([]byte, error) {
 
 func (x *DiscoveryResponse) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
-		ResponseSigning any `json:"responseSigning,omitempty,omitzero"`
-		ServerInfo      any `json:"serverInfo,omitempty,omitzero"`
-		ClusterPolicy   any `json:"clusterPolicy,omitempty,omitzero"`
+		ServerInfo          any `json:"serverInfo,omitempty,omitzero"`
+		ClusterPolicy       any `json:"clusterPolicy,omitempty,omitzero"`
+		ResponseSigningKeys any `json:"responseSigningKeys"`
 	}{
-		ResponseSigning: x.ResponseSigning,
-		ServerInfo:      x.ServerInfo,
-		ClusterPolicy:   x.ClusterPolicy,
+		ServerInfo:    x.ServerInfo,
+		ClusterPolicy: x.ClusterPolicy,
+		ResponseSigningKeys: func() any {
+			if x.ResponseSigningKeys == nil {
+				return []any{}
+			}
+			return x.ResponseSigningKeys
+		}(),
 	})
 }
 
@@ -805,9 +842,18 @@ func (x *ResponseSigningInfo) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		PublicKey []byte `json:"publicKey"`
 		KeyId     string `json:"keyId"`
+		Algorithm any    `json:"algorithm"`
 	}{
 		PublicKey: x.PublicKey,
 		KeyId:     x.KeyId,
+		Algorithm: func() any {
+			switch x.Algorithm {
+			case signaturepb.Algorithm_ALGORITHM_ED25519:
+				return "ALGORITHM_ED25519"
+			default:
+				return int32(x.Algorithm)
+			}
+		}(),
 	})
 }
 
@@ -1461,6 +1507,8 @@ func (x *CheckStoreError) MarshalJSON() ([]byte, error) {
 				return "CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH"
 			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH:
 				return "CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH"
+			case CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH:
+				return "CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH"
 			default:
 				return int32(x.ErrorType)
 			}

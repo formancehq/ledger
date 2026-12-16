@@ -26,13 +26,14 @@ The operator's `mandatoryStopVersions` lists those boundaries; the
 [upgrade guide](docs/ops/upgrades.md#release-requirement-from-v300-rc1) gives
 each one's reason and procedure.
 
-If RC.7 uses the storage exception to discard RC.6 state, use an explicit,
-documented, tested cutover on fresh volumes. The existing stopped-upgrade
-flow retains volumes. If RC.7 preserves RC.6 state through migration, document
-and test that migration separately. Before release, document the selected
-procedure, affected volumes and backup formats, any data loss, and the
-rollback boundary. Never erase data implicitly on startup. Do not assume
-RC.6 and RC.7 voters can coexist.
+RC.6 to RC.7 is an exception to the data-preserving RC upgrade contract. Do
+not treat the existing stopped-upgrade flow as a storage reset: it retains
+volumes. RC.7 requires an explicit, documented, tested destructive cutover.
+Before release, define the affected volumes and backup formats, operator
+behavior, data-loss scope, and rollback boundary. Never erase data implicitly
+on startup. Deploy RC.7 with fresh WAL and data volumes. The operator refuses
+to reuse earlier RC volumes. Restore accepts only RC.7 version-2 checkpoint
+manifests. Never mix RC.7 voters with voters from earlier RCs.
 
 - Classify persisted, Raft, snapshot, backup, and audit changes against the RC
   baseline. RC.7 may explicitly drop RC.1–RC.6 storage compatibility under the
@@ -86,8 +87,7 @@ Critical persisted configuration such as node/cluster identity and storage schem
 2. Identify the code areas the task will touch.
 3. Read the matching documentation from `docs/technical/agent-context.md`.
 4. Read additional docs only when the task, code, or impact analysis shows they are relevant.
-5. Treat `docs/drafts/**` as non-authoritative unless the task explicitly asks to implement a draft/RFC.
-6. Treat `docs/sales/**` as product material, not an engineering specification.
+5. Treat `docs/sales/**` as product material, not an engineering specification.
 
 Do not preload the whole documentation tree. Prefer the smallest authoritative context that covers the change.
 
@@ -149,16 +149,29 @@ Before changing Protocol Buffers, tests, Numscript, or contributor workflow, rea
 
 ## Documentation maintenance
 
-Documentation is part of the change when behavior, architecture, interfaces, CLI, or APIs change.
+Update documentation in the same PR when the change adds or changes a contract:
+API, CLI, configuration, observable behavior, an operator procedure, migration,
+durability or restore guarantees, or a durable architectural invariant.
+Maintain each contract in its canonical source under `docs/technical/` or
+`docs/ops/`. README files and neighboring pages should link to that source
+instead of repeating it. Update a README only when its navigation or its own
+content becomes inaccurate.
 
-- New technical mechanism/subsystem/non-obvious invariant: update the matching `docs/technical/architecture/` subsystem documentation and its README.
-- API endpoint change: update `docs/technical/contributing/api-comparison.md`; update `openapi.yml` for HTTP changes; update `docs/technical/contributing/v2-to-v3-endpoint-map.json` when a route it names changes.
-- CLI behavior/flag/command change: update `docs/ops/cli.md`.
-- Interface/behavior change: update relevant code comments.
+No documentation edit is required for an internal refactor, test-only change,
+transparent optimization, or fix that restores already documented behavior,
+provided none of the contracts above changes. A new internal helper or mechanism
+alone does not require a new page. Check audit-contract maintenance separately:
+when a trigger in `docs/technical/contributing/ai-audit.md` fires, keep the
+manifest and companion synchronized in the same PR.
+
+Use the [documentation maintenance guide](docs/technical/contributing/documentation.md)
+to choose the owning source, correct existing copies, and repair drift already
+present on the target branch independently of unrelated code work.
+
+- Changed interface/behavior contract: update code comments that describe it.
+- Preserve the RC compatibility, migration and changelog obligations in the release-status section above.
 - Durability and recovery documentation must state the actual in-memory mutation order, durable-write order, and residual state after failure; do not describe the intended end state as if it were the execution sequence.
 - Documentation is written in English.
-
-Do not use `docs/drafts/**` as evidence of current behavior unless the task explicitly references that design.
 
 ## Shared validation caches
 
@@ -183,7 +196,9 @@ the exact command and worktree path. See
 A task is not complete when the code merely looks correct. Before handing work to another agent or a human reviewer:
 
 1. finish the requested implementation and documentation;
-2. run the canonical baseline validation with `bash scripts/agent-check`;
+2. run the canonical baseline validation. A passing `agent-check-pr` includes
+   this baseline for the same candidate. Use `bash scripts/agent-check` for
+   standalone feedback;
 3. run tests appropriate to the touched subsystem and risk level;
 4. inspect the final diff for unrelated or generated changes;
 5. perform a self-review against the task, loaded subsystem docs, and the invariants above;
@@ -195,7 +210,8 @@ race and subsystem gates are selected from the real diff. Run
 CI owns broad clean validation before merge.
 
 Before an ordinary agent push, use `scripts/agent-push` with the exact PR base
-SHA. It runs `agent-check-pr` in the pinned Nix environment, then refuses to
+SHA. Use the same dedicated worktree for implementation, validation, and
+publication. The push command runs `agent-check-pr` in the pinned Nix environment, then refuses to
 push if validation failed or normalization changed the worktree. Do not replace
 this gate with `gofmt`, package tests, or the faster `agent-check` baseline. If
 Nix is unavailable, stop before pushing. A conflict rebase that requires a

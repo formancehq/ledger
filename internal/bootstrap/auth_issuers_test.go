@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -21,7 +22,7 @@ func TestBuildAuthConfig_DiscoversEveryTrustedIssuer(t *testing.T) {
 		srv := httptest.NewServer(mux)
 		mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 			hits.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": srv.URL, "jwks_uri": srv.URL + "/jwks"})
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"issuer": srv.URL, "jwks_uri": srv.URL + "/jwks"}))
 		})
 		t.Cleanup(srv.Close)
 

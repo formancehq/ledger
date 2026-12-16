@@ -1,11 +1,36 @@
 set dotenv-load
 
-pre-commit: test-go-test-results fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: check-markdown-links doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
+
+# Check local Markdown links and heading anchors without network access.
+check-markdown-links:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    glob_character='^([^][?*]*)([][?*])(.*)$'
+    git ls-files -z --cached --others --exclude-standard --deduplicate -- \
+        ':(glob,icase)docs/**/*.md' ':(glob,icase)**/README.md' \
+        ':(glob,icase)**/AGENTS.md' ':(glob,icase)**/CLAUDE.md' |
+        while IFS= read -r -d '' path; do
+            # Git still lists tracked Markdown files deleted in the worktree.
+            [[ -f "$path" ]] || continue
+            # Lychee interprets input paths as globs. Escape metacharacters
+            # so each argument selects the exact file listed by Git.
+            literal=''
+            while [[ "$path" =~ $glob_character ]]; do
+                literal+="${BASH_REMATCH[1]}[${BASH_REMATCH[2]}]"
+                path=${BASH_REMATCH[3]}
+            done
+            printf './%s%s\0' "$literal" "$path"
+        done |
+        xargs -0 lychee --offline --include-fragments=anchor-only --root-dir "$PWD" --no-ignore --no-progress --
+
+doc-issue-keys-check:
+    bash scripts/check-repo-invariants --doc-issue-keys
 
 # Compare the service contract with the current PR or merge-queue target.
 check-protocol-version:
-    go run ./scripts/checkprotocolversion --base "$PROTOCOL_BASE_SHA" --base-ref "${PROTOCOL_BASE_REF:-}"
+    go -C scripts run ./checkprotocolversion --base "$PROTOCOL_BASE_SHA" --base-ref "${PROTOCOL_BASE_REF:-}"
 
 # Run the advisory OCR review from the checked-out, trusted base.
 review-proto base head:
@@ -19,10 +44,62 @@ generate-dashboards:
     #!/usr/bin/env bash
     set -euo pipefail
     cd misc/devenv/monitoring-dashboards
-    if [ ! -d jsonnet/vendor ]; then
-        echo "==> jb install (fetching grafonnet)"
-        (cd jsonnet && jb install)
-    fi
+    (
+        cd jsonnet
+        installed=vendor/.ledger-inputs
+        if ! cmp -s jsonnetfile.json "$installed/jsonnetfile.json" ||
+            ! cmp -s jsonnetfile.lock.json "$installed/jsonnetfile.lock.json"; then
+            hash_inputs() {
+                if command -v sha256sum >/dev/null 2>&1; then
+                    cat jsonnetfile.json jsonnetfile.lock.json | sha256sum | awk '{print $1}'
+                else
+                    cat jsonnetfile.json jsonnetfile.lock.json | shasum -a 256 | awk '{print $1}'
+                fi
+            }
+            cache_hit=false
+            cache_entry=""
+            deps_key_before=$(hash_inputs)
+            if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -d "${LEDGER_AI_CACHE_ROOT}" && ! -L "${LEDGER_AI_CACHE_ROOT}" ]]; then
+                cache_dir="${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor"
+                cache_entry="${cache_dir}/${deps_key_before}"
+                if [[ ! -L "$cache_dir" && -f "$cache_entry/.ledger-ready" && ! -L "$cache_entry" ]]; then
+                    echo "==> restoring grafonnet vendor from shared cache"
+                    rm -rf vendor
+                    cp -a "$cache_entry/vendor" vendor
+                    cache_hit=true
+                fi
+            fi
+            if [[ "$cache_hit" != true ]]; then
+                echo "==> jb install (fetching grafonnet)"
+                rm -rf vendor
+                jb install
+                mkdir -p "$installed"
+                cp jsonnetfile.json jsonnetfile.lock.json "$installed/"
+                deps_key_after=$(hash_inputs)
+                # Only publish to the shared cache when jb install did not rewrite
+                # jsonnetfile.lock.json; otherwise another checkout with the same
+                # stale lockfile would restore vendor without surfacing lockfile drift.
+                if [[ -n "$cache_entry" && "$deps_key_after" == "$deps_key_before" && ! -L "${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor" ]]; then
+                    mkdir -p "${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor"
+                    tmp_cache="${cache_entry}.tmp.$$.${RANDOM}"
+                    mkdir -p "$tmp_cache"
+                    cp -a vendor "$tmp_cache/vendor"
+                    touch "$tmp_cache/.ledger-ready"
+                    if mkdir "${cache_entry}.lock" 2>/dev/null; then
+                        if [[ ! -f "$cache_entry/.ledger-ready" ]]; then
+                            rm -rf "$cache_entry"
+                            mv "$tmp_cache" "$cache_entry"
+                        else
+                            rm -rf "$tmp_cache"
+                        fi
+                        rmdir "${cache_entry}.lock" 2>/dev/null || true
+                    else
+                        rm -rf "$tmp_cache"
+                    fi
+                fi
+            fi
+        fi
+    )
     echo "==> jsonnet -m config/dashboards jsonnet/main.jsonnet"
     rm -f config/dashboards/ledger-metrics*.json
     jsonnet -m config/dashboards -J jsonnet/vendor jsonnet/main.jsonnet
@@ -31,30 +108,74 @@ generate-dashboards:
 test-dashboards: generate-dashboards
     cd misc/devenv/monitoring-dashboards && go test ./...
 
-lint:
+lint-root:
     #!/usr/bin/env bash
     set -euo pipefail
+    if [[ "${LEDGER_SKIP_TESTIFY_CALLBACKS:-0}" != "1" ]]; then
+        bash scripts/check-repo-invariants --testify-callbacks
+    fi
     # golangci-lint otherwise takes a lock in $TMPDIR and fails after 5s when
     # another run holds it. Validation shares one TMPDIR across concurrent
     # worktrees, and the shared lint cache is safe for parallel runners.
-    # Limit root analysis workers to fit the 4-vCPU Dirty runner's memory.
     echo "==> golangci-lint (.)"
-    golangci-lint run --allow-parallel-runners --concurrency 1 --fix --build-tags it,local,enable_antithesis_sdk,{{all_tags}} --timeout 20m
+    golangci-lint run --allow-parallel-runners --fix --build-tags it,local,antithesis,enable_antithesis_sdk,{{all_tags}} --timeout 20m
+
+lint-scripts:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "==> golangci-lint (scripts)"
+    (cd scripts && golangci-lint run --allow-parallel-runners --fix --timeout 5m)
+
+lint-operator:
+    #!/usr/bin/env bash
+    set -euo pipefail
     echo "==> golangci-lint (operator)"
     (cd misc/operator && golangci-lint run --allow-parallel-runners --fix --timeout 5m)
+
+lint-workload:
+    #!/usr/bin/env bash
+    set -euo pipefail
     echo "==> golangci-lint (model workload)"
     (cd tests/antithesis/workload && golangci-lint run --allow-parallel-runners --fix --build-tags enable_antithesis_sdk --timeout 5m)
 
-# Go modules kept tidy by `just tidy` (and checked by the Dirty CI job).
-tidy_modules := ". misc/operator tests/antithesis/workload tests/perf"
-
-tidy:
+lint:
     #!/usr/bin/env bash
     set -euo pipefail
-    for dir in {{tidy_modules}}; do
-        echo "==> go mod tidy ($dir)"
-        go -C "$dir" mod tidy
+    if [[ "${LEDGER_SKIP_TESTIFY_CALLBACKS:-0}" != "1" ]]; then
+        bash scripts/check-repo-invariants --testify-callbacks
+    fi
+    # Each linter uses the runner's CPUs. Run modules in sequence so they do
+    # not compete for CPU and memory on the 4-vCPU Dirty runner.
+    status=0
+    for recipe in lint-root lint-scripts lint-operator lint-workload; do
+        LEDGER_SKIP_TESTIFY_CALLBACKS=1 just --no-dotenv --justfile "{{justfile()}}" --working-directory "$PWD" "$recipe" || status=1
     done
+    exit "$status"
+
+# Go modules kept tidy by `just tidy` (and checked by the Dirty CI job).
+tidy_modules := ". scripts misc/operator tests/antithesis/workload tests/perf"
+
+tidy-root:
+    @echo "==> go mod tidy (.)"
+    go -C . mod tidy
+
+tidy-scripts:
+    @echo "==> go mod tidy (scripts)"
+    go -C scripts mod tidy
+
+tidy-operator:
+    @echo "==> go mod tidy (misc/operator)"
+    go -C misc/operator mod tidy
+
+tidy-workload:
+    @echo "==> go mod tidy (tests/antithesis/workload)"
+    go -C tests/antithesis/workload mod tidy
+
+tidy-perf:
+    @echo "==> go mod tidy (tests/perf)"
+    go -C tests/perf mod tidy
+
+tidy: tidy-root tidy-scripts tidy-operator tidy-workload tidy-perf
 
 # Download every Go module CI needs, plus the pinned controller-gen, into
 # GOMODCACHE without modifying any file. CI runs this in Setup Env so every job
@@ -187,6 +308,18 @@ test-all: test test-e2e test-scenarios
 test-e2e:
     go test -race -tags e2e -p 1 ./tests/e2e/business/... ./tests/e2e/cluster/... -timeout 20m
 
+# Run the local light Cluster suite in separate Ginkgo processes
+test-e2e-cluster-local processes="2" seed="":
+    python3 "{{justfile_directory()}}/scripts/test-e2e-cluster-local.py" --processes {{quote(processes)}} --seed {{quote(seed)}}
+
+# Run the complete local light E2E gate used by agents
+test-e2e-local processes="2" seed="":
+    python3 "{{justfile_directory()}}/scripts/test-e2e-cluster-local.py" --business --processes {{quote(processes)}} --seed {{quote(seed)}}
+
+# Check local Cluster orchestration without starting Ledger
+test-e2e-cluster-runner:
+    python3 -B -m unittest discover -s scripts -p test_e2e_cluster_local.py
+
 # Run end-to-end tests with all optional features
 test-e2e-full:
     go test -race -tags "e2e,{{all_tags}}" -p 1 ./tests/e2e/business/... ./tests/e2e/cluster/... -timeout 20m
@@ -306,6 +439,11 @@ test-e2e-coverage packages="./tests/e2e/business/... ./tests/e2e/cluster/..." pr
     echo "==> E2E tests with coverage..."
     scripts/go-test-coverage {{coverage_dir}}/{{profile}} -race -tags "e2e,{{all_tags}}" -p 1 -coverpkg={{coverage_pkgs}} -timeout 30m {{packages}}
 
+# Same tags, race instrumentation, metadata and outcome recorder as serial CI.
+# Ordinary Go tests run once; only Ginkgo containers use parallel workers.
+test-e2e-cluster-coverage processes="4":
+    GO_TEST_GINKGO=TestCluster GO_TEST_GINKGO_PROCESSES={{quote(processes)}} just test-e2e-coverage ./tests/e2e/cluster e2e-cluster.out
+
 # Run scenario tests with coverage
 test-scenarios-coverage:
     #!/usr/bin/env bash
@@ -387,24 +525,29 @@ clean-benchmarks-data:
 generate:
     #!/usr/bin/env bash
     set -euo pipefail
-    echo "==> go generate (.)"
-    rm $(find ./internal -name '*_generated_test.go') 2>/dev/null || true
-    rm $(find ./internal -name '*_generated.go') 2>/dev/null || true
-    go generate ./...
+    echo "==> go generate (., parallel)"
+    LEDGER_REPO_ROOT="$PWD" go -C "{{justfile_directory()}}/scripts" run ./genmocks
 
 # Generate gRPC code from protobuf files
 generate-proto:
-    @echo "Generating gRPC code from proto files..."
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "Generating gRPC code from proto files..."
     rm -f internal/proto/rafttransportpb/*.pb.go internal/proto/commonpb/*.pb.go internal/proto/servicepb/*.pb.go internal/proto/raftcmdpb/*.pb.go internal/proto/snapshotpb/*.pb.go internal/proto/clusterpb/*.pb.go internal/proto/clusterbootstrappb/*.pb.go internal/proto/auditpb/*.pb.go internal/proto/signaturepb/*.pb.go internal/proto/eventspb/*.pb.go internal/proto/restorepb/*.pb.go internal/proto/proposalpb/*.pb.go || true
-    mkdir -p internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb internal/proto/proposalpb
-    @cd tools/protoc-gen-dethash && go build -o ../../build/protoc-gen-dethash .
-    @cd tools/protoc-gen-reader && go build -o ../../build/protoc-gen-reader .
-    @cd tools/protoc-gen-skippable && go build -o ../../build/protoc-gen-skippable .
-    @cd tools/protoc-gen-queryfilter-validity && go build -o ../../build/protoc-gen-queryfilter-validity .
-    @cd tools/protoc-gen-ledger-log-category && go build -o ../../build/protoc-gen-ledger-log-category .
-    @cd tools/protoc-gen-ledger-json && go build -o ../../build/protoc-gen-ledger-json .
-    @cd tools/protoc-gen-rpcauth && go build -o ../../build/protoc-gen-rpcauth .
-    @protoc --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
+    mkdir -p build internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb internal/proto/proposalpb
+    pids=()
+    for plugin in protoc-gen-dethash protoc-gen-reader protoc-gen-skippable protoc-gen-queryfilter-validity protoc-gen-ledger-log-category protoc-gen-ledger-json protoc-gen-rpcauth; do
+        (cd "tools/$plugin" && go build -o "../../build/$plugin" .) &
+        pids+=($!)
+    done
+    build_status=0
+    for pid in "${pids[@]}"; do
+        wait "$pid" || build_status=1
+    done
+    if (( build_status != 0 )); then
+        exit "$build_status"
+    fi
+    protoc --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
         --go-grpc_out=. \
         --go-grpc_opt=module=github.com/formancehq/ledger/v3 \
         --go-vtproto_out=. \
@@ -445,6 +588,7 @@ generate-proto:
         -I misc/proto \
         misc/proto/raft_transport.proto \
         misc/proto/common.proto \
+        misc/proto/account_incarnation.proto \
         misc/proto/cluster.proto \
         misc/proto/cluster_bootstrap.proto \
         misc/proto/bucket.proto \
@@ -455,7 +599,7 @@ generate-proto:
         misc/proto/events.proto \
         misc/proto/restore.proto \
         misc/proto/proposal.proto
-    @go run ./scripts/fix-vtproto-capability-length.go
+    go run ./scripts/fix-vtproto-capability-length.go
 
 test-rpcauth-generator:
     go -C tools/protoc-gen-rpcauth test ./...
@@ -466,7 +610,7 @@ test-reader-generator:
 # Initial-layout conventions for new protobuf types via the buf check plugin
 # in tools/buf-plugin-ledger; existing types retain their published numbers.
 lint-proto:
-    go run ./scripts/lintproto
+    go -C scripts run ./lintproto
 
 test-buf-plugin:
     go -C tools/buf-plugin-ledger test -race ./...
@@ -646,6 +790,14 @@ test-sdk-bigint:
 # Summarize test outcomes from attempt-specific GitHub Actions artifacts.
 go-test-flakes directory attempt:
     python3 scripts/go-test-results.py report "{{directory}}" "{{attempt}}"
+
+# Run the Antithesis oracle, numscriptgen, and harness unit tests.
+test-antithesis-unit:
+    python3 scripts/go-test-results.py capture antithesis-unit go test -race -tags antithesis ./tests/oracle/... ./tests/numscriptgen/... ./tests/antithesis
+
+# Run the repository scripts module tests with race detection.
+test-scripts:
+    python3 scripts/go-test-results.py capture scripts go -C scripts test -race ./... -timeout 10m
 
 # Run the instrumented workload tests with the CI test outcome recorder.
 test-antithesis-workload:

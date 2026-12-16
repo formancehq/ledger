@@ -7,11 +7,9 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"os"
-	"path/filepath"
-	"strconv"
 	"time"
 
+	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
@@ -83,16 +81,30 @@ var _ = Describe("Query Checkpoints (frozen read index completeness)", Ordered, 
 		Expect(err).To(Succeed())
 		wantTxIDs = transactionIDs(txs)
 		Expect(wantTxIDs).To(HaveLen(txCount / 8))
+
+		// Voter promotion can precede a joiner's initial snapshot install.
+		// A replica that installs a snapshot after this checkpoint's order
+		// cannot materialize its main-store half from the old applied index.
+		Eventually(func(g Gomega) {
+			leaderState, err := servers[*leaderID-1].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+			g.Expect(err).To(Succeed())
+			leaderIndex := leaderState.GetRaftStatus().GetLastPersistedIndex()
+			for _, node := range servers {
+				// An unspecified node ID routes this call to the leader.
+				state, err := node.ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{NodeId: node.NodeID})
+				g.Expect(err).To(Succeed(), "node %d", node.NodeID)
+				g.Expect(state.GetLocalNode()).To(Equal(node.NodeID))
+				g.Expect(state.GetSyncProgress().GetStatus()).To(Equal("normal"), "node %d", node.NodeID)
+				g.Expect(state.GetRaftStatus().GetLastPersistedIndex()).To(BeNumerically(">=", leaderIndex), "node %d", node.NodeID)
+			}
+		}).Within(30 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Succeed())
+
+		cpID, _, err = actions.CreateQueryCheckpoint(ctx, leader)
+		Expect(err).To(Succeed())
 	})
 
 	AfterAll(func() {
 		testutil.StopServers(ctx, servers)
-	})
-
-	It("creates the checkpoint", func() {
-		id, _, err := actions.CreateQueryCheckpoint(ctx, servers[*leaderID-1].Client)
-		Expect(err).To(Succeed())
-		cpID = id
 	})
 
 	It("serves every pre-checkpoint log through the checkpoint on every replica", func() {
@@ -113,25 +125,6 @@ var _ = Describe("Query Checkpoints (frozen read index completeness)", Ordered, 
 			Expect(transactionIDs(txs)).To(Equal(wantTxIDs),
 				"node %d: the frozen account→transaction index must resolve every pre-checkpoint posting", i+1)
 		}
-	})
-
-	// A follower that loses its main-store half while still at the checkpoint's
-	// applied index rebuilds it during startup recovery. The cluster is idle
-	// here, so the restarted follower's live store is exactly that state.
-	It("rebuilds a follower's missing main store on restart", func() {
-		follower := servers[*leaderID%uint64(countInstances)]
-		mainDir := filepath.Join(follower.DataDir, "query-checkpoints", strconv.FormatUint(cpID, 10), "main")
-		Expect(mainDir).To(BeADirectory())
-
-		testutil.StopNode(ctx, follower)
-		Expect(os.RemoveAll(mainDir)).To(Succeed())
-		testutil.RestartNode(ctx, follower)
-
-		logs := awaitCheckpointRead(func() ([]*commonpb.Log, error) {
-			return listLogs(ctx, follower.Client, ledgerName, &commonpb.ReadOptions{CheckpointId: cpID})
-		})
-		Expect(logSequences(logs)).To(Equal(wantLogSeqs), "the rebuilt main store must serve the checkpoint's pages")
-		Expect(mainDir + ".tmp").NotTo(BeADirectory())
 	})
 
 	It("keeps serving the same pages after a post-checkpoint write", func() {

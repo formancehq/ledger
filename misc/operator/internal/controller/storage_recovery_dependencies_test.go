@@ -210,7 +210,7 @@ func TestStorageRecoveryAuthKeysRolloutDeferredClearsAfterSuccessfulNormalWorklo
 	})
 	cm.OwnerReferences = nil // The shared fixture uses a different synthetic Cluster UID.
 	controlledByCluster(cm, ledger)
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(ledger, sts).WithObjects(ledger, sts, cred, operatorCredentials, cm).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(ledger, sts).WithObjects(ledger, sts, cred, operatorCredentials, cm, fixtureBackupKeySecret(ledger)).Build()
 	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(ledger), ledger))
 	deferred = *meta.FindStatusCondition(ledger.Status.Conditions, "AuthKeysRolloutDeferred")
 	workloadFailure := errors.New("normal StatefulSet update unavailable once")

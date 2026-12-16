@@ -192,3 +192,168 @@ func (c *MockStoragePutFileCall) DoAndReturn(f func(context.Context, string, io.
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
+
+// MockFileExistenceStorage is a mock of FileExistenceStorage interface.
+type MockFileExistenceStorage struct {
+	ctrl     *gomock.Controller
+	recorder *MockFileExistenceStorageMockRecorder
+	isgomock struct{}
+}
+
+// MockFileExistenceStorageMockRecorder is the mock recorder for MockFileExistenceStorage.
+type MockFileExistenceStorageMockRecorder struct {
+	mock *MockFileExistenceStorage
+}
+
+// NewMockFileExistenceStorage creates a new mock instance.
+func NewMockFileExistenceStorage(ctrl *gomock.Controller) *MockFileExistenceStorage {
+	mock := &MockFileExistenceStorage{ctrl: ctrl}
+	mock.recorder = &MockFileExistenceStorageMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockFileExistenceStorage) EXPECT() *MockFileExistenceStorageMockRecorder {
+	return m.recorder
+}
+
+// FileExists mocks base method.
+func (m *MockFileExistenceStorage) FileExists(ctx context.Context, key string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FileExists", ctx, key)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FileExists indicates an expected call of FileExists.
+func (mr *MockFileExistenceStorageMockRecorder) FileExists(ctx, key any) *MockFileExistenceStorageFileExistsCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FileExists", reflect.TypeOf((*MockFileExistenceStorage)(nil).FileExists), ctx, key)
+	return &MockFileExistenceStorageFileExistsCall{Call: call}
+}
+
+// MockFileExistenceStorageFileExistsCall wrap *gomock.Call
+type MockFileExistenceStorageFileExistsCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockFileExistenceStorageFileExistsCall) Return(arg0 bool, arg1 error) *MockFileExistenceStorageFileExistsCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockFileExistenceStorageFileExistsCall) Do(f func(context.Context, string) (bool, error)) *MockFileExistenceStorageFileExistsCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockFileExistenceStorageFileExistsCall) DoAndReturn(f func(context.Context, string) (bool, error)) *MockFileExistenceStorageFileExistsCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// MockConditionalManifestStorage is a mock of ConditionalManifestStorage interface.
+type MockConditionalManifestStorage struct {
+	ctrl     *gomock.Controller
+	recorder *MockConditionalManifestStorageMockRecorder
+	isgomock struct{}
+}
+
+// MockConditionalManifestStorageMockRecorder is the mock recorder for MockConditionalManifestStorage.
+type MockConditionalManifestStorageMockRecorder struct {
+	mock *MockConditionalManifestStorage
+}
+
+// NewMockConditionalManifestStorage creates a new mock instance.
+func NewMockConditionalManifestStorage(ctrl *gomock.Controller) *MockConditionalManifestStorage {
+	mock := &MockConditionalManifestStorage{ctrl: ctrl}
+	mock.recorder = &MockConditionalManifestStorageMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockConditionalManifestStorage) EXPECT() *MockConditionalManifestStorageMockRecorder {
+	return m.recorder
+}
+
+// GetVersionedFile mocks base method.
+func (m *MockConditionalManifestStorage) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetVersionedFile", ctx, key)
+	ret0, _ := ret[0].(io.ReadCloser)
+	ret1, _ := ret[1].(string)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetVersionedFile indicates an expected call of GetVersionedFile.
+func (mr *MockConditionalManifestStorageMockRecorder) GetVersionedFile(ctx, key any) *MockConditionalManifestStorageGetVersionedFileCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetVersionedFile", reflect.TypeOf((*MockConditionalManifestStorage)(nil).GetVersionedFile), ctx, key)
+	return &MockConditionalManifestStorageGetVersionedFileCall{Call: call}
+}
+
+// MockConditionalManifestStorageGetVersionedFileCall wrap *gomock.Call
+type MockConditionalManifestStorageGetVersionedFileCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockConditionalManifestStorageGetVersionedFileCall) Return(arg0 io.ReadCloser, arg1 string, arg2 error) *MockConditionalManifestStorageGetVersionedFileCall {
+	c.Call = c.Call.Return(arg0, arg1, arg2)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockConditionalManifestStorageGetVersionedFileCall) Do(f func(context.Context, string) (io.ReadCloser, string, error)) *MockConditionalManifestStorageGetVersionedFileCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockConditionalManifestStorageGetVersionedFileCall) DoAndReturn(f func(context.Context, string) (io.ReadCloser, string, error)) *MockConditionalManifestStorageGetVersionedFileCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// PutFileIfVersion mocks base method.
+func (m *MockConditionalManifestStorage) PutFileIfVersion(ctx context.Context, key string, data io.Reader, size int64, version string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutFileIfVersion", ctx, key, data, size, version)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// PutFileIfVersion indicates an expected call of PutFileIfVersion.
+func (mr *MockConditionalManifestStorageMockRecorder) PutFileIfVersion(ctx, key, data, size, version any) *MockConditionalManifestStoragePutFileIfVersionCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutFileIfVersion", reflect.TypeOf((*MockConditionalManifestStorage)(nil).PutFileIfVersion), ctx, key, data, size, version)
+	return &MockConditionalManifestStoragePutFileIfVersionCall{Call: call}
+}
+
+// MockConditionalManifestStoragePutFileIfVersionCall wrap *gomock.Call
+type MockConditionalManifestStoragePutFileIfVersionCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockConditionalManifestStoragePutFileIfVersionCall) Return(arg0 error) *MockConditionalManifestStoragePutFileIfVersionCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockConditionalManifestStoragePutFileIfVersionCall) Do(f func(context.Context, string, io.Reader, int64, string) error) *MockConditionalManifestStoragePutFileIfVersionCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockConditionalManifestStoragePutFileIfVersionCall) DoAndReturn(f func(context.Context, string, io.Reader, int64, string) error) *MockConditionalManifestStoragePutFileIfVersionCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}

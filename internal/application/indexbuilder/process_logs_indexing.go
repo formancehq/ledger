@@ -7,6 +7,7 @@ import (
 	"github.com/cockroachdb/pebble/v2"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -26,9 +27,16 @@ func (b *Builder) indexPayload(
 	case *commonpb.LedgerLogPayload_RevertedTransaction:
 		return b.indexRevertedTransaction(kb, cfg, ledgerName, p.RevertedTransaction, excludedVolumes)
 	case *commonpb.LedgerLogPayload_SavedMetadata:
+		if account := p.SavedMetadata.GetTarget().GetAccount().GetAddr(); excludedVolumes.isPurgedAccount(account) {
+			return nil
+		}
+
 		return b.indexSavedMetadata(kb, cfg, ledgerName, p.SavedMetadata)
 	case *commonpb.LedgerLogPayload_AccountMetadataUpdated:
 		for account, metadata := range p.AccountMetadataUpdated.GetAccountMetadata() {
+			if excludedVolumes.isPurgedAccount(account) {
+				continue
+			}
 			if err := b.indexSavedMetadata(kb, cfg, ledgerName, &commonpb.SavedMetadata{
 				Target:   &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: account}}},
 				Metadata: metadata.GetValues(),
@@ -39,6 +47,10 @@ func (b *Builder) indexPayload(
 
 		return nil
 	case *commonpb.LedgerLogPayload_DeletedMetadata:
+		if account := p.DeletedMetadata.GetTarget().GetAccount().GetAddr(); excludedVolumes.isPurgedAccount(account) {
+			return nil
+		}
+
 		return b.indexDeletedMetadata(kb, cfg, ledgerName, p.DeletedMetadata)
 	case *commonpb.LedgerLogPayload_SetMetadataFieldType:
 		// Defer the rewrite to a background task instead of scanning
@@ -149,29 +161,11 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 	// for CONTROL payloads without also changing their protobuf category
 	// annotation: an unreachable second implementation of the schema rewrite is
 	// what this replaced.
-	switch p := ledgerLog.GetData().GetPayload().(type) {
-	case *commonpb.LedgerLogPayload_CreatedTransaction:
-		return b.indexCreatedTransaction(b.kb, cfg, ledgerName, p.CreatedTransaction, excludedVolumes)
-	case *commonpb.LedgerLogPayload_RevertedTransaction:
-		return b.indexRevertedTransaction(b.kb, cfg, ledgerName, p.RevertedTransaction, excludedVolumes)
-	case *commonpb.LedgerLogPayload_SavedMetadata:
-		return b.indexSavedMetadata(b.kb, cfg, ledgerName, p.SavedMetadata)
-	case *commonpb.LedgerLogPayload_AccountMetadataUpdated:
-		for account, metadata := range p.AccountMetadataUpdated.GetAccountMetadata() {
-			if err := b.indexSavedMetadata(b.kb, cfg, ledgerName, &commonpb.SavedMetadata{
-				Target:   &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: account}}},
-				Metadata: metadata.GetValues(),
-			}); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	case *commonpb.LedgerLogPayload_DeletedMetadata:
-		return b.indexDeletedMetadata(b.kb, cfg, ledgerName, p.DeletedMetadata)
+	if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload(), excludedVolumes); err != nil {
+		return err
 	}
 
-	return nil
+	return b.indexPurgedAccounts(cfg, ledgerName, ledgerLog.GetPurgedAccounts())
 }
 
 // indexCreatedTransaction handles CreatedTransaction logs by indexing:
@@ -219,6 +213,9 @@ func (b *Builder) indexCreatedTransaction(
 	// committed state). The overlay also makes repeated account updates in the
 	// same batch replace one another correctly during a schema rewrite.
 	for account, metadataMap := range ct.GetAccountMetadata() {
+		if excludedVolumes.isPurgedAccount(account) {
+			continue
+		}
 		if metadataMap != nil {
 			for key, value := range metadataMap.GetValues() {
 				if !cfg.isMetadataIndexed(commonpb.TargetType_TARGET_TYPE_ACCOUNT, key) {
@@ -411,14 +408,14 @@ func (b *Builder) indexPostingAddressMappings(
 
 		if !sourceExcluded {
 			op := cellEventOp(evicted, source, asset, color)
-			if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision, op); err != nil {
+			if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision, op, b.accountAssetReverseEnabled(cfg, ledger)); err != nil {
 				return err
 			}
 		}
 
 		if !destinationExcluded {
 			op := cellEventOp(evicted, destination, asset, color)
-			if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision, op); err != nil {
+			if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision, op, b.accountAssetReverseEnabled(cfg, ledger)); err != nil {
 				return err
 			}
 		}
@@ -468,13 +465,19 @@ func cellEventOp(evicted map[domain.AccountAssetKey]struct{}, account, asset, co
 // writeAccountByAssetDedup appends each cell event once per sequence in this
 // batch. Earlier backfill sequences can arrive after later live folds, so
 // committed membership cannot be used to suppress an event.
-func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, color, assetBase string, precision uint8, op byte) error {
+func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, color, assetBase string, precision uint8, op byte, reverse bool) error {
 	key := readstore.AccountByAssetEventKey(kb, ledger, assetBase, precision, account, color, b.wb.EventSequence(), op)
 	sk := string(key)
 	if _, ok := b.seenAcctAsset[sk]; ok {
 		return nil
 	}
-	if err := b.wb.WriteAccountByAssetIndex(kb, ledger, account, color, assetBase, precision, op); err != nil {
+	var err error
+	if reverse {
+		err = b.wb.WriteAccountByAssetIndex(kb, ledger, account, color, assetBase, precision, op)
+	} else {
+		err = b.wb.WriteAccountByAssetForwardEvent(kb, ledger, account, color, assetBase, precision, op)
+	}
+	if err != nil {
 		return err
 	}
 	b.seenAcctAsset[sk] = struct{}{}
@@ -482,8 +485,99 @@ func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, 
 	return nil
 }
 
-// clearAccountAssetDedupAfterLedgerDelete lets a same-batch ledger recreate
-// emit fresh touch events after the range delete.
+// accountAssetReverseEnabled keeps reverse cells on one ordered stream while
+// an initial build is pending. A live purge must not remove an older backfill
+// batch's context before that task reaches the matching historical closure.
+func (b *Builder) accountAssetReverseEnabled(cfg *ledgerIndexConfig, ledger string) bool {
+	if cfg.initialBackfill {
+		return true
+	}
+	current, pending := b.versionFor(ledger, indexes.Canonical(indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)))
+
+	return current != 0 || pending == 0
+}
+
+// indexPurgedAccountMembership ends every held cell of a terminally purged
+// account at the current log sequence. The account-first mirror bounds the
+// lookup to this address and resolves prior live and uncommitted events at
+// the sequence before the purge. Historical transaction mappings are intact.
+func (b *Builder) indexPurgedAccountMembership(cfg *ledgerIndexConfig, ledger, account string) error {
+	if !cfg.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET) || !b.accountAssetReverseEnabled(cfg, ledger) {
+		return nil
+	}
+	seq := b.wb.EventSequence()
+	if seq == 0 {
+		return errors.New("invariant: purge membership without event sequence")
+	}
+	cells, err := b.wb.LiveAssetCells(b.readStore.DB(), ledger, account, seq-1)
+	if err != nil {
+		return err
+	}
+	for _, cell := range cells {
+		if err := b.writeAccountByAssetDedup(b.kb, ledger, account, cell.Color, cell.AssetBase, cell.Precision, readstore.IndexEventDel, true); err != nil {
+			return err
+		}
+	}
+
+	return b.wb.PruneAssetCells(b.readStore.DB(), ledger, account, seq)
+}
+
+// indexPurgedAccounts removes current account projections at a terminal
+// purge signal. Metadata DELs preserve earlier pinned membership; reverse-map
+// rows are builder bookkeeping and are removed immediately by their owning
+// stream. Initial backfill owns pending-only metadata until promotion.
+// Historical account-to-transaction mappings remain append-only.
+func (b *Builder) indexPurgedAccounts(cfg *ledgerIndexConfig, ledger string, accounts []string) error {
+	if cfg == nil || len(accounts) == 0 {
+		return nil
+	}
+	for _, account := range accounts {
+		if err := b.indexPurgedAccountMembership(cfg, ledger, account); err != nil {
+			return err
+		}
+		for _, index := range cfg.byCanonical {
+			meta, ok := index.GetId().GetKind().(*commonpb.IndexID_Metadata)
+			if !ok || meta.Metadata == nil || meta.Metadata.GetTarget() != commonpb.TargetType_TARGET_TYPE_ACCOUNT {
+				continue
+			}
+			key := meta.Metadata.GetKey()
+			current, pending := b.versionFor(ledger, indexes.Canonical(index.GetId()))
+			if !cfg.initialBackfill && current == 0 && pending != 0 {
+				// Ordered backfill still needs this reverse value to close an
+				// earlier lifetime. It will replay this purge before promotion.
+				continue
+			}
+			if err := b.dualDeleteMetadataEntry(b.kb, ledger, readstore.NamespaceAccount, key,
+				commonpb.TargetType_TARGET_TYPE_ACCOUNT, []byte(account),
+				func(version uint32) []byte {
+					return readstore.AccountReverseMapKeyV(b.kb, ledger, account, key, version)
+				}); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+// deleteAccountAssetIndexes clears both projections and their buffered
+// membership when an index or historical ledger generation is removed.
+func (b *Builder) deleteAccountAssetIndexes(ledger string) error {
+	if b.wb == nil || b.wb.Batch() == nil {
+		return errors.New("invariant: deleting account asset indexes without an active readstore batch")
+	}
+	for _, prefix := range []byte{readstore.PrefixAccountByAsset, readstore.PrefixAssetByAccount} {
+		if err := readstore.DeleteLedgerIndexPrefix(b.wb.Batch(), prefix, ledger); err != nil {
+			return err
+		}
+	}
+	b.wb.ClearAccountAssetMembership(ledger)
+
+	return nil
+}
+
+// clearAccountAssetDedupAfterLedgerDelete lets a same-batch recreate emit
+// fresh touch events after the range delete.
 func (b *Builder) clearAccountAssetDedupAfterLedgerDelete() {
 	b.seenAcctAsset = make(map[string]struct{})
 }

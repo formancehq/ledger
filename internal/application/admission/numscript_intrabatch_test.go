@@ -124,7 +124,44 @@ func resolveHashFor(t *testing.T, admission *Admission, overlay *bulkOverlay, or
 	require.NoError(t, err)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
 
-	return orders[idx].GetTechnical().GetInputsResolutionHash()
+	checkpoints := orders[idx].GetTechnical().GetInputCheckpoints()
+	if len(checkpoints) == 0 {
+		return nil
+	}
+
+	return checkpoints[len(checkpoints)-1]
+}
+
+func TestResolveScripts_MetadataRedirectSecondAdmission(t *testing.T) {
+	t.Parallel()
+	store := createTestStore(t)
+	admission, _ := createTestAdmission(t, store)
+	script := `vars { account $src = meta(@config, "payout_account") }
+send [USD/2 100] (source = $src destination = @merchant)`
+	writeAccountMetadata(t, admission, testLedgerName, "config", "payout_account", commonpb.NewStringValue("treasury"))
+	writeVolume(t, admission, testLedgerName, "treasury", "USD/2", 1000, 0)
+	writeVolume(t, admission, testLedgerName, "reserve", "USD/2", 1000, 0)
+
+	prepare := func(account string) *raftcmdpb.Order {
+		order := scriptOrder(testLedgerName, script)
+		orders := []*raftcmdpb.Order{order}
+		overlay := newBulkOverlay()
+		needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
+		require.NoError(t, err)
+		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
+		require.NotEmpty(t, order.GetTechnical().GetInputCheckpoints())
+		require.True(t, needs.Has(dal.SubAttrVolume, domain.NewVolumeKey(testLedgerName, account, "USD/2", "").Bytes()))
+		config := domain.AccountKey{LedgerName: testLedgerName, Account: "config"}.Bytes()
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, config), "read-only meta() must cover its account incarnation")
+		require.True(t, perOrder[0].Has(dal.SubAttrAccountIncarnation, config), "the metadata reader's order must cover its account incarnation")
+
+		return order
+	}
+
+	first := prepare("treasury")
+	writeAccountMetadata(t, admission, testLedgerName, "config", "payout_account", commonpb.NewStringValue("reserve"))
+	second := prepare("reserve")
+	require.NotEqual(t, first.GetTechnical().GetInputCheckpoints(), second.GetTechnical().GetInputCheckpoints())
 }
 
 // TestResolveScripts_IntraBatchBalanceDependency pins EN-1406 P1-1: within one
@@ -222,6 +259,24 @@ send [USD/2 5] (source = @world destination = $dst)
 	destKey := domain.NewVolumeKey(testLedgerName, "ib:resolved", "USD/2", "")
 	require.True(t, needs.Has(dal.SubAttrVolume, destKey.Bytes()),
 		"meta()-resolved destination from an earlier batch order must be discovered")
+}
+
+func TestResolveScripts_CoversMetadataTargetOutsidePostings(t *testing.T) {
+	t.Parallel()
+	order := scriptOrder(testLedgerName, `
+set_account_meta(@meta:only, "owner", "alice")
+send [USD/2 1] (source = @world destination = @posting:only)
+`)
+	store := createTestStore(t)
+	admission, _ := createTestAdmission(t, store)
+	orders := []*raftcmdpb.Order{order}
+	overlay := newBulkOverlay()
+	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
+	require.NoError(t, err)
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
+	key := domain.AccountKey{LedgerName: testLedgerName, Account: "meta:only"}.Bytes()
+	require.True(t, needs.Has(dal.SubAttrAccountIncarnation, key))
+	require.True(t, perOrder[0].Has(dal.SubAttrAccountIncarnation, key))
 }
 
 // TestResolveScripts_IntraBatchRevertBalanceDependency pins that a preceding

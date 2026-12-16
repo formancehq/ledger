@@ -1,6 +1,17 @@
 # Service gRPC protocol compatibility
 
-## Requirement and decision (EN-1851)
+RC.7 removes `ClusterService.IncrementalBackup`. Existing clients calling it
+receive `Unimplemented`. Use `Backup` for synchronous completion or
+`StartBackup` followed by `GetBackupStatus`. Status and history omit the
+backup-kind and segment-count fields from the unreleased history schema.
+The first released history entry places `duration_ms` in field 19 instead of
+21. Regenerate clients built against earlier RC.7 development revisions. Revision
+40 remains in use under the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+The backup RPCs return the existing busy-destination error for equivalent
+endpoints, and the FSM enforces the rule on every Start.
+
+## Requirement and decision
 
 [EN-1851](https://formance-team.atlassian.net/browse/EN-1851) requires detecting
 an incompatible `ledgerctl` before it executes a business operation. Before
@@ -26,12 +37,10 @@ RC.7 is frozen and the normal wire exception procedure applies again.
 changing existing field numbers or revision 40. Admission requires it and
 rejects targetless updates; clients must send the desired target on every
 update. The target replaces the stored target atomically with the filter and
-determines how public `id` is decoded. Historical targetless orders still
-replay with their stored target. Every explicit-target
-order changes the accepted audit bytes, even if the target value is unchanged;
-changing the value also changes replicated state. The operator requires the
-[stopped rc.3-to-rc.4 upgrade](../../../../ops/upgrades.md) so incompatible
-voters cannot apply these orders together.
+determines how public `id` is decoded. RC.7 records the previous and new
+target in the update log. The historical
+[stopped RC.3-to-RC.4 upgrade](../../../../ops/upgrades.md) addressed
+replicas that applied the older filter-only format.
 
 The additive `BucketService.AnalyzeNumscript` RPC (EN-3153) uses new messages
 and field numbers and leaves all published fields and RPC behavior intact.
@@ -46,6 +55,25 @@ through new messages and field numbers. Revision 40 remains unchanged. Older
 servers return `Unimplemented` (HTTP `404`) to a new client during a rolling
 upgrade; clients must wait for the server rollout before calling it. The read
 has no persisted, Raft, snapshot, backup, or audit format effect.
+
+The signature algorithm fields retain revision 40. Zero selects Ed25519;
+current servers reject nonzero algorithms before executing Apply or registering
+a key. No second algorithm is enabled. A client requiring another response
+algorithm must check the returned envelope
+and reject a mismatch. This release's schema-4 signing format requires a
+stopped boundary and a fresh store; it cannot replay earlier signed audit
+history. Future algorithm activation needs its own consensus and client-impact
+assessment before a nonzero key or signature is committed.
+
+RC.7 removes `DiscoveryResponse.response_signing` and renumbers
+`server_info`, `cluster_policy`, and `response_signing_keys` to fields 1, 2,
+and 3. The old field number and name are not reserved. An earlier client can
+misinterpret these fields or fail to decode Discovery; it must use the RC.7
+schema and read `response_signing_keys`. The service protocol revision remains
+40. The renumbering is listed as a wire exception behind the RC.7 stopped
+boundary. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
+The nested `cluster_policy` message no longer exposes
+`capability_activations`; clients that used it must stop reading that field.
 
 ## Wire contract and failure behavior
 
@@ -166,6 +194,12 @@ persisted-state compatibility while old and new servers coexist. An upgrade
 across a boundary listed by the operator requires a full stop, with no
 mixed-binary window and preserved data.
 The separate Raft transport and snapshot server retain their own contracts. See [server upgrades](../../../../ops/upgrades.md).
+
+The revision-specific sections below record historical changes. Descriptions
+of earlier revisions explain their behavior at that point; they are not the
+current request schema or instructions to downgrade. Use the current `.proto`
+files and the [revision maintenance rules](#maintaining-the-revision) for new
+client work.
 
 ## Apply execution provenance (revision 7)
 
@@ -380,9 +414,9 @@ must use the matching revision.
 Revision 26 removes `Request.set_cluster_policy` from the public
 `BucketService.Apply` envelope. At that revision, reconciliation moved to the
 server-internal `Admission.AdmitClusterPolicy` entry point and committed an
-audited `SetClusterPolicyOrder`. Those historical orders remain readable. RC.4
-uses an unaudited native `SetClusterPolicyProposal`; see the operational-policy
-section below.
+audited `SetClusterPolicyOrder`. RC.4 moves to an unaudited native
+`SetClusterPolicyProposal`. RC.7 starts on fresh storage and drops the former
+audited order and log variant.
 
 A revision-25 client can still encode field 28 in `Request.type`, but a
 revision-26 server no longer interprets that field as a valid Apply request.
@@ -466,6 +500,9 @@ For each break, describe what existing clients will observe, including whether
 they can still call the affected RPC or decode its response where applicable.
 The changelog is the client impact assessment for RC.7. A client migration
 plan is optional.
+
+RC.7 keeps revision 40 for its targeted RPC removals and lists each removal
+as a wire exception. Deploy RC.7 as a fresh cluster.
 
 Outside the RC.7 exception, the author of a service change must identify its
 effect on published clients.
@@ -635,7 +672,7 @@ checkpoint and export objects move from `<bucketID>/backups/{data,exports}/` to
 
 The protobuf contract is untouched: no field is added, removed, renumbered, or
 retyped. What changes is the interpretation of `bucket_id`. A byte-identical
-`Backup`, `IncrementalBackup`, or `StartDownloadBackup` request writes and reads
+`Backup` or `StartDownloadBackup` request writes and reads
 a different set of object locations against a revision 28 and a revision 29
 server. A revision 28 client that passed the gate against a revision 29 server
 would publish or look for a manifest the other never reads, so an incremental
@@ -854,12 +891,24 @@ new bindings omit the method. Operators use `CheckStore` after normal startup
 when they need business and audit integrity evidence. No restore path runs
 Checker before activation.
 
-The operator makes RC.6 a mandatory stopped upgrade from RC.5. Stop every
-older server before starting RC.6, and complete or abandon any in-progress
-restore on an older restore-mode server before using RC.6. A cluster outside
-operator control must enforce the same stop. The removal changes no persisted,
+The operator refuses an in-place RC.6-to-RC.7 upgrade. Start RC.7 with fresh
+WAL and data volumes; complete or abandon any in-progress restore on the older
+cluster before switching clients. A cluster outside operator control must use
+the same fresh-volume boundary. The removal changes no persisted,
 Raft, snapshot, backup, or audit format. See the
 [upgrade steps](../../../../ops/upgrades.md#restore-validation-rpc-removal).
+
+## Incremental backup RPC removal at revision 40
+
+RC.7 removes `ClusterService.IncrementalBackup` and its request and response
+messages under a [wire exception](#wire-exceptions). Older clients calling
+that method receive `Unimplemented`; regenerated clients expose only
+`ClusterService.Backup` for checkpoint backup. The hidden
+`ledgerctl store incremental-backup` alias is also removed. Clients must use
+`Backup` and read its checkpoint file counters. The operator refuses to reuse
+earlier RC volumes when deploying RC.7, so an older server cannot join that
+cluster. The removal changes no current checkpoint, audit or business data
+format; backup manifests from earlier RCs remain unsupported.
 
 ## Query-checkpoint schedule admission
 

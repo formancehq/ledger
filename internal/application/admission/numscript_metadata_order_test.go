@@ -61,6 +61,38 @@ func TestExecuteNumscriptReferenceIsPlanned(t *testing.T) {
 	require.True(t, needs.Has(dal.SubAttrReference, domain.TransactionReferenceKey{LedgerName: testLedgerName, Reference: "ref-1"}.Bytes()))
 }
 
+func TestExecuteNumscriptCoversCallerMetadataOutsideScript(t *testing.T) {
+	t.Parallel()
+	store := createTestStore(t)
+	admission, _ := createTestAdmission(t, store)
+	request := &servicepb.LedgerApplyRequest{
+		Ledger: testLedgerName,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{ExecuteNumscript: &servicepb.ExecuteNumscriptPayload{
+			Script: &commonpb.Script{Plain: `send [USD/2 1] (source = @world destination = @users:alice)`},
+			AccountMetadata: map[string]*commonpb.MetadataMap{
+				"users:bob": {Values: map[string]*commonpb.MetadataValue{"tier": commonpb.NewStringValue("gold")}},
+			},
+		}}},
+	}
+	overlay := newBulkOverlay()
+	apply, err := admission.convertApplyRequest(t.Context(), request, overlay)
+	require.NoError(t, err)
+	orders := []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger:  testLedgerName,
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: apply},
+	}}}}
+	needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), orders, overlay)
+	require.NoError(t, err)
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
+
+	account := domain.AccountKey{LedgerName: testLedgerName, Account: "users:bob"}
+	metadata := domain.MetadataKey{AccountKey: account, Key: "tier"}
+	require.True(t, needs.Has(dal.SubAttrMetadata, metadata.Bytes()))
+	require.True(t, perOrder[0].Has(dal.SubAttrMetadata, metadata.Bytes()))
+	require.True(t, needs.Has(dal.SubAttrAccountIncarnation, account.Bytes()), "proposal must cover the caller metadata account incarnation")
+	require.True(t, perOrder[0].Has(dal.SubAttrAccountIncarnation, account.Bytes()), "order must cover the caller metadata account incarnation")
+}
+
 func TestNumscriptCompetingMetadataErrorsReachProposalPreparation(t *testing.T) {
 	t.Parallel()
 	store := createTestStore(t)

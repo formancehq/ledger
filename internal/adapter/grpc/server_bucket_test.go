@@ -9,9 +9,32 @@ import (
 	"google.golang.org/grpc/status"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
+
+func TestApplyRejectsUnsupportedResponseAlgorithmBeforeExecution(t *testing.T) {
+	t.Parallel()
+	impl := &BucketServiceServerImpl{}
+	_, err := impl.apply(t.Context(), &servicepb.ApplyRequest{
+		ResponseSignatureAlgorithm: signaturepb.Algorithm(1),
+	}, new(int))
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+}
+
+func TestDiscoveryKeepsLegacyEd25519KeyAndListsAlgorithms(t *testing.T) {
+	t.Parallel()
+	signer := signing.NewResponseSigner(make([]byte, 32))
+	impl := &BucketServiceServerImpl{responseSigners: map[signaturepb.Algorithm]signing.ResponseSigningKey{
+		signaturepb.Algorithm_ALGORITHM_ED25519: signer,
+	}}
+	response, err := impl.Discovery(t.Context(), &servicepb.DiscoveryRequest{})
+	require.NoError(t, err)
+	require.Len(t, response.GetResponseSigningKeys(), 1)
+	require.Equal(t, signer.KeyID(), response.GetResponseSigningKeys()[0].GetKeyId())
+}
 
 // TestAdoptForwardedSnapshotIfTrusted_TrustsClusterInternal verifies that
 // when the request authenticated via the cluster-secret (peer-to-peer trust

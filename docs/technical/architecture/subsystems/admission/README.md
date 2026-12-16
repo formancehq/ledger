@@ -7,7 +7,7 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 | Document | Description |
 |----------|-------------|
 | [pipeline.md](pipeline.md) | End-to-end pipeline from gRPC request to Raft proposal: gate, signature, order conversion, numscript, preload, proposal guard, predicted-index trick. |
-| [signing.md](signing.md) | Ed25519 request and response signing — keys, strict creation capability, lifecycle, HTTP transaction envelope binding, cross-language byte preservation, audit-chain propagation, replay nuance. |
+| [signing.md](signing.md) | Request and response signing, the Ed25519 compatibility baseline, algorithm selection, strict creation capability, key lifecycle, HTTP transaction envelope binding, audit proofs and replay nuance. |
 | [validation.md](validation.md) | Structural validation (including explicit posting amounts, HTTP mirror URLs before creation, and connector URL formats before proposal) vs behavioural validation (FSM, audit-bound). Reserved ledger names and shared sentinels. |
 | [idempotency.md](idempotency.md) | Idempotency key mechanism, hash-based conflict detection, TTL eviction, and FSM replay and audited refusals after metadata policy tightening. |
 | [metadata-limits.md](metadata-limits.md) | Metadata size contract — the ceilings, how they are measured, where they are enforced (admission and FSM), and the replicated configuration. |
@@ -15,11 +15,11 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 
 ## Related
 
-- [Read path](../read-path/) — the read counterpart that bypasses Raft via ReadIndex.
+- [Read path](../read-path/) — the read counterpart that uses a Raft ReadIndex barrier for consistent live reads.
 - [FSM](../fsm/) — the apply-side that admission proposes into.
 - [Checker & audit](../checker/) — the audit chain admission's commands are bound by.
 
-## Decision record — no transaction receipts (EN-1952)
+## Decision record — no transaction receipts
 
 An earlier design issued an HS256 JWT **receipt** for every created
 transaction (signed in the gRPC adapter with a cluster-local symmetric key,
