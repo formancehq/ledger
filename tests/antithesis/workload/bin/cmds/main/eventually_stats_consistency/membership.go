@@ -30,7 +30,7 @@ func activeReplicas(ctx context.Context, source *internal.PerNodeConn, candidate
 	}
 	byAddress := make(map[string]*internal.PerNodeConn, len(candidates))
 	for _, conn := range candidates {
-		byAddress[conn.Addr] = conn
+		byAddress[conn.PeerAddr] = conn
 	}
 	seenIDs := make(map[uint64]bool)
 	seenAddresses := make(map[string]bool)

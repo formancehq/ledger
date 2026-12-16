@@ -386,7 +386,7 @@ type NodeInfo struct {
 	Suffrage       string                 `protobuf:"bytes,2,opt,name=suffrage,proto3" json:"suffrage,omitempty"`                                   // Voter or Learner
 	Progress       *ProgressInfo          `protobuf:"bytes,3,opt,name=progress,proto3" json:"progress,omitempty"`                                   // Progress information (only available when querying leader)
 	RaftAddress    string                 `protobuf:"bytes,4,opt,name=raft_address,json=raftAddress,proto3" json:"raft_address,omitempty"`          // Raft transport address
-	ServiceAddress string                 `protobuf:"bytes,5,opt,name=service_address,json=serviceAddress,proto3" json:"service_address,omitempty"` // Service API address
+	ServiceAddress string                 `protobuf:"bytes,5,opt,name=service_address,json=serviceAddress,proto3" json:"service_address,omitempty"` // Peer service API address used for node-to-node forwarding
 	SyncProgress   *SyncProgress          `protobuf:"bytes,6,opt,name=sync_progress,json=syncProgress,proto3" json:"sync_progress,omitempty"`       // Checkpoint sync progress (populated by leader querying each node)
 	IndexProgress  *IndexProgress         `protobuf:"bytes,7,opt,name=index_progress,json=indexProgress,proto3" json:"index_progress,omitempty"`    // Index builder progress (populated by leader querying each node)
 	Version        string                 `protobuf:"bytes,8,opt,name=version,proto3" json:"version,omitempty"`                                     // Build version reported by this node (for skew detection)

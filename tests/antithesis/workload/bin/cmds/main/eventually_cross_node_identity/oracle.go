@@ -88,7 +88,7 @@ func runAttempt(ctx context.Context, candidates internal.PerNodeConns, config or
 	report.Members = members
 	connections := make(map[string]*internal.PerNodeConn, len(candidates))
 	for _, candidate := range candidates {
-		connections[candidate.Addr] = candidate
+		connections[candidate.PeerAddr] = candidate
 	}
 	for _, member := range members {
 		if connections[member.Address] == nil {

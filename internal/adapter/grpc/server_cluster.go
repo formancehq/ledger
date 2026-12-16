@@ -47,7 +47,7 @@ type ClusterServiceServerImpl struct {
 	membership       *membership.Service
 	logger           logging.Logger
 	localRaftAddr    string // This node's own Raft advertise address
-	localServiceAddr string // This node's own gRPC service address
+	localServiceAddr string // This node's own peer gRPC service address, matching remote rows
 	clusterID        string
 	info             version.Info
 	backupOrchestra  *backupapp.Orchestrator

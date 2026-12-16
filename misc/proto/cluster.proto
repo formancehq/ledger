@@ -181,7 +181,7 @@ message NodeInfo {
   string suffrage = 2;  // Voter or Learner
   ProgressInfo progress = 3;  // Progress information (only available when querying leader)
   string raft_address = 4;  // Raft transport address
-  string service_address = 5;  // Service API address
+  string service_address = 5;  // Peer service API address used for node-to-node forwarding
   SyncProgress sync_progress = 6;  // Checkpoint sync progress (populated by leader querying each node)
   IndexProgress index_progress = 7;  // Index builder progress (populated by leader querying each node)
   string version = 8;  // Build version reported by this node (for skew detection)
