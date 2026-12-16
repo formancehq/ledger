@@ -224,10 +224,18 @@ Pebble exposes detailed metrics accessible via the API through OpenTelemetry:
 
 ## Configuration
 
-Pebble can be configured using command-line flags:
+Pebble can be configured using command-line flags. These examples start a new
+single-node cluster; use fresh data and WAL directories and use `--bootstrap`
+only on its first start. See [deployment](../../../../ops/deployment.md#starting-a-single-node-bootstrap)
+for the startup procedure.
 
 ```bash
-ledgerctl server \
+ledger-server run \
+  --node-id=1 \
+  --cluster-id=local-dev \
+  --data-dir=./data/node-1 \
+  --wal-dir=./wal/node-1 \
+  --bootstrap \
   --pebble-memtable-size=256Mi \
   --pebble-memtable-stop-writes-threshold=6 \
   --pebble-l0-compaction-threshold=4 \
@@ -246,7 +254,12 @@ The main Pebble store always keeps its WAL enabled so membership writes can be m
 Or via environment variables:
 
 ```bash
-PEBBLE_MEMTABLE_SIZE=268435456 ledgerctl server
+PEBBLE_MEMTABLE_SIZE=268435456 ledger-server run \
+  --node-id=1 \
+  --cluster-id=local-dev \
+  --data-dir=./data/node-1 \
+  --wal-dir=./wal/node-1 \
+  --bootstrap
 ```
 
 ---
