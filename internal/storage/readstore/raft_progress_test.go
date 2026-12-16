@@ -84,20 +84,17 @@ func TestWaitForRaftProgressReturnsTerminalProjectionFailure(t *testing.T) {
 	require.False(t, s.ReadProjectionHealthy())
 }
 
-func TestAuditRaftProgressWaitsThroughRebuildAndRejectsDisabled(t *testing.T) {
+func TestAuditRaftProgressWaitsThroughRebuildAndReportsFailure(t *testing.T) {
 	t.Parallel()
 
 	// The pending waits time out on the bubble's fake clock, once the waiter
 	// is parked, instead of costing real deadlines.
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestStore(t)
-		disabled, rebuilding := s.AuditProjectionState()
-		require.False(t, disabled)
-		require.False(t, rebuilding)
+		require.False(t, s.AuditProjectionState())
 
-		s.SetAuditProjectionState(false, true)
-		disabled, rebuilding, generation := s.AuditProjectionStateWithGeneration()
-		require.False(t, disabled)
+		s.SetAuditProjectionState(true)
+		rebuilding, generation := s.AuditProjectionStateWithGeneration()
 		require.True(t, rebuilding)
 		require.Equal(t, uint64(1), generation)
 
@@ -117,28 +114,20 @@ func TestAuditRaftProgressWaitsThroughRebuildAndRejectsDisabled(t *testing.T) {
 			"a stale certificate must not become ready while rebuilding")
 
 		// Repeating the same state does not create a fictitious lifecycle change.
-		s.SetAuditProjectionState(false, true)
-		_, _, sameGeneration := s.AuditProjectionStateWithGeneration()
+		s.SetAuditProjectionState(true)
+		_, sameGeneration := s.AuditProjectionStateWithGeneration()
 		require.Equal(t, generation, sameGeneration)
 
-		s.SetAuditProjectionState(false, false)
+		s.SetAuditProjectionState(false)
 		require.NoError(t, s.WaitForAuditRaftProgress(t.Context(), 1),
 			"the waiter may consume the certificate only after the projection becomes ready")
 
 		s.SetAuditProjectionFailed()
-		disabled, rebuilding, generation = s.AuditProjectionStateWithGeneration()
-		require.False(t, disabled)
+		rebuilding, generation = s.AuditProjectionStateWithGeneration()
 		require.True(t, rebuilding, "admission treats a failed projection as transiently unavailable")
 		require.Equal(t, uint64(3), generation)
 		require.ErrorIs(t, s.WaitForAuditRaftProgress(context.Background(), 1), ErrAuditProjectionFailed,
 			"an in-flight checkpoint must release the normal indexer on a steady-state failure")
-
-		s.SetAuditProjectionState(true, false)
-		disabled, rebuilding, generation = s.AuditProjectionStateWithGeneration()
-		require.True(t, disabled)
-		require.False(t, rebuilding)
-		require.Equal(t, uint64(4), generation)
-		require.ErrorIs(t, s.WaitForAuditRaftProgress(context.Background(), 1), ErrAuditProjectionUnavailable)
 	})
 }
 

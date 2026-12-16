@@ -42,11 +42,12 @@ type Builder struct {
 	notifications *signal.Notifications
 	w             worker.Worker
 
-	lastIndexedSeq          atomic.Uint64
-	pebbleLastSeq           atomic.Uint64
-	logsIndexed             atomic.Uint64
-	metricsRegistration     metric.Registration // tailworker gauge triplet
-	logsIndexedRegistration metric.Registration // builder-specific logs_indexed counter
+	lastIndexedSeq           atomic.Uint64
+	pebbleLastSeq            atomic.Uint64
+	logsIndexed              atomic.Uint64
+	metricsRegistration      metric.Registration // tailworker gauge triplet
+	logsIndexedRegistration  metric.Registration
+	auditMetricsRegistration metric.Registration
 
 	// Per-ledger index configuration cache.
 	indexConfig map[string]*ledgerIndexConfig
@@ -81,6 +82,8 @@ type Builder struct {
 	// Batch size for normal index processing and backfill.
 	batchSize int
 
+	auditBatchSize int
+
 	// Max time budget per tick for backfill processing (default 50ms).
 	backfillBudget time.Duration
 
@@ -94,23 +97,23 @@ type Builder struct {
 	// Round-robin index for fair scheduling across backfill tasks.
 	nextBackfillIdx int
 
-	// AppliedProposal sync for transient-account filtering.
-	lastAppliedProposalSeq uint64
+	// lastAuditSequence is the resume position for the business fold.
+	lastAuditSequence atomic.Uint64
+	primaryAuditHead  atomic.Uint64
+	// pendingCheckpointLog protects the exact folded watermark until the
+	// corresponding filesystem actions have finished.
+	pendingCheckpointLog uint64
 
 	// projectionTarget is the fixed main-store snapshot horizon currently being
 	// folded. It survives deadline-driven yields so a busy store cannot turn a
 	// multi-batch fold into a chase of the moving head. The target is local
-	// worker state only: after a restart the durable native cursor is resumed and
-	// a new fixed target is captured before any Raft certificate is published.
+	// worker state only: after a restart the durable audit cursor is resumed
+	// and a new fixed target is captured before publishing progress.
 	projectionTargetActive       bool
 	projectionTargetSequence     uint64
+	projectionTargetAudit        uint64
 	projectionTargetAppliedIndex uint64
-
-	// pendingCheckpointMaterialization retains a checkpoint action after its
-	// projection batch and cursor have committed but the filesystem snapshot
-	// failed transiently. The next processLogs call retries it before reading
-	// later logs, without replaying the already-committed batch.
-	pendingCheckpointMaterialization pendingCheckpointMaterialization
+	registeredAuditTargets       [readstore.AuditFieldIdempotencyKey + 1]registeredAuditTarget
 
 	// Reusable scratch objects to reduce allocations in the hot loop.
 	kb       *dal.KeyBuilder
@@ -142,11 +145,6 @@ type Builder struct {
 	// nil in the common data-only fold and outside processLogs.
 	foldRollbacks []func()
 	foldBatchOpen bool
-}
-
-type pendingCheckpointMaterialization struct {
-	id      uint64
-	horizon uint64
 }
 
 // versionFor returns (current, pending) for an indexed (ledger, canonicalID).
@@ -709,6 +707,7 @@ func NewBuilder(
 		attrs:          attrs,
 		logger:         logger.WithFields(map[string]any{"cmp": "index-builder"}),
 		meter:          meter,
+		auditBatchSize: DefaultAuditBatchSize,
 		batchSize:      batchSize,
 		backfillBudget: 50 * time.Millisecond,
 		indexConfig:    make(map[string]*ledgerIndexConfig),
@@ -793,6 +792,9 @@ func (b *Builder) Stop() {
 	if b.metricsRegistration != nil {
 		_ = b.metricsRegistration.Unregister()
 	}
+	if b.auditMetricsRegistration != nil {
+		_ = b.auditMetricsRegistration.Unregister()
+	}
 	if b.logsIndexedRegistration != nil {
 		_ = b.logsIndexedRegistration.Unregister()
 	}
@@ -817,6 +819,11 @@ func (b *Builder) registerMetrics() error {
 		return err
 	}
 	b.metricsRegistration = triplet
+	auditMetrics, err := tailworker.RegisterTailGauges(b.meter, "audit.indexer", "audit", &b.lastAuditSequence, &b.primaryAuditHead)
+	if err != nil {
+		return err
+	}
+	b.auditMetricsRegistration = auditMetrics
 
 	// The value only grows within a process, so it is an observable
 	// counter: rate() then works and a restart reads as a counter reset.
@@ -888,6 +895,7 @@ func (b *Builder) loop(ctx context.Context) {
 		return
 	}
 
+	b.readStore.SetAuditProjectionState(false)
 	b.lastIndexedSeq.Store(cursor)
 	b.pebbleLastSeq.Store(pebbleLast)
 
@@ -926,14 +934,13 @@ func (b *Builder) loop(ctx context.Context) {
 		default:
 		}
 
-		before := cursor
 		deadline := time.Now().Add(catchUpBudget)
 
 		if cursor, err = b.processLogs(ctx, cursor, deadline); err != nil {
 			break
 		}
 
-		if cursor == before {
+		if !b.projectionTargetActive {
 			break
 		}
 	}
@@ -968,7 +975,7 @@ func (b *Builder) loop(ctx context.Context) {
 	// A checkpoint retry must freeze the readstore exactly at its committed log
 	// boundary. Backfills and GC also mutate the readstore, so hold them until
 	// materialization succeeds (or is abandoned because audit is unavailable).
-	if b.pendingCheckpointMaterialization.id == 0 {
+	if b.pendingCheckpointLog == 0 {
 		b.processBackgroundTasks(ctx, stop, cursor)
 	}
 
@@ -985,7 +992,9 @@ func (b *Builder) loop(ctx context.Context) {
 		case <-ticker.C:
 		}
 
-		b.flushPromotions()
+		if b.pendingCheckpointLog == 0 {
+			b.flushPromotions()
+		}
 
 		// The Raft applied index can advance without the native log sequence
 		// moving (no-op, technical-only, or rejected proposal). processLogs must
@@ -998,7 +1007,7 @@ func (b *Builder) loop(ctx context.Context) {
 			logDeadline = time.Now().Add(b.backfillBudget)
 		}
 
-		prevCursor := cursor
+		prevAuditSequence := b.lastAuditSequence.Load()
 		if cursor, err = b.processLogs(ctx, cursor, logDeadline); err != nil {
 			if errors.Is(err, errHistoryReplayInvariant) {
 				b.failHistoryReplay(err)
@@ -1008,8 +1017,8 @@ func (b *Builder) loop(ctx context.Context) {
 			b.logger.Errorf("Error processing logs: %v", err)
 		}
 
-		logsProcessed := cursor > prevCursor
-		if replayValidationPending && err == nil && !logsProcessed {
+		foldAdvanced := b.lastAuditSequence.Load() > prevAuditSequence
+		if replayValidationPending && err == nil && !b.projectionTargetActive {
 			if validationErr := b.validateHistoryReplayState(); validationErr != nil {
 				b.failHistoryReplay(validationErr)
 
@@ -1020,13 +1029,13 @@ func (b *Builder) loop(ctx context.Context) {
 
 		// When processLogs had nothing to do (cluster idle), give backfills
 		// a much larger budget — the full tick interval instead of just 50ms.
-		if !logsProcessed {
+		if !foldAdvanced {
 			b.backfillBudget = 90 * time.Millisecond
 		} else {
 			b.backfillBudget = 50 * time.Millisecond
 		}
 
-		if b.pendingCheckpointMaterialization.id == 0 {
+		if b.pendingCheckpointLog == 0 {
 			b.processBackgroundTasks(ctx, stop, cursor)
 			b.runEventGC(cursor)
 		}
@@ -1042,6 +1051,7 @@ func (b *Builder) loop(ctx context.Context) {
 func (b *Builder) failHistoryReplay(err error) {
 	b.logger.Errorf("Indexbuilder history replay invariant failed: %v", err)
 	b.readStore.SetReadProjectionFailed()
+	b.readStore.SetAuditProjectionFailed()
 }
 
 // bootInit restores the indexed cursor, ledger history and active index versions
@@ -1053,8 +1063,7 @@ func (b *Builder) failHistoryReplay(err error) {
 // after a crash is one of them: the loop waits for WAL replay or follower sync
 // to restore the missing logs. History-replay invariants are terminal: loop
 // calls failHistoryReplay to mark the read projection failed and stops the
-// builder. ReadAppliedProposalProgress and query.ReadLastSequence remain
-// best-effort.
+// builder. The main store's last log sequence remains best-effort for metrics.
 func (b *Builder) bootInit(ctx context.Context) (cursor uint64, pebbleLast uint64, err error) {
 	snapshot := b.readStore.NewSnapshot()
 	closeSnapshot := func(operationErr error) error {
@@ -1079,18 +1088,22 @@ func (b *Builder) bootInit(ctx context.Context) (cursor uint64, pebbleLast uint6
 	if err := b.initIndexConfigAfterHistory(ctx, snapshot, cursor); err != nil {
 		return 0, 0, closeSnapshot(fmt.Errorf("initializing index config: %w", err))
 	}
+	auditSequence, err := b.readStore.ReadBusinessAuditProgressFrom(snapshot)
+	if err != nil {
+		return 0, 0, closeSnapshot(fmt.Errorf("reading business audit cursor: %w", err))
+	}
+	pending, err := b.readStore.ReadPendingCheckpointLogFrom(snapshot)
+	if err != nil {
+		return 0, 0, closeSnapshot(fmt.Errorf("reading pending checkpoint log: %w", err))
+	}
+	if pending > cursor {
+		return 0, 0, closeSnapshot(historyReplayInvariantf("pending checkpoint log %d is beyond folded watermark %d", pending, cursor))
+	}
 	if err := closeSnapshot(nil); err != nil {
 		return 0, 0, err
 	}
-
-	// Recover AppliedProposal sync progress (best-effort: a corrupt cursor
-	// surfaces loudly and falls back to a full re-sync from 0, since the
-	// projection is rebuildable, rather than aborting the whole builder).
-	if seq, err := b.readStore.ReadAppliedProposalProgress(); err != nil {
-		b.logger.Errorf("read applied-proposal cursor (re-syncing from 0): %v", err)
-	} else {
-		b.lastAppliedProposalSeq = seq
-	}
+	b.lastAuditSequence.Store(auditSequence)
+	b.pendingCheckpointLog = pending
 
 	// Seed pebble last sequence. The handle is closed immediately after use
 	// to release the RLock — keeping it open would deadlock with

@@ -285,10 +285,10 @@ const (
 
 // History sub-prefixes (zone 0x04).
 const (
-	SubHistoryLog             byte = 0x01
-	SubHistoryAudit           byte = 0x02
+	SubHistoryLog             byte = 0x01 // [ZoneHistory][SubHistoryLog][log_seq BE 8] → audit reference
+	SubHistoryAudit           byte = 0x02 // [ZoneHistory][SubHistoryAudit][audit_seq BE 8] → AuditRecord
 	SubHistoryAuditItem       byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
-	SubHistoryAppliedProposal byte = 0x04 // [ZoneHistory][SubHistoryAppliedProposal][applied_proposal_seq BE 8] → AppliedProposal
+	SubHistoryAppliedProposal byte = 0x04 // [ZoneHistory][SubHistoryAppliedProposal][applied_proposal_seq BE 8] → audit reference
 )
 
 // Idempotency sub-prefixes (zone 0x05).
@@ -1788,9 +1788,17 @@ func WithResetFunc(fn func(proto.Message)) ProtoCursorOption {
 	return func(c *protoCursorConfig) { c.resetFunc = fn }
 }
 
+type protoValueIterator interface {
+	First() bool
+	Next() bool
+	Error() error
+	ValueAndErr() ([]byte, error)
+	Close() error
+}
+
 // ProtoCursor implements Cursor[T] for Pebble where T is a proto.Message pointer.
 type ProtoCursor[T proto.Message] struct {
-	iter      *pebble.Iterator
+	iter      protoValueIterator
 	started   bool
 	elemTyp   reflect.Type
 	reuse     bool
@@ -1799,7 +1807,7 @@ type ProtoCursor[T proto.Message] struct {
 	item      T // reused when reuse=true
 }
 
-func NewProtoCursor[T proto.Message](iter *pebble.Iterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
+func NewProtoCursor[T proto.Message](iter protoValueIterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
 	var cfg protoCursorConfig
 	for _, o := range opts {
 		o(&cfg)

@@ -390,9 +390,21 @@ func (e *testEngine) appendAuditEntry(batch *dal.WriteSession, proposal *raftcmd
 		},
 	}
 
+	record := &auditpb.AuditRecord{Entry: entry}
+	if minLogSeq != 0 {
+		effects := &auditpb.AuditEffects{}
+		for _, result := range results {
+			if log := result.GetCreatedLog(); log != nil {
+				effects.Logs = append(effects.Logs, log)
+			}
+		}
+		record.Effects = effects
+		record.EffectsHash = effects.Digest()
+	}
+
 	items := testAuditItems(serializedOrders, results)
 
-	headerPayload, err := state.BuildHashedHeaderPayload(entry)
+	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(e.t, err)
 
 	hashSlices := make([][]byte, 0, 1+len(items))
@@ -408,7 +420,7 @@ func (e *testEngine) appendAuditEntry(batch *dal.WriteSession, proposal *raftcmd
 	batch.KeyBuilder.
 		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
 		PutUint64(entry.GetSequence())
-	require.NoError(e.t, batch.SetProto(batch.KeyBuilder.Consume(), entry))
+	require.NoError(e.t, batch.SetProto(batch.KeyBuilder.Consume(), record))
 
 	for _, item := range items {
 		batch.KeyBuilder.

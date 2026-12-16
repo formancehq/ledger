@@ -16,7 +16,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -941,15 +940,16 @@ func TestCreateIndexTrackerAndVersionRollbackTogether(t *testing.T) {
 	}, 20))
 
 	corruptKey := dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).
-		PutUint64(3).
+		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
+		PutUint64(2).
+		PutUint32(0).
 		Build()
 	corrupt := b.pebbleStore.OpenWriteSession()
 	require.NoError(t, corrupt.SetBytes(corruptKey, []byte{0x80}))
 	require.NoError(t, corrupt.Commit())
 
 	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
-	require.ErrorContains(t, err, "applied proposal cursor failed")
+	require.ErrorContains(t, err, "reading audit items for entry 2")
 	assert.Zero(t, cursor)
 	_, exists := b.historyStateFor(ledger)
 	assert.False(t, exists)
@@ -962,7 +962,7 @@ func TestCreateIndexTrackerAndVersionRollbackTogether(t *testing.T) {
 	assert.NotContains(t, b.indexConfig, ledger)
 
 	repair := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, repair.SetProto(corruptKey, &proposalpb.AppliedProposal{Sequence: 3}))
+	require.NoError(t, repair.DeleteKey(corruptKey))
 	require.NoError(t, repair.Commit())
 	cursor, err = b.processLogs(context.Background(), 0, time.Time{})
 	require.NoError(t, err)

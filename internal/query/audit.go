@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -32,17 +33,47 @@ func ReadLastAuditSequence(reader dal.PebbleReader) (uint64, error) {
 
 // ReadLastAuditEntry returns the last audit entry from the given reader, or nil if none exist.
 func ReadLastAuditEntry(reader dal.PebbleReader) (*auditpb.AuditEntry, error) {
-	entry, err := dal.ReadLastEntry[*auditpb.AuditEntry](reader, dal.ZoneHistory, dal.SubHistoryAudit)
+	record, err := dal.ReadLastEntry[*auditpb.AuditRecord](reader, dal.ZoneHistory, dal.SubHistoryAudit)
 	if err != nil {
 		return nil, fmt.Errorf("reading last audit entry: %w", err)
 	}
 
-	return entry, nil
+	if record != nil && record.GetEntry() == nil {
+		return nil, errors.New("last audit record has no header")
+	}
+
+	return record.GetEntry(), nil
 }
 
 // ReadAuditEntries returns a cursor over audit entries after the given sequence from the given reader.
 // Use afterSequence=nil to return all entries, or a pointer to a sequence to filter.
 func ReadAuditEntries(ctx context.Context, reader dal.PebbleReader, afterSequence *uint64) (cursor.Cursor[*auditpb.AuditEntry], error) {
+	records, err := ReadAuditRecords(ctx, reader, afterSequence)
+	if err != nil {
+		return nil, err
+	}
+
+	return &auditHeaderCursor{Cursor: records}, nil
+}
+
+type auditHeaderCursor struct {
+	cursor.Cursor[*auditpb.AuditRecord]
+}
+
+func (c *auditHeaderCursor) Next() (*auditpb.AuditEntry, error) {
+	record, err := c.Cursor.Next()
+	if err != nil {
+		return nil, err
+	}
+	if record.GetEntry() == nil {
+		return nil, errors.New("audit record has no header")
+	}
+
+	return record.GetEntry(), nil
+}
+
+// ReadAuditRecords streams the primary audit values including private committed effects.
+func ReadAuditRecords(ctx context.Context, reader dal.PebbleReader, afterSequence *uint64) (cursor.Cursor[*auditpb.AuditRecord], error) {
 	_, span := queryTracer.Start(ctx, "query.list_audit_entries")
 	defer span.End()
 
@@ -62,7 +93,7 @@ func ReadAuditEntries(ctx context.Context, reader dal.PebbleReader, afterSequenc
 		return nil, fmt.Errorf("creating iterator for audit entries: %w", err)
 	}
 
-	return dal.NewProtoCursor[*auditpb.AuditEntry](iter), nil
+	return dal.NewProtoCursor[*auditpb.AuditRecord](iter), nil
 }
 
 // ReadAuditEntriesPage returns a bounded page of audit entries honoring an
@@ -235,14 +266,19 @@ func readAuditPageFromZone(
 			return nil, fmt.Errorf("reading audit entry value: %w", valErr)
 		}
 
-		entry := &auditpb.AuditEntry{}
-		if unmarshalErr := entry.UnmarshalVT(value); unmarshalErr != nil {
+		record := &auditpb.AuditRecord{}
+		if unmarshalErr := record.UnmarshalVT(value); unmarshalErr != nil {
 			_ = iter.Close()
 
 			return nil, fmt.Errorf("unmarshaling audit entry: %w", unmarshalErr)
 		}
 
-		entries = append(entries, entry)
+		if record.GetEntry() == nil {
+			_ = iter.Close()
+
+			return nil, errors.New("audit record has no header")
+		}
+		entries = append(entries, record.GetEntry())
 		if pageSize > 0 && uint64(len(entries)) >= uint64(pageSize) {
 			break
 		}
@@ -315,6 +351,16 @@ func ReadAuditItems(ctx context.Context, reader dal.PebbleReader, auditSequence 
 // ReadAuditEntry returns a single audit entry by sequence number.
 // Returns domain.ErrNotFound if the entry does not exist.
 func ReadAuditEntry(ctx context.Context, reader dal.PebbleGetter, sequence uint64) (*auditpb.AuditEntry, error) {
+	record, err := ReadAuditRecord(ctx, reader, sequence)
+	if err != nil {
+		return nil, err
+	}
+
+	return record.GetEntry(), nil
+}
+
+// ReadAuditRecord reads the private persisted audit value by sequence.
+func ReadAuditRecord(ctx context.Context, reader dal.PebbleGetter, sequence uint64) (*auditpb.AuditRecord, error) {
 	_, span := queryTracer.Start(ctx, "query.get_audit_entry",
 		trace.WithAttributes(attribute.Int64("sequence", int64(sequence)))) // #nosec G115 -- The signed conversion is for the trace attribute only; the sequence remains unsigned.
 	defer span.End()
@@ -322,14 +368,17 @@ func ReadAuditEntry(ctx context.Context, reader dal.PebbleGetter, sequence uint6
 	kb := dal.NewKeyBuilder()
 	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence)
 
-	entry, err := dal.ReadProto[*auditpb.AuditEntry](reader, kb.Build())
+	record, err := dal.ReadProto[*auditpb.AuditRecord](reader, kb.Build())
 	if err != nil {
 		return nil, fmt.Errorf("reading audit entry %d: %w", sequence, err)
 	}
 
-	if entry == nil {
+	if record == nil {
 		return nil, domain.ErrNotFound
 	}
+	if record.GetEntry() == nil {
+		return nil, fmt.Errorf("audit record %d has no header", sequence)
+	}
 
-	return entry, nil
+	return record, nil
 }

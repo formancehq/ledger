@@ -11,7 +11,6 @@
     "tools/protoc-gen-ledger-log-category/**",
     "misc/proto/common.proto",
     "internal/proto/commonpb/common_ledger_log_category*.go",
-    "internal/application/auditindexer/**",
     "internal/application/usagebuilder/**",
     "internal/infra/node/read_index.go",
     "internal/bootstrap/controller_routed.go",
@@ -30,6 +29,7 @@
     "internal/storage/readstore/account_asset_reverse.go"
   ],
   "related_docs": [
+    "docs/technical/architecture/subsystems/indexer/audit-indexes.md",
     "AGENTS.md",
     "docs/technical/agent-context.md",
     "docs/technical/contributing/ai-audit.md",
@@ -56,6 +56,7 @@
   ],
   "invariants": [
     "Usage account counts, ledger counters and progress commit and flush at one replay horizon. Terminal purges consume the account projection after all per-cell transitions in the proposal, never newer primary state. Legacy usage stores with an advanced cursor and no projection marker durably reset before marker initialization and full replay; unsupported markers fail open. Interrupted upgrade, account closure/refund and ledger recreation cannot publish cursor progress without matching account rows.",
+    "Audit secondary indexes are optional bucket resources in the replicated registry. A fresh bucket has none. Replica-local backfill resets a changed field's rows and progress atomically before replay. Filters require a declaration in the pinned registry and a matching field incarnation and Raft certificate in the peer snapshot. An absent declaration returns INDEX_NOT_FOUND and a building field returns INDEX_BUILDING. Unfiltered and sequence-only reads use primary audit. Frozen query checkpoints use their captured registry.",
     "A default live read executes ReadIndexAndWait, carries the barrier to local execution, and rejects a pinned main snapshot whose durable LastAppliedIndex is below it. A stale read may omit only the quorum barrier; it cannot be labeled default or bypass alignment for a projection it consults.",
     "The requested mode reaches RoutedController.readCtrl unchanged from either transport: gRPC x-consistency metadata and the HTTP X-Consistency header both store it via internal/query/consistency.go. An HTTP request with an unknown or repeated selector is rejected before any read and is never served as the default. A stale read is never forwarded, so it always describes the receiving replica.",
     "A request uses one fixed main-store handle and durable horizon H. It waits only for projections consulted, never chases a moving head, and reads each projection certificate from the immutable snapshot supplying the result.",
@@ -76,6 +77,7 @@
     "For every public read and mode, where is ReadIndexAndWait invoked, how is its index transported, and can a direct, prepared, inspect, audit, stats, or checkpoint path drop or relabel it?",
     "Can any HTTP or gRPC read route bypass the consistency middleware or interceptor, serve an unrecognised HTTP selector as linearizable, or leak a stale level into a forwarded or leader-fallback read?",
     "Can a request open the main handle before reserving history, derive H or sequence from another handle, release a lease early, or read the certificate outside the projection snapshot it uses?",
+    "Can a joint fold publish business rows or advance its shared audit cursor after audit-search key construction fails? Can Apply mistake pending filesystem work for an abandoned capture?",
     "Can a builder advance Raft progress or its native cursor before all rows, deletions, registry/version state, audit entries, or counters represented by that position share a successful batch? What is visible after commit, flush, or retry failure?",
     "Do no-log Raft entries, empty ledgers, rollback/reset, terminal corruption, or restart make a waiter hang, accept incomplete empty state, or skip a required position?",
     "Can startup load a registry newer than the durable fold cursor, omit a still-active historical index, and certify missing rows at a checkpoint before replay reaches the later drop or ledger deletion? Does rollback preserve outstanding lifecycle replay obligations? Conversely, can boot read a main store that a crash left behind the read-store cursor, before WAL replay or follower sync restores it, and turn a ledger or index the read store already saw deleted into an obligation no later log resolves?",
@@ -93,13 +95,15 @@
     "Can a terminal purge miss a held color or a same-batch funded cell, or let a same-sequence metadata ADD win over its delete? Can pruning reverse rows erase funding still needed by a historical backfill batch, leave committed or buffered closed lifetimes in each subsequent purge scan, or erase newer events? Can a failed batch retain its deletion masks or can readiness switch before backfill has reconstructed every forward closure? Can reused VT log decoding retain an omitted terminal-purge list and apply the previous lifetime's closure to the next refund?"
   ],
   "dynamic_checks_to_consider": [
+    "Check empty numeric ranges and AND/OR references against absent or building audit indexes before compiling candidates. Correlate pinned bucket declarations with peer field incarnations and certificates. Verify one field keeps serving during another field backfill. Append audit entries between bounded backfill batches and verify the field certifies its original target while the business cursor advances. Exercise drop and recreation during checkpoint publication and restore from the second backup.",
     "Build a default/stale write-then-read matrix on leaders and followers. Record barrier R, main H and native sequence, consulted certificates/versions, and response identities; inject lag and leadership transfer at each handoff.",
+    "Fail audit-search key construction after staging the business effects of an entry with multiple logs, then retry the whole entry. Verify both projections and the shared cursor across the failure and an audited refusal. Interrupt after committing an entry ending in checkpoint creation, reload the pending position, and verify that Apply distinguishes that state from an abandoned capture.",
     "Pause builders between source scan, writes, cursor/progress write, commit, flush, notification, and version promotion. Readers must see a previous complete state, new complete state, or explicit error, never a mixture.",
     "Run direct/hardcoded and prepared calls on an independently seeded non-empty fixture at identical H and served version. Compare temporal-gate traces first; hand remaining fixed-state membership/order differences to query-semantic-equivalence.",
     "Exercise index create/backfill/retype/drop and ledger delete/recreate with concurrent reads and leases, rows around H, no-log entries, restart, and reclamation; verify versions and rejection states against independent history.",
     "Create a pending account-asset index after an independently known touch at sequence 5. Fold a later live touch at sequence 10 before backfill reaches 5, then require both ADD event keys and membership at a servable pin. Seed cells of two colors for one account, evict one, and require the account in forward and reverse reads; reclaim evicted cells below the watermark without changing admissible reads. Present an older-epoch main store and require boot schema validation to reject it before serving reads; start on fresh RC.7 volumes, create an index and verify membership after backfill. An index created after sequence 5 cannot serve a read pinned before its creation.",
     "Close and reopen both stores with the read index behind main. Start a live read before boot configuration loads, pin it before a later index drop, and hold replay at a checkpoint through audit lag. Require the non-empty pre-drop result at the intermediate certificate; cover restored current/pending/rewrite/tombstone states and ledger-delete rollback separately. Also reopen the main store behind a read store that folded a DeleteLedger, start the builder, then install a leader checkpoint: boot must wait, and catch-up validation must pass.",
-    "Withhold the audit certificate while the normal builder crosses a committed checkpoint. Verify recovery before the wait budget expires, then verify progression of later business indexes and absence of the marker when the budget expires. Check that fresh Apply and keyed replay distinguish the committed outcome from checkpoint availability.",
+    "Verify both certificates commit before the checkpoint snapshot. With search explicitly disabled, verify progression of later business indexes and absence of the marker. Check that fresh Apply and keyed replay distinguish the committed outcome from checkpoint availability.",
     "For fresh checkpoint Apply, observe a follower with a ready read marker and a primary snapshot at the creation index, then past it with the main marker absent. Require the first wait to remain pending and the second to fail as committed but unavailable. Publish the main marker before advancing the primary index, and commit deletion between the live registry check and the marker checks. Verify that publication and deletion each let the wait succeed.",
     "Crash before and after each checkpoint component and ready-marker publication, then enumerate/open it. Acquire/read/delete concurrently; require matching frozen horizons and rejection or rebuild of incomplete directories.",
     "Run TestQueryCheckpointDeletionCleanup with the read index idle. Compare two deletions in one proposal with two entries sharing one Pebble commit. Prepare a later deletion before committing the earlier batch and verify the exact directories removed at each commit. A rejected proposal must retain all registry rows and directories.",

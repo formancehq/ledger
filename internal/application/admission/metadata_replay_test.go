@@ -28,6 +28,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -402,7 +403,7 @@ func BenchmarkAdmitMetadataReplayLatestSignedAuditPayload(b *testing.B) {
 			latest.Signature = &signaturepb.SignedApplyBatch{Payload: []byte(strings.Repeat("s", size))}
 			batch := h.admission.store.OpenWriteSession()
 			key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(latest.GetSequence()).Build()
-			require.NoError(b, batch.SetProto(key, latest))
+			require.NoError(b, batch.SetProto(key, &auditpb.AuditRecord{Entry: latest}))
 			require.NoError(b, batch.Commit())
 			h.afterApply = func(*raftcmdpb.Proposal) { h.proposals = nil }
 			b.ReportAllocs()

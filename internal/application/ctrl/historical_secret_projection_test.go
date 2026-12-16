@@ -153,7 +153,7 @@ func TestDefaultControllerGetAuditEntryReturnsProjectionWithoutMutatingStore(t *
 
 	batch := store.OpenWriteSession()
 	batch.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence())
-	require.NoError(t, batch.SetProtoDeterministic(batch.KeyBuilder.Consume(), entry))
+	require.NoError(t, batch.SetProtoDeterministic(batch.KeyBuilder.Consume(), &auditpb.AuditRecord{Entry: entry}))
 	batch.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(entry.GetSequence()).PutUint32(0)
 	require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), item))
 	require.NoError(t, batch.Commit())
@@ -195,7 +195,7 @@ func TestListAuditEntriesProjectsSignedSecretsOnDirectAndIndexedCheckpointPaths(
 	}
 	batch := controller.store.OpenWriteSession()
 	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
-	require.NoError(t, batch.SetProto(key, entry))
+	require.NoError(t, batch.SetProto(key, &auditpb.AuditRecord{Entry: entry}))
 	require.NoError(t, batch.Commit())
 
 	indexBatch := rs.NewBatch()
@@ -395,7 +395,7 @@ func TestDefaultControllerGetAuditEntryOmitsLenientSignedPayload(t *testing.T) {
 	}}
 	write := store.OpenWriteSession()
 	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(8).Build()
-	require.NoError(t, write.SetProto(key, entry))
+	require.NoError(t, write.SetProto(key, &auditpb.AuditRecord{Entry: entry}))
 	require.NoError(t, write.Commit())
 
 	projected, err := newSecretProjectionTestController(store).GetAuditEntry(t.Context(), 8)

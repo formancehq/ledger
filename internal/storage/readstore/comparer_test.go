@@ -67,7 +67,7 @@ func TestReadStoreSplit(t *testing.T) {
 		},
 		{
 			name:      "internal audit progress singleton",
-			key:       []byte{PrefixInternal, SubInternalAppliedProposalProgress},
+			key:       []byte{PrefixInternal, SubInternalBusinessAuditProgress},
 			wantSplit: 2, // full key
 		},
 		{
@@ -131,7 +131,7 @@ func TestReadStoreComparerOrdering(t *testing.T) {
 		ledgerKey(0x01, "b", 'x'),
 		ledgerKey(0x08, "a", 0x01),
 		{PrefixInternal, SubInternalProgress},
-		{PrefixInternal, SubInternalAppliedProposalProgress},
+		{PrefixInternal, SubInternalBusinessAuditProgress},
 	}
 
 	cmp := ReadStoreComparer.Compare

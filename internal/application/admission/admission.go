@@ -995,19 +995,34 @@ func (a *Admission) resolveAdmissionResult(ctx context.Context, cmd *raftcmdpb.P
 		a.responseResolutionDurationHistogram.Record(ctx, time.Since(responseResolutionStart).Seconds())
 	}()
 
-	logs := make([]*commonpb.Log, len(result.Logs))
-
-	// A referenced log is resolved from the permanent log history. The read
-	// needs a read handle, which the raw store is not; open one lazily, only
-	// on the replay path.
+	// Open a primary read handle only if the result has historical references.
 	var handle *dal.ReadHandle
 	defer func() {
 		if handle != nil {
 			_ = handle.Close()
 		}
 	}()
+	logs, err := resolveResponseLogs(ctx, result.Logs, func() (dal.PebbleGetter, error) {
+		var openErr error
+		handle, openErr = a.store.NewReadHandle()
 
-	for i, logOrRef := range result.Logs {
+		return handle, openErr
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &domain.ApplyResult{Logs: logs, Replayed: result.Replayed}, nil
+}
+
+func resolveResponseLogs(
+	ctx context.Context,
+	results []*raftcmdpb.CreatedLogOrReference,
+	openReader func() (dal.PebbleGetter, error),
+) ([]*commonpb.Log, error) {
+	logs := make([]*commonpb.Log, len(results))
+	var reader *query.LogReader
+	for i, logOrRef := range results {
 		if created := logOrRef.GetCreatedLog(); created != nil {
 			logs[i] = created
 
@@ -1019,16 +1034,17 @@ func (a *Admission) resolveAdmissionResult(ctx context.Context, cmd *raftcmdpb.P
 			continue
 		}
 
-		if handle == nil {
-			handle, err = a.store.NewReadHandle()
+		if reader == nil {
+			handle, err := openReader()
 			if err != nil {
 				return nil, fmt.Errorf("opening read handle for idempotent response: %w", err)
 			}
+			reader = query.NewLogReader(handle)
 		}
 
-		log, fetchErr := query.ReadLogBySequence(ctx, handle, refSeq)
-		if fetchErr != nil {
-			return nil, fmt.Errorf("fetching referenced log %d for idempotent response: %w", refSeq, fetchErr)
+		log, err := reader.ReadBySequence(ctx, refSeq)
+		if err != nil {
+			return nil, fmt.Errorf("fetching referenced log %d for idempotent response: %w", refSeq, err)
 		}
 		if log == nil {
 			return nil, fmt.Errorf("fetching referenced log %d for idempotent response: references missing log", refSeq)
@@ -1037,7 +1053,7 @@ func (a *Admission) resolveAdmissionResult(ctx context.Context, cmd *raftcmdpb.P
 		logs[i] = log
 	}
 
-	return &domain.ApplyResult{Logs: logs, Replayed: result.Replayed}, nil
+	return logs, nil
 }
 
 // Barrier proposes a no-op command through Raft and waits for it to be applied.
@@ -1608,13 +1624,17 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 }
 
 // extractSystemScopedNeeds populates the preload Coverage for a system-scoped
-// order. Only sink-config orders contribute preload keys today; every other
+// order. Sink and bucket index orders contribute preload keys; every other
 // variant is enumerated as an explicit no-op so adding a new payload
 // without a matching case here trips the loud default — matching the
 // invariant-7 contract that an unmapped wrapper variant must fail loudly
 // rather than degrade to a silent cache miss at apply time.
 func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder) {
 	switch payload := ss.GetPayload().(type) {
+	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
+		p.Add(dal.SubAttrIndex, indexes.KeyFor("", payload.CreateBucketIndex.GetId()).Bytes())
+	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
+		p.Add(dal.SubAttrIndex, indexes.KeyFor("", payload.DropBucketIndex.GetId()).Bytes())
 	case *raftcmdpb.SystemScopedOrder_AddEventsSink:
 		p.Add(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: payload.AddEventsSink.GetConfig().GetName()}.Bytes())
 	case *raftcmdpb.SystemScopedOrder_RemoveEventsSink:
@@ -2401,6 +2421,15 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 			},
 		})
 	case *servicepb.Request_CreateIndex:
+		if reqType.CreateIndex.GetLedger() == "" {
+			wrapSystemScoped(order, &raftcmdpb.SystemScopedOrder{
+				Payload: &raftcmdpb.SystemScopedOrder_CreateBucketIndex{
+					CreateBucketIndex: &raftcmdpb.CreateIndexOrder{Id: reqType.CreateIndex.GetId()},
+				},
+			})
+
+			break
+		}
 		wrapLedgerScoped(order, &raftcmdpb.LedgerScopedOrder{
 			Ledger: reqType.CreateIndex.GetLedger(),
 			Payload: &raftcmdpb.LedgerScopedOrder_Apply{
@@ -2412,6 +2441,15 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 			},
 		})
 	case *servicepb.Request_DropIndex:
+		if reqType.DropIndex.GetLedger() == "" {
+			wrapSystemScoped(order, &raftcmdpb.SystemScopedOrder{
+				Payload: &raftcmdpb.SystemScopedOrder_DropBucketIndex{
+					DropBucketIndex: &raftcmdpb.DropIndexOrder{Id: reqType.DropIndex.GetId()},
+				},
+			})
+
+			break
+		}
 		wrapLedgerScoped(order, &raftcmdpb.LedgerScopedOrder{
 			Ledger: reqType.DropIndex.GetLedger(),
 			Payload: &raftcmdpb.LedgerScopedOrder_Apply{

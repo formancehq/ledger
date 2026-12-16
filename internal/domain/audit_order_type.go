@@ -98,6 +98,10 @@ func systemScopedOrderType(o *raftcmdpb.SystemScopedOrder) string {
 		return "set_query_checkpoint_schedule"
 	case *raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule:
 		return "delete_query_checkpoint_schedule"
+	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
+		return "create_bucket_index"
+	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
+		return "drop_bucket_index"
 	default:
 		return "unknown"
 	}

@@ -1,0 +1,219 @@
+package indexbuilder
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3/raftpb"
+	"go.opentelemetry.io/otel/metric/noop"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/pkg/commands"
+	"github.com/formancehq/ledger/v3/internal/pkg/signal"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
+)
+
+// appendAuditedTestLogs accompanies synthetic logs with audit outcomes. Tests
+// of multi-order proposals use real FSM commits instead of this helper.
+func appendAuditedTestLogs(batch *dal.WriteSession, logs []*commonpb.Log) error {
+	if err := state.AppendLogs(batch, logs); err != nil {
+		return err
+	}
+	for _, log := range logs {
+		sequence := log.GetSequence()
+		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
+		effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{log}}
+		entry := &auditpb.AuditEntry{Sequence: sequence, Outcome: &auditpb.AuditEntry_Success{
+			Success: &auditpb.AuditSuccess{MinLogSequence: sequence, MaxLogSequence: sequence},
+		}}
+		if err := batch.SetProto(key, &auditpb.AuditRecord{Entry: entry, Effects: effects, EffectsHash: effects.Digest()}); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func TestAuditEntryCursorCommitsWholeProjection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	b := newTestBuilderWithStore(t)
+	b.notifications = signal.NewNotifications()
+	machine := newAuditCursorMachine(t, b)
+
+	apply := func(index uint64, orders ...*raftcmdpb.Order) *state.ApplyEntriesResult {
+		t.Helper()
+		proposal := &raftcmdpb.Proposal{
+			Id: index, Orders: orders,
+			Date:           &commonpb.Timestamp{Data: 1700000000 + index},
+			CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
+			ExecutionPlan:  &raftcmdpb.ExecutionPlan{},
+		}
+		for _, order := range orders {
+			ledger := order.GetLedgerScoped()
+			if ledger == nil {
+				continue
+			}
+			id, _ := attributes.MakeKey(domain.LedgerKey{Name: ledger.GetLedger()}.Bytes())
+			order.Technical = &raftcmdpb.OrderTechnical{
+				CoverageBits: []byte{0b11 << len(proposal.GetExecutionPlan().GetAttributes())},
+			}
+			for _, code := range []byte{dal.SubAttrLedger, dal.SubAttrBoundary} {
+				proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, &raftcmdpb.AttributeCoverage{
+					Id: &raftcmdpb.AttributeID{Id: id[:]}, AttrCode: uint32(code),
+				})
+			}
+		}
+		data, err := proto.Marshal(proposal)
+		require.NoError(t, err)
+		result, err := machine.ApplyEntries(ctx, b.pebbleStore, &raftpb.Entry{
+			Index: &index, Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data,
+		})
+		require.NoError(t, err)
+		require.Len(t, result.Results, 1)
+
+		return result
+	}
+
+	require.NoError(t, apply(1, auditCursorCreateLedger("first"), auditCursorCreateLedger("second")).Results[0].Error)
+	require.Error(t, apply(2, auditCursorCreateLedger("first")).Results[0].Error)
+	result := apply(3, auditCursorCreateLedger("included"), &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{
+		SystemScoped: &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint{
+			CreateQueryCheckpoint: &raftcmdpb.CreateQueryCheckpointOrder{},
+		}},
+	}})
+	require.NoError(t, result.Results[0].Error)
+	require.True(t, result.CheckpointRequired)
+	require.NoError(t, apply(4, auditCursorCreateLedger("after")).Results[0].Error)
+	require.Error(t, apply(5, auditCursorCreateLedger("first")).Results[0].Error)
+
+	// Fail audit-key construction after the entry's business logs were staged.
+	// Also remove the first ordinary log row to prove the live fold reads the
+	// embedded copy. The last ordinary log remains the pinned watermark.
+	b.batchSize = 1
+	b.auditBatchSize = 1
+	itemKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(1).PutUint32(1).Build()
+	logKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(1).Build()
+	primary := b.pebbleStore.OpenWriteSession()
+	require.NoError(t, primary.SetProto(itemKey, &auditpb.AuditItem{SerializedOrder: []byte{0xff}, OrderIndex: 1}))
+	require.NoError(t, primary.DeleteKey(logKey))
+	require.NoError(t, primary.Commit())
+
+	watermark, err := b.processLogs(ctx, 0, time.Time{})
+	require.ErrorContains(t, err, "unmarshaling order for audit seq 1 item 1")
+	require.Zero(t, watermark)
+	assertAuditCursorProgress(t, b, 0, 0)
+	_, exists := b.historyStateFor("first")
+	require.False(t, exists, "cancelling the entry also rolls back the in-memory fold")
+	before, err := b.readStore.AuditSeqsByString(readstore.AuditFieldLedger, "first")
+	require.NoError(t, err)
+	require.Empty(t, before)
+
+	serialized, err := proto.Marshal(auditCursorCreateLedger("second"))
+	require.NoError(t, err)
+	primary = b.pebbleStore.OpenWriteSession()
+	require.NoError(t, primary.SetProto(itemKey, &auditpb.AuditItem{
+		SerializedOrder: serialized, OrderIndex: 1, LogSequence: 2,
+	}))
+	require.NoError(t, primary.Commit())
+
+	expired := time.Unix(1, 0)
+	watermark, err = b.processLogs(ctx, watermark, expired)
+	require.NoError(t, err)
+	assertAuditCursorProgress(t, b, 1, 2, "first", "second")
+	after, err := b.readStore.AuditSeqsByString(readstore.AuditFieldLedger, "first")
+	require.NoError(t, err)
+	require.Equal(t, []uint64{1}, after)
+	watermark, err = b.processLogs(ctx, watermark, expired)
+	require.NoError(t, err)
+	assertAuditCursorProgress(t, b, 2, 2, "first", "second")
+
+	dir := b.pebbleStore.QueryCheckpointReadIndexDir(result.QueryCheckpointID)
+	watermark, err = b.processLogs(ctx, watermark, expired)
+	require.NoError(t, err)
+	assertAuditCursorProgress(t, b, 3, 4, "first", "included", "second")
+	require.True(t, dal.CheckpointDirReady(dir))
+
+	watermark, err = b.processLogs(ctx, watermark, expired)
+	require.NoError(t, err)
+	assertAuditCursorProgress(t, b, 4, 5, "after", "first", "included", "second")
+	_, err = b.processLogs(ctx, watermark, expired)
+	require.NoError(t, err)
+	assertAuditCursorProgress(t, b, 5, 5, "after", "first", "included", "second")
+	certified, err := b.readStore.ReadRaftProgress()
+	require.NoError(t, err)
+	require.Equal(t, uint64(5), certified, "a trailing refusal can complete the fixed Raft target")
+	frozen, err := readstore.OpenReadOnly(dir, noopLogger{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, frozen.Close()) })
+	assertAuditCursorLedgers(t, frozen, "first", "included", "second")
+}
+
+func assertAuditCursorProgress(t *testing.T, b *Builder, audit, logs uint64, ledgers ...string) {
+	t.Helper()
+	snapshot := b.readStore.NewSnapshot()
+	defer func() { require.NoError(t, snapshot.Close()) }()
+	consumed, err := b.readStore.ReadBusinessAuditProgressFrom(snapshot)
+	require.NoError(t, err)
+	require.Equal(t, audit, consumed)
+	require.Equal(t, logs, durableCursor(t, b))
+	assertAuditCursorLedgers(t, b.readStore, ledgers...)
+}
+
+func assertAuditCursorLedgers(t *testing.T, store *readstore.Store, expected ...string) {
+	t.Helper()
+	snapshot := store.NewSnapshot()
+	defer func() { require.NoError(t, snapshot.Close()) }()
+	states, err := readstore.ReadAllLedgerHistoryStatesFrom(snapshot)
+	require.NoError(t, err)
+	names := make([]string, 0, len(states))
+	for _, entry := range states {
+		names = append(names, entry.LedgerName)
+	}
+	require.ElementsMatch(t, expected, names)
+}
+
+func auditCursorCreateLedger(name string) *raftcmdpb.Order {
+	return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
+		LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: name,
+			Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{
+				CreateLedger: &raftcmdpb.CreateLedgerOrder{},
+			},
+		},
+	}}
+}
+
+func newAuditCursorMachine(t *testing.T, b *Builder) *state.Machine {
+	t.Helper()
+	store := b.pebbleStore
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.Commit())
+
+	meters := noop.NewMeterProvider()
+	c, err := cache.New(1000, meters.Meter("test"))
+	require.NoError(t, err)
+	registry := state.NewStateRegistry(c, b.attrs)
+	machine, err := state.NewMachine(b.logger, registry, state.NewCacheSnapshotter(b.logger, registry, nil),
+		store, dal.NewSentinelFactory(store, false), meters, keystore.NewKeyStore(), state.NewSharedState(),
+		b.notifications, nil, "audit-cursor", 0,
+		func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler)
+	require.NoError(t, err)
+	t.Cleanup(machine.Close)
+	require.NoError(t, state.NewRecovery(machine, store).RecoverState())
+	machine.State.UpdateClusterPolicy(&commonpb.ClusterPolicy{Revision: 1, QueryCheckpointLimit: 10})
+
+	return machine
+}

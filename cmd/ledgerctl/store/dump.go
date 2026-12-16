@@ -215,11 +215,28 @@ func decodeValue(key, val []byte) string {
 		}
 
 		if len(key) >= 2 && key[1] == dal.SubHistoryAudit {
-			return tryProtoJSON(val, &auditpb.AuditEntry{})
+			var record auditpb.AuditRecord
+			if err := record.UnmarshalVT(val); err != nil || record.GetEntry() == nil {
+				return "(invalid audit record)"
+			}
+
+			return tryProtoJSON(record.GetEntry().MarshalDeterministicVT(nil), &auditpb.AuditEntry{})
 		}
 
 		if len(key) >= 2 && key[1] == dal.SubHistoryAppliedProposal {
+			if len(val) == 1 && val[0] == dal.HistoryReferenceTag {
+				return "(applied proposal audit reference)"
+			}
+
 			return tryProtoJSON(val, &proposalpb.AppliedProposal{})
+		}
+
+		auditSequence, err := dal.DecodeLogReference(val)
+		if err != nil {
+			return "(invalid log reference)"
+		}
+		if auditSequence != 0 {
+			return fmt.Sprintf("(log reference to audit sequence %d)", auditSequence)
 		}
 
 		return tryProtoJSON(val, &commonpb.Log{})

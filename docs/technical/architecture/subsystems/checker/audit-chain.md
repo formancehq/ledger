@@ -93,7 +93,12 @@ types; the canonical hash encoding above is distinct from protobuf encoding.
 
 Persistence layout:
 
-- The entry itself lives under zone `History`, sub `Audit` (the `AuditEntry` row), with `items` **intentionally set to nil on disk** (`writeAuditEntry` in `internal/infra/state/machine.go`). Items live under their own keys (zone `History`, sub `AuditItem`), keyed by `(audit_sequence, order_index)`. This split prevents a `ListAuditEntries` reader from receiving items that have never been hash-checked against the chain.
+- The record lives under zone `History`, sub `Audit`. The `AuditRecord`
+  envelope contains the public `AuditEntry` header and the private
+  `AuditEffects`. Public audit reads return the header. The stored header's
+  `items` field is nil. Items live under `History` / `AuditItem` keys by
+  `(audit_sequence, order_index)`, and their per-item payloads enter the chain
+  separately.
 - Reads that need item bodies join through the per-item keys; the checker uses `BuildPerItemPayload` to recompute the same byte sequence the writer used.
 
 ## When the hash is computed
@@ -111,7 +116,7 @@ sequenceDiagram
     FSM->>HG: Compute(LastAuditHash, slices...)
     HG-->>FSM: new hash
     FSM->>FSM: entry.Hash ← new hash
-    FSM->>Batch: appendAuditEntries(entry, items)
+    FSM->>Batch: appendAuditRecord(header, effects), items, and lookup references
     FSM->>FSM: State.LastAuditHash ← new hash (prepared private state)
     Batch->>Batch: Commit() — atomic with all other writes
 ```
@@ -124,7 +129,18 @@ Reference: `internal/infra/state/machine.go:1370-1384`. The hash is bound to the
 
 An `UncommittedFailure` is a technical interruption before a business verdict: preload unavailability, a coverage or execution-plan fault, and an invalid or conflicting cluster-policy update take this path. The FSM discards staged writes and restores the prior HLC; it writes no `AuditEntry`, `AuditItem`, log, or frozen idempotency result. A corrected request or repaired environment may be retried. Absence from the audit chain therefore does not prove that no Raft proposal was attempted; the chain attests committed business outcomes, not every technical attempt. A keyed retry can still replay an earlier frozen outcome before reaching this path.
 
-Each successful order produces a `Log` (`misc/proto/common.proto`, `message Log { LogPayload payload = …; }`). The audit chain binds the orders via `AuditItem.SerializedOrder` (the order's canonical vtprotobuf bytes); the resulting `Log` rows are addressable separately by `LogSequence` and bound transitively through the items.
+Each fresh successful order produces a `Log`. The successful audit record
+carries those logs in sequence order and the batch's transient-volume sets.
+The private audit preimage binds the SHA-256 digest of the deterministic
+`AuditEffects` protobuf encoding. The checker verifies the private payload
+against the digest and authenticates the header through the chain. The
+read-index builder folds the embedded logs directly. The log history index
+maps each log sequence to the audit sequence that owns it. Direct reads and
+backfills use the log key and the record's range to retrieve the embedded
+payload. The applied-proposal lookup indexes successful audit sequences
+using a one-byte marker. Its readers derive the range and transient volumes
+from the same record. `AuditItem.SerializedOrder` continues to bind the order's
+canonical bytes independently of its committed effects.
 
 `TypedFailureOf` reads each error's required `FailureDetails()` projection.
 The error owns its reason and typed details; the selected oneof arm must declare

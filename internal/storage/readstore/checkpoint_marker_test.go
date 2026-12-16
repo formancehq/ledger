@@ -57,20 +57,20 @@ func TestCheckpointMarkerRequiresStableAuditGeneration(t *testing.T) {
 
 	s := newTestStore(t)
 	dir := t.TempDir()
-	_, _, generation := s.AuditProjectionStateWithGeneration()
+	_, generation := s.AuditProjectionStateWithGeneration()
 
-	s.SetAuditProjectionState(false, true)
+	s.SetAuditProjectionState(true)
 	ready, err := s.MarkCheckpointReadyAtAuditGeneration(dir, generation)
 	require.NoError(t, err)
 	require.False(t, ready)
 	require.False(t, dal.CheckpointDirReady(dir),
 		"a rebuild that starts during materialization must keep the checkpoint unavailable")
 
-	s.SetAuditProjectionState(false, false)
+	s.SetAuditProjectionState(false)
 	ready, err = s.MarkCheckpointReadyAtAuditGeneration(dir, generation)
 	require.NoError(t, err)
 	require.False(t, ready, "a completed rebuild must also invalidate the old generation")
-	_, _, generation = s.AuditProjectionStateWithGeneration()
+	_, generation = s.AuditProjectionStateWithGeneration()
 	ready, err = s.MarkCheckpointReadyAtAuditGeneration(dir, generation)
 	require.NoError(t, err)
 	require.True(t, ready)
@@ -176,6 +176,58 @@ func TestWaitForCheckpointBlocksUntilMarker(t *testing.T) {
 			t.Fatal("WaitForCheckpoint did not return after marker was written")
 		}
 	})
+}
+
+func TestWaitForCheckpointWaitsForPendingFilesystemAction(t *testing.T) {
+	t.Parallel()
+	for _, publish := range []bool{false, true} {
+		name := "abandoned"
+		if publish {
+			name = "published"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				store := newTestStore(t)
+				mainDir, readDir := t.TempDir(), t.TempDir()
+				require.NoError(t, dal.MarkCheckpointReady(mainDir))
+				const sequence = 7
+				batch := store.NewBatch()
+				require.NoError(t, store.WriteProgress(batch, sequence))
+				require.NoError(t, store.WritePendingCheckpointLog(batch, sequence))
+				require.NoError(t, batch.Commit())
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan error, 1)
+				go func() { done <- store.WaitForCheckpoint(ctx, mainDir, readDir, sequence, nil) }()
+				synctest.Wait()
+				select {
+				case err := <-done:
+					t.Fatalf("wait returned with filesystem work still pending: %v", err)
+				default:
+				}
+
+				if publish {
+					require.NoError(t, dal.MarkCheckpointReady(readDir))
+				}
+				batch = store.NewBatch()
+				require.NoError(t, store.WritePendingCheckpointLog(batch, 0))
+				require.NoError(t, batch.Commit())
+				store.NotifyProgress()
+				select {
+				case err := <-done:
+					if publish {
+						require.NoError(t, err)
+					} else {
+						require.ErrorIs(t, err, ErrCheckpointMaterializationSkipped)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("wait did not return after completing the filesystem action")
+				}
+			})
+		})
+	}
 }
 
 // TestWaitForCheckpointContextCancel unblocks on context cancellation and

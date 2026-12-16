@@ -64,13 +64,14 @@ func TestCheckAuditBoundaryMirrorLifecycle(t *testing.T) {
 			case "incomplete_chain":
 				reader, err := store.NewReadHandle()
 				require.NoError(t, err)
-				entry, err := query.ReadAuditEntry(context.Background(), reader, 2)
+				record, err := query.ReadAuditRecord(context.Background(), reader, 2)
 				require.NoError(t, err)
 				require.NoError(t, reader.Close())
+				entry := record.GetEntry()
 				entry.Timestamp = &commonpb.Timestamp{Data: 42}
 				batch := store.OpenWriteSession()
 				key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(2).Build()
-				require.NoError(t, batch.SetProto(key, entry))
+				require.NoError(t, batch.SetProto(key, record))
 				require.NoError(t, batch.Commit())
 			}
 			findings := runFSMPurgeCheck(t, store, attrs)

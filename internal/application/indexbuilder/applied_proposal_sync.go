@@ -310,6 +310,10 @@ func (s *appliedProposalSync) excludedForLog(logSeq uint64, ledger string, log l
 		transient = s.transientForLedger(logSeq, ledger)
 	}
 
+	return newPostingExclusions(transient, log)
+}
+
+func newPostingExclusions(transient map[domain.AccountAssetKey]struct{}, log ledgerLogWithPurgedVolumes) *postingExclusions {
 	purgedAccounts := make(map[string]struct{}, len(log.GetPurgedAccounts()))
 	for _, account := range log.GetPurgedAccounts() {
 		purgedAccounts[account] = struct{}{}

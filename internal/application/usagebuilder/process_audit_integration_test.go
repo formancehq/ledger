@@ -1,8 +1,10 @@
 package usagebuilder
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -282,7 +284,7 @@ func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 			auditEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: &auditpb.AuditFailure{}}
 		}
 
-		require.NoError(t, batch.SetProto(usageColdAuditKey(e.seq), auditEntry))
+		require.NoError(t, batch.SetProto(usageColdAuditKey(e.seq), &auditpb.AuditRecord{Entry: auditEntry}))
 
 		// Only success entries carry an AppliedProposal — a failed proposal
 		// leaves a gap (ReadAppliedProposal → ErrNotFound), which is exactly
@@ -1420,4 +1422,62 @@ func TestProcessAuditEntries_RejectsAccountClosureCountOverflow(t *testing.T) {
 			}
 		})
 	}
+}
+
+type usageAuditReadCounter struct {
+	dal.PebbleReader
+
+	auditKey []byte
+	reads    int
+}
+
+func (c *usageAuditReadCounter) Get(key []byte) ([]byte, io.Closer, error) {
+	if bytes.Equal(key, c.auditKey) {
+		c.reads++
+	}
+
+	return c.PebbleReader.Get(key)
+}
+
+func TestProcessAuditEntriesSharesAuditRecordAcrossLogReads(t *testing.T) {
+	t.Parallel()
+	primary, usage := newUsageTestStores(t)
+	const auditSeq, logCount = 1, 64
+	const ledger = "ledger"
+	auditKey := usageColdAuditKey(auditSeq)
+	locator := dal.EncodeLogReference(auditSeq)
+	effects := &auditpb.AuditEffects{}
+	order, err := createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}).MarshalVT()
+	require.NoError(t, err)
+	batch := primary.OpenWriteSession()
+	for index := range uint32(logCount) {
+		seq := uint64(index) + 1
+		effects.Logs = append(effects.Logs, createdTxLog(seq, ledger, nil,
+			[]*commonpb.Posting{usagePosting("world", "alice", "USD", 1)}, nil, nil, nil))
+		require.NoError(t, batch.SetProto(usageColdAuditItemKey(auditSeq, index), &auditpb.AuditItem{
+			OrderIndex: index, SerializedOrder: order, LogSequence: seq,
+		}))
+		require.NoError(t, batch.SetBytes(usageColdLogKey(seq), locator[:]))
+	}
+	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditRecord{
+		Entry: &auditpb.AuditEntry{Sequence: auditSeq, Outcome: &auditpb.AuditEntry_Success{
+			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
+		}},
+		Effects: effects, EffectsHash: effects.Digest(),
+	}))
+	require.NoError(t, batch.SetBytes(usageColdAppliedProposalKey(auditSeq), []byte{dal.HistoryReferenceTag}))
+	require.NoError(t, batch.Commit())
+
+	handle, err := primary.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
+	reader := &usageAuditReadCounter{PebbleReader: handle, auditKey: auditKey}
+	got, err := newTestBuilder(primary, usage, 1).processAuditEntriesFrom(t.Context(), reader, 0, time.Time{})
+	require.NoError(t, err)
+	require.EqualValues(t, auditSeq, got)
+	count, err := usage.GetCounter(ledger, usagestore.CounterPosting)
+	require.NoError(t, err)
+	require.EqualValues(t, logCount, count)
+	// One point lookup for transient volumes and one shared by all log locators.
+	require.Equal(t, 2, reader.reads)
 }

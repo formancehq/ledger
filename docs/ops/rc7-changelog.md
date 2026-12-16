@@ -161,3 +161,9 @@
   `size` and `limit` values. A fresh refusal leaves the idempotency key
   free. A retained outcome takes precedence. See
   [preparation limits](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
+
+## Audit index configuration
+
+- `ledger run` removes `--disable-audit-index`. Remove the flag from launch
+  arguments. A fresh bucket starts with an empty audit index registry.
+  Manage indexes with the [bucket index commands](../technical/architecture/subsystems/indexer/audit-indexes.md).

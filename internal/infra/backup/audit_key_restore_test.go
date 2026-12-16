@@ -104,6 +104,31 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 	require.NoError(t, err)
 
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
+	postMutation, err := query.ReadAuditRecord(ctx, restored, 2)
+	require.NoError(t, err)
+	require.NoError(t, postMutation.VerifyEffects())
+	require.Len(t, postMutation.GetEffects().GetLogs(), 1)
+	log := postMutation.GetEffects().GetLogs()[0]
+	sourceLog, err := query.ReadLogBySequence(ctx, sourceStore, log.GetSequence())
+	require.NoError(t, err)
+	require.True(t, sourceLog.EqualVT(log), "the second backup restores the complete committed log embedded in the audit record")
+	// Prove the restored lookup rows contain only references. Both views
+	// obtain their content from the one record carried by the second backup.
+	logKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
+	rawLog, err := dal.GetValue(restored, logKey)
+	require.NoError(t, err)
+	ref := dal.EncodeLogReference(2)
+	require.Equal(t, ref[:], rawLog)
+	proposalKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).PutUint64(2).Build()
+	marker, err := dal.GetValue(restored, proposalKey)
+	require.NoError(t, err)
+	require.Equal(t, []byte{dal.HistoryReferenceTag}, marker)
+	resolvedLog, err := query.ReadLogBySequence(ctx, restored, log.GetSequence())
+	require.NoError(t, err)
+	require.True(t, resolvedLog.EqualVT(log))
+	proposal, err := query.ReadAppliedProposal(ctx, restored, 2)
+	require.NoError(t, err)
+	require.Equal(t, log.GetSequence(), proposal.GetMaxLogSequence())
 	for seq := uint64(1); seq <= 2; seq++ {
 		for _, sub := range []byte{dal.SubHistoryAudit, dal.SubHistoryAuditItem} {
 			key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(seq).Build()

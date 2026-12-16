@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/cockroachdb/pebble/v2"
 	"google.golang.org/protobuf/proto"
@@ -89,7 +90,12 @@ func readHighestLogKey(reader dal.PebbleReader) (uint64, error) {
 		return 0, iter.Error()
 	}
 
-	return binary.BigEndian.Uint64(iter.Key()[2:10]), nil
+	key := iter.Key()
+	if len(key) != 10 {
+		return 0, fmt.Errorf("malformed log key of %d bytes", len(key))
+	}
+
+	return binary.BigEndian.Uint64(key[2:]), nil
 }
 
 // auditComparableLog removes fields that cannot be reproduced from the
@@ -461,10 +467,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 
 	var replayWriter domainreplay.Writer = replay
 	// Pass 1: Single forward iterator over all logs.
-	logIter, err := snap.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryLog},
-		UpperBound: logPrefixUpperBound(),
-	})
+	logIter, err := query.ReadLogsSinceRaw(ctx, snap, 0)
 	if err != nil {
 		return nil, fmt.Errorf("creating log iterator: %w", err)
 	}
@@ -506,7 +509,11 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 
 		// Extract sequence from key: [ZoneHistory(1)][SubHistoryLog(1)][sequence(8)]
-		seq := binary.BigEndian.Uint64(logIter.Key()[2:10])
+		key := logIter.Key()
+		if len(key) != 10 {
+			return nil, fmt.Errorf("malformed log key of %d bytes", len(key))
+		}
+		seq := binary.BigEndian.Uint64(key[2:])
 
 		// Rows above the bound are COUNTED, not measured by the width of the
 		// interval they sit in: a sparse injection occupies a wide range with
@@ -605,20 +612,10 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 		storedLog := log
 
-		// A Log row states its own sequence twice: in the Pebble key and in the
-		// value's `sequence` field. Nothing binds the two — Log rows are not
-		// part of the audit hash chain — and query.ReadLastSequence reads the
-		// field off the last row, so editing that one field moves the head the
-		// whole run is sized against. That is why the divergence is reported,
-		// and why logBoundsVerifier derives the stored head from the KEY.
-		//
-		// The row is still replayed, under its key sequence. The field is not an
-		// input to replay: every consumer below takes the key-derived `seq`. And
-		// no Log row is hash-bound, so a divergent `sequence` field is evidence
-		// that one field was edited, not evidence that the payload is
-		// untrustworthy — skipping the row would suppress the elision check and
-		// emit a cascade of volume, boundary and transaction findings that
-		// misdescribe a store whose log is present and readable.
+		// The lookup key and its resolved log must agree on sequence. The
+		// embedded log is hash-bound; the secondary lookup key is not. Use
+		// the key's sequence for the row inventory and report disagreement
+		// separately from the independently replayed content check.
 		if log.GetSequence() != seq {
 			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH,
 				fmt.Sprintf("log at key sequence %d carries sequence %d in its stored value", seq, log.GetSequence()),
@@ -706,6 +703,13 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				queryCheckpointSchedule = payload.SetQueryCheckpointSchedule.GetCron()
 			case *commonpb.LogPayload_DeleteQueryCheckpointSchedule:
 				queryCheckpointSchedule = ""
+			case *commonpb.LogPayload_CreateBucketIndex:
+				id := payload.CreateBucketIndex.GetId()
+				expectedIndexes[indexes.KeyFor("", id)] = &commonpb.Index{
+					Id: id, CreatedAt: auditExpected.bucketIndexCreatedAt[seq],
+				}
+			case *commonpb.LogPayload_DropBucketIndex:
+				delete(expectedIndexes, indexes.KeyFor("", payload.DropBucketIndex.GetId()))
 			case *commonpb.LogPayload_Apply:
 				if payload.Apply != nil {
 					ledgerName := payload.Apply.GetLedgerName()
@@ -1185,10 +1189,9 @@ func (c *Checker) compareIndexes(
 			continue
 		}
 
-		// Bucket-scoped entries are produced by future audit-chain
-		// producers (#436); skip them here so this pass never emits a
-		// false positive on the reserved slot.
-		if key.LedgerName == "" {
+		// Legacy reservations for other bucket index families have no audited
+		// producer. Audit index declarations do.
+		if key.LedgerName == "" && !strings.HasPrefix(key.Canonical, "audit:") {
 			continue
 		}
 
@@ -1235,6 +1238,18 @@ func (c *Checker) compareIndexes(
 					key.LedgerName, key.Canonical),
 				0, key.LedgerName, "", "",
 			))
+		}
+
+		if expectedAt := exp.GetCreatedAt(); expectedAt != nil {
+			storedAt := stored.GetCreatedAt()
+			if storedAt == nil || storedAt.GetData() != expectedAt.GetData() {
+				callback(errorEvent(
+					servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
+					fmt.Sprintf("Index entry for ledger %q id %q: stored CreatedAt=%d (present=%t) diverges from audit-derived CreatedAt=%d",
+						key.LedgerName, key.Canonical, storedAt.GetData(), storedAt != nil, expectedAt.GetData()),
+					0, key.LedgerName, "", "",
+				))
+			}
 		}
 	}
 
@@ -2219,6 +2234,9 @@ type auditVerification struct {
 	boundaries auditBoundaryExpectation
 	skippable  map[uint64]*expectedSkippableOrder
 	logs       map[uint64]*commonpb.Log
+	// Log rows carry no date. Bucket index creation identity comes from the
+	// chain-verified audit entry that produced the corresponding log.
+	bucketIndexCreatedAt map[uint64]*commonpb.Timestamp
 	// transactionUpdatedAt is the updated_at each log's chain-bound order
 	// stamps on the existing transaction it changes, keyed by log sequence.
 	transactionUpdatedAt map[uint64]*commonpb.Timestamp
@@ -2232,7 +2250,7 @@ func (c *Checker) verifyAuditHashChain(
 	folds chainVerifierFolds,
 	callback func(*servicepb.CheckStoreEvent),
 ) (*auditVerification, error) {
-	auditCursor, err := query.ReadAuditEntries(ctx, reader, nil)
+	auditCursor, err := query.ReadAuditRecords(ctx, reader, nil)
 	if err != nil {
 		return nil, fmt.Errorf("reading audit entries: %w", err)
 	}
@@ -2265,10 +2283,14 @@ func (c *Checker) verifyAuditHashChain(
 		// every stored outcome is fabricated and must be reported.
 		hasVerifiedRange = true
 	)
-	result := &auditVerification{skippable: expectedSkippable, logs: expectedLogs, transactionUpdatedAt: make(map[uint64]*commonpb.Timestamp)}
+	result := &auditVerification{
+		skippable: expectedSkippable, logs: expectedLogs,
+		bucketIndexCreatedAt: make(map[uint64]*commonpb.Timestamp),
+		transactionUpdatedAt: make(map[uint64]*commonpb.Timestamp),
+	}
 
 	for {
-		entry, err := auditCursor.Next()
+		record, err := auditCursor.Next()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				break
@@ -2281,6 +2303,7 @@ func (c *Checker) verifyAuditHashChain(
 			return nil, fmt.Errorf("reading audit entry for hash chain verification: %w", err)
 		}
 
+		entry := record.GetEntry()
 		hasVerifiedRange = true
 
 		// `items` on the stored AuditEntry value is reserved for
@@ -2326,7 +2349,10 @@ func (c *Checker) verifyAuditHashChain(
 			return nil, fmt.Errorf("reading audit items for sequence %d: %w", entry.GetSequence(), itemsErr)
 		}
 
-		headerPayload, headerErr := state.BuildHashedHeaderPayload(entry)
+		headerPayload, headerErr := state.BuildHashedRecordPayload(record)
+		if headerErr == nil {
+			headerErr = record.VerifyEffectsDigest()
+		}
 		if headerErr == nil && entry.GetFailure() != nil {
 			failure := entry.GetFailure()
 			_, headerErr = domain.FailureFactsFromDetails(failure.GetDetails())
@@ -2473,6 +2499,9 @@ func (c *Checker) verifyAuditHashChain(
 						return nil, fmt.Errorf("invariant: audit replay produced duplicate log sequence %d", log.GetSequence())
 					}
 					expectedLogs[log.GetSequence()] = log
+					if log.GetPayload().GetCreateBucketIndex() != nil {
+						result.bucketIndexCreatedAt[log.GetSequence()] = entry.GetTimestamp()
+					}
 				}
 			} else {
 				// An incomplete replay cannot substantiate final ledger policy.

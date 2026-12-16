@@ -1988,3 +1988,13 @@ this addition. Upgrade every HTTP-serving node before clients opt in: older
 nodes reject the new query name. The service protocol stays unchanged. See the
 [HTTP contract](../architecture/subsystems/api/http-api.md#compact-write-acknowledgements)
 for retained internal work and rollout limits.
+
+### Optional audit secondary indexes
+
+An audit predicate beyond sequence requires a matching bucket index. When
+that index is missing, the server returns `INDEX_NOT_FOUND`. When the index
+is building locally, the server returns `INDEX_BUILDING`. A fresh bucket has
+no secondary audit indexes. Create and drop them with the standard
+`ledger:WriteIndexes` permission using `POST /v3/_/indexes` and
+`DELETE /v3/_/indexes/{canonicalId}` or the corresponding `Apply` variants
+with an empty ledger. See the [audit index contract](../architecture/subsystems/indexer/audit-indexes.md).

@@ -15,7 +15,7 @@ Metrics are organized into several categories:
 - **Storage Disk Usage**: Disk space consumption per component and volume
 - **Secondary Store Metrics**: The read index and usage store Pebble instances
 - **Caching & Attributes Metrics**: Numscript cache, attribute cache and Bloom filters
-- **Background Indexer Metrics**: Progress and lag of the index builder, usage builder and audit indexer
+- **Background Indexer Metrics**: Progress and lag of the joint index builder and usage builder
 - **Mirror Metrics**: Ingestion from an external source into a mirror ledger
 
 Repository tests check that instruments declared in Ledger source have table
@@ -690,7 +690,7 @@ not distinguish that state from an incomplete rebuild.
 
 Three background workers tail an upstream sequence into a derived store: the
 index builder (main store logs into the read index), the usage builder (audit
-chain into the usage store) and the audit indexer (audit chain into the audit
+chain into the usage store) and the index builder’s audit-search fold (audit chain into the audit
 index). Each reports how far it has got and how far it lags.
 
 | Metric | Type | Unit | Description |
@@ -702,9 +702,9 @@ index). Each reports how far it has got and how far it lags.
 | `usage.builder.last_indexed_sequence` | Gauge | - | Last audit sequence the usage builder processed |
 | `usage.builder.audit_last_sequence` | Gauge | - | Last audit sequence available upstream |
 | `usage.builder.lag` | Gauge | `{sequence}` | Audit sequences the usage builder is behind |
-| `audit.indexer.last_indexed_sequence` | Gauge | - | Last audit sequence the audit indexer indexed |
+| `audit.indexer.last_indexed_sequence` | Gauge | - | Last audit sequence committed by the joint fold |
 | `audit.indexer.audit_last_sequence` | Gauge | - | Last audit sequence available upstream |
-| `audit.indexer.lag` | Gauge | `{sequence}` | Audit sequences the audit indexer is behind |
+| `audit.indexer.lag` | Gauge | `{sequence}` | Audit sequences the joint fold is behind |
 
 A `lag` that keeps growing means the worker is falling behind its upstream
 sequence. Queries requiring an aligned projection may wait longer or time out;

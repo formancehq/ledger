@@ -104,6 +104,16 @@ func appendU64(buf []byte, v uint64) []byte {
 // nor a failure outcome. Apply path callers treat this as a fatal FSM
 // bug; verifier callers treat it as a tampering signal.
 func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
+	return buildHashedHeaderPayload(entry, nil)
+}
+
+// BuildHashedRecordPayload also binds the digest stored in the private audit
+// record. The digest stays private with the committed effects.
+func BuildHashedRecordPayload(record *auditpb.AuditRecord) ([]byte, error) {
+	return buildHashedHeaderPayload(record.GetEntry(), record.GetEffectsHash())
+}
+
+func buildHashedHeaderPayload(entry *auditpb.AuditEntry, effectsHash []byte) ([]byte, error) {
 	buf := make([]byte, 0, 128)
 
 	buf = appendU64(buf, entry.GetSequence())
@@ -127,7 +137,11 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 	switch out := entry.GetOutcome().(type) {
 	case *auditpb.AuditEntry_Success:
 		buf = appendU8(buf, outcomeTagSuccess)
-		buf = appendLenBytes(buf, buildAuditSuccessPayload(out.Success))
+		success := buildAuditSuccessPayload(out.Success)
+		if len(effectsHash) != 0 {
+			success = appendLenBytes(success, effectsHash)
+		}
+		buf = appendLenBytes(buf, success)
 	case *auditpb.AuditEntry_Failure:
 		buf = appendU8(buf, outcomeTagFailure)
 		buf = appendLenBytes(buf, buildAuditFailurePayload(out.Failure))

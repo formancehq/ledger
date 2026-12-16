@@ -176,12 +176,16 @@ func TestAdmitMetadataReplayAuditCapacityDoesNotDecodePayload(t *testing.T) {
 	request := metadataReplayRequest("retained", strings.Repeat("x", 1024))
 	original, err := h.admission.Admit(ctx, request)
 	require.NoError(t, err)
+	retainedAuditSequence := h.machine.State.NextAuditSequenceID - 1
+	_, err = h.admission.Admit(ctx, metadataReplayRequest("unrelated", strings.Repeat("x", 1024)))
+	require.NoError(t, err)
 	h.changePolicy(t, func(p *commonpb.ClusterPolicy) { p.MetadataMaxValueBytes = 512 })
 	h.afterApply = func(*raftcmdpb.Proposal) {
 		// The capacity gate needs only this key's sequence, not audit verification.
-		// An opaque invalid value proves that it never decodes the historical body
-		// (which can otherwise contain an unrelated, large signed request).
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(h.machine.State.NextAuditSequenceID - 1).Build()
+		// Keep the retained audit intact because the response reads its log there.
+		latestAuditSequence := h.machine.State.NextAuditSequenceID - 1
+		require.Greater(t, latestAuditSequence, retainedAuditSequence)
+		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(latestAuditSequence).Build()
 		batch := h.admission.store.OpenWriteSession()
 		require.NoError(t, batch.SetBytes(key, []byte{0xff}))
 		require.NoError(t, batch.Commit())

@@ -204,4 +204,4 @@ Registered in `misc/devenv/monitoring-dashboards/jsonnet/lib/metrics.libsonnet`:
 | `usage.builder.lag` | Difference between the two (indicator of the eventual-consistency window). |
 | `usagestore.level.size` / `memtable.size` / `cache.hits` / `cache.misses` | Pebble-internal metrics for the usagestore instance (parallel to the readindex namespace). |
 
-The three progress gauges are registered through `tailworker.RegisterTailGauges` — the same helper the audit indexer uses — so the naming pattern (`{ns}.last_indexed_sequence`, `{ns}.{source}_last_sequence`, `{ns}.lag`) stays consistent across every tail-worker subsystem.
+The three progress gauges are registered through `tailworker.RegisterTailGauges` — the same helper the index builder uses — so the naming pattern (`{ns}.last_indexed_sequence`, `{ns}.{source}_last_sequence`, `{ns}.lag`) stays consistent across every tail-worker subsystem.

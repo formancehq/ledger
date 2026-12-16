@@ -171,8 +171,8 @@ load `AuditEntry` values from the original main snapshot. Candidates ahead of
 the main audit sequence are trimmed. The audit lifecycle generation is captured
 before opening the projection snapshot and rechecked before accepting its
 certificate, so a concurrent rebuild cannot expose the previous generation.
-A disabled/rebuilding audit index fails a dependent query explicitly; it does
-not affect independent audit reads.
+A filter that requires an absent or rebuilding index fails explicitly.
+Unfiltered and sequence-only reads continue to use the main snapshot.
 
 **Version activation**: a rewrite stamps every event it writes with the one
 FSM sequence it read from, so a promoted version resolves as EMPTY at any pin

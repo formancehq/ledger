@@ -1,0 +1,83 @@
+package query
+
+import (
+	"errors"
+	"fmt"
+
+	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
+)
+
+// visitAuditMessage visits the length-delimited fields of a private audit
+// message without decoding or copying their payloads. The field numbers used
+// by its callers are declared in audit.proto.
+func visitAuditMessage(wire []byte, visit func(protowire.Number, []byte, []byte) error) error {
+	for len(wire) != 0 {
+		field, kind, tagLen := protowire.ConsumeTag(wire)
+		if tagLen < 0 {
+			return protowire.ParseError(tagLen)
+		}
+		if kind != protowire.BytesType {
+			n := protowire.ConsumeFieldValue(field, kind, wire[tagLen:])
+			if n < 0 {
+				return protowire.ParseError(n)
+			}
+			wire = wire[tagLen+n:]
+
+			continue
+		}
+
+		payload, n := protowire.ConsumeBytes(wire[tagLen:])
+		if n < 0 {
+			return protowire.ParseError(n)
+		}
+		if err := visit(field, payload, wire[:tagLen+n]); err != nil {
+			return err
+		}
+		wire = wire[tagLen+n:]
+	}
+
+	return nil
+}
+
+// readAuditReference opens the header and borrows the effects wire bytes
+// from the owned value fetched by GetValue. Raw postings backfills can decode
+// only the log fields they need without re-marshaling unrelated logs.
+func readAuditReference(reader dal.PebbleGetter, sequence uint64) (*auditpb.AuditEntry, []byte, error) {
+	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
+	value, err := dal.GetValue(reader, key)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var header *auditpb.AuditEntry
+	var effects []byte
+	err = visitAuditMessage(value, func(field protowire.Number, payload, _ []byte) error {
+		switch field {
+		case 1: // AuditRecord.entry
+			if header != nil {
+				return errors.New("duplicate audit header")
+			}
+			header = &auditpb.AuditEntry{}
+
+			return header.UnmarshalVT(payload)
+		case 2: // AuditRecord.effects
+			if effects != nil {
+				return errors.New("duplicate audit effects")
+			}
+			effects = payload
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("decoding referenced audit record %d: %w", sequence, err)
+	}
+	if header.GetSequence() != sequence || header.GetSuccess() == nil {
+		return nil, nil, fmt.Errorf("reference to missing or unsuccessful audit record %d", sequence)
+	}
+
+	return header, effects, nil
+}

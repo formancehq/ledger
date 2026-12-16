@@ -2127,15 +2127,8 @@ func TestSchemaRewrite_EmptyScanDefersThenPromotes(t *testing.T) {
 // the backfill iterator (query.ReadLogsSinceRaw) can read it back.
 func writeLogToFSM(t *testing.T, b *Builder, log *commonpb.Log) {
 	t.Helper()
-
-	data, err := log.MarshalVT()
-	require.NoError(t, err)
-
-	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence())
-
 	session := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, session.SetBytes(kb.Build(), data))
+	require.NoError(t, appendAuditedTestLogs(session, []*commonpb.Log{log}))
 	require.NoError(t, session.Commit())
 }
 

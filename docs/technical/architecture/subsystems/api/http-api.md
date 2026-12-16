@@ -736,8 +736,7 @@ The FSM can also reject a committed proposal before audit capture for
 maintenance mode or malformed caller attribution. Maintenance mode remains a
 public operational error; malformed caller attribution is internal-only and
 has no public reason. Neither implements `SerializableError`. The write gate's
-`WRITES_BLOCKED_*` sentinels and `AUDIT_DISABLED` likewise have no audited
-details.
+`WRITES_BLOCKED_*` sentinels likewise have no audited details.
 
 A `Reason` is a versioned wire contract: once shipped, clients match on it and
 it can never be renamed. `Classifiable` exists so a layer can classify a
@@ -1447,10 +1446,9 @@ Query parameters:
   snapshot whose Raft certificate covers the fixed main-store snapshot horizon;
   matching `AuditEntry` values are loaded from that same main snapshot.
   Unfiltered reads and sequence-only bounds scan the authoritative audit zone
-  directly and do not wait for the asynchronous audit index. A disabled,
-  rebuilding, cancelled, or deadline-bound required index fails explicitly
-  rather than returning a partial page. The consistency guarantee matches the
-  gRPC surface.
+  directly. A filter that requires an absent or rebuilding index fails
+  explicitly. A caller can cancel or set a deadline on a wait for a
+  certificate. The consistency guarantee matches the gRPC surface.
 
 **Response**: `{ "data": [ AuditEntry, ... ], "next": …, "previous": …, "hasMore": … }` (list omits per-order `items`).
 
@@ -1539,25 +1537,44 @@ idempotent: an index id with no registry entry on the ledger (never created,
 or already dropped) also returns `204` and appends a `DROP_INDEX` log entry.
 Only an unknown ledger returns `404`.
 
-#### Bucket-wide index reads
+#### Bucket audit indexes
 
 All index registry and status reads require `ledger:ReadIndexes`, for both
 ledger-targeted and bucket-wide routes. `ReadLedger` and `ReadOps` alone do not
 open these routes. Create and drop require `ledger:WriteIndexes`.
 
-Cluster-wide observability (registry entries whose owning ledger is empty, aggregated indexer progress):
+A new bucket has no secondary audit indexes. Each `audit:<field>` index is
+registered once for the bucket and serves audit queries across its ledgers.
+Its registry entry has an empty `ledger`.
+
+```http
+POST /v3/_/indexes
+Content-Type: application/json
+
+{
+  "id": "audit:timestamp"
+}
+```
+
+Creation returns `201 Created` after registration. Each replica backfills the
+field asynchronously. Use the per-index status route to observe local backfill
+progress. `currentVersion > 0` with `pendingVersion == 0` means the replica has
+completed the backfill.
 
 ```http
 GET /v3/_/indexes                        # ?scope=all (default) | bucket
-GET /v3/_/indexes/status?ledger=         # aggregate: LastIndexedSequence, Lag, IndexFileSize
-GET /v3/_/indexes/{canonicalId}          # single bucket-scoped Index entry
-GET /v3/_/indexes/{canonicalId}/status   # single bucket-scoped IndexEntry
+GET /v3/_/indexes/status?ledger=         # aggregate indexer progress
+GET /v3/_/indexes/{canonicalId}          # bucket index registry entry
+GET /v3/_/indexes/{canonicalId}/status   # per-replica index status
 ```
 
-The bucket-scoped single-index routes are a hook: no production write hits
-`SubAttrIndex` with an empty ledger. The cross-ledger audit index uses a separate
-read-store keyspace and serves filters on `GET /v3/_/audit-entries`, rather than
-appearing in these index registry routes.
+```http
+DELETE /v3/_/indexes/{canonicalId}
+```
+
+Deletion returns `204 No Content` after the drop commits, including when the
+index is already absent. See the [audit index contract](../indexer/audit-indexes.md)
+for supported fields and filtered-query behavior.
 
 ### Signing policy
 

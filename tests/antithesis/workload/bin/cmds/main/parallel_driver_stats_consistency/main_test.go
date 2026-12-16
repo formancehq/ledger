@@ -48,7 +48,7 @@ func TestStatsAllowsUsageLagAndConverges(t *testing.T) {
 	key := func(sub byte) *dal.KeyBuilder {
 		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(1)
 	}
-	require.NoError(t, batch.SetProto(key(dal.SubHistoryAudit).Build(), &auditpb.AuditEntry{Sequence: 1, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}}}))
+	require.NoError(t, batch.SetProto(key(dal.SubHistoryAudit).Build(), &auditpb.AuditRecord{Entry: &auditpb.AuditEntry{Sequence: 1, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}}}}))
 	require.NoError(t, batch.SetProto(key(dal.SubHistoryAppliedProposal).Build(), &proposalpb.AppliedProposal{Sequence: 1}))
 	require.NoError(t, batch.SetProto(key(dal.SubHistoryAuditItem).PutUint32(0).Build(), &auditpb.AuditItem{SerializedOrder: raw, LogSequence: 1}))
 	require.NoError(t, batch.SetProto(key(dal.SubHistoryLog).Build(), &commonpb.Log{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{

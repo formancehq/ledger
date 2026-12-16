@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/cockroachdb/pebble/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
@@ -19,8 +21,20 @@ import (
 
 // ReadLastLog returns the full last log entry from the given reader. Returns nil if no logs exist.
 func ReadLastLog(reader dal.PebbleReader) (*commonpb.Log, error) {
-	log, err := dal.ReadLastEntry[*commonpb.Log](reader, dal.ZoneHistory, dal.SubHistoryLog)
+	iter, err := ReadLogsSinceRaw(context.Background(), reader, 0)
 	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = iter.Close() }()
+	if !iter.Last() {
+		return nil, iter.Error()
+	}
+	value, err := iter.ValueAndErr()
+	if err != nil {
+		return nil, err
+	}
+	log := &commonpb.Log{}
+	if err := log.UnmarshalVT(value); err != nil {
 		return nil, fmt.Errorf("reading last log: %w", err)
 	}
 
@@ -44,29 +58,97 @@ func ReadLastSequence(reader dal.PebbleReader) (uint64, error) {
 
 // ReadLogBySequence retrieves a log by its sequence number from the given reader.
 func ReadLogBySequence(ctx context.Context, reader dal.PebbleGetter, sequence uint64) (*commonpb.Log, error) {
+	return NewLogReader(reader).ReadBySequence(ctx, sequence)
+}
+
+// LogReader resolves point reads from one reader, retaining the most recent
+// audit record. Use one per ordered batch so logs from a single proposal share
+// that lookup. A LogReader is not safe for concurrent use.
+type LogReader struct {
+	reader dal.PebbleGetter
+	audit  uint64
+	first  uint64
+	logs   [][]byte
+}
+
+// NewLogReader binds a log reader to the lifetime of reader.
+func NewLogReader(reader dal.PebbleGetter) *LogReader {
+	return &LogReader{reader: reader}
+}
+
+func (r *LogReader) ReadBySequence(ctx context.Context, sequence uint64) (*commonpb.Log, error) {
 	_, span := queryTracer.Start(ctx, "query.get_log",
 		trace.WithAttributes(attribute.Int64("sequence", int64(sequence)))) // #nosec G115 -- The signed conversion is for the trace attribute only; the sequence remains unsigned.
 	defer span.End()
 
-	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
-		PutUint64(sequence)
+	return r.read(sequence)
+}
 
-	log, err := dal.ReadProto[*commonpb.Log](reader, kb.Build())
+func (r *LogReader) read(sequence uint64) (*commonpb.Log, error) {
+	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
+	value, err := dal.GetValue(r.reader, key)
+	if err != nil || value == nil {
+		return nil, err
+	}
+	raw, err := r.resolve(sequence, value)
 	if err != nil {
-		return nil, fmt.Errorf("getting system log by sequence: %w", err)
+		return nil, err
+	}
+	log := &commonpb.Log{}
+	if err := log.UnmarshalVT(raw); err != nil {
+		return nil, fmt.Errorf("decoding log %d: %w", sequence, err)
+	}
+	if log.GetSequence() != sequence {
+		return nil, fmt.Errorf("log at key %d carries sequence %d", sequence, log.GetSequence())
 	}
 
 	return log, nil
 }
 
+func (r *LogReader) resolve(sequence uint64, value []byte) ([]byte, error) {
+	auditSequence, err := dal.DecodeLogReference(value)
+	if err != nil {
+		return nil, err
+	}
+	if auditSequence == 0 {
+		return value, nil
+	}
+	if auditSequence != r.audit {
+		header, effects, err := readAuditReference(r.reader, auditSequence)
+		if err != nil {
+			return nil, err
+		}
+		var logs [][]byte
+		if err := visitAuditMessage(effects, func(field protowire.Number, payload, _ []byte) error {
+			if field == 1 { // AuditEffects.logs
+				logs = append(logs, payload)
+			}
+
+			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("reading logs in audit record %d: %w", auditSequence, err)
+		}
+		first := header.GetSuccess().GetMinLogSequence()
+		last := header.GetSuccess().GetMaxLogSequence()
+		if first == 0 || last < first || len(logs) == 0 || last-first != uint64(len(logs))-1 {
+			return nil, fmt.Errorf("audit record %d has an inconsistent log range [%d, %d]", auditSequence, first, last)
+		}
+		r.audit, r.first, r.logs = auditSequence, first, logs
+	}
+
+	if sequence < r.first || sequence-r.first >= uint64(len(r.logs)) {
+		return nil, fmt.Errorf("audit record %d does not cover log %d", auditSequence, sequence)
+	}
+
+	return r.logs[sequence-r.first], nil
+}
+
 // ledgerLogCursor iterates over pre-fetched global sequences and fetches full
 // Log entries from Pebble on demand. It holds no long-lived resources.
 type ledgerLogCursor struct {
-	ctx    context.Context
-	pebble dal.PebbleReader
-	seqs   []uint64
-	pos    int
+	logs LogReader
+	seqs []uint64
+	pos  int
 }
 
 func (c *ledgerLogCursor) Next() (*commonpb.Log, error) {
@@ -79,7 +161,7 @@ func (c *ledgerLogCursor) Next() (*commonpb.Log, error) {
 
 	// Log history is permanent: an indexed sequence missing from the log
 	// zone is a consistency failure, never a legitimate miss.
-	log, err := ReadLogBySequence(c.ctx, c.pebble, seq)
+	log, err := c.logs.read(seq)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +185,7 @@ func (c *ledgerLogCursor) Close() error { return nil }
 // truncated query result is worse than a clear error because the caller
 // cannot tell it apart from a legitimate empty result.
 func ReadLedgerLogsCompiled(
-	ctx context.Context,
+	_ context.Context,
 	pebbleReader dal.PebbleReader,
 	indexReader dal.PebbleGetter,
 	ledgerName string,
@@ -155,53 +237,68 @@ func ReadLedgerLogsCompiled(
 		_ = closer.Close()
 	}
 
-	return &ledgerLogCursor{ctx: ctx, pebble: pebbleReader, seqs: seqs}, nil
+	return &ledgerLogCursor{logs: LogReader{reader: pebbleReader}, seqs: seqs}, nil
 }
 
-// ReadLogsSinceRaw returns a raw Pebble iterator for logs after the given
-// sequence. The caller receives raw key/value bytes without proto
-// deserialization and is responsible for closing the iterator.
-// The iterator is already positioned at the first valid entry (via First()).
-func ReadLogsSinceRaw(_ context.Context, reader dal.PebbleReader, afterSequence uint64) (*pebble.Iterator, error) {
-	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog)
+// RawLogIterator iterates log keys and resolves their payloads on demand.
+// It caches the most recent audit record so a sequential scan only fetches
+// each record once. ValueAndErr returns borrowed wire bytes.
+type RawLogIterator struct {
+	iter *pebble.Iterator
+	logs LogReader
+}
 
-	if afterSequence > 0 {
-		kb.PutUint64(afterSequence + 1)
+func (i *RawLogIterator) First() bool            { return i.iter.First() }
+func (i *RawLogIterator) Last() bool             { return i.iter.Last() }
+func (i *RawLogIterator) Next() bool             { return i.iter.Next() }
+func (i *RawLogIterator) SeekGE(key []byte) bool { return i.iter.SeekGE(key) }
+func (i *RawLogIterator) Valid() bool            { return i.iter.Valid() }
+func (i *RawLogIterator) Key() []byte            { return i.iter.Key() }
+func (i *RawLogIterator) Error() error           { return i.iter.Error() }
+func (i *RawLogIterator) Close() error           { return i.iter.Close() }
+
+func (i *RawLogIterator) ValueAndErr() ([]byte, error) {
+	key := i.Key()
+	if len(key) != 10 {
+		return nil, fmt.Errorf("malformed log key of %d bytes", len(key))
+	}
+	value, err := i.iter.ValueAndErr()
+	if err != nil {
+		return nil, err
 	}
 
-	lowerBound := kb.Build()
+	return i.logs.resolve(binary.BigEndian.Uint64(key[2:]), value)
+}
 
-	upperBound := dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog)
+// ReadLogsSinceRaw opens an iterator over log sequences strictly after
+// afterSequence. The caller positions and closes the iterator.
+func ReadLogsSinceRaw(_ context.Context, reader dal.PebbleReader, afterSequence uint64) (*RawLogIterator, error) {
+	kb := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog)
+	upper := dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog)
+	lower := upper
+	if afterSequence != math.MaxUint64 {
+		if afterSequence != 0 {
+			kb.PutUint64(afterSequence + 1)
+		}
+		lower = kb.Build()
+	}
 
-	iter, err := dal.NewBoundedIter(reader, lowerBound, upperBound)
+	iter, err := dal.NewBoundedIter(reader, lower, upper)
 	if err != nil {
 		return nil, fmt.Errorf("creating raw iterator for logs: %w", err)
 	}
 
-	return iter, nil
+	return &RawLogIterator{iter: iter, logs: LogReader{reader: reader}}, nil
 }
 
-// ReadLogsSince returns a cursor over global log entries after the given sequence from the given reader.
-// Pass afterSequence=0 to return all log entries.
+// ReadLogsSince returns a cursor over global log entries strictly after the
+// given sequence. Pass zero to start at the beginning.
 func ReadLogsSince(ctx context.Context, reader dal.PebbleReader, afterSequence uint64, opts ...dal.ProtoCursorOption) (cursor.Cursor[*commonpb.Log], error) {
-	_, span := queryTracer.Start(ctx, "query.list_logs")
+	ctx, span := queryTracer.Start(ctx, "query.list_logs")
 	defer span.End()
-
-	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog)
-
-	if afterSequence > 0 {
-		kb.PutUint64(afterSequence + 1)
-	}
-
-	lowerBound := kb.Build()
-
-	upperBound := dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryLog)
-
-	iter, err := dal.NewBoundedIter(reader, lowerBound, upperBound)
+	iter, err := ReadLogsSinceRaw(ctx, reader, afterSequence)
 	if err != nil {
-		return nil, fmt.Errorf("creating iterator for logs: %w", err)
+		return nil, err
 	}
 
 	return dal.NewProtoCursor[*commonpb.Log](iter, opts...), nil

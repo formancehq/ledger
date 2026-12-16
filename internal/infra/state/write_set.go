@@ -244,7 +244,8 @@ type mergeDrained struct {
 // created log or a reference back to an idempotency-matched prior log).
 // Merge filters out the ReferenceSequence entries, injects the per-log
 // purged_volumes subset (see purgedByLog), and writes the resulting logs to
-// Pebble via AppendLogs. Pass nil when the proposal produced no orders
+// Pebble. An audited proposal indexes references to its pending audit record.
+// Pass nil when the proposal produced no orders
 // (technical-only path).
 //
 // Merge is structured in four phases so Pebble keys are written in
@@ -266,7 +267,7 @@ type mergeDrained struct {
 //     mergeSimpleWithCache so the marshaled value bytes are shared.
 //     ZonePerLedger (0x03): SubPLReversions (01) → MirrorSourceHead (04) →
 //     MirrorStatus (06). Sub-prefix 05 is reserved and unused (EN-1513).
-//     ZoneHistory (0x04): SubHistoryLog (01) via AppendLogs. SubHistoryAudit (02),
+//     ZoneHistory (0x04): SubHistoryLog references (01). SubHistoryAudit (02),
 //     AuditItem (03) and AppliedProposal (04) are written by applyProposal
 //     after Merge returns, preserving the global History ordering.
 //     ZoneIdempotency (0x05).
@@ -283,6 +284,10 @@ type mergeDrained struct {
 // New write sites must follow the relevant zone and sub-prefix. Route a new
 // write through its zone helper rather than appending it after finalization.
 func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference) error {
+	return b.merge(batch, logsOrRefs, 0)
+}
+
+func (b *WriteSet) merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference, auditSequence uint64) error {
 	// A generation byte is shared by every attribute/cache flush in this batch.
 	genByte := byte(b.fsm.Registry.Cache.CurrentGeneration() % 2)
 	d, err := b.drainDerived()
@@ -305,7 +310,13 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 		return err
 	}
 	// History logs precede the later history rows written by applyProposal.
-	if err := AppendLogs(batch, createdLogs); err != nil {
+	if auditSequence != 0 {
+		err = appendLogReferences(batch, createdLogs, auditSequence)
+	} else {
+		// Isolated order replay has no audit record to reference.
+		err = AppendLogs(batch, createdLogs)
+	}
+	if err != nil {
 		return fmt.Errorf("failed appending pending logs: %w", err)
 	}
 	if err := b.Derived.Idempotency.Merge(batch); err != nil {

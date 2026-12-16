@@ -2,12 +2,14 @@ package check
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
@@ -17,6 +19,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -319,7 +322,9 @@ func persistAuditEntryAfter(t *testing.T, store *dal.Store, entry *auditpb.Audit
 
 	gen := processing.NewHashGenerator(commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3, checkerTestAuditKey)
 
-	headerPayload, err := state.BuildHashedHeaderPayload(entry)
+	record := signAuditFixtureRecord(entry)
+
+	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 
 	hashSlices := make([][]byte, 0, 1+len(items))
@@ -331,7 +336,28 @@ func persistAuditEntryAfter(t *testing.T, store *dal.Store, entry *auditpb.Audit
 
 	_, entry.Hash = gen.Compute(nil, lastHash, hashSlices)
 
-	rewriteAuditEntry(t, store, entry, items)
+	writeAuditRecordForCheck(t, store, record, items)
+}
+
+// auditFixtureRecord gives synthetic checker histories a private payload.
+// Boundary tests vary the header and items on purpose and exercise their
+// existing independent correctness checks, even when the range is malformed.
+func auditFixtureRecord(entry *auditpb.AuditEntry) *auditpb.AuditRecord {
+	record := &auditpb.AuditRecord{Entry: entry}
+	if success := entry.GetSuccess(); success.GetMinLogSequence() != 0 || success.GetMaxLogSequence() != 0 {
+		record.Effects = &auditpb.AuditEffects{}
+	}
+
+	return record
+}
+
+func signAuditFixtureRecord(entry *auditpb.AuditEntry) *auditpb.AuditRecord {
+	record := auditFixtureRecord(entry)
+	if effects := record.GetEffects(); effects != nil {
+		record.EffectsHash = effects.Digest()
+	}
+
+	return record
 }
 
 func testCallerSnapshot() *commonpb.CallerSnapshot {
@@ -345,11 +371,28 @@ func testCallerSnapshot() *commonpb.CallerSnapshot {
 func rewriteAuditEntry(t *testing.T, store *dal.Store, entry *auditpb.AuditEntry, items []*auditpb.AuditItem) {
 	t.Helper()
 
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	existing, err := query.ReadAuditRecord(t.Context(), handle, entry.GetSequence())
+	require.NoError(t, handle.Close())
+	if errors.Is(err, domain.ErrNotFound) {
+		existing = auditFixtureRecord(entry)
+	} else {
+		require.NoError(t, err)
+	}
+	writeAuditRecordForCheck(t, store, &auditpb.AuditRecord{
+		Entry: entry, Effects: existing.GetEffects(), EffectsHash: existing.GetEffectsHash(),
+	}, items)
+}
+
+func writeAuditRecordForCheck(t *testing.T, store *dal.Store, record *auditpb.AuditRecord, items []*auditpb.AuditItem) {
+	t.Helper()
+	entry := record.GetEntry()
 	batch := store.OpenWriteSession()
 	batch.KeyBuilder.
 		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).
 		PutUint64(entry.GetSequence())
-	require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), entry))
+	require.NoError(t, batch.SetProto(batch.KeyBuilder.Consume(), record))
 
 	for _, item := range items {
 		batch.KeyBuilder.
@@ -612,4 +655,24 @@ func TestVerifyAuditHashChain_MarksSigningFoldTruncatedOnEveryBreak(t *testing.T
 				"an early exit on a chain break must mark the log-bound derivation incomplete, or the pass compares a partial bound against the stored head")
 		})
 	}
+}
+
+func TestVerifyAuditHashChainDetectsChangedCommittedEffects(t *testing.T) {
+	t.Parallel()
+	store := createTestStore(t)
+	entry, items := newRichAuditEntry("success")
+	persistAuditEntry(t, store, entry, items, "")
+	require.Empty(t, runChainVerifier(t, store, ""))
+
+	primary, err := store.NewReadHandle()
+	require.NoError(t, err)
+	record, err := query.ReadAuditRecord(t.Context(), primary, entry.GetSequence())
+	require.NoError(t, err)
+	require.NoError(t, primary.Close())
+	record.GetEffects().Logs = append(record.GetEffects().GetLogs(), &commonpb.Log{Sequence: 98})
+	writeAuditRecordForCheck(t, store, record, items)
+
+	findings := runChainVerifier(t, store, "")
+	require.Len(t, findings, 1)
+	require.Contains(t, findings[0].GetMessage(), "committed effects digest mismatch")
 }

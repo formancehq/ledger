@@ -33,11 +33,11 @@ func TestListAuditEntriesTrimsProjectionAheadOfMainSnapshot(t *testing.T) {
 
 	mainBatch := store.OpenWriteSession()
 	mainKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
-	require.NoError(t, mainBatch.SetProto(mainKey, &auditpb.AuditEntry{
+	require.NoError(t, mainBatch.SetProto(mainKey, &auditpb.AuditRecord{Entry: &auditpb.AuditEntry{
 		Sequence: 1,
 		Outcome:  &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}},
 		Ledgers:  []string{"main"},
-	}))
+	}}))
 	require.NoError(t, mainBatch.Commit())
 
 	rs, err := readstore.New(t.TempDir(), logger, readstore.DefaultConfig())

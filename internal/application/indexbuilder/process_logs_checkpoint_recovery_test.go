@@ -44,7 +44,7 @@ func seedCheckpointScenario(t *testing.T, b *Builder, appliedIndex uint64, logs 
 	t.Helper()
 
 	batch := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, state.AppendLogs(batch, logs))
+	require.NoError(t, appendAuditedTestLogs(batch, logs))
 	require.NoError(t, state.SetAppliedIndex(batch, appliedIndex))
 	require.NoError(t, batch.Commit())
 
@@ -73,10 +73,9 @@ func durableCursor(t *testing.T, b *Builder) uint64 {
 	return cursor
 }
 
-// A builder that dies while the checkpoint log is being materialized (here:
-// parked on the audit wait) has not committed its cursor past that log. The
-// restarted builder resumes at the log, re-indexes nothing and materializes.
-func TestProcessLogsResumesAtCheckpointLogAfterDyingDuringMaterialization(t *testing.T) {
+// A builder interrupted while waiting for audit has already committed the
+// audit entry. Boot reloads the pending action and retries only materialization.
+func TestProcessLogsResumesCheckpointActionAfterInterrupt(t *testing.T) {
 	t.Parallel()
 
 	b := newTestBuilderWithStore(t)
@@ -89,51 +88,26 @@ func TestProcessLogsResumesAtCheckpointLogAfterDyingDuringMaterialization(t *tes
 	)
 	seedCheckpointScenario(t, b, horizon, &commonpb.Log{Sequence: 1}, createCheckpointLog(2, checkpointID, horizon))
 
-	type result struct {
-		cursor uint64
-		err    error
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan result, 1)
-	go func() {
-		cursor, err := b.processLogs(ctx, 0, time.Time{})
-		done <- result{cursor: cursor, err: err}
-	}()
-	// A parked builder holds a store read handle; release it before the
-	// stores close, so a failed assertion reports instead of deadlocking.
-	t.Cleanup(func() {
-		cancel()
-		<-done
-		done <- result{}
-	})
-
-	require.Eventually(t, func() bool {
-		progress, err := b.readStore.ReadRaftProgress()
-
-		return err == nil && progress == horizon
-	}, 5*time.Second, 10*time.Millisecond, "the batch crossing the checkpoint log must publish the certificate before waiting for audit")
-	// Log 1 writes no rows, so its batch persisted no progress either: the
-	// durable cursor is anywhere before the checkpoint log, never at it.
-	require.Less(t, durableCursor(t, b), uint64(2), "the cursor must not pass the checkpoint log before the read index is marked")
 	readIndexDir := b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)
+	artifactDir := filepath.Dir(readIndexDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(artifactDir), 0o750))
+	require.NoError(t, os.WriteFile(artifactDir, nil, 0o600))
+	reached, err := b.processLogs(t.Context(), 0, time.Time{})
+	require.ErrorContains(t, err, "clearing stale read index checkpoint")
+	require.Equal(t, uint64(2), reached)
+	require.Equal(t, uint64(2), durableCursor(t, b))
 	require.False(t, dal.CheckpointDirReady(readIndexDir))
+	require.NoError(t, os.Remove(artifactDir))
 
-	cancel()
-	var got result
-	select {
-	case got = <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("processLogs did not stop on cancellation")
-	}
-	done <- got
-	require.Error(t, got.err)
-	require.Less(t, got.cursor, uint64(2))
-	require.Less(t, durableCursor(t, b), uint64(2), "an interrupted materialization leaves the cursor before the checkpoint log")
-
-	certifyAudit(t, b, horizon)
-
-	// Resume from the durable cursor, as a restarted builder does.
-	cursor, err := b.processLogs(context.Background(), durableCursor(t, b), time.Time{})
+	// Discard the worker's local positions and load both from Pebble.
+	b.lastAuditSequence.Store(0)
+	b.pendingCheckpointLog = 0
+	b.projectionTargetActive = false
+	cursor, _, err := b.bootInit(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), b.lastAuditSequence.Load())
+	require.Equal(t, uint64(2), b.pendingCheckpointLog)
+	cursor, err = b.processLogs(t.Context(), cursor, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), cursor)
 	require.Equal(t, uint64(2), durableCursor(t, b))
@@ -147,10 +121,9 @@ func TestProcessLogsResumesAtCheckpointLogAfterDyingDuringMaterialization(t *tes
 	require.Equal(t, horizon, frozenProgress, "the frozen read index must carry the certificate it promised")
 }
 
-// A builder that dies after marking the read index but before committing its
-// cursor re-crosses the log: the marked directory is kept as is and the cursor
-// moves past the log.
-func TestProcessLogsRecrossKeepsMarkedReadIndex(t *testing.T) {
+// Recovering a pending action after the marker was published preserves
+// the marked directory and clears the pending position.
+func TestProcessLogsPendingActionKeepsMarkedReadIndex(t *testing.T) {
 	t.Parallel()
 
 	b := newTestBuilderWithStore(t)
@@ -170,25 +143,28 @@ func TestProcessLogsRecrossKeepsMarkedReadIndex(t *testing.T) {
 	readIndexDir := b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)
 	require.True(t, dal.CheckpointDirReady(readIndexDir))
 
-	// The residue of dying between the marker and the cursor commit: the
-	// durable cursor still points before the checkpoint log.
+	// Recreate the state after publishing the marker and before the
+	// pending action was cleared.
 	batch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteProgress(batch, 1))
+	require.NoError(t, b.readStore.WritePendingCheckpointLog(batch, 2))
 	require.NoError(t, batch.Commit())
 	sentinel := filepath.Join(readIndexDir, "sentinel")
 	require.NoError(t, os.WriteFile(sentinel, nil, 0o600))
 
-	cursor, err = b.processLogs(context.Background(), 1, time.Time{})
+	cursor, _, err = b.bootInit(t.Context())
 	require.NoError(t, err)
+	require.Equal(t, uint64(2), b.pendingCheckpointLog)
+	cursor, err = b.processLogs(t.Context(), cursor, time.Time{})
+	require.NoError(t, err)
+	require.Zero(t, b.pendingCheckpointLog)
 	require.Equal(t, uint64(2), cursor)
 	require.Equal(t, uint64(2), durableCursor(t, b))
 	require.FileExists(t, sentinel, "a marked read index must not be rebuilt on the re-cross")
 }
 
-// A checkpoint log met mid-batch ends the batch before it and heads the next
-// one alone, so the cursor commit that precedes a materialization covers no
-// rows the re-cross would have to write again.
-func TestProcessLogsGivesCheckpointLogsTheirOwnBatch(t *testing.T) {
+// An entry with a checkpoint action ends the fold batch before any later
+// entry can affect the filesystem action or the captured read store.
+func TestProcessLogsEndsBatchAfterCheckpointEntry(t *testing.T) {
 	t.Parallel()
 
 	b := newTestBuilderWithStore(t)
@@ -215,7 +191,7 @@ func TestProcessLogsGivesCheckpointLogsTheirOwnBatch(t *testing.T) {
 
 	// An expired deadline stops each call after one batch.
 	expired := time.Unix(1, 0)
-	want := []uint64{2, 3, 4, 5, 6}
+	want := []uint64{3, 5, 6}
 	cursor := uint64(0)
 	for _, wantCursor := range want {
 		var err error

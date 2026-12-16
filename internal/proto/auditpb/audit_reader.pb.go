@@ -6,6 +6,7 @@ package auditpb
 import (
 	bytes "bytes"
 	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	proposalpb "github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	signaturepb "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	slices "slices"
 )
@@ -330,6 +331,194 @@ func (l auditSuccessListReadonly) Range(yield func(int, AuditSuccessReader) bool
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewAuditSuccessListReader(s []*AuditSuccess) AuditSuccessListReader {
 	return auditSuccessListReadonly(s)
+}
+
+// AuditRecordReader provides read-only access to AuditRecord.
+// Call Mutate() to obtain a mutable clone.
+type AuditRecordReader interface {
+	GetEntry() AuditEntryReader
+	GetEffects() AuditEffectsReader
+	GetEffectsHash() []byte
+	Mutate() *AuditRecord
+}
+
+type auditRecordReadonly AuditRecord
+
+func (r *auditRecordReadonly) GetEntry() AuditEntryReader {
+	v := (*AuditRecord)(r).GetEntry()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *auditRecordReadonly) GetEffects() AuditEffectsReader {
+	v := (*AuditRecord)(r).GetEffects()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *auditRecordReadonly) GetEffectsHash() []byte {
+	return bytes.Clone((*AuditRecord)(r).GetEffectsHash())
+}
+
+func (r *auditRecordReadonly) Mutate() *AuditRecord {
+	return (*AuditRecord)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AuditRecord.
+func (m *AuditRecord) AsReader() AuditRecordReader {
+	if m == nil {
+		return nil
+	}
+	return (*auditRecordReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AuditRecord.
+func (m *AuditRecord) Mutate() *AuditRecord {
+	return m.CloneVT()
+}
+
+// AuditRecordListReader provides read-only iteration over []*AuditRecord.
+type AuditRecordListReader interface {
+	Len() int
+	Get(i int) AuditRecordReader
+	Range(yield func(int, AuditRecordReader) bool)
+}
+
+type auditRecordListReadonly []*AuditRecord
+
+func (l auditRecordListReadonly) Len() int { return len(l) }
+
+func (l auditRecordListReadonly) Get(i int) AuditRecordReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l auditRecordListReadonly) Range(yield func(int, AuditRecordReader) bool) {
+	for i, v := range l {
+		var r AuditRecordReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAuditRecordListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAuditRecordListReader(s []*AuditRecord) AuditRecordListReader {
+	return auditRecordListReadonly(s)
+}
+
+// AuditEffectsReader provides read-only access to AuditEffects.
+// Call Mutate() to obtain a mutable clone.
+type AuditEffectsReader interface {
+	GetLogs() commonpb.LogListReader
+	GetTransientVolumes() AuditEffects_TransientVolumesMapReader
+	Mutate() *AuditEffects
+}
+
+type auditEffectsReadonly AuditEffects
+
+func (r *auditEffectsReadonly) GetLogs() commonpb.LogListReader {
+	return commonpb.NewLogListReader((*AuditEffects)(r).GetLogs())
+}
+
+func (r *auditEffectsReadonly) GetTransientVolumes() AuditEffects_TransientVolumesMapReader {
+	return auditEffects_transientVolumesMapReadonly((*AuditEffects)(r).GetTransientVolumes())
+}
+
+func (r *auditEffectsReadonly) Mutate() *AuditEffects {
+	return (*AuditEffects)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AuditEffects.
+func (m *AuditEffects) AsReader() AuditEffectsReader {
+	if m == nil {
+		return nil
+	}
+	return (*auditEffectsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AuditEffects.
+func (m *AuditEffects) Mutate() *AuditEffects {
+	return m.CloneVT()
+}
+
+// AuditEffectsListReader provides read-only iteration over []*AuditEffects.
+type AuditEffectsListReader interface {
+	Len() int
+	Get(i int) AuditEffectsReader
+	Range(yield func(int, AuditEffectsReader) bool)
+}
+
+type auditEffectsListReadonly []*AuditEffects
+
+func (l auditEffectsListReadonly) Len() int { return len(l) }
+
+func (l auditEffectsListReadonly) Get(i int) AuditEffectsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l auditEffectsListReadonly) Range(yield func(int, AuditEffectsReader) bool) {
+	for i, v := range l {
+		var r AuditEffectsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAuditEffectsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAuditEffectsListReader(s []*AuditEffects) AuditEffectsListReader {
+	return auditEffectsListReadonly(s)
+}
+
+// AuditEffects_TransientVolumesMapReader provides read-only access to AuditEffects.TransientVolumes.
+type AuditEffects_TransientVolumesMapReader interface {
+	Len() int
+	Get(k string) (proposalpb.TouchedVolumeListReader, bool)
+	Range(yield func(string, proposalpb.TouchedVolumeListReader) bool)
+}
+
+type auditEffects_transientVolumesMapReadonly map[string]*proposalpb.TouchedVolumeList
+
+func (m auditEffects_transientVolumesMapReadonly) Len() int { return len(m) }
+
+func (m auditEffects_transientVolumesMapReadonly) Get(k string) (proposalpb.TouchedVolumeListReader, bool) {
+	v, ok := m[k]
+	if !ok || v == nil {
+		return nil, ok
+	}
+	return v.AsReader(), true
+}
+
+func (m auditEffects_transientVolumesMapReadonly) Range(yield func(string, proposalpb.TouchedVolumeListReader) bool) {
+	for k, v := range m {
+		var r proposalpb.TouchedVolumeListReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(k, r) {
+			return
+		}
+	}
 }
 
 // AuditFailureReader provides read-only access to AuditFailure.

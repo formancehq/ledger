@@ -46,7 +46,7 @@ func TestReadersIncludeMaxUint64Sequence(t *testing.T) {
 	logValue, err := (&commonpb.Log{Sequence: math.MaxUint64}).MarshalVT()
 	require.NoError(t, err)
 
-	auditValue, err := (&auditpb.AuditEntry{Sequence: math.MaxUint64}).MarshalVT()
+	auditValue, err := (&auditpb.AuditRecord{Entry: &auditpb.AuditEntry{Sequence: math.MaxUint64}}).MarshalVT()
 	require.NoError(t, err)
 
 	proposalValue, err := (&proposalpb.AppliedProposal{}).MarshalVT()

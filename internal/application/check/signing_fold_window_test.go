@@ -56,7 +56,8 @@ func writeSigningAuditEntry(
 		},
 	}
 
-	headerPayload, err := state.BuildHashedHeaderPayload(entry)
+	record := signAuditFixtureRecord(entry)
+	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 
 	hashSlices := make([][]byte, 0, 1+len(items))
@@ -69,7 +70,7 @@ func writeSigningAuditEntry(
 	gen := processing.NewHashGenerator(commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3, checkerTestAuditKey)
 	_, entry.Hash = gen.Compute(nil, prevHash, hashSlices)
 
-	rewriteAuditEntry(t, store, entry, items)
+	writeAuditRecordForCheck(t, store, record, items)
 
 	return entry.GetHash()
 }

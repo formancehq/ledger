@@ -84,7 +84,7 @@
     comparison_duration: 'log_integrity.comparison.duration',
   },
 
-  // audit.indexer — internal/application/auditindexer/indexer.go
+  // audit.indexer — internal/application/indexbuilder/builder.go
   audit_indexer:: {
     last_indexed_sequence: 'audit.indexer.last_indexed_sequence',
     audit_last_sequence: 'audit.indexer.audit_last_sequence',

@@ -151,7 +151,8 @@ func persistSuccessAuditEntries(t *testing.T, store *dal.Store, ranges [][2]uint
 			},
 		}
 
-		headerPayload, err := state.BuildHashedHeaderPayload(entry)
+		record := signAuditFixtureRecord(entry)
+		headerPayload, err := state.BuildHashedRecordPayload(record)
 		require.NoError(t, err)
 
 		hashSlices := make([][]byte, 0, 1+len(items))
@@ -164,7 +165,7 @@ func persistSuccessAuditEntries(t *testing.T, store *dal.Store, ranges [][2]uint
 		hashScratch, entry.Hash = gen.Compute(hashScratch, lastHash, hashSlices)
 		lastHash = entry.GetHash()
 
-		rewriteAuditEntry(t, store, entry, items)
+		writeAuditRecordForCheck(t, store, record, items)
 	}
 }
 
@@ -258,7 +259,8 @@ func appendEngineAuditEntry(t *testing.T, in engineAuditEntry) {
 
 	gen := processing.NewHashGenerator(commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3, engine.clusterID)
 
-	headerPayload, err := state.BuildHashedHeaderPayload(in.entry)
+	record := signAuditFixtureRecord(in.entry)
+	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 
 	hashSlices := make([][]byte, 0, 1+len(in.items))
@@ -270,7 +272,7 @@ func appendEngineAuditEntry(t *testing.T, in engineAuditEntry) {
 
 	_, in.entry.Hash = gen.Compute(nil, engine.lastAuditHash, hashSlices)
 
-	rewriteAuditEntry(t, engine.store, in.entry, in.items)
+	writeAuditRecordForCheck(t, engine.store, record, in.items)
 
 	engine.lastAuditHash = in.entry.GetHash()
 	engine.nextAuditSequenceID++
@@ -988,12 +990,13 @@ func persistItemlessSuccessAuditEntry(t *testing.T, store *dal.Store, minSeq, ma
 		},
 	}
 
-	headerPayload, err := state.BuildHashedHeaderPayload(entry)
+	record := signAuditFixtureRecord(entry)
+	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 
 	_, entry.Hash = gen.Compute(nil, nil, [][]byte{headerPayload})
 
-	rewriteAuditEntry(t, store, entry, nil)
+	writeAuditRecordForCheck(t, store, record, nil)
 }
 
 // TestCheck_LogBounds_SparseInjectedTailCountsRowsNotWidth pins the count on
@@ -1207,7 +1210,8 @@ func TestCheck_LogBounds_SuccessRangeWithoutItemsIsNotAnOracle(t *testing.T) {
 				},
 			}
 
-			headerPayload, err := state.BuildHashedHeaderPayload(entry)
+			record := signAuditFixtureRecord(entry)
+			headerPayload, err := state.BuildHashedRecordPayload(record)
 			require.NoError(t, err)
 
 			hashSlices := make([][]byte, 0, 1+len(tc.items))
@@ -1219,7 +1223,7 @@ func TestCheck_LogBounds_SuccessRangeWithoutItemsIsNotAnOracle(t *testing.T) {
 
 			_, entry.Hash = gen.Compute(nil, nil, hashSlices)
 
-			rewriteAuditEntry(t, store, entry, tc.items)
+			writeAuditRecordForCheck(t, store, record, tc.items)
 
 			errs := collectCheckErrors(t, store, attributes.New())
 			if len(tc.items) > 0 {

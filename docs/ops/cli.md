@@ -856,7 +856,9 @@ Commands for creating, dropping, listing, and inspecting indexes on ledgers.
 
 #### indexes create
 
-Create an opt-in index on a ledger. Each replica builds its own index. Queries that need it are rejected until that replica can serve it; unrelated queries remain available.
+Create an opt-in index on a ledger or an audit index on the bucket. A new
+bucket has no secondary audit indexes. Indexes build in the background.
+Queries that need the index are rejected until it is ready.
 
 **Aliases:** `c`
 
@@ -868,9 +870,9 @@ ledgerctl indexes create [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `reverted-at`, `account-asset` |
-| `--target` | | Target type for metadata index: `account` or `transaction` |
+| `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
+| `--type` | | Index type from the table below. Prompts for a type if omitted. |
+| `--target` | | Target type for a metadata index, either `account` or `transaction`. |
 | `--key` | | Metadata key name (for metadata index) |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
 | `--timeout` | `10s` | Request timeout |
@@ -888,6 +890,7 @@ ledgerctl indexes create [flags]
 | `inserted-at` | Transaction creation date (`inserted_at`) range-scan index |
 | `reverted-at` | Transaction reversion date (`reverted_at`) range-scan index |
 | `account-asset` | Inverted index of accounts by asset; enables the `has asset` filter on account queries |
+| `audit:<field>` | Bucket-wide index for one [audit filter field](../technical/architecture/subsystems/indexer/audit-indexes.md) |
 
 > **Note:** Filtering by transaction ID (`id`) does not require any index — it is always available via a direct range scan.
 
@@ -922,13 +925,17 @@ ledgerctl indexes create --ledger my-ledger --type inserted-at
 # Create account-asset index (enables 'has asset' filter on account queries)
 ledgerctl indexes create --ledger my-ledger --type account-asset
 
+# Enable the timestamp filter for the bucket audit log
+ledgerctl indexes create --type audit:timestamp
+
 # Interactive mode
 ledgerctl indexes create --ledger my-ledger
 ```
 
 #### indexes drop
 
-Drop an opt-in index from a ledger. This stops the index from being updated.
+Drop an opt-in index from a ledger or an audit index from the bucket. This
+stops the index from being updated.
 
 **Aliases:** `d`
 
@@ -940,15 +947,15 @@ ledgerctl indexes drop [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `reverted-at`, `account-asset` |
-| `--target` | | Target type for metadata index: `account` or `transaction` |
+| `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
+| `--type` | | Same index types as [indexes create](#indexes-create), including `audit:<field>`. Prompts for a type if omitted. |
+| `--target` | | Target type for a metadata index, either `account` or `transaction`. |
 | `--key` | | Metadata key name (for metadata index) |
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
-- Queries using the dropped index will be rejected after the drop
-- Dropping an index that does not exist (never created, or already dropped) succeeds and still records a `DROP_INDEX` log entry; only an unknown ledger returns an error. Run `ledgerctl indexes list` first to check a mistyped index.
+- Queries that require a dropped index are rejected. Unfiltered and sequence-only audit reads remain available after an audit index is dropped.
+- Dropping an absent index succeeds for a supported bucket audit index or an index on an existing ledger. Ledger index drops record a `DROP_INDEX` log entry. Use [indexes list](#indexes-list) to verify the configured indexes.
 - `--target` and `--key` are only valid with `--type metadata`; passing them with any other type is rejected.
 
 **Example:**
@@ -962,11 +969,15 @@ ledgerctl indexes drop --ledger my-ledger --type metadata --target account --key
 
 # Drop reference index
 ledgerctl indexes drop --ledger my-ledger --type reference
+
+# Remove the bucket audit timestamp index
+ledgerctl indexes drop --type audit:timestamp
 ```
 
 #### indexes list
 
-List all configured indexes on a ledger with their build status.
+List configured indexes and their local build status. Choose exactly one
+scope with `--ledger <name>` or `--bucket`.
 
 **Aliases:** `ls`
 
@@ -978,8 +989,11 @@ ledgerctl indexes list [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
-| `--creation-key-prefix` | | Select current indexes supported by a successful singleton audit creation with this key prefix and matching creation date |
+| `--ledger` | | List indexes for the named ledger. |
+| `--bucket` | `false` | List bucket-scoped indexes, including configured audit indexes. |
+| `--creation-key-prefix` | | With `--ledger`, select indexes backed by a successful singleton creation with this key prefix and matching creation date. Requires `audit:idempotency_key`. |
+| `--json` | `false` | Output as JSON. |
+| `--yaml` | `false` | Output as YAML. |
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
@@ -993,8 +1007,11 @@ Large histories can exceed the command timeout; no partial result is accepted.
 **Example:**
 
 ```bash
-# List all indexes
+# List indexes for one ledger
 ledgerctl indexes list --ledger my-ledger
+
+# List bucket indexes and their build status
+ledgerctl indexes list --bucket
 ```
 
 **Sample output:**
@@ -2082,6 +2099,10 @@ This is useful for monitoring deployed nodes and spotting version skew across a 
 
 ### store dump
 
+Decoded output describes live log and applied-proposal index values as audit
+references. Use the log and audit commands to inspect the corresponding records.
+
+
 Offline dump of the Pebble store contents. This is a diagnostic tool that reads the store directly without starting a server.
 
 ```bash
@@ -2497,7 +2518,8 @@ ledgerctl store rebuild-audit-index --data-dir /path/to/data [flags]
 
 1. Opens the Pebble data directory in read-only mode
 2. Opens or creates the Pebble read index database
-3. Drops the existing audit secondary index, then replays all entries from the Audit zone, rebuilding the index from scratch
+3. Drops the existing audit secondary rows and rebuilds the fields declared in the primary registry
+4. Flushes the rebuilt peer store before reporting success; a flush failure is returned as an error
 
 **Example:**
 
@@ -2518,6 +2540,14 @@ View the replicated audit log. It captures committed business outcomes (successe
 **Aliases:** `a`
 
 #### audit list
+
+A new bucket has no secondary audit indexes. Use `ledgerctl indexes create
+--type audit:timestamp` to enable a field, `ledgerctl indexes list --bucket`
+to see its local build status, and `ledgerctl indexes drop --type
+audit:timestamp` to remove it. Filters on missing fields return `INDEX_NOT_FOUND`.
+Index creation returns before backfill completes. Until the field is ready,
+its filters return `INDEX_BUILDING`. Unfiltered and sequence-only reads use
+the primary audit. See the [audit index contract](../technical/architecture/subsystems/indexer/audit-indexes.md).
 
 List audit log entries via gRPC streaming.
 
@@ -2584,10 +2614,9 @@ full-chain scan.
 > does not wait for the audit projection.
 >
 > **Checkpoint reads.** Checkpoint creation waits for every promised projection,
-> including the audit index, to cover the checkpoint's durable applied index
-> before freezing the read store. A required disabled or rebuilding projection,
-> cancellation, or deadline fails explicitly instead of freezing an incomplete
-> checkpoint.
+> including the audit fields declared in the primary checkpoint. The frozen
+> read store certifies those fields before publishing readiness. A caller can
+> cancel or set a deadline on the wait.
 
 **Behavior:**
 - Streams audit entries from the server, oldest first by default / chronological (`--reverse` for newest first)
@@ -2596,7 +2625,6 @@ full-chain scan.
 - Below each entry, all orders are listed in a tree structure with:
   - Order type and details (ledger name, reference, etc.)
   - Consecutive identical orders are grouped compactly (e.g. `MirrorIngest x500`)
-- If audit is disabled on the server, a warning message is displayed instead of an error
 - After the page, the command prints the [page hints](#page-tokens): `Previous page — go back with --cursor <token>` when an earlier page exists and `More results available — resume with --cursor <token>` when a later one does
 
 **Example:**
@@ -4327,8 +4355,7 @@ The Pebble-based read index store is always active. An index builder tails the s
 | `--read-index-bytes-per-sync` | ByteSize | `512Ki` | Read index bytes written before sync |
 | `--read-index-max-concurrent-compactions` | int | `1` | Read index max concurrent compactions |
 | `--read-index-compression` | string | `fastest,...,fast,fast,balanced` | Read index per-level compression L0-L6, comma-separated (`none\|snappy\|zstd\|fastest\|fast\|balanced\|good\|default`) |
-| `--audit-index-batch-size` | int | `1000` | Audit entries per Pebble batch commit when building the audit secondary index (0 = default 1000). |
-| `--disable-audit-index` | bool | `false` | Disable the audit secondary index worker. When set, no audit index is built or maintained. |
+| `--audit-index-batch-size` | int | `1000` | Audit entries per shared fold batch and per historical audit-field backfill batch (0 = default 1000). |
 
 ```bash
 # Use default directory (<data-dir>/read-indexes/)
@@ -4350,7 +4377,7 @@ with a non-nil filter or a LOGS target. Unfiltered account/transaction lists and
 matching unfiltered prepared queries use one main-store handle without an index
 catch-up wait; point reads do not use the read index. Frozen checkpoint pairs do
 not catch up, while `stale` skips only the Raft barrier and can still wait for
-alignment on an indexed shape. The separately maintained audit index has the
+alignment on an indexed shape. The audit-search projection has the
 filtered-read contract documented under `audit list`.
 
 Offline read-index rebuild is not available in Ledger v3.0. A generic projection-rebuild mechanism is planned for a later release.

@@ -320,13 +320,14 @@ func LoadFSMStateFromStore(reader dal.RecoveryReader, handle *dal.ReadHandle) (*
 // before the node can append under a different secret. Full-history integrity
 // remains the checker's job.
 func verifyAuditKeyAgainstGenesis(handle *dal.ReadHandle, auditKey string) error {
-	entry, err := query.ReadAuditEntry(context.Background(), handle, 1)
+	record, err := query.ReadAuditRecord(context.Background(), handle, 1)
 	if err != nil {
 		return fmt.Errorf("reading first audit entry: %w", err)
 	}
-	if entry == nil {
-		return errors.New("first audit entry is missing")
+	if err := record.VerifyEffectsDigest(); err != nil {
+		return fmt.Errorf("verifying first audit effects: %w", err)
 	}
+	entry := record.GetEntry()
 	items, err := query.ReadAuditItems(context.Background(), handle, 1)
 	if err != nil {
 		return fmt.Errorf("reading first audit items: %w", err)
@@ -334,7 +335,7 @@ func verifyAuditKeyAgainstGenesis(handle *dal.ReadHandle, auditKey string) error
 	if len(items) != int(entry.GetOrderCount()) {
 		return fmt.Errorf("first audit entry has %d items, expected %d", len(items), entry.GetOrderCount())
 	}
-	header, err := BuildHashedHeaderPayload(entry)
+	header, err := BuildHashedRecordPayload(record)
 	if err != nil {
 		return fmt.Errorf("building first audit header: %w", err)
 	}

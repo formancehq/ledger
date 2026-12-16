@@ -420,12 +420,11 @@ func TestEveryDomainErrorImplementsDescribable(t *testing.T) {
 		"ErrCheckpointNotFound":            &ErrCheckpointNotFound{},
 		"ErrMetadataLimitExceeded":         &ErrMetadataLimitExceeded{},
 		// Unexported sentinel struct types; each is exposed once via a
-		// package-level Describable var (ErrAuditDisabled, etc.)
+		// package-level Describable var such as ErrMaintenanceMode
 		// and must implement the interface.
 		"validationSentinel":            &validationSentinel{},
 		"errValidation":                 &errValidation{},
 		"errMetadataLimitsUnconfigured": errMetadataLimitsUnconfigured{},
-		"errAuditDisabled":              errAuditDisabled{},
 		"errMaintenanceMode":            errMaintenanceMode{},
 		"errStaleProposal":              errStaleProposal{},
 		"errStaleInputsResolution":      errStaleInputsResolution{},

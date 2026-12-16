@@ -52,7 +52,11 @@ read an old artifact; RC.7 cannot reconstruct its post-checkpoint delta.
 before activation. The audit secret remains with the chain. Source Raft applied
 indexes in business records remain provenance, not destination Raft certificates.
 The destination genesis and index builders must use the restored checkpoint
-boundary as specified in their own subsystem contracts.
+boundary as specified in their own subsystem contracts. The complete primary
+checkpoint includes each audit record and the compact log and applied-proposal
+references that address it. They commit atomically in the source primary
+store. After restoring a second checkpoint, resolve its post-mutation log
+through the restored reference and compare it with the embedded payload.
 
 ## Required regression evidence
 

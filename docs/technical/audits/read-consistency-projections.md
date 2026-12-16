@@ -132,6 +132,18 @@ or dynamic fault campaign is launched by this maintenance change.
 
 ### Audit and usage projections
 
+Audit indexes are optional bucket declarations. A fresh bucket has none.
+Compare the registry at the pinned primary view with the field incarnation
+and certificate in the peer snapshot. Require `INDEX_NOT_FOUND` for absent
+declarations and `INDEX_BUILDING` for fields still building, including in
+empty ranges and AND/OR branches. Build two fields over existing history,
+interrupt one backfill, and check that the other keeps serving. Append audit
+entries between bounded backfill batches and verify that the field certifies
+its original target while the business cursor continues to advance. Exercise
+drop and recreation across query checkpoint publication and second-backup restore.
+Unfiltered and sequence-only reads stay on the primary audit. See
+[audit indexes](../architecture/subsystems/indexer/audit-indexes.md).
+
 Audit-index and usagebuilder paths enter scope when their values are served.
 Establish their documented freshness promise before judging lag. Usage is
 asynchronous, provides snapshots for coherent multi-counter reads, and rebuilds
@@ -154,11 +166,19 @@ state and must be rebuilt or removed. Opening re-validates that the frozen read
 projection certifies the main horizon. A frozen mismatch is an error because it
 cannot catch up.
 
-Observe the local outcome when audit certification exceeds the checkpoint
-wait budget. The builder advances the normal cursor without publishing
-`.ready`. A fresh Apply reports a committed but unavailable checkpoint.
-A keyed replay exposes the historical outcome, and historical reads still
-require both certified snapshots.
+Observe the same read-store snapshot for the business audit cursor, log
+watermark, pending action, and projection rows. Force an error after staging
+the first log in a multi-log entry, then retry. An audited refusal must move
+the business audit cursor without moving the log watermark. Interrupt after
+committing a whole entry ending in checkpoint creation. Boot must find the
+pending action and retry without folding the entry again. While it is
+pending, a missing marker must not cause an early terminal Apply result.
+
+Audit-search writes share the business projection batch and resume cursor.
+An audit-search error leaves both at their earlier committed position. When
+audit search is disabled, the builder can clear the action without publishing
+`.ready`, so a fresh Apply reports a committed but unavailable checkpoint. A keyed replay exposes the historical
+outcome, and historical reads still require both certified snapshots.
 
 In the parallel workload, verify that the exact committed response releases
 the checkpoint identified in its error details and leaves other owners'

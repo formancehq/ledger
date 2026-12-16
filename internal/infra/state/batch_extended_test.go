@@ -422,3 +422,13 @@ func TestReadAuditEntry(t *testing.T) {
 	require.Equal(t, uint64(42), entry.GetSequence())
 	require.Equal(t, uint64(100), entry.GetProposalId())
 }
+
+func appendAuditEntries(b *dal.WriteSession, entries ...*auditpb.AuditEntry) error {
+	for _, entry := range entries {
+		if err := appendAuditRecord(b, &auditpb.AuditRecord{Entry: entry}); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}

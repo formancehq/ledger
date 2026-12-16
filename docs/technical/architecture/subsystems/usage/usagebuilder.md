@@ -10,7 +10,7 @@ This page covers the pipeline mechanics. For the **what** of counters (definitio
 
 The subsystem tails `AuditEntry + AuditItem` (`ZoneHistory` / `SubHistoryAudit` + `SubHistoryAuditItem`), not `ZoneHistory` / `SubHistoryLog`. The reason is Numscript template usage: the log's `CreatedTransaction` payload does not carry the `NumscriptReference` of the order — only the resolved postings and metadata. The reference survives on `AuditItem.SerializedOrder`, which is the deterministic serialised bytes of the original `raftcmdpb.Order`. Reading the audit chain lets the usagebuilder unmarshal the order, extract `NumscriptReference.Name` for template tracking, and decide whether the order should feed the numscript-execution counter.
 
-For counters that live on the log directly (posting count, purge lists), the usagebuilder fetches the specific log at `AuditItem.LogSequence` via `query.ReadLogBySequence` — a single point read on the hot Pebble cache.
+For counters that live on the log directly (posting count, purge lists), the usagebuilder resolves the log at `AuditItem.LogSequence`. A reader shared within the audit entry resolves all referenced logs from the same cached audit record.
 
 ## Builder Lifecycle
 
@@ -231,7 +231,7 @@ The peer-store classification keeps usage counts outside the primary checker; fu
 
 | Concern | Mechanism | File |
 |---------|-----------|------|
-| Loop skeleton | `tailworker.TailWorker` — shared boot/tick/wake driver used by every tail-worker subsystem (audit indexer, usagebuilder, …) | `internal/pkg/tailworker/tailworker.go` |
+| Loop skeleton | `tailworker.TailWorker` — shared boot/tick/wake driver used by the usage builder | `internal/pkg/tailworker/tailworker.go` |
 | Wake-up | Dedicated `name:"usage"` `Notifications` from the FSM FanOut fed into the tailworker's `Wake` channel + `TickInterval` fallback | `builder.go` |
 | Source | Audit chain (`ReadAuditEntries` + `ReadAuditItems`), not the log stream — needed for Numscript template ref survival | `process_audit.go` |
 | Atomicity | `WriteProgress` shares the same Pebble batch as ledger-counter / account-count / template mutations | `process_audit.go`, `usagestore/store.go` |

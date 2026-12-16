@@ -30,8 +30,8 @@ func TestBuildAuditItemsRejectsReplayedLogReference(t *testing.T) {
 }
 
 // An old leader can carry an opaque selector into Raft without declaring the
-// new capability. Every voter must retain the released audit preimage for it.
-func TestApplyUnmarkedSignedEnvelopeKeepsLegacyAuditHash(t *testing.T) {
+// new capability. The signed envelope is still bound, as are the RC.7 effects.
+func TestApplyUnmarkedSignedEnvelopeBindsCommittedEffects(t *testing.T) {
 	t.Parallel()
 	machine, store, _ := newTestMachine(t)
 	proposal := makeProposal(1, createLedgerOrder("legacy-selector"))
@@ -49,12 +49,17 @@ func TestApplyUnmarkedSignedEnvelopeKeepsLegacyAuditHash(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, entry.GetRequiredCapabilities())
 	require.Equal(t, signaturepb.Algorithm(1), entry.GetSignature().GetAlgorithm())
-	header, err := BuildHashedHeaderPayload(entry)
+	record, err := query.ReadAuditRecord(t.Context(), handle, 1)
 	require.NoError(t, err)
-	require.Equal(t, goldenBuildHeader(entry), header)
+	require.NoError(t, record.VerifyEffects())
+	require.Len(t, record.GetEffects().GetLogs(), 1)
+	require.Equal(t, record.GetEffectsHash(), record.GetEffects().Digest())
+	header, err := BuildHashedRecordPayload(record)
+	require.NoError(t, err)
+	require.Equal(t, goldenBuildRecord(record), header)
 	items, err := query.ReadAuditItems(t.Context(), handle, 1)
 	require.NoError(t, err)
-	payloads := [][]byte{goldenBuildHeader(entry)}
+	payloads := [][]byte{goldenBuildRecord(record)}
 	for _, item := range items {
 		payloads = append(payloads, BuildPerItemPayload(item))
 	}
@@ -100,7 +105,9 @@ func TestApplyProposalPersistsRequiredCapabilities(t *testing.T) {
 		}
 		items, err := query.ReadAuditItems(t.Context(), handle, sequence)
 		require.NoError(t, err)
-		header, err := BuildHashedHeaderPayload(entry)
+		record, err := query.ReadAuditRecord(t.Context(), handle, entry.GetSequence())
+		require.NoError(t, err)
+		header, err := BuildHashedRecordPayload(record)
 		require.NoError(t, err)
 		payloads := [][]byte{header}
 		for _, item := range items {

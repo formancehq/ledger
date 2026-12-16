@@ -306,6 +306,12 @@ var _ = Describe("Restore", Ordered, func() {
 			Expect(deleteResp.GetLogs()).To(HaveLen(1))
 			scheduleDeletionLogSequence = deleteResp.GetLogs()[0].GetSequence()
 
+			// The audit index is declared after the first backup and must
+			// be present in the primary registry restored on the destination.
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateAuditIndexAction(commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY)))
+			Expect(err).To(Succeed())
+
 			// This transaction is written after the first checkpoint and must
 			// appear in the next checkpoint.
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest(deltaCallerKey, actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{

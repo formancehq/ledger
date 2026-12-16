@@ -61,13 +61,13 @@ type Store struct {
 	// progressMu and progressCond allow callers to wait until the indexed
 	// sequence reaches a target value. The index builder calls
 	// NotifyProgress after each WriteProgress to wake up waiters.
-	progressMu      sync.Mutex
-	progressCond    *sync.Cond
-	readFailed      bool
-	auditDisabled   bool
-	auditRebuilding bool
-	auditFailed     bool
-	auditGeneration uint64
+	progressMu             sync.Mutex
+	progressCond           *sync.Cond
+	readFailed             bool
+	registeredAuditIndexes bool
+	auditRebuilding        bool
+	auditFailed            bool
+	auditGeneration        uint64
 
 	// readOnly marks a store opened via OpenReadOnly — a frozen view (query
 	// checkpoint) whose fold cursor will never advance, so freshness waits
@@ -140,11 +140,19 @@ func WithPromotionFlushForTest(wrap func(flush func() error) error) Option {
 
 // New opens or creates a Pebble database at the given directory for the read index.
 func New(dir string, logger logging.Logger, cfg Config, options ...Option) (*Store, error) {
+	return openReadIndex(dir, filepath.Join(dir, "readindex"), logger, cfg, options...)
+}
+
+// OpenCheckpointCopy opens an unpublished read-index checkpoint copy for
+// updating projections before its readiness marker is written.
+func OpenCheckpointCopy(dir string, logger logging.Logger) (*Store, error) {
+	return openReadIndex(dir, dir, logger, DefaultConfig())
+}
+
+func openReadIndex(dir, dbPath string, logger logging.Logger, cfg Config, options ...Option) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("creating read store directory: %w", err)
 	}
-
-	dbPath := filepath.Join(dir, "readindex")
 
 	logger.WithFields(map[string]any{
 		"path": dbPath,
@@ -318,7 +326,7 @@ func (s *Store) WriteProgress(batch *dal.WriteSession, sequence uint64) error {
 }
 
 // ReadRaftProgress returns the Raft horizon certified by the normal read
-// projection. The native log cursor remains the fold/reclamation position.
+// projection. Log progress remains the watermark for event reclamation.
 func (s *Store) ReadRaftProgress() (uint64, error) {
 	return readRaftCursor.Read(s.db)
 }
@@ -386,13 +394,12 @@ func (s *Store) ReadProjectionHealthy() bool {
 // SetAuditProjectionState records node-local operational readiness. It never
 // participates in Raft apply; it only prevents a causal progress certificate
 // from being mistaken for readiness while the local audit projection is
-// disabled or being rebuilt.
-func (s *Store) SetAuditProjectionState(disabled, rebuilding bool) {
+// rebuilding or has failed.
+func (s *Store) SetAuditProjectionState(rebuilding bool) {
 	s.progressMu.Lock()
-	if s.auditDisabled != disabled || s.auditRebuilding != rebuilding || s.auditFailed {
+	if s.auditRebuilding != rebuilding || s.auditFailed {
 		s.auditGeneration++
 	}
-	s.auditDisabled = disabled
 	s.auditRebuilding = rebuilding
 	s.auditFailed = false
 	s.progressCond.Broadcast()
@@ -401,7 +408,7 @@ func (s *Store) SetAuditProjectionState(disabled, rebuilding bool) {
 
 // SetAuditProjectionFailed marks a boot or steady-state indexing failure. It is
 // exposed as rebuilding to readers. Progress waiters receive a terminal
-// local error so a failed audit fold cannot stall the normal indexer.
+// local error when the common projection fold can no longer continue.
 func (s *Store) SetAuditProjectionFailed() {
 	s.progressMu.Lock()
 	if !s.auditFailed {
@@ -413,12 +420,12 @@ func (s *Store) SetAuditProjectionFailed() {
 	s.progressMu.Unlock()
 }
 
-// AuditProjectionState returns the local audit projection lifecycle state.
-func (s *Store) AuditProjectionState() (disabled, rebuilding bool) {
+// AuditProjectionState reports whether the local projection is rebuilding or has failed.
+func (s *Store) AuditProjectionState() bool {
 	s.progressMu.Lock()
 	defer s.progressMu.Unlock()
 
-	return s.auditDisabled, s.auditRebuilding || s.auditFailed
+	return s.auditRebuilding || s.auditFailed
 }
 
 // AuditProjectionStateWithGeneration returns lifecycle state together with a
@@ -426,11 +433,11 @@ func (s *Store) AuditProjectionState() (disabled, rebuilding bool) {
 // checkpoint captures the generation with its progress certificate and verifies it
 // again when publishing .ready, so a concurrent rebuild cannot certify a
 // snapshot taken from a reset projection.
-func (s *Store) AuditProjectionStateWithGeneration() (disabled, rebuilding bool, generation uint64) {
+func (s *Store) AuditProjectionStateWithGeneration() (rebuilding bool, generation uint64) {
 	s.progressMu.Lock()
 	defer s.progressMu.Unlock()
 
-	return s.auditDisabled, s.auditRebuilding || s.auditFailed, s.auditGeneration
+	return s.auditRebuilding || s.auditFailed, s.auditGeneration
 }
 
 // MarkCheckpointReadyAtAuditGeneration publishes the marker only if the audit
@@ -440,22 +447,36 @@ func (s *Store) AuditProjectionStateWithGeneration() (disabled, rebuilding bool,
 func (s *Store) MarkCheckpointReadyAtAuditGeneration(dir string, generation uint64) (bool, error) {
 	s.progressMu.Lock()
 	defer s.progressMu.Unlock()
-	if s.auditDisabled || s.auditRebuilding || s.auditFailed || s.auditGeneration != generation {
+	if s.auditRebuilding || s.auditFailed || s.auditGeneration != generation {
 		return false, nil
 	}
 
 	return true, dal.MarkCheckpointReady(dir)
 }
 
-// ReadAppliedProposalProgress returns the last consumed AppliedProposal
-// sequence. Returns 0 if no progress has been recorded yet.
-func (s *Store) ReadAppliedProposalProgress() (uint64, error) {
-	return appliedProposalCursor.Read(s.db)
+// ReadBusinessAuditProgressFrom reads the business resume cursor from a
+// snapshot shared with the log watermark, ledger history and pending action.
+func (s *Store) ReadBusinessAuditProgressFrom(reader dal.PebbleGetter) (uint64, error) {
+	return businessAuditCursor.Read(reader)
 }
 
-// WriteAppliedProposalProgress stores the last consumed AppliedProposal sequence.
-func (s *Store) WriteAppliedProposalProgress(batch *dal.WriteSession, sequence uint64) error {
-	return appliedProposalCursor.Write(batch, sequence)
+// WriteBusinessAuditProgress stages the cursor in the batch that folds the entry.
+func (s *Store) WriteBusinessAuditProgress(batch *dal.WriteSession, sequence uint64) error {
+	return businessAuditCursor.Write(batch, sequence)
+}
+
+// ReadPendingCheckpointLogFrom returns the first unresolved checkpoint log
+// in the latest folded batch, or zero when its filesystem work is complete.
+func (s *Store) ReadPendingCheckpointLogFrom(reader dal.PebbleGetter) (uint64, error) {
+	return pendingCheckpointLog.Read(reader)
+}
+
+func (s *Store) WritePendingCheckpointLog(batch *dal.WriteSession, sequence uint64) error {
+	if sequence == 0 {
+		return batch.DeleteKey(pendingCheckpointLog.key)
+	}
+
+	return pendingCheckpointLog.Write(batch, sequence)
 }
 
 // WriteBackfillProgress stores a backfill cursor.
@@ -1052,8 +1073,8 @@ type CheckpointPrimaryState struct {
 
 // WaitForCheckpoint waits for both local markers or for proof of deletion.
 // A primary snapshot past the creation index or a read cursor that consumed
-// the creation log can prove a missed capture when its marker is absent.
-// A zero sequence disables the read cursor check. A nil primary callback
+// the creation log with no pending filesystem action can prove a missed
+// capture when its marker is absent. A zero sequence disables this check. A nil primary callback
 // disables primary-state checks.
 func (s *Store) WaitForCheckpoint(ctx context.Context, mainDir, readDir string, sequence uint64, primaryState func() (CheckpointPrimaryState, error)) error {
 	// Broadcast on cancellation while holding progressMu. Taking the lock is
@@ -1106,15 +1127,18 @@ func (s *Store) WaitForCheckpoint(ctx context.Context, mainDir, readDir string, 
 
 		var consumed bool
 		if sequence > 0 {
-			progress, err := s.ReadProgress()
-			if err != nil {
+			snapshot := s.NewSnapshot()
+			progress, err := s.ReadProgressFrom(snapshot)
+			pending, pendingErr := s.ReadPendingCheckpointLogFrom(snapshot)
+			if err := errors.Join(err, pendingErr, snapshot.Close()); err != nil {
 				return err
 			}
-			consumed = progress >= sequence
+			consumed = progress >= sequence && (pending == 0 || sequence < pending)
 		}
 
 		// Sample both markers after their respective progress observations.
-		// Capture precedes later primary applies and read cursor advancement.
+		// Capture precedes later primary applies. The read builder may fold
+		// the log early but keeps the action pending until it resolves.
 		mainReady := dal.CheckpointDirReady(mainDir)
 		readReady := dal.CheckpointDirReady(readDir)
 		var terminal error

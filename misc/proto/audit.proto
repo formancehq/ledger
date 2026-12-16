@@ -5,6 +5,7 @@ package audit;
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/auditpb";
 
 import "common.proto";
+import "proposal.proto";
 import "signature.proto";
 
 // ============================================================================
@@ -92,15 +93,27 @@ message AuditItem {
 }
 
 // AuditSuccess records the log sequence range created by a successful proposal.
-// Batch-level side effects (transient accounts, purged ephemeral accounts) live
-// in proposalpb.AppliedProposal and on each Log directly — the audit log keeps
-// only the integrity-relevant outcome data.
+// The complete committed effects are stored in the private AuditRecord envelope.
 message AuditSuccess {
   // Contiguous log sequence range [min_log_sequence, max_log_sequence] produced
   // by this proposal. Both are inclusive. When a proposal produces a single log,
   // min == max. When it produces no logs (all idempotent), both are 0.
   fixed64 min_log_sequence = 1;
   fixed64 max_log_sequence = 2;
+}
+
+// AuditRecord is the primary-store value. Public audit reads return only entry.
+message AuditRecord {
+  AuditEntry entry = 1;
+  AuditEffects effects = 2;
+  // SHA-256 of the deterministic AuditEffects encoding, bound by the audit chain.
+  bytes effects_hash = 3;
+}
+
+// AuditEffects is the complete business projection input for a successful entry.
+message AuditEffects {
+  repeated common.Log logs = 1;
+  map<string, proposal.TouchedVolumeList> transient_volumes = 2;
 }
 
 // AuditFailure records the typed details of a failed proposal. The details arm
