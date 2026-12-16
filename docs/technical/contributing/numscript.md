@@ -4,7 +4,7 @@ Numscript is a domain-specific language (DSL) for expressing financial transacti
 
 ## Overview
 
-This ledger implementation uses the official Numscript library from `github.com/formancehq/numscript`: its parser and dependency resolver analyze scripts at admission, admission compiles scripts to validate and predict effects, and each FSM replica compiles the committed script text and executes it with the register VM — the only execution engine (see [the scripting subsystem](../architecture/subsystems/scripting/numscript-library.md)). All experimental features are **available** (the server imposes no restrictions), but each script must **explicitly opt in** using the `#![feature("...")]` pragma.
+This ledger implementation uses the official Numscript library from `github.com/formancehq/numscript`: its parser and dependency resolver analyze scripts at admission, admission compiles scripts to validate and predict effects, and each FSM replica compiles the committed script text and executes it with the register VM — the only execution engine (see [the scripting subsystem](../architecture/subsystems/scripting/numscript-library.md)). The parser accepts experimental feature opt-ins through the `#![feature("...")]` pragma. Runtime support still follows Ledger's data model: asset colors are supported, while scope-qualified balances and metadata are rejected (see [dependency resolution](#volume-preloading-dependency-resolution)).
 
 ### Key Capabilities
 
@@ -384,25 +384,24 @@ ledgerctl numscripts execute --ledger demo \
 ```bash
 # Fund from world
 ledgerctl numscripts execute --ledger demo \
-  --file numscript/examples/world_funding.num \
+  --file misc/numscript/examples/world_funding.num \
   --var "destination=treasury" \
   --var "amount=USD/2 100000"
 
 # Simple transfer
 ledgerctl numscripts execute --ledger demo \
-  --file numscript/examples/simple_transfer.num \
+  --file misc/numscript/examples/simple_transfer.num \
   --var "source=treasury" \
   --var "destination=users:alice" \
   --var "amount=USD/2 1000"
 
 # Payment with fees
 ledgerctl numscripts execute --ledger demo \
-  --file numscript/examples/payment_with_fees.num \
-  --var "source=users:alice" \
-  --var "merchant=merchants:shop" \
+  --file misc/numscript/examples/payment_with_fees.num \
+  --var "buyer=users:alice" \
+  --var "seller=merchants:shop" \
   --var "platform=platform:fees" \
-  --var "amount=USD/2 1000" \
-  --var "fee_percent=10%"
+  --var "amount=USD/2 1000"
 ```
 
 ## HTTP API Usage
@@ -410,7 +409,7 @@ ledgerctl numscripts execute --ledger demo \
 ### Create Transaction with Script
 
 ```bash
-curl -X POST "http://localhost:8080/demo/transactions" \
+curl -X POST "http://localhost:9000/demo/transactions" \
   -H "Content-Type: application/json" \
   -d '{
     "script": {
@@ -503,28 +502,42 @@ The wrapper lives in `internal/domain/processing/numscript/discover.go` (`Discov
 
 1. **Parse** the script through the NumscriptCache — the same parsed entry the admission-side compile hangs off (`lruEntry.compileParsed`), so parse and compile both run once per cached script.
 2. **Resolve** dependencies against a `CheckpointStore` wrapping the admission-time value source.
-3. **Map** the resolved account/metadata dependencies to Ledger volume/metadata preload keys `(ledger, account, asset)` / `(ledger, account, key)` — Ledger does not partition volumes or metadata by color/scope.
+3. **Map** the resolved account/metadata dependencies to Ledger volume/metadata preload keys `(ledger, account, asset, color)` / `(ledger, account, key)`. Volumes are partitioned by color; scope-qualified balances and metadata are unsupported.
 4. **Preload** the union of read and write keys so every FSM read/mutate resolves from cache.
 
 `meta()`, `oneof` (all branches), and multiple `send` blocks are all handled by the resolver — none is rejected. `ErrMetaNotSupported` and `ErrNonDeterministicScript` no longer exist.
 
-#### Color/scope-qualified balances are rejected (reads **and** writes)
+#### Asset colors and unsupported scopes
 
-Ledger volumes and account metadata have **no** color/scope dimension: every color/scope view of `(account, asset)` resolves to the *same* underlying volume, and every scope-qualified metadata read collapses to the same `(account, key)` entry. Serving such a qualified view would hand the script a full-balance view *per color* (letting it spend the same funds once per color) on the read side, or silently collapse a colored credit/debit onto the unqualified volume (a silent semantic loss) on the write side. Until Ledger gains a first-class color/scope dimension (EN-1334), **every** color/scope-qualified balance or metadata access is rejected with `domain.ErrColoredBalanceUnsupported` (a validation sentinel — admission fails the transaction as a business error before proposing, and the authoritative FSM path rejects it identically):
+Color is a Ledger volume dimension. Balance reads and postings select a
+separate `(ledger, account, asset, color)` bucket; an empty color selects the
+uncolored bucket. Admission includes that color in preload keys, and FSM
+execution preserves it in postings and volume updates.
 
-- **reads** — the `Store` (`internal/domain/processing/numscript/store.go`) rejects any `balance()`/`overdraft()`/`meta()` read carrying a non-empty `Color` or `Scope`;
-- **writes** — `DiscoverNumscriptDependencies` (`discover.go`) rejects any color/scope-qualified `AccountsWrites`/`MetaWrites` dependency, and the FSM posting loop (`processor_transaction_numscript.go`) rejects any colored/scoped posting at apply time.
+Scope is not a Ledger balance or metadata dimension. Scope-qualified reads
+are rejected by `Store`; dependency discovery rejects scoped write targets,
+and the authoritative FSM path rejects scoped postings and metadata writes
+with `domain.ErrScopedBalanceUnsupported`. This also applies to an unbounded
+source: skipping a balance read does not make its scoped write valid.
 
-This is **uniform**: source or destination, bounded or unbounded. In particular an **unbounded colored source** such as `send [COIN 100] (source = @world \ "RED" ...)` is *not* a harmless no-op — it moves RED-colored `COIN`, so the destination is credited a RED volume that would collapse onto the single uncolored `COIN` volume. It is a color/scope-qualified **write** and is rejected like any other, even though `@world` reads no balance. There is no "allowed" colored shape today; the guard is closed until the color/scope dimension lands.
+The guards live in `internal/domain/processing/numscript/store.go`,
+`discover.go`, and `internal/domain/processing/processor_transaction_numscript.go`.
 
 #### Intra-batch effect accumulation
 
 When several orders arrive in one atomic batch, the FSM applies them **sequentially** against a single mutated `WriteSet`, so a later order sees the balances and metadata written by earlier orders in the same batch. Admission mirrors this during discovery: each order is resolved against the pre-batch Pebble snapshot **with the accumulated effects of every preceding order layered on top** (`internal/application/admission/numscript_source.go`, `batchEffects`). Concretely, the balance/metadata effect of every preceding **mutating** order is folded — not just `CreateTransaction`:
 
-- **`CreateTransaction`** — script/postings net `(input − output)` **balance deltas** per `(ledger, account, asset)`, plus `set_account_meta` writes; the caller-supplied `AccountMetadata` is folded **after** the script's writes because the FSM merges it with precedence over `set_account_meta` for the same key;
+- **`CreateTransaction`** — script/postings net `(input − output)` **balance deltas** per `(ledger, account, asset, color)`, plus `set_account_meta` writes; the caller-supplied `AccountMetadata` is folded **after** the script's writes because the FSM merges it with precedence over `set_account_meta` for the same key;
 - **`RevertTransaction`** — the reversed-posting balance deltas (original destination → source, original source → destination), the inverse of the original postings, matching `processRevertTransaction`;
 - **`AddMetadata`** (account target) — the metadata value it writes;
 - **`DeleteMetadata`** (account target) — a **tombstone** for the key, so a later `meta()` resolves *absent* even if the pre-batch snapshot still holds a value.
+
+Effects are predictions, not committed outcomes. A predecessor predicted to
+skip contributes no effects. If admission's trial VM execution fails with a
+business runtime error, discovery still proposes the order with its resolved
+coverage and contributes no predicted script effects; FSM execution determines
+the definitive result. An internal library panic is surfaced instead of being
+treated as that best-effort case.
 
 The next order's `admissionValueSource` then reads a balance as `snapshot value + accumulated delta`, and a metadata key as the batch's last write if any — a set returns its value as present, a tombstone returns absent (last-writer-wins) — so it resolves against exactly the state the FSM will present it.
 
@@ -597,7 +610,7 @@ Cache metrics are exposed via OpenTelemetry:
 
 1. **Reuse scripts**: Use variables to parameterize scripts rather than generating unique scripts
 2. **Keep scripts simple**: Complex scripts with many sources/destinations take longer to execute
-3. **Minimize balance queries**: Each balance query requires storage access
+3. **Minimize balance queries**: Dependency resolution reads admission state; FSM execution reads the declared, preloaded cache. More distinct inputs increase resolution work, coverage, and proposal size.
 
 ## Related Documentation
 

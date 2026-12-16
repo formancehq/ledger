@@ -195,6 +195,12 @@ across a boundary listed by the operator requires a full stop, with no
 mixed-binary window and preserved data.
 The separate Raft transport and snapshot server retain their own contracts. See [server upgrades](../../../../ops/upgrades.md).
 
+The revision-specific sections below record historical changes. Descriptions
+of earlier revisions explain their behavior at that point; they are not the
+current request schema or instructions to downgrade. Use the current `.proto`
+files and the [revision maintenance rules](#maintaining-the-revision) for new
+client work.
+
 ## Apply execution provenance (revision 7)
 
 Every successful `BucketService.Apply` response carries exactly one

@@ -386,7 +386,7 @@ capability state into a separate record. Use the operator-required stopped resta
 stop all RC.4 voters and learners before starting RC.5 on the retained volumes.
 Startup migrates schema 2 to 3 atomically, then synchronizes the WAL before
 recovery, workers or listeners start. No history scan or external reconstruction
-is required. Keep the ordinary `ledger run` flags; there is no activation flag.
+is required. Keep the ordinary `ledger-server run` flags; there is no activation flag.
 This release registers `StrictAccountTypes` for STRICT account-metadata validation
 in CreateTransaction and ExecuteNumscript. Proposals whose preparation observes
 committed activation carry it. Pre-activation proposals, including those

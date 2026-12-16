@@ -9,14 +9,16 @@
 
 ```bash
 # Clone the repository
-git clone <repo-url> && cd ledger
-
-# Generate flake.lock (first time only)
-nix flake update
+git clone https://github.com/formancehq/ledger.git
+cd ledger
 
 # Allow direnv to load the Nix environment (first time only)
 direnv allow
 ```
+
+Use the committed `flake.lock`; `nix flake update` changes dependency versions
+and is not a setup step. If you do not use direnv, enter the environment with
+`nix develop`.
 
 After setup, `direnv` automatically loads the Nix development environment whenever you `cd` into the project directory.
 
@@ -89,14 +91,13 @@ ledger/
 
 ```bash
 # Build the server and client
-just build
-just build-client
+bash scripts/agent-validation-env --ephemeral nix develop --command just build build-client
 
 # Start a single node locally
-just run
+bash scripts/agent-validation-env --ephemeral nix develop --command just run
 
 # Or manually
-go run . run \
+bash scripts/agent-validation-env --ephemeral nix develop --command go run . run \
   --node-id 1 \
   --cluster-id local-dev \
   --bootstrap \
@@ -110,10 +111,10 @@ go run . run \
 
 ```bash
 # Unit tests
-just test
+bash scripts/agent-validation-env --ephemeral nix develop --command just test
 
-# End-to-end tests
-just test-e2e
+# Docker-free in-process business and cluster tests
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-local
 ```
 
 ## Development Workflow

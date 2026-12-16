@@ -7,6 +7,11 @@ whether a corrupted projection can pass verification, not whether every possible
 transaction or restore operation is correct. It introduces no runner, schema,
 product guarantee or authorization to run an audit.
 
+Business-intent hash evidence lives in `internal/domain/processing/hash*.go`
+and `processor*.go`, already included in the manifest. There is no separate
+`internal/domain/auditintent/` package. Follow these implementations and their
+checker consumers when testing whether replay binds the accepted order.
+
 ## Evidence contract
 
 For an audited metadata-only Numscript execution, the checker must re-execute
@@ -65,9 +70,11 @@ A post-persistence corruption fixture need not be producible through admitted
 commands: detecting such corruption is the verifier's purpose. Its initial
 healthy state and the claimed consumer path must nevertheless be realistic.
 Distinguish a corrupt projection with intact evidence from an attacker replacing
-both truth and projection. The ClusterID-derived hash key is not an independent
-secret or external anchor. Do not invent detection guarantees for coordinated
-history truncation or complete history replacement without retained evidence.
+both truth and projection. The checker uses the committed 32-byte audit key, not the operational cluster
+ID. A key retained alongside the protected store is not an independent external
+anchor against replacing both the key and history. Do not invent detection
+guarantees for coordinated history truncation or complete history replacement
+without retained evidence.
 
 The audit chain covers committed business outcomes, including definitive
 failures. `UncommittedFailure` leaves no audit entry, item, log or frozen
@@ -281,9 +288,10 @@ challenge or Jira orchestration itself.
   Do not convert these historical defects into new ones.
 - Prepared-query, persisted-bloom restart, maintenance-mode and cluster-config
   hash-algorithm gaps are already described in Audit-Bound vs Technical State.
-  Transaction log `inserted_at` / `updated_at` verification is also a documented
-  gap associated with EN-1854's source-date change. These are deduplication
-  subjects even when the accessible documentation does not name a unique ticket;
+  Transaction log `inserted_at` / `updated_at` are compared through
+  `auditComparableLog`; they are not current verification gaps. The remaining
+  documented gaps are deduplication subjects even when the accessible
+  documentation does not name a unique ticket;
   do not invent an issue ID or silently recategorize them as exemptions.
 - [PR #1907](https://github.com/formancehq/ledger/pull/1907), EN-1827, was open
   for frozen idempotency expiry. Refresh its actual status and scope before

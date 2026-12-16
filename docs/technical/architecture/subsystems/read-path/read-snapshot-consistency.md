@@ -179,8 +179,9 @@ FSM sequence it read from, so a promoted version resolves as EMPTY at any pin
 below that sequence — and the pin can sit arbitrarily far below the serving
 snapshot's cursor, since the bounded wait sits between the two acquisitions.
 `IndexVersionState.ActivationSequence` records that sequence and
-`PinnedVersionResolver` withholds the version from pins beneath it, so the
-query returns `ErrIndexBuilding` rather than an empty page for a fully
+`PinnedVersionResolver` withholds the new version from pins beneath it. It
+serves a retained previous version only when that version covers the pin;
+otherwise the query returns `ErrIndexBuilding` rather than an empty page for a fully
 populated index (see
 [readstore-event-keys.md](readstore-event-keys.md)).
 

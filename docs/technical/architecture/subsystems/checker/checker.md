@@ -166,7 +166,7 @@ The log stream is the one dataset that is neither hash-bound nor re-derivable: a
 
 **The premise: the audited log ranges are one contiguous interval from 1.** Over a chain-verified range, the union of `[success.min_log_sequence, success.max_log_sequence]` across the successes with `max > 0` is contiguous and starts at sequence 1, so its upper end is the expected highest stored key. The producer side is what makes this hold:
 
-- Log sequences have exactly **two** producing call sites, both in `RequestProcessor.ProcessOrders` (`internal/domain/processing/processor.go` — the skip-log path and the normal-log path). Both allocate through `Scope.IncrementNextSequenceID`, a plain `+1`, and both fold the allocated id into `OrdersResult.Min/MaxLogSequence` in the same statement block, so no allocation escapes the range it is reported in.
+- Log sequences have exactly **two** producing call sites, both in `RequestProcessor.ProcessOrders` (`internal/domain/processing/processor.go` — the skip-log path and the normal-log path). Both allocate through `Scope.IncrementNextSequenceID`, an exhaustion-checked transition, and both fold the allocated id into `OrdersResult.Min/MaxLogSequence` in the same statement block, so no allocation escapes the range it is reported in.
 - A **no-log outcome**, such as an idempotent mirror replay, returns *before* allocating, so it consumes no id. A proposal whose orders all take it succeeds and writes a success entry declaring `[0, 0]`. This is **not** the proposal-level idempotency-key replay of the bullet below, which never reaches the audit path at all.
 - A **failed proposal** never reaches `WriteSet.Merge`, which is the only place `FSMState.NextSequenceID` is advanced (`internal/infra/state/write_set.go`); `WriteSet.Reset` re-seeds the counter from FSM state per proposal, so the ticked ids are discarded and the next proposal reuses them. The failure entry it writes carries no success range at all.
 - An **idempotent proposal replay** returns the recorded outcome without running the pipeline: no new log, no audit entry (`internal/infra/state/machine.go`).
@@ -218,7 +218,9 @@ Three building blocks under `internal/domain/replay/`:
 | `SimulateEphemeralPurge` | Re-runs the ephemeral-purge calculation the FSM applied at proposal time: which volumes that were touched by transient accounts must be purged from the live state and accumulated as exclusions. Used by `compareExclusionProjections`. |
 | `partitionVolumes` | Helper used during replay to split per-transaction volume contributions between "persistent" (kept) and "transient" (purged) — mirroring exactly the apply-time split. |
 
-Replay reads from a Pebble-backed `replayStore` with merge operators so a multi-million-row accumulation stays `O(1)` per write rather than `O(log n)`.
+Replay accumulates into a Pebble-backed `replayStore` with merge operators.
+This bounds process memory compared with keeping every accumulated value in
+Go maps; it does not make overall LSM write or compaction cost O(1).
 
 The chain-verified FSM pass also uses an isolated `AuditReplayer` store. That
 directory is process-local and disposable: it is never reopened after a crash
@@ -415,16 +417,13 @@ A short list, because it matters for the threat model:
 - **LedgerInfo creation timestamp and numeric ID**: the ledger policy pass
   excludes these fields; comparison of the covered policy fields does not
   certify the entire LedgerInfo value.
-- **Transaction `inserted_at` / `updated_at` in ledger-log payloads**: the
-  transaction pass verifies `TransactionState`, which deliberately does not
-  contain the creation values of these read-model fields. It does verify
-  `TransactionState.updated_at`, the later-change stamp written by orders
-  marked with `TransactionUpdatedAt`, against the chain-bound order. When the audit fold
-  is incomplete, that field is excluded from the comparison on both sides. For mirror ingests the source date is
-  hash-bound in `MirrorLogEntry`, but no checker pass currently re-derives the
-  two persisted `Transaction` fields from that order and compares them with the
-  ledger log. This is an existing primary-store projection gap; EN-1854 changes
-  the authoritative source value without claiming to close that checker gap.
+- **Incomplete audit replay**: final-state comparisons requiring a complete
+  business oracle are suppressed after a chain or replay failure. When replay
+  is complete, `auditComparableLog` compares transaction payloads, including
+  insertion and update dates, with the canonical audit-derived log and reports
+  `LOG_PAYLOAD_MISMATCH`. `TransactionState.updated_at` also has its dedicated
+  comparison for every applicable transaction update. The former transaction-date payload gap is
+  therefore closed by exact log replay.
 - **`IndexVersionState`** (per-replica): legitimately diverges during a rewrite — see [indexer / indexes.md](../indexer/indexes.md).
 - **Bloom filters**: a probabilistic cache; the checker verifies the underlying attribute store, not the persisted Bloom blocks. Recovery scans that store when blocks are missing, unsealed, carry a seal stale against the durable applied index, or are incompatible with the committed Bloom configuration. Only compatible blocks with a current seal are restored directly. The remaining checker gap for trusted blocks is described in [audit vs. technical state](../../audit-vs-technical-state.md).
 - **Read store index *contents* (inverted index for queries)**: rebuildable from scratch by the [indexer](../indexer/), so a divergence is recoverable without an audit — but the *source* attributes the indexer projects from are checked. Whether any index row holds the right *value* is unverified, tracked under `EN-1514` / `EN-1323`.

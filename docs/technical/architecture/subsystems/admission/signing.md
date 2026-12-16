@@ -2,9 +2,9 @@
 
 ## Overview
 
-Request signing is what makes a Ledger v3 batch **tamper-evident end-to-end**: the client signs the exact bytes it submits, the server verifies them without re-serialising, and the resulting log entries carry the original signature into the audit trail. Response signing does the symmetric thing on the way back: the server signs the committed logs so clients can audit them after the fact.
+Request signing is what makes a Ledger v3 batch **tamper-evident end-to-end**: the client signs the exact bytes it submits, the server verifies them without re-serialising, and the audit entry retains the original signed batch. Response signing does the symmetric thing on the way back: the server signs the committed logs so clients can audit them after the fact.
 
-Signing is **optional by default** and can be made mandatory cluster-wide via `signing require`. When mandatory, unsigned batches are rejected at admission, except for the narrow cases below (bootstrap registration, maintenance mode, and leader-internal proposals). Operations documentation lives in [`docs/ops/signing.md`](../../../../ops/signing.md) and the maintenance-mode interaction is covered in [`docs/ops/maintenance-mode.md`](../../../../ops/maintenance-mode.md); this page covers the architecture.
+Signing is **optional by default** and can be made mandatory cluster-wide via `signing require`. When mandatory, unsigned batches are rejected at admission, except for the narrow cases below (bootstrap registration and leader-internal proposals). Operations documentation lives in [`docs/ops/signing.md`](../../../../ops/signing.md) and the maintenance-mode interaction is covered in [`docs/ops/maintenance-mode.md`](../../../../ops/maintenance-mode.md); this page covers the architecture.
 
 ## Algorithm
 
@@ -157,10 +157,12 @@ For every log that ends up in the response, the server signs a `Log` derived fro
 ### Server side
 
 ```go
-func Verify(pubkey []byte, payload []byte, sig []byte) error
+func Verify(sr *signaturepb.SignedApplyBatch, publicKey []byte) error
 ```
 
-Source: `internal/domain/crypto/signing/signing.go`. The function checks `len(payload) > 0`, `len(sig) == 64`, then calls `ed25519.Verify(pubkey, payload, sig)`. No re-serialisation, no field-by-field validation — only the raw payload signed by the client.
+Source: `internal/domain/crypto/signing/signing.go`. The function selects the envelope's algorithm verifier, checks nonempty
+payload and valid public-key/signature lengths, then verifies the exact payload
+bytes (Ed25519 currently). No re-serialisation, no field-by-field validation — only the raw payload signed by the client.
 
 Verification happens in the admission stage, **before** the proposal reaches Raft (`resolveBatch()` in `internal/application/admission/admission.go`). Doing it here is a deliberate DoS-rejection point: invalid signatures cost the cluster nothing more than a public-key lookup + an Ed25519 verify.
 
@@ -235,7 +237,14 @@ Because registrations and revocations go through Raft, key changes are subject t
 
 ### Maintenance mode interaction
 
-When signing is required and the operator needs to register a fresh key without an existing signer (e.g. all parents revoked), the cluster can be put into maintenance mode. In maintenance, admission rejects every client request type *except* `SetMaintenanceMode`; the separate leader-internal cluster-policy reconciliation path remains allowed. `authorizeUnsignedBatch()` is allowed to admit an unsigned registration on the way out. See `docs/ops/maintenance-mode.md`.
+Maintenance permits only maintenance-toggle client requests; it does not
+provide an unsigned signing-management recovery bypass. Existing signing keys
+still require signatures for registration, revocation and configuration changes,
+even when ordinary request signing is optional. When there are no keys and no
+undecodable signing rows, bootstrap registration may be unsigned regardless of
+`require_signatures`, but it must occur outside maintenance. Corrupt key rows
+close that bootstrap exception and require recovery of valid signing state.
+See [maintenance mode](../../../../ops/maintenance-mode.md).
 
 ### Leader-internal proposals
 
@@ -256,6 +265,6 @@ The signed payload is the published protobuf `ApplyBatch` format, not a Go-speci
 | Symptom | Cause |
 |---------|-------|
 | `ErrInvalidSignature` returned at admission | Wrong key ID, tampered payload, or wrong private key. |
-| Bootstrap registration rejected | `RequireSignatures()` is true and there is no parent key — solution is the maintenance-mode workaround above. |
-| Client cannot verify a stored log | Server's response key has rotated; client must refresh via the Discovery RPC or the `--response-verify-key` flag. |
-| Audit chain hash mismatch on entries with valid `Log.Signature` | Log entry tampered after the fact — caught by the checker, not by signature verification (the signature still verifies; the hash chain doesn't). |
+| Bootstrap registration rejected | Existing or undecodable signing rows close unsigned bootstrap; maintenance also blocks registration. |
+| Client cannot verify a retained response | Retain the original trusted response public key and envelope; Discovery only describes current keys and cannot retroactively authenticate an old response. |
+| Audit hash mismatch with a valid client batch signature | The batch proof does not authenticate the complete audit header and chain. Investigate audit history; stored logs are separately compared with audit-derived execution. |

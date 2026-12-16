@@ -25,7 +25,7 @@ sequenceDiagram
         Ctrl->>Admission: Admit()
         Admission->>FSM: Propose via Raft
         FSM->>FSM: Validate Name is Unique
-        FSM->>FSM: Create LedgerState
+        FSM->>FSM: Create ledger attributes and boundaries
         FSM-->>Admission: LedgerInfo
     else Node is Follower
         Ctrl->>Ctrl: Forward via gRPC (to leader)
@@ -48,18 +48,18 @@ sequenceDiagram
    - If not leader, identifies the leader and forwards the request via gRPC
 
 3. **Command Proposal**
-   - The leader creates a `CreateLedgerCommand`
+   - Admission prepares a proposal containing a `CreateLedgerOrder`
    - The command is proposed to the Raft group
    - The command is replicated to all followers
 
 4. **FSM Application**
    - The FSM receives the committed command
    - Validates the ledger name is unique
-   - Creates a new LedgerState with initial sequence numbers
+   - Creates ledger attributes and boundaries with initial sequence numbers
 
 5. **Persistence**
-   - The ledger state is stored in the FSM's in-memory map
-   - A snapshot can be created if necessary
+   - The FSM stages ledger attributes, boundaries, and initial metadata through its covered cache scope
+   - The apply pipeline persists these projections together with the creation log and audit outcome
 
 ## Transaction Creation
 
@@ -100,29 +100,24 @@ sequenceDiagram
 
 ### Detailed Steps
 
-1. **Ledger Verification**
-   - The system checks the ledger exists in the FSM state
-   - Retrieves the ledger's current state
+1. **Admission**
+   - Validates request structure and prepares declared coverage and preload
+   - Builds a proposal containing the accepted transaction order
+   - Submits the proposal to Raft
 
-2. **Transaction Validation**
-   - Validates postings (valid accounts, positive amounts)
-   - Checks balances (if necessary) from Store
-   - Verifies the idempotency key
-   - Executes script if present
+2. **Committed execution**
+   - The FSM resolves idempotency before executing new business orders
+   - Business handlers validate and execute postings or Numscript using covered
+     cache access; they do not read balances directly from Pebble
+   - Successful execution assigns log and transaction IDs and updates volumes
+     and transaction state
 
-3. **Command Proposal**
-   - Creates a `CreateLogCommand` with the transaction data
-   - Proposes to the Raft group
-   - Replicates to all nodes in the group
+3. **Persistence and response**
+   - The apply pipeline persists the logs, primary projections, and audit outcome
+   - The result returns through admission and the routed controller
 
-4. **FSM Application**
-   - The FSM generates the next log ID and transaction ID for this ledger
-   - The log is written to the Store
-   - Balances are updated
-
-5. **Response Return**
-   - The created transaction is returned to the client
-   - Includes transaction ID, timestamp, etc.
+See [the admission pipeline](subsystems/admission/pipeline.md) and
+[the FSM contract](subsystems/fsm/) for the precise validation boundary.
 
 ## Raft Replication
 
@@ -191,14 +186,14 @@ sequenceDiagram
 ### Overview
 
 When a follower joins the cluster or recovers after a failure, it must synchronize with the leader. This process involves two levels of synchronization:
-1. **Raft log synchronization** via the Spool (committed but not yet applied entries)
-2. **Business log synchronization** via gRPC streaming (per-ledger transaction logs)
+1. **Checkpoint transfer** via SnapshotService gRPC when the local main store cannot recover from its retained state
+2. **Committed-entry replay** from the WAL and Spool to advance the installed store
 
 > **🔗 Raft Mechanics**: The synchronization is triggered when the Raft leader detects that a follower is too far behind (entries have been compacted from the WAL). The leader then sends a **MsgSnap** message containing the FSM snapshot. See [Desynchronized Follower Detection](subsystems/consensus/raft-consensus.md#desynchronized-follower-detection) for details on how Raft detects and handles this scenario.
 
 ### Node Synchronization State Machine
 
-The **Applier** (owned by the Node) manages the synchronization process through a four-state machine. For the complete cluster lifecycle (bootstrap, join, synchronization, and learner promotion), see [Cluster Lifecycle](../../ops/cluster-operations.md).
+The **Applier** (owned by the Node) manages the synchronization process through a five-state machine. For the complete cluster lifecycle (bootstrap, join, synchronization, and learner promotion), see [Cluster Lifecycle](../../ops/cluster-operations.md).
 
 | Status | Value | Description |
 |--------|-------|-------------|
@@ -372,8 +367,8 @@ The **Spool** is a temporary buffer that stores committed Raft entries that have
 #### Purpose
 
 1. **Decoupling**: Separates the Raft commit path from the FSM apply path
-2. **Durability**: Ensures committed entries survive crashes before FSM application
-3. **Bounded replay**: On recovery, only entries in the Spool need to be replayed. Note that for long-running clusters, old WAL entries are compacted (deleted after snapshots), making full WAL replay impossible anyway.
+2. **Disk buffering**: Retains committed entries while apply is gated; restart recovery uses the WAL and main store, not the previous spool
+3. **Bounded replay**: Startup replays committed WAL entries beyond the main-store frontier. A running synchronization task replays its current Spool after checkpoint installation. Compacted history is supplied by a checkpoint.
 4. **Efficient catch-up**: Followers can catch up from a known watermark position
 
 #### How It Works
@@ -405,67 +400,14 @@ The **Spool** is a temporary buffer that stores committed Raft entries that have
 
 For detailed implementation, see [Spool Technical Documentation](subsystems/storage/spool.md).
 
-### Synchronization Flow
+### Recovery order
 
-```mermaid
-sequenceDiagram
-    participant Follower as Follower Node
-    participant Spool as Spool
-    participant Leader as Leader Node
-    participant Storage as WAL Storage
-    participant Store as Store
-    participant FSM as FSM
-    
-    Follower->>Follower: Start/Recover
-    Follower->>Storage: Load Snapshot
-    Storage-->>Follower: Snapshot Data
-    Follower->>FSM: Restore FSM State
-    
-    Note over Follower,Spool: Replay Spool entries (committed but not applied)
-    Follower->>Spool: ReplayUntil(end, lastApplied)
-    Spool-->>FSM: Apply pending entries
-    
-    loop For each ledger with missing logs
-        Follower->>Leader: StreamLogs gRPC (ledger, from, to)
-        Leader->>Store: GetAllLogs(ledger, from, to)
-        Store-->>Leader: Stream Logs
-        Leader-->>Follower: Stream Logs (gRPC stream)
-        
-        loop for each log
-            Follower->>Store: AppendLogs() - Persist log and update balances
-        end
-    end
-    
-    Follower->>Follower: Catch Up Complete
-    Note over Follower,Leader: Follower ready for replication
-```
-
-### Detailed Steps
-
-1. **Snapshot Loading**
-   - The follower loads the most recent snapshot
-   - The FSM state is restored from the snapshot
-   - The last applied log ID for each ledger is noted
-
-2. **Spool Replay**
-   - The Spool is replayed from the last known position
-   - Only entries with `Index > lastApplied` are applied
-   - The read cache advances, avoiding re-parsing on subsequent calls
-
-3. **Log Streaming**
-   - For each ledger with missing logs (based on LastAppliedLogId)
-   - The follower requests logs from the leader via gRPC
-   - The leader streams logs from its Store
-
-4. **Log Application**
-   - Each log is inserted into the follower's Store
-   - Balances and metadata are updated
-   - The state is progressively updated
-
-5. **Catch-up Complete**
-   - Once all logs are applied, the follower is up to date
-   - The follower can now participate in replication
-   - The follower votes during elections
+Startup first resets the previous process’s Spool. Recovery uses the local main
+store when it is usable, then replays committed WAL entries beyond its applied
+index. When a
+checkpoint is needed, the node installs a donor's Pebble checkpoint and replays
+the retained committed suffix. It does not repair business state by streaming
+individual per-ledger logs. See [follower synchronization](subsystems/storage/follower-sync.md).
 
 ## Snapshot Creation
 
@@ -636,7 +578,7 @@ If the leader is not available:
 2. An `ErrNoLeader` error is returned
 3. The HTTP handler returns `503 Service Unavailable`
 4. The header `Retry-After: 1` is added
-5. The client SDK retries automatically
+5. Clients should retry according to their SDK and retry policy; reuse an idempotency key for writes whose outcome is unknown
 
 ## Linearizable Read (ReadIndex)
 
@@ -694,7 +636,9 @@ sequenceDiagram
 
 ### Overview
 
-Bulk operations allow sending multiple operations in a single request. Unlike v2, v3 supports **system-level atomic bulk operations** that can span multiple ledgers.
+HTTP bulk operations send multiple actions for the ledger in the URL path.
+Use gRPC `Apply` or HTTP `POST /v3/_/apply` batches when an atomic operation
+must span multiple ledgers.
 
 > **📋 Related**: See [Global Log Architecture](subsystems/consensus/global-log.md) for details on how the global log enables cross-ledger atomic operations.
 
@@ -722,7 +666,8 @@ sequenceDiagram
 
 ### Atomic Bulk Flow
 
-When `atomic=true`, all operations are sent as a single Raft command:
+When `atomic=true`, all operations for the path ledger are sent as one Raft
+proposal. Explicit skippable reasons still follow the requested failure policy:
 
 ```mermaid
 sequenceDiagram
@@ -736,11 +681,11 @@ sequenceDiagram
     BulkHandler->>RaftNode: Apply(action1, action2, ..., actionN)
     Note over RaftNode,FSM: Single Raft Command with N actions
     RaftNode->>FSM: Raft Command (all actions)
-    alt All succeed
+    alt All complete under the skip policy
         FSM-->>RaftNode: N Logs (consecutive sequences)
         RaftNode-->>BulkHandler: Success
         BulkHandler-->>Client: All Results (success)
-    else Any fails
+    else An unhandled business failure occurs
         FSM-->>RaftNode: Error
         RaftNode-->>BulkHandler: Error
         BulkHandler-->>Client: All Results (error)
@@ -750,7 +695,7 @@ sequenceDiagram
 ### Bulk Options
 
 - **continueOnFailure**: Continue even if an operation fails (sequential mode only)
-- **atomic**: All operations or nothing - supported and enables cross-ledger atomicity
+- **atomic**: Submit the path ledger’s actions as one batch; unhandled business failures roll back its business effects
 
 ## Next Steps
 

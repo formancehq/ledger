@@ -87,10 +87,10 @@ stateDiagram-v2
 
 The single Raft group handles all commands through a unified FSM:
 
-**Managed Commands**:
-- `CreateLedgerCommand`: Create a new ledger
-- `DeleteLedgerCommand`: Delete an existing ledger
-- `CreateLogCommand`: Insert a log (transaction, metadata changes, reversions) into any ledger
+**Business orders** include ledger creation/deletion and ledger-scoped
+transaction, metadata, and reversion actions. They travel in an execution batch
+inside `raftcmdpb.Proposal`; operational controls use their own payloads. See
+[proposal payloads](proposal-payloads.md) and `misc/proto/raft_cmd.proto`.
 
 **FSM**: `internal/infra/state/machine.go`
 
@@ -109,7 +109,7 @@ Machine state (conceptual):
 
   Registry.Ledgers        KeyStore      // Per-ledger LedgerInfo
   Registry.Boundaries     KeyStore      // Per-ledger LedgerBoundaries (next log/tx IDs, counters)
-  Registry.Volumes        KeyStore      // Per-ledger per-account per-asset VolumePair
+  Registry.Volumes        KeyStore      // Per-ledger per-account per-asset per-color VolumePair
   Registry.AccountMetadata KeyStore     // Per-ledger per-account metadata
   Registry.References     KeyStore      // Per-ledger transaction references
   Registry.Reversions     map[string]*Bitset  // Per-ledger reversion bitsets
@@ -122,7 +122,7 @@ The recoverable scalars live on `FSMState` (`internal/infra/state/fsmstate.go`);
 
 1. **Simplified Operations**: Only one Raft group to monitor and maintain
 2. **Unified Snapshots**: Single snapshot contains all ledger states
-3. **Atomic Multi-Ledger Operations**: Easier to implement cross-ledger features in the future
+3. **Atomic Multi-Ledger Operations**: Supported through atomic gRPC Apply and HTTP /_/apply batches
 4. **Reduced Resource Usage**: No overhead from multiple Raft leaders and elections
 
 ## Technical Implementation
@@ -861,7 +861,7 @@ and a `ReadOnlySafe` `ReadIndex` cannot complete without quorum confirmation.
 That temporary role disagreement is not a split brain at the committed-state
 level. Explicit `stale` reads intentionally bypass the quorum barrier and may
 return an older local view. They should not be used when quorum-confirmed
-freshness is required during a partition. All non-stale reads require a
+freshness is required during a partition. All non-stale live reads routed through `readCtrl` require a
 successful `ReadIndex`, including reads served on the node that currently
 reports itself as leader.
 
@@ -940,17 +940,17 @@ A snapshot whose file fails to save for any other reason is not published: the W
 
 ### Snapshot Contents
 
-A snapshot contains:
-- Complete FSM state at a given index (all ledgers and their states)
-- Metadata necessary to restore the state
+The Raft snapshot carries the log index, term, and committed membership, without
+business data. The separate Pebble checkpoint carries the complete primary
+store, including ledger state, history, and mirrored cache generations.
 
 ### Restoring from a Snapshot
 
-When a node joins the cluster or recovers after a failure:
-1. It loads the most recent snapshot
-2. It restores the FSM state from the snapshot
-3. It applies log entries after the snapshot index
-4. For each ledger, it syncs missing logs from the leader via gRPC streaming
+A usable local main store recovers through WAL replay. A received Raft snapshot
+updates the expected frontier; if the store cannot cover it, the node installs
+a donor's complete Pebble checkpoint and replays its current Spool suffix.
+Startup resets the prior process's Spool. There is no per-ledger `StreamLogs`
+repair stage. See [follower synchronization](../storage/follower-sync.md).
 
 ## Failure Management
 
@@ -1094,22 +1094,11 @@ can be unreachable, or resynchronizing itself after winning an election while
 out of sync; a donor in that state refuses and the follower tries the next
 one. See [Donor Selection](../../data-flows.md#donor-selection).
 
-The `SynchronizeWithLeader` method handles the complex task of bringing the store up to date:
-
-1. **Ledger reconciliation**: Compare FSM ledgers with store ledgers
-   - Delete ledgers that exist in store but not in FSM
-   - Register new ledgers that exist in FSM but not in store
-2. **Log synchronization**: For each ledger, stream missing logs from the leader
-3. **Store update**: Apply logs to bring balances and metadata up to date
-
-#### Why Two-Level Synchronization?
-
-The snapshot contains only the **FSM state** (ledger metadata, next IDs). After receiving a snapshot, the follower must also sync **business logs** from the leader's Store:
-
-1. **Snapshot** → FSM state (lightweight, ~KB)
-2. **gRPC StreamLogs** → Transaction logs per ledger (can be large, ~GB)
-
-This two-level approach avoids embedding large transaction data in Raft snapshots.
+`SynchronizeWithLeader` installs a complete donor checkpoint, recovers the FSM
+and cache from its persisted rows, and resumes committed-entry replay. Raft
+snapshot metadata and out-of-band Pebble transfer have separate roles: the
+former establishes the consensus frontier, while the latter supplies business
+state. It is not a ledger-list reconciliation or per-ledger log-stream protocol.
 
 See [Follower Synchronization](../../data-flows.md#follower-synchronization) for the detailed synchronization flow
 
@@ -1128,7 +1117,7 @@ Emergency force-removal bypasses this model; see
 Recovery after failure is automatic:
 - Nodes reconnect automatically
 - Synchronization happens via logs or snapshots
-- No manual intervention is required
+- Ordinary transient lag recovers automatically; persistent disk, configuration, or integrity failures require operator diagnosis
 
 ## Performance and Optimizations
 

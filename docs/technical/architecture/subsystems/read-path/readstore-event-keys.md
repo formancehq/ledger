@@ -3,7 +3,7 @@
 The metadata value index (`0x01`), entity-existence index (`0x02`), and
 account-by-asset index (`0x0C`) are
 append-only event logs. A mutation never deletes a row: it appends an event
-stamped with the raft sequence that produced it, and a reader resolves the
+stamped with the native global-log sequence that produced it, and a reader resolves the
 membership that held at its own pinned sequence.
 
 This is what lets a filtered read answer from exactly one committed state.
@@ -16,7 +16,7 @@ deleted. Only history does.
 ## Key layout
 
 ```
-[prefix][ledger 64B][ns][metadataKey\x00][version 4B][encodedValue][entity]\x00[raftSeq 8B BE][op 1B]
+[prefix][ledger 64B][ns][metadataKey\x00][version 4B][encodedValue][entity]\x00[logSeq 8B BE][op 1B]
 ```
 
 `op` is `ADD` (`0x01`) or `DEL` (`0x00`). The exists index uses the same shape
@@ -40,8 +40,9 @@ Two details are load-bearing:
 
 - **The `\x00` terminator after the entity.** Entities are variable-length, so
   without it the sequence bytes of entity `a` would sort into the events of
-  entity `ab`. Entity ids cannot contain NUL (account addresses are
-  `[a-zA-Z0-9:_-]+`; transaction ids are their fixed 8-byte encoding).
+  entity `ab`. Account addresses cannot contain NUL. Transaction IDs use a fixed
+  eight-byte encoding and can contain zero bytes; decoders locate the
+  terminator from the fixed event suffix rather than scanning those IDs for NUL.
 - **`DEL` sorts before `ADD`.** A same-sequence pair resolves to `ADD`, which
   is what makes a rewrite racing a live dual-write at one sequence harmless.
 
@@ -168,9 +169,10 @@ sequence would find no event at or below its pin for any entity, and resolve a
 fully populated index as empty — indistinguishable from "nothing matches".
 
 `IndexVersionState.ActivationSequence` records the sequence a promoted version
-became resolvable at, and `PinnedVersionResolver` reports such a version as not
-yet live for pins below it, so the query surfaces `ErrIndexBuilding` instead of
-an empty page. A version built by an initial backfill carries no activation
+became resolvable at. Below that sequence, `PinnedVersionResolver` serves a
+retained previous version only when its activation and valid-through bounds
+cover the pin. Without an eligible previous version, the query returns
+`ErrIndexBuilding` instead of an empty page. A version built by an initial backfill carries no activation
 sequence: its events hold the sequences of the logs they were folded from, so
 every pin resolves them correctly.
 

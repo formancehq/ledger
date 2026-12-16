@@ -121,8 +121,11 @@ tagged on `main` while `release/vX.Y` only points at a commit.
 
 ## Pending: v3.1 marker
 
-`release/v3.0` was cut at `v3.0.0-rc.3` (`0e044f13`) without a marker, so
-`main` nightlies are `v3.0.0-rc.3.dev.N.g<sha>`.
+`release/v3.0` was cut at `v3.0.0-rc.3` (`0e044f13`) without a marker.
+While `main` continues the v3.0 release-candidate line, its nightly version
+follows the highest reachable RC tag; it is not permanently based on RC.3.
+Check `git describe --tags --abbrev=0` on the target commit before interpreting
+a nightly version.
 
 When `main` becomes v3.1 work, create `v3.1.0-0` on `0e044f13` with the steps
 above. Dispatch the workflow with `branch: release/v3.0`.

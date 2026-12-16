@@ -453,9 +453,9 @@ or residual risk rather than duplicating its finding.
   subsequent deterministic transition must still agree.
 - Apply-time writes to a `dal.WriteSession` are allowed. Apply-time reads from
   the main store are not.
-- Coverage misses are documented deterministic business rejections of malformed
-  plans, not proof that replicas diverged. Investigate their producer and
-  mutation ordering before assigning severity.
+- Coverage misses are deterministic internal `UncommittedFailure` rejections,
+  not audited business outcomes or proof that replicas diverged. Investigate
+  their producer and mutation ordering before assigning severity.
 - The domain does not require compatibility with formats before
   `v3.0.0-rc.1`. Compare released binaries against the documented upgrade path;
   compare mixed binaries only when the target release supports a rolling upgrade.

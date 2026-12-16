@@ -7,7 +7,7 @@ The ledger supports optional JWT/OIDC authentication with scope-based authorizat
 ```bash
 export CLUSTER_SECRET="$(openssl rand -hex 32)"
 
-ledger run \
+ledger-server run \
   --node-id 1 \
   --cluster-id prod-ledger \
   --bootstrap \
@@ -161,7 +161,7 @@ By default, every request must authenticate. To open up a subset of operations t
 The writes-only configuration is:
 
 ```bash
-ledger run --auth-enabled --auth-issuer https://auth.example.com \
+ledger-server run --auth-enabled --auth-issuer https://auth.example.com \
   --tls-mode required --tls-cert-file /etc/ledger/tls.crt --tls-key-file /etc/ledger/tls.key \
   --cluster-secret "$CLUSTER_SECRET" \
   --auth-anonymous-scopes "*:read"
@@ -244,10 +244,17 @@ ledgerctl auth generate-key ./keys
 }
 ```
 
-3. Start the server with Ed25519 authentication:
+3. Start the server with Ed25519 authentication, using the same inter-node
+secret on every member (generate it as in the [Quick Start](#quick-start)):
 
 ```bash
-ledger run --auth-ed25519-keys auth-keys.json --bootstrap --node-id 1 --cluster-id test
+ledger-server run \
+  --auth-ed25519-keys auth-keys.json \
+  --cluster-secret "$CLUSTER_SECRET" \
+  --tls-mode required \
+  --tls-cert-file /etc/ledger/tls.crt \
+  --tls-key-file /etc/ledger/tls.key \
+  --bootstrap --node-id 1 --cluster-id test
 ```
 
 Setting `--auth-ed25519-keys` automatically enables `--auth-enabled` unless `--auth-enabled=false` is explicitly set.
@@ -374,19 +381,19 @@ ledgerctl auth login \
 ledgerctl ledgers list
 ```
 
-**Login with a key bundle (Kubernetes agents):**
+**Login with a key bundle (Kubernetes credentials):**
 
-The `kubectl ledger agents get-key --bundle -` command outputs a JSON key bundle that can be piped directly into `ledgerctl auth login`:
+The `kubectl ledger credentials get-key --bundle -` command outputs a JSON key bundle that can be piped directly into `ledgerctl auth login`:
 
 ```bash
 # Single-pipe workflow
-kubectl ledger agents get-key my-agent --bundle - | ledgerctl auth login
+kubectl ledger credentials get-key my-agent --bundle - | ledgerctl auth login
 
 # Override subject from the bundle
-kubectl ledger agents get-key my-agent --bundle - | ledgerctl auth login --subject ci-bot
+kubectl ledger credentials get-key my-agent --bundle - | ledgerctl auth login --subject ci-bot
 
 # Or save the bundle to a file
-kubectl ledger agents get-key my-agent --bundle agent-bundle.json
+kubectl ledger credentials get-key my-agent --bundle agent-bundle.json
 ledgerctl auth login --bundle agent-bundle.json
 ```
 
