@@ -122,7 +122,11 @@ this manifest.
 - The checker reads only the pinned primary snapshot. Reverse-map rows,
   `IndexVersionState`, other peer index contents and `usagestore` counters are
   outside its verdict. Treat peer index integrity as the documented gap owned
-  by `read-consistency-projections`, not as checker coverage.
+  by `read-consistency-projections`, not as checker coverage. `NewKeptVolumes`
+  is a usage-only log annotation outside primary comparison and audit hashing;
+  persisted per-account usage counts are likewise peer state. Their arithmetic belongs to
+  `accounting-invariants`. This exemption does not include `PurgedAccounts`
+  or primary incarnation state, whose audit-derived verification remains required.
 - Deletion and retention qualify comparisons. In particular, idempotency
   eviction is permitted and an audit record does not alone prove its outcome
   row must still exist. Establish the active retention contract before proposing
@@ -406,3 +410,52 @@ under looser limits still verify after the policy row changes or is removed.
 between two complete checkpoints, restores the second checkpoint, and checks
 the restored policy row and recovered FSM policy independently of the business
 checker result.
+
+## Account incarnation projection
+
+`internal/infra/incarnationprojection/` is the primary-store checker oracle
+for current account lifetimes. Trace its input from verified audit entries,
+items and logs through account-type changes, volume transitions and
+`purged_accounts`. It must derive birth sequence, persistence, dates, persisted
+and live cell counts, closure and later re-funding without taking expected
+values from the primary incarnation row under test. Compare expected and stored
+rows in both directions. An account-type-only proposal must not convert an
+older incarnation or emit a purge for it. Later account writes use the final
+chart and can convert that incarnation to EPHEMERAL. Compare untouched current
+state with terminal cleanup after a later drain or metadata-only write. A
+forged purge signal for an untouched older account must fail.
+The audit log's purge addresses are evidence to verify, not authority to assume
+that the projection was deleted correctly.
+
+Start with a healthy accepted fund, metadata write, partial drain, terminal
+drain and re-fund. On isolated copies, alter one incarnation field, delete or
+inject a row, and separately alter a purge signal while retaining the
+independent audit witness needed for each claim. Inspect typed callback events
+and terminal status, including a healthy closed-address control. A checker
+failure to detect this primary mismatch belongs here; a producer that wrote
+wrong current state or a checkpoint that lost it belongs to its owning FSM or
+persistence domain.
+
+The incarnation fold's cell-count work is bounded by the distinct cells touched
+by a proposal. Capture the first before-state and final after-state, including
+multiple postings to the same cell. Metadata-only writes preserve those counts
+without reading retained volumes. The anti-scan regression
+`TestAccountTouchDoesNotReadUntouchedVolumeCells` places malformed untouched
+scratch rows at small and larger cardinalities: neither metadata writes nor a
+new-color posting may decode them. These are disposable checker scratch rows,
+not an exemption for malformed source projections. Pair that cost oracle with
+`TestTouchedCellLiveDeltasPreserveAccountLifecycle` for NORMAL zero-cell
+retention, partial and terminal drains, repeated postings, later re-funding and
+metadata-only conversion to EPHEMERAL. Keep the existing full checker healthy
+and tamper controls as evidence for end-to-end verdicts.
+
+
+Apply the same retained-cell cost boundary to the independent log-replay fold.
+`TestReplayAccountLivenessDoesNotScanRetainedCells` poisons an untouched zero
+scratch row after the posting reduction; repeated metadata-only liveness checks
+must inspect only the live-membership range. Preserve
+`TestReplayLiveVolumeMembershipFollowsLifecycle` for repeated postings, retained
+zero cells, drain, re-funding, move, per-cell deletion, account purge and ledger
+deletion with another ledger as a control. Membership is disposable scratch,
+refreshed from the independent replay volumes after each proposal's cell purges;
+it must not trust stored incarnation counts or execution annotations.

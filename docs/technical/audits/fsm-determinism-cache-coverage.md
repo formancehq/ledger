@@ -174,6 +174,15 @@ normalize or safely tolerate an otherwise valid local history.
 
 ### Bloom projection provenance and commit boundary
 
+Volume and account-metadata Bloom identities stay canonical while cache IDs
+include incarnation births. Canonical account blocks selected by successful proposal writes must commit
+before the ready batch seal advances; salted cache IDs cannot reconstruct
+canonical membership. Write after a rotation, restart before the next rotation,
+evict both cache generations and admit a later credit/metadata read. Compare
+the original totals and metadata, not just readiness or salted cache hits.
+The added persistence work is bounded by proposal keys and their distinct
+blocks, without scanning filter capacity or all attributes on a sealed restart.
+
 Treat persisted Bloom blocks as a complete projection only when the projection
 seal matches the durable applied index and the committed filter shape. A missing
 or stale seal, including after an older binary writes during rollback, requires
@@ -202,7 +211,13 @@ a broader cache convergence result.
 
 The volume sentinel must reduce successful effects in commit order. A ledger
 deletion invalidates earlier and same-proposal updates because its cascade is
-staged after projection writes. Ephemeral purges invalidate individual keys;
+staged after projection writes. Account closure invalidates all earlier and
+same-result cells for its address, including a NORMAL drain followed by type
+addition and a metadata-only closure. Later re-funding remains checked under
+its new lifetime. Capture closed accounts independently of the reused WriteSet
+slice. Exercise `TestAccountClosureSentinelLifecycle` and corrupt a surviving
+re-funded value to prove the exact-value sentinel still detects it.
+Ephemeral purges invalidate individual keys;
 unrelated ledgers and later surviving updates retain their exact expected
 values. Captured deletion names must not alias the next proposal's reused
 `WriteSet` slice, and rejected orders must not be treated as deletion effects.
@@ -619,3 +634,37 @@ the borrowed traversal allocation assertion and allocation benchmarks.
 selected nil constraints, empty regex versus unset, and sorted error selection.
 These facade changes must not alter wire encoding, persisted state, raw FSM
 dispatch, coverage, or the existing proposal cutover boundary.
+
+## Account lifetime and purge evidence
+
+Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
+for the incarnation boundary. The canonical volume and metadata keys still
+identify coverage and primary rows. The cache slot combines the attribute ID
+and tag with the incarnation birth. Coverage-only declarations use the owner
+at apply. Disk-loaded seeds carry the birth read from the same snapshot as the
+value. Check that apply rejects incarnation and attribute seeds at or beyond
+the next log sequence before mutating the cache. Withhold the purge commit
+while a re-fund is prepared and verify that an old seed can fill its original
+slot without becoming visible to the new birth. Concurrent NORMAL first
+funding must succeed. A steady TRANSIENT account can store metadata under an
+undated owner.
+
+For terminal `EPHEMERAL` closure, compare the live volume-cell count across all
+assets and colors with the final proposal write set. Include metadata-only
+writes, same-proposal birth and closure, partial drains, rejected/skipped
+orders, and re-funding after closure. The cache and primary-store deletion must
+be one deterministic transition; FSM apply may not scan Pebble to discover
+metadata or volume keys. Add an EPHEMERAL type or remove a more-specific NORMAL
+type to expose an EPHEMERAL fallback. Require existing incarnations to remain
+unchanged until an account write touches them. Later funding, draining or
+metadata writes use the final chart, including conversion to EPHEMERAL and
+closure at zero live cells. A newly opened matching account must still close
+at zero live cells. Account-type admission must not enumerate
+stored incarnations or grow its plan with matching account cardinality.
+Checker detection and checkpoint retention belong to their own audit domains.
+
+The model oracle in `tests/oracle/` applies the final chart only to accounts
+written by the successful proposal. Its state forks must preserve untouched
+current state while later writes can convert and close older accounts. The
+deterministic account-lifetime tests cover type-only preservation, final-chart
+selection and terminal metadata cleanup independently of a stochastic run.

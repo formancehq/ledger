@@ -185,7 +185,7 @@ func (b *WriteSet) tombstoneVolumeCache(
 	}
 
 	for _, update := range updates {
-		if err := b.fsm.Registry.Volumes.TombstoneCacheOnly(batch, genByte, update.CanonicalKey); err != nil {
+		if err := b.fsm.Registry.Volumes.TombstoneCacheOnlyWithID(batch, genByte, update.CanonicalKey, attributes.IDWithTag{ID: update.ID, Tag: update.Tag}); err != nil {
 			return err
 		}
 	}

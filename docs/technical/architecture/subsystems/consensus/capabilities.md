@@ -35,6 +35,16 @@ incomplete coverage before commit, including a plan with zero incarnation
 entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 4
 stores. Incarnation coverage reuses the existing proposal and audit encodings.
 
+The account current-state purge extends the incarnation, plan and log payloads
+at the RC.7 fresh-storage boundary. Coverage-only declarations
+resolve the current incarnation at apply. Disk-loaded account attribute seeds
+carry their source birth. Apply rejects births at or beyond the next log
+sequence, and reads only reach the current lifetime’s cache slots.
+Account-type-only proposals do not scan or reclassify older accounts.
+Later account writes use the final chart and can convert an existing NORMAL
+incarnation to EPHEMERAL. These changes use the fresh-volume cutover and
+require no capability activation.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
@@ -442,11 +452,10 @@ scripts fit the limits changes script semantics and follows the library-upgrade
 rules in the deployment guide. No capability, persisted migration, wire
 revision, or stopped-upgrade boundary is needed.
 
-The per-cell has-asset index (EN-3436) changes `common.proto` comments, the
+The per-cell has-asset index changes `common.proto` comments, the
 query compiler, and the node-local read index: the account-by-asset key format,
-its index builder, event resolvers and event GC. A replica that opens a read
-store without the per-cell format marker deletes its account-by-asset zone and
-rebuilds its `account-asset` indexes from the retained log. The FSM writes the
+its index builder, event resolvers and event GC. RC.7 read stores use per-cell events from creation on fresh data volumes;
+earlier RC read-store files remain with their matching binary. The FSM writes the
 same purged and ephemeral volume annotations, and every voter applies committed
 entries identically. No capability, migration of committed state, wire
 revision, or stopped-upgrade boundary is needed.

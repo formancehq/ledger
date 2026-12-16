@@ -99,6 +99,28 @@ func TestParsePostingsFromLog_CreatedTransaction(t *testing.T) {
 	require.Equal(t, "USD", parsed.Postings[1].Asset)
 }
 
+func TestParsePostingsFromLog_PurgedAccountsReset(t *testing.T) {
+	t.Parallel()
+	log := makeCreatedTxLog(20, "test", 1, nil)
+	log.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"accounts:a", "accounts:b"}
+	data, err := log.MarshalVT()
+	require.NoError(t, err)
+	var parsed parsedLog
+	require.NoError(t, parsePostingsFromLog(data, &parsed))
+	require.Equal(t, []string{"accounts:a", "accounts:b"}, parsed.PurgedAccounts)
+	other, err := makeCreatedTxLog(21, "test", 2, nil).MarshalVT()
+	require.NoError(t, err)
+	require.NoError(t, parsePostingsFromLog(other, &parsed))
+	require.Empty(t, parsed.PurgedAccounts)
+	metadata := makeSavedAccountMetadataLog(22, "test", "accounts:a", "status", "new")
+	metadata.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"accounts:a"}
+	metadataBytes, err := metadata.MarshalVT()
+	require.NoError(t, err)
+	require.NoError(t, parsePostingsFromLog(metadataBytes, &parsed))
+	require.Zero(t, parsed.LogType)
+	require.Equal(t, []string{"accounts:a"}, parsed.PurgedAccounts)
+}
+
 func TestParsePostingsFromLog_RevertedTransaction(t *testing.T) {
 	t.Parallel()
 

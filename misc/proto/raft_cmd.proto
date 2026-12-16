@@ -849,6 +849,9 @@ message AttributeCoverage {
 // this message to avoid carrying the kind in two places.
 message AttributeValue {
   bytes raw_value = 1;
+  // Birth of the account incarnation from the same snapshot as the seed.
+  // Only used by disk-loaded volume and account metadata seeds, including zero.
+  uint64 birth_sequence = 2;
 }
 
 // ReloadIdempotencyKey rides on ExecutionPlan.idempotency_keys, not on the

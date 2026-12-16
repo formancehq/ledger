@@ -169,6 +169,28 @@ func (f *Filter) PersistDirtyBlocks(batch *dal.WriteSession) error {
 	return nil
 }
 
+// persistKeyBlocks writes the distinct blocks selected by ids without scanning
+// the capacity-sized dirty bitmap. It retains dirty bits so rotation persistence
+// remains self-contained, including while a preceding batch is uncommitted.
+func (f *Filter) persistKeyBlocks(batch *dal.WriteSession, ids []attributes.U128) error {
+	seen := make(map[uint32]struct{}, len(ids))
+	for _, id := range ids {
+		idx := f.filter.blockIndex(id.Hi())
+		if _, ok := seen[idx]; ok {
+			continue
+		}
+		seen[idx] = struct{}{}
+		key := [11]byte{dal.ZoneClusterPersistent, dal.SubGlobBloom, f.attrCode}
+		binary.BigEndian.PutUint64(key[3:], uint64(idx))
+		blk := f.filter.GetBlock(uint64(idx))
+		if err := batch.Set(key[:], marshalBlock(&blk), pebble.NoSync); err != nil {
+			return fmt.Errorf("persisting account bloom block %d: %w", idx, err)
+		}
+	}
+
+	return nil
+}
+
 // PersistAllBlocks replaces an unverified legacy projection. It writes every
 // nonzero block, including blocks whose dirty bit was cleared by an earlier
 // prepared batch that has not committed yet.
@@ -567,6 +589,29 @@ func (fs *FilterSet) AddCanonicalKeys(updates *BloomUpdates) {
 // Called during cache rotation to flush bloom state atomically with the rotation.
 func (fs *FilterSet) PersistDirtyBlocks(batch *dal.WriteSession) error {
 	return fs.persistBlocks(batch, fs.replacePersisted.Load())
+}
+
+// PersistAccountBlocks persists the canonical volume and account-metadata
+// membership added by this proposal while the filter is ready. Their cache IDs
+// contain incarnation births, so cache replay cannot recover these hashes.
+// Work and writes depend on the proposal's keys/distinct blocks, not capacity.
+func (fs *FilterSet) PersistAccountBlocks(batch *dal.WriteSession, updates *BloomUpdates) error {
+	if updates == nil || !fs.IsReady() {
+		return nil
+	}
+	snap := fs.filters.Load()
+	if snap.Volume != nil {
+		if err := snap.Volume.persistKeyBlocks(batch, updates.Volumes); err != nil {
+			return err
+		}
+	}
+	if snap.Metadata != nil {
+		if err := snap.Metadata.persistKeyBlocks(batch, updates.Metadata); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // PersistDirtyBlocksAfterReplacement flushes only changes made after a full

@@ -130,3 +130,28 @@ checkpoint restore. The checker domain owns whether its verification algorithm
 correctly detects an inconsistent row. General idempotency and transport retry
 semantics belong to their own domains; a retry that corrupts a backup or restore
 belongs here.
+
+## Terminal account lifetime across checkpoints
+
+Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
+to classify current incarnation, volume and metadata rows as primary state
+removed together at terminal `EPHEMERAL` closure. The purge log and older
+transaction/audit history remain in the checkpoint. Birth sequence identifies
+a later incarnation of the same address and must not be reset by cross-cluster
+restore. Do not treat discarded cache entries as the proof of primary deletion.
+
+Capture a funded account with two asset/color cells and metadata in a first
+checkpoint. Drain its last live cell, verify the closure and current-row
+absence, and capture a second checkpoint. In a separate path, re-fund the
+address with distinct metadata before the second checkpoint and require a new
+birth with no prior current values. Restore that second checkpoint through a
+production entry point, compare source and destination values and historical
+transactions, exercise future admission, and run `CheckStore`. A clean checker
+verdict supports but does not replace the direct parity comparison; verifier
+blind spots belong to `integrity-verifier-soundness`.
+
+An account-type-only proposal leaves older incarnations intact. Later writes
+use the final chart and can convert an older NORMAL account to EPHEMERAL.
+Capture that change and a later drain in the second checkpoint. Restore and
+compare an untouched older account's retained state with the converted
+account's closure, metadata deletion and historical transactions.

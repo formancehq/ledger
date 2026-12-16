@@ -28,8 +28,8 @@ type benchOrder struct {
 
 // buildPerOrderCoverage mirrors what extractLedgerScopedNeeds does for a
 // CreateTransaction: add the ledger + boundary + N*(source volume,
-// destination volume) keys onto an order-scoped Coverage.
-func buildPerOrderCoverage(o benchOrder, orderIdx int, incarnations bool) *Coverage {
+// destination volume) keys and their incarnation owners onto order-scoped Coverage.
+func buildPerOrderCoverage(o benchOrder, orderIdx int) *Coverage {
 	c := NewCoverage()
 
 	ledgerBytes := domain.LedgerKey{Name: o.ledger}.Bytes()
@@ -44,10 +44,8 @@ func buildPerOrderCoverage(o benchOrder, orderIdx int, incarnations bool) *Cover
 			AccountKey: domain.AccountKey{LedgerName: o.ledger, Account: src},
 			Asset:      "USD/2",
 		}.Bytes())
-		if incarnations {
-			c.Add(dal.SubAttrAccountIncarnation, (domain.AccountKey{LedgerName: o.ledger, Account: src}).Bytes())
-			c.Add(dal.SubAttrAccountIncarnation, (domain.AccountKey{LedgerName: o.ledger, Account: dst}).Bytes())
-		}
+		c.Add(dal.SubAttrAccountIncarnation, (domain.AccountKey{LedgerName: o.ledger, Account: src}).Bytes())
+		c.Add(dal.SubAttrAccountIncarnation, (domain.AccountKey{LedgerName: o.ledger, Account: dst}).Bytes())
 		c.Add(dal.SubAttrVolume, domain.VolumeKey{
 			AccountKey: domain.AccountKey{LedgerName: o.ledger, Account: dst},
 			Asset:      "USD/2",
@@ -84,9 +82,9 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 	tracker := node.NewIndexTracker(1)
 	p := NewBuilder(tracker, c, attrs, store, nil, logger, 0)
 
-	// Pre-seed every key into the cache so buildPreloadsAt takes the
-	// CacheHit → coverage-only branch (no Pebble reads, no goroutine
-	// fan-out) — the shared hot path we want to characterize.
+	// Existing owners have hot birth-scoped children. Their incarnation is
+	// either hot or cold; absent owners instead force durable absence checks
+	// for dependent rows. Build resolves coverage without applying the seeds.
 	specs := make([]benchOrder, orders)
 	for i := range specs {
 		specs[i] = benchOrder{
@@ -100,34 +98,39 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 
 	// Warm the cache with the exact key set every iteration exercises.
 	for orderIdx, spec := range specs {
-		ledgerID, _ := attributes.MakeKey(domain.LedgerKey{Name: spec.ledger}.Bytes())
-		c.Ledgers.Put(ledgerID, attributes.Entry[*commonpb.LedgerInfo]{Data: &commonpb.LedgerInfo{}})
-		c.Boundaries.Put(ledgerID, attributes.Entry[*raftcmdpb.LedgerBoundaries]{Data: &raftcmdpb.LedgerBoundaries{}})
+		ledgerID, ledgerTag := attributes.MakeKey(domain.LedgerKey{Name: spec.ledger}.Bytes())
+		c.Ledgers.Put(ledgerID, attributes.Entry[*commonpb.LedgerInfo]{Tag: ledgerTag, Data: &commonpb.LedgerInfo{}})
+		c.Boundaries.Put(ledgerID, attributes.Entry[*raftcmdpb.LedgerBoundaries]{Tag: ledgerTag, Data: &raftcmdpb.LedgerBoundaries{}})
 
 		for i := range spec.postings {
 			src := fmt.Sprintf("bench:src:%d:%d", orderIdx, i)
 			dst := fmt.Sprintf("bench:dst:%d:%d", orderIdx, i)
 
 			for _, acct := range []string{src, dst} {
-				id, _ := attributes.MakeKey(domain.VolumeKey{
-					AccountKey: domain.AccountKey{LedgerName: spec.ledger, Account: acct},
-					Asset:      "USD/2",
-				}.Bytes())
-				c.Volumes.Put(id, attributes.Entry[*raftcmdpb.VolumePair]{Data: &raftcmdpb.VolumePair{}})
-				if incarnations {
-					accountID, _ := attributes.MakeKey((domain.AccountKey{LedgerName: spec.ledger, Account: acct}).Bytes())
-					if !coldIncarnations {
-						c.AccountIncarnations.Put(accountID, attributes.Entry[*commonpb.AccountIncarnation]{Data: &commonpb.AccountIncarnation{}})
-					} else {
-						batch := store.OpenWriteSession()
-						if _, err := attrs.AccountIncarnation.Set(batch, (domain.AccountKey{LedgerName: spec.ledger, Account: acct}).Bytes(), &commonpb.AccountIncarnation{}); err != nil {
-							b.Fatal(err)
-						}
-						if err := batch.Commit(); err != nil {
-							b.Fatal(err)
-						}
+				account := domain.AccountKey{LedgerName: spec.ledger, Account: acct}
+				accountID, accountTag := attributes.MakeKey(account.Bytes())
+				if !incarnations {
+					// The baseline models a known-absent owner; dependent reads
+					// cannot use child entries from any previous lifetime.
+					c.AccountIncarnations.Put(accountID, attributes.Entry[*commonpb.AccountIncarnation]{Tag: accountTag, Deleted: true})
+
+					continue
+				}
+				incarnation := &commonpb.AccountIncarnation{BirthSequence: 1}
+				if !coldIncarnations {
+					c.AccountIncarnations.Put(accountID, attributes.Entry[*commonpb.AccountIncarnation]{Tag: accountTag, Data: incarnation})
+				} else {
+					batch := store.OpenWriteSession()
+					if _, err := attrs.AccountIncarnation.Set(batch, account.Bytes(), incarnation); err != nil {
+						b.Fatal(err)
+					}
+					if err := batch.Commit(); err != nil {
+						b.Fatal(err)
 					}
 				}
+				id, tag := attributes.MakeKey(domain.VolumeKey{AccountKey: account, Asset: "USD/2"}.Bytes())
+				child := attributes.MakeIncarnationCacheKey(attributes.IDWithTag{ID: id, Tag: tag}, incarnation.GetBirthSequence())
+				c.Volumes.Put(child.ID, attributes.Entry[*raftcmdpb.VolumePair]{Tag: child.Tag, Data: &raftcmdpb.VolumePair{}})
 			}
 		}
 	}
@@ -140,7 +143,7 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 		// aggregate.
 		aggregate := NewCoverage()
 		for orderIdx, spec := range specs {
-			c := buildPerOrderCoverage(spec, orderIdx, incarnations)
+			c := buildPerOrderCoverage(spec, orderIdx)
 
 			ops[orderIdx] = WriteOperation{
 				Coverage: c,

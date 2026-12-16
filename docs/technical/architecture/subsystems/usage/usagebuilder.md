@@ -35,6 +35,19 @@ Unlike the indexer (which uses `SetNotifications` after construction), the usage
 
 ### Boot
 
+Writable usage-store open first checks its projection version. A store without
+the version marker and with a nonzero progress cursor lacks the per-account
+counts needed to resume safely. Open calls `Reset()`, which commits projection
+and cursor deletion and flushes it, then commits version 1 at `[0xFE][0x02]`
+and flushes again. Only then can builder startup read cursor zero and rebuild
+from permanent history. Failure at either boundary aborts open; before a
+successful reset flush, recovery may retain the prior coherent projection;
+after it, recovery has an empty projection and can repeat version initialization.
+The marker alone never advances progress. New empty stores only install the
+marker; read-only opens leave the store untouched. An unsupported marker fails
+open. This rebuild affects only the peer usage projection, preserving primary
+business state and audit history.
+
 On `Start()`, the builder:
 
 1. Reads the persisted progress cursor from `usagestore` (key `[0xFE][0x01]` — highest processed audit sequence).
@@ -58,9 +71,10 @@ flowchart TB
     G -->|non-zero| H[Unmarshal SerializedOrder → raftcmdpb.Order]
     H --> I[dispatchOrder — switch on Apply payload]
     I --> J[Fetch log via ReadLogBySequence for posting / volume counts]
-    J --> K[Accumulate counter + template deltas in batchState]
+    J --> K[Accumulate ledger/account/template changes in batchState]
     K --> G
-    G -->|EOF for entry| C
+    G -->|EOF for entry| P[Derive remaining counts and clear purged accounts]
+    P --> C
     C -->|batchCount reached OR EOF| L[commitBatch: apply deltas + advance cursor]
 ```
 
@@ -74,17 +88,28 @@ flowchart TB
   - Failure outcomes are skipped — no state change to project.
   - For successful entries, fetches the matching `AppliedProposal` (`query.ReadAppliedProposal(ctx, handle, entry.GetSequence())`) once. Its `TransientVolumes` map (per-ledger) feeds `CounterTransientUsed` — a single per-entry Get that avoids re-reading it per item.
   - Reads all `AuditItem` rows for the entry (`query.ReadAuditItems`).
-  - For each item with `LogSequence != 0` (skipping idempotent replays and non-log-producing orders), unmarshals `SerializedOrder` and dispatches on the order variant. `dispatchCreateTransaction` and `dispatchRevertTransaction` fetch the produced log via `ReadLogBySequence` to extract resolved posting count + the three volume-annotation lists — see [counters.md](counters.md) for the fields.
-- All deltas accumulate into a per-batch `batchState` (per-ledger counter map + per-(ledger, template) usage map).
+  - For each item with `LogSequence != 0` (skipping idempotent replays and non-log-producing orders), unmarshals `SerializedOrder` and dispatches on the order variant. Every fresh ledger apply log, including metadata, account-type changes, skipped orders and mirrored metadata, is read via `ReadLogBySequence` to fold per-cell and complete-account closure annotations. Transaction dispatch also extracts the resolved posting count — see [counters.md](counters.md) for the fields.
+  - After every item has been folded, processes `purged_accounts` using the
+    persisted per-account baseline and accumulated per-cell deltas. Closure
+    clears the baseline for later lifetimes in the same usage batch.
+- All changes accumulate into a per-batch `batchState` (ledger counters,
+  per-account volume counts and per-template usage). See
+  [complete account closure](counters.md#complete-account-closure) for arithmetic
+  and cost bounds.
 
 ### Pass 2 — commit
 
 `commitBatch` does read-modify-write against the usagestore in a single Pebble batch:
 
-1. For each `(ledger, counterID)` in the batch state, `Get` the current counter, apply the signed delta with `applyDelta` (clamps at zero on underflow), `PutCounter` the new value.
-2. For each `(ledger, template)` template delta, `Get` the current `TemplateUsage` proto, fold the batch aggregation into it (add counts, take max of `last_used` timestamps), `PutTemplateUsage`.
-3. `WriteProgress(batch, lastAuditSeq)` — persists the cursor in the **same batch** as the counter mutations.
-4. `batch.Commit()`.
+1. Range-delete rows for any deleted ledger before writing the surviving
+   post-recreation state, ignoring old persisted baselines for those ledgers.
+2. For each `(ledger, counterID)` in the batch state, `Get` the current counter, apply the signed delta with `applyDelta` (clamps at zero on underflow), `PutCounter` the new value.
+3. Resolve each modified account count against its persisted baseline, or zero
+   after closure/deletion, and put the result (delete the row at zero). Account
+   underflow or overflow is an invariant error and cancels the batch.
+4. For each `(ledger, template)` template delta, `Get` the current `TemplateUsage` proto, fold the batch aggregation into it (add counts, take max of `last_used` timestamps), `PutTemplateUsage`.
+5. `WriteProgress(batch, lastAuditSeq)` — persists the cursor in the **same batch** as the counter mutations.
+6. `batch.Commit()`.
 
 The batch commit makes cursor and counter deltas atomically **visible**, but the
 usagestore deliberately has no WAL. A committed mutable memtable is not durable
@@ -100,7 +125,7 @@ remains eligible for retry.
 At every successful flush the durable invariant is:
 
 ```text
-SST state = counters and templates corresponding exactly to cursor F
+SST state = ledger counters, account counts and templates corresponding exactly to cursor F
 mutable memtable = contributions F+1…M
 ```
 
@@ -138,9 +163,9 @@ not include usagestore.
 | Failure mode | What survives | What replays |
 |--------------|---------------|--------------|
 | Controlled shutdown / rolling restart | After the builder goroutine stops, `Store.Close()` first flushes every committed batch and then closes Pebble. On success, the full cursor/counter state survives. If the flush fails, `Close` still releases the DB and returns the joined flush/close error; visible commits since the previous successful flush are no longer accessible in that process and are not guaranteed durable. | On success, nothing when the primary head is unchanged. After a failed close flush, restart opens the previous durable SST watermark and replays the missing suffix from permanent audit history. |
-| Abrupt process or pod stop | Counters, templates, and cursor through the last successful flush watermark | Only the committed mutable suffix after that watermark (the steady-state flush interval plus at most one batch under a healthy store). |
+| Abrupt process or pod stop | Ledger counters, account counts, templates and cursor through the last successful flush watermark | Only the committed mutable suffix after that watermark (the steady-state flush interval plus at most one batch under a healthy store). |
 | Usagebuilder crash mid-batch | The previous atomic batch and flush watermark | The incomplete batch plus any committed mutable suffix. |
-| Ledger deletion (audit log `DeleteLedger`) | Usagestore range-deletes every counter + template row keyed on the ledger via `DeleteLedger(batch, ledgerName)` | Re-created ledgers start at zero counters; audit-chain history for the old incarnation is idempotent to re-process. |
+| Ledger deletion (audit log `DeleteLedger`) | Usagestore range-deletes every counter, account-count and template row keyed on the ledger via `DeleteLedger(batch, ledgerName)` | Re-created ledgers start at zero counters; audit-chain history for the old incarnation is idempotent to re-process. |
 | Primary store rolled back beneath the persisted cursor | `usagestore.Reset()` first atomically commits the visible range-delete and cursor delete, then flushes them, and only after a successful flush does the builder publish cursor zero. If the flush fails, the live store is already visibly empty but the builder retains its old published cursor and returns the error; an abrupt restart before a successful retry may reopen the previous SST state. | After success, the next boot/tick replays from audit sequence 0 into the durably reset store. After a flush failure, the next tick retries rollback detection while the process lives; after an abrupt restart, detection runs against whichever coherent pre-reset or reset SST state Pebble recovered. |
 
 ## Reconstruction semantics
@@ -198,9 +223,9 @@ The audit chain remains the source of truth in every case.
 
 ## Integrity verification (checker scope)
 
-The usagestore is **deliberately excluded from `internal/application/check/checker.go`**. Invariant #8 ("every persisted projection must be verified by the checker") is scoped to projections that live in the **primary** Pebble store — the store that participates in Pebble snapshots and backups, and that an operator cannot rebuild without stopping the cluster. The usagestore, like the read store (`readstore`), is a physically separate secondary Pebble instance at `<data-dir>/usage/`: it is never snapshotted, never backed up, and is rebuildable from the audit chain via the online boot/tick fold (and `usagestore.Reset()` on rollback detection). A tampered or corrupted usagestore is therefore not a durable integrity vector — the next fold reconstructs it from the hash-chained audit, which the checker *does* verify. Extending the checker to walk a peer store would couple it to a subsystem it has no authority over and duplicate the rebuild logic that already re-derives every counter from the same source of truth.
+The usagestore is **deliberately excluded from `internal/application/check/checker.go`**. Invariant #8 ("every persisted projection must be verified by the checker") is scoped to projections that live in the **primary** Pebble store — the store that participates in Pebble snapshots and backups, and that an operator cannot rebuild without stopping the cluster. The usagestore, like the read store (`readstore`), is a physically separate secondary Pebble instance at `<data-dir>/usage/`: it is never snapshotted, never backed up, and is rebuildable from the audit chain via the online boot/tick fold (and `usagestore.Reset()` on rollback detection). Corruption is repaired by resetting the usage projection and replaying the permanent history, whose audit chain the checker verifies. An ordinary incremental fold does not detect or repair arbitrary corruption; account-count underflow or overflow stops progress with an invariant error. Extending the checker to walk a peer store would couple it to a subsystem it has no authority over and duplicate the rebuild logic that already re-derives every counter from the same source of truth.
 
-The usagestore needs no equivalent exception because every counter is reconverged by the online fold and by `usagestore.Reset()` on rollback.
+The peer-store classification keeps usage counts outside the primary checker; full reconstruction requires replay from zero after reset.
 
 ## Summary
 
@@ -209,7 +234,7 @@ The usagestore needs no equivalent exception because every counter is reconverge
 | Loop skeleton | `tailworker.TailWorker` — shared boot/tick/wake driver used by every tail-worker subsystem (audit indexer, usagebuilder, …) | `internal/pkg/tailworker/tailworker.go` |
 | Wake-up | Dedicated `name:"usage"` `Notifications` from the FSM FanOut fed into the tailworker's `Wake` channel + `TickInterval` fallback | `builder.go` |
 | Source | Audit chain (`ReadAuditEntries` + `ReadAuditItems`), not the log stream — needed for Numscript template ref survival | `process_audit.go` |
-| Atomicity | `WriteProgress` shares the same Pebble batch as counter / template mutations | `process_audit.go`, `usagestore/store.go` |
+| Atomicity | `WriteProgress` shares the same Pebble batch as ledger-counter / account-count / template mutations | `process_audit.go`, `usagestore/store.go` |
 | Durability | WAL-less explicit watermark: flush each progressing boot slice, every 30 seconds after steady-state progress, on rollback reset, and before controlled close | `builder.go`, `usagestore/store.go` |
 | Read consistency | Multi-counter reads via `usagestore.NewSnapshot()` | `usagestore/snapshot.go`, `ctrl/controller_default.go` |
 | Isolation | Dedicated Pebble instance at `<data-dir>/usage/`, own comparer, WAL disabled | `usagestore/{store,comparer,keys}.go` |

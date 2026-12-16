@@ -7,6 +7,13 @@ the capture point and intended to survive cross-cluster restore must be present
 in that checkpoint. A later backup captures a new complete checkpoint; restore
 does not replay history between two checkpoints.
 
+For an ephemeral account whose last live volume drains after the first
+checkpoint, the second checkpoint contains the deletion of its current volume,
+metadata, and incarnation rows. Historical transactions remain. Restore takes
+those rows directly from the second checkpoint; Checker independently verifies
+the purge from audited postings, and a later funding write opens a new
+incarnation with a later birth sequence.
+
 ```text
 live(at capture) == restore(checkpoint(at capture))
 ```
