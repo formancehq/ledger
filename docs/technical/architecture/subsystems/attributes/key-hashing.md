@@ -95,19 +95,16 @@ This is the **hot path** — every `Get`, `Put`, and `Delete` in the attribute c
 | State | Stateless (lock-free) | Stateful (requires mutex) |
 | Output | 128-bit native | 256-bit, truncated |
 
-BLAKE3's cryptographic properties are unnecessary for attribute key hashing because:
+XXH3 is used for compact in-memory addressing, not cryptographic identity.
+Canonical keys include client-controlled addresses and metadata keys; validation
+does not make those inputs non-adversarial. Hash outputs are deterministic and
+publicly computable, so secrecy is not a defense. The implementation uses a
+secondary tag to detect distinct keys with the same 128-bit identifier and
+fails the operation instead of silently aliasing their state. The two XXH3
+outputs are not a cryptographic proof of key identity.
 
-1. **Inputs are not adversarial** — keys come from Numscript programs and validated API requests
-2. **Injection is expensive** — each input must pass through Raft consensus before reaching the hash
-3. **128-bit collision space** — infeasible to find collisions even with a non-cryptographic hash
-
-### Hash Flooding Analysis
-
-Hash flooding requires an attacker to craft many inputs that collide under the hash function. This attack is infeasible here because:
-
-- The attacker cannot observe hash outputs (they are in-process memory only)
-- Each attempt to inject a key requires a Raft proposal (network round-trip + disk sync + consensus)
-- XXH3-128 has 2^128 output space — birthday bound is ~2^64 attempts
+Audit-chain hashing has a separate integrity purpose and retains its own
+algorithm and key contract.
 
 ## Collision Detection
 
@@ -175,8 +172,8 @@ No mutex, no Reset/Write/Sum cycle, no pre-allocated buffers — just two statel
 
 BLAKE3 remains the correct choice for:
 
-- **Log hash chaining** (`internal/domain/processing/log_hasher.go`) — cryptographic integrity of the audit trail
-- **Numscript cache** (`internal/domain/processing/numscript_cache.go`) — content-addressed deduplication
+- **Log hash chaining** (`internal/domain/processing/hash.go`) — cryptographic integrity of the audit trail
+- **Numscript cache** (`internal/domain/processing/numscript/cache.go`) — content-addressed deduplication
 - **Idempotency content hash** (`internal/domain/processing/processor.go`) — conflict detection for same-key-different-content
 - **Hash chain verification** (`internal/application/check/checker.go`) — integrity checking
 
@@ -185,5 +182,5 @@ BLAKE3 remains the correct choice for:
 Run benchmarks with:
 
 ```bash
-go test -bench=BenchmarkHashComparison ./internal/infra/attributes/
+bash scripts/agent-validation-env --ephemeral nix develop --command go test -bench=BenchmarkHashComparison ./internal/infra/attributes/
 ```

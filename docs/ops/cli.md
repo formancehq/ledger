@@ -37,9 +37,9 @@ plugin deletes only the Cluster CR, leaving claim removal to retention policy.
 
 ## Getting Started
 
-## Installation
+### Installation
 
-### Download a prebuilt binary
+#### Download a prebuilt binary
 
 Releases publish platform archives on
 [GitHub](https://github.com/formancehq/ledger/releases):
@@ -57,14 +57,14 @@ the CLI distributed with the deployed server build. `ledgerctl upgrade` selects
 the latest release in a channel, which may use a different protocol from that
 server.
 
-### Build from source
+#### Build from source
 
 ```bash
-just build-client
+bash scripts/agent-validation-env --ephemeral nix develop --command just build-client
 
-# Or directly with Go
-go build -o build/ledgerctl ./cmd/ledgerctl
-go build -o build/ledger-pebble ./cmd/ledger-pebble
+# Or through the pinned development environment and shared caches
+bash scripts/agent-validation-env --ephemeral nix develop --command go build -o build/ledgerctl ./cmd/ledgerctl
+bash scripts/agent-validation-env --ephemeral nix develop --command go build -o build/ledger-pebble ./cmd/ledger-pebble
 ```
 
 ## Offline Pebble inspection
@@ -220,7 +220,7 @@ ledgerctl ledgers list
 
 ### Distributed Tracing (OpenTelemetry)
 
-Every `ledgerctl` invocation is instrumented with OpenTelemetry. Each command opens a root span named after the command path (e.g. `ledgerctl transactions get`), and every gRPC call to the server is recorded as a child span. The W3C `traceparent` header is always propagated to the server, so the server-side spans join the same trace — this happens regardless of whether spans are exported, giving a single connected trace per invocation.
+With tracing enabled, `ledgerctl` opens a root span named after the command path (e.g. `ledgerctl transactions get`) and records gRPC calls as child spans. It propagates W3C `traceparent` context to the server even when client spans are not exported, so server spans can join the same trace. `OTEL_SDK_DISABLED=true` disables both recording and propagation; shell completion also skips tracing setup.
 
 Tracing uses the standard [OpenTelemetry SDK environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/) and can fall back to the Ledger server's tracing settings inside a pod. By default, `ledgerctl` exports spans only when an endpoint is configured.
 
@@ -300,7 +300,7 @@ scripting against the CLI predictable across resources.
 | Pagination | `--reverse` | bool | Reverse iteration order. Available on commands whose server endpoint supports it. |
 | Pagination | `--all` | bool | Fetch every page at once (no interactive pagination). Available on `accounts`, `transactions` and `queries execute`. |
 
-| Filter | `--filter` | string | Boolean filter expression — textual `filterexpr` grammar OR the structured JSON `QueryFilter` DSL (dual-format, EN-1511). |
+| Filter | `--filter` | string | Boolean filter expression — textual `filterexpr` grammar OR the structured JSON `QueryFilter` DSL (dual-format). |
 | Filter | `--prefix` | string | Account-address prefix shortcut. Only on `accounts list` (server-side `HardcodedPrefix` optimization). |
 | Consistency | `--checkpoint-id` | uint64 | Read from a named query checkpoint instead of the live store. |
 | Output | `--json` | bool | Emit JSON to stdout. Mutually exclusive with `--yaml`. |
@@ -470,7 +470,6 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--metadata` | | Metadata key=value pairs |
 | `--schema` | | Metadata schema in `target:key:type` format (repeatable; keys may contain colons) |
 | `--index` | | Initial index, builtin name or `metadata:target:key` with target `account` or `transaction` (repeatable) |
 | `--idempotency-key` | | Idempotency key for the whole creation batch, including its indexes |
@@ -509,8 +508,8 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 # Create a normal ledger
 ledgerctl ledgers create my-ledger
 
-# Create with metadata
-ledgerctl ledgers create my-ledger --metadata description="My ledger" --metadata env=prod
+# Set ledger metadata after creation (a separate write)
+ledgerctl ledgers set-metadata --ledger my-ledger -m description="My ledger" -m env=prod
 
 # Create with typed metadata schema
 ledgerctl ledgers create my-ledger --schema account:age:int64 --schema account:active:bool
@@ -857,7 +856,7 @@ Commands for creating, dropping, listing, and inspecting indexes on ledgers.
 
 #### indexes create
 
-Create an opt-in index on a ledger. Indexes are built in the background and queries will be rejected until the index reaches READY status.
+Create an opt-in index on a ledger. Each replica builds its own index. Queries that need it are rejected until that replica can serve it; unrelated queries remain available.
 
 **Aliases:** `c`
 
@@ -870,7 +869,7 @@ ledgerctl indexes create [flags]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
-| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `account-asset` |
+| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `reverted-at`, `account-asset` |
 | `--target` | | Target type for metadata index: `account` or `transaction` |
 | `--key` | | Metadata key name (for metadata index) |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
@@ -887,13 +886,14 @@ ledgerctl indexes create [flags]
 | `reference` | Transaction reference exact-match index |
 | `timestamp` | Transaction timestamp (effective date) range-scan index |
 | `inserted-at` | Transaction creation date (`inserted_at`) range-scan index |
+| `reverted-at` | Transaction reversion date (`reverted_at`) range-scan index |
 | `account-asset` | Inverted index of accounts by asset; enables the `has asset` filter on account queries |
 
 > **Note:** Filtering by transaction ID (`id`) does not require any index — it is always available via a direct range scan.
 
 **Behavior:**
-- The index starts building in the background immediately
-- Queries using the index will be rejected until the index reaches READY status
+- The local index builder backfills existing business history asynchronously. If the ledger has no business history, it activates the index directly without a backfill.
+- Queries using the index are rejected until it reaches READY status on the serving replica. See the [build lifecycle](../technical/architecture/subsystems/indexer/indexes.md#build--rewrite-lifecycle).
 - Creating an index that already exists fails with `INDEX_ALREADY_EXISTS` (gRPC `AlreadyExists`), whether it is building, ready, or being retyped. The existing registry row and build progress remain unchanged.
 - Replaying an identical batch with its retained idempotency key returns the original result; a new create request or a different key is subject to the existence check.
 - `--target` and `--key` are only valid with `--type metadata`; passing them with any other type is rejected. In particular, there is no builtin address index scoped to accounts — `address`, `source-address`, and `destination-address` all index transactions.
@@ -941,7 +941,7 @@ ledgerctl indexes drop [flags]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
-| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `account-asset` |
+| `--type` | | Index type: `address`, `source-address`, `destination-address`, `metadata`, `reference`, `timestamp`, `inserted-at`, `reverted-at`, `account-asset` |
 | `--target` | | Target type for metadata index: `account` or `transaction` |
 | `--key` | | Metadata key name (for metadata index) |
 | `--timeout` | `10s` | Request timeout |
@@ -1245,7 +1245,7 @@ ledgerctl accounts list --ledger my-ledger --json
 
 The `--filter` flag accepts a human-readable boolean expression that maps to the underlying `QueryFilter` model.
 
-> **Two interchangeable forms (EN-1511).** `--filter` also accepts the structured
+> **Two interchangeable forms.** `--filter` also accepts the structured
 > JSON `QueryFilter` DSL, e.g. `--filter '{"$match":{"metadata[category]":"premium"}}'`.
 > The textual grammar below and the JSON DSL cover the same fields under the same
 > names, parse to the same filter and are validated against the same per-target
@@ -1281,12 +1281,12 @@ Any key or value that contains a special character — `-`, `:`, `.`, `/`, space
 asset reference in `has asset BASE/PRECISION`, whose `/` is part of the grammar
 (e.g. `has asset USD/2`).
 
-Bare audit fields (`outcome`, `ledger`, `seq`, `proposal_id`, `timestamp`,
-`log_seq`, `caller_subject`, `order_type`, `idempotency_key`) are only valid on `audit list` (see
-[audit list](#audit-list) for the field/operator matrix). They are written
-without any prefix and resolved against the audit query target (EN-1549 — this
-replaced the old `audit[...]` namespaced syntax, a breaking change with no
-backward compatibility). They are rejected on other list endpoints.
+On `audit list`, the bare fields `outcome`, `ledger`, `seq`, `proposal_id`,
+`timestamp`, `log_seq`, `caller_subject`, `order_type`, and `idempotency_key`
+resolve against the audit query target (see [audit list](#audit-list) for the
+field/operator matrix). They have no namespace prefix. Some names,
+such as `timestamp` and `ledger`, also have meanings on other query targets;
+audit-only conditions are rejected on other list endpoints.
 
 **Conditions:**
 
@@ -1892,6 +1892,11 @@ ledgerctl transactions analyze --ledger my-ledger --json
 
 Manage account types (pattern-based account validation).
 
+Account types define address structure and volume persistence. They do not
+populate default metadata; set it explicitly with Numscript `set_account_meta`
+or the transaction's `accountMetadata`. Those writes are explicit business
+operations, not automatic first-use initialization.
+
 **Aliases:** `at`, `types`
 
 #### account-types add
@@ -1992,6 +1997,18 @@ ledgerctl account-types set-default-enforcement --ledger my-ledger --mode AUDIT
 
 ---
 
+### Adopting strict account validation
+
+Configure account types while the ledger uses `AUDIT`, validate the addresses
+your clients produce outside Ledger, update non-conforming clients, then use
+`account-types set-default-enforcement --mode STRICT`. `AUDIT` accepts unmatched
+addresses silently: it emits no violation report to drive that validation.
+`world` remains allowed, and a ledger with no account types does not enforce
+pattern matching. Configuration changes apply to subsequent processing; they
+do not scan and certify every existing account. The current ledger
+configuration determines validation, rather than a chart version selected by
+each request. Account-type changes are retained in the audit/log history.
+
 ### accounts aggregate-volumes
 
 Aggregate volumes for accounts matching a filter, grouped by asset.
@@ -2052,7 +2069,7 @@ ledgerctl version
 
 The **server** exposes the same build metadata over two unauthenticated channels:
 
-- **HTTP** — `GET /_info` returns flat JSON (no `data` envelope): `{"version":"…","commit":"…","buildDate":"…","goVersion":"…","protocolVersion":"28"}`.
+- **HTTP** — `GET /_info` returns flat JSON (no `data` envelope): `{"version":"…","commit":"…","buildDate":"…","goVersion":"…","protocolVersion":"40"}`.
 - **gRPC** — the `Discovery` RPC's `DiscoveryResponse` carries a `ServerInfo` message with the same information, including `protocol_version`.
 
 This is useful for monitoring deployed nodes and spotting version skew across a cluster (the per-node `version` is also surfaced on each `NodeInfo` in `GetClusterState`).
@@ -2185,11 +2202,11 @@ ledgerctl store check [flags]
 | `--timeout` | `50s` | Request timeout |
 
 **Behavior:**
-- Iterates all logs and verifies the BLAKE3 hash chain
-- Replays logs to compute expected volumes and metadata
-- Compares expected state against actual stored state
+- Verifies the audit hash chain using each entry's recorded hash algorithm
+- Replays audited orders to verify their business outcomes and system-log projections, then derives expected state
+- Compares expected state against stored volumes, metadata, and other checker-covered projections
 - Streams progress and errors in real-time
-- Exits non-zero when integrity errors are found so it can gate scripts (the `--json` output instead reports `valid: false` and exits zero)
+- Exits non-zero when integrity errors are found so it can gate scripts (structured `--json`/`--yaml` output instead reports `valid: false` and exits zero)
 
 **Checks performed:**
 - **SEQUENCE_GAP**: Missing log entries in the sequence
@@ -2309,7 +2326,7 @@ ledgerctl s cp
 
 Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.
 
-Both `store backup` and `store incremental-backup` accept static S3 credentials
+`store backup` accepts static S3 credentials
 through `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, the existing environment
 aliases of their storage flags. Explicit flags take precedence. Kubernetes
 backup Jobs populate these variables from Secret references so S3 credential
@@ -2366,17 +2383,6 @@ ledgerctl store backup --driver azure --azure-account-name myaccount --azure-acc
 
 # Short form
 ledgerctl s bk --driver s3 --s3-bucket my-bucket
-```
-
-#### store incremental-backup (deprecated alias)
-
-This hidden compatibility command invokes the same full checkpoint path as
-`store backup`. It accepts the same destination flags and prints the normal
-checkpoint result, including `filesUploaded` and `totalFiles`. Use `store backup`
-for new automation.
-
-```bash
-ledgerctl store incremental-backup --driver s3 --s3-bucket my-bucket
 ```
 
 For periodic backups that must observe completion, schedule
@@ -2534,12 +2540,10 @@ Also honors the full [Shared Flag Contract](#shared-flag-contract) (`--page-size
 **Audit filter grammar (`--filter`):** the audit trail is queried through its
 secondary index, so `--filter` accepts bare `<field> <op> <value>` conditions
 combined with `and` / `or`. The field names are written without any prefix and
-are resolved against the audit query target (EN-1549 — this replaced the old
-`audit[<field>]` namespaced syntax, a breaking change with no backward
-compatibility). Because bare `timestamp` and `ledger` otherwise collide with
-the transaction `timestamp` field and the top-level `ledger` condition, these
-fields resolve to the audit condition only on the audit target, which is why
-they are valid on `audit list` alone:
+are resolved against the audit query target. On this target, `timestamp`
+means the audit-entry timestamp and `ledger` matches the ledgers referenced
+by its orders; on other targets those names retain their target-specific
+meanings. The audit fields and supported operators are:
 
 | Field | Type | Operators | Notes |
 |-------|------|-----------|-------|
@@ -2681,7 +2685,7 @@ ledgerctl audit get 5 --json
 
 ### logs
 
-View system logs. System logs record every state change (ledger creation/deletion, transactions, metadata, signing keys, etc.) in the global log.
+View system logs: the ordered projections of successful business and governance operations, including ledger creation/deletion, transactions, metadata, and signing keys. Failed business outcomes are recorded in the separate audit trail. Technical Raft updates do not all produce system logs.
 
 `logs list` and `logs get` use the public JSON codec for `--json`, `--yaml`,
 and `--result-file`. Within each system log's `payload.apply.log`, `type`
@@ -2933,7 +2937,7 @@ ledgerctl cluster remove-node <node-id> [flags]
 - Once committed, all nodes remove the peer from their transport and service pool
 - The leader waits for the committed Raft index to be durable in the FSM, including the peer-row deletion and its mandatory removed-member tombstone; this uses the caller's `--timeout` rather than a separate fixed five-second wait
 - If the caller timeout expires after the Raft removal committed, the server returns `Unavailable` with reason `RAFT_NODE_REMOVAL_COMMITTED`; confirm the node is absent with `cluster status`
-- Removing an already-absent node succeeds without any change once the leader finds no unapplied configuration change that would add it; otherwise it returns `FailedPrecondition`. Retry after that change applies. Without `--force`, the leader first confirms its leadership with a quorum read, and the call waits behind a membership change already holding the membership lock, so during a quorum loss it ends at `--timeout` instead; use `--force`. Servers before `v3.0.0-rc.7` returned `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`
+- Removing an already-absent node succeeds without any change once the leader finds no unapplied configuration change that would add it; otherwise it returns `FailedPrecondition`. Retry after that change applies. Without `--force`, the leader first confirms its leadership with a quorum read, and the call waits for an ordinary membership reservation and for quorum, subject to `--timeout`. Use `--force` for permanently unreachable nodes when quorum is lost. Servers before `v3.0.0-rc.7` returned `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`
 - Cannot remove the leader node; use `cluster transfer-leader` first
 - Works for both voters and learners
 - The removed node is not automatically shut down; the operator must stop it manually
@@ -2944,7 +2948,8 @@ ledgerctl cluster remove-node <node-id> [flags]
 - Use only for permanently unreachable nodes where consensus-based removal would block
 - Useful when a downed node causes quorum loss (e.g., 3→1 scale-down with a crashed node)
 - The change is persisted to the WAL snapshot and survives leader restarts
-- Cancels a consensus-based membership change waiting for quorum, and a capability activation or drain still waiting before it proposes its entry; those callers fail with a retryable error. It waits for an already proposed capability activation to apply
+- An in-flight consensus-based membership change can continue waiting. If force removal restores quorum, the original call can succeed once its entry commits and applies, provided its deadline still allows it
+- Can preempt a capability activation or drain preflight before it proposes its own entry. A preempted caller receives a retryable error. Force removal waits for an already proposed capability activation to apply
 - Returns `FailedPrecondition` when an unapplied configuration change in the leader's log would add or promote the node. The message names the change and its log index. Force-remove the other unreachable voters first; the change then applies and the retry succeeds
 
 **Example:**
@@ -3198,10 +3203,10 @@ ledgerctl auth login \
 ledgerctl auth login --bundle agent-bundle.json
 
 # Login from a piped bundle (e.g. from kubectl-ledger)
-kubectl ledger agents get-key my-agent --bundle - | ledgerctl auth login
+kubectl ledger credentials get-key my-agent --bundle - | ledgerctl auth login
 
 # Override the subject from a bundle
-kubectl ledger agents get-key my-agent --bundle - | ledgerctl auth login --subject ci-bot
+kubectl ledger credentials get-key my-agent --bundle - | ledgerctl auth login --subject ci-bot
 
 # All subsequent commands use the stored token automatically
 ledgerctl ledgers list
@@ -3898,11 +3903,14 @@ Download a backup from S3 or Azure Blob Storage to the restore staging area.
 The download runs asynchronously on the server: the CLI starts the job, polls
 progress periodically, and renders a progress bar. The actual transfer is
 detached from any individual RPC and therefore survives ingress / load-balancer
-idle or max-stream timeouts (1.2 TB restores routinely take several hours).
-Press `Ctrl+C` to cancel the running download cleanly — the CLI issues a
-server-side `CancelDownload` so the staging directory is wiped before the
-process exits. Stopping the restore-mode server also cancels and joins the
-active job before its staging resources are closed. The service runner
+idle or max-stream timeouts during long restores.
+Pressing `Ctrl+C` attempts a server-side `CancelDownload` with a fresh,
+bounded RPC context. The server cancels the job and waits up to five seconds;
+cleanup can finish later. A failed cancel RPC, polling error, or abrupt CLI exit
+can leave the detached job running. Verify its state before retrying; CLI exit
+or a cancel acknowledgement does not prove staging cleanup completed.
+Stopping the restore-mode server also cancels and joins the active job before
+its staging resources are closed. The service runner
 enforces `--total-stop-timeout` across all Fx stop hooks, including
 `--grace-period`. If that deadline expires, shutdown returns an error and the
 command exits unsuccessfully, even if a hook is still waiting for backend
@@ -3980,7 +3988,7 @@ ledgerctl restore finalize --yes
 Start the server in restore mode:
 
 ```bash
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./data --restore --grpc-port 8888
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./data --restore --grpc-port 8888
 ```
 
 In restore mode:
@@ -3993,7 +4001,7 @@ In restore mode:
 After finalizing, restart without `--restore`:
 
 ```bash
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./data --bootstrap --wal-dir ./wal --grpc-port 8888
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./data --bootstrap --wal-dir ./wal --grpc-port 8888
 ```
 
 ### Server `--restore-listen` Flag
@@ -4006,10 +4014,10 @@ Bind host for the restore-mode gRPC and HTTP servers. Defaults to `127.0.0.1` be
 
 ```bash
 # Default: restore only reachable from the local host
-ledger run --restore --node-id 1 --cluster-id prod-ledger --data-dir ./data --grpc-port 8888
+ledger-server run --restore --node-id 1 --cluster-id prod-ledger --data-dir ./data --grpc-port 8888
 
 # Opt-in remote access (use TLS + firewalling)
-ledger run --restore --restore-listen 0.0.0.0 --tls-mode required --tls-cert-file ... --tls-key-file ... ...
+ledger-server run --restore --restore-listen 0.0.0.0 --tls-mode required --tls-cert-file ... --tls-key-file ... ...
 ```
 
 ### Server `--restore-download-parallelism` Flag
@@ -4022,18 +4030,18 @@ Maximum number of concurrent S3 file downloads during an async restore.
 
 ### Server `--numscript-cache-size` Flag
 
-Controls the maximum number of parsed Numscript programs kept in an LRU cache. When the cache is full, the least recently used entry is evicted.
+Bounds each Numscript cache: parsed programs (with admission compilation) and compiled FSM programs have separate caches. Eviction uses approximate LRU ordering; read hits do not refresh that ordering. Cache residency changes execution cost, not script results.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--numscript-cache-size` | `1024` | Maximum number of parsed Numscript programs to cache (LRU eviction) |
+| `--numscript-cache-size` | `1024` | Maximum entries in each parsed/compiled Numscript cache (approximate LRU eviction) |
 
 ```bash
 # Use default (1024 entries)
-ledger run --node-id 1 --cluster-id prod-ledger --bootstrap ...
+ledger-server run --node-id 1 --cluster-id prod-ledger --bootstrap ...
 
 # Increase cache for workloads with many distinct scripts
-ledger run --node-id 1 --cluster-id prod-ledger --bootstrap --numscript-cache-size 4096 ...
+ledger-server run --node-id 1 --cluster-id prod-ledger --bootstrap --numscript-cache-size 4096 ...
 ```
 
 ### Server `--mirror-max-batch-size` Flag
@@ -4046,10 +4054,10 @@ Server-side cap on the mirror batch size. Each mirror ledger can request a custo
 
 ```bash
 # Default: mirror workers use at most 500 logs per batch
-ledger run --node-id 1 --cluster-id prod-ledger --bootstrap ...
+ledger-server run --node-id 1 --cluster-id prod-ledger --bootstrap ...
 
 # Allow larger batches for high-throughput mirror workloads
-ledger run --node-id 1 --cluster-id prod-ledger --bootstrap --mirror-max-batch-size 1000 ...
+ledger-server run --node-id 1 --cluster-id prod-ledger --bootstrap --mirror-max-batch-size 1000 ...
 ```
 
 ---
@@ -4064,17 +4072,12 @@ Skips the startup configuration safety checks that prevent accidental changes to
 
 On first boot, the server persists `node-id` and `cluster-id` into Pebble. On subsequent boots, the server compares these values against the current flags and refuses to start if they differ. This prevents silent data corruption from accidentally pointing a node at the wrong data directory or changing identity.
 
-**When to use this flag:**
-- After intentionally changing `node-id` or `cluster-id` (e.g., migrating data between clusters)
-- Never in normal operation
-
-```bash
-# Normal operation: server refuses to start if node-id changed
-ledger run --node-id 2 --cluster-id prod-ledger --data-dir ./data  # ERROR if data was created with --node-id 1
-
-# Override with explicit flag
-ledger run --node-id 2 --cluster-id prod-ledger --data-dir ./data --unsafe-skip-config-validation
-```
+Use this only as part of an explicitly validated recovery procedure. It bypasses
+an identity comparison; it does not migrate node identity, Raft membership,
+backup formats, or business state. Changing `--node-id` or `--cluster-id` on
+an existing store is not a supported cross-cluster migration procedure. For a
+new cluster, use [backup and restore](backup-restore.md) with fresh data and WAL
+paths. Keep this override disabled during normal operation.
 
 ---
 
@@ -4090,10 +4093,10 @@ When enabled, four checks run in the write path: volume monotonicity, delta/post
 
 ```bash
 # Enable sentinel mode
-ledger run --sentinel-mode [other flags...]
+ledger-server run --sentinel-mode [other flags...]
 
 # Via environment variable
-SENTINEL_MODE=true ledger run [other flags...]
+SENTINEL_MODE=true ledger-server run [other flags...]
 ```
 
 ---
@@ -4113,13 +4116,13 @@ The cluster policy stores the TTL in whole microseconds. A value below `1µs` ot
 
 ```bash
 # Default: 24h TTL, eviction every 60s
-ledger run [other flags...]
+ledger-server run [other flags...]
 
 # Short TTL for development/testing
-ledger run --idempotency-ttl 5m --idempotency-eviction-interval 30s [other flags...]
+ledger-server run --idempotency-ttl 5m --idempotency-eviction-interval 30s [other flags...]
 
 # Disable TTL (idempotency keys never expire)
-ledger run --idempotency-ttl 0 [other flags...]
+ledger-server run --idempotency-ttl 0 [other flags...]
 ```
 
 ---
@@ -4146,7 +4149,7 @@ support. See [migration and rollback](upgrades.md#configuration-and-capability-s
 To change a policy value, raise `--cluster-policy-revision` so the new policy supersedes the applied one:
 
 ```bash
-ledger run --cluster-policy-revision 2 --query-checkpoint-limit 20 [other flags...]
+ledger-server run --cluster-policy-revision 2 --query-checkpoint-limit 20 [other flags...]
 ```
 
 The metadata ceilings and `--idempotency-ttl` follow the same rule: changing one
@@ -4209,16 +4212,16 @@ Bloom filters are disabled by default. Enable only the attribute types that avoi
 
 ```bash
 # Default config (all bloom filters disabled)
-ledger run [other flags...]
+ledger-server run [other flags...]
 
 # Example where live keys at rebuild plus additions before the next rebuild
 # are capped at 25 million volumes and 250,000 metadata keys, plus 25% headroom
-ledger run --bloom-volumes-expected-keys 32000000 \
+ledger-server run --bloom-volumes-expected-keys 32000000 \
   --bloom-metadata-expected-keys 320000 \
   [other flags...]
 
 # Use a lower false-positive target only after measuring expensive misses
-ledger run --bloom-volumes-expected-keys 32000000 \
+ledger-server run --bloom-volumes-expected-keys 32000000 \
   --bloom-volumes-fp-rate 0.001 \
   [other flags...]
 ```
@@ -4234,27 +4237,27 @@ between rebuilds or an explicit resize policy.
 
 ### Server `--hash-algorithm` Flag
 
-Selects the hash function used for log chain integrity. This is a cluster-wide setting replicated via Raft.
+Selects the hash function used for audit-chain integrity. This is a cluster-wide setting replicated via Raft.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--hash-algorithm` | string | `blake3` | Hash algorithm for log chain (`blake3` or `xxh3`) |
+| `--hash-algorithm` | string | `blake3` | Hash algorithm for audit chain (`blake3` or `xxh3`) |
 
 - **`blake3`** (default): Cryptographic hash, 32-byte output. Detects both corruption and intentional tampering.
-- **`xxh3`**: Non-cryptographic hash (XXH3-128), 16-byte output. ~5-10x faster. Detects corruption only.
+- **`xxh3`**: Non-cryptographic hash (XXH3-128), 16-byte output. Detects corruption only.
 
 The server rejects unsupported values before startup. `HASH_ALGORITHM` selects the same
 setting through the environment; an explicit CLI flag takes precedence. Omitting the
 setting or passing an empty value retains the `blake3` default.
 
-Each log records which algorithm was used in its `hash_version` field, so switching algorithms mid-stream is safe and the `store check` command verifies each log with the correct algorithm.
+Each audit entry records its algorithm in `hash_version`. After a committed configuration change, new entries use the selected algorithm; `store check` continues verifying earlier entries with their recorded algorithms.
 
 ```bash
 # Use XXH3 for write-heavy workloads (e.g., blockchain ingestion)
-ledger run --hash-algorithm xxh3 [other flags...]
+ledger-server run --hash-algorithm xxh3 [other flags...]
 
 # Default: BLAKE3
-ledger run --hash-algorithm blake3 [other flags...]
+ledger-server run --hash-algorithm blake3 [other flags...]
 ```
 
 ---
@@ -4274,7 +4277,7 @@ The seed file must contain 32 bytes (raw binary) or 64 hex characters. Generate 
 ledgerctl signing generate-key ./response-keys
 
 # Start server with response signing
-ledger run --response-signing-key ./response-keys/seed.hex [other flags...]
+ledger-server run --response-signing-key ./response-keys/seed.hex [other flags...]
 
 # Client-side: verify response signatures
 ledgerctl --response-verify-key ./response-keys/pubkey.hex transactions create --ledger my-ledger --posting "world,bank,1000,USD"
@@ -4298,7 +4301,7 @@ Clients can also discover the server's public key via the `Discovery` RPC.
 
 ### Server Read Index Flags
 
-The Pebble-based read index store is always active. An index builder tails the system logs and populates inverted indexes in a separate Pebble database. The read index is used for prepared queries and listing operations (accounts, transactions). WAL is disabled because the index is a derived view that can be rebuilt from Raft logs.
+The Pebble-based read index store is always active. An index builder tails the system logs and populates inverted indexes in a separate Pebble database. The read index is used for prepared queries and listing operations (accounts, transactions). Its own Pebble WAL is disabled because it is a derived view rebuilt from persisted business logs in the primary store, rather than from the Raft WAL.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
@@ -4319,13 +4322,13 @@ The Pebble-based read index store is always active. An index builder tails the s
 
 ```bash
 # Use default directory (<data-dir>/read-indexes/)
-ledger run [other flags...]
+ledger-server run [other flags...]
 
 # Use custom directory
-ledger run --read-index-dir /ssd/read-indexes [other flags...]
+ledger-server run --read-index-dir /ssd/read-indexes [other flags...]
 
 # Increase read index cache for better read performance
-ledger run --read-index-cache-size 128Mi [other flags...]
+ledger-server run --read-index-cache-size 128Mi [other flags...]
 ```
 
 The index builder runs on ALL nodes (not just the leader), so follower nodes can
@@ -4374,17 +4377,17 @@ Value separation moves large values into external blob files instead of storing 
 
 ```bash
 # Enable value separation with defaults
-ledger run --pebble-value-separation [other flags...]
+ledger-server run --pebble-value-separation [other flags...]
 
 # Tune value separation for larger values
-ledger run --pebble-value-separation --pebble-value-separation-min-size 1Ki \
+ledger-server run --pebble-value-separation --pebble-value-separation-min-size 1Ki \
   --pebble-value-separation-garbage-ratio 0.10
 
 # Use zstd compression on all levels
-ledger run --pebble-compression "zstd,zstd,zstd,zstd,zstd,zstd,zstd" [other flags...]
+ledger-server run --pebble-compression "zstd,zstd,zstd,zstd,zstd,zstd,zstd" [other flags...]
 
 # Per-level compression (L0-L6)
-ledger run --pebble-compression "none,snappy,zstd,zstd,zstd,zstd,zstd" [other flags...]
+ledger-server run --pebble-compression "none,snappy,zstd,zstd,zstd,zstd,zstd" [other flags...]
 ```
 
 ---
@@ -4424,16 +4427,16 @@ interval does not pace every commit.
 
 ```bash
 # Increase compaction margin for workloads with large snapshots
-ledger run --raft-compaction-margin 5000 [other flags...]
+ledger-server run --raft-compaction-margin 5000 [other flags...]
 
 # Smaller spool segments (rotate/seal more often, e.g. for chaos testing)
-ledger run --spool-segment-max-bytes 256Ki [other flags...]
+ledger-server run --spool-segment-max-bytes 256Ki [other flags...]
 
 # More frequent maintenance (WAL snapshot + Pebble checkpoint)
-ledger run --maintenance-interval 15s [other flags...]
+ledger-server run --maintenance-interval 15s [other flags...]
 
 # Increase propose queue for high-throughput clusters
-ledger run --raft-propose-queue-capacity 500 [other flags...]
+ledger-server run --raft-propose-queue-capacity 500 [other flags...]
 ```
 
 ---
@@ -4452,11 +4455,11 @@ Each entry in the queue lists corresponds to a priority level. For example, `10,
 
 ```bash
 # Custom queue capacities for 5 priority levels
-ledger run --raft-transport-reception-queues 10,512,512,512,128 \
+ledger-server run --raft-transport-reception-queues 10,512,512,512,128 \
   --raft-transport-send-queues 10,512,512,512,128 [other flags...]
 
 # Increase per-peer buffer for large messages
-ledger run --raft-transport-buffer-size 50Mi [other flags...]
+ledger-server run --raft-transport-buffer-size 50Mi [other flags...]
 ```
 
 ---
@@ -4469,7 +4472,7 @@ Configure in-memory caches used by the FSM and Numscript parser.
 |------|------|---------|-------------|
 | `--cache-rotation-threshold` | uint64 | `1000` | Cache rotation threshold: number of Raft entries applied before rotating the FSM attribute cache generation (0 = use default 1000) |
 
-The FSM attribute cache uses a two-generation scheme. After `cache-rotation-threshold` entries are applied, the active generation is rotated. Higher values use more memory but reduce cache misses. This is a mutable cluster-wide setting: change it with the [rolling upgrade procedure](./cluster-operations.md#cluster-configuration-updates) so the leader propagates the new value deterministically through Raft.
+The FSM attribute cache uses a two-generation scheme. The active generation rotates when the applied Raft index crosses a `cache-rotation-threshold` boundary. Higher values use more memory but reduce cache misses. This is a mutable cluster-wide setting: change it with the [rolling upgrade procedure](./cluster-operations.md#cluster-configuration-updates) so the leader propagates the new value deterministically through Raft.
 
 Zero resolves to 1000 before the leader compares or proposes the desired
 configuration. See the [zero-default rollout restrictions](./cluster-operations.md#zero-default-rollout-and-existing-committed-zero-entries)
@@ -4477,10 +4480,10 @@ when older binaries can still become leader or a zero value was already committe
 
 ```bash
 # Default: rotate every 1000 entries
-ledger run [other flags...]
+ledger-server run [other flags...]
 
 # Increase for workloads with high key reuse
-ledger run --cache-rotation-threshold 5000 [other flags...]
+ledger-server run --cache-rotation-threshold 5000 [other flags...]
 ```
 
 ---
@@ -4496,10 +4499,10 @@ Configure gRPC server behavior.
 
 ```bash
 # Enable gRPC compression for bandwidth-constrained networks
-ledger run --grpc-compression [other flags...]
+ledger-server run --grpc-compression [other flags...]
 
 # Log gRPC calls slower than 500ms
-ledger run --grpc-slow-threshold 500ms [other flags...]
+ledger-server run --grpc-slow-threshold 500ms [other flags...]
 ```
 
 ---
@@ -4512,10 +4515,10 @@ ledger run --grpc-slow-threshold 500ms [other flags...]
 
 ```bash
 # Log reads slower than 50ms
-ledger run --query-profile-threshold 50ms [other flags...]
+ledger-server run --query-profile-threshold 50ms [other flags...]
 
 # Disable the slow-read log entirely
-ledger run --query-profile-threshold 0 [other flags...]
+ledger-server run --query-profile-threshold 0 [other flags...]
 ```
 
 The threshold is compared against `server_duration_us + deliver_duration_us`: the
@@ -4531,8 +4534,8 @@ so a `0` threshold would otherwise match every single read.
 
 Three things to know before tuning it:
 
-- **It fires on more reads than it did before EN-1859**, which compared query
-  execution time only. The new total is structurally larger.
+- **The threshold covers more than query execution.** Authentication, filter
+  compilation and response delivery can also cause a read to qualify.
 - **Span attribute volume grows with it.** Each qualifying read attaches ~14
   timing attributes plus a rendered iterator-tree string to its OTel span, and
   that is gated only on the span being recorded, not on a log level. On a
@@ -4556,7 +4559,7 @@ for the full phase model and what each duration includes.
 Disabled by default to avoid contention under high concurrency. Enable for observability in staging or low-traffic environments.
 
 ```bash
-ledger run --admission-metrics [other flags...]
+ledger-server run --admission-metrics [other flags...]
 ```
 
 ---
@@ -4617,17 +4620,17 @@ The node remains `Ready` (gRPC health: `SERVING`) and continues to serve reads i
 
 ```bash
 # Default: block at 80%, resume at 75%, check every 30s
-ledger run [other flags...]
+ledger-server run [other flags...]
 
 # Tighter band: block at 90%, resume at 85%
-ledger run --health-wal-threshold 0.9 --health-wal-resume-threshold 0.85 \
+ledger-server run --health-wal-threshold 0.9 --health-wal-resume-threshold 0.85 \
   --health-data-threshold 0.9 --health-data-resume-threshold 0.85 [other flags...]
 
 # More frequent health checks
-ledger run --health-check-interval 10s [other flags...]
+ledger-server run --health-check-interval 10s [other flags...]
 
 # Disable clock-skew gating
-ledger run --health-clock-skew-threshold 0 [other flags...]
+ledger-server run --health-clock-skew-threshold 0 [other flags...]
 ```
 
 ---
@@ -4669,7 +4672,7 @@ default prefix and `none`; see
 [Monitoring](monitoring.md#naming-convention) for the matrix.
 
 ```bash
-ledger run --otel-metrics-prefix=acme.ledger [other flags...]
+ledger-server run --otel-metrics-prefix=acme.ledger [other flags...]
 ```
 
 ---
@@ -4687,10 +4690,10 @@ Configure the snapshot sync protocol used when new nodes join the cluster.
 
 ```bash
 # Increase parallelism for faster node joins
-ledger run --snapshot-parallelism 8 [other flags...]
+ledger-server run --snapshot-parallelism 8 [other flags...]
 
 # Longer session TTL for large snapshots
-ledger run --snapshot-session-ttl 15m [other flags...]
+ledger-server run --snapshot-session-ttl 15m [other flags...]
 ```
 
 ---
@@ -4783,7 +4786,8 @@ historical unauthenticated behavior for single-node setups; multi-node
 deployments **MUST** set it. Without a secret, the Raft port has no
 authentication. The `ClusterBootstrapService` checks only the `--cluster-id`
 metadata, which is not a secret, so any client that can reach the port can
-call `GetPeers` and `JoinAsLearner` and change cluster membership. This holds even when `--auth-enabled` is set.
+call `GetPeers` and `JoinAsLearner` and change cluster membership. Client JWTs do
+not protect that port; `--auth-enabled` separately requires a cluster secret at startup.
 Keep `--bind-addr` (default `0.0.0.0:7777`) off untrusted networks, or set a
 secret.
 
@@ -4810,7 +4814,7 @@ keeps it separate from user-facing `ledgerctl` credentials. Operator
 maintenance commands use a scoped `Credentials` JWT instead.
 
 ```bash
-ledger run --cluster-secret "my-cluster-secret" --auth-enabled \
+ledger-server run --cluster-secret "my-cluster-secret" --auth-enabled \
   --tls-mode required \
   --tls-cert-file /etc/ledger/tls.crt --tls-key-file /etc/ledger/tls.key \
   [other flags...]
@@ -4843,12 +4847,12 @@ admitted and downstream auth (cluster-secret / JWT) decides.
 
 ```bash
 # TLS required, optional client certs (default mTLS posture)
-ledger run --tls-mode required \
+ledger-server run --tls-mode required \
   --tls-cert-file /etc/ledger/tls.crt --tls-key-file /etc/ledger/tls.key \
   --tls-ca-cert-file /etc/ledger/ca.crt [other flags...]
 
 # TLS required + enforced mTLS (peers MUST present a CA-signed cert)
-ledger run --tls-mode required \
+ledger-server run --tls-mode required \
   --tls-cert-file /etc/ledger/tls.crt --tls-key-file /etc/ledger/tls.key \
   --tls-ca-cert-file /etc/ledger/ca.crt --tls-require-client-cert [other flags...]
 ```
@@ -4869,7 +4873,7 @@ on/off TLS toggle workflow.
 Allows expanding virtual scopes into granular Ledger scopes. For example, mapping `ledger:read` to scopes such as `ledger:ReadLedger` and `ledger:ReadTransaction`. Granular Ledger scopes use the `ledger:<Action><Resource>` shape. The mapping can also be provided via the `AUTH_SCOPE_MAPPING` environment variable (JSON string).
 
 ```bash
-ledger run --auth-scope-mapping-file /etc/ledger/scope-mapping.json [other flags...]
+ledger-server run --auth-scope-mapping-file /etc/ledger/scope-mapping.json [other flags...]
 ```
 
 #### Anonymous scopes (writes-only auth)
@@ -4877,7 +4881,7 @@ ledger run --auth-scope-mapping-file /etc/ledger/scope-mapping.json [other flags
 `--auth-anonymous-scopes` controls which scopes are granted to **unauthenticated requests** (no `Authorization` header). It is the supported mechanism for enabling auth on writes only:
 
 ```bash
-ledger run --auth-enabled --auth-issuer https://auth.example.com \
+ledger-server run --auth-enabled --auth-issuer https://auth.example.com \
   --tls-mode required --tls-cert-file /etc/ledger/tls.crt --tls-key-file /etc/ledger/tls.key \
   --auth-anonymous-scopes "*:read"
 ```
@@ -4911,10 +4915,10 @@ The flight recorder continuously buffers trace data in memory. When an error or 
 
 ```bash
 # Enable flight recorder with defaults
-ledger run --flight-recorder-enabled [other flags...]
+ledger-server run --flight-recorder-enabled [other flags...]
 
 # Enable with larger buffer
-ledger run --flight-recorder-enabled --flight-recorder-max-bytes 50Mi --flight-recorder-min-age 30s [other flags...]
+ledger-server run --flight-recorder-enabled --flight-recorder-max-bytes 50Mi --flight-recorder-min-age 30s [other flags...]
 ```
 
 ---
@@ -4938,7 +4942,7 @@ policy, NaN, infinity, or a ratio outside `[0,1]` fails server startup, even whe
 export is disabled. Names use the lowercase spellings above.
 
 ```bash
-ledger run --trace-sampler=parentbased_traceidratio --trace-sampler-arg=0.1 [other flags...]
+ledger-server run --trace-sampler=parentbased_traceidratio --trace-sampler-arg=0.1 [other flags...]
 ```
 
 CLI flags override their corresponding `TRACE_SAMPLER*` environment values.
@@ -4953,7 +4957,7 @@ sampling or complete span-derived metrics are required:
 
 ```bash
 export OTEL_TRACES_SAMPLER=always_on
-# Alternatively: ledger run --trace-sampler=always_on [other flags...]
+# Alternatively: ledger-server run --trace-sampler=always_on [other flags...]
 ```
 
 Head sampling reduces recording/export volume but may discard child spans before
@@ -4991,12 +4995,12 @@ and attribute precedence.
 
 ```bash
 # Export logs to a gRPC OTLP collector
-ledger run --otel-logs-exporter otlp \
+ledger-server run --otel-logs-exporter otlp \
   --otel-logs-exporter-otlp-endpoint localhost:4317 \
   --otel-logs-exporter-otlp-insecure [other flags...]
 
 # Export logs to an HTTP OTLP collector
-ledger run --otel-logs-exporter otlp \
+ledger-server run --otel-logs-exporter otlp \
   --otel-logs-exporter-otlp-mode http \
   --otel-logs-exporter-otlp-endpoint localhost:4318 \
   --otel-logs-exporter-otlp-insecure [other flags...]
@@ -5026,16 +5030,16 @@ Continuous profiling via Pyroscope. Only available when the binary is built with
 
 ```bash
 # Enable Pyroscope with local server
-ledger run --pyroscope-enabled --pyroscope-server-address http://pyroscope:4040 [other flags...]
+ledger-server run --pyroscope-enabled --pyroscope-server-address http://pyroscope:4040 [other flags...]
 
 # Enable Pyroscope with Grafana Cloud
-ledger run --pyroscope-enabled \
+ledger-server run --pyroscope-enabled \
   --pyroscope-server-address https://profiles-prod-001.grafana.net \
   --pyroscope-auth-token "glc_xxx" \
   --pyroscope-tenant-id "12345" [other flags...]
 
 # Only CPU and allocation profiling
-ledger run --pyroscope-enabled --pyroscope-profile-types cpu,alloc_space [other flags...]
+ledger-server run --pyroscope-enabled --pyroscope-profile-types cpu,alloc_space [other flags...]
 ```
 
 ---
@@ -5055,14 +5059,14 @@ Enable JWT/OIDC authentication with scope-based authorization. See [Authenticati
 
 ```bash
 # Start server with OIDC authentication
-ledger run \
+ledger-server run \
   --auth-enabled \
   --auth-issuer https://auth.example.com \
   --auth-service ledger \
   [other flags...]
 
 # Start server with Ed25519 key-based authentication
-ledger run \
+ledger-server run \
   --auth-ed25519-keys auth-keys.json \
   [other flags...]
 ```
@@ -5106,13 +5110,13 @@ ledgerctl --server ledger.example.com:8888 --insecure ledgers list
 
 ## Numscript Support
 
-The CLI supports creating transactions using Numscript files. All experimental Numscript features are **enabled by default**.
+Use `ledgerctl numscripts execute --file` to run a Numscript. Experimental features require an explicit per-script pragma, for example `#![feature("experimental-account-interpolation")]`. Asset colors are supported; scope-qualified balances and metadata are rejected by Ledger's runtime.
 
 For complete documentation, see:
 - [Numscript Guide](../technical/contributing/numscript.md) - Complete guide with all features
 - [Numscript Examples](../../misc/numscript/examples/README.md) - Ready-to-use scripts
 
-### Enabled Features
+### Available Features
 
 | Feature | Description |
 |---------|-------------|
@@ -5460,7 +5464,7 @@ ledgerctl backup list --limit 20 --json
 
 `--limit 0` (the default) returns all retained entries; a larger limit is
 capped by the committed backup history limit. The table shows the job ID,
-backup kind, status, destination bucket, executor node, reused/total SST
+status, destination bucket, executor node, reused/total SST
 count, and bytes uploaded by that job. `--json` and `--yaml`
 include all recorded counters, applied indexes, and failure messages.
 History is cluster-local and does
@@ -5695,7 +5699,7 @@ ledgerctl query-checkpoint get-schedule
 
 The standalone `scripts/clickhouse-account-metadata` utility reads the migration's
 JSONEachRow export from stdin and writes converted rows to stdout. Run it with
-`nix develop --command go -C scripts run ./clickhouse-account-metadata` from the
+`bash scripts/agent-validation-env --ephemeral nix develop --command go -C scripts run ./clickhouse-account-metadata` from the
 repository root. It exits nonzero on invalid input or an output error; discard
 partial output after any failure. It does not connect to ClickHouse.
 Follow the complete [migration procedure](clickhouse-account-metadata.md),
@@ -5703,4 +5707,4 @@ including preflights, backup, source preservation, import and verification.
 
 Checkpoint restoration includes operational policy directly from Pebble. Both
 `ledgerctl store bootstrap` and server restore require backup manifests with
-`formatVersion: 1`; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).
+`formatVersion: 2`; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).

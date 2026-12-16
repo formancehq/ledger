@@ -49,7 +49,7 @@ func newTestMachineWithThreshold(t *testing.T, generationThreshold uint64) (*Mac
 	registry := NewStateRegistry(c, attrs)
 	snapshotter := NewCacheSnapshotter(logger, registry, nil)
 
-	machine, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+	machine, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 	require.NoError(t, err)
 
 	// NewMachine no longer performs the initial recoverState — the caller is
@@ -113,7 +113,7 @@ func recoverMachineOnStore(t *testing.T, dataStore *dal.Store) *Machine {
 	registry := NewStateRegistry(c, attributes.New())
 	snapshotter := NewCacheSnapshotter(logger, registry, nil)
 
-	m, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+	m, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 	require.NoError(t, err)
 	require.NoError(t, NewRecovery(m, dataStore).RecoverState())
 
@@ -235,13 +235,32 @@ func TestPrepareEntriesRejectsInvalidAttributionWithoutBusinessPayload(t *testin
 func makeProposal(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
 	return &raftcmdpb.Proposal{
 		Id:             id,
-		Orders:         orders,
+		Payload:        &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
 		Date:           &commonpb.Timestamp{Data: 1700000000 + id},
 		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{
-			Attributes: append(buildVolumePreloads(orders), buildOrderDeclarations(orders)...),
+			Attributes: uniqueTestPlans(append(buildVolumePreloads(orders), buildOrderDeclarations(orders)...)),
 		},
 	}
+}
+
+func uniqueTestPlans(plans []*raftcmdpb.AttributeCoverage) []*raftcmdpb.AttributeCoverage {
+	type planKey struct {
+		kind uint32
+		id   string
+	}
+	seen := make(map[planKey]struct{}, len(plans))
+	out := plans[:0]
+	for _, plan := range plans {
+		key := planKey{kind: plan.GetAttrCode(), id: string(plan.GetId().GetId())}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, plan)
+	}
+
+	return out
 }
 
 // sealProposal stamps every order's CoverageBits to flag every
@@ -267,7 +286,7 @@ func sealProposal(p *raftcmdpb.Proposal) *raftcmdpb.Proposal {
 	// Set only the coverage bits: replacing the sub-message would drop the
 	// other admission-derived fields a test stamped, such as a revert's
 	// target observation digest.
-	for _, order := range p.GetOrders() {
+	for _, order := range p.GetBatch().GetOrders() {
 		if order.GetTechnical() == nil {
 			order.Technical = &raftcmdpb.OrderTechnical{}
 		}
@@ -275,7 +294,7 @@ func sealProposal(p *raftcmdpb.Proposal) *raftcmdpb.Proposal {
 		order.Technical.CoverageBits = bits
 	}
 
-	for _, tu := range p.GetTechnicalUpdates() {
+	for _, tu := range p.GetBatch().GetTechnicalUpdates() {
 		tu.CoverageBits = bits
 	}
 
@@ -289,6 +308,19 @@ func declareTestPlan(id attributes.U128, attrCode byte) *raftcmdpb.AttributeCove
 	return &raftcmdpb.AttributeCoverage{
 		Id:       &raftcmdpb.AttributeID{Id: id[:]},
 		AttrCode: uint32(attrCode),
+	}
+}
+
+// declareAccountTestPlan declares a canonical account attribute and its
+// incarnation observation. Callers append both plans to the execution plan.
+func declareAccountTestPlan(key domain.AccountKey, canonical []byte, attrCode byte) (*raftcmdpb.AttributeCoverage, *raftcmdpb.AttributeCoverage) {
+	id, tag := attributes.MakeKey(canonical)
+	accountID, accountTag := attributes.MakeKey(key.Bytes())
+
+	return &raftcmdpb.AttributeCoverage{
+		Id: &raftcmdpb.AttributeID{Id: id.Bytes(), Tag: tag}, AttrCode: uint32(attrCode),
+	}, &raftcmdpb.AttributeCoverage{
+		Id: &raftcmdpb.AttributeID{Id: accountID.Bytes(), Tag: accountTag}, AttrCode: uint32(dal.SubAttrAccountIncarnation),
 	}
 }
 
@@ -412,24 +444,16 @@ func buildOrderDeclarations(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCov
 		declared = append(declared, declareTestPlan(txID, dal.SubAttrTransaction))
 	}
 
-	incarnations := make(map[domain.AccountKey]struct{})
 	for k := range accMeta {
-		account := domain.AccountKey{LedgerName: k.ledgerName, Account: k.account}
-		mkID, _ := attributes.MakeKey(domain.MetadataKey{AccountKey: account, Key: k.key}.Bytes())
-		declared = append(declared, declareTestPlan(mkID, dal.SubAttrMetadata))
-		incarnations[account] = struct{}{}
-	}
-	for account := range incarnations {
-		declared = append(declared, declareTestIncarnationPlan(account.LedgerName, account.Account))
+		mk := domain.MetadataKey{
+			AccountKey: domain.AccountKey{LedgerName: k.ledgerName, Account: k.account},
+			Key:        k.key,
+		}
+		metadata, incarnation := declareAccountTestPlan(mk.AccountKey, mk.Bytes(), dal.SubAttrMetadata)
+		declared = append(declared, metadata, incarnation)
 	}
 
 	return declared
-}
-
-func declareTestIncarnationPlan(ledger, account string) *raftcmdpb.AttributeCoverage {
-	id, _ := attributes.MakeKey(domain.AccountKey{LedgerName: ledger, Account: account}.Bytes())
-
-	return declareTestPlan(id, dal.SubAttrAccountIncarnation)
 }
 
 // buildVolumePreloads declares posting volumes and incarnations. Existing
@@ -443,7 +467,6 @@ func buildVolumePreloads(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCovera
 		asset   string
 	}
 	seen := make(map[volumeKey]struct{})
-	incarnations := make(map[domain.AccountKey]struct{})
 	var plans []*raftcmdpb.AttributeCoverage
 
 	for _, order := range orders {
@@ -479,15 +502,10 @@ func buildVolumePreloads(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCovera
 					AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
 					Asset:      p.GetAsset(),
 				}
-				incarnations[canonicalKey.AccountKey] = struct{}{}
-				id, _ := attributes.MakeKey(canonicalKey.Bytes())
-				plans = append(plans, declareTestPlan(id, dal.SubAttrVolume))
+				volume, incarnation := declareAccountTestPlan(canonicalKey.AccountKey, canonicalKey.Bytes(), dal.SubAttrVolume)
+				plans = append(plans, volume, incarnation)
 			}
 		}
-	}
-
-	for account := range incarnations {
-		plans = append(plans, declareTestIncarnationPlan(account.LedgerName, account.Account))
 	}
 
 	return plans
@@ -767,7 +785,13 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 			Asset: asset,
 		}
 
-		pair, _, err := machine.Registry.Volumes.Get(key.Bytes())
+		accountID, _ := attributes.MakeKey(key.AccountKey.Bytes())
+		incarnation, ok := machine.Registry.Cache.AccountIncarnations.Get(accountID)
+		if !ok || incarnation.Deleted {
+			t.Fatalf("missing account incarnation for %s", account)
+		}
+		identity := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), incarnation.Data.GetBirthSequence())
+		pair, _, err := machine.Registry.Volumes.KeyStore().GetWithID(key.Bytes(), identity)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("unexpected error reading cache volumes for %s: %v", account, err)
 		}
@@ -931,7 +955,7 @@ func TestNextLedgerIDRecovery(t *testing.T) {
 	// Create first machine and 3 ledgers.
 	reg1 := NewStateRegistry(c, attrs)
 	snap1 := NewCacheSnapshotter(logger, reg1, nil)
-	machine1, err := NewMachine(logger, reg1, snap1, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+	machine1, err := NewMachine(logger, reg1, snap1, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 	require.NoError(t, err)
 	require.NoError(t, NewRecovery(machine1, dataStore).RecoverState())
 
@@ -967,7 +991,7 @@ func TestNextLedgerIDRecovery(t *testing.T) {
 
 	reg2 := NewStateRegistry(c2, attrs2)
 	snap2 := NewCacheSnapshotter(logger, reg2, nil)
-	machine2, err := NewMachine(logger, reg2, snap2, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+	machine2, err := NewMachine(logger, reg2, snap2, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 	require.NoError(t, err)
 	require.NoError(t, NewRecovery(machine2, dataStore).RecoverState())
 
@@ -1027,7 +1051,7 @@ func TestPrepareEntriesTraceLogPipeliningLag(t *testing.T) {
 		registry := NewStateRegistry(c, attributes.New())
 		snapshotter := NewCacheSnapshotter(logger, registry, nil)
 
-		machine, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler, NoopCapabilityPolicyCommitHandler)
+		machine, err := NewMachine(logger, registry, snapshotter, dataStore, dal.NewSentinelFactory(dataStore, false), meterProvider, keystore.NewKeyStore(), NewSharedState(), newNoopNotifier(t), nil, "test-cluster", 0, noopConfChangeHandler)
 		require.NoError(t, err)
 		require.NoError(t, NewRecovery(machine, dataStore).RecoverState())
 

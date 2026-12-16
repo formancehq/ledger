@@ -11,21 +11,22 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
-func TestPromoteLearnerRetryPreservesCommitDuringWALPersistence(t *testing.T) {
+func TestPromoteLearnerPreservesCommitDuringWALPersistence(t *testing.T) {
 	t.Parallel()
-	testPromoteLearnerRetryDuringWALPersistence(t, false)
+	testPromoteLearnerDuringWALPersistence(t, false)
 }
 
-func TestPromoteLearnerRetryCancellationDuringWALPersistence(t *testing.T) {
+func TestPromoteLearnerCancellationDuringWALPersistence(t *testing.T) {
 	t.Parallel()
-	testPromoteLearnerRetryDuringWALPersistence(t, true)
+	testPromoteLearnerDuringWALPersistence(t, true)
 }
 
-func testPromoteLearnerRetryDuringWALPersistence(t *testing.T, cancelDuringWAL bool) {
+func testPromoteLearnerDuringWALPersistence(t *testing.T, cancelDuringWAL bool) {
 	t.Helper()
 
 	n := newConfiguredPeersTestNode(t)
@@ -84,15 +85,11 @@ func testPromoteLearnerRetryDuringWALPersistence(t *testing.T, cancelDuringWAL b
 		t.Fatal("commit did not reach WAL persistence")
 	}
 
-	// Receiving the retry proves the real retry timer elapsed while the
-	// committed proposal's response was blocked. Do not execute it until
-	// finishReady releases the orchestrate goroutine, as production requires.
-	var retry *clusterCommand
-	select {
-	case retry = <-n.clusterCommandCh:
-	case <-waitCtx.Done():
-		t.Fatal("promotion did not retry during blocked WAL persistence")
-	}
+	// The observed ConfChange owns the reservation while its WAL update
+	// is blocked, but emergency admission is free.
+	require.False(t, n.confChangeMu.TryReserveOrdinary())
+	require.True(t, n.confChangeMu.TryLock())
+	n.confChangeMu.Unlock()
 	if cancelDuringWAL {
 		cancel()
 		select {
@@ -101,6 +98,7 @@ func testPromoteLearnerRetryDuringWALPersistence(t *testing.T, cancelDuringWAL b
 		case <-time.After(time.Second):
 			t.Fatal("canceled promotion waited for blocked WAL persistence")
 		}
+		require.False(t, n.confChangeMu.TryReserveOrdinary(), "canceling the RPC must keep the reservation")
 	}
 	close(release)
 	select {
@@ -110,9 +108,6 @@ func testPromoteLearnerRetryDuringWALPersistence(t *testing.T, cancelDuringWAL b
 		t.Fatal("commit did not finish after releasing WAL persistence")
 	}
 	require.False(t, n.rawNode.Status().Progress[2].IsLearner)
-	retryErr := retry.fn()
-	retry.errCh <- retryErr
-	require.NoError(t, retryErr, "a queued retry must recognize its own committed promotion instead of rejecting the new voter role")
 
 	if !cancelDuringWAL {
 		select {
@@ -130,11 +125,105 @@ func testPromoteLearnerRetryDuringWALPersistence(t *testing.T, cancelDuringWAL b
 		case err := <-results:
 			require.NoError(t, err)
 		case <-waitCtx.Done():
-			t.Fatal("promotion lost its original commit after retry")
+			t.Fatal("promotion lost its original commit")
 		}
 	}
+	require.Eventually(t, func() bool {
+		if !n.confChangeMu.TryReserveOrdinary() {
+			return false
+		}
+		n.confChangeMu.ReleaseOrdinary()
+
+		return true
+	}, time.Second, time.Millisecond, "application must release the reservation")
 	snapshot, err := realWAL.Snapshot()
 	require.NoError(t, err)
 	require.ElementsMatch(t, []uint64{1, 2}, snapshot.GetMetadata().GetConfState().GetVoters())
 	require.Empty(t, snapshot.GetMetadata().GetConfState().GetLearners())
+}
+
+// etcd/raft can replace a second ConfChange with a no-op while the previous
+// one is still pending. The no-op must not reserve membership indefinitely.
+func TestConfChangeRetriesAfterRaftAppendsNoOp(t *testing.T) {
+	t.Parallel()
+
+	n := newConfiguredPeersTestNode(t)
+	n.logger = logging.Testing()
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
+		return n.membership.WriteConfChange(entry, session)
+	})
+	n.fsm = setup.fsm
+	n.runDone = make(chan struct{})
+	t.Cleanup(func() { close(n.runDone) })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	// Start with an uncorrelated refresh already awaiting apply.
+	peer, err := n.promotionContext(2, "")
+	require.NoError(t, err)
+	first := &raftpb.ConfChangeV2{
+		Changes: []*raftpb.ConfChangeSingle{{Type: new(raftpb.ConfChangeUpdateNode), NodeId: new(uint64(2))}},
+		Context: peer,
+	}
+	require.NoError(t, n.proposeConfChange(first))
+	result := make(chan error, 1)
+	go func() {
+		result <- n.AddLearner(ctx, 4, "new:7777", "new:8888", []byte("next-instance-id"), nil)
+	}()
+
+	dispatch := func() {
+		t.Helper()
+		select {
+		case command := <-n.clusterCommandCh:
+			err := command.fn()
+			command.errCh <- err
+			require.NoError(t, err)
+		case <-ctx.Done():
+			t.Fatal("addition did not reach the orchestrator")
+		}
+	}
+	dispatch()
+	ready := n.rawNode.Ready()
+	require.Len(t, ready.Entries, 2)
+	require.Equal(t, raftpb.EntryConfChangeV2, ready.Entries[0].GetType())
+	require.Equal(t, raftpb.EntryNormal, ready.Entries[1].GetType())
+	require.Empty(t, ready.Entries[1].GetData())
+	n.observeConfChangeSubmission(ready.Entries)
+	firstIndex := ready.Entries[0].GetIndex()
+	for {
+		require.NoError(t, n.wal.Append(ready.HardState, ready.Entries))
+		for _, entry := range ready.CommittedEntries {
+			if entry.GetIndex() == firstIndex {
+				n.rawNode.ApplyConfChange(first)
+			}
+		}
+		n.rawNode.Advance(ready)
+		if !n.rawNode.HasReady() {
+			break
+		}
+		ready = n.rawNode.Ready()
+	}
+	require.GreaterOrEqual(t, n.rawNode.BasicStatus().Applied, firstIndex)
+
+	dispatch()
+	ready = n.rawNode.Ready()
+	n.observeConfChangeSubmission(ready.Entries)
+	require.Len(t, ready.Entries, 1)
+	entry := ready.Entries[0]
+	cc, ok, err := membership.UnmarshalConfChangeV2(entry)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, cc.GetChanges(), 1)
+	require.Equal(t, raftpb.ConfChangeAddLearnerNode, cc.GetChanges()[0].GetType())
+	require.Equal(t, uint64(4), cc.GetChanges()[0].GetNodeId())
+	pending, err := n.takePendingConfChange(cc, entry.GetIndex())
+	require.NoError(t, err)
+	require.NotNil(t, pending)
+	prefix, err := n.wal.Entries(1, entry.GetIndex(), ^uint64(0))
+	require.NoError(t, err)
+	_, err = setup.fsm.ApplyEntries(ctx, setup.store, append(prefix, entry)...)
+	require.NoError(t, err)
+	pending.future.Resolve(pending.index, nil)
+	require.NoError(t, receiveForceRemoveError(t, result))
+	require.Equal(t, entry.GetIndex(), n.fsm.LastPersistedIndex())
 }

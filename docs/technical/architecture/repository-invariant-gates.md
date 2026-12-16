@@ -12,7 +12,7 @@ because it has not been staged yet.
 
 ## Enforced rules
 
-The current rules are:
+The enforced rules include:
 
 1. Go test files must not call `time.Sleep` outside a `testing/synctest`
    bubble. Tests should synchronize on the state they need, run in a bubble,
@@ -102,11 +102,12 @@ judgment remain review concerns rather than repository gates.
 Run the focused gate with:
 
 ```bash
-nix develop --command bash scripts/check-repo-invariants
+bash scripts/agent-validation-env --ephemeral nix develop --command bash scripts/check-repo-invariants
 ```
 
-The full definition of done remains `scripts/agent-check` (or
-`scripts/agent-check-full` when the full unit suite is required).
+This focused command is not the full definition of done. Run the baseline and
+change-specific checks from [local validation](../contributing/local-validation.md);
+PR candidates use `agent-check-pr` with their exact base SHA.
 
 ## Model workload test reachability
 

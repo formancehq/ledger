@@ -9,8 +9,8 @@ The numscript library is a per-ledger repository for storing, retrieving, and re
 Each numscript is identified by a **name** (e.g. `payment-with-fees`) scoped to a ledger, and holds one or more **versions**. The library is **immutable and append-only**:
 
 - **Every version is an explicit full semver** (`major.minor.patch`). Saving with an empty, `"latest"`, or partial version is rejected with `NUMSCRIPT_INVALID_VERSION`.
-- **Content entries are immutable.** Once `payment-with-fees` `1.0.0` is stored it can never be overwritten or removed. Re-saving the same `(name, version)` returns `NUMSCRIPT_VERSION_ALREADY_EXISTS`.
-- **There is no delete and no restore.** Nothing tombstones or clears a version; the only mutation is appending a new one.
+- **Content entries are immutable.** Within a live ledger, `payment-with-fees` `1.0.0` cannot be overwritten or individually removed. Re-saving the same `(name, version)` returns `NUMSCRIPT_VERSION_ALREADY_EXISTS`.
+- **There is no per-version delete or restore.** Deleting the owning ledger range-deletes its library projections; retained audit history remains available to the checker.
 - **A version can carry a description.** The optional free-text `description` (at most 1024 bytes) is stored with that version and is part of its immutable entry, so changing it means saving a new version. It is part of the audited `SaveNumscriptOrder` and `SavedNumscriptLog`, and the checker compares it with the stored entry. Newline and tab are allowed; any other C0, DEL or C1 control character is rejected so stored text cannot carry terminal escape sequences. Both rejections return reason `VALIDATION`; the audit log records the failure code `NUMSCRIPT_DESCRIPTION_TOO_LONG` or `NUMSCRIPT_DESCRIPTION_INVALID_CHAR`. ledgerctl escapes control characters, including newline and tab, when it prints a description. Servers before `v3.0.0-rc.5` ignore the field and still save the version, so a client that depends on the description checks that the save response echoes it.
 - **Each name has a `latest` pointer equal to the greatest stored semver.** Saving advances the pointer to `max(current, saved)`. Versions may be saved out of order — saving `1.0.0` after `2.0.0` leaves the pointer at `2.0.0`.
 
@@ -26,8 +26,8 @@ The read-only APIs (`GetNumscript`) resolve the `version` selector as follows:
 |---|---|---|
 | `""` (empty) or `"latest"` | Read the latest pointer (greatest stored semver), then fetch that exact version | Greatest stored semver, or `NOT_FOUND` if the name has no versions |
 | `"1.0.0"` (full semver) | Direct lookup on the exact semver key | Exact match or `NOT_FOUND` |
-| `"1.0"` (major.minor) | Range scan `[1.0.0, 1.1.0)`, take the **highest** | Highest `1.0.x` patch |
-| `"1"` (major only) | Range scan `[1.0.0, 2.0.0)`, take the **highest** | Highest `1.x.y` minor+patch |
+| `"1.0"` (major.minor) | Scan the name’s versions, filter major/minor, take the highest numeric semver | Highest `1.0.x` patch |
+| `"1"` (major only) | Scan the name’s versions, filter major, take the highest numeric semver | Highest `1.x.y` minor+patch |
 | Anything else: a non-canonical spelling (`"01.0.0"`, `"1.02"`, `"01"`) or not a version (`"x"`, `"1.2.3.4"`) | None | `NOT_FOUND` |
 
 Every component of a full or partial selector must be canonical decimal, with no sign and no leading zero, the same form `SaveNumscript` requires. A stored version is only reachable through its exact spelling, so `"01.0.0"` does not read `1.0.0`.
@@ -41,7 +41,9 @@ An **executable** `ScriptReference` in a transaction is stricter — `version` i
 
 ### Syntax Validation
 
-Scripts are parsed and validated **at save time**, not at transaction-creation time. This catches syntax errors early. The parser uses the same Numscript interpreter as transaction execution, with all experimental features enabled.
+Saved scripts are parsed at save time so syntax errors surface before use.
+Transaction execution still resolves, compiles, and validates the selected program
+and its variables. This catches syntax errors early. The parser uses the same Numscript interpreter as transaction execution, with all experimental features enabled.
 
 ### Read-only source analysis
 
@@ -75,6 +77,9 @@ same source and server version, with no persisted effect.
 ## API
 
 ### HTTP Endpoints
+
+Library paths below are relative to `/v3/{ledger}`. The source-analysis
+endpoint above is cluster-scoped and uses its explicitly shown path.
 
 | Method | Path | Description |
 |---|---|---|
@@ -329,7 +334,9 @@ Numscript data lives in the attributes zone as two projections, both keyed by le
 | `SubAttrNumscriptContent` (`0x0A`) | `NumscriptEntryKey{LedgerName, Name, Version}` | `NumscriptInfo` | Immutable per-version content entry |
 | `SubAttrNumscriptVersion` (`0x09`) | `NumscriptVersionKey{LedgerName, Name}` | `NumscriptVersionValue` | Per-name latest pointer (greatest stored semver) |
 
-`NumscriptEntryKey` encodes `[ledger padded 64B][name]\x00[version]`; the version is stored as a plain semver string. `NumscriptVersionKey` encodes `[ledger padded 64B][name]`. Partial-version range scans on the read path exploit the ordering of the semver-string component within the content key range.
+`NumscriptEntryKey` encodes `[ledger padded 64B][name]\x00[version]`; the version is stored as a plain semver string. `NumscriptVersionKey` encodes `[ledger padded 64B][name]`. Partial selectors scan all content entries for the ledger/name prefix, parse
+each semver, and choose the highest matching numeric version. Lexicographic
+string order is not semantic version order (for example `1.10.0` vs `1.2.0`).
 
 Both projections are audit-log derivable and are re-verified by the checker — see [Checker: `compareNumscripts`](../checker/checker.md).
 

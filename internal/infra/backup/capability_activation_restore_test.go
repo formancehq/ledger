@@ -38,26 +38,35 @@ func TestCapabilityActivationDirectCheckpointRestore(t *testing.T) {
 		manifest, err := ReadManifest(t.Context(), storage, ManifestKey("direct"))
 		require.NoError(t, err)
 		restored := restoreAuditKeyCheckpoint(t, storage, manifest)
-		policy, err := query.ReadClusterPolicy(restored)
+		capabilityState, err := query.ReadCapabilityState(restored)
 		require.NoError(t, err)
-		require.True(t, proto.Equal(source.State.ClusterPolicy, policy))
-		require.Len(t, policy.GetCapabilityActivations(), int(capabilityID))
-		for _, activation := range policy.GetCapabilityActivations() {
+		require.True(t, proto.Equal(source.State.CapabilityState, capabilityState))
+		require.Len(t, capabilityState.GetActivations(), int(capabilityID))
+		for _, activation := range capabilityState.GetActivations() {
 			require.True(t, activation.GetActive())
 		}
 		auditKeyCheckerClean(t, restored)
 	}
 }
 
-func TestCapabilityActivationPolicyOnlyCheckpointRestore(t *testing.T) {
+func TestCapabilityActivationSurvivesPolicyOnlyCheckpointRestore(t *testing.T) {
 	t.Parallel()
 	source, store, _ := newCreationTestMachine(t)
 	storage := newInMemoryBackupStorage()
 	_, err := RunBackup(t.Context(), logging.Testing(), store, storage, "activation", "first")
 	require.NoError(t, err)
+	activationIndex := source.State.LastAppliedIndex + 1
+	activation := &raftcmdpb.Proposal{Id: activationIndex,
+		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
+		Payload:        &raftcmdpb.Proposal_CapabilityActivation{CapabilityActivation: &commonpb.CapabilityActivation{Id: 1, Active: true}},
+	}
+	activationBytes, err := activation.MarshalVT()
+	require.NoError(t, err)
+	activationResult, err := source.ApplyEntries(t.Context(), store, &raftpb.Entry{Index: new(activationIndex), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: activationBytes})
+	require.NoError(t, err)
+	require.NoError(t, activationResult.Results[0].Error)
 	policy := source.State.ClusterPolicy.CloneVT()
 	policy.Revision++
-	policy.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: 1, Active: true}}
 	index := source.State.LastAppliedIndex + 1
 	proposal := &raftcmdpb.Proposal{Id: index, Date: &commonpb.Timestamp{Data: 1700000000 + index},
 		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
@@ -78,7 +87,11 @@ func TestCapabilityActivationPolicyOnlyCheckpointRestore(t *testing.T) {
 	actual, err := query.ReadClusterPolicy(restored)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(policy, actual))
+	restoredCapabilities, err := query.ReadCapabilityState(restored)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(source.State.CapabilityState, restoredCapabilities))
 	recovered := recoveredAuditKeyMachine(t, restored)
 	require.True(t, proto.Equal(policy, recovered.State.ClusterPolicy))
+	require.True(t, proto.Equal(source.State.CapabilityState, recovered.State.CapabilityState))
 	auditKeyCheckerClean(t, restored)
 }

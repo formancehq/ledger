@@ -62,7 +62,9 @@ If no bearer is present, the request is treated as **anonymous** and given whate
 5. Verify expiration.
 6. For Ed25519, enforce the key's scope allowlist (`ed25519_keys.go:enforceAllowedScopes`). Each claimed scope must be listed verbatim by the key, or expand through the scope mapping to a non-empty granular set covered by the key's expanded allowlist. A key allowed `ledger:read` can therefore sign a `ledger:ReadTransaction`-only token; an unknown scope never passes by expansion.
 
-The lack of cache is deliberate at this stage — JWKS lookups are local to the in-memory keyset (the OIDC discovery is done once at boot, see below).
+Token validation is separate from key retrieval. Boot discovers the issuer's JWKS endpoint and installs a remote keyset; the HTTP timeout also bounds its
+JWKS reads. Do not assume that validating an OIDC token can never require a
+network request.
 
 ### Scopes
 
@@ -121,7 +123,7 @@ Failures are structured-logged with reason, key ID, remote address, and an OTel 
 
 | Flag value | Effect |
 |------------|--------|
-| `""` (default) | Every request must be authenticated. |
+| `""` (default) | Protected operations require authentication; explicitly public discovery and health endpoints remain public. |
 | `"*:read"` | Public reads, authenticated writes. |
 | `"ledger:ReadLedger,ledger:ReadTransaction"` | Specific anonymous reads, nothing else. |
 
@@ -238,10 +240,10 @@ This bound is what prevents a slow IdP from stalling node startup indefinitely.
 
 ## What is not (yet) here
 
-- **Token cache.** Every request re-validates from scratch. The signature check is cheap (in-memory keyset); for OIDC tokens the JWKS is in memory after discovery, so there is no per-request network call.
+- **Token cache.** Every protected request re-validates the token. Remote JWKS retrieval has its own lifecycle and timeout; it is not a cache of token authorization decisions.
 - **Refresh tokens.** Tokens are stateless; clients refresh against the provider directly.
 - **Service accounts** as a first-class concept. Ed25519 self-signed tokens with a `superuser: true` claim are the practical approximation for scripts and CI today.
-- **Per-method audit logging of denials.** Authorization decisions are logged but not audit-chain-bound. Only successful proposals carry the `CallerSnapshot` into the chain — denied calls never reached admission and have no `AuditEntry`.
+- **Per-method audit logging of denials.** Authorization decisions are logged but not audit-chain-bound. Admitted proposals retain `CallerSnapshot` for audited successes and definitive business failures. Authentication or authorization denials never reach a business proposal and have no `AuditEntry`.
 
 ## Where to look in the code
 

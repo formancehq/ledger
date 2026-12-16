@@ -16,11 +16,10 @@ import (
 )
 
 // runningJob returns a RUNNING BackupJob the cleanup loop will inspect.
-func runningJob(jobID uint64, kind raftcmdpb.BackupKind) *raftcmdpb.BackupJob {
+func runningJob(jobID uint64) *raftcmdpb.BackupJob {
 	return &raftcmdpb.BackupJob{
 		JobId:  jobID,
 		Status: raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
-		Kind:   kind,
 	}
 }
 
@@ -91,7 +90,7 @@ func TestCleanup_SkipsLiveJob(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	provider := NewMockStaleProvider(ctrl)
-	expectForEachActive(provider, runningJob(42, raftcmdpb.BackupKind_BACKUP_KIND_FULL))
+	expectForEachActive(provider, runningJob(42))
 
 	probe := NewMockLeaderProbe(ctrl)
 	probe.EXPECT().IsLeader().Return(true)
@@ -113,7 +112,7 @@ func TestCleanup_FailsOrphanJob(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	provider := NewMockStaleProvider(ctrl)
-	expectForEachActive(provider, runningJob(42, raftcmdpb.BackupKind_BACKUP_KIND_FULL))
+	expectForEachActive(provider, runningJob(42))
 
 	probe := NewMockLeaderProbe(ctrl)
 	probe.EXPECT().IsLeader().Return(true)
@@ -132,7 +131,7 @@ func TestCleanup_IgnoresAlreadyTerminalJob(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
 
-	completed := runningJob(42, raftcmdpb.BackupKind_BACKUP_KIND_FULL)
+	completed := runningJob(42)
 	completed.Status = raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_COMPLETE
 
 	provider := NewMockStaleProvider(ctrl)
@@ -156,7 +155,7 @@ func TestCleanup_PropagatesProposeError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	provider := NewMockStaleProvider(ctrl)
-	expectForEachActive(provider, runningJob(7, raftcmdpb.BackupKind_BACKUP_KIND_FULL))
+	expectForEachActive(provider, runningJob(7))
 
 	probe := NewMockLeaderProbe(ctrl)
 	probe.EXPECT().IsLeader().Return(true)
@@ -166,21 +165,6 @@ func TestCleanup_PropagatesProposeError(t *testing.T) {
 
 	c := NewCleanup(provider, prop, probe, liveProbe(t), logging.Testing())
 	c.tick(context.Background())
-}
-
-// TestCleanup_FailOrphan_RejectsUnknownKind guards the kind check — a future BackupKind that the loop does not know
-// how to dispatch must surface as an explicit error rather than
-// silently propose nothing.
-func TestCleanup_FailOrphan_RejectsUnknownKind(t *testing.T) {
-	t.Parallel()
-	ctrl := gomock.NewController(t)
-
-	c := NewCleanup(NewMockStaleProvider(ctrl), NewMockProposer(ctrl), NewMockLeaderProbe(ctrl), liveProbe(t), logging.Testing())
-	const unknownKind = raftcmdpb.BackupKind(99)
-
-	err := c.failOrphan(context.Background(), 1, unknownKind)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "unknown backup kind")
 }
 
 // TestCleanup_RunFillsDefaultInterval guards the zero-value-friendly

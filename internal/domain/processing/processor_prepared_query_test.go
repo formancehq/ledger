@@ -73,11 +73,11 @@ func TestProcessUpdatePreparedQuery_NotFoundReturnsTypedError(t *testing.T) {
 	require.ErrorAs(t, derr, &notFound, "update on a missing PQ must surface ErrPreparedQueryNotFound, not ErrStorageOperation")
 }
 
-// TestProcessUpdatePreparedQuery_RejectsFilterInvalidForStoredTarget pins the
-// EN-1504 guarantee that a targetless legacy update validates its new filter
-// against the stored target. Here the query was created on ACCOUNTS, and the
+// TestProcessUpdatePreparedQuery_RejectsFilterInvalidForRequestedTarget pins the
+// EN-1504 guarantee that an update validates its new filter against the
+// requested target. Here the query targets ACCOUNTS, and the
 // update tries to submit a transaction-only `reference` condition.
-func TestProcessUpdatePreparedQuery_RejectsFilterInvalidForStoredTarget(t *testing.T) {
+func TestProcessUpdatePreparedQuery_RejectsFilterInvalidForRequestedTarget(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
@@ -94,13 +94,13 @@ func TestProcessUpdatePreparedQuery_RejectsFilterInvalidForStoredTarget(t *testi
 		}).AsReader(), nil
 	})
 	pq.onPut(func(domain.PreparedQueryKey, *commonpb.PreparedQuery) {
-		t.Fatal("Put must not be called when the new filter is invalid for the stored target")
+		t.Fatal("Put must not be called when the new filter is invalid for the requested target")
 	})
 
 	newFilter := &commonpb.QueryFilter{}
 	require.NoError(t, json.Unmarshal([]byte(`{"$match":{"reference":"r"}}`), newFilter))
 
-	order := &raftcmdpb.UpdatePreparedQueryOrder{Name: "q1", Filter: newFilter}
+	order := &raftcmdpb.UpdatePreparedQueryOrder{Name: "q1", Filter: newFilter, Target: commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS}
 	_, derr := processUpdatePreparedQuery("test-ledger", order, &Context{Scope: mockStore})
 	require.NotNil(t, derr, "a transaction-only condition must be rejected on an ACCOUNTS prepared query")
 
@@ -136,7 +136,7 @@ func TestProcessUpdatePreparedQuery_NilFilterClears(t *testing.T) {
 		require.Nil(t, query.GetFilter())
 	})
 
-	order := &raftcmdpb.UpdatePreparedQueryOrder{Name: "q1"} // Filter left nil
+	order := &raftcmdpb.UpdatePreparedQueryOrder{Name: "q1", Target: commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS} // Filter left nil
 	payload, derr := processUpdatePreparedQuery("test-ledger", order, &Context{Scope: mockStore})
 	require.Nil(t, derr)
 	require.Equal(t, previousFilter, payload.GetUpdatedPreparedQuery().GetPreviousFilter())
@@ -161,7 +161,7 @@ func TestProcessUpdatePreparedQuery_ChangesTargetAtomically(t *testing.T) {
 		require.True(t, filter.EqualVT(updated.GetFilter()))
 	})
 	target := commonpb.QueryTarget_QUERY_TARGET_LOGS
-	order := &raftcmdpb.UpdatePreparedQueryOrder{Name: "q1", Target: target.Enum(), Filter: filter}
+	order := &raftcmdpb.UpdatePreparedQueryOrder{Name: "q1", Target: target, Filter: filter}
 	payload, derr := processUpdatePreparedQuery("test-ledger", order, &Context{Scope: mockStore})
 	require.Nil(t, derr)
 	log := payload.GetUpdatedPreparedQuery()
@@ -207,7 +207,7 @@ func TestProcessUpdatePreparedQuery_RejectsNonExecutableStoredTarget(t *testing.
 	newFilter := &commonpb.QueryFilter{}
 	require.NoError(t, json.Unmarshal([]byte(`{"$exists":{"metadata":"x"}}`), newFilter))
 
-	order := &raftcmdpb.UpdatePreparedQueryOrder{Name: "legacy-audit", Filter: newFilter}
+	order := &raftcmdpb.UpdatePreparedQueryOrder{Name: "legacy-audit", Filter: newFilter, Target: commonpb.QueryTarget_QUERY_TARGET_AUDIT}
 	_, derr := processUpdatePreparedQuery("test-ledger", order, &Context{Scope: mockStore})
 	require.NotNil(t, derr)
 	require.ErrorIs(t, derr, domain.ErrPreparedQueryTargetUnsupported)

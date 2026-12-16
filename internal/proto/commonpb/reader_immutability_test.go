@@ -81,17 +81,17 @@ func TestTransactionReader_GetMetadata_RangeYieldsReaderViews(t *testing.T) {
 	require.Equal(t, map[string]bool{"a": true, "b": true}, seen)
 }
 
-func TestScriptReader_GetContentHash_ReturnsIndependentBytes(t *testing.T) {
+func TestIdempotencyKeyValueReader_GetHash_ReturnsIndependentBytes(t *testing.T) {
 	t.Parallel()
 
-	script := &commonpb.Script{Plain: "send", ContentHash: []byte{0xCA, 0xFE, 0xBA, 0xBE}}
-	r := script.AsReader()
+	value := &commonpb.IdempotencyKeyValue{Hash: []byte{0xCA, 0xFE, 0xBA, 0xBE}}
+	r := value.AsReader()
 
-	got := r.GetContentHash()
+	got := r.GetHash()
 	got[0] = 0x00
 	got[1] = 0x00
 
-	require.Equal(t, []byte{0xCA, 0xFE, 0xBA, 0xBE}, script.GetContentHash())
+	require.Equal(t, []byte{0xCA, 0xFE, 0xBA, 0xBE}, value.GetHash())
 }
 
 func TestScriptReader_GetVars_MapReaderLookupAndRange(t *testing.T) {

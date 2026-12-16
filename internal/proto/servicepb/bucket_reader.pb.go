@@ -622,68 +622,6 @@ func NewDeleteLedgerRequestListReader(s []*DeleteLedgerRequest) DeleteLedgerRequ
 	return deleteLedgerRequestListReadonly(s)
 }
 
-// DeleteLedgerResponseReader provides read-only access to DeleteLedgerResponse.
-// Call Mutate() to obtain a mutable clone.
-type DeleteLedgerResponseReader interface {
-	Mutate() *DeleteLedgerResponse
-}
-
-type deleteLedgerResponseReadonly DeleteLedgerResponse
-
-func (r *deleteLedgerResponseReadonly) Mutate() *DeleteLedgerResponse {
-	return (*DeleteLedgerResponse)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this DeleteLedgerResponse.
-func (m *DeleteLedgerResponse) AsReader() DeleteLedgerResponseReader {
-	if m == nil {
-		return nil
-	}
-	return (*deleteLedgerResponseReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this DeleteLedgerResponse.
-func (m *DeleteLedgerResponse) Mutate() *DeleteLedgerResponse {
-	return m.CloneVT()
-}
-
-// DeleteLedgerResponseListReader provides read-only iteration over []*DeleteLedgerResponse.
-type DeleteLedgerResponseListReader interface {
-	Len() int
-	Get(i int) DeleteLedgerResponseReader
-	Range(yield func(int, DeleteLedgerResponseReader) bool)
-}
-
-type deleteLedgerResponseListReadonly []*DeleteLedgerResponse
-
-func (l deleteLedgerResponseListReadonly) Len() int { return len(l) }
-
-func (l deleteLedgerResponseListReadonly) Get(i int) DeleteLedgerResponseReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l deleteLedgerResponseListReadonly) Range(yield func(int, DeleteLedgerResponseReader) bool) {
-	for i, v := range l {
-		var r DeleteLedgerResponseReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewDeleteLedgerResponseListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewDeleteLedgerResponseListReader(s []*DeleteLedgerResponse) DeleteLedgerResponseListReader {
-	return deleteLedgerResponseListReadonly(s)
-}
-
 // ListLedgersRequestReader provides read-only access to ListLedgersRequest.
 // Call Mutate() to obtain a mutable clone.
 type ListLedgersRequestReader interface {

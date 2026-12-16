@@ -135,6 +135,13 @@ cache cleanup.
 
 `just lint` runs `gosec` through the shared golangci-lint configuration for the
 root module, the `scripts` module, the operator, and the Antithesis model workload.
+The module lint runs execute sequentially so each linter can use the runner's
+CPUs without competing with other module lint processes. Parallel execution
+repeatedly hit the five-minute operator and workload limits on the four-vCPU
+Dirty runner. Every module still runs after an earlier failure, and the recipe
+fails if any module fails. Independent worktrees can still lint concurrently
+through `--allow-parallel-runners`.
+
 For a proven false positive, use a rule-specific `#nosec` annotation and explain
 the relevant bound or source of the data. The root module exempts selected
 rules for fixture permissions, paths, subprocesses, conversions, and random

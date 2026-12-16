@@ -1,4 +1,23 @@
-# Coordinated-upgrade capabilities
+# Coordinated-upgrade capabilities (historical rollout design)
+
+## RC.7 status
+
+RC.7 starts with fresh stores and accepts no mixed-version cluster. All new
+business orders use the current account-type, signing-key, revert-order, and
+transaction-updated-at semantics. The automatic capability activation worker
+and final business-proposal activation barrier have been removed. The generic
+wire declarations, detached policy state, and membership evidence remain in
+the implementation, but no RC.6 activation is a prerequisite for RC.7 writes.
+RC.7 peers advertise no legacy capabilities. IDs 1 through 5 stay allocated.
+Current policy proposals carry technical settings directly through the native
+Raft control. RC.7 business proposals carry no capability declarations.
+Membership and control paths read the committed CapabilityState row from
+Pebble.
+The design below records the RC.1–RC.6 rollout and is not an RC.7 upgrade
+procedure. See [current control state](../storage/control-state.md) and
+[the RC.7 epoch boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
+
+## Historical design
 
 Ledger's capability metadata is the protocol foundation for changing FSM
 semantics after every member supports the new rule. It is separate from the
@@ -16,6 +35,16 @@ incomplete coverage before commit, including a plan with zero incarnation
 entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 4
 stores. Incarnation coverage reuses the existing proposal and audit encodings.
 
+The account current-state purge extends the incarnation, plan and log payloads
+at the RC.7 fresh-storage boundary. Coverage-only declarations
+resolve the current incarnation at apply. Disk-loaded account attribute seeds
+carry their source birth. Apply rejects births at or beyond the next log
+sequence, and reads only reach the current lifetime’s cache slots.
+Account-type-only proposals do not scan or reclassify older accounts.
+Later account writes use the final chart and can convert an existing NORMAL
+incarnation to EPHEMERAL. These changes use the fresh-volume cutover and
+require no capability activation.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
@@ -29,9 +58,29 @@ is backward-compatible with existing Raft entries and needs no capability ID.
 An older binary does not perform this repair; operators must upgrade the node
 before restarting it after a failed force-removal batch.
 
+## Query-checkpoint admission
+
+Query-checkpoint admission accepts the existing proposal independently of the
+local audit projection. The order and its preloads are unchanged. Existing
+voters apply the same batch, including the replicated checkpoint limit and
+idempotency outcome, so this change needs no capability activation. A leader
+on the previous binary can still reject the request before proposal while its
+audit projection is disabled or rebuilding.
+
+## RC.7 backup cutover
+
+RC.7 gives every backup Start the same destination-exclusion rule. Its
+checkpoint lifecycle uses one job type and drops the former kind and segment
+counter fields. The remaining fields are numbered consecutively in persisted
+job rows and Raft completion orders. This is part of the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+RC.7 starts a fresh Raft log after all source voters stop. Every voter applies
+the same rule from the first Start, with no backup capability to activate.
+
 ## Wire contract
 
-`common.ClusterPolicy` carries the replicated activation state.
+`common.CapabilityState` carries the replicated activation state separately
+from revisioned `common.ClusterPolicy` configuration.
 `raft.Proposal.required_capabilities` carries stable producer-owned capability
 IDs. The fields are optional and therefore backward-readable by binaries that
 predate this foundation. IDs are never reused; semantic dependencies must be
@@ -72,9 +121,9 @@ Restart and snapshot self-address refreshes cannot add support IDs: they retain
 only the intersection of the persisted same-incarnation evidence and the local
 binary's supported IDs. The activation worker first commits any missing leader
 self evidence through RefreshMembership, including in a single-member cluster.
-A background self refresh has a bounded attempt. If quorum is unavailable,
-it releases the membership change lock so an operator can force-remove the
-unreachable voters; the worker retries on its next reconciliation tick.
+A background self refresh has a bounded caller deadline. Force removal can
+proceed while a submitted refresh waits for quorum. The worker retries on a
+later reconciliation tick if it still needs to advertise evidence.
 A failed or merely proposed refresh cannot make an activation ready. Address
 refresh still writes routing before publishing its cache; a failed write leaves
 the old cache unchanged. Snapshot refresh intersects the newly installed rows,
@@ -93,23 +142,20 @@ trust model of this barrier.
 
 Active state lives in a separate bounded aggregate. Activation commits directly
 in one Raft entry and never consumes a configuration revision.
-SetClusterPolicy retains its original identity and uses a configuration-only
-marker to merge with the latest applied capability state inside the
-FSM, so concurrent configuration cannot overwrite activation. Repeated activation
+SetClusterPolicy carries only configuration. The FSM stores activation in its
+independent CapabilityState row, so concurrent configuration cannot overwrite
+activation. Repeated activation
 is idempotent; deactivation is rejected. A historical inactive entry is eligible
 for automatic activation once membership is ready. There is no durable intent
 before activation commits.
 
 The membership coordinator fences membership changes through apply, and the
 serialized Node.Propose gate rechecks member evidence before index allocation.
-Emergency `ForceRemoveNode` may preempt a consensus-based membership change
-holding the coordinator. It may also preempt a capability activation while the
-activation waits for its membership barrier, before it is proposed. Once the
-activation is proposed, it is no longer preemptible, so the force path waits
-for a submitted activation to apply. Preemption is
-leader-local locking behavior and changes no Raft entry, persisted format, or
-apply path, so it needs no capability ID. See
-[force removal preemption](raft-consensus.md#force-removal-preempts-consensus-based-membership-changes).
+Emergency `ForceRemoveNode` can pass a consensus-based membership change
+waiting for commit or apply. It can preempt a capability activation while the
+activation waits for its membership barrier. After the activation submits,
+the force path waits for the activation to apply or for the proposal to fail.
+See [force removal during membership changes](raft-consensus.md#force-removal-during-consensus-based-membership-changes).
 The same gate pauses all audited order batches whenever all current members
 support a locally implemented but inactive capability. The capability remains
 inactive in the committed view until activation applies, and membership is
@@ -162,7 +208,7 @@ The marker is proposal-wide: each marked transaction or Numscript order uses
 the account-metadata validation rule. A batch with either order declares `StrictAccountTypes`
 once. Proposals prepared after activation is observed carry it even without
 account metadata, because Numscript can produce metadata during
-apply. The admission producer chooses the declaration from committed policy
+apply. The admission producer chooses the declaration from committed capability state
 observed during order preparation. The shared plan runner serializes the command once before acquiring
 the proposal guard. The proposal gate checks the selected declaration and
 member evidence before reserving the Raft index. A proposal prepared before
@@ -171,20 +217,20 @@ its own marker still determines apply and audit replay semantics. If stale
 preloads require a rebuilt execution plan, `Runner.Run` serializes the rebuilt
 command with the same capability marker.
 
-Preparation reads committed policy once per audited batch and selects the
+Preparation reads committed capability state once per audited batch and selects the
 marker before one marshal. The read is outside the shared proposal lock; the
-admission gate still reads current policy for its final membership and
+admission gate still reads current capability state for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
-`RevertReversePostingOrder` is declared by every new proposal
-containing a revert, including a batch that also declares `StrictAccountTypes`. Apply selects the posting sequence from the persisted proposal
-declaration: `RevertReversePostingOrder` swaps directions and reverses the
-sequence; historical proposals without it swap directions in their original sequence. The audit
-entry retains this declaration for replay after WAL compaction. The client
-request and service protocol revision are unchanged.
+During RC.6, `RevertReversePostingOrder` selected the posting sequence from
+a persisted proposal declaration. RC.7 starts a fresh storage epoch: every
+new revert swaps directions and reverses the posting sequence, with no
+capability-3 declaration. The client request and service protocol revision
+are unchanged.
 
-The registry also includes `UnifiedClusterConfig`. A policy
-control carrying the flat technical fields in `ClusterPolicy` declares that capability. Before
+Earlier releases registered `UnifiedClusterConfig`. The historical rollout
+required a policy control
+carrying the flat technical fields in `ClusterPolicy` to declare it. Before
 activation, old and new binaries apply legacy cluster-config updates in the
 released way. Activation requires a committed legacy config and imports it
 into the existing policy revision. A legacy update ordered afterward is inert;
@@ -214,21 +260,21 @@ re-derives the stamp from the chain-bound order of each marked audit entry.
 own committed activation: a proposal carrying both a transaction create and a
 transaction update declares each one only when that one is active.
 
-1. The replicated `ClusterPolicy` controls whether the cluster may accept the
+1. The replicated `CapabilityState` controls whether the cluster may accept the
    behavior.
 2. The proposal declares the capability that selects the behavior during FSM
    apply and audit replay.
 
 The serialized proposal carries `required_capabilities` at proposal scope.
 `StrictAccountTypes` selects the account-metadata rule for applicable orders,
-while `RevertReversePostingOrder` selects the posting sequence for reverts. A mixed batch can declare both. A future change
+while RC.7 always reverses the posting sequence for reverts. A future change
 whose orders need different versions of the same semantic rule must add a
 persisted per-order marker or reject that mixed batch.
 The conceptual marker for a homogeneous proposal is:
 
 ```text
 old proposal:  required_capabilities = []
-new proposal:  required_capabilities = [MirrorIngestRejectInvalidAssetV2]
+new proposal:  required_capabilities = [StrictAccountTypes]
 ```
 
 The FSM must use the persisted declaration to select the behavior. It must not
@@ -266,7 +312,7 @@ binary versions.
 2. Allocate a new capability ID as described in
    [Allocating an ID](#allocating-an-id).
 3. Add the capability to the binary registry. During producer-side preparation,
-   read committed policy once and select the capability while collecting preload
+   read committed capability state once and select the capability while collecting preload
    needs for orders that require it. Stamp the selected declaration on the
    proposal before serialization.
 4. Ensure every order that needs the new behavior is covered by the persisted
@@ -279,10 +325,11 @@ binary versions.
    member that does not advertise it.
 7. Deploy the compatible binary to all current members. Let each restarted
    member refresh its membership evidence before activating the capability.
-8. Activate the capability through the replicated `ClusterPolicy`. The FSM
+8. Activate the capability through replicated `CapabilityState`. The FSM
    rejects a new member or membership refresh that omits an active capability.
-9. Keep the capability active after activation. The policy processor rejects
-   removal of an active capability.
+9. Keep the capability active after activation. Configuration proposals do
+   not carry or write capability state; activation transitions only turn an
+   inactive ID on.
 10. Update this document in the same change. Record the capability's constant
     name, the semantic contract, the replay rule, and the rollout order; its
     value is pinned in `TestCapabilityIDsAreStable`.
@@ -348,18 +395,12 @@ RC.6 rejects that coverage miss as fatal. New RC.7 orders carry eight-byte
 checkpoints chained from the preceding checkpoint and the sorted new inputs
 in each query batch; repeated reads add no checkpoint. Apply
 compares each checkpoint during coverage-gated resolution before following a
-changed dependency, returning retryable stale when a value moved. Historical
-orders carrying only the aggregate hash retain that replay path. The
-checkpoint payload is the new persisted semantic marker, independent of
-node-local state. The operator drains and stops all RC.6 voters before any RC.7
-voter starts, so mixed-version apply of new marked orders is not supported.
-The field is additive, existing persisted orders remain decodable, and no
-service gRPC field or revision changes. No capability activation is needed
-because the stopped boundary prevents old voters from seeing marked orders.
-For the RC.7 release that also changes signing storage to schema 4, the
-selected procedure is a full stop followed by a fresh cluster on empty
-volumes. The RC.6 orders and their aggregate-hash replay path are not migrated
-into that cluster; the original RC.6 volumes remain available only for rollback.
+changed dependency, returning retryable stale when a value moved. The
+checkpoint payload is the persisted semantic marker, independent of node-local
+state. The operator stops all RC.6 voters before starting RC.7 on empty
+schema-4 volumes. RC.7 removes aggregate-hash replay, and the original RC.6
+volumes remain available for rollback on RC.6. This change requires no
+capability activation and leaves the service gRPC fields and revision unchanged.
 
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
@@ -420,11 +461,10 @@ scripts fit the limits changes script semantics and follows the library-upgrade
 rules in the deployment guide. No capability, persisted migration, wire
 revision, or stopped-upgrade boundary is needed.
 
-The per-cell has-asset index (EN-3436) changes `common.proto` comments, the
+The per-cell has-asset index changes `common.proto` comments, the
 query compiler, and the node-local read index: the account-by-asset key format,
-its index builder, event resolvers and event GC. A replica that opens a read
-store without the per-cell format marker deletes its account-by-asset zone and
-rebuilds its `account-asset` indexes from the retained log. The FSM writes the
+its index builder, event resolvers and event GC. RC.7 read stores use per-cell events from creation on fresh data volumes;
+earlier RC read-store files remain with their matching binary. The FSM writes the
 same purged and ephemeral volume annotations, and every voter applies committed
 entries identically. No capability, migration of committed state, wire
 revision, or stopped-upgrade boundary is needed.
@@ -464,7 +504,7 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 Append the constant at the end of the `iota` block in
 `internal/infra/capabilities/capabilities.go`, add it to `SupportedIDs()`, and
 pin its value in `TestCapabilityIDsAreStable`. Never reorder or remove a
-constant: the values are persisted in Raft entries, cluster policy, and audit
+constant: the values are persisted in Raft entries, capability state, and audit
 records.
 
 The ID is final only once the pull request merges. If another capability
@@ -479,13 +519,13 @@ For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 
 The leader activates it only after every current member advertises support;
 marked reverts wait for that activation. Follow the
 [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
-The schema 4 changes to account incarnations, signing, and backup require the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-backup-cutover).
+The schema 4 changes to account incarnations, signing, and backup require the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old leader cannot be made safe by upgrading only the other nodes
 when a stopped boundary is required. Restart, snapshot
-install, restore, and downgrade code must preserve the policy. Membership
+install, restore, and downgrade code must preserve capability state. Membership
 changes are not used as a rolling activation mechanism. `Node.Propose` evaluates the authoritative
-policy while holding the proposal and index-tracker guards, before reserving a
+capability state while holding the proposal and index-tracker guards, before reserving a
 predicted index or queueing work; this prevents a rejected proposal from
 leaving a hole for queued successors. Removing a member remains allowed;
 adding, promoting, or refreshing one without all active capabilities is
@@ -515,7 +555,7 @@ evidence, and unreachable members. The representative cost shape is measured
 by:
 
 ```text
-go test ./internal/infra/capabilities -run '^$' -bench BenchmarkEvaluate -benchmem -count=5
+bash scripts/agent-validation-env --ephemeral nix develop --command go test ./internal/infra/capabilities -run '^$' -bench BenchmarkEvaluate -benchmem -count=5
 ```
 
 The benchmark uses three and seven members with zero, one, and four required
@@ -539,7 +579,7 @@ semantics. This transport-only size bound requires no capability ID.
 The rc.4-to-rc.5 peer service port migration changes the endpoint stored in
 membership, not the capability evidence carried by a member or the Raft
 `ConfChange` schema. The membership format revision limits address normalization
-to legacy rows; committed member capabilities and the active `ClusterPolicy`
+to legacy rows; committed member capabilities and active `CapabilityState`
 remain unchanged. This transport change therefore requires no new capability ID.
 
 A normal restart does not run `JoinAsLearner`: the node restores its existing
@@ -563,7 +603,7 @@ Raft and applied to every member's peer store; a local restart-time upsert is
 not sufficient to activate a capability for admission. A fresh WAL instead
 uses `JoinAsLearner` and `ConfChangeAddLearnerNode`.
 
-The cluster-policy reconciler preserves committed capability activations while
+The cluster-policy reconciler cannot write capability activations while
 reconciling ordinary policy configuration; it does not arm capabilities from
 membership advertisements. The separate activation worker automatically
 commits activation once every member has committed support evidence after

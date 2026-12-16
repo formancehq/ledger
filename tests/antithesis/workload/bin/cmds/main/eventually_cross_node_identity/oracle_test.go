@@ -81,7 +81,7 @@ func newIdentityCluster(t *testing.T, scenario string) (*identityCluster, intern
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, conn.Close()) })
 		// Intentionally stale startup IDs: current membership must resolve them.
-		conns = append(conns, &internal.PerNodeConn{Addr: fmt.Sprintf("replica-%d", id), NodeID: 99, Bucket: servicepb.NewBucketServiceClient(conn), Cluster: clusterpb.NewClusterServiceClient(conn)})
+		conns = append(conns, &internal.PerNodeConn{Addr: fmt.Sprintf("replica-%d:8888", id), PeerAddr: fmt.Sprintf("replica-%d", id), NodeID: 99, Bucket: servicepb.NewBucketServiceClient(conn), Cluster: clusterpb.NewClusterServiceClient(conn)})
 	}
 
 	return cluster, conns

@@ -1,6 +1,7 @@
 # Storage
 
-The persistence layer (`internal/storage/dal`, `internal/storage/wal`, `internal/storage/spool`, `internal/storage/pebblecfg`). One Pebble database backs the main store (WAL enabled); a second backs the read store (WAL disabled, fully rebuildable). The spool sits between Raft commit and FSM apply.
+The persistence layer (`internal/storage/dal`, `internal/storage/wal`, `internal/storage/spool`, `internal/storage/pebblecfg`). One Pebble database backs the main store (WAL enabled); separate Pebble databases back the read and usage stores (WAL disabled,
+rebuildable projections). The spool sits between Raft commit and FSM apply.
 
 The main-store key map distinguishes `ZoneGlobal` (`0x06`, retained business and
 governance state), `ZoneClusterTransient` (`0x07`, backup jobs), and

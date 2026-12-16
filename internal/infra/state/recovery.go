@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -83,7 +82,7 @@ func (r *Recovery) RecoverState() error {
 	if err != nil {
 		return err
 	}
-	if capabilities.UnifiedClusterConfigActive(newState.ClusterPolicy) {
+	if newState.ClusterPolicy.GetTechnicalConfigPresent() {
 		committed := newState.ClusterPolicy.TechnicalConfig()
 		if committed == nil || newState.LastClusterConfig == nil || !committed.EqualVT(newState.LastClusterConfig) {
 			return errors.New("recovering unified cluster configuration: policy and derived cluster state disagree")

@@ -1182,7 +1182,7 @@ func TestCheck_LogBounds_SuccessRangeWithoutItemsIsNotAnOracle(t *testing.T) {
 				{OrderIndex: 2, LogSequence: 3},
 				{OrderIndex: 3, LogSequence: 3},
 			},
-			want: "account for only 3 of those 4 positions, the first unaccounted one being 4",
+			want: "has duplicate item log sequence 3",
 		},
 	}
 

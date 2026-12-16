@@ -80,7 +80,7 @@ func TestCleanupKeepsLiveRemoteExecutor(t *testing.T) {
 	require.True(t, r.PromoteRemote(ExecutorLease{JobID: 7, StartIndex: 42, ExecutorNode: 2}, time.Hour))
 	ctrl := gomock.NewController(t)
 	provider := NewMockStaleProvider(ctrl)
-	job := runningJob(7, raftcmdpb.BackupKind_BACKUP_KIND_FULL)
+	job := runningJob(7)
 	job.StartedAtAppliedIndex = 42
 	job.ExecutorNodeId = 2
 	expectForEachActive(provider, job)
@@ -97,7 +97,7 @@ func TestCleanupFailsJobWithStaleRemoteGeneration(t *testing.T) {
 	require.True(t, r.PromoteRemote(ExecutorLease{JobID: 7, StartIndex: 41, ExecutorNode: 2}, time.Hour))
 	ctrl := gomock.NewController(t)
 	provider := NewMockStaleProvider(ctrl)
-	job := runningJob(7, raftcmdpb.BackupKind_BACKUP_KIND_FULL)
+	job := runningJob(7)
 	job.StartedAtAppliedIndex = 42
 	job.ExecutorNodeId = 2
 	expectForEachActive(provider, job)

@@ -287,6 +287,44 @@ func (c *MockScopeDeleteQueryCheckpointCall) DoAndReturn(f func(uint64)) *MockSc
 	return c
 }
 
+// GetCapabilityState mocks base method.
+func (m *MockScope) GetCapabilityState() *commonpb.CapabilityState {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetCapabilityState")
+	ret0, _ := ret[0].(*commonpb.CapabilityState)
+	return ret0
+}
+
+// GetCapabilityState indicates an expected call of GetCapabilityState.
+func (mr *MockScopeMockRecorder) GetCapabilityState() *MockScopeGetCapabilityStateCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCapabilityState", reflect.TypeOf((*MockScope)(nil).GetCapabilityState))
+	return &MockScopeGetCapabilityStateCall{Call: call}
+}
+
+// MockScopeGetCapabilityStateCall wrap *gomock.Call
+type MockScopeGetCapabilityStateCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockScopeGetCapabilityStateCall) Return(arg0 *commonpb.CapabilityState) *MockScopeGetCapabilityStateCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockScopeGetCapabilityStateCall) Do(f func() *commonpb.CapabilityState) *MockScopeGetCapabilityStateCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockScopeGetCapabilityStateCall) DoAndReturn(f func() *commonpb.CapabilityState) *MockScopeGetCapabilityStateCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // GetClusterPolicy mocks base method.
 func (m *MockScope) GetClusterPolicy() *commonpb.ClusterPolicy {
 	m.ctrl.T.Helper()
@@ -1345,6 +1383,42 @@ func (c *MockScopeSaveQueryCheckpointCall) Do(f func(*raftcmdpb.QueryCheckpointS
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
 func (c *MockScopeSaveQueryCheckpointCall) DoAndReturn(f func(*raftcmdpb.QueryCheckpointState)) *MockScopeSaveQueryCheckpointCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// SetCapabilityState mocks base method.
+func (m *MockScope) SetCapabilityState(state *commonpb.CapabilityState) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetCapabilityState", state)
+}
+
+// SetCapabilityState indicates an expected call of SetCapabilityState.
+func (mr *MockScopeMockRecorder) SetCapabilityState(state any) *MockScopeSetCapabilityStateCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetCapabilityState", reflect.TypeOf((*MockScope)(nil).SetCapabilityState), state)
+	return &MockScopeSetCapabilityStateCall{Call: call}
+}
+
+// MockScopeSetCapabilityStateCall wrap *gomock.Call
+type MockScopeSetCapabilityStateCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockScopeSetCapabilityStateCall) Return() *MockScopeSetCapabilityStateCall {
+	c.Call = c.Call.Return()
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockScopeSetCapabilityStateCall) Do(f func(*commonpb.CapabilityState)) *MockScopeSetCapabilityStateCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockScopeSetCapabilityStateCall) DoAndReturn(f func(*commonpb.CapabilityState)) *MockScopeSetCapabilityStateCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

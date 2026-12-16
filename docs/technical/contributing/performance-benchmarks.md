@@ -102,7 +102,8 @@ Enter `nix develop .#perf`, then use the existing Pulumi commands from
 configuration separate from CI's unique stack names. CI's ephemeral state is not
 used for later teardown; the operator owns that lifecycle.
 
-`nix develop .#perf --command just test-perf` runs Go race tests, creates an
+`bash scripts/agent-validation-env --ephemeral nix develop .#perf --command just test-perf`
+runs Go race tests, creates an
 archive without running k6, and checks Pulumi resource serialization with a mock
 monitor. It does not submit a Benchmark or contact Kubernetes.
 The same Go suite executes the workflow's image-verification Bash against fake

@@ -24,12 +24,13 @@ Scope (gatedScope)
 ├── NumscriptVersions() / NumscriptContents()
 ├── PreparedQueries()
 ├── LedgerMetadata()
-└── Indexes()
+├── Indexes()
+└── AccountIncarnations()
 ```
 
 Source: `internal/infra/state/scope.go:79-113` (struct), `internal/infra/state/accessor.go:99-107` (`gatedAccessor.Get`).
 
-`gatedAccessor.Get(key)` checks `CheckCoverage(kind, key.Bytes())` first, then delegates to the underlying `rawAccessor` if the key is admitted. On miss, it returns `ErrCoverageMiss{Attribute, CanonicalHex, IDHex, RaftIndex}` (`scope.go:34-54`) — a `domain.Describable` business error, not an FSM invariant break.
+`gatedAccessor.Get(key)` checks `CheckCoverage(kind, key)` first, then delegates to the underlying `rawAccessor` if the key is admitted. On miss, it returns `ErrCoverageMiss{Attribute, CanonicalHex, IDHex, RaftIndex}` (`scope.go:34-54`) — a `domain.Describable` business error, not an FSM invariant break.
 
 `CheckCoverage` (`scope.go:341-353`) does the actual lookup:
 
@@ -42,12 +43,12 @@ A dense `[len(cacheAttrKinds)][]U128` array (`scope.go:430-439`) holds the allow
 
 ## What is gated
 
-The full enumeration of gated kinds (`cacheAttrKinds` in `internal/infra/state/scope.go`) — 12 in total, one per `dal.SubAttr*` code in the resolver registry:
+The full enumeration of gated kinds (`cacheAttrKinds` in `internal/infra/state/scope.go`) — 13 in total, one per `dal.SubAttr*` code in the resolver registry:
 
 ```
 Volume, Metadata, Reference, Ledger, Boundary,
 SinkConfig, NumscriptVersion, Transaction, NumscriptContent,
-PreparedQuery, LedgerMetadata, Index
+PreparedQuery, LedgerMetadata, Index, AccountIncarnation
 ```
 
 If a new attribute kind is added to the `attrCode` resolver registry (`internal/infra/plan/attribute_resolvers.go`), a matching entry must land in `cacheAttrKinds` here, and a new `gatedAccessor` must be wired into `Scope`. The two registries live in **different packages** — declaration in `internal/infra/plan`, enforcement in `internal/infra/state` — so nothing structural stops them drifting; only review does. Keep them in lock-step.
@@ -85,14 +86,26 @@ carry chained digests of distinct typed inputs. Admission adds a digest only
 after a query batch discovers a new key. Apply compares each new digest and
 checks repeated values before allowing the resolver to make its next dependent
 query. A shift returns retryable `STALE_INPUTS_RESOLUTION`; an undeclared read
-after matching checkpoints is a real contract violation. Older orders retain
-their aggregate-hash behavior during replay. The
+after matching checkpoints is a real contract violation. The
 sequence of newly discovered distinct input sets must remain deterministic
 for an order's lifetime.
 
 Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation (`OrderTechnical.revert_target_digest`) and the handler re-derives it, from state it is already authorized to read, *before* performing the dependent reads: `processRevertTransaction` compares digests before building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
 
 A mismatch that reaches that comparison is classified by whether re-admission can converge — `STALE_INPUTS_RESOLUTION` when the target predates the batch, `REVERT_TARGET_CREATED_IN_BATCH` when the batch creates it. The comparison sits behind the handler's existing checks on the target, so an unknown, already-reverted or inconsistent target keeps its own reason; see [the revert-target observation](../admission/README.md#revert-target-observation). Neither classification is a softened coverage miss: an order whose digest *matches* and still reads an undeclared key reaches the gate and stays fatal.
+
+### Input digests do not replace declared coverage
+
+An aggregate input hash does not enumerate the keys or their presence. Rebuilding
+it requires resolution reads before the final comparison, so the historical
+aggregate-hash path cannot promise a check before every dependent read. New
+orders' incremental checkpoints compare observed input batches before the next
+dependent query, as described above; they still do not authorize any extra key.
+The conservative dependency set may include balances whose values resolution
+did not consult, so it is larger than the digest's input set. A successful VM
+run's actual branch is not a substitute for conservative dependency resolution.
+A matching digest followed by an undeclared read must keep its coverage failure,
+rather than being relabelled as retryable stale input.
 
 ## How a violation surfaces
 
@@ -130,7 +143,7 @@ Some operations naturally want to scan: "delete every metadata row attached to t
 The accepted solutions, in order of preference:
 
 1. **Declare the relevant `plan.Coverage` upfront.** If admission can enumerate the set of keys at propose time, it does, and the apply path becomes a normal gated read.
-2. **Defer to a lifecycle path.** `batch.deleteLedgerData` queues a Pebble `DeleteRange` over the ledger's key range and `MarkLedgerForCleanup` updates `LedgerInfo.DeletedAt`. The FSM itself never iterates the cache for the doomed ledger; read paths consult `DeletedAt` and short-circuit. See `internal/domain/processing/processor_ledger.go:99-113`.
+2. **Defer to a lifecycle path.** `processDeleteLedger` stages `LedgerInfo.DeletedAt` and deletes boundaries through the covered scope. `WriteSet.Absorb` records the cleanup signal; `DeleteLedgerData` queues Pebble range deletions during Merge. The FSM itself never iterates the cache for the doomed ledger; read paths consult `DeletedAt` and short-circuit. See `internal/domain/processing/processor_ledger.go:99-113`.
 3. **Reject the design.** If neither of the above fits, the operation does not belong in the FSM hot path.
 
 There is **no documented exception** — every other path either declares its needs or defers. The temptation to wrap a raw `KeyStore` scan in a "convenience method" on `WriteSet` (and pretend it's gate-equivalent) is exactly what the rule guards against; helpers like that are the violation, not the resolution.
