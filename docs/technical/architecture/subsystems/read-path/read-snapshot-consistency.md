@@ -154,7 +154,10 @@ the causal cross-projection certificate:
 
 Consumers: `listEntities` (ListTransactions/ListAccounts/ListLogs — including
 the reverse LOGS arm, whose unfiltered scan also iterates the read index),
-`AggregateVolumes`, and the prepared-query executor. `InspectIndex` is a
+`AggregateVolumes`, `BatchAggregateVolumes`, and the prepared-query executor.
+`BatchAggregateVolumes` shares one handle and one aligned snapshot across the
+ledgers of a batch and re-checks each other indexed ledger's liveness; see
+[batch-aggregate-volumes.md](batch-aggregate-volumes.md). `InspectIndex` is a
 projection consumer too: it waits for a read-index Raft certificate covering
 the fixed main snapshot, pins that snapshot's native sequence, resolves the
 servable index version at the pin, and ignores later membership events while
