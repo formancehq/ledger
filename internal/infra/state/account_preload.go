@@ -45,7 +45,7 @@ func (fsm *Machine) prepareAccountPreload(plans []*raftcmdpb.AttributeCoverage) 
 
 			continue
 		}
-		birth := plan.GetBirthSequence()
+		birth := plan.GetValue().GetBirthSequence()
 		if birth >= nextSequence {
 			return nil, fmt.Errorf("account preload: attribute birth %d has not been issued (next log sequence %d)", birth, nextSequence)
 		}

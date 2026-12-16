@@ -5781,10 +5781,7 @@ type AttributeCoverage struct {
 	Id       *AttributeID           `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	AttrCode uint32                 `protobuf:"varint,2,opt,name=attr_code,json=attrCode,proto3" json:"attr_code,omitempty"`
 	// Optional seed: nil = coverage-only; non-nil = seed into the FSM cache.
-	Value *AttributeValue `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// Birth of the account incarnation from the same snapshot as the seed.
-	// Only used by disk-loaded volume and account metadata seeds.
-	BirthSequence uint64 `protobuf:"varint,5,opt,name=birth_sequence,json=birthSequence,proto3" json:"birth_sequence,omitempty"`
+	Value         *AttributeValue `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5840,21 +5837,17 @@ func (x *AttributeCoverage) GetValue() *AttributeValue {
 	return nil
 }
 
-func (x *AttributeCoverage) GetBirthSequence() uint64 {
-	if x != nil {
-		return x.BirthSequence
-	}
-	return 0
-}
-
 // AttributeValue carries the typed value to seed the FSM-side cache for
 // one AttributeCoverage entry. The value is type-erased on the wire (a
 // vtproto-marshaled blob) and the FSM dispatches the typed unmarshal via
 // the parent AttributeCoverage.attr_code (dal.SubAttrXxx) — kept off
 // this message to avoid carrying the kind in two places.
 type AttributeValue struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RawValue      []byte                 `protobuf:"bytes,1,opt,name=raw_value,json=rawValue,proto3" json:"raw_value,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	RawValue []byte                 `protobuf:"bytes,1,opt,name=raw_value,json=rawValue,proto3" json:"raw_value,omitempty"`
+	// Birth of the account incarnation from the same snapshot as the seed.
+	// Only used by disk-loaded volume and account metadata seeds, including zero.
+	BirthSequence uint64 `protobuf:"varint,2,opt,name=birth_sequence,json=birthSequence,proto3" json:"birth_sequence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5894,6 +5887,13 @@ func (x *AttributeValue) GetRawValue() []byte {
 		return x.RawValue
 	}
 	return nil
+}
+
+func (x *AttributeValue) GetBirthSequence() uint64 {
+	if x != nil {
+		return x.BirthSequence
+	}
+	return 0
 }
 
 // ReloadIdempotencyKey rides on ExecutionPlan.idempotency_keys, not on the
@@ -6690,14 +6690,14 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
 	"attributes\x18\x03 \x03(\v2\x17.raft.AttributeCoverageR\n" +
 	"attributes\x12E\n" +
-	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\xa6\x01\n" +
+	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\x7f\n" +
 	"\x11AttributeCoverage\x12!\n" +
 	"\x02id\x18\x01 \x01(\v2\x11.raft.AttributeIDR\x02id\x12\x1b\n" +
 	"\tattr_code\x18\x02 \x01(\rR\battrCode\x12*\n" +
-	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\x12%\n" +
-	"\x0ebirth_sequence\x18\x05 \x01(\x04R\rbirthSequence\"-\n" +
+	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\"T\n" +
 	"\x0eAttributeValue\x12\x1b\n" +
-	"\traw_value\x18\x01 \x01(\fR\brawValue\"[\n" +
+	"\traw_value\x18\x01 \x01(\fR\brawValue\x12%\n" +
+	"\x0ebirth_sequence\x18\x02 \x01(\x04R\rbirthSequence\"[\n" +
 	"\x14ReloadIdempotencyKey\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
 	"\x05value\x18\x02 \x01(\v2\x1b.common.IdempotencyKeyValueR\x05value\"4\n" +

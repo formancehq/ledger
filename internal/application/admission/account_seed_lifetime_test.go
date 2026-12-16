@@ -89,7 +89,7 @@ func TestAdmitTransientMetadataSurvivesColdPreload(t *testing.T) {
 	for _, coverage := range proposal.GetExecutionPlan().GetAttributes() {
 		if coverage.GetAttrCode() == uint32(dal.SubAttrMetadata) {
 			require.NotNil(t, coverage.GetValue())
-			require.Equal(t, incarnation.GetBirthSequence(), coverage.GetBirthSequence())
+			require.Equal(t, incarnation.GetBirthSequence(), coverage.GetValue().GetBirthSequence())
 			seeded = true
 		}
 	}

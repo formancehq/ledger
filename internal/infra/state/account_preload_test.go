@@ -19,10 +19,9 @@ func metadataPreloadSeed(t *testing.T, key domain.MetadataKey, birth uint64) *ra
 	require.NoError(t, err)
 
 	return &raftcmdpb.AttributeCoverage{
-		Id:            &raftcmdpb.AttributeID{Id: id.ID.Bytes(), Tag: id.Tag},
-		AttrCode:      uint32(dal.SubAttrMetadata),
-		BirthSequence: birth,
-		Value:         &raftcmdpb.AttributeValue{RawValue: raw},
+		Id:       &raftcmdpb.AttributeID{Id: id.ID.Bytes(), Tag: id.Tag},
+		AttrCode: uint32(dal.SubAttrMetadata),
+		Value:    &raftcmdpb.AttributeValue{RawValue: raw, BirthSequence: birth},
 	}
 }
 
@@ -57,7 +56,7 @@ func TestAccountPreloadRejectsUnissuedBirthBeforeSeeding(t *testing.T) {
 	require.Zero(t, fsm.Registry.Cache.AccountIncarnations.Size())
 
 	// A future birth claimed by an incarnation row itself is also invalid.
-	metadata.BirthSequence = 10
+	metadata.Value.BirthSequence = 10
 	raw, err = (&commonpb.AccountIncarnation{BirthSequence: 12}).MarshalVT()
 	require.NoError(t, err)
 	accountSeed.Value.RawValue = raw
@@ -95,7 +94,7 @@ func TestAccountPreloadKeepsAnOldSeedUnreachableAfterReopening(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrNotFound)
 
 	// The newest issued birth can be preloaded and read through the same key.
-	seed.BirthSequence = 160
+	seed.Value.BirthSequence = 160
 	seed.Value.RawValue, err = commonpb.NewStringValue("current status").MarshalVT()
 	require.NoError(t, err)
 	require.NoError(t, fsm.Preload(plan, batch, 0))
