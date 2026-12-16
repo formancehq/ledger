@@ -12,12 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
 	"math"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -25,20 +27,20 @@ func TestFilePipeline(t *testing.T) {
 	tdir := t.TempDir()
 
 	fp := newFilePipeline(zaptest.NewLogger(t), tdir, SegmentSizeBytes)
-	defer fp.Close()
+	defer func() { require.NoError(t, fp.Close()) }()
 
 	f, ferr := fp.Open()
 	if ferr != nil {
 		t.Fatal(ferr)
 	}
-	f.Close()
+	require.NoError(t, f.Close())
 }
 
 func TestFilePipelineFailPreallocate(t *testing.T) {
 	tdir := t.TempDir()
 
 	fp := newFilePipeline(zaptest.NewLogger(t), tdir, math.MaxInt64)
-	defer fp.Close()
+	defer func() { require.NoError(t, fp.Close()) }()
 
 	f, ferr := fp.Open()
 	if f != nil || ferr == nil { // no space left on device

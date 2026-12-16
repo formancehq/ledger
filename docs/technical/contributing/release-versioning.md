@@ -15,6 +15,10 @@ and both `linux/amd64` and `linux/arm64` images: `ledger` and
 tag; only stable releases also update `latest`. The release workflow then
 publishes the operator Helm charts, after their image is available.
 
+Ledger archives include the Apache-2.0 license for the embedded etcd WAL at
+`licenses/etcd-wal/LICENSE`, alongside the Ledger license. Ledger container
+images include the same texts under `/usr/share/licenses/ledger/`.
+
 ### Software bills of materials
 
 For a tag, including a release candidate, GoReleaser uses Syft from the

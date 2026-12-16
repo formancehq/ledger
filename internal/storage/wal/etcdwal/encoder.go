@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
@@ -23,11 +24,10 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"go.etcd.io/etcd/pkg/v3/crc"
 	"go.etcd.io/etcd/pkg/v3/ioutil"
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
+	"google.golang.org/protobuf/proto"
 )
 
 // walPageBytes is the alignment for flushing records to the backing Writer.
@@ -60,6 +60,7 @@ func newFileEncoder(f *os.File, prevCrc uint32) (*encoder, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	return newEncoder(f, prevCrc, int(offset)), nil
 }
 
@@ -71,7 +72,7 @@ func (e *encoder) encode(rec *walpb.Record) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	e.crc.Write(rec.Data)
+	_, _ = e.crc.Write(rec.GetData()) // hash.Hash.Write never returns an error.
 	rec.Crc = new(e.crc.Sum32())
 	var (
 		data []byte
@@ -98,18 +99,20 @@ func (e *encoder) encode(rec *walpb.Record) error {
 }
 
 func encodeFrameSize(dataBytes int) (lenField uint64, padBytes int) {
-	lenField = uint64(dataBytes)
+	lenField = uint64(dataBytes) // #nosec G115 -- dataBytes is the length of the encoded record.
 	// force 8 byte alignment so length never gets a torn write
 	padBytes = (8 - (dataBytes % 8)) % 8
 	if padBytes != 0 {
-		lenField |= uint64(0x80|padBytes) << 56
+		lenField |= uint64(0x80|padBytes) << 56 // #nosec G115 -- Padding is in [0, 7].
 	}
+
 	return lenField, padBytes
 }
 
 func (e *encoder) flush() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+
 	return e.bw.Flush()
 }
 
@@ -118,6 +121,7 @@ func prepareDataWithPadding(data []byte) ([]byte, uint64) {
 	if padBytes != 0 {
 		data = append(data, make([]byte, padBytes)...)
 	}
+
 	return data, lenField
 }
 
@@ -136,5 +140,6 @@ func write(w io.Writer, uint64buf, data []byte, lenField uint64) error {
 	n, err := w.Write(data)
 	walWriteSec.Observe(time.Since(start).Seconds())
 	walWriteBytes.Add(float64(n))
+
 	return err
 }

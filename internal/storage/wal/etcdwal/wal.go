@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
@@ -26,13 +27,12 @@ import (
 	"sync"
 	"time"
 
-	"go.uber.org/zap"
-
 	"go.etcd.io/etcd/client/pkg/v3/fileutil"
 	"go.etcd.io/etcd/pkg/v3/pbutil"
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
+	"go.uber.org/zap"
 )
 
 const (
@@ -43,7 +43,7 @@ const (
 	SnapshotType
 
 	// warnSyncDuration is the amount of time allotted to an fsync before
-	// logging a warning
+	// logging a warning.
 	warnSyncDuration = time.Second
 )
 
@@ -113,7 +113,7 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 			return nil, err
 		}
 	}
-	defer os.RemoveAll(tmpdirpath)
+	defer func() { _ = os.RemoveAll(tmpdirpath) }() // Best-effort cleanup of an unpublished directory.
 
 	if err := fileutil.CreateDirAll(lg, tmpdirpath); err != nil {
 		lg.Warn(
@@ -122,6 +122,7 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 			zap.String("dir-path", dirpath),
 			zap.Error(err),
 		)
+
 		return nil, err
 	}
 
@@ -133,6 +134,7 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 			zap.String("path", p),
 			zap.Error(err),
 		)
+
 		return nil, err
 	}
 	if _, err = f.Seek(0, io.SeekEnd); err != nil {
@@ -141,6 +143,7 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 			zap.String("path", p),
 			zap.Error(err),
 		)
+
 		return nil, err
 	}
 	if err = fileutil.Preallocate(f.File, SegmentSizeBytes, true); err != nil {
@@ -150,6 +153,7 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 			zap.Int64("segment-bytes", SegmentSizeBytes),
 			zap.Error(err),
 		)
+
 		return nil, err
 	}
 
@@ -182,6 +186,7 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 			zap.String("dir-path", logDirPath),
 			zap.Error(err),
 		)
+
 		return nil, err
 	}
 
@@ -201,6 +206,7 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 			zap.String("dir-path", w.dir),
 			zap.Error(perr),
 		)
+
 		return nil, perr
 	}
 	dirCloser := func() error {
@@ -211,19 +217,22 @@ func Create(lg *zap.Logger, dirpath string, metadata []byte) (*WAL, error) {
 				zap.String("dir-path", w.dir),
 				zap.Error(perr),
 			)
+
 			return perr
 		}
+
 		return nil
 	}
 	start := time.Now()
 	if perr = fileutil.Fsync(pdir); perr != nil {
-		dirCloser()
+		_ = dirCloser() // Keep the original fsync failure.
 		lg.Warn(
 			"failed to fsync the parent data directory file",
 			zap.String("parent-dir-path", filepath.Dir(w.dir)),
 			zap.String("dir-path", w.dir),
 			zap.Error(perr),
 		)
+
 		return nil, perr
 	}
 	walFsyncSec.Observe(time.Since(start).Seconds())
@@ -249,13 +258,15 @@ func createNewWALFile[T *os.File | *fileutil.LockedFile](path string, forceNew b
 		if err != nil {
 			return nil, err
 		}
+
 		return any(lockedFile).(T), nil
 	}
 
-	file, err := os.OpenFile(path, flag, fileutil.PrivateFileMode)
+	file, err := os.OpenFile(path, flag, fileutil.PrivateFileMode) // #nosec G304 -- Caller constructs the path in the local WAL directory.
 	if err != nil {
 		return nil, err
 	}
+
 	return any(file).(T), nil
 }
 
@@ -264,6 +275,7 @@ func (w *WAL) Reopen(lg *zap.Logger, snap *walpb.Snapshot) (*WAL, error) {
 	if err != nil {
 		lg.Panic("failed to close WAL during reopen", zap.Error(err))
 	}
+
 	return Open(lg, w.dir, snap)
 }
 
@@ -298,15 +310,16 @@ func (w *WAL) renameWAL(tmpdirpath string) (*WAL, error) {
 	// but there is a window between the fork and the exec where another
 	// process holds the lock.
 	if err := os.Rename(tmpdirpath, w.dir); err != nil {
-		var linkErr *os.LinkError
-		if errors.As(err, &linkErr) {
+		if _, ok := errors.AsType[*os.LinkError](err); ok {
 			return w.renameWALUnlock(tmpdirpath)
 		}
+
 		return nil, err
 	}
 	w.fp = newFilePipeline(w.lg, w.dir, SegmentSizeBytes)
 	df, err := fileutil.OpenDir(w.dir)
 	w.dirFile = df
+
 	return w, err
 }
 
@@ -318,7 +331,7 @@ func (w *WAL) renameWALUnlock(tmpdirpath string) (*WAL, error) {
 		zap.String("from", tmpdirpath),
 		zap.String("to", w.dir),
 	)
-	w.Close()
+	_ = w.Close() // Release the flock before retrying the rename.
 
 	if err := os.Rename(tmpdirpath, w.dir); err != nil {
 		return nil, err
@@ -330,9 +343,11 @@ func (w *WAL) renameWALUnlock(tmpdirpath string) (*WAL, error) {
 		return nil, oerr
 	}
 	if _, _, _, err := newWAL.ReadAll(); err != nil {
-		newWAL.Close()
+		_ = newWAL.Close() // Keep the original replay failure.
+
 		return nil, err
 	}
+
 	return newWAL, nil
 }
 
@@ -350,6 +365,7 @@ func Open(lg *zap.Logger, dirpath string, snap *walpb.Snapshot) (*WAL, error) {
 	if w.dirFile, err = fileutil.OpenDir(w.dir); err != nil {
 		return nil, fmt.Errorf("fileutil.OpenDir failed: %w", err)
 	}
+
 	return w, nil
 }
 
@@ -389,7 +405,8 @@ func openAtIndex(lg *zap.Logger, dirpath string, startSnap *walpb.Snapshot, writ
 		// WAL can append without dropping the file lock
 		w.readClose = nil
 		if _, _, err := parseWALName(filepath.Base(w.tail().Name())); err != nil {
-			closer()
+			_ = closer() // Cleanup after the name check failed.
+
 			return nil, fmt.Errorf("[openAtIndex] parseWALName failed: %w", err)
 		}
 		w.fp = newFilePipeline(lg, w.dir, SegmentSizeBytes)
@@ -426,16 +443,18 @@ func openWALFiles(lg *zap.Logger, dirpath string, names []string, nameIndex int,
 		if write {
 			l, err := fileutil.TryLockFile(p, os.O_RDWR, fileutil.PrivateFileMode)
 			if err != nil {
-				closeAll(lg, rcs...)
+				_ = closeAll(lg, rcs...) // Cleanup after the lock failed.
+
 				return nil, nil, nil, fmt.Errorf("[openWALFiles] fileutil.TryLockFile failed: %w", err)
 			}
 			ls = append(ls, l)
 			rcs = append(rcs, l)
 			f = l.File
 		} else {
-			rf, err := os.OpenFile(p, os.O_RDONLY, fileutil.PrivateFileMode)
+			rf, err := os.OpenFile(p, os.O_RDONLY, fileutil.PrivateFileMode) // #nosec G304 -- Names were enumerated and validated in the local WAL directory.
 			if err != nil {
-				closeAll(lg, rcs...)
+				_ = closeAll(lg, rcs...) // Cleanup after the open failed.
+
 				return nil, nil, nil, fmt.Errorf("[openWALFiles] os.OpenFile failed (%q): %w", p, err)
 			}
 			ls = append(ls, nil)
@@ -484,7 +503,7 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 	for err = decoder.Decode(rec); err == nil; err = decoder.Decode(rec) {
 		switch rec.GetType() {
 		case EntryType:
-			e := MustUnmarshalEntry(rec.Data)
+			e := MustUnmarshalEntry(rec.GetData())
 			// 0 <= e.GetIndex()-w.start.GetIndex() - 1 < len(ents)
 			if e.GetIndex() > w.start.GetIndex() {
 				// prevent "panic: runtime error: slice bounds out of range [:13038096702221461992] with capacity 0"
@@ -502,14 +521,15 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 			w.enti = e.GetIndex()
 
 		case StateType:
-			state = MustUnmarshalState(rec.Data)
+			state = MustUnmarshalState(rec.GetData())
 
 		case MetadataType:
-			if metadata != nil && !bytes.Equal(metadata, rec.Data) {
+			if metadata != nil && !bytes.Equal(metadata, rec.GetData()) {
 				state.Reset()
+
 				return nil, state, nil, ErrMetadataConflict
 			}
-			metadata = rec.Data
+			metadata = rec.GetData()
 
 		case CrcType:
 			crc := decoder.LastCRC()
@@ -517,16 +537,18 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 			// do no need to match 0 crc, since the decoder is a new one at this case.
 			if crc != 0 && rec.Validate(crc) != nil {
 				state.Reset()
+
 				return nil, state, nil, ErrCRCMismatch
 			}
 			decoder.UpdateCRC(rec.GetCrc())
 
 		case SnapshotType:
 			var snap walpb.Snapshot
-			pbutil.MustUnmarshalMessage(&snap, rec.Data)
+			pbutil.MustUnmarshalMessage(&snap, rec.GetData())
 			if snap.GetIndex() == w.start.GetIndex() {
 				if snap.GetTerm() != w.start.GetTerm() {
 					state.Reset()
+
 					return nil, state, nil, ErrSnapshotMismatch
 				}
 				match = true
@@ -534,7 +556,8 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 
 		default:
 			state.Reset()
-			return nil, state, nil, fmt.Errorf("unexpected block type %d", rec.Type)
+
+			return nil, state, nil, fmt.Errorf("unexpected block type %d", rec.GetType())
 		}
 	}
 
@@ -545,12 +568,14 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 		// `io.ErrUnexpectedEOF` might be returned.
 		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			state.Reset()
+
 			return nil, state, nil, err
 		}
 	default:
 		// We must read all the entries if WAL is opened in write mode.
 		if !errors.Is(err, io.EOF) {
 			state.Reset()
+
 			return nil, state, nil, err
 		}
 		// decodeRecord() will return io.EOF if it detects a zero record,
@@ -574,7 +599,7 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 
 	// close decoder, disable reading
 	if w.readClose != nil {
-		w.readClose()
+		_ = w.readClose() // Replay has already consumed and validated the read stream.
 		w.readClose = nil
 	}
 	w.start = &walpb.Snapshot{}
@@ -614,7 +639,7 @@ func ValidSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, err
 	}
 	defer func() {
 		if closer != nil {
-			closer()
+			_ = closer() // Snapshot verification is complete; closing is best-effort.
 		}
 	}()
 
@@ -625,10 +650,10 @@ func ValidSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, err
 		switch rec.GetType() {
 		case SnapshotType:
 			loadedSnap := &walpb.Snapshot{}
-			pbutil.MustUnmarshalMessage(loadedSnap, rec.Data)
+			pbutil.MustUnmarshalMessage(loadedSnap, rec.GetData())
 			snaps = append(snaps, loadedSnap)
 		case StateType:
-			state = MustUnmarshalState(rec.Data)
+			state = MustUnmarshalState(rec.GetData())
 		case CrcType:
 			crc := decoder.LastCRC()
 			// current crc of decoder must match the crc of the record.
@@ -654,6 +679,7 @@ func ValidSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, err
 		}
 	}
 	snaps = snaps[:n:n]
+
 	return snaps, nil
 }
 
@@ -688,7 +714,7 @@ func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardSt
 	}
 	defer func() {
 		if closer != nil {
-			closer()
+			_ = closer() // Verification is complete; closing is best-effort.
 		}
 	}()
 
@@ -698,10 +724,10 @@ func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardSt
 	for err = decoder.Decode(rec); err == nil; err = decoder.Decode(rec) {
 		switch rec.GetType() {
 		case MetadataType:
-			if metadata != nil && !bytes.Equal(metadata, rec.Data) {
+			if metadata != nil && !bytes.Equal(metadata, rec.GetData()) {
 				return nil, ErrMetadataConflict
 			}
-			metadata = rec.Data
+			metadata = rec.GetData()
 		case CrcType:
 			crc := decoder.LastCRC()
 			// Current crc of decoder must match the crc of the record.
@@ -712,7 +738,7 @@ func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardSt
 			decoder.UpdateCRC(rec.GetCrc())
 		case SnapshotType:
 			var loadedSnap walpb.Snapshot
-			pbutil.MustUnmarshalMessage(&loadedSnap, rec.Data)
+			pbutil.MustUnmarshalMessage(&loadedSnap, rec.GetData())
 			if loadedSnap.GetIndex() == snap.GetIndex() {
 				if loadedSnap.GetTerm() != snap.GetTerm() {
 					return nil, ErrSnapshotMismatch
@@ -723,9 +749,9 @@ func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardSt
 		// are not necessary for validating the WAL contents
 		case EntryType:
 		case StateType:
-			pbutil.MustUnmarshalMessage(state, rec.Data)
+			pbutil.MustUnmarshalMessage(state, rec.GetData())
 		default:
-			return nil, fmt.Errorf("unexpected block type %d", rec.Type)
+			return nil, fmt.Errorf("unexpected block type %d", rec.GetType())
 		}
 	}
 
@@ -808,7 +834,7 @@ func (w *WAL) cut() error {
 	walFsyncSec.Observe(time.Since(start).Seconds())
 
 	// reopen newTail with its new path so calls to Name() match the wal filename format
-	newTail.Close()
+	_ = newTail.Close() // Release the descriptor before reopening the renamed tail.
 
 	if newTail, err = fileutil.LockFile(fpath, os.O_WRONLY, fileutil.PrivateFileMode); err != nil {
 		return err
@@ -826,6 +852,7 @@ func (w *WAL) cut() error {
 	}
 
 	w.lg.Info("created a new WAL segment", zap.String("path", fpath))
+
 	return nil
 }
 
@@ -882,6 +909,7 @@ func (w *WAL) ReleaseLockTo(index uint64) error {
 		if lockIndex >= index {
 			smaller = i - 1
 			found = true
+
 			break
 		}
 	}
@@ -896,11 +924,11 @@ func (w *WAL) ReleaseLockTo(index uint64) error {
 		return nil
 	}
 
-	for i := 0; i < smaller; i++ {
+	for i := range smaller {
 		if w.locks[i] == nil {
 			continue
 		}
-		w.locks[i].Close()
+		_ = w.locks[i].Close() // Release obsolete segment locks on a best-effort basis.
 	}
 	w.locks = w.locks[smaller:]
 
@@ -913,7 +941,7 @@ func (w *WAL) Close() error {
 	defer w.mu.Unlock()
 
 	if w.fp != nil {
-		w.fp.Close()
+		_ = w.fp.Close() // The preallocation pipeline owns no published data.
 		w.fp = nil
 	}
 
@@ -942,6 +970,7 @@ func (w *WAL) saveEntry(e *raftpb.Entry) error {
 		return err
 	}
 	w.enti = e.GetIndex()
+
 	return nil
 }
 
@@ -952,6 +981,7 @@ func (w *WAL) saveState(s *raftpb.HardState) error {
 	w.state = s
 	b := pbutil.MustMarshalMessage(s)
 	rec := &walpb.Record{Type: new(StateType), Data: b}
+
 	return w.encoder.encode(rec)
 }
 
@@ -993,6 +1023,7 @@ func (w *WAL) Save(st *raftpb.HardState, ents []*raftpb.Entry) error {
 			// gofail: var walAfterSync struct{}
 			return err
 		}
+
 		return nil
 	}
 
@@ -1020,6 +1051,7 @@ func (w *WAL) SaveSnapshot(e *walpb.Snapshot) error {
 	if w.enti < e.GetIndex() {
 		w.enti = e.GetIndex()
 	}
+
 	return w.sync()
 }
 
@@ -1031,6 +1063,7 @@ func (w *WAL) tail() *fileutil.LockedFile {
 	if len(w.locks) > 0 {
 		return w.locks[len(w.locks)-1]
 	}
+
 	return nil
 }
 
@@ -1043,6 +1076,7 @@ func (w *WAL) seq() uint64 {
 	if err != nil {
 		w.lg.Fatal("failed to parse WAL name", zap.String("name", t.Name()), zap.Error(err))
 	}
+
 	return seq
 }
 
@@ -1057,5 +1091,6 @@ func closeAll(lg *zap.Logger, rcs ...io.ReadCloser) error {
 	if len(stringArr) == 0 {
 		return nil
 	}
+
 	return errors.New(strings.Join(stringArr, ", "))
 }

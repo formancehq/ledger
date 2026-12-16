@@ -12,16 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3/raftpb"
 	"go.uber.org/zap/zaptest"
 	"google.golang.org/protobuf/proto"
-
-	"go.etcd.io/raft/v3/raftpb"
 )
 
 func BenchmarkWrite100EntryWithoutBatch(b *testing.B) { benchmarkWriteEntry(b, 100, 0) }
@@ -42,7 +42,7 @@ func benchmarkWriteEntry(b *testing.B, size int, batch int) {
 	w, err := Create(zaptest.NewLogger(b), p, []byte("somedata"))
 	require.NoErrorf(b, err, "err = %v, want nil", err)
 	data := make([]byte, size)
-	for i := 0; i < size; i++ {
+	for i := range size {
 		data[i] = byte(i)
 	}
 	e := &raftpb.Entry{Data: data}
@@ -50,14 +50,14 @@ func benchmarkWriteEntry(b *testing.B, size int, batch int) {
 	b.ResetTimer()
 	n := 0
 	b.SetBytes(int64(proto.Size(e)))
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		err := w.saveEntry(e)
 		if err != nil {
 			b.Fatal(err)
 		}
 		n++
 		if n > batch {
-			w.sync()
+			require.NoError(b, w.sync())
 			n = 0
 		}
 	}

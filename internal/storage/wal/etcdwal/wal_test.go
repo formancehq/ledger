@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
@@ -31,13 +32,12 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap/zaptest"
-	"google.golang.org/protobuf/testing/protocmp"
-
 	"go.etcd.io/etcd/client/pkg/v3/fileutil"
 	"go.etcd.io/etcd/pkg/v3/pbutil"
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/raftpb"
+	"go.uber.org/zap/zaptest"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 var confState = raftpb.ConfState{
@@ -53,7 +53,7 @@ func TestNew(t *testing.T) {
 	if g := filepath.Base(w.tail().Name()); g != walName(0, 0) {
 		t.Errorf("name = %+v, want %+v", g, walName(0, 0))
 	}
-	defer w.Close()
+	defer func() { require.NoError(t, w.Close()) }()
 
 	// file is preallocated to segment size; only read data written by wal
 	off, err := w.tail().Seek(0, io.SeekCurrent)
@@ -65,13 +65,13 @@ func TestNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { require.NoError(t, f.Close()) }()
 	if _, err = io.ReadFull(f, gd); err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
 
 	if os.Getenv("ETCD_UPDATE_FIXTURE_DATA") == "true" {
-		os.WriteFile("testdata/TestNew.wal", gd, os.FileMode(0644))
+		require.NoError(t, os.WriteFile("testdata/TestNew.wal", gd, os.FileMode(0644))) // #nosec G703 -- Optional update of the fixed upstream test fixture.
 	}
 	fixtureData, err := os.ReadFile("testdata/TestNew.wal")
 	if err != nil {
@@ -94,7 +94,7 @@ func TestNew(t *testing.T) {
 	}
 	err = e.encode(r)
 	require.NoErrorf(t, err, "err = %v, want nil", err)
-	e.flush()
+	require.NoError(t, e.flush())
 	if !bytes.Equal(gd, wb.Bytes()) {
 		t.Errorf("data = %v, want %v", gd, wb.Bytes())
 	}
@@ -171,7 +171,7 @@ func TestCreateNewWALFile(t *testing.T) {
 
 func TestCreateFailFromPollutedDir(t *testing.T) {
 	p := t.TempDir()
-	os.WriteFile(filepath.Join(p, "test.wal"), []byte("data"), os.ModeTemporary)
+	require.NoError(t, os.WriteFile(filepath.Join(p, "test.wal"), []byte("data"), os.ModeTemporary))
 
 	_, err := Create(zaptest.NewLogger(t), p, []byte("data"))
 	require.ErrorIsf(t, err, os.ErrExist, "expected %v, got %v", os.ErrExist, err)
@@ -179,10 +179,7 @@ func TestCreateFailFromPollutedDir(t *testing.T) {
 
 func TestWalCleanup(t *testing.T) {
 	testRoot := t.TempDir()
-	p, err := os.MkdirTemp(testRoot, "waltest")
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := filepath.Join(testRoot, "waltest")
 
 	logger := zaptest.NewLogger(t)
 	w, err := Create(logger, p, []byte(""))
@@ -191,7 +188,7 @@ func TestWalCleanup(t *testing.T) {
 	fnames, err := fileutil.ReadDir(testRoot)
 	require.NoErrorf(t, err, "err = %v, want nil", err)
 	require.Lenf(t, fnames, 1, "expected 1 file under %v, got %v", testRoot, len(fnames))
-	pattern := fmt.Sprintf(`%s.broken\.[\d]{8}\.[\d]{6}\.[\d]{1,6}?`, filepath.Base(p))
+	pattern := filepath.Base(p) + ".broken\\.[\\d]{8}\\.[\\d]{6}\\.[\\d]{1,6}?"
 	match, _ := regexp.MatchString(pattern, fnames[0])
 	if !match {
 		t.Errorf("match = false, expected true for %v with pattern %v", fnames[0], pattern)
@@ -214,7 +211,9 @@ func TestCreateFailFromNoSpaceLeft(t *testing.T) {
 func TestNewForInitedDir(t *testing.T) {
 	p := t.TempDir()
 
-	os.Create(filepath.Join(p, walName(0, 0)))
+	f, err := os.Create(filepath.Join(p, walName(0, 0)))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
 	if _, err := Create(zaptest.NewLogger(t), p, nil); err == nil || !errors.Is(err, os.ErrExist) {
 		t.Errorf("err = %v, want %v", err, os.ErrExist)
 	}
@@ -227,7 +226,7 @@ func TestOpenAtIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
+	require.NoError(t, f.Close())
 
 	w, err := Open(zaptest.NewLogger(t), dir, &walpb.Snapshot{})
 	require.NoErrorf(t, err, "err = %v, want nil", err)
@@ -237,14 +236,14 @@ func TestOpenAtIndex(t *testing.T) {
 	if w.seq() != 0 {
 		t.Errorf("seq = %d, want %d", w.seq(), 0)
 	}
-	w.Close()
+	require.NoError(t, w.Close())
 
 	wname := walName(2, 10)
 	f, err = os.Create(filepath.Join(dir, wname))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
+	require.NoError(t, f.Close())
 
 	w, err = Open(zaptest.NewLogger(t), dir, &walpb.Snapshot{Index: new(uint64(5))})
 	require.NoErrorf(t, err, "err = %v, want nil", err)
@@ -254,7 +253,7 @@ func TestOpenAtIndex(t *testing.T) {
 	if w.seq() != 2 {
 		t.Errorf("seq = %d, want %d", w.seq(), 2)
 	}
-	w.Close()
+	require.NoError(t, w.Close())
 
 	emptydir := t.TempDir()
 	if _, err = Open(zaptest.NewLogger(t), emptydir, &walpb.Snapshot{}); !errors.Is(err, ErrFileNotFound) {
@@ -274,10 +273,10 @@ func TestVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
+	defer func() { require.NoError(t, w.Close()) }()
 
 	// make 5 separate files
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		es := []*raftpb.Entry{{Index: new(uint64(i)), Data: []byte(fmt.Sprintf("waldata%d", i+1))}}
 		if err = w.Save(&raftpb.HardState{}, es); err != nil {
 			t.Fatal(err)
@@ -317,7 +316,7 @@ func TestVerify(t *testing.T) {
 }
 
 // TestCut tests cut
-// TODO: split it into smaller tests for better readability
+// TODO: split it into smaller tests for better readability.
 func TestCut(t *testing.T) {
 	p := t.TempDir()
 
@@ -325,7 +324,7 @@ func TestCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
+	defer func() { require.NoError(t, w.Close()) }()
 
 	state := &raftpb.HardState{Term: new(uint64(1))}
 	if err = w.Save(state, nil); err != nil {
@@ -362,7 +361,7 @@ func TestCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { require.NoError(t, f.Close()) }()
 	nw := &WAL{
 		decoder: NewDecoder(fileutil.NewFileReader(f)),
 		start:   &snap,
@@ -405,11 +404,11 @@ func TestSaveWithCut(t *testing.T) {
 		index++
 	}
 
-	w.Close()
+	require.NoError(t, w.Close())
 
 	neww, err := Open(zaptest.NewLogger(t), p, &walpb.Snapshot{})
 	require.NoErrorf(t, err, "err = %v, want nil", err)
-	defer neww.Close()
+	defer func() { require.NoError(t, neww.Close()) }()
 	wname := walName(1, index)
 	if g := filepath.Base(neww.tail().Name()); g != wname {
 		t.Errorf("name = %s, want %s", g, wname)
@@ -427,8 +426,8 @@ func TestSaveWithCut(t *testing.T) {
 		t.Errorf("Number of entries = %d, expected = %d", len(entries), int(SegmentSizeBytes/int64(EntrySize)))
 	}
 	for _, oneent := range entries {
-		if !bytes.Equal(oneent.Data, bigData) {
-			t.Errorf("the saved data does not match at Index %d : found: %s , want :%s", oneent.Index, oneent.Data, bigData)
+		if !bytes.Equal(oneent.GetData(), bigData) {
+			t.Errorf("the saved data does not match at Index %d : found: %s , want :%s", oneent.GetIndex(), oneent.GetData(), bigData)
 		}
 	}
 }
@@ -487,7 +486,7 @@ func TestRecover(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			w.Close()
+			require.NoError(t, w.Close())
 
 			if w, err = Open(zaptest.NewLogger(t), p, &walpb.Snapshot{}); err != nil {
 				t.Fatal(err)
@@ -508,7 +507,7 @@ func TestRecover(t *testing.T) {
 			if diff := cmp.Diff(s, state, protocmp.Transform()); diff != "" {
 				t.Errorf("unexpected state (-want +got):\n%s", diff)
 			}
-			w.Close()
+			require.NoError(t, w.Close())
 		})
 	}
 }
@@ -587,7 +586,7 @@ func TestRecoverAfterCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		if err = md.SaveSnapshot(&walpb.Snapshot{Index: new(uint64(i)), Term: new(uint64(1)), ConfState: &confState}); err != nil {
 			t.Fatal(err)
 		}
@@ -599,13 +598,13 @@ func TestRecoverAfterCut(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	md.Close()
+	require.NoError(t, md.Close())
 
 	if err := os.Remove(filepath.Join(p, walName(4, 4))); err != nil {
 		t.Fatal(err)
 	}
 
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		w, err := Open(zaptest.NewLogger(t), p, &walpb.Snapshot{Index: new(uint64(i)), Term: new(uint64(1))})
 		if err != nil {
 			if i <= 4 {
@@ -615,11 +614,13 @@ func TestRecoverAfterCut(t *testing.T) {
 			} else {
 				t.Errorf("#%d: err = %v, want nil", i, err)
 			}
+
 			continue
 		}
 		metadata, _, entries, err := w.ReadAll()
 		if err != nil {
 			t.Errorf("#%d: err = %v, want nil", i, err)
+
 			continue
 		}
 		if !bytes.Equal(metadata, []byte("metadata")) {
@@ -630,7 +631,7 @@ func TestRecoverAfterCut(t *testing.T) {
 				t.Errorf("#%d: ents[%d].Index = %+v, want %+v", i, j, e.GetIndex(), j+i+1)
 			}
 		}
-		w.Close()
+		require.NoError(t, w.Close())
 	}
 }
 
@@ -647,7 +648,7 @@ func TestOpenAtUncommittedIndex(t *testing.T) {
 	if err = w.Save(&raftpb.HardState{}, []*raftpb.Entry{{Index: new(uint64(0))}}); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
+	require.NoError(t, w.Close())
 
 	w, err = Open(zaptest.NewLogger(t), p, &walpb.Snapshot{})
 	if err != nil {
@@ -657,7 +658,7 @@ func TestOpenAtUncommittedIndex(t *testing.T) {
 	if _, _, _, err = w.ReadAll(); err != nil {
 		t.Errorf("err = %v, want nil", err)
 	}
-	w.Close()
+	require.NoError(t, w.Close())
 }
 
 // TestOpenForRead tests that OpenForRead can load all files.
@@ -671,9 +672,9 @@ func TestOpenForRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
+	defer func() { require.NoError(t, w.Close()) }()
 	// make 10 separate files
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		es := []*raftpb.Entry{{Index: new(uint64(i))}}
 		if err = w.Save(&raftpb.HardState{}, es); err != nil {
 			t.Fatal(err)
@@ -684,14 +685,14 @@ func TestOpenForRead(t *testing.T) {
 	}
 	// release the lock to 5
 	unlockIndex := uint64(5)
-	w.ReleaseLockTo(unlockIndex)
+	require.NoError(t, w.ReleaseLockTo(unlockIndex))
 
 	// All are available for read
 	w2, err := OpenForRead(zaptest.NewLogger(t), p, &walpb.Snapshot{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w2.Close()
+	defer func() { require.ErrorIs(t, w2.Close(), os.ErrInvalid) }()
 	_, _, ents, err := w2.ReadAll()
 	require.NoErrorf(t, err, "err = %v, want nil", err)
 	if g := ents[len(ents)-1].GetIndex(); g != 9 {
@@ -708,7 +709,7 @@ func TestOpenWithMaxIndex(t *testing.T) {
 	}
 	defer func() {
 		if w1 != nil {
-			w1.Close()
+			require.NoError(t, w1.Close())
 		}
 	}()
 
@@ -716,14 +717,14 @@ func TestOpenWithMaxIndex(t *testing.T) {
 	if err = w1.Save(&raftpb.HardState{}, es); err != nil {
 		t.Fatal(err)
 	}
-	w1.Close()
+	require.NoError(t, w1.Close())
 	w1 = nil
 
 	w2, err := Open(zaptest.NewLogger(t), p, &walpb.Snapshot{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w2.Close()
+	defer func() { require.NoError(t, w2.Close()) }()
 
 	_, _, _, err = w2.ReadAll()
 	require.ErrorIsf(t, err, ErrSliceOutOfRange, "err = %v, want ErrSliceOutOfRange", err)
@@ -763,7 +764,7 @@ func TestReleaseLockTo(t *testing.T) {
 	}
 
 	// make 10 separate files
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		es := []*raftpb.Entry{{Index: new(uint64(i))}}
 		if err = w.Save(&raftpb.HardState{}, es); err != nil {
 			t.Fatal(err)
@@ -774,7 +775,7 @@ func TestReleaseLockTo(t *testing.T) {
 	}
 	// release the lock to 5
 	unlockIndex := uint64(5)
-	w.ReleaseLockTo(unlockIndex)
+	require.NoError(t, w.ReleaseLockTo(unlockIndex))
 
 	// expected remaining are 4,5,6,7,8,9,10
 	if len(w.locks) != 7 {
@@ -794,7 +795,7 @@ func TestReleaseLockTo(t *testing.T) {
 
 	// release the lock to 15
 	unlockIndex = uint64(15)
-	w.ReleaseLockTo(unlockIndex)
+	require.NoError(t, w.ReleaseLockTo(unlockIndex))
 
 	// expected remaining is 10
 	if len(w.locks) != 1 {
@@ -834,7 +835,7 @@ func TestTailWriteNoSlackSpace(t *testing.T) {
 	if terr := w.tail().Truncate(off); terr != nil {
 		t.Fatal(terr)
 	}
-	w.Close()
+	require.NoError(t, w.Close())
 
 	// open, write more
 	w, err = Open(zaptest.NewLogger(t), p, &walpb.Snapshot{})
@@ -853,7 +854,7 @@ func TestTailWriteNoSlackSpace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	w.Close()
+	require.NoError(t, w.Close())
 
 	// confirm all writes
 	w, err = Open(zaptest.NewLogger(t), p, &walpb.Snapshot{})
@@ -867,10 +868,10 @@ func TestTailWriteNoSlackSpace(t *testing.T) {
 	if len(ents) != 10 {
 		t.Fatalf("got entries %+v, expected 10 entries", ents)
 	}
-	w.Close()
+	require.NoError(t, w.Close())
 }
 
-// TestRestartCreateWal ensures that an interrupted WAL initialization is clobbered on restart
+// TestRestartCreateWal ensures that an interrupted WAL initialization is clobbered on restart.
 func TestRestartCreateWal(t *testing.T) {
 	p := t.TempDir()
 	var err error
@@ -888,7 +889,7 @@ func TestRestartCreateWal(t *testing.T) {
 	if werr != nil {
 		t.Fatal(werr)
 	}
-	w.Close()
+	require.NoError(t, w.Close())
 	if Exist(tmpdir) {
 		t.Fatalf("got %q exists, expected it to not exist", tmpdir)
 	}
@@ -896,7 +897,7 @@ func TestRestartCreateWal(t *testing.T) {
 	if w, err = OpenForRead(zaptest.NewLogger(t), p, &walpb.Snapshot{}); err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
+	defer func() { require.ErrorIs(t, w.Close(), os.ErrInvalid) }()
 
 	if meta, _, _, rerr := w.ReadAll(); rerr != nil || string(meta) != "abc" {
 		t.Fatalf("got error %v and meta %q, expected nil and %q", rerr, meta, "abc")
@@ -933,14 +934,18 @@ func TestOpenOnTornWrite(t *testing.T) {
 	}
 
 	fn := filepath.Join(p, filepath.Base(w.tail().Name()))
-	w.Close()
+	require.NoError(t, w.Close())
 
 	// clobber some entry with 0's to simulate a torn write
 	f, ferr := os.OpenFile(fn, os.O_WRONLY, fileutil.PrivateFileMode)
 	if ferr != nil {
 		t.Fatal(ferr)
 	}
-	defer f.Close()
+	t.Cleanup(func() {
+		if err := f.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Error(err)
+		}
+	})
 	_, err = f.Seek(offsets[clobberIdx], io.SeekStart)
 	if err != nil {
 		t.Fatal(err)
@@ -950,7 +955,7 @@ func TestOpenOnTornWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
+	require.NoError(t, f.Close())
 
 	w, err = Open(zaptest.NewLogger(t), p, &walpb.Snapshot{})
 	if err != nil {
@@ -963,14 +968,14 @@ func TestOpenOnTornWrite(t *testing.T) {
 	}
 
 	// write a few entries past the clobbered entry
-	for i := 0; i < overwriteEntries; i++ {
+	for i := range overwriteEntries {
 		// Index is different from old, truncated entries
 		es := []*raftpb.Entry{{Index: new(uint64(i + clobberIdx)), Data: []byte("new")}}
 		if err = w.Save(&raftpb.HardState{}, es); err != nil {
 			t.Fatal(err)
 		}
 	}
-	w.Close()
+	require.NoError(t, w.Close())
 
 	// read back the entries, confirm number of entries matches expectation
 	w, err = OpenForRead(zaptest.NewLogger(t), p, &walpb.Snapshot{})
@@ -997,7 +1002,7 @@ func TestRenameFail(t *testing.T) {
 	SegmentSizeBytes = math.MaxInt64
 
 	tp := t.TempDir()
-	os.RemoveAll(tp)
+	require.NoError(t, os.RemoveAll(tp))
 
 	w := &WAL{
 		lg:  zaptest.NewLogger(t),
@@ -1009,7 +1014,7 @@ func TestRenameFail(t *testing.T) {
 	}
 }
 
-// TestReadAllFail ensure ReadAll error if used without opening the WAL
+// TestReadAllFail ensure ReadAll error if used without opening the WAL.
 func TestReadAllFail(t *testing.T) {
 	dir := t.TempDir()
 
@@ -1018,7 +1023,7 @@ func TestReadAllFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
+	require.NoError(t, f.Close())
 	// try to read without opening the WAL
 	_, _, _, err = f.ReadAll()
 	if err == nil || !errors.Is(err, ErrDecoderNotFound) {
@@ -1027,7 +1032,7 @@ func TestReadAllFail(t *testing.T) {
 }
 
 // TestValidSnapshotEntries ensures ValidSnapshotEntries returns all valid wal snapshot entries, accounting
-// for hardstate
+// for hardstate.
 func TestValidSnapshotEntries(t *testing.T) {
 	p := t.TempDir()
 	snap0 := walpb.Snapshot{Index: new(uint64(0)), Term: new(uint64(0))}
@@ -1042,7 +1047,7 @@ func TestValidSnapshotEntries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer w.Close()
+		defer func() { require.NoError(t, w.Close()) }()
 
 		// snap0 is implicitly created at index 0, term 0
 		if err = w.SaveSnapshot(&snap1); err != nil {
@@ -1094,7 +1099,7 @@ func TestValidSnapshotEntriesAfterPurgeWal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer w.Close()
+		defer func() { require.NoError(t, w.Close()) }()
 
 		// snap0 is implicitly created at index 0, term 0
 		if err = w.SaveSnapshot(&snap1); err != nil {
@@ -1109,7 +1114,7 @@ func TestValidSnapshotEntriesAfterPurgeWal(t *testing.T) {
 		if err = w.SaveSnapshot(&snap3); err != nil {
 			t.Fatal(err)
 		}
-		for i := 0; i < 128; i++ {
+		for range 128 {
 			if err = w.Save(&state2, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -1119,7 +1124,7 @@ func TestValidSnapshotEntriesAfterPurgeWal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.Remove(p + "/" + files[0])
+	require.NoError(t, os.Remove(p+"/"+files[0]))
 	_, err = ValidSnapshotEntries(zaptest.NewLogger(t), p)
 	if err != nil {
 		t.Fatal(err)
@@ -1171,14 +1176,15 @@ func TestLastRecordLengthExceedFileEnd(t *testing.T) {
 	for {
 		if err = decoder.Decode(rec); err != nil {
 			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+
 			break
 		}
 		if rec.GetType() == EntryType {
-			e := MustUnmarshalEntry(rec.Data)
+			e := MustUnmarshalEntry(rec.GetData())
 			t.Logf("Validating normal entry: %v", e)
 			recData := fmt.Sprintf("waldata%d", e.GetIndex())
 			require.Equal(t, raftpb.EntryNormal, e.GetType())
-			require.Equal(t, recData, string(e.Data))
+			require.Equal(t, recData, string(e.GetData()))
 		}
 		rec = &walpb.Record{}
 	}
@@ -1194,7 +1200,7 @@ func TestLastRecordLengthExceedFileEnd(t *testing.T) {
 		Term:  new(uint64(0)),
 	})
 	require.NoError(t, err)
-	defer w.Close()
+	defer func() { require.NoError(t, w.Close()) }()
 
 	_, _, _, err = w.ReadAll()
 	// Note: The wal file will be repaired automatically in production

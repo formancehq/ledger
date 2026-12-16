@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
@@ -21,10 +22,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"go.uber.org/zap"
-
 	"go.etcd.io/etcd/client/pkg/v3/fileutil"
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
+	"go.uber.org/zap"
 )
 
 // Repair tries to repair ErrUnexpectedEOF in the
@@ -37,7 +37,7 @@ func Repair(lg *zap.Logger, dirpath string) bool {
 	if err != nil {
 		return false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // Repair reports write and sync errors separately.
 
 	lg.Info("repairing", zap.String("path", f.Name()))
 
@@ -58,10 +58,12 @@ func Repair(lg *zap.Logger, dirpath string) bool {
 				}
 				decoder.UpdateCRC(rec.GetCrc())
 			}
+
 			continue
 
 		case errors.Is(err, io.EOF):
 			lg.Info("repaired", zap.String("path", f.Name()), zap.Error(io.EOF))
+
 			return true
 
 		case errors.Is(err, io.ErrUnexpectedEOF):
@@ -69,37 +71,44 @@ func Repair(lg *zap.Logger, dirpath string) bool {
 			bf, bferr := createNewWALFile[*os.File](brokenName, true)
 			if bferr != nil {
 				lg.Warn("failed to create backup file", zap.String("path", brokenName), zap.Error(bferr))
+
 				return false
 			}
-			defer bf.Close()
+			defer func() { _ = bf.Close() }() // The backup copy error is checked before modifying the WAL.
 
 			if _, err = f.Seek(0, io.SeekStart); err != nil {
 				lg.Warn("failed to read file", zap.String("path", f.Name()), zap.Error(err))
+
 				return false
 			}
 
 			if _, err = io.Copy(bf, f); err != nil {
 				lg.Warn("failed to copy", zap.String("from", f.Name()), zap.String("to", brokenName), zap.Error(err))
+
 				return false
 			}
 
 			if err = f.Truncate(lastOffset); err != nil {
 				lg.Warn("failed to truncate", zap.String("path", f.Name()), zap.Error(err))
+
 				return false
 			}
 
 			start := time.Now()
 			if err = fileutil.Fsync(f.File); err != nil {
 				lg.Warn("failed to fsync", zap.String("path", f.Name()), zap.Error(err))
+
 				return false
 			}
 			walFsyncSec.Observe(time.Since(start).Seconds())
 
 			lg.Info("repaired", zap.String("path", f.Name()), zap.Error(io.ErrUnexpectedEOF))
+
 			return true
 
 		default:
 			lg.Warn("failed to repair", zap.String("path", f.Name()), zap.Error(err))
+
 			return false
 		}
 	}
@@ -112,5 +121,6 @@ func openLast(lg *zap.Logger, dirpath string) (*fileutil.LockedFile, error) {
 		return nil, err
 	}
 	last := filepath.Join(dirpath, names[len(names)-1])
+
 	return fileutil.LockFile(last, os.O_RDWR, fileutil.PrivateFileMode)
 }

@@ -80,7 +80,7 @@ in binary units (KiB, MiB, GiB) for quick inspection.
 
 ### Concept
 
-The WAL is the main log used by Raft to guarantee entry durability. It uses the `etcd/server/v3/storage/wal` library which provides:
+The WAL is the main log used by Raft to guarantee entry durability. It uses [Ledger’s copy of etcd’s WAL package](../../../../../internal/storage/wal/etcdwal/README.md), which provides:
 
 - **Durability**: All writes are synchronized on disk
 - **Performance**: Sequential writes optimized

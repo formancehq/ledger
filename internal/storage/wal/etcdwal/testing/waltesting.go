@@ -12,28 +12,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package testing
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
-	"go.uber.org/zap/zaptest"
-
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/pkg/v3/pbutil"
-	"github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/raftpb"
+	"go.uber.org/zap/zaptest"
+
+	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
 func NewTmpWAL(tb testing.TB, reqs []*etcdserverpb.InternalRaftRequest) (*wal.WAL, string) {
 	tb.Helper()
-	dir, err := os.MkdirTemp(tb.TempDir(), "etcd_wal_test")
-	if err != nil {
-		panic(err)
-	}
+	dir := tb.TempDir()
 	tmpPath := filepath.Join(dir, "wal")
 	lg := zaptest.NewLogger(tb)
 	w, err := wal.Create(lg, tmpPath, nil)
@@ -78,6 +75,7 @@ func NewTmpWAL(tb testing.TB, reqs []*etcdserverpb.InternalRaftRequest) (*wal.WA
 	if err != nil {
 		tb.Fatalf("Failed to open WAL: %v", err)
 	}
+
 	return w, tmpPath
 }
 
@@ -88,5 +86,6 @@ func Reopen(tb testing.TB, walPath string) *wal.WAL {
 	if err != nil {
 		tb.Fatalf("Failed to open WAL: %v", err)
 	}
+
 	return w
 }

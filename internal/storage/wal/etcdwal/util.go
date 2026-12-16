@@ -12,16 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
-	"go.uber.org/zap"
-
 	"go.etcd.io/etcd/client/pkg/v3/fileutil"
+	"go.uber.org/zap"
 )
 
 var errBadWALName = errors.New("bad wal name")
@@ -32,6 +33,7 @@ func Exist(dir string) bool {
 	if err != nil {
 		return false
 	}
+
 	return len(names) != 0
 }
 
@@ -39,8 +41,7 @@ func Exist(dir string) bool {
 // equal to or smaller than the given index.
 // The given names MUST be sorted.
 func searchIndex(lg *zap.Logger, names []string, index uint64) (int, bool) {
-	for i := len(names) - 1; i >= 0; i-- {
-		name := names[i]
+	for i, name := range slices.Backward(names) {
 		_, curIndex, err := parseWALName(name)
 		if err != nil {
 			lg.Panic("failed to parse WAL file name", zap.String("path", name), zap.Error(err))
@@ -49,6 +50,7 @@ func searchIndex(lg *zap.Logger, names []string, index uint64) (int, bool) {
 			return i, true
 		}
 	}
+
 	return -1, false
 }
 
@@ -66,6 +68,7 @@ func isValidSeq(lg *zap.Logger, names []string) bool {
 		}
 		lastSeq = curSeq
 	}
+
 	return true
 }
 
@@ -78,6 +81,7 @@ func readWALNames(lg *zap.Logger, dirpath string) ([]string, error) {
 	if len(wnames) == 0 {
 		return nil, ErrFileNotFound
 	}
+
 	return wnames, nil
 }
 
@@ -92,10 +96,12 @@ func checkWALNames(lg *zap.Logger, names []string) []string {
 					zap.String("path", name),
 				)
 			}
+
 			continue
 		}
 		wnames = append(wnames, name)
 	}
+
 	return wnames
 }
 
@@ -104,6 +110,7 @@ func parseWALName(str string) (seq, index uint64, err error) {
 		return 0, 0, errBadWALName
 	}
 	_, err = fmt.Sscanf(str, "%016x-%016x.wal", &seq, &index)
+
 	return seq, index, err
 }
 

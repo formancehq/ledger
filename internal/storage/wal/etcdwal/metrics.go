@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import "github.com/prometheus/client_golang/prometheus"
@@ -37,7 +38,7 @@ var (
 		Buckets: prometheus.ExponentialBuckets(0.001, 2, 14),
 	})
 
-	walWriteBytes = prometheus.NewGauge(prometheus.GaugeOpts{
+	walWriteBytes = prometheus.NewGauge(prometheus.GaugeOpts{ //nolint:promlinter // Preserve the upstream metric name and type.
 		Namespace: "etcd",
 		Subsystem: "disk",
 		Name:      "wal_write_bytes_total",

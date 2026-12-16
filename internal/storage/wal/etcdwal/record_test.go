@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
@@ -23,10 +24,10 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"google.golang.org/protobuf/testing/protocmp"
-
+	"github.com/stretchr/testify/require"
 	"go.etcd.io/etcd/client/pkg/v3/fileutil"
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 var (
@@ -77,8 +78,8 @@ func TestWriteRecord(t *testing.T) {
 	d := []byte("Hello world!")
 	buf := new(bytes.Buffer)
 	e := newEncoder(buf, 0, 0)
-	e.encode(&walpb.Record{Type: new(typ), Data: d})
-	e.flush()
+	require.NoError(t, e.encode(&walpb.Record{Type: new(typ), Data: d}))
+	require.NoError(t, e.flush())
 	f, err := createFileWithData(t, buf)
 	if err != nil {
 		t.Errorf("Unexpected error: %v", err)
@@ -89,10 +90,10 @@ func TestWriteRecord(t *testing.T) {
 		t.Errorf("err = %v, want nil", err)
 	}
 	if b.GetType() != typ {
-		t.Errorf("type = %d, want %d", b.Type, typ)
+		t.Errorf("type = %d, want %d", b.GetType(), typ)
 	}
-	if !bytes.Equal(b.Data, d) {
-		t.Errorf("data = %v, want %v", b.Data, d)
+	if !bytes.Equal(b.GetData(), d) {
+		t.Errorf("data = %v, want %v", b.GetData(), d)
 	}
 }
 
@@ -104,6 +105,8 @@ func createFileWithData(t *testing.T, bf *bytes.Buffer) (*os.File, error) {
 	if _, err := f.Write(bf.Bytes()); err != nil {
 		return nil, err
 	}
-	f.Seek(0, 0)
+	_, err = f.Seek(0, 0)
+	require.NoError(t, err)
+
 	return f, nil
 }

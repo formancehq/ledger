@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
@@ -21,14 +22,13 @@ import (
 	"github.com/coreos/go-semver/semver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
-
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/membershippb"
 	"go.etcd.io/etcd/api/v3/version"
 	"go.etcd.io/etcd/pkg/v3/pbutil"
 	"go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func TestEtcdVersionFromEntry(t *testing.T) {
@@ -108,6 +108,7 @@ func TestEtcdVersionFromEntry(t *testing.T) {
 			var maxVer *semver.Version
 			err := visitEntry(tc.input, func(path protoreflect.FullName, ver *semver.Version) error {
 				maxVer = maxVersion(maxVer, ver)
+
 				return nil
 			})
 			require.NoError(t, err)
@@ -178,6 +179,7 @@ func TestEtcdVersionFromMessage(t *testing.T) {
 			var maxVer *semver.Version
 			err := visitMessage(tc.input.ProtoReflect(), func(path protoreflect.FullName, ver *semver.Version) error {
 				maxVer = maxVersion(maxVer, ver)
+
 				return nil
 			})
 			require.NoError(t, err)

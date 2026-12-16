@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
@@ -20,12 +21,11 @@ import (
 
 	"github.com/coreos/go-semver/semver"
 	"github.com/golang/protobuf/proto" //nolint:staticcheck // TODO: remove for a supported version
-	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/descriptorpb"
-
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/version"
 	"go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 // Version defines the wal version interface.
@@ -41,6 +41,7 @@ func ReadWALVersion(w *WAL) (Version, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	return &walVersion{entries: ents}, nil
 }
 
@@ -48,7 +49,7 @@ type walVersion struct {
 	entries []*raftpb.Entry
 }
 
-// MinimalEtcdVersion returns minimal etcd able to interpret entries from  WAL log,
+// MinimalEtcdVersion returns minimal etcd able to interpret entries from  WAL log,.
 func (w *walVersion) MinimalEtcdVersion() *semver.Version {
 	return MinimalEtcdVersion(w.entries)
 }
@@ -61,12 +62,14 @@ func MinimalEtcdVersion(ents []*raftpb.Entry) *semver.Version {
 	for _, ent := range ents {
 		err := visitEntry(ent, func(path protoreflect.FullName, ver *semver.Version) error {
 			maxVer = maxVersion(maxVer, ver)
+
 			return nil
 		})
 		if err != nil {
 			panic(err)
 		}
 	}
+
 	return maxVer
 }
 
@@ -77,19 +80,20 @@ type Visitor func(path protoreflect.FullName, ver *semver.Version) error
 // Upon encountering invalid annotation, will immediately exit with error.
 func VisitFileDescriptor(file protoreflect.FileDescriptor, visitor Visitor) error {
 	msgs := file.Messages()
-	for i := 0; i < msgs.Len(); i++ {
+	for i := range msgs.Len() {
 		err := visitMessageDescriptor(msgs.Get(i), visitor)
 		if err != nil {
 			return err
 		}
 	}
 	enums := file.Enums()
-	for i := 0; i < enums.Len(); i++ {
+	for i := range enums.Len() {
 		err := visitEnumDescriptor(enums.Get(i), visitor)
 		if err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 
@@ -98,7 +102,8 @@ func visitEntry(ent *raftpb.Entry, visitor Visitor) error {
 	if err != nil {
 		return err
 	}
-	return visitEntryData(ent.GetType(), ent.Data, visitor)
+
+	return visitEntryData(ent.GetType(), ent.GetData(), visitor)
 }
 
 func visitEntryData(entryType raftpb.EntryType, data []byte, visitor Visitor) error {
@@ -110,8 +115,8 @@ func visitEntryData(entryType raftpb.EntryType, data []byte, visitor Visitor) er
 			return err
 		}
 		msg = proto.MessageReflect(&raftReq)
-		if raftReq.DowngradeVersionTest != nil {
-			ver, err := semver.NewVersion(raftReq.DowngradeVersionTest.Ver)
+		if raftReq.GetDowngradeVersionTest() != nil {
+			ver, err := semver.NewVersion(raftReq.GetDowngradeVersionTest().GetVer())
 			if err != nil {
 				return err
 			}
@@ -127,6 +132,7 @@ func visitEntryData(entryType raftpb.EntryType, data []byte, visitor Visitor) er
 			return nil
 		}
 		msg = proto.MessageReflect(&confChange)
+
 		return visitor(msg.Descriptor().FullName(), &version.V3_0)
 	case raftpb.EntryConfChangeV2:
 		var confChange raftpb.ConfChangeV2
@@ -135,10 +141,12 @@ func visitEntryData(entryType raftpb.EntryType, data []byte, visitor Visitor) er
 			return nil
 		}
 		msg = proto.MessageReflect(&confChange)
+
 		return visitor(msg.Descriptor().FullName(), &version.V3_4)
 	default:
 		panic("unhandled")
 	}
+
 	return visitMessage(msg, visitor)
 }
 
@@ -148,7 +156,7 @@ func visitMessageDescriptor(md protoreflect.MessageDescriptor, visitor Visitor) 
 		return err
 	}
 	fields := md.Fields()
-	for i := 0; i < fields.Len(); i++ {
+	for i := range fields.Len() {
 		fd := fields.Get(i)
 		err = visitDescriptor(fd, visitor)
 		if err != nil {
@@ -157,12 +165,13 @@ func visitMessageDescriptor(md protoreflect.MessageDescriptor, visitor Visitor) 
 	}
 
 	enums := md.Enums()
-	for i := 0; i < enums.Len(); i++ {
+	for i := range enums.Len() {
 		err = visitEnumDescriptor(enums.Get(i), visitor)
 		if err != nil {
 			return err
 		}
 	}
+
 	return err
 }
 
@@ -185,8 +194,10 @@ func visitMessage(m protoreflect.Message, visitor Visitor) error {
 		case protoreflect.EnumNumber:
 			err = visitEnumNumber(fd.Enum(), m, visitor)
 		}
+
 		return err == nil
 	})
+
 	return err
 }
 
@@ -196,13 +207,14 @@ func visitEnumDescriptor(enum protoreflect.EnumDescriptor, visitor Visitor) erro
 		return err
 	}
 	fields := enum.Values()
-	for i := 0; i < fields.Len(); i++ {
+	for i := range fields.Len() {
 		fd := fields.Get(i)
 		err = visitDescriptor(fd, visitor)
 		if err != nil {
 			return err
 		}
 	}
+
 	return err
 }
 
@@ -216,6 +228,7 @@ func visitEnumNumber(enum protoreflect.EnumDescriptor, number protoreflect.EnumN
 	if intNumber >= fields.Len() || intNumber < 0 {
 		return fmt.Errorf("could not visit EnumNumber [%d]", intNumber)
 	}
+
 	return visitEnumValue(fields.Get(intNumber), visitor)
 }
 
@@ -228,6 +241,7 @@ func visitEnumValue(enum protoreflect.EnumValueDescriptor, visitor Visitor) erro
 			return err
 		}
 	}
+
 	return nil
 }
 
@@ -240,6 +254,7 @@ func visitDescriptor(md protoreflect.Descriptor, visitor Visitor) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", md.FullName(), err)
 	}
+
 	return visitor(md.FullName(), ver)
 }
 
@@ -247,6 +262,7 @@ func maxVersion(a *semver.Version, b *semver.Version) *semver.Version {
 	if a != nil && (b == nil || b.LessThan(*a)) {
 		return a
 	}
+
 	return b
 }
 
@@ -270,11 +286,12 @@ func etcdVersionFromOptionsString(opts string) (*semver.Version, error) {
 		return nil, err
 	}
 	if strings.Count(verStr, ".") == 1 {
-		verStr = verStr + ".0"
+		verStr += ".0"
 	}
 	ver, err := semver.NewVersion(verStr)
 	if err != nil {
 		return nil, err
 	}
+
 	return ver, nil
 }

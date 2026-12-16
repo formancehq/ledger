@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 package wal
 
 import (
@@ -19,12 +20,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"go.uber.org/zap"
-
 	"go.etcd.io/etcd/client/pkg/v3/fileutil"
+	"go.uber.org/zap"
 )
 
-// filePipeline pipelines allocating disk space
+// filePipeline pipelines allocating disk space.
 type filePipeline struct {
 	lg *zap.Logger
 
@@ -53,6 +53,7 @@ func newFilePipeline(lg *zap.Logger, dir string, fileSize int64) *filePipeline {
 		donec: make(chan struct{}),
 	}
 	go fp.run()
+
 	return fp
 }
 
@@ -64,11 +65,13 @@ func (fp *filePipeline) Open() (f *fileutil.LockedFile, err error) {
 	case f = <-fp.filec:
 	case err = <-fp.errc:
 	}
+
 	return f, err
 }
 
 func (fp *filePipeline) Close() error {
 	close(fp.donec)
+
 	return <-fp.errc
 }
 
@@ -80,10 +83,13 @@ func (fp *filePipeline) alloc() (f *fileutil.LockedFile, err error) {
 	}
 	if err = fileutil.Preallocate(f.File, fp.size, true); err != nil {
 		fp.lg.Error("failed to preallocate space when creating a new WAL", zap.Int64("size", fp.size), zap.Error(err))
-		f.Close()
+
+		_ = f.Close() // Keep the original preallocation failure.
+
 		return nil, err
 	}
 	fp.count++
+
 	return f, nil
 }
 
@@ -93,13 +99,15 @@ func (fp *filePipeline) run() {
 		f, err := fp.alloc()
 		if err != nil {
 			fp.errc <- err
+
 			return
 		}
 		select {
 		case fp.filec <- f:
 		case <-fp.donec:
-			os.Remove(f.Name())
-			f.Close()
+			_ = os.Remove(f.Name()) // The spare segment was never published.
+			_ = f.Close()           // No caller will use this spare descriptor.
+
 			return
 		}
 	}
