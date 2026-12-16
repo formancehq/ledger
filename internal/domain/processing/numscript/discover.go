@@ -162,7 +162,7 @@ func DiscoverNumscriptDependencies(
 	// Effects are best-effort: a runtime failure here (insufficient funds against
 	// admission-time state, overflow, …) is NOT an admission rejection. Balance
 	// enforcement is the FSM's authoritative job — admission's contract is to
-	// preload the right keys and bind the resolution hash, both already done
+	// preload the right keys and bind the input checkpoints, both already done
 	// above. If the script can't execute against the state visible now, it simply
 	// contributes no intra-batch effects; the order is still proposed and the FSM
 	// produces the definitive outcome (and the stale-inputs hash catches any
@@ -176,7 +176,7 @@ func DiscoverNumscriptDependencies(
 		// SafeResolveDependencies path above and the FSM re-resolution
 		// (processor_transaction_numscript.go). Only genuine runtime failures
 		// (insufficient funds against admission-time state, overflow, …) stay
-		// best-effort here: admission's contract is preload + resolution hash,
+		// best-effort here: admission's contract is preload + input checkpoints,
 		// and the FSM produces the authoritative outcome.
 		if IsPanic(execErr) {
 			return nil, execErr

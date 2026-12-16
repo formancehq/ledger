@@ -292,7 +292,12 @@ Keys form a **parent-child hierarchy**. When a new key is registered by signing 
 
 The parent relationship is:
 - **Automatic**: deduced from the signature used to register the key (no explicit parameter needed)
-- **Fixed while registered**: after the `StrictSigningKeyCreate` capability activates, registering an existing ID returns `SIGNING_KEY_ALREADY_EXISTS` and preserves its public key and parent. To reuse an ID or change its key material or parent, revoke it first, then register it again with a valid signer. Historical unmarked registrations replay as upserts, including their original parent changes
+- **Fixed while registered**: from the first RC.7 order, registering an existing
+  ID returns `SIGNING_KEY_ALREADY_EXISTS` and preserves its public key and parent.
+  To reuse an ID or change its key material or parent, revoke it first, then
+  register it again with a valid signer. See the
+  [RC.7 fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7)
+  for the boundary with earlier releases.
 - **Persisted**: stored in Pebble alongside the public key and restored on startup
 
 ### Cascade Revocation
@@ -317,7 +322,7 @@ With `--cascade`, revoking a root key revokes the entire subtree under it. Other
 
 A cascade removes every key that is a descendant of the target **at the moment the revoke is applied**, using each key's current parent — the one its most recent registration assigned.
 
-After `StrictSigningKeyCreate` activates, registration can follow a revocation of the same ID in one signed batch. Registration of an ID that still exists fails. Historical unmarked batches can also upsert an existing ID. The ordered operations determine which keys exist and where they sit when a cascade runs:
+In RC.7, registration can follow a revocation of the same ID in one signed batch. Registration of an ID that still exists fails. The ordered operations determine which keys exist and where they sit when a cascade runs:
 
 | Earlier in the same batch | `revoke --cascade parent` |
 |---|---|
@@ -338,7 +343,7 @@ Note that the new parent is never chosen explicitly — it is always the key tha
 
 #### Cycles
 
-Historical unmarked upserts or a strict revoke-then-register sequence can create a cycle by reparenting a key under one of its descendants. A cascade over such a graph still terminates and revokes each key in the cycle exactly once — but a cycle is an operator mistake, not a supported topology: `signing keys list` shows the parent of every key, and the graph should be a forest.
+Revoking a key and registering it under a surviving descendant can create a cycle. A cascade over such a graph still terminates and revokes each key in the cycle exactly once — but a cycle is an operator mistake, not a supported topology: `signing keys list` shows the parent of every key, and the graph should be a forest.
 
 ### Listing Keys
 

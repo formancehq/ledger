@@ -95,7 +95,7 @@ func NewAuditReplayer(logger logging.Logger, auditKey string) (*AuditReplayer, e
 		nil,
 		auditKey,
 		0,
-		func(_ *raftpb.Entry, _ *dal.WriteSession) error { return nil }, NoopCapabilityPolicyCommitHandler,
+		func(_ *raftpb.Entry, _ *dal.WriteSession) error { return nil },
 	)
 	if err != nil {
 		_ = store.Close()
@@ -171,14 +171,12 @@ func (r *AuditReplayer) LedgerBoundaries() (map[string]*raftcmdpb.LedgerBoundari
 
 // Replay applies one successful audited proposal and returns the exact logs
 // produced by the canonical request processor. Call proposals in audit order.
-func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order, requiredCapabilities ...uint32) ([]*commonpb.Log, error) {
+func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order) ([]*commonpb.Log, error) {
 	buffer := r.machine.writeSet
 	buffer.Reset(at)
 
-	// Admission-only technical fields are outside the order's logical identity,
-	// and older audit rows predate some of them. Reconstruct a missing revert
-	// observation from the audit-derived replay state so the current processor
-	// can execute the historical business order.
+	// Audit stores the order's logical identity without admission-only fields.
+	// Reconstruct each revert observation from the audit-derived replay state.
 	for _, order := range orders {
 		ls := order.GetLedgerScoped()
 		revert := ls.GetApply().GetRevertTransaction()
@@ -205,7 +203,7 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	scope := &auditReplayScope{WriteSet: buffer}
 	var result *processing.OrdersResult
 	var processErr domain.Describable
-	result, processErr = r.machine.processor.ProcessAuditedOrders(orders, auditReplayScopeFactory{scope: scope}, buffer, requiredCapabilities)
+	result, processErr = r.machine.processor.ProcessAuditedOrders(orders, auditReplayScopeFactory{scope: scope}, buffer)
 	if processErr != nil {
 		return nil, fmt.Errorf("processing audited orders: %w", processErr)
 	}

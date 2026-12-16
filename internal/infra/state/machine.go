@@ -23,7 +23,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -118,10 +117,6 @@ type Machine struct {
 	// applied index — it may be less than lastPersistedIndex captured before
 	// the crash, and Raft is expected to redeliver the missing entries.
 	lastPersistedIndex atomic.Uint64
-	// committedClusterPolicy is published only after the matching Pebble batch
-	// commits. Admission may read it without observing PrepareEntries' ahead-of-
-	// commit FSMState or taking fsm.mu.
-	committedClusterPolicy atomic.Pointer[commonpb.ClusterPolicy]
 
 	// writeSet is a reusable WriteSet for applyProposal. Since the FSM is
 	// single-goroutine, we can avoid per-proposal allocations by resetting
@@ -165,14 +160,8 @@ type Machine struct {
 	// cluster membership atomic with FSM state and makes the spool/WAL
 	// replay path naturally idempotent — every replay of the entry
 	// re-asserts the membership row. EN-1413.
-	confChangeHandler             func(entry *raftpb.Entry, session *dal.WriteSession) error
-	capabilityPolicyCommitHandler func(commonpb.ClusterPolicyReader)
+	confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error
 }
-
-// NoopCapabilityPolicyCommitHandler is an explicit dependency for callers
-// that do not maintain an in-memory membership gate (for example replay and
-// isolated FSM tests). Production bootstrap injects the membership publisher.
-func NoopCapabilityPolicyCommitHandler(commonpb.ClusterPolicyReader) {}
 
 // NewMachine constructs the hot-path FSM. It composes pre-built sub-objects
 // (Registry, CacheSnapshotter) so the constructor reads no Pebble and keeps
@@ -184,11 +173,7 @@ func NoopCapabilityPolicyCommitHandler(commonpb.ClusterPolicyReader) {}
 // confChangeHandler is invoked from PrepareEntries for every
 // EntryConfChange* in the in-flight batch (see the field comment on
 // Machine). Must be non-nil.
-func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error, capabilityPolicyCommitHandler func(commonpb.ClusterPolicyReader)) (*Machine, error) {
-	if capabilityPolicyCommitHandler == nil {
-		return nil, errors.New("capability policy commit handler is required")
-	}
-
+func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error) (*Machine, error) {
 	sentinelMode := sentinel.IsEnabled()
 	// raft.* metrics describe the consensus engine and follow the
 	// upstream etcd-raft naming convention; numscript.* metrics are
@@ -263,7 +248,6 @@ func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter
 		bloomRebuildCh:                 make(chan string, 1),
 		auditHashBuf:                   make([]byte, 0, 4096),
 		confChangeHandler:              confChangeHandler,
-		capabilityPolicyCommitHandler:  capabilityPolicyCommitHandler,
 	}
 	fsm.appliedCond = sync.NewCond(&fsm.appliedMu)
 	fsm.cacheSnapshotter = cacheSnapshotter
@@ -342,10 +326,12 @@ func (fsm *Machine) ClusterPolicy() *commonpb.ClusterPolicy {
 	return fsm.State.ClusterPolicy.CloneVT()
 }
 
-// CommittedClusterPolicy returns a read-only snapshot of the last policy
-// committed to the main store. The published protobuf is never mutated.
-func (fsm *Machine) CommittedClusterPolicy() commonpb.ClusterPolicyReader {
-	return fsm.committedClusterPolicy.Load().AsReader()
+func (fsm *Machine) CapabilityState() *commonpb.CapabilityState {
+	if fsm.State.CapabilityState == nil {
+		return nil
+	}
+
+	return fsm.State.CapabilityState.CloneVT()
 }
 
 // RestoreState atomically replaces the FSM-level state. The intended callers
@@ -365,7 +351,6 @@ func (fsm *Machine) CommittedClusterPolicy() commonpb.ClusterPolicyReader {
 // internal/infra/node/applier.go.
 func (fsm *Machine) RestoreState(s *FSMState) {
 	fsm.State = s
-	fsm.committedClusterPolicy.Store(s.ClusterPolicy.CloneVT())
 }
 
 // publishApplied advances lastPersistedIndex and wakes WaitForApplied
@@ -833,9 +818,6 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 		bloomReplacementEpoch: bloomReplacementEpoch,
 		entryCount:            len(decoded),
 	}
-	if fsm.State.ClusterPolicy != nil {
-		pb.capabilityPolicy = fsm.State.ClusterPolicy.CloneVT()
-	}
 
 	// Capture sentinel data before releasing the lock.
 	if fsm.sentinelMode {
@@ -873,14 +855,8 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	fsm.Registry.BackupJobs.ClearCommittedTerminalJobs(pb.lastAppliedIndex)
 
 	pb.batch = nil // committed, prevent double-close
-	if pb.capabilityPolicy != nil {
-		fsm.committedClusterPolicy.Store(pb.capabilityPolicy)
-	}
 	if pb.bloomReplacement {
 		fsm.BloomFilters.ConfirmPersistedReplacement(pb.bloomReplacementEpoch)
-	}
-	if fsm.capabilityPolicyCommitHandler != nil && pb.capabilityPolicy != nil {
-		fsm.capabilityPolicyCommitHandler(pb.capabilityPolicy.AsReader())
 	}
 
 	fsm.batchCommitHistogram.Record(ctx, time.Since(commitStart).Seconds())
@@ -1434,14 +1410,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	case *raftcmdpb.Proposal_SetClusterPolicy:
 		controlErr = fsm.processor.ProcessClusterPolicy(control.SetClusterPolicy, scopeFactory)
 	case *raftcmdpb.Proposal_CapabilityActivation:
-		switch {
-		case control.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) && fsm.State.ClusterPolicy.GetRevision() == 0:
-			controlErr = &domain.ErrClusterPolicyInvalid{Detail: "unified cluster configuration requires a committed policy"}
-		case control.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) && fsm.State.LastClusterConfig == nil:
-			controlErr = &domain.ErrClusterPolicyInvalid{Detail: "unified cluster configuration requires a committed legacy config"}
-		default:
-			controlErr = fsm.processor.ProcessCapabilityTransition(control.CapabilityActivation, scopeFactory)
-		}
+		controlErr = fsm.processor.ProcessCapabilityTransition(control.CapabilityActivation, scopeFactory)
 	default:
 		isControl = false
 	}
@@ -1453,21 +1422,6 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		}
 		if err := buffer.Merge(batch, nil); err != nil {
 			return nil, fmt.Errorf("merging cluster policy: %w", err)
-		}
-		// Activation is ordered after the legacy configuration entry on every
-		// voter. Import that value into the existing policy revision, so the
-		// upgrade itself does not consume an operator revision.
-		// TODO(next RC): Remove this import only with a tested migration for
-		// released states and a direct rolling path from every supported RC.
-		if activation, ok := proposal.GetPayload().(*raftcmdpb.Proposal_CapabilityActivation); ok &&
-			activation.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) &&
-			!fsm.State.ClusterPolicy.GetTechnicalConfigPresent() {
-			imported := fsm.State.ClusterPolicy.CloneVT()
-			imported.SetTechnicalConfig(fsm.State.LastClusterConfig)
-			if err := SaveClusterPolicy(batch, imported); err != nil {
-				return nil, fmt.Errorf("importing cluster config into policy: %w", err)
-			}
-			fsm.State.UpdateClusterPolicy(imported)
 		}
 		if control, ok := proposal.GetPayload().(*raftcmdpb.Proposal_SetClusterPolicy); ok &&
 			control.SetClusterPolicy.GetPolicy().GetTechnicalConfigPresent() &&
@@ -1669,7 +1623,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	// never re-walks `logs` to rebuild them.
 	var ordersResult *processing.OrdersResult
 	if err == nil {
-		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer, proposal.GetRequiredCapabilities())
+		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
 		if ordersResult != nil {
 			logs = ordersResult.Logs
 		}
@@ -1970,7 +1924,10 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	entry.Signature = proposal.GetSignature()
 	entry.RequiredCapabilities = slices.Clone(proposal.GetRequiredCapabilities())
 
-	items := buildAuditItems(serializedOrders, logs)
+	items, err := buildAuditItems(serializedOrders, logs)
+	if err != nil {
+		return fmt.Errorf("building audit items for %s: %w", label, err)
+	}
 
 	// Hash pre-image: [header_payload || per_item_0 || ... ||
 	// per_item_N-1] hashed alongside lastAuditHash. The verifier
@@ -2184,7 +2141,6 @@ type PreparedBatch struct {
 	sentinelLedgerNames        []string
 	sentinelDeletedLedgerNames map[string]struct{}
 	sentinelTracer             *SentinelTracer
-	capabilityPolicy           *commonpb.ClusterPolicy
 
 	entryCount int
 }

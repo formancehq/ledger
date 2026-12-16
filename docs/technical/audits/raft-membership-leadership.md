@@ -77,13 +77,12 @@ question rather than inventing a membership guarantee.
 
 ### Capability evidence and policy activation
 
-Configuration and capability state use independent control payloads. The
-revision fences all flag-derived settings in ClusterPolicy, including the
-technical settings after unified configuration activation. Activation imports
-the preceding committed ClusterConfig into that policy at the same revision;
-an in-flight legacy update must then be inert. Current field-12 controls set
-`configuration_only` and preserve committed capabilities, while omitted-marker
-historical controls keep their replay meaning.
+Configuration and capability state use independent control payloads and rows.
+The revision fences all flag-derived settings in ClusterPolicy. An activation
+changes only CapabilityState. A field-10 policy control changes only
+ClusterPolicy. Test an activation committed between configuration preparation
+and apply: the resulting policy revision must not erase the activation.
+RC.7 uses fresh volumes and does not replay earlier control formats.
 Automatic discovery must check every voter and learner; final
 serialized admission must recheck activation against current membership.
 Activation uses one entry, without durable intermediate intent. Membership is
@@ -94,8 +93,8 @@ Business proposals wait from readiness through activation, including
 after drain release, but ordinary configuration controls continue. Retrying a
 pre-submission activation barrier must release preparation guards, respect the
 caller deadline, preserve one caller action count, and never replay a submitted
-future. Schema-3 migration is stopped, atomic and synchronized before serving;
-active state survives replay, snapshot and incremental restore. Exercise an
+future. RC.7 starts with a fresh schema-4 store; active state survives
+same-version replay, snapshot and checkpoint restore. Exercise an
 uncommitted interrupted attempt, a committed activation with lost response,
 reopen, and an incompatible membership change winning before final admission.
 ForceRemoveNode is an emergency exception: it uses raw Raft leadership without
@@ -149,9 +148,11 @@ For bootstrap join, restart refresh, promotion, and membership changes, record
 the member's `(node_id, instance_id)`, advertised capability IDs, committed
 membership row, and the policy revision and active capabilities on every
 replica. A restarted member must refresh its committed evidence using peers
-recovered from membership even when no `--join` flag is present. Distinguish a
-transient old-peer `Unimplemented` refresh response from permanent identity or
-policy rejection, and prove eventual convergence through a compatible peer.
+recovered from membership even when no `--join` flag is present. Verify that
+transient `Unavailable` and `DeadlineExceeded` responses preserve committed
+evidence during retry, and that a successful refresh converges the
+membership row. RC.7 business admission emits none of the retired
+capability IDs.
 In `tests/e2e/cluster/join_oidc_network_restart_test.go`, fail OIDC discovery
 after the initial WAL ConfState snapshot, then restart the same member using
 its existing WAL and Pebble directories. Require an HTTP liveness response
@@ -162,11 +163,11 @@ Before activating a capability, require support by the local binary and
 committed evidence from every member; after activation, reject announcements
 and proposals that lack the required evidence. A restored leader's missing self evidence
 is activation-pending until its own refresh commits; another member's gap
-remains unsupported. Exercise policy activation and
-membership `ConfChange` in adjacent FSM batches and compare the final policy,
-membership, `ConfState`, and admission decision on every replica. This records
-the foundation for future activations; the current protocol cutover uses a
-coordinated stop and restart.
+remains unsupported. Exercise capability activation, a later configuration
+revision, and membership `ConfChange` in adjacent FSM batches. Compare the
+independent capability state, configuration policy, membership, `ConfState`,
+and admission decision on every replica. This records the foundation for
+future activations on the RC.7 storage epoch.
 
 ### Normal membership changes
 
@@ -228,11 +229,11 @@ the violation.
 
 ### Controlled drain membership fence
 
-Trace capability preflight on every current member, the membership operation
+Trace drain-status preflight on every current member, the membership operation
 lock, the Raft fence for already accepted changes, marker enqueue and apply,
-and a concurrent add, promotion or normal removal. An old member that lacks
-the drain RPC must make preflight fail closed during a rolling upgrade. After
-preflight, a loss and regain of leadership must reject the old-term marker
+and a concurrent add, promotion or normal removal. A failed drain-status RPC
+or an unexpected node ID must stop preflight before enqueue. The
+preflight checks reachability and node identity. After preflight, a loss and regain of leadership must reject the old-term marker
 before Raft append, even if the new leader changed membership in between.
 The same term fence applies to a release preflight. After
 enqueue, a timed-out caller cannot lift the pending membership fence until
@@ -528,15 +529,23 @@ specs under `tests/e2e/cluster/`.
 
 ## Proposal payload cutover
 
-The proposal codec is part of this contract. Production writers serialize the
-execution and policy oneof directly after a full-stop upgrade. All source nodes
-must stop before any target starts, and old binaries must never reopen a WAL
-containing new payloads, including technical entries written during startup.
-Historical replay must retain exact audit bytes and hashes. Native policy
-controls are operational and emit neither audit nor business logs; they are never
-lowered to orders. Compare final state across formats, verify each chain and its
-expected audit count, and preserve the historical prefix byte-for-byte. Preserve
-coverage, HLC semantics and checkpoint boundaries. Test policy-only second
-checkpoint publication and mixed historical/native policy recovery. Current policy
-and operational quotas are explicitly outside business checker scope.
+The RC.7 proposal codec uses `batch` (9), `set_cluster_policy` (10),
+and `capability_activation` (11). Verify same-version restart from a
+non-empty RC.7 WAL and snapshot catch-up. Compare final state and exact
+business audit bytes and hashes with uninterrupted application of the same
+RC.7 entries. Native policy controls update operational state and emit
+neither audit entries nor business logs. Preserve coverage, technical-only
+HLC semantics, and checkpoint boundaries. Publish a second complete
+checkpoint after a policy-only change and verify that restore recovers the
+changed policy. Current policy and operational quotas remain outside
+business checker scope.
+
+For RC.6 to RC.7, exercise the Operator upgrade guard with a populated
+source WAL and data PVCs. Verify that an in-place image update is rejected
+before any source Pod or PVC is replaced. Then suspend RC.6, wait for
+all source Pods to stop, and verify that a separate RC.7 cluster starts
+and accepts writes on fresh WAL and data PVCs. The validation boundary is
+the [Operator cutover procedure](../../ops/upgrades.md#rc7-operator-cutover-procedure).
+Reopening an RC.1–RC.6 WAL under RC.7 or mixing voters across the epoch
+boundary is outside the supported procedure.
 See [proposal payloads](../architecture/subsystems/consensus/proposal-payloads.md).

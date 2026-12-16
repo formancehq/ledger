@@ -207,10 +207,6 @@ func New(dir string, logger logging.Logger, cfg Config, options ...Option) (*Sto
 	}
 	s.progressCond = sync.NewCond(&s.progressMu)
 
-	if err := s.upgradeAccountAssetFormat(); err != nil {
-		return nil, errors.Join(fmt.Errorf("upgrading account-asset index format: %w", err), db.Close())
-	}
-
 	for _, opt := range options {
 		opt(s)
 	}

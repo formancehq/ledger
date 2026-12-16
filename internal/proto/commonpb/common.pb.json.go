@@ -141,8 +141,6 @@ func (x *LogPayload) jsonValue() (any, error) {
 		return map[string]any{"savedLedgerMetadata": p.SavedLedgerMetadata}, nil
 	case *LogPayload_DeletedLedgerMetadata:
 		return map[string]any{"deletedLedgerMetadata": p.DeletedLedgerMetadata}, nil
-	case *LogPayload_SetClusterPolicy:
-		return map[string]any{"setClusterPolicy": p.SetClusterPolicy}, nil
 	default:
 		return nil, errors.New("missing log payload")
 	}

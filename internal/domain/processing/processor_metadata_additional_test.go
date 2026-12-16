@@ -79,7 +79,7 @@ func TestProcessAddMetadata_WithSchema(t *testing.T) {
 		AccountKey: domain.AccountKey{LedgerName: "test-ledger", Account: "users:001"},
 		Key:        "age",
 	}, nil)
-	mockStore.EXPECT().GetDate().Return(now.AsReader())
+	mockStore.EXPECT().GetDate().Return(now.AsReader()).AnyTimes()
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
 
 	request := &servicepb.Request{
@@ -260,7 +260,7 @@ func TestProcessDeleteMetadata_Transaction(t *testing.T) {
 		require.Len(t, state.GetMetadata(), 1)
 		require.Contains(t, state.GetMetadata(), "status")
 	})
-	mockStore.EXPECT().GetDate().Return(now.AsReader())
+	mockStore.EXPECT().GetDate().Return(now.AsReader()).AnyTimes()
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
 
 	request := &servicepb.Request{

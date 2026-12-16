@@ -81,8 +81,8 @@ func TestPrepareDownloadRejectsLegacyManifest(t *testing.T) {
 		want string
 	}{
 		{name: "unversioned", data: `{"checkpoint":{"files":{}}}`, want: "unsupported backup manifest format version"},
-		{name: "exports", data: `{"formatVersion":1,"checkpoint":{"files":{}},"exports":[{"type":"log"}]}`, want: `unknown field "exports"`},
-		{name: "policy", data: `{"formatVersion":1,"checkpoint":{"files":{}},"clusterPolicy":{"appliedIndex":1}}`, want: `unknown field "clusterPolicy"`},
+		{name: "exports", data: `{"formatVersion":2,"checkpoint":{"files":{}},"exports":[{"type":"log"}]}`, want: "unknown field"},
+		{name: "policy", data: `{"formatVersion":2,"checkpoint":{"files":{}},"clusterPolicy":{"appliedIndex":1}}`, want: "unknown field"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

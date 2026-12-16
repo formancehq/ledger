@@ -19,7 +19,7 @@ Pebble WAL files; the Raft WAL is not a backup artifact.
 A transaction confirmed before the backup's capture point is present in the
 checkpoint, whether in an SST or its Pebble WAL. Transactions concurrent with
 capture may be included or left for the next backup. Restore uses the latest
-checkpoint directly. The manifest must carry `formatVersion: 1`; previous
+checkpoint directly. The manifest must carry `formatVersion: 2`; previous
 backup formats are rejected before staging is activated. Start a new backup
 chain in a new destination namespace after the RC.7 storage break. Old
 object-store artifacts cannot be restored or reused by this binary. See [the upgrade policy](./upgrades.md#release-requirement-from-v300-rc1).

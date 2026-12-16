@@ -67,7 +67,6 @@ func newTombstoneFSMMachine(t *testing.T) (*state.Machine, *dal.Store, *attribut
 		tombstoneFSMAuditKey,
 		0,
 		func(*raftpb.Entry, *dal.WriteSession) error { return nil },
-		state.NoopCapabilityPolicyCommitHandler,
 	)
 	require.NoError(t, err)
 
@@ -189,9 +188,9 @@ func applyTombstoneFSMProposal(
 	}
 
 	proposal := &raftcmdpb.Proposal{
-		Id:     index,
-		Orders: orders,
-		Date:   &commonpb.Timestamp{Data: 1700000000 + index},
+		Id:      index,
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
+		Date:    &commonpb.Timestamp{Data: 1700000000 + index},
 		CallerSnapshot: &commonpb.CallerSnapshot{
 			Principal: &commonpb.CallerSnapshot_AuthDisabled{AuthDisabled: &commonpb.AuthDisabledCaller{}},
 		},

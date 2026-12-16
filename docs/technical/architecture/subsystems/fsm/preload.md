@@ -85,7 +85,7 @@ Every component that emits a proposal declares its own `Coverage`, next to the c
 | Mirror worker | `extractMirrorNeeds` — `internal/application/mirror/worker.go`; the same `MirrorIngest` payload helper is used, while the worker declares its own `MirrorSync` technical-update needs |
 | Events emitter | `internal/application/events/emitter.go` — empty `Coverage` |
 | Backup proposer | `internal/bootstrap/backup_proposer.go` |
-| Cluster-config reconciler | `proposeClusterConfigIfNeeded` — `internal/bootstrap/module.go` — empty `Coverage` |
+| Cluster policy reconciler | `reconcileClusterPolicy` in `internal/bootstrap/module.go` calls `AdmitClusterPolicy` with empty `Coverage`. |
 | Idempotency-eviction scheduler | `internal/infra/state/idempotency_eviction_scheduler.go`, wired in `internal/bootstrap/module.go` — empty `Coverage` |
 
 There is **no central proposal-type → `Coverage` registry**. Such a registry was rejected: it couples the preload package to every proposal type and reliably falls behind reality. The component knows what it reads, so the component declares it.
@@ -104,7 +104,7 @@ checks repeated values through the per-order gated Scope before the next
 dependent query. A changed metadata value returns retryable stale
 before resolution can follow it to an undeclared account. With matching
 checkpoints, a later coverage miss is a genuine under-declaration and remains
-fatal. Older orders retain their aggregate-hash path on replay. A fixed,
+fatal. A fixed,
 always-declared key such as a revert target uses its own digest check.
 
 Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the checkpoint check runs *before* the gate can fire for this cause, and never in place of it.

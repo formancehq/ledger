@@ -32,8 +32,6 @@ func TestClusterPolicyObservation(t *testing.T) {
 	older.Revision--
 	conflict := desired.CloneVT()
 	conflict.IdempotencyTtlMicros++
-	activation := desired.CloneVT()
-	activation.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: 7, Active: true}}
 	for _, tc := range []struct {
 		name   string
 		policy *commonpb.ClusterPolicy
@@ -44,7 +42,6 @@ func TestClusterPolicyObservation(t *testing.T) {
 		{"newer applied", newer, nil, policyStale},
 		{"older applied", older, nil, policyPending},
 		{"same revision different payload", conflict, nil, policyConflict},
-		{"capability activation independent", activation, nil, policyMatched},
 		{"no applied policy", nil, nil, policyAbsent},
 		{"read failure", nil, errors.New("store unavailable"), policyReadError},
 	} {
@@ -87,7 +84,6 @@ func TestClusterPolicyMetricsLifecycleCollectsLocalState(t *testing.T) {
 					technical.RotationThreshold++
 				}
 				applied.SetTechnicalConfig(technical)
-				applied.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}}
 			}
 			batch := store.OpenWriteSession()
 			require.NoError(t, state.SaveClusterPolicy(batch, applied))
