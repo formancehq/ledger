@@ -42,8 +42,10 @@ Add a tool to `ci` only when a workflow step, or a recipe or script that a workf
 Go uses the upstream `go_1_27` package from the locked stable `nixpkgs` input,
 so CI can reuse its binary cache instead of rebuilding an imported compiler
 recipe. Mockgen uses the same Go 1.27 builder so it can load the root module.
-Both flakes install golangci-lint `v2.16.0`, built with Go 1.27, from the
-upstream GitHub release archives. Each flake pins the version and the
+Both flakes install golangci-lint `v2.16.0+sylr.1`, built with Go 1.27, from the
+release archives of the [sylr/golangci-lint](https://github.com/sylr/golangci-lint)
+fork. The fork bumps `golang.org/x/tools` so that goimports runs `go env` only
+when it has to add an import. Each flake pins the version and the
 per-platform SHA-256 from the release's `checksums.txt`, so the linter is
 never compiled locally or in CI. To upgrade, change `golangciLintVersion` and
 the three hashes in both `flake.nix` and `misc/operator/flake.nix`.
