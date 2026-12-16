@@ -24,15 +24,15 @@ graph TB
     subgraph "gRPC Server"
         GRPC[gRPC Server<br/>Port 8888]
     end
-    
+
     subgraph "Transport Layer"
         Transport[gRPC Transport]
     end
-    
+
     subgraph "Raft Node"
         RaftNode[Single Raft Node<br/>All Ledgers]
     end
-    
+
     GRPC --> Transport
     Transport --> RaftNode
 ```
@@ -121,7 +121,7 @@ sequenceDiagram
     participant Leader as Leader Node
     participant Spool as Spool File
     participant FSM as FSM
-    
+
     Note over Node: Node starts/recovers
     Node->>Leader: Request snapshot
     Leader->>Node: Send snapshot (MsgSnap)
@@ -230,7 +230,7 @@ type Idempotency struct {
 
 ```go
 // All action types go through the same idempotency check
-func forgeAction(ctx context.Context, s store.Store, keySetLocker KeySetLocker, 
+func forgeAction(ctx context.Context, s store.Store, keySetLocker KeySetLocker,
                  in *ForgeActionInput, builder ForgeActionBuilder) (*Action, *Log, error) {
     if in.IdempotencyKey != "" {
         // 1. Acquire system-level lock

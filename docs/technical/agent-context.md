@@ -10,7 +10,7 @@ Use documentation according to this order:
 2. `docs/technical/**` — authoritative engineering architecture and contributor documentation.
 3. `docs/ops/**` — authoritative operational behavior and CLI/deployment documentation.
 4. `docs/sales/**` — product-facing material; useful for product context, **not** an engineering specification.
-5. `docs/drafts/**` — experimental/future designs; **non-authoritative unless the task explicitly targets that RFC/design**.
+5. `docs/design-history/**` — experimental/future designs; **non-authoritative unless the task explicitly targets that RFC/design**.
 
 When current code and authoritative documentation disagree, inspect the implementation and apply the [documentation repair procedure](contributing/documentation.md#repair-existing-drift).
 

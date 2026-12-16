@@ -19,7 +19,7 @@ Documentation has different roles. For engineering work, do not treat every dire
 1. **`technical/`** — authoritative engineering architecture, internals, and contributor guidance.
 2. **`ops/`** — authoritative operational behavior, deployment, CLI, backup/restore, monitoring, and security guidance.
 3. **`sales/`** — product-facing descriptions and benchmarks. Useful for product context, but not an engineering specification.
-4. **`drafts/`** — experimental ideas and future design proposals. Non-authoritative unless a task explicitly targets that RFC/design.
+4. **`design-history/`** — historical proposals and exploratory designs. Non-authoritative unless a task explicitly targets that RFC/design.
 
 AI agents should start from [`AGENTS.md`](../AGENTS.md) and use [`technical/agent-context.md`](./technical/agent-context.md) to load only task-relevant documentation.
 
@@ -43,7 +43,7 @@ Architecture, internals, and contributor guides. Start with the [Architecture Ov
 ### [Operator](../misc/operator/README.md)
 Kubernetes operator for deploying and managing high-availability Ledger clusters. Manages `Cluster`, `Backup`, and `Credentials` custom resources. Includes a `kubectl ledger` plugin and a web UI.
 
-### [Design RFCs](./drafts/)
+### [Design History](./design-history/)
 Experimental ideas, advanced concepts, and future design proposals. These documents are non-authoritative unless a task explicitly asks to implement or evaluate a specific draft.
 
 ---

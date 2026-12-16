@@ -87,7 +87,7 @@ Critical persisted configuration such as node/cluster identity and storage schem
 2. Identify the code areas the task will touch.
 3. Read the matching documentation from `docs/technical/agent-context.md`.
 4. Read additional docs only when the task, code, or impact analysis shows they are relevant.
-5. Treat `docs/drafts/**` as non-authoritative unless the task explicitly asks to implement a draft/RFC.
+5. Treat `docs/design-history/**` as non-authoritative unless the task explicitly asks to implement a draft/RFC.
 6. Treat `docs/sales/**` as product material, not an engineering specification.
 
 Do not preload the whole documentation tree. Prefer the smallest authoritative context that covers the change.
@@ -174,7 +174,7 @@ present on the target branch independently of unrelated code work.
 - Durability and recovery documentation must state the actual in-memory mutation order, durable-write order, and residual state after failure; do not describe the intended end state as if it were the execution sequence.
 - Documentation is written in English.
 
-Do not use `docs/drafts/**` as evidence of current behavior unless the task explicitly references that design.
+Do not use `docs/design-history/**` as evidence of current behavior unless the task explicitly references that design.
 
 ## Shared validation caches
 

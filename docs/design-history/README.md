@@ -1,6 +1,24 @@
-# Drafts & RFCs
+# Design History
 
-This directory contains draft documents, RFCs (Request for Comments), and exploratory design documents.
+This archive preserves the technical content of the former proposal directory.
+It is non-authoritative: historical API shapes, implementation plans, and open
+questions below are not promises of supported behavior. Use the current
+contracts linked below for implementation and operation.
+
+## Current contracts and preserved material
+
+| Historical document | Current documentation | Material retained only as history |
+|---|---|---|
+| [Advanced concepts](advanced-concepts.md) | [Consensus](../technical/architecture/subsystems/consensus/raft-consensus.md), [follower sync](../technical/architecture/subsystems/storage/follower-sync.md), [idempotency](../technical/architecture/subsystems/admission/idempotency.md) | POC mechanisms, examples, and tuning assumptions |
+| [Advanced reads](advanced-read-queries.md) | [Read path](../technical/architecture/subsystems/read-path/) | Early storage comparisons, query APIs, and phased rollout proposals |
+| [Prepared queries](prepared-queries.md) | [Prepared query contract](../technical/architecture/subsystems/read-path/prepared-queries.md), [filters](../technical/architecture/subsystems/read-path/query-filter.md) | Alternative engines, rejected PIT options, examples, and design decisions |
+| [Chart of accounts](chart-of-accounts.md) | [CLI](../ops/cli.md), [API comparison](../technical/contributing/api-comparison.md) | Proposed data model, enforcement alternatives, and default-metadata rationale |
+| [Apply reuse](apply-simulation-rfc.md) | [Deterministic FSM](../technical/architecture/subsystems/fsm/deterministic-fsm.md), [Numscript preloading](../technical/contributing/numscript.md#volume-preloading-dependency-resolution) | Rejected universal simulator, bounded alternatives, and investigation gates |
+| [Numscript typed metadata](numscript/numscript-typed-metadata-rfc.md) | [Typed metadata](../technical/architecture/subsystems/read-path/typed-metadata.md), [Numscript](../technical/contributing/numscript.md) | Proposed native typed values at the scripting boundary |
+| [Numscript WASM](numscript/numscript-wasm-compilation-rfc.md) | [Numscript](../technical/contributing/numscript.md) | Proposed WASM distribution, memory ABI, and host integration |
+
+All seven source documents are retained in full; only their location and trailing whitespace change.
+This avoids presenting unimplemented or superseded details as current contracts.
 
 ## Documents
 
