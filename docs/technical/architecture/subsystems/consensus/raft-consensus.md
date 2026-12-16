@@ -100,7 +100,7 @@ The FSM maintains a unified state for all ledgers via the `Machine` struct (`int
 
 ```
 Machine state (conceptual):
-  State FSMState
+  State *FSMState
     .NextSequenceID         uint64       // Global log sequence number
     .LastAppliedIndex       uint64       // Last Raft entry applied
     .LastAppliedTimestamp   uint64       // HLC timestamp of last applied entry

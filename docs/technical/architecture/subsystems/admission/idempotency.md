@@ -48,7 +48,7 @@ When processing a request with an idempotency key:
 
 The complete [`IdempotencyKeyValue` schema](../../../../../misc/proto/common.proto)
 stores a contiguous success log range (`first_log_sequence`, `log_count`) or a
-typed definitive failure, plus hash/version and creation/expiry timestamps.
+typed definitive failure, plus the content hash and creation/expiry timestamps.
 It is not a single-log-only cache.
 
 ### Behavior Matrix

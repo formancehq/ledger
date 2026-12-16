@@ -422,7 +422,7 @@ A short list, because it matters for the threat model:
   is complete, `auditComparableLog` compares transaction payloads, including
   insertion and update dates, with the canonical audit-derived log and reports
   `LOG_PAYLOAD_MISMATCH`. `TransactionState.updated_at` also has its dedicated
-  capability-aware comparison. The former transaction-date payload gap is
+  comparison for every applicable transaction update. The former transaction-date payload gap is
   therefore closed by exact log replay.
 - **`IndexVersionState`** (per-replica): legitimately diverges during a rewrite — see [indexer / indexes.md](../indexer/indexes.md).
 - **Bloom filters**: a probabilistic cache; the checker verifies the underlying attribute store, not the persisted Bloom blocks. Recovery scans that store when blocks are missing, unsealed, carry a seal stale against the durable applied index, or are incompatible with the committed Bloom configuration. Only compatible blocks with a current seal are restored directly. The remaining checker gap for trusted blocks is described in [audit vs. technical state](../../audit-vs-technical-state.md).
