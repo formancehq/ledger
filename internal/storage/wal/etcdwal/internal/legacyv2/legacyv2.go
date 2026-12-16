@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Formance for integration with Ledger.
 // Package legacyv2 detects the legacy v2 metadata WAL requests written by
 // etcd 3.5 and earlier: member attribute updates and cluster version
 // updates. The v2 Request message itself has been removed from the API, so
@@ -81,6 +82,7 @@ func (r *Request) Unmarshal(data []byte) error {
 			data = data[n:]
 		}
 	}
+
 	return nil
 }
 
@@ -100,5 +102,6 @@ func (r *Request) IsMetadataRequest() bool {
 	if strings.HasSuffix(r.Path, "/version") && !strings.Contains(r.Path, "/members/") {
 		return true
 	}
+
 	return strings.HasSuffix(r.Path, "/attributes") && strings.Contains(r.Path, "/members/")
 }

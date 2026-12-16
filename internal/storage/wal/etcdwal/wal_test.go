@@ -1192,6 +1192,7 @@ func TestValidSnapshotEntriesRetryOnTransientNotExist(t *testing.T) {
 		if openAttempts == 1 {
 			return nil, nil, nil, &os.PathError{Op: "open", Path: filepath.Join(dirpath, names[nameIndex]), Err: os.ErrNotExist}
 		}
+
 		return originalOpen(lg, dirpath, names, nameIndex, write)
 	}
 

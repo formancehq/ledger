@@ -20,13 +20,14 @@ import (
 	"strings"
 
 	"github.com/coreos/go-semver/semver"
-	"github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal/internal/legacyv2"
 	"github.com/golang/protobuf/proto" //nolint:staticcheck // TODO: remove for a supported version
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/version"
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal/internal/legacyv2"
 )
 
 // Version defines the wal version interface.
@@ -124,6 +125,7 @@ func visitEntryData(entryType raftpb.EntryType, data []byte, visitor Visitor) er
 			if legacyReq.Unmarshal(data) != nil || !legacyReq.IsMetadataRequest() {
 				return err
 			}
+
 			return nil
 		}
 		msg = proto.MessageReflect(&raftReq)
