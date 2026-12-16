@@ -84,7 +84,9 @@ in binary units (KiB, MiB, GiB) for quick inspection.
 
 ### Concept
 
-The WAL is the main log used by Raft to guarantee entry durability. It uses [Ledger’s copy of etcd’s WAL package](../../../../../internal/storage/wal/etcdwal/README.md), which provides:
+The WAL is the main log used by Raft to guarantee entry durability.
+[ADR 0006](../../../adr/0006-import-etcd-wal.md) explains why Ledger imports
+etcd’s WAL package. The package provides:
 
 - **Durability**: All writes are synchronized on disk
 - **Performance**: Sequential writes optimized
