@@ -1565,7 +1565,7 @@ Read endpoints comparison with the original ledger:
 | `GET /v3/{ledgerName}/accounts/{address}` | ✅ | ✅ | Get an account |
 | `GET /v3/{ledgerName}/accounts/{address}/balances` | ❌ | ✅ | Get account balances |
 | `GET /v3/{ledgerName}/accounts/{address}/volumes` | ❌ | ✅ | Get account volumes |
-| `GET /v3/{ledgerName}/volumes` | ✅ | ✅ | Aggregate volumes (per-asset, generic account `filter`) |
+| `GET /v3/{ledgerName}/volumes` | ✅ | ✅ | Aggregate volumes (per-asset, generic account `filter`, 30-second server budget) |
 | `GET /v3/{ledgerName}/logs` | ✅ | ✅ | List per-ledger logs, ascending by ledger-local log id unless `reverse=true` ([pagination](#pagination)). Ledger-scoped read → requires `ledger:read` (granular `ledger:ReadLedger`) on both transports |
 | `GET /v3/{ledgerName}/stats` | ✅ | ✅ | Ledger usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution counts). A missing or deleted ledger returns `404 LEDGER_NOT_FOUND` |
 | `GET /v3/{ledgerName}` | ✅ | ✅ | Get ledger info |
@@ -1787,7 +1787,7 @@ Paged list RPCs follow the shared `ListOptions` contract and publish the
 | `AnalyzeAccounts` | Analyze accounts and suggest Chart of Accounts | ✅ |
 | `GetIndexStatus` | Read index builder progress (lag, file size) | ✅ |
 | `GetLedgerStats` | Get aggregate usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution counts) | ✅ |
-| `AggregateVolumes` | Per-asset aggregated volumes for filtered accounts | ✅ |
+| `AggregateVolumes` | Per-asset aggregated volumes for filtered accounts with a 30-second server budget | ✅ |
 | `BatchAggregateVolumes` | 1 to 64 `AggregateVolumes` items, on any ledgers of the bucket, read at one cut. Returns one result per item in request order and the cut's `log_sequence`; `checkpoint_id` applies to the whole batch. Any invalid item fails the batch. Requires `ledger:ReadAccount`, like `AggregateVolumes`. gRPC only, no HTTP route. See [batch-aggregate-volumes.md](../architecture/subsystems/read-path/batch-aggregate-volumes.md) | ✅ |
 | `InspectIndex` | Inspect metadata index (distinct values, facets, summary) | ✅ |
 

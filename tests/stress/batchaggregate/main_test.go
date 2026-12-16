@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // profileWith returns a debug=1 goroutine profile in which handlers
@@ -132,4 +134,24 @@ func TestWaitDrain_FailedReadBeforeTheLimitFailsTheRun(t *testing.T) {
 	_, drained, err := b.waitDrain(context.Background())
 	require.ErrorContains(t, err, "500")
 	require.False(t, drained)
+}
+
+func TestClosedLoopReportsServerDeadlineBeforePhaseEnds(t *testing.T) {
+	t.Parallel()
+
+	for _, code := range []codes.Code{codes.DeadlineExceeded, codes.Canceled, codes.Unavailable} {
+		t.Run(code.String(), func(t *testing.T) {
+			t.Parallel()
+
+			b := &bench{}
+			want := status.Error(code, "server ended the request early")
+			result := b.closedLoop(t.Context(), 1, time.Minute, func(ctx context.Context) error {
+				require.NoError(t, ctx.Err())
+
+				return want
+			})
+			require.ErrorIs(t, result.err, want)
+			require.Empty(t, result.lat)
+		})
+	}
 }

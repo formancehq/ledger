@@ -46,10 +46,13 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
-// vtFallbackCodec is a gRPC codec that uses vtprotobuf when available
-// and falls back to standard proto.Marshal/Unmarshal otherwise.
-// This is necessary because the process registers a single global codec,
-// and non-VT messages (e.g. OpenTelemetry OTLP) must still work.
+// maxGRPCMessageDepth caps protobuf message nesting during gRPC decoding.
+// Each filter combinator adds two message levels. Leave room for the envelope
+// and leaf fields around all filters accepted by domain.MaxFilterDepth.
+const maxGRPCMessageDepth = 512
+
+// vtFallbackCodec uses vtprotobuf for encoding when available and the
+// standard protobuf decoder for bounded decoding of every gRPC message.
 type vtFallbackCodec struct{}
 
 func (vtFallbackCodec) Name() string { return "proto" }
@@ -67,12 +70,8 @@ func (vtFallbackCodec) Marshal(v any) ([]byte, error) {
 }
 
 func (vtFallbackCodec) Unmarshal(data []byte, v any) error {
-	if m, ok := v.(interface{ UnmarshalVT([]byte) error }); ok {
-		return m.UnmarshalVT(data)
-	}
-
 	if m, ok := v.(proto.Message); ok {
-		return proto.Unmarshal(data, m)
+		return (proto.UnmarshalOptions{RecursionLimit: maxGRPCMessageDepth}).Unmarshal(data, m)
 	}
 
 	return fmt.Errorf("failed to unmarshal: %T is not a proto.Message", v)

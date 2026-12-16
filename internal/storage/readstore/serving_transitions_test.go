@@ -193,6 +193,36 @@ func TestServingTransition_InFlightRetypeServesTheRetainedVersion(t *testing.T) 
 	assert.Equal(t, commonpb.MetadataType_METADATA_TYPE_INT64, resolved.Type)
 }
 
+func TestStablePinnedVersionResolverKeepsBindingAcrossRetypeFlush(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	s.MarkPromotion(servingLedger, servingCanonical, 2)
+	commitVersionState(t, s, retypedInFlight())
+
+	snap := s.NewSnapshot()
+	t.Cleanup(func() { require.NoError(t, snap.Close()) })
+	resolve := s.StablePinnedVersionResolver(snap, servingLedger, 10)
+	before, primed, err := resolve(servingCanonical)
+	require.NoError(t, err)
+	require.True(t, primed)
+	require.Equal(t, uint32(1), before.Version)
+	require.Equal(t, commonpb.MetadataType_METADATA_TYPE_STRING, before.Type)
+
+	require.NoError(t, s.FlushPromotions())
+
+	after, primed, err := resolve(servingCanonical)
+	require.NoError(t, err)
+	require.True(t, primed)
+	require.Equal(t, before, after)
+
+	fresh, primed, err := s.StablePinnedVersionResolver(snap, servingLedger, 10)(servingCanonical)
+	require.NoError(t, err)
+	require.True(t, primed)
+	require.Equal(t, uint32(2), fresh.Version)
+	require.Equal(t, commonpb.MetadataType_METADATA_TYPE_INT64, fresh.Type)
+}
+
 // The retained version is only good for the logs its keyspace received. A
 // pin past that, or below its own activation, is refused; and a retained
 // version whose own promotion is still in flight was never flushed either.

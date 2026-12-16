@@ -867,8 +867,13 @@ func nextAnalysisTransaction(ctx context.Context, logs cursor.Cursor[*commonpb.L
 	}
 }
 
+// MaxAggregateVolumesDuration bounds cancellable work for a single aggregate read.
+const MaxAggregateVolumesDuration = 30 * time.Second
+
 // AggregateVolumes returns per-asset aggregated volumes for filtered accounts.
 func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, opts query.AggregateOptions) (*commonpb.AggregateResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, MaxAggregateVolumesDuration)
+	defer cancel()
 	ctx, span := tracer.Start(ctx, "ctrl.aggregate_volumes",
 		trace.WithAttributes(attribute.String("ledger", ledgerName)))
 	defer span.End()
@@ -896,7 +901,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 	if filter == nil {
 		enrichStart := time.Now()
 
-		result, aggErr := query.AggregateAllVolumes(handle, ctrl.attrs.Volume, ledgerInfo.GetName(), opts)
+		result, aggErr := query.AggregateAllVolumesWithContext(ctx, handle, ctrl.attrs.Volume, ledgerInfo.GetName(), opts)
 		if aggErr != nil {
 			return nil, fmt.Errorf("aggregating volumes: %w", aggErr)
 		}
@@ -940,7 +945,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 		indexVersionFor = ctrl.readStore.SnapshotVersionResolver(snap, ledgerInfo.GetName())
 	}
 
-	return ctrl.aggregateFiltered(context.WithoutCancel(ctx), handle, ledgerInfo, filter, opts, indexReader, indexVersionFor, mainSeq, horizonKeep, profile)
+	return ctrl.aggregateFiltered(ctx, handle, ledgerInfo, filter, opts, indexReader, indexVersionFor, mainSeq, horizonKeep, profile)
 }
 
 // aggregateFiltered compiles an account filter against an already-chosen
@@ -1129,6 +1134,7 @@ func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items 
 		releaseHold()
 	}
 
+	pinnedResolvers := make(map[string]readstore.IndexVersionResolver, len(alignedLedgers))
 	results := make([]*commonpb.AggregateResult, 0, len(items))
 	for i, item := range items {
 		if err := ctx.Err(); err != nil {
@@ -1159,7 +1165,12 @@ func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items 
 			var horizonKeep func([]byte) (bool, error)
 			itemMainSeq := uint64(0)
 			if query.AlignmentOwed(item.GetFilter(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS) {
-				versionFor = ctrl.readStore.PinnedVersionResolver(indexSnap, ledgerInfo.GetName(), mainSeq)
+				ledger := ledgerInfo.GetName()
+				versionFor = pinnedResolvers[ledger]
+				if versionFor == nil {
+					versionFor = ctrl.readStore.StablePinnedVersionResolver(indexSnap, ledger, mainSeq)
+					pinnedResolvers[ledger] = versionFor
+				}
 				horizonKeep = query.MainHorizonKeep(commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, handle, indexSnap, ledgerInfo.GetName(), mainSeq)
 				itemMainSeq = mainSeq
 			}

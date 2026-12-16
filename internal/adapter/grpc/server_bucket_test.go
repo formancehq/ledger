@@ -16,6 +16,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 )
 
 func TestApplyRejectsUnsupportedResponseAlgorithmBeforeExecution(t *testing.T) {
@@ -37,6 +38,25 @@ func TestDiscoveryKeepsLegacyEd25519KeyAndListsAlgorithms(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, response.GetResponseSigningKeys(), 1)
 	require.Equal(t, signer.KeyID(), response.GetResponseSigningKeys()[0].GetKeyId())
+}
+
+func TestAggregateVolumesDeadlineStartsAtIngress(t *testing.T) {
+	t.Parallel()
+
+	controller := NewMockController(gomock.NewController(t))
+	controller.EXPECT().AggregateVolumes(gomock.Any(), "ledger", gomock.Any(), query.AggregateOptions{}).DoAndReturn(
+		func(ctx context.Context, _ string, _ *commonpb.QueryFilter, _ query.AggregateOptions) (*commonpb.AggregateResult, error) {
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok)
+			require.LessOrEqual(t, time.Until(deadline), ctrl.MaxAggregateVolumesDuration)
+			require.NoError(t, ctx.Err())
+
+			return &commonpb.AggregateResult{}, nil
+		},
+	)
+	server := &BucketServiceServerImpl{ctrl: controller}
+	_, err := server.AggregateVolumes(t.Context(), &servicepb.AggregateVolumesRequest{Ledger: "ledger"})
+	require.NoError(t, err)
 }
 
 func TestBatchAggregateVolumesDeadlineStartsAtIngress(t *testing.T) {
@@ -81,7 +101,7 @@ func TestBatchAggregateLimitErrorIsTerminal(t *testing.T) {
 	callerCtx := t.Context()
 	batchCtx, cancel := context.WithDeadline(callerCtx, time.Now().Add(-time.Second))
 	defer cancel()
-	err := batchAggregateLimitError(callerCtx, batchCtx, context.DeadlineExceeded)
+	err := aggregateLimitError(callerCtx, batchCtx, context.DeadlineExceeded, "batch aggregate")
 	require.Equal(t, codes.DeadlineExceeded, status.Code(err))
 	require.Equal(t, codes.DeadlineExceeded, status.Code(convertToGRPCError(err, testLogger())))
 }

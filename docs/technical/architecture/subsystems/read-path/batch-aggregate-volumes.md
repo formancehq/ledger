@@ -64,9 +64,12 @@ the whole batch to the checkpoint's main store and read index.
    - Otherwise the reservation is released. The first filtered item opens a
      plain index snapshot and later filtered items reuse it.
 5. **Evaluate items serially, in request order.** An item without a filter
-   runs `query.AggregateAllVolumes` on the handle. An indexed item compiles
+   runs `query.AggregateAllVolumesWithContext` on the handle. An indexed item compiles
    against the aligned snapshot with the pinned version resolver and the
-   `query.MainHorizonKeep` trim. A main-store item compiles against the
+   `query.MainHorizonKeep` trim. The first successful version and binding
+   resolution for each (ledger, canonical index) is reused by later items,
+   including when a promotion flush completes between items.
+   A main-store item compiles against the
    batch's index snapshot, which serves compile-time validation only.
 6. **Release on return.** The index snapshot, the read lease and the handle
    are released when the call returns, on success and on error.
@@ -95,6 +98,12 @@ The 64-item limit bounds the number of items; the 30-second deadline caps
 cancellable work while the shared read lock is held. An in-progress storage or
 filter-compilation operation can extend the lock hold beyond that deadline.
 
+Single-call `AggregateVolumes` also honors caller cancellation on both scan
+paths. Its HTTP and gRPC handlers start a 30-second budget before read routing.
+A server-imposed timeout returns HTTP 504 (`AGGREGATE_TIMEOUT`) or gRPC
+`DeadlineExceeded`. The current storage or compile operation must still return
+before the scan can observe cancellation.
+
 ## Rolling upgrades
 
 The RPC is additive and protocol revision 40 is unchanged, so a client cannot
@@ -118,4 +127,10 @@ delivery phase (see [query-profile.md](query-profile.md)).
   path, and rejections.
 - `tests/stress/batchaggregate`: a manual harness for latency, batch size,
   concurrency, the effect on write throughput, and the server's drain time
-  after a cancellation. It is not run in CI.
+  after a cancellation. The smoke write settles the same ledger group as the
+  writes scenario, so it preserves the equality that the batch readers check.
+  Reuse requires completed fixtures with the same effective settlement group
+  size. Fixtures seeded by older versions of the harness require a fresh
+  `-run` prefix. A server timeout during a timed phase fails the run unless the
+  phase itself has ended or the status arrives within the deadline tolerance.
+  The harness is run manually.

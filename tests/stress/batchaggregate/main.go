@@ -197,7 +197,8 @@ func (b *bench) seed(ctx context.Context) error {
 	}
 
 	all := slices.Concat(b.small, b.big)
-	marker := fmt.Sprintf("v1:%d:%d:%d:%d", b.cfg.ledgers, b.cfg.accounts, b.cfg.bigLedgers, b.cfg.bigAccounts)
+	// Older fixtures may have been skewed by the cancellation smoke write.
+	marker := fmt.Sprintf("v2:%d:%d:%d:%d:%d", b.cfg.ledgers, b.cfg.accounts, b.cfg.bigLedgers, b.cfg.bigAccounts, len(b.settlementLedgers()))
 	reuse, err := b.reuseSeed(ctx, all, marker)
 	if err != nil {
 		return err
@@ -306,6 +307,10 @@ func (b *bench) reuseSeed(ctx context.Context, ledgers []string, marker string) 
 	}
 
 	return found > 0, nil
+}
+
+func (b *bench) settlementLedgers() []string {
+	return b.small[:min(b.cfg.settleGroup, len(b.small))]
 }
 
 // settle credits settle:cash by amount on every ledger in one Apply, so the
@@ -587,7 +592,7 @@ func (b *bench) concurrency(ctx context.Context) error {
 // settle-group ledgers atomically; every reader's items include those
 // ledgers' settle:cash, so a skewed cut is detectable.
 func (b *bench) writes(ctx context.Context) error {
-	group := b.small[:min(b.cfg.settleGroup, len(b.small))]
+	group := b.settlementLedgers()
 	// The settlement accounts plus as many scans, so a read is long enough to
 	// straddle writes and short enough to sample consistency many times.
 	readItems := slices.Concat(itemsFor(group, filterPoint), itemsFor(b.small[len(group):min(2*len(group), len(b.small))], filterScan))
@@ -719,7 +724,7 @@ func (b *bench) cancel(ctx context.Context) error {
 	if _, _, err := b.timeOne(ctx, items); err != nil {
 		return fmt.Errorf("batch after cancellations: %w", err)
 	}
-	if err := b.settle(ctx, b.small[:1], 1); err != nil {
+	if err := b.settle(ctx, b.settlementLedgers(), 1); err != nil {
 		return fmt.Errorf("write after cancellations: %w", err)
 	}
 	ds := summarize(drains)
@@ -799,12 +804,11 @@ func phaseEnded(ctx context.Context, err error) bool {
 	}
 	// The server enforces the propagated deadline on its own clock and may
 	// report it under another code (Apply answers Unavailable).
-	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < 250*time.Millisecond {
-		return true
-	}
 	switch status.Code(err) {
-	case codes.DeadlineExceeded, codes.Canceled:
-		return true
+	case codes.DeadlineExceeded, codes.Canceled, codes.Unavailable:
+		deadline, ok := ctx.Deadline()
+
+		return ok && time.Until(deadline) <= 250*time.Millisecond
 	default:
 		return false
 	}

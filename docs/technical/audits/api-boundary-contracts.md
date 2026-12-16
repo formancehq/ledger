@@ -26,6 +26,10 @@ they do not provide a focused inventory of transport presence, codecs, limits,
 schemas and stream framing. This domain adds that inventory to the native audit
 workflow without adding a runner or changing product guarantees.
 
+The gRPC protobuf codec bounds recursive message decoding before interceptors
+or handlers run. Check both rejection at the transport depth limit and successful
+decoding of the deepest filter allowed by the query compiler.
+
 ## REST and gRPC parity regressions
 
 Use the `REST and gRPC business parity` specs in

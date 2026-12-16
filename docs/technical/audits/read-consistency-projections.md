@@ -196,7 +196,8 @@ handle, the reservation taken only when an item owes alignment, the
 one `AlignedIndexSnapshot` for the first indexed ledger, the `RequireLedgerLive`
 re-check of every other indexed ledger before any item reads, the equality of
 the aligned sequence and `log_sequence`, and the release order after the last
-item. Whether each item's result equals `AggregateVolumes` at that cut belongs
+item. Verify that a promotion flush between items cannot change an index
+version or binding already resolved for that ledger and canonical index. Whether each item's result equals `AggregateVolumes` at that cut belongs
 to `query-semantic-equivalence`. See
 [batch-aggregate-volumes.md](../architecture/subsystems/read-path/batch-aggregate-volumes.md).
 
