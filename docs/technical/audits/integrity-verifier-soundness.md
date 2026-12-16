@@ -18,11 +18,19 @@ semantic validation; otherwise a healthy committed operation can fail replay
 against an empty or later policy. Pair a clean store with controlled metadata
 tampering and inspect both callback findings and the terminal error.
 
-For a transaction metadata save, metadata delete or revert in an audit entry
-marked with `TransactionUpdatedAt`, the checker derives the expected
-`TransactionState.updated_at` from the chain-bound order: the entry date for a
-native order and the `MirrorLogEntry` date for a mirror ingest. Pair a clean
-store with a tampered stamp and expect a transaction-state mismatch.
+The checker derives `TransactionState.updated_at` from the chain-bound order
+for each effective transaction metadata save, metadata delete or revert with a
+positive log sequence in the verified success range. It uses the audit entry
+date for a native order and the `MirrorLogEntry` date for mirror ingest. RC.7
+requires no capability marker. Skipped and no-op mutations preserve the previous
+timestamp.
+
+`TestCheckerFSMTransactionUpdatedAt` covers clean mutations, including a no-op
+save. `TestCheckerFSMDetectsTamperedTransactionUpdatedAt` covers a changed stored
+timestamp. `TestCheckerFSMTransactionUpdatedAtAfterAuditBreak` checks that the
+checker reports the hash mismatch and suppresses timestamp comparisons that
+depend on the broken chain. `TestBackup_TransactionUpdatedAtRestoreParity` checks
+native timestamp parity after incremental restore.
 
 For referenced, conflict-skippable `ExecuteNumscript` orders, a suppressed
 replay leaves the order-derived caller account metadata uncertain: the
@@ -383,16 +391,18 @@ tests only the primary-store index registry comparison.
 
 ## Operational policy exemption
 
-Native policy controls have no business audit representation. Historical policy
-orders and their exact hash preimages remain readable and replayable. The current
-policy row is an explicit operational exemption, not an unchecked business
-projection. Replay accepted intent without metadata or checkpoint quotas and
-without reading this row. Verify actual effects, semantic rules, frozen
-idempotency outcomes and historical audit integrity. Retain tamper regressions
-for business projections; policy absence or different current limits alone must
-not produce a business-integrity finding.
+RC.7 applies cluster policy through native `SetClusterPolicy` proposals, which
+emit no business audit entries or logs. The checker verifies the business
+history produced after the [RC.7 fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+The operational policy row is exempt from business checker verification. Replay
+accepted business effects independently of that row and its metadata and
+checkpoint quotas. Verify semantic rules, signing, accounting, checkpoint
+records, frozen idempotency outcomes and audit integrity.
 
-Restore evidence must include a policy-only mutation followed by a second
-complete checkpoint, and a legacy policy log followed by a native override.
-Discovery and recovery validate the
-restored operational state independently of a clean business checker result.
+`TestCheckClusterPolicyIsOperationalState` checks that business effects accepted
+under looser limits still verify after the policy row changes or is removed.
+`TestCheckClusterPolicyWithoutBusinessHistory` checks a policy-only store.
+`TestProposalPayloadPolicyCheckpointRestore` applies a native policy change
+between two complete checkpoints, restores the second checkpoint, and checks
+the restored policy row and recovered FSM policy independently of the business
+checker result.
