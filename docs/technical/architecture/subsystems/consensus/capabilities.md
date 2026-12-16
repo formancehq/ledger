@@ -407,7 +407,7 @@ ID. RC.6 stores such a type on a mirror, so the rule changes the outcome of a
 historical order. RC.7 rejects RC.6 data directories and backups, so no RC.6
 entry or audit record reaches an RC.7 apply or replay, and no RC.6 voter
 coexists with it. See the
-[RC.7 backup cutover](../../../../ops/upgrades.md#rc7-backup-cutover).
+[RC.7 epoch boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
 
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
