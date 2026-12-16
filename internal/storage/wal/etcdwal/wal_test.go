@@ -18,6 +18,7 @@ package wal
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -70,13 +71,15 @@ func TestNew(t *testing.T) {
 		t.Fatalf("err = %v, want nil", err)
 	}
 
+	const fixturePath = "testdata/TestNew.wal.hex"
 	if os.Getenv("ETCD_UPDATE_FIXTURE_DATA") == "true" {
-		require.NoError(t, os.WriteFile("testdata/TestNew.wal", gd, os.FileMode(0644))) // #nosec G703 -- Optional update of the fixed upstream test fixture.
+		text := hex.EncodeToString(gd) + "\n"
+		require.NoError(t, os.WriteFile(fixturePath, []byte(text), 0644)) // #nosec G703 -- Optional update of a fixed test fixture path.
 	}
-	fixtureData, err := os.ReadFile("testdata/TestNew.wal")
-	if err != nil {
-		t.Fatal(err)
-	}
+	encoded, err := os.ReadFile(fixturePath)
+	require.NoError(t, err)
+	fixtureData, err := hex.DecodeString(strings.TrimSpace(string(encoded)))
+	require.NoError(t, err)
 	if !bytes.Equal(gd, fixtureData) {
 		t.Log("data did not match fixture, rerun with ETCD_UPDATE_FIXTURE_DATA=true to regenerate fixture")
 		t.Errorf("data = %v, want %v", gd, fixtureData)
