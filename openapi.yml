@@ -79,6 +79,10 @@ paths:
         still be audited and frozen. Success returns ordered public logs,
         including optional server response signatures. A post-commit readiness,
         signing, encoding or transport failure cannot roll back committed work.
+        If a fresh batch commits a checkpoint that cannot be served on the
+        replica handling readiness, the response is HTTP 400 with errorCode
+        CHECKPOINT_COMMITTED_NOT_READY and the checkpoint ID in the message.
+        A replay with the retained key returns the original logs.
         This operation does not change the existing ledger bulk modes.
       security:
         - BearerAuth: []

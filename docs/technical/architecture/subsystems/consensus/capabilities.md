@@ -58,6 +58,15 @@ is backward-compatible with existing Raft entries and needs no capability ID.
 An older binary does not perform this repair; operators must upgrade the node
 before restarting it after a failed force-removal batch.
 
+## Query-checkpoint admission
+
+Query-checkpoint admission accepts the existing proposal independently of the
+local audit projection. The order and its preloads are unchanged. Existing
+voters apply the same batch, including the replicated checkpoint limit and
+idempotency outcome, so this change needs no capability activation. A leader
+on the previous binary can still reject the request before proposal while its
+audit projection is disabled or rebuilding.
+
 ## RC.7 backup cutover
 
 RC.7 gives every backup Start the same destination-exclusion rule. Its

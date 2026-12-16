@@ -28,6 +28,10 @@ type Config = pebblecfg.Config
 // a terminal local invariant failure and can no longer certify new horizons.
 var ErrReadProjectionFailed = errors.New("read projection failed")
 
+// ErrCheckpointMaterializationSkipped means either local store passed the
+// checkpoint's creation boundary without publishing its ready marker.
+var ErrCheckpointMaterializationSkipped = errors.New("checkpoint materialization skipped")
+
 // DefaultConfig returns the default Pebble configuration for the read index.
 // These defaults are intentionally smaller than the primary DAL store because
 // the read index is a derived view that can be rebuilt from the Raft log.
@@ -396,8 +400,8 @@ func (s *Store) SetAuditProjectionState(disabled, rebuilding bool) {
 }
 
 // SetAuditProjectionFailed marks a boot or steady-state indexing failure. It is
-// exposed as transient rebuilding to admission, but progress waiters receive a
-// terminal local error so one checkpoint cannot stall the normal indexer.
+// exposed as rebuilding to readers. Progress waiters receive a terminal
+// local error so a failed audit fold cannot stall the normal indexer.
 func (s *Store) SetAuditProjectionFailed() {
 	s.progressMu.Lock()
 	if !s.auditFailed {
@@ -419,7 +423,7 @@ func (s *Store) AuditProjectionState() (disabled, rebuilding bool) {
 
 // AuditProjectionStateWithGeneration returns lifecycle state together with a
 // process-local generation that changes on every readiness transition. A
-// checkpoint captures the generation after its progress wait and verifies it
+// checkpoint captures the generation with its progress certificate and verifies it
 // again when publishing .ready, so a concurrent rebuild cannot certify a
 // snapshot taken from a reset projection.
 func (s *Store) AuditProjectionStateWithGeneration() (disabled, rebuilding bool, generation uint64) {
@@ -1040,27 +1044,18 @@ func decodeBackfillProgress(all map[string]uint64, err error) ([]BackfillEntry, 
 	return entries, nil
 }
 
-// WaitForCheckpoint blocks until the query checkpoint read-index directory at
-// dirPath is materialized on THIS replica (the .ready marker is present), or the
-// context is cancelled. If isDeleted proves that the checkpoint was deleted,
-// the wait also succeeds: deletion supersedes readiness without changing the
-// committed creation outcome. The predicate must distinguish local replication
-// lag from deletion. A nil predicate waits only for the marker.
-//
-// CreateQueryCheckpoint uses it to block on the creator node's local marker so
-// a checkpoint that remains live is immediately readable there when the call
-// returns — replacing the old WaitForSequence-on-cursor fast path, which
-// returned before the directory existed (the EN-1460 root cause: the progress
-// cursor is persisted in the batch that precedes the physical checkpoint
-// creation).
-//
-// The index builder calls NotifyProgress after each materialization, waking
-// waiters to re-check the marker.
-func (s *Store) WaitForCheckpoint(ctx context.Context, dirPath string, isDeleted func() (bool, error)) error {
-	if isDeleted == nil && dal.CheckpointDirReady(dirPath) {
-		return nil
-	}
+// CheckpointPrimaryState is evidence from a fresh local primary snapshot.
+type CheckpointPrimaryState struct {
+	Deleted      bool
+	PastCreation bool
+}
 
+// WaitForCheckpoint waits for both local markers or for proof of deletion.
+// A primary snapshot past the creation index or a read cursor that consumed
+// the creation log can prove a missed capture when its marker is absent.
+// A zero sequence disables the read cursor check. A nil primary callback
+// disables primary-state checks.
+func (s *Store) WaitForCheckpoint(ctx context.Context, mainDir, readDir string, sequence uint64, primaryState func() (CheckpointPrimaryState, error)) error {
 	// Broadcast on cancellation while holding progressMu. Taking the lock is
 	// what closes the missed-wakeup window: the wait loop below holds progressMu
 	// across both the ctx.Err() check and cond.Wait(), and Wait() atomically
@@ -1073,7 +1068,7 @@ func (s *Store) WaitForCheckpoint(ctx context.Context, dirPath string, isDeleted
 		// Main-store deletion does not publish read-index progress. Poll only
 		// lifecycle-aware waits so deletion remains observable when indexing stalls.
 		var ticks <-chan time.Time
-		if isDeleted != nil {
+		if primaryState != nil {
 			ticker := time.NewTicker(100 * time.Millisecond)
 			defer ticker.Stop()
 			ticks = ticker.C
@@ -1100,21 +1095,48 @@ func (s *Store) WaitForCheckpoint(ctx context.Context, dirPath string, isDeleted
 			return ctx.Err()
 		}
 
-		if isDeleted != nil {
-			deleted, err := isDeleted()
-			if err != nil {
+		var primary CheckpointPrimaryState
+		if primaryState != nil {
+			var err error
+			primary, err = primaryState()
+			if err != nil || primary.Deleted {
 				return err
-			}
-			if deleted {
-				return nil
 			}
 		}
 
-		if dal.CheckpointDirReady(dirPath) {
-			return nil
+		var consumed bool
+		if sequence > 0 {
+			progress, err := s.ReadProgress()
+			if err != nil {
+				return err
+			}
+			consumed = progress >= sequence
 		}
-		if s.readFailed {
-			return ErrReadProjectionFailed
+
+		// Sample both markers after their respective progress observations.
+		// Capture precedes later primary applies and read cursor advancement.
+		mainReady := dal.CheckpointDirReady(mainDir)
+		readReady := dal.CheckpointDirReady(readDir)
+		var terminal error
+		switch {
+		case mainReady && readReady:
+			return nil
+		case !mainReady && primary.PastCreation, !readReady && consumed:
+			terminal = ErrCheckpointMaterializationSkipped
+		case !readReady && s.readFailed:
+			terminal = ErrReadProjectionFailed
+		}
+		if terminal != nil {
+			// Deletion can commit after the first snapshot and remove a marker
+			// before we check it. Its result takes precedence over local failure.
+			if primaryState != nil {
+				latest, err := primaryState()
+				if err != nil || latest.Deleted {
+					return err
+				}
+			}
+
+			return terminal
 		}
 
 		s.progressCond.Wait()

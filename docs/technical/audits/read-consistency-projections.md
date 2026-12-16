@@ -154,6 +154,26 @@ state and must be rebuilt or removed. Opening re-validates that the frozen read
 projection certifies the main horizon. A frozen mismatch is an error because it
 cannot catch up.
 
+Observe the local outcome when audit certification exceeds the checkpoint
+wait budget. The builder advances the normal cursor without publishing
+`.ready`. A fresh Apply reports a committed but unavailable checkpoint.
+A keyed replay exposes the historical outcome, and historical reads still
+require both certified snapshots.
+
+In the parallel workload, verify that the exact committed response releases
+the checkpoint identified in its error details and leaves other owners'
+checkpoints alone. In the singleton model, verify that replay uses the same
+request and idempotency key and that the recovered logs advance the model in
+commit order. An unrelated precondition still follows the failure path.
+
+A follower can inherit the creation log and registry row from a donor snapshot
+without running local main capture. To prove a missed capture, observe the
+live primary snapshot strictly past the creation's same-cluster Raft index
+and check the marker after that observation. At equality the applier can
+still be capturing. For a terminal readiness result, verify deletion with
+fresh primary evidence after the marker checks. A deletion committed between
+the initial registry check and marker cleanup supersedes the failure.
+
 Deletion may block new acquisitions but must preserve both components until an
 existing reader releases them. Evidence must name the filesystem phase, marker,
 registry state, lease, and both horizons. Durable cross-cluster reconstruction

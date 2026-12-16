@@ -635,15 +635,11 @@ func Module() fx.Option {
 				ks *keystore.KeyStore,
 				ss *state.SharedState,
 				attrs *attributes.Attributes,
-				rs *readstore.Store,
-				authCfg internalauth.AuthConfig,
 			) *admission.Admission {
 				var opts []func(*admission.Admission)
 				if cfg.AdmissionMetrics {
 					opts = append(opts, admission.WithMetrics())
 				}
-
-				opts = append(opts, admission.WithAuditProjectionState(rs.AuditProjectionState))
 
 				return admission.NewAdmission(
 					store,

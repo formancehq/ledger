@@ -8,6 +8,12 @@ In one sentence: **admission turns external requests into preloaded, structurall
 
 For client `Apply`, admission verifies signatures, validates structure, and resolves the state needed before consensus. Internal policy reconciliation carries no client signature or business orders.
 
+Admission uses the primary store, committed state, and proposal preloads.
+A derived store's state, availability, generation, or progress cannot gate
+admission. `CreateQueryCheckpoint` follows the same rule for public `Apply`
+and the scheduler. The [checkpoint builder and read path](../read-path/query-checkpoints.md)
+own local certification and availability.
+
 ```mermaid
 sequenceDiagram
     autonumber

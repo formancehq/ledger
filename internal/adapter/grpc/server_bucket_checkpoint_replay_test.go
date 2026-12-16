@@ -84,6 +84,7 @@ func TestApplyCheckpointReplayWhileOriginalWaits(t *testing.T) {
 				t.Fatalf("original returned before materialization: %v", err)
 			default:
 			}
+			require.NoError(t, dal.MarkCheckpointReady(mkdirAllForCheckpoint(t, leader.store.QueryCheckpointMainDir(1))))
 			require.NoError(t, dal.MarkCheckpointReady(mkdirAllForCheckpoint(t, leader.store.QueryCheckpointReadIndexDir(1))))
 			leader.readStore.NotifyProgress()
 			select {
@@ -99,23 +100,23 @@ func TestApplyCheckpointReplayWhileOriginalWaits(t *testing.T) {
 func TestQueryCheckpointDeletedDistinguishesFollowerLag(t *testing.T) {
 	t.Parallel()
 	impl, _ := newCheckpointWaitHarness(t)
-	deleted, err := impl.queryCheckpointDeleted(1)
+	primary, err := impl.queryCheckpointPrimaryState(1)
 	require.NoError(t, err)
-	require.False(t, deleted, "missing before local creation is replication lag")
+	require.False(t, primary.Deleted, "missing before local creation is replication lag")
 	// Test-only fixture writes emulate the atomic FSM create and delete batches.
 	batch := impl.store.OpenWriteSession()
 	require.NoError(t, state.SaveQueryCheckpoint(batch, &raftcmdpb.QueryCheckpointState{CheckpointId: 1}))
 	require.NoError(t, state.StoreNextQueryCheckpointID(batch, 2))
 	require.NoError(t, batch.Commit())
-	deleted, err = impl.queryCheckpointDeleted(1)
+	primary, err = impl.queryCheckpointPrimaryState(1)
 	require.NoError(t, err)
-	require.False(t, deleted, "allocated checkpoint remains live")
+	require.False(t, primary.Deleted, "allocated checkpoint remains live")
 	batch = impl.store.OpenWriteSession()
 	require.NoError(t, state.DeleteQueryCheckpointFromBatch(batch, 1))
 	require.NoError(t, batch.Commit())
-	deleted, err = impl.queryCheckpointDeleted(1)
+	primary, err = impl.queryCheckpointPrimaryState(1)
 	require.NoError(t, err)
-	require.True(t, deleted, "absent previously allocated checkpoint was deleted")
+	require.True(t, primary.Deleted, "absent previously allocated checkpoint was deleted")
 }
 
 func TestApplyCheckpointDeletedWhileFreshCreationWaits(t *testing.T) {
@@ -164,4 +165,31 @@ func TestApplyCheckpointDeletedWhileFreshCreationWaits(t *testing.T) {
 		t.Fatal("deletion did not release fresh creation wait")
 	}
 	require.False(t, dal.CheckpointDirReady(impl.store.QueryCheckpointReadIndexDir(1)))
+}
+
+func TestFreshCheckpointApplyReturnsCancellationAfterCommit(t *testing.T) {
+	t.Parallel()
+	impl, mockCtrl := newCheckpointWaitHarness(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	mockCtrl.EXPECT().Apply(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
+			cancel()
+
+			return &domain.ApplyResult{Logs: []*commonpb.Log{{
+				Sequence: 8,
+				Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{
+					CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: 1, MaxSequence: 7},
+				}},
+			}}}, nil
+		},
+	)
+
+	response, err := impl.Apply(ctx, servicepb.UnsignedApplyRequest("cancel-after-commit", &servicepb.Request{
+		Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}},
+	}))
+	require.Nil(t, response)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "after Apply committed")
 }

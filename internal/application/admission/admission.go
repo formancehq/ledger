@@ -64,9 +64,6 @@ type Admission struct {
 	attrs                 *attributes.Attributes
 	numscriptCache        *numscript.NumscriptCache
 	waitLeaderReady       func(context.Context) error
-	// auditProjectionState is node-local admission state. It may reject a
-	// checkpoint proposal before Raft, but never affects deterministic apply.
-	auditProjectionState func() (disabled, rebuilding bool)
 
 	// clusterPolicyCommitted latches once the replicated cluster policy is
 	// observed committed (revision > 0). The steady-state write path then skips
@@ -126,15 +123,6 @@ var phaseBucketBoundaries = []float64{
 func WithMetrics() func(*Admission) {
 	return func(a *Admission) {
 		a.metricsEnabled = true
-	}
-}
-
-// WithAuditProjectionState prevents every admission trigger (public Apply,
-// ClusterService and the automatic scheduler) from committing a query
-// checkpoint whose audit projection cannot be materialized on this node.
-func WithAuditProjectionState(state func() (disabled, rebuilding bool)) func(*Admission) {
-	return func(a *Admission) {
-		a.auditProjectionState = state
 	}
 }
 
@@ -657,10 +645,6 @@ func (a *Admission) prepareExecutionBatchAdmission(ctx context.Context, req *ser
 		return verifiedBatch{}, err
 	}
 
-	if err := a.checkQueryCheckpointProjectionReady(batch.requests); err != nil {
-		return verifiedBatch{}, err
-	}
-
 	// Only audited execution batches need the replicated audit key and policy.
 	if err := a.waitAuditKeyReady(ctx); err != nil {
 		return verifiedBatch{}, err
@@ -1014,30 +998,6 @@ func (a *Admission) resolveAdmissionResult(ctx context.Context, cmd *raftcmdpb.P
 	}
 
 	return &domain.ApplyResult{Logs: logs, Replayed: result.Replayed}, nil
-}
-
-func (a *Admission) checkQueryCheckpointProjectionReady(reqs []*servicepb.Request) error {
-	if a.auditProjectionState == nil {
-		return nil
-	}
-
-	for _, req := range reqs {
-		if req.GetCreateQueryCheckpoint() == nil {
-			continue
-		}
-
-		disabled, rebuilding := a.auditProjectionState()
-		if disabled {
-			return &domain.BusinessError{Err: domain.ErrAuditDisabled}
-		}
-		if rebuilding {
-			return &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit (rebuilding)"}}
-		}
-
-		return nil
-	}
-
-	return nil
 }
 
 // Barrier proposes a no-op command through Raft and waits for it to be applied.
