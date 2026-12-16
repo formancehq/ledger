@@ -7,8 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.etcd.io/etcd/server/v3/storage/wal"
 	"go.etcd.io/raft/v3/raftpb"
+
+	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
 func TestReceivedSnapshotReplacementSurvivesSegmentRollover(t *testing.T) {
