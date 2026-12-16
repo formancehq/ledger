@@ -319,6 +319,23 @@ historical touch counts and Pebble seek costs.
 
 Consecutive same-kind logs must also exercise production VT decoding with reuse.
 A terminal-purge log followed by a non-purge refund must reset omitted
-`purged_accounts` and `range_purged_volume_count` annotations. Require the new
+`purged_accounts` annotations. Require the new
 lifetime's metadata membership at its pin, rather than only testing the reset
 helper in isolation; stale annotations must not suppress or close the refund.
+
+
+## Usage account-count replay
+
+Per-account volume counts and ledger counters must represent the same usage
+cursor and flush watermark. Closure is folded after every per-cell transition
+in its proposal; it reads the usage projection at that cursor rather than
+newer primary state. Exercise closure, same-address refund and ledger
+recreation within one usage batch and across commit/restart boundaries, with
+duplicate per-cell annotations. Require account-row changes and cursor writes
+to commit and flush together; zero counts leave no row. A writable legacy
+usage store without the projection marker and with an advanced cursor must
+reset and flush before initializing the marker and rebuilding from zero.
+Interrupted reset/marker initialization must never retain an advanced cursor
+without its account counts. Unknown versions fail open. This domain owns lost
+progress or incoherent replay; arithmetic at an established cursor belongs to
+`accounting-invariants`.

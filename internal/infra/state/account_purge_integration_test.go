@@ -199,7 +199,6 @@ func TestAccountClosureAnnotatesUntouchedRetainedCells(t *testing.T) {
 			require.NoError(t, err)
 			final := persisted.GetPayload().GetApply().GetLog()
 			require.Equal(t, []string{address}, final.GetPurgedAccounts())
-			require.Equal(t, uint64(2), final.GetRangePurgedVolumeCount())
 			if trigger == "drain" {
 				require.Len(t, final.GetPurgedVolumes(), 1)
 			} else {

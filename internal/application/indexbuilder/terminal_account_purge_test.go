@@ -428,7 +428,6 @@ func TestTerminalAccountPurgeLiveFoldPreservesRefundMetadata(t *testing.T) {
 	writeLogToFSM(t, b, makeSavedAccountMetadataLog(2, ledger, account, key, "old"))
 	purge := makeSavedAccountMetadataLog(3, ledger, account, key, "closing")
 	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{account}
-	purge.GetPayload().GetApply().GetLog().RangePurgedVolumeCount = 2
 	writeLogToFSM(t, b, purge)
 	writeLogToFSM(t, b, makeSavedAccountMetadataLog(4, ledger, account, key, "refunded"))
 	writeAppliedProposalToFSM(t, b, 1, 2, 4)

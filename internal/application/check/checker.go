@@ -108,7 +108,6 @@ func auditComparableLog(log *commonpb.Log, sequence uint64) *commonpb.Log {
 		apply.Log.NewKeptVolumes = nil
 		apply.Log.EphemeralVolumes = nil
 		apply.Log.PurgedAccounts = nil
-		apply.Log.RangePurgedVolumeCount = 0
 	}
 	if cp := ret.GetPayload().GetCreatedQueryCheckpoint(); cp != nil {
 		cp.AppliedIndex = 0

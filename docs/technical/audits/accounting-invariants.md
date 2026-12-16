@@ -106,10 +106,12 @@ money; keeping a wrong non-zero value or computing the wrong derived count is.
 For NORMAL-to-EPHEMERAL conversion, exercise a metadata-only closing write and
 an earlier write followed by a final chart change. Retained zero-balance cells
 in untouched assets/colors must decrement volume cardinality and increment
-evictions through the residual range-purge count, separately from per-cell
-purges. Compare the produced persisted annotation and current usage at its
-exact audit cursor, then refund and rebuild to detect double counts or stale
-lifetime cardinality.
+evictions through the persisted per-account usage count remaining after
+proposal-wide deduplicated per-cell purges. Compare closure logs, per-account
+projection rows and current usage at its exact audit cursor, then refund and
+rebuild to detect double counts or stale lifetime cardinality. Include closure
+and refund both within one usage batch and across batch/restart boundaries;
+closed rows must disappear and ledger deletion/recreation must reset baselines.
 
 ## Ownership and exclusions
 

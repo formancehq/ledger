@@ -417,7 +417,7 @@ func TestApplyProposalRejectsMissingIncarnationCoverage(t *testing.T) {
 	require.Equal(t, uint64(1), incarnation.GetVolumeCount())
 }
 
-func TestClosedIncarnationAnnotatesResidualVolumes(t *testing.T) {
+func TestClosedIncarnationAnnotatesAccount(t *testing.T) {
 	t.Parallel()
 	for _, draining := range []bool{false, true} {
 		t.Run(fmt.Sprintf("draining=%t", draining), func(t *testing.T) {
@@ -447,11 +447,7 @@ func TestClosedIncarnationAnnotatesResidualVolumes(t *testing.T) {
 				}},
 			}})
 			require.NoError(t, err)
-			want := uint64(3)
-			if draining {
-				want--
-			}
-			require.Equal(t, want, logs[0].GetPayload().GetApply().GetLog().GetRangePurgedVolumeCount())
+			require.Equal(t, []string{key.Account}, logs[0].GetPayload().GetApply().GetLog().GetPurgedAccounts())
 		})
 	}
 }
@@ -482,14 +478,11 @@ func TestClosedIncarnationsAnnotateFinalLogPerLedger(t *testing.T) {
 	require.NoError(t, err)
 	first := logs[0].GetPayload().GetApply().GetLog()
 	require.Empty(t, first.GetPurgedAccounts())
-	require.Zero(t, first.GetRangePurgedVolumeCount())
 	second := logs[1].GetPayload().GetApply().GetLog()
 	require.Equal(t, []string{"account:1"}, second.GetPurgedAccounts())
-	require.Equal(t, uint64(2), second.GetRangePurgedVolumeCount())
 	last := logs[2].GetPayload().GetApply().GetLog()
 	require.Equal(t, []string{"account:0", "account:2"}, last.GetPurgedAccounts())
-	require.Equal(t, uint64(4), last.GetRangePurgedVolumeCount())
 	b.Reset(&commonpb.Timestamp{Data: 200})
 	require.Empty(t, b.closedAccounts)
-	require.Equal(t, uint64(4), last.GetRangePurgedVolumeCount(), "reset must not alter captured annotations")
+	require.Equal(t, []string{"account:0", "account:2"}, last.GetPurgedAccounts(), "reset must not alter captured annotations")
 }

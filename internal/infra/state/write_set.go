@@ -615,7 +615,6 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 				return nil, fmt.Errorf("invariant: purged account %q has no ledger log in its proposal", account.Account)
 			}
 			ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, account.Account)
-			ledgerLog.RangePurgedVolumeCount += account.rangePurgedVolumeCount
 		}
 	}
 

@@ -123,8 +123,8 @@ this manifest.
   `IndexVersionState`, other peer index contents and `usagestore` counters are
   outside its verdict. Treat peer index integrity as the documented gap owned
   by `read-consistency-projections`, not as checker coverage. `NewKeptVolumes`
-  and `RangePurgedVolumeCount` are usage-only log annotations outside primary
-  comparison and audit hashing; their counter arithmetic belongs to
+  is a usage-only log annotation outside primary comparison and audit hashing;
+  persisted per-account usage counts are likewise peer state. Their arithmetic belongs to
   `accounting-invariants`. This exemption does not include `PurgedAccounts`
   or primary incarnation state, whose audit-derived verification remains required.
 - Deletion and retention qualify comparisons. In particular, idempotency
