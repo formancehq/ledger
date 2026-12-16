@@ -5,7 +5,7 @@
 - RC.7 requires a fresh cluster. Previous RC data directories and backups
   cannot initialize or restore RC.7. Existing client requests to the fresh
   cluster see only data written there after cutover. See the [operator cutover
-  procedure and rollback boundary](upgrades.md#rc7-backup-cutover).
+  procedure and rollback boundary](upgrades.md#rc7-operator-cutover-procedure).
 - Account responses expose insertion and update dates from the current account
   incarnation. This change adds response fields. Existing gRPC clients can
   still call the account RPCs and decode their responses.

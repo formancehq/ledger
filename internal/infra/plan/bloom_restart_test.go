@@ -57,7 +57,7 @@ func TestBloomRestartAfterAccountWritePreservesColdCreditAndMetadata(t *testing.
 		t.Cleanup(snapshotter.Stop)
 		machine, err := state.NewMachine(logger, registry, snapshotter, store, dal.NewSentinelFactory(store, false), mp,
 			keystore.NewKeyStore(), state.NewSharedState(), signal.NewNotifications(), filters, "", 0,
-			func(*raftpb.Entry, *dal.WriteSession) error { return nil }, func(commonpb.ClusterPolicyReader) {})
+			func(*raftpb.Entry, *dal.WriteSession) error { return nil })
 		require.NoError(t, err)
 		require.NoError(t, state.NewRecovery(machine, store).RecoverState())
 
@@ -94,7 +94,7 @@ func TestBloomRestartAfterAccountWritePreservesColdCreditAndMetadata(t *testing.
 		order.Technical = &raftcmdpb.OrderTechnical{CoverageBits: bitsForNeeds(needs, build.ExecutionPlan.GetAttributes())}
 		proposal := &raftcmdpb.Proposal{Id: index, Date: &commonpb.Timestamp{Data: 1700000000 + index},
 			CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
-			Orders:         []*raftcmdpb.Order{order}, ExecutionPlan: build.ExecutionPlan}
+			Payload:        &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}}, ExecutionPlan: build.ExecutionPlan}
 		raw, err := proposal.MarshalVT()
 		require.NoError(t, err)
 		result, err := machine.ApplyEntries(t.Context(), store, &raftpb.Entry{Index: new(index), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: raw})
