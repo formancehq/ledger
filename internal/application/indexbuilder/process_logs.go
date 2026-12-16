@@ -268,7 +268,7 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 
 			cfg := b.ledgerConfig(ledgerName)
 			var excludedVolumes *postingExclusions
-			if cfg.indexesPostingDerived() {
+			if cfg.indexesPostingDerived() || len(ledgerLog.GetPurgedAccounts()) > 0 {
 				excludedVolumes = proposals.excludedForLog(lastSeq, ledgerName, ledgerLog)
 			}
 
@@ -307,6 +307,11 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 			}
 
 			if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload(), excludedVolumes); err != nil {
+				_ = batch.Cancel()
+
+				return cursor, err
+			}
+			if err := b.indexPurgedAccounts(cfg, ledgerName, ledgerLog.GetPurgedAccounts()); err != nil {
 				_ = batch.Cancel()
 
 				return cursor, err

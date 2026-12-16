@@ -4,7 +4,7 @@
 
 The checker (`internal/application/check`) verifies that the data persisted in Pebble matches what the [audit hash chain](audit-chain.md) says it should hold. It is invoked **on demand** through the `BucketService.CheckStore` gRPC streaming RPC — there is no built-in cron — and emits a stream of `CheckStoreEvent`s, one per finding, plus periodic `progress` events.
 
-Its job is to verify audit-bound business truth and the persisted projections derived from it. Operational consensus state such as native cluster policy is not compared with business audit history; its durability and restore behavior have separate contracts. Account incarnations are verified for stores using storage schema 4. A business projection the checker does not verify is an integrity gap unless it is rebuilt or explicitly exempted by its lifecycle contract.
+Its job is to verify audit-bound business truth and the persisted projections derived from it. Operational consensus state such as native cluster policy is not compared with business audit history; its durability and restore behavior have separate contracts. Account incarnations are verified for stores using storage schema 4. The incarnation pass derives volume row presence and live nonzero cells from audited postings at proposal boundaries. An account-type-only proposal does not reclassify existing incarnations. Later account writes use the final proposal chart, including conversion of an existing NORMAL incarnation to EPHEMERAL and closure when its live cell count reaches zero. Newly opened incarnations use the same chart. TRANSIENT persistence retains its established behavior. It does not trust stored new/purged-volume annotations when deciding whether an ephemeral account closed. It also compares each stored `purged_accounts` execution signal with those independently derived closures. The main replay removes current account volume and metadata projections on closure while retaining transaction history. A business projection the checker does not verify is an integrity gap unless it is rebuilt or explicitly exempted by its lifecycle contract.
 
 `Checker.Check` runs five ordered phases: `pinCheckSnapshot` pins the primary-store snapshot and reads the log head from the primary Log key; `verifyCheckAudit` verifies the audit chain and builds the business oracle even when there are no logs; `replayLogs` scans logs once, emits replay findings and progress, and derives expected state; `compareProjections` checks stored rows against that state; `incarnationprojection.Verify` compares schema-4 incarnations with the verified audit history. The replay store and primary snapshot stay open through both projection phases. This ordering is part of the streamed event contract: audit findings precede replay progress, and projection findings follow it.
 
@@ -435,6 +435,20 @@ A short list, because it matters for the threat model:
 Single-pass forward iteration over the audit chain and the per-ledger log rows. Replay accumulates into a Pebble-backed scratch. There is no "fast" vs "thorough" mode toggle — the chain check is non-optional, and once you've paid for it, the projection compares are cheap by comparison.
 
 Cost is dominated by Pebble I/O over the audit and ledger-log ranges; expect it to scale linearly with the number of audit entries plus the number of replayed log payloads.
+
+The incarnation fold updates persisted and live cell counts from each touched
+cell's first state and final state within a proposal. It does not scan all
+retained cells when an account receives a posting or metadata write. Cell work
+is proportional to the proposal's distinct touched cells, including repeated
+postings to one cell; metadata-only writes preserve counts without volume
+reads. Account closure discards the scratch account range before any later
+re-funding starts a new lifetime. The separate log-replay fold maintains a
+scratch live-cell membership range, refreshed once per proposal from distinct
+touched volume keys after per-cell purges. It tests that range's first key for
+account closure rather than scanning retained zero cells. Account and ledger
+range deletion remove membership alongside current volumes; later writes rebuild
+it from the new scratch state. No stored incarnation or purge signal seeds
+this independent oracle.
 
 ## Adding a new projection
 

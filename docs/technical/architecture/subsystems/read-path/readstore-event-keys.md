@@ -93,8 +93,17 @@ if it is an `ADD` (a `DEL` decides the same verdict as absence, so the whole
 dead group goes). Verdicts at every admissible pin are unchanged by a pass —
 that is a test, not a claim.
 
-In `0x0C` a group is one cell, so an evicted cell is reclaimed whole and the
-zone shrinks to the cells still held.
+In `0x0C` and its account-first mirror `0x0E`, a group is one cell, so an
+evicted cell is reclaimed whole and both zones shrink to cells still held.
+The reverse mirror is builder-only bookkeeping: terminal account purge also
+range-deletes each cell's reverse events through the purge sequence, without
+waiting for a query lease. Forward events remain available at earlier admissible
+query pins. Buffered events and committed-row masks follow those deletions in
+the same batch. During an initial build, only ordered backfill writes and prunes
+the reverse mirror; live folding may still append forward posting events.
+Backfill must reach the live cursor before readiness promotion. This keeps
+reverse enumeration bounded by the current lifetime's distinct cells rather
+than all closed lifetimes, including when catch-up runs before GC.
 
 The budget applies inside a group. Each slice compares adjacent events below
 the watermark and commits deletion of superseded predecessors. If a slice
@@ -125,7 +134,7 @@ the floor after the walk would reopen exactly that gap.
 ### Edge-triggered cycles
 
 The indexbuilder keeps an in-memory cycle state independently for `0x01`,
-`0x02`, and `0x0C`. An inactive zone starts a full traversal only when it has never
+`0x02`, `0x0C`, and `0x0E`. An inactive zone starts a full traversal only when it has never
 completed one, its effective lease-bounded watermark advanced, or its local
 committed write epoch advanced. A traversal remains budgeted to 4,096 keys per
 wake and captures one stable `(watermark, write epoch)` tuple at its start.

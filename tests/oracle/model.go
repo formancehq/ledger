@@ -920,6 +920,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	next := g.clone()
 	orders := make([]OrderResult, 0, len(bulk.Requests))
 	touched := map[string]map[VolumeKey]bool{}
+	accountTouches := map[string]map[string]struct{}{}
 	retired := map[string]struct{}{}
 
 	// Per-order cells, kept beside the per-ledger union: the FSM hangs each
@@ -1010,6 +1011,30 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			cells[key] = true
 		}
 
+		if oc.OK && oc.Skipped == nil {
+			accounts := accountTouches[name]
+			if accounts == nil {
+				accounts = map[string]struct{}{}
+				accountTouches[name] = accounts
+			}
+			for key := range orderCells {
+				accounts[key.Address] = struct{}{}
+			}
+			for address, metadata := range oc.AccountMetadata {
+				if len(metadata.GetValues()) != 0 {
+					accounts[address] = struct{}{}
+				}
+			}
+			action := req.GetApply().GetAction()
+			if add := action.GetAddMetadata(); add.GetTarget().GetAccount() != nil && len(add.GetMetadata()) != 0 {
+				accounts[add.GetTarget().GetAccount().GetAddr()] = struct{}{}
+			}
+			if del := action.GetDeleteMetadata(); del.GetTarget().GetAccount() != nil {
+				address := del.GetTarget().GetAccount().GetAddr()
+				accounts[address] = struct{}{}
+			}
+		}
+
 		logsBefore := ls.logs.Len()
 
 		if oc.OK {
@@ -1058,6 +1083,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
 		purged := ls.purgeZeroBalance(cells)
+		ls.closeEphemeralAccounts(accountTouches[name])
 
 		ann := ls.classifyVolumes(&base, cells, purged)
 		for _, ot := range orderTouches {
@@ -1847,8 +1873,7 @@ func (s *LedgerState) recordIndexedAddrs(base *LedgerState, firstNew uint64) {
 }
 
 // applyAddMetadata predicts a SaveMetadata, dispatching on the target. Metadata
-// lives outside the volume table, so it never touches the transient/purge
-// write-set.
+// lives outside the volume table but participates in account lifetime cleanup.
 func (s *LedgerState) applyAddMetadata(cmd *commonpb.SaveMetadataCommand) OrderResult {
 	switch t := cmd.GetTarget().GetTarget().(type) {
 	case *commonpb.Target_Account:
@@ -2277,6 +2302,44 @@ func (s *LedgerState) transientViolation(base *LedgerState, touched map[VolumeKe
 	}
 
 	return "", false
+}
+
+// closeEphemeralAccounts removes current state only when no asset/color cell
+// keeps the lifetime alive. Metadata-only births close at this boundary too.
+func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
+	compiled := s.compiled()
+	for address := range touched {
+		matched := s.match(address, compiled)
+		if matched == nil || matched.Persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			continue
+		}
+		live := false
+		for key, volume := range s.volumes.From(VolumeKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			if volume.Input.Cmp(&volume.Output) != 0 {
+				live = true
+
+				break
+			}
+		}
+		if live {
+			continue
+		}
+		for key := range s.volumes.From(VolumeKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			s.volumes = s.volumes.Delete(key)
+		}
+		for key := range s.metadata.From(MetaKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			s.metadata = s.metadata.Delete(key)
+		}
+	}
 }
 
 // purgeZeroBalance drops touched EPHEMERAL/TRANSIENT cells that landed at a zero

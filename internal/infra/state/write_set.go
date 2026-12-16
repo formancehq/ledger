@@ -117,6 +117,7 @@ type WriteSet struct {
 	// time is impossible by design rather than an expected miss.
 	gatedLedgerTypes    map[string]gatedLedgerType
 	incarnationsEnabled bool
+	closedAccounts      []accountClosure
 
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
@@ -296,6 +297,11 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 	if err := b.flushAttributes(batch, genByte, d); err != nil {
 		return err
 	}
+	for _, account := range b.closedAccounts {
+		if err := deleteAccountCurrentAttributes(batch, account.AccountKey); err != nil {
+			return fmt.Errorf("purging ephemeral account %q: %w", account.Account, err)
+		}
+	}
 	if err := b.flushPerLedger(batch, dirtyWords); err != nil {
 		return err
 	}
@@ -332,6 +338,26 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 	if b.incarnationsEnabled {
 		if err := b.adjustIncarnationVolumeCounts(d.partResult); err != nil {
 			return d, fmt.Errorf("adjusting account incarnation volume counts: %w", err)
+		}
+	}
+	if len(b.closedAccounts) > 0 {
+		closed := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
+		for _, account := range b.closedAccounts {
+			closed[account.AccountKey] = struct{}{}
+		}
+		// The account range tombstone below removes both old and newly staged
+		// primary metadata. Do not merge new metadata under the absent
+		// incarnation's canonical cache identity: that would revive it on a
+		// later re-fund.
+		for key := range b.Derived.AccountMetadata.DirtyValues() {
+			if _, ok := closed[key.AccountKey]; ok {
+				delete(b.Derived.AccountMetadata.DirtyValues(), key)
+			}
+		}
+		for key := range b.Derived.AccountMetadata.DirtyDeletions() {
+			if _, ok := closed[key.AccountKey]; ok {
+				delete(b.Derived.AccountMetadata.DirtyDeletions(), key)
+			}
 		}
 	}
 	d.incarnationUpdates, d.incarnationDeletions, err = b.Derived.AccountIncarnations.Merge()
@@ -576,6 +602,21 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 
 		createdLogs = append(createdLogs, log)
 	}
+	if len(b.closedAccounts) > 0 {
+		lastApply := make(map[string]*commonpb.LedgerLog)
+		for _, log := range createdLogs {
+			if apply := log.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
+				lastApply[apply.GetLedgerName()] = apply.GetLog()
+			}
+		}
+		for _, account := range b.closedAccounts {
+			ledgerLog := lastApply[account.LedgerName]
+			if ledgerLog == nil {
+				return nil, fmt.Errorf("invariant: purged account %q has no ledger log in its proposal", account.Account)
+			}
+			ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, account.Account)
+		}
+	}
 
 	return createdLogs, nil
 }
@@ -659,7 +700,8 @@ func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, partResul
 	}
 
 	for _, update := range partResult.kept {
-		b.bloomUpdates.Volumes = append(b.bloomUpdates.Volumes, update.ID)
+		primaryID, _ := attributes.MakeKey(update.CanonicalKey)
+		b.bloomUpdates.Volumes = append(b.bloomUpdates.Volumes, primaryID)
 	}
 
 	if err := b.applyEphemeralPurge(batch, genByte, partResult.purged); err != nil {
@@ -946,6 +988,7 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.transientVolumes = nil
 	b.gatedLedgerTypes = nil
 	b.incarnationsEnabled = false
+	b.closedAccounts = b.closedAccounts[:0]
 	b.volumes.Reset()
 	for i := range b.purgedByLog {
 		b.purgedByLog[i] = nil
@@ -1254,18 +1297,21 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 		// If so, the account had volumes before being marked transient —
 		// skip the zero-balance assertion.
 		//
-		// We need the BASE volume (pre-batch), not the in-batch overlay,
-		// so we read via Derived.Volumes.Parent() rather than scope.
-		// The gate is enforced explicitly via scope.CheckCoverage to
-		// preserve the coverage invariant on this otherwise-engine-
-		// internal read.
+		// We need the BASE volume (pre-batch), not the in-batch overlay.
+		// Both the volume and its account incarnation are declared before
+		// resolving the lifetime-scoped cache identity.
 		if err := scope.CheckCoverage(dal.SubAttrVolume, key); err != nil {
 			storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("coverage check on transient base volume", err)})
 
 			continue
 		}
+		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key.AccountKey); err != nil {
+			storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("coverage check on transient base incarnation", err)})
 
-		baseVol, _, baseErr := b.Derived.Volumes.Parent().GetKey(key)
+			continue
+		}
+
+		baseVol, baseErr := b.Derived.Volumes.GetBase(key)
 		if baseErr != nil && !errors.Is(baseErr, domain.ErrNotFound) {
 			// A non-ErrNotFound fault means the base read failed — the
 			// zero-balance assertion below would run on an unread base and
