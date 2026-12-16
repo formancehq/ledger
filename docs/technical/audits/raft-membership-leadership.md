@@ -101,19 +101,22 @@ reopen, and an incompatible membership change winning before final admission.
 ForceRemoveNode is an emergency exception: it uses raw Raft leadership without
 WaitLeaderReady. It shares the membership coordinator with activation and
 serializes peer removal with final proposal admission. Previously admitted
-proposals may commit after the removal. A consensus-based membership change
-that waits for a lost quorum must not block it: the force path cancels such a
-holder with `ErrConfChangePreempted` and the caller receives a retryable
-error. A capability activation or drain is preemptible only until it submits
+proposals may commit after the removal. A consensus-based change waiting for quorum
+or apply reserves ordinary membership without blocking the force path. Check
+that an actual ConfChange in Ready keeps the reservation through local apply,
+even if the caller cancels. An empty normal entry must let the operation retry
+or exit on cancellation. Check that the original live caller succeeds after
+quorum recovery and that leadership loss ends the old leader's ownership
+without discarding a retained log entry. A capability activation or drain is preemptible only until it submits
 its entry: its barrier and drain preflight waits must not block the force path,
 and a submitted activation must keep the lock until it applies. A drain
 releases the lock once its marker is queued; check that the queued or applied
 marker still rejects every consensus-based membership change, and that a
 force removal during the marker's consensus wait fails the old all-member
 certificate instead of satisfying it. A force path
-whose own request has ended must not preempt anything. A preempted, cancelled,
-automatic, or inherited ConfChange stays in the log and can commit as soon as
-the removal shrinks the voter set. Check that the force path refuses a target
+whose own request has ended must not preempt anything. An ordinary, automatic,
+or inherited ConfChange in the journal can commit as soon as the removal
+shrinks the voter set. Check that the force path refuses a target
 that any unapplied entry would add or promote, scanning committed but
 unapplied entries, every term, and entries not yet in the WAL. Check that it
 never refuses forever: a pending refresh of a voter the quorum depends on must
