@@ -49,6 +49,8 @@ ENV TZ=UTC
 ENV PATH=$PATH:/app
 WORKDIR /app
 COPY --from=compiler /ledger-server .
+COPY LICENSE /usr/share/licenses/ledger/LICENSE
+COPY internal/storage/wal/etcdwal/LICENSE /usr/share/licenses/ledger/etcd-wal/LICENSE
 COPY --from=compiler /ledgerctl .
 COPY --from=compiler /instrumented/symbols/ /symbols/
 ENTRYPOINT ["./ledger-server"]

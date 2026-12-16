@@ -8,13 +8,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	etcdwal "go.etcd.io/etcd/server/v3/storage/wal"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
+	etcdwal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal/waltest"
 )
 

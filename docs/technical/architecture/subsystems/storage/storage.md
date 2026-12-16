@@ -59,6 +59,10 @@ its duration and applied index afterward. If startup stops mid-batch, the last
 "Applying startup WAL batch" record identifies the range in progress. Entry
 payloads and customer data are never logged.
 
+The WAL snapshot scan makes up to three attempts if a WAL segment disappears
+while it is opening the listed files. It logs each retry and fails startup
+if the scan still fails. Other scan errors fail startup immediately.
+
 The main Pebble store, read index, and usage store label background compaction
 and flush events with their store name. Ordinary compactions and flushes are
 debug-only when debug logging is enabled; the start and successful completion
@@ -80,7 +84,9 @@ in binary units (KiB, MiB, GiB) for quick inspection.
 
 ### Concept
 
-The WAL is the main log used by Raft to guarantee entry durability. It uses the `etcd/server/v3/storage/wal` library which provides:
+The WAL is the main log used by Raft to guarantee entry durability.
+[ADR 0006](../../../adr/0006-import-etcd-wal.md) explains why Ledger imports
+etcd’s WAL package. The package provides:
 
 - **Durability**: All writes are synchronized on disk
 - **Performance**: Sequential writes optimized

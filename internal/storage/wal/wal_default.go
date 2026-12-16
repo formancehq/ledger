@@ -13,7 +13,6 @@ import (
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"go.etcd.io/etcd/client/pkg/v3/fileutil"
-	"go.etcd.io/etcd/server/v3/storage/wal"
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
@@ -22,6 +21,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
 )
 
 const (
