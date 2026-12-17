@@ -116,15 +116,6 @@ func (m *AuditEffects) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, er
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if len(m.CompactLogs) > 0 {
-		for iNdEx := len(m.CompactLogs) - 1; iNdEx >= 0; iNdEx-- {
-			size, _ := m.CompactLogs[iNdEx].MarshalToSizedBufferDeterministicVT(dAtA[:i])
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
-			dAtA[i] = 0x1a
-		}
-	}
 	if len(m.TransientVolumes) > 0 {
 		keysPtr := _dethashKeyPoolGithubComFormancehqLedgerV3InternalProtoAuditpbAuditString.Get().(*[]string)
 		keys := (*keysPtr)[:0]

@@ -39,7 +39,7 @@ func TestResolveResponseLogsReadsOwningAuditRecordOnce(t *testing.T) {
 	references := make([]*raftcmdpb.CreatedLogOrReference, 0, logCount)
 	batch := store.OpenWriteSession()
 	for seq := uint64(1); seq <= logCount; seq++ {
-		effects.Logs = append(effects.Logs, &commonpb.Log{Sequence: seq})
+		effects.Logs = append(effects.Logs, &commonpb.Log{})
 		references = append(references, &raftcmdpb.CreatedLogOrReference{
 			Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{ReferenceSequence: seq},
 		})
@@ -47,7 +47,7 @@ func TestResolveResponseLogsReadsOwningAuditRecordOnce(t *testing.T) {
 	logKey := keys.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(logCount).Build()
 	require.NoError(t, batch.SetBytes(logKey, locator[:]))
 	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditRecord{
-		Entry: &auditpb.AuditEntry{Sequence: auditSeq, Outcome: &auditpb.AuditEntry_Success{
+		Entry: &auditpb.AuditEntry{Sequence: auditSeq, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
 		}},
 		Effects: effects, EffectsHash: effects.Digest(),
@@ -68,7 +68,7 @@ func TestResolveResponseLogsReadsOwningAuditRecordOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, logs, logCount)
 	for index, log := range logs {
-		require.True(t, effects.GetLogs()[index].EqualVT(log))
+		require.Equal(t, uint64(index+1), log.GetSequence())
 	}
 	require.Equal(t, 1, opens)
 	require.Equal(t, 1, reader.reads)

@@ -104,7 +104,7 @@ func TestDigestRangeAcrossIndexedLogRanges(t *testing.T) {
 		for seq := first; seq <= last; seq++ {
 			log := ledgerLog(seq, strconv.FormatUint(seq, 10))
 			putLog(t, inline, seq, log)
-			effects.CompactLogs = append(effects.CompactLogs, log.WithCoordinates(0, nil))
+			effects.Logs = append(effects.Logs, log.WithCoordinates(0, nil))
 		}
 		record := &auditpb.AuditRecord{
 			Entry: &auditpb.AuditEntry{Sequence: audit, Timestamp: &commonpb.Timestamp{Data: 123},

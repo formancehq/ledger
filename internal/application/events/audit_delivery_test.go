@@ -26,7 +26,7 @@ func TestAuditDeliverySelectsEntireProposalAndRedactsItems(t *testing.T) {
 	serialized, err := proto.Marshal(order)
 	require.NoError(t, err)
 	date := &commonpb.Timestamp{Data: 123}
-	effects := &auditpb.AuditEffects{CompactLogs: []*commonpb.Log{
+	effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{
 		{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
 			CreateLedger: &commonpb.CreatedLedgerLog{Name: "orders"},
 		}}},

@@ -35,11 +35,15 @@ func appendTestAuditLogs(t *testing.T, batch *dal.WriteSession, logs []*commonpb
 	require.NoError(t, state.AppendLogs(batch, logs))
 	for _, log := range logs {
 		sequence := log.GetSequence()
+		date := log.GetPayload().GetApply().GetLog().GetDate()
+		if date == nil {
+			date = &commonpb.Timestamp{}
+		}
 		record := &auditpb.AuditRecord{
-			Entry: &auditpb.AuditEntry{Sequence: sequence, Outcome: &auditpb.AuditEntry_Success{
+			Entry: &auditpb.AuditEntry{Sequence: sequence, Timestamp: date, Outcome: &auditpb.AuditEntry_Success{
 				Success: &auditpb.AuditSuccess{MinLogSequence: sequence, MaxLogSequence: sequence},
 			}},
-			Effects: &auditpb.AuditEffects{Logs: []*commonpb.Log{log}},
+			Effects: &auditpb.AuditEffects{Logs: []*commonpb.Log{log.WithCoordinates(0, nil)}},
 		}
 		record.EffectsHash = record.GetEffects().Digest()
 		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()

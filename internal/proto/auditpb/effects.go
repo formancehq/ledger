@@ -40,31 +40,26 @@ func (m *AuditRecord) VerifyEffectsDigest() error {
 }
 
 // LogCoordinates describes the sequence and date implied by a log's position
-// in the audit entry. Older effects contain both coordinates in the log itself.
+// in the audit entry.
 type LogCoordinates struct {
 	Sequence uint64
 	Date     *commonpb.Timestamp
-	Compact  bool
 }
 
 func (c LogCoordinates) ValidateSequence(stored uint64) error {
-	expected := c.Sequence
-	if c.Compact {
-		expected = 0
-	}
-	if stored != expected {
+	if stored != 0 {
 		return fmt.Errorf("log at key %d carries sequence %d", c.Sequence, stored)
 	}
 
 	return nil
 }
 
-func (c LogCoordinates) validateCompact(log *commonpb.Log) error {
+func (c LogCoordinates) validate(log *commonpb.Log) error {
 	if err := c.ValidateSequence(log.GetSequence()); err != nil {
 		return err
 	}
 	if c.Date == nil || log.GetPayload().GetApply().GetLog().GetDate() != nil {
-		return fmt.Errorf("invalid compact log date at sequence %d", c.Sequence)
+		return fmt.Errorf("invalid stored log date at sequence %d", c.Sequence)
 	}
 
 	return nil
@@ -72,10 +67,7 @@ func (c LogCoordinates) validateCompact(log *commonpb.Log) error {
 
 // Restore fills the implicit coordinates on a freshly decoded log.
 func (c LogCoordinates) Restore(log *commonpb.Log) error {
-	if !c.Compact {
-		return nil
-	}
-	if err := c.validateCompact(log); err != nil {
+	if err := c.validate(log); err != nil {
 		return err
 	}
 	log.Sequence = c.Sequence
@@ -90,14 +82,14 @@ func (c LogCoordinates) Restore(log *commonpb.Log) error {
 // The resulting logs and their shared payloads are read-only.
 func (m *AuditRecord) CommittedLogs() []*commonpb.Log {
 	effects := m.GetEffects()
-	if len(effects.GetCompactLogs()) == 0 {
-		return effects.GetLogs()
+	if len(effects.GetLogs()) == 0 {
+		return nil
 	}
 
 	first := m.GetEntry().GetSuccess().GetMinLogSequence()
 	date := m.GetEntry().GetTimestamp()
-	logs := make([]*commonpb.Log, len(effects.GetCompactLogs()))
-	for i, log := range effects.GetCompactLogs() {
+	logs := make([]*commonpb.Log, len(effects.GetLogs()))
+	for i, log := range effects.GetLogs() {
 		logs[i] = log.WithCoordinates(first+uint64(i), date)
 	}
 
@@ -114,13 +106,6 @@ func (m *AuditRecord) VerifyEffects() error {
 
 	first, last := success.GetMinLogSequence(), success.GetMaxLogSequence()
 	logs := effects.GetLogs()
-	compact := len(effects.GetCompactLogs()) != 0
-	if compact {
-		if len(logs) != 0 {
-			return fmt.Errorf("audit entry %d mixes full and compact logs", entry.GetSequence())
-		}
-		logs = effects.GetCompactLogs()
-	}
 	count := uint64(len(logs))
 	if count == 0 {
 		if first == 0 && last == 0 {
@@ -128,13 +113,9 @@ func (m *AuditRecord) VerifyEffects() error {
 		}
 	} else if first != 0 && last >= first && last-first == count-1 {
 		for offset, log := range logs {
-			coords := LogCoordinates{Sequence: first + uint64(offset), Date: entry.GetTimestamp(), Compact: compact}
-			if compact {
-				if err := coords.validateCompact(log); err != nil {
-					return fmt.Errorf("audit entry %d: %w", entry.GetSequence(), err)
-				}
-			} else if err := coords.ValidateSequence(log.GetSequence()); err != nil {
-				return fmt.Errorf("audit entry %d has non-contiguous committed logs", entry.GetSequence())
+			coords := LogCoordinates{Sequence: first + uint64(offset), Date: entry.GetTimestamp()}
+			if err := coords.validate(log); err != nil {
+				return fmt.Errorf("audit entry %d: %w", entry.GetSequence(), err)
 			}
 		}
 

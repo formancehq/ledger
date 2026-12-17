@@ -23,7 +23,6 @@ type AuditReplayRecord struct {
 	Entry   *auditpb.AuditEntry
 	Effects *auditpb.AuditEffects // TransientVolumes only
 	Logs    [][]byte
-	Compact bool
 }
 
 type AuditReplayCursor struct {
@@ -116,7 +115,7 @@ func decodeAuditReplayRecord(sequence uint64, value []byte) (AuditReplayRecord, 
 		return AuditReplayRecord{}, fmt.Errorf("invalid effects digest at audit sequence %d", sequence)
 	}
 	record.Effects = &auditpb.AuditEffects{}
-	record.Logs, record.Compact, err = readAuditEffectLogs(effectsWire, record.Effects)
+	record.Logs, err = readAuditEffectLogs(effectsWire, record.Effects)
 
 	return record, err
 }

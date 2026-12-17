@@ -72,7 +72,7 @@ func (b *Builder) replayBackfillAudit(
 
 			transient := domain.TouchedVolumeSet(record.Effects.GetTransientVolumes()[task.ledger].GetVolumes())
 			for i, raw := range record.Logs {
-				coords := auditpb.LogCoordinates{Sequence: first + uint64(i), Date: record.Entry.GetTimestamp(), Compact: record.Compact}
+				coords := auditpb.LogCoordinates{Sequence: first + uint64(i), Date: record.Entry.GetTimestamp()}
 				if err := indexLog(raw, coords, transient); err != nil {
 					_ = batch.Cancel()
 

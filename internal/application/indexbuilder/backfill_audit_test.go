@@ -17,11 +17,11 @@ func TestBackfillConsumesWholeAuditEntryOrRetriesIt(t *testing.T) {
 	t.Parallel()
 	b := newTestBuilderWithStore(t)
 	task := &backfillTask{ledger: "ledger", bbKey: []byte("audit-backfill")}
-	effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{{Sequence: 1}, {Sequence: 2}}}
+	effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{{}, {}}}
 	session := b.pebbleStore.OpenWriteSession()
 	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(1).Build()
 	require.NoError(t, session.SetProtoDeterministic(key, &auditpb.AuditRecord{
-		Entry: &auditpb.AuditEntry{Sequence: 1, Outcome: &auditpb.AuditEntry_Success{
+		Entry: &auditpb.AuditEntry{Sequence: 1, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 2},
 		}},
 		Effects: effects, EffectsHash: effects.Digest(),

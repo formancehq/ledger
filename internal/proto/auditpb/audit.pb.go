@@ -441,14 +441,12 @@ func (x *AuditRecord) GetEffectsHash() []byte {
 // AuditEffects is the complete business projection input for a successful entry.
 type AuditEffects struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Full logs written by earlier RC.7 development builds.
+	// Sequence is the range minimum plus the position in this list.
+	// LedgerLog.date is the audit entry timestamp.
 	Logs             []*commonpb.Log                          `protobuf:"bytes,1,rep,name=logs,proto3" json:"logs,omitempty"`
 	TransientVolumes map[string]*proposalpb.TouchedVolumeList `protobuf:"bytes,2,rep,name=transient_volumes,json=transientVolumes,proto3" json:"transient_volumes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Mutually exclusive with logs. Sequence is the range minimum plus the
-	// position in this list. LedgerLog.date is the audit entry timestamp.
-	CompactLogs   []*commonpb.Log `protobuf:"bytes,3,rep,name=compact_logs,json=compactLogs,proto3" json:"compact_logs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AuditEffects) Reset() {
@@ -491,13 +489,6 @@ func (x *AuditEffects) GetLogs() []*commonpb.Log {
 func (x *AuditEffects) GetTransientVolumes() map[string]*proposalpb.TouchedVolumeList {
 	if x != nil {
 		return x.TransientVolumes
-	}
-	return nil
-}
-
-func (x *AuditEffects) GetCompactLogs() []*commonpb.Log {
-	if x != nil {
-		return x.CompactLogs
 	}
 	return nil
 }
@@ -584,11 +575,10 @@ const file_audit_proto_rawDesc = "" +
 	"\vAuditRecord\x12'\n" +
 	"\x05entry\x18\x01 \x01(\v2\x11.audit.AuditEntryR\x05entry\x12-\n" +
 	"\aeffects\x18\x02 \x01(\v2\x13.audit.AuditEffectsR\aeffects\x12!\n" +
-	"\feffects_hash\x18\x03 \x01(\fR\veffectsHash\"\x99\x02\n" +
+	"\feffects_hash\x18\x03 \x01(\fR\veffectsHash\"\xe9\x01\n" +
 	"\fAuditEffects\x12\x1f\n" +
 	"\x04logs\x18\x01 \x03(\v2\v.common.LogR\x04logs\x12V\n" +
-	"\x11transient_volumes\x18\x02 \x03(\v2).audit.AuditEffects.TransientVolumesEntryR\x10transientVolumes\x12.\n" +
-	"\fcompact_logs\x18\x03 \x03(\v2\v.common.LogR\vcompactLogs\x1a`\n" +
+	"\x11transient_volumes\x18\x02 \x03(\v2).audit.AuditEffects.TransientVolumesEntryR\x10transientVolumes\x1a`\n" +
 	"\x15TransientVolumesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
 	"\x05value\x18\x02 \x01(\v2\x1b.proposal.TouchedVolumeListR\x05value:\x028\x01\"@\n" +
@@ -636,14 +626,13 @@ var file_audit_proto_depIdxs = []int32{
 	4,  // 8: audit.AuditRecord.effects:type_name -> audit.AuditEffects
 	11, // 9: audit.AuditEffects.logs:type_name -> common.Log
 	6,  // 10: audit.AuditEffects.transient_volumes:type_name -> audit.AuditEffects.TransientVolumesEntry
-	11, // 11: audit.AuditEffects.compact_logs:type_name -> common.Log
-	12, // 12: audit.AuditFailure.details:type_name -> common.FailureDetails
-	13, // 13: audit.AuditEffects.TransientVolumesEntry.value:type_name -> proposal.TouchedVolumeList
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	12, // 11: audit.AuditFailure.details:type_name -> common.FailureDetails
+	13, // 12: audit.AuditEffects.TransientVolumesEntry.value:type_name -> proposal.TouchedVolumeList
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_audit_proto_init() }

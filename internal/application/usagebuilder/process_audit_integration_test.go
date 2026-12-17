@@ -1440,14 +1440,14 @@ func TestProcessAuditEntriesSharesAuditRecordAcrossLogReads(t *testing.T) {
 	for index := range uint32(logCount) {
 		seq := uint64(index) + 1
 		effects.Logs = append(effects.Logs, createdTxLog(seq, ledger, nil,
-			[]*commonpb.Posting{usagePosting("world", "alice", "USD", 1)}, nil, nil, nil))
+			[]*commonpb.Posting{usagePosting("world", "alice", "USD", 1)}, nil, nil, nil).WithCoordinates(0, nil))
 		require.NoError(t, batch.SetProto(usageColdAuditItemKey(auditSeq, index), &auditpb.AuditItem{
 			OrderIndex: index, SerializedOrder: order, LogSequence: seq,
 		}))
 	}
 	require.NoError(t, batch.SetBytes(usageColdLogKey(logCount), locator[:]))
 	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditRecord{
-		Entry: &auditpb.AuditEntry{Sequence: auditSeq, Outcome: &auditpb.AuditEntry_Success{
+		Entry: &auditpb.AuditEntry{Sequence: auditSeq, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
 		}},
 		Effects: effects, EffectsHash: effects.Digest(),

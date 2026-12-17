@@ -38,7 +38,7 @@ func TestHistoryReferencesResolveOneAuditPayload(t *testing.T) {
 		}}},
 	}
 	effects := &auditpb.AuditEffects{
-		Logs: logs,
+		Logs: []*commonpb.Log{logs[0].WithCoordinates(0, nil), logs[1].WithCoordinates(0, nil)},
 		TransientVolumes: map[string]*proposalpb.TouchedVolumeList{
 			"ledger": {Volumes: []*commonpb.TouchedVolume{{Account: "transient", Asset: "USD"}}},
 			"other":  {Volumes: []*commonpb.TouchedVolume{{Account: "temporary", Asset: "EUR"}}},
@@ -46,7 +46,7 @@ func TestHistoryReferencesResolveOneAuditPayload(t *testing.T) {
 	}
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetProtoDeterministic(key(dal.SubHistoryAudit, auditSequence), &auditpb.AuditRecord{
-		Entry: &auditpb.AuditEntry{Sequence: auditSequence, Outcome: &auditpb.AuditEntry_Success{
+		Entry: &auditpb.AuditEntry{Sequence: auditSequence, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: 4, MaxLogSequence: 5},
 		}},
 		Effects: effects, EffectsHash: effects.Digest(),
@@ -110,7 +110,7 @@ func TestCompactAuditLogCoordinates(t *testing.T) {
 	log := &commonpb.Log{Sequence: 4, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{
 		Apply: &commonpb.ApplyLedgerLog{LedgerName: "ledger", Log: &commonpb.LedgerLog{Id: 2, Date: date}},
 	}}}
-	effects := &auditpb.AuditEffects{CompactLogs: []*commonpb.Log{log.WithCoordinates(0, nil), {}}}
+	effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{log.WithCoordinates(0, nil), {}}}
 	record := &auditpb.AuditRecord{
 		Entry: &auditpb.AuditEntry{Sequence: 3, Timestamp: date, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: 4, MaxLogSequence: 5},
@@ -179,18 +179,17 @@ func TestCompactAuditLogCoordinates(t *testing.T) {
 	defer func() { require.NoError(t, replay.Close()) }()
 	raw, err := replay.Next(ctx)
 	require.NoError(t, err)
-	require.True(t, raw.Compact)
 	require.Len(t, raw.Logs, 2)
-	require.Equal(t, effects.GetCompactLogs()[0].MarshalDeterministicVT(nil), raw.Logs[0])
+	require.Equal(t, effects.GetLogs()[0].MarshalDeterministicVT(nil), raw.Logs[0])
 
 	corrupt := record.CloneVT()
-	corrupt.Effects.CompactLogs[0].Sequence = 4
+	corrupt.Effects.Logs[0].Sequence = 4
 	corrupt.EffectsHash = corrupt.GetEffects().Digest()
 	require.ErrorContains(t, corrupt.VerifyEffects(), "log at key 4 carries sequence 4")
-	corrupt.Effects.CompactLogs[0].Sequence = 0
-	corrupt.Effects.CompactLogs[0].GetPayload().GetApply().GetLog().Date = date
+	corrupt.Effects.Logs[0].Sequence = 0
+	corrupt.Effects.Logs[0].GetPayload().GetApply().GetLog().Date = date
 	corrupt.EffectsHash = corrupt.GetEffects().Digest()
-	require.ErrorContains(t, corrupt.VerifyEffects(), "invalid compact log date")
+	require.ErrorContains(t, corrupt.VerifyEffects(), "invalid stored log date")
 }
 
 type historyHeadReader struct {
@@ -216,7 +215,7 @@ func TestReadLastHistorySequencesUseKeysWithoutLoadingEffects(t *testing.T) {
 	locator := dal.EncodeLogReference(auditSeq)
 	batch := store.OpenWriteSession()
 	for seq := uint64(1); seq <= logCount; seq++ {
-		effects.Logs = append(effects.Logs, &commonpb.Log{Sequence: seq})
+		effects.Logs = append(effects.Logs, &commonpb.Log{})
 		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
 		require.NoError(t, batch.SetBytes(key, locator[:]))
 	}

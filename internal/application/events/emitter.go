@@ -307,11 +307,7 @@ func (e *Emitter) collectAuditBatch(ctx context.Context, cursor uint64) ([]*even
 			return nil, cursor, false, fmt.Errorf("audit delivery entry %d has no outcome", entry.GetSequence())
 		}
 		scanned = entry.GetSequence()
-		logs := record.GetEffects().GetCompactLogs()
-		if len(logs) == 0 {
-			logs = record.GetEffects().GetLogs()
-		}
-		if !matchesAuditEvent(e.config.EventTypes, logs) {
+		if !matchesAuditEvent(e.config.EventTypes, record.GetEffects().GetLogs()) {
 			continue
 		}
 

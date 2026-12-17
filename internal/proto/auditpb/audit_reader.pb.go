@@ -423,7 +423,6 @@ func NewAuditRecordListReader(s []*AuditRecord) AuditRecordListReader {
 type AuditEffectsReader interface {
 	GetLogs() commonpb.LogListReader
 	GetTransientVolumes() AuditEffects_TransientVolumesMapReader
-	GetCompactLogs() commonpb.LogListReader
 	Mutate() *AuditEffects
 }
 
@@ -435,10 +434,6 @@ func (r *auditEffectsReadonly) GetLogs() commonpb.LogListReader {
 
 func (r *auditEffectsReadonly) GetTransientVolumes() AuditEffects_TransientVolumesMapReader {
 	return auditEffects_transientVolumesMapReadonly((*AuditEffects)(r).GetTransientVolumes())
-}
-
-func (r *auditEffectsReadonly) GetCompactLogs() commonpb.LogListReader {
-	return commonpb.NewLogListReader((*AuditEffects)(r).GetCompactLogs())
 }
 
 func (r *auditEffectsReadonly) Mutate() *AuditEffects {

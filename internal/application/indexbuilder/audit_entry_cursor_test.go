@@ -32,9 +32,13 @@ func appendAuditedTestLogs(batch *dal.WriteSession, logs []*commonpb.Log) error 
 	}
 	for _, log := range logs {
 		sequence := log.GetSequence()
+		date := log.GetPayload().GetApply().GetLog().GetDate()
+		if date == nil {
+			date = &commonpb.Timestamp{}
+		}
 		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
-		effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{log}}
-		entry := &auditpb.AuditEntry{Sequence: sequence, Outcome: &auditpb.AuditEntry_Success{
+		effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{log.WithCoordinates(0, nil)}}
+		entry := &auditpb.AuditEntry{Sequence: sequence, Timestamp: date, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: sequence, MaxLogSequence: sequence},
 		}}
 		if err := batch.SetProto(key, &auditpb.AuditRecord{Entry: entry, Effects: effects, EffectsHash: effects.Digest()}); err != nil {

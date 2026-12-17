@@ -184,7 +184,8 @@
 - Primary history stores each log's global sequence and ledger log date once
   per proposal, through the audit range and timestamp. HTTP, gRPC and sink
   log payloads retain both fields. Start RC.7 with the same build on all
-  nodes. Earlier RC.7 development binaries cannot read the compact format.
+  nodes. Use fresh volumes when switching from an earlier RC.7 development
+  build with the previous audit log encoding.
 - A successful proposal that produces logs writes one history lookup row
   at its last log sequence. Older RC.7 development binaries cannot read
   the new range lookup rows.

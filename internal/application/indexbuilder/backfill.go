@@ -1396,9 +1396,6 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 		if err := log.UnmarshalVT(raw); err != nil {
 			return err
 		}
-		if err := coords.ValidateSequence(log.GetSequence()); err != nil {
-			return err
-		}
 		if err := coords.Restore(log); err != nil {
 			return err
 		}

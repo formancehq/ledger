@@ -131,13 +131,12 @@ An `UncommittedFailure` is a technical interruption before a business verdict: p
 
 Each fresh successful order produces a `Log`. The successful audit record
 carries those logs in sequence order and the batch's transient-volume sets.
-New effects use `compact_logs`. Each log's global sequence is
+Each log's global sequence is
 `AuditSuccess.min_log_sequence` plus its zero-based position in the list.
 For a ledger-scoped log, `LedgerLog.date` is the audit entry's effective
 timestamp. Ledger-local IDs and business timestamps remain in the payload.
 Readers reconstruct both coordinates for log responses, sink delivery and
-projection replay. They can also read the full `logs` representation written
-by earlier RC.7 development builds.
+projection replay. The stored entries in `AuditEffects.logs` omit both fields.
 
 The private audit preimage binds the SHA-256 digest of the deterministic
 stored `AuditEffects` protobuf encoding. The checker verifies that encoding

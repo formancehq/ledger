@@ -25,8 +25,8 @@ Use the second complete checkpoint after a meaningful mutation to confirm
 that audit records retain their committed logs, transient-volume effects,
 and the authenticated effects digest on the destination. Resolve the
 restored range lookup rows against that same record, including the first log
-of a proposal with several logs. For compact logs, compare
-reconstructed global sequences and ledger log dates with the source. Run the checker
+of a proposal with several logs. Verify that stored logs omit the global
+sequence and ledger log date. Compare both reconstructed fields with the source. Run the checker
 before admitting new work into the restored history.
 
 ## Evidence boundary

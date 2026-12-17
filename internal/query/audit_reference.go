@@ -44,17 +44,11 @@ func visitAuditMessage(wire []byte, visit func(protowire.Number, []byte, []byte)
 }
 
 // readAuditEffectLogs borrows the log payloads and optionally decodes transient
-// volumes for replay. Both forms use their own field, so a missing sequence
-// in a legacy log cannot be mistaken for an implicit sequence.
-func readAuditEffectLogs(wire []byte, transient *auditpb.AuditEffects) (logs [][]byte, compact bool, err error) {
+// volumes for replay.
+func readAuditEffectLogs(wire []byte, transient *auditpb.AuditEffects) (logs [][]byte, err error) {
 	err = visitAuditMessage(wire, func(field protowire.Number, payload, encoded []byte) error {
 		switch field {
-		case 1, 3: // AuditEffects.logs and AuditEffects.compact_logs
-			isCompact := field == 3
-			if len(logs) != 0 && compact != isCompact {
-				return errors.New("audit effects mix full and compact logs")
-			}
-			compact = isCompact
+		case 1: // AuditEffects.logs
 			logs = append(logs, payload)
 		case 2: // AuditEffects.transient_volumes
 			if transient != nil {
@@ -65,7 +59,7 @@ func readAuditEffectLogs(wire []byte, transient *auditpb.AuditEffects) (logs [][
 		return nil
 	})
 
-	return logs, compact, err
+	return logs, err
 }
 
 // readAuditReference opens the header and borrows the effects wire bytes
@@ -115,7 +109,6 @@ type auditLogPayloads struct {
 	first, last uint64
 	logs        [][]byte
 	date        *commonpb.Timestamp
-	compact     bool
 }
 
 func (p *auditLogPayloads) contains(sequence uint64) bool {
@@ -130,7 +123,7 @@ func (p *auditLogPayloads) load(reader dal.PebbleGetter, audit uint64) error {
 	if err != nil {
 		return err
 	}
-	logs, compact, err := readAuditEffectLogs(effects, nil)
+	logs, err := readAuditEffectLogs(effects, nil)
 	if err != nil {
 		return fmt.Errorf("reading logs in audit record %d: %w", audit, err)
 	}
@@ -138,7 +131,7 @@ func (p *auditLogPayloads) load(reader dal.PebbleGetter, audit uint64) error {
 	if first == 0 || last < first || len(logs) == 0 || last-first != uint64(len(logs))-1 {
 		return fmt.Errorf("audit record %d has an inconsistent log range [%d, %d]", audit, first, last)
 	}
-	*p = auditLogPayloads{audit: audit, first: first, last: last, logs: logs, date: header.GetTimestamp(), compact: compact}
+	*p = auditLogPayloads{audit: audit, first: first, last: last, logs: logs, date: header.GetTimestamp()}
 
 	return nil
 }
@@ -166,7 +159,7 @@ func (p *auditLogPayloads) decode(sequence uint64, log *commonpb.Log) error {
 		return fmt.Errorf("decoding log %d: %w", sequence, err)
 	}
 
-	return (auditpb.LogCoordinates{Sequence: sequence, Date: p.date, Compact: p.compact}).Restore(log)
+	return (auditpb.LogCoordinates{Sequence: sequence, Date: p.date}).Restore(log)
 }
 
 func (p *auditLogPayloads) decodePoint(reader dal.PebbleGetter, sequence uint64, value []byte, log *commonpb.Log) error {
