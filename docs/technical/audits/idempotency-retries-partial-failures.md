@@ -43,9 +43,10 @@ regression alone cannot prove the historical retry behavior.
 
 ## Forwarded preload gaps inside a keyed batch
 
-Admission forwards a keyed order whose dependency discovery failed, marked
-the journal outcome `PRELOAD_UNAVAILABLE`, so the FSM dedup gate can replay a frozen
-outcome. Without one, the batch executes in sequence and the forwarded order
+When a storage read error leaves preparation incomplete, admission can forward
+the order with `PRELOAD_UNAVAILABLE` under a key or when it predicts a reference
+skip. The FSM first checks for a retained outcome. With a fresh key, the batch
+executes in sequence and the forwarded order
 fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE`. An order
 that whitelists `TRANSACTION_REFERENCE_CONFLICT` is checked against its
 transaction reference first and skipped when the reference exists. An earlier
@@ -197,13 +198,19 @@ A scripted create or Numscript execution that carries a reference and whitelists
 and must replay that outcome after the reference registry changes, including a
 ledger deletion that purges it. Admission plans the script whether or not it
 predicts the skip. A planning failure is forwarded with
-a `REPLAN` preparation journal, the keys preparation read and their
-preparation journal when the skip is predicted, or when the request is keyed and
-admission would otherwise refuse the failure. A keyed state-dependent failure
-not predicted to skip keeps `PRELOAD_UNAVAILABLE`: the FSM skips it when its
-reference was committed since admission and otherwise returns the retryable
-`PRELOAD_UNAVAILABLE`. An unkeyed request not predicted to skip is still
-refused at admission. Prove replay after deletion for a failure before
+a `REPLAN` preparation journal carrying the completed reads and their coverage
+when the skip is predicted or when the request is keyed and admission would
+otherwise refuse the failure. Unkeyed inline parse, compile, and argument-binding
+failures stay at admission.
+
+A completed storage lookup can yield a missing or invalid `meta()` value. The
+covered order reaches apply as `EXECUTION_READY` with or without a key. Prove
+that a fresh attempt uses current inputs and audits a definitive VM refusal.
+For a keyed refusal, repair the metadata and verify that the identical retry
+returns the retained refusal without another audit entry. Inject a storage
+read error separately to exercise the [preparation gap](#forwarded-preload-gaps-inside-a-keyed-batch).
+
+Prove replay after deletion for a failure before
 any read and one after a read. Prove that a fresh keyed request with the
 reference absent is refused at apply with the failure facts admission gives an
 order it cannot skip, audited and frozen when the failure is definitive. Hold a
