@@ -1231,6 +1231,21 @@ Operator-run commands already set a standard endpoint and are unchanged. This
 CLI-only change requires no stopped upgrade or configuration change. For
 endpoint selection and failure behavior, see [Distributed tracing](./cli.md#distributed-tracing-opentelemetry).
 
+### Query checkpoint schedule time zones
+
+Admission rejects a `SetQueryCheckpointSchedule` cron that starts with a `TZ=`
+or `CRON_TZ=` prefix other than `UTC` followed by a space. The client receives
+`INVALID_CRON_EXPRESSION` before proposal, and no audit entry is written.
+Unprefixed expressions and the `UTC` prefix are unaffected, and apply is
+unchanged.
+
+Apply resolves a prefixed zone from each node's tzdata and `ZONEINFO`. This
+check ships with the [RC.7 fresh-storage cutover](#one-time-compatibility-break-in-rc7):
+RC.7 replays no RC.6 entry and never runs alongside an RC.6 leader, so every
+committed schedule passed the check. When setting the schedule again after the
+cutover, use an unprefixed or `UTC` expression. See
+[query checkpoints](../technical/architecture/subsystems/read-path/query-checkpoints.md#time-zone-prefix).
+
 ## Repairing historical transaction address indexes
 
 A builder fix can preserve transaction-address history for purged EPHEMERAL

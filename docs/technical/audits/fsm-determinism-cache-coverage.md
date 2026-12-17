@@ -532,6 +532,15 @@ covered FSM mutation. The audit log carries both target values. RC.7 does not
 replay pre-cutover orders. Compare log bytes and target and filter readback
 after replay of the same RC.7 order on equivalent FSMs.
 
+## Query checkpoint schedule time zones
+
+`SetQueryCheckpointSchedule` apply parses the committed cron. A `TZ=` or
+`CRON_TZ=` zone resolves through node-local tzdata and `ZONEINFO`, so admission
+accepts only `UTC` followed by a space. The check ships with the RC.7
+fresh-storage cutover, so every committed schedule passed it. Report any path
+that commits a schedule with another zone, and any other apply
+path whose validity depends on a library's implicit node-local lookup.
+
 ## Transaction account metadata address failures
 
 Caller metadata and merged script metadata must use the same deterministic

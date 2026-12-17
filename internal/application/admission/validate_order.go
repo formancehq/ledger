@@ -75,6 +75,11 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderSigningKey(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
+	// Runs before the cron parser, which panics on a time zone prefix without a
+	// following space.
+	if err := validateOrderQueryCheckpointSchedule(order); err != nil {
+		return &domain.BusinessError{Err: err}
+	}
 	if scheduleOrder := order.GetSystemScoped().GetSetQueryCheckpointSchedule(); scheduleOrder != nil {
 		schedule, err := processing.CronParser.Parse(scheduleOrder.GetCron())
 		if err == nil && processing.NonPositiveCronInterval(scheduleOrder.GetCron()) {
