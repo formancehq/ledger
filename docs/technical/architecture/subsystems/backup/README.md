@@ -1,5 +1,13 @@
 # Backup and restore
 
+Contracts in this subsystem:
+
+- [Checkpoint restore parity](incremental-restore-contract.md): read before
+  changing persisted state, audited orders, or deletion cascades that a
+  cross-cluster restore must preserve.
+- [Operator backup scheduling](operator-scheduling.md): read before changing
+  the Kubernetes `Backup` and `BackupRun` controllers.
+
 Starting with the incompatible RC.7 epoch, backup manifests carry
 `formatVersion: 2`. Restore and a new backup attempt both refuse an existing
 manifest without this version before replacing its manifest or pruning remote
