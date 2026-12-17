@@ -74,15 +74,17 @@ func appendAuditRecord(b *dal.WriteSession, record *auditpb.AuditRecord) error {
 	return nil
 }
 
-// appendLogReferences keeps sequences addressable without copying the
-// committed payload out of its audit record.
-func appendLogReferences(batch *dal.WriteSession, logs []*commonpb.Log, auditSequence uint64) error {
-	ref := dal.EncodeLogReference(auditSequence)
-	for _, log := range logs {
-		key := batch.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Consume()
-		if err := batch.SetBytes(key, ref[:]); err != nil {
-			return fmt.Errorf("inserting reference for log %d: %w", log.GetSequence(), err)
-		}
+// appendLogRangeReference writes one lookup row for a proposal with logs.
+func appendLogRangeReference(batch *dal.WriteSession, logs []*commonpb.Log, auditSequence uint64) error {
+	if len(logs) == 0 {
+		return nil
+	}
+
+	last := logs[len(logs)-1].GetSequence()
+	key := batch.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(last).Consume()
+	ref := dal.EncodeLogRangeReference(auditSequence)
+	if err := batch.SetBytes(key, ref[:]); err != nil {
+		return fmt.Errorf("inserting reference for log range ending at %d: %w", last, err)
 	}
 
 	return nil

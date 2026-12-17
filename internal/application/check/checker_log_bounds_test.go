@@ -582,6 +582,22 @@ func TestCheck_LogBounds_RestoreLostTailIsOtherwiseInvisible(t *testing.T) {
 	require.Contains(t, errs[0].GetMessage(), "(3 logs)")
 }
 
+func TestCheckLogBoundsReportsDeletedRange(t *testing.T) {
+	t.Parallel()
+	store, attrs := setupPurgedTransientCell(t)
+	head, rows := highestStoredLogKey(t, store)
+	require.EqualValues(t, 3, head)
+	require.Equal(t, 2, rows, "ledger creation and the two-order proposal each write one row")
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+
+	deleteLogRowsAbove(t, store, 1)
+	findings := runFSMPurgeCheck(t, store, attrs)
+	gaps := errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SEQUENCE_GAP)
+	require.Len(t, gaps, 1)
+	require.EqualValues(t, 2, gaps[0].GetLogSequence())
+	require.Contains(t, gaps[0].GetMessage(), "log sequences 2..3 are missing")
+}
+
 // TestCheck_LogBounds_InjectedLogAboveAuditedRange covers the reverse
 // direction: a Log row nothing in the audit chain produced. Log rows are not
 // hash-bound, so the audited ranges are the only statement of which positions

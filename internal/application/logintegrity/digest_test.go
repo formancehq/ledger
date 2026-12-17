@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -88,6 +90,54 @@ func TestDigestRangeCanonicalAndResultSensitive(t *testing.T) {
 	single, err := digestDB(t, left, 1, 1)
 	require.NoError(t, err)
 	require.NotEqual(t, leftDigest.Hash, single.Hash)
+}
+
+func TestDigestRangeAcrossIndexedLogRanges(t *testing.T) {
+	t.Parallel()
+	inline, indexed := newLogDB(t), newLogDB(t)
+	key := func(sub byte, seq uint64) []byte {
+		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(seq).Build()
+	}
+	for i := range uint64(2) {
+		first, last, audit := i*3+1, i*3+3, i+1
+		effects := &auditpb.AuditEffects{}
+		for seq := first; seq <= last; seq++ {
+			log := ledgerLog(seq, strconv.FormatUint(seq, 10))
+			putLog(t, inline, seq, log)
+			effects.CompactLogs = append(effects.CompactLogs, log.WithCoordinates(0, nil))
+		}
+		record := &auditpb.AuditRecord{
+			Entry: &auditpb.AuditEntry{Sequence: audit, Timestamp: &commonpb.Timestamp{Data: 123},
+				Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: first, MaxLogSequence: last}}},
+			Effects: effects, EffectsHash: effects.Digest(),
+		}
+		ref := dal.EncodeLogRangeReference(audit)
+		require.NoError(t, indexed.Set(key(dal.SubHistoryAudit, audit), record.MarshalDeterministicVT(nil), pebble.Sync))
+		require.NoError(t, indexed.Set(key(dal.SubHistoryLog, last), ref[:], pebble.Sync))
+	}
+
+	want, err := digestDB(t, inline, 2, 5)
+	require.NoError(t, err)
+	got, err := digestDB(t, indexed, 2, 5)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	require.NoError(t, indexed.Delete(key(dal.SubHistoryLog, 3), pebble.Sync))
+	_, err = digestDB(t, indexed, 2, 5)
+	var missing *MissingLogError
+	require.ErrorAs(t, err, &missing)
+	require.EqualValues(t, 2, missing.Sequence)
+
+	wrongRef := dal.EncodeLogRangeReference(1)
+	require.NoError(t, indexed.Set(key(dal.SubHistoryLog, 6), wrongRef[:], pebble.Sync))
+	_, err = digestDB(t, indexed, 2, 5)
+	require.ErrorContains(t, err, "log range key ends at 6 but audit record 1 ends at 3")
+
+	ref := dal.EncodeLogRangeReference(2)
+	require.NoError(t, indexed.Set(key(dal.SubHistoryLog, 6), ref[:], pebble.Sync))
+	putLog(t, indexed, 4, ledgerLog(4))
+	_, err = digestDB(t, indexed, 4, 5)
+	require.ErrorContains(t, err, "log range [4, 6] overlaps previous key 4")
 }
 
 func TestDigestRangeRejectsHolesAndCorruptSequence(t *testing.T) {

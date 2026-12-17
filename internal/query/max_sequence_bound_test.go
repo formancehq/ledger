@@ -86,7 +86,7 @@ func TestReadersIncludeMaxUint64Sequence(t *testing.T) {
 		defer func() { _ = iter.Close() }()
 
 		require.True(t, iter.First(), "the raw iterator must reach the row")
-		require.EqualValues(t, uint64(math.MaxUint64), binary.BigEndian.Uint64(iter.Key()[2:10]))
+		require.EqualValues(t, uint64(math.MaxUint64), iter.Sequence())
 	})
 
 	t.Run("ReadLastAuditEntry", func(t *testing.T) {

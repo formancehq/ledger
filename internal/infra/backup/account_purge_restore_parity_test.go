@@ -192,7 +192,10 @@ func TestBackup_WriteTimeAccountConversionSecondCheckpointParity(t *testing.T) {
 	verifyClosed(sourceStore)
 	verifyClosed(restored)
 	for _, store := range []*dal.Store{sourceStore, restored} {
-		closing, err := query.ReadLogBySequence(ctx, store, closingSequence)
+		handle, err := store.NewReadHandle()
+		require.NoError(t, err)
+		closing, err := query.ReadLogBySequence(ctx, handle, closingSequence)
+		require.NoError(t, handle.Close())
 		require.NoError(t, err)
 		require.Equal(t, []string{account}, closing.GetPayload().GetApply().GetLog().GetPurgedAccounts())
 		residual, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, account, "EUR", "").Bytes())

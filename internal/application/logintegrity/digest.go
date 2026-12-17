@@ -92,8 +92,7 @@ func DigestRange(ctx context.Context, reader dal.PebbleReader, first, last uint6
 	binary.BigEndian.PutUint64(word[:], last)
 	_, _ = h.Write(word[:])
 
-	start := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(first).Build()
-	valid := iter.SeekGE(start)
+	valid := iter.First()
 	for seq := first; ; seq++ {
 		if err := ctx.Err(); err != nil {
 			return RangeDigest{}, err
@@ -106,12 +105,7 @@ func DigestRange(ctx context.Context, reader dal.PebbleReader, first, last uint6
 			return RangeDigest{}, &MissingLogError{Sequence: seq}
 		}
 
-		key := iter.Key()
-		if len(key) != 10 {
-			return RangeDigest{}, fmt.Errorf("malformed log key of %d bytes at sequence %d", len(key), seq)
-		}
-		keySeq := binary.BigEndian.Uint64(key[2:])
-		if keySeq != seq {
+		if iter.Sequence() != seq {
 			return RangeDigest{}, &MissingLogError{Sequence: seq}
 		}
 

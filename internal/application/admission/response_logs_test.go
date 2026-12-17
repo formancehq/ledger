@@ -14,7 +14,7 @@ import (
 )
 
 type responseAuditReadCounter struct {
-	dal.PebbleGetter
+	dal.PebbleReader
 
 	auditKey []byte
 	reads    int
@@ -25,7 +25,7 @@ func (c *responseAuditReadCounter) Get(key []byte) ([]byte, io.Closer, error) {
 		c.reads++
 	}
 
-	return c.PebbleGetter.Get(key)
+	return c.PebbleReader.Get(key)
 }
 
 func TestResolveResponseLogsReadsOwningAuditRecordOnce(t *testing.T) {
@@ -34,7 +34,7 @@ func TestResolveResponseLogsReadsOwningAuditRecordOnce(t *testing.T) {
 	const auditSeq, logCount = 7, 64
 	keys := dal.NewKeyBuilder()
 	auditKey := keys.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(auditSeq).Build()
-	locator := dal.EncodeLogReference(auditSeq)
+	locator := dal.EncodeLogRangeReference(auditSeq)
 	effects := &auditpb.AuditEffects{}
 	references := make([]*raftcmdpb.CreatedLogOrReference, 0, logCount)
 	batch := store.OpenWriteSession()
@@ -43,9 +43,9 @@ func TestResolveResponseLogsReadsOwningAuditRecordOnce(t *testing.T) {
 		references = append(references, &raftcmdpb.CreatedLogOrReference{
 			Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{ReferenceSequence: seq},
 		})
-		logKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
-		require.NoError(t, batch.SetBytes(logKey, locator[:]))
 	}
+	logKey := keys.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(logCount).Build()
+	require.NoError(t, batch.SetBytes(logKey, locator[:]))
 	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditRecord{
 		Entry: &auditpb.AuditEntry{Sequence: auditSeq, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
@@ -58,9 +58,9 @@ func TestResolveResponseLogsReadsOwningAuditRecordOnce(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, handle.Close()) }()
 
-	reader := &responseAuditReadCounter{PebbleGetter: handle, auditKey: auditKey}
+	reader := &responseAuditReadCounter{PebbleReader: handle, auditKey: auditKey}
 	opens := 0
-	logs, err := resolveResponseLogs(t.Context(), references, func() (dal.PebbleGetter, error) {
+	logs, err := resolveResponseLogs(t.Context(), references, func() (dal.PebbleReader, error) {
 		opens++
 
 		return reader, nil

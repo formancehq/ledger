@@ -185,3 +185,6 @@
   per proposal, through the audit range and timestamp. HTTP, gRPC and sink
   log payloads retain both fields. Start RC.7 with the same build on all
   nodes. Earlier RC.7 development binaries cannot read the compact format.
+- A successful proposal that produces logs writes one history lookup row
+  at its last log sequence. Older RC.7 development binaries cannot read
+  the new range lookup rows.

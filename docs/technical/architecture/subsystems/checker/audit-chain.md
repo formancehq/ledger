@@ -142,9 +142,20 @@ by earlier RC.7 development builds.
 The private audit preimage binds the SHA-256 digest of the deterministic
 stored `AuditEffects` protobuf encoding. The checker verifies that encoding
 before reconstructing the public logs and authenticates the header through
-the chain. The log history index maps each log sequence to its audit record.
-Backfills read audit records in order, and point log reads use the lookup key
-and the record's range to retrieve the embedded payload.
+the chain. For a proposal with logs, the FSM stages one history lookup
+key at the range's inclusive maximum. Its value identifies the owning audit
+record. The index row, audit record and audit items commit in the same Pebble
+batch. A failed batch leaves none of those staged writes durable, and Raft
+replay applies the entry again.
+
+Point reads seek to the first lookup key at or above the requested sequence.
+A range row must agree with the audit record's maximum, and the record must
+cover the requested sequence before a read can return a log. Paged ledger
+reads resolve their selected log IDs to global sequences and reuse the
+current range. Sequential readers expand valid ranges, and the checker
+rejects overlapping or mismatched ranges and detects missing sequences.
+Readers also accept individual log lookup rows written by development
+builds. Backfills continue to read audit records in order.
 `AuditItem.SerializedOrder` continues to bind the order's canonical bytes
 independently of its committed effects.
 

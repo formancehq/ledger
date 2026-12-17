@@ -285,7 +285,7 @@ const (
 
 // History sub-prefixes (zone 0x04).
 const (
-	SubHistoryLog       byte = 0x01 // [ZoneHistory][SubHistoryLog][log_seq BE 8] → audit reference
+	SubHistoryLog       byte = 0x01 // [ZoneHistory][SubHistoryLog][last_log_seq BE 8] → audit range reference
 	SubHistoryAudit     byte = 0x02 // [ZoneHistory][SubHistoryAudit][audit_seq BE 8] → AuditRecord
 	SubHistoryAuditItem byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
 	_                   byte = 0x04 // retired applied-proposal index

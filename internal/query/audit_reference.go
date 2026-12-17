@@ -7,6 +7,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -105,4 +106,84 @@ func readAuditReference(reader dal.PebbleGetter, sequence uint64) (*auditpb.Audi
 	}
 
 	return header, effects, nil
+}
+
+// auditLogPayloads owns the wire bytes for the most recently resolved audit
+// record. The raw slices allow decoding one log without decoding its siblings.
+type auditLogPayloads struct {
+	audit       uint64
+	first, last uint64
+	logs        [][]byte
+	date        *commonpb.Timestamp
+	compact     bool
+}
+
+func (p *auditLogPayloads) contains(sequence uint64) bool {
+	return p.audit != 0 && sequence >= p.first && sequence <= p.last
+}
+
+func (p *auditLogPayloads) load(reader dal.PebbleGetter, audit uint64) error {
+	if p.audit == audit {
+		return nil
+	}
+	header, effects, err := readAuditReference(reader, audit)
+	if err != nil {
+		return err
+	}
+	logs, compact, err := readAuditEffectLogs(effects, nil)
+	if err != nil {
+		return fmt.Errorf("reading logs in audit record %d: %w", audit, err)
+	}
+	first, last := header.GetSuccess().GetMinLogSequence(), header.GetSuccess().GetMaxLogSequence()
+	if first == 0 || last < first || len(logs) == 0 || last-first != uint64(len(logs))-1 {
+		return fmt.Errorf("audit record %d has an inconsistent log range [%d, %d]", audit, first, last)
+	}
+	*p = auditLogPayloads{audit: audit, first: first, last: last, logs: logs, date: header.GetTimestamp(), compact: compact}
+
+	return nil
+}
+
+func (p *auditLogPayloads) loadIndexedRange(reader dal.PebbleGetter, end uint64, value []byte) error {
+	audit, err := dal.DecodeLogReference(value)
+	if err != nil {
+		return err
+	}
+	if err := p.load(reader, audit); err != nil {
+		return err
+	}
+	if p.last != end {
+		return fmt.Errorf("log range key ends at %d but audit record %d ends at %d", end, audit, p.last)
+	}
+
+	return nil
+}
+
+func (p *auditLogPayloads) decode(sequence uint64, log *commonpb.Log) error {
+	if !p.contains(sequence) {
+		return fmt.Errorf("audit record %d does not cover log %d", p.audit, sequence)
+	}
+	if err := log.UnmarshalVT(p.logs[sequence-p.first]); err != nil {
+		return fmt.Errorf("decoding log %d: %w", sequence, err)
+	}
+
+	return (auditpb.LogCoordinates{Sequence: sequence, Date: p.date, Compact: p.compact}).Restore(log)
+}
+
+func (p *auditLogPayloads) decodePoint(reader dal.PebbleGetter, sequence uint64, value []byte, log *commonpb.Log) error {
+	audit, err := dal.DecodeLogReference(value)
+	if err != nil {
+		return err
+	}
+	if audit == 0 {
+		if err := log.UnmarshalVT(value); err != nil {
+			return fmt.Errorf("decoding log %d: %w", sequence, err)
+		}
+
+		return nil
+	}
+	if err := p.load(reader, audit); err != nil {
+		return err
+	}
+
+	return p.decode(sequence, log)
 }

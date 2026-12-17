@@ -1002,7 +1002,7 @@ func (a *Admission) resolveAdmissionResult(ctx context.Context, cmd *raftcmdpb.P
 			_ = handle.Close()
 		}
 	}()
-	logs, err := resolveResponseLogs(ctx, result.Logs, func() (dal.PebbleGetter, error) {
+	logs, err := resolveResponseLogs(ctx, result.Logs, func() (dal.PebbleReader, error) {
 		var openErr error
 		handle, openErr = a.store.NewReadHandle()
 
@@ -1018,7 +1018,7 @@ func (a *Admission) resolveAdmissionResult(ctx context.Context, cmd *raftcmdpb.P
 func resolveResponseLogs(
 	ctx context.Context,
 	results []*raftcmdpb.CreatedLogOrReference,
-	openReader func() (dal.PebbleGetter, error),
+	openReader func() (dal.PebbleReader, error),
 ) ([]*commonpb.Log, error) {
 	logs := make([]*commonpb.Log, len(results))
 	var reader *query.LogReader
@@ -1040,6 +1040,7 @@ func resolveResponseLogs(
 				return nil, fmt.Errorf("opening read handle for idempotent response: %w", err)
 			}
 			reader = query.NewLogReader(handle)
+			defer func() { _ = reader.Close() }()
 		}
 
 		log, err := reader.ReadBySequence(ctx, refSeq)

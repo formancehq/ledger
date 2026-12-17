@@ -14,6 +14,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 func TestHistoryReferencesResolveOneAuditPayload(t *testing.T) {
@@ -88,7 +89,10 @@ func TestHistoryReferencesResolveOneAuditPayload(t *testing.T) {
 	batch = store.OpenWriteSession()
 	require.NoError(t, batch.SetBytes(key(dal.SubHistoryLog, 6), ref[:]))
 	require.NoError(t, batch.Commit())
-	_, err = ReadLogBySequence(ctx, store, 6)
+	latest, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, latest.Close()) }()
+	_, err = ReadLogBySequence(ctx, latest, 6)
 	require.ErrorContains(t, err, "audit record 11 does not cover log 6")
 }
 
@@ -115,10 +119,9 @@ func TestCompactAuditLogCoordinates(t *testing.T) {
 	}
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetProtoDeterministic(key(dal.SubHistoryAudit, 3), record))
-	ref := dal.EncodeLogReference(3)
-	for seq := uint64(4); seq <= 5; seq++ {
-		require.NoError(t, batch.SetBytes(key(dal.SubHistoryLog, seq), ref[:]))
-	}
+	ref := dal.EncodeLogRangeReference(3)
+	require.NoError(t, batch.SetBytes(key(dal.SubHistoryLog, 5), ref[:]))
+	require.NoError(t, batch.SetProto(key(dal.SubHistoryLog, 7), &commonpb.Log{Sequence: 7}))
 	require.NoError(t, batch.Commit())
 
 	snapshot, err := store.NewReadHandle()
@@ -134,6 +137,42 @@ func TestCompactAuditLogCoordinates(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 5, last.GetSequence())
 	require.Nil(t, last.GetPayload())
+
+	points := NewLogReader(snapshot)
+	defer func() { require.NoError(t, points.Close()) }()
+	for _, seq := range []uint64{5, 4, 5} {
+		got, err := points.ReadBySequence(ctx, seq)
+		require.NoError(t, err)
+		require.Equal(t, seq, got.GetSequence())
+	}
+	for _, seq := range []uint64{3, 6} {
+		got, err := points.ReadBySequence(ctx, seq)
+		require.NoError(t, err)
+		require.Nil(t, got)
+	}
+	resumed, err := ReadLogsSince(ctx, snapshot, 4)
+	require.NoError(t, err)
+	got, err := cursor.Collect(resumed)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.EqualValues(t, 5, got[0].GetSequence())
+	require.EqualValues(t, 7, got[1].GetSequence())
+
+	const ledgerName = "ledger"
+	keys := dal.NewKeyBuilder()
+	index := newGetterWithEntries(t, map[string][]byte{
+		string(readstore.LedgerLogKey(keys, ledgerName, 1)): ledgerLogIndexValue(4),
+		string(readstore.LedgerLogKey(keys, ledgerName, 2)): ledgerLogIndexValue(5),
+		string(readstore.LedgerLogKey(keys, ledgerName, 3)): ledgerLogIndexValue(7),
+	})
+	page, err := ReadLedgerLogsCompiled(ctx, snapshot, index, ledgerName, [][]byte{logID8(3), logID8(2), logID8(1)})
+	require.NoError(t, err)
+	pageLogs, err := cursor.Collect(page)
+	require.NoError(t, err)
+	require.Len(t, pageLogs, 3)
+	require.EqualValues(t, 7, pageLogs[0].GetSequence())
+	require.EqualValues(t, 5, pageLogs[1].GetSequence())
+	require.True(t, log.EqualVT(pageLogs[2]))
 
 	replay, err := ReadAuditReplayRecords(snapshot, 0)
 	require.NoError(t, err)

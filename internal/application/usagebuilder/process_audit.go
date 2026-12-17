@@ -169,6 +169,8 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 	}
 
 	defer func() { _ = entriesCursor.Close() }()
+	logs := query.NewLogReader(handle)
+	defer func() { _ = logs.Close() }()
 
 	startCursor := cursor
 	lastProgressLog := b.currentTime()
@@ -233,7 +235,6 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 			// boundary at which a (ledger, account, asset) key can change
 			// persistence class at most once. See applyVolumeAnnotations.
 			entryState := newEntryVolumeState()
-			logs := query.NewLogReader(handle)
 
 			for _, item := range items {
 				// LogSequence == 0 → idempotent replay or non-log-producing

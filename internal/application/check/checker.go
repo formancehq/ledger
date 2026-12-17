@@ -477,9 +477,9 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	expectedSeq := uint64(1)
 
 	// What the loop measures about the stored rows, for logBoundsVerifier.compare
-	// below. Every field is read off the Pebble key and recorded BEFORE the
-	// row's value is examined, so a row skipped as LOG_SEQUENCE_MISMATCH still
-	// counts as a position the store occupies.
+	// below. Each sequence is obtained from the history index. Range rows expand
+	// only after their boundary matches the referenced audit record. Legacy
+	// rows count by physical key even if their payload sequence diverges.
 	//
 	// highestKey is filled in from the pre-loop read rather than accumulated:
 	// same pinned snapshot, same bounds, so the two cannot disagree, and
@@ -508,12 +508,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			return nil, ctx.Err()
 		}
 
-		// Extract sequence from key: [ZoneHistory(1)][SubHistoryLog(1)][sequence(8)]
-		key := logIter.Key()
-		if len(key) != 10 {
-			return nil, fmt.Errorf("malformed log key of %d bytes", len(key))
-		}
-		seq := binary.BigEndian.Uint64(key[2:])
+		seq := logIter.Sequence()
 
 		// Rows above the bound are COUNTED, not measured by the width of the
 		// interval they sit in: a sparse injection occupies a wide range with

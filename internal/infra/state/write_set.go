@@ -267,7 +267,7 @@ type mergeDrained struct {
 //     mergeSimpleWithCache so the marshaled value bytes are shared.
 //     ZonePerLedger (0x03): SubPLReversions (01) → MirrorSourceHead (04) →
 //     MirrorStatus (06). Sub-prefix 05 is reserved and unused (EN-1513).
-//     ZoneHistory (0x04): SubHistoryLog references (01). SubHistoryAudit (02),
+//     ZoneHistory (0x04): SubHistoryLog range references (01). SubHistoryAudit (02),
 //     AuditItem (03) are written by applyProposal
 //     after Merge returns, preserving the global History ordering.
 //     ZoneIdempotency (0x05).
@@ -311,7 +311,7 @@ func (b *WriteSet) merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 	}
 	// History logs precede the later history rows written by applyProposal.
 	if auditSequence != 0 {
-		err = appendLogReferences(batch, createdLogs, auditSequence)
+		err = appendLogRangeReference(batch, createdLogs, auditSequence)
 	} else {
 		// Isolated order replay has no audit record to reference.
 		err = AppendLogs(batch, createdLogs)

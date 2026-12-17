@@ -226,6 +226,9 @@ func decodeValue(key, val []byte) string {
 		if err != nil {
 			return "(invalid log reference)"
 		}
+		if dal.IsLogRangeReference(val) {
+			return fmt.Sprintf("(log range reference to audit sequence %d; key is the inclusive upper bound)", auditSequence)
+		}
 		if auditSequence != 0 {
 			return fmt.Sprintf("(log reference to audit sequence %d)", auditSequence)
 		}
