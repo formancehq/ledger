@@ -619,6 +619,22 @@ func TestScript_SkippableReferenceLeavesPlanningFailureToFSM(t *testing.T) {
 	require.Equal(t, refused.reason, live.ApplyAdmitted(fresh, verdict).Reason)
 }
 
+func TestScript_EphemeralIdempotencyKeyLeavesPlanningFailureToFSM(t *testing.T) {
+	t.Parallel()
+
+	live, _ := scriptFixtures(t)
+	unplannable := withReference(scriptReq("L", unplannableScript, map[string]string{"m": "@world"}, false), "R", true)
+	bulk := bulkOf(oracletest.TxReqL("L", "unfunded", "a", "USD", 1), unplannable)
+
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, live.Apply(bulk).Reason)
+
+	bulk.HasEphemeralIdempotencyKey = true
+	verdict := live.Admit(bulk)
+	require.Empty(t, verdict.reason)
+	require.Contains(t, verdict.replanned, 1)
+	require.Equal(t, domain.ErrReasonInsufficientFunds, live.ApplyAdmitted(bulk, verdict).Reason)
+}
+
 // A library reference's planning failure is never refused at admission: the
 // version may have been missing, and NUMSCRIPT_NOT_FOUND frozen under the key,
 // on an earlier attempt. The FSM re-plans it to the same failure. The same

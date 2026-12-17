@@ -356,6 +356,7 @@ func dispatchBulk(src *generation.Source, ctx context.Context, client servicepb.
 		return
 	}
 	c.stampIdempotency(src, &bulk)
+	bulk.HasEphemeralIdempotencyKey = bulk.IdempotencyKey == ""
 	var predictedCheckpointID uint64
 	if checkpointCreate {
 		predictedCheckpointID = c.modelState.NextQueryCheckpointID()

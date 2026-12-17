@@ -723,6 +723,7 @@ func (g GlobalState) Admit(bulk Bulk) Admission {
 }
 
 func staticScriptFailure(bulk Bulk) string {
+	keyed := bulk.IdempotencyKey != "" || bulk.HasEphemeralIdempotencyKey
 	for _, req := range bulk.Requests {
 		if save := req.GetSaveNumscript(); save != nil {
 			if save.GetContent() != "" {
@@ -740,7 +741,7 @@ func staticScriptFailure(bulk Bulk) string {
 		ct := req.GetApply().GetAction().GetCreateTransaction()
 		script := ct.GetScript()
 		if script.GetPlain() == "" || ct.GetScriptReference() != nil ||
-			len(ct.GetPostings()) != 0 || (bulk.IdempotencyKey != "" && skipsOnReference(req)) {
+			len(ct.GetPostings()) != 0 || (keyed && skipsOnReference(req)) {
 			continue
 		}
 		parsed := parseScript(script.GetPlain())
