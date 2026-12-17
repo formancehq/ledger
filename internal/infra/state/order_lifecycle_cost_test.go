@@ -59,11 +59,12 @@ func TestOrderLifecycleCostDoesNotGrowWithRetainedCells(t *testing.T) {
 			ws.BeginOrder(0)
 			ws.Volumes().Put(key, &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(5), Output: commonpb.NewUint256FromUint64(5)})
 			log := sentinelLog(false)
+			log.GetPayload().GetApply().LedgerName = key.LedgerName
 			log.Sequence = 2
 			require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
 			require.Len(t, ws.closedAccounts, 1)
-			require.Len(t, ws.lifecycle.previous, 1)
-			require.Len(t, ws.lifecycle.purged, 1)
+			require.Len(t, ws.ephemeral.accounts[key.AccountKey].volumes, 1)
+			require.Len(t, ws.ephemeral.purged, 1)
 		})
 	}
 }
@@ -79,6 +80,7 @@ func BenchmarkEphemeralOrderFinalization(b *testing.B) {
 				ws.BeginOrder(0)
 				ws.Volumes().Put(key, value)
 				log := sentinelLog(false)
+				log.GetPayload().GetApply().LedgerName = key.LedgerName
 				log.Sequence = 2
 				if err := scope.(processing.OrderFinalizer).FinishOrder(log); err != nil {
 					b.Fatal(err)
@@ -89,6 +91,8 @@ func BenchmarkEphemeralOrderFinalization(b *testing.B) {
 }
 
 // Keep the distinct working set fixed while increasing the atomic batch size.
+// Includes proposal validation, ordinary owner setup and final count reduction;
+// excludes posting execution, cache publication, log annotation and durable commit.
 func BenchmarkRepeatedAccountOrderFinalization(b *testing.B) {
 	for _, ephemeral := range []bool{false, true} {
 		for _, orders := range []int{1, 50, 500} {
@@ -96,6 +100,8 @@ func BenchmarkRepeatedAccountOrderFinalization(b *testing.B) {
 				ws, scope, key := orderLifecycleCostFixture(b, 0)
 				if !ephemeral {
 					_, _, err := ws.fsm.Registry.Ledgers.KeyStore().Put((domain.LedgerKey{Name: key.LedgerName}).Bytes(), &commonpb.LedgerInfo{Name: key.LedgerName})
+					require.NoError(b, err)
+					_, _, err = ws.fsm.Registry.AccountIncarnations.KeyStore().Put(key.AccountKey.Bytes(), &commonpb.AccountIncarnation{Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, BirthSequence: 1, VolumeCount: 1, LiveVolumeCount: 1, InsertedAt: &commonpb.Timestamp{Data: 1}, UpdatedAt: &commonpb.Timestamp{Data: 1}, FirstUsage: &commonpb.Timestamp{Data: 1}})
 					require.NoError(b, err)
 				}
 				value := &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(5), Output: commonpb.NewUint256FromUint64(5)}
@@ -106,14 +112,13 @@ func BenchmarkRepeatedAccountOrderFinalization(b *testing.B) {
 						ws.BeginOrder(i)
 						ws.Volumes().Put(key, value)
 						log := sentinelLog(false)
+						log.GetPayload().GetApply().LedgerName = key.LedgerName
 						log.Sequence = uint64(i) + 2
 						if err := scope.(processing.OrderFinalizer).FinishOrder(log); err != nil {
 							b.Fatal(err)
 						}
 					}
-					if err := ws.ValidateTransientVolumes(scope); err != nil {
-						b.Fatal(err)
-					}
+					completeBenchmarkAccountFinalization(b, ws, scope)
 				}
 			})
 		}
@@ -138,31 +143,30 @@ func TestRepeatedOrderAccountingRetainsDistinctKeys(t *testing.T) {
 		logs = append(logs, log)
 	}
 	require.NoError(t, ws.ValidateTransientVolumes(scope))
-	require.Len(t, ws.lifecycle.logicalDeltas, 1)
-	require.Empty(t, ws.lifecycle.updates)
-	require.Len(t, ws.lifecycle.batchVolumes, 1)
-	require.NoError(t, ws.checkLifecycleVolumes())
+	require.Nil(t, ws.ephemeral)
+	updates, _, err := ws.Derived.Volumes.Merge()
+	require.NoError(t, err)
+	ws.allVolumeUpdates = updates
+	require.Len(t, updates, 1)
 	require.NoError(t, ws.verifyPostingDeltas(logs))
 	logs[99].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().Postings[0].Amount = commonpb.NewUint256FromUint64(2)
 	require.ErrorContains(t, ws.verifyPostingDeltas(logs), "volume delta mismatch")
 }
 
-func TestOrderAccountingRetainsIntermediateDecrease(t *testing.T) {
+func TestEphemeralAccountingRetainsIntermediateDecrease(t *testing.T) {
 	t.Parallel()
 	ws, scope, key := orderLifecycleCostFixture(t, 0)
 	ws.fsm.sentinelMode = true
-	_, _, err := ws.fsm.Registry.Ledgers.KeyStore().Put((domain.LedgerKey{Name: key.LedgerName}).Bytes(), &commonpb.LedgerInfo{Name: key.LedgerName})
-	require.NoError(t, err)
 	ws.Reset(&commonpb.Timestamp{Data: 1})
 	for i, n := range []uint64{1, 0, 2} {
 		ws.BeginOrder(i)
 		ws.Volumes().Put(key, &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(n + 5), Output: commonpb.NewUint256FromUint64(n)})
 		log := sentinelLog(false)
+		log.GetPayload().GetApply().LedgerName = key.LedgerName
 		log.Sequence = uint64(i) + 2
 		require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
 	}
-	require.Len(t, ws.lifecycle.decreased, 1)
-	require.ErrorContains(t, ws.checkLifecycleVolumes(), "volume input decreased")
+	require.ErrorContains(t, verifyVolumeUpdateMonotonicity(ws.ephemeral.logical), "volume input decreased")
 }
 
 func TestMixedBatchKeepsNormalVolumesOutOfOrderLifecycle(t *testing.T) {
@@ -185,22 +189,20 @@ func TestMixedBatchKeepsNormalVolumesOutOfOrderLifecycle(t *testing.T) {
 			ws.Volumes().Put(key, &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(uint64(i) + 6)})
 		}
 		log := sentinelLog(false)
+		log.GetPayload().GetApply().LedgerName = ephemeral.LedgerName
 		log.Sequence = uint64(i) + 2
 		require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
-		require.False(t, ws.lifecycle.perOrder[normal.AccountKey])
-		require.True(t, ws.lifecycle.perOrder[ephemeral.AccountKey])
-		require.NotContains(t, ws.lifecycle.volumes, normal.AccountKey)
-		require.NotContains(t, ws.lifecycle.previous, normal)
-		require.Len(t, ws.lifecycle.updates, 1)
-		require.Equal(t, ephemeral, ws.lifecycle.updates[0].Key)
+		require.False(t, ws.tracksEphemeral(normal.AccountKey))
+		require.True(t, ws.tracksEphemeral(ephemeral.AccountKey))
+		_, err := ws.Derived.AccountIncarnations.Get(normal.AccountKey)
+		require.ErrorIs(t, err, domain.ErrNotFound)
+		require.Len(t, ws.ephemeral.logical, i+1)
 	}
-	// The ordinary count is reduced once, from the final batch value.
-	require.NoError(t, ws.finalizeBatchAccounts(scope))
-	require.Len(t, ws.lifecycle.batchVolumes, 1)
-	require.Equal(t, normal, ws.lifecycle.batchVolumes[0].Key)
+	// The ordinary owner is created only on the existing batch path.
+	require.NoError(t, ws.ValidateTransientVolumes(scope))
+	require.NoError(t, ws.ensureAccountIncarnations(scope, 2))
 	owner, err := ws.Derived.AccountIncarnations.Get(normal.AccountKey)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), owner.GetBirthSequence())
-	require.Equal(t, uint64(1), owner.GetVolumeCount())
-	require.Equal(t, uint64(1), owner.GetLiveVolumeCount())
+	require.Zero(t, owner.GetVolumeCount()) // Count reduction follows at Merge.
 }

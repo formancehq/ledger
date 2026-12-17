@@ -376,13 +376,13 @@ func TestGlobalState_Apply_TransientBalancedPersistedRowNotGrandfathered(t *test
 }
 
 // An account holds an asset while it has a persisted volume cell for it, as
-// decided by its ordered writes; steady TRANSIENT cells still reset at
-// the end of their atomic batch.
+// decided by the final proposal chart for ordinary addresses. EPHEMERAL
+// candidates retain their separate order-boundary lifetime contract.
 func TestGlobalState_Apply_AssetHolders(t *testing.T) {
 	t.Parallel()
 
 	// Transient at order time but un-churned within the same bulk: the
-	// later chart change cannot turn earlier transient writes into persisted cells.
+	// final chart classifies the ordinary cell NORMAL and keeps its zero balance.
 	churned := NewGlobalState().Apply(bulkOf(
 		oracletest.AddTypeReqP("t", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
 		oracletest.TxReq("world", "t:1", "USD", 5),
@@ -390,7 +390,7 @@ func TestGlobalState_Apply_AssetHolders(t *testing.T) {
 		oracletest.RemoveTypeReq("t"),
 	))
 	require.True(t, churned.OK)
-	require.False(t, churned.State.Ledger("L").HoldsAsset("t:1", "USD", 0))
+	require.True(t, churned.State.Ledger("L").HoldsAsset("t:1", "USD", 0))
 
 	// Steady-state transient (zero pre-bulk value, transient at end of bulk):
 	// never persisted.
@@ -831,19 +831,11 @@ func TestGlobalState_Fingerprint_DistinguishesVolumeAnnotations(t *testing.T) {
 	require.Equal(t, one.State.Ledger("L").LogKinds(), together.State.Ledger("L").LogKinds())
 	require.Equal(t, one.State.Ledger("L").volumes.Fingerprint(), together.State.Ledger("L").volumes.Fingerprint())
 
-	// Grouping no longer changes annotations: world is already present at
-	// the second order in either case.
+	// Ordinary cells retain proposal-wide creation annotations on every
+	// touching log. Across two proposals, world is already old in the second.
 	require.Equal(t, "a:2:USD:", one.State.Ledger("L").LogRows()[1].NewKeptVolumes)
-	require.Equal(t, hashState(one.State), hashState(together.State))
-	// Keep the fingerprint regression: a different annotation must still
-	// distinguish a candidate, even when all business volumes match.
-	changed := together.State.clone()
-	ls := changed.ledgers["L"]
-	log := *ls.logs.Get(1)
-	log.newKept = "a:2:USD:,world:USD:"
-	ls.logs = ls.logs.Set(1, &log)
-	changed.ledgers["L"] = ls
-	require.NotEqual(t, hashState(one.State), hashState(changed))
+	require.Equal(t, "a:2:USD:,world:USD:", together.State.Ledger("L").LogRows()[1].NewKeptVolumes)
+	require.NotEqual(t, hashState(one.State), hashState(together.State))
 }
 
 // A second creation of a live index is rejected (EN-2009).

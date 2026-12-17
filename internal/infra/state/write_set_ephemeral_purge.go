@@ -57,18 +57,10 @@ type volumePartitionResult struct {
 func (b *WriteSet) partitionVolumes(
 	updates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
 ) (volumePartitionResult, error) {
-	var result volumePartitionResult
-	if b.lifecycle != nil && !b.lifecycle.merging {
-		result = b.lifecycle.partition
-		clear(result.kept)
-		clear(result.purged)
-		clear(result.transient)
-		result.kept = result.kept[:0]
-		result.purged = result.purged[:0]
-		result.transient = result.transient[:0]
-	} else {
-		result.kept = make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(updates))
+	result := volumePartitionResult{
+		kept: make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(updates)),
 	}
+
 	for _, update := range updates {
 		// Account types come from ValidateTransientVolumes' gated resolution,
 		// never from a raw Derived.Ledgers read: the classification below picks
@@ -90,20 +82,17 @@ func (b *WriteSet) partitionVolumes(
 		}
 
 		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if b.lifecycle != nil {
-			var classified bool
-			if b.lifecycle.merging {
-				persistence, classified = b.lifecycle.volumePersistence[update.Key]
-			} else {
-				persistence, classified = b.lifecycle.persistence[update.Key.AccountKey]
-			}
-			if !classified {
-				return volumePartitionResult{}, fmt.Errorf("invariant: volume for account %q has no order lifecycle classification", update.Key.Account)
-			}
-		} else if entry.found {
+		if entry.found {
 			if matched := accounttype.FindMatchingType(update.Key.Account, entry.compiled); matched != nil {
 				persistence = matched.GetPersistence()
 			}
+		}
+		if b.tracksEphemeral(update.Key.AccountKey) {
+			cell, ok := b.ephemeral.accounts[update.Key.AccountKey].volumes[update.Key]
+			if !ok {
+				return volumePartitionResult{}, fmt.Errorf("invariant: tracked volume %v has no incarnation transition", update.Key)
+			}
+			persistence = cell.persistence
 		}
 		switch persistence {
 		case commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
@@ -117,8 +106,8 @@ func (b *WriteSet) partitionVolumes(
 			// previously purged cells are tombstoned, so Old is undefined
 			// even before cache rotation.
 			persisted := update.Old.IsDefined()
-			if b.lifecycle != nil {
-				persisted = b.lifecycle.baseVolumePresent[update.Key]
+			if b.tracksEphemeral(update.Key.AccountKey) {
+				persisted = b.ephemeral.accounts[update.Key.AccountKey].volumes[update.Key].persisted
 			}
 			if persisted {
 				if isVolumeZeroBalance(update.New) {

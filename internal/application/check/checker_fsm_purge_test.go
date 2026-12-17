@@ -878,7 +878,14 @@ func TestCheckerFSMOrderedPersistenceSurvivesChartChanges(t *testing.T) {
 				} else {
 					orders = append(orders, fsmPurgeTransactionOrder("t-13:one", "world", "drain"), remove, replacement)
 				}
+				rejected := grouped && normalFirst
 				switch {
+				case rejected:
+					result := applyFSMPurgeProposalResult(t, machine, store, attrs, 2, orders...)
+					require.Len(t, result.Results, 1)
+					var nonzero *domain.ErrTransientAccountNonZero
+					require.ErrorAs(t, result.Results[0].Error, &nonzero)
+					require.Equal(t, []domain.AccountAssetKey{{Account: "t-13:one", Asset: "USD"}}, nonzero.Accounts)
 				case grouped:
 					applyFSMPurgeProposal(t, machine, store, attrs, 2, orders...)
 				case !normalFirst:
@@ -894,11 +901,16 @@ func TestCheckerFSMOrderedPersistenceSurvivesChartChanges(t *testing.T) {
 				key := domain.AccountKey{LedgerName: "ledger", Account: "t-13:one"}
 				volume, err := attrs.Volume.Get(store, domain.NewVolumeKey(key.LedgerName, key.Account, "USD", "").Bytes())
 				require.NoError(t, err)
-				if normalFirst {
-					require.NotNil(t, volume)
-					require.Equal(t, "10", volume.GetInput().ToBigInt().String())
-				} else {
+				if rejected || !normalFirst && !grouped {
 					require.Nil(t, volume)
+				} else {
+					require.NotNil(t, volume)
+					if normalFirst {
+						require.Equal(t, "10", volume.GetInput().ToBigInt().String())
+					} else {
+						require.Equal(t, "5", volume.GetInput().ToBigInt().String())
+						require.Equal(t, "5", volume.GetOutput().ToBigInt().String())
+					}
 				}
 				config := store.OpenWriteSession()
 				require.NoError(t, config.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
@@ -907,4 +919,53 @@ func TestCheckerFSMOrderedPersistenceSurvivesChartChanges(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCheckerFSMTransientZeroOverlaySurvivesEphemeralConversion(t *testing.T) {
+	t.Parallel()
+	machine, store, attrs := newFSMPurgeMachine(t)
+	applyFSMPurgeProposal(t, machine, store, attrs, 1, fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT))
+	remove := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RemoveAccountType{RemoveAccountType: &raftcmdpb.RemoveAccountTypeOrder{Name: "t13"}}}}}}}
+	fund := fsmPurgeTransactionOrder("world", "t-13:one", "fund-after-conversion")
+	fund.GetLedgerScoped().GetApply().GetCreateTransaction().Postings[0].Amount = commonpb.NewUint256FromUint64(2)
+	applyFSMPurgeProposal(t, machine, store, attrs, 2,
+		fsmPurgeTransactionOrder("world", "t-13:one", "transient-fund"),
+		fsmPurgeTransactionOrder("t-13:one", "world", "transient-drain"),
+		remove, addAccountTypeOrder("ledger", "replacement", "t-13:{sub}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL), fund,
+	)
+	volume, err := attrs.Volume.Get(store, domain.NewVolumeKey("ledger", "t-13:one", "USD", "").Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, volume)
+	require.Equal(t, "7", volume.GetInput().ToBigInt().String())
+	require.Equal(t, "5", volume.GetOutput().ToBigInt().String())
+	config := store.OpenWriteSession()
+	require.NoError(t, config.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
+	require.NoError(t, config.Commit())
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+}
+
+func TestCheckerFSMPersistedTransientDrainResetsBeforeEphemeralConversion(t *testing.T) {
+	t.Parallel()
+	machine, store, attrs := newFSMPurgeMachine(t)
+	remove := func(name string) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RemoveAccountType{RemoveAccountType: &raftcmdpb.RemoveAccountTypeOrder{Name: name}}}}}}}
+	}
+	applyFSMPurgeProposal(t, machine, store, attrs, 1, fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL))
+	applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmPurgeTransactionOrder("world", "t-13:one", "normal-fund"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 3, remove("t13"), addAccountTypeOrder("ledger", "transient", "t-13:{sub}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT))
+	fund := fsmPurgeTransactionOrder("world", "t-13:one", "fund-after-conversion")
+	fund.GetLedgerScoped().GetApply().GetCreateTransaction().Postings[0].Amount = commonpb.NewUint256FromUint64(2)
+	applyFSMPurgeProposal(t, machine, store, attrs, 4,
+		fsmPurgeTransactionOrder("t-13:one", "world", "transient-drain"),
+		remove("transient"), addAccountTypeOrder("ledger", "ephemeral", "t-13:{sub}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL), fund,
+	)
+	volume, err := attrs.Volume.Get(store, domain.NewVolumeKey("ledger", "t-13:one", "USD", "").Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, volume)
+	require.Equal(t, "2", volume.GetInput().ToBigInt().String(), "a previously persisted cell is purged when it drains")
+	require.Zero(t, volume.GetOutput().ToBigInt().Sign())
+	config := store.OpenWriteSession()
+	require.NoError(t, config.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
+	require.NoError(t, config.Commit())
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
 }

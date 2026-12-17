@@ -193,6 +193,27 @@ func TestAdmitNormalAccountMixedRepeatedAndNewCells(t *testing.T) {
 					mixed,
 					actions.AddAccountTypeWithPersistenceAction(ledger, "pool", "pool:{id}", persistence),
 					actions.SaveAccountMetadataAction(ledger, account, map[string]string{"convert": "yes"})))
+				if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+					// The unchanged TRANSIENT path uses the proposal's final chart:
+					// neither newly created cell may finish the batch funded.
+					var nonzero *domain.ErrTransientAccountNonZero
+					require.ErrorAs(t, err, &nonzero)
+					require.Len(t, nonzero.Accounts, 2)
+					for _, cell := range nonzero.Accounts {
+						require.Equal(t, account, cell.Account)
+						require.Contains(t, []string{"USD", asset}, cell.Asset)
+					}
+					owner, readErr := h.admission.attrs.AccountIncarnation.Get(h.admission.store, key.Bytes())
+					require.NoError(t, readErr)
+					require.Nil(t, owner)
+					for _, a := range []string{"USD", asset} {
+						volume, readErr := h.admission.attrs.Volume.Get(h.admission.store, domain.NewVolumeKey(ledger, account, a, "").Bytes())
+						require.NoError(t, readErr)
+						require.Nil(t, volume)
+					}
+
+					return
+				}
 				require.NoError(t, err)
 				current, err := h.admission.attrs.AccountIncarnation.Get(h.admission.store, key.Bytes())
 				require.NoError(t, err)
@@ -219,16 +240,8 @@ func TestAdmitNormalAccountMixedRepeatedAndNewCells(t *testing.T) {
 				require.Empty(t, drained.Logs[0].GetPayload().GetApply().GetLog().GetPurgedAccounts())
 				closed, err := h.admission.attrs.AccountIncarnation.Get(h.admission.store, key.Bytes())
 				require.NoError(t, err)
-				if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-					require.Nil(t, closed)
-					require.Equal(t, []string{account}, drained.Logs[1].GetPayload().GetApply().GetLog().GetPurgedAccounts())
-				} else {
-					require.NotNil(t, closed)
-					require.Equal(t, current.GetBirthSequence(), closed.GetBirthSequence())
-					require.Zero(t, closed.GetVolumeCount())
-					require.Zero(t, closed.GetLiveVolumeCount())
-					require.Empty(t, drained.Logs[1].GetPayload().GetApply().GetLog().GetPurgedAccounts())
-				}
+				require.Nil(t, closed)
+				require.Equal(t, []string{account}, drained.Logs[1].GetPayload().GetApply().GetLog().GetPurgedAccounts())
 				for _, a := range []string{"USD", asset} {
 					volume, err := h.admission.attrs.Volume.Get(h.admission.store, domain.NewVolumeKey(ledger, account, a, "").Bytes())
 					require.NoError(t, err)
@@ -283,7 +296,7 @@ func TestAdmitNormalAccountFutureTypeNameReusedAcrossPatterns(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, owner)
 	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, owner.GetPersistence())
-	require.Equal(t, result.Logs[4].GetSequence(), owner.GetBirthSequence())
+	require.Equal(t, result.Logs[0].GetSequence(), owner.GetBirthSequence(), "ordinary accounts retain the proposal minimum birth sequence")
 	require.Equal(t, uint64(1), owner.GetVolumeCount())
 	require.Zero(t, owner.GetLiveVolumeCount())
 	volume, err := h.admission.attrs.Volume.Get(h.admission.store, ordinaryKey.Bytes())
@@ -291,7 +304,8 @@ func TestAdmitNormalAccountFutureTypeNameReusedAcrossPatterns(t *testing.T) {
 	require.Equal(t, "5", volume.GetInput().ToBigInt().String())
 	require.Equal(t, "5", volume.GetOutput().ToBigInt().String())
 	require.Contains(t, result.Logs[4].GetPayload().GetApply().GetLog().GetNewKeptVolumes(), &commonpb.TouchedVolume{Account: ordinary, Asset: "USD"})
-	require.NotContains(t, result.Logs[5].GetPayload().GetApply().GetLog().GetNewKeptVolumes(), &commonpb.TouchedVolume{Account: ordinary, Asset: "USD"})
+	require.Contains(t, result.Logs[5].GetPayload().GetApply().GetLog().GetNewKeptVolumes(), &commonpb.TouchedVolume{Account: ordinary, Asset: "USD"}, "ordinary annotations retain proposal-wide new-cell attribution")
+	require.Contains(t, result.Logs[11].GetPayload().GetApply().GetLog().GetNewKeptVolumes(), &commonpb.TouchedVolume{Account: ordinary, Asset: "USD"})
 	require.Empty(t, result.Logs[11].GetPayload().GetApply().GetLog().GetPurgedAccounts())
 }
 
@@ -317,4 +331,77 @@ func TestAdmitNormalAccountRemovingShadowingTypeUsesEphemeralPath(t *testing.T) 
 	volume, err := h.admission.attrs.Volume.Get(h.admission.store, key.Bytes())
 	require.NoError(t, err)
 	require.Nil(t, volume)
+}
+
+func TestAdmitEphemeralConversionCountsPriorTransientCellAsNew(t *testing.T) {
+	t.Parallel()
+	for _, closeAndRefund := range []bool{false, true} {
+		t.Run(map[bool]string{false: "retained", true: "closed_and_refunded"}[closeAndRefund], func(t *testing.T) {
+			t.Parallel()
+			h := newMetadataReplayHarness(t)
+			const ledger, account = "metadata-replay", "pool:converted"
+			transient := actions.AddAccountTypeAction(ledger, "pool", "pool:{id}")
+			transient.GetAddAccountType().GetAccountType().Persistence = commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
+			_, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", transient))
+			require.NoError(t, err)
+			requests := []*servicepb.Request{
+				normalLifecycleMove(ledger, "world", account, "USD", "", 5),
+				normalLifecycleMove(ledger, account, "world", "USD", "", 2),
+				actions.RemoveAccountTypeAction(ledger, "pool"),
+				actions.AddEphemeralAccountTypeAction(ledger, "pool", "pool:{id}"),
+				normalLifecycleMove(ledger, "world", account, "USD", "", 2),
+			}
+			if closeAndRefund {
+				requests = append(requests, normalLifecycleMove(ledger, account, "world", "USD", "", 5), normalLifecycleMove(ledger, "world", account, "USD", "", 1))
+			}
+			result, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", requests...))
+			require.NoError(t, err)
+			key := domain.NewVolumeKey(ledger, account, "USD", "")
+			owner, err := h.admission.attrs.AccountIncarnation.Get(h.admission.store, key.AccountKey.Bytes())
+			require.NoError(t, err)
+			require.NotNil(t, owner)
+			require.Equal(t, uint64(1), owner.GetVolumeCount())
+			require.Equal(t, uint64(1), owner.GetLiveVolumeCount())
+			require.Contains(t, result.Logs[4].GetPayload().GetApply().GetLog().GetNewKeptVolumes(), &commonpb.TouchedVolume{Account: account, Asset: "USD"})
+			volume, err := h.admission.attrs.Volume.Get(h.admission.store, key.Bytes())
+			require.NoError(t, err)
+			require.NotNil(t, volume)
+			if closeAndRefund {
+				require.Equal(t, result.Logs[6].GetSequence(), owner.GetBirthSequence())
+				require.Equal(t, "1", volume.GetInput().ToBigInt().String())
+				require.Zero(t, volume.GetOutput().ToBigInt().Sign())
+				require.Equal(t, []string{account}, result.Logs[5].GetPayload().GetApply().GetLog().GetPurgedAccounts())
+			} else {
+				require.Equal(t, result.Logs[4].GetSequence(), owner.GetBirthSequence())
+				require.Equal(t, "7", volume.GetInput().ToBigInt().String())
+				require.Equal(t, "2", volume.GetOutput().ToBigInt().String())
+			}
+		})
+	}
+}
+
+func TestAdmitEphemeralCandidateDoesNotReuseDrainedTransientExemption(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	const ledger, account = "metadata-replay", "pool:exemption"
+	_, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", normalLifecycleMove(ledger, "world", account, "USD", "", 5)))
+	require.NoError(t, err)
+	transient := actions.AddAccountTypeAction(ledger, "pool", "pool:{id}")
+	transient.GetAddAccountType().GetAccountType().Persistence = commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
+	_, err = h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", transient))
+	require.NoError(t, err)
+	key := domain.NewVolumeKey(ledger, account, "USD", "")
+	prior, err := h.admission.attrs.Volume.Get(h.admission.store, key.Bytes())
+	require.NoError(t, err)
+	_, err = h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("",
+		normalLifecycleMove(ledger, account, "world", "USD", "", 5),
+		normalLifecycleMove(ledger, "world", account, "USD", "", 2),
+		actions.RemoveAccountTypeAction(ledger, "pool"),
+		actions.AddEphemeralAccountTypeAction(ledger, "pool", "pool:{id}")))
+	var nonzero *domain.ErrTransientAccountNonZero
+	require.ErrorAs(t, err, &nonzero)
+	require.Equal(t, []domain.AccountAssetKey{{Account: account, Asset: "USD"}}, nonzero.Accounts)
+	current, err := h.admission.attrs.Volume.Get(h.admission.store, key.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, prior, current)
 }

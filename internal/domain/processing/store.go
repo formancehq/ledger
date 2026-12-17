@@ -196,7 +196,7 @@ type SignalSink interface {
 	Absorb(order *raftcmdpb.Order, log *commonpb.Log)
 }
 
-// OrderFinalizer stages account lifecycle transitions after a successful order.
+// OrderFinalizer stages EPHEMERAL incarnation closure/reopening after a successful order.
 // Implementations must keep all effects in the proposal overlay until commit.
 // Skipped and replayed orders do not finalize business mutations.
 type OrderFinalizer interface {

@@ -1022,6 +1022,15 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	next := g.clone()
 	orders := make([]OrderResult, 0, len(bulk.Requests))
 	touched := map[string]map[VolumeKey]bool{}
+	candidates := futureEphemeralCandidates(bulk.Requests)
+	selected := map[string]map[string]bool{}
+	type orderTouch struct {
+		ledger      string
+		logIdx      int
+		cells       map[VolumeKey]bool
+		annotations volumeAnnotations
+	}
+	var orderTouches []orderTouch
 	cellLifetimes := map[string]map[VolumeKey]volumeLifetime{}
 	retired := map[string]struct{}{}
 
@@ -1172,14 +1181,33 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 		if ls.logs.Len() > logsBefore {
 			oc.LogID = uint64(ls.logs.Len())
+			specialCells := map[VolumeKey]bool{}
+			if selected[name] == nil {
+				selected[name] = map[string]bool{}
+			}
+			for address := range accounts {
+				if _, known := selected[name][address]; !known {
+					selected[name][address] = ls.ephemeralCandidate(address, candidates[name])
+				}
+			}
+			for key := range orderCells {
+				if selected[name][key.Address] {
+					specialCells[key] = true
+				}
+			}
+			var ann volumeAnnotations
 			if oc.Skipped == nil {
 				purgeCells := map[VolumeKey]bool{}
 				compiled := ls.compiled()
 				base := g.Ledger(name)
-				for key := range orderCells {
+				classificationBase := beforeOrder
+				for key := range specialCells {
 					state, known := cellLifetimes[name][key]
 					if !known {
 						state.persisted = base.volumes.Has(key)
+					}
+					if !state.persisted {
+						classificationBase.volumes = classificationBase.volumes.Delete(key)
 					}
 					mode := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 					if typ := ls.match(key.Address, compiled); typ != nil {
@@ -1197,8 +1225,8 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 				}
 				purged := ls.purgeZeroBalance(purgeCells)
 				ls.closeEphemeralAccounts(accounts)
-				ann := ls.classifyVolumes(&beforeOrder, orderCells, purged)
-				for key := range orderCells {
+				ann = ls.classifyVolumes(&classificationBase, specialCells, purged)
+				for key := range specialCells {
 					state := cellLifetimes[name][key]
 					if state.mode == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !state.persisted {
 						delete(ann.newKept, key)
@@ -1212,7 +1240,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 					cellLifetimes[name][key] = state
 				}
 
-				ls.annotateLog(ls.logs.Len()-1, orderCells, ann)
 				for key, state := range cellLifetimes[name] {
 					if !ls.volumes.Has(key) {
 						state.persisted = false
@@ -1221,8 +1248,9 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 					}
 				}
 			}
-		}
 
+			orderTouches = append(orderTouches, orderTouch{ledger: name, logIdx: ls.logs.Len() - 1, cells: orderCells, annotations: ann})
+		}
 		// applyOne rebinds ls's persistent collections; write the updated value
 		// back so the working copy sees the mutation.
 		next.ledgers[name] = ls
@@ -1237,7 +1265,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	// End-of-bulk write-set semantics, per touched ledger: a TRANSIENT cell left
 	// non-zero rejects the whole bulk; otherwise zero-balance EPHEMERAL/TRANSIENT
 	// cells are purged.
-	for name := range touched {
+	for name, cells := range touched {
 		ls := next.ledgers[name]
 		base := g.Ledger(name)
 
@@ -1245,9 +1273,36 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			return ApplyResult{OK: false, Reason: reason, State: g, Orders: orders}
 		}
 
+		ordinary := map[VolumeKey]bool{}
+		for key := range cells {
+			if !selected[name][key.Address] {
+				ordinary[key] = true
+			}
+		}
+		if reason, violated := ls.ordinaryTransientViolation(&base, ordinary); violated {
+			return ApplyResult{OK: false, Reason: reason, State: g, Orders: orders}
+		}
+		purged := ls.purgeZeroBalance(ordinary)
+		ordinaryAnnotations := ls.classifyVolumes(&base, ordinary, purged)
+		for _, touch := range orderTouches {
+			if touch.ledger != name {
+				continue
+			}
+			ann := volumeAnnotations{purged: maps.Clone(ordinaryAnnotations.purged), newKept: maps.Clone(ordinaryAnnotations.newKept), ephemeral: maps.Clone(ordinaryAnnotations.ephemeral)}
+			maps.Copy(ann.purged, touch.annotations.purged)
+			maps.Copy(ann.newKept, touch.annotations.newKept)
+			maps.Copy(ann.ephemeral, touch.annotations.ephemeral)
+			ls.annotateLog(touch.logIdx, touch.cells, ann)
+		}
 		transient := map[VolumeKey]bool{}
 		for key, state := range cellLifetimes[name] {
 			if state.mode == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !state.persisted && ls.volumes.Has(key) {
+				transient[key] = true
+			}
+		}
+		compiled := ls.compiled()
+		for key := range ordinary {
+			if typ := ls.match(key.Address, compiled); typ != nil && typ.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !base.volumes.Has(key) {
 				transient[key] = true
 			}
 		}
@@ -2508,6 +2563,70 @@ func (s *LedgerState) applyRemoveMetadataFieldType(req *servicepb.RemoveMetadata
 	s.retypeWindows = s.retypeWindows.Delete(removedCanonical)
 
 	return OrderResult{OK: true}
+}
+
+// futureEphemeralCandidates conservatively includes attempted additions.
+// Existing chart patterns are considered only when an address is first touched.
+func futureEphemeralCandidates(requests []*servicepb.Request) map[string][]accounttype.CompiledType {
+	candidates := make(map[string][]accounttype.CompiledType)
+	add := func(ledger string, typ *commonpb.AccountType) {
+		if typ.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			candidates[ledger] = append(candidates[ledger], accounttype.CompileTypes(map[string]*commonpb.AccountType{typ.GetName(): typ})...)
+		}
+	}
+	for _, req := range requests {
+		if created := req.GetCreateLedger(); created != nil {
+			for _, typ := range created.GetAccountTypes() {
+				add(created.GetName(), typ)
+			}
+		}
+		if typ := chartRequest(req).GetAddAccountType().GetAccountType(); typ != nil {
+			add(LedgerOf(req), typ)
+		}
+	}
+
+	return candidates
+}
+
+// ephemeralCandidate ignores NORMAL overrides when checking for a hidden
+// current EPHEMERAL fallback, just as a later removal can expose that fallback.
+func (s *LedgerState) ephemeralCandidate(address string, future []accounttype.CompiledType) bool {
+	if accounttype.FindMatchingType(address, future) != nil {
+		return true
+	}
+	for _, typ := range s.types.All() {
+		if typ.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			pattern, err := accounttype.ParsePattern(typ.Pattern)
+			if err == nil {
+				if _, matches := accounttype.MatchAddress(address, pattern); matches {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
+}
+
+// ordinaryTransientViolation retains the original final-chart proposal check.
+func (s *LedgerState) ordinaryTransientViolation(base *LedgerState, touched map[VolumeKey]bool) (string, bool) {
+	compiled := s.compiled()
+	for key := range touched {
+		typ := s.match(key.Address, compiled)
+		if typ == nil || typ.Persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+			continue
+		}
+		prior := base.vol(key)
+		if prior.Input.Cmp(&prior.Output) != 0 {
+			continue
+		}
+		value := s.vol(key)
+		if value.Input.Cmp(&value.Output) != 0 {
+			return domain.ErrReasonTransientAccountNonZero, true
+		}
+	}
+
+	return "", false
 }
 
 // volumeLifetime records the last volume-writing order's persistence mode.

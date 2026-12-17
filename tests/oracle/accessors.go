@@ -334,7 +334,9 @@ func (s LedgerState) LogKinds() []string {
 // announces, zero for every other kind.
 //
 // PurgedVolumes, NewKeptVolumes and EphemeralVolumes are the per-order volume
-// annotations, rendered as a comma-separated "account:asset" list ascending by
+// annotations: EPHEMERAL candidates use their order transition; ordinary cells
+// use the proposal partition repeated on touching logs. They are rendered as a
+// comma-separated "account:asset" list ascending by
 // account then asset. Empty means the log carries none of that class.
 //
 // PurgedAccounts lists, ascending and comma-separated, the EPHEMERAL accounts

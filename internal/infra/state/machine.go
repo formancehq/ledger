@@ -1670,7 +1670,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 		auditLabel = "transient validation failure"
 		err = buffer.ValidateTransientVolumes(validateScope)
-		if err == nil && buffer.lifecycle == nil {
+		if err == nil {
 			err = buffer.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
 		}
 	}
