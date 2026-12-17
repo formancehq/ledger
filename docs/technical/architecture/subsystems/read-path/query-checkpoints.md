@@ -102,7 +102,9 @@ Checkpoint IDs are assigned sequentially by the FSM (1, 2, 3, ...).
 Both halves materialize asynchronously on each replica (steps 4 and 6).
 Each component publishes its own `.ready` marker. Reads require both markers
 because an incomplete directory can still open successfully. Recovery runs
-locally at restart while the corresponding recovery boundary is intact.
+locally at restart while the corresponding recovery boundary is intact. A
+follower that installs a donor snapshot at a checkpoint's creation index can
+also recover its primary directory before replaying later entries.
 
 - A fresh `Apply` scans the committed logs for a creation and waits for both
   local markers, or a concurrent deletion, before signing or stripping
@@ -181,6 +183,14 @@ locally at restart while the corresponding recovery boundary is intact.
   pending action clears. Later logs, backfills, promotions, and event GC stay
   behind the retry boundary so the read store still represents the checkpoint
   horizon.
+- **A missed primary capture leaves the checkpoint unavailable and releases the live fold.**
+  Before creating the read-index copy, the builder samples fresh local primary
+  progress and checks the primary marker. A missing marker at the creation
+  index keeps the action pending. If the primary has passed that index and the
+  marker is still absent, the builder clears the pending position without
+  publishing a read-index marker. Later work can proceed. This covers a
+  replica that installed a newer donor snapshot and a historical checkpoint
+  whose files were already deleted locally.
 - **A damaged directory fails permanently instead of retrying forever.** Both markers present means each half was complete when it was published, so a read-only open that then fails is damage, not lag: the error surfaces as-is and reaches the client as a sanitized permanent `Unknown` carrying a correlation ID (the node log holds the cause), never the retryable `Unavailable` that `actions.GRPCRetryPolicy` would attempt five times. Recovery is the same delete-and-recreate as the cases below. Readers already waiting on that open receive the same error; the shared entry is withdrawn as the error publishes, so the next reader to arrive opens again (step 8). A transient cause such as a descriptor or disk-space limit is not distinguished from damage.
 - **A panicking open is a failed read, not a wedged checkpoint.** The pinned Pebble fork releases its directory lock while unwinding an open-time panic, and a panic out of the read-index open unwinds the main store the same call already opened. The recovered panic is logged with its stack and surfaces as an error to the readers sharing that open; the entry is withdrawn as it publishes, so a later reader opens again. No node restart is needed.
 - **Restart can retry an interrupted materialization.** Main-store recovery

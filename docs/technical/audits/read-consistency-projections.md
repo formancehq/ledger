@@ -396,3 +396,10 @@ multi-log audit entry and verify that the pending index rows and both persisted
 positions remain at the preceding commit. On retry the whole entry must be
 applied. Compare posting-optimized and generic replay with live projection at
 the same log pin, including a refusal that advances the audit cursor alone.
+
+For read-index checkpoint recovery with registered audit indexes, delay the
+primary marker at the creation index and require the pending action to remain
+durable until capture finishes. Exercise follower snapshot installation at
+the creation index and verify capture before spool replay. Separately advance the primary beyond that
+index without the marker. Verify that the builder releases the pending action,
+leaves the missed checkpoint unavailable, and publishes a later checkpoint.

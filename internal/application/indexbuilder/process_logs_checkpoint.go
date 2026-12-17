@@ -34,7 +34,7 @@ func checkpointHorizon(handle *dal.ReadHandle, id, appliedIndex, targetAppliedIn
 
 // materializePendingCheckpoint publishes from the common fold's completed
 // certificate. Waiting here for audit progress would block the sole writer.
-func (b *Builder) materializePendingCheckpoint(ctx context.Context, id, horizon uint64) error {
+func (b *Builder) materializePendingCheckpoint(ctx context.Context, handle *dal.ReadHandle, id, horizon uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -58,6 +58,26 @@ func (b *Builder) materializePendingCheckpoint(ctx context.Context, id, horizon 
 			return err
 		}
 		if auditProgress < horizon {
+			return nil
+		}
+	}
+
+	if b.readStore.RegisteredAuditIndexes() {
+		mainDir := b.pebbleStore.QueryCheckpointMainDir(id)
+		// The fold's pinned horizon can outlive a capture or a deletion.
+		// Sample live progress before the marker so a capture completed
+		// before the applier advanced is visible to this check.
+		applied, err := query.ReadLastAppliedIndex(handle.Live())
+		if err != nil {
+			return fmt.Errorf("reading live applied index for checkpoint %d: %w", id, err)
+		}
+		if !dal.CheckpointDirReady(mainDir) {
+			if applied <= horizon {
+				return fmt.Errorf("primary query checkpoint %d is unavailable", id)
+			}
+			b.logger.WithFields(map[string]any{"checkpointID": id, "horizon": horizon, "appliedIndex": applied}).
+				Infof("Cannot certify query checkpoint after the primary capture boundary")
+
 			return nil
 		}
 	}
@@ -109,7 +129,7 @@ func (b *Builder) finishCheckpointActions(ctx context.Context, handle *dal.ReadH
 				return err
 			}
 			if !restored {
-				if err := b.materializePendingCheckpoint(ctx, creation.GetCheckpointId(), horizon); err != nil {
+				if err := b.materializePendingCheckpoint(ctx, handle, creation.GetCheckpointId(), horizon); err != nil {
 					return err
 				}
 			}

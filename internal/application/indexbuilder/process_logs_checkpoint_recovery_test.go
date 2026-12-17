@@ -162,6 +162,51 @@ func TestProcessLogsPendingActionKeepsMarkedReadIndex(t *testing.T) {
 	require.FileExists(t, sentinel, "a marked read index must not be rebuilt on the re-cross")
 }
 
+func TestProcessLogsMaterializesCheckpointOnlyWithPrimaryCapture(t *testing.T) {
+	t.Parallel()
+	for _, missedCapture := range []bool{false, true} {
+		name := "capture arrives at creation index"
+		if missedCapture {
+			name = "primary passes the creation index without capture"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newTestBuilderWithStore(t)
+			b.notifications = signal.NewNotifications()
+			b.readStore.UseRegisteredAuditIndexes()
+
+			const checkpoint, later, horizon = uint64(71), uint64(72), uint64(31)
+			seedCheckpointScenario(t, b, horizon, createCheckpointLog(1, checkpoint, horizon))
+			cursor, err := b.processLogs(t.Context(), 0, time.Time{})
+			require.ErrorContains(t, err, "primary query checkpoint 71 is unavailable")
+			require.EqualValues(t, 1, cursor)
+			require.EqualValues(t, 1, b.pendingCheckpointLog)
+
+			if missedCapture {
+				seedCheckpointScenario(t, b, horizon+1, createCheckpointLog(2, later, horizon+1))
+				_, err = b.pebbleStore.CreateQueryCheckpoint(later)
+				require.NoError(t, err)
+			} else {
+				_, err = b.pebbleStore.CreateQueryCheckpoint(checkpoint)
+				require.NoError(t, err)
+			}
+
+			cursor, err = b.processLogs(t.Context(), cursor, time.Time{})
+			require.NoError(t, err)
+			require.Zero(t, b.pendingCheckpointLog)
+			require.Equal(t, !missedCapture, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(checkpoint)))
+
+			if missedCapture {
+				cursor, err = b.processLogs(t.Context(), cursor, time.Time{})
+				require.NoError(t, err)
+				require.EqualValues(t, 2, cursor)
+				require.EqualValues(t, 2, durableCursor(t, b))
+				require.True(t, dal.CheckpointDirReady(b.pebbleStore.QueryCheckpointReadIndexDir(later)))
+			}
+		})
+	}
+}
+
 // An entry with a checkpoint action ends the fold batch before any later
 // entry can affect the filesystem action or the captured read store.
 func TestProcessLogsEndsBatchAfterCheckpointEntry(t *testing.T) {
