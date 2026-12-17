@@ -13,6 +13,7 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 )
 
 type recordedDiscovery struct {
@@ -140,7 +141,7 @@ send $amount (source = @world destination = @merchant)
 	var budget domain.PreparationReadBudget
 	journal := budget.NewJournal()
 	selector := domain.NumscriptVersionKey{LedgerName: "ledger", Name: "payout"}
-	read, err := journal.Begin(domain.PreparationReadNumscriptVersion, selector)
+	read, err := journal.Begin(attrcode.NumscriptVersion, selector)
 	require.NoError(t, err)
 	require.NoError(t, read.Observe("1.0.0", true))
 

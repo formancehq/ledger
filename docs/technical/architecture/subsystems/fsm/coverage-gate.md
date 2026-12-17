@@ -92,18 +92,15 @@ Left alone that trips the gate, which would report a legitimate revert as a serv
 
 A mismatch that reaches that comparison is classified by whether re-admission can converge — `STALE_INPUTS_RESOLUTION` when the target predates the batch, `REVERT_TARGET_CREATED_IN_BATCH` when the batch creates it. The comparison sits behind the handler's existing checks on the target, so an unknown, already-reverted or inconsistent target keeps its own reason; see [the revert-target observation](../admission/README.md#revert-target-observation). Neither classification is a softened coverage miss: an order whose digest *matches* and still reads an undeclared key reaches the gate and stays fatal.
 
-### Input digests do not replace declared coverage
+### Coverage authorizes reads during journal verification
 
-An aggregate input hash does not enumerate the keys or their presence. Rebuilding
-it requires resolution reads before the final comparison, so the historical
-aggregate-hash path cannot promise a check before every dependent read. New
-orders' incremental checkpoints compare observed input batches before the next
-dependent query, as described above; they still do not authorize any extra key.
-The conservative dependency set may include balances whose values resolution
-did not consult, so it is larger than the digest's input set. A successful VM
-run's actual branch is not a substitute for conservative dependency resolution.
-A matching digest followed by an undeclared read must keep its coverage failure,
-rather than being relabelled as retryable stale input.
+Admission simulates the Numscript VM and journals the completed reads on its
+observed path. It also declares the volume keys needed to apply the predicted
+postings. The FSM checks coverage before accessing each attribute, including
+expected reads and output keys identified by the journal. Missing coverage
+for an expected key yields `COVERAGE_MISS`. If a changed input leads to a new
+uncovered key, apply returns `STALE_INPUTS_RESOLUTION` before accessing it.
+See the [ordered preparation reads contract](preload.md#ordered-preparation-reads).
 
 ## How a violation surfaces
 

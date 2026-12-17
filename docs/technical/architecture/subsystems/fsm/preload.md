@@ -146,7 +146,14 @@ A simulated business failure can leave only the completed VM reads in the
 journal. For storage read failures, admission treats the incomplete simulation
 as a preparation gap. An empty trace is valid for a static inline script.
 Each entry contains separate 16-byte BLAKE3 fingerprints of the typed key and
-its observed value. Absence and a present empty value are distinct.
+its observed value. The journal and coverage use the same attribute code and
+canonical key. One-byte domain tags separate read keys (`0x01`), read values
+(`0x02`), and output keys (`0x03`). A key fingerprint hashes its tag and
+attribute code followed by the length-prefixed canonical key. An absent value
+hashes only its tag. A present value also hashes its length-prefixed
+observation, including the zero length for a present empty value. Each reader
+supplies the value its operation consumes, such as the net balance for
+`balance()` or the ordered postings for a revert.
 
 After idempotency lookup and the ledger and transaction-reference checks, the
 FSM verifies library selectors exactly. Library resolution sees saves earlier

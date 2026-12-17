@@ -259,7 +259,8 @@ and RC.6 binaries.
 
 Earlier development builds also used incompatible internal Raft layouts.
 Start with fresh WAL and data directories when switching from a build that
-used Numscript checkpoints, the experimental journal capability, `READY`
+used Numscript checkpoints, the experimental journal capability, earlier
+journal fingerprint encodings, `READY`
 for executable scripts, or `EXECUTION_READY` journals containing output
 accesses. Live scripts now require `EXECUTION_READY`. The current `READY`
 outcome covers unresolved library selectors and revert targets. See the

@@ -2863,7 +2863,7 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 	defer func() { _ = nsHandle.Close() }()
 
 	if version == "latest" {
-		read, readErr := journal.Begin(domain.PreparationReadNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name})
+		read, readErr := journal.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name})
 		if readErr != nil {
 			return "", "", readErr
 		}
@@ -2892,7 +2892,7 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 		version = greatest
 	}
 
-	read, readErr := journal.Begin(domain.PreparationReadNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version})
+	read, readErr := journal.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version})
 	if readErr != nil {
 		return "", "", readErr
 	}

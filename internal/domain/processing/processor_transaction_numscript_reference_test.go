@@ -8,6 +8,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -223,7 +224,7 @@ func referencePreparationReads(t *testing.T, ledger, name, selector, version, co
 	t.Helper()
 	var journal domain.PreparationReadJournal
 	if selector == "latest" {
-		read, err := journal.Begin(domain.PreparationReadNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
+		read, err := journal.Begin(attrcode.NumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
 		require.NoError(t, err)
 		require.NoError(t, read.Observe(version, version != ""))
 		if version == "" {
@@ -233,7 +234,7 @@ func referencePreparationReads(t *testing.T, ledger, name, selector, version, co
 		version = selector
 	}
 
-	read, err := journal.Begin(domain.PreparationReadNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
+	read, err := journal.Begin(attrcode.NumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
 	require.NoError(t, err)
 	require.NoError(t, read.Observe(content, present))
 

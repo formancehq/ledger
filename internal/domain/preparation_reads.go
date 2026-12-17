@@ -6,28 +6,22 @@ import (
 	"slices"
 )
 
-// PreparationReadKind separates the logical reads in the persisted journal.
-// The numbers are part of the key fingerprint.
-type PreparationReadKind byte
-
-// PreparationReadKey exposes the canonical key bytes to both the journal and the gate.
-type PreparationReadKey interface {
-	Bytes() []byte
-	AppendBytes([]byte) []byte
+// AttributeKey appends a canonical key for coverage and preparation fingerprints.
+type AttributeKey interface {
+	AppendBytes(dst []byte) []byte
 }
-
-const (
-	PreparationReadBalance PreparationReadKind = iota + 1
-	PreparationReadMetadata
-	PreparationReadNumscriptVersion
-	PreparationReadNumscriptContent
-	PreparationReadRevertTarget
-)
 
 const (
 	preparationFingerprintSize  = 16
 	maxPreparationReadsPerOrder = 16 << 10
 	maxPreparationReadsPerBatch = 512 << 10
+)
+
+// These domain tags are part of the persisted fingerprint format.
+const (
+	preparationReadKeyTag   byte = 0x01
+	preparationReadValueTag byte = 0x02
+	preparationOutputKeyTag byte = 0x03
 )
 
 // PreparedExecutionOutputs is the sorted set of fingerprints for predicted outputs.
@@ -44,20 +38,23 @@ func (outputs PreparedExecutionOutputs) IsCanonical() bool {
 	return true
 }
 
-func (outputs PreparedExecutionOutputs) Contains(kind byte, key PreparationReadKey) bool {
-	_, found := slices.BinarySearchFunc(outputs, PreparationOutputFingerprint(kind, key), bytes.Compare)
+func (outputs PreparedExecutionOutputs) Contains(code byte, key AttributeKey) bool {
+	_, found := slices.BinarySearchFunc(outputs, PreparationOutputFingerprint(code, key), bytes.Compare)
 
 	return found
 }
 
 // PreparationOutputFingerprint binds an output's attribute code and canonical key.
-func PreparationOutputFingerprint(kind byte, key PreparationReadKey) []byte {
-	hash := NewObservationHasher()
-	hash.WriteStringField("preparation-output-key-v1")
-	hash.WriteRaw([]byte{kind})
-	hash.WriteField(key.Bytes())
+func PreparationOutputFingerprint(code byte, key AttributeKey) []byte {
+	return preparationKeyFingerprint(preparationOutputKeyTag, code, key)[:preparationFingerprintSize]
+}
 
-	return hash.Sum()[:preparationFingerprintSize]
+func preparationKeyFingerprint(tag, code byte, key AttributeKey) []byte {
+	hash := NewObservationHasher()
+	hash.WriteRaw([]byte{tag, code})
+	hash.WriteField(key.AppendBytes(nil))
+
+	return hash.Sum()
 }
 
 // PreparationReadBudget bounds recording across all scripted orders in an
@@ -85,7 +82,7 @@ type PreparationReadJournal struct {
 	executing      bool
 	executionStart int
 	inputChanged   bool
-	isCovered      func(PreparationReadKind, PreparationReadKey) bool
+	isCovered      func(byte, AttributeKey) bool
 }
 
 func VerifyPreparationReads(reads [][]byte) *PreparationReadJournal {
@@ -102,9 +99,9 @@ func (j *PreparationReadJournal) Reads() [][]byte {
 	return j.reads
 }
 
-// VerifyExecution allows current VM inputs after strict selector verification.
-// A changed input matters if execution subsequently diverges from the trace.
-func (j *PreparationReadJournal) VerifyExecution(isCovered func(PreparationReadKind, PreparationReadKey) bool) {
+// VerifyExecution starts the phase that can follow changed observations
+// through covered keys. Call it after strict reads such as library selectors.
+func (j *PreparationReadJournal) VerifyExecution(isCovered func(byte, AttributeKey) bool) {
 	j.executing = true
 	j.isCovered = isCovered
 	j.executionStart = j.next
@@ -125,10 +122,9 @@ func (j *PreparationReadJournal) HasExecutionReads() bool {
 type PreparationRead struct {
 	journal     *PreparationReadJournal
 	fingerprint []byte
-	kind        PreparationReadKind
 }
 
-func (j *PreparationReadJournal) Begin(kind PreparationReadKind, key PreparationReadKey) (PreparationRead, Describable) {
+func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (PreparationRead, Describable) {
 	if j == nil {
 		return PreparationRead{}, nil
 	}
@@ -142,36 +138,32 @@ func (j *PreparationReadJournal) Begin(kind PreparationReadKind, key Preparation
 		}
 	}
 
-	hash := NewObservationHasher()
-	hash.WriteStringField("preparation-read-key-v1")
-	hash.WriteRaw([]byte{byte(kind)})
-	hash.WriteField(key.Bytes())
-	fingerprint := hash.Sum()
+	fingerprint := preparationKeyFingerprint(preparationReadKeyTag, code, key)
 
 	if j.verifying {
 		if j.next >= len(j.reads) {
-			return PreparationRead{}, j.checkDivergentRead(kind, key, fingerprint, "unexpected additional read")
+			return PreparationRead{}, j.checkDivergentRead(code, key, fingerprint, "unexpected additional read")
 		}
 		entry := j.reads[j.next]
 		if len(entry) != 2*preparationFingerprintSize {
 			return PreparationRead{}, j.invalid("invalid entry length")
 		}
 		if !bytes.Equal(entry[:preparationFingerprintSize], fingerprint[:preparationFingerprintSize]) {
-			return PreparationRead{}, j.checkDivergentRead(kind, key, fingerprint, "read differs from the declared call")
+			return PreparationRead{}, j.checkDivergentRead(code, key, fingerprint, "read differs from the declared call")
 		}
 	}
 
-	return PreparationRead{journal: j, fingerprint: fingerprint, kind: kind}, nil
+	return PreparationRead{journal: j, fingerprint: fingerprint}, nil
 }
 
 // A changed input can introduce a new call. A covered call can run
 // immediately. A call recorded elsewhere in the journal still reaches the
 // coverage gate so an under-declared key is reported there.
-func (j *PreparationReadJournal) checkDivergentRead(kind PreparationReadKind, key PreparationReadKey, fingerprint []byte, detail string) Describable {
+func (j *PreparationReadJournal) checkDivergentRead(code byte, key AttributeKey, fingerprint []byte, detail string) Describable {
 	if !j.inputChanged {
 		return j.diverged(detail)
 	}
-	if j.isCovered(kind, key) {
+	if j.isCovered(code, key) {
 		return nil
 	}
 	for _, entry := range j.reads[j.executionStart:] {
@@ -193,7 +185,7 @@ func (r PreparationRead) Observe(value string, present bool) Describable {
 	}
 
 	hash := NewObservationHasher()
-	hash.WriteStringField("preparation-read-value-v1")
+	hash.WriteRaw([]byte{preparationReadValueTag})
 	if present {
 		hash.WriteStringField(value)
 	}
@@ -208,9 +200,6 @@ func (r PreparationRead) Observe(value string, present bool) Describable {
 	} else if !bytes.Equal(j.reads[j.next][preparationFingerprintSize:], observation[:preparationFingerprintSize]) {
 		if !j.executing {
 			return ErrStaleInputsResolution
-		}
-		if r.kind != PreparationReadBalance && r.kind != PreparationReadMetadata {
-			return j.invalid("unexpected execution read kind")
 		}
 		j.inputChanged = true
 	}

@@ -564,9 +564,9 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 				journal := domain.VerifyPreparationReads(batch[0].GetTechnical().GetPreparationReadJournal().GetReads())
 				var read domain.PreparationRead
 				if version == "latest" {
-					read, err = journal.Begin(domain.PreparationReadNumscriptVersion, domain.NumscriptVersionKey{LedgerName: testLedgerName, Name: "missing"})
+					read, err = journal.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: testLedgerName, Name: "missing"})
 				} else {
-					read, err = journal.Begin(domain.PreparationReadNumscriptContent, domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "missing", Version: version})
+					read, err = journal.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "missing", Version: version})
 				}
 				require.NoError(t, err)
 				require.NoError(t, read.Observe("", false))

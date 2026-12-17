@@ -1719,68 +1719,6 @@ func (c *MockScopeVolumesCall) DoAndReturn(f func() Accessor[domain.VolumeKey, *
 	return c
 }
 
-// MockCoverageKey is a mock of CoverageKey interface.
-type MockCoverageKey struct {
-	ctrl     *gomock.Controller
-	recorder *MockCoverageKeyMockRecorder
-	isgomock struct{}
-}
-
-// MockCoverageKeyMockRecorder is the mock recorder for MockCoverageKey.
-type MockCoverageKeyMockRecorder struct {
-	mock *MockCoverageKey
-}
-
-// NewMockCoverageKey creates a new mock instance.
-func NewMockCoverageKey(ctrl *gomock.Controller) *MockCoverageKey {
-	mock := &MockCoverageKey{ctrl: ctrl}
-	mock.recorder = &MockCoverageKeyMockRecorder{mock}
-	return mock
-}
-
-// EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockCoverageKey) EXPECT() *MockCoverageKeyMockRecorder {
-	return m.recorder
-}
-
-// AppendBytes mocks base method.
-func (m *MockCoverageKey) AppendBytes(dst []byte) []byte {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AppendBytes", dst)
-	ret0, _ := ret[0].([]byte)
-	return ret0
-}
-
-// AppendBytes indicates an expected call of AppendBytes.
-func (mr *MockCoverageKeyMockRecorder) AppendBytes(dst any) *MockCoverageKeyAppendBytesCall {
-	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AppendBytes", reflect.TypeOf((*MockCoverageKey)(nil).AppendBytes), dst)
-	return &MockCoverageKeyAppendBytesCall{Call: call}
-}
-
-// MockCoverageKeyAppendBytesCall wrap *gomock.Call
-type MockCoverageKeyAppendBytesCall struct {
-	*gomock.Call
-}
-
-// Return rewrite *gomock.Call.Return
-func (c *MockCoverageKeyAppendBytesCall) Return(arg0 []byte) *MockCoverageKeyAppendBytesCall {
-	c.Call = c.Call.Return(arg0)
-	return c
-}
-
-// Do rewrite *gomock.Call.Do
-func (c *MockCoverageKeyAppendBytesCall) Do(f func([]byte) []byte) *MockCoverageKeyAppendBytesCall {
-	c.Call = c.Call.Do(f)
-	return c
-}
-
-// DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockCoverageKeyAppendBytesCall) DoAndReturn(f func([]byte) []byte) *MockCoverageKeyAppendBytesCall {
-	c.Call = c.Call.DoAndReturn(f)
-	return c
-}
-
 // MockScopeFactory is a mock of ScopeFactory interface.
 type MockScopeFactory struct {
 	ctrl     *gomock.Controller

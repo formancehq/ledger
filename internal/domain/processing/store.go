@@ -137,12 +137,8 @@ type Scope interface {
 	IsCovered(kind byte, key CoverageKey) bool
 }
 
-// CoverageKey is the minimal shape a canonical key type must expose to
-// participate in the coverage gate: append its canonical bytes to a
-// caller-provided buffer. Every domain.*Key satisfies it via AppendBytes.
-type CoverageKey interface {
-	AppendBytes(dst []byte) []byte
-}
+// CoverageKey is the canonical attribute key used by the coverage gate.
+type CoverageKey = domain.AttributeKey
 
 // ScopeFactory builds a per-order Scope from the order's coverage_bits.
 // Each call returns an independent Scope with its own immutable coverage

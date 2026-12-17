@@ -165,7 +165,9 @@ Check that a revert's always-declared journaled target retries on a changed
 value. For Numscript, exercise a changed VM input that redirects a posting
 to a new destination, including when the VM never loads that balance.
 A matching journal entry must reach the coverage gate in both successful and
-deferred preparation. Change an unrelated VM input and omit coverage for an
+deferred preparation. Use the same canonical key bytes for two attributes
+and verify that their codes distinguish the journal entries. Change an
+unrelated VM input and omit coverage for an
 earlier predicted posting volume or metadata destination. Its output fingerprint
 still identifies an admission omission, so apply reports `COVERAGE_MISS`.
 Exercise repeated calls at constant coverage, exhaustion of the per-order and

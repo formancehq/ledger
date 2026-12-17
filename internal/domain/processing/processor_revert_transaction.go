@@ -6,6 +6,7 @@ import (
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -253,7 +254,7 @@ func checkRevertTargetObservation(
 		}
 	}
 
-	read, err := journal.Begin(domain.PreparationReadRevertTarget, key)
+	read, err := journal.Begin(attrcode.Transaction, key)
 	if err != nil {
 		return err
 	}

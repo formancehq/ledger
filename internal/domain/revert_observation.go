@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/binary"
 
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -72,7 +73,7 @@ func RevertTargetDigest(postings []*commonpb.Posting, found bool) []byte {
 func RevertPreparationReads(key TransactionKey, postings []*commonpb.Posting, found bool) [][]byte {
 	var journal PreparationReadJournal
 	// A zero-value journal records reads and cannot reject them.
-	read, _ := journal.Begin(PreparationReadRevertTarget, key)
+	read, _ := journal.Begin(attrcode.Transaction, key)
 	_ = read.ObserveRevertTarget(postings, found)
 
 	return journal.Reads()

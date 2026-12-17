@@ -4,6 +4,7 @@ import (
 	"math/big"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 )
 
 // WithPreparationReads wraps the resolver or VM's covered value source.
@@ -26,7 +27,7 @@ type preparationValueSource struct {
 
 func (s *preparationValueSource) Balance(account, asset, color string) (*big.Int, error) {
 	key := domain.NewVolumeKey(s.ledger, account, asset, color)
-	read, readErr := s.journal.Begin(domain.PreparationReadBalance, key)
+	read, readErr := s.journal.Begin(attrcode.Volume, key)
 	if readErr != nil {
 		return nil, readErr
 	}
@@ -50,7 +51,7 @@ func (s *preparationValueSource) Balance(account, asset, color string) (*big.Int
 
 func (s *preparationValueSource) Metadata(account, key string) (string, bool, error) {
 	canonical := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: s.ledger, Account: account}, Key: key}
-	read, readErr := s.journal.Begin(domain.PreparationReadMetadata, canonical)
+	read, readErr := s.journal.Begin(attrcode.Metadata, canonical)
 	if readErr != nil {
 		return "", false, readErr
 	}

@@ -33,16 +33,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	// true, the store returns unlimited balances to bypass balance checks.
 	var vmSource numscript.ValueSource = &scopeValueSource{store: s, ledgerName: ledgerName}
 	if p.verifyExecution {
-		p.preparationReads.VerifyExecution(func(_ domain.PreparationReadKind, key domain.PreparationReadKey) bool {
-			switch key := key.(type) {
-			case domain.VolumeKey:
-				return s.IsCovered(dal.SubAttrVolume, key)
-			case domain.MetadataKey:
-				return s.IsCovered(dal.SubAttrMetadata, key)
-			default:
-				return false
-			}
-		})
+		p.preparationReads.VerifyExecution(s.IsCovered)
 		vmSource = numscript.WithPreparationReads(vmSource, ledgerName, p.preparationReads)
 	}
 	vmStore := numscript.NewVMStore(vmSource, force)
@@ -273,7 +264,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 
 // A changed input can introduce an uncovered output. An expected output must
 // still reach the scope gate so a missing declaration surfaces as a violation.
-func isNewUncoveredScriptOutput(s Scope, kind byte, key domain.PreparationReadKey, account domain.AccountKey, expected domain.PreparedExecutionOutputs) bool {
+func isNewUncoveredScriptOutput(s Scope, kind byte, key domain.AttributeKey, account domain.AccountKey, expected domain.PreparedExecutionOutputs) bool {
 	return (!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account)) && !expected.Contains(kind, key)
 }
 

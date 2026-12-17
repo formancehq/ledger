@@ -112,7 +112,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		version := ref.GetVersion()
 
 		if version == "latest" {
-			read, readErr := ctx.PreparationReads.Begin(domain.PreparationReadNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
+			read, readErr := ctx.PreparationReads.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
 			if readErr != nil {
 				return nil, readErr
 			}
@@ -135,7 +135,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			version = greatest
 		}
 
-		read, readErr := ctx.PreparationReads.Begin(domain.PreparationReadNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
+		read, readErr := ctx.PreparationReads.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
 		if readErr != nil {
 			return nil, readErr
 		}
