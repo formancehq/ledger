@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -775,4 +776,22 @@ func TestScript_FailureAfterStateReadIsLeftToFSM(t *testing.T) {
 	require.Equal(t, scaling, live.ApplyAdmitted(bulk, verdict).Reason)
 
 	require.Equal(t, Admission{reason: scaling}, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, true))))
+
+	// A compile failure is raised once resolution is over, and follows the
+	// same rule.
+	var overflow strings.Builder
+	overflow.WriteString("vars {\n\tmonetary $amt = balance(@a, USD)\n}\nsend $amt (\n\tsource = @world\n\tdestination = {\n")
+	for i := range 299 {
+		fmt.Fprintf(&overflow, "\t\t1/300 to @d%d\n", i)
+	}
+	overflow.WriteString("\t\tremaining to @b\n\t}\n)")
+
+	bulk = bulkOf(scriptReq("L", overflow.String(), nil, false))
+	verdict = live.Admit(bulk)
+	require.Empty(t, verdict.reason)
+	require.Contains(t, verdict.replanned, 0)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, live.ApplyAdmitted(bulk, verdict).Reason)
+
+	require.Equal(t, Admission{reason: domain.ErrReasonNumscriptCompileError},
+		live.Admit(bulkOf(scriptReq("L", overflow.String(), nil, true))))
 }

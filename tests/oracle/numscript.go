@@ -413,7 +413,7 @@ func IsScripted(ct *servicepb.CreateTransactionPayload) bool {
 // scriptPlan is what planning one script reaches (DiscoverNumscriptDependencies
 // then classifyResolutionFailure): the failure, "" when the script plans,
 // whether no state read caused it, whether the script reached it through a
-// balance or metadata value (failedAfterStateRead), the values planning read
+// balance or metadata value (DiscoveryResult.MutableReadAttempted), the values planning read
 // on the way, and the library version a reference resolved to. Admission
 // refuses the batch with a failure no state read caused, unless the FSM has to
 // decide it. The workload always sends an idempotency key, so the keyed
@@ -439,8 +439,7 @@ func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *sav
 
 	store := &scriptStore{s: s, deltas: deltas, force: ct.GetForce()}
 
-	resolved, err := parsed.result.ResolveDependencies(context.Background(), vars, store)
-	if err != nil {
+	if _, err := parsed.result.ResolveDependencies(context.Background(), vars, store); err != nil {
 		plan := scriptPlan{afterRead: store.readAttempted, inputs: store.digest(), version: version}
 
 		var described domain.SerializableError
@@ -464,7 +463,7 @@ func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *sav
 		return scriptPlan{
 			reason:    domain.ErrReasonNumscriptCompileError,
 			refused:   true,
-			afterRead: len(resolved.AccountsReads) > 0 || len(resolved.MetaReads) > 0,
+			afterRead: store.readAttempted,
 			inputs:    store.digest(),
 			version:   version,
 		}
