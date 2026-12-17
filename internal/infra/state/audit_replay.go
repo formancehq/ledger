@@ -178,6 +178,7 @@ func (r *AuditReplayer) LedgerBoundaries() (map[string]*raftcmdpb.LedgerBoundari
 func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order) ([]*commonpb.Log, error) {
 	buffer := r.machine.writeSet
 	buffer.Reset(at)
+	buffer.prepareAccountTypes(orders)
 
 	scope := &auditReplayScope{WriteSet: buffer}
 	var result *processing.OrdersResult

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -22,6 +23,8 @@ import (
 // storage mutation is published until the whole proposal passes validation.
 // Keys are indexed by account so closure visits only keys staged in its lifetime.
 type orderLifecycle struct {
+	perOrder           map[domain.AccountKey]bool
+	batchVolumes       []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
 	volumePersistence  map[domain.VolumeKey]commonpb.AccountTypePersistence
 	transientExempt    map[domain.VolumeKey]bool
 	charts             map[string]gatedLedgerType
@@ -60,6 +63,7 @@ func (b *WriteSet) finishOrder(g processing.Scope, log *commonpb.Log) domain.Des
 			b.gatedLedgerTypes = make(map[string]gatedLedgerType)
 		}
 		b.lifecycle = &orderLifecycle{
+			perOrder:          make(map[domain.AccountKey]bool),
 			accounts:          make(map[domain.AccountKey]bool),
 			volumePersistence: make(map[domain.VolumeKey]commonpb.AccountTypePersistence),
 			transientExempt:   make(map[domain.VolumeKey]bool),
@@ -90,47 +94,11 @@ func (b *WriteSet) finishOrder(g processing.Scope, log *commonpb.Log) domain.Des
 	slices.SortFunc(keys, compareVolumeKeys)
 	keys = slices.Compact(keys)
 	l.keys = keys
-	clear(l.updates)
-	updates := l.updates[:0]
 	for _, key := range keys {
-		if err := g.CheckCoverage(dal.SubAttrVolume, key); err != nil {
-			return domain.StoreFailure("checking lifecycle volume coverage", err)
-		}
-		if err := g.CheckCoverage(dal.SubAttrAccountIncarnation, key.AccountKey); err != nil {
-			return domain.StoreFailure("checking lifecycle owner coverage", err)
-		}
-		old, known := l.previous[key]
-		if !known {
-			var err error
-			old, err = b.Derived.Volumes.GetBase(key)
-			if err != nil && !errors.Is(err, domain.ErrNotFound) {
-				return domain.StoreFailure("reading lifecycle base volume", err)
-			}
-		}
-		if !known {
-			l.baseVolumePresent[key] = old != nil
-		}
-		value, err := b.Derived.Volumes.Get(key)
-		if err != nil {
-			return domain.StoreFailure("reading lifecycle volume", err)
-		}
-		update := attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{Key: key, CanonicalKey: key.Bytes(), New: value}
-		if old != nil {
-			update.Old = kv.Some(old)
-		}
-		updates = append(updates, update)
 		l.accounts[key.AccountKey] = false
-		if l.volumes[key.AccountKey] == nil {
-			l.volumes[key.AccountKey] = make(map[domain.VolumeKey]struct{})
-		}
-		l.volumes[key.AccountKey][key] = struct{}{}
 	}
 	if slot < len(b.accountMetadata.slots) {
 		for _, key := range b.accountMetadata.slots[slot] {
-			if l.metadata[key.AccountKey] == nil {
-				l.metadata[key.AccountKey] = make(map[domain.MetadataKey]struct{})
-			}
-			l.metadata[key.AccountKey][key] = struct{}{}
 			_, written := b.Derived.AccountMetadata.DirtyValues()[key]
 			l.accounts[key.AccountKey] = l.accounts[key.AccountKey] || written
 		}
@@ -162,6 +130,77 @@ func (b *WriteSet) finishOrder(g processing.Scope, log *commonpb.Log) domain.Des
 			persistence = matched.GetPersistence()
 		}
 		l.persistence[key] = persistence
+	}
+	accountKeys := l.accountKeys[:0]
+	for key := range l.accounts {
+		accountKeys = append(accountKeys, key)
+	}
+	slices.SortFunc(accountKeys, func(a, c domain.AccountKey) int {
+		return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
+	})
+	l.accountKeys = accountKeys
+	for _, key := range accountKeys {
+		if !b.requiresOrderFinalization(key) {
+			if err := b.observeBatchAccount(g, key, log.GetSequence()); err != nil {
+				return err
+			}
+			delete(l.accounts, key)
+		}
+	}
+	clear(l.updates)
+	updates := l.updates[:0]
+	for _, key := range keys {
+		if err := g.CheckCoverage(dal.SubAttrVolume, key); err != nil {
+			return domain.StoreFailure("checking lifecycle volume coverage", err)
+		}
+		if err := g.CheckCoverage(dal.SubAttrAccountIncarnation, key.AccountKey); err != nil {
+			return domain.StoreFailure("checking lifecycle owner coverage", err)
+		}
+		if !l.perOrder[key.AccountKey] {
+			if b.fsm.sentinelMode {
+				if err := b.observeBatchMonotonicity(key); err != nil {
+					return err
+				}
+			}
+
+			continue
+		}
+		old, known := l.previous[key]
+		if !known {
+			var err error
+			old, err = b.Derived.Volumes.GetBase(key)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return domain.StoreFailure("reading lifecycle base volume", err)
+			}
+			l.baseVolumePresent[key] = old != nil
+		}
+		value, err := b.Derived.Volumes.Get(key)
+		if err != nil {
+			return domain.StoreFailure("reading lifecycle volume", err)
+		}
+		update := attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{Key: key, CanonicalKey: key.Bytes(), New: value}
+		if old != nil {
+			update.Old = kv.Some(old)
+		}
+		updates = append(updates, update)
+		if l.volumes[key.AccountKey] == nil {
+			l.volumes[key.AccountKey] = make(map[domain.VolumeKey]struct{})
+		}
+		l.volumes[key.AccountKey][key] = struct{}{}
+	}
+	if slot < len(b.accountMetadata.slots) {
+		for _, key := range b.accountMetadata.slots[slot] {
+			if !l.perOrder[key.AccountKey] {
+				continue
+			}
+			if l.metadata[key.AccountKey] == nil {
+				l.metadata[key.AccountKey] = make(map[domain.MetadataKey]struct{})
+			}
+			l.metadata[key.AccountKey][key] = struct{}{}
+		}
+	}
+	if len(l.accounts) == 0 {
+		return nil
 	}
 	if err := b.ensureTouchedAccountIncarnations(g, log.GetSequence(), l.accounts); err != nil {
 		return err

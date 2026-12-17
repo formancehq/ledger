@@ -732,3 +732,7 @@ selection and terminal metadata cleanup independently of a stochastic run.
 Each successful order finalizes ephemeral lifetimes in the proposal overlay. A drain followed by funding creates a new birth even in one atomic batch; a temporary zero between postings of one transaction does not close it. Old cache slots remain unreachable, old primary ranges are deleted before final new-lifetime writes, and rejection discards all staged transitions.
 
 Run TestEphemeralOrderLifecycleAtomicityAndAccounting and TestCheckerFSMEphemeralLifecycleIndependentOfBatchBoundaries. Compare batch sizes 100, 50 and 1; retain controls for remaining asset/color balances, skipped orders, repeated closure/rebirth, transient ownership and rejection after staging a new lifetime. Surviving re-funded values must still be checked by the post-commit sentinel.
+
+## Mixed proposal finalization
+
+In mixed proposals, ordinary NORMAL accounts finalize volume counts and conservation once from the final write set, preserving first-touch birth, minimum effective date and first-success new-cell annotations. Addresses matching any current or proposed non-NORMAL pattern use per-order finalization from first touch, including a NORMAL override later removed and a type name removed/re-added with another pattern. Actual persistence remains selected by each order chart; chart-only changes do not retroactively convert accounts. Apply and audit replay use the same immutable proposal scan and retain declared per-order/proposal coverage.

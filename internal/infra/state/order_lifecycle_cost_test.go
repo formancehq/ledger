@@ -111,6 +111,9 @@ func BenchmarkRepeatedAccountOrderFinalization(b *testing.B) {
 							b.Fatal(err)
 						}
 					}
+					if err := ws.ValidateTransientVolumes(scope); err != nil {
+						b.Fatal(err)
+					}
 				}
 			})
 		}
@@ -134,9 +137,10 @@ func TestRepeatedOrderAccountingRetainsDistinctKeys(t *testing.T) {
 		require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
 		logs = append(logs, log)
 	}
+	require.NoError(t, ws.ValidateTransientVolumes(scope))
 	require.Len(t, ws.lifecycle.logicalDeltas, 1)
-	require.Len(t, ws.lifecycle.updates, 1)
-	require.Len(t, ws.lifecycle.partition.kept, 1)
+	require.Empty(t, ws.lifecycle.updates)
+	require.Len(t, ws.lifecycle.batchVolumes, 1)
 	require.NoError(t, ws.checkLifecycleVolumes())
 	require.NoError(t, ws.verifyPostingDeltas(logs))
 	logs[99].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().Postings[0].Amount = commonpb.NewUint256FromUint64(2)
@@ -159,4 +163,44 @@ func TestOrderAccountingRetainsIntermediateDecrease(t *testing.T) {
 	}
 	require.Len(t, ws.lifecycle.decreased, 1)
 	require.ErrorContains(t, ws.checkLifecycleVolumes(), "volume input decreased")
+}
+
+func TestMixedBatchKeepsNormalVolumesOutOfOrderLifecycle(t *testing.T) {
+	t.Parallel()
+	ws, _, ephemeral := orderLifecycleCostFixture(t, 0)
+	normal := domain.NewVolumeKey(ephemeral.LedgerName, "normal:one", "USD", "")
+	ledger := domain.LedgerKey{Name: ephemeral.LedgerName}
+	ledgerID, _ := attributes.MakeKey(ledger.Bytes())
+	plan := &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{declareTestPlan(ledgerID, dal.SubAttrLedger)}}
+	for _, key := range []domain.VolumeKey{normal, ephemeral} {
+		volume, owner := declareAccountTestPlan(key.AccountKey, key.Bytes(), dal.SubAttrVolume)
+		plan.Attributes = append(plan.Attributes, volume, owner)
+	}
+	scope, err := NewScopeFactory(ws, plan, logging.Testing(), nil, 1).NewProposalScope()
+	require.NoError(t, err)
+	ws.Reset(&commonpb.Timestamp{Data: 1})
+	for i := range 3 {
+		ws.BeginOrder(i)
+		for _, key := range []domain.VolumeKey{normal, ephemeral} {
+			ws.Volumes().Put(key, &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(uint64(i) + 6)})
+		}
+		log := sentinelLog(false)
+		log.Sequence = uint64(i) + 2
+		require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+		require.False(t, ws.lifecycle.perOrder[normal.AccountKey])
+		require.True(t, ws.lifecycle.perOrder[ephemeral.AccountKey])
+		require.NotContains(t, ws.lifecycle.volumes, normal.AccountKey)
+		require.NotContains(t, ws.lifecycle.previous, normal)
+		require.Len(t, ws.lifecycle.updates, 1)
+		require.Equal(t, ephemeral, ws.lifecycle.updates[0].Key)
+	}
+	// The ordinary count is reduced once, from the final batch value.
+	require.NoError(t, ws.finalizeBatchAccounts(scope))
+	require.Len(t, ws.lifecycle.batchVolumes, 1)
+	require.Equal(t, normal, ws.lifecycle.batchVolumes[0].Key)
+	owner, err := ws.Derived.AccountIncarnations.Get(normal.AccountKey)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), owner.GetBirthSequence())
+	require.Equal(t, uint64(1), owner.GetVolumeCount())
+	require.Equal(t, uint64(1), owner.GetLiveVolumeCount())
 }
