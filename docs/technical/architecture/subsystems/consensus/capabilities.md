@@ -285,6 +285,29 @@ If a producer cannot mark the new orders, the change must remain backward
 compatible or add an explicit semantic version to the order. A capability by
 itself is an admission barrier; it is not a historical replay version.
 
+## Order markers that ride a stopped upgrade
+
+A per-order marker can select a new apply rule without a capability when a
+mandatory stopped upgrade already separates the binaries that read it from
+those that ignore it. The marker is the persisted declaration: an entry without
+it keeps its historical semantics on replay, and the stopped upgrade guarantees
+that no voter that ignores the marker applies an entry that carries it.
+
+`OrderTechnical.numscript_planning_failed` is such a marker. An RC.7
+FSM re-plans the script of a flagged order and returns the planning failure; an
+RC.6 FSM ignores the flag and executes the script. Only RC.7 leaders produce
+flagged orders, and RC.7 starts on fresh volumes after every RC.6 voter has
+stopped: see the
+[RC.7 cutover](../../../../ops/upgrades.md#rc7-operator-cutover-procedure).
+
+The same cutover carries a change to an existing marker. An RC.7 FSM
+checks the transaction reference of an order marked
+`OrderTechnical.preload_unavailable` that whitelists
+`TRANSACTION_REFERENCE_CONFLICT`, and skips it when the reference exists; an
+RC.6 FSM fails the batch with `PRELOAD_UNAVAILABLE` before that check. RC.7
+replays no RC.6 entry, so audit replay meets only RC.7 outcomes, and it reaches
+the same skip from the audited order alone.
+
 ## Adding a protocol-breaking capability
 
 ### Signing-key strict creation

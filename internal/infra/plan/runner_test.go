@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/preload"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
@@ -124,4 +125,46 @@ func TestRun_IdempotencyOnlyNeedsTakesFastPath(t *testing.T) {
 	require.Empty(t, ep.GetAttributes())
 	require.Zero(t, ep.GetCacheEpoch())
 	require.Len(t, ep.GetIdempotencyKeys(), 1)
+}
+
+// TestApplyBits_BindsAbsencesToPlanEntries pins that applyBits lists, on each
+// plan entry, the positions of the operations that expect its key absent,
+// for the first plan and for a plan rebuilt under the guard.
+func TestApplyBits_BindsAbsencesToPlanEntries(t *testing.T) {
+	t.Parallel()
+
+	entry := func(canonical string) *raftcmdpb.AttributeCoverage {
+		id, tag := attributes.MakeKey([]byte(canonical))
+
+		return &raftcmdpb.AttributeCoverage{Id: &raftcmdpb.AttributeID{Id: id.Bytes(), Tag: tag}, AttrCode: 0x01}
+	}
+	first := NewCoverage()
+	first.ExpectAbsent(0x01, []byte("absent"))
+	first.ExpectAbsent(0x01, []byte("absent"))
+	present := NewCoverage()
+	present.Add(0x01, []byte("absent"))
+	present.Add(0x01, []byte("other"))
+	both := NewCoverage()
+	both.ExpectAbsent(0x01, []byte("other"))
+	both.ExpectAbsent(0x01, []byte("absent"))
+	require.True(t, first.Has(0x01, []byte("absent")), "an expected-absent key is also declared")
+
+	bits := make([][]byte, 4)
+	build := &BuildResult{operations: []WriteOperation{
+		{Coverage: NewCoverage(), Target: &bits[0]},
+		{Coverage: first, Target: &bits[1]},
+		{Coverage: present, Target: &bits[2]},
+		{Coverage: both, Target: &bits[3]},
+	}}
+	var plans []*raftcmdpb.AttributeCoverage
+	for range 2 {
+		plans = []*raftcmdpb.AttributeCoverage{entry("other"), entry("unrelated"), entry("absent")}
+		require.NoError(t, build.applyBits(nil, plans))
+		require.Equal(t, []uint32{3}, plans[0].GetExpectedAbsentForOrders())
+		require.Empty(t, plans[1].GetExpectedAbsentForOrders())
+		require.Equal(t, []uint32{1, 3}, plans[2].GetExpectedAbsentForOrders(), "an order that only covers the key is not listed")
+	}
+	require.Equal(t, []byte{0b101}, bits[3])
+
+	require.Error(t, build.applyBits(nil, plans[:2]), "a plan that omits an expected-absent key is rejected")
 }

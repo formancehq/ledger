@@ -23,7 +23,7 @@ reading a whole folder is the exception and needs a reason specific to the task.
 
 | Code / change area | Read before editing |
 |---|---|
-| `internal/application/admission/**` | `docs/technical/architecture/subsystems/admission/`, `docs/technical/architecture/subsystems/fsm/` when proposal coverage/order semantics are involved |
+| `internal/application/admission/**` | `docs/technical/architecture/subsystems/admission/`, `docs/technical/architecture/subsystems/fsm/` when proposal coverage/order semantics are involved; `docs/technical/architecture/subsystems/admission/admission-terminal-verdicts.md` before adding, moving or reordering any check that returns an error before propose |
 | `internal/domain/processing/**` | `docs/technical/architecture/subsystems/fsm/`; this package executes business orders on the FSM path, so determinism, coverage/preload, cache, rollback/skip, and order-immutability rules apply |
 | `internal/infra/state/**` | `docs/technical/architecture/subsystems/fsm/`, especially deterministic FSM / coverage / preload docs; `docs/technical/architecture/subsystems/attributes/` |
 | `internal/infra/plan/**`, `internal/infra/preload/**` | `docs/technical/architecture/subsystems/fsm/`, `docs/technical/architecture/subsystems/attributes/` (preload trusts Bloom negatives and cache readiness) |

@@ -1,6 +1,8 @@
 package plan
 
 import (
+	"slices"
+
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -38,6 +40,13 @@ type CoverageEntry struct {
 type Coverage struct {
 	Attributes      map[byte]map[attributes.U128]CoverageEntry
 	IdempotencyKeys map[domain.IdempotencyKey]struct{}
+
+	// Absent lists the declared keys the operation's planning observed as
+	// absent, in declaration order. Merge does not carry it: absences are
+	// bound to one batch order, never to the aggregate. Run records them on
+	// the plan under the operation's position, so only a WriteOperation that
+	// sits at its order's batch position may declare one.
+	Absent []AbsentKey
 
 	// collision holds the first XXH3-128 collision detected by Add/Merge
 	// (two distinct canonical keys sharing a 128-bit id). It is surfaced
@@ -88,6 +97,24 @@ func (c *Coverage) Add(attrCode byte, canonical []byte) {
 		if c.collision == nil {
 			c.collision = &attributes.ErrCollisionDetected{Bytes: canonical, OriginalTag: existing.Tag, NewTag: tag}
 		}
+	}
+}
+
+// AbsentKey identifies a declared key observed as absent during planning.
+type AbsentKey struct {
+	AttrCode byte
+	ID       attributes.U128
+}
+
+// ExpectAbsent declares `canonical` like Add and records that planning
+// observed it as absent.
+func (c *Coverage) ExpectAbsent(attrCode byte, canonical []byte) {
+	c.Add(attrCode, canonical)
+
+	id, _ := attributes.MakeKey(canonical)
+	absent := AbsentKey{AttrCode: attrCode, ID: id}
+	if !slices.Contains(c.Absent, absent) {
+		c.Absent = append(c.Absent, absent)
 	}
 }
 

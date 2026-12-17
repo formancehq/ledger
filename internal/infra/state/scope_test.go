@@ -3,11 +3,15 @@ package state
 import (
 	"context"
 	"encoding/hex"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -297,4 +301,196 @@ func TestScope_OrderDelete_RequiresCoverage(t *testing.T) {
 	var miss *ErrCoverageMiss
 	require.ErrorAs(t, err, &miss, "Scope.AccountMetadata().Delete on an undeclared key must surface ErrCoverageMiss")
 	require.Equal(t, "account_metadata", miss.Attribute)
+}
+
+// TestScope_IsCoveredRecordsNoMiss pins that the probe answers like the gate
+// but leaves no coverage-miss trace, unlike CheckCoverage.
+func TestScope_IsCoveredRecordsNoMiss(t *testing.T) {
+	t.Parallel()
+
+	fsm, _, _ := newTestMachine(t)
+	reader := sdkmetric.NewManualReader()
+	misses, err := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("scope").Int64Counter("misses")
+	require.NoError(t, err)
+	key := domain.NumscriptEntryKey{LedgerName: "l", Name: "ns", Version: "1.0.0"}
+	id, _ := attributes.MakeKey(key.Bytes())
+	fsm.writeSet.Reset(&commonpb.Timestamp{Data: 1})
+	factory := NewScopeFactory(fsm.writeSet, &raftcmdpb.ExecutionPlan{
+		Attributes: []*raftcmdpb.AttributeCoverage{declareTestPlan(id, dal.SubAttrNumscriptContent)},
+	}, fsm.logger, misses, 1)
+	// NewScope reconfigures one scope in place, so check each configuration
+	// before requesting the next.
+	declared, err := factory.NewScope([]byte{1})
+	require.NoError(t, err)
+	require.True(t, declared.IsCovered(dal.SubAttrNumscriptContent, key))
+	undeclared, err := factory.NewScope(nil)
+	require.NoError(t, err)
+	require.False(t, undeclared.IsCovered(dal.SubAttrNumscriptContent, key))
+	require.False(t, undeclared.IsCovered(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: "l", Name: "ns"}))
+
+	missCount := func() int64 {
+		var rm metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(context.Background(), &rm))
+		var total int64
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				if sum, ok := m.Data.(metricdata.Sum[int64]); ok {
+					for _, dp := range sum.DataPoints {
+						total += dp.Value
+					}
+				}
+			}
+		}
+
+		return total
+	}
+	require.Zero(t, missCount())
+	require.Error(t, undeclared.CheckCoverage(dal.SubAttrNumscriptContent, key))
+	require.Equal(t, int64(1), missCount(), "the gate itself still records the miss")
+}
+
+// TestScope_AbsenceExpectationsBindToTheirOrder pins that a gated read fails
+// stale only when it finds a key its own order expected absent.
+func TestScope_AbsenceExpectationsBindToTheirOrder(t *testing.T) {
+	t.Parallel()
+
+	fsm, _, _ := newTestMachine(t)
+	saved := domain.NumscriptEntryKey{LedgerName: "l", Name: "ns", Version: "1.0.0"}
+	missing := domain.NumscriptEntryKey{LedgerName: "l", Name: "ns", Version: "2.0.0"}
+	ledger := domain.LedgerKey{Name: "l"}
+	executionPlan := &raftcmdpb.ExecutionPlan{}
+	for _, declared := range []struct {
+		code byte
+		key  []byte
+	}{
+		{dal.SubAttrNumscriptContent, saved.Bytes()},
+		{dal.SubAttrNumscriptContent, missing.Bytes()},
+		{dal.SubAttrLedger, ledger.Bytes()},
+	} {
+		id, _ := attributes.MakeKey(declared.key)
+		entry := declareTestPlan(id, declared.code)
+		entry.ExpectedAbsentForOrders = []uint32{1, 3}
+		executionPlan.Attributes = append(executionPlan.Attributes, entry)
+	}
+	fsm.writeSet.Reset(&commonpb.Timestamp{Data: 1})
+	fsm.writeSet.PutNumscript("l", &commonpb.NumscriptInfo{Name: "ns", Version: "1.0.0", Content: "send"})
+	fsm.writeSet.Ledgers().Put(ledger, &commonpb.LedgerInfo{Id: 1, Name: "l"})
+	factory := NewScopeFactory(fsm.writeSet, executionPlan, fsm.logger, nil, 1)
+	allPlans := []byte{0b111}
+
+	// Each call reconfigures one scope in place, so check before the next.
+	requireReads := func(t *testing.T, scope processing.Scope, stale bool) {
+		t.Helper()
+		info, err := scope.ResolveNumscriptContent("l", "ns", "1.0.0")
+		exists, existsErr := scope.NumscriptVersionExists("l", "ns", "1.0.0")
+		_, ledgerErr := scope.Ledgers().Get(ledger)
+		if stale {
+			require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
+			require.ErrorIs(t, existsErr, domain.ErrStaleInputsResolution)
+			require.ErrorIs(t, ledgerErr, domain.ErrStaleInputsResolution)
+		} else {
+			require.NoError(t, err)
+			require.NotNil(t, info)
+			require.NoError(t, existsErr)
+			require.True(t, exists)
+			require.NoError(t, ledgerErr)
+		}
+		absent, err := scope.ResolveNumscriptContent("l", "ns", "2.0.0")
+		require.NoError(t, err, "an expected-absent key that is still absent reads normally")
+		require.Nil(t, absent)
+	}
+	other, err := factory.NewOrderScope(0, allPlans)
+	require.NoError(t, err)
+	requireReads(t, other, false)
+	bound, err := factory.NewOrderScope(1, allPlans)
+	require.NoError(t, err)
+	requireReads(t, bound, true)
+	between, err := factory.NewOrderScope(2, allPlans)
+	require.NoError(t, err)
+	requireReads(t, between, false)
+	last, err := factory.NewOrderScope(3, allPlans)
+	require.NoError(t, err)
+	requireReads(t, last, true)
+	technical, err := factory.NewScope(allPlans)
+	require.NoError(t, err)
+	requireReads(t, technical, false)
+	proposalWide, err := factory.NewProposalScope()
+	require.NoError(t, err)
+	requireReads(t, proposalWide, false)
+}
+
+func TestValidateAbsenceExpectations(t *testing.T) {
+	t.Parallel()
+
+	id, _ := attributes.MakeKey(domain.NumscriptVersionKey{LedgerName: "l", Name: "ns"}.Bytes())
+	other, _ := attributes.MakeKey(domain.LedgerKey{Name: "l"}.Bytes())
+	// The expecting entry sits at plan position 1.
+	planWith := func(entry *raftcmdpb.AttributeCoverage) *raftcmdpb.ExecutionPlan {
+		return &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{declareTestPlan(other, dal.SubAttrLedger), entry}}
+	}
+	expecting := func(orders ...uint32) *raftcmdpb.AttributeCoverage {
+		entry := declareTestPlan(id, dal.SubAttrNumscriptVersion)
+		entry.ExpectedAbsentForOrders = orders
+
+		return entry
+	}
+	order := func(bits ...byte) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{CoverageBits: bits}}
+	}
+	covering := []*raftcmdpb.Order{order(0b10), order(0b11)}
+
+	require.Nil(t, validateAbsenceExpectations(nil, nil))
+	require.Nil(t, validateAbsenceExpectations(planWith(expecting()), nil))
+	require.Nil(t, validateAbsenceExpectations(planWith(expecting(0, 1)), covering))
+
+	shortID := expecting(0)
+	shortID.Id.Id = shortID.GetId().GetId()[:8]
+	ungated := expecting(0)
+	ungated.AttrCode = 0xff
+	for name, tc := range map[string]struct {
+		entry  *raftcmdpb.AttributeCoverage
+		orders []*raftcmdpb.Order
+	}{
+		"order outside the batch":   {entry: expecting(2), orders: covering},
+		"decreasing orders":         {entry: expecting(1, 0), orders: covering},
+		"duplicate order":           {entry: expecting(1, 1), orders: covering},
+		"short id":                  {entry: shortID, orders: covering},
+		"ungated attr code":         {entry: ungated, orders: covering},
+		"order covers another key":  {entry: expecting(0), orders: []*raftcmdpb.Order{order(0b01)}},
+		"order without coverage":    {entry: expecting(0), orders: []*raftcmdpb.Order{{}}},
+		"bit past the order's bits": {entry: expecting(0), orders: []*raftcmdpb.Order{order()}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.NotNil(t, validateAbsenceExpectations(planWith(tc.entry), tc.orders))
+		})
+	}
+}
+
+// BenchmarkNewOrderScopeAbsenceBinding reports the binding cost per order
+// when every order of the batch expects the same key absent: one binary
+// search of the entry's order list.
+func BenchmarkNewOrderScopeAbsenceBinding(b *testing.B) {
+	key := domain.NumscriptEntryKey{LedgerName: "l", Name: "ns", Version: "1.0.0"}
+	id, _ := attributes.MakeKey(key.Bytes())
+	for _, orders := range []int{64, 1024, 16384} {
+		b.Run(strconv.Itoa(orders), func(b *testing.B) {
+			entry := declareTestPlan(id, dal.SubAttrNumscriptContent)
+			for o := range orders {
+				entry.ExpectedAbsentForOrders = append(entry.ExpectedAbsentForOrders, uint32(o))
+			}
+			for b.Loop() {
+				g := &gatedScope{plans: []*raftcmdpb.AttributeCoverage{entry}}
+				for o := range orders {
+					if _, err := g.NewOrderScope(o, []byte{0b1}); err != nil {
+						b.Fatal(err)
+					}
+					if len(g.absent) != 1 {
+						b.Fatal("order did not bind its expectation")
+					}
+				}
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*orders), "ns/order")
+		})
+	}
 }

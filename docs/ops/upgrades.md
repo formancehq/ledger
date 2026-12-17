@@ -350,6 +350,9 @@ RC.6 orders or use RC.6 volumes for recovery. After RC.7 accepts writes,
 recover with RC.7 from its own volumes or a backup supported by RC.7. Clients
 can retry a stale response against the new cluster; this checkpoint change
 does not change the request shape or service protocol revision.
+The same cutover carries the Numscript library reference and skippable-order
+changes: see [Numscript-reference replay recovery](#numscript-reference-replay-recovery)
+and [Skipped-script replay recovery](#skipped-script-replay-recovery).
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
@@ -922,6 +925,97 @@ the corrected recovery behavior. Clients should retain the original key and
 payload when recovering an ambiguous earlier attempt. The existing retention
 window and transport caps still apply; this adds no guarantee after expiry.
 See [the mechanism and cost boundary](../technical/architecture/subsystems/admission/idempotency.md#replay-after-metadata-limits-tighten).
+
+## Numscript-reference replay recovery
+
+RC.7 leaders forward a transaction whose Numscript library reference they
+cannot resolve, instead of refusing it. A keyed retry of a committed reference
+then replays its retained outcome after a ledger deletion purged the library.
+A fresh refusal, keyed or not, is an audited `NUMSCRIPT_NOT_FOUND` decided at
+apply; on a deleted ledger the earlier apply check returns `LEDGER_DELETED`.
+If a save commits between admission and apply, the request is rejected with a
+retryable `STALE_INPUTS_RESOLUTION`, without an audit entry.
+
+The proposal's execution plan carries the new internal field
+`AttributeCoverage.expected_absent_for_orders`, which binds the key admission observed as
+missing to the order's batch position, so the FSM does not execute a script
+admission did not plan. RC.6 voters ignore the field and would execute it, so
+this change depends on the RC.7 [fresh-storage cutover](#rc7-operator-cutover-procedure):
+no RC.6 voter applies an entry proposed by an RC.7 leader, and RC.7 replays no
+RC.6 entry. The field is execution metadata
+carried only in the Raft entry: audit items keep the business order, and the
+audit entry records the definitive failure. Refused orders have no business
+effects; snapshots, backups and restore need no migration. Service protocol revision 40 and the public wire are unchanged.
+See [the replay contract](../technical/architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
+
+A reference that resolves but whose script cannot be planned follows the same
+rule under an idempotency key. When no balance or metadata read caused the
+failure, RC.7 leaders forward the order with
+`OrderTechnical.numscript_planning_failed` instead of refusing it, for an exact
+version and for `latest`. A retry whose key holds a `NUMSCRIPT_NOT_FOUND`
+frozen while the version was missing replays it; RC.6 returned the planning
+error instead. A fresh keyed request keeps the failure's reason and details,
+now decided at apply, audited and frozen under the key. On RC.6 such a failure
+on a `latest` reference returned the retryable `PRELOAD_UNAVAILABLE` on every
+attempt; it is now definitive. Each such request costs one Raft entry and one
+failure audit entry.
+
+A keyed inline script follows the same rule when its planning reads a balance
+or metadata value before a failure admission would refuse, such as a scaling
+source after a `meta()` variable. RC.7 leaders forward the order with the same
+marker. A retry whose key holds another order's refusal, frozen while that
+value stopped planning earlier, replays it; RC.6 returned the script's failure
+instead. A fresh keyed request keeps the failure's reason and details, now
+decided at apply, audited and frozen under the key, at the same cost. Inline
+scripts that fail before any such read, and unkeyed requests, are still
+refused at admission.
+
+## Skipped-script replay recovery
+
+RC.7 leaders plan the Numscript of every transaction the FSM can skip on its
+reference: a create or Numscript execution that carries a `reference` and lists
+`TRANSACTION_REFERENCE_CONFLICT` in `skippableReasons`. They plan the script
+even when they predict the skip. A planning failure goes to the FSM when the
+skip is predicted or the request carries an idempotency key (a keyed
+state-dependent failure as `PRELOAD_UNAVAILABLE`, below); an unkeyed request
+not predicted to skip, a cancelled or timed-out request and a recovered
+Numscript panic are still refused at admission. A keyed retry of
+a batch that committed through such a skip then replays its retained outcome
+after a ledger deletion purged the references. On a fresh keyed request whose
+reference is absent, the script's failure keeps its reason and details and is
+decided at apply. A definitive failure is audited and frozen under the key. A
+failure the FSM cannot commit, such as an unclassified compile error, rejects
+the batch without an audit entry and leaves the key free, as admission's
+refusal did on RC.6. A keyed state-dependent failure (after a balance or
+metadata read), when the skip is not predicted, is still forwarded as
+`preload_unavailable`. RC.7 voters check the order's transaction reference
+before they fail it: a reference committed since admission skips the order,
+and only a free one rejects the batch with the retryable
+`PRELOAD_UNAVAILABLE`. The ledger checks run first, so a deleted or missing
+ledger returns its own reason. RC.6 voters reject the batch before the
+reference check. If an
+input the script read changes between admission and apply, the request is
+rejected with a retryable `STALE_INPUTS_RESOLUTION`, without an audit entry.
+
+Planning a skipped duplicate costs what planning a first-time scripted
+transaction costs: the script's reads at admission, its coverage in the Raft
+entry and the preload of those keys. Bulk re-submissions of scripted
+transactions that rely on the skip are slower than on RC.6.
+
+The forwarded order carries the new internal field
+`OrderTechnical.numscript_planning_failed`, with the input checkpoints of the
+values planning read. RC.6 voters ignore the marker and would execute the
+script, and they fail a `preload_unavailable` order before its reference
+check. This change therefore depends on the RC.7
+[fresh-storage cutover](#rc7-operator-cutover-procedure): no RC.6 voter applies an entry proposed by an RC.7 leader, and
+RC.7 replays no RC.6 entry. It needs no
+[capability](../technical/architecture/subsystems/consensus/capabilities.md#order-markers-that-ride-a-stopped-upgrade).
+The field is execution metadata carried only in
+the Raft entry: audit items keep the business order, and the audit entry
+records the definitive failure. Refused orders have no business effects;
+snapshots, backups and restore need no migration. Service protocol revision 40
+and the public wire are unchanged.
+See [the replay contract](../technical/architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction).
 
 ## Account metadata address validation
 

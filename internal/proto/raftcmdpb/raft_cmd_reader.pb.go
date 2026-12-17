@@ -125,6 +125,7 @@ type OrderTechnicalReader interface {
 	GetPreloadUnavailable() bool
 	GetRevertTargetDigest() []byte
 	GetInputCheckpoints() [][]byte
+	GetNumscriptPlanningFailed() bool
 	Mutate() *OrderTechnical
 }
 
@@ -152,6 +153,10 @@ func (r *orderTechnicalReadonly) GetInputCheckpoints() [][]byte {
 		out[i] = bytes.Clone(b)
 	}
 	return out
+}
+
+func (r *orderTechnicalReadonly) GetNumscriptPlanningFailed() bool {
+	return (*OrderTechnical)(r).GetNumscriptPlanningFailed()
 }
 
 func (r *orderTechnicalReadonly) Mutate() *OrderTechnical {
@@ -7022,6 +7027,7 @@ type AttributeCoverageReader interface {
 	GetId() AttributeIDReader
 	GetAttrCode() uint32
 	GetValue() AttributeValueReader
+	GetExpectedAbsentForOrders() []uint32
 	Mutate() *AttributeCoverage
 }
 
@@ -7045,6 +7051,10 @@ func (r *attributeCoverageReadonly) GetValue() AttributeValueReader {
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *attributeCoverageReadonly) GetExpectedAbsentForOrders() []uint32 {
+	return slices.Clone((*AttributeCoverage)(r).GetExpectedAbsentForOrders())
 }
 
 func (r *attributeCoverageReadonly) Mutate() *AttributeCoverage {

@@ -145,7 +145,7 @@ func TestApplyPlans_Errors(t *testing.T) {
 
 		var coverage coverageSlots
 
-		err := applyPlans(&coverage, []*raftcmdpb.AttributeCoverage{}, []byte{0b1})
+		err := applyPlans(&coverage, new([]absentID), noOrder, []*raftcmdpb.AttributeCoverage{}, []byte{0b1})
 		require.NotNil(t, err)
 		require.Contains(t, err.Reason_, "coverage_bits flags position 0 past plans length 0")
 	})
@@ -180,7 +180,7 @@ func TestApplyPlans_Errors(t *testing.T) {
 			AttrCode: 0xfe,
 		}}
 
-		err := applyPlans(&coverage, plans, []byte{0b1})
+		err := applyPlans(&coverage, new([]absentID), noOrder, plans, []byte{0b1})
 		require.NotNil(t, err)
 		require.Contains(t, err.Reason_, "plans[0]")
 		require.Contains(t, err.Reason_, "0xfe")
@@ -196,7 +196,7 @@ func TestApplyPlans_Errors(t *testing.T) {
 			AttrCode: uint32(dal.SubAttrLedger),
 		}}
 
-		err := applyPlans(&coverage, plans, []byte{0b1})
+		err := applyPlans(&coverage, new([]absentID), noOrder, plans, []byte{0b1})
 		require.NotNil(t, err)
 		require.Contains(t, err.Reason_, "plans[0]")
 		require.Contains(t, err.Reason_, "16-byte AttributeID")
@@ -230,7 +230,7 @@ func TestApplyPlans_RejectsAliasedAttrCode(t *testing.T) {
 	}}
 
 	var selected coverageSlots
-	err := applyPlans(&selected, plans, []byte{1})
+	err := applyPlans(&selected, new([]absentID), noOrder, plans, []byte{1})
 	require.NotNil(t, err)
 	require.Contains(t, err.Reason_, "attr_code")
 
