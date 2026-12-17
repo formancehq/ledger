@@ -186,13 +186,13 @@ Logical accounting includes every order's gross volume deltas before per-order e
 
 Run TestEphemeralOrderLifecycleAtomicityAndAccounting with sentinels enabled, including repeated re-creation, a zero between postings in one transaction, a remaining second-asset balance and a rejected batch. Verify exact fresh input/output counters and unchanged prior state after rejection.
 
-Order-finalization accounting may reduce transitions incrementally. Verify that
+Ephemeral transition journals supplement ordinary final-write-set accounting. Verify that
 conservation includes every transition, sentinel gross deltas remain arbitrary
 precision across repeated births, and an intermediate decrease remains detectable
 even when later writes recover the final counter. The repeated-account cost
-benchmark varies batch length at a fixed distinct-key count; retained accounting
-state must grow with distinct keys, not order touches.
+benchmark varies batch length at a fixed distinct-key count; ordinary accounts must retain no per-order incarnation state; ephemeral
+journals are bounded by the proposal's candidate volume writes.
 
 ## Mixed proposal finalization
 
-In mixed proposals, ordinary NORMAL accounts finalize volume counts and conservation once from the final write set, preserving first-touch birth, minimum effective date and first-success new-cell annotations. Addresses matching any current or proposed non-NORMAL pattern use per-order finalization from first touch, including a NORMAL override later removed and a type name removed/re-added with another pattern. Actual persistence remains selected by each order chart; chart-only changes do not retroactively convert accounts. Apply and audit replay use the same immutable proposal scan and retain declared per-order/proposal coverage.
+Ordinary NORMAL and TRANSIENT addresses retain pre-existing proposal-boundary finalization, proposal-minimum birth sequences and proposal-wide volume annotation deduplication. Only addresses matching current or proposed EPHEMERAL patterns use per-order incarnation bookkeeping, including earlier NORMAL writes before a metadata-only conversion or removal of a NORMAL override. Actual candidate persistence follows each successful order chart; chart-only changes do not retroactively convert untouched accounts. Candidate transition journals preserve conservation and sentinel evidence across closure/rebirth; final stored values contain only the surviving incarnation. Apply, audit replay and independent folds retain declared coverage and the same boundary.

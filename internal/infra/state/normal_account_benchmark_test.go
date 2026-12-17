@@ -1,7 +1,9 @@
 package state
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,13 +13,15 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// A control for coalescing: every order touches a different existing NORMAL
-// account, with narrow per-order coverage and a complete proposal reduction.
+// Every order touches a different existing NORMAL account with narrow per-order
+// coverage. Includes proposal validation, owner setup and final count reduction;
+// excludes posting execution, cache publication, log annotation and durable commit.
 func BenchmarkDistinctNormalAccountFinalization(b *testing.B) {
 	for _, orders := range []int{1, 50, 500} {
 		b.Run(fmt.Sprintf("orders=%d", orders), func(b *testing.B) {
@@ -59,6 +63,7 @@ func BenchmarkDistinctNormalAccountFinalization(b *testing.B) {
 					ws.BeginOrder(i)
 					ws.Volumes().Put(key, value)
 					log := sentinelLog(false)
+					log.GetPayload().GetApply().LedgerName = ledgerKey.Name
 					log.Sequence = uint64(i) + 2
 					if err := scope.(processing.OrderFinalizer).FinishOrder(log); err != nil {
 						b.Fatal(err)
@@ -68,10 +73,45 @@ func BenchmarkDistinctNormalAccountFinalization(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
-				if err := ws.ValidateTransientVolumes(scope); err != nil {
-					b.Fatal(err)
-				}
+				completeBenchmarkAccountFinalization(b, ws, scope)
 			}
 		})
+	}
+}
+
+// Complete the existing proposal-boundary owner/count work without calling Merge:
+// Merge publishes cache mutations and would change the next benchmark iteration's
+// starting state. Ephemeral count transitions have already been applied per order.
+func completeBenchmarkAccountFinalization(tb testing.TB, ws *WriteSet, scope processing.Scope) {
+	tb.Helper()
+	if err := ws.ValidateTransientVolumes(scope); err != nil {
+		tb.Fatal(err)
+	}
+	if err := ws.ensureAccountIncarnations(scope, 2); err != nil {
+		tb.Fatal(err)
+	}
+	keys := make([]domain.VolumeKey, 0, len(ws.Derived.Volumes.DirtyValues()))
+	for key := range ws.Derived.Volumes.DirtyValues() {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, compareVolumeKeys)
+	updates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(keys))
+	for _, key := range keys {
+		old, err := ws.Derived.Volumes.GetBase(key)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			tb.Fatal(err)
+		}
+		u := attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{Key: key, New: ws.Derived.Volumes.DirtyValues()[key]}
+		if old != nil {
+			u.Old = kv.Some(old)
+		}
+		updates = append(updates, u)
+	}
+	part, err := ws.partitionVolumes(updates)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := ws.adjustIncarnationVolumeCounts(ws.ordinaryPartition(part)); err != nil {
+		tb.Fatal(err)
 	}
 }

@@ -476,6 +476,6 @@ it must not trust stored incarnation counts or execution annotations.
 
 ## Order-boundary ephemeral lifetimes
 
-Incarnation and log replay derive closure after each successful order, independently of stored purge annotations. A later order in the same proposal opens a fresh birth with fresh counters and no old metadata. Proposal grouping cannot change that lifecycle; transaction snapshots are compared before that order's purge.
+Incarnation and log replay derive EPHEMERAL closure after each successful order, independently of stored purge annotations. Ordinary NORMAL and TRANSIENT addresses retain proposal-boundary folding. Candidate selection is fixed at first touch using the then-current chart and attempted EPHEMERAL additions; replay distinguishes numeric transient overlays from persisted cell presence. A later order in the same proposal opens a fresh birth with fresh counters and no old metadata. Proposal grouping cannot change that lifecycle; transaction snapshots are compared before that order's purge.
 
 Run TestCheckerFSMEphemeralLifecycleIndependentOfBatchBoundaries and TestCheckerRejectsProposalBoundaryEphemeralPurge. Healthy grouped and split histories must pass, while a legacy proposal-boundary projection, forged closure signals and retained old metadata must fail. Preserve transient metadata-owner controls.

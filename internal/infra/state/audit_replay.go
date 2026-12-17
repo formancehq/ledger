@@ -37,7 +37,7 @@ func (s *auditReplayScope) IsCovered(byte, processing.CoverageKey) bool      { r
 func (s *auditReplayScope) ForOrder(_, _ []byte) processing.Scope            { return s }
 
 func (s *auditReplayScope) FinishOrder(log *commonpb.Log) domain.Describable {
-	return s.finishOrder(s, log)
+	return s.finishEphemeralIncarnations(s, log)
 }
 
 func (f auditReplayScopeFactory) NewScope(_ []byte) (processing.Scope, error) {
@@ -190,12 +190,8 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	if validateErr := buffer.ValidateTransientVolumes(scope); validateErr != nil {
 		return nil, fmt.Errorf("validating audited transient volumes: %w", validateErr)
 	}
-	// Order finalization uses the same overlay path as live apply. Raw
-	// orderless replay retains the legacy final-write-set initialization.
-	if buffer.lifecycle == nil {
-		if err := buffer.ensureAccountIncarnations(scope, result.MinLogSequence); err != nil {
-			return nil, fmt.Errorf("opening audited account incarnations: %w", err)
-		}
+	if err := buffer.ensureAccountIncarnations(scope, result.MinLogSequence); err != nil {
+		return nil, fmt.Errorf("opening audited account incarnations: %w", err)
 	}
 
 	batch := r.store.OpenWriteSession()

@@ -3,8 +3,9 @@
 An account incarnation is the current-state lifetime of one ledger address. Its
 primary row stores persistence, insertion, update and first-usage dates, a birth
 sequence, the number of persisted volume cells, and the number of cells with
-nonzero balance. A birth sequence comes from the opening order's log sequence and remains
-unique when a checkpoint is restored into another cluster.
+nonzero balance. An EPHEMERAL birth sequence comes from its opening order's log sequence.
+Ordinary NORMAL and TRANSIENT owners keep their existing proposal-minimum
+sequence. Both remain stable across checkpoint restore.
 
 For `EPHEMERAL`, each successful order closes the incarnation when its live
 cell count reaches zero across **all** assets and colors. Closure removes the
@@ -83,32 +84,27 @@ can leave shared caches mutated; the applier fails fatally and discards the
 uncommitted storage batch. A post-commit verification failure leaves the writes
 durable and also fails fatally; there is no post-commit rollback.
 
-Ordinary NORMAL accounts retain batch finalization, including in mixed batches.
-Their first successful touch preserves the birth sequence; final volume counts,
-minimum effective dates and conservation deltas are reduced once from the final
-write set. Newly created cells are annotated on their first successful order.
-Only addresses matching a current or proposed non-NORMAL pattern use per-order
-volume/lifetime bookkeeping. TRANSIENT keeps its existing per-order behavior.
-The proposal's immutable account-type additions are inspected before execution,
-so an address that can become EPHEMERAL takes that path from its first touch,
-including earlier NORMAL writes. Existing non-NORMAL patterns are considered
-even under a more-specific NORMAL override, because removing that override can
-expose the fallback. Actual persistence still follows the chart at each order;
-a chart-only change does not convert an untouched account. This routing requires
-no additional preload coverage or persisted lifecycle state.
+Ordinary NORMAL and TRANSIENT addresses use the existing final-write-set path,
+including in mixed proposals. They get no per-order owner updates or incarnation
+tracking. Only addresses matching current or proposed EPHEMERAL patterns enter
+the ephemeral overlay. Looking ahead at immutable proposed patterns lets earlier
+NORMAL writes to a conversion candidate be counted under their own coverage;
+a later metadata-only conversion does not reread undeclared volume keys. An
+existing EPHEMERAL fallback is considered even when a NORMAL override currently
+shadows it. Actual persistence still follows the chart at each candidate write.
 
-The work is bounded by the request: each order reduces its distinct touched
-cells and sorts its touched accounts/keys for deterministic processing. Live-cell
-counts avoid scanning retained assets or colors. Closure visits only volume and
-metadata keys staged for that lifetime, then uses account-exact range tombstones
-for old persisted rows. Repeated closures of the same address stage only one
-pair of range tombstones per proposal. Finalization reuses per-order scratch
-buffers and cached account classifications until an account-type change.
-Logical conservation reduces each transition into running totals; sentinel
-posting checks retain arbitrary-precision gross deltas per distinct volume key
-and the first monotonicity violation, rather than every intermediate value.
-These checks still report failures at Merge, after overlay drain, with the same
-fatal failure semantics. No new Raft fields or storage-key formats are introduced.
+Each candidate order reduces only its touched cells. Live-cell counts avoid
+scanning retained assets/colors. Closure clears locally staged volume/metadata
+keys for that address and stages account-exact range tombstones for old primary
+rows. Repeated closures need only one range cleanup before surviving writes.
+Only candidate transitions are journaled for the existing merge conservation
+and sentinel checks, so closed lifetimes remain represented in accounting.
+Journal memory is bounded by candidate volume writes in the proposal; unrelated
+ordinary accounts retain only their existing final write set. Usage annotation
+dedup remains proposal-wide, with closed-account entries reset before refund.
+Closure cleanup in the usage builder scans proposal-local dedup sets, bounded by
+annotated request keys, without reading storage or scanning retained accounts.
+No new Raft fields or storage-key formats are introduced.
 
 For batches containing scripts, admission mirrors live-cell transitions and
 metadata invalidation before resolving subsequent dependencies. It reads only

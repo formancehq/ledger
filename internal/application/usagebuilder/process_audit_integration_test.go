@@ -1454,3 +1454,36 @@ func TestProcessAuditEntries_RecreationIndependentOfProposalGrouping(t *testing.
 		})
 	}
 }
+
+func TestProcessAuditEntries_OrdinaryDedupSurvivesEphemeralClosure(t *testing.T) {
+	t.Parallel()
+	primary, usage := newUsageTestStores(t)
+	const ledger = "mixed-lifetimes"
+	normal := touchedVolume("normal", "USD", "RED")
+	ephemeral := touchedVolume("ephemeral", "USD", "RED")
+	newItem := func(seq uint64, fresh, purged []*commonpb.TouchedVolume, closed []string) seedAuditItem {
+		log := createdTxLog(seq, ledger, nil, nil, fresh, purged, nil)
+		log.GetPayload().GetApply().GetLog().PurgedAccounts = closed
+
+		return seedAuditItem{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: seq, log: log}
+	}
+	seedAuditData(t, primary, []seedAuditEntry{{seq: 1, success: true, items: []seedAuditItem{
+		newItem(10, []*commonpb.TouchedVolume{normal, ephemeral}, nil, nil),
+		newItem(20, []*commonpb.TouchedVolume{normal}, []*commonpb.TouchedVolume{ephemeral}, []string{"ephemeral"}),
+		newItem(30, []*commonpb.TouchedVolume{normal, ephemeral}, nil, nil),
+	}}})
+	builder := newTestBuilder(primary, usage, 200)
+	_, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
+	require.NoError(t, err)
+	volumes, err := usage.GetCounter(ledger, usagestore.CounterVolume)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), volumes, "ordinary annotations deduplicate for the proposal while a closed address may open again")
+	for _, account := range []string{"normal", "ephemeral"} {
+		count, err := usage.GetAccountVolumeCount(ledger, account)
+		require.NoError(t, err)
+		require.Equal(t, uint64(1), count, account)
+	}
+	evictions, err := usage.GetCounter(ledger, usagestore.CounterEphemeralEvicted)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), evictions)
+}

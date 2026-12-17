@@ -115,18 +115,15 @@ type WriteSet struct {
 	// (machine.go:1539 before machine.go:1568). A technical-only proposal has
 	// no orders, hence no volume updates, so the absence of an entry at Merge
 	// time is impossible by design rather than an expected miss.
-	gatedLedgerTypes    map[string]gatedLedgerType
-	incarnationsEnabled bool
-	closedAccounts      []accountClosure
-	lifecycle           *orderLifecycle
+	gatedLedgerTypes     map[string]gatedLedgerType
+	incarnationsEnabled  bool
+	closedAccounts       []accountClosure
+	ephemeral            *ephemeralIncarnations
+	futureEphemeralTypes map[string][]accounttype.CompiledType
 
-	// firstUsages holds, per account written by the current order, the
+	// firstUsages holds, per account written by this proposal's logs, the
 	// earliest effective date of those writes (domain.VisitAccountWrites).
 	firstUsages map[domain.AccountKey]*commonpb.Timestamp
-
-	// Ordinary accounts retain only their minimum date until batch finalization.
-	batchFirstUsages   map[domain.AccountKey]*commonpb.Timestamp
-	futureAccountTypes map[string][]accounttype.CompiledType
 
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
@@ -288,9 +285,6 @@ type mergeDrained struct {
 // New write sites must follow the relevant zone and sub-prefix. Route a new
 // write through its zone helper rather than appending it after finalization.
 func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference) error {
-	if len(b.batchFirstUsages) != 0 {
-		return errors.New("invariant: batch account bookkeeping requires proposal validation before merge")
-	}
 	// A generation byte is shared by every attribute/cache flush in this batch.
 	genByte := byte(b.fsm.Registry.Cache.CurrentGeneration() % 2)
 	d, err := b.drainDerived()
@@ -338,38 +332,37 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 		return d, fmt.Errorf("failed to merge ledgers: %w", err)
 	}
 
-	if b.lifecycle != nil {
-		clear(b.Derived.Volumes.DirtyDeletions())
+	if b.ephemeral != nil {
+		for key := range b.Derived.Volumes.DirtyDeletions() {
+			if b.ephemeral.accounts[key.AccountKey] != nil {
+				delete(b.Derived.Volumes.DirtyDeletions(), key)
+			}
+		}
 	}
 	d.volumeUpdates, _, err = b.Derived.Volumes.Merge()
 	if err != nil {
 		return d, fmt.Errorf("failed to merge volumes: %w", err)
 	}
 	// Partition volumes by persistence mode: normal (kept), ephemeral (purged), transient (skipped).
-	if b.lifecycle != nil {
-		b.lifecycle.merging = true
-	}
 	d.partResult, err = b.partitionVolumes(d.volumeUpdates)
 	if err != nil {
 		return d, fmt.Errorf("partitioning volumes: %w", err)
 	}
-	if b.lifecycle != nil {
-		for _, update := range b.lifecycle.purged {
-			// These cells were removed from the local overlay before Merge.
-			// Publish their final absence through the usual strict tombstone
-			// path, including lifetimes first opened within this proposal.
+	if b.ephemeral != nil {
+		for _, update := range b.ephemeral.purged {
 			if _, _, err := b.fsm.Registry.Volumes.KeyStore().PutWithID(update.CanonicalKey, attributes.IDWithTag{ID: update.ID, Tag: update.Tag}, update.New); err != nil {
 				return d, err
 			}
 			d.partResult.purged = append(d.partResult.purged, update)
 		}
 	}
-	if b.incarnationsEnabled && b.lifecycle == nil {
-		if err := b.adjustIncarnationVolumeCounts(d.partResult); err != nil {
+	if b.incarnationsEnabled {
+		part := b.ordinaryPartition(d.partResult)
+		if err := b.adjustIncarnationVolumeCounts(part); err != nil {
 			return d, fmt.Errorf("adjusting account incarnation volume counts: %w", err)
 		}
 	}
-	if len(b.closedAccounts) > 0 && b.lifecycle == nil {
+	if len(b.closedAccounts) > 0 {
 		closed := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
 		for _, account := range b.closedAccounts {
 			closed[account.AccountKey] = struct{}{}
@@ -379,12 +372,12 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 		// incarnation's canonical cache identity: that would revive it on a
 		// later re-fund.
 		for key := range b.Derived.AccountMetadata.DirtyValues() {
-			if _, ok := closed[key.AccountKey]; ok {
+			if _, ok := closed[key.AccountKey]; ok && !b.tracksEphemeral(key.AccountKey) {
 				delete(b.Derived.AccountMetadata.DirtyValues(), key)
 			}
 		}
 		for key := range b.Derived.AccountMetadata.DirtyDeletions() {
-			if _, ok := closed[key.AccountKey]; ok {
+			if _, ok := closed[key.AccountKey]; ok && !b.tracksEphemeral(key.AccountKey) {
 				delete(b.Derived.AccountMetadata.DirtyDeletions(), key)
 			}
 		}
@@ -493,82 +486,79 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 		b.transientVolumes = collectUniqueVolumes(d.partResult.transient)
 	}
 
-	if b.lifecycle != nil {
-		if err := b.checkLifecycleVolumes(); err != nil {
-			return err
+	logicalUpdates := b.logicalVolumeUpdates(d.volumeUpdates)
+	logicalPart := b.ordinaryPartition(d.partResult)
+	// Defensive check: double-entry invariant (on all updates, including purged).
+	if err := checkDoubleEntryInvariant(logicalUpdates); err != nil {
+		assert.Unreachable("all volume updates conserve double entry", map[string]any{
+			"updates": len(d.volumeUpdates), "error": err.Error(),
+		})
+
+		return err
+	}
+
+	// Defensive check: persisted volume deltas must be balanced.
+	// This includes kept volumes (written to Pebble) and ephemeral purged volumes
+	// (deleted from Pebble, but their deltas must still balance).
+	// Transient volumes are excluded: they are never written to Pebble and their
+	// individual zero-balance is verified separately by ValidateTransientVolumes.
+	if b.fsm.sentinelMode {
+		persistedUpdates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(d.partResult.kept)+len(d.partResult.purged))
+		persistedUpdates = append(persistedUpdates, logicalPart.kept...)
+		persistedUpdates = append(persistedUpdates, logicalPart.purged...)
+		if b.ephemeral != nil {
+			persistedUpdates = append(persistedUpdates, b.ephemeral.persisted...)
 		}
-	} else {
-		logicalUpdates := d.volumeUpdates
-		logicalPart := d.partResult
-		// Defensive check: double-entry invariant (on all updates, including purged).
-		if err := checkDoubleEntryInvariant(logicalUpdates); err != nil {
-			assert.Unreachable("all volume updates conserve double entry", map[string]any{
-				"updates": len(d.volumeUpdates), "error": err.Error(),
+		if err := checkDoubleEntryInvariant(persistedUpdates); err != nil {
+			assert.Unreachable("persisted volume updates conserve double entry", map[string]any{
+				"updates": len(persistedUpdates), "error": err.Error(),
 			})
 
+			for _, u := range persistedUpdates {
+				var oldIn, oldOut string
+				if u.Old.IsDefined() && u.Old.Value() != nil {
+					oldIn = u.Old.Value().GetInput().ToBigInt().String()
+					oldOut = u.Old.Value().GetOutput().ToBigInt().String()
+				}
+
+				b.fsm.logger.WithFields(map[string]any{
+					"ledger":    u.Key.LedgerName,
+					"account":   u.Key.Account,
+					"asset":     u.Key.Asset,
+					"color":     u.Key.Color,
+					"oldInput":  oldIn,
+					"oldOutput": oldOut,
+					"newInput":  u.New.GetInput().ToBigInt().String(),
+					"newOutput": u.New.GetOutput().ToBigInt().String(),
+				}).Errorf("PERSISTED VOLUME UPDATE at invariant violation")
+			}
+
+			for _, u := range d.partResult.transient {
+				b.fsm.logger.WithFields(map[string]any{
+					"ledger":  u.Key.LedgerName,
+					"account": u.Key.Account,
+					"asset":   u.Key.Asset,
+					"color":   u.Key.Color,
+					"input":   u.New.GetInput().ToBigInt().String(),
+					"output":  u.New.GetOutput().ToBigInt().String(),
+				}).Errorf("TRANSIENT VOLUME at invariant violation")
+			}
+
+			return fmt.Errorf("persisted double-entry invariant violated (transient excluded): %w", err)
+		}
+	}
+
+	// Defensive check: volumes must never decrease (stale base detection).
+	if b.fsm.sentinelMode {
+		if err := verifyVolumeUpdateMonotonicity(logicalUpdates); err != nil {
 			return err
 		}
-
-		// Defensive check: persisted volume deltas must be balanced.
-		// This includes kept volumes (written to Pebble) and ephemeral purged volumes
-		// (deleted from Pebble, but their deltas must still balance).
-		// Transient volumes are excluded: they are never written to Pebble and their
-		// individual zero-balance is verified separately by ValidateTransientVolumes.
-		if b.fsm.sentinelMode {
-			persistedUpdates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(d.partResult.kept)+len(d.partResult.purged))
-			persistedUpdates = append(persistedUpdates, logicalPart.kept...)
-			persistedUpdates = append(persistedUpdates, logicalPart.purged...)
-			if err := checkDoubleEntryInvariant(persistedUpdates); err != nil {
-				assert.Unreachable("persisted volume updates conserve double entry", map[string]any{
-					"updates": len(persistedUpdates), "error": err.Error(),
-				})
-
-				for _, u := range persistedUpdates {
-					var oldIn, oldOut string
-					if u.Old.IsDefined() && u.Old.Value() != nil {
-						oldIn = u.Old.Value().GetInput().ToBigInt().String()
-						oldOut = u.Old.Value().GetOutput().ToBigInt().String()
-					}
-
-					b.fsm.logger.WithFields(map[string]any{
-						"ledger":    u.Key.LedgerName,
-						"account":   u.Key.Account,
-						"asset":     u.Key.Asset,
-						"color":     u.Key.Color,
-						"oldInput":  oldIn,
-						"oldOutput": oldOut,
-						"newInput":  u.New.GetInput().ToBigInt().String(),
-						"newOutput": u.New.GetOutput().ToBigInt().String(),
-					}).Errorf("PERSISTED VOLUME UPDATE at invariant violation")
-				}
-
-				for _, u := range d.partResult.transient {
-					b.fsm.logger.WithFields(map[string]any{
-						"ledger":  u.Key.LedgerName,
-						"account": u.Key.Account,
-						"asset":   u.Key.Asset,
-						"color":   u.Key.Color,
-						"input":   u.New.GetInput().ToBigInt().String(),
-						"output":  u.New.GetOutput().ToBigInt().String(),
-					}).Errorf("TRANSIENT VOLUME at invariant violation")
-				}
-
-				return fmt.Errorf("persisted double-entry invariant violated (transient excluded): %w", err)
-			}
-		}
-
-		// Defensive check: volumes must never decrease (stale base detection).
-		if b.fsm.sentinelMode {
-			if err := verifyVolumeUpdateMonotonicity(logicalUpdates); err != nil {
-				return err
-			}
-		}
-
-		// Store both sets: all updates for delta/posting cross-check (needs purged
-		// entries too), and kept-only for post-commit Pebble verification (purged
-		// entries are intentionally deleted from Pebble by applyEphemeralPurge).
-		b.allVolumeUpdates = logicalUpdates
 	}
+
+	// Store both sets: all updates for delta/posting cross-check (needs purged
+	// entries too), and kept-only for post-commit Pebble verification (purged
+	// entries are intentionally deleted from Pebble by applyEphemeralPurge).
+	b.allVolumeUpdates = logicalUpdates
 	b.keptVolumeUpdates = d.partResult.kept
 
 	// Fresh slice each Merge: exposed via ApplyResult and read later by
@@ -583,9 +573,6 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 
 // annotateLogs maps per-order volume changes onto fresh logs, skipping replays.
 func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*raftcmdpb.CreatedLogOrReference) ([]*commonpb.Log, error) {
-	if err := b.annotateBatchVolumes(logsOrRefs); err != nil {
-		return nil, err
-	}
 	// Build createdLogs (skipping idempotency replays) and inject the
 	// per-log volume annotation lists before persisting. Three disjoint
 	// sets — draining-purged, new-kept, and pure-ephemeral — are
@@ -597,15 +584,14 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 	// duplicated ephemeral tuples across new_volumes and purged_volumes)
 	// keeps ephemeral-heavy workloads from paying 2× bytes on the log
 	// payload — see EN-1422.
-	if b.lifecycle == nil {
-		ephemeralSet, drainingSet := splitPurged(partResult.purged)
-		newKeptSet := makeNewKeptKeySet(partResult.kept)
+	partResult = b.ordinaryPartition(partResult)
+	ephemeralSet, drainingSet := splitPurged(partResult.purged)
+	newKeptSet := makeNewKeptKeySet(partResult.kept)
 
-		slots := b.volumes.Slots()
-		b.purgedByLog = buildTouchedByLog(slots, drainingSet)
-		b.newKeptByLog = buildTouchedByLog(slots, newKeptSet)
-		b.ephemeralByLog = buildTouchedByLog(slots, ephemeralSet)
-	}
+	slots := b.volumes.Slots()
+	b.purgedByLog = buildTouchedByLog(slots, drainingSet)
+	b.newKeptByLog = buildTouchedByLog(slots, newKeptSet)
+	b.ephemeralByLog = buildTouchedByLog(slots, ephemeralSet)
 
 	createdLogs := make([]*commonpb.Log, 0, len(logsOrRefs))
 	for i, lr := range logsOrRefs {
@@ -614,12 +600,6 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 			// Idempotency replay (ReferenceSequence) — no fresh log to
 			// persist, and the prior log already carries any purged
 			// accounts from its original batch.
-			continue
-		}
-
-		if b.lifecycle != nil {
-			createdLogs = append(createdLogs, log)
-
 			continue
 		}
 
@@ -638,19 +618,30 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 				return nil, fmt.Errorf("invariant: order %d produced volume annotations but its ApplyLedgerLog carries no LedgerLog", i)
 			}
 			if hasPurged {
-				ledgerLog.PurgedVolumes = b.purgedByLog[i]
+				ledgerLog.PurgedVolumes = append(ledgerLog.PurgedVolumes, b.purgedByLog[i]...)
 			}
 			if hasNewKept {
-				ledgerLog.NewKeptVolumes = b.newKeptByLog[i]
+				ledgerLog.NewKeptVolumes = append(ledgerLog.NewKeptVolumes, b.newKeptByLog[i]...)
 			}
 			if hasEphemeral {
-				ledgerLog.EphemeralVolumes = b.ephemeralByLog[i]
+				ledgerLog.EphemeralVolumes = append(ledgerLog.EphemeralVolumes, b.ephemeralByLog[i]...)
+			}
+		}
+
+		if b.ephemeral != nil {
+			if ledgerLog := log.GetPayload().GetApply().GetLog(); ledgerLog != nil {
+				compare := func(a, c *commonpb.TouchedVolume) int {
+					return cmp.Or(cmp.Compare(a.GetAccount(), c.GetAccount()), cmp.Compare(a.GetAsset(), c.GetAsset()), cmp.Compare(a.GetColor(), c.GetColor()))
+				}
+				slices.SortFunc(ledgerLog.GetNewKeptVolumes(), compare)
+				slices.SortFunc(ledgerLog.GetPurgedVolumes(), compare)
+				slices.SortFunc(ledgerLog.GetEphemeralVolumes(), compare)
 			}
 		}
 
 		createdLogs = append(createdLogs, log)
 	}
-	if len(b.closedAccounts) > 0 && b.lifecycle == nil {
+	if len(b.closedAccounts) > 0 {
 		lastApply := make(map[string]*commonpb.LedgerLog)
 		for _, log := range createdLogs {
 			if apply := log.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
@@ -658,6 +649,9 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 			}
 		}
 		for _, account := range b.closedAccounts {
+			if b.tracksEphemeral(account.AccountKey) {
+				continue
+			}
 			ledgerLog := lastApply[account.LedgerName]
 			if ledgerLog == nil {
 				return nil, fmt.Errorf("invariant: purged account %q has no ledger log in its proposal", account.Account)
@@ -1036,13 +1030,12 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.transientVolumes = nil
 	b.gatedLedgerTypes = nil
 	b.incarnationsEnabled = false
+	b.ephemeral = nil
+	b.futureEphemeralTypes = nil
 	clear(b.firstUsages)
-	clear(b.batchFirstUsages)
-	b.futureAccountTypes = nil
 	b.closedAccounts = b.closedAccounts[:0]
 	b.volumes.Reset()
 	b.accountMetadata.Reset()
-	b.lifecycle = nil
 	for i := range b.purgedByLog {
 		b.purgedByLog[i] = nil
 	}
@@ -1247,7 +1240,6 @@ func (b *WriteSet) ResolveNumscriptContent(ledgerName string, name, version stri
 // WriteSet can attribute volume touches to the order that produced them. See
 // purgedByLog for how the recorded touches are consumed at Merge time.
 func (b *WriteSet) BeginOrder(orderIndex int) {
-	clear(b.firstUsages)
 	b.volumes.BeginSlot(orderIndex)
 	b.accountMetadata.BeginSlot(orderIndex)
 }
@@ -1302,9 +1294,6 @@ type gatedLedgerType struct {
 // every handler-level read so a missing ledger declaration surfaces as
 // *ErrCoverageMiss instead of an opaque "ledger not found" skip.
 func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Describable {
-	if err := b.finalizeBatchAccounts(scope); err != nil {
-		return err
-	}
 	// Published on the WriteSet rather than kept local: partitionVolumes
 	// consumes it at Merge time so the same gated resolution drives both the
 	// zero-balance assertion here and the persistence classification there,
@@ -1349,14 +1338,12 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 		if matched := accounttype.FindMatchingType(key.Account, entry.compiled); matched != nil {
 			persistence = matched.GetPersistence()
 		}
-		if b.lifecycle != nil {
-			var classified bool
-			persistence, classified = b.lifecycle.volumePersistence[key]
-			if !classified {
-				storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("validating lifecycle classification", fmt.Errorf("invariant: account %q has no order lifecycle classification", key.Account))})
-
-				continue
+		if b.tracksEphemeral(key.AccountKey) {
+			cell, ok := b.ephemeral.accounts[key.AccountKey].volumes[key]
+			if !ok {
+				return domain.StoreFailure("validating ephemeral volume", errors.New("invariant: tracked volume has no incarnation transition"))
 			}
+			persistence = cell.persistence
 		}
 		if persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
 			continue
@@ -1366,8 +1353,7 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 		// If so, the account had volumes before being marked transient —
 		// skip the zero-balance assertion.
 		//
-		// Order finalization records whether the cell entered TRANSIENT with
-		// a held nonzero balance. Raw scopes retain the pre-batch base check.
+		// We need the BASE volume (pre-batch), not the in-batch overlay.
 		// Both the volume and its account incarnation are declared before
 		// resolving the lifetime-scoped cache identity.
 		if err := scope.CheckCoverage(dal.SubAttrVolume, key); err != nil {
@@ -1381,8 +1367,10 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 			continue
 		}
 
-		if b.lifecycle != nil {
-			if b.lifecycle.transientExempt[key] {
+		if b.tracksEphemeral(key.AccountKey) {
+			// A per-order purge ends the old cell's exemption even when its
+			// pre-proposal cache entry is still present under the same owner.
+			if b.ephemeral.accounts[key.AccountKey].volumes[key].transientExempt {
 				continue
 			}
 		} else {
@@ -1639,19 +1627,10 @@ func (b *WriteSet) SinkConfigChanged() bool {
 	return b.sinkConfigChanged
 }
 
-// AllVolumeUpdates returns pre-purge updates for raw scopes without order
-// finalization. Order-finalized scopes reduce transitions incrementally;
-// verifyPostingDeltas handles both representations.
+// AllVolumeUpdates returns pre-purge logical updates (kept + purged + transient) captured during Merge.
+// Used for delta/posting cross-check which needs purged ephemeral entries too.
 func (b *WriteSet) AllVolumeUpdates() []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] {
 	return b.allVolumeUpdates
-}
-
-func (b *WriteSet) verifyPostingDeltas(logs []*commonpb.Log) error {
-	if b.lifecycle != nil {
-		return verifyVolumeDeltasAgainstPostings(b.lifecycle.logicalDeltas, logs)
-	}
-
-	return verifyVolumeDeltasMatchPostings(b.AllVolumeUpdates(), logs)
 }
 
 // KeptVolumeUpdates returns only kept volume updates (excluding ephemeral purges).
@@ -1736,23 +1715,13 @@ func addVolumeSideDelta(acc *uint256.Int, tmp *uint256.Int, scratch *uint256.Int
 func checkDoubleEntryInvariant(
 	volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
 ) error {
-	var inputSum, outputSum uint256.Int
-	accumulateVolumeSums(&inputSum, &outputSum, volumeUpdates)
+	var (
+		inputSum  uint256.Int
+		outputSum uint256.Int
+		tmp       uint256.Int
+		scratch   uint256.Int
+	)
 
-	if !inputSum.Eq(&outputSum) {
-		return &ErrDoubleEntryInvariantViolated{
-			InputSum:  inputSum.Dec(),
-			OutputSum: outputSum.Dec(),
-		}
-	}
-
-	return nil
-}
-
-// accumulateVolumeSums preserves the conservation check's uint256 arithmetic
-// while allowing order transitions to be reduced without retaining their payloads.
-func accumulateVolumeSums(inputSum, outputSum *uint256.Int, volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) {
-	var tmp, scratch uint256.Int
 	for _, update := range volumeUpdates {
 		var oldInput, oldOutput *commonpb.Uint256
 
@@ -1763,9 +1732,18 @@ func accumulateVolumeSums(inputSum, outputSum *uint256.Int, volumeUpdates []attr
 			}
 		}
 
-		addVolumeSideDelta(inputSum, &tmp, &scratch, update.New.GetInput(), oldInput)
-		addVolumeSideDelta(outputSum, &tmp, &scratch, update.New.GetOutput(), oldOutput)
+		addVolumeSideDelta(&inputSum, &tmp, &scratch, update.New.GetInput(), oldInput)
+		addVolumeSideDelta(&outputSum, &tmp, &scratch, update.New.GetOutput(), oldOutput)
 	}
+
+	if !inputSum.Eq(&outputSum) {
+		return &ErrDoubleEntryInvariantViolated{
+			InputSum:  inputSum.Dec(),
+			OutputSum: outputSum.Dec(),
+		}
+	}
+
+	return nil
 }
 
 // Numscript library operations

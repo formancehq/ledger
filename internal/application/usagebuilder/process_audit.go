@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"time"
 
@@ -231,8 +232,8 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				return cursor, fmt.Errorf("reading audit items for seq %d: %w", entry.GetSequence(), err)
 			}
 
-			// Reuse scratch within this proposal, but reduce lifecycle annotations
-			// and complete account closure separately for every order.
+			// Deduplicate ordinary annotations across this proposal. Account
+			// closure ends deduplication only for the closed lifetime.
 			entryState := newEntryVolumeState()
 
 			for _, item := range items {
@@ -248,7 +249,6 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 						entry.GetSequence(), item.GetOrderIndex(), err)
 				}
 
-				entryState.reset()
 				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state, entryState); err != nil {
 					return cursor, err
 				}
@@ -417,9 +417,9 @@ func (b *Builder) dispatchMirrorIngest(
 	return nil
 }
 
-// entryVolumeState deduplicates annotations within a single order's log.
-// A tuple can be created, purged and recreated across several orders in one
-// audit entry; those are separate transitions and must all contribute.
+// entryVolumeState deduplicates ordinary volume annotations across one audit
+// entry. Closing an account forgets only that account's seen cells, allowing a
+// later incarnation at the same address to contribute fresh transitions.
 type entryVolumeState struct {
 	closedAccounts map[accountKey]struct{}
 	seenNewKept    map[volumeSetKey]struct{}
@@ -449,16 +449,26 @@ func newEntryVolumeState() *entryVolumeState {
 	}
 }
 
-// reset retains scratch allocations while starting the next order's reduction.
-func (e *entryVolumeState) reset() {
+// forgetClosedAccounts leaves ordinary proposal-wide deduplication intact.
+// Only a completed account closure allows its cells to count again.
+func (e *entryVolumeState) forgetClosedAccounts() {
+	if len(e.closedAccounts) == 0 {
+		return
+	}
+	closed := func(key volumeSetKey, _ struct{}) bool {
+		_, ok := e.closedAccounts[accountKey{ledger: key.ledger, account: key.account}]
+
+		return ok
+	}
+	maps.DeleteFunc(e.seenNewKept, closed)
+	maps.DeleteFunc(e.seenPurged, closed)
+	maps.DeleteFunc(e.seenEphemeral, closed)
 	clear(e.closedAccounts)
-	clear(e.seenNewKept)
-	clear(e.seenPurged)
-	clear(e.seenEphemeral)
 }
 
 // applyVolumeAnnotations folds disjoint per-log volume lists, deduplicating
-// tuples only within this order. Closure is completed before the next order.
+// tuples across the proposal until the account closes. Closure is completed
+// before the next order.
 func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
 	for _, account := range ann.purgedAccounts {
 		entry.closedAccounts[accountKey{ledger: ledger, account: account}] = struct{}{}
@@ -518,8 +528,9 @@ func (b *Builder) accountVolumeCount(state *batchState, key accountKey) (uint64,
 	return applyDelta(current, change.delta), nil
 }
 
-// closeAccounts runs after all per-cell transitions in one proposal. This
-// excludes individually purged cells, including duplicates on earlier logs.
+// closeAccounts runs after each order's per-cell transitions. This excludes
+// individually purged cells, including duplicates on earlier logs. Completed
+// closures release only their own deduplication state for a later incarnation.
 func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) error {
 	for key := range entry.closedAccounts {
 		count, err := b.accountVolumeCount(state, key)
@@ -533,6 +544,7 @@ func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) erro
 		state.addCounter(key.ledger, usagestore.CounterEphemeralEvicted, counterDelta(count))
 		state.accountVolumes[key] = accountVolumeDelta{reset: true}
 	}
+	entry.forgetClosedAccounts()
 
 	return nil
 }

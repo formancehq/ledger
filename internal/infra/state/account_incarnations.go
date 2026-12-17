@@ -62,26 +62,15 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope, birthSequen
 		}
 	}
 
-	return b.ensureTouchedAccountIncarnations(scope, birthSequence, seen)
-}
-
-func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birthSequence uint64, seen map[domain.AccountKey]bool) domain.Describable {
-	b.incarnationsEnabled = true
-	var accounts []domain.AccountKey
-	if b.lifecycle != nil {
-		accounts = b.lifecycle.accountKeys[:0]
-	} else {
-		accounts = make([]domain.AccountKey, 0, len(seen))
-	}
+	accounts := make([]domain.AccountKey, 0, len(seen))
 	for key := range seen {
-		accounts = append(accounts, key)
+		if !b.tracksEphemeral(key) {
+			accounts = append(accounts, key)
+		}
 	}
 	slices.SortFunc(accounts, func(a, c domain.AccountKey) int {
 		return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
 	})
-	if b.lifecycle != nil {
-		b.lifecycle.accountKeys = accounts
-	}
 	if len(accounts) == 0 {
 		return nil
 	}
@@ -109,13 +98,7 @@ func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birt
 			continue
 		}
 		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if b.lifecycle != nil {
-			var classified bool
-			persistence, classified = b.lifecycle.persistence[key]
-			if !classified {
-				return domain.StoreFailure("resolving account persistence", errors.New("invariant: touched account has no order lifecycle classification"))
-			}
-		} else if matched := accounttype.FindMatchingType(key.Account, ledgerType.compiled); matched != nil {
+		if matched := accounttype.FindMatchingType(key.Account, ledgerType.compiled); matched != nil {
 			persistence = matched.GetPersistence()
 		}
 		firstUsage := b.firstUsages[key]
@@ -130,8 +113,8 @@ func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birt
 	return nil
 }
 
-// ensureAccountIncarnation initializes a lifetime using its opening order,
-// independently of when accumulated NORMAL volume counts are reduced.
+// ensureAccountIncarnation initializes or updates the current owner. Ordinary
+// accounts use the proposal boundary; ephemeral candidates use their order.
 func (b *WriteSet) ensureAccountIncarnation(scope processing.Scope, key domain.AccountKey, persistence commonpb.AccountTypePersistence, birthSequence uint64, writesMetadata bool, firstUsage, date *commonpb.Timestamp) domain.Describable {
 	if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
 		return domain.StoreFailure("checking account incarnation coverage", err)
@@ -158,9 +141,6 @@ func (b *WriteSet) ensureAccountIncarnation(scope processing.Scope, key domain.A
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return domain.StoreFailure("reading account incarnation", err)
 	}
-	if b.lifecycle != nil {
-		b.lifecycle.newTransient[key] = true
-	}
 	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !writesMetadata {
 		return nil
 	}
@@ -184,46 +164,24 @@ type incarnationVolumeDelta struct{ rows, live int64 }
 // The count tracks all (asset, color) cells, so closing one asset cannot close
 // an ephemeral account that still owns another.
 func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) error {
-	var deltas map[domain.AccountKey]incarnationVolumeDelta
-	if b.lifecycle != nil {
-		if b.lifecycle.countDeltas == nil {
-			b.lifecycle.countDeltas = make(map[domain.AccountKey]incarnationVolumeDelta)
-		}
-		deltas = b.lifecycle.countDeltas
-		clear(deltas)
-	} else {
-		deltas = make(map[domain.AccountKey]incarnationVolumeDelta)
-	}
+	deltas := make(map[domain.AccountKey]incarnationVolumeDelta)
 	accumulateIncarnationVolumeDeltas(deltas, part)
-	// Metadata-only writes can open an ephemeral incarnation with no volume
-	// transition. It must close in this same successful proposal.
-	if b.lifecycle != nil {
-		for key := range b.lifecycle.accounts {
-			if _, ok := deltas[key]; !ok {
-				deltas[key] = incarnationVolumeDelta{}
-			}
-		}
-	} else {
-		for key := range b.Derived.AccountIncarnations.DirtyValues() {
+	for key := range b.Derived.AccountIncarnations.DirtyValues() {
+		if !b.tracksEphemeral(key) {
 			if _, ok := deltas[key]; !ok {
 				deltas[key] = incarnationVolumeDelta{}
 			}
 		}
 	}
-	var accounts []domain.AccountKey
-	if b.lifecycle != nil {
-		accounts = b.lifecycle.accountKeys // already sorted by the gated setup pass
-	} else {
-		accounts = make([]domain.AccountKey, 0, len(deltas))
-		for key := range deltas {
-			accounts = append(accounts, key)
-		}
-		slices.SortFunc(accounts, func(a, c domain.AccountKey) int {
-			return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
-		})
+	accounts := make([]domain.AccountKey, 0, len(deltas))
+	for key := range deltas {
+		accounts = append(accounts, key)
 	}
+	slices.SortFunc(accounts, func(a, c domain.AccountKey) int {
+		return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
+	})
 	for _, key := range accounts {
-		if err := b.adjustAccountIncarnationCounts(key, deltas[key], nil); err != nil {
+		if err := b.adjustAccountIncarnationCounts(key, deltas[key]); err != nil {
 			return err
 		}
 	}
@@ -231,13 +189,9 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 	return nil
 }
 
-func (b *WriteSet) adjustAccountIncarnationCounts(key domain.AccountKey, delta incarnationVolumeDelta, firstUsage *commonpb.Timestamp) error {
+func (b *WriteSet) adjustAccountIncarnationCounts(key domain.AccountKey, delta incarnationVolumeDelta) error {
 	row, err := b.Derived.AccountIncarnations.Get(key)
 	if errors.Is(err, domain.ErrNotFound) {
-		if firstUsage != nil {
-			return errors.New("invariant: batch account has no incarnation")
-		}
-
 		return nil
 	}
 	if err != nil {
@@ -267,14 +221,10 @@ func (b *WriteSet) adjustAccountIncarnationCounts(key domain.AccountKey, delta i
 
 		return nil
 	}
-	lowersFirstUsage := firstUsage != nil && (row.GetFirstUsage() == nil || firstUsage.GetData() < row.GetFirstUsage().GetData())
-	if count != row.GetVolumeCount() || live != row.GetLiveVolumeCount() || lowersFirstUsage {
+	if count != row.GetVolumeCount() || live != row.GetLiveVolumeCount() {
 		updated := row.CloneVT()
 		updated.VolumeCount = count
 		updated.LiveVolumeCount = live
-		if lowersFirstUsage {
-			updated.FirstUsage = firstUsage.CloneVT()
-		}
 		b.Derived.AccountIncarnations.Put(key, updated)
 	}
 

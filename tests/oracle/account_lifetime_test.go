@@ -119,3 +119,96 @@ send [USD 1] (source = @e:one destination = $dest)`, nil, false)))
 	require.False(t, result.OK)
 	require.Equal(t, domain.ErrReasonPreloadUnavailable, result.Reason)
 }
+
+func TestOrdinaryTransientUsesFinalProposalChart(t *testing.T) {
+	t.Parallel()
+	result := NewGlobalState().Apply(bulkOf(
+		oracletest.TxReq("world", "t:one", "USD", 5),
+		oracletest.AddTypeReqP("t", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
+	))
+	require.False(t, result.OK, "the final TRANSIENT chart must reject an ordinary newly funded nonzero cell")
+	require.Equal(t, domain.ErrReasonTransientAccountNonZero, result.Reason)
+}
+
+func TestAttemptedEphemeralAdditionSelectsEarlierNormalWrites(t *testing.T) {
+	t.Parallel()
+	base := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReq("n")))
+	require.True(t, base.OK)
+	skipped := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: "L", SkippableReasons: []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS},
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_AddAccountType{AddAccountType: &servicepb.AddAccountTypeRequest{
+			AccountType: &commonpb.AccountType{Name: "n", Pattern: "n:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+		}}},
+	}}}
+	result := base.State.Apply(bulkOf(oracletest.TxReq("world", "n:one", "USD", 1), oracletest.TxReq("world", "n:one", "USD", 1), skipped))
+	require.True(t, result.OK, result.Reason)
+	require.NotNil(t, result.Orders[2].Skipped)
+	rows := result.State.Ledger("L").LogRows()
+	require.Equal(t, "n:one:USD:,world:USD:", rows[1].NewKeptVolumes)
+	require.Equal(t, "world:USD:", rows[2].NewKeptVolumes, "candidate annotations use first-touch transitions even when the proposed type addition skips")
+}
+
+func TestMixedBulkCombinesCandidateOrderAndOrdinaryProposalAnnotations(t *testing.T) {
+	t.Parallel()
+	result := NewGlobalState().Apply(bulkOf(
+		oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
+		oracletest.TxReq("world", "e:one", "USD", 5),
+		oracletest.TxReq("e:one", "world", "USD", 5),
+		oracletest.TxReq("world", "e:one", "USD", 3),
+	))
+	require.True(t, result.OK, result.Reason)
+	rows := result.State.Ledger("L").LogRows()
+	require.Equal(t, "e:one:USD:,world:USD:", rows[1].NewKeptVolumes)
+	require.Equal(t, "e:one:USD:", rows[2].PurgedVolumes)
+	require.Equal(t, "world:USD:", rows[2].NewKeptVolumes, "ordinary world remains proposal-new on every touching log")
+	require.Equal(t, "e:one:USD:,world:USD:", rows[3].NewKeptVolumes)
+}
+
+func TestCandidateTransientToEphemeralCreatesPersistedCell(t *testing.T) {
+	t.Parallel()
+	result := NewGlobalState().Apply(bulkOf(
+		oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
+		oracletest.TxReq("world", "e:one", "USD", 5),
+		oracletest.RemoveTypeReq("e"),
+		oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
+		oracletest.TxReq("e:one", "world", "USD", 2),
+	))
+	require.True(t, result.OK, result.Reason)
+	ls := result.State.Ledger("L")
+	volume := ls.vol(VolumeKey{Address: "e:one", Asset: "USD"})
+	require.Equal(t, "5", volume.Input.Dec())
+	require.Equal(t, "2", volume.Output.Dec())
+	require.Equal(t, "e:one:USD:,world:USD:", ls.LogRows()[4].NewKeptVolumes, "the former transient overlay is a newly persisted cell")
+}
+
+func TestRemovedEphemeralBeforeFirstTouchUsesOrdinaryProposalAnnotations(t *testing.T) {
+	t.Parallel()
+	initial := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL)))
+	require.True(t, initial.OK)
+	result := initial.State.Apply(bulkOf(
+		oracletest.RemoveTypeReq("e"), oracletest.AddTypeReq("e"),
+		oracletest.TxReq("world", "e:one", "USD", 1), oracletest.TxReq("world", "e:one", "USD", 1),
+	))
+	require.True(t, result.OK, result.Reason)
+	rows := result.State.Ledger("L").LogRows()
+	require.Equal(t, "e:one:USD:,world:USD:", rows[3].NewKeptVolumes)
+	require.Equal(t, "e:one:USD:,world:USD:", rows[4].NewKeptVolumes, "the removed initial pattern cannot select a later first write")
+}
+
+func TestCandidateTransientDrainExpiresPriorNonzeroExemption(t *testing.T) {
+	t.Parallel()
+	funded := NewGlobalState().Apply(bulkOf(oracletest.TxReq("world", "e:one", "USD", 5)))
+	require.True(t, funded.OK)
+	transient := funded.State.Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT)))
+	require.True(t, transient.OK)
+	before := transient.State.Fingerprint()
+	result := transient.State.Apply(bulkOf(
+		oracletest.TxReq("e:one", "world", "USD", 5),
+		oracletest.TxReq("world", "e:one", "USD", 2),
+		oracletest.RemoveTypeReq("e"),
+		oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
+	))
+	require.False(t, result.OK, "draining the old persisted row expires its TRANSIENT exemption")
+	require.Equal(t, domain.ErrReasonTransientAccountNonZero, result.Reason)
+	require.Equal(t, before, result.State.Fingerprint(), "the rejected batch retains the original funded lifetime")
+}

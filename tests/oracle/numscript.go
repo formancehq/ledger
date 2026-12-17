@@ -771,6 +771,8 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 	}
 
 	scratch := g.clone()
+	candidates := futureEphemeralCandidates(bulk.Requests)
+	selected := map[string]map[string]bool{}
 	overlays := map[string]*saveOverlay{}
 	deltas := map[string]admissionDeltas{}
 	for i, req := range bulk.Requests {
@@ -955,6 +957,19 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 		for key := range beforeMetadata.All() {
 			if !ls.metadata.Has(key) {
 				accounts[key.Address] = struct{}{}
+			}
+		}
+		if selected[name] == nil {
+			selected[name] = map[string]bool{}
+		}
+		for address := range accounts {
+			tracked, known := selected[name][address]
+			if !known {
+				tracked = ls.ephemeralCandidate(address, candidates[name])
+				selected[name][address] = tracked
+			}
+			if !tracked {
+				delete(accounts, address)
 			}
 		}
 		ls.closeAdmissionMetadata(accounts, deltas[name])

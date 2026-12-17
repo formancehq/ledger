@@ -10,7 +10,6 @@ import (
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/cockroachdb/pebble/v2"
-	"github.com/holiman/uint256"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -907,19 +906,4 @@ func cacheZoneHasKey(store dal.PebbleReader, genByte, cacheType byte, id attribu
 	_ = closer.Close()
 
 	return true
-}
-
-// volumeUpdateDecreased selects the first monotonicity violation while the
-// order buffer is available. Reporting remains deferred until Merge.
-func volumeUpdateDecreased(update attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) bool {
-	if !update.Old.IsDefined() || update.Old.Value() == nil {
-		return false
-	}
-	var oldInput, oldOutput, newInput, newOutput uint256.Int
-	update.Old.Value().GetInput().IntoUint256(&oldInput)
-	update.Old.Value().GetOutput().IntoUint256(&oldOutput)
-	update.New.GetInput().IntoUint256(&newInput)
-	update.New.GetOutput().IntoUint256(&newOutput)
-
-	return newInput.Lt(&oldInput) || newOutput.Lt(&oldOutput)
 }

@@ -16,9 +16,9 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
 | `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
-| `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with per-cell deduplication per order |
+| `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with per-cell deduplication per proposal and reset after account closure |
 | `0x06` | `CounterTransientUsed` | `len(AppliedProposal.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
-| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` minus `PurgedVolumes` per order, minus remaining cells of closed accounts | net change in live volume-key cardinality |
+| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` minus `PurgedVolumes` per incarnation within the proposal, minus remaining cells of closed accounts | net change in live volume-key cardinality |
 
 Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
 
@@ -42,7 +42,7 @@ Read path: `GET /v3/{ledger}/numscripts/{name}/usage` (`internal/adapter/http/ha
 Six of the seven counters plus template usage need FSM-side annotations on the log or the audit chain. Two categories:
 
 - **From orders and their produced logs** (posting, revert, numscript-exec, reference, template usage): the order supplies intent such as library references; the produced log supplies resolved postings, success/skip classification, and fallback dates. Scripted posting counts cannot be derived from raw orders alone.
-- **Volume annotations on the log** (ephemeral evicted, volume count): the FSM computes three DISJOINT per-log lists after each successful order and injects them into the `LedgerLog` message.
+- **Volume annotations on the log** (ephemeral evicted, volume count): the FSM computes three DISJOINT lists and injects them into the `LedgerLog` message. EPHEMERAL candidates are annotated at their successful order boundary; ordinary cells retain the final-partition annotations on each touching log. The builder deduplicates ordinary annotations across the proposal and resets only closed-account entries before a later incarnation.
 
 ### `LedgerLog` volume annotations
 
