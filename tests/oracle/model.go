@@ -1501,8 +1501,22 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 	case *servicepb.Request_AddAccountType:
 		at := r.AddAccountType.GetAccountType()
 		name := at.GetName()
+		segments, err := accounttype.ParsePattern(at.GetPattern())
+		if err != nil {
+			return OrderResult{Reason: domain.ErrReasonInvalidPattern}
+		}
+		if err := accounttype.ValidateSegmentTypes(segments, at.GetSegmentTypes()); err != nil {
+			return OrderResult{Reason: domain.ErrReasonInvalidPattern}
+		}
 		if s.types.Has(name) {
 			return OrderResult{Reason: domain.ErrReasonAccountTypeAlreadyExists}
+		}
+
+		for _, existing := range s.types.All() {
+			existingSegments, err := accounttype.ParsePattern(existing.Pattern)
+			if err == nil && accounttype.PatternsConflict(segments, existingSegments) {
+				return OrderResult{Reason: domain.ErrReasonAccountTypeConflict}
+			}
 		}
 
 		s.types = s.types.Set(name, TypeState{Name: name, Pattern: at.GetPattern(), Persistence: at.GetPersistence()})
