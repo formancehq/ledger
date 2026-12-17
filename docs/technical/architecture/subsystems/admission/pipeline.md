@@ -180,18 +180,23 @@ An order the FSM can skip before it reaches its script is planned whatever
 `TRANSACTION_REFERENCE_CONFLICT` in `skippable_reasons`. The prediction only
 decides whether the order's effects feed later orders of the batch. If its
 planning fails and the skip is predicted, or the order is keyed and the
-failure is one admission would refuse, admission forwards the order with
-a `REPLAN` preparation journal, the keys planning read and
-the preparation journal, and the FSM skips the order or re-runs the planning. An
-unkeyed order that admission does not predict to skip is still refused here,
-and so is a cancelled or timed-out request or a recovered Numscript panic. A
-keyed order that admission does not predict to skip and whose planning failure
-is state-dependent (after a balance or metadata read) keeps the
-`PRELOAD_UNAVAILABLE` path instead. After the idempotency lookup, the FSM
-reaches that order at its position, runs the ledger checks and the reference
-check, and skips the order if its reference now exists. Otherwise it fails the
-batch with the retryable `PRELOAD_UNAVAILABLE`. A definitive failure of an
-earlier order still wins and is audited and frozen.
+failure is one admission would refuse, admission forwards the order with its
+declared keys and a `REPLAN` journal. The FSM skips the order or repeats
+planning. An unkeyed inline parse, compile, or argument-binding failure stays
+at admission, as does a canceled or timed-out request or a recovered Numscript
+panic.
+
+Completed reads can produce a VM business failure, such as a missing or invalid
+`meta()` value. Admission forwards the covered order as `EXECUTION_READY` with
+or without a key. The FSM uses current inputs, audits definitive refusals, and
+retains them when the batch carries a key.
+
+A storage read error can leave preparation incomplete. Admission can forward
+`PRELOAD_UNAVAILABLE` under a key or when it predicts a reference skip.
+After idempotency lookup, the FSM reaches the order in batch order and runs
+the ledger and reference checks. An existing reference wins when the order
+allows the skip. Otherwise a preparation gap returns the retryable
+`PRELOAD_UNAVAILABLE`. An earlier definitive failure takes precedence.
 See
 [the replay contract](idempotency.md#replay-after-a-skipped-scripted-transaction).
 
