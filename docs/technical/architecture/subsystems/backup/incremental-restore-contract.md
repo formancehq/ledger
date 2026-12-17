@@ -14,6 +14,10 @@ those rows directly from the second checkpoint; Checker independently verifies
 the purge from audited postings, and a later funding write opens a new
 incarnation with a later birth sequence.
 
+A drain and re-fund within a single atomic batch must also survive the second
+checkpoint with the new birth, fresh volume counters, and only new metadata.
+Restore must not revive the old lifetime or omit the later funding.
+
 ```text
 live(at capture) == restore(checkpoint(at capture))
 ```

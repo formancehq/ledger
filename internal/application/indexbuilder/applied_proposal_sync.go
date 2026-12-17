@@ -301,9 +301,8 @@ func (e *postingExclusions) isPurgedAccount(account string) bool {
 }
 
 // excludedForLog is shared by live folding, generic replay and fast postings
-// backfill. The FSM stamps an eviction on every log of the proposal that
-// touched the cell, so a cell funded and drained within one proposal is never
-// recorded as held, as when the drain comes in a later proposal.
+// backfill. The FSM stamps an eviction on the order that purges the cell.
+// A later funding order can hold it again, including within the same proposal.
 func (s *appliedProposalSync) excludedForLog(logSeq uint64, ledger string, log ledgerLogWithPurgedVolumes) *postingExclusions {
 	var transient map[domain.AccountAssetKey]struct{}
 	if s != nil {

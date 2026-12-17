@@ -736,7 +736,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						// Verify the transaction's post-commit volume snapshot
 						// against the replay state NOW: ReplayLedgerLog has applied
 						// this entry's postings but the buffered ephemeral purge only
-						// flushes at the proposal boundary below, so the replay holds
+						// flushes after this log below, so the replay holds
 						// the exact pre-purge state the FSM captured. The buffered
 						// path is active whenever any transaction exists (every apply
 						// has a successful audit entry → a proposal boundary → a
@@ -806,6 +806,12 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						// ephemeral-heavy workloads (EN-1422).
 					}
 				}
+			}
+		}
+
+		if ephemeralPurgeBuffer != nil {
+			if err := flushPurge(); err != nil {
+				return nil, fmt.Errorf("flushing order lifecycle at log %d: %w", seq, err)
 			}
 		}
 
@@ -1593,10 +1599,10 @@ func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, r
 			// corruption/tampering signal, not something to skip: silently
 			// continuing would let the malformed row escape verification entirely
 			// (invariant #7 — an impossible-by-design state must fail loudly). Emit
-			// a store error and move on; the key is unparseable, so there is no
+			// a store error and move on; the key is unparsable, so there is no
 			// (ledger, account, asset) to compute an expectation against.
 			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-				fmt.Sprintf("unparseable volume projection key %x: %v", key, err), 0, "", "", ""))
+				fmt.Sprintf("unparsable volume projection key %x: %v", key, err), 0, "", "", ""))
 
 			errorCount++
 
@@ -1798,7 +1804,7 @@ func (c *Checker) compareMetadata(ctx context.Context, reader dal.PebbleReader, 
 
 		if err := mk.Unmarshal([]byte(key)); err != nil {
 			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-				fmt.Sprintf("unparseable metadata projection key %x: %v", key, err), 0, "", "", ""))
+				fmt.Sprintf("unparsable metadata projection key %x: %v", key, err), 0, "", "", ""))
 
 			errorCount++
 
@@ -1955,7 +1961,7 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 
 		var tk domain.TransactionKey
 		if err := tk.Unmarshal([]byte(key)); err != nil {
-			emitErr(fmt.Sprintf("unparseable transaction projection key %x: %v", key, err))
+			emitErr(fmt.Sprintf("unparsable transaction projection key %x: %v", key, err))
 
 			errorCount++
 

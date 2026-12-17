@@ -55,8 +55,9 @@ func (e *ErrVolumeCachePebbleDivergence) Error() string {
 // Volumes purged by ephemeral purge in a later entry are excluded: the purge
 // deletes the Pebble entry written by the earlier entry, so verifying the
 // earlier entry's expected value would fail with "volume missing from pebble".
-// Account closure removes every cell at or before its result, including
-// untouched cells; a later funding belongs to a fresh lifetime and is checked.
+// Account closure removes expectations from earlier results, including untouched
+// cells. Each result supplies only its final surviving cells; funding after a
+// closure in that same result belongs to a fresh lifetime and remains checked.
 // Ledger deletion likewise removes all volume writes at or before its result,
 // including writes in the same proposal: Merge stages its deletion cascade last.
 // The result index matters: same-name recreation is rejected, so a later write
@@ -78,8 +79,8 @@ func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.
 
 	for i, r := range results {
 		for _, update := range r.volumeUpdates {
-			if closedAt, ok := lastClosure[update.Key.AccountKey]; ok && i <= closedAt {
-				continue // Account-wide closure is staged after this result's writes.
+			if closedAt, ok := lastClosure[update.Key.AccountKey]; ok && i < closedAt {
+				continue // These cells belong to a lifetime closed by a later result.
 			}
 			if deletedAt, ok := lastDeletion[update.Key.LedgerName]; ok && i <= deletedAt {
 				continue // This expected write is intentionally removed by the cascade.
@@ -375,7 +376,12 @@ func verifyVolumeDeltasMatchPostings(
 		inputDelta := new(big.Int).Sub(newInput, oldInput)
 		outputDelta := new(big.Int).Sub(newOutput, oldOutput)
 
-		actual[update.Key] = &delta{input: inputDelta, output: outputDelta}
+		if accumulated := actual[update.Key]; accumulated != nil {
+			accumulated.input.Add(accumulated.input, inputDelta)
+			accumulated.output.Add(accumulated.output, outputDelta)
+		} else {
+			actual[update.Key] = &delta{input: inputDelta, output: outputDelta}
+		}
 	}
 
 	// Both scans range a map, so they collect every offender and report the

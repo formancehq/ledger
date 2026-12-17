@@ -3,24 +3,29 @@
 An account incarnation is the current-state lifetime of one ledger address. Its
 primary row stores persistence, insertion, update and first-usage dates, a birth
 sequence, the number of persisted volume cells, and the number of cells with
-nonzero balance. A birth sequence comes from the proposal's log sequence and remains
+nonzero balance. A birth sequence comes from the opening order's log sequence and remains
 unique when a checkpoint is restored into another cluster.
 
-For `EPHEMERAL`, a successful proposal closes the incarnation when its live
+For `EPHEMERAL`, each successful order closes the incarnation when its live
 cell count reaches zero across **all** assets and colors. Closure removes the
 incarnation, every current volume cell, and all current account metadata in the
-same Pebble write batch. This includes metadata-only ephemeral accounts. A
-`NORMAL` account retains its current state at zero balance. `TRANSIENT` keeps
+same proposal-local overlay. Later orders in the batch see the closure. A
+funding order opens a fresh incarnation identified by its own log sequence,
+with fresh volume counters and no metadata from the closed lifetime. A
+temporary zero between postings of one transaction does not close it.
+Splitting the same transaction sequence across batches preserves these lifetime
+transitions; proposal dates can differ. This includes metadata-only ephemeral
+accounts. The entire batch remains atomic: a later rejection discards all
+staged closures and births. A `NORMAL` account retains its current state at zero balance. `TRANSIENT` keeps
 its established write semantics. Transaction and audit history are retained.
 `GetAccount` returns 404 for an EPHEMERAL address without a current
 incarnation; a normal zero-balance address keeps its prior point-read behavior.
 The apply log records the closed addresses so the rebuildable read index can
 remove current account membership and metadata keys while retaining historical
-transaction relationships. For usage counters, its final fresh apply log also
-records the remaining persisted-cell count removed by the account range purge,
-excluding individually annotated purged cells. This scalar uses the already
-covered incarnation count and requires no enumeration of residual assets or
-colors; see [usage counters](../usage/counters.md#complete-account-closure).
+transaction relationships. The closing order carries the purge signal; a later funding order must not
+inherit it. Volume creation and purge annotations describe each order's
+transition rather than attributing the proposal's final partition to every
+order that touched a cell.
 
 Admission declares each dependent volume or metadata key and its account
 incarnation. Coverage-only declarations use the incarnation visible at apply.
@@ -42,22 +47,60 @@ An account-type-only proposal does not scan or reclassify existing accounts.
 Adding an EPHEMERAL type or removing a more-specific type leaves older
 incarnations and their current state untouched in that proposal.
 
-Later account writes use the final chart of their successful proposal. A
+Later account writes use the chart visible at that order. A
 matching existing NORMAL incarnation then becomes EPHEMERAL, and closes in
-that proposal if its live cell count is zero. This also applies to a
+that order if its live cell count is zero. This also applies to a
 metadata-only write on an older zero-balance account. A newly opened
-incarnation uses the same final chart. Writes staged before a chart change in
-the same proposal still use that final chart. Coverage from an earlier order
+incarnation uses the same chart. A chart change later in the batch does not
+retroactively reclassify an earlier write. Coverage from an earlier order
 does not imply that the order created or changed an account. TRANSIENT
-persistence keeps its established write behavior.
+persistence still requires new cells to balance to zero at the end of the
+atomic batch. A cell entering TRANSIENT with a held nonzero balance retains
+its existing draining exemption. A later chart-only or metadata-only order
+does not retroactively change the persistence of an earlier volume write.
 
 Account-type admission does not enumerate existing incarnations or attach a
 scan horizon or candidate list. Its coverage and proposal size do not grow
 with the number of matching stored accounts. Apply classifies only accounts
-in the proposal's final write set, using their declared incarnation coverage.
+touched by the successful order, using their declared incarnation coverage.
 
 Canonical audit replay and the primary-store checker derive the same
 persistence and purge state from verified audit history. Complete checkpoints
 retain the same current-state result, including untouched older accounts and
 accounts converted or closed by later writes. Funding a previously closed EPHEMERAL address opens a
 fresh lifetime.
+
+## Atomic storage flush and cost
+
+Order finalization updates only the proposal overlay and records logical posting
+updates separately from the final stored rows. Shared caches remain unchanged
+until the proposal passes its business and transient-volume checks. Merge then
+publishes the final cache state, stages account range tombstones before final
+volume and metadata writes, and commits them together. This order removes every
+old incarnation's primary rows without deleting a later incarnation's writes.
+A pre-merge rejection leaves prior account state intact. A failure during Merge
+can leave shared caches mutated; the applier fails fatally and discards the
+uncommitted storage batch. A post-commit verification failure leaves the writes
+durable and also fails fatally; there is no post-commit rollback.
+
+The work is bounded by the request: each order reduces its distinct touched
+cells and sorts its touched accounts/keys for deterministic processing. Live-cell
+counts avoid scanning retained assets or colors. Closure visits only volume and
+metadata keys staged for that lifetime, then uses account-exact range tombstones
+for old persisted rows. Logical accounting retains one update per touched cell
+per order, so memory scales with order touches rather than only the proposal's
+final distinct keys. No new Raft fields or storage-key formats are introduced.
+
+For batches containing scripts, admission mirrors live-cell transitions and
+metadata invalidation before resolving subsequent dependencies. It reads only
+incarnation rows and touched volume cells, caches charts, and keeps no lifecycle
+locks across proposal submission. Posting-only batches skip this additional
+admission work. Audit replay, the independent incarnation verifier, and the
+log-replay checker apply the same order boundaries; checkpoint restore retains
+the final committed lifetime.
+
+`TestOrderLifecycleCostDoesNotGrowWithRetainedCells` gives finalization coverage
+for one touched cell and incarnation counts representing 0 or 10,000 retained
+zero cells, without declaring or loading those retained cells. `BenchmarkEphemeralOrderFinalization` compares the same retained-cell counts
+using the pinned development toolchain. This isolates
+lifecycle staging; it excludes posting execution and storage commit.

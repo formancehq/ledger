@@ -827,6 +827,14 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 		}
 
 		apply := req.GetApply()
+		chart := chartRequest(req)
+		if chart.GetAddAccountType() != nil || chart.GetRemoveAccountType() != nil {
+			ls := scratch.Ledger(name)
+			ls.applyOne(req, map[VolumeKey]bool{}, uint64(ls.txs.Len()))
+			scratch.ledgers[name] = ls
+
+			continue
+		}
 		if apply == nil {
 			continue
 		}
@@ -840,10 +848,16 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 			deltas[name] = admissionDeltas{}
 		}
 
+		beforeDeltas := map[VolumeKey]*big.Int{}
+		for key, value := range deltas[name] {
+			beforeDeltas[key] = new(big.Int).Set(value)
+		}
+		beforeMetadata := ls.metadata
 		skippable := func(reason string) bool {
 			return slices.Contains(apply.GetSkippableReasons(), domain.ReasonCode(reason))
 		}
 
+		var scriptMetadata map[string]struct{}
 		switch a := apply.GetAction().GetData().(type) {
 		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
 			ct := CreateOf(req)
@@ -890,7 +904,9 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 					continue
 				}
 
-				if !ls.foldScriptEffects(ct, overlays[name], deltas[name], inspect) {
+				var produced bool
+				scriptMetadata, produced = ls.foldScriptEffects(ct, overlays[name], deltas[name], inspect)
+				if !produced {
 					continue
 				}
 			} else {
@@ -952,29 +968,108 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 			}
 		}
 
+		accounts := scriptMetadata
+		if accounts == nil {
+			accounts = map[string]struct{}{}
+		}
+		for account := range apply.GetAction().GetCreateTransaction().GetAccountMetadata() {
+			accounts[account] = struct{}{}
+		}
+		if target := apply.GetAction().GetAddMetadata().GetTarget().GetAccount(); target != nil {
+			accounts[target.GetAddr()] = struct{}{}
+		}
+		if target := apply.GetAction().GetDeleteMetadata().GetTarget().GetAccount(); target != nil {
+			accounts[target.GetAddr()] = struct{}{}
+		}
+		for key, value := range deltas[name] {
+			if before := beforeDeltas[key]; before == nil || before.Cmp(value) != 0 {
+				accounts[key.Address] = struct{}{}
+			}
+		}
+		for key, value := range ls.metadata.All() {
+			before, _ := beforeMetadata.Get(key)
+			if !before.EqualVT(value) {
+				accounts[key.Address] = struct{}{}
+			}
+		}
+		for key := range beforeMetadata.All() {
+			if !ls.metadata.Has(key) {
+				accounts[key.Address] = struct{}{}
+			}
+		}
+		ls.closeAdmissionMetadata(accounts, deltas[name])
 		scratch.ledgers[name] = ls
 	}
 
 	return admission
 }
 
+// closeAdmissionMetadata independently predicts which preceding orders erase
+// metadata. Unlike the FSM's bounded counters, the model can enumerate its
+// immutable volume map and overlay balances to decide account liveness.
+func (s *LedgerState) closeAdmissionMetadata(accounts map[string]struct{}, deltas admissionDeltas) {
+	for address := range accounts {
+		typ := s.match(address, s.compiled())
+		if typ == nil || typ.Persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			continue
+		}
+		keys := map[VolumeKey]struct{}{}
+		for key := range s.volumes.From(VolumeKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			keys[key] = struct{}{}
+		}
+		for key := range deltas {
+			if key.Address == address {
+				keys[key] = struct{}{}
+			}
+		}
+		live := false
+		for key := range keys {
+			pair := s.vol(key)
+			balance := new(big.Int).Sub(pair.Input.ToBig(), pair.Output.ToBig())
+			if delta := deltas[key]; delta != nil {
+				balance.Add(balance, delta)
+			}
+			if balance.Sign() != 0 {
+				live = true
+
+				break
+			}
+		}
+		if !live {
+			for key := range s.metadata.From(MetaKey{Address: address}) {
+				if key.Address != address {
+					break
+				}
+				s.metadata = s.metadata.Delete(key)
+			}
+		}
+	}
+}
+
 // foldScriptEffects folds what a script's admission-time run produces: its
 // postings into deltas and the account metadata it sets into s. A run that
 // fails folds nothing.
-func (s *LedgerState) foldScriptEffects(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas, inspect func(*scriptStore)) bool {
+func (s *LedgerState) foldScriptEffects(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas, inspect func(*scriptStore)) (map[string]struct{}, bool) {
 	product, _, reason := s.produceScriptWith(ct, ov, deltas, map[VolumeKey]bool{}, inspect)
 	if reason != "" {
-		return false
+		return nil, false
 	}
 
+	touched := map[string]struct{}{}
 	deltas.fold(product.postings)
 	for account, values := range product.accountMeta {
+		if len(values) > 0 {
+			touched[account] = struct{}{}
+		}
 		for key, val := range values {
 			s.metadata = s.metadata.Set(MetaKey{Address: account, Key: key}, val)
 		}
 	}
 
-	return true
+	return touched, true
 }
 
 // isScriptError reports whether an interpreter error is a failure the script

@@ -333,7 +333,7 @@ func (s LedgerState) LogKinds() []string {
 // TxID names the transaction a created_transaction / reverted_transaction log
 // announces, zero for every other kind.
 //
-// PurgedVolumes, NewKeptVolumes and EphemeralVolumes are the end-of-bulk volume
+// PurgedVolumes, NewKeptVolumes and EphemeralVolumes are the per-order volume
 // annotations, rendered as a comma-separated "account:asset" list ascending by
 // account then asset. Empty means the log carries none of that class.
 //

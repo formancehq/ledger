@@ -41,9 +41,20 @@ resolve the current incarnation at apply. Disk-loaded account attribute seeds
 carry their source birth. Apply rejects births at or beyond the next log
 sequence, and reads only reach the current lifetime’s cache slots.
 Account-type-only proposals do not scan or reclassify older accounts.
-Later account writes use the final chart and can convert an existing NORMAL
-incarnation to EPHEMERAL. These changes use the fresh-volume cutover and
-require no capability activation.
+Later account writes use the chart visible at that order and can convert an
+existing NORMAL incarnation to EPHEMERAL. RC.7 finalizes zero-balance ephemeral
+lifetimes after each successful order, including within an atomic proposal.
+Later funding opens a new birth without the closed lifetime's metadata,
+volume counters or first-usage date. The proposal still commits atomically.
+
+This changes FSM apply semantics: a binary that purges only at the proposal
+boundary must not coexist with this binary. The change ships at the existing
+RC.7 fresh-storage cutover, with no older voters or committed older-epoch
+entries to replay. It requires no new capability ID or activation. The edits
+to `common.proto` only clarify the existing log fields' order-boundary
+meaning; they add no fields or wire-format changes. The service protocol
+revision remains 40. After the RC.7 baseline, changing this lifecycle again
+requires the normal deterministic rollout and persisted-state guarantees.
 
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.

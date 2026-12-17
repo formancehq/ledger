@@ -36,6 +36,10 @@ func (s *auditReplayScope) CheckCoverage(byte, processing.CoverageKey) error { r
 func (s *auditReplayScope) IsCovered(byte, processing.CoverageKey) bool      { return true }
 func (s *auditReplayScope) ForOrder(_, _ []byte) processing.Scope            { return s }
 
+func (s *auditReplayScope) FinishOrder(log *commonpb.Log) domain.Describable {
+	return s.finishOrder(s, log)
+}
+
 func (f auditReplayScopeFactory) NewScope(_ []byte) (processing.Scope, error) {
 	return f.scope, nil
 }
@@ -185,11 +189,12 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	if validateErr := buffer.ValidateTransientVolumes(scope); validateErr != nil {
 		return nil, fmt.Errorf("validating audited transient volumes: %w", validateErr)
 	}
-	// Audited orders have no execution-plan coverage bits. The live FSM opens
-	// touched account lifetimes after transient validation and before Merge;
-	// replay must do the same so subsequent orders resolve the same volume base.
-	if incarnationErr := buffer.ensureAccountIncarnations(scope, result.MinLogSequence); incarnationErr != nil {
-		return nil, fmt.Errorf("opening audited account incarnations: %w", incarnationErr)
+	// Order finalization uses the same overlay path as live apply. Raw
+	// orderless replay retains the legacy final-write-set initialization.
+	if buffer.lifecycle == nil {
+		if err := buffer.ensureAccountIncarnations(scope, result.MinLogSequence); err != nil {
+			return nil, fmt.Errorf("opening audited account incarnations: %w", err)
+		}
 	}
 
 	batch := r.store.OpenWriteSession()

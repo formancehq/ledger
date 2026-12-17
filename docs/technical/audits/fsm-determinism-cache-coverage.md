@@ -138,7 +138,7 @@ attribute slot. Non-cache committed state can have another scoped contract; do
 not force it into this matrix, but verify that its access remains deterministic.
 
 Incarnation validation derives the affected accounts from the staged write
-set after transient-volume validation. An empty set of incarnation
+set after each successful order, before the next order executes. An empty set of incarnation
 declarations must still reject a proposal with account writes when those
 writes require incarnation coverage. Compare this case with a fully covered
 proposal and verify that rejection leaves no business effects or audit entry.
@@ -708,21 +708,27 @@ funding must succeed. A steady TRANSIENT account can store metadata under an
 undated owner.
 
 For terminal `EPHEMERAL` closure, compare the live volume-cell count across all
-assets and colors with the final proposal write set. Include metadata-only
+assets and colors after each successful order. Include metadata-only
 writes, same-proposal birth and closure, partial drains, rejected/skipped
 orders, and re-funding after closure. The cache and primary-store deletion must
 be one deterministic transition; FSM apply may not scan Pebble to discover
 metadata or volume keys. Add an EPHEMERAL type or remove a more-specific NORMAL
 type to expose an EPHEMERAL fallback. Require existing incarnations to remain
 unchanged until an account write touches them. Later funding, draining or
-metadata writes use the final chart, including conversion to EPHEMERAL and
+metadata writes use the chart visible at that order, including conversion to EPHEMERAL and
 closure at zero live cells. A newly opened matching account must still close
 at zero live cells. Account-type admission must not enumerate
 stored incarnations or grow its plan with matching account cardinality.
 Checker detection and checkpoint retention belong to their own audit domains.
 
-The model oracle in `tests/oracle/` applies the final chart only to accounts
-written by the successful proposal. Its state forks must preserve untouched
+The model oracle in `tests/oracle/` applies the chart visible at each successful order only to accounts
+written by that order. Its state forks must preserve untouched
 current state while later writes can convert and close older accounts. The
-deterministic account-lifetime tests cover type-only preservation, final-chart
+deterministic account-lifetime tests cover type-only preservation, ordered chart
 selection and terminal metadata cleanup independently of a stochastic run.
+
+## Order-boundary ephemeral lifetimes
+
+Each successful order finalizes ephemeral lifetimes in the proposal overlay. A drain followed by funding creates a new birth even in one atomic batch; a temporary zero between postings of one transaction does not close it. Old cache slots remain unreachable, old primary ranges are deleted before final new-lifetime writes, and rejection discards all staged transitions.
+
+Run TestEphemeralOrderLifecycleAtomicityAndAccounting and TestCheckerFSMEphemeralLifecycleIndependentOfBatchBoundaries. Compare batch sizes 100, 50 and 1; retain controls for remaining asset/color balances, skipped orders, repeated closure/rebirth, transient ownership and rejection after staging a new lifetime. Surviving re-funded values must still be checked by the post-commit sentinel.

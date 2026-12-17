@@ -376,13 +376,13 @@ func TestGlobalState_Apply_TransientBalancedPersistedRowNotGrandfathered(t *test
 }
 
 // An account holds an asset while it has a persisted volume cell for it, as
-// decided at END of bulk (end-of-bulk chart, final merged volumes) — not per
-// order.
+// decided by its ordered writes; steady TRANSIENT cells still reset at
+// the end of their atomic batch.
 func TestGlobalState_Apply_AssetHolders(t *testing.T) {
 	t.Parallel()
 
 	// Transient at order time but un-churned within the same bulk: the
-	// end-of-bulk chart classifies the cell NORMAL, kept at zero balance.
+	// later chart change cannot turn earlier transient writes into persisted cells.
 	churned := NewGlobalState().Apply(bulkOf(
 		oracletest.AddTypeReqP("t", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
 		oracletest.TxReq("world", "t:1", "USD", 5),
@@ -390,7 +390,7 @@ func TestGlobalState_Apply_AssetHolders(t *testing.T) {
 		oracletest.RemoveTypeReq("t"),
 	))
 	require.True(t, churned.OK)
-	require.True(t, churned.State.Ledger("L").HoldsAsset("t:1", "USD", 0))
+	require.False(t, churned.State.Ledger("L").HoldsAsset("t:1", "USD", 0))
 
 	// Steady-state transient (zero pre-bulk value, transient at end of bulk):
 	// never persisted.
@@ -404,9 +404,8 @@ func TestGlobalState_Apply_AssetHolders(t *testing.T) {
 
 	eph := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))).State
 
-	// Ephemeral drained across two orders of one bulk: the purge is decided on
-	// the end-of-bulk balance, so the cell is never held even though the first
-	// order left it non-zero.
+	// Ephemeral drained across two orders of one bulk: the first order holds
+	// the cell and the draining order purges it.
 	drained := eph.Apply(bulkOf(
 		oracletest.TxReq("world", "e:1", "USD", 5),
 		oracletest.TxReq("e:1", "world", "USD", 5),
@@ -741,7 +740,7 @@ func TestHasAccount_MetadataOnlyMembership(t *testing.T) {
 	require.False(t, ls.HasAccount("z:9"))
 }
 
-// The three end-of-bulk volume annotations must land on exactly the logs whose
+// The three per-order volume annotations must land on exactly the logs whose
 // order touched the cell, split into the same classes partitionVolumes and
 // splitPurged produce.
 func TestGlobalState_Apply_VolumeAnnotations(t *testing.T) {
@@ -783,8 +782,8 @@ func TestGlobalState_Apply_VolumeAnnotations(t *testing.T) {
 		4:  {newKept: "e:1:USD:,world:USD:"},        // both cells born here, both survive
 		5:  {purged: "e:1:USD:"},                    // drained a cell that held 7
 		6:  {newKept: "n:1:USD:,n:2:USD:,n:3:USD:"}, // sorted, and world was already recorded
-		7:  {ephemeral: "e:2:USD:"},                 // born and zeroed inside the bulk,
-		8:  {ephemeral: "e:2:USD:"},                 // so both its orders carry it
+		7:  {newKept: "e:2:USD:"},                   // newly held after this funding order,
+		8:  {purged: "e:2:USD:"},                    // then purged by this draining order
 		9:  {},                                      // transient, absent before the bulk
 		10: {},                                      //
 	}, have)
@@ -812,9 +811,8 @@ func TestGlobalState_Apply_PersistedZeroVolumeIsNotNewAgain(t *testing.T) {
 }
 
 // The volume annotations are part of a state's identity: the same transactions
-// grouped into different bulks leave identical volumes and identical logs, yet
-// the FSM annotates them differently. A fingerprint that collapsed the two
-// would let the checker substitute one candidate base for the other.
+// grouped into different bulks have identical ordered annotations. A forged
+// annotation must nevertheless change the fingerprint.
 func TestGlobalState_Fingerprint_DistinguishesVolumeAnnotations(t *testing.T) {
 	t.Parallel()
 
@@ -833,12 +831,19 @@ func TestGlobalState_Fingerprint_DistinguishesVolumeAnnotations(t *testing.T) {
 	require.Equal(t, one.State.Ledger("L").LogKinds(), together.State.Ledger("L").LogKinds())
 	require.Equal(t, one.State.Ledger("L").volumes.Fingerprint(), together.State.Ledger("L").volumes.Fingerprint())
 
-	// world is born inside the second bulk, so its second order is annotated
-	// too; across two bulks it is already old by then.
+	// Grouping no longer changes annotations: world is already present at
+	// the second order in either case.
 	require.Equal(t, "a:2:USD:", one.State.Ledger("L").LogRows()[1].NewKeptVolumes)
-	require.Equal(t, "a:2:USD:,world:USD:", together.State.Ledger("L").LogRows()[1].NewKeptVolumes)
-
-	require.NotEqual(t, hashState(one.State), hashState(together.State))
+	require.Equal(t, hashState(one.State), hashState(together.State))
+	// Keep the fingerprint regression: a different annotation must still
+	// distinguish a candidate, even when all business volumes match.
+	changed := together.State.clone()
+	ls := changed.ledgers["L"]
+	log := *ls.logs.Get(1)
+	log.newKept = "a:2:USD:,world:USD:"
+	ls.logs = ls.logs.Set(1, &log)
+	changed.ledgers["L"] = ls
+	require.NotEqual(t, hashState(one.State), hashState(changed))
 }
 
 // A second creation of a live index is rejected (EN-2009).

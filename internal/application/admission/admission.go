@@ -1817,8 +1817,20 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 	// and be rejected as STALE_INPUTS_RESOLUTION on every retry.
 	effects := newBatchEffects()
 	var readBudget domain.PreparationReadBudget
+	for _, order := range orders {
+		apply := order.GetLedgerScoped().GetApply()
+		create := apply.GetCreateTransaction()
+		if apply.GetExecuteNumscript() != nil || create.GetScript() != nil || create.GetNumscriptReference() != nil {
+			effects.trackAccountLifecycles = true
+
+			break
+		}
+	}
 
 	for orderIdx, order := range orders {
+		if err := effects.finalizeAccountLifecycles(a); err != nil {
+			return err
+		}
 		ls := order.GetLedgerScoped()
 		if ls == nil {
 			continue
@@ -1834,6 +1846,10 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		applyPayload, ok := ls.GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
 		if !ok {
+			if err := effects.observeAccountTypes(a, order); err != nil {
+				return err
+			}
+
 			continue
 		}
 
@@ -1854,6 +1870,12 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 				return ferr
 			} else if forwarded {
 				continue
+			}
+		}
+
+		if !skip {
+			if err := effects.observeAccountTypes(a, order); err != nil {
+				return err
 			}
 		}
 
