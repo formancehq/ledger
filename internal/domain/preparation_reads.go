@@ -57,7 +57,7 @@ func preparationKeyFingerprint(tag, code byte, key AttributeKey) []byte {
 	return hash.Sum()
 }
 
-// PreparationReadBudget bounds recording across all scripted orders in an
+// PreparationReadBudget bounds recording across all participating orders in an
 // admission batch. One entry costs 34 bytes on the wire, including framing.
 type PreparationReadBudget struct {
 	recorded int
@@ -69,54 +69,55 @@ func (b *PreparationReadBudget) NewJournal() PreparationReadJournal {
 
 // PreparationReadJournal records or verifies an order's logical preparation
 // reads. It compares call identity before lookup and records or checks the
-// observation before returning it to the caller. Only VM execution can follow
+// observation before returning it to the caller. Covered verification allows
 // changed observations. Lookups always use the caller's covered scope.
 // The zero value records reads and a nil journal disables verification.
 type PreparationReadJournal struct {
-	reads      [][]byte
-	next       int
-	verifying  bool
-	replanning bool
-	budget     *PreparationReadBudget
+	reads             [][]byte
+	next              int
+	verifying         bool
+	retryOnDivergence bool
+	budget            *PreparationReadBudget
 
-	executing      bool
-	executionStart int
-	inputChanged   bool
-	isCovered      func(byte, AttributeKey) bool
+	allowChangedObservations bool
+	coveredStart             int
+	inputChanged             bool
+	isCovered                func(byte, AttributeKey) bool
 }
 
-func VerifyPreparationReads(reads [][]byte) *PreparationReadJournal {
+// VerifyPreparationReadsStrictly checks the recorded sequence and observations.
+func VerifyPreparationReadsStrictly(reads [][]byte) *PreparationReadJournal {
 	return &PreparationReadJournal{reads: reads, verifying: true}
 }
 
-// ReplanPreparationReads verifies the prefix of a failed preparation. A
-// changed call sequence in that path requires a new admission.
-func ReplanPreparationReads(reads [][]byte) *PreparationReadJournal {
-	return &PreparationReadJournal{reads: reads, verifying: true, replanning: true}
+// VerifyPreparationPrefix checks the prefix recorded before a preparation
+// failure. A changed call sequence requires a new admission.
+func VerifyPreparationPrefix(reads [][]byte) *PreparationReadJournal {
+	return &PreparationReadJournal{reads: reads, verifying: true, retryOnDivergence: true}
 }
 
 func (j *PreparationReadJournal) Reads() [][]byte {
 	return j.reads
 }
 
-// VerifyExecution starts the phase that can follow changed observations
-// through covered keys. Call it after strict reads such as library selectors.
-func (j *PreparationReadJournal) VerifyExecution(isCovered func(byte, AttributeKey) bool) {
-	j.executing = true
+// VerifyCoveredReads switches to checking current observations through covered
+// keys. Call it after consuming any strict prefix.
+func (j *PreparationReadJournal) VerifyCoveredReads(isCovered func(byte, AttributeKey) bool) {
+	j.allowChangedObservations = true
 	j.isCovered = isCovered
-	j.executionStart = j.next
+	j.coveredStart = j.next
 }
 
-// ExecutionInputChanged reports whether the VM observed a different value
-// from admission. It may now produce effects outside the original coverage.
-func (j *PreparationReadJournal) ExecutionInputChanged() bool {
+// CoveredInputChanged reports whether a covered read observed a different
+// value from admission.
+func (j *PreparationReadJournal) CoveredInputChanged() bool {
 	return j != nil && j.inputChanged
 }
 
-// HasExecutionReads distinguishes an observed VM trace from a static script
-// or a trace containing only its library selector.
-func (j *PreparationReadJournal) HasExecutionReads() bool {
-	return j != nil && j.next > j.executionStart
+// HasCoveredReads reports whether verification consumed any reads after the
+// switch to covered verification.
+func (j *PreparationReadJournal) HasCoveredReads() bool {
+	return j != nil && j.allowChangedObservations && j.next > j.coveredStart
 }
 
 type PreparationRead struct {
@@ -166,7 +167,7 @@ func (j *PreparationReadJournal) checkDivergentRead(code byte, key AttributeKey,
 	if j.isCovered(code, key) {
 		return nil
 	}
-	for _, entry := range j.reads[j.executionStart:] {
+	for _, entry := range j.reads[j.coveredStart:] {
 		if len(entry) != 2*preparationFingerprintSize {
 			continue
 		}
@@ -198,7 +199,7 @@ func (r PreparationRead) Observe(value string, present bool) Describable {
 			j.budget.recorded++
 		}
 	} else if !bytes.Equal(j.reads[j.next][preparationFingerprintSize:], observation[:preparationFingerprintSize]) {
-		if !j.executing {
+		if !j.allowChangedObservations {
 			return ErrStaleInputsResolution
 		}
 		j.inputChanged = true
@@ -218,7 +219,7 @@ func (j *PreparationReadJournal) Complete() Describable {
 }
 
 func (j *PreparationReadJournal) diverged(detail string) Describable {
-	if j.replanning {
+	if j.retryOnDivergence {
 		return ErrStaleInputsResolution
 	}
 

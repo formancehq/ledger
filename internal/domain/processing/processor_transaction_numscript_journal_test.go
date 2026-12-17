@@ -65,7 +65,7 @@ func TestNumscriptJournal_MetadataRedirectStopsBeforeUndeclaredBalance(t *testin
 		return nil, nil
 	})
 	producer := newNumscriptProducer()
-	producer.preparationReads = domain.VerifyPreparationReads(first)
+	producer.preparationReads = domain.VerifyPreparationReadsStrictly(first)
 	producer.verifyExecution = true
 	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})
 	require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
@@ -85,7 +85,7 @@ func TestNumscriptJournal_MatchingPrefixKeepsCoverageMissFatal(t *testing.T) {
 		return nil, coverageMissDescribable{}
 	})
 	producer := newNumscriptProducer()
-	producer.preparationReads = domain.VerifyPreparationReads(first)
+	producer.preparationReads = domain.VerifyPreparationReadsStrictly(first)
 	producer.verifyExecution = true
 	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})
 	require.NotErrorIs(t, err, domain.ErrStaleInputsResolution)

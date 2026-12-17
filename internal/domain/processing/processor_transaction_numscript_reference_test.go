@@ -228,7 +228,7 @@ func referencePreparationReads(t *testing.T, ledger, name, selector, version, co
 		require.NoError(t, err)
 		require.NoError(t, read.Observe(version, version != ""))
 		if version == "" {
-			return domain.VerifyPreparationReads(journal.Reads())
+			return domain.VerifyPreparationReadsStrictly(journal.Reads())
 		}
 	} else {
 		version = selector
@@ -238,5 +238,5 @@ func referencePreparationReads(t *testing.T, ledger, name, selector, version, co
 	require.NoError(t, err)
 	require.NoError(t, read.Observe(content, present))
 
-	return domain.VerifyPreparationReads(journal.Reads())
+	return domain.VerifyPreparationReadsStrictly(journal.Reads())
 }

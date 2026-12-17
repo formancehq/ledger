@@ -49,7 +49,7 @@ func newJournaledNumscriptProducer(t *testing.T) *numscriptPostingProducer {
 	_, err := numscript.PrepareNumscriptDependencies(producer.cache, staleScript, nil, "test", redirectedSource{}, false, &journal)
 	require.NoError(t, err)
 	require.NotEmpty(t, journal.Reads())
-	producer.preparationReads = domain.VerifyPreparationReads(journal.Reads())
+	producer.preparationReads = domain.VerifyPreparationReadsStrictly(journal.Reads())
 	producer.verifyExecution = true
 
 	return producer

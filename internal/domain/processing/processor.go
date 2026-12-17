@@ -581,7 +581,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 			if !scripted && apply.GetRevertTransaction() == nil {
 				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible order"}
 			}
-			ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
+			ctx.PreparationReads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
 		case raftcmdpb.PreparationReadJournal_EXECUTION_READY:
 			if !scripted {
 				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can carry a VM execution journal"}
@@ -590,12 +590,12 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 			if !ctx.expectedOutputs.IsCanonical() {
 				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "invalid expected output fingerprints"}
 			}
-			ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
+			ctx.PreparationReads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
 		case raftcmdpb.PreparationReadJournal_REPLAN:
 			if !scripted {
 				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can request re-planning"}
 			}
-			ctx.PreparationReads = domain.ReplanPreparationReads(journal.GetReads())
+			ctx.PreparationReads = domain.VerifyPreparationPrefix(journal.GetReads())
 		case raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE:
 			if failure := preparationGapVerdict(order, journal); failure != nil {
 				return nil, failure

@@ -47,7 +47,7 @@ func replan(t *testing.T, mockStore *MockScope, script string, vars map[string]s
 	t.Helper()
 
 	return replanFailedScript(mockStore, numscript.NewNumscriptCache(16), "test",
-		false, &commonpb.Script{Plain: script, Vars: vars}, domain.ReplanPreparationReads(expected))
+		false, &commonpb.Script{Plain: script, Vars: vars}, domain.VerifyPreparationPrefix(expected))
 }
 
 // TestReplan_SameInputsReproduceAdmissionFailure pins the definitive outcome:

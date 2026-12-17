@@ -347,14 +347,16 @@ prove that its branch is contractually impossible or that it leaves a divergent
 or falsely successful result. Assertions must uniquely identify the intended
 failure branch.
 
-A forwarded order (the journal outcome `PRELOAD_UNAVAILABLE`) is one such failure
-prefix. Order processing fails it at its own position, before scope
-construction, overlay allocation and the skip matcher, so the earlier orders'
-staged writes form the discarded prefix and no skip whitelist can convert the
-gap into a skip log. The flag is committed order bytes, so every replica fails
-at the same position. Order processing returns `Describable`; the apply path
-tests `UncommittedFailure` first and treats any remaining failure that is not
-`SerializableError` as an invariant violation rather than an audited outcome.
+A forwarded order carries `PRELOAD_UNAVAILABLE` in its journal. The FSM first
+checks for a retained idempotency outcome. If order processing reaches the
+forwarded order and it is eligible for a transaction-reference skip, the
+handler checks the ledger and reference before deciding the preparation gap.
+An eligible reference conflict produces a skip log. If the order reaches the
+gap, it returns an uncommitted refusal at that batch position and apply
+discards the earlier staged writes. The skip matcher never converts
+`PRELOAD_UNAVAILABLE` itself into a skip log. Order processing returns
+`Describable`. Apply handles `UncommittedFailure` first and requires
+`SerializableError` for an audited failure.
 
 ## Numscript VM execution state
 

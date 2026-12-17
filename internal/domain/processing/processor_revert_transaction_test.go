@@ -35,7 +35,7 @@ func TestProcessRevertTransactionRejectsExhaustedIDBeforeWrites(t *testing.T) {
 			Scope:            mockStore,
 			Boundaries:       boundaries,
 			LedgerInfo:       (&commonpb.LedgerInfo{}).AsReader(),
-			PreparationReads: domain.VerifyPreparationReads(domain.RevertPreparationReads(txKey, targetPostings, true)),
+			PreparationReads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(txKey, targetPostings, true)),
 		},
 	)
 	require.Nil(t, payload)
@@ -205,7 +205,7 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 			payload, err := processRevertTransaction("L", decoded, &Context{
 				Scope: store, Boundaries: &raftcmdpb.LedgerBoundaries{NextTransactionId: 2},
 				LedgerInfo:       (&commonpb.LedgerInfo{}).AsReader(),
-				PreparationReads: domain.VerifyPreparationReads(domain.RevertPreparationReads(key, postings, true)),
+				PreparationReads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(key, postings, true)),
 			})
 			if tc.wantFailure {
 				var insufficient *domain.ErrInsufficientFunds

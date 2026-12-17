@@ -160,8 +160,11 @@ FSM verifies library selectors exactly. Library resolution sees saves earlier
 in the batch. A changed pointer or content observation yields
 `STALE_INPUTS_RESOLUTION` before following it.
 
-For `EXECUTION_READY`, the FSM verifies the trace during a single VM execution.
-The VM uses the current covered values. If an observation changed, the VM may
+The journal verifier starts in strict mode. A handler can switch to covered
+verification after consuming its strict prefix. For `EXECUTION_READY`,
+Numscript switches after verifying any library selectors and verifies the
+remaining trace during a single VM execution. The VM uses the current covered
+values. If an observation changed, the VM may
 take a different path using keys already covered for that order. A newly
 reached key outside both the trace and coverage yields
 `STALE_INPUTS_RESOLUTION` before it is read. An expected key missing from

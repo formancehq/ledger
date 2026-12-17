@@ -423,7 +423,7 @@ func writeExecutionAccountMetadata(
 	script map[string]map[string]*commonpb.MetadataValue,
 	ctx *Context,
 ) domain.Describable {
-	if ctx.PreparationOutcome != raftcmdpb.PreparationReadJournal_EXECUTION_READY || !ctx.PreparationReads.HasExecutionReads() {
+	if ctx.PreparationOutcome != raftcmdpb.PreparationReadJournal_EXECUTION_READY || !ctx.PreparationReads.HasCoveredReads() {
 		for account, mm := range metadata {
 			for key, value := range mm.GetValues() {
 				ctx.Scope.AccountMetadata().Put(domain.MetadataKey{
@@ -436,7 +436,7 @@ func writeExecutionAccountMetadata(
 		return nil
 	}
 
-	inputChanged := ctx.PreparationReads.ExecutionInputChanged()
+	inputChanged := ctx.PreparationReads.CoveredInputChanged()
 	for _, account := range slices.Sorted(maps.Keys(metadata)) {
 		values := metadata[account].GetValues()
 		for _, key := range slices.Sorted(maps.Keys(values)) {

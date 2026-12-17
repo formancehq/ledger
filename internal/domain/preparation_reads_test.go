@@ -43,7 +43,7 @@ func TestPreparationReadJournalDistinguishesAttributesWithSameKey(t *testing.T) 
 	require.NoError(t, err)
 	require.NoError(t, read.Observe("ledger state", true))
 
-	check := VerifyPreparationReads(journal.Reads())
+	check := VerifyPreparationReadsStrictly(journal.Reads())
 	_, err = check.Begin(attrcode.Boundary, key)
 	require.ErrorContains(t, err, "read 0: read differs from the declared call")
 	read, err = check.Begin(attrcode.Ledger, key)
@@ -94,7 +94,7 @@ func TestPreparationReadJournalChecksCallOrderAndPresence(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, read.Observe("1.0.0", true))
 
-	check := VerifyPreparationReads(recorder.Reads())
+	check := VerifyPreparationReadsStrictly(recorder.Reads())
 	_, err = check.Begin(attrcode.NumscriptVersion, second)
 	require.IsType(t, &ErrInvalidExecutionPlan{}, err)
 	require.ErrorContains(t, err, "read 0: read differs")
@@ -115,22 +115,34 @@ func TestPreparationReadJournalChecksCallOrderAndPresence(t *testing.T) {
 func TestPreparationExecutionJournalTracksChangedBalance(t *testing.T) {
 	t.Parallel()
 
+	selector := NumscriptVersionKey{LedgerName: "ledger", Name: "transfer"}
 	key := NewVolumeKey("ledger", "wallet", "USD/2", "")
 	recorder := &PreparationReadJournal{}
-	read, err := recorder.Begin(attrcode.Volume, key)
+	read, err := recorder.Begin(attrcode.NumscriptVersion, selector)
+	require.NoError(t, err)
+	require.NoError(t, read.Observe("1.0.0", true))
+	read, err = recorder.Begin(attrcode.Volume, key)
 	require.NoError(t, err)
 	require.NoError(t, read.Observe("10", true))
 
-	check := VerifyPreparationReads(recorder.Reads())
-	check.VerifyExecution(func(byte, AttributeKey) bool {
+	check := VerifyPreparationReadsStrictly(recorder.Reads())
+	read, err = check.Begin(attrcode.NumscriptVersion, selector)
+	require.NoError(t, err)
+	require.ErrorIs(t, read.Observe("2.0.0", true), ErrStaleInputsResolution)
+	require.NoError(t, read.Observe("1.0.0", true))
+	require.False(t, check.HasCoveredReads())
+
+	check.VerifyCoveredReads(func(byte, AttributeKey) bool {
 		t.Fatal("matching read must reach the ordinary coverage gate")
 
 		return false
 	})
-	require.False(t, check.ExecutionInputChanged())
+	require.False(t, check.CoveredInputChanged())
+	require.False(t, check.HasCoveredReads())
 	read, err = check.Begin(attrcode.Volume, key)
 	require.NoError(t, err)
 	require.NoError(t, read.Observe("20", true))
-	require.True(t, check.ExecutionInputChanged())
+	require.True(t, check.CoveredInputChanged())
+	require.True(t, check.HasCoveredReads())
 	require.NoError(t, check.Complete())
 }

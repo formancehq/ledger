@@ -33,7 +33,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	// true, the store returns unlimited balances to bypass balance checks.
 	var vmSource numscript.ValueSource = &scopeValueSource{store: s, ledgerName: ledgerName}
 	if p.verifyExecution {
-		p.preparationReads.VerifyExecution(s.IsCovered)
+		p.preparationReads.VerifyCoveredReads(s.IsCovered)
 		vmSource = numscript.WithPreparationReads(vmSource, ledgerName, p.preparationReads)
 	}
 	vmStore := numscript.NewVMStore(vmSource, force)
@@ -55,7 +55,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			return nil, err
 		}
 	}
-	inputChanged := p.verifyExecution && p.preparationReads.ExecutionInputChanged()
+	inputChanged := p.verifyExecution && p.preparationReads.CoveredInputChanged()
 
 	// Convert numscript postings to commonpb postings and update buffer
 	postings := make([]*commonpb.Posting, len(result.Postings))
