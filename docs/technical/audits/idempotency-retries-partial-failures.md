@@ -44,7 +44,7 @@ regression alone cannot prove the historical retry behavior.
 ## Forwarded preload gaps inside a keyed batch
 
 Admission forwards a keyed order whose dependency discovery failed, marked
-`OrderTechnical.preload_unavailable`, so the FSM dedup gate can replay a frozen
+the journal outcome `PRELOAD_UNAVAILABLE`, so the FSM dedup gate can replay a frozen
 outcome. Without one, the batch executes in sequence and the forwarded order
 fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE`. An order
 that whitelists `TRANSACTION_REFERENCE_CONFLICT` is checked against its
@@ -56,6 +56,20 @@ keeps a retry-forever client from looping on a gap that masks a real verdict.
 Evidence must show both directions: the earlier rejection wins and replays, and
 a gap after successful orders discards their effects, leaves no audit or
 idempotency row and lets a re-admitted retry under the same key execute.
+
+Check the same replay precedence with a Numscript preparation journal.
+A journaled retry must replay a live result from an
+unmarked proposal. A malformed journal presented under that key must be
+irrelevant. Under a free key it must reject the order without audit or a
+retained failure when processing reaches the mismatched read.
+
+Static Numscript validation runs over the whole batch before state-dependent
+script preparation. Test an earlier order that exceeds the read limit when
+metadata is present and fails its first read after that metadata is deleted.
+In both states, a later malformed inline script or a library source that
+fails compilation must be refused before proposal, with no audit and a key
+that a corrected request can reuse. A keyed inline order that can skip on
+a transaction reference remains subject to the FSM's earlier verdicts.
 
 ## Prepared-query ID target changes (EN-2601)
 
@@ -169,14 +183,10 @@ rejection with no audit entry, frozen key or coverage miss, and that its retry
 commits. Save the missing version with content the request cannot plan and
 prove that the key that froze `NUMSCRIPT_NOT_FOUND` replays it for both
 selectors, and that a fresh key gets the planning failure from the FSM,
-audited and frozen. Freeze the first order's refusal of a keyed two-order batch
-while the second order's inline script stops on a missing metadata value, set
-the value, and prove that the key replays the refusal when the script now
-reaches a scaling source or a compile failure. Prove that a fresh keyed request
-with that script is refused at apply, audited and frozen, and that the same
-failure with no read before it is refused at admission. The `AttributeCoverage.expected_absent_for_orders` list binding the missing key
-to its order relies on the RC.7 fresh-storage cutover. It is Raft-only execution metadata: audit items
-keep the business order and the audit entry records the definitive failure.
+audited and frozen. The selector journal binds the final absence to the order.
+A changed observation or malformed trace leaves the key free. RC.7 starts on fresh
+storage. The journal is Raft metadata. Audit items keep the business order and
+the audit entry records the definitive failure.
 Refused orders have no business effects, so restore reconstruction is unchanged.
 See [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 
@@ -187,10 +197,10 @@ A scripted create or Numscript execution that carries a reference and whitelists
 and must replay that outcome after the reference registry changes, including a
 ledger deletion that purges it. Admission plans the script whether or not it
 predicts the skip. A planning failure is forwarded with
-`OrderTechnical.numscript_planning_failed`, the keys planning read and their
-input checkpoints when the skip is predicted, or when the request is keyed and
+a `REPLAN` preparation journal, the keys preparation read and their
+preparation journal when the skip is predicted, or when the request is keyed and
 admission would otherwise refuse the failure. A keyed state-dependent failure
-not predicted to skip keeps `preload_unavailable`: the FSM skips it when its
+not predicted to skip keeps `PRELOAD_UNAVAILABLE`: the FSM skips it when its
 reference was committed since admission and otherwise returns the retryable
 `PRELOAD_UNAVAILABLE`. An unkeyed request not predicted to skip is still
 refused at admission. Prove replay after deletion for a failure before
@@ -202,8 +212,17 @@ prove the scripted order is skipped. Change an input the script read between
 admission and apply and prove a retryable stale rejection with no audit entry,
 frozen key or coverage miss, and that its retry reaches the definitive refusal.
 Prove that a failure the FSM cannot commit, such as an unclassified compile
-error, rejects the batch with the compile reason and freezes nothing. The
-marker relies on the RC.7 fresh-storage cutover. It is Raft-only execution
+error, rejects the batch with the compile reason and freezes nothing. A live
+scripted order that reaches preparation requires a journal. Prove that a
+retained outcome and an eligible reference skip still take precedence over a
+missing journal, and that reaching preparation without it leaves no audit
+entry or idempotency result. Exercise the same precedence when admission
+forwards `READ_LIMIT_EXCEEDED`, then prove that a fresh request which reaches
+the limit returns terminal `EXECUTION_PLAN_TOO_LARGE` without freezing the
+key. Grow the serialized plan of a keyed retry while keeping its intent
+unchanged. The reduced batch must replay a live key, preserve key-conflict
+semantics, and refuse a fresh key without executing any order. The
+marker relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution
 metadata: audit items keep the business order. See
 [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction).
 
@@ -261,6 +280,23 @@ retained-outcome lookup or policy decision. The
 [audit table](../architecture/subsystems/admission/admission-terminal-verdicts-audit.md)
 is the baseline evidence. Keep its classes and fix directions current when a
 pre-propose rejection is added, removed or reordered.
+
+For unsupported inline scaling, compiler capacity limits, and missing or
+invalid input variables, exercise keyed batches with a failing first order
+and a second order whose script would bind a variable from metadata. Run each
+with the metadata absent and present. Expect the validation refusal before
+proposal in both cases, with no audit
+entry. A corrected payload can use the same key. Exercise transaction-reference
+skips and library scripts separately. For an unkeyed inline compile
+failure, exercise an absent reference, a pending reference creation, and a
+committed reference. Expect the same admission refusal and no proposal.
+
+For a library save, submit valid syntax containing a denied feature under a
+key and a version greater than the current `latest`. Check that admission
+rejects it before proposal and leaves the audit and `latest` intact. Then save
+corrected source with the same version and key and verify success. Keep the
+separate test of an earlier syntax-invalid save and a later reference in the
+same batch so the FSM still owns the syntax verdict.
 
 Evidence for a non-qualifying row is a keyed commit, a change to the state that
 decides the row, and a byte-identical retry through real admission and the FSM

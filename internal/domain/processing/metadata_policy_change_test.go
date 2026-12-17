@@ -26,12 +26,12 @@ func metadataPolicyChangeOrder(kind string) *raftcmdpb.Order {
 		// target; apply rejects one that does not. Match the state the fixture
 		// serves below so the order reaches the metadata check under test.
 		technical = &raftcmdpb.OrderTechnical{
-			RevertTargetDigest: domain.RevertTargetDigest([]*commonpb.Posting{{
+			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: scoped.GetLedger(), ID: 3}, []*commonpb.Posting{{
 				Source:      "world",
 				Destination: "users:alice",
 				Asset:       "USD",
 				Amount:      commonpb.NewUint256FromUint64(1),
-			}}, true),
+			}}, true)},
 		}
 	default:
 		target := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "users:alice"}}}

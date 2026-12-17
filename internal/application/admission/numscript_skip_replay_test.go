@@ -139,7 +139,7 @@ func TestAdmitSkippedScriptReplaysAfterLedgerDelete(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, original.Replayed)
 				require.Len(t, original.Logs, 1)
-				require.True(t, lastProposedOrder(t, h).GetTechnical().GetNumscriptPlanningFailed(), "a predicted skip is still planned")
+				require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome(), "a predicted skip is still planned")
 
 				_, err = h.admission.Admit(ctx, numscriptReplayBatch("", &servicepb.Request{Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: numscriptReplayLedger}}}))
 				require.NoError(t, err)
@@ -191,7 +191,7 @@ func TestAdmitUnplannableSkippableScriptIsRefusedAtApply(t *testing.T) {
 				require.Equal(t, want.Reason(), failure.Reason())
 				require.Equal(t, domain.FailureFactsOf(want), domain.FailureFactsOf(failure))
 				require.Len(t, h.proposals, 1, "the refusal must be decided at apply")
-				require.True(t, lastProposedOrder(t, h).GetTechnical().GetNumscriptPlanningFailed())
+				require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
 				require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 				require.Equal(t, sequence, h.machine.State.NextSequenceID)
 
@@ -235,7 +235,7 @@ func TestAdmitUnplannableSkippableScriptSkipsOnConcurrentReference(t *testing.T)
 		scriptDone <- outcome{logs: len(result.Logs)}
 	}()
 	applyScript := nextPendingApply(t, h, scriptDone)
-	require.True(t, lastProposedOrder(t, h).GetTechnical().GetNumscriptPlanningFailed())
+	require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
 
 	applyCreate()
 	require.NoError(t, <-createDone)
@@ -245,11 +245,9 @@ func TestAdmitUnplannableSkippableScriptSkipsOnConcurrentReference(t *testing.T)
 	require.Equal(t, 1, got.logs)
 }
 
-// TestAdmitUnplannableSkippableScriptIsStaleWhenInputChanges covers an input
-// that changes between admission and apply: the failure admission observed is
-// no longer proven, so the order is rejected as retryable, unaudited, and the
-// retry reaches the definitive refusal.
-func TestAdmitUnplannableSkippableScriptIsStaleWhenInputChanges(t *testing.T) {
+// A compile failure is independent of the balance the VM would read.
+// The deferred failure is audited at apply and then retained under the key.
+func TestAdmitSkippableCompileFailureIsIndependentOfBalanceChange(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(context.Background())
@@ -273,35 +271,68 @@ func TestAdmitUnplannableSkippableScriptIsStaleWhenInputChanges(t *testing.T) {
 	require.NoError(t, <-fundDone)
 	audit := h.machine.State.NextAuditSequenceID
 	applyScript()
-	require.ErrorIs(t, <-scriptDone, domain.ErrStaleInputsResolution)
-	require.Equal(t, audit, h.machine.State.NextAuditSequenceID, "the stale rejection is not audited")
+	require.ErrorIs(t, <-scriptDone, domain.ErrNumscriptScalingUnsupported)
+	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 
 	h.pendingApplies = nil
 	_, err := h.admission.Admit(ctx, request)
-	var failure domain.SerializableError
+	var failure *domain.ReplayedFailure
 	require.ErrorAs(t, err, &failure)
 	require.Equal(t, domain.ErrNumscriptScalingUnsupported.Reason(), failure.Reason())
 	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 }
 
-// TestAdmitSkippableScriptWithoutKey pins the unkeyed behavior: a predicted
-// skip is forwarded and skipped whatever its script, while an order admission
-// does not predict to skip keeps the fail-fast refusal.
+// A reference conflict does not bypass an unkeyed inline compilation error.
 func TestAdmitSkippableScriptWithoutKey(t *testing.T) {
 	t.Parallel()
+
 	h := newMetadataReplayHarness(t)
-	ctx := attributedTestContext(context.Background())
-	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("r1", false, skipReplayPosting("world", "alice"))))
-	require.NoError(t, err)
+	ctx := attributedTestContext(t.Context())
+	reserve := numscriptReplayBatch("", skipReplayCreate("r1", false, skipReplayPosting("world", "alice")))
+	request := numscriptReplayBatch("", skipReplayCreate("r1", true, skipReplayUnplannable()))
+	assertCompileError := func(err error) {
+		var compileErr *domain.ErrNumscriptCompile
+		require.ErrorAs(t, err, &compileErr)
+		require.Equal(t, "m", compileErr.Details.GetNumscriptCompileInvalidVariableValue().GetName())
+	}
+	assertRefused := func() {
+		proposed, audit := len(h.proposals), h.machine.State.NextAuditSequenceID
+		_, err := h.admission.Admit(ctx, request)
+		assertCompileError(err)
+		require.Len(t, h.proposals, proposed)
+		require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+	}
 
-	skipped, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("r1", true, skipReplayUnplannable())))
-	require.NoError(t, err)
-	require.Len(t, skipped.Logs, 1)
+	assertRefused()
 
-	proposed := len(h.proposals)
-	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("fresh-reference", true, skipReplayUnplannable())))
-	require.Error(t, err)
-	require.Len(t, h.proposals, proposed, "no key and no predicted skip: refused before proposing")
+	h.pendingApplies = make(chan func(), 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, reserve)
+		done <- err
+	}()
+	apply := nextPendingApply(t, h, done)
+	proposed, audit := len(h.proposals), h.machine.State.NextAuditSequenceID
+	refused := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, request)
+		refused <- err
+	}()
+	select {
+	case err := <-refused:
+		assertCompileError(err)
+	case unexpected := <-h.pendingApplies:
+		apply()
+		unexpected()
+		require.FailNow(t, "the inline compile failure entered Raft while its reference was in flight")
+	}
+	require.Len(t, h.proposals, proposed)
+	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+	apply()
+	require.NoError(t, <-done)
+	h.pendingApplies = nil
+
+	assertRefused()
 }
 
 // TestAdmitPlannedSkippedScriptLeavesNoTrace pins skip parity for a predicted
@@ -331,7 +362,7 @@ send $b (
 	require.Len(t, result.Logs, 2)
 
 	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
-	require.False(t, orders[0].GetTechnical().GetNumscriptPlanningFailed())
+	require.NotEqual(t, raftcmdpb.PreparationReadJournal_REPLAN, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
 	require.NotEmpty(t, orders[0].GetTechnical().GetCoverageBits())
 }
 
@@ -366,7 +397,7 @@ func TestAdmitUnclassifiedSkippableScriptIsNotFrozen(t *testing.T) {
 		require.Equal(t, domain.ErrReasonNumscriptCompileError, failure.Reason())
 		require.ErrorContains(t, failure, "register bank overflow")
 		require.Len(t, h.proposals, attempt+1, "each attempt is decided at apply")
-		require.True(t, lastProposedOrder(t, h).GetTechnical().GetNumscriptPlanningFailed())
+		require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
 		require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 		require.Equal(t, sequence, h.machine.State.NextSequenceID)
 	}

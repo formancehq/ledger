@@ -575,8 +575,8 @@ send -[USD/2 100] (
 		})
 
 		It("Should reject a non-numeric value for a number variable", func() {
-			// A number var whose raw value cannot parse as an integer fails
-			// variable binding during dependency resolution.
+			// A number variable whose raw value cannot parse as an integer fails
+			// when admission binds the script arguments.
 			script := `
 vars {
   number $count
@@ -593,8 +593,9 @@ send [USD/2 $count] (
 			Expect(err).To(HaveOccurred())
 			info := actions.ExtractGRPCErrorInfo(err)
 			Expect(info).NotTo(BeNil(), "error must carry error info: %v", err)
-			Expect(info.Reason).To(Equal(domain.ErrReasonNumscriptExecutionError),
-				"invalid number var must be an execution error, got %q", info.Reason)
+			Expect(info.Reason).To(Equal(domain.ErrReasonNumscriptCompileError))
+			Expect(info.Metadata).To(HaveKeyWithValue("name", "count"))
+			Expect(info.Metadata).To(HaveKeyWithValue("type", "number"))
 		})
 	})
 })

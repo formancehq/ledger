@@ -1805,45 +1805,6 @@ func (m *MockScopeFactory) EXPECT() *MockScopeFactoryMockRecorder {
 	return m.recorder
 }
 
-// NewOrderScope mocks base method.
-func (m *MockScopeFactory) NewOrderScope(orderIndex int, coverageBits []byte) (Scope, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "NewOrderScope", orderIndex, coverageBits)
-	ret0, _ := ret[0].(Scope)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// NewOrderScope indicates an expected call of NewOrderScope.
-func (mr *MockScopeFactoryMockRecorder) NewOrderScope(orderIndex, coverageBits any) *MockScopeFactoryNewOrderScopeCall {
-	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NewOrderScope", reflect.TypeOf((*MockScopeFactory)(nil).NewOrderScope), orderIndex, coverageBits)
-	return &MockScopeFactoryNewOrderScopeCall{Call: call}
-}
-
-// MockScopeFactoryNewOrderScopeCall wrap *gomock.Call
-type MockScopeFactoryNewOrderScopeCall struct {
-	*gomock.Call
-}
-
-// Return rewrite *gomock.Call.Return
-func (c *MockScopeFactoryNewOrderScopeCall) Return(arg0 Scope, arg1 error) *MockScopeFactoryNewOrderScopeCall {
-	c.Call = c.Call.Return(arg0, arg1)
-	return c
-}
-
-// Do rewrite *gomock.Call.Do
-func (c *MockScopeFactoryNewOrderScopeCall) Do(f func(int, []byte) (Scope, error)) *MockScopeFactoryNewOrderScopeCall {
-	c.Call = c.Call.Do(f)
-	return c
-}
-
-// DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockScopeFactoryNewOrderScopeCall) DoAndReturn(f func(int, []byte) (Scope, error)) *MockScopeFactoryNewOrderScopeCall {
-	c.Call = c.Call.DoAndReturn(f)
-	return c
-}
-
 // NewProposalScope mocks base method.
 func (m *MockScopeFactory) NewProposalScope() (Scope, error) {
 	m.ctrl.T.Helper()

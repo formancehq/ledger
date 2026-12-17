@@ -69,7 +69,7 @@ of reading `TransactionState`.
   barrier, so a target that is committed but not yet applied on that node also
   reads as absent, and the order then declares no volume coverage while apply
   reads the real postings. Admission now binds what it observed into
-  `OrderTechnical.revert_target_digest`, and the FSM re-derives that digest from
+  `OrderTechnical.preparation_read_journal`, and the FSM re-derives that observation from
   the `TransactionState` it already reads through the coverage gate. See
   [the revert-target observation](#revert-target-observation).
 
@@ -91,7 +91,7 @@ legitimate revert would be reported as a server defect and, being
 `codes.Internal`, would not be retried by the client.
 
 Admission therefore binds what it observed into
-`OrderTechnical.revert_target_digest` (`domain.RevertTargetDigest`), and
+`OrderTechnical.preparation_read_journal` (`domain.RevertTargetDigest`), and
 `processRevertTransaction` re-derives the same digest from the `TransactionState`
 it already reads through the gate. The check runs **before** the reversed
 postings are built, so this cause can never reach the gate. It sits after the

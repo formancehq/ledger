@@ -32,10 +32,10 @@ func TestProcessRevertTransactionRejectsExhaustedIDBeforeWrites(t *testing.T) {
 		"test-ledger",
 		&raftcmdpb.RevertTransactionOrder{TransactionId: 3},
 		&Context{
-			Scope:              mockStore,
-			Boundaries:         boundaries,
-			LedgerInfo:         (&commonpb.LedgerInfo{}).AsReader(),
-			RevertTargetDigest: domain.RevertTargetDigest(targetPostings, true),
+			Scope:            mockStore,
+			Boundaries:       boundaries,
+			LedgerInfo:       (&commonpb.LedgerInfo{}).AsReader(),
+			PreparationReads: domain.VerifyPreparationReads(domain.RevertPreparationReads(txKey, targetPostings, true)),
 		},
 	)
 	require.Nil(t, payload)
@@ -204,8 +204,8 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 			require.NoError(t, decoded.UnmarshalVT(encoded))
 			payload, err := processRevertTransaction("L", decoded, &Context{
 				Scope: store, Boundaries: &raftcmdpb.LedgerBoundaries{NextTransactionId: 2},
-				LedgerInfo:         (&commonpb.LedgerInfo{}).AsReader(),
-				RevertTargetDigest: domain.RevertTargetDigest(postings, true),
+				LedgerInfo:       (&commonpb.LedgerInfo{}).AsReader(),
+				PreparationReads: domain.VerifyPreparationReads(domain.RevertPreparationReads(key, postings, true)),
 			})
 			if tc.wantFailure {
 				var insufficient *domain.ErrInsufficientFunds
@@ -587,6 +587,6 @@ func revertTestTargetPostings() []*commonpb.Posting {
 
 func revertOrderTechnical() *raftcmdpb.OrderTechnical {
 	return &raftcmdpb.OrderTechnical{
-		RevertTargetDigest: domain.RevertTargetDigest(revertTestTargetPostings(), true),
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: "test-ledger", ID: 3}, revertTestTargetPostings(), true)},
 	}
 }

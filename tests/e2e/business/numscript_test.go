@@ -711,7 +711,7 @@ send [USD/2 200] (
 			Expect(err).To(Succeed())
 		})
 
-		DescribeTable("Should reject it as a client error with NUMSCRIPT_EXECUTION_ERROR",
+		DescribeTable("Should return structured Numscript failure details",
 			func(script string, vars map[string]string, force bool, wantCode, wantFact string) {
 				req := actions.CreateScriptTransactionAction(ledgerName, script, vars, nil)
 				if force {
@@ -723,10 +723,14 @@ send [USD/2 200] (
 
 				st, ok := status.FromError(err)
 				Expect(ok).To(BeTrue())
-				Expect(st.Code()).To(Equal(codes.FailedPrecondition), "got %v", err)
+				wantStatus, wantReason := codes.FailedPrecondition, domain.ErrReasonNumscriptExecutionError
+				if wantCode == "NUMSCRIPT_COMPILE_INVALID_VARIABLE_VALUE" {
+					wantStatus, wantReason = codes.InvalidArgument, domain.ErrReasonNumscriptCompileError
+				}
+				Expect(st.Code()).To(Equal(wantStatus), "got %v", err)
 				info := actions.ExtractGRPCErrorInfo(err)
 				Expect(info).NotTo(BeNil())
-				Expect(info.Reason).To(Equal(domain.ErrReasonNumscriptExecutionError))
+				Expect(info.Reason).To(Equal(wantReason))
 				Expect(st.Message()).To(HavePrefix(strings.ToLower(strings.ReplaceAll(wantCode, "_", " "))), "got %v", err)
 				Expect(info.Metadata).To(HaveKey(wantFact), "got %v", err)
 				Expect(info.Metadata[wantFact]).NotTo(BeEmpty(), "got %v", err)
@@ -751,31 +755,31 @@ send [USD/2 200] (
 				nil, true, "NUMSCRIPT_POSTING_AMOUNT_OVERFLOW", "amount"),
 			Entry("account var with the @ prefix",
 				"vars { account $a }\nsend [USD 1] ( source = @world destination = $a )",
-				map[string]string{"a": "@world"}, false, "NUMSCRIPT_INVALID_ACCOUNT_NAME", "name"),
+				map[string]string{"a": "@world"}, false, "NUMSCRIPT_COMPILE_INVALID_VARIABLE_VALUE", "name"),
 			Entry("missing var",
 				"vars { account $a }\nsend [USD 1] ( source = @world destination = $a )",
 				nil, false, "NUMSCRIPT_MISSING_VARIABLE", "name"),
 			Entry("monetary var of the wrong type",
 				"vars { monetary $m }\nsend $m ( source = @world destination = @x )",
-				map[string]string{"m": "nope"}, false, "NUMSCRIPT_INVALID_MONETARY_LITERAL", "source"),
+				map[string]string{"m": "nope"}, false, "NUMSCRIPT_COMPILE_INVALID_VARIABLE_VALUE", "name"),
 			Entry("mismatched currencies",
 				"send [USD 1] + [EUR 5] ( source = @world destination = @x )",
-				nil, false, "NUMSCRIPT_CURRENCY_MISMATCH", "expected"),
+				nil, false, "NUMSCRIPT_ASSET_MISMATCH", "expected"),
 			Entry("portion var above 1",
 				"vars { portion $p }\nsend [USD 10] ( source = @world destination = { $p to @x remaining to @y } )",
-				map[string]string{"p": "3/2"}, false, "NUMSCRIPT_BAD_PORTION", "source"),
+				map[string]string{"p": "3/2"}, false, "NUMSCRIPT_COMPILE_INVALID_VARIABLE_VALUE", "name"),
 			Entry("division by zero in an allotment",
 				"send [USD 10] ( source = @world destination = { 1/0 to @x remaining to @y } )",
 				nil, false, "NUMSCRIPT_DIVIDE_BY_ZERO_WITH_NUMERATOR", "numerator"),
 			Entry("missing metadata",
 				"vars { account $a = meta(@cfg, \"missing\") }\nsend [USD 1] ( source = @world destination = $a )",
-				nil, false, "NUMSCRIPT_SCOPED_METADATA_NOT_FOUND", "key"),
+				nil, false, "NUMSCRIPT_METADATA_NOT_FOUND", "key"),
 			Entry("metadata value of the wrong type",
 				"vars { monetary $m = meta(@cfg, \"amount\") }\nsend $m ( source = @world destination = @x )",
-				nil, false, "NUMSCRIPT_INVALID_MONETARY_LITERAL", "source"),
+				nil, false, "NUMSCRIPT_BAD_META_VALUE", "key"),
 			Entry("balance of a negative account",
 				"vars { monetary $m = balance(@neg, USD) }\nsend $m ( source = @world destination = @x )",
-				nil, false, "NUMSCRIPT_SCOPED_NEGATIVE_BALANCE", "account"),
+				nil, false, "NUMSCRIPT_NEGATIVE_BALANCE", "account"),
 		)
 	})
 })

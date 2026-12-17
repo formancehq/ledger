@@ -10,7 +10,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.T) {
@@ -52,10 +51,6 @@ func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.
 
 			if tt.resolveLatest {
 				mockStore.EXPECT().GetNumscriptLatestVersion(ledger, name).Return(tt.resolvedVersion, nil)
-				mockStore.EXPECT().IsCovered(
-					dal.SubAttrNumscriptContent,
-					domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: tt.resolvedVersion},
-				).Return(true)
 			}
 
 			mockStore.EXPECT().ResolveNumscriptContent(ledger, name, tt.resolvedVersion).Return(
@@ -76,10 +71,12 @@ func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.
 					Vars:    vars,
 				},
 			}, &Context{
-				Scope:          mockStore,
-				Boundaries:     &raftcmdpb.LedgerBoundaries{NextTransactionId: 1},
-				LedgerInfo:     (&commonpb.LedgerInfo{Name: ledger, Id: 1}).AsReader(),
-				NumscriptCache: processor.numscriptCache,
+				Scope:              mockStore,
+				Boundaries:         &raftcmdpb.LedgerBoundaries{NextTransactionId: 1},
+				LedgerInfo:         (&commonpb.LedgerInfo{Name: ledger, Id: 1}).AsReader(),
+				NumscriptCache:     processor.numscriptCache,
+				PreparationReads:   referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true),
+				PreparationOutcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
 			})
 			require.NoError(t, processErr)
 			require.NotNil(t, payload)
@@ -106,10 +103,11 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 	contentLookupErr := errors.New("content lookup failed")
 
 	tests := []struct {
-		name     string
-		selector string
-		setup    func(*MockScope)
-		assert   func(*testing.T, domain.Describable)
+		name            string
+		selector        string
+		admittedVersion string
+		setup           func(*MockScope)
+		assert          func(*testing.T, domain.Describable)
 	}{
 		{
 			name:     "latest lookup failure",
@@ -139,18 +137,15 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 			},
 		},
 		{
-			name:     "latest content coverage is stale",
-			selector: "latest",
+			name:            "latest pointer changed",
+			selector:        "latest",
+			admittedVersion: "1.2.3",
 			setup: func(mockStore *MockScope) {
 				mockStore.EXPECT().GetNumscriptLatestVersion(ledger, name).Return("2.0.0", nil)
-				mockStore.EXPECT().IsCovered(
-					dal.SubAttrNumscriptContent,
-					domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: "2.0.0"},
-				).Return(false)
 			},
 			assert: func(t *testing.T, err domain.Describable) {
 				t.Helper()
-				require.ErrorIs(t, err, domain.ErrStaleProposal)
+				require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
 			},
 		},
 		{
@@ -178,30 +173,6 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 				require.ErrorAs(t, err, &notFound)
 				require.Equal(t, name, notFound.Name)
 				require.Equal(t, "1.2.3", notFound.Version)
-			},
-		},
-		{
-			// The gate rejects content the order expected absent; the stale
-			// reason must survive the store-failure wrapping.
-			name:     "content expected absent but saved since",
-			selector: "1.2.3",
-			setup: func(mockStore *MockScope) {
-				mockStore.EXPECT().ResolveNumscriptContent(ledger, name, "1.2.3").Return(nil, domain.ErrStaleInputsResolution)
-			},
-			assert: func(t *testing.T, err domain.Describable) {
-				t.Helper()
-				require.Equal(t, domain.ErrReasonStaleInputsResolution, err.Reason(), "not relabelled as a storage failure")
-			},
-		},
-		{
-			name:     "latest pointer expected absent but saved since",
-			selector: "latest",
-			setup: func(mockStore *MockScope) {
-				mockStore.EXPECT().GetNumscriptLatestVersion(ledger, name).Return("", domain.ErrStaleInputsResolution)
-			},
-			assert: func(t *testing.T, err domain.Describable) {
-				t.Helper()
-				require.Equal(t, domain.ErrReasonStaleInputsResolution, err.Reason(), "not relabelled as a storage failure")
 			},
 		},
 		{
@@ -235,10 +206,36 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 
 			payload, err := processCreateTransaction(ledger, &raftcmdpb.CreateTransactionOrder{
 				NumscriptReference: &raftcmdpb.NumscriptReference{Name: name, Version: tt.selector},
-			}, &Context{Scope: mockStore})
+			}, &Context{
+				Scope:            mockStore,
+				PreparationReads: referencePreparationReads(t, ledger, name, tt.selector, tt.admittedVersion, "", false),
+			})
 			require.Nil(t, payload)
 			require.Error(t, err)
 			tt.assert(t, err)
 		})
 	}
+}
+
+// referencePreparationReads records the selector and content observed by the
+// fixture, so the handler is exercised through live journal verification.
+func referencePreparationReads(t *testing.T, ledger, name, selector, version, content string, present bool) *domain.PreparationReadJournal {
+	t.Helper()
+	var journal domain.PreparationReadJournal
+	if selector == "latest" {
+		read, err := journal.Begin(domain.PreparationReadNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
+		require.NoError(t, err)
+		require.NoError(t, read.Observe(version, version != ""))
+		if version == "" {
+			return domain.VerifyPreparationReads(journal.Reads())
+		}
+	} else {
+		version = selector
+	}
+
+	read, err := journal.Begin(domain.PreparationReadNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
+	require.NoError(t, err)
+	require.NoError(t, read.Observe(content, present))
+
+	return domain.VerifyPreparationReads(journal.Reads())
 }

@@ -67,3 +67,18 @@ func RevertTargetDigest(postings []*commonpb.Posting, found bool) []byte {
 
 	return h.Sum()
 }
+
+// RevertPreparationReads records the lookup that supplies a revert's volume coverage.
+func RevertPreparationReads(key TransactionKey, postings []*commonpb.Posting, found bool) [][]byte {
+	var journal PreparationReadJournal
+	// A zero-value journal records reads and cannot reject them.
+	read, _ := journal.Begin(PreparationReadRevertTarget, key)
+	_ = read.ObserveRevertTarget(postings, found)
+
+	return journal.Reads()
+}
+
+// ObserveRevertTarget binds the posting sequence through the journal's value fingerprint.
+func (r PreparationRead) ObserveRevertTarget(postings []*commonpb.Posting, found bool) Describable {
+	return r.Observe(string(RevertTargetDigest(postings, found)), found)
+}

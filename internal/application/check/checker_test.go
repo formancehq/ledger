@@ -504,10 +504,6 @@ func (f constantCheckScopeFactory) NewScope(_ []byte) (processing.Scope, error) 
 	return f.scope, nil
 }
 
-func (f constantCheckScopeFactory) NewOrderScope(int, []byte) (processing.Scope, error) {
-	return f.scope, nil
-}
-
 func (f constantCheckScopeFactory) NewProposalScope() (processing.Scope, error) {
 	return f.scope, nil
 }
@@ -978,7 +974,7 @@ func (e *testEngine) revertTransactionOrder(ledger string, txID uint64) *raftcmd
 
 	stored := e.transactionStates[string(domain.TransactionKey{LedgerName: ledger, ID: txID}.Bytes())]
 	order.Technical = &raftcmdpb.OrderTechnical{
-		RevertTargetDigest: domain.RevertTargetDigest(stored.GetPostings(), stored != nil),
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, stored.GetPostings(), stored != nil)},
 	}
 
 	return order

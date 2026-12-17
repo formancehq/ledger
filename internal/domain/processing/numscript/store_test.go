@@ -3,9 +3,11 @@ package numscript
 import (
 	"context"
 	"errors"
+	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	numscriptlib "github.com/formancehq/numscript"
 
@@ -104,4 +106,71 @@ func TestStore_ScopedRejectionIsValidationError(t *testing.T) {
 	var d domain.SerializableError
 	require.True(t, errors.As(domain.ErrScopedBalanceUnsupported, &d))
 	require.Equal(t, domain.ErrReasonValidation, d.Reason())
+}
+
+func TestPreparationReads_BindsMetadataRecordBoundaries(t *testing.T) {
+	t.Parallel()
+	a := &domain.PreparationReadJournal{}
+	b := &domain.PreparationReadJournal{}
+	first := NewStore(WithPreparationReads(newFakeSource().withMetadata("acct", "k1", "v\nacct:k2=w").build(t), "ledger", a), false)
+	second := NewStore(WithPreparationReads(newFakeSource().withMetadata("acct", "k1", "v").withMetadata("acct", "k2", "w").build(t), "ledger", b), false)
+	query := numscriptlib.MetadataQuery{{Account: "acct", Keys: []string{"k1", "k2"}}}
+	_, err := first.GetAccountsMetadata(t.Context(), query)
+	require.NoError(t, err)
+	_, err = second.GetAccountsMetadata(t.Context(), query)
+	require.NoError(t, err)
+	require.NotEqual(t, a.Reads(), b.Reads())
+}
+
+func TestPreparationReads_TracksFailedLookups(t *testing.T) {
+	t.Parallel()
+
+	balances := numscriptlib.BalanceQuery{{Account: "acc", Asset: "COIN"}}
+	metadata := numscriptlib.MetadataQuery{{Account: "acc", Keys: []string{"k"}}}
+	cause := errors.New("unavailable")
+	for _, tc := range []struct {
+		name      string
+		force     bool
+		metadata  bool
+		fails     bool
+		attempted bool
+	}{
+		{name: "balance", attempted: true},
+		{name: "forced balance", force: true},
+		{name: "metadata with force", force: true, metadata: true, attempted: true},
+		{name: "failed balance", fails: true, attempted: true},
+		{name: "failed metadata", metadata: true, fails: true, attempted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			source := NewMockValueSource(gomock.NewController(t))
+			journal := &domain.PreparationReadJournal{}
+			values := &preparationValueSource{source: source, ledger: "ledger", journal: journal}
+			require.False(t, values.mutableReadAttempted)
+			store := NewStore(values, tc.force)
+			var wantErr error
+			if tc.fails {
+				wantErr = cause
+			}
+
+			var err error
+			switch {
+			case tc.metadata:
+				source.EXPECT().Metadata("acc", "k").Return("v", true, wantErr)
+				_, err = store.GetAccountsMetadata(t.Context(), metadata)
+			case tc.force:
+				_, err = store.GetBalances(t.Context(), balances)
+			default:
+				source.EXPECT().Balance("acc", "COIN", "").Return(big.NewInt(100), wantErr)
+				_, err = store.GetBalances(t.Context(), balances)
+			}
+			require.ErrorIs(t, err, wantErr)
+			require.Equal(t, tc.attempted, values.mutableReadAttempted)
+			if tc.fails || !tc.attempted {
+				require.Empty(t, journal.Reads())
+			} else {
+				require.Len(t, journal.Reads(), 1)
+			}
+		})
+	}
 }

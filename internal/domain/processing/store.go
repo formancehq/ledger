@@ -171,11 +171,6 @@ type ScopeFactory interface {
 	// for ValidateTransientVolumes) must use NewProposalScope.
 	NewScope(coverageBits []byte) (Scope, error)
 
-	// NewOrderScope is NewScope for batch order orderIndex: a read that
-	// finds a key the order expected absent (AttributeCoverage.expected_absent_for_orders)
-	// fails with domain.ErrStaleInputsResolution.
-	NewOrderScope(orderIndex int, coverageBits []byte) (Scope, error)
-
 	// NewProposalScope returns a scope that admits every AttributeCoverage
 	// the proposal declared. Distinct from NewScope(nil) so a per-order
 	// caller passing empty bits (no declared needs) does not silently

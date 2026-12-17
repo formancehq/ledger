@@ -41,9 +41,20 @@ An **executable** `ScriptReference` in a transaction is stricter — `version` i
 
 ### Syntax Validation
 
-Saved scripts are parsed at save time so syntax errors surface before use.
-Transaction execution still resolves, compiles, and validates the selected program
-and its variables. This catches syntax errors early. The parser uses the same Numscript interpreter as transaction execution, with all experimental features enabled.
+Admission compiles parsed source before proposing a library save. It binds
+no transaction arguments and reads no balances or metadata. The FSM still
+decides syntax errors. The same compiler policy applies at save, inline
+admission, and execution. Ledger forbids asset scaling and `scoped()`.
+A feature declaration in the script cannot enable them. This check covers
+all branches the compiler lowers, including a fallback that can be selected
+if a balance changes. The compiler omits fallback branches of an uncapped
+`oneof`. A mention of a denied feature in such a branch can pass validation
+and never runs.
+
+A compilation refusal never appends a version or advances `latest`. Clients
+can correct the source and retry with the same version and idempotency key.
+The FSM does not rewrite immutable library entries. See the
+[admission contract](../admission/admission-terminal-verdicts.md#unsupported-numscript-features-and-static-compile-failures).
 
 ### Read-only source analysis
 
@@ -219,18 +230,8 @@ Numscript content is a Pebble-backed projection, and the FSM apply path must nev
 
 1. **Admission does not rewrite the reference.** The `"latest"` (or exact) selector is carried into the `raftcmdpb.Order` verbatim so the audited command matches what the client sent. Admission's only job is to *plan* the reads the FSM will make.
 2. **Admission declares the coverage the FSM needs.** For a `"latest"` reference it declares the per-name latest-pointer key (`SubAttrNumscriptVersion`) and, having discovered the current greatest semver, the corresponding content key (`SubAttrNumscriptContent`). The greatest is computed as `max(intra-bulk overlay, persisted)` so a save earlier in the same bulk is visible. A save later in the bulk is not: the FSM applies it after the reference, so admission records the absence instead.
-3. **The FSM resolves at apply time.** `processCreateTransaction` reads the latest pointer through the gated `Scope`, then checks that the greatest version's content was actually preloaded:
-
-   ```go
-   greatest, _ := s.GetNumscriptLatestVersion(ledger, name)
-   if !s.IsCovered(dal.SubAttrNumscriptContent,
-       domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) {
-       return domain.ErrStaleProposal   // retryable
-   }
-   info, _ := s.ResolveNumscriptContent(ledger, name, greatest)
-   ```
-
-4. **Skew is handled by stale-retry.** If another proposal advanced the latest pointer between admission's read and this apply, the content the FSM now needs was never preloaded. `Scope.IsCovered` reports it without recording a coverage miss, since this is an expected race rather than an admission bug, and the order is rejected with `ErrStaleProposal` (`KindUnavailable`, retryable). Re-admission observes the new greatest and declares the right content key. This is the same class of backstop as `PredictedIndex`: a no-op on the happy path, a bounded retry on genuine cross-proposal races.
+3. **The FSM verifies the selector.** After idempotency and transaction-reference checks, it reads the latest pointer through the coverage gate and compares it with the journaled value before looking up content. An exact selector starts at the content lookup. Each lookup verifies its call and observation.
+4. **A changed pointer or content triggers re-admission.** A mismatch returns `STALE_INPUTS_RESOLUTION`. A matching call with missing coverage raises `COVERAGE_MISS`. A matching absent selector returns `NUMSCRIPT_NOT_FOUND` after verification of the full selector journal.
 
 ```
 POST /{ledger}/transactions  { scriptReference: { name: "payment", version: "latest" } }
@@ -247,8 +248,8 @@ Raft replication (all nodes)
     ▼
 FSM Apply: processCreateTransaction
     ├── GetNumscriptLatestVersion → greatest
-    ├── IsCovered(SubAttrNumscriptContent, {name, greatest})
-    │        └── miss → ErrStaleProposal (retry)
+    ├── verify journaled pointer observation
+    │        └── changed → STALE_INPUTS_RESOLUTION (retry)
     └── ResolveNumscriptContent(name, greatest) → content
     │
     ▼
@@ -257,23 +258,24 @@ Normal transaction processing (parse, execute, postings...)
 
 ### Execution — script text is the committed input
 
-The Numscript VM is the only execution engine. Dependency resolution uses the
-parsed AST at admission and again in the FSM for the stale-input check. For an
-inline script, the Raft order carries its text and business variables. For a
-library script, it carries the name, version selector, and business variables;
-the FSM resolves the content through the proposal's declared, coverage-gated
-preload. A `latest` selector is checked again during apply and rejects a stale
-proposal. Neither order shape carries VM bytecode or encoded VM variables.
+The Numscript VM is the only execution engine. Admission runs a simulation
+to record the order's reads and cover its predicted writes. The FSM executes
+the compiled script with current values through the declared coverage.
+An inline Raft order carries the script text and business variables. A library
+order carries the name, selector, and business variables. The FSM verifies
+the selector through the covered preload before resolving the content.
+Neither order carries VM bytecode or encoded variables.
 
 Admission parses and compiles the resolved script with its own
 `NumscriptCache`, binds the variables, and executes it on a fresh VM instance
 to validate the request and predict effects for later orders in the same
 atomic batch. The script-dependent compile runs once per parsed cache entry;
 variable binding is per order. A script the VM cannot compile is rejected at
-admission with `NUMSCRIPT_COMPILE_ERROR` (`KindValidation`). A typed compiler
+admission with `NUMSCRIPT_COMPILE_ERROR` (`KindValidation`) when the failure
+is an eligible admission verdict. A typed compiler
 rejection supplies an auditable `ErrNumscriptCompile`; an unclassified compiler
-diagnostic is returned without a committed business verdict. Dependency-resolution errors retain their own reasons,
-and a compiler panic surfaces as `ErrNumscriptRuntime`.
+diagnostic is returned without a committed business verdict. A compiler panic surfaces as
+`ErrNumscriptRuntime`.
 
 At apply, each replica compiles the resolved text and variables with its
 bundled Numscript library (`numscript.SafeExecFromText`). It caches the parsed
@@ -355,7 +357,7 @@ The FSM reads both only through the gated `Scope` (`GetNumscriptLatestVersion`, 
 
 - **Save.** Admission declares both the latest pointer (`SubAttrNumscriptVersion`) and the target content key (`SubAttrNumscriptContent`) for the `(name, version)` being written, so the FSM can enforce immutability (duplicate → `NUMSCRIPT_VERSION_ALREADY_EXISTS`) and advance the pointer to the greatest semver.
 - **Reference.** For a `"latest"` reference, admission declares the latest pointer plus the content key for the discovered greatest semver (see [Resolution Flow](#resolution-flow--admission-plans-the-fsm-resolves)). For an exact reference, it declares just that content key. Absent keys are declared with a `Declare` plan so a never-recorded script surfaces as `ErrNotFound` (→ `NUMSCRIPT_NOT_FOUND`) rather than a coverage fault.
-- **Unresolved reference.** Admission does not refuse a reference it cannot resolve. It declares the same keys, omitting the content key when a `"latest"` selector found no version, plans no script dependencies and records the missing key, the content or the `"latest"` pointer, as an absence expectation of that order in the execution plan. If a save commits before apply, the FSM rejects the order as stale instead of executing the unplanned script. The FSM returns `NUMSCRIPT_NOT_FOUND` after idempotency lookup: a fresh refusal is audited, and a keyed retry replays its retained outcome after a ledger deletion purges the library. See [the replay contract](../admission/idempotency.md#replay-after-a-referenced-script-is-removed).
+- **Unresolved reference.** Admission forwards the order with coverage for the selector reads, omitting the content key when `latest` found no version. Its preparation journal records the selector reads through the final absence. A save that changes the observed key before apply makes the journal stale. After idempotency lookup, the FSM verifies the journal against the covered cache reads before auditing a fresh `NUMSCRIPT_NOT_FOUND`. A keyed retry replays its retained outcome after the library changes. See [the replay contract](../admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 
 ### Intra-Batch Propagation
 

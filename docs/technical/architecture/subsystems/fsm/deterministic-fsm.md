@@ -326,39 +326,18 @@ the preload plan. This is not a per-account lock protocol. See
 
 To decide Preload correctly, Admission needs **ahead-of-time** information about which accounts require base values and metadata.
 
-The dependency discovery uses the upstream **`ResolveDependencies`** API via `DiscoverNumscriptDependencies` (in `internal/domain/processing/numscript/discover.go`). It replaces the previous emulation-based approach (the old `emulate.go` / `discoveryStore` that returned infinite balances and rejected `meta()`): var origins and posting selectors are resolved against a real `ValueSource` reading the admission-time Pebble snapshot, so `meta()` is honoured, every `oneof` branch is explored, and multiple `send` blocks are supported.
+Admission runs one Numscript VM simulation against the batch overlay.
+The VM reads balances and metadata through a recording value source.
+The VM reads and the volume reads needed to apply postings determine which
+values must be available in memory. The simulation also supplies the balance
+deltas and metadata writes needed to prepare later orders.
 
-#### 7.2.1 Discovery Approach
-
-`DiscoverNumscriptDependencies` wraps the resolved values in a `CheckpointStore` over a `numscript.Store`-backed `ValueSource`:
-
-- `Balance(account, asset, color)` returns the `(input − output)` balance from the snapshot (a fresh account resolves to zero). Under `force`, the store short-circuits to `MaxForceBalance` (`2^256`) so bounded sources still resolve without reading real balances.
-- `Metadata(account, key)` returns the verbatim stored value and a presence flag; `meta()` reads are recorded, not rejected.
-- Colors select distinct volume buckets and are preserved through dependency
-  discovery and execution. Scope-qualified balance or metadata reads are
-  rejected because Ledger does not model Numscript scopes.
-- Every distinct value read joins a sorted new-key batch chained to the preceding eight-byte XXH3 checkpoint; the FSM compares checkpoints during re-resolution and rejects with `domain.ErrStaleInputsResolution` if a bound input changed before a dependent read.
-
-```go
-func DiscoverNumscriptDependencies(
-    cache *NumscriptCache,
-    script string,
-    vars map[string]string,
-    ledgerName string,
-    source ValueSource,
-    force bool,
-) (*DiscoveryResult, error)
-```
-
-The `DiscoveryResult` contains:
-- `ReadVolumes`: `(account, asset, color)` balances resolution consulted (bounded sources, capped/allotment amounts, `balance()`/`overdraft()` in vars or selectors);
-- `WriteVolumes`: `(account, asset, color)` tuples the script credits or debits (sources — including unbounded ones — and destinations); a key can be in both;
-- `ReadMetadata`: `(account, key)` entries `meta()` consulted;
-- `WriteMetadata`: `(account, key)` entries `set_account_meta` writes;
-- `Checkpoints`: chained distinct-input digests, empty for a fully static script that read no balance or metadata;
-- `NetBalanceDeltas` / `MetadataWrites`: the script's would-be effects, used to layer an earlier order's writes into a later same-batch order's resolution (EN-1406 P1-1, intra-batch effect accumulation — see the Numscript contributing doc).
-
-Admission preloads the union of `ReadVolumes` and `WriteVolumes` (and `ReadMetadata`/`WriteMetadata`) so the FSM apply path reads and mutates every touched key from cache.
+Ledger denies the scope construct during compilation. Scope-qualified reads
+and effects also fail at runtime. Balances are keyed by color. With `force`, the VM returns the
+synthetic maximum balance and continues to read real metadata. For
+`EXECUTION_READY`, apply uses current covered inputs. The
+[ordered preparation reads contract](preload.md#ordered-preparation-reads)
+defines the checks for posting volumes and account-metadata assignments.
 
 ### 7.3 Deterministic Preload decision rule
 

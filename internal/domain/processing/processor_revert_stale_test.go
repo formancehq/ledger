@@ -80,7 +80,7 @@ func TestProcessRevertTransaction_StaleObservationIsRetryable(t *testing.T) {
 			Boundaries: boundaries,
 			LedgerInfo: (&commonpb.LedgerInfo{}).AsReader(),
 			// Admission looked and saw nothing.
-			RevertTargetDigest: domain.RevertTargetDigest(nil, false),
+			PreparationReads: domain.VerifyPreparationReads(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
 			// The target predates this batch, so a re-admission can see it.
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID + 1},
 		},
@@ -108,10 +108,10 @@ func TestProcessRevertTransaction_TargetCreatedInBatchIsPermanent(t *testing.T) 
 		staleTestLedger,
 		&raftcmdpb.RevertTransactionOrder{TransactionId: txID},
 		&Context{
-			Scope:              scope,
-			Boundaries:         boundaries,
-			LedgerInfo:         (&commonpb.LedgerInfo{}).AsReader(),
-			RevertTargetDigest: domain.RevertTargetDigest(nil, false),
+			Scope:            scope,
+			Boundaries:       boundaries,
+			LedgerInfo:       (&commonpb.LedgerInfo{}).AsReader(),
+			PreparationReads: domain.VerifyPreparationReads(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
 			// The ledger's horizon before this batch was the target's own id,
 			// so the target is allocated by an earlier order in this batch.
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID},
@@ -150,7 +150,7 @@ func TestProcessRevertTransaction_MatchingObservationProceeds(t *testing.T) {
 			Scope:                scope,
 			Boundaries:           boundaries,
 			LedgerInfo:           (&commonpb.LedgerInfo{}).AsReader(),
-			RevertTargetDigest:   domain.RevertTargetDigest(postings, true),
+			PreparationReads:     domain.VerifyPreparationReads(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, postings, true)),
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID + 1},
 		},
 	)
@@ -195,7 +195,7 @@ func TestProcessRevertTransaction_InvalidMetadataBeatsObservationCheck(t *testin
 			Boundaries: boundaries,
 			LedgerInfo: (&commonpb.LedgerInfo{}).AsReader(),
 			// Admission looked and saw nothing: the observation is stale too.
-			RevertTargetDigest:   domain.RevertTargetDigest(nil, false),
+			PreparationReads:     domain.VerifyPreparationReads(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID + 1},
 		},
 	)
@@ -207,14 +207,14 @@ func TestProcessRevertTransaction_InvalidMetadataBeatsObservationCheck(t *testin
 		"the metadata rejection is the one the caller can act on")
 }
 
-// TestProcessRevertTransaction_NoDigestIsRejected pins that an order carrying no
+// TestProcessRevertTransaction_NoJournalIsRejected pins that an order carrying no
 // bound observation is refused rather than tolerated.
 //
-// Admission binds the digest on every revert order it emits, so an empty one is
+// Admission binds its observation on every revert order it emits, so a missing journal is
 // a malformed proposal. Treating it as "nothing to check" would be a fallback
 // for a format predating v3.0.0-rc.1 and would silently restore the very path
 // this check closes. Released formats must instead have an explicit migration.
-func TestProcessRevertTransaction_NoDigestIsRejected(t *testing.T) {
+func TestProcessRevertTransaction_NoJournalIsRejected(t *testing.T) {
 	t.Parallel()
 
 	const txID uint64 = 300
@@ -237,8 +237,8 @@ func TestProcessRevertTransaction_NoDigestIsRejected(t *testing.T) {
 	var invalid *domain.ErrInvalidExecutionPlan
 	require.ErrorAs(t, err, &invalid,
 		"a revert order with no bound observation is malformed, not exempt from the check")
-	require.Contains(t, invalid.Reason_, "no target observation digest",
-		"the missing-digest branch, not the sibling missing-horizon one")
+	require.Contains(t, invalid.Reason_, "no target preparation journal",
+		"the missing-journal branch, not the sibling missing-horizon one")
 }
 
 // TestProcessRevertTransaction_NoBatchHorizonIsRejected pins that a mismatch
@@ -259,10 +259,10 @@ func TestProcessRevertTransaction_NoBatchHorizonIsRejected(t *testing.T) {
 		staleTestLedger,
 		&raftcmdpb.RevertTransactionOrder{TransactionId: txID},
 		&Context{
-			Scope:              scope,
-			Boundaries:         boundaries,
-			LedgerInfo:         (&commonpb.LedgerInfo{}).AsReader(),
-			RevertTargetDigest: domain.RevertTargetDigest(nil, false),
+			Scope:            scope,
+			Boundaries:       boundaries,
+			LedgerInfo:       (&commonpb.LedgerInfo{}).AsReader(),
+			PreparationReads: domain.VerifyPreparationReads(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
 			// Another ledger's horizon only: this one has none.
 			batchInitialNextTxID: map[string]uint64{"other-ledger": txID + 1},
 		},
@@ -296,7 +296,7 @@ func TestProcessRevertTransaction_InconsistentStateNotSoftened(t *testing.T) {
 			Scope:                scope,
 			Boundaries:           boundaries,
 			LedgerInfo:           (&commonpb.LedgerInfo{}).AsReader(),
-			RevertTargetDigest:   domain.RevertTargetDigest(revertTestPostings(), true),
+			PreparationReads:     domain.VerifyPreparationReads(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, revertTestPostings(), true)),
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID + 1},
 		},
 	)
@@ -331,7 +331,7 @@ func TestProcessRevertTransaction_AlreadyRevertedBeatsObservationCheck(t *testin
 			Scope:                scope,
 			Boundaries:           &raftcmdpb.LedgerBoundaries{NextTransactionId: txID + 1},
 			LedgerInfo:           (&commonpb.LedgerInfo{}).AsReader(),
-			RevertTargetDigest:   domain.RevertTargetDigest(nil, false),
+			PreparationReads:     domain.VerifyPreparationReads(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID},
 		},
 	)
@@ -357,7 +357,7 @@ func TestProcessRevertTransaction_NotFoundBeatsObservationCheck(t *testing.T) {
 			Scope:                NewMockScope(ctrl),
 			Boundaries:           &raftcmdpb.LedgerBoundaries{NextTransactionId: 5},
 			LedgerInfo:           (&commonpb.LedgerInfo{}).AsReader(),
-			RevertTargetDigest:   domain.RevertTargetDigest(nil, false),
+			PreparationReads:     domain.VerifyPreparationReads(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: 999}, nil, false)),
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: 5},
 		},
 	)

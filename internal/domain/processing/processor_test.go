@@ -45,13 +45,13 @@ func TestHashOrders_ExcludesCoverageBits(t *testing.T) {
 		"CoverageBits must not change the idempotency hash")
 }
 
-func TestHashOrders_ExcludesInputCheckpoints(t *testing.T) {
+func TestHashOrders_ExcludesPreparationReadJournal(t *testing.T) {
 	t.Parallel()
 	order := &raftcmdpb.Order{
 		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "L"}},
 	}
 	baseline := HashOrders([]*raftcmdpb.Order{order})
-	order.Technical = &raftcmdpb.OrderTechnical{InputCheckpoints: [][]byte{{1, 2, 3}}}
+	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{{1, 2, 3}}}}
 	require.Equal(t, baseline, HashOrders([]*raftcmdpb.Order{order}))
 }
 
@@ -82,7 +82,7 @@ func TestHashOrders_ExcludesPreloadUnavailable(t *testing.T) {
 
 	marked := &raftcmdpb.Order{
 		Type:      base.GetType(),
-		Technical: &raftcmdpb.OrderTechnical{PreloadUnavailable: true},
+		Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}},
 	}
 	require.Equal(t, baseHash, HashOrders([]*raftcmdpb.Order{marked}),
 		"preload_unavailable must not change the idempotency hash")
@@ -104,9 +104,8 @@ func TestMarshalOrderBusinessIntent_ExcludesTechnical(t *testing.T) {
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger-a"},
 		},
 		Technical: &raftcmdpb.OrderTechnical{
-			CoverageBits:       []byte{0b1010_1010},
-			InputCheckpoints:   [][]byte{[]byte("checkpnt")},
-			PreloadUnavailable: true,
+			CoverageBits:           []byte{0b1010_1010},
+			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE},
 		},
 	}
 
@@ -120,7 +119,7 @@ func TestMarshalOrderBusinessIntent_ExcludesTechnical(t *testing.T) {
 	// The nil-and-restore must leave the live order intact.
 	require.NotNil(t, withTechnical.GetTechnical(), "Technical must be restored")
 	require.Equal(t, []byte{0b1010_1010}, withTechnical.GetTechnical().GetCoverageBits())
-	require.True(t, withTechnical.GetTechnical().GetPreloadUnavailable())
+	require.Equal(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, withTechnical.GetTechnical().GetPreparationReadJournal().GetOutcome())
 }
 
 // TestHashOrders_MatchesHashProposal pins the equivalence the integrity checker
@@ -608,6 +607,48 @@ type countingSink struct{ count int }
 
 func (s *countingSink) Absorb(_ *raftcmdpb.Order, _ *commonpb.Log) { s.count++ }
 
+func TestProcessOrder_RejectsInvalidPreparationJournalOutcome(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		journal *raftcmdpb.PreparationReadJournal
+		reason  string
+	}{
+		{
+			name:    "unknown outcome",
+			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_Outcome(99)},
+			reason:  "unknown preparation journal outcome",
+		},
+		{
+			name:    "gap with reads",
+			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, Reads: [][]byte{{1}}},
+			reason:  "preload-unavailable journal carries preparation reads",
+		},
+		{
+			name:    "gap with expected outputs",
+			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, ExpectedOutputs: [][]byte{{1}}},
+			reason:  "preload-unavailable journal carries expected outputs",
+		},
+		{
+			name:    "re-plan without script",
+			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_REPLAN},
+			reason:  "only scripted orders can request re-planning",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			processor, err := NewRequestProcessor(nil, 16)
+			require.NoError(t, err)
+			order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: tc.journal}}
+			scope := NewMockScope(gomock.NewController(t))
+			_, failure := processor.ProcessOrder(order, scope)
+			var invalid *domain.ErrInvalidExecutionPlan
+			require.ErrorAs(t, failure, &invalid)
+			require.Equal(t, tc.reason, invalid.Reason_)
+		})
+	}
+}
+
 // TestProcessOrders_PreloadUnavailableFailsInSequence pins that a forwarded
 // (preload_unavailable) order fails the batch at its own position: the orders
 // before it execute, so their definitive rejection would win, and the forwarded
@@ -634,7 +675,7 @@ func TestProcessOrders_PreloadUnavailableFailsInSequence(t *testing.T) {
 		}
 	}
 	forwarded := createLedger("never-prepared")
-	forwarded.Technical = &raftcmdpb.OrderTechnical{PreloadUnavailable: true}
+	forwarded.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
 
 	// Only the first order touches the scope; the strict mock rejects any
 	// read of "never-prepared".
@@ -662,7 +703,7 @@ func TestProcessOrders_PreloadUnavailableChecksReferenceFirst(t *testing.T) {
 	refKey := domain.TransactionReferenceKey{LedgerName: "test-ledger", Reference: "ref-x"}
 	forwarded := func(reasons ...commonpb.ErrorReason) *raftcmdpb.Order {
 		return &raftcmdpb.Order{
-			Technical: &raftcmdpb.OrderTechnical{PreloadUnavailable: true},
+			Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}},
 			Type: &raftcmdpb.Order_LedgerScoped{
 				LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 					Ledger: "test-ledger",
@@ -761,7 +802,7 @@ func TestProcessOrders_PreloadUnavailableIsNeverSkipped(t *testing.T) {
 	require.NoError(t, err)
 
 	order := &raftcmdpb.Order{
-		Technical: &raftcmdpb.OrderTechnical{PreloadUnavailable: true},
+		Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}},
 		Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger: "L",

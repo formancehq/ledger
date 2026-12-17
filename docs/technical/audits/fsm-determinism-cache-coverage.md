@@ -94,6 +94,45 @@ not by itself a confirmed defect: demonstrate a reachable operation and the
 incorrect rejection, mutation, or cross-node result. Conversely, one passing
 test cannot prove registry exhaustiveness.
 
+For `PreparationReadJournal`, compare the exact logical sequence across
+replicas with different local histories, including repeated balance reads and
+`latest` resolution. Selector observations and deferred planning are strict.
+For a prepared VM, check that changed inputs can change postings and continue
+on covered paths, an unexpected uncovered access retries before lookup, and a
+matching journal call still hits the coverage gate when its key is missing.
+For the branch-change and re-admission case, use
+`TestPreparationReadJournalRetriesUncoveredOneofFallback` in
+`internal/application/admission/preparation_reads_test.go`. It applies a debit
+after admission and before the scripted proposal applies. With fallback
+coverage the original proposal commits. Without fallback coverage it returns
+`STALE_INPUTS_RESOLUTION` before audit or key retention. Re-admission with the
+same key commits the fallback posting once and a later retry replays it.
+The Antithesis transaction oracle does not verify this coverage boundary.
+
+Verify that posting volumes use one coverage entry per distinct key. With
+matching VM observations, an undeclared volume read reaches the coverage
+gate. After a changed VM input, an uncovered volume causes a retry before
+lookup. Repeat at least 8,192 postings over the same volume keys after one
+metadata read and check that the journal holds just that read.
+
+With an empty VM trace and valid incarnation coverage, an account-metadata
+assignment can stage its new value without metadata-key coverage. A later
+`meta()` must have coverage in its own order, including for a value staged
+earlier in the batch. With journaled VM reads, check that a missing declared
+metadata destination yields `COVERAGE_MISS` with matching inputs. If an input
+changes and redirects a script-generated assignment outside its prepared
+coverage, check that it requests re-admission.
+Inject a transient read failure during VM simulation. The incomplete trace
+must use the preparation-gap path. Check that the retained outcome and an
+eligible reference skip take precedence.
+Check that retries and reference
+skips complete before any journal read. Check malformed journal entries and
+that an early business verdict does not require the journal to be consumed.
+An unresolved selector also carries a
+journal. Verify that apply consumes it through the final absence before
+auditing a refusal. In one batch, a skipped unresolved selector before a save
+and a later reference after the save must each see the correct library state.
+
 Idempotency coverage uses its documented dedicated channel rather than an
 attribute slot. Non-cache committed state can have another scoped contract; do
 not force it into this matrix, but verify that its access remains deterministic.
@@ -122,15 +161,18 @@ observation into the proposal, the handler re-derives it from a key it is
 reads — not that the gate catches it afterwards. Reaching the gate for this cause
 is itself the finding, because the gate's documented meaning is an admission bug.
 
-The ordering half of that chain holds for a revert's always-declared target
-and for Numscript's chained eight-byte XXH3-128 checkpoints of distinct
-typed inputs. ADR 0005 records the accepted collision tradeoff. Admission
-stores a new checkpoint only when a query batch discovers a key; apply compares
-new checkpoints and checks repeated values before re-resolution can follow
-changed metadata to an undeclared key. A shifted value must be retryable; a
-matching checkpoint prefix followed by an undeclared read must remain fatal.
-Exercise repeated and batched reads and a successful second admission; see
-[preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
+Check that a revert's always-declared journaled target retries on a changed
+value. For Numscript, exercise a changed VM input that redirects a posting
+to a new destination, including when the VM never loads that balance.
+A matching journal entry must reach the coverage gate in both successful and
+deferred preparation. Change an unrelated VM input and omit coverage for an
+earlier predicted posting volume or metadata destination. Its output fingerprint
+still identifies an admission omission, so apply reports `COVERAGE_MISS`.
+Exercise repeated calls at constant coverage, exhaustion of the per-order and
+per-batch recording budgets, and rejection of an oversized proposal before
+Raft. Exercise a successful second admission, and deferred planning after
+idempotency and reference checks. The RC.7 wire fixture must
+pin the compact OrderTechnical tags independently of the serializers.
 
 The comparison also sits behind, not in front of, the handler's existing checks
 on the same dependency. A revert whose target is unknown, already reverted, or
@@ -303,7 +345,7 @@ prove that its branch is contractually impossible or that it leaves a divergent
 or falsely successful result. Assertions must uniquely identify the intended
 failure branch.
 
-A forwarded order (`OrderTechnical.preload_unavailable`) is one such failure
+A forwarded order (the journal outcome `PRELOAD_UNAVAILABLE`) is one such failure
 prefix. Order processing fails it at its own position, before scope
 construction, overlay allocation and the skip matcher, so the earlier orders'
 staged writes form the discarded prefix and no skip whitelist can convert the

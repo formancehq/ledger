@@ -42,51 +42,25 @@ func newNumscriptProducer() *numscriptPostingProducer {
 	}
 }
 
-func newStaleScriptProducer(t *testing.T) *numscriptPostingProducer {
+func newJournaledNumscriptProducer(t *testing.T) *numscriptPostingProducer {
 	t.Helper()
-
 	producer := newNumscriptProducer()
-	discovered, err := numscript.DiscoverNumscriptDependencies(producer.cache, staleScript, nil, "test", redirectedSource{}, false)
+	var journal domain.PreparationReadJournal
+	_, err := numscript.PrepareNumscriptDependencies(producer.cache, staleScript, nil, "test", redirectedSource{}, false, &journal)
 	require.NoError(t, err)
-	require.NotEmpty(t, discovered.Checkpoints)
-	producer.inputCheckpoints = discovered.Checkpoints
+	require.NotEmpty(t, journal.Reads())
+	producer.preparationReads = domain.VerifyPreparationReads(journal.Reads())
+	producer.verifyExecution = true
 
 	return producer
 }
 
-// TestProduce_ChangedBalanceCheckpointIsStale verifies that a balance change
-// returns the retryable ErrStaleInputsResolution at the query checkpoint.
-func TestProduce_ChangedBalanceCheckpointIsStale(t *testing.T) {
-	t.Parallel()
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockStore := NewMockScope(ctrl)
-	volumes := setupVolumesStub(mockStore)
-
-	// Admission resolved with balance 1000. Apply observes balance 2000.
-	walletVol := &raftcmdpb.VolumePair{
-		Input:  commonpb.NewUint256FromUint64(2000),
-		Output: commonpb.NewUint256FromUint64(0),
-	}
-	volumes.expectGet(domain.NewVolumeKey("test", "wallet", "USD/2", ""), walletVol.AsReader(), nil)
-
-	producer := newStaleScriptProducer(t)
-
-	_, err := producer.produceExecution(mockStore, "test", false, &commonpb.Script{Plain: staleScript})
-
-	require.NotNil(t, err)
-	require.ErrorIs(t, err, domain.ErrStaleInputsResolution,
-		"a completed resolution with a changed recorded value must reject as stale")
-}
-
-// TestProduce_CoverageMissDuringResolutionIsLoudNotStale is regression #2: when
+// TestProduce_CoverageMissDuringExecutionIsLoudNotStale is regression #2: when
 // apply-time re-resolution derives a key admission never declared, the gated
 // Scope returns a coverage-contract error. It MUST surface loudly (the coverage
 // reason), NOT be masked as retryable stale — masking it would spin the client
 // in an infinite re-admit loop against the same missing declaration.
-func TestProduce_CoverageMissDuringResolutionIsLoudNotStale(t *testing.T) {
+func TestProduce_CoverageMissDuringExecutionIsLoudNotStale(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
@@ -100,7 +74,7 @@ func TestProduce_CoverageMissDuringResolutionIsLoudNotStale(t *testing.T) {
 		return nil, coverageMissDescribable{}
 	})
 
-	producer := newStaleScriptProducer(t)
+	producer := newJournaledNumscriptProducer(t)
 
 	_, err := producer.produceExecution(mockStore, "test", false, &commonpb.Script{Plain: staleScript})
 
@@ -114,9 +88,9 @@ func TestProduce_CoverageMissDuringResolutionIsLoudNotStale(t *testing.T) {
 		"the coverage-contract violation must surface loudly with its own reason")
 }
 
-// TestProduce_InvalidExecutionPlanDuringResolutionIsLoudNotStale mirrors
+// TestProduce_InvalidExecutionPlanDuringExecutionIsLoudNotStale mirrors
 // regression #2 for the other coverage-contract error, *domain.ErrInvalidExecutionPlan.
-func TestProduce_InvalidExecutionPlanDuringResolutionIsLoudNotStale(t *testing.T) {
+func TestProduce_InvalidExecutionPlanDuringExecutionIsLoudNotStale(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
@@ -130,7 +104,7 @@ func TestProduce_InvalidExecutionPlanDuringResolutionIsLoudNotStale(t *testing.T
 		return nil, sentinel
 	})
 
-	producer := newStaleScriptProducer(t)
+	producer := newJournaledNumscriptProducer(t)
 
 	_, err := producer.produceExecution(mockStore, "test", false, &commonpb.Script{Plain: staleScript})
 

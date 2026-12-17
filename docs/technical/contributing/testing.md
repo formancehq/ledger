@@ -595,6 +595,11 @@ the harness around it:
 | `prepared_queries.go` (driver) | Prepared-query registry lifecycle generation, and the parameterize/substitute pair: a concrete filter's leaves become parameter references at creation, and binding them back at execution reproduces it — so the query evaluators above are reused unchanged. |
 | `prepared_queries_read.go` (driver) | `ListPreparedQueries` and `ExecutePreparedQuery` (LIST and AGGREGATE_VOLUMES) validation. Each candidate base supplies its OWN stored definition, so a concurrent update or delete is a legal alternative rather than a finding. |
 
+The transaction oracle does not carry the keys covered by a successful
+Numscript preparation into apply. Use the
+[admission/FSM coverage test](../audits/fsm-determinism-cache-coverage.md#declaration-to-enforcement-proof)
+to verify whether a change of VM branch can continue or requires re-admission.
+
 The key primitive is **`candidateBases`**: a committed bulk drains in
 log-sequence order, so the committed model state is its exact predecessor and
 its outcome is checked deterministically. A *failure* or a *read* has no fixed

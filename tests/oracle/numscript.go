@@ -15,6 +15,7 @@ import (
 	numscript "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgernumscript "github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/pkg/semver"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -144,7 +145,8 @@ type parsedScript struct {
 
 	compileOnce sync.Once
 	encoder     numscript.VarsEncoder
-	compileErr  bool
+	program     numscript.CompiledProgram
+	compileErr  error
 }
 
 const parsedScriptCacheCap = 4096
@@ -173,54 +175,58 @@ func parseScript(text string) *parsedScript {
 	return p
 }
 
-// compiles reports whether admission's compile (the VM compiler, then the vars
-// encoding against the program's layout) accepts the script with vars.
-func (p *parsedScript) compiles(vars map[string]string) bool {
+func (p *parsedScript) compileSource() error {
 	p.compileOnce.Do(func() {
-		encoder, _, err := p.result.Compile()
-		p.encoder, p.compileErr = encoder, err != nil
+		p.encoder, p.program, p.compileErr = ledgernumscript.CompileForLedger(p.result)
 	})
 
-	if p.compileErr {
-		return false
+	return p.compileErr
+}
+
+// compile caches the program and binds the order's variables independently.
+func (p *parsedScript) compile(vars map[string]string) (numscript.Vars, numscript.CompiledProgram, error) {
+	if err := p.compileSource(); err != nil {
+		return numscript.Vars{}, p.program, err
 	}
 
-	_, err := p.encoder.Encode(vars)
+	encoded, err := p.encoder.Encode(vars)
 
-	return err == nil
+	return encoded, p.program, err
+}
+
+func compileFailureReason(err error) string {
+	if _, missing := errors.AsType[numscript.CompilerMissingVariable](err); missing {
+		return domain.ErrReasonNumscriptExecutionError
+	}
+	if denied, ok := errors.AsType[numscript.CompilerDeniedFeature](err); ok {
+		switch denied.FlagName {
+		case "experimental-asset-scaling":
+			return domain.ErrNumscriptScalingUnsupported.Reason()
+		case "experimental-scoped-function":
+			return domain.ErrScopedBalanceUnsupported.Reason()
+		}
+	}
+
+	return domain.ErrReasonNumscriptCompileError
 }
 
 // scriptStore serves the ledger's balances and account metadata to the
-// interpreter the way the server's numscript.Store serves its ValueSource:
-// balance = input - output per (account, asset, color), every balance
-// 2^256 under force, scope-qualified reads refused. readAttempted mirrors
-// CheckpointStore.MutableReadAttempted, and inputs the values CheckpointStore
-// binds: every balance returned and every metadata key asked for.
+// interpreter through the same logical reads as the server. Inputs records
+// the ordered observations, including repeated calls.
 type scriptStore struct {
 	s             *LedgerState
 	deltas        admissionDeltas
 	force         bool
 	readAttempted bool
-	inputs        map[string]string
+	inputs        strings.Builder
 }
 
 func (st *scriptStore) record(key, value string) {
-	if st.inputs == nil {
-		st.inputs = map[string]string{}
-	}
-
-	st.inputs[key] = value
+	fmt.Fprintf(&st.inputs, "%q=%q;", key, value)
 }
 
-// digest identifies the values read so far, as the server's input checkpoints
-// do.
 func (st *scriptStore) digest() string {
-	var b strings.Builder
-	for _, key := range slices.Sorted(maps.Keys(st.inputs)) {
-		fmt.Fprintf(&b, "%q=%q;", key, st.inputs[key])
-	}
-
-	return b.String()
+	return st.inputs.String()
 }
 
 // admissionDeltas is the net balance change the batch's earlier orders leave on
@@ -269,7 +275,9 @@ func (st *scriptStore) GetBalances(_ context.Context, q numscript.BalanceQuery) 
 			}
 		}
 
-		st.record("balance\x00"+item.Account+"\x00"+item.Asset+"\x00"+item.Color, balance.String())
+		if !st.force {
+			st.record("balance\x00"+item.Account+"\x00"+item.Asset+"\x00"+item.Color, balance.String())
+		}
 
 		out = append(out, numscript.BalanceRow{
 			Account: item.Account,
@@ -311,6 +319,25 @@ func (st *scriptStore) GetAccountsMetadata(_ context.Context, q numscript.Metada
 	}
 
 	return out, nil
+}
+
+// GetBalance and GetMetadata expose the same model data to the preparation VM.
+func (st *scriptStore) GetBalance(ctx context.Context, account, scope, asset, color string) (*big.Int, error) {
+	rows, err := st.GetBalances(ctx, numscript.BalanceQuery{{Account: account, Scope: scope, Asset: asset, Color: color}})
+	if err != nil {
+		return nil, err
+	}
+
+	return rows[0].Amount, nil
+}
+
+func (st *scriptStore) GetMetadata(ctx context.Context, account, scope, key string) (string, bool, error) {
+	rows, err := st.GetAccountsMetadata(ctx, numscript.MetadataQuery{{Account: account, Scope: scope, Keys: []string{key}}})
+	if err != nil || len(rows) == 0 {
+		return "", false, err
+	}
+
+	return rows[0].Value, true, nil
 }
 
 // saveOverlay is admission's in-batch view of the saves ahead of an order
@@ -410,20 +437,18 @@ func IsScripted(ct *servicepb.CreateTransactionPayload) bool {
 	return ct.GetScriptReference() != nil || ct.GetScript().GetPlain() != ""
 }
 
-// scriptPlan is what planning one script reaches (DiscoverNumscriptDependencies
+// scriptPlan is what preparing one script reaches (PrepareNumscriptDependencies
 // then classifyResolutionFailure): the failure, "" when the script plans,
-// whether no state read caused it, whether the script reached it through a
-// balance or metadata value (DiscoveryResult.MutableReadAttempted), the values planning read
-// on the way, and the library version a reference resolved to. Admission
-// refuses the batch with a failure no state read caused, unless the FSM has to
-// decide it. The workload always sends an idempotency key, so the keyed
-// branches of the classification are the only ones modelled.
+// whether no state read caused it, the values planning read on the way, and the
+// library version a reference resolved to. Admission refuses the batch with a
+// failure no state read caused, unless the FSM has to decide it. The workload
+// always sends an idempotency key, so the keyed branches of the classification
+// are the only ones modelled.
 type scriptPlan struct {
-	reason    string
-	refused   bool
-	afterRead bool
-	inputs    string
-	version   string
+	reason  string
+	refused bool
+	inputs  string
+	version string
 }
 
 // planScript plans a scripted create in state s. With ov and deltas set it is
@@ -437,54 +462,32 @@ func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *sav
 		return scriptPlan{reason: domain.ErrReasonNumscriptParseError, refused: true, version: version}
 	}
 
+	encoded, program, compileErr := parsed.compile(vars)
+	if compileErr != nil {
+		return scriptPlan{reason: compileFailureReason(compileErr), refused: true, version: version}
+	}
+
 	store := &scriptStore{s: s, deltas: deltas, force: ct.GetForce()}
-
-	if _, err := parsed.result.ResolveDependencies(context.Background(), vars, store); err != nil {
-		plan := scriptPlan{afterRead: store.readAttempted, inputs: store.digest(), version: version}
-
-		var described domain.SerializableError
-		switch {
-		case errors.Is(err, numscript.ErrScalingNotSupported):
-			plan.reason, plan.refused = domain.ErrNumscriptScalingUnsupported.Reason(), true
-		case errors.As(err, &described) && domain.IsFreezableFailure(described.Kind()):
-			plan.reason, plan.refused = described.Reason(), true
-		case isScriptError(err):
-			// A script-caused failure is a precondition, but one raised after a
-			// mutable read is forwarded under a key like any state-dependent one.
-			plan.reason, plan.refused = domain.ErrReasonNumscriptExecutionError, !store.readAttempted
-		default:
-			plan.reason, plan.refused = domain.ErrReasonNumscriptRuntime, !store.readAttempted
-		}
-
-		return plan
+	_, execErr := numscript.ExecVm(context.Background(), numscript.NewVm(program), &encoded, store)
+	plan := scriptPlan{inputs: store.digest(), version: version}
+	if _, missing := errors.AsType[numscript.VmMetadataNotFoundError](execErr); missing {
+		plan.reason, plan.refused = domain.ErrReasonNumscriptExecutionError, !store.readAttempted
+	}
+	if _, invalid := errors.AsType[numscript.VmBadMetaValueError](execErr); invalid {
+		plan.reason, plan.refused = domain.ErrReasonNumscriptExecutionError, !store.readAttempted
 	}
 
-	if !parsed.compiles(vars) {
-		return scriptPlan{
-			reason:    domain.ErrReasonNumscriptCompileError,
-			refused:   true,
-			afterRead: store.readAttempted,
-			inputs:    store.digest(),
-			version:   version,
-		}
-	}
-
-	return scriptPlan{inputs: store.digest(), version: version}
+	return plan
 }
 
 // replan is the FSM's verdict on an order admission forwarded with a planning
 // failure, once its reference check passed (replanFailedScript): the same
-// failure over the same inputs, or a retryable stale rejection. The order
-// covers only the version admission resolved, so a "latest" that advanced
-// since is a stale proposal before any re-planning.
+// failure over the same observations, or a retryable stale rejection. A
+// changed library selector is stale before any re-planning.
 func (s *LedgerState) replan(ct *servicepb.CreateTransactionPayload, admitted scriptPlan) string {
 	_, _, version, missing, _ := s.scriptOf(ct, nil)
-	if missing != "" {
-		return missing
-	}
-
-	if version != admitted.version {
-		return domain.ErrStaleProposal.Reason()
+	if missing != "" || version != admitted.version {
+		return domain.ErrStaleInputsResolution.Reason()
 	}
 
 	plan := s.planScript(ct, nil, nil)
@@ -718,10 +721,8 @@ func createContentReason(ct *servicepb.CreateTransactionPayload) string {
 // predicts, and its planning failure is never refused: it is handed to the
 // FSM, which skips the order or re-plans it. So is the planning failure of a
 // library reference, whose content is stored state: the key may hold an
-// outcome frozen while the version was missing. So is a failure the script
-// reached through a balance or metadata value: the key may hold an outcome
-// frozen while that value led elsewhere. An order admission predicts the FSM
-// will skip contributes nothing.
+// outcome frozen while the version was missing. An order admission predicts
+// the FSM will skip contributes nothing.
 //
 // The effects are admission's, not the FSM's: a create's postings, the account
 // metadata it carries and its reference fold in whether or not the FSM would
@@ -760,11 +761,48 @@ func (g GlobalState) Admit(bulk Bulk) Admission {
 	return g.admitScripts(bulk)
 }
 
+func staticScriptFailure(bulk Bulk) string {
+	for _, req := range bulk.Requests {
+		if save := req.GetSaveNumscript(); save != nil {
+			if save.GetContent() != "" {
+				parsed := parseScript(save.GetContent())
+				if !parsed.parseErr {
+					if err := parsed.compileSource(); err != nil {
+						return compileFailureReason(err)
+					}
+				}
+			}
+
+			continue
+		}
+
+		ct := req.GetApply().GetAction().GetCreateTransaction()
+		script := ct.GetScript()
+		if script.GetPlain() == "" || ct.GetScriptReference() != nil ||
+			len(ct.GetPostings()) != 0 || (bulk.IdempotencyKey != "" && skipsOnReference(req)) {
+			continue
+		}
+		parsed := parseScript(script.GetPlain())
+		if parsed.parseErr {
+			return domain.ErrReasonNumscriptParseError
+		}
+		if _, _, err := parsed.compile(script.GetVars()); err != nil {
+			return compileFailureReason(err)
+		}
+	}
+
+	return ""
+}
+
 func (g GlobalState) admitScripts(bulk Bulk) (admission Admission) {
 	if !slices.ContainsFunc(bulk.Requests, func(req *servicepb.Request) bool {
-		return IsScripted(req.GetApply().GetAction().GetCreateTransaction())
+		return req.GetSaveNumscript() != nil || IsScripted(req.GetApply().GetAction().GetCreateTransaction())
 	}) {
 		return Admission{}
+	}
+
+	if reason := staticScriptFailure(bulk); reason != "" {
+		return Admission{reason: reason}
 	}
 
 	scratch := g.clone()
@@ -824,7 +862,7 @@ func (g GlobalState) admitScripts(bulk Bulk) (admission Admission) {
 
 				switch {
 				case plan.reason == "":
-				case skipPredicted || (plan.refused && (skipsOnReference || ct.GetScriptReference() != nil || plan.afterRead)):
+				case skipPredicted || (plan.refused && (skipsOnReference || ct.GetScriptReference() != nil)):
 					if admission.replanned == nil {
 						admission.replanned = map[int]scriptPlan{}
 					}

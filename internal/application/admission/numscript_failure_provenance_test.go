@@ -110,21 +110,13 @@ func TestForwardOrFail_ProvenanceClassification(t *testing.T) {
 
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr, "an inline deterministic no-read failure must surface a terminal business error")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 			"the order must NOT be forwarded as PRELOAD_UNAVAILABLE — that is the loop this fix stops")
 	})
 
-	// REGRESSION (EN-1557, flemzord's blocker): an inline script that reads a
-	// balance SUCCESSFULLY and only THEN hits an unsupported asset-scaling source
-	// must never be forwarded as PRELOAD_UNAVAILABLE. Resolution binds the
-	// balance() origin (a successful read → MutableReadAttempted=true) before
-	// walking the scaling statement, so the provenance flag alone would
-	// misclassify this as a preparation gap — an unbounded loop, since no state
-	// change can make a scaling source succeed. Scaling is a freezable
-	// validation failure, classified before the provenance branch. Without a
-	// key admission returns it. Under a key the read makes reaching it depend
-	// on state, so the FSM re-plans the order and returns it.
-	t.Run("inline read-then-scaling never forwards as PRELOAD_UNAVAILABLE", func(t *testing.T) {
+	// Compilation rejects inline scaling before the VM can evaluate the balance
+	// origin, including when the request carries an idempotency key.
+	t.Run("inline scaling fails before reading balance", func(t *testing.T) {
 		t.Parallel()
 
 		const script = `
@@ -143,17 +135,14 @@ send $amt (
 
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr,
-			"a deterministic scaling failure after a successful read must surface a terminal business error")
+			"unsupported inline scaling must surface a terminal business error")
 		require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported,
-			"the surfaced cause is the freezable scaling sentinel, not a retryable discovery error")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable(),
-			"a read preceded the failure, but scaling is deterministic — it must NOT forward as PRELOAD_UNAVAILABLE (the loop this fix stops)")
+			"the surfaced cause identifies unsupported scaling")
+		require.Nil(t, order.GetTechnical().GetPreparationReadJournal())
 
 		keyed := scriptOrder(testLedgerName, script)
-		require.NoError(t, runResolveProvenance(t, admission, []*raftcmdpb.Order{keyed}, true),
-			"under a key the FSM decides a failure reached through a state read")
-		require.True(t, keyed.GetTechnical().GetNumscriptPlanningFailed())
-		require.False(t, keyed.GetTechnical().GetPreloadUnavailable())
+		require.ErrorIs(t, runResolveProvenance(t, admission, []*raftcmdpb.Order{keyed}, true), domain.ErrNumscriptScalingUnsupported)
+		require.Nil(t, keyed.GetTechnical().GetPreparationReadJournal())
 	})
 
 	// Contrast with the regression: a library reference with the SAME no-read
@@ -171,8 +160,8 @@ send $amt (
 			err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
 
 			require.NoError(t, err, "a keyed reference must reach the FSM dedup gate")
-			require.True(t, order.GetTechnical().GetNumscriptPlanningFailed())
-			require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+			require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 				"a failure no state read caused would loop on PRELOAD_UNAVAILABLE")
 		})
 	}
@@ -210,7 +199,7 @@ send $amt (
 		require.ErrorAs(t, err, &execErr, "the terminal inline branch surfaces the real numscript cause")
 		var discoveryErr *domain.ErrDependencyDiscoveryFailed
 		require.NotErrorAs(t, err, &discoveryErr, "an inline no-read failure is never the retryable ErrDependencyDiscoveryFailed")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 
 	t.Run("latest reference no-read without key fails fast", func(t *testing.T) {
@@ -224,7 +213,7 @@ send $amt (
 
 		var execErr *domain.ErrNumscriptExecution
 		require.ErrorAs(t, err, &execErr, "without a key there is no frozen outcome to replay, so the cause surfaces")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 
 	t.Run("read-then-fail with key forwards", func(t *testing.T) {
@@ -236,7 +225,7 @@ send $amt (
 		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
 
 		require.NoError(t, err, "a state-dependent (read-attempted) failure with a key must be forwarded")
-		require.True(t, order.GetTechnical().GetPreloadUnavailable(),
+		require.Equal(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 			"resolution attempted a mutable metadata read, so with a key it forwards as PRELOAD_UNAVAILABLE")
 	})
 
@@ -250,7 +239,7 @@ send $amt (
 
 		var execErr *domain.ErrNumscriptExecution
 		require.ErrorAs(t, err, &execErr, "without a key the metadata miss surfaces as the client error it is")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 }
 
@@ -267,7 +256,7 @@ func TestClassifyResolutionFailure(t *testing.T) {
 	admission, _ := createTestAdmission(t, createTestStore(t))
 
 	// panicCause produces a GENUINE numscript panic error the real way: a value
-	// source whose Balance panics, driven through DiscoverNumscriptDependencies so
+	// source whose Balance panics, driven through PrepareNumscriptDependencies so
 	// the numscript recover path marks it. panicError is unexported and IsPanic
 	// keys off it, so it cannot be fabricated in this package — it must come from
 	// the real path.
@@ -280,7 +269,7 @@ func TestClassifyResolutionFailure(t *testing.T) {
 			func(string, string, string) (*big.Int, error) { panic("boom: numscript store panic") })
 		source.EXPECT().Metadata(gomock.Any(), gomock.Any()).AnyTimes().Return("", false, nil)
 
-		_, err := numscript.DiscoverNumscriptDependencies(
+		_, err := numscript.PrepareNumscriptDependencies(
 			admission.numscriptCache,
 			`vars {
 	monetary $x = balance(@a, USD)
@@ -289,7 +278,7 @@ send $x (
 	source = @a
 	destination = @b
 )`,
-			nil, testLedgerName, source, false,
+			nil, testLedgerName, source, false, &domain.PreparationReadJournal{},
 		)
 		require.Error(t, err)
 		require.True(t, numscript.IsPanic(err), "the driven cause must be a recovered numscript panic")
@@ -309,7 +298,7 @@ send $x (
 			require.False(t, forwarded, "a panic must never be forwarded (hasKey=%v)", hasKey)
 			var businessErr *domain.BusinessError
 			require.ErrorAs(t, err, &businessErr)
-			require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 				"a panic must never be softened to PRELOAD_UNAVAILABLE — invariant #7 (hasKey=%v)", hasKey)
 		}
 	})
@@ -337,7 +326,7 @@ send $x (
 			require.False(t, forwarded, "cancellation must not forward even with a read attempted + key (%v)", ctxErr)
 			var businessErr *domain.BusinessError
 			require.ErrorAs(t, err, &businessErr)
-			require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 				"a cancellation must never be softened to PRELOAD_UNAVAILABLE (%v)", ctxErr)
 		}
 	})
@@ -356,7 +345,7 @@ send $x (
 		require.ErrorAs(t, err, &businessErr)
 		require.Equal(t, sentinel, businessErr.Err,
 			"a freezable validation failure surfaces the real sentinel, not the generic discovery error")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 
 	t.Run("freezable failure with key is returned whatever the selector", func(t *testing.T) {
@@ -373,7 +362,7 @@ send $x (
 
 			require.False(t, forwarded)
 			require.ErrorIs(t, err, domain.ErrEmptyTransaction)
-			require.False(t, order.GetTechnical().GetPreloadUnavailable())
+			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 		}
 	})
 
@@ -401,7 +390,7 @@ send $x (
 			forwarded, err := admission.classifyResolutionFailure(order, cause, false, tc.hasKey)
 
 			require.Equal(t, tc.wantForwards, forwarded, tc.name)
-			require.Equal(t, tc.wantForwards, order.GetTechnical().GetPreloadUnavailable(), tc.name)
+			require.Equal(t, tc.wantForwards, order.GetTechnical().GetPreparationReadJournal().GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, tc.name)
 
 			if tc.wantForwards {
 				require.NoError(t, err, tc.name)
@@ -428,6 +417,6 @@ send $x (
 		require.False(t, forwarded)
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr)
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 }

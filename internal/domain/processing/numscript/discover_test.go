@@ -1,22 +1,24 @@
 package numscript
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	numscriptlib "github.com/formancehq/numscript"
+
 	"github.com/formancehq/ledger/v3/internal/domain"
 )
 
-func finalCheckpoint(result *DiscoveryResult) []byte {
-	if len(result.Checkpoints) == 0 {
-		return nil
-	}
+type recordedDiscovery struct {
+	*DiscoveryResult
 
-	return result.Checkpoints[len(result.Checkpoints)-1]
+	reads [][]byte
 }
 
 // sourceSpec is a value-driven builder for the ValueSource seam. Numscript
@@ -118,13 +120,38 @@ func metaKey(account, key string) domain.MetadataKey {
 	}
 }
 
-func discover(t *testing.T, script string, vars map[string]string, source *sourceSpec, force bool) *DiscoveryResult {
+func discover(t *testing.T, script string, vars map[string]string, source *sourceSpec, force bool) recordedDiscovery {
 	t.Helper()
 	cache := NewNumscriptCache(16)
-	result, err := DiscoverNumscriptDependencies(cache, script, vars, "ledger", source.build(t), force)
+	var journal domain.PreparationReadJournal
+	result, err := DiscoverNumscriptDependenciesWithJournal(cache, script, vars, "ledger", source.build(t), force, &journal)
 	require.NoError(t, err)
 
-	return result
+	return recordedDiscovery{result, journal.Reads()}
+}
+
+func TestPrepareNumscriptDependencies_SimulationReadErrorLeavesSelectorPrefix(t *testing.T) {
+	t.Parallel()
+
+	const script = `
+vars { monetary $amount = balance(@wallet, USD/2) }
+send $amount (source = @world destination = @merchant)
+`
+	var budget domain.PreparationReadBudget
+	journal := budget.NewJournal()
+	selector := domain.NumscriptVersionKey{LedgerName: "ledger", Name: "payout"}
+	read, err := journal.Begin(domain.PreparationReadNumscriptVersion, selector)
+	require.NoError(t, err)
+	require.NoError(t, read.Observe("1.0.0", true))
+
+	boom := errors.New("state source unavailable")
+	source := NewMockValueSource(gomock.NewController(t))
+	source.EXPECT().Balance("wallet", "USD/2", "").Return(nil, boom)
+	discovered, prepareErr := PrepareNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", source, false, &journal)
+	require.ErrorIs(t, prepareErr, boom)
+	require.Empty(t, discovered.NetBalanceDeltas)
+	require.Empty(t, discovered.WriteVolumes)
+	require.Len(t, journal.Reads(), 1)
 }
 
 // TestDiscover_ResolveErrorCarriesReadProvenance pins EN-1557: when dependency
@@ -218,7 +245,7 @@ func TestDiscover_UnboundedWorldSourceIsWriteNotRead(t *testing.T) {
 		"world is unbounded — its balance is never read")
 	require.Contains(t, result.WriteVolumes, volKey("world", "USD/2"))
 	require.Contains(t, result.WriteVolumes, volKey("alice", "USD/2"))
-	require.Nil(t, finalCheckpoint(result), "a fully-static, unbounded-source script reads nothing")
+	require.Nil(t, result.reads, "a fully-static, unbounded-source script reads nothing")
 }
 
 // TestDiscover_BoundedSourceIsRead pins CM-206: a bounded source's balance is
@@ -238,7 +265,7 @@ func TestDiscover_BoundedSourceIsRead(t *testing.T) {
 	// not influence which keys are discovered, so it is not a hashed input:
 	// The checkpoints cover only values that determined the resolution (meta(),
 	// balance() in vars/caps), not every preloaded balance.
-	require.Nil(t, finalCheckpoint(result),
+	require.Nil(t, result.reads,
 		"a plain bounded source's balance value does not affect resolution")
 }
 
@@ -309,7 +336,7 @@ send [USD/2 100] (
 		"meta() read must be discovered")
 	require.Contains(t, result.WriteVolumes, volKey("orders:done", "USD/2"),
 		"the meta-resolved destination must be discovered as a write")
-	require.NotNil(t, finalCheckpoint(result))
+	require.NotNil(t, result.reads)
 }
 
 // TestDiscover_MultiSend: multiple send blocks are all discovered (no
@@ -359,9 +386,9 @@ send $amt (source = @world destination = @out)
 	r2 := discover(t, script, nil, newFakeSource().withBalance("wallet", "USD/2", 500), false)
 	r3 := discover(t, script, nil, newFakeSource().withBalance("wallet", "USD/2", 999), false)
 
-	require.NotNil(t, finalCheckpoint(r1))
-	require.Equal(t, finalCheckpoint(r1), finalCheckpoint(r2), "same inputs must hash equal")
-	require.NotEqual(t, finalCheckpoint(r1), finalCheckpoint(r3), "a changed read balance must change the hash")
+	require.NotNil(t, r1.reads)
+	require.Equal(t, r1.reads, r2.reads, "same inputs must hash equal")
+	require.NotEqual(t, r1.reads, r3.reads, "a changed read balance must change the hash")
 }
 
 // TestDiscover_HashChangesWithMetadataPresence: a metadata key gaining a value
@@ -381,7 +408,7 @@ send [USD/2 100] (source = @world destination = $dest)
 	rA := discover(t, script, nil, newFakeSource().withMetadata("routing", "destination", "acct:a"), false)
 	rB := discover(t, script, nil, newFakeSource().withMetadata("routing", "destination", "acct:b"), false)
 
-	require.NotEqual(t, finalCheckpoint(rA), finalCheckpoint(rB),
+	require.NotEqual(t, rA.reads, rB.reads,
 		"a changed metadata value must change the hash")
 }
 
@@ -425,10 +452,10 @@ send [USD/2 1] (source = @world destination = @sink)
 
 	require.Contains(t, empty1.ReadMetadata, metaKey("profile", "note"),
 		"the meta() key must be discovered as a read")
-	require.NotNil(t, finalCheckpoint(empty1))
-	require.Equal(t, finalCheckpoint(empty1), finalCheckpoint(empty2),
+	require.NotNil(t, empty1.reads)
+	require.Equal(t, empty1.reads, empty2.reads,
 		"identical present empty-string reads must hash equal")
-	require.NotEqual(t, finalCheckpoint(empty1), finalCheckpoint(nonEmpty),
+	require.NotEqual(t, empty1.reads, nonEmpty.reads,
 		"a present empty string must hash differently from a non-empty value (proving it recorded the real value, not the absent sentinel)")
 }
 
@@ -452,11 +479,11 @@ send $o (source = @world destination = @bob)
 	require.Contains(t, result.ReadVolumes, volKey("carol", "EUR/2"),
 		"overdraft() reads the account balance")
 	require.Contains(t, result.WriteVolumes, volKey("bob", "EUR/2"))
-	require.NotNil(t, finalCheckpoint(result), "the overdraft() balance is a bound input")
+	require.NotNil(t, result.reads, "the overdraft() balance is a bound input")
 
 	// A changed overdraft balance must change the hash (stale detection).
 	other := discover(t, script, nil, newFakeSource().withBalance("carol", "EUR/2", -999), false)
-	require.NotEqual(t, finalCheckpoint(result), finalCheckpoint(other))
+	require.NotEqual(t, result.reads, other.reads)
 }
 
 // TestDiscover_GetAssetDecidesWriteAsset pins that get_asset() — which derives
@@ -481,7 +508,7 @@ send [$a 10] (source = @treasury destination = @out)
 	// The send asset resolved to USD/2 via get_asset — the destination volume is
 	// keyed by that asset, proving get_asset drove the write volume.
 	require.Contains(t, result.WriteVolumes, volKey("out", "USD/2"))
-	require.NotNil(t, finalCheckpoint(result))
+	require.NotNil(t, result.reads)
 }
 
 // TestDiscover_GetAmountReadsBalance pins that get_amount() — deriving a number
@@ -503,10 +530,10 @@ send [USD/2 $n] (source = @world destination = @out)
 	require.Contains(t, result.ReadVolumes, volKey("treasury", "USD/2"),
 		"get_amount()'s backing balance() read must be discovered")
 	require.Contains(t, result.WriteVolumes, volKey("out", "USD/2"))
-	require.NotNil(t, finalCheckpoint(result))
+	require.NotNil(t, result.reads)
 
 	other := discover(t, script, nil, newFakeSource().withBalance("treasury", "USD/2", 1), false)
-	require.NotEqual(t, finalCheckpoint(result), finalCheckpoint(other),
+	require.NotEqual(t, result.reads, other.reads,
 		"a changed source amount balance must change the hash")
 }
 
@@ -528,10 +555,10 @@ set_tx_meta("bal", balance(@treasury, USD/2))
 	require.Contains(t, result.ReadVolumes, volKey("treasury", "USD/2"),
 		"a mid-script balance() read must be discovered")
 	require.Contains(t, result.WriteVolumes, volKey("out", "USD/2"))
-	require.NotNil(t, finalCheckpoint(result))
+	require.NotNil(t, result.reads)
 
 	other := discover(t, script, nil, newFakeSource().withBalance("treasury", "USD/2", 5), false)
-	require.NotEqual(t, finalCheckpoint(result), finalCheckpoint(other),
+	require.NotEqual(t, result.reads, other.reads,
 		"a changed mid-script-read balance must change the hash")
 }
 
@@ -596,23 +623,24 @@ send $amt (
 	destination = @bob
 )
 `
-	discover := func(balance int64) *DiscoveryResult {
+	discover := func(balance int64) recordedDiscovery {
 		source := newFakeSource().withBalance("wallet", "USD/2", balance)
-		result, err := DiscoverNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", source.build(t), false)
+		var journal domain.PreparationReadJournal
+		result, err := DiscoverNumscriptDependenciesWithJournal(NewNumscriptCache(16), script, nil, "ledger", source.build(t), false, &journal)
 		require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported)
 		require.NotNil(t, result)
 
-		return result
+		return recordedDiscovery{result, journal.Reads()}
 	}
 
 	result := discover(100)
 	require.Equal(t, map[domain.VolumeKey]struct{}{domain.NewVolumeKey("ledger", "wallet", "USD/2", ""): {}}, result.ReadVolumes)
 	require.Empty(t, result.ReadMetadata)
-	require.Len(t, result.Checkpoints, 1)
+	require.Len(t, result.reads, 1)
 	require.Nil(t, result.NetBalanceDeltas)
 
-	require.Equal(t, result.Checkpoints, discover(100).Checkpoints)
-	require.NotEqual(t, result.Checkpoints, discover(101).Checkpoints, "the checkpoint binds the values read before the failure")
+	require.Equal(t, result.reads, discover(100).reads)
+	require.NotEqual(t, result.reads, discover(101).reads, "the journal binds the values read before the failure")
 }
 
 // TestDiscover_FailureBeforeAnyReadObservesNothing covers the failures that
@@ -630,35 +658,146 @@ func TestDiscover_FailureBeforeAnyReadObservesNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			result, err := DiscoverNumscriptDependencies(NewNumscriptCache(16), tc.script, tc.vars, "ledger", newFakeSource().build(t), false)
+			var journal domain.PreparationReadJournal
+			result, err := DiscoverNumscriptDependenciesWithJournal(NewNumscriptCache(16), tc.script, tc.vars, "ledger", newFakeSource().build(t), false, &journal)
 			require.Error(t, err)
 			require.NotNil(t, result)
 			require.Empty(t, result.ReadVolumes)
 			require.Empty(t, result.ReadMetadata)
-			require.Empty(t, result.Checkpoints)
+			require.Empty(t, journal.Reads())
 		})
 	}
 }
 
-// TestDiscoverWithoutEffects_KeepsDependencies pins that leaving out the
-// execution changes nothing admission declares: same keys, same checkpoints.
-func TestDiscoverWithoutEffects_KeepsDependencies(t *testing.T) {
-	t.Parallel()
+// The resolver remains a test oracle for the superseded admission path.
+// DiscoverNumscriptDependencies statically resolves the accounts, assets and
+// metadata a Numscript script reads and writes, resolving var origins and
+// posting selectors against the given ValueSource. It replaces the previous
+// emulation-based discovery: oneof branches are fully explored, multi-send is
+// supported, and meta() is honoured (its reads become metadata dependencies).
+//
+// force mirrors the transaction's force flag: with force the resolver sees
+// unlimited balances, so bounded sources still resolve but no real balance is
+// consulted.
+//
+// A failure still returns the dependency sets established before the failure.
+func DiscoverNumscriptDependencies(
+	cache *NumscriptCache,
+	script string,
+	vars map[string]string,
+	ledgerName string,
+	source ValueSource,
+	force bool,
+) (*DiscoveryResult, error) {
+	return DiscoverNumscriptDependenciesWithJournal(cache, script, vars, ledgerName, source, force, nil)
+}
 
-	script := `send [USD/2 10] (
-	source = @wallet
-	destination = @dest
-)`
-	source := newFakeSource().withBalance("wallet", "USD/2", 100)
-	full, err := DiscoverNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", source.build(t), false)
-	require.NoError(t, err)
-	require.NotEmpty(t, full.NetBalanceDeltas)
+// DiscoverNumscriptDependenciesWithJournal records the old resolver's reads
+// for comparison with the behavior of the VM-based path.
+func DiscoverNumscriptDependenciesWithJournal(
+	cache *NumscriptCache,
+	script string,
+	vars map[string]string,
+	ledgerName string,
+	source ValueSource,
+	force bool,
+	journal *domain.PreparationReadJournal,
+) (*DiscoveryResult, error) {
+	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, journal)
+}
 
-	bare, err := DiscoverNumscriptDependenciesWithoutEffects(NewNumscriptCache(16), script, nil, "ledger", source.build(t), false)
-	require.NoError(t, err)
-	require.Nil(t, bare.NetBalanceDeltas)
-	require.Nil(t, bare.MetadataWrites)
+func discoverNumscriptDependencies(
+	cache *NumscriptCache,
+	script string,
+	vars map[string]string,
+	ledgerName string,
+	source ValueSource,
+	force bool,
+	journal *domain.PreparationReadJournal,
+) (*DiscoveryResult, error) {
+	entry := cache.getOrParseEntry(script)
+	if entry.script.err != nil {
+		return &DiscoveryResult{}, entry.script.err
+	}
 
-	full.NetBalanceDeltas, full.MetadataWrites = nil, nil
-	require.Equal(t, full, bare)
+	parsed := entry.script.program
+
+	variablesMap := make(numscriptlib.VariablesMap, len(vars))
+	maps.Copy(variablesMap, vars)
+
+	result := &DiscoveryResult{
+		ReadVolumes:  make(map[domain.VolumeKey]struct{}),
+		ReadMetadata: make(map[domain.MetadataKey]struct{}),
+	}
+	reads := &preparationValueSource{source: source, ledger: ledgerName, journal: journal, discovery: result}
+	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, NewStore(reads, force))
+	if err != nil {
+		return result, &DependencyResolutionError{
+			Cause:                err,
+			MutableReadAttempted: reads.mutableReadAttempted,
+		}
+	}
+	result.WriteVolumes = make(map[domain.VolumeKey]struct{}, len(resolved.AccountsWrites))
+	result.WriteMetadata = make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites))
+
+	// Ledger volumes are keyed by (ledger, account, asset, color): color IS a
+	// volume dimension, so a colored read dependency preloads its own segregated
+	// bucket. Scope is not modelled — but a scope-qualified read is already
+	// rejected by the Store during SafeResolveDependencies above, so no extra
+	// guard is needed here.
+	for dep := range resolved.AccountsReads {
+		result.ReadVolumes[domain.NewVolumeKey(ledgerName, dep.Account, dep.Asset, dep.Color)] = struct{}{}
+	}
+
+	// Scope-qualified WRITE dependencies are rejected. Writes are recorded
+	// without touching the Store, so a scoped destination would otherwise be
+	// silently collapsed onto the unscoped (account, asset) volume — a silent
+	// semantic loss, since Ledger account volumes and metadata have no scope
+	// dimension. Color is modelled, so a colored write preloads its own
+	// segregated bucket.
+	scopedWrite := false
+
+	for dep := range resolved.AccountsWrites {
+		if dep.Scope != "" {
+			scopedWrite = true
+
+			continue
+		}
+		result.WriteVolumes[domain.NewVolumeKey(ledgerName, dep.Account, dep.Asset, dep.Color)] = struct{}{}
+	}
+
+	for dep := range resolved.MetaReads {
+		result.ReadMetadata[domain.MetadataKey{
+			AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: dep.Account},
+			Key:        dep.Key,
+		}] = struct{}{}
+	}
+
+	for dep := range resolved.MetaWrites {
+		if dep.Scope != "" {
+			scopedWrite = true
+
+			continue
+		}
+		result.WriteMetadata[domain.MetadataKey{
+			AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: dep.Account},
+			Key:        dep.Key,
+		}] = struct{}{}
+	}
+
+	// Compile after resolution, so a script resolution rejects (e.g. asset
+	// scaling, a scope-qualified read) keeps its specific error. A compile
+	// failure is returned bare, not as a DependencyResolutionError: it depends
+	// only on the script and vars, never on state, so admission terminates it
+	// as a freezable validation failure (or surfaces a panic loudly).
+	_, compileErr := compileScript(entry, vars)
+	if compileErr != nil {
+		return result, compileErr
+	}
+
+	if scopedWrite {
+		return result, domain.ErrScopedBalanceUnsupported
+	}
+
+	return result, nil
 }
