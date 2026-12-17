@@ -2,7 +2,11 @@ package state
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+
+	"github.com/antithesishq/antithesis-sdk-go/assert"
+	"github.com/holiman/uint256"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
@@ -18,20 +22,29 @@ import (
 // storage mutation is published until the whole proposal passes validation.
 // Keys are indexed by account so closure visits only keys staged in its lifetime.
 type orderLifecycle struct {
-	volumePersistence map[domain.VolumeKey]commonpb.AccountTypePersistence
-	transientExempt   map[domain.VolumeKey]bool
-	charts            map[string]gatedLedgerType
-	baseVolumePresent map[domain.VolumeKey]bool
-	persistence       map[domain.AccountKey]commonpb.AccountTypePersistence
-	merging           bool
-	previous          map[domain.VolumeKey]*raftcmdpb.VolumePair
-	volumes           map[domain.AccountKey]map[domain.VolumeKey]struct{}
-	metadata          map[domain.AccountKey]map[domain.MetadataKey]struct{}
-	purged            map[domain.VolumeKey]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
-	accounts          map[domain.AccountKey]bool
-	logical           []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
-	partition         volumePartitionResult
-	newTransient      map[domain.AccountKey]bool
+	volumePersistence  map[domain.VolumeKey]commonpb.AccountTypePersistence
+	transientExempt    map[domain.VolumeKey]bool
+	charts             map[string]gatedLedgerType
+	baseVolumePresent  map[domain.VolumeKey]bool
+	persistence        map[domain.AccountKey]commonpb.AccountTypePersistence
+	merging            bool
+	previous           map[domain.VolumeKey]*raftcmdpb.VolumePair
+	volumes            map[domain.AccountKey]map[domain.VolumeKey]struct{}
+	metadata           map[domain.AccountKey]map[domain.MetadataKey]struct{}
+	purged             map[domain.VolumeKey]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
+	accounts           map[domain.AccountKey]bool
+	accountKeys        []domain.AccountKey
+	countDeltas        map[domain.AccountKey]incarnationVolumeDelta
+	keys               []domain.VolumeKey
+	updates            []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
+	partition          volumePartitionResult // scratch for the current order
+	inputSum           uint256.Int
+	outputSum          uint256.Int
+	persistedInputSum  uint256.Int
+	persistedOutputSum uint256.Int
+	logicalDeltas      map[domain.VolumeKey]*volumeDelta
+	decreased          []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] // first violation only
+	newTransient       map[domain.AccountKey]bool
 }
 
 // FinishOrder makes a successful order's lifecycle effects visible to the next
@@ -43,7 +56,11 @@ func (g *gatedScope) FinishOrder(log *commonpb.Log) domain.Describable {
 
 func (b *WriteSet) finishOrder(g processing.Scope, log *commonpb.Log) domain.Describable {
 	if b.lifecycle == nil {
+		if b.gatedLedgerTypes == nil {
+			b.gatedLedgerTypes = make(map[string]gatedLedgerType)
+		}
 		b.lifecycle = &orderLifecycle{
+			accounts:          make(map[domain.AccountKey]bool),
 			volumePersistence: make(map[domain.VolumeKey]commonpb.AccountTypePersistence),
 			transientExempt:   make(map[domain.VolumeKey]bool),
 			charts:            make(map[string]gatedLedgerType),
@@ -61,17 +78,20 @@ func (b *WriteSet) finishOrder(g processing.Scope, log *commonpb.Log) domain.Des
 		data := apply.GetLog().GetData()
 		if data.GetAddedAccountType() != nil || data.GetRemovedAccountType() != nil {
 			delete(l.charts, apply.GetLedgerName())
+			clear(l.persistence)
 		}
 	}
-	l.accounts = make(map[domain.AccountKey]bool)
+	clear(l.accounts)
 	slot := b.volumes.slot
-	var keys []domain.VolumeKey
+	keys := l.keys[:0]
 	if slot < len(b.volumes.slots) {
-		keys = slices.Clone(b.volumes.slots[slot])
+		keys = append(keys, b.volumes.slots[slot]...)
 	}
 	slices.SortFunc(keys, compareVolumeKeys)
 	keys = slices.Compact(keys)
-	updates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(keys))
+	l.keys = keys
+	clear(l.updates)
+	updates := l.updates[:0]
 	for _, key := range keys {
 		if err := g.CheckCoverage(dal.SubAttrVolume, key); err != nil {
 			return domain.StoreFailure("checking lifecycle volume coverage", err)
@@ -117,7 +137,7 @@ func (b *WriteSet) finishOrder(g processing.Scope, log *commonpb.Log) domain.Des
 	}
 	// Resolve the chart as it stands at this order, rather than at the end of
 	// the proposal. Chart-only orders do not scan or reclassify older accounts.
-	b.gatedLedgerTypes = make(map[string]gatedLedgerType)
+	clear(b.gatedLedgerTypes)
 	for key := range l.accounts {
 		if _, ok := b.gatedLedgerTypes[key.LedgerName]; ok {
 			continue
@@ -128,29 +148,20 @@ func (b *WriteSet) finishOrder(g processing.Scope, log *commonpb.Log) domain.Des
 		}
 		entry, cached := l.charts[key.LedgerName]
 		if !cached {
-			entry = gatedLedgerType{found: true, compiled: accounttype.CompileTypes(info.Mutate().GetAccountTypes())}
+			entry = gatedLedgerType{found: true, compiled: accounttype.CompileTypesReader(info.GetAccountTypes())}
 			l.charts[key.LedgerName] = entry
 		}
 		b.gatedLedgerTypes[key.LedgerName] = entry
 	}
 	for key := range l.accounts {
+		if _, cached := l.persistence[key]; cached {
+			continue
+		}
 		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 		if matched := accounttype.FindMatchingType(key.Account, b.gatedLedgerTypes[key.LedgerName].compiled); matched != nil {
 			persistence = matched.GetPersistence()
 		}
 		l.persistence[key] = persistence
-	}
-	for key := range l.accounts {
-		if err := g.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
-			return domain.StoreFailure("checking lifecycle owner coverage", err)
-		}
-		row, err := b.Derived.AccountIncarnations.Get(key)
-		if err != nil && !errors.Is(err, domain.ErrNotFound) {
-			return domain.StoreFailure("reading lifecycle owner", err)
-		}
-		if row == nil {
-			l.newTransient[key] = true
-		}
 	}
 	if err := b.ensureTouchedAccountIncarnations(g, log.GetSequence(), l.accounts); err != nil {
 		return err
@@ -176,10 +187,26 @@ func (b *WriteSet) finishOrder(g processing.Scope, log *commonpb.Log) domain.Des
 	if err := b.adjustIncarnationVolumeCounts(part); err != nil {
 		return domain.StoreFailure("updating lifecycle counts", err)
 	}
-	l.logical = append(l.logical, updates...)
-	l.partition.kept = append(l.partition.kept, part.kept...)
-	l.partition.purged = append(l.partition.purged, part.purged...)
-	l.partition.transient = append(l.partition.transient, part.transient...)
+	l.updates = updates
+	l.partition = part
+	accumulateVolumeSums(&l.inputSum, &l.outputSum, updates)
+	if b.fsm.sentinelMode {
+		accumulateVolumeSums(&l.persistedInputSum, &l.persistedOutputSum, part.kept)
+		accumulateVolumeSums(&l.persistedInputSum, &l.persistedOutputSum, part.purged)
+		if l.logicalDeltas == nil {
+			l.logicalDeltas = make(map[domain.VolumeKey]*volumeDelta)
+		}
+		accumulateVolumeDeltas(l.logicalDeltas, updates)
+		if len(l.decreased) == 0 {
+			for _, u := range updates {
+				if volumeUpdateDecreased(u) {
+					l.decreased = append(l.decreased, u)
+
+					break
+				}
+			}
+		}
+	}
 	for _, u := range updates {
 		l.previous[u.Key] = u.New
 		delete(l.purged, u.Key)
@@ -231,20 +258,49 @@ func (b *WriteSet) finishOrder(g processing.Scope, log *commonpb.Log) domain.Des
 	}
 	if apply := log.GetPayload().GetApply(); apply != nil {
 		ledgerLog := apply.GetLog()
-		ephemeral, draining := splitPurged(part.purged)
-		slots := [][]domain.VolumeKey{keys}
-		if v := buildTouchedByLog(slots, draining); len(v) > 0 {
-			ledgerLog.PurgedVolumes = v[0]
+		// The order's updates are already sorted and deduplicated. Preserve
+		// that order directly rather than rebuilding intersection maps.
+		for _, u := range part.purged {
+			v := &commonpb.TouchedVolume{Account: u.Key.Account, Asset: u.Key.Asset, Color: u.Key.Color}
+			if isNewVolumeUpdate(u) {
+				ledgerLog.EphemeralVolumes = append(ledgerLog.EphemeralVolumes, v)
+			} else {
+				ledgerLog.PurgedVolumes = append(ledgerLog.PurgedVolumes, v)
+			}
 		}
-		if v := buildTouchedByLog(slots, ephemeral); len(v) > 0 {
-			ledgerLog.EphemeralVolumes = v[0]
-		}
-		if v := buildTouchedByLog(slots, makeNewKeptKeySet(part.kept)); len(v) > 0 {
-			ledgerLog.NewKeptVolumes = v[0]
+		for _, u := range part.kept {
+			if isNewVolumeUpdate(u) {
+				ledgerLog.NewKeptVolumes = append(ledgerLog.NewKeptVolumes, &commonpb.TouchedVolume{Account: u.Key.Account, Asset: u.Key.Asset, Color: u.Key.Color})
+			}
 		}
 		for _, closed := range b.closedAccounts[closedBefore:] {
 			ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, closed.Account)
 		}
+	}
+
+	return nil
+}
+
+// checkLifecycleVolumes runs at Merge, preserving fatal merge-failure semantics.
+// Conservation totals include every order, even lifetimes closed and reopened
+// within this proposal. Sentinel deltas use arbitrary precision across births.
+func (b *WriteSet) checkLifecycleVolumes() error {
+	l := b.lifecycle
+	if !l.inputSum.Eq(&l.outputSum) {
+		err := &ErrDoubleEntryInvariantViolated{InputSum: l.inputSum.Dec(), OutputSum: l.outputSum.Dec()}
+		assert.Unreachable("all volume updates conserve double entry", map[string]any{"error": err.Error()})
+
+		return err
+	}
+	if b.fsm.sentinelMode {
+		if !l.persistedInputSum.Eq(&l.persistedOutputSum) {
+			err := &ErrDoubleEntryInvariantViolated{InputSum: l.persistedInputSum.Dec(), OutputSum: l.persistedOutputSum.Dec()}
+			assert.Unreachable("persisted volume updates conserve double entry", map[string]any{"error": err.Error()})
+
+			return fmt.Errorf("persisted double-entry invariant violated (transient excluded): %w", err)
+		}
+
+		return verifyVolumeUpdateMonotonicity(l.decreased)
 	}
 
 	return nil

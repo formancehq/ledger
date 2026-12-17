@@ -1768,7 +1768,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Cross-check: volume deltas must match postings in the committed logs.
 	if fsm.sentinelMode {
-		if err := verifyVolumeDeltasMatchPostings(buffer.AllVolumeUpdates(), createdLogs); err != nil {
+		if err := buffer.verifyPostingDeltas(createdLogs); err != nil {
 			return nil, fmt.Errorf("volume delta/posting cross-check failed at raft index %d: %w", raftIndex, err)
 		}
 	}

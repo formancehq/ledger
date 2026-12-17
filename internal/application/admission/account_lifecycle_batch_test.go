@@ -49,3 +49,63 @@ send [USD 1] (source = @clearing:one destination = $dest)`, nil, nil))
 	require.Equal(t, "5", volume.GetInput().ToBigInt().String())
 	require.Equal(t, "1", volume.GetOutput().ToBigInt().String())
 }
+
+func TestBatchBalanceReadsAreCachedWithoutAliasing(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	const ledger, account = "metadata-replay", "cached"
+	writeVolume(t, h.admission, ledger, account, "USD", 10, 5)
+	newSource := func() admissionValueSource {
+		effects := newBatchEffects()
+		effects.trackAccountLifecycles = true
+
+		return admissionValueSource{admission: h.admission, ledgerName: ledger, effects: effects}
+	}
+	source := newSource()
+	balance, err := source.Balance(account, "USD", "")
+	require.NoError(t, err)
+	require.Equal(t, "5", balance.String())
+	balance.SetInt64(999) // A resolver must not mutate the memoized base.
+	writeVolume(t, h.admission, ledger, account, "USD", 20, 5)
+	key := domain.NewVolumeKey(ledger, account, "USD", "")
+	source.effects.addBalanceDelta(key, big.NewInt(2))
+	balance, err = source.Balance(account, "USD", "")
+	require.NoError(t, err)
+	require.Equal(t, "7", balance.String(), "same-batch reads reuse the original base and apply current deltas")
+	fresh := newSource()
+	balance, err = fresh.Balance(account, "USD", "")
+	require.NoError(t, err)
+	require.Equal(t, "15", balance.String(), "a new admission attempt must read a fresh base")
+	balance, err = source.Balance(account, "USD", "RED")
+	require.NoError(t, err)
+	require.Zero(t, balance.Sign(), "a different color has a separate cache entry")
+}
+
+func TestAdmitChartConversionTracksEarlierNormalWrites(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	const ledger, account = "metadata-replay", "clearing:one"
+	move := func(source, destination string) *servicepb.Request {
+		return actions.CreateTransactionAction(ledger, []*commonpb.Posting{actions.NewPosting(source, destination, big.NewInt(5), "USD")}, nil, nil)
+	}
+	_, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("",
+		move("world", account), actions.SaveAccountMetadataAction(ledger, account, map[string]string{"owner": "destination"})))
+	require.NoError(t, err)
+	_, err = h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("",
+		move(account, "world"), actions.AddEphemeralAccountTypeAction(ledger, "clearing", "clearing:{id}"),
+		actions.SaveAccountMetadataAction(ledger, account, map[string]string{"trigger": "closure"}), move("world", account),
+		actions.CreateScriptTransactionAction(ledger, `vars { account $dest = meta(@clearing:one, "owner") }
+send [USD 1] (source = @clearing:one destination = $dest)`, nil, nil)))
+	require.ErrorContains(t, err, "owner", "conversion must include the earlier normal drain and discard the old metadata before discovery")
+}
+
+func TestBatchLifecycleSkipsStableNonEphemeralChart(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	effects := newBatchEffects()
+	effects.trackAccountLifecycles = true
+	effects.addBalanceDelta(domain.NewVolumeKey("metadata-replay", "normal", "USD", ""), big.NewInt(1))
+	require.NoError(t, effects.finalizeAccountLifecycles(h.admission))
+	require.Empty(t, effects.lifecycle.live, "non-ephemeral charts need no incarnation reads")
+	require.Empty(t, effects.lifecycle.baseBalances, "non-ephemeral charts need no lifecycle balance reads")
+}

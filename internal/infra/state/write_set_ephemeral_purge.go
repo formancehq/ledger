@@ -57,10 +57,18 @@ type volumePartitionResult struct {
 func (b *WriteSet) partitionVolumes(
 	updates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
 ) (volumePartitionResult, error) {
-	result := volumePartitionResult{
-		kept: make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(updates)),
+	var result volumePartitionResult
+	if b.lifecycle != nil && !b.lifecycle.merging {
+		result = b.lifecycle.partition
+		clear(result.kept)
+		clear(result.purged)
+		clear(result.transient)
+		result.kept = result.kept[:0]
+		result.purged = result.purged[:0]
+		result.transient = result.transient[:0]
+	} else {
+		result.kept = make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(updates))
 	}
-
 	for _, update := range updates {
 		// Account types come from ValidateTransientVolumes' gated resolution,
 		// never from a raw Derived.Ledgers read: the classification below picks
@@ -82,16 +90,19 @@ func (b *WriteSet) partitionVolumes(
 		}
 
 		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if entry.found {
-			if matched := accounttype.FindMatchingType(update.Key.Account, entry.compiled); matched != nil {
-				persistence = matched.GetPersistence()
-			}
-		}
-		if b.lifecycle != nil && b.lifecycle.merging {
+		if b.lifecycle != nil {
 			var classified bool
-			persistence, classified = b.lifecycle.volumePersistence[update.Key]
+			if b.lifecycle.merging {
+				persistence, classified = b.lifecycle.volumePersistence[update.Key]
+			} else {
+				persistence, classified = b.lifecycle.persistence[update.Key.AccountKey]
+			}
 			if !classified {
 				return volumePartitionResult{}, fmt.Errorf("invariant: volume for account %q has no order lifecycle classification", update.Key.Account)
+			}
+		} else if entry.found {
+			if matched := accounttype.FindMatchingType(update.Key.Account, entry.compiled); matched != nil {
+				persistence = matched.GetPersistence()
 			}
 		}
 		switch persistence {

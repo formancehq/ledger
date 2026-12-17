@@ -185,3 +185,10 @@ does not run the product audit.
 Logical accounting includes every order's gross volume deltas before per-order ephemeral resets; final stored values include only the surviving lifetime. Repeated same-batch closure/rebirth must neither hide posting deltas nor suppress final-value verification.
 
 Run TestEphemeralOrderLifecycleAtomicityAndAccounting with sentinels enabled, including repeated re-creation, a zero between postings in one transaction, a remaining second-asset balance and a rejected batch. Verify exact fresh input/output counters and unchanged prior state after rejection.
+
+Order-finalization accounting may reduce transitions incrementally. Verify that
+conservation includes every transition, sentinel gross deltas remain arbitrary
+precision across repeated births, and an intermediate decrease remains detectable
+even when later writes recover the final counter. The repeated-account cost
+benchmark varies batch length at a fixed distinct-key count; retained accounting
+state must grow with distinct keys, not order touches.

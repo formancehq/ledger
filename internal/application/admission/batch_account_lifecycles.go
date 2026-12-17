@@ -14,9 +14,12 @@ import (
 // discovery. It uses persisted live-cell counts plus touched-cell transitions;
 // it never enumerates an account's assets or metadata from storage.
 type batchAccountLifecycles struct {
+	changingCharts  map[string]bool
+	trackedLedgers  map[string]bool
 	compiled        map[string][]accounttype.CompiledType
 	dirtyVolumes    map[domain.VolumeKey]struct{}
 	dirtyAccounts   map[domain.AccountKey]struct{}
+	baseBalances    map[domain.VolumeKey]*big.Int
 	balances        map[domain.VolumeKey]*big.Int
 	live            map[domain.AccountKey]uint64
 	metadata        map[domain.AccountKey]map[domain.MetadataKey]struct{}
@@ -27,9 +30,12 @@ type batchAccountLifecycles struct {
 func (b *batchEffects) accountLifecycles() *batchAccountLifecycles {
 	if b.lifecycle == nil {
 		b.lifecycle = &batchAccountLifecycles{
+			changingCharts:  make(map[string]bool),
+			trackedLedgers:  make(map[string]bool),
 			compiled:        make(map[string][]accounttype.CompiledType),
 			dirtyVolumes:    make(map[domain.VolumeKey]struct{}),
 			dirtyAccounts:   make(map[domain.AccountKey]struct{}),
+			baseBalances:    make(map[domain.VolumeKey]*big.Int),
 			balances:        make(map[domain.VolumeKey]*big.Int),
 			live:            make(map[domain.AccountKey]uint64),
 			metadata:        make(map[domain.AccountKey]map[domain.MetadataKey]struct{}),
@@ -104,12 +110,47 @@ func (b *batchEffects) observeAccountTypes(a *Admission, order *raftcmdpb.Order)
 	return nil
 }
 
+// A chart that stays non-ephemeral throughout this batch cannot close an
+// account. A batch that edits that chart is conservatively tracked from its
+// first order, so conversion can account for all earlier balance transitions.
+func (b *batchEffects) tracksLedgerLifecycles(a *Admission, ledger string) (bool, error) {
+	l := b.accountLifecycles()
+	if l.changingCharts[ledger] {
+		return true, nil
+	}
+	if tracked, known := l.trackedLedgers[ledger]; known {
+		return tracked, nil
+	}
+	types, err := b.accountTypes(a, ledger)
+	if err != nil {
+		return false, err
+	}
+	tracked := false
+	for _, typ := range types {
+		if typ.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			tracked = true
+
+			break
+		}
+	}
+	l.trackedLedgers[ledger] = tracked
+
+	return tracked, nil
+}
+
 func (b *batchEffects) finalizeAccountLifecycles(a *Admission) error {
 	l := b.lifecycle
 	if l == nil {
 		return nil
 	}
 	for key := range l.dirtyAccounts {
+		tracked, err := b.tracksLedgerLifecycles(a, key.LedgerName)
+		if err != nil {
+			return err
+		}
+		if !tracked {
+			continue
+		}
 		if _, ok := l.live[key]; ok {
 			continue
 		}
@@ -120,18 +161,22 @@ func (b *batchEffects) finalizeAccountLifecycles(a *Admission) error {
 		l.live[key] = row.GetLiveVolumeCount()
 	}
 	for key := range l.dirtyVolumes {
+		tracked, err := b.tracksLedgerLifecycles(a, key.LedgerName)
+		if err != nil {
+			return err
+		}
+		if !tracked {
+			continue
+		}
+		source := admissionValueSource{admission: a, ledgerName: key.LedgerName, effects: b}
 		before, known := l.balances[key]
 		if !known {
-			row, err := a.attrs.Volume.Get(a.store, key.Bytes())
+			var err error
+			before, err = source.baseBalance(key)
 			if err != nil {
 				return err
 			}
-			before = new(big.Int)
-			if row != nil {
-				before.Sub(row.GetInput().ToBigInt(), row.GetOutput().ToBigInt())
-			}
 		}
-		source := admissionValueSource{admission: a, ledgerName: key.LedgerName, effects: b}
 		after, err := source.Balance(key.Account, key.Asset, key.Color)
 		if err != nil {
 			return err
@@ -149,6 +194,13 @@ func (b *batchEffects) finalizeAccountLifecycles(a *Admission) error {
 		l.balances[key] = after
 	}
 	for key := range l.dirtyAccounts {
+		tracked, err := b.tracksLedgerLifecycles(a, key.LedgerName)
+		if err != nil {
+			return err
+		}
+		if !tracked {
+			continue
+		}
 		types, err := b.accountTypes(a, key.LedgerName)
 		if err != nil {
 			return err

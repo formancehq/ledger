@@ -691,9 +691,12 @@ touches and undefined `Old` values (zero baseline) remain valid. These checks
 impose no nonnegative balance requirement on forced transfers or world funding.
 
 `WriteSet.Merge` drains the overlay into the cache before its conservation
-checks. It retains each order's logical updates before transient cache resets and
-ephemeral purges, so those lifecycle effects cannot masquerade as negative
-posting deltas. The ordinary conservation check covers all updates; the
+checks. Order finalization reduces logical transitions before transient cache
+resets and ephemeral purges into conservation totals and, in sentinel mode,
+arbitrary-precision gross deltas per volume key. It retains only the first
+monotonicity violation for Merge to report. Lifecycle resets therefore cannot
+masquerade as negative posting deltas, and repeated account lifetimes do not
+require retaining every intermediate volume update. The ordinary conservation check covers all updates; the
 sentinel also checks the persisted partition, excluding transient updates.
 Merge failures remain fatal to the applier: the cache may already be mutated,
 while the uncommitted Pebble batch is discarded.

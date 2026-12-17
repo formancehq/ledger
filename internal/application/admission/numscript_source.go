@@ -179,6 +179,32 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 	// batch-effects lookup below is keyed by the same colored VolumeKey.
 	key := domain.NewVolumeKey(s.ledgerName, account, asset, color)
 
+	base, err := s.baseBalance(key)
+	if err != nil {
+		return nil, err
+	}
+	// Callers own their result; deltas and resolver values must not alias the cache.
+	balance := new(big.Int).Set(base)
+	// Layer earlier same-batch orders' net effect on this volume.
+	if s.effects != nil {
+		if delta, ok := s.effects.balanceDeltas[key]; ok {
+			balance.Add(balance, delta)
+		}
+	}
+
+	return balance, nil
+}
+
+// baseBalance memoizes successful reads only for this batch's dependency
+// discovery. A retry builds fresh effects; no values cross admission attempts.
+func (s *admissionValueSource) baseBalance(key domain.VolumeKey) (*big.Int, error) {
+	var bases map[domain.VolumeKey]*big.Int
+	if s.effects != nil && s.effects.trackAccountLifecycles {
+		bases = s.effects.accountLifecycles().baseBalances
+		if balance, ok := bases[key]; ok {
+			return balance, nil
+		}
+	}
 	vol, err := s.admission.attrs.Volume.Get(s.admission.store, key.Bytes())
 	if err != nil {
 		return nil, err
@@ -191,14 +217,8 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 		vol.GetOutput().IntoUint256(&outputVal)
 		balance.Sub(inputVal.ToBig(), outputVal.ToBig())
 	}
-	// vol == nil (or partially materialised) is a fresh account with a zero
-	// balance base.
-
-	// Layer earlier same-batch orders' net effect on this volume.
-	if s.effects != nil {
-		if delta, ok := s.effects.balanceDeltas[key]; ok {
-			balance.Add(balance, delta)
-		}
+	if bases != nil {
+		bases[key] = balance
 	}
 
 	return balance, nil
