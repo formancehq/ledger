@@ -365,6 +365,7 @@ paths:
         events and rejected. Other underscore-prefixed names remain valid.
         MIRROR requires mirrorSource. NORMAL, including when mode is omitted,
         must omit mirrorSource. A mismatch returns HTTP 400 without creating a ledger.
+        MIRROR also rejects a TRANSIENT entry in accountTypes with HTTP 400.
       operationId: v3CreateLedger
       x-speakeasy-name-override: CreateLedger
       tags:
@@ -3045,6 +3046,7 @@ paths:
         Later account writes use the final chart of their successful proposal;
         when the final chart classifies an existing NORMAL account as EPHEMERAL,
         it closes if no live volume cells remain, including on metadata-only writes.
+        A mirror ledger refuses a TRANSIENT type with `409 LEDGER_IN_MIRROR_MODE`.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:
