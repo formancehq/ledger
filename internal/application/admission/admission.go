@@ -1739,6 +1739,16 @@ func planningFailureIsTerminal(err error) bool {
 	return isContextError(err) || numscript.IsPanic(err)
 }
 
+// failedAfterStateRead reports a planning failure the script reached through a
+// balance or metadata value: other values can lead the same script elsewhere.
+func failedAfterStateRead(err error, discovered *numscript.DiscoveryResult) bool {
+	if dre, ok := errors.AsType[*numscript.DependencyResolutionError](err); ok {
+		return dre.MutableReadAttempted
+	}
+
+	return len(discovered.ReadVolumes) > 0 || len(discovered.ReadMetadata) > 0
+}
+
 // classifyResolutionFailure decides what to do when admission cannot build the
 // preload for an order (discovery/skip-prediction failed against current state).
 // A failure that current state caused is a preparation gap. With an idempotency
@@ -2222,7 +2232,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 					continue
 				}
 
-				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply) || discovered.MutableReadAttempted
+				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply) || failedAfterStateRead(err, discovered)
 				if !hasIdempotencyKey || !fsmReplans || terminal {
 					return ferr
 				}

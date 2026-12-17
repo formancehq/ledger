@@ -24,13 +24,13 @@ const scalingAfterMetadataScript = stateReadDestination + `send [USD/2 100] (
 	destination = $dest
 )`
 
-// compileAfterMetadataScript reads the same metadata, resolves, then overflows
-// the compiler's register bank.
+// compileAfterMetadataScript declares a metadata origin and overflows the
+// compiler's register bank.
 func compileAfterMetadataScript() string {
 	return registerOverflowScript(stateReadDestination, "[USD/2 100]", "$dest")
 }
 
-// compileAfterBalanceScript sends @cfg's balance, resolves, then overflows the
+// compileAfterBalanceScript declares a balance origin and overflows the
 // compiler's register bank.
 func compileAfterBalanceScript() string {
 	return registerOverflowScript("vars { monetary $amt = balance(@cfg, USD/2) }\n", "$amt", "@alice")
@@ -315,9 +315,8 @@ func TestAdmitKeyedFailureBeforeStateReadIsAdmissions(t *testing.T) {
 	}
 }
 
-// TestAdmitKeyedForcedCompileFailureIsAdmissions covers a failure raised after
-// resolution: a forced balance is a read dependency but no state read, so the
-// compile failure that follows it is admission's.
+// TestAdmitKeyedForcedCompileFailureIsAdmissions checks that admission refuses
+// a compile failure even when the script declares a forced balance read.
 func TestAdmitKeyedForcedCompileFailureIsAdmissions(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
