@@ -51,7 +51,7 @@ func DefaultEmitterConfig() EmitterConfig {
 	}
 }
 
-// Emitter tails the global log and publishes domain events to a sink.
+// Emitter tails the primary audit history and delivers audit envelopes to a sink.
 // It runs as a background goroutine and is gated by the node's leader status.
 // Each Emitter is associated with a named sink and tracks its own cursor.
 type Emitter struct {
@@ -227,9 +227,9 @@ func (e *Emitter) run(ctx context.Context) {
 		}
 
 		var more bool
-		cursor, more, err = e.processLogBatch(ctx, cursor)
+		cursor, more, err = e.processAuditBatch(ctx, cursor)
 		if err != nil {
-			e.logger.Errorf("Error processing logs: %v", err)
+			e.logger.Errorf("Error delivering audit entries: %v", err)
 		}
 
 		if more {
@@ -238,145 +238,98 @@ func (e *Emitter) run(ctx context.Context) {
 	}
 }
 
-// shouldEmit reports whether an event derived from a log entry should be
-// published to this sink. Internal logs (EVENT_TYPE_UNSPECIFIED, e.g.
-// AddedEventsSink) are always dropped. When the sink declares an
-// EventTypes allow-list, only types in that set are emitted.
-func (e *Emitter) shouldEmit(event *eventspb.Event) bool {
-	if event.GetType() == commonpb.EventType_EVENT_TYPE_UNSPECIFIED {
-		return false
-	}
-
-	if len(e.config.EventTypes) == 0 {
-		return true
-	}
-
-	_, ok := e.config.EventTypes[event.GetType()]
-
-	return ok
-}
-
 func (e *Emitter) signalStarted(err error) {
 	e.startErr = err
 	close(e.started)
 }
 
-// processLogBatch reads logs from the store starting after the given cursor,
-// publishes at most one batch, and returns the updated cursor position. The
-// boolean return is true when more logs may be immediately available.
-//
-// If a previous publish failed and the failure backoff has not yet
-// elapsed, this is a no-op: the cursor is returned unchanged and no
-// Raft proposal is made. This prevents the 10ms ticker from spinning
-// the sink (and the Raft log) when an external dependency is unhealthy.
-func (e *Emitter) processLogBatch(ctx context.Context, cursor uint64) (uint64, bool, error) {
+// processAuditBatch advances the checkpoint only after all selected entries
+// in the scanned interval have been acknowledged by the sink.
+func (e *Emitter) processAuditBatch(ctx context.Context, cursor uint64) (uint64, bool, error) {
 	if !e.failure.shouldRetry(e.now()) {
 		return cursor, false, nil
 	}
 
-	handle, err := e.store.NewDirectReadHandle()
-	if err != nil {
-		return cursor, false, fmt.Errorf("creating read handle: %w", err)
-	}
-	defer func() { _ = handle.Close() }()
-
-	logsCursor, err := query.ReadLogsSince(ctx, handle, cursor)
+	batch, scanned, more, err := e.collectAuditBatch(ctx, cursor)
 	if err != nil {
 		return cursor, false, err
 	}
-
-	defer func() { _ = logsCursor.Close() }()
-
-	batch := make([]*eventspb.Event, 0, e.config.BatchSize)
-	lastPersistedCursor := cursor
-
-	// pendingFilteredCursor remembers the highest sequence of a filtered or
-	// internal log scanned while batch != nil. We MUST NOT advance cursor
-	// through those logs in-place: if a later publishBatch fails, returning
-	// the scan position would skip the unpublished events with lower
-	// sequences and lose them as soon as the next successful flush
-	// persists the bumped cursor via Raft (#323). Instead we stash the
-	// position here and apply it together with batch[last].LogSequence
-	// after the next successful flush.
-	var pendingFilteredCursor uint64
-
-	for {
-		log, err := logsCursor.Next()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-
+	if len(batch) != 0 {
+		if err := e.publishBatch(ctx, batch, scanned); err != nil {
 			return cursor, false, err
 		}
+	} else if scanned != cursor {
+		if err := e.proposeSinkUpdate(ctx, &raftcmdpb.EventsSinkUpdate{SinkName: e.sinkName, Cursor: scanned}); err != nil {
+			return cursor, false, err
+		}
+	}
 
-		event := LogToEvent(log, e.redactor)
+	return scanned, more, nil
+}
 
-		if !e.shouldEmit(event) {
-			if len(batch) == 0 {
-				// No pending events with lower sequence: advancing the
-				// cursor through this filtered log is safe.
-				cursor = log.GetSequence()
-			} else {
-				// Defer: this log's seq is > every event in the pending
-				// batch (scan is sequential), so we apply it only after
-				// the batch is durably published.
-				pendingFilteredCursor = log.GetSequence()
-			}
+func (e *Emitter) collectAuditBatch(ctx context.Context, cursor uint64) ([]*eventspb.AuditEvent, uint64, bool, error) {
+	handle, err := e.store.NewReadHandle()
+	if err != nil {
+		return nil, cursor, false, fmt.Errorf("creating read handle for audit delivery: %w", err)
+	}
+	defer func() { _ = handle.Close() }()
 
+	records, err := query.ReadAuditRecords(ctx, handle, &cursor)
+	if err != nil {
+		return nil, cursor, false, err
+	}
+	defer func() { _ = records.Close() }()
+
+	batchSize := max(e.config.BatchSize, 1)
+	batch := make([]*eventspb.AuditEvent, 0, batchSize)
+	scanned := cursor
+	// Bound work by scanned entries as well as delivered entries so a selective
+	// filter does not pin the primary snapshot for a full historical scan.
+	for range batchSize {
+		if err := ctx.Err(); err != nil {
+			return nil, cursor, false, err
+		}
+		record, err := records.Next()
+		if errors.Is(err, io.EOF) {
+			return batch, scanned, false, nil
+		}
+		if err != nil {
+			return nil, cursor, false, err
+		}
+		if err := record.VerifyEffects(); err != nil {
+			return nil, cursor, false, err
+		}
+		entry := record.GetEntry()
+		if entry.GetSequence() != scanned+1 {
+			return nil, cursor, false, fmt.Errorf("audit delivery gap after %d", scanned)
+		}
+		if entry.GetSuccess() == nil && entry.GetFailure() == nil {
+			return nil, cursor, false, fmt.Errorf("audit delivery entry %d has no outcome", entry.GetSequence())
+		}
+		scanned = entry.GetSequence()
+		if !matchesAuditEvent(e.config.EventTypes, record.GetEffects().GetLogs()) {
 			continue
 		}
 
-		batch = append(batch, event)
-
-		if len(batch) >= e.config.BatchSize {
-			err := e.publishBatch(ctx, batch)
-			if err != nil {
-				return cursor, false, err
+		items, err := query.ReadAuditItems(ctx, handle, scanned)
+		if err != nil {
+			return nil, cursor, false, err
+		}
+		if int(entry.GetOrderCount()) != len(items) {
+			return nil, cursor, false, fmt.Errorf("incomplete audit items at sequence %d", scanned)
+		}
+		for i, item := range items {
+			if uint64(item.GetOrderIndex()) != uint64(i) {
+				return nil, cursor, false, fmt.Errorf("non-contiguous audit items at sequence %d", scanned)
 			}
-
-			cursor = max(pendingFilteredCursor, batch[len(batch)-1].GetLogSequence())
-
-			return cursor, true, nil
 		}
+		batch = append(batch, projectAuditEvent(e.redactor, record, items))
 	}
 
-	// Flush remaining events
-	if len(batch) > 0 {
-		err := e.publishBatch(ctx, batch)
-		if err != nil {
-			return cursor, false, err
-		}
-
-		lastPersistedCursor = batch[len(batch)-1].GetLogSequence()
-		if cursor < lastPersistedCursor {
-			cursor = lastPersistedCursor
-		}
-		// Filtered logs deferred during this batch window are now safe to
-		// absorb. The end-of-function block below will issue a single
-		// trailing Raft update if needed.
-		if pendingFilteredCursor > cursor {
-			cursor = pendingFilteredCursor
-		}
-	}
-
-	// If cursor advanced past the last persisted position (due to filtered or
-	// skipped logs after the last published event), persist the cursor so we
-	// don't re-process these logs on restart.
-	if cursor > lastPersistedCursor {
-		err := e.proposeSinkUpdate(ctx, &raftcmdpb.EventsSinkUpdate{
-			SinkName: e.sinkName,
-			Cursor:   cursor,
-		})
-		if err != nil {
-			return cursor, false, err
-		}
-	}
-
-	return cursor, false, nil
+	return batch, scanned, true, nil
 }
 
-func (e *Emitter) publishBatch(ctx context.Context, batch []*eventspb.Event) error {
+func (e *Emitter) publishBatch(ctx context.Context, batch []*eventspb.AuditEvent, lastSeq uint64) error {
 	err := e.sink.Publish(ctx, batch)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -395,7 +348,6 @@ func (e *Emitter) publishBatch(ctx context.Context, batch []*eventspb.Event) err
 	e.failure.recordSuccess()
 
 	// Advance cursor via Raft and clear any previous error
-	lastSeq := batch[len(batch)-1].GetLogSequence()
 
 	// A delivered batch should get a best-effort cursor advance even if Stop
 	// races the proposal. Keep it bounded so leadership loss cannot wait forever.

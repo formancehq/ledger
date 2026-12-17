@@ -679,3 +679,16 @@ the coordinated restart. A future feature must register a stable activation ID,
 stamp its final persisted proposals, and provide deterministic replay semantics.
 The generic pending-admission fence already covers all audited order batches;
 features must not add a separate activation switch.
+
+## RC.7 audit-derived sink progress
+
+The RC.7 event delivery cursor records an audit sequence instead of a log
+sequence. The emitter proposes the cumulative audit position after sink
+acknowledgement; the FSM stores that supplied integer using the existing
+technical update. The RC.7 FSM persists committed audit effects and the
+per-log lookups together and removes the separate applied-proposal index.
+
+The [RC.7 incompatible epoch](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception)
+starts with fresh volumes and same-epoch voters. Earlier cursor values and
+history layouts are outside this epoch. These changes require no capability
+activation within RC.7.

@@ -782,7 +782,7 @@ message MirrorSyncUpdate {
 // EventsSinkUpdate carries a per-sink cursor advance or error status change.
 message EventsSinkUpdate {
   string sink_name = 1;
-  fixed64 cursor = 2;              // New log cursor position (0 = no change)
+  fixed64 cursor = 2;              // New audit cursor position (0 = no change)
   common.SinkError error = 3;     // Set error (nil = no change unless clear_error)
   bool clear_error = 4;           // If true, clear any existing error
 }

@@ -479,39 +479,23 @@ func (s *Store) WritePendingCheckpointLog(batch *dal.WriteSession, sequence uint
 	return pendingCheckpointLog.Write(batch, sequence)
 }
 
-// WriteBackfillProgress stores a backfill cursor.
-func (s *Store) WriteBackfillProgress(batch *dal.WriteSession, key []byte, cursor uint64) error {
-	prefix := BackfillKeyPrefix()
-	fullKey := make([]byte, len(prefix)+len(key))
-	copy(fullKey, prefix)
-	copy(fullKey[len(prefix):], key)
+// WriteBackfillProgress stores the resume sequence and log watermark atomically.
+func (s *Store) WriteBackfillProgress(batch *dal.WriteSession, key []byte, logSequence, auditSequence uint64) error {
+	var buf [16]byte
+	binary.BigEndian.PutUint64(buf[:8], logSequence)
+	binary.BigEndian.PutUint64(buf[8:], auditSequence)
 
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], cursor)
-
-	return batch.SetBytes(fullKey, buf[:])
+	return s.WriteBackfillCursor(batch, key, buf[:])
 }
 
-// ReadBackfillProgress reads a backfill cursor.
-// Returns (cursor, true) if found, (0, false) if the key does not exist.
-func (s *Store) ReadBackfillProgress(key []byte) (uint64, bool) {
-	prefix := BackfillKeyPrefix()
-	fullKey := make([]byte, len(prefix)+len(key))
-	copy(fullKey, prefix)
-	copy(fullKey[len(prefix):], key)
-
-	v, closer, err := s.db.Get(fullKey)
-	if err != nil {
-		return 0, false
+// ReadBackfillProgress returns the log watermark, audit resume sequence and presence.
+func (s *Store) ReadBackfillProgress(key []byte) (uint64, uint64, bool) {
+	v, ok := s.ReadBackfillCursor(key)
+	if !ok || len(v) != 16 {
+		return 0, 0, false
 	}
 
-	defer func() { _ = closer.Close() }()
-
-	if len(v) != 8 {
-		return 0, false
-	}
-
-	return binary.BigEndian.Uint64(v), true
+	return binary.BigEndian.Uint64(v[:8]), binary.BigEndian.Uint64(v[8:]), true
 }
 
 // WriteBackfillCursor stores a variable-length cursor ([]byte) for schema rewrite tasks.
@@ -1003,12 +987,15 @@ func readAllBackfillProgress(reader dal.PebbleReader) (map[string]uint64, error)
 			return nil, verr
 		}
 
-		if len(v) != 8 {
+		if len(v) != 16 {
 			continue
 		}
 
 		// Strip the prefix bytes from the key for the map key.
 		k := iter.Key()
+		if len(k) > len(prefix)+dal.LedgerNameFixedSize && k[len(prefix)+dal.LedgerNameFixedSize] == BackfillKindSchemaRewrite {
+			continue
+		}
 		if len(k) > len(prefix) {
 			result[string(k[len(prefix):])] = binary.BigEndian.Uint64(v)
 		}

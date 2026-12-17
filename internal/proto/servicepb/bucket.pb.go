@@ -101,7 +101,7 @@ const (
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH CheckStoreErrorType = 6
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH           CheckStoreErrorType = 7
 	// Emitted when the (ledger, account, asset) tuples persisted in
-	// AppliedProposal.TransientVolumes or LedgerLog.PurgedVolumes do not
+	// AuditEffects.TransientVolumes or LedgerLog.PurgedVolumes do not
 	// match the set the replay-time SimulateEphemeralPurge derived for the
 	// same proposal. Surfaces corruption on the unhashed projection caches
 	// the index builder consumes — the audit hash chain itself is

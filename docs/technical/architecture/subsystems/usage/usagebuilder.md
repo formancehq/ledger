@@ -62,7 +62,7 @@ On `Start()`, the builder:
 flowchart TB
     A[Open Pebble read handle on FSM main store] --> B[Open audit-chain cursor at persisted seq]
     B --> C{Iterate AuditEntry}
-    C -->|Success outcome| D[Fetch AppliedProposal by audit_seq]
+    C -->|Success outcome| D[Read transient volumes from AuditRecord]
     C -->|Failure outcome| C
     D --> E[Feed TransientVolumes → CounterTransientUsed]
     E --> F[Read AuditItems for entry]
@@ -86,7 +86,7 @@ flowchart TB
 - Opens an audit-entry cursor at `cursor + 1` (`query.ReadAuditEntries(ctx, handle, &cursor)`).
 - For each entry:
   - Failure outcomes are skipped — no state change to project.
-  - For successful entries, fetches the matching `AppliedProposal` (`query.ReadAppliedProposal(ctx, handle, entry.GetSequence())`) once. Its `TransientVolumes` map (per-ledger) feeds `CounterTransientUsed` — a single per-entry Get that avoids re-reading it per item.
+  - For successful entries, reads transient volumes from the `AuditRecord` already supplied by the cursor. The per-ledger map feeds `CounterTransientUsed`.
   - Reads all `AuditItem` rows for the entry (`query.ReadAuditItems`).
   - For each item with `LogSequence != 0` (skipping idempotent replays and non-log-producing orders), unmarshals `SerializedOrder` and dispatches on the order variant. Every fresh ledger apply log, including metadata, account-type changes, skipped orders and mirrored metadata, is read via `ReadLogBySequence` to fold per-cell and complete-account closure annotations. Transaction dispatch also extracts the resolved posting count — see [counters.md](counters.md) for the fields.
   - After every item has been folded, processes `purged_accounts` using the

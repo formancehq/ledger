@@ -80,13 +80,6 @@ func usageColdAuditItemKey(seq uint64, idx uint32) []byte {
 		Build()
 }
 
-func usageColdAppliedProposalKey(seq uint64) []byte {
-	return dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).
-		PutUint64(seq).
-		Build()
-}
-
 func usageColdLogKey(seq uint64) []byte {
 	return dal.NewKeyBuilder().
 		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
@@ -284,22 +277,16 @@ func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 			auditEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: &auditpb.AuditFailure{}}
 		}
 
-		require.NoError(t, batch.SetProto(usageColdAuditKey(e.seq), &auditpb.AuditRecord{Entry: auditEntry}))
-
-		// Only success entries carry an AppliedProposal — a failed proposal
-		// leaves a gap (ReadAppliedProposal → ErrNotFound), which is exactly
-		// the branch processAuditEntries skips via GetSuccess() == nil.
-		if e.success {
-			proposal := &proposalpb.AppliedProposal{Sequence: e.seq}
-			if len(e.transientVolumes) > 0 {
-				proposal.TransientVolumes = make(map[string]*proposalpb.TouchedVolumeList, len(e.transientVolumes))
-				for ledger, vols := range e.transientVolumes {
-					proposal.TransientVolumes[ledger] = &proposalpb.TouchedVolumeList{Volumes: vols}
-				}
+		record := &auditpb.AuditRecord{Entry: auditEntry}
+		if e.success && len(e.transientVolumes) > 0 {
+			volumes := make(map[string]*proposalpb.TouchedVolumeList, len(e.transientVolumes))
+			for ledger, touched := range e.transientVolumes {
+				volumes[ledger] = &proposalpb.TouchedVolumeList{Volumes: touched}
 			}
-
-			require.NoError(t, batch.SetProto(usageColdAppliedProposalKey(e.seq), proposal))
+			record.Effects = &auditpb.AuditEffects{TransientVolumes: volumes}
+			record.EffectsHash = record.GetEffects().Digest()
 		}
+		require.NoError(t, batch.SetProto(usageColdAuditKey(e.seq), record))
 
 		for idx, item := range e.items {
 			raw, err := item.order.MarshalVT()
@@ -1021,7 +1008,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 		},
 		{
 			// TransientVolumes on the AppliedProposal → CounterTransientUsed.
-			name: "transient_volumes_from_applied_proposal",
+			name: "transient_volumes_from_audit_record",
 			entries: []seedAuditEntry{{
 				seq:     1,
 				success: true,
@@ -1465,7 +1452,6 @@ func TestProcessAuditEntriesSharesAuditRecordAcrossLogReads(t *testing.T) {
 		}},
 		Effects: effects, EffectsHash: effects.Digest(),
 	}))
-	require.NoError(t, batch.SetBytes(usageColdAppliedProposalKey(auditSeq), []byte{dal.HistoryReferenceTag}))
 	require.NoError(t, batch.Commit())
 
 	handle, err := primary.NewDirectReadHandle()
@@ -1478,6 +1464,6 @@ func TestProcessAuditEntriesSharesAuditRecordAcrossLogReads(t *testing.T) {
 	count, err := usage.GetCounter(ledger, usagestore.CounterPosting)
 	require.NoError(t, err)
 	require.EqualValues(t, logCount, count)
-	// One point lookup for transient volumes and one shared by all log locators.
-	require.Equal(t, 2, reader.reads)
+	// All log locators share one lookup; transient volumes come from the audit cursor.
+	require.Equal(t, 1, reader.reads)
 }

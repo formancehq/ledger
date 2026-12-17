@@ -160,7 +160,6 @@ func TestDropRecreate_DeletedValueStaysDead(t *testing.T) {
 	// Incarnation 1: k3 declared INT64, bob.k3 = 42 in history, index built.
 	declareFieldType(t, b, ledger, metaKey, commonpb.MetadataType_METADATA_TYPE_INT64)
 	writeLogToFSM(t, b, makeAcctSavedMetadataLog(1, ledger, 1, account, metaKey, commonpb.NewIntValue(42)))
-	writeAppliedProposalToFSM(t, b, 1, 1, 1)
 
 	batch := b.readStore.NewBatch()
 	b.initBatch(batch)
@@ -183,7 +182,6 @@ func TestDropRecreate_DeletedValueStaysDead(t *testing.T) {
 	// The delete folds while nothing indexes k3: the live path skips it, and
 	// only the eventual replay of this log can account for it.
 	writeLogToFSM(t, b, makeAcctDeletedMetadataLog(2, ledger, 2, account, metaKey))
-	writeAppliedProposalToFSM(t, b, 2, 2, 2)
 
 	batch = b.readStore.NewBatch()
 	b.initBatch(batch)

@@ -246,17 +246,19 @@ func TestLogToEvent(t *testing.T) {
 func TestAccountMetadataUpdatedEventTypeFilter(t *testing.T) {
 	t.Parallel()
 
-	event := &eventspb.Event{Type: commonpb.EventType_ACCOUNT_METADATA_UPDATED}
+	log := &commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{
+		Log: &commonpb.LedgerLog{Data: &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{}}},
+	}}}}
 
 	savedMetadataOnly := &Emitter{config: EmitterConfig{
 		EventTypes: map[commonpb.EventType]struct{}{commonpb.EventType_SAVED_METADATA: {}},
 	}}
-	require.False(t, savedMetadataOnly.shouldEmit(event))
+	require.False(t, matchesAuditEvent(savedMetadataOnly.config.EventTypes, []*commonpb.Log{log}))
 
 	accountMetadataOnly := &Emitter{config: EmitterConfig{
 		EventTypes: map[commonpb.EventType]struct{}{commonpb.EventType_ACCOUNT_METADATA_UPDATED: {}},
 	}}
-	require.True(t, accountMetadataOnly.shouldEmit(event))
+	require.True(t, matchesAuditEvent(accountMetadataOnly.config.EventTypes, []*commonpb.Log{log}))
 }
 
 func TestAccountMetadataUpdatedEventProjection(t *testing.T) {
@@ -287,14 +289,12 @@ func TestAccountMetadataUpdatedEventProjection(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(eventJSON), `"type":"ACCOUNT_METADATA_UPDATED"`)
 
-	projectionJSON, err := eventToSinkJSON(event)
+	envelope, err := serializeAuditEvent(testAuditEvents(event)[0], FormatJSON)
 	require.NoError(t, err)
-	var projection map[string]any
-	require.NoError(t, json.Unmarshal(projectionJSON, &projection))
-	require.Equal(t, "gold", projection["accountMetadata"].(map[string]any)["users:alice"].(map[string]any)["tier"])
-	require.NotContains(t, projection, "targetType")
-	require.NotContains(t, projection, "targetId")
-	require.NotContains(t, projection, "transaction")
+	require.Contains(t, string(envelope), "users:alice")
+	require.Contains(t, string(envelope), "gold")
+	require.NotContains(t, string(envelope), "targetType")
+	require.NotContains(t, string(envelope), "targetId")
 }
 
 func TestSerializeEvent_JSON(t *testing.T) {

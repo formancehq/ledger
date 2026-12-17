@@ -110,15 +110,14 @@ func TestTerminalAccountPurgeGenericReplayMetadataOnly(t *testing.T) {
 	id := indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "status")
 	cfg := newLedgerIndexConfig()
 	cfg.byCanonical[indexes.Canonical(id)] = &commonpb.Index{Id: id}
-	proposals := newTestAppliedProposalSync(testAppliedProposal(1, 10, 20, "test"))
+	transient := transientTestAccounts()
 	b.initBatch(b.readStore.NewBatch())
 	b.seedBatchSchema(t)
 	first := makeSavedAccountMetadataLog(10, "test", "accounts:a", "status", "old")
-	require.NoError(t, b.indexLogEntry(cfg, first, proposals))
+	require.NoError(t, b.indexLogEntry(cfg, first, transient))
 	purge := makeSavedAccountMetadataLog(20, "test", "accounts:a", "status", "new")
 	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"accounts:a"}
-	require.NoError(t, b.indexLogEntry(cfg, purge, proposals))
-	require.NoError(t, proposals.err())
+	require.NoError(t, b.indexLogEntry(cfg, purge, transient))
 	require.NoError(t, b.wb.Flush())
 	old := readstore.EncodeMetadataValue(nil, commonpb.NewStringValue("old"))
 	oldPrefix := append(readstore.MetadataIndexPrefixV(dal.NewKeyBuilder(), "test", readstore.NamespaceAccount, "status", 1), old...)
@@ -210,7 +209,7 @@ func TestTerminalAccountPurgeFastPostingBackfillMetadataOnly(t *testing.T) {
 	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"accounts:a"}
 	writeLogToFSM(t, b, fund)
 	writeLogToFSM(t, b, purge)
-	writeAppliedProposalToFSM(t, b, 1, 1, 2)
+
 	cursor, err := query.ReadLastSequence(mustReadHandle(t, b))
 	require.NoError(t, err)
 	seedCachedLedgerHistory(b, ledger, ledgerHistoryNonEmpty)
@@ -247,7 +246,7 @@ func TestTerminalAccountPurgeLiveFoldMetadataOnly(t *testing.T) {
 	purge := makeSavedAccountMetadataLog(3, ledger, "accounts:a", "status", "closed")
 	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"accounts:a"}
 	writeLogToFSM(t, b, purge)
-	writeAppliedProposalToFSM(t, b, 1, 2, 3)
+
 	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), cursor)
@@ -354,7 +353,7 @@ func TestTerminalAccountPurgePendingMetadataBuildKeepsBackfillContext(t *testing
 			live.byCanonical[canonical] = &commonpb.Index{Id: id}
 			task := &backfillTask{ledger: ledger, index: id, bbKey: backfillBBKey(ledger, id)}
 			replay := b.buildBackfillConfig(task)
-			proposals := newTestAppliedProposalSync(testAppliedProposal(1, 1, 40, ledger))
+			transient := transientTestAccounts()
 			fold := func(cfg *ledgerIndexConfig, seq uint64, value string, purge bool) {
 				t.Helper()
 				log := makeSavedAccountMetadataLog(seq, ledger, account, key, value)
@@ -365,7 +364,7 @@ func TestTerminalAccountPurgePendingMetadataBuildKeepsBackfillContext(t *testing
 					log.GetPayload().GetApply().GetLog().PurgedAccounts = []string{account}
 				}
 				b.initBatch(b.readStore.NewBatch())
-				require.NoError(t, b.indexLogEntry(cfg, log, proposals))
+				require.NoError(t, b.indexLogEntry(cfg, log, transient))
 				require.NoError(t, b.wb.Flush())
 			}
 			prefix := func(value string) []byte {
@@ -430,7 +429,7 @@ func TestTerminalAccountPurgeLiveFoldPreservesRefundMetadata(t *testing.T) {
 	purge.GetPayload().GetApply().GetLog().PurgedAccounts = []string{account}
 	writeLogToFSM(t, b, purge)
 	writeLogToFSM(t, b, makeSavedAccountMetadataLog(4, ledger, account, key, "refunded"))
-	writeAppliedProposalToFSM(t, b, 1, 2, 4)
+
 	cursor, err := b.processLogs(t.Context(), 0, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), cursor)

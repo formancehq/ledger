@@ -395,7 +395,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	// excluded is built incrementally as SimulateEphemeralPurge decides to
 	// delete a (ledger, account, asset) volume during replay. Deriving the
 	// set this way binds it to the audit hash chain via the orders the
-	// replay consumes — a tampered AppliedProposal.TransientVolumes or
+	// replay consumes — a tampered AuditEffects.TransientVolumes or
 	// LedgerLog.PurgedVolumes record cannot influence the integrity check.
 	excluded := excludedVolumesSet{}
 	exclusionCollector := func(ledger, account, asset, color string) {
@@ -408,7 +408,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	}
 
 	// stored mirrors `excluded` but is built from the Pebble projections
-	// (LedgerLog.PurgedVolumes per log + AppliedProposal.TransientVolumes
+	// (LedgerLog.PurgedVolumes per log + AuditEffects.TransientVolumes
 	// per proposal). It is compared to `excluded` at the end of replay so
 	// any corruption of those records — which the index builder consumes
 	// directly — surfaces as EXCLUSION_RECORD_MISMATCH instead of going
@@ -803,7 +803,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						// Accumulate the LedgerLog eviction lists (draining
 						// = PurgedVolumes, pure ephemeral = EphemeralVolumes)
 						// into the stored projection while we have the log
-						// in hand; AppliedProposal.TransientVolumes is added
+						// in hand; AuditEffects.TransientVolumes is added
 						// in a single pass below. Both eviction lists share
 						// the same "excluded from normal state" semantics
 						// — the split exists to compact log payloads on
@@ -876,17 +876,17 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 	}
 
-	// Pull the AppliedProposal.TransientVolumes side of the stored
+	// Pull the AuditEffects.TransientVolumes side of the stored
 	// projection. Combined with the LedgerLog.PurgedVolumes already
 	// accumulated above, `stored` now represents the full per-ledger
 	// exclusion set the index builder will consume.
 	if err := c.collectStoredTransientVolumes(ctx, snap, addStored); err != nil {
-		return nil, fmt.Errorf("reading applied proposals for exclusion check: %w", err)
+		return nil, fmt.Errorf("reading audit effects for exclusion check: %w", err)
 	}
 
 	// Compare the stored projection against the replay-derived ground
 	// truth. Mismatches indicate either:
-	//   - a corrupted AppliedProposal / LedgerLog record (tampering or
+	//   - a corrupted AuditRecord / LedgerLog record (tampering or
 	//     hardware fault on the projection caches), or
 	//   - an FSM bug emitting projections that disagree with what
 	//     SimulateEphemeralPurge / partitionVolumes would produce for
@@ -1019,7 +1019,7 @@ func (c *Checker) compareQueryCheckpointControls(reader dal.PebbleReader, expect
 	return nil
 }
 
-// collectStoredTransientVolumes walks the AppliedProposal stream and feeds
+// collectStoredTransientVolumes walks the audit records and feeds
 // every (ledger, account, asset, color) declared in TransientVolumes into
 // the addStored callback. Paired with the LedgerLog.PurgedVolumes captured
 // during the replay loop, this builds the "stored" projection the checker
@@ -1029,24 +1029,24 @@ func (c *Checker) collectStoredTransientVolumes(
 	reader dal.PebbleReader,
 	addStored func(ledger, account, asset, color string),
 ) error {
-	proposals, err := query.ReadAppliedProposals(ctx, reader, nil)
+	records, err := query.ReadAuditRecords(ctx, reader, nil)
 	if err != nil {
-		return fmt.Errorf("reading applied proposals: %w", err)
+		return fmt.Errorf("reading audit records: %w", err)
 	}
 
-	defer func() { _ = proposals.Close() }()
+	defer func() { _ = records.Close() }()
 
 	for {
-		entry, err := proposals.Next()
+		record, err := records.Next()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
 
-			return fmt.Errorf("reading applied proposal: %w", err)
+			return fmt.Errorf("reading audit record: %w", err)
 		}
 
-		for ledgerName, volumeList := range entry.GetTransientVolumes() {
+		for ledgerName, volumeList := range record.GetEffects().GetTransientVolumes() {
 			for _, v := range volumeList.GetVolumes() {
 				addStored(ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor())
 			}
@@ -1078,7 +1078,7 @@ func compareExclusionProjections(stored, derived excludedVolumesSet, callback fu
 
 			callback(errorEvent(
 				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH,
-				fmt.Sprintf("exclusion record for %q/%q exists in projections (AppliedProposal/LedgerLog) but not in the replay-derived set", vk.Account, vk.Asset),
+				fmt.Sprintf("exclusion record for %q/%q exists in projections (AuditEffects/LedgerLog) but not in the replay-derived set", vk.Account, vk.Asset),
 				0, ledger, vk.Account, vk.Asset,
 			))
 		}
@@ -1093,7 +1093,7 @@ func compareExclusionProjections(stored, derived excludedVolumesSet, callback fu
 
 			callback(errorEvent(
 				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH,
-				fmt.Sprintf("replay-derived exclusion for %q/%q is missing from projections (AppliedProposal/LedgerLog)", vk.Account, vk.Asset),
+				fmt.Sprintf("replay-derived exclusion for %q/%q is missing from projections (AuditEffects/LedgerLog)", vk.Account, vk.Asset),
 				0, ledger, vk.Account, vk.Asset,
 			))
 		}
@@ -1492,7 +1492,7 @@ func (c *Checker) compareNumscripts(
 // SimulateEphemeralPurge deleted from the replay store. It is populated
 // incrementally by the replay-time exclusionCollector in Check() — i.e.
 // derived from the audit log (the only hash-chain-bound source) — and is
-// compared against the AppliedProposal.TransientVolumes and
+// compared against the AuditEffects.TransientVolumes and
 // LedgerLog.PurgedVolumes projections by compareExclusionProjections. Those
 // projections are never consulted as an oracle: they are caches for the
 // index builder and cannot be trusted by the integrity checker.

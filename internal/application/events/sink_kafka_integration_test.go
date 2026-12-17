@@ -3,7 +3,6 @@
 package events_test
 
 import (
-	"encoding/json"
 	"math/big"
 	"testing"
 	"time"
@@ -124,30 +123,13 @@ func TestKafkaSinkIntegration_PublishAndConsume(t *testing.T) {
 	// Consume and verify events from Kafka
 	msgs := consumeKafkaMessages(t, brokers, topic, 2, 10*time.Second)
 
-	// Verify CREATED_LEDGER event (JSON)
-	var evt1 map[string]any
-	require.NoError(t, json.Unmarshal(msgs[0].Value, &evt1))
-	require.Equal(t, events.EventApp, evt1["app"])
-	require.Equal(t, events.EventVersion, evt1["version"])
-	require.Equal(t, "CREATED_LEDGER", evt1["type"])
-	require.Equal(t, "orders", evt1["ledger"])
-	require.Equal(t, float64(1), evt1["logSequence"])
-
-	// Verify COMMITTED_TRANSACTION event (JSON)
-	var evt2 map[string]any
-	require.NoError(t, json.Unmarshal(msgs[1].Value, &evt2))
-	require.Equal(t, events.EventApp, evt2["app"])
-	require.Equal(t, events.EventVersion, evt2["version"])
-	require.Equal(t, "COMMITTED_TRANSACTION", evt2["type"])
-	require.Equal(t, "orders", evt2["ledger"])
-	require.Equal(t, float64(2), evt2["logSequence"])
-
-	// Verify event_type header
-	require.Equal(t, "created_ledger", headerValue(msgs[0].Headers, "event_type"))
-	require.Equal(t, "committed_transaction", headerValue(msgs[1].Headers, "event_type"))
+	for i, msg := range msgs {
+		requireAuditJSON(t, msg.Value, uint64(i+1), "orders")
+		require.Equal(t, events.AuditEventVersion, headerValue(msg.Headers, "event_version"))
+	}
 }
 
-func TestKafkaSinkIntegration_MessageKeyIsLedger(t *testing.T) {
+func TestKafkaSinkIntegration_UsesOneBucketStreamKey(t *testing.T) {
 	t.Parallel()
 
 	brokers := sharedKafkaBrokers
@@ -207,8 +189,8 @@ func TestKafkaSinkIntegration_MessageKeyIsLedger(t *testing.T) {
 
 	msgs := consumeKafkaMessages(t, brokers, topic, 1, 10*time.Second)
 
-	// Verify message key is the ledger name
-	require.Equal(t, "payments", string(msgs[0].Key))
+	// The same key keeps a bucket stream in one partition.
+	require.Equal(t, events.EventApp, string(msgs[0].Key))
 }
 
 func TestKafkaSinkIntegration_ProtobufFormat(t *testing.T) {
@@ -272,14 +254,13 @@ func TestKafkaSinkIntegration_ProtobufFormat(t *testing.T) {
 	msgs := consumeKafkaMessages(t, brokers, topic, 1, 10*time.Second)
 
 	// Deserialize protobuf and verify
-	var evt eventspb.Event
+	var evt eventspb.AuditEvent
 	require.NoError(t, evt.UnmarshalVT(msgs[0].Value))
 	require.Equal(t, events.EventApp, evt.GetApp())
-	require.Equal(t, events.EventVersion, evt.GetVersion())
-	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, evt.GetType())
-	require.Equal(t, "payments", evt.GetLedger())
-	require.Equal(t, uint64(1), evt.GetLogSequence())
-	require.NotNil(t, evt.GetLog(), "event should carry the full Log")
+	require.Equal(t, events.AuditEventVersion, evt.GetVersion())
+	require.Equal(t, "payments", evt.GetLogs()[0].GetPayload().GetApply().GetLedgerName())
+	require.Equal(t, uint64(1), evt.GetAudit().GetSequence())
+	require.Len(t, evt.GetLogs(), 1)
 }
 
 // headerValue extracts a header value from Kafka record headers by key.

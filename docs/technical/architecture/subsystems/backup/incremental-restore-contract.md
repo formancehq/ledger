@@ -21,7 +21,7 @@ live(at capture) == restore(checkpoint(at capture))
 Compare logical business state, not byte-for-byte Pebble files. Cross-cluster
 restore intentionally removes cluster-local identity and caches and re-seeds the
 destination genesis. The audit chain, business projections, log, audit items,
-applied proposals, and last applied HLC are captured together in one Pebble
+and last applied HLC are captured together in one Pebble
 checkpoint. Regression tests must validate the restored business state with the checker;
 production gRPC finalization does not run it automatically.
 
@@ -53,8 +53,9 @@ before activation. The audit secret remains with the chain. Source Raft applied
 indexes in business records remain provenance, not destination Raft certificates.
 The destination genesis and index builders must use the restored checkpoint
 boundary as specified in their own subsystem contracts. The complete primary
-checkpoint includes each audit record and the compact log and applied-proposal
-references that address it. They commit atomically in the source primary
+checkpoint includes each audit record and the compact log references that
+address it. Per-sink delivery cursors cover audit sequences and survive with
+their replicated sink configuration. They commit atomically in the source primary
 store. After restoring a second checkpoint, resolve its post-mutation log
 through the restored reference and compare it with the embedded payload.
 

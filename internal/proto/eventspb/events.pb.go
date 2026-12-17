@@ -7,6 +7,7 @@
 package eventspb
 
 import (
+	auditpb "github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -115,11 +116,82 @@ func (x *Event) GetVersion() string {
 	return ""
 }
 
+// AuditEvent is the externally delivered view of one committed audit entry.
+// A failed proposal has an audit entry and no logs. Audit fields and logs
+// carry only their sensitive-data-projected values.
+type AuditEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	App           string                 `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
+	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	Audit         *auditpb.AuditEntry    `protobuf:"bytes,3,opt,name=audit,proto3" json:"audit,omitempty"`
+	Logs          []*commonpb.Log        `protobuf:"bytes,4,rep,name=logs,proto3" json:"logs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AuditEvent) Reset() {
+	*x = AuditEvent{}
+	mi := &file_events_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditEvent) ProtoMessage() {}
+
+func (x *AuditEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_events_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditEvent.ProtoReflect.Descriptor instead.
+func (*AuditEvent) Descriptor() ([]byte, []int) {
+	return file_events_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *AuditEvent) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetAudit() *auditpb.AuditEntry {
+	if x != nil {
+		return x.Audit
+	}
+	return nil
+}
+
+func (x *AuditEvent) GetLogs() []*commonpb.Log {
+	if x != nil {
+		return x.Logs
+	}
+	return nil
+}
+
 var File_events_proto protoreflect.FileDescriptor
 
 const file_events_proto_rawDesc = "" +
 	"\n" +
-	"\fevents.proto\x12\x06events\x1a\fcommon.proto\"\xdb\x01\n" +
+	"\fevents.proto\x12\x06events\x1a\vaudit.proto\x1a\fcommon.proto\"\xdb\x01\n" +
 	"\x05Event\x12%\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x11.common.EventTypeR\x04type\x12\x16\n" +
 	"\x06ledger\x18\x02 \x01(\tR\x06ledger\x12%\n" +
@@ -127,7 +199,13 @@ const file_events_proto_rawDesc = "" +
 	"\flog_sequence\x18\x04 \x01(\x06R\vlogSequence\x12\x1d\n" +
 	"\x03log\x18\x05 \x01(\v2\v.common.LogR\x03log\x12\x10\n" +
 	"\x03app\x18\x06 \x01(\tR\x03app\x12\x18\n" +
-	"\aversion\x18\a \x01(\tR\aversionB9Z7github.com/formancehq/ledger/v3/internal/proto/eventspbb\x06proto3"
+	"\aversion\x18\a \x01(\tR\aversion\"\x82\x01\n" +
+	"\n" +
+	"AuditEvent\x12\x10\n" +
+	"\x03app\x18\x01 \x01(\tR\x03app\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12'\n" +
+	"\x05audit\x18\x03 \x01(\v2\x11.audit.AuditEntryR\x05audit\x12\x1f\n" +
+	"\x04logs\x18\x04 \x03(\v2\v.common.LogR\x04logsB9Z7github.com/formancehq/ledger/v3/internal/proto/eventspbb\x06proto3"
 
 var (
 	file_events_proto_rawDescOnce sync.Once
@@ -141,22 +219,26 @@ func file_events_proto_rawDescGZIP() []byte {
 	return file_events_proto_rawDescData
 }
 
-var file_events_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_events_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_events_proto_goTypes = []any{
 	(*Event)(nil),              // 0: events.Event
-	(commonpb.EventType)(0),    // 1: common.EventType
-	(*commonpb.Timestamp)(nil), // 2: common.Timestamp
-	(*commonpb.Log)(nil),       // 3: common.Log
+	(*AuditEvent)(nil),         // 1: events.AuditEvent
+	(commonpb.EventType)(0),    // 2: common.EventType
+	(*commonpb.Timestamp)(nil), // 3: common.Timestamp
+	(*commonpb.Log)(nil),       // 4: common.Log
+	(*auditpb.AuditEntry)(nil), // 5: audit.AuditEntry
 }
 var file_events_proto_depIdxs = []int32{
-	1, // 0: events.Event.type:type_name -> common.EventType
-	2, // 1: events.Event.date:type_name -> common.Timestamp
-	3, // 2: events.Event.log:type_name -> common.Log
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	2, // 0: events.Event.type:type_name -> common.EventType
+	3, // 1: events.Event.date:type_name -> common.Timestamp
+	4, // 2: events.Event.log:type_name -> common.Log
+	5, // 3: events.AuditEvent.audit:type_name -> audit.AuditEntry
+	4, // 4: events.AuditEvent.logs:type_name -> common.Log
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_events_proto_init() }
@@ -170,7 +252,7 @@ func file_events_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_events_proto_rawDesc), len(file_events_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   1,
+			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

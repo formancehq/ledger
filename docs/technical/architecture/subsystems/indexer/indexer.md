@@ -410,12 +410,12 @@ Two distinct backfill paths share the same atomic-switch primitive:
 
 | Path | When | Cursor |
 |------|------|--------|
-| Index backfill | `CreateIndex` for a new index, or a fresh replica catching up | A log-sequence cursor (replay history from 0 to head). |
+| Index backfill | `CreateIndex` for a new index, or a fresh replica catching up | An audit-sequence cursor and a log watermark, committed with the pending index rows. |
 | Schema rewrite | `SetMetadataFieldType` for an existing index | A reverse-map cursor (iterate live entities, re-encode under the new type tag). |
 
 **Index backfill** (a `CreateIndex` on a `NON_EMPTY` ledger): the builder allocates `pending = HighWater + 1`, keeps `Current = 0`, and queries return `ErrIndexBuilding` until the switch — there is no served `v_current` yet. `effectiveCurrentVersion` maps `0 → pending` for live writes, so the dual-write call site degenerates to a single write in the pending version, which is also where the backfill replays history. No real dual-write occurs.
 
-Both generic and posting/address backfills still scan the global log from their persisted cursor and filter foreign ledgers after reading each entry. EN-1771 removes that cost entirely for `EMPTY` ledgers; genuine late indexes on `NON_EMPTY` ledgers retain `O(global log entries traversed)` decompression/read cost per index, per replica. Redesigning log locality is outside this mechanism.
+Both generic and posting/address backfills scan the primary audit from their persisted audit sequence. Each batch processes complete entries and persists the last audit sequence and log watermark with the index rows. Refusals advance only the audit sequence. Prepare the transient-volume exclusion set once per entry for the ledger being rebuilt. The posting path reads only its required wire fields from the embedded logs. Each genuine late index on a `NON_EMPTY` ledger scans bucket-wide audit history, including entries without logs.
 
 **Schema rewrite** (`SetMetadataFieldType` on an already-built index): the builder preserves `Current = N` and allocates `Pending = max(Current, Pending, HighWater) + 1`. In steady state that is `N+1`; repeated retypes keep climbing rather than reusing an abandoned version. Queries continue to serve `v_current = N` while live writes are dual-written to both keyspaces (see [Dual-write while a rewrite is in flight](#dual-write-while-a-rewrite-is-in-flight)), and the rewrite scan re-encodes pre-existing rows into `v_pending`.
 

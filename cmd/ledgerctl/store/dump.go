@@ -13,7 +13,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -221,14 +220,6 @@ func decodeValue(key, val []byte) string {
 			}
 
 			return tryProtoJSON(record.GetEntry().MarshalDeterministicVT(nil), &auditpb.AuditEntry{})
-		}
-
-		if len(key) >= 2 && key[1] == dal.SubHistoryAppliedProposal {
-			if len(val) == 1 && val[0] == dal.HistoryReferenceTag {
-				return "(applied proposal audit reference)"
-			}
-
-			return tryProtoJSON(val, &proposalpb.AppliedProposal{})
 		}
 
 		auditSequence, err := dal.DecodeLogReference(val)
@@ -455,14 +446,6 @@ func describeColdKey(key []byte) string {
 		}
 
 		return "AUDIT_ITEM (short key)"
-	case dal.SubHistoryAppliedProposal:
-		if len(key) >= 10 {
-			seq := binary.BigEndian.Uint64(key[2:10])
-
-			return fmt.Sprintf("APPLIED_PROPOSAL seq=%d", seq)
-		}
-
-		return "APPLIED_PROPOSAL (short key)"
 	default:
 		return fmt.Sprintf("COLD(sub=0x%02X)", key[1])
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/eventspb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -33,10 +34,10 @@ import (
 // recordingSink captures published events for test assertions.
 type recordingSink struct {
 	mu     sync.Mutex
-	events []*eventspb.Event
+	events []*eventspb.AuditEvent
 }
 
-func (s *recordingSink) Publish(_ context.Context, evts []*eventspb.Event) error {
+func (s *recordingSink) Publish(_ context.Context, evts []*eventspb.AuditEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -47,11 +48,11 @@ func (s *recordingSink) Publish(_ context.Context, evts []*eventspb.Event) error
 
 func (s *recordingSink) Close() error { return nil }
 
-func (s *recordingSink) getEvents() []*eventspb.Event {
+func (s *recordingSink) getEvents() []*eventspb.AuditEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	out := make([]*eventspb.Event, len(s.events))
+	out := make([]*eventspb.AuditEvent, len(s.events))
 	copy(out, s.events)
 
 	return out
@@ -158,6 +159,18 @@ func appendTestLogs(t *testing.T, s *dal.Store, logs ...*commonpb.Log) {
 
 	batch := s.OpenWriteSession()
 	require.NoError(t, state.AppendLogs(batch, logs))
+	for _, log := range logs {
+		sequence := log.GetSequence()
+		record := &auditpb.AuditRecord{
+			Entry: &auditpb.AuditEntry{Sequence: sequence, Outcome: &auditpb.AuditEntry_Success{
+				Success: &auditpb.AuditSuccess{MinLogSequence: sequence, MaxLogSequence: sequence},
+			}},
+			Effects: &auditpb.AuditEffects{Logs: []*commonpb.Log{log}},
+		}
+		record.EffectsHash = record.GetEffects().Digest()
+		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
+		require.NoError(t, batch.SetProtoDeterministic(key, record))
+	}
 	require.NoError(t, state.SetAppliedIndex(batch, 1))
 	require.NoError(t, batch.Commit())
 }
@@ -242,12 +255,12 @@ func TestEmitterIntegration_ProcessExistingLogs(t *testing.T) {
 
 	published := sink.getEvents()
 	require.Len(t, published, 2)
-	require.Equal(t, commonpb.EventType_CREATED_LEDGER, published[0].GetType())
-	require.Equal(t, "orders", published[0].GetLedger())
-	require.Equal(t, uint64(1), published[0].GetLogSequence())
-	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, published[1].GetType())
-	require.Equal(t, "orders", published[1].GetLedger())
-	require.Equal(t, uint64(2), published[1].GetLogSequence())
+	require.Equal(t, commonpb.EventType_CREATED_LEDGER, events.LogToEvent(published[0].GetLogs()[0], nil).GetType())
+	require.Equal(t, "orders", events.LogToEvent(published[0].GetLogs()[0], nil).GetLedger())
+	require.Equal(t, uint64(1), published[0].GetAudit().GetSequence())
+	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, events.LogToEvent(published[1].GetLogs()[0], nil).GetType())
+	require.Equal(t, "orders", events.LogToEvent(published[1].GetLogs()[0], nil).GetLedger())
+	require.Equal(t, uint64(2), published[1].GetAudit().GetSequence())
 
 	// Verify cursor was advanced
 	cursor, err := query.ReadSinkCursor(store, "test-sink")
@@ -314,8 +327,8 @@ func TestEmitterIntegration_NotificationDrivenProcessing(t *testing.T) {
 		require.NotEmpty(t, sink.getEvents(), "emitter should process after notification")
 
 		published := sink.getEvents()
-		require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, published[0].GetType())
-		require.Equal(t, "payments", published[0].GetLedger())
+		require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, events.LogToEvent(published[0].GetLogs()[0], nil).GetType())
+		require.Equal(t, "payments", events.LogToEvent(published[0].GetLogs()[0], nil).GetLedger())
 	})
 }
 
@@ -439,8 +452,8 @@ func TestEmitterIntegration_CursorResumesAfterRestart(t *testing.T) {
 
 	published := sink2.getEvents()
 	require.Len(t, published, 1)
-	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, published[0].GetType())
-	require.Equal(t, uint64(4), published[0].GetLogSequence())
+	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, events.LogToEvent(published[0].GetLogs()[0], nil).GetType())
+	require.Equal(t, uint64(4), published[0].GetAudit().GetSequence())
 
 	// Final cursor should be at 4
 	cursor, err = query.ReadSinkCursor(store, "test-sink")
@@ -597,9 +610,9 @@ func TestEmitterIntegration_AllEventTypes(t *testing.T) {
 	}
 
 	for i, expected := range expectedTypes {
-		require.Equal(t, expected, published[i].GetType(), "event %d should be %s", i, expected)
-		require.Equal(t, uint64(i+1), published[i].GetLogSequence())
-		require.NotNil(t, published[i].GetLog(), "event %d should carry the full Log", i)
+		require.Equal(t, expected, events.LogToEvent(published[i].GetLogs()[0], nil).GetType(), "event %d should be %s", i, expected)
+		require.Equal(t, uint64(i+1), published[i].GetAudit().GetSequence())
+		require.NotNil(t, published[i].GetLogs()[0], "event %d should carry the full Log", i)
 	}
 }
 
@@ -658,7 +671,7 @@ func TestEmitterIntegration_Batching(t *testing.T) {
 
 	// Verify ordering is preserved
 	for i, evt := range published {
-		require.Equal(t, uint64(i+1), evt.GetLogSequence())
+		require.Equal(t, uint64(i+1), evt.GetAudit().GetSequence())
 	}
 
 	// Cursor should be at 10
@@ -757,8 +770,8 @@ func TestEmitterIntegration_EventTypeFilter(t *testing.T) {
 	// Only COMMITTED_TRANSACTION should be published; CREATED_LEDGER and SAVED_METADATA are filtered out
 	published := sink.getEvents()
 	require.Len(t, published, 1)
-	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, published[0].GetType())
-	require.Equal(t, uint64(2), published[0].GetLogSequence())
+	require.Equal(t, commonpb.EventType_COMMITTED_TRANSACTION, events.LogToEvent(published[0].GetLogs()[0], nil).GetType())
+	require.Equal(t, uint64(2), published[0].GetAudit().GetSequence())
 }
 
 // flakySink fails the first `failures` Publish calls then succeeds.
@@ -766,10 +779,10 @@ func TestEmitterIntegration_EventTypeFilter(t *testing.T) {
 type flakySink struct {
 	mu       sync.Mutex
 	failures atomic.Int32
-	events   []*eventspb.Event
+	events   []*eventspb.AuditEvent
 }
 
-func (s *flakySink) Publish(_ context.Context, evts []*eventspb.Event) error {
+func (s *flakySink) Publish(_ context.Context, evts []*eventspb.AuditEvent) error {
 	if s.failures.Add(-1) >= 0 {
 		return errors.New("simulated sink failure")
 	}
@@ -784,11 +797,11 @@ func (s *flakySink) Publish(_ context.Context, evts []*eventspb.Event) error {
 
 func (s *flakySink) Close() error { return nil }
 
-func (s *flakySink) getEvents() []*eventspb.Event {
+func (s *flakySink) getEvents() []*eventspb.AuditEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	out := make([]*eventspb.Event, len(s.events))
+	out := make([]*eventspb.AuditEvent, len(s.events))
 	copy(out, s.events)
 
 	return out

@@ -79,9 +79,8 @@ type AuditEntry struct {
 	// Batch identity, bound into the hash chain (header_payload) so it is
 	// tamper-evident. idempotency is the batch dedup key; signature is the
 	// client's proof over the whole ApplyBatch (nil for unsigned batches).
-	// This is the authoritative, chain-verified home for batch non-repudiation;
-	// the AppliedProposal projection carries a copy of the idempotency key for
-	// event consumers, which the checker verifies against this entry.
+	// This is the authoritative, chain-verified home for batch non-repudiation.
+	// Sink delivery projects this entry after removing sensitive values.
 	Idempotency *commonpb.Idempotency         `protobuf:"bytes,12,opt,name=idempotency,proto3" json:"idempotency,omitempty"`
 	Signature   *signaturepb.SignedApplyBatch `protobuf:"bytes,13,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Proposal-level semantic requirements, preserved after Raft WAL compaction.

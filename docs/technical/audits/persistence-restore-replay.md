@@ -24,7 +24,7 @@ into permission to modify code, tickets, or GitHub state.
 Use the second complete checkpoint after a meaningful mutation to confirm
 that audit records retain their committed logs, transient-volume effects,
 and the authenticated effects digest on the destination. Resolve the
-restored log and applied-proposal references against that same record. Run the checker
+restored log references against that same record. Run the checker
 before admitting new work into the restored history.
 
 ## Evidence boundary

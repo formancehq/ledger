@@ -4,7 +4,7 @@ import "github.com/formancehq/ledger/v3/internal/proto/commonpb"
 
 // TouchedVolumeSet builds an AccountAssetKey set from a list of
 // commonpb.TouchedVolume entries. Shared by the index builder (which
-// reads AppliedProposal.TransientVolumes and LedgerLog.PurgedVolumes
+// reads AuditEffects.TransientVolumes and LedgerLog.PurgedVolumes
 // off the projection records) and the integrity checker (which mirrors
 // the same projections for its corruption-detection pass), so the
 // "iterate, key, dedupe" boilerplate stays in one place.

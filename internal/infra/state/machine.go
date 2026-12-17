@@ -1726,7 +1726,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	logs := ordersResult.Logs
 	// Commit the successful overlay to the cache and Pebble batch, then
-	// append the audit and AppliedProposal records in key order.
+	// append the audit record and its items in key order.
 	sinkConfigChanged := buffer.SinkConfigChanged()
 	mirrorConfigChanged := buffer.MirrorConfigChanged()
 
@@ -1805,14 +1805,9 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	auditEntry := auditpb.AuditEntryFromVTPool()
 	auditEntry.Outcome = &auditpb.AuditEntry_Success{Success: auditSuccess}
 	appendErr := writeAuditEntry(auditEntry, effects, logs, "success")
-	auditSequence := auditEntry.GetSequence()
 	auditEntry.ReturnToVTPool()
 	if appendErr != nil {
 		return nil, appendErr
-	}
-
-	if err := appendAppliedProposalReference(batch, auditSequence); err != nil {
-		return nil, fmt.Errorf("appending applied proposal reference: %w", err)
 	}
 
 	fsm.logsAppendedCounter.Add(ctx, int64(len(createdLogs)))

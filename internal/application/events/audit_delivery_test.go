@@ -1,0 +1,78 @@
+package events
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
+)
+
+func TestAuditDeliverySelectsEntireProposalAndRedactsItems(t *testing.T) {
+	t.Parallel()
+	builder, store := newTestBuilder(t)
+	secret := "synthetic-webhook-canary"
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+		Payload: &raftcmdpb.SystemScopedOrder_AddEventsSink{AddEventsSink: &raftcmdpb.AddEventsSinkOrder{
+			Config: &commonpb.SinkConfig{Type: &commonpb.SinkConfig_Http{
+				Http: &commonpb.HttpSinkConfig{Endpoint: "https://sink.example", Secret: secret},
+			}},
+		}},
+	}}}
+	serialized, err := proto.Marshal(order)
+	require.NoError(t, err)
+	effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{
+		{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
+			CreateLedger: &commonpb.CreatedLedgerLog{Name: "orders"},
+		}}},
+		{Sequence: 2, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeleteLedger{
+			DeleteLedger: &commonpb.DeletedLedgerLog{Name: "archive"},
+		}}},
+	}}
+	write := store.OpenWriteSession()
+	key := func(zone byte, sequence uint64) []byte {
+		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, zone).PutUint64(sequence).Build()
+	}
+	require.NoError(t, write.SetProtoDeterministic(key(dal.SubHistoryAudit, 1), &auditpb.AuditRecord{
+		Entry: &auditpb.AuditEntry{Sequence: 1, OrderCount: 1, Outcome: &auditpb.AuditEntry_Success{
+			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 2},
+		}},
+		Effects: effects, EffectsHash: effects.Digest(),
+	}))
+	require.NoError(t, write.SetProto(append(key(dal.SubHistoryAuditItem, 1), 0, 0, 0, 0), &auditpb.AuditItem{SerializedOrder: serialized}))
+	require.NoError(t, write.SetProto(key(dal.SubHistoryAudit, 2), &auditpb.AuditRecord{
+		Entry: &auditpb.AuditEntry{Sequence: 2, Outcome: &auditpb.AuditEntry_Failure{Failure: &auditpb.AuditFailure{}}},
+	}))
+	require.NoError(t, write.Commit())
+
+	emitter := &Emitter{store: store, builder: builder, config: EmitterConfig{
+		BatchSize: 10, EventTypes: map[commonpb.EventType]struct{}{commonpb.EventType_CREATED_LEDGER: {}},
+	}}
+	batch, scanned, more, err := emitter.collectAuditBatch(t.Context(), 0)
+	require.NoError(t, err)
+	require.False(t, more)
+	require.EqualValues(t, 2, scanned)
+	require.Len(t, batch, 1, "the refused proposal matches no log type")
+	require.Len(t, batch[0].GetLogs(), 2, "a match selects all logs in the proposal")
+	require.EqualValues(t, 1, batch[0].GetAudit().GetSequence())
+	items := batch[0].GetAudit().GetItems()
+	require.Len(t, items, 1)
+	require.NotEqual(t, serialized, items[0].GetSerializedOrder())
+	require.NotContains(t, string(items[0].GetSerializedOrder()), secret)
+	for _, format := range []Format{FormatJSON, FormatProto} {
+		message, err := serializeAuditEvent(batch[0], format)
+		require.NoError(t, err)
+		require.NotContains(t, string(message), secret)
+	}
+
+	emitter.config.EventTypes = nil
+	batch, _, _, err = emitter.collectAuditBatch(t.Context(), 1)
+	require.NoError(t, err)
+	require.Len(t, batch, 1)
+	require.NotNil(t, batch[0].GetAudit().GetFailure())
+	require.Empty(t, batch[0].GetLogs())
+}

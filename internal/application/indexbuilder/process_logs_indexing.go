@@ -101,7 +101,7 @@ func (b *Builder) backfillLogDateRow(cfg *ledgerIndexConfig, log *commonpb.Log) 
 // It does NOT call WriteProgress — the caller batches that.
 // cfg is the index configuration to use for this log entry (may differ from
 // b.indexConfig during backfill, where a temporary config is used).
-func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, proposals *appliedProposalSync) error {
+func (b *Builder) indexBackfillLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, excludedVolumes *postingExclusions) error {
 	if log.GetPayload() == nil {
 		return nil
 	}
@@ -135,8 +135,6 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 	if ledgerLog == nil || ledgerLog.GetData() == nil {
 		return nil
 	}
-
-	excludedVolumes := proposals.excludedForLog(log.GetSequence(), ledgerName, ledgerLog)
 
 	b.wb.SetEventSequence(log.GetSequence())
 

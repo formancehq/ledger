@@ -53,7 +53,7 @@ func TestHistoryReferencesResolveOneAuditPayload(t *testing.T) {
 	ref := dal.EncodeLogReference(auditSequence)
 	require.NoError(t, batch.SetBytes(key(dal.SubHistoryLog, 4), ref[:]))
 	require.NoError(t, batch.SetBytes(key(dal.SubHistoryLog, 5), ref[:]))
-	require.NoError(t, batch.SetBytes(key(dal.SubHistoryAppliedProposal, auditSequence), []byte{dal.HistoryReferenceTag}))
+
 	require.NoError(t, batch.Commit())
 
 	snapshot, err := store.NewReadHandle()
@@ -74,17 +74,14 @@ func TestHistoryReferencesResolveOneAuditPayload(t *testing.T) {
 	require.Len(t, got, 1)
 	require.True(t, logs[1].EqualVT(got[0]))
 
-	view, err := ReadAppliedProposal(ctx, snapshot, auditSequence)
+	replay, err := ReadAuditReplayRecords(snapshot, 0)
 	require.NoError(t, err)
-	require.True(t, (&proposalpb.AppliedProposal{
-		Sequence: auditSequence, MinLogSequence: 4, MaxLogSequence: 5, TransientVolumes: effects.GetTransientVolumes(),
-	}).EqualVT(view))
-	stream, err := ReadAppliedProposals(ctx, snapshot, nil)
+	defer func() { require.NoError(t, replay.Close()) }()
+	record, err := replay.Next(ctx)
 	require.NoError(t, err)
-	proposals, err := cursor.Collect(stream)
-	require.NoError(t, err)
-	require.Len(t, proposals, 1)
-	require.True(t, view.EqualVT(proposals[0]))
+	require.EqualValues(t, auditSequence, record.Entry.GetSequence())
+	require.Equal(t, effects.GetTransientVolumes(), record.Effects.GetTransientVolumes())
+	require.Len(t, record.Logs, 2)
 
 	// A locator outside the record's range must fail. It must not return a
 	// plausible log at a different sequence.

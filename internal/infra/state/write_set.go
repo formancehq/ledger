@@ -97,7 +97,7 @@ type WriteSet struct {
 	purgedVolumeKeys []domain.VolumeKey
 
 	// transientVolumes holds unique transient (account, asset) volumes per
-	// ledger, populated during Merge for inclusion in the AppliedProposal
+	// ledger, populated during Merge for inclusion in the AuditEffects
 	// entry. The asset dimension is preserved so a multi-asset account is
 	// correctly described when only some of its assets are transient.
 	transientVolumes map[string][]*commonpb.TouchedVolume
@@ -268,7 +268,7 @@ type mergeDrained struct {
 //     ZonePerLedger (0x03): SubPLReversions (01) → MirrorSourceHead (04) →
 //     MirrorStatus (06). Sub-prefix 05 is reserved and unused (EN-1513).
 //     ZoneHistory (0x04): SubHistoryLog references (01). SubHistoryAudit (02),
-//     AuditItem (03) and AppliedProposal (04) are written by applyProposal
+//     AuditItem (03) are written by applyProposal
 //     after Merge returns, preserving the global History ordering.
 //     ZoneIdempotency (0x05).
 //     ZoneGlobal (0x06): LedgerInfo (03) → SigningKey (04) → SigningConfig
@@ -467,7 +467,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	}
 
 	// Collect unique transient (account, asset) volumes per ledger for the
-	// AppliedProposal entry. Purged volumes are not aggregated here — the
+	// AuditEffects record. Purged volumes are not aggregated here — the
 	// per-log subset is computed below via buildPurgedByLog and injected
 	// into each LedgerLog.purged_volumes.
 	if len(d.partResult.transient) > 0 {

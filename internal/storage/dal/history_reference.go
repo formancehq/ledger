@@ -8,8 +8,7 @@ import (
 
 // HistoryReferenceTag is an invalid protobuf tag. Live history indexes use
 // it to distinguish audit references from inline rows in disposable replay
-// stores. It is also the entire value at an applied-proposal reference key,
-// whose sequence already identifies the audit record.
+// stores.
 const HistoryReferenceTag byte = 0
 
 // EncodeLogReference identifies the audit entry that owns a log's payload.

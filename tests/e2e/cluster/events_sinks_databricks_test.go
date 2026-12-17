@@ -32,7 +32,7 @@ var _ = Describe("Events Sinks Databricks", Ordered, func() {
 	)
 
 	const (
-		table = "ledger_events_e2e"
+		table = "ledger_audit_events_e2e"
 	)
 
 	BeforeAll(func() {
@@ -116,18 +116,10 @@ var _ = Describe("Events Sinks Databricks", Ordered, func() {
 
 		qualifiedTable := fmt.Sprintf("%s.%s.%s", dbCatalog, dbSchema, table)
 
-		type eventRow struct {
-			LogSequence string
-			Type        string
-			Ledger      string
-			Date        time.Time
-			Data        string
-		}
-
-		var rows []eventRow
+		var rows []string
 		Eventually(func(g Gomega) {
 			result, err := db.QueryContext(context.Background(),
-				fmt.Sprintf("SELECT log_sequence, type, ledger, date, data FROM %s WHERE ledger = 'db-test' ORDER BY log_sequence", qualifiedTable))
+				fmt.Sprintf("SELECT data FROM %s ORDER BY audit_sequence", qualifiedTable))
 			if err != nil {
 				g.Expect(err).To(Succeed())
 				return
@@ -136,29 +128,13 @@ var _ = Describe("Events Sinks Databricks", Ordered, func() {
 
 			rows = nil
 			for result.Next() {
-				var row eventRow
-				g.Expect(result.Scan(&row.LogSequence, &row.Type, &row.Ledger, &row.Date, &row.Data)).To(Succeed())
+				var row string
+				g.Expect(result.Scan(&row)).To(Succeed())
 				rows = append(rows, row)
 			}
 			g.Expect(result.Err()).To(Succeed())
-			g.Expect(len(rows)).To(BeNumerically(">=", 2))
+			expectSinkAuditLogs(g, rows, "db-test")
 		}).Within(30 * time.Second).ProbeEvery(2 * time.Second).Should(Succeed())
-
-		// Find CREATED_LEDGER and COMMITTED_TRANSACTION among received events
-		var (
-			foundCreatedLedger bool
-			foundCommittedTx   bool
-		)
-		for _, row := range rows {
-			if row.Type == "created_ledger" && row.Ledger == "db-test" {
-				foundCreatedLedger = true
-			}
-			if row.Type == "committed_transaction" && row.Ledger == "db-test" {
-				foundCommittedTx = true
-			}
-		}
-		Expect(foundCreatedLedger).To(BeTrue(), "should find CREATED_LEDGER event for db-test")
-		Expect(foundCommittedTx).To(BeTrue(), "should find COMMITTED_TRANSACTION event for db-test")
 
 		// Verify sink status shows healthy
 		Eventually(func(g Gomega) {

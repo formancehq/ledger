@@ -11,6 +11,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -55,9 +56,6 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				netZero.GetPayload().GetApply().GetLog().EphemeralVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
 				for _, log := range []*commonpb.Log{fund, drain, netZero} {
 					writeLogToFSM(t, b, log)
-					if log.GetSequence() < 3 {
-						writeAppliedProposalToFSM(t, b, log.GetSequence(), log.GetSequence(), log.GetSequence())
-					}
 				}
 
 				// Simulate the deployed READY projection, retaining a valid row while
@@ -95,6 +93,14 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				require.Equal(t, uint32(2), pending)
 				require.Len(t, b.backfillTasks, 1)
 
+				// Leave the log key in place while dropping its audit effects.
+				key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(3).Build()
+				session := b.pebbleStore.OpenWriteSession()
+				require.NoError(t, session.SetProto(key, &auditpb.AuditRecord{Entry: &auditpb.AuditEntry{
+					Sequence: 3, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: 3, MaxLogSequence: 3}},
+				}}))
+				require.NoError(t, session.Commit())
+
 				// Missing proposal evidence after valid historical rows must reject the
 				// whole batch. Neither rows nor its resume cursor may advance, so the
 				// repaired evidence can be retried without skipping the missing rows.
@@ -104,10 +110,10 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 					process = b.processBackfill
 				}
 				err = process(context.Background(), make(chan struct{}), task, time.Now().Add(time.Second))
-				require.ErrorContains(t, err, "applied proposal cursor failed")
+				require.ErrorContains(t, err, "inconsistent log range")
 				require.Zero(t, task.cursor)
 				require.Equal(t, []uint64{tc.retained}, historicalRepairIDs(t, b, tc.prefix, ledger, address))
-				writeAppliedProposalToFSM(t, b, 3, 3, 3)
+				writeLogToFSM(t, b, netZero)
 				if route == "generic" {
 					require.NoError(t, process(context.Background(), make(chan struct{}), task, time.Now().Add(time.Second)))
 					require.Equal(t, uint64(3), task.cursor)
@@ -169,7 +175,7 @@ func TestHistoricalAddressLiveFoldPreservesPurgedHistory(t *testing.T) {
 	drain.GetPayload().GetApply().GetLog().PurgedVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
 	writeLogToFSM(t, b, fund)
 	writeLogToFSM(t, b, drain)
-	writeAppliedProposalToFSM(t, b, 1, 1, 2)
+
 	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), cursor)

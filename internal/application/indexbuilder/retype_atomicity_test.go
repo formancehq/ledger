@@ -51,7 +51,7 @@ func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testi
 
 	backfillKey := backfillBBKey(ledger, id)
 	progressBatch := b.readStore.NewBatch()
-	require.NoError(t, b.readStore.WriteBackfillProgress(progressBatch, backfillKey, 77))
+	require.NoError(t, b.readStore.WriteBackfillProgress(progressBatch, backfillKey, 77, 77))
 	require.NoError(t, progressBatch.Commit())
 
 	fsmBatch := b.pebbleStore.OpenWriteSession()
@@ -89,7 +89,6 @@ func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testi
 			},
 		}},
 	})
-	writeAppliedProposalToFSM(t, b, 1, 1, 1)
 
 	corruptAuditItemKey := dal.NewKeyBuilder().
 		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).
@@ -116,7 +115,7 @@ func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testi
 	assert.Equal(t, uint64(77), b.backfillTasks[0].cursor,
 		"failed fold must roll back the in-memory backfill reset")
 	assert.Equal(t, uint64(0), b.lastAuditSequence.Load())
-	persistedCursor, ok := b.readStore.ReadBackfillProgress(backfillKey)
+	persistedCursor, _, ok := b.readStore.ReadBackfillProgress(backfillKey)
 	require.True(t, ok)
 	assert.Equal(t, uint64(77), persistedCursor,
 		"failed fold must retain the durable cursor paired with pending v1")
@@ -136,7 +135,7 @@ func TestRetypeDuringBackfill_FailedFoldRollsBackThenRetriesAndRestarts(t *testi
 	assert.Equal(t, uint32(2), after.HighWater)
 	assert.True(t, after.PendingTypeDeclared)
 	assert.Equal(t, commonpb.MetadataType_METADATA_TYPE_UINT64, after.PendingType)
-	_, ok = b.readStore.ReadBackfillProgress(backfillKey)
+	_, _, ok = b.readStore.ReadBackfillProgress(backfillKey)
 	assert.False(t, ok, "successful retry must commit the cursor reset")
 
 	// Simulate a crash after the successful retry: discard every local cache

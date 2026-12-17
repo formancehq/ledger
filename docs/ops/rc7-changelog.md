@@ -167,3 +167,17 @@
 - `ledger run` removes `--disable-audit-index`. Remove the flag from launch
   arguments. A fresh bucket starts with an empty audit index registry.
   Manage indexes with the [bucket index commands](../technical/architecture/subsystems/indexer/audit-indexes.md).
+
+
+## Event sink delivery
+
+- Sinks deliver one versioned audit envelope per selected committed proposal.
+  The envelope includes the public audit entry and its ordered logs. Empty
+  `eventTypes` selects all entries, including audited refusals. An explicit type
+  list selects the entire proposal when any committed log matches.
+- Sink positions use audit sequences. Update HTTP and broker consumers to decode
+  `AuditEvent`, and configure NATS streams for `{topic}.audit`. Configure a new
+  table per bucket stream for ClickHouse and Databricks. The new defaults and
+  format are documented in the [event sink contract](../technical/architecture/subsystems/events-mirror/events.md).
+- Primary history retains the audit records and log lookups. The FSM removes
+  the separate applied-proposal index in the RC.7 fresh-storage epoch.

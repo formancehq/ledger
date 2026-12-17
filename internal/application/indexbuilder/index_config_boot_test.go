@@ -19,7 +19,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -193,7 +192,7 @@ func (c *bootQueryWaitContext) Done() <-chan struct{} {
 }
 
 // commitBootQueryState installs synthetic committed output atomically,
-// including the AppliedProposal coverage required by the real posting fold.
+// including the audit records required by the real posting fold.
 func commitBootQueryState(t *testing.T, b *Builder, horizon uint64, logs []*commonpb.Log, mutate func(*dal.WriteSession)) {
 	t.Helper()
 	batch := b.pebbleStore.OpenWriteSession()
@@ -202,10 +201,6 @@ func commitBootQueryState(t *testing.T, b *Builder, horizon uint64, logs []*comm
 	}
 	if len(logs) > 0 {
 		require.NoError(t, appendAuditedTestLogs(batch, logs))
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).PutUint64(horizon).Build()
-		require.NoError(t, batch.SetProto(key, &proposalpb.AppliedProposal{
-			Sequence: horizon, MinLogSequence: logs[0].GetSequence(), MaxLogSequence: logs[len(logs)-1].GetSequence(),
-		}))
 	}
 	require.NoError(t, state.SetAppliedIndex(batch, horizon))
 	require.NoError(t, batch.Commit())
@@ -296,7 +291,7 @@ func TestBootInitRestoresIndexStateWithoutMainRegistry(t *testing.T) {
 				require.NoError(t, b.readStore.WriteRaftProgress(batch, folded))
 				require.NoError(t, b.readStore.WriteIndexVersionState(batch, ledger, canonical, test.version))
 				if test.backfill {
-					require.NoError(t, b.readStore.WriteBackfillProgress(batch, backfillBBKey(ledger, index.id), 2))
+					require.NoError(t, b.readStore.WriteBackfillProgress(batch, backfillBBKey(ledger, index.id), 2, 2))
 				}
 				if test.rewrite {
 					encodedCursor := append([]byte{byte(test.version.PendingType)}, []byte("saved-rmap-cursor")...)

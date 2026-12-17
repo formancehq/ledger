@@ -88,14 +88,6 @@ func appendLogReferences(batch *dal.WriteSession, logs []*commonpb.Log, auditSeq
 	return nil
 }
 
-// appendAppliedProposalReference indexes successful outcomes for historical
-// proposal cursors. The key's sequence already identifies the audit record.
-func appendAppliedProposalReference(batch *dal.WriteSession, sequence uint64) error {
-	key := batch.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).PutUint64(sequence).Consume()
-
-	return batch.SetBytes(key, []byte{dal.HistoryReferenceTag})
-}
-
 // AppendAuditItems appends per-order audit items to the batch.
 // Key format: [ZoneHistory][SubHistoryAuditItem][audit_sequence BE 8][order_index BE 4].
 func appendAuditItems(b *dal.WriteSession, auditSequence uint64, items ...*auditpb.AuditItem) error {

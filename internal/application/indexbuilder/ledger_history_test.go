@@ -216,7 +216,7 @@ func TestSeveralIndexesOnFreshLedgersSkipLargeForeignHistory(t *testing.T) {
 			current, pending := b.versionFor(ledger, indexes.Canonical(id))
 			assert.NotZero(t, current)
 			assert.Zero(t, pending)
-			_, cursorExists := b.readStore.ReadBackfillProgress(backfillBBKey(ledger, id))
+			_, _, cursorExists := b.readStore.ReadBackfillProgress(backfillBBKey(ledger, id))
 			assert.False(t, cursorExists)
 		}
 	}
@@ -356,7 +356,7 @@ func TestHandleCreatedIndexLogHistoryStateMatrix(t *testing.T) {
 					assert.NotZero(t, current)
 					assert.Zero(t, pending)
 					assert.Empty(t, b.backfillTasks)
-					_, cursorExists := b.readStore.ReadBackfillProgress(backfillBBKey("ledger", indexType.id))
+					_, _, cursorExists := b.readStore.ReadBackfillProgress(backfillBBKey("ledger", indexType.id))
 					assert.False(t, cursorExists)
 				} else {
 					assert.Zero(t, current)
@@ -1452,8 +1452,7 @@ func TestInitialIndexesBeforeHistoryInSameFoldSkipBackfill(t *testing.T) {
 	writeLogToFSM(t, b, ledgerPayloadLog(5, ledger, 4, &commonpb.LedgerLogPayload_OrderSkipped{
 		OrderSkipped: &commonpb.OrderSkippedLog{},
 	}, 50))
-	writeAppliedProposalToFSM(t, b, 1, 1, 4)
-	writeAppliedProposalToFSM(t, b, 2, 5, 5)
+
 	cursor, err := b.processLogs(t.Context(), 0, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), cursor)
@@ -1465,7 +1464,7 @@ func TestInitialIndexesBeforeHistoryInSameFoldSkipBackfill(t *testing.T) {
 		current, pending := b.versionFor(ledger, indexes.Canonical(id))
 		require.Equal(t, uint32(1), current)
 		require.Zero(t, pending)
-		_, hasCursor := b.readStore.ReadBackfillProgress(backfillBBKey(ledger, id))
+		_, _, hasCursor := b.readStore.ReadBackfillProgress(backfillBBKey(ledger, id))
 		require.False(t, hasCursor)
 	}
 }

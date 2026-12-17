@@ -86,13 +86,16 @@ func ReadAuditRecords(ctx context.Context, reader dal.PebbleReader, afterSequenc
 	kb := dal.NewKeyBuilder()
 	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit)
 
-	if afterSequence != nil {
+	if afterSequence != nil && *afterSequence != math.MaxUint64 {
 		kb.PutUint64(*afterSequence + 1)
 	}
 
 	lowerBound := kb.Build()
 
 	upperBound := dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryAudit)
+	if afterSequence != nil && *afterSequence == math.MaxUint64 {
+		lowerBound = upperBound
+	}
 
 	iter, err := dal.NewBoundedIter(reader, lowerBound, upperBound)
 	if err != nil {

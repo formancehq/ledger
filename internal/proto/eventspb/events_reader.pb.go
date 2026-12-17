@@ -4,6 +4,7 @@
 package eventspb
 
 import (
+	auditpb "github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -109,3 +110,87 @@ func (l eventListReadonly) Range(yield func(int, EventReader) bool) {
 // NewEventListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewEventListReader(s []*Event) EventListReader { return eventListReadonly(s) }
+
+// AuditEventReader provides read-only access to AuditEvent.
+// Call Mutate() to obtain a mutable clone.
+type AuditEventReader interface {
+	GetApp() string
+	GetVersion() string
+	GetAudit() auditpb.AuditEntryReader
+	GetLogs() commonpb.LogListReader
+	Mutate() *AuditEvent
+}
+
+type auditEventReadonly AuditEvent
+
+func (r *auditEventReadonly) GetApp() string {
+	return (*AuditEvent)(r).GetApp()
+}
+
+func (r *auditEventReadonly) GetVersion() string {
+	return (*AuditEvent)(r).GetVersion()
+}
+
+func (r *auditEventReadonly) GetAudit() auditpb.AuditEntryReader {
+	v := (*AuditEvent)(r).GetAudit()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *auditEventReadonly) GetLogs() commonpb.LogListReader {
+	return commonpb.NewLogListReader((*AuditEvent)(r).GetLogs())
+}
+
+func (r *auditEventReadonly) Mutate() *AuditEvent {
+	return (*AuditEvent)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AuditEvent.
+func (m *AuditEvent) AsReader() AuditEventReader {
+	if m == nil {
+		return nil
+	}
+	return (*auditEventReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AuditEvent.
+func (m *AuditEvent) Mutate() *AuditEvent {
+	return m.CloneVT()
+}
+
+// AuditEventListReader provides read-only iteration over []*AuditEvent.
+type AuditEventListReader interface {
+	Len() int
+	Get(i int) AuditEventReader
+	Range(yield func(int, AuditEventReader) bool)
+}
+
+type auditEventListReadonly []*AuditEvent
+
+func (l auditEventListReadonly) Len() int { return len(l) }
+
+func (l auditEventListReadonly) Get(i int) AuditEventReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l auditEventListReadonly) Range(yield func(int, AuditEventReader) bool) {
+	for i, v := range l {
+		var r AuditEventReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAuditEventListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAuditEventListReader(s []*AuditEvent) AuditEventListReader { return auditEventListReadonly(s) }

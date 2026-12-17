@@ -7,7 +7,7 @@
     "internal/domain/replay/**",
     "internal/query/audit.go",
     "internal/query/log.go",
-    "internal/query/applied_proposal.go",
+    "internal/query/audit_replay.go",
     "internal/query/reversions.go",
     "internal/storage/dal/**",
     "internal/storage/readstore/**",
@@ -80,7 +80,7 @@
   "adversarial_questions": [
     "Does a proposed missing-audit finding distinguish an expected UncommittedFailure from a definitive outcome with retained independent evidence? Can a checker misread the absent technical attempt as a sequence gap or overlook a genuinely missing audited entry?",
     "For each persisted primary keyspace and meaningful field, which production Check call verifies it, from which verified source, over what interval and in which comparison direction? Which unmatched-key, decoder, continue, early-return or unregistered-variant branch can omit a required comparison? Is the omission new, an approved exemption, or a known gap?",
-    "Can corrupting the source used to choose bounds hide the data that should expose corruption? Inspect audit entries, separate items, stored logs, applied proposals and proposal-boundary readers without assuming equal stream cardinality. What do empty, rejected, idempotent replay and multi-order proposals actually persist at this SHA?",
+    "Can corrupting the source used to choose bounds hide the data that should expose corruption? Inspect audit entries, separate items, stored logs, embedded transient effects and proposal-boundary readers without assuming equal stream cardinality. What do empty, rejected, idempotent replay and multi-order proposals actually persist at this SHA?",
     "After a broken chain or partial fold, which expectations are complete, which passes are suppressed or marked incomplete, and what does the consumer actually observe? Can errors from iterator creation/value/advance/termination, decoding, scratch storage, cancellation or stream delivery disappear behind progress or EOF?",
     "Can two unreplayed, conflict-skippable ExecuteNumscript orders on one account metadata key hide the earlier uncertainty from a legitimate intervening METADATA_NOT_FOUND skip? Does an unaffected key with a forged skip still produce INVALID_SKIP, and do wrong reason or target/key facts remain detectable for the affected key?",
     "Does a pass reconstruct from orders, from checked derived logs, or from unchecked live state? Can coordinated corruption of two projections make them agree, or a shared producer/replay helper reproduce the same wrong result? Identify the first missing independent check and a trusted witness; route the originating accounting or restore defect to its owner.",

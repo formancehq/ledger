@@ -389,3 +389,10 @@ Interrupted reset/marker initialization must never retain an advanced cursor
 without its account counts. Unknown versions fail open. This domain owns lost
 progress or incoherent replay; arithmetic at an established cursor belongs to
 `accounting-invariants`.
+
+
+For historical business backfills, induce a failure after the first log of a
+multi-log audit entry and verify that the pending index rows and both persisted
+positions remain at the preceding commit. On retry the whole entry must be
+applied. Compare posting-optimized and generic replay with live projection at
+the same log pin, including a refusal that advances the audit cursor alone.

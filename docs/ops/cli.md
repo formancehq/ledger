@@ -5321,16 +5321,10 @@ omits the Secret row when no HMAC secret is set.
 
 Currently supported sink types: **NATS JetStream**, **ClickHouse**, **Kafka**, **HTTP**, **Databricks**.
 
-NATS subjects are `{topic}.{ledgerToken}.{lowercaseEventType}`. Ledger-name dots
-are encoded as `%2E`, so ledger `a..b` publishes under
-`ledger.events.a%2E%2Eb.created_ledger` with topic `ledger.events`. The token
-`_system` denotes an empty event ledger; exact ledger names `_` and `_system`
-are reserved and rejected at admission.
-Ordinary names such as `orders` are unchanged. Update exact consumer filters,
-stream subjects and NATS permissions for encoded names; a dotted name is now
-one token, not a subject hierarchy. Payloads retain the original ledger name.
-See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-ledger-name-routing)
-for examples and wildcard behavior.
+RC.7 NATS sinks publish audit envelopes to `{topic}.audit`. Configure stream
+filters, consumer filters and permissions for that subject. The payload retains
+the original ledger names and can carry logs for several ledgers in one entry.
+See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-audit-routing).
 
 ```bash
 # Add a NATS sink with default settings

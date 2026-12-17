@@ -40,7 +40,7 @@ const (
 	CounterNumscriptExecution byte = 0x03 // numscript_execution_count — count CreateTransactionOrder with Script or NumscriptReference
 	CounterReference          byte = 0x04 // reference_count          — count CreateTransactionOrder with non-empty Reference
 	CounterEphemeralEvicted   byte = 0x05 // ephemeral_evicted_count  — per-cell purges (deduplicated per proposal) plus remaining cells of closed accounts
-	CounterTransientUsed      byte = 0x06 // transient_used_count     — sum len(AppliedProposal.TransientVolumes[ledger].Volumes) per proposal
+	CounterTransientUsed      byte = 0x06 // transient_used_count     — sum len(AuditEffects.TransientVolumes[ledger].Volumes) per proposal
 	CounterVolume             byte = 0x07 // volume_count             — new kept cells minus per-cell purges (deduplicated) and remaining cells of closed accounts
 )
 

@@ -163,7 +163,7 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 	// nil would stream from the very first entry.
 	afterSeq := cursor
 
-	entriesCursor, err := query.ReadAuditEntries(ctx, handle, &afterSeq)
+	entriesCursor, err := query.ReadAuditRecords(ctx, handle, &afterSeq)
 	if err != nil {
 		return cursor, fmt.Errorf("opening audit cursor: %w", err)
 	}
@@ -189,7 +189,7 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 		)
 
 		for batchCount < b.batchSize {
-			entry, err := entriesCursor.Next()
+			record, err := entriesCursor.Next()
 			if err != nil {
 				if errors.Is(err, io.EOF) {
 					eof = true
@@ -200,6 +200,10 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 				return cursor, fmt.Errorf("reading audit entry: %w", err)
 			}
 
+			entry := record.GetEntry()
+			if entry == nil {
+				return cursor, errors.New("audit record has no header")
+			}
 			lastAuditSeq = entry.GetSequence()
 			if b.onAuditEntryAttempt != nil {
 				b.onAuditEntryAttempt(lastAuditSeq)
@@ -213,19 +217,10 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 				continue
 			}
 
-			// The AppliedProposal view resolves transient volumes from the audit
-			// record. Transientness depends on the WriteSet's final aggregate
-			// state, so these volumes are scoped to the batch.
-			proposal, err := query.ReadAppliedProposal(ctx, handle, entry.GetSequence())
-			if err != nil {
-				return cursor, fmt.Errorf("reading applied proposal for seq %d: %w", entry.GetSequence(), err)
-			}
-
-			if proposal != nil {
-				for ledger, tvList := range proposal.GetTransientVolumes() {
-					if n := len(tvList.GetVolumes()); n > 0 {
-						state.addCounter(ledger, usagestore.CounterTransientUsed, counterDelta(n))
-					}
+			// Transientness is a property of the whole committed proposal.
+			for ledger, volumes := range record.GetEffects().GetTransientVolumes() {
+				if n := len(volumes.GetVolumes()); n > 0 {
+					state.addCounter(ledger, usagestore.CounterTransientUsed, counterDelta(n))
 				}
 			}
 

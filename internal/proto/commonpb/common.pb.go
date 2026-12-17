@@ -3308,7 +3308,7 @@ type Log struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Sequence uint64                 `protobuf:"fixed64,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	Payload  *LogPayload            `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
-	// Batch identity (idempotency key + signature) lives on AppliedProposal
+	// Batch identity (idempotency key + signature) lives on the audit entry
 	// (proposal.proto), not on the log.
 	ResponseSignature *signaturepb.SignedLog `protobuf:"bytes,3,opt,name=response_signature,json=responseSignature,proto3" json:"response_signature,omitempty"` // public verification envelope, not a secret
 	unknownFields     protoimpl.UnknownFields
@@ -5442,7 +5442,7 @@ type SinkConfig struct {
 	Format        string            `protobuf:"bytes,7,opt,name=format,proto3" json:"format,omitempty"`                                                          // "json" or "protobuf" (default: "json")
 	BatchSize     int32             `protobuf:"varint,8,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`                                  // Max events per batch (default: 64)
 	BatchDelayMs  int64             `protobuf:"varint,9,opt,name=batch_delay_ms,json=batchDelayMs,proto3" json:"batch_delay_ms,omitempty"`                       // Max delay before flush in ms (default: 10)
-	EventTypes    []EventType       `protobuf:"varint,10,rep,packed,name=event_types,json=eventTypes,proto3,enum=common.EventType" json:"event_types,omitempty"` // Empty = all events (default)
+	EventTypes    []EventType       `protobuf:"varint,10,rep,packed,name=event_types,json=eventTypes,proto3,enum=common.EventType" json:"event_types,omitempty"` // Any match selects the whole audit entry; empty selects all entries
 	ControllerId  string            `protobuf:"bytes,11,opt,name=controller_id,json=controllerId,proto3" json:"controller_id,omitempty"`                         // Opaque owner identity (EventSink CR UID); empty for manually managed sinks
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5610,7 +5610,7 @@ func (*SinkConfig_Databricks) isSinkConfig_Type() {}
 type SinkStatus struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SinkName      string                 `protobuf:"bytes,1,opt,name=sink_name,json=sinkName,proto3" json:"sink_name,omitempty"`
-	Cursor        uint64                 `protobuf:"fixed64,2,opt,name=cursor,proto3" json:"cursor,omitempty"` // Last published sequence
+	Cursor        uint64                 `protobuf:"fixed64,2,opt,name=cursor,proto3" json:"cursor,omitempty"` // Last consumed audit sequence
 	Error         *SinkError             `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`     // Most recent error (nil = healthy)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
