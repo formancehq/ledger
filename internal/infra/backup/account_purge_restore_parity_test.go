@@ -216,3 +216,59 @@ func TestBackup_WriteTimeAccountConversionSecondCheckpointParity(t *testing.T) {
 	verifyClosed(restored)
 	auditKeyCheckerClean(t, restored)
 }
+
+// The second complete checkpoint must contain only the latest lifetime, even
+// when the closure and re-funding occurred in the same atomic proposal.
+func TestBackup_PerOperationRefundSecondCheckpointParity(t *testing.T) {
+	t.Parallel()
+	const ledger, account, bucket = "operation-restore", "holds:one", "operation-restore"
+	storage := newInMemoryBackupStorage()
+	store := newBackupTestStore(t)
+	seedBackupTestAuditKey(t, store)
+	source := newScriptedNode(t, store)
+	source.applyClusterPolicy(&commonpb.ClusterPolicy{
+		Revision: 1, QueryCheckpointLimit: 10,
+		MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
+		MetadataMaxKeyBytes:         domain.DefaultMetadataMaxKeyBytes,
+		MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
+		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
+		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
+	})
+	move := func(from, to string, amount int64) *servicepb.Request {
+		return actions.CreateTransactionAction(ledger, []*commonpb.Posting{actions.NewPosting(from, to, big.NewInt(amount), "USD")}, nil, nil)
+	}
+	source.apply(actions.CreateLedgerAction(ledger, nil), actions.AddEphemeralAccountTypeAction(ledger, "holds", "holds:{id}"))
+	source.apply(move("world", account, 10), actions.SaveAccountMetadataAction(ledger, account, map[string]string{"old": "discard"}))
+	attrs := attributes.New()
+	key := domain.AccountKey{LedgerName: ledger, Account: account}
+	before, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	require.NoError(t, store.Flush())
+	_, err = RunBackup(t.Context(), logging.Testing(), store, storage, bucket, "first")
+	require.NoError(t, err)
+	source.apply(move(account, "world", 10), move("world", account, 3), actions.SaveAccountMetadataAction(ledger, account, map[string]string{"new": "retain"}))
+	require.NoError(t, store.Flush())
+	_, err = RunBackup(t.Context(), logging.Testing(), store, storage, bucket, "second")
+	require.NoError(t, err)
+	manifest, err := ReadManifest(t.Context(), storage, ManifestKey(bucket))
+	require.NoError(t, err)
+	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
+	for _, current := range []*dal.Store{store, restored} {
+		row, err := attrs.AccountIncarnation.Get(current, key.Bytes())
+		require.NoError(t, err)
+		require.Greater(t, row.GetBirthSequence(), before.GetBirthSequence())
+		require.Equal(t, uint64(1), row.GetLiveVolumeCount())
+		volume, err := attrs.Volume.Get(current, domain.NewVolumeKey(ledger, account, "USD", "").Bytes())
+		require.NoError(t, err)
+		require.Equal(t, uint64(3), volume.GetInput().ToBigInt().Uint64())
+		require.Zero(t, volume.GetOutput().ToBigInt().Sign())
+		old, err := attrs.Metadata.Get(current, (domain.MetadataKey{AccountKey: key, Key: "old"}).Bytes())
+		require.NoError(t, err)
+		require.Nil(t, old)
+		fresh, err := attrs.Metadata.Get(current, (domain.MetadataKey{AccountKey: key, Key: "new"}).Bytes())
+		require.NoError(t, err)
+		require.Equal(t, "retain", fresh.GetStringValue())
+		auditKeyCheckerClean(t, current)
+	}
+}

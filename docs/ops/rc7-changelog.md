@@ -15,9 +15,17 @@
   membership are removed together; transaction and audit history remain.
   Funding the same address later opens a fresh incarnation. Adding a matching
   EPHEMERAL type or removing a more-specific type does not scan or immediately
-  convert older accounts. Later writes use the final account-type chart and
+  convert older accounts. Later writes use the account-type chart visible to that operation and
   can convert an existing NORMAL incarnation to EPHEMERAL, closing it at zero
-  live cells. Newly opened incarnations use the same final chart.
+  live cells. Newly opened incarnations use the same operation-local chart.
+- Saving metadata on an ephemeral account whose balances are all zero at the end of that operation
+  now rejects the entire atomic request with `EPHEMERAL_ACCOUNT_UNFUNDED`
+  (HTTP 400 / gRPC `FailedPrecondition`), instead of succeeding and immediately
+  purging the metadata. Fund the account in the same transaction or a preceding
+  operation, or update metadata while it remains open. Later funding cannot
+  rescue an earlier metadata save; closure and re-funding take effect between
+  operations, including within one atomic batch. The protocol revision
+  remains 40.
 - `GetAccount` now returns 404 for an EPHEMERAL address without a current
   incarnation, including after purge. Normal zero-balance accounts retain
   their prior point-read behavior. This is a breaking response-status change;

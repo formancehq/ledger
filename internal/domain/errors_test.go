@@ -399,6 +399,7 @@ func TestEveryDomainErrorImplementsDescribable(t *testing.T) {
 		"ErrDependencyDiscoveryFailed":     &ErrDependencyDiscoveryFailed{},
 		"ErrBalanceNotPreloaded":           &ErrBalanceNotPreloaded{},
 		"ErrTransientAccountNonZero":       &ErrTransientAccountNonZero{},
+		"ErrEphemeralAccountUnfunded":      &ErrEphemeralAccountUnfunded{},
 		"ErrFilterCompilation":             &ErrFilterCompilation{},
 		"ErrInvalidOrderType":              &ErrInvalidOrderType{},
 		"ErrIdempotencyCheckFailed":        &ErrIdempotencyCheckFailed{},

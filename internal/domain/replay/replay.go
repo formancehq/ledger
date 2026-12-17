@@ -291,10 +291,12 @@ type pendingEphemeralPurge struct {
 type ExclusionCollector func(ledger, account, asset, color string)
 
 // EphemeralPurgeBuffer accumulates transaction postings until the caller reaches
-// the same proposal boundary used by the FSM's WriteSet.Merge().
+// a lifecycle boundary. Ephemeral cells finalize per operation; transient
+// balancing retains its enclosing proposal boundary.
 type EphemeralPurgeBuffer struct {
-	byLedger map[string]*pendingEphemeralPurge
-	ledgers  []string
+	byLedger       map[string]*pendingEphemeralPurge
+	ledgers        []string
+	transientCells map[domain.VolumeKey]struct{}
 }
 
 // NewEphemeralPurgeBuffer creates a buffer for replay callers that know batch
@@ -321,6 +323,43 @@ func (b *EphemeralPurgeBuffer) Add(ledger string, postings []*commonpb.Posting) 
 	pending.postings = append(pending.postings, postings...)
 }
 
+// FlushOperation applies ephemeral purges before the next operation. Transient
+// cells retain their last writing operation's classification until proposal cleanup.
+func (b *EphemeralPurgeBuffer) FlushOperation(w Writer, types map[string][]accounttype.CompiledType, collector ExclusionCollector) error {
+	if b == nil {
+		return nil
+	}
+	if b.transientCells == nil {
+		b.transientCells = make(map[domain.VolumeKey]struct{})
+	}
+	for _, ledger := range b.ledgers {
+		pending := b.byLedger[ledger]
+		if err := simulatePurgeMode(ledger, pending.postings, w, types, collector, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL); err != nil {
+			return err
+		}
+		// Remember each cell's last writing operation, rather than applying a
+		// later chart-only change retroactively at the proposal boundary.
+		for _, posting := range pending.postings {
+			for _, address := range []string{posting.GetSource(), posting.GetDestination()} {
+				if address == "world" {
+					continue
+				}
+				key := domain.NewVolumeKey(ledger, address, posting.GetAsset(), posting.GetColor())
+				matched := accounttype.FindMatchingType(address, types[ledger])
+				if matched != nil && matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+					b.transientCells[key] = struct{}{}
+				} else {
+					delete(b.transientCells, key)
+				}
+			}
+		}
+	}
+	clear(b.byLedger)
+	b.ledgers = b.ledgers[:0]
+
+	return nil
+}
+
 // Flush applies the accumulated purge decisions once per replay batch.
 // collector — when non-nil — is invoked once per purged (ledger, account,
 // asset) so the integrity checker can derive its exclusion set from the
@@ -330,7 +369,7 @@ func (b *EphemeralPurgeBuffer) Flush(
 	ledgerAccountTypes map[string][]accounttype.CompiledType,
 	collector ExclusionCollector,
 ) error {
-	if b == nil || len(b.byLedger) == 0 {
+	if b == nil {
 		return nil
 	}
 
@@ -343,6 +382,12 @@ func (b *EphemeralPurgeBuffer) Flush(
 
 	clear(b.byLedger)
 	b.ledgers = b.ledgers[:0]
+	for key := range b.transientCells {
+		if err := purgeBalancedVolume(key, w, collector); err != nil {
+			return err
+		}
+	}
+	clear(b.transientCells)
 
 	return nil
 }
@@ -443,6 +488,11 @@ func SimulateEphemeralPurge(
 	ledgerAccountTypes map[string][]accounttype.CompiledType,
 	collector ExclusionCollector,
 ) error {
+	return simulatePurgeMode(ledger, postings, w, ledgerAccountTypes, collector, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL)
+}
+
+// NORMAL selects the legacy all-non-normal mode for standalone replay callers.
+func simulatePurgeMode(ledger string, postings []*commonpb.Posting, w Writer, ledgerAccountTypes map[string][]accounttype.CompiledType, collector ExclusionCollector, mode commonpb.AccountTypePersistence) error {
 	compiled := ledgerAccountTypes[ledger]
 	if len(compiled) == 0 {
 		return nil
@@ -466,6 +516,9 @@ func SimulateEphemeralPurge(
 			if matched == nil || matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
 				continue
 			}
+			if mode != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL && matched.GetPersistence() != mode {
+				continue
+			}
 
 			for _, p := range postings {
 				if p.GetSource() != addr && p.GetDestination() != addr {
@@ -478,31 +531,34 @@ func SimulateEphemeralPurge(
 					Color:      p.GetColor(),
 				}
 
-				keyBytes := vk.Bytes()
-
-				pair, err := w.GetVolume(keyBytes)
-				if err != nil {
-					return fmt.Errorf("reading volume for ephemeral check: %w", err)
-				}
-
-				if pair == nil {
-					continue
-				}
-
-				// Test the cumulative balance the Writer holds.
-				inBig := pair.GetInput().ToBigInt()
-				outBig := pair.GetOutput().ToBigInt()
-
-				if inBig.Cmp(outBig) == 0 {
-					if err := w.DeleteVolume(keyBytes); err != nil {
-						return fmt.Errorf("deleting ephemeral volume: %w", err)
-					}
-					if collector != nil {
-						collector(ledger, addr, p.GetAsset(), p.GetColor())
-					}
+				if err := purgeBalancedVolume(vk, w, collector); err != nil {
+					return err
 				}
 			}
 		}
+	}
+
+	return nil
+}
+
+// purgeBalancedVolume examines the cumulative balance already applied by replay.
+func purgeBalancedVolume(key domain.VolumeKey, w Writer, collector ExclusionCollector) error {
+	keyBytes := key.Bytes()
+	pair, err := w.GetVolume(keyBytes)
+	if err != nil {
+		return fmt.Errorf("reading volume for ephemeral check: %w", err)
+	}
+	if pair == nil {
+		return nil
+	}
+	if pair.GetInput().ToBigInt().Cmp(pair.GetOutput().ToBigInt()) != 0 {
+		return nil
+	}
+	if err := w.DeleteVolume(keyBytes); err != nil {
+		return fmt.Errorf("deleting ephemeral volume: %w", err)
+	}
+	if collector != nil {
+		collector(key.LedgerName, key.Account, key.Asset, key.Color)
 	}
 
 	return nil

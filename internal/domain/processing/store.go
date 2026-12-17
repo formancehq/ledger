@@ -194,3 +194,9 @@ type ScopeFactory interface {
 type SignalSink interface {
 	Absorb(order *raftcmdpb.Order, log *commonpb.Log)
 }
+
+// OperationFinalizer advances account lifetime state after a successful operation,
+// before the following operation can observe it.
+type OperationFinalizer interface {
+	FinalizeOperation(scope Scope, log *commonpb.Log) domain.Describable
+}

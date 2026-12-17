@@ -12,7 +12,10 @@ checkpoint, the second checkpoint contains the deletion of its current volume,
 metadata, and incarnation rows. Historical transactions remain. Restore takes
 those rows directly from the second checkpoint; Checker independently verifies
 the purge from audited postings, and a later funding write opens a new
-incarnation with a later birth sequence.
+incarnation with a later birth sequence. This also applies when closure and
+re-funding occur in separate operations of one atomic proposal: the checkpoint
+must contain only the latest lifetime, while history retains the intermediate
+closure and earlier transactions.
 
 ```text
 live(at capture) == restore(checkpoint(at capture))

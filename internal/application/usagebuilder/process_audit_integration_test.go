@@ -891,10 +891,8 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 			zeroCounters: []byte{usagestore.CounterNumscriptExecution, usagestore.CounterRevert},
 		},
 		{
-			// Case 4: multi-order dedup within one audit entry — a shared
-			// (account, asset) touched by three orders contributes to
-			// CounterVolume exactly once (entryVolumeState dedup).
-			name: "multi_order_shared_volume_dedup_within_entry",
+			// Case 4: later updates of a retained cell carry no new-kept annotation.
+			name: "multi_order_shared_volume_created_once",
 			entries: []seedAuditEntry{{
 				seq:     1,
 				success: true,
@@ -916,7 +914,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 11,
 						log: createdTxLog(11, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 2)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
+							nil,
 							nil, nil),
 					},
 					{
@@ -926,7 +924,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 12,
 						log: createdTxLog(12, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 3)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
+							nil,
 							nil, nil),
 					},
 				},

@@ -360,6 +360,7 @@ const (
 	ErrReasonAccountTypeHasAccounts        = "ACCOUNT_TYPE_HAS_ACCOUNTS"
 	ErrReasonAccountTypeConflict           = "ACCOUNT_TYPE_CONFLICT"
 	ErrReasonTransientAccountNonZero       = "TRANSIENT_ACCOUNT_NON_ZERO"
+	ErrReasonEphemeralAccountUnfunded      = "EPHEMERAL_ACCOUNT_UNFUNDED"
 	ErrReasonFilterCompilation             = "FILTER_COMPILATION_ERROR"
 	ErrReasonInvalidOrderType              = "INVALID_ORDER_TYPE"
 	ErrReasonInvalidApplyType              = "INVALID_APPLY_TYPE"
@@ -1780,3 +1781,16 @@ func (e *ErrExecutionPlanTooLarge) Error() string {
 }
 func (*ErrExecutionPlanTooLarge) Kind() ErrorKind { return KindValidation }
 func (*ErrExecutionPlanTooLarge) Reason() string  { return ErrReasonExecutionPlanTooLarge }
+
+// ErrEphemeralAccountUnfunded rejects metadata that would be discarded when
+// an ephemeral account closes at the end of the operation.
+type ErrEphemeralAccountUnfunded struct {
+	Ledger  string
+	Account string
+}
+
+func (e *ErrEphemeralAccountUnfunded) Error() string {
+	return fmt.Sprintf("cannot save metadata on unfunded ephemeral account %q in ledger %q: fund it in the same transaction or an earlier operation", e.Account, e.Ledger)
+}
+func (*ErrEphemeralAccountUnfunded) Kind() ErrorKind { return KindPrecondition }
+func (*ErrEphemeralAccountUnfunded) Reason() string  { return ErrReasonEphemeralAccountUnfunded }

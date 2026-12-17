@@ -148,3 +148,21 @@ If you find yourself wanting to bypass a layer (e.g. read from Pebble inside a h
 - [admission-cache-horizon.md](../admission/admission-cache-horizon.md) — admission-side rejection when ≥ 2 generations are predicted between propose and apply
 - [attributes.md](../attributes/attributes.md) — Pebble layout (0x01 attribute zone, 0x02 cache mirror)
 - [attribute-key-hashing.md](../attributes/key-hashing.md) — U128 derivation and collision tag scheme
+
+## Operation-local account lifecycle
+
+Successful order execution finalizes ephemeral metadata validity and account
+lifetime in the private WriteSet before the next operation executes. Mutation
+journals select only the operation's changed volume and metadata keys; no
+parent cache publication or main-store read is needed. A closure hides old
+state immediately from subsequent operations, while a later re-fund starts a
+fresh cache namespace. Logical posting transitions remain available separately
+for conservation checks across those lifetime resets.
+
+On proposal success, Merge drains the final overlays into the parent cache,
+stages closed-account range tombstones, then flushes the surviving attributes
+so a fresh lifetime in the same proposal survives its predecessor's deletion.
+The normal committer makes the storage batch durable. A business rejection
+before Merge discards all business staging; a Merge/storage failure after cache
+publication remains fatal with no general in-memory rollback. TRANSIENT
+balancing retains its proposal boundary. See [account lifecycle](../attributes/account-lifecycle.md).

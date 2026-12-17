@@ -41,9 +41,19 @@ resolve the current incarnation at apply. Disk-loaded account attribute seeds
 carry their source birth. Apply rejects births at or beyond the next log
 sequence, and reads only reach the current lifetime’s cache slots.
 Account-type-only proposals do not scan or reclassify older accounts.
-Later account writes use the final chart and can convert an existing NORMAL
+Later account writes use the chart visible to that operation and can convert an existing NORMAL
 incarnation to EPHEMERAL. These changes use the fresh-volume cutover and
 require no capability activation.
+
+RC.7 also rejects metadata saves on an EPHEMERAL account with zero balance at its operation boundary, using `EPHEMERAL_ACCOUNT_UNFUNDED`. Funding and metadata in one transaction, or funding in an earlier operation,
+remain valid. Later operations cannot rescue an earlier metadata save. The new error reason and typed failure details
+are additive protobuf members: existing numbers, field identities, successful
+proposal payloads, and service revision 40 remain unchanged. The apply outcome
+for an unfunded save intentionally changes under the RC.7 fresh-storage
+cutover, where old and new voters cannot coexist; it is not a mixed-version
+rolling change and requires no capability ID. Failure replay retains the
+new typed outcome without re-executing the rejected business writes. See
+[account lifetime](../attributes/account-lifecycle.md).
 
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.

@@ -359,3 +359,13 @@ Interrupted reset/marker initialization must never retain an advanced cursor
 without its account counts. Unknown versions fail open. This domain owns lost
 progress or incoherent replay; arithmetic at an established cursor belongs to
 `accounting-invariants`.
+
+## Per-operation ephemeral lifetimes
+
+Fold per-cell annotations and terminal closure in operation order, including
+multiple close/re-fund cycles within one proposal. Deduplicate repeated cells
+within an operation, while retaining distinct transitions across operations.
+A closure consumes only the previous lifetime's account baseline; it cannot
+subtract or hide later re-funding. Compare grouped and split histories at the
+same log horizons for volume and eviction counters, current metadata and
+asset memberships, with historical transaction mappings preserved.

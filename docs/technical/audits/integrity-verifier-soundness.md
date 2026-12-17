@@ -428,9 +428,11 @@ items and logs through account-type changes, volume transitions and
 and live cell counts, closure and later re-funding without taking expected
 values from the primary incarnation row under test. Compare expected and stored
 rows in both directions. An account-type-only proposal must not convert an
-older incarnation or emit a purge for it. Later account writes use the final
-chart and can convert that incarnation to EPHEMERAL. Compare untouched current
-state with terminal cleanup after a later drain or metadata-only write. A
+older incarnation or emit a purge for it. Later account writes use the chart visible to that operation and can convert that incarnation to EPHEMERAL. Compare untouched current
+state with terminal cleanup after a later drain or metadata deletion. A
+metadata save at zero operation-final balance must instead reject with
+`EPHEMERAL_ACCOUNT_UNFUNDED`, preserve the prior lifetime, and compare clean
+with its typed audit failure. A
 forged purge signal for an untouched older account must fail.
 The audit log's purge addresses are evidence to verify, not authority to assume
 that the projection was deleted correctly.
@@ -445,7 +447,7 @@ wrong current state or a checkpoint that lost it belongs to its owning FSM or
 persistence domain.
 
 The incarnation fold's cell-count work is bounded by the distinct cells touched
-by a proposal. Capture the first before-state and final after-state, including
+by an operation. Capture the first before-state and final after-state, including
 multiple postings to the same cell. Metadata-only writes preserve those counts
 without reading retained volumes. The anti-scan regression
 `TestAccountTouchDoesNotReadUntouchedVolumeCells` places malformed untouched
@@ -454,7 +456,7 @@ new-color posting may decode them. These are disposable checker scratch rows,
 not an exemption for malformed source projections. Pair that cost oracle with
 `TestTouchedCellLiveDeltasPreserveAccountLifecycle` for NORMAL zero-cell
 retention, partial and terminal drains, repeated postings, later re-funding and
-metadata-only conversion to EPHEMERAL. Keep the existing full checker healthy
+conversion to EPHEMERAL triggered by metadata deletion. Keep the existing full checker healthy
 and tamper controls as evidence for end-to-end verdicts.
 
 
@@ -467,3 +469,10 @@ zero cells, drain, re-funding, move, per-cell deletion, account purge and ledger
 deletion with another ledger as a control. Membership is disposable scratch,
 refreshed from the independent replay volumes after each proposal's cell purges;
 it must not trust stored incarnation counts or execution annotations.
+
+Per-operation lifecycle reconstruction must fold each verified log before the
+next, using its own log sequence for a newly opened birth and checking purge
+signals on the actual closing log. A close and re-fund within the same proposal
+must produce a fresh lifetime without old volume cumulatives or metadata.
+Compare healthy grouped and split histories; independently tamper with an
+intermediate closure signal while preserving the audit witnesses.

@@ -12,19 +12,19 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// accountClosure identifies an account closed at the proposal boundary.
+// accountClosure identifies an account closed at an operation boundary.
 type accountClosure struct {
 	domain.AccountKey
 }
 
 // ensureAccountIncarnations observes the final account write set for this
-// proposal. It opens an incarnation for each touched normal or ephemeral
+// operation. It opens an incarnation for each touched normal or ephemeral
 // account, and updates any existing incarnation when its account is touched.
 // Transient metadata has a durable owner for cache provenance. Its owner
 // has no account dates until a non-transient write opens the account.
 func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope, birthSequence uint64) domain.Describable {
 	b.incarnationsEnabled = true
-	seen := make(map[domain.AccountKey]bool) // whether this proposal writes account metadata
+	seen := make(map[domain.AccountKey]bool) // whether this operation writes account metadata
 	for volume := range b.Derived.Volumes.DirtyValues() {
 		seen[volume.AccountKey] = false
 	}
@@ -114,7 +114,7 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope, birthSequen
 	return nil
 }
 
-// adjustIncarnationVolumeCounts applies the final persisted-volume partition.
+// adjustIncarnationVolumeCounts applies the operation persisted-volume partition.
 // The count tracks all (asset, color) cells, so closing one asset cannot close
 // an ephemeral account that still owns another.
 func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) error {
@@ -150,8 +150,18 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 		deltas[update.Key.AccountKey] = delta
 	}
 	// Metadata-only writes can open an ephemeral incarnation with no volume
-	// transition. It must close in this same successful proposal.
-	for key := range b.Derived.AccountIncarnations.DirtyValues() {
+	// transition. It must close in this same successful operation.
+	touchedIncarnations := b.Derived.AccountIncarnations.DirtyValues()
+	if b.operation != nil {
+		touchedIncarnations = make(map[domain.AccountKey]*commonpb.AccountIncarnation)
+		for key := range b.Derived.AccountMetadata.DirtyValues() {
+			touchedIncarnations[key.AccountKey] = nil
+		}
+		for key := range b.Derived.AccountMetadata.DirtyDeletions() {
+			touchedIncarnations[key.AccountKey] = nil
+		}
+	}
+	for key := range touchedIncarnations {
 		if _, ok := deltas[key]; !ok {
 			deltas[key] = countDelta{}
 		}
@@ -201,6 +211,81 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 			updated.VolumeCount = count
 			updated.LiveVolumeCount = live
 			b.Derived.AccountIncarnations.Put(key, updated)
+		}
+	}
+
+	return nil
+}
+
+// validateEphemeralMetadata checks operation balances before Merge mutates the
+// parent cache. Only staged metadata and volume keys are visited; incarnation
+// counts cover untouched assets and colors without widening proposal coverage.
+func (b *WriteSet) validateEphemeralMetadata(scope processing.Scope) domain.Describable {
+	accounts := make(map[domain.AccountKey]struct{})
+	for key := range b.Derived.AccountMetadata.DirtyValues() {
+		accounts[key.AccountKey] = struct{}{}
+	}
+	if len(accounts) == 0 {
+		return nil
+	}
+	keys := make([]domain.AccountKey, 0, len(accounts))
+	for key := range accounts {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, func(a, c domain.AccountKey) int {
+		return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
+	})
+	type counts struct{ live, added, removed uint64 }
+	live := make(map[domain.AccountKey]counts)
+	for _, key := range keys {
+		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
+			return domain.StoreFailure("checking ephemeral metadata incarnation coverage", err)
+		}
+		row, err := b.Derived.AccountIncarnations.Get(key)
+		if err != nil {
+			return domain.StoreFailure("reading ephemeral metadata incarnation", err)
+		}
+		if row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			live[key] = counts{live: row.GetLiveVolumeCount()}
+		}
+	}
+	if len(live) == 0 {
+		return nil
+	}
+	volumes := make([]domain.VolumeKey, 0)
+	for key := range b.Derived.Volumes.DirtyValues() {
+		if _, ok := live[key.AccountKey]; ok {
+			volumes = append(volumes, key)
+		}
+	}
+	slices.SortFunc(volumes, compareVolumeKeys)
+	for _, key := range volumes {
+		if err := scope.CheckCoverage(dal.SubAttrVolume, key); err != nil {
+			return domain.StoreFailure("checking ephemeral metadata volume coverage", err)
+		}
+		base, err := b.operationBase(key)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return domain.StoreFailure("reading ephemeral metadata base volume", err)
+		}
+		count := live[key.AccountKey]
+		if err == nil && !b.operationTransient[key] && !isVolumeZeroBalance(base) {
+			count.removed++
+		}
+		if !isVolumeZeroBalance(b.Derived.Volumes.DirtyValues()[key]) {
+			count.added++
+		}
+		live[key.AccountKey] = count
+	}
+	for _, key := range keys {
+		count, ok := live[key]
+		if !ok {
+			continue
+		}
+		if count.removed > count.live {
+			return domain.StoreFailure("validating ephemeral metadata", errors.New("invariant: account incarnation live volume count underflow"))
+		}
+		if count.live-count.removed == 0 && count.added == 0 {
+			return &domain.ErrEphemeralAccountUnfunded{Ledger: key.LedgerName, Account: key.Account}
 		}
 	}
 

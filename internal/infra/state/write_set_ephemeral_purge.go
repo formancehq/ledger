@@ -6,6 +6,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -67,6 +68,11 @@ func (b *WriteSet) partitionVolumes(
 		// which volumes are written to Pebble and which are purged, so it must
 		// be driven by proposal-declared, coverage-gated data (invariant #9).
 		entry, ok := b.gatedLedgerTypes[update.Key.LedgerName]
+		if b.operation != nil {
+			if classified, exists := b.operationTypes[update.Key]; exists {
+				entry, ok = classified, true
+			}
+		}
 		if !ok {
 			// Impossible by design: ValidateTransientVolumes runs before Merge
 			// on the order path and covers exactly this key set (it walks the
@@ -118,8 +124,11 @@ func (b *WriteSet) partitionVolumes(
 			// once it is at zero balance, deleting the row. Absent and
 			// previously purged cells are tombstoned, so Old is undefined
 			// even before cache rotation.
-			if update.Old.IsDefined() {
-				if isVolumeZeroBalance(update.New) {
+			if (update.Old.IsDefined() || !b.finalizingOperation && b.operationPersisted[update.Key]) && (!b.finalizingOperation || !b.operationTransient[update.Key]) {
+				if !b.finalizingOperation && !update.Old.IsDefined() {
+					update.Old = kv.Some(update.New)
+				}
+				if isVolumeZeroBalance(update.New) && !b.finalizingOperation {
 					result.purged = append(result.purged, update)
 				} else {
 					result.kept = append(result.kept, update)

@@ -434,3 +434,33 @@ func TestDerivedKeyStoreMerge(t *testing.T) {
 		require.Empty(t, deletions)
 	})
 }
+
+func TestDerivedOperationJournalPreservesFirstLocalState(t *testing.T) {
+	t.Parallel()
+	parent := newTestKeyStore()
+	derived := NewDerivedKeyStore[testKey, string](parent)
+	key := testKey{name: "journal"}
+	derived.Put(key, "before")
+	derived.BeginOperation()
+	derived.Delete(key)
+	derived.Put(key, "after")
+	previous, present, deleted := derived.OperationPrevious(key)
+	require.Equal(t, "before", previous)
+	require.True(t, present)
+	require.False(t, deleted)
+	values, deletions := derived.OperationOverlay()
+	require.Equal(t, map[testKey]string{key: "after"}, values)
+	require.Empty(t, deletions)
+	_, _, err := parent.Get(key.AppendBytes(nil))
+	require.ErrorIs(t, err, domain.ErrNotFound, "journaling cannot publish into the parent")
+	derived.BeginOperation()
+	values, deletions = derived.OperationOverlay()
+	require.Empty(t, values)
+	require.Empty(t, deletions)
+	derived.Delete(key)
+	derived.BeginOperation()
+	derived.Put(key, "fresh")
+	_, present, deleted = derived.OperationPrevious(key)
+	require.False(t, present)
+	require.True(t, deleted, "a later operation must observe the previous operation's tombstone")
+}

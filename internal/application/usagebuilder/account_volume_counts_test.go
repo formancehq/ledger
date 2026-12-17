@@ -33,18 +33,13 @@ func TestAccountVolumeCountsRepeatedClosure(t *testing.T) {
 					log.GetPayload().GetApply().GetLog().NewKeptVolumes = cells
 				} else {
 					log.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"alice", "alice", "empty"}
-					// The per-cell purge is repeated by two orders of this proposal.
-					log.GetPayload().GetApply().GetLog().PurgedVolumes = cells[:1]
+					// Repeated annotations within the operation count once.
+					log.GetPayload().GetApply().GetLog().PurgedVolumes = []*commonpb.TouchedVolume{cells[0], cells[0]}
 				}
 				entries = append(entries, seedAuditEntry{seq: seq, success: true, items: []seedAuditItem{
 					{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: seq * 10, log: log},
 				}})
-				if seq%2 == 0 {
-					duplicate := createdTxLog(seq*10-1, ledger, nil, nil, nil, cells[:1], nil)
-					entries[len(entries)-1].items = append([]seedAuditItem{{
-						order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: seq*10 - 1, log: duplicate,
-					}}, entries[len(entries)-1].items...)
-				} else if seq == 3 {
+				if seq == 3 {
 					// Bob never closed; only Alice's cells are newly persisted again.
 					log.GetPayload().GetApply().GetLog().NewKeptVolumes = cells[:2]
 				}
@@ -147,5 +142,45 @@ func TestAccountVolumeCountsUnderflowDoesNotPublish(t *testing.T) {
 		count, err := usage.GetCounter("ledger", id)
 		require.NoError(t, err)
 		require.Zero(t, count)
+	}
+}
+
+func TestAccountVolumeCountsGroupedLifetimesMatchSplit(t *testing.T) {
+	t.Parallel()
+	for _, grouped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("grouped=%t", grouped), func(t *testing.T) {
+			t.Parallel()
+			primary, usage := newUsageTestStores(t)
+			const ledger = "ledger"
+			cell := touchedVolume("alice", "USD", "RED")
+			var entries []seedAuditEntry
+			for i := range uint64(5) {
+				log := createdTxLog(i+1, ledger, nil, nil, nil, nil, nil)
+				if i%2 == 0 {
+					log.GetPayload().GetApply().GetLog().NewKeptVolumes = []*commonpb.TouchedVolume{cell, cell}
+				} else {
+					log.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"alice", "alice"}
+				}
+				item := seedAuditItem{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: i + 1, log: log}
+				if grouped && len(entries) > 0 {
+					entries[0].items = append(entries[0].items, item)
+				} else {
+					entries = append(entries, seedAuditEntry{seq: i + 1, success: true, items: []seedAuditItem{item}})
+				}
+			}
+			seedAuditData(t, primary, entries)
+			builder := newTestBuilder(primary, usage, 200)
+			_, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
+			require.NoError(t, err)
+			count, err := usage.GetAccountVolumeCount(ledger, "alice")
+			require.NoError(t, err)
+			require.Equal(t, uint64(1), count)
+			count, err = usage.GetCounter(ledger, usagestore.CounterVolume)
+			require.NoError(t, err)
+			require.Equal(t, uint64(1), count)
+			count, err = usage.GetCounter(ledger, usagestore.CounterEphemeralEvicted)
+			require.NoError(t, err)
+			require.Equal(t, uint64(2), count)
+		})
 	}
 }

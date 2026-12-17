@@ -380,9 +380,8 @@ func TestGlobalState_Apply_AssetHolders(t *testing.T) {
 
 	eph := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))).State
 
-	// Ephemeral drained across two orders of one bulk: the purge is decided on
-	// the end-of-bulk balance, so the cell is never held even though the first
-	// order left it non-zero.
+	// Ephemeral drained across two operations: funding opens its lifetime,
+	// then the drain closes it before the next operation.
 	drained := eph.Apply(bulkOf(
 		oracletest.TxReq("world", "e:1", "USD", 5),
 		oracletest.TxReq("e:1", "world", "USD", 5),
@@ -759,8 +758,8 @@ func TestGlobalState_Apply_VolumeAnnotations(t *testing.T) {
 		4:  {newKept: "e:1:USD:,world:USD:"},        // both cells born here, both survive
 		5:  {purged: "e:1:USD:"},                    // drained a cell that held 7
 		6:  {newKept: "n:1:USD:,n:2:USD:,n:3:USD:"}, // sorted, and world was already recorded
-		7:  {ephemeral: "e:2:USD:"},                 // born and zeroed inside the bulk,
-		8:  {ephemeral: "e:2:USD:"},                 // so both its orders carry it
+		7:  {newKept: "e:2:USD:"},                   // funding opens a lifetime,
+		8:  {purged: "e:2:USD:"},                    // the later drain closes it
 		9:  {},                                      // transient, absent before the bulk
 		10: {},                                      //
 	}, have)
@@ -787,11 +786,8 @@ func TestGlobalState_Apply_PersistedZeroVolumeIsNotNewAgain(t *testing.T) {
 	require.Empty(t, logs[1].NewKeptVolumes)
 }
 
-// The volume annotations are part of a state's identity: the same transactions
-// grouped into different bulks leave identical volumes and identical logs, yet
-// the FSM annotates them differently. A fingerprint that collapsed the two
-// would let the checker substitute one candidate base for the other.
-func TestGlobalState_Fingerprint_DistinguishesVolumeAnnotations(t *testing.T) {
+// Operation-level volume annotations remain identical across proposal grouping.
+func TestGlobalState_Fingerprint_OperationAnnotationsIgnoreGrouping(t *testing.T) {
 	t.Parallel()
 
 	one := NewGlobalState().
@@ -809,12 +805,10 @@ func TestGlobalState_Fingerprint_DistinguishesVolumeAnnotations(t *testing.T) {
 	require.Equal(t, one.State.Ledger("L").LogKinds(), together.State.Ledger("L").LogKinds())
 	require.Equal(t, one.State.Ledger("L").volumes.Fingerprint(), together.State.Ledger("L").volumes.Fingerprint())
 
-	// world is born inside the second bulk, so its second order is annotated
-	// too; across two bulks it is already old by then.
+	// World is already present after the first operation in either grouping.
 	require.Equal(t, "a:2:USD:", one.State.Ledger("L").LogRows()[1].NewKeptVolumes)
-	require.Equal(t, "a:2:USD:,world:USD:", together.State.Ledger("L").LogRows()[1].NewKeptVolumes)
-
-	require.NotEqual(t, hashState(one.State), hashState(together.State))
+	require.Equal(t, one.State.Ledger("L").LogRows(), together.State.Ledger("L").LogRows())
+	require.Equal(t, hashState(one.State), hashState(together.State))
 }
 
 // A second creation of a live index is rejected (EN-2009).
@@ -1165,6 +1159,11 @@ func TestGlobalState_Apply_HistoricalAddressExclusions(t *testing.T) {
 			}
 			setupReqs := []*servicepb.Request{oracletest.AddTypeReqP("a", tc.persistence)}
 			if tc.metadata {
+				if tc.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !tc.preexisting {
+					// Metadata needs an open account; the subsequent wash still
+					// adds and removes its own funds before the terminal drain.
+					setupReqs = append(setupReqs, oracletest.TxReq("world", "a:1", "USD", 5))
+				}
 				setupReqs = append(setupReqs, oracletest.AddAccountMetaReq("a:1", "resident", &commonpb.MetadataValue{Type: &commonpb.MetadataValue_BoolValue{BoolValue: true}}))
 			}
 			setup := gs.Apply(bulkOf(setupReqs...))
@@ -1175,6 +1174,9 @@ func TestGlobalState_Apply_HistoricalAddressExclusions(t *testing.T) {
 				reqs = append(reqs, oracletest.TxReq("world", "a:1", "USD", 5))
 			}
 			reqs = append(reqs, oracletest.TxReq("a:1", "world", "USD", 5))
+			if tc.metadata && tc.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !tc.preexisting {
+				reqs = append(reqs, oracletest.TxReq("a:1", "world", "USD", 5))
+			}
 			res := setup.State.Apply(bulkOf(reqs...))
 			require.True(t, res.OK)
 			ls := res.State.Ledger("L")

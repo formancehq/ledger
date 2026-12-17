@@ -231,11 +231,6 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				return cursor, fmt.Errorf("reading audit items for seq %d: %w", entry.GetSequence(), err)
 			}
 
-			// Fresh dedup sets per audit entry — the entry is the natural
-			// boundary at which a (ledger, account, asset) key can change
-			// persistence class at most once. See applyVolumeAnnotations.
-			entryState := newEntryVolumeState()
-
 			for _, item := range items {
 				// LogSequence == 0 → idempotent replay or non-log-producing
 				// order (metadata schema changes, etc.). Skip: no work.
@@ -249,12 +244,14 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 						entry.GetSequence(), item.GetOrderIndex(), err)
 				}
 
+				// An operation can close and a later operation recreate the same cell.
+				entryState := newEntryVolumeState()
 				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state, entryState); err != nil {
 					return cursor, err
 				}
-			}
-			if err := b.closeAccounts(state, entryState); err != nil {
-				return cursor, err
+				if err := b.closeAccounts(state, entryState); err != nil {
+					return cursor, err
+				}
 			}
 		}
 
@@ -295,7 +292,7 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 // dispatchOrder inspects a raw Order and accumulates counter / template
 // deltas into the batch state. Fetches the produced log when the resolved
 // posting count is required (revert txs, script-backed create txs, mirror
-// ingests). entry carries the per-audit-entry dedup scratchpad — see
+// ingests). entry carries the per-operation dedup scratchpad — see
 // applyVolumeAnnotations.
 func (b *Builder) dispatchOrder(
 	ctx context.Context,
@@ -353,7 +350,7 @@ func (b *Builder) dispatchOrder(
 		return b.dispatchRevertTransaction(ctx, handle, ledger, logSeq, state, entry)
 	}
 
-	// Closure annotations belong to the proposal's final fresh apply log,
+	// Closure annotations belong to the operation that closes the account,
 	// which can be a metadata or account-type change rather than a transaction.
 	ann, err := b.readLog(ctx, handle, logSeq)
 	if err != nil {
@@ -417,14 +414,8 @@ func (b *Builder) dispatchMirrorIngest(
 	return nil
 }
 
-// entryVolumeState is the per-audit-entry deduplication scratchpad. Each set
-// records the (account, asset, color) tuples already applied to their
-// respective counter for the current audit entry. VolumeCount, CounterEphemeralEvicted
-// and CounterTransientUsed are per-batch cardinality deltas: a tuple that
-// appears in multiple orders of the same batch (e.g. a shared "bank:main"
-// account touched by three transactions) must contribute at most once to
-// each counter. Postings / references / reverts / numscript executions are
-// per-event and don't need this dedup.
+// entryVolumeState deduplicates annotations within one operation log. Later
+// operations may close or recreate the same tuple and must count independently.
 type entryVolumeState struct {
 	closedAccounts map[accountKey]struct{}
 	seenNewKept    map[volumeSetKey]struct{}
@@ -436,7 +427,7 @@ type entryVolumeState struct {
 // package boundaries just for a tuple of strings. Color is part of the volume
 // identity (volumes are keyed by (account, asset, color) in both the FSM and the
 // proto model), so it MUST be in the dedup key: two color buckets of the same
-// (account, asset) within one audit entry are distinct volumes and each must
+// (account, asset) within one operation log are distinct volumes and each must
 // count once, else VolumeCount / EphemeralEvictedCount undercount colored rows.
 type volumeSetKey struct {
 	ledger  string
@@ -454,12 +445,8 @@ func newEntryVolumeState() *entryVolumeState {
 	}
 }
 
-// applyVolumeAnnotations folds the three disjoint per-log volume lists into
-// the batch counter state, deduplicating each tuple within the current audit
-// entry. The audit entry maps 1:1 to an FSM apply batch, so a tuple can only
-// change persistence class (new → kept, draining → evicted, ephemeral in-out)
-// at most once inside it. Without this dedup, an account touched by N orders
-// of the same batch would be counted N times.
+// applyVolumeAnnotations folds the disjoint per-operation volume lists,
+// deduplicating repeated tuples within that log.
 func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
 	for _, account := range ann.purgedAccounts {
 		entry.closedAccounts[accountKey{ledger: ledger, account: account}] = struct{}{}
@@ -519,8 +506,9 @@ func (b *Builder) accountVolumeCount(state *batchState, key accountKey) (uint64,
 	return applyDelta(current, change.delta), nil
 }
 
-// closeAccounts runs after all per-cell transitions in one proposal. This
-// excludes individually purged cells, including duplicates on earlier logs.
+// closeAccounts runs after the closing operation's per-cell transitions, before
+// any later operation can recreate the address. Individually purged cells have
+// already been deducted.
 func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) error {
 	for key := range entry.closedAccounts {
 		count, err := b.accountVolumeCount(state, key)
@@ -663,7 +651,7 @@ func (b *Builder) dispatchRevertTransaction(
 // logVolumeAnnotations bundles the three disjoint TouchedVolume lists that
 // LedgerLog carries plus the resolved posting count and the transaction
 // timestamp. The lists are kept as slices (not lengths) because the counter
-// dispatch needs per-tuple identity for batch-scoped deduplication — see
+// dispatch needs per-tuple identity for operation-scoped deduplication — see
 // applyVolumeAnnotations. txTimestamp is the effective timestamp the FSM
 // stamped on the transaction (client-provided or falling back to the
 // proposal date). Nil for non-transaction logs.
@@ -704,12 +692,10 @@ func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq u
 		return logVolumeAnnotations{}, nil
 	}
 
-	// PurgedVolumes / NewKeptVolumes / EphemeralVolumes live on LedgerLog
-	// directly (not on the payload variant). The three lists are DISJOINT
-	// at the FSM emission site, but a single (account, asset) key can
-	// still appear in multiple orders' lists within the SAME batch because
-	// each order tracks the volumes IT touched. The counter side of the
-	// pipeline deduplicates per audit entry — see applyVolumeDelta.
+	// These disjoint lists describe this operation's transitions. A later
+	// operation may recreate and purge the same key again; only duplicates
+	// inside this log are suppressed by applyVolumeAnnotations.
+
 	result := logVolumeAnnotations{
 		purged:         ledgerLog.GetPurgedVolumes(),
 		purgedAccounts: ledgerLog.GetPurgedAccounts(),

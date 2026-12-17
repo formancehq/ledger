@@ -39,13 +39,13 @@ During in-flight replication/apply:
 
 ### 1.2 Workload patterns
 
-- **Hot accounts:** frequently reused (wallets, clearing accounts)  
+- **Hot accounts:** frequently reused (wallets, clearing accounts)
   → should remain in RAM nearly always.
 
-- **Cold / one-shot accounts:** touched once (or twice) then never again  
+- **Cold / one-shot accounts:** touched once (or twice) then never again
   → often absent from RAM, but must not degrade apply correctness.
 
-- **Mixed:** a few hot accounts + many cold accounts  
+- **Mixed:** a few hot accounts + many cold accounts
   → this is the primary motivation for deterministic cache + Preload to avoid Pebble Get storms and follower divergence.
 
 ---
@@ -312,7 +312,7 @@ and committed intervening writes remain represented in the deterministic cache.
 
 ## 7. Admission (Leader-side, Parallel)
 
-Admission must ensure that the entry is applyable everywhere.
+Admission must ensure that the entry is applicable everywhere.
 
 ### 7.1 Parallel path and locking
 
@@ -364,7 +364,7 @@ Admission preloads the union of `ReadVolumes` and `WriteVolumes` (and `ReadMetad
 
 For each account with volume or metadata needs:
 
-- if it is not guaranteed in `Cache(nextIndex)` (i.e., outside `gen0 ∪ gen1` at `nextIndex`)  
+- if it is not guaranteed in `Cache(nextIndex)` (i.e., outside `gen0 ∪ gen1` at `nextIndex`)
   → include the required volumes/metadata in Preload.
 
 This rule is deterministic (index-based) and must not depend on best-effort caches.
@@ -680,8 +680,9 @@ the normal pipelined path.
 The sentinel's expected-volume reduction follows the durable batch's lifecycle
 order: a successful `WriteSet` deletion cascade invalidates that ledger's
 updates from earlier results and the same result (the cascade is staged after
-projection writes). Account closure invalidates every earlier or same-result
-cell for that account; later re-funding is checked under its new lifetime.
+projection writes). Account closure invalidates cells from earlier results. Each result carries
+only its final surviving cells, so re-funding within the closing proposal is
+still checked under the new lifetime.
 Ephemeral cell purges invalidate individual keys; surviving keys retain their
 latest expected values. `ApplyResult` owns a copy of the deleted ledger names and closed account keys because the next proposal reuses
 the `WriteSet` backing arrays. Rejected proposals supply no successful deletion

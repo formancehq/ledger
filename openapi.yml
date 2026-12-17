@@ -1,3 +1,4 @@
+---
 openapi: 3.0.3
 info:
   title: Ledger v3 API
@@ -21,12 +22,12 @@ info:
     url: https://formance.com
 
 servers:
-  - url: http://localhost:9000
-    description: Local development server
+- url: http://localhost:9000
+  description: Local development server
 
 security:
-  - BearerAuth: []
-  - {}
+- BearerAuth: []
+- {}
 
 paths:
   /v3/_/apply:
@@ -35,7 +36,7 @@ paths:
       operationId: v3Apply
       x-speakeasy-name-override: Apply
       tags:
-        - Apply
+      - Apply
       description: |
         Applies an ordered nonempty batch across ledgers and configuration
         operations through the existing service Apply handler. Always atomic;
@@ -85,48 +86,48 @@ paths:
         A replay with the retained key returns the original logs.
         This operation does not change the existing ledger bulk modes.
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/SigningKeyId'
-        - $ref: '#/components/parameters/RequestSignature'
-        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
-        - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/SigningKeyId'
+      - $ref: '#/components/parameters/RequestSignature'
+      - $ref: '#/components/parameters/RequestSignatureAlgorithm'
+      - $ref: '#/components/parameters/BigIntAsString'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               anyOf:
-                - $ref: '#/components/schemas/AtomicApplyBatch'
-                - $ref: '#/components/schemas/SignedAtomicApplyBatch'
+              - $ref: '#/components/schemas/AtomicApplyBatch'
+              - $ref: '#/components/schemas/SignedAtomicApplyBatch'
             examples:
               crossLedger:
                 value:
                   requests:
-                    - apply:
-                        ledger: source
-                        action:
-                          createTransaction:
-                            postings:
-                              - source: bank
-                                destination: world
-                                asset: USD
-                                amount: '100'
-                    - apply:
-                        ledger: destination
-                        action:
-                          createTransaction:
-                            postings:
-                              - source: world
-                                destination: bank
-                                asset: USD
-                                amount: '100'
-                            metadata:
-                              transfer:
-                                stringValue: transfer-pair-1
+                  - apply:
+                      ledger: source
+                      action:
+                        createTransaction:
+                          postings:
+                          - source: bank
+                            destination: world
+                            asset: USD
+                            amount: '100'
+                  - apply:
+                      ledger: destination
+                      action:
+                        createTransaction:
+                          postings:
+                          - source: world
+                            destination: bank
+                            asset: USD
+                            amount: '100'
+                          metadata:
+                            transfer:
+                              stringValue: transfer-pair-1
       responses:
         '200':
           description: Atomic batch applied, or its retained outcome replayed
@@ -173,20 +174,20 @@ paths:
       operationId: v3ListAllLedgers
       x-speakeasy-name-override: ListAllLedgers
       tags:
-        - Ledgers
+      - Ledgers
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/PageSize'
-        - $ref: '#/components/parameters/PageCursor'
-        - name: reverse
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: List in descending name order when true.
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/PageCursor'
+      - name: reverse
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: List in descending name order when true.
       responses:
         '200':
           description: List of ledgers retrieved successfully
@@ -219,7 +220,7 @@ paths:
       operationId: v3Health
       x-speakeasy-name-override: Health
       tags:
-        - Health
+      - Health
       responses:
         '200':
           description: Node is healthy
@@ -237,7 +238,7 @@ paths:
       operationId: v3Livez
       x-speakeasy-name-override: Livez
       tags:
-        - Health
+      - Health
       responses:
         '200':
           description: Process is alive
@@ -259,7 +260,7 @@ paths:
       operationId: v3Readyz
       x-speakeasy-name-override: Readyz
       tags:
-        - Health
+      - Health
       responses:
         '200':
           description: Local Raft loop has started
@@ -285,7 +286,7 @@ paths:
       operationId: v3Clusterz
       x-speakeasy-name-override: Clusterz
       tags:
-        - Health
+      - Health
       responses:
         '200':
           description: Node is part of a healthy cluster
@@ -303,7 +304,7 @@ paths:
       operationId: v3Info
       x-speakeasy-name-override: Info
       tags:
-        - Health
+      - Health
       responses:
         '200':
           description: Server build information
@@ -319,13 +320,13 @@ paths:
       operationId: v3GetLedger
       x-speakeasy-name-override: GetLedger
       tags:
-        - Ledgers
+      - Ledgers
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
       responses:
         '200':
           description: Ledger retrieved successfully
@@ -368,14 +369,14 @@ paths:
       operationId: v3CreateLedger
       x-speakeasy-name-override: CreateLedger
       tags:
-        - Ledgers
+      - Ledgers
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/SkipResponse'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/SkipResponse'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -389,13 +390,13 @@ paths:
             application/json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/CreateLedgerResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/CreateLedgerResponse'
             application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/TypedCreateLedgerResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/TypedCreateLedgerResponse'
           links:
             GetCreatedLedger:
               operationId: v3GetLedger
@@ -453,13 +454,13 @@ paths:
       operationId: v3DeleteLedger
       x-speakeasy-name-override: DeleteLedger
       tags:
-        - Ledgers
+      - Ledgers
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204':
           description: Ledger deleted successfully
@@ -505,13 +506,13 @@ paths:
       operationId: v3GetLedgerStats
       x-speakeasy-name-override: GetLedgerStats
       tags:
-        - Ledgers
+      - Ledgers
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
       responses:
         '200':
           description: Ledger statistics retrieved successfully
@@ -554,45 +555,45 @@ paths:
       operationId: v3ListLedgerLogs
       x-speakeasy-name-override: ListLedgerLogs
       tags:
-        - Logs
+      - Logs
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/PageSize'
-        - $ref: '#/components/parameters/PageCursor'
-        - name: reverse
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: List in descending ledger-local log ID order when true.
-        - name: startDate
-          in: query
-          schema:
-            type: string
-            format: date-time
-          description: |
-            Filter logs with date >= startDate (inclusive, RFC3339 format).
-            A sub-microsecond bound is rounded up to the next stored microsecond.
-            Must be on or after the Unix epoch (1970-01-01T00:00:00Z); earlier
-            dates are rejected with a 400.
-            Requires the builtin `LOG_DATE` index to be enabled on the ledger.
-        - name: endDate
-          in: query
-          schema:
-            type: string
-            format: date-time
-          description: |
-            Filter logs with date < endDate (exclusive, RFC3339 format).
-            A sub-microsecond bound is rounded up to the next stored microsecond.
-            Must be on or after the Unix epoch (1970-01-01T00:00:00Z); earlier
-            dates are rejected with a 400.
-            Requires the builtin `LOG_DATE` index to be enabled on the ledger.
-        - $ref: '#/components/parameters/ListFilter'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/PageCursor'
+      - name: reverse
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: List in descending ledger-local log ID order when true.
+      - name: startDate
+        in: query
+        schema:
+          type: string
+          format: date-time
+        description: |
+          Filter logs with date >= startDate (inclusive, RFC3339 format).
+          A sub-microsecond bound is rounded up to the next stored microsecond.
+          Must be on or after the Unix epoch (1970-01-01T00:00:00Z); earlier
+          dates are rejected with a 400.
+          Requires the builtin `LOG_DATE` index to be enabled on the ledger.
+      - name: endDate
+        in: query
+        schema:
+          type: string
+          format: date-time
+        description: |
+          Filter logs with date < endDate (exclusive, RFC3339 format).
+          A sub-microsecond bound is rounded up to the next stored microsecond.
+          Must be on or after the Unix epoch (1970-01-01T00:00:00Z); earlier
+          dates are rejected with a 400.
+          Requires the builtin `LOG_DATE` index to be enabled on the ledger.
+      - $ref: '#/components/parameters/ListFilter'
       responses:
         '200':
           description: Logs retrieved successfully
@@ -601,8 +602,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -619,8 +620,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -672,62 +673,62 @@ paths:
       operationId: v3ListAuditEntries
       x-speakeasy-name-override: ListAuditEntries
       tags:
-        - Audit
+      - Audit
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/PageSize'
-        - $ref: '#/components/parameters/PageCursor'
-        - name: reverse
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: Iterate newest-first (descending sequence) when true
-        - name: filter
-          in: query
-          schema:
-            type: string
-          description: |
-            A filter, decoded by the same shared dual-format decoder every list
-            endpoint uses (see the `ListFilter` parameter), restricted to bare
-            audit fields (`outcome`, `ledger`, `seq`, `proposal_id`,
-            `timestamp`, `log_seq`, `caller_subject`, `order_type`,
-            `idempotency_key`). These are
-            written without any prefix and are resolved against the audit query
-            target (EN-1549 — this replaced the old `audit[...]` namespaced
-            syntax; it is a breaking change with no backward compatibility):
-              - `outcome == failure`
-              - `ledger == main`
-              - `order_type in (create_transaction, revert_transaction)`
-              - `seq between 1000 and 2000`
-              - `timestamp >= "2023-11-14T22:13:20Z"`
-              - `idempotency_key == "retry-123"`
-              - `idempotency_key ^= "import-2026-"`
-            Supported fields: `seq`, `proposal_id`, `log_seq` (numeric);
-            `timestamp` (RFC3339 or unix microseconds); `outcome`
-            (success|failure), `ledger`, `caller_subject`, `order_type`,
-            `idempotency_key` (string; `idempotency_key` also supports prefix
-            matching with `^=`; a reused key returns every historical audit
-            entry; bare alphanumeric values are accepted unquoted, while values
-            containing `-`, `:`, spaces, or other non-identifier characters
-            must be single- or double-quoted; keys containing both `"` and `'`
-            cannot be expressed in the textual DSL: use the structured form for
-            exact and `in` lookups (`{"$match":{"idempotency_key":"…"}}`, an
-            `$or` of such leaves) and the gRPC API directly
-            (`AuditCondition.string_prefix`) for prefix lookups). Bare audit fields are resolved against the audit query
-            target: `timestamp` and `ledger` collide with the transaction
-            `timestamp` field and the top-level `ledger` condition, so on the
-            audit target they resolve to the audit condition (and only there —
-            hence audit fields are valid on this endpoint only). The structured
-            JSON form uses the same bare field names, resolved against the
-            audit target the same way: `{"$match":{"outcome":"failure"}}`,
-            `{"$gte":{"seq":1000}}`, `{"$match":{"idempotency_key":"retry-123"}}`.
-            Parameters (`{"$param": …}`) are rejected on audit fields, and the
-            `idempotency_key ^=` prefix match has no structured form (the JSON
-            DSL has no prefix operator).
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/PageCursor'
+      - name: reverse
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: Iterate newest-first (descending sequence) when true
+      - name: filter
+        in: query
+        schema:
+          type: string
+        description: |
+          A filter, decoded by the same shared dual-format decoder every list
+          endpoint uses (see the `ListFilter` parameter), restricted to bare
+          audit fields (`outcome`, `ledger`, `seq`, `proposal_id`,
+          `timestamp`, `log_seq`, `caller_subject`, `order_type`,
+          `idempotency_key`). These are
+          written without any prefix and are resolved against the audit query
+          target (EN-1549 — this replaced the old `audit[...]` namespaced
+          syntax; it is a breaking change with no backward compatibility):
+            - `outcome == failure`
+            - `ledger == main`
+            - `order_type in (create_transaction, revert_transaction)`
+            - `seq between 1000 and 2000`
+            - `timestamp >= "2023-11-14T22:13:20Z"`
+            - `idempotency_key == "retry-123"`
+            - `idempotency_key ^= "import-2026-"`
+          Supported fields: `seq`, `proposal_id`, `log_seq` (numeric);
+          `timestamp` (RFC3339 or unix microseconds); `outcome`
+          (success|failure), `ledger`, `caller_subject`, `order_type`,
+          `idempotency_key` (string; `idempotency_key` also supports prefix
+          matching with `^=`; a reused key returns every historical audit
+          entry; bare alphanumeric values are accepted unquoted, while values
+          containing `-`, `:`, spaces, or other non-identifier characters
+          must be single- or double-quoted; keys containing both `"` and `'`
+          cannot be expressed in the textual DSL: use the structured form for
+          exact and `in` lookups (`{"$match":{"idempotency_key":"…"}}`, an
+          `$or` of such leaves) and the gRPC API directly
+          (`AuditCondition.string_prefix`) for prefix lookups). Bare audit fields are resolved against the audit query
+          target: `timestamp` and `ledger` collide with the transaction
+          `timestamp` field and the top-level `ledger` condition, so on the
+          audit target they resolve to the audit condition (and only there —
+          hence audit fields are valid on this endpoint only). The structured
+          JSON form uses the same bare field names, resolved against the
+          audit target the same way: `{"$match":{"outcome":"failure"}}`,
+          `{"$gte":{"seq":1000}}`, `{"$match":{"idempotency_key":"retry-123"}}`.
+          Parameters (`{"$param": …}`) are rejected on audit fields, and the
+          `idempotency_key ^=` prefix match has no structured form (the JSON
+          DSL has no prefix operator).
       responses:
         '200':
           description: List of audit entries
@@ -736,8 +737,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -754,8 +755,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -793,20 +794,20 @@ paths:
       operationId: v3GetAuditEntry
       x-speakeasy-name-override: GetAuditEntry
       tags:
-        - Audit
+      - Audit
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - name: sequence
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: uint64
-            minimum: 0
-          description: Audit entry sequence
+      - $ref: '#/components/parameters/Consistency'
+      - name: sequence
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: uint64
+          minimum: 0
+        description: Audit entry sequence
       responses:
         '200':
           description: The audit entry
@@ -849,13 +850,13 @@ paths:
       operationId: v3PromoteLedger
       x-speakeasy-name-override: PromoteLedger
       tags:
-        - Ledgers
+      - Ledgers
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/SkipResponse'
-        - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/SkipResponse'
+      - $ref: '#/components/parameters/LedgerName'
       responses:
         '201':
           description: Ledger promoted successfully
@@ -863,13 +864,13 @@ paths:
             application/json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/PromoteLedgerResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/PromoteLedgerResponse'
             application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/PromoteLedgerResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/PromoteLedgerResponse'
         '400':
           description: The request is invalid, or the ledger is not in mirror mode (`LEDGER_NOT_IN_MIRROR_MODE`).
           content:
@@ -913,25 +914,25 @@ paths:
       operationId: v3ExecuteNumscript
       x-speakeasy-name-override: ExecuteNumscript
       tags:
-        - Transactions
+      - Transactions
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/SigningKeyId'
-        - $ref: '#/components/parameters/RequestSignature'
-        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/SigningKeyId'
+      - $ref: '#/components/parameters/RequestSignature'
+      - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               anyOf:
-                - $ref: '#/components/schemas/ExecuteNumscriptRequest'
-                - $ref: '#/components/schemas/SignedExecuteNumscriptRequest'
+              - $ref: '#/components/schemas/ExecuteNumscriptRequest'
+              - $ref: '#/components/schemas/SignedExecuteNumscriptRequest'
       responses:
         '201':
           description: Transaction created by the script
@@ -988,26 +989,26 @@ paths:
       operationId: v3CreateTransaction
       x-speakeasy-name-override: CreateTransaction
       tags:
-        - Transactions
+      - Transactions
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/SkipResponse'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/SigningKeyId'
-        - $ref: '#/components/parameters/RequestSignature'
-        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
+      - $ref: '#/components/parameters/SkipResponse'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/SigningKeyId'
+      - $ref: '#/components/parameters/RequestSignature'
+      - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               anyOf:
-                - $ref: '#/components/schemas/CreateTransactionRequest'
-                - $ref: '#/components/schemas/SignedCreateTransactionRequest'
+              - $ref: '#/components/schemas/CreateTransactionRequest'
+              - $ref: '#/components/schemas/SignedCreateTransactionRequest'
       responses:
         '201':
           description: Transaction created successfully
@@ -1015,13 +1016,13 @@ paths:
             application/json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/CreateTransactionResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/CreateTransactionResponse'
             application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/TypedCreateTransactionResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/TypedCreateTransactionResponse'
           links:
             GetCreatedTransaction:
               operationId: v3GetTransaction
@@ -1083,46 +1084,46 @@ paths:
       operationId: v3ListLedgerTransactions
       x-speakeasy-name-override: ListLedgerTransactions
       tags:
-        - Transactions
+      - Transactions
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/PageSize'
-        - $ref: '#/components/parameters/PageCursor'
-        - name: reverse
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: |
-            Reverse the default order. Default (`false`) returns
-            newest-first (descending); `true` returns oldest-first
-            (ascending). Mirrors the gRPC `ListTransactions` reverse
-            flag semantic.
-        - name: startDate
-          in: query
-          schema:
-            type: string
-            format: date-time
-          description: |
-            Filter transactions with timestamp >= startDate (inclusive, RFC3339 format).
-            A sub-microsecond bound is rounded up to the next stored microsecond.
-            Requires the builtin `TX_BUILTIN_INDEX_TIMESTAMP` index to be enabled on the ledger.
-        - name: endDate
-          in: query
-          schema:
-            type: string
-            format: date-time
-          description: |
-            Filter transactions with timestamp < endDate (exclusive, RFC3339 format).
-            A sub-microsecond bound is rounded up to the next stored microsecond.
-            Requires the builtin `TX_BUILTIN_INDEX_TIMESTAMP` index to be enabled on the ledger.
-        - $ref: '#/components/parameters/ListFilter'
-        - $ref: '#/components/parameters/QueryProfile'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/PageCursor'
+      - name: reverse
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: |
+          Reverse the default order. Default (`false`) returns
+          newest-first (descending); `true` returns oldest-first
+          (ascending). Mirrors the gRPC `ListTransactions` reverse
+          flag semantic.
+      - name: startDate
+        in: query
+        schema:
+          type: string
+          format: date-time
+        description: |
+          Filter transactions with timestamp >= startDate (inclusive, RFC3339 format).
+          A sub-microsecond bound is rounded up to the next stored microsecond.
+          Requires the builtin `TX_BUILTIN_INDEX_TIMESTAMP` index to be enabled on the ledger.
+      - name: endDate
+        in: query
+        schema:
+          type: string
+          format: date-time
+        description: |
+          Filter transactions with timestamp < endDate (exclusive, RFC3339 format).
+          A sub-microsecond bound is rounded up to the next stored microsecond.
+          Requires the builtin `TX_BUILTIN_INDEX_TIMESTAMP` index to be enabled on the ledger.
+      - $ref: '#/components/parameters/ListFilter'
+      - $ref: '#/components/parameters/QueryProfile'
       responses:
         '200':
           description: Transactions retrieved successfully.
@@ -1134,8 +1135,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -1152,8 +1153,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -1190,15 +1191,15 @@ paths:
       operationId: v3GetTransaction
       x-speakeasy-name-override: GetTransaction
       tags:
-        - Transactions
+      - Transactions
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/TransactionId'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/TransactionId'
       responses:
         '200':
           description: Transaction retrieved successfully
@@ -1237,26 +1238,26 @@ paths:
       operationId: v3ListAccounts
       x-speakeasy-name-override: ListAccounts
       tags:
-        - Accounts
+      - Accounts
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/PageSize'
-        - $ref: '#/components/parameters/PageCursor'
-        - name: reverse
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: |
-            Reverse the default order. Default (`false`) returns accounts in
-            alphabetical order; `true` returns reverse alphabetical order.
-        - $ref: '#/components/parameters/ListFilter'
-        - $ref: '#/components/parameters/QueryProfile'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/PageCursor'
+      - name: reverse
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: |
+          Reverse the default order. Default (`false`) returns accounts in
+          alphabetical order; `true` returns reverse alphabetical order.
+      - $ref: '#/components/parameters/ListFilter'
+      - $ref: '#/components/parameters/QueryProfile'
       responses:
         '200':
           description: List of accounts
@@ -1268,8 +1269,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -1286,8 +1287,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -1326,25 +1327,25 @@ paths:
       operationId: v3GetAccount
       x-speakeasy-name-override: GetAccount
       tags:
-        - Accounts
+      - Accounts
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/AccountAddress'
-        - name: collapseColors
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: false
-          description: |
-            When true, every colored bucket of the same asset is summed
-            into a single AccountVolume entry with color = "". By default
-            each (asset, color) tuple is returned as its own entry.
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/AccountAddress'
+      - name: collapseColors
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+        description: |
+          When true, every colored bucket of the same asset is summed
+          into a single AccountVolume entry with color = "". By default
+          each (asset, color) tuple is returned as its own entry.
       responses:
         '200':
           description: Account retrieved successfully
@@ -1383,40 +1384,40 @@ paths:
       operationId: v3AggregateVolumes
       x-speakeasy-name-override: AggregateVolumes
       tags:
-        - Volumes
+      - Volumes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/ListFilter'
-        - name: useMaxPrecision
-          in: query
-          description: Merge assets with the same base at the highest observed precision
-          schema:
-            type: boolean
-            default: false
-        - name: groupByPrefixes
-          in: query
-          description: |
-            Comma-separated list of account prefixes to group volumes by. The
-            response has one group per listed prefix, in request order. Each
-            account is counted in the first matching prefix only, so a repeated
-            prefix yields an empty group. Accounts matching no prefix are excluded.
-          schema:
-            type: string
-        - name: collapseColors
-          in: query
-          description: |
-            When true, every colored bucket of the same (asset, precision) is
-            summed and the resulting AggregatedVolume entry carries color = "".
-            By default the response is segregated per (asset, color).
-          schema:
-            type: boolean
-            default: false
-        - $ref: '#/components/parameters/QueryProfile'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/ListFilter'
+      - name: useMaxPrecision
+        in: query
+        description: Merge assets with the same base at the highest observed precision
+        schema:
+          type: boolean
+          default: false
+      - name: groupByPrefixes
+        in: query
+        description: |
+          Comma-separated list of account prefixes to group volumes by. The
+          response has one group per listed prefix, in request order. Each
+          account is counted in the first matching prefix only, so a repeated
+          prefix yields an empty group. Accounts matching no prefix are excluded.
+        schema:
+          type: string
+      - name: collapseColors
+        in: query
+        description: |
+          When true, every colored bucket of the same (asset, precision) is
+          summed and the resulting AggregatedVolume entry carries color = "".
+          By default the response is segregated per (asset, color).
+        schema:
+          type: boolean
+          default: false
+      - $ref: '#/components/parameters/QueryProfile'
       responses:
         '200':
           description: Aggregated volumes retrieved successfully
@@ -1457,13 +1458,13 @@ paths:
       operationId: v3SaveLedgerMetadata
       x-speakeasy-name-override: SaveLedgerMetadata
       tags:
-        - Ledgers
+      - Ledgers
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1508,14 +1509,14 @@ paths:
       operationId: v3DeleteLedgerMetadata
       x-speakeasy-name-override: DeleteLedgerMetadata
       tags:
-        - Ledgers
+      - Ledgers
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/MetadataKey'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/MetadataKey'
+      - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204':
           description: Ledger metadata deleted successfully
@@ -1547,14 +1548,14 @@ paths:
       operationId: v3SaveAccountMetadata
       x-speakeasy-name-override: SaveAccountMetadata
       tags:
-        - Accounts
+      - Accounts
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/AccountAddress'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/AccountAddress'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1616,32 +1617,32 @@ paths:
       operationId: v3SaveTransactionMetadata
       x-speakeasy-name-override: SaveTransactionMetadata
       tags:
-        - Transactions
+      - Transactions
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/TransactionId'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/SigningKeyId'
-        - $ref: '#/components/parameters/RequestSignature'
-        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/TransactionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/SigningKeyId'
+      - $ref: '#/components/parameters/RequestSignature'
+      - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               anyOf:
-                - type: object
-                  additionalProperties:
-                    $ref: '#/components/schemas/MetadataValue'
-                  description: Metadata key-value pairs (supports typed values)
-                  example:
-                    reason: correction
-                    source: support
-                    priority: 1
-                - $ref: '#/components/schemas/SignedSaveTransactionMetadataRequest'
+              - type: object
+                additionalProperties:
+                  $ref: '#/components/schemas/MetadataValue'
+                description: Metadata key-value pairs (supports typed values)
+                example:
+                  reason: correction
+                  source: support
+                  priority: 1
+              - $ref: '#/components/schemas/SignedSaveTransactionMetadataRequest'
       responses:
         '204':
           description: Transaction metadata saved successfully
@@ -1673,15 +1674,15 @@ paths:
       operationId: v3DeleteAccountMetadata
       x-speakeasy-name-override: DeleteAccountMetadata
       tags:
-        - Accounts
+      - Accounts
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/AccountAddress'
-        - $ref: '#/components/parameters/MetadataKey'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/AccountAddress'
+      - $ref: '#/components/parameters/MetadataKey'
+      - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204':
           description: Account metadata deleted successfully
@@ -1729,18 +1730,18 @@ paths:
       operationId: v3DeleteTransactionMetadata
       x-speakeasy-name-override: DeleteTransactionMetadata
       tags:
-        - Transactions
+      - Transactions
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/TransactionId'
-        - $ref: '#/components/parameters/MetadataKey'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/SigningKeyId'
-        - $ref: '#/components/parameters/RequestSignature'
-        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/TransactionId'
+      - $ref: '#/components/parameters/MetadataKey'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/SigningKeyId'
+      - $ref: '#/components/parameters/RequestSignature'
+      - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: false
         description: Required when any signing header is present; request must be null. Unsigned DELETE remains bodyless.
@@ -1809,27 +1810,27 @@ paths:
       operationId: v3RevertTransaction
       x-speakeasy-name-override: RevertTransaction
       tags:
-        - Transactions
+      - Transactions
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/SkipResponse'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/TransactionId'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/SigningKeyId'
-        - $ref: '#/components/parameters/RequestSignature'
-        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
+      - $ref: '#/components/parameters/SkipResponse'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/TransactionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/SigningKeyId'
+      - $ref: '#/components/parameters/RequestSignature'
+      - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: false
         content:
           application/json:
             schema:
               anyOf:
-                - $ref: '#/components/schemas/RevertTransactionRequestBody'
-                - $ref: '#/components/schemas/SignedRevertTransactionRequest'
+              - $ref: '#/components/schemas/RevertTransactionRequestBody'
+              - $ref: '#/components/schemas/SignedRevertTransactionRequest'
       responses:
         '201':
           description: Transaction reverted successfully
@@ -1837,13 +1838,13 @@ paths:
             application/json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/RevertedTransactionResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/RevertedTransactionResponse'
             application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/TypedRevertedTransactionResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/TypedRevertedTransactionResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1882,13 +1883,13 @@ paths:
       operationId: v3GetMetadataSchemaStatus
       x-speakeasy-name-override: GetMetadataSchemaStatus
       tags:
-        - Metadata Schema
+      - Metadata Schema
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
       responses:
         '200':
           description: Metadata schema status retrieved successfully
@@ -1928,49 +1929,49 @@ paths:
       operationId: v3InspectIndex
       x-speakeasy-name-override: InspectIndex
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: canonicalId
-          in: path
-          required: true
-          description: |
-            Canonical form of the target IndexID, e.g.
-            `metadata:TARGET_TYPE_ACCOUNT:color`. Must resolve to a metadata
-            index; builtin indexes (`tx_builtin:...`, etc.) are rejected.
-          schema:
-            type: string
-        - name: mode
-          in: query
-          description: Inspection mode. The deprecated distinct-values alias for distinctValues remains accepted. An explicitly empty or unsupported value returns 400.
-          schema:
-            type: string
-            enum: [summary, distinctValues, facets]
-            default: summary
-        - name: pageSize
-          in: query
-          description: |
-            Page size for distinctValues/facets modes (defaults to 100 when
-            omitted). Any supplied value must be in 1..10000, including in
-            summary mode, which does not use pagination. Empty or invalid
-            values return 400.
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 10000
-        - name: cursor
-          in: query
-          description: |
-            Page token from a previous response's `nextCursor` or
-            `previousCursor`, for distinctValues/facets modes (see the
-            `PageToken` schema; the key is the base64url encoding of the
-            metadata value). Omit for the first page.
-          schema:
-            $ref: '#/components/schemas/PageToken'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: canonicalId
+        in: path
+        required: true
+        description: |
+          Canonical form of the target IndexID, e.g.
+          `metadata:TARGET_TYPE_ACCOUNT:color`. Must resolve to a metadata
+          index; builtin indexes (`tx_builtin:...`, etc.) are rejected.
+        schema:
+          type: string
+      - name: mode
+        in: query
+        description: Inspection mode. The deprecated distinct-values alias for distinctValues remains accepted. An explicitly empty or unsupported value returns 400.
+        schema:
+          type: string
+          enum: [summary, distinctValues, facets]
+          default: summary
+      - name: pageSize
+        in: query
+        description: |
+          Page size for distinctValues/facets modes (defaults to 100 when
+          omitted). Any supplied value must be in 1..10000, including in
+          summary mode, which does not use pagination. Empty or invalid
+          values return 400.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 10000
+      - name: cursor
+        in: query
+        description: |
+          Page token from a previous response's `nextCursor` or
+          `previousCursor`, for distinctValues/facets modes (see the
+          `PageToken` schema; the key is the base64url encoding of the
+          metadata value). Omit for the first page.
+        schema:
+          $ref: '#/components/schemas/PageToken'
       responses:
         '200':
           description: Index inspection result
@@ -1979,24 +1980,24 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     oneOf:
-                      - $ref: '#/components/schemas/InspectSummaryResponse'
-                      - $ref: '#/components/schemas/InspectDistinctValuesResponse'
-                      - $ref: '#/components/schemas/InspectFacetsResponse'
+                    - $ref: '#/components/schemas/InspectSummaryResponse'
+                    - $ref: '#/components/schemas/InspectDistinctValuesResponse'
+                    - $ref: '#/components/schemas/InspectFacetsResponse'
             application/vnd.formance.typed-metadata+json:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     oneOf:
-                      - $ref: '#/components/schemas/InspectSummaryResponse'
-                      - $ref: '#/components/schemas/InspectDistinctValuesResponse'
-                      - $ref: '#/components/schemas/InspectFacetsResponse'
+                    - $ref: '#/components/schemas/InspectSummaryResponse'
+                    - $ref: '#/components/schemas/InspectDistinctValuesResponse'
+                    - $ref: '#/components/schemas/InspectFacetsResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2024,21 +2025,21 @@ paths:
       operationId: v3AnalyzeAccounts
       x-speakeasy-name-override: AnalyzeAccounts
       tags:
-        - Accounts
+      - Accounts
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: variableThreshold
-          in: query
-          description: Max distinct children before classifying as variable (0 = default 10)
-          required: false
-          schema:
-            type: integer
-            format: int32
-            default: 0
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: variableThreshold
+        in: query
+        description: Max distinct children before classifying as variable (0 = default 10)
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
       responses:
         '200':
           description: Analysis completed successfully
@@ -2076,22 +2077,22 @@ paths:
       operationId: v3AnalyzeTransactions
       x-speakeasy-name-override: AnalyzeTransactions
       tags:
-        - Transactions
+      - Transactions
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: variableThreshold
-          in: query
-          description: Max distinct children before classifying as variable (0 = default 10)
-          required: false
-          schema:
-            type: integer
-            format: int32
-            default: 0
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: variableThreshold
+        in: query
+        description: Max distinct children before classifying as variable (0 = default 10)
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
       responses:
         '200':
           description: Analysis completed successfully
@@ -2129,15 +2130,15 @@ paths:
       operationId: v3SetMetadataFieldType
       x-speakeasy-name-override: SetMetadataFieldType
       tags:
-        - Metadata Schema
+      - Metadata Schema
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/TargetType'
-        - $ref: '#/components/parameters/MetadataKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/TargetType'
+      - $ref: '#/components/parameters/MetadataKey'
       requestBody:
         required: true
         content:
@@ -2175,15 +2176,15 @@ paths:
       operationId: v3RemoveMetadataFieldType
       x-speakeasy-name-override: RemoveMetadataFieldType
       tags:
-        - Metadata Schema
+      - Metadata Schema
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/TargetType'
-        - $ref: '#/components/parameters/MetadataKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/TargetType'
+      - $ref: '#/components/parameters/MetadataKey'
       responses:
         '204':
           description: Metadata field type removed successfully
@@ -2215,10 +2216,10 @@ paths:
       operationId: v3AnalyzeNumscript
       x-speakeasy-name-override: AnalyzeNumscript
       tags:
-        - Numscript Library
+      - Numscript Library
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       requestBody:
         required: true
         content:
@@ -2257,21 +2258,21 @@ paths:
       operationId: v3ListNumscripts
       x-speakeasy-name-override: ListNumscripts
       tags:
-        - Numscript Library
+      - Numscript Library
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/PageSize'
-        - $ref: '#/components/parameters/PageCursor'
-        - name: reverse
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: List in descending name order when true.
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/PageCursor'
+      - name: reverse
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: List in descending name order when true.
       responses:
         '200':
           description: List of numscripts retrieved successfully
@@ -2308,29 +2309,29 @@ paths:
       operationId: v3GetNumscript
       x-speakeasy-name-override: GetNumscript
       tags:
-        - Numscript Library
+      - Numscript Library
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: name
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Name of the numscript, URL-encoded as one path segment. Decoded exactly once.
-        - name: version
-          in: query
-          required: false
-          schema:
-            type: string
-          description: |
-            Version selector. A full semver (e.g. "1.0.0") returns that exact version. A partial selector
-            ("1" or "1.2") returns the greatest stored version in that range. If omitted, empty, or "latest",
-            the greatest stored version is returned. Components must be canonical decimal: a selector with a
-            leading zero ("01.0.0", "1.02") or that is not a version returns 404.
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Name of the numscript, URL-encoded as one path segment. Decoded exactly once.
+      - name: version
+        in: query
+        required: false
+        schema:
+          type: string
+        description: |
+          Version selector. A full semver (e.g. "1.0.0") returns that exact version. A partial selector
+          ("1" or "1.2") returns the greatest stored version in that range. If omitted, empty, or "latest",
+          the greatest stored version is returned. Components must be canonical decimal: a selector with a
+          leading zero ("01.0.0", "1.02") or that is not a version returns 404.
       responses:
         '200':
           description: Numscript retrieved successfully
@@ -2375,19 +2376,19 @@ paths:
       operationId: v3SaveNumscript
       x-speakeasy-name-override: SaveNumscript
       tags:
-        - Numscript Library
+      - Numscript Library
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/SkipResponse'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: name
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Name of the numscript, URL-encoded as one path segment. Decoded exactly once.
+      - $ref: '#/components/parameters/SkipResponse'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Name of the numscript, URL-encoded as one path segment. Decoded exactly once.
       requestBody:
         required: true
         content:
@@ -2401,13 +2402,13 @@ paths:
             application/json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/GetNumscriptResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/GetNumscriptResponse'
             application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/GetNumscriptResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/GetNumscriptResponse'
           links:
             GetSavedNumscript:
               operationId: v3GetNumscript
@@ -2463,19 +2464,19 @@ paths:
       operationId: v3ListNumscriptVersions
       x-speakeasy-name-override: ListNumscriptVersions
       tags:
-        - Numscript Library
+      - Numscript Library
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: name
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Name of the numscript, URL-encoded as one path segment. Decoded exactly once.
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Name of the numscript, URL-encoded as one path segment. Decoded exactly once.
       responses:
         '200':
           description: Numscript versions retrieved successfully
@@ -2514,19 +2515,19 @@ paths:
       operationId: v3GetNumscriptUsage
       x-speakeasy-name-override: GetNumscriptUsage
       tags:
-        - Numscript Library
+      - Numscript Library
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: name
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Name of the numscript template, URL-encoded as one path segment. Decoded exactly once.
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Name of the numscript template, URL-encoded as one path segment. Decoded exactly once.
       responses:
         '200':
           description: Template usage retrieved successfully
@@ -2640,47 +2641,47 @@ paths:
       operationId: v3BulkOperations
       x-speakeasy-name-override: BulkOperations
       tags:
-        - Transactions
+      - Transactions
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/SkipResponse'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/SigningKeyId'
-        - $ref: '#/components/parameters/RequestSignature'
-        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
-        - name: continueOnFailure
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: |
-            Continue sequential processing after a failure and suppress the
-            top-level status for business errors. Does not suppress 401, 403, 429 or 5xx
-            failures, or permit partial application when atomic=true.
-        - name: atomic
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: |
-            Submit all operations as one atomic batch under the optional
-            Idempotency-Key header. Per-element ik values are ignored.
-            All elements target ledgerName. On failure every element reports
-            the batch error; continueOnFailure does not change atomicity.
+      - $ref: '#/components/parameters/SkipResponse'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/SigningKeyId'
+      - $ref: '#/components/parameters/RequestSignature'
+      - $ref: '#/components/parameters/RequestSignatureAlgorithm'
+      - name: continueOnFailure
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: |
+          Continue sequential processing after a failure and suppress the
+          top-level status for business errors. Does not suppress 401, 403, 429 or 5xx
+          failures, or permit partial application when atomic=true.
+      - name: atomic
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: |
+          Submit all operations as one atomic batch under the optional
+          Idempotency-Key header. Per-element ik values are ignored.
+          All elements target ledgerName. On failure every element reports
+          the batch error; continueOnFailure does not change atomicity.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               anyOf:
-                - type: array
-                  items:
-                    $ref: '#/components/schemas/BulkElement'
-                - $ref: '#/components/schemas/SignedBulkRequest'
+              - type: array
+                items:
+                  $ref: '#/components/schemas/BulkElement'
+              - $ref: '#/components/schemas/SignedBulkRequest'
       responses:
         '200':
           description: Bulk operations completed
@@ -2782,13 +2783,13 @@ paths:
       operationId: v3CreatePreparedQuery
       x-speakeasy-name-override: CreatePreparedQuery
       tags:
-        - Prepared Queries
+      - Prepared Queries
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -2826,13 +2827,13 @@ paths:
       operationId: v3ListPreparedQueries
       x-speakeasy-name-override: ListPreparedQueries
       tags:
-        - Prepared Queries
+      - Prepared Queries
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
       responses:
         '200':
           description: List of prepared queries retrieved successfully
@@ -2870,14 +2871,14 @@ paths:
       operationId: v3UpdatePreparedQuery
       x-speakeasy-name-override: UpdatePreparedQuery
       tags:
-        - Prepared Queries
+      - Prepared Queries
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/QueryName'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/QueryName'
       requestBody:
         required: true
         content:
@@ -2915,14 +2916,14 @@ paths:
       operationId: v3DeletePreparedQuery
       x-speakeasy-name-override: DeletePreparedQuery
       tags:
-        - Prepared Queries
+      - Prepared Queries
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/QueryName'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/QueryName'
       responses:
         '204':
           description: Prepared query deleted successfully
@@ -2962,41 +2963,41 @@ paths:
       operationId: v3ExecutePreparedQuery
       x-speakeasy-name-override: ExecutePreparedQuery
       tags:
-        - Prepared Queries
+      - Prepared Queries
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/QueryName'
-        - name: pageSize
-          in: query
-          description: |
-            LIST page size. A supplied value overrides the body, including empty or
-            zero (default 100). The effective maximum is 1000; larger uint32 values
-            are accepted and clamped, not rejected. Ignored for AGGREGATE_VOLUMES.
-          schema:
-            type: integer
-            format: uint32
-            minimum: 0
-            maximum: 4294967295
-            default: 100
-        - name: cursor
-          in: query
-          description: |
-            Page token from a previous response's `cursor.next` or
-            `cursor.previous` (see the `PageToken` schema). Overrides the body
-            value.
-          schema:
-            $ref: '#/components/schemas/PageToken'
-        - name: reverse
-          in: query
-          description: List in descending entity order when true (overrides body value)
-          schema:
-            type: boolean
-        - $ref: '#/components/parameters/QueryProfile'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/QueryName'
+      - name: pageSize
+        in: query
+        description: |
+          LIST page size. A supplied value overrides the body, including empty or
+          zero (default 100). The effective maximum is 1000; larger uint32 values
+          are accepted and clamped, not rejected. Ignored for AGGREGATE_VOLUMES.
+        schema:
+          type: integer
+          format: uint32
+          minimum: 0
+          maximum: 4294967295
+          default: 100
+      - name: cursor
+        in: query
+        description: |
+          Page token from a previous response's `cursor.next` or
+          `cursor.previous` (see the `PageToken` schema). Overrides the body
+          value.
+        schema:
+          $ref: '#/components/schemas/PageToken'
+      - name: reverse
+        in: query
+        description: List in descending entity order when true (overrides body value)
+        schema:
+          type: boolean
+      - $ref: '#/components/parameters/QueryProfile'
       requestBody:
         required: false
         content:
@@ -3042,19 +3043,23 @@ paths:
         Adds a new account type to a ledger's chart of accounts. Account types define
         address patterns for account validation. Requires `ledger:WriteMetadata` scope.
         This type-only change preserves existing accounts and their current state.
-        Later account writes use the final chart of their successful proposal;
-        when the final chart classifies an existing NORMAL account as EPHEMERAL,
-        it closes if no live volume cells remain, including on metadata-only writes.
+        Later account writes use the chart visible to that operation;
+        when the current chart classifies an existing NORMAL account as EPHEMERAL,
+        it closes if no live volume cells remain, including on metadata deletions.
+        Metadata saves instead reject the atomic proposal with `EPHEMERAL_ACCOUNT_UNFUNDED`
+        unless the account has a nonzero balance at the end of that operation. Fund it
+        in the same transaction or an earlier operation; later funding cannot rescue
+        an unfunded metadata save. Closure takes effect before the next operation.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:
-        - Account Types
+      - Account Types
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3092,13 +3097,13 @@ paths:
       operationId: v3ListAccountTypes
       x-speakeasy-name-override: ListAccountTypes
       tags:
-        - Account Types
+      - Account Types
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
       responses:
         '200':
           description: Account types retrieved successfully
@@ -3138,13 +3143,13 @@ paths:
       operationId: v3SetDefaultEnforcementMode
       x-speakeasy-name-override: SetDefaultEnforcementMode
       tags:
-        - Account Types
+      - Account Types
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3182,14 +3187,14 @@ paths:
       operationId: v3GetAccountType
       x-speakeasy-name-override: GetAccountType
       tags:
-        - Account Types
+      - Account Types
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/TypeName'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/TypeName'
       responses:
         '200':
           description: Account type retrieved successfully
@@ -3221,20 +3226,24 @@ paths:
       description: |
         Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
         This type-only change preserves existing accounts and their current state.
-        Later account writes use the final chart of their successful proposal;
+        Later account writes use the chart visible to that operation;
         accounts that then become EPHEMERAL close if no live volume cells remain,
-        including on metadata-only writes.
+        including on metadata deletions.
+        Metadata saves instead reject the atomic proposal with `EPHEMERAL_ACCOUNT_UNFUNDED`
+        unless the account has a nonzero balance at the end of that operation. Fund it
+        in the same transaction or an earlier operation; later funding cannot rescue
+        an unfunded metadata save. Closure takes effect before the next operation.
       operationId: v3RemoveAccountType
       x-speakeasy-name-override: RemoveAccountType
       tags:
-        - Account Types
+      - Account Types
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - $ref: '#/components/parameters/IdempotencyKey'
-        - $ref: '#/components/parameters/TypeName'
+      - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/TypeName'
       responses:
         '204':
           description: Account type removed successfully
@@ -3268,19 +3277,19 @@ paths:
       operationId: v3GetLog
       x-speakeasy-name-override: GetLog
       tags:
-        - Logs
+      - Logs
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/BigIntAsString'
-        - name: sequence
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: uint64
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/BigIntAsString'
+      - name: sequence
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: uint64
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3291,7 +3300,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     $ref: '#/components/schemas/SystemLog'
@@ -3299,7 +3308,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     $ref: '#/components/schemas/TypedSystemLog'
@@ -3323,12 +3332,12 @@ paths:
       operationId: v3GetEventsSinks
       x-speakeasy-name-override: GetEventsSinks
       tags:
-        - Ops
+      - Ops
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/Consistency'
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3341,7 +3350,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -3369,7 +3378,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -3415,13 +3424,13 @@ paths:
       operationId: v3AddEventsSink
       x-speakeasy-name-override: AddEventsSink
       tags:
-        - Ops
+      - Ops
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/SkipResponse'
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/SkipResponse'
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3437,29 +3446,29 @@ paths:
             application/json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - type: object
-                    required: [data]
-                    properties:
-                      data:
-                        type: object
-                        required: [name]
-                        properties:
-                          name:
-                            type: string
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - type: object
+                  required: [data]
+                  properties:
+                    data:
+                      type: object
+                      required: [name]
+                      properties:
+                        name:
+                          type: string
             application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - type: object
-                    required: [data]
-                    properties:
-                      data:
-                        type: object
-                        required: [name]
-                        properties:
-                          name:
-                            type: string
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - type: object
+                  required: [data]
+                  properties:
+                    data:
+                      type: object
+                      required: [name]
+                      properties:
+                        name:
+                          type: string
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3495,25 +3504,25 @@ paths:
       operationId: v3RemoveEventsSink
       x-speakeasy-name-override: RemoveEventsSink
       tags:
-        - Ops
+      - Ops
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - name: sinkName
-          in: path
-          required: true
-          description: Name of the event sink to remove
-          schema:
-            type: string
-            minLength: 1
-        - name: controllerId
-          in: query
-          required: false
-          description: Optional opaque owner identity used as a removal precondition
-          schema:
-            type: string
-        - $ref: '#/components/parameters/IdempotencyKey'
+      - name: sinkName
+        in: path
+        required: true
+        description: Name of the event sink to remove
+        schema:
+          type: string
+          minLength: 1
+      - name: controllerId
+        in: query
+        required: false
+        description: Optional opaque owner identity used as a removal precondition
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3549,20 +3558,20 @@ paths:
       operationId: v3ListSigningKeys
       x-speakeasy-name-override: ListSigningKeys
       tags:
-        - Ops
+      - Ops
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/PageSize'
-        - $ref: '#/components/parameters/PageCursor'
-        - name: reverse
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: List in descending key id order when true.
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/PageCursor'
+      - name: reverse
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: List in descending key id order when true.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3573,8 +3582,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -3593,8 +3602,8 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
-                  - hasMore
+                - data
+                - hasMore
                 properties:
                   data:
                     type: array
@@ -3632,12 +3641,12 @@ paths:
       operationId: v3GetSigningConfig
       x-speakeasy-name-override: GetSigningConfig
       tags:
-        - Ops
+      - Ops
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/Consistency'
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3648,12 +3657,12 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
                     required:
-                      - requireSignatures
+                    - requireSignatures
                     properties:
                       requireSignatures:
                         type: boolean
@@ -3662,12 +3671,12 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
                     required:
-                      - requireSignatures
+                    - requireSignatures
                     properties:
                       requireSignatures:
                         type: boolean
@@ -3695,18 +3704,18 @@ paths:
       operationId: v3ListBucketIndexes
       x-speakeasy-name-override: ListBucketIndexes
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - name: scope
-          in: query
-          schema:
-            type: string
-            enum: [all, bucket]
-            default: all
+      - $ref: '#/components/parameters/Consistency'
+      - name: scope
+        in: query
+        schema:
+          type: string
+          enum: [all, bucket]
+          default: all
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3717,7 +3726,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: array
@@ -3729,7 +3738,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: array
@@ -3759,18 +3768,18 @@ paths:
       operationId: v3GetBucketIndex
       x-speakeasy-name-override: GetBucketIndex
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - name: canonicalId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Canonical form of the target IndexID.
+      - $ref: '#/components/parameters/Consistency'
+      - name: canonicalId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Canonical form of the target IndexID.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3781,7 +3790,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -3791,7 +3800,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -3818,18 +3827,18 @@ paths:
       operationId: v3GetBucketIndexEntryStatus
       x-speakeasy-name-override: GetBucketIndexEntryStatus
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - name: canonicalId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Canonical form of the target IndexID.
+      - $ref: '#/components/parameters/Consistency'
+      - name: canonicalId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Canonical form of the target IndexID.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3840,7 +3849,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -3850,7 +3859,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -3880,16 +3889,16 @@ paths:
       operationId: v3GetIndexStatus
       x-speakeasy-name-override: GetIndexStatus
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - name: ledger
-          in: query
-          schema:
-            type: string
+      - $ref: '#/components/parameters/Consistency'
+      - name: ledger
+        in: query
+        schema:
+          type: string
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3902,7 +3911,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -3912,7 +3921,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -3934,13 +3943,13 @@ paths:
       operationId: v3ListLedgerIndexes
       x-speakeasy-name-override: ListLedgerIndexes
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3951,7 +3960,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: array
@@ -3963,7 +3972,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: array
@@ -3995,17 +4004,17 @@ paths:
       operationId: v3CreateIndex
       x-speakeasy-name-override: CreateIndex
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/SkipResponse'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: Idempotency-Key
-          in: header
-          schema:
-            type: string
+      - $ref: '#/components/parameters/SkipResponse'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: Idempotency-Key
+        in: header
+        schema:
+          type: string
       requestBody:
         required: true
         content:
@@ -4036,13 +4045,13 @@ paths:
             application/json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/CreateIndexResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/CreateIndexResponse'
             application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/CompactWriteResponse'
-                  - $ref: '#/components/schemas/CreateIndexResponse'
+                - $ref: '#/components/schemas/CompactWriteResponse'
+                - $ref: '#/components/schemas/CreateIndexResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4076,19 +4085,19 @@ paths:
       operationId: v3GetIndex
       x-speakeasy-name-override: GetIndex
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: canonicalId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Canonical form of the target IndexID.
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: canonicalId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Canonical form of the target IndexID.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4099,7 +4108,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -4109,7 +4118,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -4141,22 +4150,22 @@ paths:
       operationId: v3DropIndex
       x-speakeasy-name-override: DropIndex
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/LedgerName'
-        - name: canonicalId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Canonical form of the target IndexID.
-        - name: Idempotency-Key
-          in: header
-          schema:
-            type: string
+      - $ref: '#/components/parameters/LedgerName'
+      - name: canonicalId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Canonical form of the target IndexID.
+      - name: Idempotency-Key
+        in: header
+        schema:
+          type: string
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4195,19 +4204,19 @@ paths:
       operationId: v3GetIndexEntryStatus
       x-speakeasy-name-override: GetIndexEntryStatus
       tags:
-        - Indexes
+      - Indexes
       security:
-        - BearerAuth: []
-        - {}
+      - BearerAuth: []
+      - {}
       parameters:
-        - $ref: '#/components/parameters/Consistency'
-        - $ref: '#/components/parameters/LedgerName'
-        - name: canonicalId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Canonical form of the target IndexID.
+      - $ref: '#/components/parameters/Consistency'
+      - $ref: '#/components/parameters/LedgerName'
+      - name: canonicalId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Canonical form of the target IndexID.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4218,7 +4227,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -4228,7 +4237,7 @@ paths:
               schema:
                 type: object
                 required:
-                  - data
+                - data
                 properties:
                   data:
                     type: object
@@ -4415,9 +4424,9 @@ components:
       schema:
         type: string
         enum:
-          - account
-          - transaction
-          - ledger
+        - account
+        - transaction
+        - ledger
       description: Target type (account, transaction, or ledger)
 
     QueryName:
@@ -4753,13 +4762,13 @@ components:
           type: string
         persistence:
           anyOf:
-            - enum:
-                - ACCOUNT_TYPE_NORMAL
-                - ACCOUNT_TYPE_EPHEMERAL
-                - ACCOUNT_TYPE_TRANSIENT
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - ACCOUNT_TYPE_NORMAL
+            - ACCOUNT_TYPE_EPHEMERAL
+            - ACCOUNT_TYPE_TRANSIENT
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
         segmentTypes:
           additionalProperties:
@@ -4789,28 +4798,28 @@ components:
     AtomicApplyAddressMatch:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - hardcodedPrefix
-            - required:
-                - hardcodedExact
-            - required:
-                - paramPrefix
-            - required:
-                - paramExact
-            - additionalProperties: false
-              properties:
-                role:
-                  anyOf:
-                    - enum:
-                        - ADDRESS_ROLE_ANY
-                        - ADDRESS_ROLE_SOURCE
-                        - ADDRESS_ROLE_DESTINATION
-                      type: string
-                    - format: int32
-                      type: integer
-                  description: Protobuf enum name or numeric enum value; admission validates supported values.
-              type: object
+      - oneOf:
+        - required:
+          - hardcodedPrefix
+        - required:
+          - hardcodedExact
+        - required:
+          - paramPrefix
+        - required:
+          - paramExact
+        - additionalProperties: false
+          properties:
+            role:
+              anyOf:
+              - enum:
+                - ADDRESS_ROLE_ANY
+                - ADDRESS_ROLE_SOURCE
+                - ADDRESS_ROLE_DESTINATION
+                type: string
+              - format: int32
+                type: integer
+              description: Protobuf enum name or numeric enum value; admission validates supported values.
+          type: object
       properties:
         hardcodedExact:
           type: string
@@ -4822,13 +4831,13 @@ components:
           type: string
         role:
           anyOf:
-            - enum:
-                - ADDRESS_ROLE_ANY
-                - ADDRESS_ROLE_SOURCE
-                - ADDRESS_ROLE_DESTINATION
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - ADDRESS_ROLE_ANY
+            - ADDRESS_ROLE_SOURCE
+            - ADDRESS_ROLE_DESTINATION
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplyAndFilter:
@@ -4842,14 +4851,14 @@ components:
     AtomicApplyAnyVariantAction:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - rewriteAddress
-            - required:
-                - drop
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - rewriteAddress
+        - required:
+          - drop
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         drop:
           $ref: '#/components/schemas/AtomicApplyDropAction'
@@ -4869,37 +4878,18 @@ components:
     AtomicApplyAuditCondition:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - stringCond
-            - required:
-                - uintCond
-            - required:
-                - stringPrefix
-            - additionalProperties: false
-              properties:
-                field:
-                  anyOf:
-                    - enum:
-                        - AUDIT_FIELD_UNSPECIFIED
-                        - AUDIT_FIELD_SEQUENCE
-                        - AUDIT_FIELD_PROPOSAL_ID
-                        - AUDIT_FIELD_TIMESTAMP
-                        - AUDIT_FIELD_LOG_SEQUENCE
-                        - AUDIT_FIELD_OUTCOME
-                        - AUDIT_FIELD_CALLER_SUBJECT
-                        - AUDIT_FIELD_LEDGER
-                        - AUDIT_FIELD_ORDER_TYPE
-                        - AUDIT_FIELD_IDEMPOTENCY_KEY
-                      type: string
-                    - format: int32
-                      type: integer
-                  description: Protobuf enum name or numeric enum value; admission validates supported values.
-              type: object
-      properties:
-        field:
-          anyOf:
-            - enum:
+      - oneOf:
+        - required:
+          - stringCond
+        - required:
+          - uintCond
+        - required:
+          - stringPrefix
+        - additionalProperties: false
+          properties:
+            field:
+              anyOf:
+              - enum:
                 - AUDIT_FIELD_UNSPECIFIED
                 - AUDIT_FIELD_SEQUENCE
                 - AUDIT_FIELD_PROPOSAL_ID
@@ -4910,9 +4900,28 @@ components:
                 - AUDIT_FIELD_LEDGER
                 - AUDIT_FIELD_ORDER_TYPE
                 - AUDIT_FIELD_IDEMPOTENCY_KEY
-              type: string
-            - format: int32
-              type: integer
+                type: string
+              - format: int32
+                type: integer
+              description: Protobuf enum name or numeric enum value; admission validates supported values.
+          type: object
+      properties:
+        field:
+          anyOf:
+          - enum:
+            - AUDIT_FIELD_UNSPECIFIED
+            - AUDIT_FIELD_SEQUENCE
+            - AUDIT_FIELD_PROPOSAL_ID
+            - AUDIT_FIELD_TIMESTAMP
+            - AUDIT_FIELD_LOG_SEQUENCE
+            - AUDIT_FIELD_OUTCOME
+            - AUDIT_FIELD_CALLER_SUBJECT
+            - AUDIT_FIELD_LEDGER
+            - AUDIT_FIELD_ORDER_TYPE
+            - AUDIT_FIELD_IDEMPOTENCY_KEY
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
         stringCond:
           $ref: '#/components/schemas/AtomicApplyStringCondition'
@@ -4924,14 +4933,14 @@ components:
     AtomicApplyBoolCondition:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - hardcoded
-            - required:
-                - param
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - hardcoded
+        - required:
+          - param
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         hardcoded:
           type: boolean
@@ -4945,18 +4954,18 @@ components:
           $ref: '#/components/schemas/AtomicApplyUintCondition'
         field:
           anyOf:
-            - enum:
-                - TX_BUILTIN_INDEX_REFERENCE
-                - TX_BUILTIN_INDEX_TIMESTAMP
-                - TX_BUILTIN_INDEX_ID
-                - TX_BUILTIN_INDEX_ADDRESS
-                - TX_BUILTIN_INDEX_SOURCE_ADDRESS
-                - TX_BUILTIN_INDEX_DESTINATION_ADDRESS
-                - TX_BUILTIN_INDEX_INSERTED_AT
-                - TX_BUILTIN_INDEX_REVERTED_AT
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - TX_BUILTIN_INDEX_REFERENCE
+            - TX_BUILTIN_INDEX_TIMESTAMP
+            - TX_BUILTIN_INDEX_ID
+            - TX_BUILTIN_INDEX_ADDRESS
+            - TX_BUILTIN_INDEX_SOURCE_ADDRESS
+            - TX_BUILTIN_INDEX_DESTINATION_ADDRESS
+            - TX_BUILTIN_INDEX_INSERTED_AT
+            - TX_BUILTIN_INDEX_REVERTED_AT
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplyBytesConstraint:
@@ -4989,12 +4998,12 @@ components:
           type: object
         defaultEnforcementMode:
           anyOf:
-            - enum:
-                - CHART_ENFORCEMENT_STRICT
-                - CHART_ENFORCEMENT_AUDIT
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - CHART_ENFORCEMENT_STRICT
+            - CHART_ENFORCEMENT_AUDIT
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
         initialSchema:
           items:
@@ -5008,12 +5017,12 @@ components:
           $ref: '#/components/schemas/AtomicApplyMirrorSourceConfig'
         mode:
           anyOf:
-            - enum:
-                - LEDGER_MODE_NORMAL
-                - LEDGER_MODE_MIRROR
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - LEDGER_MODE_NORMAL
+            - LEDGER_MODE_MIRROR
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
         name:
           type: string
@@ -5084,24 +5093,24 @@ components:
     AtomicApplyCreatedTransactionAction:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - rewriteAddress
-            - required:
-                - setMetadata
-            - required:
-                - deleteMetadata
-            - required:
-                - setAccountMetadata
-            - required:
-                - deleteAccountMetadata
-            - required:
-                - setAccountMetadataFromAddress
-            - required:
-                - drop
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - rewriteAddress
+        - required:
+          - setMetadata
+        - required:
+          - deleteMetadata
+        - required:
+          - setAccountMetadata
+        - required:
+          - deleteAccountMetadata
+        - required:
+          - setAccountMetadataFromAddress
+        - required:
+          - drop
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         deleteAccountMetadata:
           $ref: '#/components/schemas/AtomicApplyDeleteAccountMetadataAction'
@@ -5139,27 +5148,27 @@ components:
     AtomicApplyDatabricksSinkConfig:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - token
-            - required:
-                - oauthM2m
-            - additionalProperties: false
-              properties:
-                catalog:
-                  type: string
-                httpPath:
-                  type: string
-                port:
-                  format: int32
-                  type: integer
-                schema:
-                  type: string
-                serverHostname:
-                  type: string
-                table:
-                  type: string
-              type: object
+      - oneOf:
+        - required:
+          - token
+        - required:
+          - oauthM2m
+        - additionalProperties: false
+          properties:
+            catalog:
+              type: string
+            httpPath:
+              type: string
+            port:
+              format: int32
+              type: integer
+            schema:
+              type: string
+            serverHostname:
+              type: string
+            table:
+              type: string
+          type: object
       properties:
         catalog:
           type: string
@@ -5228,11 +5237,11 @@ components:
       properties:
         checkpointId:
           anyOf:
-            - pattern: ^[0-9]+$
-              type: string
-            - format: uint64
-              minimum: 0
-              type: integer
+          - pattern: ^[0-9]+$
+            type: string
+          - format: uint64
+            minimum: 0
+            type: integer
           description: Protobuf unsigned 64-bit integer. Prefer a decimal string to preserve precision.
       type: object
     AtomicApplyDeleteQueryCheckpointScheduleRequest:
@@ -5242,14 +5251,14 @@ components:
     AtomicApplyDeletedMetadataAction:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - rewriteAddress
-            - required:
-                - drop
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - rewriteAddress
+        - required:
+          - drop
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         drop:
           $ref: '#/components/schemas/AtomicApplyDropAction'
@@ -5287,22 +5296,22 @@ components:
     AtomicApplyFieldCondition:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - stringCond
-            - required:
-                - intCond
-            - required:
-                - uintCond
-            - required:
-                - boolCond
-            - required:
-                - existsCond
-            - additionalProperties: false
-              properties:
-                field:
-                  $ref: '#/components/schemas/AtomicApplyFieldRef'
-              type: object
+      - oneOf:
+        - required:
+          - stringCond
+        - required:
+          - intCond
+        - required:
+          - uintCond
+        - required:
+          - boolCond
+        - required:
+          - existsCond
+        - additionalProperties: false
+          properties:
+            field:
+              $ref: '#/components/schemas/AtomicApplyFieldRef'
+          type: object
       properties:
         boolCond:
           $ref: '#/components/schemas/AtomicApplyBoolCondition'
@@ -5342,53 +5351,53 @@ components:
     AtomicApplyIndexID:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - txBuiltin
-            - required:
-                - logBuiltin
-            - required:
-                - accountBuiltin
-            - required:
-                - metadata
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - txBuiltin
+        - required:
+          - logBuiltin
+        - required:
+          - accountBuiltin
+        - required:
+          - metadata
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         accountBuiltin:
           anyOf:
-            - enum:
-                - ACCT_BUILTIN_INDEX_UNSPECIFIED
-                - ACCT_BUILTIN_INDEX_ASSET
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - ACCT_BUILTIN_INDEX_UNSPECIFIED
+            - ACCT_BUILTIN_INDEX_ASSET
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
         logBuiltin:
           anyOf:
-            - enum:
-                - LOG_BUILTIN_INDEX_UNSPECIFIED
-                - LOG_BUILTIN_INDEX_DATE
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - LOG_BUILTIN_INDEX_UNSPECIFIED
+            - LOG_BUILTIN_INDEX_DATE
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
         metadata:
           $ref: '#/components/schemas/AtomicApplyMetadataIndexID'
         txBuiltin:
           anyOf:
-            - enum:
-                - TX_BUILTIN_INDEX_REFERENCE
-                - TX_BUILTIN_INDEX_TIMESTAMP
-                - TX_BUILTIN_INDEX_ID
-                - TX_BUILTIN_INDEX_ADDRESS
-                - TX_BUILTIN_INDEX_SOURCE_ADDRESS
-                - TX_BUILTIN_INDEX_DESTINATION_ADDRESS
-                - TX_BUILTIN_INDEX_INSERTED_AT
-                - TX_BUILTIN_INDEX_REVERTED_AT
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - TX_BUILTIN_INDEX_REFERENCE
+            - TX_BUILTIN_INDEX_TIMESTAMP
+            - TX_BUILTIN_INDEX_ID
+            - TX_BUILTIN_INDEX_ADDRESS
+            - TX_BUILTIN_INDEX_SOURCE_ADDRESS
+            - TX_BUILTIN_INDEX_DESTINATION_ADDRESS
+            - TX_BUILTIN_INDEX_INSERTED_AT
+            - TX_BUILTIN_INDEX_REVERTED_AT
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplyIntCondition:
@@ -5396,19 +5405,19 @@ components:
       properties:
         max:
           anyOf:
-            - pattern: ^-?[0-9]+$
-              type: string
-            - format: int64
-              type: integer
+          - pattern: ^-?[0-9]+$
+            type: string
+          - format: int64
+            type: integer
           description: Protobuf signed 64-bit integer. Prefer a decimal string to preserve precision.
         maxExclusive:
           type: boolean
         min:
           anyOf:
-            - pattern: ^-?[0-9]+$
-              type: string
-            - format: int64
-              type: integer
+          - pattern: ^-?[0-9]+$
+            type: string
+          - format: int64
+            type: integer
           description: Protobuf signed 64-bit integer. Prefer a decimal string to preserve precision.
         minExclusive:
           type: boolean
@@ -5438,23 +5447,23 @@ components:
     AtomicApplyLedgerAction:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - createTransaction
-            - required:
-                - executeNumscript
-            - required:
-                - addMetadata
-            - required:
-                - revertTransaction
-            - required:
-                - deleteMetadata
-            - required:
-                - addAccountType
-            - required:
-                - removeAccountType
-            - required:
-                - setDefaultEnforcementMode
+      - oneOf:
+        - required:
+          - createTransaction
+        - required:
+          - executeNumscript
+        - required:
+          - addMetadata
+        - required:
+          - revertTransaction
+        - required:
+          - deleteMetadata
+        - required:
+          - addAccountType
+        - required:
+          - removeAccountType
+        - required:
+          - setDefaultEnforcementMode
       properties:
         addAccountType:
           $ref: '#/components/schemas/AtomicApplyAddAccountTypeRequest'
@@ -5484,18 +5493,18 @@ components:
           description: Opt-in business skip reasons, validated against the selected action whitelist. Omission is fail-fast. Names retain the ERROR_REASON_ prefix; numeric enum values are also accepted.
           items:
             anyOf:
-              - enum:
-                  - ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
-                  - ERROR_REASON_TRANSACTION_ALREADY_REVERTED
-                  - ERROR_REASON_METADATA_NOT_FOUND
-                  - ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS
-                  - ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND
-                type: string
-              - format: int32
-                type: integer
+            - enum:
+              - ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
+              - ERROR_REASON_TRANSACTION_ALREADY_REVERTED
+              - ERROR_REASON_METADATA_NOT_FOUND
+              - ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS
+              - ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND
+              type: string
+            - format: int32
+              type: integer
           type: array
       required:
-        - action
+      - action
       type: object
     AtomicApplyLedgerCondition:
       additionalProperties: false
@@ -5510,12 +5519,12 @@ components:
           $ref: '#/components/schemas/AtomicApplyUintCondition'
         field:
           anyOf:
-            - enum:
-                - LOG_BUILTIN_INDEX_UNSPECIFIED
-                - LOG_BUILTIN_INDEX_DATE
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - LOG_BUILTIN_INDEX_UNSPECIFIED
+            - LOG_BUILTIN_INDEX_DATE
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplyLogIdCondition:
@@ -5531,13 +5540,13 @@ components:
           type: string
         target:
           anyOf:
-            - enum:
-                - TARGET_TYPE_ACCOUNT
-                - TARGET_TYPE_TRANSACTION
-                - TARGET_TYPE_LEDGER
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - TARGET_TYPE_ACCOUNT
+            - TARGET_TYPE_TRANSACTION
+            - TARGET_TYPE_LEDGER
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplyMetadataMap:
@@ -5551,38 +5560,38 @@ components:
     AtomicApplyMetadataValue:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - stringValue
-            - required:
-                - intValue
-            - required:
-                - boolValue
-            - required:
-                - nullValue
-            - required:
-                - uintValue
-            - required:
-                - datetimeValue
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - stringValue
+        - required:
+          - intValue
+        - required:
+          - boolValue
+        - required:
+          - nullValue
+        - required:
+          - uintValue
+        - required:
+          - datetimeValue
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         boolValue:
           type: boolean
         datetimeValue:
           anyOf:
-            - pattern: ^-?[0-9]+$
-              type: string
-            - format: int64
-              type: integer
+          - pattern: ^-?[0-9]+$
+            type: string
+          - format: int64
+            type: integer
           description: Protobuf signed 64-bit integer. Prefer a decimal string to preserve precision.
         intValue:
           anyOf:
-            - pattern: ^-?[0-9]+$
-              type: string
-            - format: int64
-              type: integer
+          - pattern: ^-?[0-9]+$
+            type: string
+          - format: int64
+            type: integer
           description: Protobuf signed 64-bit integer. Prefer a decimal string to preserve precision.
         nullValue:
           $ref: '#/components/schemas/AtomicApplyNullValue'
@@ -5590,11 +5599,11 @@ components:
           type: string
         uintValue:
           anyOf:
-            - pattern: ^[0-9]+$
-              type: string
-            - format: uint64
-              minimum: 0
-              type: integer
+          - pattern: ^[0-9]+$
+            type: string
+          - format: uint64
+            minimum: 0
+            type: integer
           description: Protobuf unsigned 64-bit integer. Prefer a decimal string to preserve precision.
       type: object
     AtomicApplyMirrorAssetMapping:
@@ -5610,22 +5619,22 @@ components:
     AtomicApplyMirrorRewriteRule:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - createdTransaction
-            - required:
-                - revertedTransaction
-            - required:
-                - savedMetadata
-            - required:
-                - deletedMetadata
-            - required:
-                - anyVariant
-            - additionalProperties: false
-              properties:
-                stop:
-                  type: boolean
-              type: object
+      - oneOf:
+        - required:
+          - createdTransaction
+        - required:
+          - revertedTransaction
+        - required:
+          - savedMetadata
+        - required:
+          - deletedMetadata
+        - required:
+          - anyVariant
+        - additionalProperties: false
+          properties:
+            stop:
+              type: boolean
+          type: object
       properties:
         anyVariant:
           $ref: '#/components/schemas/AtomicApplyAnyVariantRule'
@@ -5643,29 +5652,29 @@ components:
     AtomicApplyMirrorSourceConfig:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - http
-            - required:
-                - postgres
-            - additionalProperties: false
-              properties:
-                assetMappings:
-                  items:
-                    $ref: '#/components/schemas/AtomicApplyMirrorAssetMapping'
-                  type: array
-                batchSize:
-                  format: uint32
-                  maximum: 4294967295
-                  minimum: 0
-                  type: integer
-                ledgerName:
-                  type: string
-                rewriteRules:
-                  items:
-                    $ref: '#/components/schemas/AtomicApplyMirrorRewriteRule'
-                  type: array
-              type: object
+      - oneOf:
+        - required:
+          - http
+        - required:
+          - postgres
+        - additionalProperties: false
+          properties:
+            assetMappings:
+              items:
+                $ref: '#/components/schemas/AtomicApplyMirrorAssetMapping'
+              type: array
+            batchSize:
+              format: uint32
+              maximum: 4294967295
+              minimum: 0
+              type: integer
+            ledgerName:
+              type: string
+            rewriteRules:
+              items:
+                $ref: '#/components/schemas/AtomicApplyMirrorRewriteRule'
+              type: array
+          type: object
       properties:
         assetMappings:
           items:
@@ -5772,14 +5781,14 @@ components:
           type: string
         target:
           anyOf:
-            - enum:
-                - QUERY_TARGET_ACCOUNTS
-                - QUERY_TARGET_TRANSACTIONS
-                - QUERY_TARGET_LOGS
-                - QUERY_TARGET_AUDIT
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - QUERY_TARGET_ACCOUNTS
+            - QUERY_TARGET_TRANSACTIONS
+            - QUERY_TARGET_LOGS
+            - QUERY_TARGET_AUDIT
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplyPromoteLedgerRequest:
@@ -5791,36 +5800,36 @@ components:
     AtomicApplyQueryFilter:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - field
-            - required:
-                - address
-            - required:
-                - and
-            - required:
-                - or
-            - required:
-                - not
-            - required:
-                - reference
-            - required:
-                - builtinUint
-            - required:
-                - ledger
-            - required:
-                - logId
-            - required:
-                - logBuiltinUint
-            - required:
-                - accountHasAsset
-            - required:
-                - reverted
-            - required:
-                - audit
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - field
+        - required:
+          - address
+        - required:
+          - and
+        - required:
+          - or
+        - required:
+          - not
+        - required:
+          - reference
+        - required:
+          - builtinUint
+        - required:
+          - ledger
+        - required:
+          - logId
+        - required:
+          - logBuiltinUint
+        - required:
+          - accountHasAsset
+        - required:
+          - reverted
+        - required:
+          - audit
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         accountHasAsset:
           $ref: '#/components/schemas/AtomicApplyAccountHasAssetCondition'
@@ -5860,10 +5869,10 @@ components:
       properties:
         algorithm:
           anyOf:
-            - enum: [ALGORITHM_ED25519]
-              type: string
-            - format: int32
-              type: integer
+          - enum: [ALGORITHM_ED25519]
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value. Only Ed25519 (0) is currently accepted.
         keyId:
           type: string
@@ -5902,73 +5911,73 @@ components:
           type: string
         targetType:
           anyOf:
-            - enum:
-                - TARGET_TYPE_ACCOUNT
-                - TARGET_TYPE_TRANSACTION
-                - TARGET_TYPE_LEDGER
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - TARGET_TYPE_ACCOUNT
+            - TARGET_TYPE_TRANSACTION
+            - TARGET_TYPE_LEDGER
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplyRequest:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - apply
-            - required:
-                - createLedger
-            - required:
-                - deleteLedger
-            - required:
-                - registerSigningKey
-            - required:
-                - revokeSigningKey
-            - required:
-                - setSigningConfig
-            - required:
-                - addEventsSink
-            - required:
-                - removeEventsSink
-            - required:
-                - setMaintenanceMode
-            - required:
-                - setMetadataFieldType
-            - required:
-                - removeMetadataFieldType
-            - required:
-                - promoteLedger
-            - required:
-                - createPreparedQuery
-            - required:
-                - updatePreparedQuery
-            - required:
-                - deletePreparedQuery
-            - required:
-                - createIndex
-            - required:
-                - dropIndex
-            - required:
-                - saveNumscript
-            - required:
-                - addAccountType
-            - required:
-                - removeAccountType
-            - required:
-                - setDefaultEnforcementMode
-            - required:
-                - createQueryCheckpoint
-            - required:
-                - deleteQueryCheckpoint
-            - required:
-                - setQueryCheckpointSchedule
-            - required:
-                - deleteQueryCheckpointSchedule
-            - required:
-                - saveLedgerMetadata
-            - required:
-                - deleteLedgerMetadata
+      - oneOf:
+        - required:
+          - apply
+        - required:
+          - createLedger
+        - required:
+          - deleteLedger
+        - required:
+          - registerSigningKey
+        - required:
+          - revokeSigningKey
+        - required:
+          - setSigningConfig
+        - required:
+          - addEventsSink
+        - required:
+          - removeEventsSink
+        - required:
+          - setMaintenanceMode
+        - required:
+          - setMetadataFieldType
+        - required:
+          - removeMetadataFieldType
+        - required:
+          - promoteLedger
+        - required:
+          - createPreparedQuery
+        - required:
+          - updatePreparedQuery
+        - required:
+          - deletePreparedQuery
+        - required:
+          - createIndex
+        - required:
+          - dropIndex
+        - required:
+          - saveNumscript
+        - required:
+          - addAccountType
+        - required:
+          - removeAccountType
+        - required:
+          - setDefaultEnforcementMode
+        - required:
+          - createQueryCheckpoint
+        - required:
+          - deleteQueryCheckpoint
+        - required:
+          - setQueryCheckpointSchedule
+        - required:
+          - deleteQueryCheckpointSchedule
+        - required:
+          - saveLedgerMetadata
+        - required:
+          - deleteLedgerMetadata
       properties:
         addAccountType:
           $ref: '#/components/schemas/AtomicApplyAddAccountTypeLedgerRequest'
@@ -6038,11 +6047,11 @@ components:
           type: object
         transactionId:
           anyOf:
-            - pattern: ^[0-9]+$
-              type: string
-            - format: uint64
-              minimum: 0
-              type: integer
+          - pattern: ^[0-9]+$
+            type: string
+          - format: uint64
+            minimum: 0
+            type: integer
           description: Protobuf unsigned 64-bit integer. Prefer a decimal string to preserve precision.
       type: object
     AtomicApplyRevertedCondition:
@@ -6054,18 +6063,18 @@ components:
     AtomicApplyRevertedTransactionAction:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - rewriteAddress
-            - required:
-                - setMetadata
-            - required:
-                - deleteMetadata
-            - required:
-                - drop
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - rewriteAddress
+        - required:
+          - setMetadata
+        - required:
+          - deleteMetadata
+        - required:
+          - drop
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         deleteMetadata:
           $ref: '#/components/schemas/AtomicApplyDeleteMetadataAction'
@@ -6144,18 +6153,18 @@ components:
     AtomicApplySavedMetadataAction:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - rewriteAddress
-            - required:
-                - setMetadata
-            - required:
-                - deleteMetadata
-            - required:
-                - drop
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - rewriteAddress
+        - required:
+          - setMetadata
+        - required:
+          - deleteMetadata
+        - required:
+          - drop
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         deleteMetadata:
           $ref: '#/components/schemas/AtomicApplyDeleteMetadataAction'
@@ -6201,18 +6210,18 @@ components:
     AtomicApplySegmentType:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - regex
-            - required:
-                - uuid
-            - required:
-                - uint64
-            - required:
-                - bytes
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - regex
+        - required:
+          - uuid
+        - required:
+          - uint64
+        - required:
+          - bytes
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         bytes:
           $ref: '#/components/schemas/AtomicApplyBytesConstraint'
@@ -6226,20 +6235,20 @@ components:
     AtomicApplySetAccountMetadataAction:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - value
-            - required:
-                - valueExpr
-            - additionalProperties: false
-              properties:
-                account:
-                  type: string
-                key:
-                  type: string
-                type:
-                  type: string
-              type: object
+      - oneOf:
+        - required:
+          - value
+        - required:
+          - valueExpr
+        - additionalProperties: false
+          properties:
+            account:
+              type: string
+            key:
+              type: string
+            type:
+              type: string
+          type: object
       properties:
         account:
           type: string
@@ -6277,12 +6286,12 @@ components:
       properties:
         enforcementMode:
           anyOf:
-            - enum:
-                - CHART_ENFORCEMENT_STRICT
-                - CHART_ENFORCEMENT_AUDIT
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - CHART_ENFORCEMENT_STRICT
+            - CHART_ENFORCEMENT_AUDIT
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
         ledger:
           type: string
@@ -6292,12 +6301,12 @@ components:
       properties:
         enforcementMode:
           anyOf:
-            - enum:
-                - CHART_ENFORCEMENT_STRICT
-                - CHART_ENFORCEMENT_AUDIT
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - CHART_ENFORCEMENT_STRICT
+            - CHART_ENFORCEMENT_AUDIT
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplySetMaintenanceModeRequest:
@@ -6309,18 +6318,18 @@ components:
     AtomicApplySetMetadataAction:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - value
-            - required:
-                - valueExpr
-            - additionalProperties: false
-              properties:
-                key:
-                  type: string
-                type:
-                  type: string
-              type: object
+      - oneOf:
+        - required:
+          - value
+        - required:
+          - valueExpr
+        - additionalProperties: false
+          properties:
+            key:
+              type: string
+            type:
+              type: string
+          type: object
       properties:
         key:
           type: string
@@ -6338,31 +6347,31 @@ components:
           type: string
         targetType:
           anyOf:
-            - enum:
-                - TARGET_TYPE_ACCOUNT
-                - TARGET_TYPE_TRANSACTION
-                - TARGET_TYPE_LEDGER
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - TARGET_TYPE_ACCOUNT
+            - TARGET_TYPE_TRANSACTION
+            - TARGET_TYPE_LEDGER
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
         type:
           anyOf:
-            - enum:
-                - METADATA_TYPE_STRING
-                - METADATA_TYPE_INT64
-                - METADATA_TYPE_BOOL
-                - METADATA_TYPE_UINT64
-                - METADATA_TYPE_INT8
-                - METADATA_TYPE_INT16
-                - METADATA_TYPE_INT32
-                - METADATA_TYPE_UINT8
-                - METADATA_TYPE_UINT16
-                - METADATA_TYPE_UINT32
-                - METADATA_TYPE_DATETIME
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - METADATA_TYPE_STRING
+            - METADATA_TYPE_INT64
+            - METADATA_TYPE_BOOL
+            - METADATA_TYPE_UINT64
+            - METADATA_TYPE_INT8
+            - METADATA_TYPE_INT16
+            - METADATA_TYPE_INT32
+            - METADATA_TYPE_UINT8
+            - METADATA_TYPE_UINT16
+            - METADATA_TYPE_UINT32
+            - METADATA_TYPE_DATETIME
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplySetMetadataFieldTypeRequest:
@@ -6374,31 +6383,31 @@ components:
           type: string
         targetType:
           anyOf:
-            - enum:
-                - TARGET_TYPE_ACCOUNT
-                - TARGET_TYPE_TRANSACTION
-                - TARGET_TYPE_LEDGER
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - TARGET_TYPE_ACCOUNT
+            - TARGET_TYPE_TRANSACTION
+            - TARGET_TYPE_LEDGER
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
         type:
           anyOf:
-            - enum:
-                - METADATA_TYPE_STRING
-                - METADATA_TYPE_INT64
-                - METADATA_TYPE_BOOL
-                - METADATA_TYPE_UINT64
-                - METADATA_TYPE_INT8
-                - METADATA_TYPE_INT16
-                - METADATA_TYPE_INT32
-                - METADATA_TYPE_UINT8
-                - METADATA_TYPE_UINT16
-                - METADATA_TYPE_UINT32
-                - METADATA_TYPE_DATETIME
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - METADATA_TYPE_STRING
+            - METADATA_TYPE_INT64
+            - METADATA_TYPE_BOOL
+            - METADATA_TYPE_UINT64
+            - METADATA_TYPE_INT8
+            - METADATA_TYPE_INT16
+            - METADATA_TYPE_INT32
+            - METADATA_TYPE_UINT8
+            - METADATA_TYPE_UINT16
+            - METADATA_TYPE_UINT32
+            - METADATA_TYPE_DATETIME
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
     AtomicApplySetQueryCheckpointScheduleRequest:
@@ -6417,60 +6426,60 @@ components:
     AtomicApplySinkConfig:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - nats
-            - required:
-                - clickhouse
-            - required:
-                - kafka
-            - required:
-                - http
-            - required:
-                - databricks
-            - additionalProperties: false
-              properties:
-                batchDelayMs:
-                  anyOf:
-                    - pattern: ^-?[0-9]+$
-                      type: string
-                    - format: int64
-                      type: integer
-                  description: Protobuf signed 64-bit integer. Prefer a decimal string to preserve precision.
-                batchSize:
-                  format: int32
+      - oneOf:
+        - required:
+          - nats
+        - required:
+          - clickhouse
+        - required:
+          - kafka
+        - required:
+          - http
+        - required:
+          - databricks
+        - additionalProperties: false
+          properties:
+            batchDelayMs:
+              anyOf:
+              - pattern: ^-?[0-9]+$
+                type: string
+              - format: int64
+                type: integer
+              description: Protobuf signed 64-bit integer. Prefer a decimal string to preserve precision.
+            batchSize:
+              format: int32
+              type: integer
+            controllerId:
+              type: string
+            eventTypes:
+              items:
+                anyOf:
+                - enum:
+                  - EVENT_TYPE_UNSPECIFIED
+                  - COMMITTED_TRANSACTION
+                  - REVERTED_TRANSACTION
+                  - SAVED_METADATA
+                  - DELETED_METADATA
+                  - CREATED_LEDGER
+                  - DELETED_LEDGER
+                  - SKIPPED_ORDER
+                  type: string
+                - format: int32
                   type: integer
-                controllerId:
-                  type: string
-                eventTypes:
-                  items:
-                    anyOf:
-                      - enum:
-                          - EVENT_TYPE_UNSPECIFIED
-                          - COMMITTED_TRANSACTION
-                          - REVERTED_TRANSACTION
-                          - SAVED_METADATA
-                          - DELETED_METADATA
-                          - CREATED_LEDGER
-                          - DELETED_LEDGER
-                          - SKIPPED_ORDER
-                        type: string
-                      - format: int32
-                        type: integer
-                    description: Protobuf enum name or numeric enum value; admission validates supported values.
-                  type: array
-                format:
-                  type: string
-                name:
-                  type: string
-              type: object
+                description: Protobuf enum name or numeric enum value; admission validates supported values.
+              type: array
+            format:
+              type: string
+            name:
+              type: string
+          type: object
       properties:
         batchDelayMs:
           anyOf:
-            - pattern: ^-?[0-9]+$
-              type: string
-            - format: int64
-              type: integer
+          - pattern: ^-?[0-9]+$
+            type: string
+          - format: int64
+            type: integer
           description: Protobuf signed 64-bit integer. Prefer a decimal string to preserve precision.
         batchSize:
           format: int32
@@ -6484,18 +6493,18 @@ components:
         eventTypes:
           items:
             anyOf:
-              - enum:
-                  - EVENT_TYPE_UNSPECIFIED
-                  - COMMITTED_TRANSACTION
-                  - REVERTED_TRANSACTION
-                  - SAVED_METADATA
-                  - DELETED_METADATA
-                  - CREATED_LEDGER
-                  - DELETED_LEDGER
-                  - SKIPPED_ORDER
-                type: string
-              - format: int32
-                type: integer
+            - enum:
+              - EVENT_TYPE_UNSPECIFIED
+              - COMMITTED_TRANSACTION
+              - REVERTED_TRANSACTION
+              - SAVED_METADATA
+              - DELETED_METADATA
+              - CREATED_LEDGER
+              - DELETED_LEDGER
+              - SKIPPED_ORDER
+              type: string
+            - format: int32
+              type: integer
             description: Protobuf enum name or numeric enum value; admission validates supported values.
           type: array
         format:
@@ -6512,14 +6521,14 @@ components:
     AtomicApplyStringCondition:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - hardcoded
-            - required:
-                - param
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - hardcoded
+        - required:
+          - param
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         hardcoded:
           type: string
@@ -6529,24 +6538,24 @@ components:
     AtomicApplyTarget:
       additionalProperties: false
       allOf:
-        - oneOf:
-            - required:
-                - account
-            - required:
-                - transactionId
-            - additionalProperties: false
-              properties: {}
-              type: object
+      - oneOf:
+        - required:
+          - account
+        - required:
+          - transactionId
+        - additionalProperties: false
+          properties: {}
+          type: object
       properties:
         account:
           $ref: '#/components/schemas/AtomicApplyTargetAccount'
         transactionId:
           anyOf:
-            - pattern: ^[0-9]+$
-              type: string
-            - format: uint64
-              minimum: 0
-              type: integer
+          - pattern: ^[0-9]+$
+            type: string
+          - format: uint64
+            minimum: 0
+            type: integer
           description: Protobuf unsigned 64-bit integer. Prefer a decimal string to preserve precision.
       type: object
     AtomicApplyTargetAccount:
@@ -6568,21 +6577,21 @@ components:
       properties:
         max:
           anyOf:
-            - pattern: ^[0-9]+$
-              type: string
-            - format: uint64
-              minimum: 0
-              type: integer
+          - pattern: ^[0-9]+$
+            type: string
+          - format: uint64
+            minimum: 0
+            type: integer
           description: Protobuf unsigned 64-bit integer. Prefer a decimal string to preserve precision.
         maxExclusive:
           type: boolean
         min:
           anyOf:
-            - pattern: ^[0-9]+$
-              type: string
-            - format: uint64
-              minimum: 0
-              type: integer
+          - pattern: ^[0-9]+$
+            type: string
+          - format: uint64
+            minimum: 0
+            type: integer
           description: Protobuf unsigned 64-bit integer. Prefer a decimal string to preserve precision.
         minExclusive:
           type: boolean
@@ -6602,14 +6611,14 @@ components:
           type: string
         target:
           anyOf:
-            - enum:
-                - QUERY_TARGET_ACCOUNTS
-                - QUERY_TARGET_TRANSACTIONS
-                - QUERY_TARGET_LOGS
-                - QUERY_TARGET_AUDIT
-              type: string
-            - format: int32
-              type: integer
+          - enum:
+            - QUERY_TARGET_ACCOUNTS
+            - QUERY_TARGET_TRANSACTIONS
+            - QUERY_TARGET_LOGS
+            - QUERY_TARGET_AUDIT
+            type: string
+          - format: int32
+            type: integer
           description: Protobuf enum name or numeric enum value; admission validates supported values.
       type: object
 
@@ -6660,11 +6669,11 @@ components:
         including nested fields, regardless of business meaning.
         JavaScript consumers should enable the header to avoid number rounding.
       oneOf:
-        - type: integer
-          format: bigint
-          minimum: 0
-        - type: string
-          pattern: '^(0|[1-9][0-9]*)$'
+      - type: integer
+        format: bigint
+        minimum: 0
+      - type: string
+        pattern: '^(0|[1-9][0-9]*)$'
 
     SignedMonetaryAmount:
       description: |
@@ -6673,10 +6682,10 @@ components:
         is enabled. The same rule applies to every response SignedBigInt value,
         including nested fields, regardless of business meaning.
       oneOf:
-        - type: integer
-          format: bigint
-        - type: string
-          pattern: '^(0|-?[1-9][0-9]*)$'
+      - type: integer
+        format: bigint
+      - type: string
+        pattern: '^(0|-?[1-9][0-9]*)$'
 
     PostingAmount:
       description: |
@@ -6686,11 +6695,11 @@ components:
         numbers by default and strings with Formance-Bigint-As-String enabled,
         as do all response Uint256 values regardless of business meaning.
       oneOf:
-        - type: integer
-          format: bigint
-          minimum: 0
-        - type: string
-          pattern: '^(0|[1-9][0-9]*)$'
+      - type: integer
+        format: bigint
+        minimum: 0
+      - type: string
+        pattern: '^(0|[1-9][0-9]*)$'
 
     SinkConfig:
       type: object
@@ -6703,11 +6712,11 @@ components:
         Defaults described below are applied by the event publisher.
       required: [name]
       oneOf:
-        - required: [nats]
-        - required: [clickhouse]
-        - required: [kafka]
-        - required: [http]
-        - required: [databricks]
+      - required: [nats]
+      - required: [clickhouse]
+      - required: [kafka]
+      - required: [http]
+      - required: [databricks]
       properties:
         name:
           type: string
@@ -6734,10 +6743,10 @@ components:
         batchDelayMs:
           description: Maximum delay before flush in milliseconds; non-positive values use 10. Protobuf int64 JSON uses a decimal string; numeric input is also accepted.
           oneOf:
-            - type: string
-              pattern: '^-?[0-9]+$'
-            - type: integer
-              format: int64
+          - type: string
+            pattern: '^-?[0-9]+$'
+          - type: integer
+            format: int64
         eventTypes:
           type: array
           description: Event types to publish; omitted or empty means all events
@@ -6750,20 +6759,20 @@ components:
     EventType:
       description: Protobuf EventType; canonical JSON uses enum names, and numeric enum values are also accepted
       oneOf:
-        - type: string
-          enum:
-            - EVENT_TYPE_UNSPECIFIED
-            - COMMITTED_TRANSACTION
-            - REVERTED_TRANSACTION
-            - SAVED_METADATA
-            - ACCOUNT_METADATA_UPDATED
-            - DELETED_METADATA
-            - CREATED_LEDGER
-            - DELETED_LEDGER
-            - SKIPPED_ORDER
-        - type: integer
-          format: int32
-          description: Protobuf enum numeric value (unknown numeric values are accepted by the decoder)
+      - type: string
+        enum:
+        - EVENT_TYPE_UNSPECIFIED
+        - COMMITTED_TRANSACTION
+        - REVERTED_TRANSACTION
+        - SAVED_METADATA
+        - ACCOUNT_METADATA_UPDATED
+        - DELETED_METADATA
+        - CREATED_LEDGER
+        - DELETED_LEDGER
+        - SKIPPED_ORDER
+      - type: integer
+        format: int32
+        description: Protobuf enum numeric value (unknown numeric values are accepted by the decoder)
 
     NatsSinkConfig:
       type: object
@@ -6923,26 +6932,26 @@ components:
         the reversing transaction rather than the full original transaction.
         This JSON projection is not an audit replay or backup format.
       required:
-        - type
-        - data
+      - type
+      - data
       properties:
         type:
           type: string
           enum:
-            - NEW_TRANSACTION
-            - REVERTED_TRANSACTION
-            - SET_METADATA
-            - DELETE_METADATA
-            - SET_METADATA_FIELD_TYPE
-            - REMOVED_METADATA_FIELD_TYPE
-            - ORDER_SKIPPED
-            - FILL_GAP
-            - CREATE_INDEX
-            - DROP_INDEX
-            - ADDED_ACCOUNT_TYPE
-            - REMOVED_ACCOUNT_TYPE
-            - UPDATED_DEFAULT_ENFORCEMENT_MODE
-            - ACCOUNT_METADATA_UPDATED
+          - NEW_TRANSACTION
+          - REVERTED_TRANSACTION
+          - SET_METADATA
+          - DELETE_METADATA
+          - SET_METADATA_FIELD_TYPE
+          - REMOVED_METADATA_FIELD_TYPE
+          - ORDER_SKIPPED
+          - FILL_GAP
+          - CREATE_INDEX
+          - DROP_INDEX
+          - ADDED_ACCOUNT_TYPE
+          - REMOVED_ACCOUNT_TYPE
+          - UPDATED_DEFAULT_ENFORCEMENT_MODE
+          - ACCOUNT_METADATA_UPDATED
         data:
           type: object
           additionalProperties: true
@@ -7004,23 +7013,23 @@ components:
         even if the policy is later loosened.
       nullable: true
       oneOf:
-        - type: string
-          pattern: '^[^\u0000]*$'
-          description: Metadata string value without NUL bytes
-        - type: integer
-          minimum: -9223372036854775808
-          maximum: 18446744073709551615
-          description: Negative values fit int64; nonnegative values fit uint64.
-        - type: boolean
-        - $ref: '#/components/schemas/AtomicApplyMetadataValue'
+      - type: string
+        pattern: '^[^\u0000]*$'
+        description: Metadata string value without NUL bytes
+      - type: integer
+        minimum: -9223372036854775808
+        maximum: 18446744073709551615
+        description: Negative values fit int64; nonnegative values fit uint64.
+      - type: boolean
+      - $ref: '#/components/schemas/AtomicApplyMetadataValue'
 
     MetadataFieldTypeCommand:
       type: object
       description: Declares the type of a metadata field, seeding a ledger's initial metadata schema.
       required:
-        - targetType
-        - key
-        - type
+      - targetType
+      - key
+      - type
       properties:
         targetType:
           type: string
@@ -7048,8 +7057,8 @@ components:
         mode:
           type: string
           enum:
-            - NORMAL
-            - MIRROR
+          - NORMAL
+          - MIRROR
           default: NORMAL
           description: Ledger mode. MIRROR requires mirrorSource and creates a read-only ledger that syncs from an external v2 source. NORMAL must omit mirrorSource. Values are case-sensitive; any other value is rejected with 400 INVALID_REQUEST.
         mirrorSource:
@@ -7057,8 +7066,8 @@ components:
         defaultEnforcementMode:
           type: string
           enum:
-            - STRICT
-            - AUDIT
+          - STRICT
+          - AUDIT
           description: Default chart-of-accounts enforcement for accounts that match no account type.
         initialSchema:
           type: array
@@ -7082,7 +7091,7 @@ components:
     CreateLedgerResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/LedgerInfo'
@@ -7090,12 +7099,12 @@ components:
     CreateIndexResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
           required:
-            - id
+          - id
           properties:
             id:
               type: string
@@ -7108,7 +7117,7 @@ components:
     GetLedgerResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/LedgerInfo'
@@ -7116,8 +7125,8 @@ components:
     ListAllLedgersResponse:
       type: object
       required:
-        - data
-        - hasMore
+      - data
+      - hasMore
       properties:
         data:
           type: array
@@ -7199,16 +7208,16 @@ components:
       type: object
       description: Sync progress for MIRROR ledgers (populated at read time)
       required:
-        - state
-        - cursor
-        - sourceLogCount
-        - remainingLogs
+      - state
+      - cursor
+      - sourceLogCount
+      - remainingLogs
       properties:
         state:
           type: string
           enum:
-            - SYNCING
-            - FOLLOWING
+          - SYNCING
+          - FOLLOWING
           description: Current sync state (SYNCING = catching up, FOLLOWING = up to date)
         cursor:
           type: integer
@@ -7256,8 +7265,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - request
-        - payload
+      - request
+      - payload
       properties:
         request:
           $ref: '#/components/schemas/CreateTransactionRequest'
@@ -7268,8 +7277,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - request
-        - payload
+      - request
+      - payload
       properties:
         request:
           $ref: '#/components/schemas/ExecuteNumscriptRequest'
@@ -7280,8 +7289,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - request
-        - payload
+      - request
+      - payload
       properties:
         request:
           $ref: '#/components/schemas/RevertTransactionRequestBody'
@@ -7292,8 +7301,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - request
-        - payload
+      - request
+      - payload
       properties:
         request:
           type: object
@@ -7306,8 +7315,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - request
-        - payload
+      - request
+      - payload
       properties:
         request:
           type: object
@@ -7322,8 +7331,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - request
-        - payload
+      - request
+      - payload
       properties:
         request:
           type: array
@@ -7387,8 +7396,8 @@ components:
     ExecuteNumscriptRequest:
       type: object
       oneOf:
-        - required: [script]
-        - required: [scriptReference]
+      - required: [script]
+      - required: [scriptReference]
       description: |
         Execute a Numscript independently of transaction creation. Specify
         exactly one of `script` and `scriptReference`. As with transaction
@@ -7425,10 +7434,10 @@ components:
         Each posting must supply a non-null amount. An explicit zero is valid.
         Missing or null amounts are rejected before the transaction is committed.
       required:
-        - source
-        - destination
-        - amount
-        - asset
+      - source
+      - destination
+      - amount
+      - asset
       properties:
         source:
           type: string
@@ -7455,7 +7464,7 @@ components:
     Script:
       type: object
       required:
-        - plain
+      - plain
       properties:
         plain:
           type: string
@@ -7469,8 +7478,8 @@ components:
     ScriptReference:
       type: object
       required:
-        - name
-        - version
+      - name
+      - version
       properties:
         name:
           type: string
@@ -7490,17 +7499,17 @@ components:
     BulkElement:
       type: object
       required:
-        - action
-        - data
+      - action
+      - data
       properties:
         action:
           type: string
           enum:
-            - CREATE_TRANSACTION
-            - EXECUTE_NUMSCRIPT
-            - ADD_METADATA
-            - REVERT_TRANSACTION
-            - DELETE_METADATA
+          - CREATE_TRANSACTION
+          - EXECUTE_NUMSCRIPT
+          - ADD_METADATA
+          - REVERT_TRANSACTION
+          - DELETE_METADATA
           description: |
             The type of operation to perform. The REST bulk endpoint accepts
             these five actions only; account-type actions
@@ -7512,20 +7521,20 @@ components:
           description: Idempotency key for this operation
         data:
           anyOf:
-            - $ref: '#/components/schemas/CreateTransactionRequest'
-            - $ref: '#/components/schemas/ExecuteNumscriptRequest'
-            - $ref: '#/components/schemas/AddMetadataRequest'
-            - $ref: '#/components/schemas/RevertTransactionRequest'
-            - $ref: '#/components/schemas/DeleteMetadataRequest'
+          - $ref: '#/components/schemas/CreateTransactionRequest'
+          - $ref: '#/components/schemas/ExecuteNumscriptRequest'
+          - $ref: '#/components/schemas/AddMetadataRequest'
+          - $ref: '#/components/schemas/RevertTransactionRequest'
+          - $ref: '#/components/schemas/DeleteMetadataRequest'
           description: Operation-specific data
         skippableReasons:
           type: array
           items:
             type: string
             enum:
-              - TRANSACTION_REFERENCE_CONFLICT
-              - TRANSACTION_ALREADY_REVERTED
-              - METADATA_NOT_FOUND
+            - TRANSACTION_REFERENCE_CONFLICT
+            - TRANSACTION_ALREADY_REVERTED
+            - METADATA_NOT_FOUND
           description: |
             Opt-in continue-on-failure list for this entry. When the FSM
             would otherwise reject the underlying order with a business
@@ -7550,20 +7559,20 @@ components:
     AddMetadataRequest:
       type: object
       required:
-        - targetType
-        - targetId
-        - metadata
+      - targetType
+      - targetId
+      - metadata
       properties:
         targetType:
           type: string
           enum:
-            - ACCOUNT
-            - TRANSACTION
+          - ACCOUNT
+          - TRANSACTION
           description: Type of target (account or transaction)
         targetId:
           oneOf:
-            - type: string
-            - type: integer
+          - type: string
+          - type: integer
           description: |
             ID of the target (account address or transaction ID). Required.
         metadata:
@@ -7576,7 +7585,7 @@ components:
     RevertTransactionRequest:
       type: object
       required:
-        - id
+      - id
       properties:
         id:
           type: integer
@@ -7618,20 +7627,20 @@ components:
     DeleteMetadataRequest:
       type: object
       required:
-        - targetType
-        - targetId
-        - key
+      - targetType
+      - targetId
+      - key
       properties:
         targetType:
           type: string
           enum:
-            - ACCOUNT
-            - TRANSACTION
+          - ACCOUNT
+          - TRANSACTION
           description: Type of target (account or transaction)
         targetId:
           oneOf:
-            - type: string
-            - type: integer
+          - type: string
+          - type: integer
           description: |
             ID of the target (account address or transaction ID). Required.
         key:
@@ -7683,8 +7692,8 @@ components:
         These object shapes overlap: use a non-exclusive union and preserve
         the bulk fields when decoding a processing failure.
       anyOf:
-        - $ref: '#/components/schemas/BulkResponse'
-        - $ref: '#/components/schemas/ErrorResponse'
+      - $ref: '#/components/schemas/BulkResponse'
+      - $ref: '#/components/schemas/ErrorResponse'
 
     BulkAccountMetadataResult:
       type: object
@@ -7739,14 +7748,14 @@ components:
             from a successful transaction.
           nullable: true
           oneOf:
-            - $ref: '#/components/schemas/TransactionResponse'
-            - $ref: '#/components/schemas/BulkAccountMetadataResult'
-            - $ref: '#/components/schemas/OrderSkippedResponse'
+          - $ref: '#/components/schemas/TransactionResponse'
+          - $ref: '#/components/schemas/BulkAccountMetadataResult'
+          - $ref: '#/components/schemas/OrderSkippedResponse'
 
     CreateTransactionResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
@@ -7769,9 +7778,9 @@ components:
         `true` on this shape — branch on it to distinguish from the
         normal Transaction data.
       required:
-        - skipped
-        - reason
-        - code
+      - skipped
+      - reason
+      - code
       properties:
         skipped:
           type: boolean
@@ -7794,12 +7803,12 @@ components:
     GetTransactionResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
           required:
-            - transaction
+          - transaction
           properties:
             transaction:
               $ref: '#/components/schemas/TransactionResponse'
@@ -7807,7 +7816,7 @@ components:
     GetAccountResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/Account'
@@ -7815,7 +7824,7 @@ components:
     GetLedgerStatsResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/LedgerStats'
@@ -7823,15 +7832,15 @@ components:
     LedgerStats:
       type: object
       required:
-        - transactionCount
-        - volumeCount
-        - referenceCount
-        - postingCount
-        - logCount
-        - ephemeralEvictedCount
-        - transientUsedCount
-        - revertCount
-        - numscriptExecutionCount
+      - transactionCount
+      - volumeCount
+      - referenceCount
+      - postingCount
+      - logCount
+      - ephemeralEvictedCount
+      - transientUsedCount
+      - revertCount
+      - numscriptExecutionCount
       properties:
         transactionCount:
           type: integer
@@ -7882,7 +7891,7 @@ components:
     Account:
       type: object
       required:
-        - address
+      - address
       properties:
         address:
           type: string
@@ -7915,9 +7924,9 @@ components:
     AccountVolume:
       type: object
       required:
-        - asset
-        - color
-        - volumes
+      - asset
+      - color
+      - volumes
       properties:
         asset:
           type: string
@@ -7933,9 +7942,9 @@ components:
     VolumesWithBalance:
       type: object
       required:
-        - input
-        - output
-        - balance
+      - input
+      - output
+      - balance
       properties:
         input:
           $ref: '#/components/schemas/UnsignedMonetaryAmount'
@@ -7947,7 +7956,7 @@ components:
     AggregateVolumesResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/AggregateVolumesData'
@@ -7955,7 +7964,7 @@ components:
     AggregateVolumesData:
       type: object
       required:
-        - volumes
+      - volumes
       properties:
         volumes:
           type: array
@@ -7978,11 +7987,11 @@ components:
         Totals are exact: a sum across accounts, colors, prefixes or rescaled precisions
         may exceed 2^256.
       required:
-        - asset
-        - color
-        - input
-        - output
-        - balance
+      - asset
+      - color
+      - input
+      - output
+      - balance
       properties:
         asset:
           type: string
@@ -8007,8 +8016,8 @@ components:
     GroupedAggregateResult:
       type: object
       required:
-        - prefix
-        - volumes
+      - prefix
+      - volumes
       properties:
         prefix:
           type: string
@@ -8026,10 +8035,10 @@ components:
       # non-pointer bool, and id is emitted even when 0. Anything not listed
       # here carries omitempty and is legitimately absent.
       required:
-        - id
-        - postings
-        - metadata
-        - reverted
+      - id
+      - postings
+      - metadata
+      - reverted
       properties:
         postings:
           type: array
@@ -8099,7 +8108,7 @@ components:
     RevertedTransactionResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/RevertedTransaction'
@@ -8107,11 +8116,11 @@ components:
     PostingResponse:
       type: object
       required:
-        - source
-        - destination
-        - amount
-        - asset
-        - color
+      - source
+      - destination
+      - amount
+      - asset
+      - color
       properties:
         source:
           type: string
@@ -8134,14 +8143,14 @@ components:
     LedgerClusterStateResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
           required:
-            - state
-            - localNode
-            - innerState
+          - state
+          - localNode
+          - innerState
           properties:
             state:
               type: string
@@ -8172,7 +8181,7 @@ components:
     SystemState:
       type: object
       required:
-        - ledgers
+      - ledgers
       properties:
         ledgers:
           type: object
@@ -8183,9 +8192,9 @@ components:
     LedgerState:
       type: object
       required:
-        - ledgerInfo
-        - nextLogId
-        - nextTransactionId
+      - ledgerInfo
+      - nextLogId
+      - nextTransactionId
       properties:
         ledgerInfo:
           $ref: '#/components/schemas/LedgerInfo'
@@ -8203,9 +8212,9 @@ components:
     NodeInfo:
       type: object
       required:
-        - id
-        - address
-        - suffrage
+      - id
+      - address
+      - suffrage
       properties:
         id:
           type: integer
@@ -8223,8 +8232,8 @@ components:
     ClusterState:
       type: object
       required:
-        - state
-        - localNode
+      - state
+      - localNode
       properties:
         state:
           type: string
@@ -8251,13 +8260,13 @@ components:
     RaftStatus:
       type: object
       required:
-        - state
-        - term
-        - leader
-        - applied
-        - commit
-        - lastIndex
-        - vote
+      - state
+      - term
+      - leader
+      - applied
+      - commit
+      - lastIndex
+      - vote
       properties:
         state:
           type: string
@@ -8302,13 +8311,13 @@ components:
     ProgressInfo:
       type: object
       required:
-        - match
-        - next
-        - state
-        - pendingSnapshot
-        - recentActive
-        - probeSent
-        - isPaused
+      - match
+      - next
+      - state
+      - pendingSnapshot
+      - recentActive
+      - probeSent
+      - isPaused
       properties:
         match:
           type: integer
@@ -8342,9 +8351,9 @@ components:
     InspectSummaryResponse:
       type: object
       required:
-        - cardinality
-        - entitiesWithKey
-        - entitiesWithNull
+      - cardinality
+      - entitiesWithKey
+      - entitiesWithNull
       properties:
         cardinality:
           type: integer
@@ -8366,8 +8375,8 @@ components:
     InspectDistinctValuesResponse:
       type: object
       required:
-        - values
-        - hasMore
+      - values
+      - hasMore
       properties:
         values:
           type: array
@@ -8384,8 +8393,8 @@ components:
     InspectFacetsResponse:
       type: object
       required:
-        - facets
-        - hasMore
+      - facets
+      - hasMore
       properties:
         facets:
           type: array
@@ -8403,8 +8412,8 @@ components:
     InspectFacet:
       type: object
       required:
-        - value
-        - count
+      - value
+      - count
       properties:
         value:
           description: The metadata value
@@ -8416,14 +8425,14 @@ components:
     MetadataSchemaStatusResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
           required:
-            - accountFields
-            - transactionFields
-            - ledgerFields
+          - accountFields
+          - transactionFields
+          - ledgerFields
           properties:
             accountFields:
               type: object
@@ -8444,42 +8453,42 @@ components:
     MetadataFieldStatus:
       type: object
       required:
-        - declaredType
+      - declaredType
       properties:
         declaredType:
           type: string
           enum:
-            - string
-            - int64
-            - bool
-            - uint64
-            - int8
-            - int16
-            - int32
-            - uint8
-            - uint16
-            - uint32
-            - datetime
+          - string
+          - int64
+          - bool
+          - uint64
+          - int8
+          - int16
+          - int32
+          - uint8
+          - uint16
+          - uint32
+          - datetime
           description: Declared type for this metadata field
     SetMetadataTypeRequest:
       type: object
       required:
-        - type
+      - type
       properties:
         type:
           type: string
           enum:
-            - string
-            - int64
-            - bool
-            - uint64
-            - int8
-            - int16
-            - int32
-            - uint8
-            - uint16
-            - uint32
-            - datetime
+          - string
+          - int64
+          - bool
+          - uint64
+          - int8
+          - int16
+          - int32
+          - uint8
+          - uint16
+          - uint32
+          - datetime
           description: Metadata type to set for the field
 
     PostCommitVolumes:
@@ -8504,10 +8513,10 @@ components:
         Input/output are flattened onto the tuple (not nested under a `volumes`
         key). The empty color is the uncolored bucket and is always emitted.
       required:
-        - asset
-        - color
-        - input
-        - output
+      - asset
+      - color
+      - input
+      - output
       properties:
         asset:
           type: string
@@ -8524,8 +8533,8 @@ components:
     Volumes:
       type: object
       required:
-        - input
-        - output
+      - input
+      - output
       properties:
         input:
           $ref: '#/components/schemas/UnsignedMonetaryAmount'
@@ -8537,8 +8546,8 @@ components:
       description: Detached credential-safe mirror configuration returned by ledger reads
       required: [ledgerName]
       oneOf:
-        - required: [http]
-        - required: [postgres]
+      - required: [http]
+      - required: [postgres]
       properties:
         ledgerName:
           type: string
@@ -8607,7 +8616,7 @@ components:
       type: object
       description: Configuration for the mirror source (required when mode is MIRROR)
       required:
-        - ledgerName
+      - ledgerName
       properties:
         ledgerName:
           type: string
@@ -8615,8 +8624,8 @@ components:
         type:
           type: string
           enum:
-            - http
-            - postgres
+          - http
+          - postgres
           default: http
           description: Source type (defaults to "http" if omitted)
         baseUrl:
@@ -9205,8 +9214,8 @@ components:
     SaveNumscriptRequest:
       type: object
       required:
-        - content
-        - version
+      - content
+      - version
       properties:
         content:
           type: string
@@ -9229,7 +9238,7 @@ components:
     NumscriptInfo:
       type: object
       required:
-        - name
+      - name
       properties:
         name:
           type: string
@@ -9255,7 +9264,7 @@ components:
     NumscriptVersionEntry:
       type: object
       required:
-        - version
+      - version
       properties:
         version:
           type: string
@@ -9272,7 +9281,7 @@ components:
     ListNumscriptVersionsResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
@@ -9291,7 +9300,7 @@ components:
     PromoteLedgerResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/LedgerInfo'
@@ -9299,7 +9308,7 @@ components:
     GetNumscriptResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/NumscriptInfo'
@@ -9307,8 +9316,8 @@ components:
     ListNumscriptsResponse:
       type: object
       required:
-        - data
-        - hasMore
+      - data
+      - hasMore
       properties:
         data:
           type: array
@@ -9326,7 +9335,7 @@ components:
     TemplateUsage:
       type: object
       required:
-        - count
+      - count
       properties:
         count:
           type: integer
@@ -9345,7 +9354,7 @@ components:
     GetTemplateUsageResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/TemplateUsage'
@@ -9369,7 +9378,7 @@ components:
     AnalyzeAccountsResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
@@ -9430,7 +9439,7 @@ components:
     AnalyzeTransactionsResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
@@ -9476,10 +9485,10 @@ components:
     NormalizedPosting:
       type: object
       required:
-        - sourcePattern
-        - destinationPattern
-        - asset
-        - color
+      - sourcePattern
+      - destinationPattern
+      - asset
+      - color
       properties:
         sourcePattern:
           type: string
@@ -9548,8 +9557,8 @@ components:
     CreatePreparedQueryRequest:
       type: object
       required:
-        - name
-        - target
+      - name
+      - target
       properties:
         name:
           type: string
@@ -9557,9 +9566,9 @@ components:
         target:
           type: string
           enum:
-            - ACCOUNTS
-            - TRANSACTIONS
-            - LOGS
+          - ACCOUNTS
+          - TRANSACTIONS
+          - LOGS
           description: >-
             Target entity type. `LOGS` queries return log entries. The `id`
             field resolves to a transaction ID for `TRANSACTIONS` and a log ID
@@ -9595,16 +9604,16 @@ components:
           type: object
           additionalProperties:
             oneOf:
-              - type: string
-              - type: boolean
-              - type: integer
-                format: int64
-                minimum: -9223372036854775808
-                maximum: -1
-              - type: integer
-                format: uint64
-                minimum: 0
-                maximum: 18446744073709551615
+            - type: string
+            - type: boolean
+            - type: integer
+              format: int64
+              minimum: -9223372036854775808
+              maximum: -1
+            - type: integer
+              format: uint64
+              minimum: 0
+              maximum: 18446744073709551615
           description: >-
             Typed values substituted into filter placeholders. JSON integral
             numbers are parsed exactly: negative values use int64 and zero or
@@ -9633,8 +9642,8 @@ components:
         mode:
           type: string
           enum:
-            - LIST
-            - AGGREGATE_VOLUMES
+          - LIST
+          - AGGREGATE_VOLUMES
           description: Execution mode (default LIST)
         reverse:
           type: boolean
@@ -9648,7 +9657,7 @@ components:
     PreparedQueryResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/PreparedQuery'
@@ -9656,7 +9665,7 @@ components:
     ListPreparedQueriesResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: array
@@ -9666,8 +9675,8 @@ components:
     PreparedQuery:
       type: object
       required:
-        - name
-        - target
+      - name
+      - target
       properties:
         name:
           type: string
@@ -9675,9 +9684,9 @@ components:
         target:
           type: string
           enum:
-            - ACCOUNTS
-            - TRANSACTIONS
-            - LOGS
+          - ACCOUNTS
+          - TRANSACTIONS
+          - LOGS
           description: >-
             Target entity type. `LOGS`, `ACCOUNTS` and `TRANSACTIONS` are all
             usable prepared-query targets (create, list/get and execute).
@@ -9831,10 +9840,10 @@ components:
         non-null filter in the structured `QueryFilter` form and omit this field
         for match-all queries.
       oneOf:
-        - $ref: '#/components/schemas/QueryFilter'
-        - type: string
-          nullable: true
-          description: Textual filter expression (filter grammar).
+      - $ref: '#/components/schemas/QueryFilter'
+      - type: string
+        nullable: true
+        description: Textual filter expression (filter grammar).
 
     ExecutePreparedQueryResponse:
       type: object
@@ -9891,12 +9900,12 @@ components:
     HealthResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
           required:
-            - status
+          - status
           properties:
             status:
               type: string
@@ -9905,11 +9914,11 @@ components:
     ServerInfo:
       type: object
       required:
-        - version
-        - commit
-        - buildDate
-        - goVersion
-        - protocolVersion
+      - version
+      - commit
+      - buildDate
+      - goVersion
+      - protocolVersion
       properties:
         version:
           type: string
@@ -9936,7 +9945,7 @@ components:
         `type` field discriminates the constraint kind; only `regex` carries a
         value.
       required:
-        - type
+      - type
       properties:
         type:
           type: string
@@ -9954,8 +9963,8 @@ components:
     AddAccountTypeRequest:
       type: object
       required:
-        - name
-        - pattern
+      - name
+      - pattern
       properties:
         name:
           type: string
@@ -9987,9 +9996,9 @@ components:
     AccountTypeInfo:
       type: object
       required:
-        - name
-        - pattern
-        - persistence
+      - name
+      - pattern
+      - persistence
       properties:
         name:
           type: string
@@ -10010,12 +10019,12 @@ components:
     ListAccountTypesResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           type: object
           required:
-            - types
+          - types
           properties:
             types:
               type: array
@@ -10026,7 +10035,7 @@ components:
     GetAccountTypeResponse:
       type: object
       required:
-        - data
+      - data
       properties:
         data:
           $ref: '#/components/schemas/AccountTypeInfo'
@@ -10034,20 +10043,20 @@ components:
     SetDefaultEnforcementModeRequest:
       type: object
       required:
-        - enforcementMode
+      - enforcementMode
       properties:
         enforcementMode:
           type: string
           enum:
-            - STRICT
-            - AUDIT
+          - STRICT
+          - AUDIT
           description: Default enforcement mode for accounts not matching any account type
 
     ErrorResponse:
       type: object
       required:
-        - errorCode
-        - errorMessage
+      - errorCode
+      - errorMessage
       properties:
         errorCode:
           type: string
@@ -10194,70 +10203,70 @@ components:
 
     TypedAccount:
       allOf:
-        - $ref: '#/components/schemas/Account'
-        - type: object
-          properties:
-            metadata:
-              type: object
-              additionalProperties:
-                $ref: '#/components/schemas/TypedMetadataValue'
+      - $ref: '#/components/schemas/Account'
+      - type: object
+        properties:
+          metadata:
+            type: object
+            additionalProperties:
+              $ref: '#/components/schemas/TypedMetadataValue'
 
     TypedLedgerInfo:
       allOf:
-        - $ref: '#/components/schemas/LedgerInfo'
-        - type: object
-          properties:
-            metadata:
-              type: object
-              additionalProperties:
-                $ref: '#/components/schemas/TypedMetadataValue'
+      - $ref: '#/components/schemas/LedgerInfo'
+      - type: object
+        properties:
+          metadata:
+            type: object
+            additionalProperties:
+              $ref: '#/components/schemas/TypedMetadataValue'
 
     TypedTransactionResponse:
       allOf:
-        - $ref: '#/components/schemas/TransactionResponse'
-        - type: object
-          properties:
-            metadata:
-              type: object
-              additionalProperties:
-                $ref: '#/components/schemas/TypedMetadataValue'
+      - $ref: '#/components/schemas/TransactionResponse'
+      - type: object
+        properties:
+          metadata:
+            type: object
+            additionalProperties:
+              $ref: '#/components/schemas/TypedMetadataValue'
 
     TypedGetAccountResponse:
       allOf:
-        - $ref: '#/components/schemas/GetAccountResponse'
-        - type: object
-          properties:
-            data:
-              $ref: '#/components/schemas/TypedAccount'
+      - $ref: '#/components/schemas/GetAccountResponse'
+      - type: object
+        properties:
+          data:
+            $ref: '#/components/schemas/TypedAccount'
 
     TypedGetLedgerResponse:
       allOf:
-        - $ref: '#/components/schemas/GetLedgerResponse'
-        - type: object
-          properties:
-            data:
-              $ref: '#/components/schemas/TypedLedgerInfo'
+      - $ref: '#/components/schemas/GetLedgerResponse'
+      - type: object
+        properties:
+          data:
+            $ref: '#/components/schemas/TypedLedgerInfo'
 
     TypedGetTransactionResponse:
       allOf:
-        - $ref: '#/components/schemas/GetTransactionResponse'
-        - type: object
-          properties:
-            data:
-              type: object
-              properties:
-                transaction:
-                  $ref: '#/components/schemas/TypedTransactionResponse'
+      - $ref: '#/components/schemas/GetTransactionResponse'
+      - type: object
+        properties:
+          data:
+            type: object
+            properties:
+              transaction:
+                $ref: '#/components/schemas/TypedTransactionResponse'
 
     TypedListAllLedgersResponse:
       allOf:
-        - $ref: '#/components/schemas/ListAllLedgersResponse'
-        - type: object
-          properties:
-            data:
-              type: array
-              items:
-                $ref: '#/components/schemas/TypedLedgerInfo'
+      - $ref: '#/components/schemas/ListAllLedgersResponse'
+      - type: object
+        properties:
+          data:
+            type: array
+            items:
+              $ref: '#/components/schemas/TypedLedgerInfo'
 
     TypedBulkAccountMetadataResult:
       type: object
@@ -10269,62 +10278,62 @@ components:
 
     TypedBulkResult:
       allOf:
-        - $ref: '#/components/schemas/BulkResult'
-        - type: object
-          properties:
-            data:
-              nullable: true
-              oneOf:
-                - $ref: '#/components/schemas/TypedTransactionResponse'
-                - $ref: '#/components/schemas/TypedBulkAccountMetadataResult'
-                - $ref: '#/components/schemas/OrderSkippedResponse'
+      - $ref: '#/components/schemas/BulkResult'
+      - type: object
+        properties:
+          data:
+            nullable: true
+            oneOf:
+            - $ref: '#/components/schemas/TypedTransactionResponse'
+            - $ref: '#/components/schemas/TypedBulkAccountMetadataResult'
+            - $ref: '#/components/schemas/OrderSkippedResponse'
 
     TypedBulkResponse:
       allOf:
-        - $ref: '#/components/schemas/BulkResponse'
-        - type: object
-          properties:
-            data:
-              type: array
-              items:
-                $ref: '#/components/schemas/TypedBulkResult'
+      - $ref: '#/components/schemas/BulkResponse'
+      - type: object
+        properties:
+          data:
+            type: array
+            items:
+              $ref: '#/components/schemas/TypedBulkResult'
 
     TypedCreateTransactionResponse:
       allOf:
-        - $ref: '#/components/schemas/CreateTransactionResponse'
-        - type: object
-          properties:
-            data:
-              type: object
-              properties:
-                transaction:
-                  $ref: '#/components/schemas/TypedTransactionResponse'
-                accountMetadata:
-                  $ref: '#/components/schemas/TypedBulkAccountMetadataResult'
+      - $ref: '#/components/schemas/CreateTransactionResponse'
+      - type: object
+        properties:
+          data:
+            type: object
+            properties:
+              transaction:
+                $ref: '#/components/schemas/TypedTransactionResponse'
+              accountMetadata:
+                $ref: '#/components/schemas/TypedBulkAccountMetadataResult'
 
     TypedCreateLedgerResponse:
       allOf:
-        - $ref: '#/components/schemas/CreateLedgerResponse'
-        - type: object
-          properties:
-            data:
-              $ref: '#/components/schemas/TypedLedgerInfo'
+      - $ref: '#/components/schemas/CreateLedgerResponse'
+      - type: object
+        properties:
+          data:
+            $ref: '#/components/schemas/TypedLedgerInfo'
 
     TypedRevertedTransaction:
       allOf:
-        - $ref: '#/components/schemas/RevertedTransaction'
-        - type: object
-          properties:
-            revertTransaction:
-              $ref: '#/components/schemas/TypedTransactionResponse'
+      - $ref: '#/components/schemas/RevertedTransaction'
+      - type: object
+        properties:
+          revertTransaction:
+            $ref: '#/components/schemas/TypedTransactionResponse'
 
     TypedRevertedTransactionResponse:
       allOf:
-        - $ref: '#/components/schemas/RevertedTransactionResponse'
-        - type: object
-          properties:
-            data:
-              $ref: '#/components/schemas/TypedRevertedTransaction'
+      - $ref: '#/components/schemas/RevertedTransactionResponse'
+      - type: object
+        properties:
+          data:
+            $ref: '#/components/schemas/TypedRevertedTransaction'
 
     TypedLedgerLog:
       description: |
@@ -10332,60 +10341,60 @@ components:
         transaction metadata and account metadata, uses TypedMetadataValue
         objects. Integer log IDs and transaction target IDs remain JSON numbers.
       allOf:
-        - $ref: '#/components/schemas/LedgerLog'
+      - $ref: '#/components/schemas/LedgerLog'
 
     TypedExecutePreparedQueryResponse:
       allOf:
-        - $ref: '#/components/schemas/ExecutePreparedQueryResponse'
-        - type: object
-          properties:
-            cursor:
-              type: object
-              properties:
-                accountData:
-                  type: array
-                  items:
-                    $ref: '#/components/schemas/TypedAccount'
-                transactionData:
-                  type: array
-                  items:
-                    $ref: '#/components/schemas/TypedTransactionResponse'
-                logData:
-                  type: array
-                  description: System logs whose nested apply.log.data metadata uses explicit typed objects.
-                  items:
-                    $ref: '#/components/schemas/TypedSystemLog'
+      - $ref: '#/components/schemas/ExecutePreparedQueryResponse'
+      - type: object
+        properties:
+          cursor:
+            type: object
+            properties:
+              accountData:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TypedAccount'
+              transactionData:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TypedTransactionResponse'
+              logData:
+                type: array
+                description: System logs whose nested apply.log.data metadata uses explicit typed objects.
+                items:
+                  $ref: '#/components/schemas/TypedSystemLog'
 
     TypedSystemLog:
       allOf:
-        - $ref: '#/components/schemas/SystemLog'
-        - type: object
-          properties:
-            payload:
-              type: object
-              properties:
-                apply:
-                  type: object
-                  properties:
-                    log:
-                      $ref: '#/components/schemas/TypedLedgerLog'
-                savedLedgerMetadata:
-                  type: object
-                  properties:
-                    metadata:
-                      type: object
-                      additionalProperties:
-                        $ref: '#/components/schemas/TypedMetadataValue'
+      - $ref: '#/components/schemas/SystemLog'
+      - type: object
+        properties:
+          payload:
+            type: object
+            properties:
+              apply:
+                type: object
+                properties:
+                  log:
+                    $ref: '#/components/schemas/TypedLedgerLog'
+              savedLedgerMetadata:
+                type: object
+                properties:
+                  metadata:
+                    type: object
+                    additionalProperties:
+                      $ref: '#/components/schemas/TypedMetadataValue'
 
     TypedAtomicApplyResponse:
       allOf:
-        - $ref: '#/components/schemas/AtomicApplyResponse'
-        - type: object
-          properties:
-            data:
-              type: object
-              properties:
-                logs:
-                  type: array
-                  items:
-                    $ref: '#/components/schemas/TypedSystemLog'
+      - $ref: '#/components/schemas/AtomicApplyResponse'
+      - type: object
+        properties:
+          data:
+            type: object
+            properties:
+              logs:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TypedSystemLog'
