@@ -328,7 +328,7 @@ owns peer projection certification and served membership.
 
 Adding an EPHEMERAL type or removing a more-specific type must not emit a purge
 for an untouched older incarnation. Current metadata and has-asset membership
-survive that type-only proposal. Later writes use the final chart and can
+survive that type-only proposal. Later writes use the chart visible at that order and can
 convert an older NORMAL account to EPHEMERAL. At terminal closure, require
 current membership to disappear while historical transaction mappings remain.
 Use a newly opened matching ephemeral account as the closure control.
@@ -365,3 +365,9 @@ Interrupted reset/marker initialization must never retain an advanced cursor
 without its account counts. Unknown versions fail open. This domain owns lost
 progress or incoherent replay; arithmetic at an established cursor belongs to
 `accounting-invariants`.
+
+## Order-boundary ephemeral lifetimes
+
+Current-state account purge events are ordered by the closing order, not the end of its proposal. A later re-fund in the same proposal must recreate current membership without reviving old metadata, while transaction-address history remains retained.
+
+Fold same-proposal fund/drain/re-fund logs in live indexing and replay/backfill. Compare current membership and metadata with split proposals, retain historical address-role mappings, and verify that the closing log's purge does not suppress later funding.

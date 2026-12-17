@@ -104,7 +104,7 @@ paths. The independent oracle retains the arithmetic value and separately models
 whether the row should exist. Missing a deliberately purged zero row is not lost
 money; keeping a wrong non-zero value or computing the wrong derived count is.
 For NORMAL-to-EPHEMERAL conversion, exercise a metadata-only closing write and
-an earlier write followed by a final chart change. Retained zero-balance cells
+a later write following a chart change. Retained zero-balance cells
 in untouched assets/colors must decrement volume cardinality and increment
 evictions through the persisted per-account usage count remaining after
 proposal-wide deduplicated per-cell purges. Compare closure logs, per-account
@@ -179,3 +179,9 @@ Only a separately authorized task after merge runs
 by `bash scripts/ai-audit-challenge <audit-result>` at that same SHA. Product
 probes, fixes and Jira publication are separate phases. Revising this manifest
 does not run the product audit.
+
+## Order-boundary ephemeral lifetimes
+
+Logical accounting includes every order's gross volume deltas before per-order ephemeral resets; final stored values include only the surviving lifetime. Repeated same-batch closure/rebirth must neither hide posting deltas nor suppress final-value verification.
+
+Run TestEphemeralOrderLifecycleAtomicityAndAccounting with sentinels enabled, including repeated re-creation, a zero between postings in one transaction, a remaining second-asset balance and a rejected batch. Verify exact fresh input/output counters and unchanged prior state after rejection.

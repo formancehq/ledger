@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -799,4 +800,111 @@ func TestCheckerFSMMetadataClosureWithResidualVolumeCount(t *testing.T) {
 	require.Equal(t, []string{"clearing:one"}, closing.GetPurgedAccounts())
 	require.NoError(t, store.Flush())
 	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "usage-only closure annotations must not change the business-log comparison")
+}
+
+// A drain and re-fund must create the same lifetimes whether the orders are
+// submitted atomically together or divided at the zero-balance boundary.
+func TestCheckerFSMEphemeralLifecycleIndependentOfBatchBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, batchSize := range []int{100, 50, 1} {
+		t.Run(fmt.Sprintf("batch_%d", batchSize), func(t *testing.T) {
+			t.Parallel()
+			machine, store, attrs := newFSMPurgeMachine(t)
+			applyFSMPurgeProposal(t, machine, store, attrs, 1, fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))
+			applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmPurgeTransactionOrder("world", "t-13:one", "initial"), fsmPurgeSaveMetadataOrder("t-13:one", "owner", "old"))
+			key := domain.AccountKey{LedgerName: "ledger", Account: "t-13:one"}
+			prior, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+			require.NoError(t, err)
+			orders := make([]*raftcmdpb.Order, 100)
+			for i := range orders {
+				source, destination := "world", "t-13:unrelated"
+				if i == 49 {
+					source, destination = "t-13:one", "world"
+				}
+				if i == 50 {
+					source, destination = "world", "t-13:one"
+				}
+				orders[i] = fsmPurgeTransactionOrder(source, destination, fmt.Sprintf("tx-%d", i))
+			}
+			orders[49].GetLedgerScoped().GetApply().GetCreateTransaction().Timestamp = &commonpb.Timestamp{Data: 50}
+			orders[50].GetLedgerScoped().GetApply().GetCreateTransaction().Timestamp = &commonpb.Timestamp{Data: 1000}
+			index := uint64(3)
+			for start := 0; start < len(orders); start += batchSize {
+				applyFSMPurgeProposal(t, machine, store, attrs, index, orders[start:min(start+batchSize, len(orders))]...)
+				index++
+			}
+			current, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+			require.NoError(t, err)
+			require.NotNil(t, current)
+			require.Greater(t, current.GetBirthSequence(), prior.GetBirthSequence())
+			require.Equal(t, uint64(1000), current.GetFirstUsage().GetData(), "a closed incarnation's earlier usage cannot leak into the re-funded lifetime")
+			require.Equal(t, uint64(54), current.GetBirthSequence(), "birth belongs to the re-funding order, independent of proposal boundaries")
+			require.Equal(t, uint64(1), current.GetVolumeCount())
+			require.Equal(t, uint64(1), current.GetLiveVolumeCount())
+			volume, err := attrs.Volume.Get(store, domain.NewVolumeKey(key.LedgerName, key.Account, "USD", "").Bytes())
+			require.NoError(t, err)
+			require.NotNil(t, volume)
+			require.Equal(t, "5", volume.GetInput().ToBigInt().String())
+			require.Zero(t, volume.GetOutput().ToBigInt().Sign())
+			metadata, err := attrs.Metadata.Get(store, (domain.MetadataKey{AccountKey: key, Key: "owner"}).Bytes())
+			require.NoError(t, err)
+			require.Nil(t, metadata)
+			config := store.OpenWriteSession()
+			require.NoError(t, config.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
+			require.NoError(t, config.Commit())
+			require.NoError(t, store.Flush())
+			require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+		})
+	}
+}
+
+func TestCheckerFSMOrderedPersistenceSurvivesChartChanges(t *testing.T) {
+	t.Parallel()
+	for _, normalFirst := range []bool{false, true} {
+		for _, grouped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("normal_first=%t/grouped=%t", normalFirst, grouped), func(t *testing.T) {
+				t.Parallel()
+				initial, next := commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+				if normalFirst {
+					initial, next = next, initial
+				}
+				machine, store, attrs := newFSMPurgeMachine(t)
+				applyFSMPurgeProposal(t, machine, store, attrs, 1, fsmPurgeCreateLedgerOrder(initial))
+				remove := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RemoveAccountType{RemoveAccountType: &raftcmdpb.RemoveAccountTypeOrder{Name: "t13"}}}}}}}
+				replacement := addAccountTypeOrder("ledger", "replacement", "t-13:{sub}", next)
+				orders := []*raftcmdpb.Order{fsmPurgeTransactionOrder("world", "t-13:one", "first")}
+				if normalFirst {
+					orders = append(orders, remove, replacement, fsmPurgeTransactionOrder("world", "t-13:one", "second"))
+				} else {
+					orders = append(orders, fsmPurgeTransactionOrder("t-13:one", "world", "drain"), remove, replacement)
+				}
+				switch {
+				case grouped:
+					applyFSMPurgeProposal(t, machine, store, attrs, 2, orders...)
+				case !normalFirst:
+					// TRANSIENT's zero-at-batch-end requirement deliberately keeps
+					// its funding and draining in one atomic batch.
+					applyFSMPurgeProposal(t, machine, store, attrs, 2, orders[:2]...)
+					applyFSMPurgeProposal(t, machine, store, attrs, 3, orders[2:]...)
+				default:
+					for i, order := range orders {
+						applyFSMPurgeProposal(t, machine, store, attrs, uint64(i+2), order)
+					}
+				}
+				key := domain.AccountKey{LedgerName: "ledger", Account: "t-13:one"}
+				volume, err := attrs.Volume.Get(store, domain.NewVolumeKey(key.LedgerName, key.Account, "USD", "").Bytes())
+				require.NoError(t, err)
+				if normalFirst {
+					require.NotNil(t, volume)
+					require.Equal(t, "10", volume.GetInput().ToBigInt().String())
+				} else {
+					require.Nil(t, volume)
+				}
+				config := store.OpenWriteSession()
+				require.NoError(t, config.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
+				require.NoError(t, config.Commit())
+				require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+			})
+		}
+	}
 }

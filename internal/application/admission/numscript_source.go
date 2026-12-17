@@ -50,10 +50,12 @@ func foldCallerAccountMetadata(effects *batchEffects, ledgerName string, ct *raf
 // resolveScriptsAndEnrichNeeds), exactly as the FSM's dropped overlay leaves no
 // reference/reverted marker behind.
 type batchEffects struct {
-	balanceDeltas     map[domain.VolumeKey]*big.Int
-	metadataWrites    map[domain.MetadataKey]metadataWrite
-	createdReferences map[domain.TransactionReferenceKey]struct{}
-	revertedTxs       map[domain.TransactionKey]struct{}
+	trackAccountLifecycles bool
+	balanceDeltas          map[domain.VolumeKey]*big.Int
+	metadataWrites         map[domain.MetadataKey]metadataWrite
+	createdReferences      map[domain.TransactionReferenceKey]struct{}
+	revertedTxs            map[domain.TransactionKey]struct{}
+	lifecycle              *batchAccountLifecycles
 }
 
 // metadataWrite records the outcome of a preceding order's account-metadata
@@ -107,17 +109,27 @@ func (b *batchEffects) hasReverted(key domain.TransactionKey) bool {
 // setMetadata records that a preceding order wrote value to an account-metadata
 // key (last write within the batch wins).
 func (b *batchEffects) setMetadata(key domain.MetadataKey, value string) {
+	if b.trackAccountLifecycles {
+		b.touchAccountMetadata(key)
+	}
 	b.metadataWrites[key] = metadataWrite{value: value}
 }
 
 // deleteMetadata records that a preceding order deleted an account-metadata key,
 // so a later meta() resolves absent even if the pre-batch snapshot holds a value.
 func (b *batchEffects) deleteMetadata(key domain.MetadataKey) {
+	if b.trackAccountLifecycles {
+		b.touchAccountMetadata(key)
+	}
 	b.metadataWrites[key] = metadataWrite{deleted: true}
 }
 
 // addBalanceDelta accumulates a (input−output) delta for a volume key.
 func (b *batchEffects) addBalanceDelta(key domain.VolumeKey, delta *big.Int) {
+	if b.trackAccountLifecycles {
+		b.accountLifecycles().dirtyVolumes[key] = struct{}{}
+		b.lifecycle.dirtyAccounts[key.AccountKey] = struct{}{}
+	}
 	if delta == nil || delta.Sign() == 0 {
 		return
 	}
@@ -209,6 +221,10 @@ func (s *admissionValueSource) Metadata(account, key string) (string, bool, erro
 
 			return write.value, true, nil
 		}
+	}
+
+	if s.effects != nil && s.effects.lifecycle != nil && s.effects.lifecycle.clearedMetadata[metaKey.AccountKey] {
+		return "", false, nil
 	}
 
 	value, err := s.admission.attrs.Metadata.Get(s.admission.store, metaKey.Bytes())

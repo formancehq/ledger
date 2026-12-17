@@ -891,10 +891,9 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 			zeroCounters: []byte{usagestore.CounterNumscriptExecution, usagestore.CounterRevert},
 		},
 		{
-			// Case 4: multi-order dedup within one audit entry — a shared
-			// (account, asset) touched by three orders contributes to
-			// CounterVolume exactly once (entryVolumeState dedup).
-			name: "multi_order_shared_volume_dedup_within_entry",
+			// Case 4: a shared cell is created by the first order and
+			// updated by two later orders. Only the first log declares it new.
+			name: "multi_order_shared_volume_created_once",
 			entries: []seedAuditEntry{{
 				seq:     1,
 				success: true,
@@ -916,7 +915,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 11,
 						log: createdTxLog(11, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 2)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
+							nil,
 							nil, nil),
 					},
 					{
@@ -926,7 +925,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 12,
 						log: createdTxLog(12, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 3)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
+							nil,
 							nil, nil),
 					},
 				},
@@ -935,7 +934,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 			wantCounters: []wantCounter{
 				// Postings are per-event: 3 orders → 3.
 				{usagestore.CounterPosting, 3},
-				// Volume is per-entry cardinality: shared tuple counts once.
+				// Later updates do not create another volume.
 				{usagestore.CounterVolume, 1},
 			},
 		},
@@ -1418,6 +1417,40 @@ func TestProcessAuditEntries_RejectsAccountClosureCountOverflow(t *testing.T) {
 				require.NoError(t, err)
 				require.Zero(t, value)
 			}
+		})
+	}
+}
+
+func TestProcessAuditEntries_RecreationIndependentOfProposalGrouping(t *testing.T) {
+	t.Parallel()
+	const ledger = "recreation"
+	for _, grouped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("grouped=%t", grouped), func(t *testing.T) {
+			t.Parallel()
+			primary, usage := newUsageTestStores(t)
+			volume := []*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}
+			log := func(sequence uint64, newKept, purged []*commonpb.TouchedVolume) *commonpb.Log {
+				return createdTxLog(sequence, ledger, nil, nil, newKept, purged, nil)
+			}
+			seed := seedAuditItem{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 10, log: log(10, volume, nil)}
+			closing := log(20, nil, volume)
+			closing.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"alice"}
+			drain := seedAuditItem{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 20, log: closing}
+			refund := seedAuditItem{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 30, log: log(30, volume, nil)}
+			if grouped {
+				seedAuditData(t, primary, []seedAuditEntry{{seq: 1, success: true, items: []seedAuditItem{seed, drain, refund}}})
+			} else {
+				seedAuditData(t, primary, []seedAuditEntry{{seq: 1, success: true, items: []seedAuditItem{seed}}, {seq: 2, success: true, items: []seedAuditItem{drain}}, {seq: 3, success: true, items: []seedAuditItem{refund}}})
+			}
+			builder := newTestBuilder(primary, usage, 200)
+			_, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
+			require.NoError(t, err)
+			count, err := usage.GetCounter(ledger, usagestore.CounterVolume)
+			require.NoError(t, err)
+			require.Equal(t, uint64(1), count)
+			evicted, err := usage.GetCounter(ledger, usagestore.CounterEphemeralEvicted)
+			require.NoError(t, err)
+			require.Equal(t, uint64(1), evicted)
 		})
 	}
 }

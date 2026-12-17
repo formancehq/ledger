@@ -34,7 +34,7 @@ func (b *WriteSet) absorbFirstUsages(apply *commonpb.ApplyLedgerLog) {
 	})
 }
 
-// accountClosure identifies an account closed at the proposal boundary.
+// accountClosure identifies an account closed by a successful order.
 type accountClosure struct {
 	domain.AccountKey
 }
@@ -61,6 +61,12 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope, birthSequen
 			seen[metadata.AccountKey] = false
 		}
 	}
+
+	return b.ensureTouchedAccountIncarnations(scope, birthSequence, seen)
+}
+
+func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birthSequence uint64, seen map[domain.AccountKey]bool) domain.Describable {
+	b.incarnationsEnabled = true
 	accounts := make([]domain.AccountKey, 0, len(seen))
 	for key := range seen {
 		accounts = append(accounts, key)
@@ -145,7 +151,7 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope, birthSequen
 	return nil
 }
 
-// adjustIncarnationVolumeCounts applies the final persisted-volume partition.
+// adjustIncarnationVolumeCounts applies an order's persisted-volume partition.
 // The count tracks all (asset, color) cells, so closing one asset cannot close
 // an ephemeral account that still owns another.
 func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) error {
@@ -182,7 +188,14 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 	}
 	// Metadata-only writes can open an ephemeral incarnation with no volume
 	// transition. It must close in this same successful proposal.
-	for key := range b.Derived.AccountIncarnations.DirtyValues() {
+	metadataAccounts := b.Derived.AccountIncarnations.DirtyValues()
+	if b.lifecycle != nil {
+		metadataAccounts = make(map[domain.AccountKey]*commonpb.AccountIncarnation, len(b.lifecycle.accounts))
+		for key := range b.lifecycle.accounts {
+			metadataAccounts[key] = nil
+		}
+	}
+	for key := range metadataAccounts {
 		if _, ok := deltas[key]; !ok {
 			deltas[key] = countDelta{}
 		}

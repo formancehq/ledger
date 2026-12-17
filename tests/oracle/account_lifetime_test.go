@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
@@ -43,7 +44,7 @@ func TestNormalAccountLifetimeChangesOnlyOnLaterWrites(t *testing.T) {
 	require.Equal(t, before, initial.State.Fingerprint(), "forks cannot mutate prior lifetime state")
 }
 
-func TestAccountLifetimeUsesFinalChartAndClosesMetadata(t *testing.T) {
+func TestAccountLifetimeUsesOrderedChartAndClosesMetadata(t *testing.T) {
 	t.Parallel()
 	born := NewGlobalState().Apply(bulkOf(
 		oracletest.AddAccountMetaReq("e:new", "owner", commonpb.NewStringValue("fresh")),
@@ -51,7 +52,7 @@ func TestAccountLifetimeUsesFinalChartAndClosesMetadata(t *testing.T) {
 	))
 	require.True(t, born.OK)
 	bornLedger := born.State.Ledger("L")
-	require.Empty(t, bornLedger.AccountMetadata("e:new"))
+	require.Equal(t, commonpb.NewStringValue("fresh"), bornLedger.AccountMetadata("e:new")["owner"], "a chart-only order does not retroactively close an earlier metadata write")
 	funded := born.State.Apply(bulkOf(
 		oracletest.TxReq("world", "e:new", "USD", 5),
 		oracletest.AddAccountMetaReq("e:new", "owner", commonpb.NewStringValue("funded")),
@@ -61,7 +62,7 @@ func TestAccountLifetimeUsesFinalChartAndClosesMetadata(t *testing.T) {
 	require.True(t, drained.OK)
 	drainedLedger := drained.State.Ledger("L")
 	require.Empty(t, drainedLedger.AccountMetadata("e:new"))
-	// A later write uses the final chart even for an existing NORMAL lifetime.
+	// A later write uses its current chart even for an existing NORMAL lifetime.
 	normal := drained.State.Apply(bulkOf(oracletest.RemoveTypeReq("e"), oracletest.TxReq("world", "e:new", "USD", 2)))
 	require.True(t, normal.OK)
 	final := normal.State.Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL), oracletest.TxReq("e:new", "world", "USD", 2)))
@@ -90,4 +91,31 @@ func TestAccountLifetimeRemovalAppliesFallbackOnLaterWrite(t *testing.T) {
 		}
 	}
 	require.False(t, s.Ledger("L").volumes.Has(VolumeKey{"e:old", "USD", ""}))
+}
+
+func TestAccountLifetimeRecreationIndependentOfBatchBoundaries(t *testing.T) {
+	t.Parallel()
+	initial := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL), oracletest.TxReq("world", "e:one", "USD", 5), oracletest.AddAccountMetaReq("e:one", "owner", commonpb.NewStringValue("old"))))
+	require.True(t, initial.OK)
+	drain := oracletest.TxReq("e:one", "world", "USD", 5)
+	refund := oracletest.TxReq("world", "e:one", "USD", 3)
+	grouped := initial.State.Apply(bulkOf(drain, refund))
+	require.True(t, grouped.OK)
+	first := initial.State.Apply(bulkOf(drain))
+	require.True(t, first.OK)
+	split := first.State.Apply(bulkOf(refund))
+	require.True(t, split.OK)
+	require.Equal(t, split.State.Fingerprint(), grouped.State.Fingerprint())
+	ls := grouped.State.Ledger("L")
+	require.Empty(t, ls.AccountMetadata("e:one"))
+}
+
+func TestAccountLifetimeAdmissionDoesNotResolveClosedMetadata(t *testing.T) {
+	t.Parallel()
+	initial := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL), oracletest.TxReq("world", "e:one", "USD", 5), oracletest.AddAccountMetaReq("e:one", "owner", commonpb.NewStringValue("destination"))))
+	require.True(t, initial.OK)
+	result := initial.State.Apply(bulkOf(oracletest.TxReq("e:one", "world", "USD", 5), oracletest.TxReq("world", "e:one", "USD", 3), scriptReq("L", `vars { account $dest = meta(@e:one, "owner") }
+send [USD 1] (source = @e:one destination = $dest)`, nil, false)))
+	require.False(t, result.OK)
+	require.Equal(t, domain.ErrReasonPreloadUnavailable, result.Reason)
 }

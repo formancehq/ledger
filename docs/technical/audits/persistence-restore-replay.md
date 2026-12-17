@@ -152,7 +152,13 @@ verdict supports but does not replace the direct parity comparison; verifier
 blind spots belong to `integrity-verifier-soundness`.
 
 An account-type-only proposal leaves older incarnations intact. Later writes
-use the final chart and can convert an older NORMAL account to EPHEMERAL.
+use the chart visible at that order and can convert an older NORMAL account to EPHEMERAL.
 Capture that change and a later drain in the second checkpoint. Restore and
 compare an untouched older account's retained state with the converted
 account's closure, metadata deletion and historical transactions.
+
+## Order-boundary ephemeral lifetimes
+
+Checkpoint restore preserves the final incarnation of a drain/re-fund sequence within one atomic batch, including fresh volume counters and only new metadata. Old account range tombstones must not delete later writes in that same storage batch.
+
+Run TestBackup_RecreatedAccountSecondCheckpointParity: capture a first checkpoint, drain/re-fund and write new metadata in one batch, capture and restore the second checkpoint, compare exact incarnation/volumes/metadata, run CheckStore and drain the restored lifetime through production admission.

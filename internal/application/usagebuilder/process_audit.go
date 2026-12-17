@@ -231,9 +231,8 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				return cursor, fmt.Errorf("reading audit items for seq %d: %w", entry.GetSequence(), err)
 			}
 
-			// Fresh dedup sets per audit entry — the entry is the natural
-			// boundary at which a (ledger, account, asset) key can change
-			// persistence class at most once. See applyVolumeAnnotations.
+			// Reuse scratch within this proposal, but reduce lifecycle annotations
+			// and complete account closure separately for every order.
 			entryState := newEntryVolumeState()
 
 			for _, item := range items {
@@ -249,12 +248,13 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 						entry.GetSequence(), item.GetOrderIndex(), err)
 				}
 
+				entryState.reset()
 				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state, entryState); err != nil {
 					return cursor, err
 				}
-			}
-			if err := b.closeAccounts(state, entryState); err != nil {
-				return cursor, err
+				if err := b.closeAccounts(state, entryState); err != nil {
+					return cursor, err
+				}
 			}
 		}
 
@@ -295,7 +295,7 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 // dispatchOrder inspects a raw Order and accumulates counter / template
 // deltas into the batch state. Fetches the produced log when the resolved
 // posting count is required (revert txs, script-backed create txs, mirror
-// ingests). entry carries the per-audit-entry dedup scratchpad — see
+// ingests). entry carries the per-order dedup scratchpad — see
 // applyVolumeAnnotations.
 func (b *Builder) dispatchOrder(
 	ctx context.Context,
@@ -417,14 +417,9 @@ func (b *Builder) dispatchMirrorIngest(
 	return nil
 }
 
-// entryVolumeState is the per-audit-entry deduplication scratchpad. Each set
-// records the (account, asset, color) tuples already applied to their
-// respective counter for the current audit entry. VolumeCount, CounterEphemeralEvicted
-// and CounterTransientUsed are per-batch cardinality deltas: a tuple that
-// appears in multiple orders of the same batch (e.g. a shared "bank:main"
-// account touched by three transactions) must contribute at most once to
-// each counter. Postings / references / reverts / numscript executions are
-// per-event and don't need this dedup.
+// entryVolumeState deduplicates annotations within a single order's log.
+// A tuple can be created, purged and recreated across several orders in one
+// audit entry; those are separate transitions and must all contribute.
 type entryVolumeState struct {
 	closedAccounts map[accountKey]struct{}
 	seenNewKept    map[volumeSetKey]struct{}
@@ -454,12 +449,16 @@ func newEntryVolumeState() *entryVolumeState {
 	}
 }
 
-// applyVolumeAnnotations folds the three disjoint per-log volume lists into
-// the batch counter state, deduplicating each tuple within the current audit
-// entry. The audit entry maps 1:1 to an FSM apply batch, so a tuple can only
-// change persistence class (new → kept, draining → evicted, ephemeral in-out)
-// at most once inside it. Without this dedup, an account touched by N orders
-// of the same batch would be counted N times.
+// reset retains scratch allocations while starting the next order's reduction.
+func (e *entryVolumeState) reset() {
+	clear(e.closedAccounts)
+	clear(e.seenNewKept)
+	clear(e.seenPurged)
+	clear(e.seenEphemeral)
+}
+
+// applyVolumeAnnotations folds disjoint per-log volume lists, deduplicating
+// tuples only within this order. Closure is completed before the next order.
 func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
 	for _, account := range ann.purgedAccounts {
 		entry.closedAccounts[accountKey{ledger: ledger, account: account}] = struct{}{}

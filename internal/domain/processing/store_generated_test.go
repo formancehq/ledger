@@ -1880,3 +1880,65 @@ func (c *MockSignalSinkAbsorbCall) DoAndReturn(f func(*raftcmdpb.Order, *commonp
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
+
+// MockOrderFinalizer is a mock of OrderFinalizer interface.
+type MockOrderFinalizer struct {
+	ctrl     *gomock.Controller
+	recorder *MockOrderFinalizerMockRecorder
+	isgomock struct{}
+}
+
+// MockOrderFinalizerMockRecorder is the mock recorder for MockOrderFinalizer.
+type MockOrderFinalizerMockRecorder struct {
+	mock *MockOrderFinalizer
+}
+
+// NewMockOrderFinalizer creates a new mock instance.
+func NewMockOrderFinalizer(ctrl *gomock.Controller) *MockOrderFinalizer {
+	mock := &MockOrderFinalizer{ctrl: ctrl}
+	mock.recorder = &MockOrderFinalizerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockOrderFinalizer) EXPECT() *MockOrderFinalizerMockRecorder {
+	return m.recorder
+}
+
+// FinishOrder mocks base method.
+func (m *MockOrderFinalizer) FinishOrder(log *commonpb.Log) domain.Describable {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FinishOrder", log)
+	ret0, _ := ret[0].(domain.Describable)
+	return ret0
+}
+
+// FinishOrder indicates an expected call of FinishOrder.
+func (mr *MockOrderFinalizerMockRecorder) FinishOrder(log any) *MockOrderFinalizerFinishOrderCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FinishOrder", reflect.TypeOf((*MockOrderFinalizer)(nil).FinishOrder), log)
+	return &MockOrderFinalizerFinishOrderCall{Call: call}
+}
+
+// MockOrderFinalizerFinishOrderCall wrap *gomock.Call
+type MockOrderFinalizerFinishOrderCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockOrderFinalizerFinishOrderCall) Return(arg0 domain.Describable) *MockOrderFinalizerFinishOrderCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockOrderFinalizerFinishOrderCall) Do(f func(*commonpb.Log) domain.Describable) *MockOrderFinalizerFinishOrderCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockOrderFinalizerFinishOrderCall) DoAndReturn(f func(*commonpb.Log) domain.Describable) *MockOrderFinalizerFinishOrderCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}

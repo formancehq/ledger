@@ -81,33 +81,20 @@ func (b *WriteSet) partitionVolumes(
 			)
 		}
 
-		if !entry.found {
-			// The gate resolved this ledger as genuinely absent — it carries no
-			// account-type info (never created). Default persistence is "kept".
-			// A ledger deleted earlier in this batch does NOT land here:
-			// DeleteLedger soft-deletes by Putting the row back with DeletedAt
-			// set, so the gated read still returns it with its types intact.
-			result.kept = append(result.kept, update)
-
-			continue
+		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+		if entry.found {
+			if matched := accounttype.FindMatchingType(update.Key.Account, entry.compiled); matched != nil {
+				persistence = matched.GetPersistence()
+			}
 		}
-
-		compiled := entry.compiled
-
-		if len(compiled) == 0 {
-			result.kept = append(result.kept, update)
-
-			continue
+		if b.lifecycle != nil && b.lifecycle.merging {
+			var classified bool
+			persistence, classified = b.lifecycle.volumePersistence[update.Key]
+			if !classified {
+				return volumePartitionResult{}, fmt.Errorf("invariant: volume for account %q has no order lifecycle classification", update.Key.Account)
+			}
 		}
-
-		matched := accounttype.FindMatchingType(update.Key.Account, compiled)
-		if matched == nil {
-			result.kept = append(result.kept, update)
-
-			continue
-		}
-
-		switch matched.GetPersistence() {
+		switch persistence {
 		case commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
 			// A defined Old means a persisted row exists from before the
 			// transient pattern started matching the account (funded under a
@@ -118,7 +105,11 @@ func (b *WriteSet) partitionVolumes(
 			// once it is at zero balance, deleting the row. Absent and
 			// previously purged cells are tombstoned, so Old is undefined
 			// even before cache rotation.
-			if update.Old.IsDefined() {
+			persisted := update.Old.IsDefined()
+			if b.lifecycle != nil {
+				persisted = b.lifecycle.baseVolumePresent[update.Key]
+			}
+			if persisted {
 				if isVolumeZeroBalance(update.New) {
 					result.purged = append(result.purged, update)
 				} else {

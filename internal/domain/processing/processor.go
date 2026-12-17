@@ -434,6 +434,12 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// the framework needs.
 		sink.Absorb(order, log)
 
+		if finalizer, ok := orderScope.(OrderFinalizer); ok {
+			if err := finalizer.FinishOrder(log); err != nil {
+				return nil, err
+			}
+		}
+
 		// Accumulate the derivations applyProposal previously rebuilt
 		// by walking the log slice again (createdLogs filter +
 		// extractLogSequenceRange + the outcome counters).

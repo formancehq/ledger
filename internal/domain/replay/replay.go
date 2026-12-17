@@ -290,8 +290,9 @@ type pendingEphemeralPurge struct {
 // replay consumers (backup rebuild) pass nil to discard.
 type ExclusionCollector func(ledger, account, asset, color string)
 
-// EphemeralPurgeBuffer accumulates transaction postings until the caller reaches
-// the same proposal boundary used by the FSM's WriteSet.Merge().
+// EphemeralPurgeBuffer accumulates transaction postings until the caller finishes
+// comparing the order's pre-purge transaction snapshots. Flush before the next
+// order to mirror the FSM's per-order lifecycle finalization.
 type EphemeralPurgeBuffer struct {
 	byLedger map[string]*pendingEphemeralPurge
 	ledgers  []string
@@ -321,7 +322,7 @@ func (b *EphemeralPurgeBuffer) Add(ledger string, postings []*commonpb.Posting) 
 	pending.postings = append(pending.postings, postings...)
 }
 
-// Flush applies the accumulated purge decisions once per replay batch.
+// Flush applies the accumulated purge decisions at the current order boundary.
 // collector — when non-nil — is invoked once per purged (ledger, account,
 // asset) so the integrity checker can derive its exclusion set from the
 // hash-bound audit trail rather than the unhashed proto records.

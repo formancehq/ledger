@@ -434,8 +434,8 @@ items and logs through account-type changes, volume transitions and
 and live cell counts, closure and later re-funding without taking expected
 values from the primary incarnation row under test. Compare expected and stored
 rows in both directions. An account-type-only proposal must not convert an
-older incarnation or emit a purge for it. Later account writes use the final
-chart and can convert that incarnation to EPHEMERAL. Compare untouched current
+older incarnation or emit a purge for it. Later account writes use the chart
+visible at that order and can convert that incarnation to EPHEMERAL. Compare untouched current
 state with terminal cleanup after a later drain or metadata-only write. A
 forged purge signal for an untouched older account must fail.
 The audit log's purge addresses are evidence to verify, not authority to assume
@@ -450,8 +450,8 @@ failure to detect this primary mismatch belongs here; a producer that wrote
 wrong current state or a checkpoint that lost it belongs to its owning FSM or
 persistence domain.
 
-The incarnation fold's cell-count work is bounded by the distinct cells touched
-by a proposal. Capture the first before-state and final after-state, including
+The incarnation fold's cell-count work is bounded by the sum of distinct cells touched
+by each order. Capture the order's first before-state and final after-state, including
 multiple postings to the same cell. Metadata-only writes preserve those counts
 without reading retained volumes. The anti-scan regression
 `TestAccountTouchDoesNotReadUntouchedVolumeCells` places malformed untouched
@@ -473,3 +473,9 @@ zero cells, drain, re-funding, move, per-cell deletion, account purge and ledger
 deletion with another ledger as a control. Membership is disposable scratch,
 refreshed from the independent replay volumes after each proposal's cell purges;
 it must not trust stored incarnation counts or execution annotations.
+
+## Order-boundary ephemeral lifetimes
+
+Incarnation and log replay derive closure after each successful order, independently of stored purge annotations. A later order in the same proposal opens a fresh birth with fresh counters and no old metadata. Proposal grouping cannot change that lifecycle; transaction snapshots are compared before that order's purge.
+
+Run TestCheckerFSMEphemeralLifecycleIndependentOfBatchBoundaries and TestCheckerRejectsProposalBoundaryEphemeralPurge. Healthy grouped and split histories must pass, while a legacy proposal-boundary projection, forged closure signals and retained old metadata must fail. Preserve transient metadata-owner controls.
