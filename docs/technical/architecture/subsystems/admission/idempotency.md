@@ -313,7 +313,7 @@ send [USD/2 100] (
 
 Take a keyed batch whose first order references a missing library script and whose second order is this script. While `dest` is absent, admission forwards the second order as `preload_unavailable`, and the FSM refuses the first order and freezes `NUMSCRIPT_NOT_FOUND` under the key. Once `dest` is set, refusing the scaling failure at admission would answer the retry with a validation error in place of the frozen outcome.
 
-Under a key, admission therefore forwards with `numscript_planning_failed` every failure it would otherwise refuse when planning read state on the way (`failedAfterStateRead`). A resolution failure carries the read-attempt flag. A compile failure or a scope-qualified write is raised after resolution and carries none, so admission checks whether resolution returned any balance or metadata read dependency. The FSM replays a frozen key. Otherwise it [re-plans the script](#replay-after-a-skipped-scripted-transaction) and returns the failure admission observed, audited and frozen when it is definitive. Without a key, admission keeps the fail-fast refusal.
+Under a key, admission therefore forwards with `numscript_planning_failed` every failure it would otherwise refuse when planning read state on the way. Discovery reports that in `DiscoveryResult.MutableReadAttempted`, for a resolution failure and for a compile failure or a scope-qualified write raised after resolution. A balance under `force` is not read from state, so it does not count. The FSM replays a frozen key. Otherwise it [re-plans the script](#replay-after-a-skipped-scripted-transaction) and returns the failure admission observed, audited and frozen when it is definitive. Without a key, admission keeps the fail-fast refusal.
 
 ## TTL and Eviction
 

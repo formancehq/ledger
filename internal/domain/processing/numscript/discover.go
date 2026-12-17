@@ -47,6 +47,9 @@ type DiscoveryResult struct {
 	WriteMetadata map[domain.MetadataKey]struct{}
 	// Checkpoints chain sorted batches of new resolution inputs.
 	Checkpoints [][]byte
+	// MutableReadAttempted reports that resolution asked the source for a
+	// balance or metadata value. A forced balance is not one.
+	MutableReadAttempted bool
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
 	MetadataWrites   map[domain.MetadataKey]string
@@ -127,9 +130,10 @@ func discoverNumscriptDependencies(
 		readVolumes, readMetadata := checkpointing.ReadKeys(ledgerName)
 
 		return &DiscoveryResult{
-			ReadVolumes:  readVolumes,
-			ReadMetadata: readMetadata,
-			Checkpoints:  checkpointing.Checkpoints(),
+			ReadVolumes:          readVolumes,
+			ReadMetadata:         readMetadata,
+			Checkpoints:          checkpointing.Checkpoints(),
+			MutableReadAttempted: checkpointing.MutableReadAttempted(),
 		}, &DependencyResolutionError{
 			Cause:                err,
 			MutableReadAttempted: checkpointing.MutableReadAttempted(),
@@ -142,6 +146,8 @@ func discoverNumscriptDependencies(
 		ReadMetadata:  make(map[domain.MetadataKey]struct{}, len(resolved.MetaReads)),
 		WriteMetadata: make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites)),
 		Checkpoints:   checkpointing.Checkpoints(),
+
+		MutableReadAttempted: checkpointing.MutableReadAttempted(),
 	}
 
 	// Ledger volumes are keyed by (ledger, account, asset, color): color IS a

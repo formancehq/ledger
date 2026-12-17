@@ -27,12 +27,22 @@ const scalingAfterMetadataScript = stateReadDestination + `send [USD/2 100] (
 // compileAfterMetadataScript reads the same metadata, resolves, then overflows
 // the compiler's register bank.
 func compileAfterMetadataScript() string {
+	return registerOverflowScript(stateReadDestination, "[USD/2 100]", "$dest")
+}
+
+// compileAfterBalanceScript sends @cfg's balance, resolves, then overflows the
+// compiler's register bank.
+func compileAfterBalanceScript() string {
+	return registerOverflowScript("vars { monetary $amt = balance(@cfg, USD/2) }\n", "$amt", "@alice")
+}
+
+func registerOverflowScript(vars, amount, remaining string) string {
 	var script strings.Builder
-	script.WriteString(stateReadDestination + "send [USD/2 100] (\n\tsource = @world\n\tdestination = {\n")
+	script.WriteString(vars + "send " + amount + " (\n\tsource = @world\n\tdestination = {\n")
 	for i := range 299 {
 		fmt.Fprintf(&script, "\t\t1/300 to @d%d\n", i)
 	}
-	script.WriteString("\t\tremaining to $dest\n\t}\n)")
+	script.WriteString("\t\tremaining to " + remaining + "\n\t}\n)")
 
 	return script.String()
 }
@@ -143,4 +153,19 @@ func TestAdmitKeyedFailureBeforeStateReadIsAdmissions(t *testing.T) {
 			require.Empty(t, h.proposals)
 		})
 	}
+}
+
+// TestAdmitKeyedForcedCompileFailureIsAdmissions covers a failure raised after
+// resolution: a forced balance is a read dependency but no state read, so the
+// compile failure that follows it is admission's.
+func TestAdmitKeyedForcedCompileFailureIsAdmissions(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	transaction := &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: compileAfterBalanceScript()}, Force: true}
+
+	_, err := h.admission.Admit(attributedTestContext(context.Background()), numscriptReplayBatch("key", skipReplayCreate("", false, transaction)))
+	var failure *domain.BusinessError
+	require.ErrorAs(t, err, &failure)
+	require.ErrorContains(t, err, "register bank overflow")
+	require.Empty(t, h.proposals)
 }
