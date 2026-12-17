@@ -1,9 +1,9 @@
 # Account current-state lifetime
 
 An account incarnation is the current-state lifetime of one ledger address. Its
-primary row stores persistence, insertion and update dates, a birth sequence,
-the number of persisted volume cells, and the number of cells with nonzero
-balance. A birth sequence comes from the proposal's log sequence and remains
+primary row stores persistence, insertion, update and first-usage dates, a birth
+sequence, the number of persisted volume cells, and the number of cells with
+nonzero balance. A birth sequence comes from the proposal's log sequence and remains
 unique when a checkpoint is restored into another cluster.
 
 For `EPHEMERAL`, a successful proposal closes the incarnation when its live

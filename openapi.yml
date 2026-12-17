@@ -7894,6 +7894,10 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/MetadataValue'
           description: Account metadata (typed values)
+        firstUsage:
+          type: string
+          format: date-time
+          description: Earliest effective date of a write to this account's current incarnation in this ledger. Writes made by a created or reverted transaction take effect at the transaction timestamp; other writes take effect when they are accepted. A later write with an earlier effective date lowers this value, and a future-dated transaction can place it after insertionDate. Available for normal and live ephemeral accounts with a stored incarnation. Closing an ephemeral incarnation removes this date; reopening starts a new date.
         insertionDate:
           type: string
           format: date-time

@@ -18,4 +18,7 @@ message AccountIncarnation {
   // Number of distinct (asset, color) cells with non-zero balance. Normal
   // accounts retain this even when their zero-balance rows remain stored.
   uint64 live_volume_count = 6;
+  // Earliest effective date of a write in this lifetime. See
+  // domain.VisitAccountWrites for the date each write contributes.
+  Timestamp first_usage = 7;
 }

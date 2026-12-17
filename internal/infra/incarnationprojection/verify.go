@@ -254,6 +254,7 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		return errors.New("audit item count mismatch")
 	}
 	touched := make(map[domain.AccountKey]struct{})
+	firstUsages := make(map[domain.AccountKey]*commonpb.Timestamp)
 	volumeTouched := make(map[domain.AccountKey]struct{})
 	metadataWritten := make(map[domain.AccountKey]map[string]struct{})
 	before := make(map[domain.VolumeKey]volumePresence)
@@ -269,8 +270,8 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		if err != nil || log == nil {
 			return fmt.Errorf("reading audit-linked log %d: %w", sequence, err)
 		}
-		if err := f.processLog(log, proposalAccountWrites{
-			touched: touched, metadata: metadataWritten, deletedLedgers: deletedHere,
+		if err := f.processLog(log, entry.GetTimestamp(), proposalAccountWrites{
+			touched: touched, firstUsages: firstUsages, metadata: metadataWritten, deletedLedgers: deletedHere,
 		}); err != nil {
 			return err
 		}
@@ -299,16 +300,20 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
 			persistence = matched.GetPersistence()
 		}
+		firstUsage := firstUsages[key]
+		if firstUsage == nil {
+			firstUsage = entry.GetTimestamp()
+		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
 			hasMetadata := len(metadataWritten[key]) > 0
-			if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], false, hasMetadata); err != nil {
+			if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), firstUsage, success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], false, hasMetadata); err != nil {
 				return err
 			}
 
 			continue
 		}
 		_, volumeWrite := volumeTouched[key]
-		if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], volumeWrite); err != nil {
+		if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), firstUsage, success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], volumeWrite); err != nil {
 			return err
 		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
@@ -394,11 +399,12 @@ func (f *folder) finalizeVolumes(before map[domain.VolumeKey]volumePresence) (ma
 
 type proposalAccountWrites struct {
 	touched        map[domain.AccountKey]struct{}
+	firstUsages    map[domain.AccountKey]*commonpb.Timestamp
 	metadata       map[domain.AccountKey]map[string]struct{}
 	deletedLedgers map[string]struct{}
 }
 
-func (f *folder) processLog(log *commonpb.Log, writes proposalAccountWrites) error {
+func (f *folder) processLog(log *commonpb.Log, date *commonpb.Timestamp, writes proposalAccountWrites) error {
 	payload := log.GetPayload()
 	if create := payload.GetCreateLedger(); create != nil {
 		accountTypes := maps.Clone(create.GetAccountTypes())
@@ -494,15 +500,30 @@ func (f *folder) processLog(log *commonpb.Log, writes proposalAccountWrites) err
 			delete(writes.metadata[key], deleted.GetKey())
 		}
 	}
+	var missingTimestamp bool
+	domain.VisitAccountWrites(data, date, func(account string, at *commonpb.Timestamp) {
+		if at == nil {
+			missingTimestamp = true
+
+			return
+		}
+		key := domain.AccountKey{LedgerName: ledger, Account: account}
+		if current := writes.firstUsages[key]; current == nil || at.GetData() < current.GetData() {
+			writes.firstUsages[key] = at
+		}
+	})
+	if missingTimestamp {
+		return fmt.Errorf("account write in ledger %q has no effective date", ledger)
+	}
 
 	return nil
 }
 
-func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64, volumeWrite bool) error {
-	return f.touchWithVolumeDeltaMode(key, date, birthSequence, persistence, delta, liveDelta, volumeWrite, true)
+func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date, firstUsage *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64, volumeWrite bool) error {
+	return f.touchWithVolumeDeltaMode(key, date, firstUsage, birthSequence, persistence, delta, liveDelta, volumeWrite, true)
 }
 
-func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64, volumeWrite, createIfMissing bool) error {
+func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date, firstUsage *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64, volumeWrite, createIfMissing bool) error {
 	if date == nil {
 		return errors.New("accepted audit entry has no timestamp")
 	}
@@ -570,6 +591,9 @@ func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date *commonpb.
 	}
 	if row.GetUpdatedAt() == nil || date.GetData() > row.GetUpdatedAt().GetData() {
 		row.UpdatedAt = date.CloneVT()
+	}
+	if row.GetFirstUsage() == nil || firstUsage.GetData() < row.GetFirstUsage().GetData() {
+		row.FirstUsage = firstUsage.CloneVT()
 	}
 
 	return nil

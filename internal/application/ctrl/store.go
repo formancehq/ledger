@@ -211,6 +211,7 @@ func scanAccount(
 	if incarnation != nil {
 		account.InsertionDate = incarnation.GetInsertedAt()
 		account.UpdatedAt = incarnation.GetUpdatedAt()
+		account.FirstUsage = incarnation.GetFirstUsage()
 	}
 
 	return account, nil

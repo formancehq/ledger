@@ -864,6 +864,9 @@ func TestAccountMatches_RejectsUnmodelledTimestamps(t *testing.T) {
 	}
 
 	require.True(t, accountMatches(ls, "acc:1", base()))
+	dated := base()
+	dated.InsertionDate, dated.UpdatedAt, dated.FirstUsage = stamp(2), stamp(3), stamp(1)
+	require.True(t, accountMatches(ls, "acc:1", dated))
 
 	for name, mutate := range map[string]func(*commonpb.Account){
 		"first_usage":    func(a *commonpb.Account) { a.FirstUsage = stamp(1) },

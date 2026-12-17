@@ -35,6 +35,7 @@ func TestAccountDatesComeFromIncarnation(t *testing.T) {
 	_, err = attrs.AccountIncarnation.Set(batch, accountKey.Bytes(), &commonpb.AccountIncarnation{
 		InsertedAt: &commonpb.Timestamp{Data: 100},
 		UpdatedAt:  &commonpb.Timestamp{Data: 200},
+		FirstUsage: &commonpb.Timestamp{Data: 50},
 	})
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())
@@ -44,11 +45,12 @@ func TestAccountDatesComeFromIncarnation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(100), got.GetInsertionDate().GetData())
 	require.Equal(t, uint64(200), got.GetUpdatedAt().GetData())
-	require.Nil(t, got.GetFirstUsage())
+	require.Equal(t, uint64(50), got.GetFirstUsage().GetData())
 	body, err := json.Marshal(got)
 	require.NoError(t, err)
 	require.Contains(t, string(body), `"insertionDate":`)
 	require.Contains(t, string(body), `"updatedAt":`)
+	require.Contains(t, string(body), `"firstUsage":`)
 
 	// ListAccounts and prepared account queries use this same enrichment path.
 	handle, err := store.NewReadHandle()
@@ -59,6 +61,7 @@ func TestAccountDatesComeFromIncarnation(t *testing.T) {
 	require.Len(t, listed, 1)
 	require.Equal(t, got.GetInsertionDate().GetData(), listed[0].GetInsertionDate().GetData())
 	require.Equal(t, got.GetUpdatedAt().GetData(), listed[0].GetUpdatedAt().GetData())
+	require.Equal(t, got.GetFirstUsage().GetData(), listed[0].GetFirstUsage().GetData())
 
 	batch = store.OpenWriteSession()
 	_, err = attrs.AccountIncarnation.Set(batch, accountKey.Bytes(), &commonpb.AccountIncarnation{
@@ -94,6 +97,7 @@ func TestAccountDatesAbsentWithoutIncarnation(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, got.GetInsertionDate())
 	require.Nil(t, got.GetUpdatedAt())
+	require.Nil(t, got.GetFirstUsage())
 }
 
 func TestGetAccountAbsentEphemeralReturnsNotFound(t *testing.T) {

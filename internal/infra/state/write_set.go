@@ -119,6 +119,10 @@ type WriteSet struct {
 	incarnationsEnabled bool
 	closedAccounts      []accountClosure
 
+	// firstUsages holds, per account written by this proposal's logs, the
+	// earliest effective date of those writes (domain.VisitAccountWrites).
+	firstUsages map[domain.AccountKey]*commonpb.Timestamp
+
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
 	// from Pebble) by the log produced by order i. DISJOINT from
@@ -988,6 +992,7 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.transientVolumes = nil
 	b.gatedLedgerTypes = nil
 	b.incarnationsEnabled = false
+	clear(b.firstUsages)
 	b.closedAccounts = b.closedAccounts[:0]
 	b.volumes.Reset()
 	for i := range b.purgedByLog {
@@ -1016,6 +1021,8 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 // already exist and the dispatch is a single type switch.
 func (b *WriteSet) Absorb(order *raftcmdpb.Order, log *commonpb.Log) {
 	switch p := log.GetPayload().GetType().(type) {
+	case *commonpb.LogPayload_Apply:
+		b.absorbFirstUsages(p.Apply)
 	case *commonpb.LogPayload_AddedEventsSink:
 		cfg := p.AddedEventsSink.GetConfig()
 		b.Derived.SinkConfigs.Put(domain.SinkConfigKey{Name: cfg.GetName()}, cfg)
