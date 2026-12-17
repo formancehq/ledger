@@ -1552,6 +1552,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	buffer.SetDate(effectiveDate)
 
 	orders := proposals.BatchOrders(proposal)
+	buffer.prepareAccountTypes(orders)
 
 	// The maintenance gate above is the only barrier between an
 	// admitted-before/applied-after write and the ledger state. Re-check the

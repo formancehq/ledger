@@ -118,52 +118,62 @@ func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birt
 		} else if matched := accounttype.FindMatchingType(key.Account, ledgerType.compiled); matched != nil {
 			persistence = matched.GetPersistence()
 		}
-		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
-			return domain.StoreFailure("checking account incarnation coverage", err)
-		}
 		firstUsage := b.firstUsages[key]
 		if firstUsage == nil {
 			firstUsage = date
 		}
-		if incarnation, err := b.Derived.AccountIncarnations.Get(key); err == nil {
-			hasDates := incarnation.GetInsertedAt() != nil || persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
-			lowersFirstUsage := hasDates && (incarnation.GetFirstUsage() == nil || firstUsage.GetData() < incarnation.GetFirstUsage().GetData())
-			if incarnation.GetPersistence() != persistence || hasDates && (incarnation.GetInsertedAt() == nil || incarnation.GetUpdatedAt().GetData() != date.GetData()) || lowersFirstUsage {
-				updated := incarnation.CloneVT()
-				updated.Persistence = persistence
-				if hasDates {
-					if updated.GetInsertedAt() == nil {
-						updated.InsertedAt = date.CloneVT()
-					}
-					updated.UpdatedAt = date.CloneVT()
-				}
-				if lowersFirstUsage {
-					updated.FirstUsage = firstUsage.CloneVT()
-				}
-				b.Derived.AccountIncarnations.Put(key, updated)
-			}
-
-			continue
-		} else if !errors.Is(err, domain.ErrNotFound) {
-			return domain.StoreFailure("reading account incarnation", err)
+		if err := b.ensureAccountIncarnation(scope, key, persistence, birthSequence, seen[key], firstUsage, date); err != nil {
+			return err
 		}
-		if b.lifecycle != nil {
-			b.lifecycle.newTransient[key] = true
-		}
-		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !seen[key] {
-			continue
-		}
-		if birthSequence == 0 {
-			return domain.StoreFailure("opening account incarnation", errors.New("invariant: account mutation has no log sequence"))
-		}
-		incarnation := &commonpb.AccountIncarnation{Persistence: persistence, BirthSequence: birthSequence}
-		if persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			incarnation.InsertedAt = date.CloneVT()
-			incarnation.UpdatedAt = date.CloneVT()
-			incarnation.FirstUsage = firstUsage.CloneVT()
-		}
-		b.Derived.AccountIncarnations.Put(key, incarnation)
 	}
+
+	return nil
+}
+
+// ensureAccountIncarnation initializes a lifetime using its opening order,
+// independently of when accumulated NORMAL volume counts are reduced.
+func (b *WriteSet) ensureAccountIncarnation(scope processing.Scope, key domain.AccountKey, persistence commonpb.AccountTypePersistence, birthSequence uint64, writesMetadata bool, firstUsage, date *commonpb.Timestamp) domain.Describable {
+	if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
+		return domain.StoreFailure("checking account incarnation coverage", err)
+	}
+	if incarnation, err := b.Derived.AccountIncarnations.Get(key); err == nil {
+		hasDates := incarnation.GetInsertedAt() != nil || persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
+		lowersFirstUsage := hasDates && (incarnation.GetFirstUsage() == nil || firstUsage.GetData() < incarnation.GetFirstUsage().GetData())
+		if incarnation.GetPersistence() != persistence || hasDates && (incarnation.GetInsertedAt() == nil || incarnation.GetUpdatedAt().GetData() != date.GetData()) || lowersFirstUsage {
+			updated := incarnation.CloneVT()
+			updated.Persistence = persistence
+			if hasDates {
+				if updated.GetInsertedAt() == nil {
+					updated.InsertedAt = date.CloneVT()
+				}
+				updated.UpdatedAt = date.CloneVT()
+			}
+			if lowersFirstUsage {
+				updated.FirstUsage = firstUsage.CloneVT()
+			}
+			b.Derived.AccountIncarnations.Put(key, updated)
+		}
+
+		return nil
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return domain.StoreFailure("reading account incarnation", err)
+	}
+	if b.lifecycle != nil {
+		b.lifecycle.newTransient[key] = true
+	}
+	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !writesMetadata {
+		return nil
+	}
+	if birthSequence == 0 {
+		return domain.StoreFailure("opening account incarnation", errors.New("invariant: account mutation has no log sequence"))
+	}
+	incarnation := &commonpb.AccountIncarnation{Persistence: persistence, BirthSequence: birthSequence}
+	if persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+		incarnation.InsertedAt = date.CloneVT()
+		incarnation.UpdatedAt = date.CloneVT()
+		incarnation.FirstUsage = firstUsage.CloneVT()
+	}
+	b.Derived.AccountIncarnations.Put(key, incarnation)
 
 	return nil
 }
@@ -184,6 +194,94 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 	} else {
 		deltas = make(map[domain.AccountKey]incarnationVolumeDelta)
 	}
+	accumulateIncarnationVolumeDeltas(deltas, part)
+	// Metadata-only writes can open an ephemeral incarnation with no volume
+	// transition. It must close in this same successful proposal.
+	if b.lifecycle != nil {
+		for key := range b.lifecycle.accounts {
+			if _, ok := deltas[key]; !ok {
+				deltas[key] = incarnationVolumeDelta{}
+			}
+		}
+	} else {
+		for key := range b.Derived.AccountIncarnations.DirtyValues() {
+			if _, ok := deltas[key]; !ok {
+				deltas[key] = incarnationVolumeDelta{}
+			}
+		}
+	}
+	var accounts []domain.AccountKey
+	if b.lifecycle != nil {
+		accounts = b.lifecycle.accountKeys // already sorted by the gated setup pass
+	} else {
+		accounts = make([]domain.AccountKey, 0, len(deltas))
+		for key := range deltas {
+			accounts = append(accounts, key)
+		}
+		slices.SortFunc(accounts, func(a, c domain.AccountKey) int {
+			return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
+		})
+	}
+	for _, key := range accounts {
+		if err := b.adjustAccountIncarnationCounts(key, deltas[key], nil); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (b *WriteSet) adjustAccountIncarnationCounts(key domain.AccountKey, delta incarnationVolumeDelta, firstUsage *commonpb.Timestamp) error {
+	row, err := b.Derived.AccountIncarnations.Get(key)
+	if errors.Is(err, domain.ErrNotFound) {
+		if firstUsage != nil {
+			return errors.New("invariant: batch account has no incarnation")
+		}
+
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if delta.rows < 0 && uint64(-delta.rows) > row.GetVolumeCount() {
+		return errors.New("account incarnation volume count underflow")
+	}
+	count := row.GetVolumeCount()
+	if delta.rows < 0 {
+		count -= uint64(-delta.rows)
+	} else {
+		count += uint64(delta.rows)
+	}
+	if delta.live < 0 && uint64(-delta.live) > row.GetLiveVolumeCount() {
+		return errors.New("account incarnation live volume count underflow")
+	}
+	live := row.GetLiveVolumeCount()
+	if delta.live < 0 {
+		live -= uint64(-delta.live)
+	} else {
+		live += uint64(delta.live)
+	}
+	if row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && live == 0 {
+		b.Derived.AccountIncarnations.Delete(key)
+		b.closedAccounts = append(b.closedAccounts, accountClosure{AccountKey: key})
+
+		return nil
+	}
+	lowersFirstUsage := firstUsage != nil && (row.GetFirstUsage() == nil || firstUsage.GetData() < row.GetFirstUsage().GetData())
+	if count != row.GetVolumeCount() || live != row.GetLiveVolumeCount() || lowersFirstUsage {
+		updated := row.CloneVT()
+		updated.VolumeCount = count
+		updated.LiveVolumeCount = live
+		if lowersFirstUsage {
+			updated.FirstUsage = firstUsage.CloneVT()
+		}
+		b.Derived.AccountIncarnations.Put(key, updated)
+	}
+
+	return nil
+}
+
+func accumulateIncarnationVolumeDeltas(deltas map[domain.AccountKey]incarnationVolumeDelta, part volumePartitionResult) {
 	for _, update := range part.kept {
 		delta := deltas[update.Key.AccountKey]
 		if !update.Old.IsDefined() {
@@ -213,73 +311,4 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 		}
 		deltas[update.Key.AccountKey] = delta
 	}
-	// Metadata-only writes can open an ephemeral incarnation with no volume
-	// transition. It must close in this same successful proposal.
-	if b.lifecycle != nil {
-		for key := range b.lifecycle.accounts {
-			if _, ok := deltas[key]; !ok {
-				deltas[key] = incarnationVolumeDelta{}
-			}
-		}
-	} else {
-		for key := range b.Derived.AccountIncarnations.DirtyValues() {
-			if _, ok := deltas[key]; !ok {
-				deltas[key] = incarnationVolumeDelta{}
-			}
-		}
-	}
-	var accounts []domain.AccountKey
-	if b.lifecycle != nil {
-		accounts = b.lifecycle.accountKeys // already sorted by the gated setup pass
-	} else {
-		accounts = make([]domain.AccountKey, 0, len(deltas))
-		for key := range deltas {
-			accounts = append(accounts, key)
-		}
-		slices.SortFunc(accounts, func(a, c domain.AccountKey) int {
-			return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
-		})
-	}
-	for _, key := range accounts {
-		delta := deltas[key]
-		row, err := b.Derived.AccountIncarnations.Get(key)
-		if errors.Is(err, domain.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if delta.rows < 0 && uint64(-delta.rows) > row.GetVolumeCount() {
-			return errors.New("account incarnation volume count underflow")
-		}
-		count := row.GetVolumeCount()
-		if delta.rows < 0 {
-			count -= uint64(-delta.rows)
-		} else {
-			count += uint64(delta.rows)
-		}
-		if delta.live < 0 && uint64(-delta.live) > row.GetLiveVolumeCount() {
-			return errors.New("account incarnation live volume count underflow")
-		}
-		live := row.GetLiveVolumeCount()
-		if delta.live < 0 {
-			live -= uint64(-delta.live)
-		} else {
-			live += uint64(delta.live)
-		}
-		if row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && live == 0 {
-			b.Derived.AccountIncarnations.Delete(key)
-			b.closedAccounts = append(b.closedAccounts, accountClosure{AccountKey: key})
-
-			continue
-		}
-		if count != row.GetVolumeCount() || live != row.GetLiveVolumeCount() {
-			updated := row.CloneVT()
-			updated.VolumeCount = count
-			updated.LiveVolumeCount = live
-			b.Derived.AccountIncarnations.Put(key, updated)
-		}
-	}
-
-	return nil
 }

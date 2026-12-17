@@ -83,6 +83,20 @@ can leave shared caches mutated; the applier fails fatally and discards the
 uncommitted storage batch. A post-commit verification failure leaves the writes
 durable and also fails fatally; there is no post-commit rollback.
 
+Ordinary NORMAL accounts retain batch finalization, including in mixed batches.
+Their first successful touch preserves the birth sequence; final volume counts,
+minimum effective dates and conservation deltas are reduced once from the final
+write set. Newly created cells are annotated on their first successful order.
+Only addresses matching a current or proposed non-NORMAL pattern use per-order
+volume/lifetime bookkeeping. TRANSIENT keeps its existing per-order behavior.
+The proposal's immutable account-type additions are inspected before execution,
+so an address that can become EPHEMERAL takes that path from its first touch,
+including earlier NORMAL writes. Existing non-NORMAL patterns are considered
+even under a more-specific NORMAL override, because removing that override can
+expose the fallback. Actual persistence still follows the chart at each order;
+a chart-only change does not convert an untouched account. This routing requires
+no additional preload coverage or persisted lifecycle state.
+
 The work is bounded by the request: each order reduces its distinct touched
 cells and sorts its touched accounts/keys for deterministic processing. Live-cell
 counts avoid scanning retained assets or colors. Closure visits only volume and

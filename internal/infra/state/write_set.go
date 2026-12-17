@@ -124,6 +124,10 @@ type WriteSet struct {
 	// earliest effective date of those writes (domain.VisitAccountWrites).
 	firstUsages map[domain.AccountKey]*commonpb.Timestamp
 
+	// Ordinary accounts retain only their minimum date until batch finalization.
+	batchFirstUsages   map[domain.AccountKey]*commonpb.Timestamp
+	futureAccountTypes map[string][]accounttype.CompiledType
+
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
 	// from Pebble) by the log produced by order i. DISJOINT from
@@ -284,6 +288,9 @@ type mergeDrained struct {
 // New write sites must follow the relevant zone and sub-prefix. Route a new
 // write through its zone helper rather than appending it after finalization.
 func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference) error {
+	if len(b.batchFirstUsages) != 0 {
+		return errors.New("invariant: batch account bookkeeping requires proposal validation before merge")
+	}
 	// A generation byte is shared by every attribute/cache flush in this batch.
 	genByte := byte(b.fsm.Registry.Cache.CurrentGeneration() % 2)
 	d, err := b.drainDerived()
@@ -576,6 +583,9 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 
 // annotateLogs maps per-order volume changes onto fresh logs, skipping replays.
 func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*raftcmdpb.CreatedLogOrReference) ([]*commonpb.Log, error) {
+	if err := b.annotateBatchVolumes(logsOrRefs); err != nil {
+		return nil, err
+	}
 	// Build createdLogs (skipping idempotency replays) and inject the
 	// per-log volume annotation lists before persisting. Three disjoint
 	// sets — draining-purged, new-kept, and pure-ephemeral — are
@@ -1027,6 +1037,8 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.gatedLedgerTypes = nil
 	b.incarnationsEnabled = false
 	clear(b.firstUsages)
+	clear(b.batchFirstUsages)
+	b.futureAccountTypes = nil
 	b.closedAccounts = b.closedAccounts[:0]
 	b.volumes.Reset()
 	b.accountMetadata.Reset()
@@ -1290,6 +1302,9 @@ type gatedLedgerType struct {
 // every handler-level read so a missing ledger declaration surfaces as
 // *ErrCoverageMiss instead of an opaque "ledger not found" skip.
 func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Describable {
+	if err := b.finalizeBatchAccounts(scope); err != nil {
+		return err
+	}
 	// Published on the WriteSet rather than kept local: partitionVolumes
 	// consumes it at Merge time so the same gated resolution drives both the
 	// zero-balance assertion here and the persistence classification there,
