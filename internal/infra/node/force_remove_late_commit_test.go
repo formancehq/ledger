@@ -68,13 +68,7 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 
 	// Node 3 is now an unreachable voter with nothing pending, so the
 	// operator's retry succeeds once the promotion has applied.
-	var retryErr error
-	require.Eventually(t, func() bool {
-		retryErr = n.ForceRemoveNode(ctx, 3)
-
-		return !errors.Is(retryErr, ErrForceRemovePendingConfChange)
-	}, 10*time.Second, 10*time.Millisecond)
-	require.NoError(t, retryErr)
+	require.NoError(t, forceRemoveOnceApplied(ctx, t, n, 3))
 
 	require.ElementsMatch(t, []uint64{1}, n.confState.Load().GetVoters())
 	snapshot, err := setup.wal.Snapshot()
@@ -244,12 +238,28 @@ func TestRemoveNodeVerifiesAbsence(t *testing.T) {
 	require.NoError(t, receiveForceRemoveError(t, addition))
 	require.GreaterOrEqual(t, setup.fsm.LastPersistedIndex(), additionIndex)
 	require.Contains(t, n.confState.Load().GetLearners(), uint64(3))
-	require.NoError(t, n.ForceRemoveNode(ctx, 3))
+	require.NoError(t, forceRemoveOnceApplied(ctx, t, n, 3))
 	require.Empty(t, n.confState.Load().GetLearners())
 	removed, err = m.IsRemoved(3, instance3)
 	require.NoError(t, err)
 	require.True(t, removed)
 	require.NoError(t, n.ForceRemoveNode(ctx, 3), "repeating a completed removal succeeds")
+}
+
+// forceRemoveOnceApplied retries ForceRemoveNode while it reports a pending
+// ConfChange. A ConfChange caller returns once the FSM applies the entry, but
+// the scan treats it as pending until RawNode acknowledges that apply.
+func forceRemoveOnceApplied(ctx context.Context, t *testing.T, n *Node, nodeID uint64) error {
+	t.Helper()
+
+	var err error
+	require.Eventually(t, func() bool {
+		err = n.ForceRemoveNode(ctx, nodeID)
+
+		return !errors.Is(err, ErrForceRemovePendingConfChange)
+	}, 10*time.Second, 10*time.Millisecond)
+
+	return err
 }
 
 // waitForConfChangeInWAL returns the index of the first WAL entry proposing
