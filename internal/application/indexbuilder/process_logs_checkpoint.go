@@ -88,7 +88,7 @@ func (b *Builder) finishCheckpointActions(ctx context.Context, handle *dal.ReadH
 	if err := record.VerifyEffects(); err != nil {
 		return historyReplayInvariantf("%v", err)
 	}
-	for _, log := range record.GetEffects().GetLogs() {
+	for _, log := range record.CommittedLogs() {
 		sequence := log.GetSequence()
 		if sequence < b.pendingCheckpointLog {
 			continue

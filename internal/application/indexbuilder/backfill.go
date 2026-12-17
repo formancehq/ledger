@@ -12,6 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -1390,13 +1391,16 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 
 	cfg := b.buildBackfillConfig(task)
 
-	return b.replayBackfillAudit(ctx, handle, stop, task, deadline, func(raw []byte, sequence uint64, transient map[domain.AccountAssetKey]struct{}) error {
+	return b.replayBackfillAudit(ctx, handle, stop, task, deadline, func(raw []byte, coords auditpb.LogCoordinates, transient map[domain.AccountAssetKey]struct{}) error {
 		log := &commonpb.Log{}
 		if err := log.UnmarshalVT(raw); err != nil {
 			return err
 		}
-		if log.GetSequence() != sequence {
-			return fmt.Errorf("audit record log %d has sequence %d", sequence, log.GetSequence())
+		if err := coords.ValidateSequence(log.GetSequence()); err != nil {
+			return err
+		}
+		if err := coords.Restore(log); err != nil {
+			return err
 		}
 
 		return b.backfillLog(task, cfg, log, transient)

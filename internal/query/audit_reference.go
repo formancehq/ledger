@@ -42,6 +42,31 @@ func visitAuditMessage(wire []byte, visit func(protowire.Number, []byte, []byte)
 	return nil
 }
 
+// readAuditEffectLogs borrows the log payloads and optionally decodes transient
+// volumes for replay. Both forms use their own field, so a missing sequence
+// in a legacy log cannot be mistaken for an implicit sequence.
+func readAuditEffectLogs(wire []byte, transient *auditpb.AuditEffects) (logs [][]byte, compact bool, err error) {
+	err = visitAuditMessage(wire, func(field protowire.Number, payload, encoded []byte) error {
+		switch field {
+		case 1, 3: // AuditEffects.logs and AuditEffects.compact_logs
+			isCompact := field == 3
+			if len(logs) != 0 && compact != isCompact {
+				return errors.New("audit effects mix full and compact logs")
+			}
+			compact = isCompact
+			logs = append(logs, payload)
+		case 2: // AuditEffects.transient_volumes
+			if transient != nil {
+				return transient.UnmarshalVT(encoded)
+			}
+		}
+
+		return nil
+	})
+
+	return logs, compact, err
+}
+
 // readAuditReference opens the header and borrows the effects wire bytes
 // from the owned value fetched by GetValue. Raw postings backfills can decode
 // only the log fields they need without re-marshaling unrelated logs.

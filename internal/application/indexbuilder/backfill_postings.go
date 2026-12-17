@@ -7,6 +7,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -69,12 +70,12 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 
 	var parsed parsedLog
 
-	return b.replayBackfillAudit(ctx, handle, stop, task, deadline, func(raw []byte, sequence uint64, transient map[domain.AccountAssetKey]struct{}) error {
+	return b.replayBackfillAudit(ctx, handle, stop, task, deadline, func(raw []byte, coords auditpb.LogCoordinates, transient map[domain.AccountAssetKey]struct{}) error {
 		if err := parsePostingsFromLog(raw, &parsed); err != nil {
 			return err
 		}
-		if parsed.Sequence != sequence {
-			return fmt.Errorf("audit record log %d has sequence %d", sequence, parsed.Sequence)
+		if err := coords.ValidateSequence(parsed.Sequence); err != nil {
+			return err
 		}
 
 		// DeleteLedger: only the ledger under construction matters. The
@@ -120,7 +121,7 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 		// sequence — the same value the live fold writes for this log,
 		// so a backfilled row and a live-written row are identical and
 		// pinned reads resolve them the same way on every replica.
-		b.wb.SetEventSequence(parsed.Sequence)
+		b.wb.SetEventSequence(coords.Sequence)
 
 		for i := range parsed.Postings {
 			p := &parsed.Postings[i]

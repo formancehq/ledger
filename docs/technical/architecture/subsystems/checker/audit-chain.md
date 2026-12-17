@@ -131,16 +131,22 @@ An `UncommittedFailure` is a technical interruption before a business verdict: p
 
 Each fresh successful order produces a `Log`. The successful audit record
 carries those logs in sequence order and the batch's transient-volume sets.
+New effects use `compact_logs`. Each log's global sequence is
+`AuditSuccess.min_log_sequence` plus its zero-based position in the list.
+For a ledger-scoped log, `LedgerLog.date` is the audit entry's effective
+timestamp. Ledger-local IDs and business timestamps remain in the payload.
+Readers reconstruct both coordinates for log responses, sink delivery and
+projection replay. They can also read the full `logs` representation written
+by earlier RC.7 development builds.
+
 The private audit preimage binds the SHA-256 digest of the deterministic
-`AuditEffects` protobuf encoding. The checker verifies the private payload
-against the digest and authenticates the header through the chain. The
-read-index builder folds the embedded logs directly. The log history index
-maps each log sequence to the audit sequence that owns it. Direct reads and
-backfills use the log key and the record's range to retrieve the embedded
-payload. The applied-proposal lookup indexes successful audit sequences
-using a one-byte marker. Its readers derive the range and transient volumes
-from the same record. `AuditItem.SerializedOrder` continues to bind the order's
-canonical bytes independently of its committed effects.
+stored `AuditEffects` protobuf encoding. The checker verifies that encoding
+before reconstructing the public logs and authenticates the header through
+the chain. The log history index maps each log sequence to its audit record.
+Backfills read audit records in order, and point log reads use the lookup key
+and the record's range to retrieve the embedded payload.
+`AuditItem.SerializedOrder` continues to bind the order's canonical bytes
+independently of its committed effects.
 
 `TypedFailureOf` reads each error's required `FailureDetails()` projection.
 The error owns its reason and typed details; the selected oneof arm must declare

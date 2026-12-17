@@ -34,9 +34,9 @@ func TestBackfillConsumesWholeAuditEntryOrRetriesIt(t *testing.T) {
 
 	var seen []uint64
 	err = b.replayBackfillAudit(t.Context(), handle, make(chan struct{}), task, time.Now().Add(time.Second),
-		func(_ []byte, seq uint64, _ map[domain.AccountAssetKey]struct{}) error {
-			seen = append(seen, seq)
-			if seq == 2 {
+		func(_ []byte, coords auditpb.LogCoordinates, _ map[domain.AccountAssetKey]struct{}) error {
+			seen = append(seen, coords.Sequence)
+			if coords.Sequence == 2 {
 				return errors.New("stop mid-entry")
 			}
 
@@ -51,8 +51,8 @@ func TestBackfillConsumesWholeAuditEntryOrRetriesIt(t *testing.T) {
 
 	seen = nil
 	require.NoError(t, b.replayBackfillAudit(t.Context(), handle, make(chan struct{}), task, time.Now().Add(time.Second),
-		func(_ []byte, seq uint64, _ map[domain.AccountAssetKey]struct{}) error {
-			seen = append(seen, seq)
+		func(_ []byte, coords auditpb.LogCoordinates, _ map[domain.AccountAssetKey]struct{}) error {
+			seen = append(seen, coords.Sequence)
 
 			return nil
 		}))

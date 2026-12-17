@@ -37,7 +37,7 @@ func projectAuditEvent(redactor *sensitive.Service, record *auditpb.AuditRecord,
 	// projection then clones and redacts both the header and its items.
 	header := record.GetEntry().CloneVT()
 	header.Items = items
-	sourceLogs := record.GetEffects().GetLogs()
+	sourceLogs := record.CommittedLogs()
 	logs := make([]*commonpb.Log, len(sourceLogs))
 	for i, log := range sourceLogs {
 		logs[i] = sensitive.RedactWith(redactor, log)

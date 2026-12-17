@@ -10,10 +10,10 @@ import (
 	"github.com/cockroachdb/pebble/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -29,12 +29,8 @@ func ReadLastLog(reader dal.PebbleReader) (*commonpb.Log, error) {
 	if !iter.Last() {
 		return nil, iter.Error()
 	}
-	value, err := iter.ValueAndErr()
-	if err != nil {
-		return nil, err
-	}
 	log := &commonpb.Log{}
-	if err := log.UnmarshalVT(value); err != nil {
+	if err := iter.DecodeLog(log); err != nil {
 		return nil, fmt.Errorf("reading last log: %w", err)
 	}
 
@@ -94,10 +90,12 @@ func ReadLogBySequence(ctx context.Context, reader dal.PebbleGetter, sequence ui
 // audit record. Use one per ordered batch so logs from a single proposal share
 // that lookup. A LogReader is not safe for concurrent use.
 type LogReader struct {
-	reader dal.PebbleGetter
-	audit  uint64
-	first  uint64
-	logs   [][]byte
+	reader  dal.PebbleGetter
+	audit   uint64
+	first   uint64
+	logs    [][]byte
+	date    *commonpb.Timestamp
+	compact bool
 }
 
 // NewLogReader binds a log reader to the lifetime of reader.
@@ -119,13 +117,9 @@ func (r *LogReader) read(sequence uint64) (*commonpb.Log, error) {
 	if err != nil || value == nil {
 		return nil, err
 	}
-	raw, err := r.resolve(sequence, value)
-	if err != nil {
-		return nil, err
-	}
 	log := &commonpb.Log{}
-	if err := log.UnmarshalVT(raw); err != nil {
-		return nil, fmt.Errorf("decoding log %d: %w", sequence, err)
+	if err := r.decode(sequence, value, log); err != nil {
+		return nil, err
 	}
 	if log.GetSequence() != sequence {
 		return nil, fmt.Errorf("log at key %d carries sequence %d", sequence, log.GetSequence())
@@ -134,42 +128,51 @@ func (r *LogReader) read(sequence uint64) (*commonpb.Log, error) {
 	return log, nil
 }
 
-func (r *LogReader) resolve(sequence uint64, value []byte) ([]byte, error) {
+func (r *LogReader) decode(sequence uint64, value []byte, log *commonpb.Log) error {
+	raw, coords, err := r.resolve(sequence, value)
+	if err != nil {
+		return err
+	}
+	if err := log.UnmarshalVT(raw); err != nil {
+		return fmt.Errorf("decoding log %d: %w", sequence, err)
+	}
+
+	return coords.Restore(log)
+}
+
+func (r *LogReader) resolve(sequence uint64, value []byte) ([]byte, auditpb.LogCoordinates, error) {
+	coords := auditpb.LogCoordinates{Sequence: sequence}
 	auditSequence, err := dal.DecodeLogReference(value)
 	if err != nil {
-		return nil, err
+		return nil, coords, err
 	}
 	if auditSequence == 0 {
-		return value, nil
+		return value, coords, nil
 	}
 	if auditSequence != r.audit {
 		header, effects, err := readAuditReference(r.reader, auditSequence)
 		if err != nil {
-			return nil, err
+			return nil, coords, err
 		}
-		var logs [][]byte
-		if err := visitAuditMessage(effects, func(field protowire.Number, payload, _ []byte) error {
-			if field == 1 { // AuditEffects.logs
-				logs = append(logs, payload)
-			}
-
-			return nil
-		}); err != nil {
-			return nil, fmt.Errorf("reading logs in audit record %d: %w", auditSequence, err)
+		logs, compact, err := readAuditEffectLogs(effects, nil)
+		if err != nil {
+			return nil, coords, fmt.Errorf("reading logs in audit record %d: %w", auditSequence, err)
 		}
 		first := header.GetSuccess().GetMinLogSequence()
 		last := header.GetSuccess().GetMaxLogSequence()
 		if first == 0 || last < first || len(logs) == 0 || last-first != uint64(len(logs))-1 {
-			return nil, fmt.Errorf("audit record %d has an inconsistent log range [%d, %d]", auditSequence, first, last)
+			return nil, coords, fmt.Errorf("audit record %d has an inconsistent log range [%d, %d]", auditSequence, first, last)
 		}
 		r.audit, r.first, r.logs = auditSequence, first, logs
+		r.date, r.compact = header.GetTimestamp(), compact
 	}
 
 	if sequence < r.first || sequence-r.first >= uint64(len(r.logs)) {
-		return nil, fmt.Errorf("audit record %d does not cover log %d", auditSequence, sequence)
+		return nil, coords, fmt.Errorf("audit record %d does not cover log %d", auditSequence, sequence)
 	}
+	coords.Date, coords.Compact = r.date, r.compact
 
-	return r.logs[sequence-r.first], nil
+	return r.logs[sequence-r.first], coords, nil
 }
 
 // ledgerLogCursor iterates over pre-fetched global sequences and fetches full
@@ -271,7 +274,7 @@ func ReadLedgerLogsCompiled(
 
 // RawLogIterator iterates log keys and resolves their payloads on demand.
 // It caches the most recent audit record so a sequential scan only fetches
-// each record once. ValueAndErr returns borrowed wire bytes.
+// each record once.
 type RawLogIterator struct {
 	iter *pebble.Iterator
 	logs LogReader
@@ -286,17 +289,19 @@ func (i *RawLogIterator) Key() []byte            { return i.iter.Key() }
 func (i *RawLogIterator) Error() error           { return i.iter.Error() }
 func (i *RawLogIterator) Close() error           { return i.iter.Close() }
 
-func (i *RawLogIterator) ValueAndErr() ([]byte, error) {
+// DecodeLog resolves the current key into a fresh or reset log. Standalone
+// and legacy values retain their stored sequences for checker diagnostics.
+func (i *RawLogIterator) DecodeLog(log *commonpb.Log) error {
 	key := i.Key()
 	if len(key) != 10 {
-		return nil, fmt.Errorf("malformed log key of %d bytes", len(key))
+		return fmt.Errorf("malformed log key of %d bytes", len(key))
 	}
 	value, err := i.iter.ValueAndErr()
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	return i.logs.resolve(binary.BigEndian.Uint64(key[2:]), value)
+	return i.logs.decode(binary.BigEndian.Uint64(key[2:]), value, log)
 }
 
 // ReadLogsSinceRaw opens an iterator over log sequences strictly after
@@ -330,5 +335,5 @@ func ReadLogsSince(ctx context.Context, reader dal.PebbleReader, afterSequence u
 		return nil, err
 	}
 
-	return dal.NewProtoCursor[*commonpb.Log](iter, opts...), nil
+	return dal.NewDecodedProtoCursor(iter, iter.DecodeLog, opts...), nil
 }

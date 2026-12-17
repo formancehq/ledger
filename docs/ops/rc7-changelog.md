@@ -181,3 +181,7 @@
   format are documented in the [event sink contract](../technical/architecture/subsystems/events-mirror/events.md).
 - Primary history retains the audit records and log lookups. The FSM removes
   the separate applied-proposal index in the RC.7 fresh-storage epoch.
+- Primary history stores each log's global sequence and ledger log date once
+  per proposal, through the audit range and timestamp. HTTP, gRPC and sink
+  log payloads retain both fields. Start RC.7 with the same build on all
+  nodes. Earlier RC.7 development binaries cannot read the compact format.

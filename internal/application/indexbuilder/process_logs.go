@@ -164,7 +164,7 @@ func (b *Builder) foldAuditBatch(
 			return watermark, err
 		}
 		if first != 0 {
-			pending, horizon, err = b.foldAuditLogs(ctx, handle, batch, record.GetEffects(), last)
+			pending, horizon, err = b.foldAuditLogs(ctx, handle, batch, record, last)
 			if err != nil {
 				return watermark, err
 			}
@@ -248,13 +248,14 @@ func auditLogRange(entry *auditpb.AuditEntry, previous, target uint64) (uint64, 
 }
 
 func (b *Builder) foldAuditLogs(
-	ctx context.Context, handle *dal.ReadHandle, batch *dal.WriteSession, effects *auditpb.AuditEffects, last uint64,
+	ctx context.Context, handle *dal.ReadHandle, batch *dal.WriteSession, record *auditpb.AuditRecord, last uint64,
 ) (pending, horizon uint64, err error) {
+	effects := record.GetEffects()
 	transient := make(map[string]map[domain.AccountAssetKey]struct{}, len(effects.GetTransientVolumes()))
 	for ledger, volumes := range effects.GetTransientVolumes() {
 		transient[ledger] = domain.TouchedVolumeSet(volumes.GetVolumes())
 	}
-	for _, log := range effects.GetLogs() {
+	for _, log := range record.CommittedLogs() {
 		if err := ctx.Err(); err != nil {
 			return 0, 0, err
 		}

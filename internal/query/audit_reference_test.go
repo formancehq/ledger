@@ -92,6 +92,68 @@ func TestHistoryReferencesResolveOneAuditPayload(t *testing.T) {
 	require.ErrorContains(t, err, "audit record 11 does not cover log 6")
 }
 
+func TestCompactAuditLogCoordinates(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, err := dal.NewStore(t.TempDir(), logging.Testing(), noop.NewMeterProvider().Meter("test"), dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	key := func(sub byte, sequence uint64) []byte {
+		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, sub).PutUint64(sequence).Build()
+	}
+
+	date := &commonpb.Timestamp{Data: 123}
+	log := &commonpb.Log{Sequence: 4, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{
+		Apply: &commonpb.ApplyLedgerLog{LedgerName: "ledger", Log: &commonpb.LedgerLog{Id: 2, Date: date}},
+	}}}
+	effects := &auditpb.AuditEffects{CompactLogs: []*commonpb.Log{log.WithCoordinates(0, nil), {}}}
+	record := &auditpb.AuditRecord{
+		Entry: &auditpb.AuditEntry{Sequence: 3, Timestamp: date, Outcome: &auditpb.AuditEntry_Success{
+			Success: &auditpb.AuditSuccess{MinLogSequence: 4, MaxLogSequence: 5},
+		}},
+		Effects: effects, EffectsHash: effects.Digest(),
+	}
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProtoDeterministic(key(dal.SubHistoryAudit, 3), record))
+	ref := dal.EncodeLogReference(3)
+	for seq := uint64(4); seq <= 5; seq++ {
+		require.NoError(t, batch.SetBytes(key(dal.SubHistoryLog, seq), ref[:]))
+	}
+	require.NoError(t, batch.Commit())
+
+	snapshot, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, snapshot.Close()) }()
+	logs, err := ReadLogsSince(ctx, snapshot, 3, dal.WithReuse())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, logs.Close()) }()
+	first, err := logs.Next()
+	require.NoError(t, err)
+	require.True(t, log.EqualVT(first))
+	last, err := logs.Next()
+	require.NoError(t, err)
+	require.EqualValues(t, 5, last.GetSequence())
+	require.Nil(t, last.GetPayload())
+
+	replay, err := ReadAuditReplayRecords(snapshot, 0)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, replay.Close()) }()
+	raw, err := replay.Next(ctx)
+	require.NoError(t, err)
+	require.True(t, raw.Compact)
+	require.Len(t, raw.Logs, 2)
+	require.Equal(t, effects.GetCompactLogs()[0].MarshalDeterministicVT(nil), raw.Logs[0])
+
+	corrupt := record.CloneVT()
+	corrupt.Effects.CompactLogs[0].Sequence = 4
+	corrupt.EffectsHash = corrupt.GetEffects().Digest()
+	require.ErrorContains(t, corrupt.VerifyEffects(), "log at key 4 carries sequence 4")
+	corrupt.Effects.CompactLogs[0].Sequence = 0
+	corrupt.Effects.CompactLogs[0].GetPayload().GetApply().GetLog().Date = date
+	corrupt.EffectsHash = corrupt.GetEffects().Digest()
+	require.ErrorContains(t, corrupt.VerifyEffects(), "invalid compact log date")
+}
+
 type historyHeadReader struct {
 	dal.PebbleReader
 

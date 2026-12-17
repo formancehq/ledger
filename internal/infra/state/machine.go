@@ -1799,7 +1799,14 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	var effects *auditpb.AuditEffects
 	if len(createdLogs) != 0 || len(volumes) != 0 {
-		effects = &auditpb.AuditEffects{Logs: createdLogs, TransientVolumes: volumes}
+		compactLogs := make([]*commonpb.Log, len(createdLogs))
+		for i, log := range createdLogs {
+			if ledgerLog := log.GetPayload().GetApply().GetLog(); ledgerLog != nil && !effectiveDate.EqualVT(ledgerLog.GetDate()) {
+				return nil, fmt.Errorf("ledger log %d date differs from its audit entry", log.GetSequence())
+			}
+			compactLogs[i] = log.WithCoordinates(0, nil)
+		}
+		effects = &auditpb.AuditEffects{CompactLogs: compactLogs, TransientVolumes: volumes}
 	}
 
 	auditEntry := auditpb.AuditEntryFromVTPool()

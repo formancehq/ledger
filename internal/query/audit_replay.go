@@ -23,6 +23,7 @@ type AuditReplayRecord struct {
 	Entry   *auditpb.AuditEntry
 	Effects *auditpb.AuditEffects // TransientVolumes only
 	Logs    [][]byte
+	Compact bool
 }
 
 type AuditReplayCursor struct {
@@ -115,16 +116,7 @@ func decodeAuditReplayRecord(sequence uint64, value []byte) (AuditReplayRecord, 
 		return AuditReplayRecord{}, fmt.Errorf("invalid effects digest at audit sequence %d", sequence)
 	}
 	record.Effects = &auditpb.AuditEffects{}
-	err = visitAuditMessage(effectsWire, func(field protowire.Number, payload, encoded []byte) error {
-		switch field {
-		case 1: // AuditEffects.logs
-			record.Logs = append(record.Logs, payload)
-		case 2: // AuditEffects.transient_volumes
-			return record.Effects.UnmarshalVT(encoded)
-		}
-
-		return nil
-	})
+	record.Logs, record.Compact, err = readAuditEffectLogs(effectsWire, record.Effects)
 
 	return record, err
 }

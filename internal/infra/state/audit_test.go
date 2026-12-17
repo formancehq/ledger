@@ -5,9 +5,12 @@ import (
 	"errors"
 	"io"
 	"math"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
@@ -52,7 +55,7 @@ func TestApplyUnmarkedSignedEnvelopeBindsCommittedEffects(t *testing.T) {
 	record, err := query.ReadAuditRecord(t.Context(), handle, 1)
 	require.NoError(t, err)
 	require.NoError(t, record.VerifyEffects())
-	require.Len(t, record.GetEffects().GetLogs(), 1)
+	require.Len(t, record.GetEffects().GetCompactLogs(), 1)
 	require.Equal(t, record.GetEffectsHash(), record.GetEffects().Digest())
 	header, err := BuildHashedRecordPayload(record)
 	require.NoError(t, err)
@@ -68,6 +71,49 @@ func TestApplyUnmarkedSignedEnvelopeBindsCommittedEffects(t *testing.T) {
 	require.Equal(t, expectedHash, entry.GetHash())
 	recovered := recoverMachineOnStore(t, store)
 	require.Equal(t, expectedHash, recovered.State.LastAuditHash)
+}
+
+func TestApplyPersistsCompactAuditLogs(t *testing.T) {
+	t.Parallel()
+	machine, store, _ := newTestMachine(t)
+	ledger := "compact-audit"
+	created, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
+	require.NoError(t, err)
+	require.NoError(t, created.Results[0].Error)
+	require.NoError(t, store.Checkpoint(filepath.Join(t.TempDir(), "first")))
+	proposal := makeProposal(2,
+		createTransactionOrder(ledger, true, newPosting("world", "first", "USD", 10)),
+		createTransactionOrder(ledger, true, newPosting("world", "second", "USD", 20)),
+	)
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	checkpoint := filepath.Join(t.TempDir(), "second")
+	require.NoError(t, store.Checkpoint(checkpoint))
+	restored, err := dal.OpenDirect(checkpoint, logging.Testing())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, restored.Close()) })
+	record, err := query.ReadAuditRecord(t.Context(), restored, 2)
+	require.NoError(t, err)
+	require.NoError(t, record.VerifyEffects())
+	require.Empty(t, record.GetEffects().GetLogs())
+	stored := record.GetEffects().GetCompactLogs()
+	require.Len(t, stored, 2)
+	first := record.GetEntry().GetSuccess().GetMinLogSequence()
+	require.EqualValues(t, 2, first)
+	for i, compact := range stored {
+		require.Zero(t, compact.GetSequence())
+		require.Nil(t, compact.GetPayload().GetApply().GetLog().GetDate())
+		sequence := first + uint64(i)
+		log, err := query.ReadLogBySequence(t.Context(), restored, sequence)
+		require.NoError(t, err)
+		responseLog := result.Results[0].Logs[i].GetCreatedLog()
+		require.Equal(t, sequence, responseLog.GetSequence())
+		require.True(t, record.GetEntry().GetTimestamp().EqualVT(log.GetPayload().GetApply().GetLog().GetDate()))
+		require.True(t, responseLog.EqualVT(log))
+		require.True(t, responseLog.EqualVT(record.CommittedLogs()[i]))
+	}
+	require.NoError(t, record.VerifyEffectsDigest())
 }
 
 func TestApplyProposalPersistsRequiredCapabilities(t *testing.T) {

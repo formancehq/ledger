@@ -115,13 +115,9 @@ func DigestRange(ctx context.Context, reader dal.PebbleReader, first, last uint6
 			return RangeDigest{}, &MissingLogError{Sequence: seq}
 		}
 
-		wire, err := iter.ValueAndErr()
-		if err != nil {
+		log := &commonpb.Log{}
+		if err := iter.DecodeLog(log); err != nil {
 			return RangeDigest{}, fmt.Errorf("resolving log %d: %w", seq, err)
-		}
-		log := new(commonpb.Log)
-		if err := log.UnmarshalVT(wire); err != nil {
-			return RangeDigest{}, fmt.Errorf("decoding log %d: %w", seq, err)
 		}
 		if log.GetSequence() != seq {
 			return RangeDigest{}, fmt.Errorf("log at key %d carries sequence %d", seq, log.GetSequence())

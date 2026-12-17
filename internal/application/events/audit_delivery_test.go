@@ -25,12 +25,18 @@ func TestAuditDeliverySelectsEntireProposalAndRedactsItems(t *testing.T) {
 	}}}
 	serialized, err := proto.Marshal(order)
 	require.NoError(t, err)
-	effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{
-		{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
+	date := &commonpb.Timestamp{Data: 123}
+	effects := &auditpb.AuditEffects{CompactLogs: []*commonpb.Log{
+		{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
 			CreateLedger: &commonpb.CreatedLedgerLog{Name: "orders"},
 		}}},
-		{Sequence: 2, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeleteLedger{
+		{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_DeleteLedger{
 			DeleteLedger: &commonpb.DeletedLedgerLog{Name: "archive"},
+		}}},
+		{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{
+			Apply: &commonpb.ApplyLedgerLog{LedgerName: "orders", Log: &commonpb.LedgerLog{
+				Id: 1, Data: &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_FillGap{FillGap: &commonpb.FilledGapLog{}}},
+			}},
 		}}},
 	}}
 	write := store.OpenWriteSession()
@@ -38,8 +44,8 @@ func TestAuditDeliverySelectsEntireProposalAndRedactsItems(t *testing.T) {
 		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, zone).PutUint64(sequence).Build()
 	}
 	require.NoError(t, write.SetProtoDeterministic(key(dal.SubHistoryAudit, 1), &auditpb.AuditRecord{
-		Entry: &auditpb.AuditEntry{Sequence: 1, OrderCount: 1, Outcome: &auditpb.AuditEntry_Success{
-			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 2},
+		Entry: &auditpb.AuditEntry{Sequence: 1, Timestamp: date, OrderCount: 1, Outcome: &auditpb.AuditEntry_Success{
+			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 3},
 		}},
 		Effects: effects, EffectsHash: effects.Digest(),
 	}))
@@ -57,7 +63,11 @@ func TestAuditDeliverySelectsEntireProposalAndRedactsItems(t *testing.T) {
 	require.False(t, more)
 	require.EqualValues(t, 2, scanned)
 	require.Len(t, batch, 1, "the refused proposal matches no log type")
-	require.Len(t, batch[0].GetLogs(), 2, "a match selects all logs in the proposal")
+	require.Len(t, batch[0].GetLogs(), 3, "a match selects all logs in the proposal")
+	require.EqualValues(t, 1, batch[0].GetLogs()[0].GetSequence())
+	require.EqualValues(t, 2, batch[0].GetLogs()[1].GetSequence())
+	require.EqualValues(t, 3, batch[0].GetLogs()[2].GetSequence())
+	require.True(t, date.EqualVT(batch[0].GetLogs()[2].GetPayload().GetApply().GetLog().GetDate()))
 	require.EqualValues(t, 1, batch[0].GetAudit().GetSequence())
 	items := batch[0].GetAudit().GetItems()
 	require.Len(t, items, 1)

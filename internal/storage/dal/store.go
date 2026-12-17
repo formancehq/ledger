@@ -1788,17 +1788,22 @@ func WithResetFunc(fn func(proto.Message)) ProtoCursorOption {
 	return func(c *protoCursorConfig) { c.resetFunc = fn }
 }
 
-type protoValueIterator interface {
+type protoIterator interface {
 	First() bool
 	Next() bool
 	Error() error
-	ValueAndErr() ([]byte, error)
 	Close() error
+}
+
+type protoValueIterator interface {
+	protoIterator
+	ValueAndErr() ([]byte, error)
 }
 
 // ProtoCursor implements Cursor[T] for Pebble where T is a proto.Message pointer.
 type ProtoCursor[T proto.Message] struct {
-	iter      protoValueIterator
+	iter      protoIterator
+	decode    func(T) error
 	started   bool
 	elemTyp   reflect.Type
 	reuse     bool
@@ -1808,6 +1813,28 @@ type ProtoCursor[T proto.Message] struct {
 }
 
 func NewProtoCursor[T proto.Message](iter protoValueIterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
+	return NewDecodedProtoCursor(iter, func(item T) error {
+		value, err := iter.ValueAndErr()
+		if err != nil {
+			return fmt.Errorf("reading value: %w", err)
+		}
+		// Fast path: vtprotobuf UnmarshalVT avoids reflection-based decoding.
+		if vu, ok := any(item).(vtUnmarshaler); ok {
+			err = vu.UnmarshalVT(value)
+		} else {
+			err = proto.Unmarshal(value, item)
+		}
+		if err != nil {
+			return fmt.Errorf("unmarshaling: %w", err)
+		}
+
+		return nil
+	}, opts...)
+}
+
+// NewDecodedProtoCursor decodes the positioned iterator value directly into
+// the result message, including any fields stored outside the value itself.
+func NewDecodedProtoCursor[T proto.Message](iter protoIterator, decode func(T) error, opts ...ProtoCursorOption) *ProtoCursor[T] {
 	var cfg protoCursorConfig
 	for _, o := range opts {
 		o(&cfg)
@@ -1817,6 +1844,7 @@ func NewProtoCursor[T proto.Message](iter protoValueIterator, opts ...ProtoCurso
 
 	return &ProtoCursor[T]{
 		iter:      iter,
+		decode:    decode,
 		elemTyp:   reflect.TypeOf(zero).Elem(),
 		reuse:     cfg.reuse,
 		resetFunc: cfg.resetFunc,
@@ -1845,11 +1873,6 @@ func (c *ProtoCursor[T]) Next() (T, error) {
 		return zero, io.EOF
 	}
 
-	value, err := c.iter.ValueAndErr()
-	if err != nil {
-		return zero, fmt.Errorf("reading value: %w", err)
-	}
-
 	var item T
 	if c.reuse && c.hasItem {
 		if c.resetFunc != nil {
@@ -1866,13 +1889,8 @@ func (c *ProtoCursor[T]) Next() (T, error) {
 		}
 	}
 
-	// Fast path: vtprotobuf UnmarshalVT avoids reflection-based decoding.
-	if vu, ok := any(item).(vtUnmarshaler); ok {
-		if err := vu.UnmarshalVT(value); err != nil {
-			return zero, fmt.Errorf("unmarshaling: %w", err)
-		}
-	} else if err := proto.Unmarshal(value, item); err != nil {
-		return zero, fmt.Errorf("unmarshaling: %w", err)
+	if err := c.decode(item); err != nil {
+		return zero, err
 	}
 
 	return item, nil

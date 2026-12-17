@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -22,7 +23,7 @@ func (b *Builder) replayBackfillAudit(
 	stop <-chan struct{},
 	task *backfillTask,
 	deadline time.Time,
-	indexLog func([]byte, uint64, map[domain.AccountAssetKey]struct{}) error,
+	indexLog func([]byte, auditpb.LogCoordinates, map[domain.AccountAssetKey]struct{}) error,
 ) error {
 	records, err := query.ReadAuditReplayRecords(handle, task.auditSequence)
 	if err != nil {
@@ -71,7 +72,8 @@ func (b *Builder) replayBackfillAudit(
 
 			transient := domain.TouchedVolumeSet(record.Effects.GetTransientVolumes()[task.ledger].GetVolumes())
 			for i, raw := range record.Logs {
-				if err := indexLog(raw, first+uint64(i), transient); err != nil {
+				coords := auditpb.LogCoordinates{Sequence: first + uint64(i), Date: record.Entry.GetTimestamp(), Compact: record.Compact}
+				if err := indexLog(raw, coords, transient); err != nil {
 					_ = batch.Cancel()
 
 					return fmt.Errorf("replaying audit entry %d for %q: %w", auditSequence, task.ledger, err)

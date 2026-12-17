@@ -107,8 +107,10 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 	postMutation, err := query.ReadAuditRecord(ctx, restored, 2)
 	require.NoError(t, err)
 	require.NoError(t, postMutation.VerifyEffects())
-	require.Len(t, postMutation.GetEffects().GetLogs(), 1)
-	log := postMutation.GetEffects().GetLogs()[0]
+	require.Empty(t, postMutation.GetEffects().GetLogs())
+	require.Len(t, postMutation.GetEffects().GetCompactLogs(), 1)
+	require.Zero(t, postMutation.GetEffects().GetCompactLogs()[0].GetSequence())
+	log := postMutation.CommittedLogs()[0]
 	sourceLog, err := query.ReadLogBySequence(ctx, sourceStore, log.GetSequence())
 	require.NoError(t, err)
 	require.True(t, sourceLog.EqualVT(log), "the second backup restores the complete committed log embedded in the audit record")

@@ -601,14 +601,9 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			expectedSeq = nextExpectedSeq
 		}
 
-		value, err := logIter.ValueAndErr()
-		if err != nil {
-			return nil, fmt.Errorf("reading log %d value: %w", seq, err)
-		}
-
 		log := &commonpb.Log{}
-		if err := log.UnmarshalVT(value); err != nil {
-			return nil, fmt.Errorf("unmarshaling log %d: %w", seq, err)
+		if err := logIter.DecodeLog(log); err != nil {
+			return nil, fmt.Errorf("reading log %d value: %w", seq, err)
 		}
 		storedLog := log
 
