@@ -99,7 +99,7 @@ func TestEventSinkNeverMutatesAnExternalName(t *testing.T) {
 	t.Parallel()
 	sink := testEventSink()
 	actual := actualEventSink{kind: "nats", nats: desiredEventSink(sink)}
-	action, err := reconcileSinkRuntime(sink, actual, true, func(...string) (string, error) {
+	action, err := reconcileSinkRuntime(sink, actual, true, func(ledgerctlInvocation) (string, error) {
 		t.Fatal("external sink was mutated")
 
 		return "", nil
@@ -109,7 +109,7 @@ func TestEventSinkNeverMutatesAnExternalName(t *testing.T) {
 
 	now := metav1.Now()
 	sink.DeletionTimestamp = &now
-	action, err = reconcileSinkRuntime(sink, actual, true, func(...string) (string, error) {
+	action, err = reconcileSinkRuntime(sink, actual, true, func(ledgerctlInvocation) (string, error) {
 		t.Fatal("external sink was deleted")
 
 		return "", nil
@@ -122,7 +122,9 @@ func TestEventSinkRecoversAnAmbiguousAddByReadingOwner(t *testing.T) {
 	t.Parallel()
 	sink := testEventSink()
 	var calls [][]string
-	exec := func(args ...string) (string, error) {
+	exec := func(invocation ledgerctlInvocation) (string, error) {
+		require.Equal(t, []string{"ledger:WriteOps"}, invocation.Scopes)
+		args := invocation.Args
 		calls = append(calls, slices.Clone(args))
 
 		return "", errors.New("response lost")
@@ -134,7 +136,7 @@ func TestEventSinkRecoversAnAmbiguousAddByReadingOwner(t *testing.T) {
 	require.Equal(t, "sink-uid", calls[0][len(calls[0])-1])
 
 	actual := actualEventSink{kind: "nats", controllerID: "sink-uid", nats: desiredEventSink(sink)}
-	action, err = reconcileSinkRuntime(sink, actual, true, func(...string) (string, error) {
+	action, err = reconcileSinkRuntime(sink, actual, true, func(ledgerctlInvocation) (string, error) {
 		t.Fatal("confirmed sink was added again")
 
 		return "", nil
@@ -149,7 +151,9 @@ func TestEventSinkUpdateAndDeletionUseGuardedRemove(t *testing.T) {
 	actual := actualEventSink{kind: "nats", controllerID: "sink-uid", nats: desiredEventSink(sink)}
 	actual.nats.topic = "old.topic"
 	var calls [][]string
-	exec := func(args ...string) (string, error) {
+	exec := func(invocation ledgerctlInvocation) (string, error) {
+		require.Equal(t, []string{"ledger:WriteOps"}, invocation.Scopes)
+		args := invocation.Args
 		calls = append(calls, slices.Clone(args))
 
 		return "", nil

@@ -24,6 +24,7 @@ func TestRemoveNodeSkipsRemoveWhenMembershipPostconditionAlreadyHolds(t *testing
 	) (*execResult, error) {
 		calls++
 		require.Contains(t, command[2], "'cluster' 'status' '--json'")
+		require.Equal(t, []string{"ledger:ReadCluster"}, tokenScopes(t, command[2]))
 
 		return &execResult{Stdout: `{"state":"Leader","nodes":[{"id":1}]}`}, nil
 	})
@@ -50,6 +51,7 @@ func TestForceRemoveNodeUsesLeaderLocalMembershipCheck(t *testing.T) {
 	) (*execResult, error) {
 		calls++
 		shellCommand := command[2]
+		requireTokenScopesWithin(t, shellCommand, rc5OperatorCredentialScopes)
 
 		switch calls {
 		case 1:
@@ -92,6 +94,7 @@ func TestRemoveNodeAcceptsAbsentPostconditionAfterOpaqueError(t *testing.T) {
 	) (*execResult, error) {
 		calls++
 		shellCommand := command[2]
+		requireTokenScopesWithin(t, shellCommand, rc5OperatorCredentialScopes)
 
 		switch calls {
 		case 1:

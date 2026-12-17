@@ -52,13 +52,16 @@ type ledgerctlLocalDrainStatus struct {
 	SyncStatus         string          `json:"syncStatus"`
 }
 
-func (c *ledgerctlDrainCluster) run(ctx context.Context, ordinal int, args ...string) (string, error) {
+func (c *ledgerctlDrainCluster) run(ctx context.Context, ordinal int, invocation ledgerctlInvocation) (string, error) {
 	cluster := c.cluster
 	serverAddr := podSelfServerAddr(headlessServiceName(cluster.Name), cluster.Spec.GrpcPort)
-	command := ledgerctlCommand(serverAddr, c.tlsMode, args...)
+	command, err := ledgerctlCommand(serverAddr, c.tlsMode, invocation)
+	if err != nil {
+		return "", err
+	}
 	result, err := c.exec(ctx, c.config, c.clientset, cluster.Namespace, podName(cluster.Name, ordinal), ledgerContainer, command)
 	if err != nil {
-		return "", fmt.Errorf("ledgerctl %s on pod %d: %w", args[0], ordinal, err)
+		return "", fmt.Errorf("ledgerctl %s on pod %d: %w", invocation.Args[0], ordinal, err)
 	}
 	if result == nil {
 		return "", errors.New("ledgerctl returned no result")
@@ -68,7 +71,10 @@ func (c *ledgerctlDrainCluster) run(ctx context.Context, ordinal int, args ...st
 }
 
 func (c *ledgerctlDrainCluster) BeginDrain(ctx context.Context, epoch string) (drainDecision, error) {
-	output, err := c.run(ctx, 0, "cluster", "begin-drain", "--json", "--", epoch)
+	output, err := c.run(ctx, 0, ledgerctlInvocation{
+		Args:   []string{"cluster", "begin-drain", "--json", "--", epoch},
+		Scopes: []string{"ledger:WriteCluster"},
+	})
 	if err != nil {
 		return drainDecision{}, err
 	}
@@ -86,7 +92,10 @@ func (c *ledgerctlDrainCluster) BeginDrain(ctx context.Context, epoch string) (d
 }
 
 func (c *ledgerctlDrainCluster) EndDrain(ctx context.Context, epoch string) (drainReleaseDecision, error) {
-	output, err := c.run(ctx, 0, "cluster", "end-drain", "--json", "--", epoch)
+	output, err := c.run(ctx, 0, ledgerctlInvocation{
+		Args:   []string{"cluster", "end-drain", "--json", "--", epoch},
+		Scopes: []string{"ledger:WriteCluster"},
+	})
 	if err != nil {
 		return drainReleaseDecision{}, err
 	}
@@ -111,7 +120,10 @@ func (c *ledgerctlDrainCluster) CurrentDrain(ctx context.Context) (drainDecision
 	var state ledgerctlDrainState
 	var lastErr error
 	for ordinal := range int(replicas) {
-		output, err := c.run(ctx, ordinal, "cluster", "status", "--json")
+		output, err := c.run(ctx, ordinal, ledgerctlInvocation{
+			Args:   []string{"cluster", "status", "--json"},
+			Scopes: []string{"ledger:ReadCluster"},
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return drainDecision{}, ctx.Err()
@@ -152,7 +164,10 @@ func (c *ledgerctlDrainCluster) NodeStatus(ctx context.Context, id uint64) (drai
 		return drainNodeStatus{}, fmt.Errorf("invalid operator node ID %d", id)
 	}
 	ordinal := int(id - 1)
-	output, err := c.run(ctx, ordinal, "cluster", "drain-status", "--json")
+	output, err := c.run(ctx, ordinal, ledgerctlInvocation{
+		Args:   []string{"cluster", "drain-status", "--json"},
+		Scopes: []string{"ledger:ReadCluster"},
+	})
 	if err != nil {
 		return drainNodeStatus{}, err
 	}
