@@ -12,9 +12,12 @@ data implicitly on startup. Compatibility with revisions before
 `v3.0.0-rc.1` is not required.
 
 [RC.7](docs/ops/upgrades.md#one-time-compatibility-break-in-rc7) carries two
-independent one-time exceptions. Its storage exception may drop RC.1–RC.6
-state only through an explicit, tested fresh-volume cutover, or keep it
-through a tested migration. Its API exception may break gRPC and HTTP; the
+independent one-time exceptions. Its storage exception drops RC.1–RC.6 state
+through an explicit, tested, destructive cutover: RC.7 deploys on fresh WAL
+and data volumes, the operator refuses earlier RC volumes, restore accepts only
+RC.7 version-2 checkpoint manifests, and RC.7 voters never mix with earlier
+ones. The stopped-upgrade flow retains volumes and is not a storage reset. Its
+API exception may break gRPC and HTTP; the
 author decides whether to change the protocol revision, and the RC.7 changelog
 records every API break and any revision change.
 
