@@ -81,7 +81,21 @@ func DiscoverNumscriptDependencies(
 	source ValueSource,
 	force bool,
 ) (*DiscoveryResult, error) {
-	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, nil)
+	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, nil, true)
+}
+
+// DiscoverNumscriptDependenciesWithoutEffects is DiscoverNumscriptDependencies
+// for an order whose effects no later order observes: the script is resolved
+// and compiled but not executed, and the result carries no effects.
+func DiscoverNumscriptDependenciesWithoutEffects(
+	cache *NumscriptCache,
+	script string,
+	vars map[string]string,
+	ledgerName string,
+	source ValueSource,
+	force bool,
+) (*DiscoveryResult, error) {
+	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, nil, false)
 }
 
 // RediscoverNumscriptDependencies repeats a discovery whose inputs admission
@@ -101,7 +115,7 @@ func RediscoverNumscriptDependencies(
 		expected = [][]byte{}
 	}
 
-	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, expected)
+	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, expected, true)
 }
 
 func discoverNumscriptDependencies(
@@ -112,6 +126,7 @@ func discoverNumscriptDependencies(
 	source ValueSource,
 	force bool,
 	expected [][]byte,
+	effects bool,
 ) (*DiscoveryResult, error) {
 	entry := cache.getOrParseEntry(script)
 	if entry.script.err != nil {
@@ -207,6 +222,10 @@ func discoverNumscriptDependencies(
 
 	if scopedWrite {
 		return result, domain.ErrScopedBalanceUnsupported
+	}
+
+	if !effects {
+		return result, nil
 	}
 
 	// Compute this script's effects (net balance deltas + metadata writes) by

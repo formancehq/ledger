@@ -639,3 +639,26 @@ func TestDiscover_FailureBeforeAnyReadObservesNothing(t *testing.T) {
 		})
 	}
 }
+
+// TestDiscoverWithoutEffects_KeepsDependencies pins that leaving out the
+// execution changes nothing admission declares: same keys, same checkpoints.
+func TestDiscoverWithoutEffects_KeepsDependencies(t *testing.T) {
+	t.Parallel()
+
+	script := `send [USD/2 10] (
+	source = @wallet
+	destination = @dest
+)`
+	source := newFakeSource().withBalance("wallet", "USD/2", 100)
+	full, err := DiscoverNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", source.build(t), false)
+	require.NoError(t, err)
+	require.NotEmpty(t, full.NetBalanceDeltas)
+
+	bare, err := DiscoverNumscriptDependenciesWithoutEffects(NewNumscriptCache(16), script, nil, "ledger", source.build(t), false)
+	require.NoError(t, err)
+	require.Nil(t, bare.NetBalanceDeltas)
+	require.Nil(t, bare.MetadataWrites)
+
+	full.NetBalanceDeltas, full.MetadataWrites = nil, nil
+	require.Equal(t, full, bare)
+}

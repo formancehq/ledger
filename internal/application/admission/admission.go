@@ -2049,7 +2049,12 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		valueSource := &admissionValueSource{admission: a, ledgerName: ledgerName, effects: effects}
 
-		discovered, err := numscript.DiscoverNumscriptDependencies(
+		discover := numscript.DiscoverNumscriptDependencies
+		if skip {
+			discover = numscript.DiscoverNumscriptDependenciesWithoutEffects
+		}
+
+		discovered, err := discover(
 			a.numscriptCache,
 			scriptText,
 			scriptVars,
