@@ -14,6 +14,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 )
 
 func TestOversizedPreparedBatchPreservesIdempotency(t *testing.T) {
@@ -143,6 +144,68 @@ func TestPreparationReadLimitPreservesTransactionPrologue(t *testing.T) {
 	applyCreate()
 	var deleted *domain.ErrLedgerDeleted
 	require.ErrorAs(t, <-createDone, &deleted)
+}
+
+func TestPreparationReadLimitIsBoundToAdmissionAttempt(t *testing.T) {
+	t.Parallel()
+	for _, initiallyPresent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("metadata initially present=%t", initiallyPresent), func(t *testing.T) {
+			t.Parallel()
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			mutation := stateReadSetDestination()
+			if initiallyPresent {
+				_, err := h.admission.Admit(ctx, stateReadSetDestination())
+				require.NoError(t, err)
+				mutation = numscriptReplayBatch("", actions.DeleteAccountMetadataAction(numscriptReplayLedger, "cfg", "dest"))
+			}
+
+			h.pendingApplies = make(chan func(), 2)
+			submit := func(request *servicepb.ApplyRequest) <-chan error {
+				done := make(chan error, 1)
+				go func() {
+					_, err := h.admission.Admit(ctx, request)
+					done <- err
+				}()
+
+				return done
+			}
+			mutationDone := submit(mutation)
+			applyMutation := nextPendingApply(t, h, mutationDone)
+			request := numscriptReplayBatch("metadata-drift", skipReplayCreate("", false, preparationReadLimitScript()))
+			orderDone := submit(request)
+			applyOrder := nextPendingApply(t, h, orderDone)
+			outcome := lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome()
+
+			applyMutation()
+			require.NoError(t, <-mutationDone)
+			audit := h.machine.State.NextAuditSequenceID
+			applyOrder()
+			err := <-orderDone
+			h.pendingApplies = nil
+
+			var limit *domain.ErrExecutionPlanTooLarge
+			if !initiallyPresent {
+				require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, outcome)
+				require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
+				require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+				_, err = h.admission.Admit(ctx, request)
+				require.ErrorAs(t, err, &limit)
+				require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+
+				return
+			}
+
+			require.Equal(t, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, outcome)
+			require.ErrorAs(t, err, &limit)
+			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+			_, err = h.admission.Admit(ctx, request)
+			var failure domain.SerializableError
+			require.ErrorAs(t, err, &failure)
+			require.Equal(t, "NUMSCRIPT_METADATA_NOT_FOUND", domain.FailureFactsOf(failure).Code)
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+		})
+	}
 }
 
 func preparationReadLimitScript() *servicepb.CreateTransactionPayload {

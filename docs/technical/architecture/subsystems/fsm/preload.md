@@ -130,21 +130,26 @@ in `internal/infra/plan/submit_technical.go`. It never inspects the command body
 
 ### Ordered preparation reads
 
-From the RC.7 fresh-storage cutover, inline and library Numscript orders that
-reach live preparation in the FSM must carry
-`OrderTechnical.preparation_read_journal`. The FSM rejects a missing journal as
-`INVALID_EXECUTION_PLAN` after retained idempotency outcomes and eligible
-transaction-reference skips. Audit replay derives preparation from business
-intent and does not require the Raft journal.
+From the RC.7 fresh-storage cutover, live scripted orders and reverts carry
+`OrderTechnical.preparation_read_journal` for their preparation observations.
+Direct orders can omit the journal or carry an empty `READY`. The FSM rejects missing evidence when
+the handler reaches preparation, after retained idempotency outcomes and
+applicable order checks. An intent-only proposal that reports a
+serialized-size limit can reach idempotency lookup without executable orders.
+Audit replay derives preparation from business intent.
+
 Admission compiles the script and runs a single VM simulation against the
 state predicted at this order's position in the batch. The preloads cover
 the VM's reads and the existing volumes needed to apply postings.
 `EXECUTION_READY` journals the library selector reads and the VM's balance
 and metadata reads. Admission also declares predicted account-metadata
 destinations. Coverage declarations use one entry per distinct key.
-A simulated business failure can leave only the completed VM reads in the
-journal. For storage read failures, admission treats the incomplete simulation
-as a preparation gap. An empty trace is valid for a static inline script.
+The journal preserves the completed reads leading to a simulated business
+failure. A completed `meta()` lookup with an absent or invalid value is
+evaluated on the current state at apply. Numscript validates an `account` or
+`asset` origin at the read, even when the script leaves that variable unused. A definitive VM failure is audited and
+retained under the idempotency key when present. An I/O error during the lookup
+leaves preparation incomplete. An empty trace is valid for a static inline script.
 Each entry contains separate 16-byte BLAKE3 fingerprints of the typed key and
 its observed value. The journal and coverage use the same attribute code and
 canonical key. One-byte domain tags separate read keys (`0x01`), read values
@@ -225,7 +230,10 @@ When the next call would exceed a limit, admission records
 idempotency, processes earlier orders, and evaluates the scripted order's
 ledger and transaction-reference prologue. If it reaches preparation, it
 returns `EXECUTION_PLAN_TOO_LARGE` for the batch, discards staged writes,
-and leaves the audit chain and the key untouched.
+and leaves the audit chain and the key untouched. The limit applies to the
+work done in that admission attempt. Apply does not recheck the inputs of the
+interrupted preparation when it reaches the limit marker. A new submission
+can prepare against newer state.
 
 The proposal producer limits the serialized payload to 64 MiB minus 4 KiB
 to leave room for the predicted index and transport envelopes. If a keyed

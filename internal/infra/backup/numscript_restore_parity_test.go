@@ -57,12 +57,11 @@ func (p *applyingProposer) Propose(ctx context.Context, proposal *node.Proposal)
 	})
 	require.NoError(p.t, err)
 	require.Len(p.t, result.Results, 1)
-	require.NoError(p.t, result.Results[0].Error)
 	p.tracker.Increment(1)
 	proposal.Resolve(nil, nil)
 
 	future := futures.New[state.ApplyResult]()
-	future.Resolve(result.Results[0], nil)
+	future.Resolve(result.Results[0], result.Results[0].Error)
 
 	return future, nil
 }
@@ -132,6 +131,22 @@ func (n *scriptedNode) applyClusterPolicy(policy *commonpb.ClusterPolicy) {
 	ctx := internalauth.WithSystemActor(logging.TestingContext(), commands.ComponentClusterPolicy)
 	_, err := n.admission.AdmitClusterPolicy(ctx, policy)
 	require.NoError(n.t, err)
+}
+
+func (n *scriptedNode) applyInitialPolicy() {
+	n.t.Helper()
+
+	// The policy goes through an audited order, as on a real cluster, so the
+	// checker can account for the stored row.
+	n.applyClusterPolicy(&commonpb.ClusterPolicy{
+		Revision:                    1,
+		QueryCheckpointLimit:        10,
+		MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
+		MetadataMaxKeyBytes:         domain.DefaultMetadataMaxKeyBytes,
+		MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
+		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
+		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
+	})
 }
 
 const (
@@ -300,17 +315,7 @@ func TestBackup_NumscriptRestoreParity(t *testing.T) {
 
 	src := newScriptedNode(t, srcStore)
 
-	// The policy goes through an audited order, as on a real cluster, so the
-	// checker can account for the stored row.
-	src.applyClusterPolicy(&commonpb.ClusterPolicy{
-		Revision:                    1,
-		QueryCheckpointLimit:        10,
-		MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
-		MetadataMaxKeyBytes:         domain.DefaultMetadataMaxKeyBytes,
-		MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
-		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
-		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
-	})
+	src.applyInitialPolicy()
 
 	// Before the checkpoint: the ledger, the library's first version, and one
 	// inline and one library scripted transaction, so the checkpoint seeds
@@ -407,4 +412,57 @@ set_tx_meta("route", "inline")`, map[string]string{"amt": "USD/2 300"}, nil))
 	require.Equal(t, live.balanceOf(t, "alice")-500, after.balanceOf(t, "alice"))
 	require.Equal(t, live.balanceOf(t, "carol")+500, after.balanceOf(t, "carol"))
 	auditKeyCheckerClean(t, restored)
+}
+
+func TestBackup_NumscriptPreparationReadFailureDoesNotFreezeKey(t *testing.T) {
+	t.Parallel()
+
+	const bucket = "script-read-gap"
+	ctx := internalauth.WithSystemActor(t.Context(), commands.ComponentClusterPolicy)
+	storage := newInMemoryBackupStorage()
+	srcStore := newBackupTestStore(t)
+	seedBackupTestAuditKey(t, srcStore)
+	src := newScriptedNode(t, srcStore)
+	src.applyInitialPolicy()
+	src.apply(actions.CreateLedgerAction(numscriptRestoreLedger, nil))
+	require.NoError(t, srcStore.Flush())
+	_, err := RunBackup(ctx, logging.Testing(), srcStore, storage, bucket, "first")
+	require.NoError(t, err)
+
+	src.apply(actions.SaveAccountMetadataAction(numscriptRestoreLedger, "cfg", map[string]string{"dest": "alice"}))
+	canonical := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: numscriptRestoreLedger, Account: "cfg"}, Key: "dest"}
+	value, err := attributes.New().Metadata.Get(srcStore, canonical.Bytes())
+	require.NoError(t, err)
+	original, err := value.MarshalVT()
+	require.NoError(t, err)
+	key := canonical.AppendBytes([]byte{dal.ZoneAttributes, dal.SubAttrMetadata})
+	writeMetadataBytes := func(bytes []byte) {
+		t.Helper()
+		session := srcStore.OpenWriteSession()
+		require.NoError(t, session.SetBytes(key, bytes))
+		require.NoError(t, session.Commit())
+	}
+
+	// Make the real preparation read fail to decode. Repair the underlying
+	// bytes before taking the second checkpoint to model storage recovery.
+	writeMetadataBytes([]byte{0xff})
+	request := actions.WithIdempotencyKey("metadata-read-gap", actions.CreateScriptTransactionAction(
+		numscriptRestoreLedger, `vars { account $dest = meta(@cfg, "dest") }
+send [USD/2 1] (source = @world destination = $dest)`, nil, nil))
+	_, err = src.admission.Admit(ctx, request)
+	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
+	writeMetadataBytes(original)
+
+	require.NoError(t, srcStore.Flush())
+	_, err = RunBackup(ctx, logging.Testing(), srcStore, storage, bucket, "second")
+	require.NoError(t, err)
+	manifest, err := ReadManifest(ctx, storage, ManifestKey(bucket))
+	require.NoError(t, err)
+	restoredStore := restoreAuditKeyCheckpoint(t, storage, manifest)
+	restored := newScriptedNode(t, restoredStore)
+	result, err := restored.admission.Admit(ctx, request)
+	require.NoError(t, err)
+	require.False(t, result.Replayed)
+	require.Len(t, result.Logs, 1)
+	require.Equal(t, int64(1), readNumscriptRestoreView(t, restoredStore).balanceOf(t, "alice"))
 }

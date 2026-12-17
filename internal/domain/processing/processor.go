@@ -578,10 +578,11 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		}
 		switch ctx.PreparationOutcome {
 		case raftcmdpb.PreparationReadJournal_READY:
-			if !scripted && apply.GetRevertTransaction() == nil {
-				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible order"}
+			if scripted || apply.GetRevertTransaction() != nil {
+				ctx.PreparationReads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
+			} else if len(journal.GetReads()) != 0 {
+				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "direct order carries unexpected preparation reads"}
 			}
-			ctx.PreparationReads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
 		case raftcmdpb.PreparationReadJournal_EXECUTION_READY:
 			if !scripted {
 				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can carry a VM execution journal"}

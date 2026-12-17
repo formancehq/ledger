@@ -178,11 +178,10 @@ no balance or metadata read caused the failure, admission forwards the order
 with a `REPLAN` preparation journal, for an exact selector and
 for `latest`. The FSM replays a frozen key. Otherwise it
 [re-plans the script](#replay-after-a-skipped-scripted-transaction) and returns
-the failure admission observed, audited and frozen when it is definitive. A
-failure a state read caused keeps the
+the failure admission observed, audited and frozen when it is definitive. An
+incomplete storage read can use the
 [`PRELOAD_UNAVAILABLE` path](#numscript-dependency-resolution-failures). An
-inline script is refused at admission: its content is in the request, so every
-attempt fails the same way. An unkeyed request keeps the fail-fast refusal.
+unkeyed request keeps the fail-fast refusal for compile and argument errors.
 
 The placement follows the [replicated-state rule](validation.md#replicated-policy-refusals)
 and the [terminal-verdict criterion](admission-terminal-verdicts.md).
@@ -211,7 +210,7 @@ When planning fails, admission forwards the order instead of refusing it:
 
 - for a predicted skip, except an unkeyed inline parse, compile, or argument-binding failure;
 - for a keyed order it does not predict to skip, on a failure it would
-  otherwise refuse. A state-dependent failure keeps the
+  otherwise refuse. An incomplete storage read can use the
   [`PRELOAD_UNAVAILABLE` path](#numscript-dependency-resolution-failures).
   The FSM still checks that order's reference before it fails it: a reference
   committed since admission skips the order, and only a free one returns
@@ -262,16 +261,13 @@ Admission compiles the script and simulates its VM execution to prepare
 coverage for the FSM. It uses the script origin and the cause of a planning
 failure to choose whether to forward the order.
 
-- A missing or invalid `meta()` value after a mutable read is a preparation
-  failure. A storage read error can also leave preparation incomplete. Under
-  a key, admission can forward a retryable `PRELOAD_UNAVAILABLE` so the FSM
-  can first replay a retained outcome or apply an eligible reference skip.
-  A predicted skip can also take a preparation failure to the FSM without a
-  key.
-- Ordinary VM business failures during simulation can change before apply.
-  Admission proposes the covered order. The FSM uses current inputs and can
-  audit and retain the resulting business refusal. A read of a negative
-  balance as a `monetary` value follows this path.
+- A storage read error can leave preparation incomplete. Admission can forward
+  a retryable `PRELOAD_UNAVAILABLE` under a key or when it predicts a reference
+  skip. The FSM can first replay a retained outcome or apply the skip.
+- Completed reads can lead to VM business failures such as a missing or invalid
+  `meta()` value or a negative balance read as a `monetary` value. Admission
+  proposes the covered order. The FSM uses current inputs and audits a
+  definitive business refusal, retaining it under the key when present.
 - An unkeyed inline parse, compile, or argument-binding failure is returned
   before proposal, including when admission predicts a reference skip.
   Under a key, deferred planning preserves the retained outcome and eligible

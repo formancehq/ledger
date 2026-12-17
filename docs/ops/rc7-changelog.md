@@ -115,7 +115,10 @@
 
 - An unkeyed inline script that fails to parse, compile, or bind its
   arguments is rejected even when admission predicts a reference skip.
-- Missing or invalid `meta()` values still return `NUMSCRIPT_EXECUTION_ERROR`.
+- Missing or invalid `meta()` values return `NUMSCRIPT_EXECUTION_ERROR`
+  when apply observes the same failure. The FSM audits that refusal and retains
+  it under the idempotency key when present. Previously a keyed request could
+  repeatedly receive retryable `PRELOAD_UNAVAILABLE`.
   Clients now receive `NUMSCRIPT_METADATA_NOT_FOUND` or
   `NUMSCRIPT_BAD_META_VALUE` with `account` and `key`. The former `scope`
   or `source` fact is absent.

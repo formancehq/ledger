@@ -347,6 +347,9 @@ prove that its branch is contractually impossible or that it leaves a divergent
 or falsely successful result. Assertions must uniquely identify the intended
 failure branch.
 
+A completed `meta()` lookup can produce an audited VM refusal when the
+value is absent or invalid for the declared type.
+
 A forwarded order carries `PRELOAD_UNAVAILABLE` in its journal. The FSM first
 checks for a retained idempotency outcome. If order processing reaches the
 forwarded order and it is eligible for a transaction-reference skip, the

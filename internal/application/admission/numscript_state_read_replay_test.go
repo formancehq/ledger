@@ -52,9 +52,13 @@ func stateReadInline(script string) *servicepb.Request {
 }
 
 func stateReadSetDestination() *servicepb.ApplyRequest {
+	return stateReadSetMetadata("alice")
+}
+
+func stateReadSetMetadata(value string) *servicepb.ApplyRequest {
 	transaction := skipReplayPosting("world", "alice")
 	transaction.AccountMetadata = map[string]*commonpb.MetadataMap{
-		"cfg": {Values: map[string]*commonpb.MetadataValue{"dest": metadataStringValue("alice")}},
+		"cfg": {Values: map[string]*commonpb.MetadataValue{"dest": metadataStringValue(value)}},
 	}
 
 	return numscriptReplayBatch("", skipReplayCreate("", false, transaction))
@@ -97,35 +101,66 @@ func TestAdmitInlineTypeErrorRejectedBeforeStateRead(t *testing.T) {
 func TestAdmitNumscriptMetadataFailureFacts(t *testing.T) {
 	t.Parallel()
 
-	const script = `vars { monetary $amount = meta(@cfg, "dest") }
+	const monetary = `vars { monetary $amount = meta(@cfg, "dest") }
 send $amount (source = @world destination = @merchant)`
+	const unused = `send [USD/2 1] (source = @world destination = @merchant)`
 	for _, tc := range []struct {
-		name string
-		bad  bool
-		code string
+		name      string
+		script    string
+		invalid   string
+		corrected string
+		code      string
 	}{
-		{name: "missing", code: "NUMSCRIPT_METADATA_NOT_FOUND"},
-		{name: "invalid monetary value", bad: true, code: "NUMSCRIPT_BAD_META_VALUE"},
+		{name: "missing", script: monetary, corrected: "USD/2 1", code: "NUMSCRIPT_METADATA_NOT_FOUND"},
+		{name: "invalid monetary value", script: monetary, invalid: "alice", corrected: "USD/2 1", code: "NUMSCRIPT_BAD_META_VALUE"},
+		{name: "invalid destination", script: stateReadDestination + "send [USD/2 1] (source = @world destination = $dest)", invalid: "bad account", corrected: "alice", code: "NUMSCRIPT_BAD_META_VALUE"},
+		{name: "invalid unused account", script: stateReadDestination + unused, invalid: "bad account", corrected: "alice", code: "NUMSCRIPT_BAD_META_VALUE"},
+		{name: "invalid unused asset", script: "vars { asset $asset = meta(@cfg, \"dest\") }\n" + unused, invalid: "bad asset", corrected: "USD/2", code: "NUMSCRIPT_BAD_META_VALUE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := newMetadataReplayHarness(t)
 			ctx := attributedTestContext(t.Context())
-			if tc.bad {
-				// The fixture writes "alice" as the metadata value.
-				_, err := h.admission.Admit(ctx, stateReadSetDestination())
+			if tc.invalid != "" {
+				_, err := h.admission.Admit(ctx, stateReadSetMetadata(tc.invalid))
 				require.NoError(t, err)
 			}
 
 			proposals, audit := len(h.proposals), h.machine.State.NextAuditSequenceID
-			_, err := h.admission.Admit(ctx, numscriptReplayBatch("", stateReadInline(script)))
+			request := numscriptReplayBatch("metadata-failure", stateReadInline(tc.script))
+			_, err := h.admission.Admit(ctx, request)
 			var failure domain.SerializableError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, domain.NewFailureFacts(domain.ErrReasonNumscriptExecutionError, tc.code, map[string]string{
 				"account": "cfg", "key": "dest",
 			}), domain.FailureFactsOf(failure))
-			require.Len(t, h.proposals, proposals)
+			require.Len(t, h.proposals, proposals+1)
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+
+			_, err = h.admission.Admit(ctx, request)
+			var replay *domain.ReplayedFailure
+			require.ErrorAs(t, err, &replay)
+			require.Equal(t, domain.FailureFactsOf(failure), domain.FailureFactsOf(replay))
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+
+			_, err = h.admission.Admit(ctx, numscriptReplayBatch("", stateReadInline(tc.script)))
+			var unkeyed domain.SerializableError
+			require.ErrorAs(t, err, &unkeyed)
+			require.Equal(t, domain.FailureFactsOf(failure), domain.FailureFactsOf(unkeyed))
+			require.Equal(t, audit+2, h.machine.State.NextAuditSequenceID)
+
+			_, err = h.admission.Admit(ctx, stateReadSetMetadata(tc.corrected))
+			require.NoError(t, err)
+			audit = h.machine.State.NextAuditSequenceID
+
+			_, err = h.admission.Admit(ctx, request)
+			require.ErrorAs(t, err, &replay)
 			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+
+			result, err := h.admission.Admit(ctx, numscriptReplayBatch("metadata-corrected", stateReadInline(tc.script)))
+			require.NoError(t, err)
+			require.Len(t, result.Logs, 1)
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 		})
 	}
 }

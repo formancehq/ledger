@@ -225,11 +225,11 @@ send $amt (
 		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
 
 		require.NoError(t, err, "a state-dependent (read-attempted) failure with a key must be forwarded")
-		require.Equal(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
-			"resolution attempted a mutable metadata read, so with a key it forwards as PRELOAD_UNAVAILABLE")
+		require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	})
 
-	t.Run("read-then-fail without key fails fast", func(t *testing.T) {
+	t.Run("read-then-fail without key forwards", func(t *testing.T) {
 		t.Parallel()
 
 		admission, _ := createTestAdmission(t, createTestStore(t))
@@ -237,9 +237,9 @@ send $amt (
 
 		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, false)
 
-		var execErr *domain.ErrNumscriptExecution
-		require.ErrorAs(t, err, &execErr, "without a key the metadata miss surfaces as the client error it is")
-		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.NoError(t, err)
+		require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	})
 }
 

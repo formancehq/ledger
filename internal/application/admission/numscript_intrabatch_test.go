@@ -404,7 +404,7 @@ send [USD/2 1] (source = @world destination = $dst)
 	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), okBatch, okOverlay, needs, perOrder, false))
 
 	// A preceding DeleteMetadata tombstones the key: the dependent meta() now
-	// resolves absent and discovery fails.
+	// resolves absent and the FSM owns the failure.
 	delBatch := []*raftcmdpb.Order{
 		deleteAccountMetaOrder(testLedgerName, "dm:cfg", "dest"),
 		scriptOrder(testLedgerName, `
@@ -419,10 +419,17 @@ send [USD/2 1] (source = @world destination = $dst)
 	require.NoError(t, err)
 
 	err = admission.resolveScriptsAndEnrichNeeds(context.Background(), delBatch, delOverlay, needs, perOrder, false)
-	require.Error(t, err, "a preceding same-batch delete must make the dependent meta() resolve absent and fail discovery")
-
-	var businessErr *domain.BusinessError
-	require.ErrorAs(t, err, &businessErr)
+	require.NoError(t, err)
+	wire := delBatch[1].GetTechnical().GetPreparationReadJournal()
+	require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, wire.GetOutcome())
+	journal := domain.VerifyPreparationReadsStrictly(wire.GetReads())
+	read, err := journal.Begin(dal.SubAttrMetadata, domain.MetadataKey{
+		AccountKey: domain.AccountKey{LedgerName: testLedgerName, Account: "dm:cfg"},
+		Key:        "dest",
+	})
+	require.NoError(t, err)
+	require.NoError(t, read.Observe("", false))
+	require.NoError(t, journal.Complete())
 }
 
 // TestResolveScripts_IntraBatchNumscriptExactReference pins that an exact-semver

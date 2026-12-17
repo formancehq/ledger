@@ -347,8 +347,8 @@ key's `rc.5` scope list at startup. See
 [recovering a blocked RC.5 to RC.6 upgrade](#recovering-a-blocked-rc5-to-rc6-upgrade).
 
 The `rc.6` to `rc.7` transition also requires
-that no RC.6 voter coexist with an RC.7 voter. RC.7 Numscript orders use an
-ordered preparation journal. The FSM verifies library selectors and deferred
+that no RC.6 voter coexist with an RC.7 voter. RC.7 journals preparation observations
+for scripted orders and reverts. The FSM verifies library selectors and deferred
 planning reads strictly. For live script execution, it uses current covered
 values. A changed input that redirects execution to an uncovered key returns
 retryable `STALE_INPUTS_RESOLUTION`.
@@ -1008,7 +1008,7 @@ reference: a create or Numscript execution that carries a `reference` and lists
 `TRANSACTION_REFERENCE_CONFLICT` in `skippableReasons`. They plan the script
 even when they predict the skip. A planning failure goes to the FSM when the
 skip is predicted or the request carries an idempotency key (a keyed
-state-dependent failure can use `PRELOAD_UNAVAILABLE`). Admission refuses
+incomplete preparation due to a failed read can use `PRELOAD_UNAVAILABLE`). Admission refuses
 an unkeyed inline parse, compile, or argument-binding failure regardless of
 skip prediction. It also refuses unkeyed failures when no skip is predicted,
 as well as host-context failures and recovered Numscript panics. A keyed retry of
@@ -1018,9 +1018,9 @@ reference is absent, the script's failure keeps its reason and details and is
 decided at apply. A definitive failure is audited and frozen under the key. A
 failure the FSM cannot commit, such as an unclassified compile error, rejects
 the batch without an audit entry and leaves the key free, as admission's
-refusal did on RC.6. A keyed state-dependent failure (after a balance or
-metadata read), when the skip is not predicted, is forwarded with a
-`PRELOAD_UNAVAILABLE` journal. RC.7 voters check the order's transaction reference
+refusal did on RC.6. A failed storage read during preparation can be forwarded with a
+`PRELOAD_UNAVAILABLE` journal. An absent or invalid `meta()` value from a
+completed read reaches live VM execution. RC.7 voters check the order's transaction reference
 before they fail it: a reference committed since admission skips the order,
 and only a free one rejects the batch with the retryable
 `PRELOAD_UNAVAILABLE`. The ledger checks run first, so a deleted or missing

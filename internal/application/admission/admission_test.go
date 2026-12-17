@@ -1254,18 +1254,12 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		require.Zero(t, needs.Count(dal.SubAttrVolume))
 	})
 
-	t.Run("forwards discovery failure (marks preload_unavailable) when an idempotency key is present", func(t *testing.T) {
+	t.Run("covers a completed missing metadata read with an idempotency key", func(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
 		admission, _ := createTestAdmission(t, store)
 
-		// A STATE-DEPENDENT failure: meta(@cfg,"dest") attempts a metadata read and
-		// then fails because the key is absent against current state. That is
-		// exactly the class an idempotency key must still forward (EN-1557): the
-		// batch may be a replay of a frozen outcome, so admission marks the order
-		// preload_unavailable and forwards it for the FSM to decide. (A deterministic
-		// no-read failure — e.g. undeclared $amount — now terminates instead; see
-		// TestForwardOrFail_ProvenanceClassification.)
+		// The completed metadata read is covered even though the VM fails.
 		orders := []*raftcmdpb.Order{
 			{
 				Type: &raftcmdpb.Order_LedgerScoped{
@@ -1301,8 +1295,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		// hasIdempotencyKey = true → forward instead of fail-fast.
 		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true)
 		require.NoError(t, err)
-		require.Equal(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome(),
-			"a forwarded order must be marked preload_unavailable for the FSM guard")
+		require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Len(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	})
 
 	t.Run("does NOT forward a definitive parse error even when an idempotency key is present", func(t *testing.T) {

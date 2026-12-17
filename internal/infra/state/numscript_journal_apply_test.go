@@ -51,3 +51,22 @@ send $amount (source = @world destination = @bank:journal-proof)`
 	require.Equal(t, uint64(1000), postings[0].GetAmount().ToBigInt().Uint64())
 	require.Equal(t, "bank:journal-proof", postings[0].GetDestination())
 }
+
+func TestFSMApplyAllowsDirectOrdersWithOrWithoutEmptyJournal(t *testing.T) {
+	t.Parallel()
+	machine, store, _ := newTestMachine(t)
+	const ledger = "optional-journal"
+
+	direct := createLedgerOrder(ledger)
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, direct)))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.Nil(t, direct.GetTechnical().GetPreparationReadJournal())
+
+	order := createTransactionOrder(ledger, false, newPosting("world", "alice", "USD/2", 1))
+	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{}}
+	result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, makeProposal(2, order)))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.True(t, result.Results[0].AuditEntryWritten)
+}

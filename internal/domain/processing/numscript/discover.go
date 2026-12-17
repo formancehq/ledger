@@ -41,6 +41,7 @@ type DiscoveryResult struct {
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
 	MetadataWrites   map[domain.MetadataKey]string
+	ExecutionFailed  bool
 }
 
 // PrepareNumscriptDependencies discovers what the VM reads and the keys
@@ -88,13 +89,9 @@ func (compiled *CompiledScript) PrepareDependencies(
 		return result, &SimulationReadError{Cause: reads.readError}
 	}
 	if execErr != nil {
-		var failure *domain.ErrNumscriptExecution
-		if errors.As(execErr, &failure) &&
-			(failure.Details.GetNumscriptMetadataNotFound() != nil || failure.Details.GetNumscriptBadMetaValue() != nil) {
-			return result, &DependencyResolutionError{Cause: execErr, MutableReadAttempted: reads.mutableReadAttempted}
-		}
-
 		// Business failures are decided by the FSM using its current inputs.
+		result.ExecutionFailed = true
+
 		return result, nil
 	}
 

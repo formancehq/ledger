@@ -36,20 +36,15 @@ import (
 // committed after the first checkpoint must survive in the later checkpoint
 // with its frozen outcome and audit reason. If that state were lost, a retry
 // on the restored node would re-execute against
-// the new state and commit — a different outcome for the same key. If it
-// over-froze, a retryable failure would be pinned forever.
+// the new state and commit, changing the result for the same key.
 //
-// Two frozen keyed failures precede the later checkpoint; a third, retryable interruption
-// has no audited outcome:
-//   - frozenKey fails INSUFFICIENT_FUNDS (KindPrecondition, freezable). Its
-//     source is funded afterwards, so only the frozen outcome keeps the retry
-//     failing.
-//   - execKey fails NUMSCRIPT_EXECUTION_ERROR (KindPrecondition, freezable):
-//     it sends balance(@execSource) - 20, a negative amount until execSource is
-//     funded afterwards.
-//   - retryableKey fails PRELOAD_UNAVAILABLE (KindUnavailable, not freezable):
-//     a meta() read of a missing key, which admission forwards to the FSM under
-//     an idempotency key. Once the metadata exists, a retry must execute.
+// Three frozen keyed failures precede the later checkpoint:
+//   - frozenKey fails INSUFFICIENT_FUNDS. Its source is funded afterwards.
+//   - execKey fails NUMSCRIPT_EXECUTION_ERROR because the amount is negative
+//     until execSource is funded.
+//   - metaKey fails NUMSCRIPT_EXECUTION_ERROR because the routing metadata is
+//     missing. The same key still replays that refusal after the metadata is
+//     set. A fresh key can execute with the new route.
 var _ = Describe("Restore frozen idempotency failures", Ordered, func() {
 	const (
 		ledgerName = "idem-failure-restore-ledger"
@@ -62,7 +57,7 @@ var _ = Describe("Restore frozen idempotency failures", Ordered, func() {
 		execKey       = "idem-frozen-execution-key"
 		execSource    = "acc:exec-source"
 		execSink      = "acc:exec-sink"
-		retryableKey  = "idem-retryable-failure-key"
+		metaKey       = "idem-missing-metadata-key"
 		configAccount = "routing:cfg"
 		routedAccount = "acc:routed"
 	)
@@ -79,8 +74,10 @@ var _ = Describe("Restore frozen idempotency failures", Ordered, func() {
 		// The live structured rejections, which every replay must reproduce.
 		frozenMetadata map[string]string
 		execMetadata   map[string]string
+		metaMetadata   map[string]string
 		frozenMessage  string
 		execMessage    string
+		metaMessage    string
 	)
 
 	frozenTx := func() *servicepb.ApplyRequest {
@@ -106,8 +103,8 @@ send $m - [USD 20] (
 		)
 	}
 
-	retryableTx := func() *servicepb.ApplyRequest {
-		return actions.WithIdempotencyKey(retryableKey,
+	metaTx := func(key string) *servicepb.ApplyRequest {
+		return actions.WithIdempotencyKey(key,
 			actions.CreateScriptTransactionAction(ledgerName, `
 vars {
   account $dest = meta(@`+configAccount+`, "dest")
@@ -278,20 +275,19 @@ send [USD 10] (
 			execMessage = status.Convert(err).Message()
 		})
 
-		It("rejects retryableKey with PRELOAD_UNAVAILABLE", func() {
-			_, err := client.Apply(ctx, retryableTx())
+		It("freezes the missing metadata failure", func() {
+			_, err := client.Apply(ctx, metaTx(metaKey))
 			Expect(err).To(HaveOccurred())
-			Expect(status.Code(err)).To(Equal(codes.Unavailable))
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
 
 			info := actions.ExtractGRPCErrorInfo(err)
 			Expect(info).NotTo(BeNil())
-			Expect(info.Reason).To(Equal(domain.ErrReasonPreloadUnavailable))
+			Expect(info.Reason).To(Equal(domain.ErrReasonNumscriptExecutionError))
+			metaMetadata = info.Metadata
+			metaMessage = status.Convert(err).Message()
 		})
 
-		It("audits frozen failures but not the retryable preload interruption", func() {
-			// The two definitive failures are restored from audit entries.
-			// PRELOAD_UNAVAILABLE returns before the audit path and must remain
-			// retryable under the same idempotency key.
+		It("audits all three frozen failures", func() {
 			entries, err := actions.ListAuditEntries(ctx, client, true)
 			Expect(err).To(Succeed())
 
@@ -301,7 +297,7 @@ send [USD 10] (
 			}
 			Expect(reasons).To(HaveKeyWithValue(frozenKey, commonpb.ErrorReason_ERROR_REASON_INSUFFICIENT_FUNDS))
 			Expect(reasons).To(HaveKeyWithValue(execKey, commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR))
-			Expect(reasons).NotTo(HaveKey(retryableKey))
+			Expect(reasons).To(HaveKeyWithValue(metaKey, commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR))
 		})
 
 		It("replays the frozen keys on the live node after funding their sources", func() {
@@ -439,15 +435,17 @@ send [USD 10] (
 			expectExecReplay(client, "restored")
 		})
 
-		It("re-executes the non-freezable PRELOAD_UNAVAILABLE key", func() {
+		It("replays the missing metadata refusal and executes under a fresh key", func() {
 			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 				actions.SaveAccountMetadataAction(ledgerName, configAccount, map[string]string{
 					"dest": routedAccount,
 				})))
 			Expect(err).To(Succeed())
 
-			_, err = client.Apply(ctx, retryableTx())
-			Expect(err).To(Succeed(), "a non-freezable failure must not be re-frozen by the restore")
+			expectReplay(client, "restored", metaTx(metaKey), domain.ErrReasonNumscriptExecutionError, metaMetadata, metaMessage, routedAccount)
+
+			_, err = client.Apply(ctx, metaTx("idem-metadata-corrected"))
+			Expect(err).To(Succeed())
 
 			acct, err := actions.GetAccount(ctx, client, ledgerName, routedAccount)
 			Expect(err).To(Succeed())

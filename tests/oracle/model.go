@@ -1022,6 +1022,10 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			stale := domain.ErrStaleInputsResolution.Reason()
 
 			return ApplyResult{Reason: stale, State: g, Orders: append(orders, OrderResult{Reason: stale})}
+		} else if version := admission.latestVersions[i]; version != "" && referenceFree && ls.NumscriptLatest(ct.GetScriptReference().GetName()) != version {
+			stale := domain.ErrStaleInputsResolution.Reason()
+
+			return ApplyResult{Reason: stale, State: g, Orders: append(orders, OrderResult{Reason: stale})}
 		} else {
 			// A forwarded create whose reference is taken fails on it here,
 			// before its script, and is skipped below.
