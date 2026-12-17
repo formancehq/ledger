@@ -62,7 +62,7 @@ func TestOrderLifecycleCostDoesNotGrowWithRetainedCells(t *testing.T) {
 			log.Sequence = 2
 			require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
 			require.Len(t, ws.closedAccounts, 1)
-			require.Len(t, ws.lifecycle.logical, 1)
+			require.Len(t, ws.lifecycle.previous, 1)
 			require.Len(t, ws.lifecycle.purged, 1)
 		})
 	}
@@ -86,4 +86,77 @@ func BenchmarkEphemeralOrderFinalization(b *testing.B) {
 			}
 		})
 	}
+}
+
+// Keep the distinct working set fixed while increasing the atomic batch size.
+func BenchmarkRepeatedAccountOrderFinalization(b *testing.B) {
+	for _, ephemeral := range []bool{false, true} {
+		for _, orders := range []int{1, 50, 500} {
+			b.Run(fmt.Sprintf("ephemeral=%t/orders=%d", ephemeral, orders), func(b *testing.B) {
+				ws, scope, key := orderLifecycleCostFixture(b, 0)
+				if !ephemeral {
+					_, _, err := ws.fsm.Registry.Ledgers.KeyStore().Put((domain.LedgerKey{Name: key.LedgerName}).Bytes(), &commonpb.LedgerInfo{Name: key.LedgerName})
+					require.NoError(b, err)
+				}
+				value := &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(5), Output: commonpb.NewUint256FromUint64(5)}
+				b.ReportAllocs()
+				for b.Loop() {
+					ws.Reset(&commonpb.Timestamp{Data: 1})
+					for i := range orders {
+						ws.BeginOrder(i)
+						ws.Volumes().Put(key, value)
+						log := sentinelLog(false)
+						log.Sequence = uint64(i) + 2
+						if err := scope.(processing.OrderFinalizer).FinishOrder(log); err != nil {
+							b.Fatal(err)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestRepeatedOrderAccountingRetainsDistinctKeys(t *testing.T) {
+	t.Parallel()
+	ws, scope, key := orderLifecycleCostFixture(t, 0)
+	ws.fsm.sentinelMode = true
+	_, _, err := ws.fsm.Registry.Ledgers.KeyStore().Put((domain.LedgerKey{Name: key.LedgerName}).Bytes(), &commonpb.LedgerInfo{Name: key.LedgerName})
+	require.NoError(t, err)
+	ws.Reset(&commonpb.Timestamp{Data: 1})
+	var logs []*commonpb.Log
+	for i := range 100 {
+		ws.BeginOrder(i)
+		ws.Volumes().Put(key, &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(uint64(i) + 6), Output: commonpb.NewUint256FromUint64(uint64(i) + 1)})
+		log := sentinelLog(false, sentinelPosting(key.Account, key.Account, key.Asset, "", 1))
+		log.GetPayload().GetApply().LedgerName = key.LedgerName
+		log.Sequence = uint64(i) + 2
+		require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+		logs = append(logs, log)
+	}
+	require.Len(t, ws.lifecycle.logicalDeltas, 1)
+	require.Len(t, ws.lifecycle.updates, 1)
+	require.Len(t, ws.lifecycle.partition.kept, 1)
+	require.NoError(t, ws.checkLifecycleVolumes())
+	require.NoError(t, ws.verifyPostingDeltas(logs))
+	logs[99].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().Postings[0].Amount = commonpb.NewUint256FromUint64(2)
+	require.ErrorContains(t, ws.verifyPostingDeltas(logs), "volume delta mismatch")
+}
+
+func TestOrderAccountingRetainsIntermediateDecrease(t *testing.T) {
+	t.Parallel()
+	ws, scope, key := orderLifecycleCostFixture(t, 0)
+	ws.fsm.sentinelMode = true
+	_, _, err := ws.fsm.Registry.Ledgers.KeyStore().Put((domain.LedgerKey{Name: key.LedgerName}).Bytes(), &commonpb.LedgerInfo{Name: key.LedgerName})
+	require.NoError(t, err)
+	ws.Reset(&commonpb.Timestamp{Data: 1})
+	for i, n := range []uint64{1, 0, 2} {
+		ws.BeginOrder(i)
+		ws.Volumes().Put(key, &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(n + 5), Output: commonpb.NewUint256FromUint64(n)})
+		log := sentinelLog(false)
+		log.Sequence = uint64(i) + 2
+		require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+	}
+	require.Len(t, ws.lifecycle.decreased, 1)
+	require.ErrorContains(t, ws.checkLifecycleVolumes(), "volume input decreased")
 }

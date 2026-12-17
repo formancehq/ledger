@@ -294,7 +294,12 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 	if err != nil {
 		return err
 	}
+	purgedAccounts := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
 	for _, account := range b.closedAccounts {
+		if _, purged := purgedAccounts[account.AccountKey]; purged {
+			continue
+		}
+		purgedAccounts[account.AccountKey] = struct{}{}
 		if err := deleteAccountCurrentAttributes(batch, account.AccountKey); err != nil {
 			return fmt.Errorf("purging ephemeral account %q: %w", account.Account, err)
 		}
@@ -481,80 +486,82 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 		b.transientVolumes = collectUniqueVolumes(d.partResult.transient)
 	}
 
-	logicalUpdates := d.volumeUpdates
-	logicalPart := d.partResult
 	if b.lifecycle != nil {
-		logicalUpdates = b.lifecycle.logical
-		logicalPart = b.lifecycle.partition
-	}
-	// Defensive check: double-entry invariant (on all updates, including purged).
-	if err := checkDoubleEntryInvariant(logicalUpdates); err != nil {
-		assert.Unreachable("all volume updates conserve double entry", map[string]any{
-			"updates": len(d.volumeUpdates), "error": err.Error(),
-		})
-
-		return err
-	}
-
-	// Defensive check: persisted volume deltas must be balanced.
-	// This includes kept volumes (written to Pebble) and ephemeral purged volumes
-	// (deleted from Pebble, but their deltas must still balance).
-	// Transient volumes are excluded: they are never written to Pebble and their
-	// individual zero-balance is verified separately by ValidateTransientVolumes.
-	if b.fsm.sentinelMode {
-		persistedUpdates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(d.partResult.kept)+len(d.partResult.purged))
-		persistedUpdates = append(persistedUpdates, logicalPart.kept...)
-		persistedUpdates = append(persistedUpdates, logicalPart.purged...)
-		if err := checkDoubleEntryInvariant(persistedUpdates); err != nil {
-			assert.Unreachable("persisted volume updates conserve double entry", map[string]any{
-				"updates": len(persistedUpdates), "error": err.Error(),
-			})
-
-			for _, u := range persistedUpdates {
-				var oldIn, oldOut string
-				if u.Old.IsDefined() && u.Old.Value() != nil {
-					oldIn = u.Old.Value().GetInput().ToBigInt().String()
-					oldOut = u.Old.Value().GetOutput().ToBigInt().String()
-				}
-
-				b.fsm.logger.WithFields(map[string]any{
-					"ledger":    u.Key.LedgerName,
-					"account":   u.Key.Account,
-					"asset":     u.Key.Asset,
-					"color":     u.Key.Color,
-					"oldInput":  oldIn,
-					"oldOutput": oldOut,
-					"newInput":  u.New.GetInput().ToBigInt().String(),
-					"newOutput": u.New.GetOutput().ToBigInt().String(),
-				}).Errorf("PERSISTED VOLUME UPDATE at invariant violation")
-			}
-
-			for _, u := range d.partResult.transient {
-				b.fsm.logger.WithFields(map[string]any{
-					"ledger":  u.Key.LedgerName,
-					"account": u.Key.Account,
-					"asset":   u.Key.Asset,
-					"color":   u.Key.Color,
-					"input":   u.New.GetInput().ToBigInt().String(),
-					"output":  u.New.GetOutput().ToBigInt().String(),
-				}).Errorf("TRANSIENT VOLUME at invariant violation")
-			}
-
-			return fmt.Errorf("persisted double-entry invariant violated (transient excluded): %w", err)
-		}
-	}
-
-	// Defensive check: volumes must never decrease (stale base detection).
-	if b.fsm.sentinelMode {
-		if err := verifyVolumeUpdateMonotonicity(logicalUpdates); err != nil {
+		if err := b.checkLifecycleVolumes(); err != nil {
 			return err
 		}
-	}
+	} else {
+		logicalUpdates := d.volumeUpdates
+		logicalPart := d.partResult
+		// Defensive check: double-entry invariant (on all updates, including purged).
+		if err := checkDoubleEntryInvariant(logicalUpdates); err != nil {
+			assert.Unreachable("all volume updates conserve double entry", map[string]any{
+				"updates": len(d.volumeUpdates), "error": err.Error(),
+			})
 
-	// Store both sets: all updates for delta/posting cross-check (needs purged
-	// entries too), and kept-only for post-commit Pebble verification (purged
-	// entries are intentionally deleted from Pebble by applyEphemeralPurge).
-	b.allVolumeUpdates = logicalUpdates
+			return err
+		}
+
+		// Defensive check: persisted volume deltas must be balanced.
+		// This includes kept volumes (written to Pebble) and ephemeral purged volumes
+		// (deleted from Pebble, but their deltas must still balance).
+		// Transient volumes are excluded: they are never written to Pebble and their
+		// individual zero-balance is verified separately by ValidateTransientVolumes.
+		if b.fsm.sentinelMode {
+			persistedUpdates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(d.partResult.kept)+len(d.partResult.purged))
+			persistedUpdates = append(persistedUpdates, logicalPart.kept...)
+			persistedUpdates = append(persistedUpdates, logicalPart.purged...)
+			if err := checkDoubleEntryInvariant(persistedUpdates); err != nil {
+				assert.Unreachable("persisted volume updates conserve double entry", map[string]any{
+					"updates": len(persistedUpdates), "error": err.Error(),
+				})
+
+				for _, u := range persistedUpdates {
+					var oldIn, oldOut string
+					if u.Old.IsDefined() && u.Old.Value() != nil {
+						oldIn = u.Old.Value().GetInput().ToBigInt().String()
+						oldOut = u.Old.Value().GetOutput().ToBigInt().String()
+					}
+
+					b.fsm.logger.WithFields(map[string]any{
+						"ledger":    u.Key.LedgerName,
+						"account":   u.Key.Account,
+						"asset":     u.Key.Asset,
+						"color":     u.Key.Color,
+						"oldInput":  oldIn,
+						"oldOutput": oldOut,
+						"newInput":  u.New.GetInput().ToBigInt().String(),
+						"newOutput": u.New.GetOutput().ToBigInt().String(),
+					}).Errorf("PERSISTED VOLUME UPDATE at invariant violation")
+				}
+
+				for _, u := range d.partResult.transient {
+					b.fsm.logger.WithFields(map[string]any{
+						"ledger":  u.Key.LedgerName,
+						"account": u.Key.Account,
+						"asset":   u.Key.Asset,
+						"color":   u.Key.Color,
+						"input":   u.New.GetInput().ToBigInt().String(),
+						"output":  u.New.GetOutput().ToBigInt().String(),
+					}).Errorf("TRANSIENT VOLUME at invariant violation")
+				}
+
+				return fmt.Errorf("persisted double-entry invariant violated (transient excluded): %w", err)
+			}
+		}
+
+		// Defensive check: volumes must never decrease (stale base detection).
+		if b.fsm.sentinelMode {
+			if err := verifyVolumeUpdateMonotonicity(logicalUpdates); err != nil {
+				return err
+			}
+		}
+
+		// Store both sets: all updates for delta/posting cross-check (needs purged
+		// entries too), and kept-only for post-commit Pebble verification (purged
+		// entries are intentionally deleted from Pebble by applyEphemeralPurge).
+		b.allVolumeUpdates = logicalUpdates
+	}
 	b.keptVolumeUpdates = d.partResult.kept
 
 	// Fresh slice each Merge: exposed via ApplyResult and read later by
@@ -1617,10 +1624,19 @@ func (b *WriteSet) SinkConfigChanged() bool {
 	return b.sinkConfigChanged
 }
 
-// AllVolumeUpdates returns pre-purge logical updates (kept + purged + transient) captured during Merge.
-// Used for delta/posting cross-check which needs purged ephemeral entries too.
+// AllVolumeUpdates returns pre-purge updates for raw scopes without order
+// finalization. Order-finalized scopes reduce transitions incrementally;
+// verifyPostingDeltas handles both representations.
 func (b *WriteSet) AllVolumeUpdates() []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] {
 	return b.allVolumeUpdates
+}
+
+func (b *WriteSet) verifyPostingDeltas(logs []*commonpb.Log) error {
+	if b.lifecycle != nil {
+		return verifyVolumeDeltasAgainstPostings(b.lifecycle.logicalDeltas, logs)
+	}
+
+	return verifyVolumeDeltasMatchPostings(b.AllVolumeUpdates(), logs)
 }
 
 // KeptVolumeUpdates returns only kept volume updates (excluding ephemeral purges).
@@ -1705,13 +1721,23 @@ func addVolumeSideDelta(acc *uint256.Int, tmp *uint256.Int, scratch *uint256.Int
 func checkDoubleEntryInvariant(
 	volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
 ) error {
-	var (
-		inputSum  uint256.Int
-		outputSum uint256.Int
-		tmp       uint256.Int
-		scratch   uint256.Int
-	)
+	var inputSum, outputSum uint256.Int
+	accumulateVolumeSums(&inputSum, &outputSum, volumeUpdates)
 
+	if !inputSum.Eq(&outputSum) {
+		return &ErrDoubleEntryInvariantViolated{
+			InputSum:  inputSum.Dec(),
+			OutputSum: outputSum.Dec(),
+		}
+	}
+
+	return nil
+}
+
+// accumulateVolumeSums preserves the conservation check's uint256 arithmetic
+// while allowing order transitions to be reduced without retaining their payloads.
+func accumulateVolumeSums(inputSum, outputSum *uint256.Int, volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) {
+	var tmp, scratch uint256.Int
 	for _, update := range volumeUpdates {
 		var oldInput, oldOutput *commonpb.Uint256
 
@@ -1722,18 +1748,9 @@ func checkDoubleEntryInvariant(
 			}
 		}
 
-		addVolumeSideDelta(&inputSum, &tmp, &scratch, update.New.GetInput(), oldInput)
-		addVolumeSideDelta(&outputSum, &tmp, &scratch, update.New.GetOutput(), oldOutput)
+		addVolumeSideDelta(inputSum, &tmp, &scratch, update.New.GetInput(), oldInput)
+		addVolumeSideDelta(outputSum, &tmp, &scratch, update.New.GetOutput(), oldOutput)
 	}
-
-	if !inputSum.Eq(&outputSum) {
-		return &ErrDoubleEntryInvariantViolated{
-			InputSum:  inputSum.Dec(),
-			OutputSum: outputSum.Dec(),
-		}
-	}
-
-	return nil
 }
 
 // Numscript library operations

@@ -67,13 +67,21 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope, birthSequen
 
 func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birthSequence uint64, seen map[domain.AccountKey]bool) domain.Describable {
 	b.incarnationsEnabled = true
-	accounts := make([]domain.AccountKey, 0, len(seen))
+	var accounts []domain.AccountKey
+	if b.lifecycle != nil {
+		accounts = b.lifecycle.accountKeys[:0]
+	} else {
+		accounts = make([]domain.AccountKey, 0, len(seen))
+	}
 	for key := range seen {
 		accounts = append(accounts, key)
 	}
 	slices.SortFunc(accounts, func(a, c domain.AccountKey) int {
 		return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
 	})
+	if b.lifecycle != nil {
+		b.lifecycle.accountKeys = accounts
+	}
 	if len(accounts) == 0 {
 		return nil
 	}
@@ -92,7 +100,7 @@ func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birt
 				return domain.StoreFailure("loading ledger for account incarnation", err)
 			}
 			ledgerType = gatedLedgerType{
-				compiled: accounttype.CompileTypes(info.Mutate().GetAccountTypes()),
+				compiled: accounttype.CompileTypesReader(info.GetAccountTypes()),
 				found:    true,
 			}
 			b.gatedLedgerTypes[key.LedgerName] = ledgerType
@@ -101,7 +109,13 @@ func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birt
 			continue
 		}
 		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if matched := accounttype.FindMatchingType(key.Account, ledgerType.compiled); matched != nil {
+		if b.lifecycle != nil {
+			var classified bool
+			persistence, classified = b.lifecycle.persistence[key]
+			if !classified {
+				return domain.StoreFailure("resolving account persistence", errors.New("invariant: touched account has no order lifecycle classification"))
+			}
+		} else if matched := accounttype.FindMatchingType(key.Account, ledgerType.compiled); matched != nil {
 			persistence = matched.GetPersistence()
 		}
 		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
@@ -133,6 +147,9 @@ func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birt
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return domain.StoreFailure("reading account incarnation", err)
 		}
+		if b.lifecycle != nil {
+			b.lifecycle.newTransient[key] = true
+		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !seen[key] {
 			continue
 		}
@@ -151,12 +168,22 @@ func (b *WriteSet) ensureTouchedAccountIncarnations(scope processing.Scope, birt
 	return nil
 }
 
+type incarnationVolumeDelta struct{ rows, live int64 }
+
 // adjustIncarnationVolumeCounts applies an order's persisted-volume partition.
 // The count tracks all (asset, color) cells, so closing one asset cannot close
 // an ephemeral account that still owns another.
 func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) error {
-	type countDelta struct{ rows, live int64 }
-	deltas := make(map[domain.AccountKey]countDelta)
+	var deltas map[domain.AccountKey]incarnationVolumeDelta
+	if b.lifecycle != nil {
+		if b.lifecycle.countDeltas == nil {
+			b.lifecycle.countDeltas = make(map[domain.AccountKey]incarnationVolumeDelta)
+		}
+		deltas = b.lifecycle.countDeltas
+		clear(deltas)
+	} else {
+		deltas = make(map[domain.AccountKey]incarnationVolumeDelta)
+	}
 	for _, update := range part.kept {
 		delta := deltas[update.Key.AccountKey]
 		if !update.Old.IsDefined() {
@@ -188,25 +215,31 @@ func (b *WriteSet) adjustIncarnationVolumeCounts(part volumePartitionResult) err
 	}
 	// Metadata-only writes can open an ephemeral incarnation with no volume
 	// transition. It must close in this same successful proposal.
-	metadataAccounts := b.Derived.AccountIncarnations.DirtyValues()
 	if b.lifecycle != nil {
-		metadataAccounts = make(map[domain.AccountKey]*commonpb.AccountIncarnation, len(b.lifecycle.accounts))
 		for key := range b.lifecycle.accounts {
-			metadataAccounts[key] = nil
+			if _, ok := deltas[key]; !ok {
+				deltas[key] = incarnationVolumeDelta{}
+			}
+		}
+	} else {
+		for key := range b.Derived.AccountIncarnations.DirtyValues() {
+			if _, ok := deltas[key]; !ok {
+				deltas[key] = incarnationVolumeDelta{}
+			}
 		}
 	}
-	for key := range metadataAccounts {
-		if _, ok := deltas[key]; !ok {
-			deltas[key] = countDelta{}
+	var accounts []domain.AccountKey
+	if b.lifecycle != nil {
+		accounts = b.lifecycle.accountKeys // already sorted by the gated setup pass
+	} else {
+		accounts = make([]domain.AccountKey, 0, len(deltas))
+		for key := range deltas {
+			accounts = append(accounts, key)
 		}
+		slices.SortFunc(accounts, func(a, c domain.AccountKey) int {
+			return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
+		})
 	}
-	accounts := make([]domain.AccountKey, 0, len(deltas))
-	for key := range deltas {
-		accounts = append(accounts, key)
-	}
-	slices.SortFunc(accounts, func(a, c domain.AccountKey) int {
-		return cmp.Or(cmp.Compare(a.LedgerName, c.LedgerName), cmp.Compare(a.Account, c.Account))
-	})
 	for _, key := range accounts {
 		delta := deltas[key]
 		row, err := b.Derived.AccountIncarnations.Get(key)

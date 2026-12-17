@@ -87,14 +87,23 @@ The work is bounded by the request: each order reduces its distinct touched
 cells and sorts its touched accounts/keys for deterministic processing. Live-cell
 counts avoid scanning retained assets or colors. Closure visits only volume and
 metadata keys staged for that lifetime, then uses account-exact range tombstones
-for old persisted rows. Logical accounting retains one update per touched cell
-per order, so memory scales with order touches rather than only the proposal's
-final distinct keys. No new Raft fields or storage-key formats are introduced.
+for old persisted rows. Repeated closures of the same address stage only one
+pair of range tombstones per proposal. Finalization reuses per-order scratch
+buffers and cached account classifications until an account-type change.
+Logical conservation reduces each transition into running totals; sentinel
+posting checks retain arbitrary-precision gross deltas per distinct volume key
+and the first monotonicity violation, rather than every intermediate value.
+These checks still report failures at Merge, after overlay drain, with the same
+fatal failure semantics. No new Raft fields or storage-key formats are introduced.
 
 For batches containing scripts, admission mirrors live-cell transitions and
 metadata invalidation before resolving subsequent dependencies. It reads only
-incarnation rows and touched volume cells, caches charts, and keeps no lifecycle
-locks across proposal submission. Posting-only batches skip this additional
+incarnation rows and touched volume cells, memoizes each successfully read base
+balance for that admission attempt, caches charts, and keeps no lifecycle
+locks across proposal submission. A ledger whose chart stays non-ephemeral
+throughout the batch skips lifecycle incarnation and balance reads. Batches that
+edit a ledger's chart conservatively track it from the first order, including
+normal writes preceding conversion to ephemeral. Posting-only batches skip this additional
 admission work. Audit replay, the independent incarnation verifier, and the
 log-replay checker apply the same order boundaries; checkpoint restore retains
 the final committed lifetime.

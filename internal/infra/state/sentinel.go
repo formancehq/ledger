@@ -10,6 +10,7 @@ import (
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/cockroachdb/pebble/v2"
+	"github.com/holiman/uint256"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -299,13 +300,50 @@ func verifyVolumeDeltasMatchPostings(
 	volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
 	logs []*commonpb.Log,
 ) error {
-	// Compute expected deltas from postings
-	type delta struct {
-		input  *big.Int
-		output *big.Int
-	}
+	actual := make(map[domain.VolumeKey]*volumeDelta)
+	accumulateVolumeDeltas(actual, volumeUpdates)
 
-	expected := make(map[domain.VolumeKey]*delta)
+	return verifyVolumeDeltasAgainstPostings(actual, logs)
+}
+
+// volumeDelta uses arbitrary precision: repeated lifetimes at the same address
+// may together exceed a single persisted uint256 counter.
+type volumeDelta struct {
+	input, output *big.Int
+}
+
+func accumulateVolumeDeltas(actual map[domain.VolumeKey]*volumeDelta, volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) {
+	for _, update := range volumeUpdates {
+		newInput := update.New.GetInput().ToBigInt()
+		newOutput := update.New.GetOutput().ToBigInt()
+
+		// Post-EN-1378: an undefined Old is a legitimate "first write on a
+		// fresh (account, asset)" — admission's Declare leaves the cache
+		// empty, so the FSM's first PutVolume has no prior entry to record
+		// as Old. Baseline is VolumePair{0,0}; the delta reduces to the
+		// new values themselves.
+		oldInput := big.NewInt(0)
+		oldOutput := big.NewInt(0)
+
+		if update.Old.IsDefined() && update.Old.Value() != nil {
+			oldInput = update.Old.Value().GetInput().ToBigInt()
+			oldOutput = update.Old.Value().GetOutput().ToBigInt()
+		}
+
+		inputDelta := new(big.Int).Sub(newInput, oldInput)
+		outputDelta := new(big.Int).Sub(newOutput, oldOutput)
+
+		if accumulated := actual[update.Key]; accumulated != nil {
+			accumulated.input.Add(accumulated.input, inputDelta)
+			accumulated.output.Add(accumulated.output, outputDelta)
+		} else {
+			actual[update.Key] = &volumeDelta{input: inputDelta, output: outputDelta}
+		}
+	}
+}
+
+func verifyVolumeDeltasAgainstPostings(actual map[domain.VolumeKey]*volumeDelta, logs []*commonpb.Log) error {
+	expected := make(map[domain.VolumeKey]*volumeDelta)
 
 	for _, log := range logs {
 		if log.GetPayload() == nil {
@@ -340,47 +378,16 @@ func verifyVolumeDeltasMatchPostings(
 			dstKey := domain.NewVolumeKey(ledgerName, posting.GetDestination(), posting.GetAsset(), posting.GetColor())
 
 			if _, ok := expected[srcKey]; !ok {
-				expected[srcKey] = &delta{input: big.NewInt(0), output: big.NewInt(0)}
+				expected[srcKey] = &volumeDelta{input: big.NewInt(0), output: big.NewInt(0)}
 			}
 
 			expected[srcKey].output.Add(expected[srcKey].output, amount)
 
 			if _, ok := expected[dstKey]; !ok {
-				expected[dstKey] = &delta{input: big.NewInt(0), output: big.NewInt(0)}
+				expected[dstKey] = &volumeDelta{input: big.NewInt(0), output: big.NewInt(0)}
 			}
 
 			expected[dstKey].input.Add(expected[dstKey].input, amount)
-		}
-	}
-
-	// Compute actual deltas from volume updates
-	actual := make(map[domain.VolumeKey]*delta)
-
-	for _, update := range volumeUpdates {
-		newInput := update.New.GetInput().ToBigInt()
-		newOutput := update.New.GetOutput().ToBigInt()
-
-		// Post-EN-1378: an undefined Old is a legitimate "first write on a
-		// fresh (account, asset)" — admission's Declare leaves the cache
-		// empty, so the FSM's first PutVolume has no prior entry to record
-		// as Old. Baseline is VolumePair{0,0}; the delta reduces to the
-		// new values themselves.
-		oldInput := big.NewInt(0)
-		oldOutput := big.NewInt(0)
-
-		if update.Old.IsDefined() && update.Old.Value() != nil {
-			oldInput = update.Old.Value().GetInput().ToBigInt()
-			oldOutput = update.Old.Value().GetOutput().ToBigInt()
-		}
-
-		inputDelta := new(big.Int).Sub(newInput, oldInput)
-		outputDelta := new(big.Int).Sub(newOutput, oldOutput)
-
-		if accumulated := actual[update.Key]; accumulated != nil {
-			accumulated.input.Add(accumulated.input, inputDelta)
-			accumulated.output.Add(accumulated.output, outputDelta)
-		} else {
-			actual[update.Key] = &delta{input: inputDelta, output: outputDelta}
 		}
 	}
 
@@ -900,4 +907,19 @@ func cacheZoneHasKey(store dal.PebbleReader, genByte, cacheType byte, id attribu
 	_ = closer.Close()
 
 	return true
+}
+
+// volumeUpdateDecreased selects the first monotonicity violation while the
+// order buffer is available. Reporting remains deferred until Merge.
+func volumeUpdateDecreased(update attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) bool {
+	if !update.Old.IsDefined() || update.Old.Value() == nil {
+		return false
+	}
+	var oldInput, oldOutput, newInput, newOutput uint256.Int
+	update.Old.Value().GetInput().IntoUint256(&oldInput)
+	update.Old.Value().GetOutput().IntoUint256(&oldOutput)
+	update.New.GetInput().IntoUint256(&newInput)
+	update.New.GetOutput().IntoUint256(&newOutput)
+
+	return newInput.Lt(&oldInput) || newOutput.Lt(&oldOutput)
 }

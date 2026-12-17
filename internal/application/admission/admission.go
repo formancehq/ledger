@@ -1827,6 +1827,16 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		}
 	}
 
+	if effects.trackAccountLifecycles {
+		for _, order := range orders {
+			ls := order.GetLedgerScoped()
+			apply := ls.GetApply()
+			if ls.GetCreateLedger() != nil || apply.GetAddAccountType() != nil || apply.GetRemoveAccountType() != nil {
+				effects.accountLifecycles().changingCharts[ls.GetLedger()] = true
+			}
+		}
+	}
+
 	for orderIdx, order := range orders {
 		if err := effects.finalizeAccountLifecycles(a); err != nil {
 			return err
