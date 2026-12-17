@@ -17,6 +17,13 @@ func execLedgerctlOutput(ctx context.Context, current client.Client, config *res
 		return "", fmt.Errorf("resolving the StatefulSet of Cluster %q: %w", cluster.Name, err)
 	}
 
+	// Pods of releases on either side of the index scope change never coexist:
+	// v3.0.0-rc.6 is a mandatory stop. The template therefore names the release
+	// that pod-0 runs. An image without a tag keeps the current scope model.
+	if tag, tagErr := ledgerImageTag(sts); tagErr == nil {
+		invocation = invocation.forImageTag(tag)
+	}
+
 	serverAddr := podSelfServerAddr(headlessServiceName(cluster.Name), grpcPort)
 	cmd, err := ledgerctlCommand(serverAddr, currentTLSModeFromStatefulSet(sts), invocation)
 	if err != nil {

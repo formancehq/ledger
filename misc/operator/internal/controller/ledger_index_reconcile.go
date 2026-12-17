@@ -112,6 +112,8 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	listOut, err := exec(ledgerctlInvocation{
 		Args:   []string{"indexes", "list", "--ledger", ledgerName, "--json"},
 		Scopes: []string{"ledger:ReadIndexes"},
+		// ListIndexes, then GetIndexStatus.
+		PreIndexScopes: []string{"ledger:ReadLedger", "ledger:ReadOps"},
 	})
 	if err != nil {
 		return false, err
@@ -123,8 +125,9 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	}
 
 	attributedOut, err := exec(ledgerctlInvocation{
-		Args:   []string{"indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix},
-		Scopes: []string{"ledger:ReadIndexes", "ledger:ReadAudit"},
+		Args:           []string{"indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix},
+		Scopes:         []string{"ledger:ReadIndexes", "ledger:ReadAudit"},
+		PreIndexScopes: []string{"ledger:ReadLedger", "ledger:ReadOps", "ledger:ReadAudit"},
 	})
 	if err != nil {
 		return false, err
@@ -182,8 +185,9 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 
 	for _, mi := range diff.toCreate {
 		if _, createErr := exec(ledgerctlInvocation{
-			Args:   append(mi.createArgs(ledgerName), "--idempotency-key", creationPrefix+uuid.NewString()),
-			Scopes: []string{"ledger:WriteIndexes"},
+			Args:           append(mi.createArgs(ledgerName), "--idempotency-key", creationPrefix+uuid.NewString()),
+			Scopes:         []string{"ledger:WriteIndexes"},
+			PreIndexScopes: []string{"ledger:WriteLedger"},
 		}); createErr != nil {
 			return false, createErr
 		}
@@ -202,8 +206,9 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		// ownership below so a later external recreate is not mistaken as ours.
 		if actual[mi.canonical] {
 			if _, dropErr := exec(ledgerctlInvocation{
-				Args:   mi.dropArgs(ledgerName),
-				Scopes: []string{"ledger:WriteIndexes"},
+				Args:           mi.dropArgs(ledgerName),
+				Scopes:         []string{"ledger:WriteIndexes"},
+				PreIndexScopes: []string{"ledger:WriteLedger"},
 			}); dropErr != nil && !isLedgerNotFound(dropErr) {
 				return false, dropErr
 			}

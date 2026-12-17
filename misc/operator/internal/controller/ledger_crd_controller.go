@@ -543,6 +543,7 @@ func (r *LedgerReconciler) buildCreateInvocation(ctx context.Context, ledger *le
 	// schema and every initial index in that same ApplyBatch (EN-2070).
 	indexes := desiredIndexes(ledger.Spec.Indexes)
 	if len(indexes) > 0 {
+		invocation.PreIndexScopes = []string{"ledger:WriteLedger"}
 		invocation.Scopes = append(invocation.Scopes, "ledger:WriteIndexes")
 	}
 	for _, index := range indexes {

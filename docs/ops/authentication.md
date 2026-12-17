@@ -489,7 +489,11 @@ Each token claims only the scopes its operation needs, such as
 `cluster begin-drain`, not the whole credential scope list. A server loads
 each key's allowed scopes at startup and rejects a token that claims any scope
 outside them. Narrow tokens keep the cluster commands working against Pods
-that loaded an older release's scope list. The operator updates the
+that loaded an older release's scope list. Index operations use the scopes
+that the running release checks: `ledger:ReadIndexes` and
+`ledger:WriteIndexes` from `v3.0.0-rc.6`, and `ledger:ReadLedger`,
+`ledger:ReadOps` and `ledger:WriteLedger` before it. The operator selects them
+from the image tag of the Cluster's StatefulSet. The operator updates the
 `Credentials` scopes before a stopped upgrade holds the workload.
 The cluster secret is never used as a `ledgerctl` user token. When
 `tls.caSecretKey` is configured, the operator also injects

@@ -296,7 +296,12 @@ func TestStoppedUpgradeGateRunsWhenOperatorCredentialsRefreshFails(t *testing.T)
 	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}})
 	require.ErrorContains(t, err, "source StatefulSet disappeared before drain preflight", "the stop gate must run despite the Credentials error")
 	require.NotContains(t, err.Error(), "not owned by Cluster")
-	require.Contains(t, <-recorder.Events, "OperatorCredentialsRefreshFailed")
+	select {
+	case event := <-recorder.Events:
+		require.Contains(t, event, "OperatorCredentialsRefreshFailed")
+	default:
+		t.Fatal("the Credentials refresh failure emitted no event")
+	}
 
 	credentials := &ledgerv1alpha1.Credentials{}
 	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: operatorCredentialsName(cluster)}, credentials))

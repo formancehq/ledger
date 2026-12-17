@@ -339,7 +339,11 @@ cover the emitted token in a regression test. Missing arguments or scopes and
 scopes outside the operator credential allowlist fail before execution.
 
 Ledger creation adds `WriteIndexes` only for initial index operations. Index
-attribution reads require both `ReadIndexes` and `ReadAudit`. Drain, suspension,
+attribution reads require both `ReadIndexes` and `ReadAudit`. Releases before
+RC.6 check index operations with `ReadLedger`, `ReadOps` and `WriteLedger`
+instead, so every invocation that claims an index scope also declares
+`PreIndexScopes`. Execution selects one set from the StatefulSet image tag and
+never merges them. Drain, suspension,
 backup and disk measurement use grants already available to RC.5 operator keys,
 so RC.5 Pods can accept their tokens during the RC.5 to RC.6 stopped upgrade.
 Pods load their key allowlists at startup; updating Credentials alone does not

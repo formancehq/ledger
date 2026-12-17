@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -8,6 +9,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
 )
@@ -192,4 +198,73 @@ func TestReconcileIndexesDeclaresOperationScopes(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, synced)
 	require.Equal(t, len(steps), calls)
+}
+
+// The token must carry exactly the grants that the running release checks.
+// RC.5 checks index RPCs with the ledger and ops scopes, RC.6 with the index
+// scopes, and neither accepts the other set.
+func TestIndexOperationScopesFollowRunningRelease(t *testing.T) {
+	t.Parallel()
+	preIndex := [][]string{
+		{"ledger:ReadLedger", "ledger:ReadOps"},
+		{"ledger:ReadLedger", "ledger:ReadOps", "ledger:ReadAudit"},
+		{"ledger:WriteLedger"},
+		{"ledger:WriteLedger"},
+		{"ledger:WriteLedger"},
+	}
+	current := [][]string{
+		{"ledger:ReadIndexes"},
+		{"ledger:ReadIndexes", "ledger:ReadAudit"},
+		{"ledger:WriteIndexes"},
+		{"ledger:WriteIndexes"},
+		{"ledger:WriteLedger", "ledger:WriteIndexes"},
+	}
+	for _, tc := range []struct {
+		image string
+		want  [][]string
+	}{
+		{"ghcr.io/formancehq/ledger:v3.0.0-rc.5", preIndex},
+		{"ghcr.io/formancehq/ledger:v3.0.0-rc.6", current},
+		{"ghcr.io/formancehq/ledger:v3.0.0-rc.7", current},
+		{"ghcr.io/formancehq/ledger:v3.0.0", current},
+		{"ghcr.io/formancehq/ledger:v3.0.0-rc.5.dev.12.gabcdef0", current},
+		{"ghcr.io/formancehq/ledger:latest", current},
+		{"ghcr.io/formancehq/ledger@sha256:abc", current},
+	} {
+		t.Run(tc.image, func(t *testing.T) {
+			t.Parallel()
+			cluster, sts := scaleDownOwnershipFixture()
+			sts.Spec.Template.Spec.Containers = []corev1.Container{{Name: ledgerContainer, Image: tc.image}}
+			outputs := []string{
+				`[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`,
+				`[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`,
+				"", "", "",
+			}
+			var got [][]string
+			reconciler := &LedgerReconciler{
+				Client:    fake.NewClientBuilder().WithScheme(ownershipTestScheme(t)).WithObjects(sts).Build(),
+				Clientset: k8sfake.NewClientset(ownedPod(sts, 0)),
+				exec: func(_ context.Context, _ *rest.Config, _ kubernetes.Interface, _, _, _ string, command []string) (*execResult, error) {
+					require.Less(t, len(got), len(outputs))
+					got = append(got, tokenScopes(t, command[2]))
+					if tc.image == "ghcr.io/formancehq/ledger:v3.0.0-rc.5" {
+						requireTokenScopesWithin(t, command[2], rc5OperatorCredentialScopes)
+					}
+
+					return &execResult{Stdout: outputs[len(got)-1]}, nil
+				},
+			}
+			ledger := newLedger("test", cluster.Namespace, cluster.Name, "orders")
+			ledger.UID = "resource-uid"
+			ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"timestamp"}}
+
+			// List, attribute, create timestamp, drop reference.
+			_, err := reconciler.reconcileIndexes(t.Context(), ledger, cluster, 8888)
+			require.NoError(t, err)
+			invocation, err := reconciler.buildCreateInvocation(t.Context(), ledger)
+			require.NoError(t, err)
+			require.NoError(t, reconciler.ledgerctlExec(t.Context(), cluster, 8888, invocation))
+			require.Equal(t, tc.want, got)
+		})
+	}
 }

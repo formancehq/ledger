@@ -144,6 +144,45 @@ configuration changes but before its binary is upgraded, it may fail to start
 until upgraded. Persisted, Raft, snapshot, backup, and audit formats and gRPC
 protocol revision 40 are unchanged.
 
+## Recovering a blocked RC.5 to RC.6 upgrade
+
+Use this procedure when an authenticated Cluster stays in
+`status.upgrade.phase=Preflighting` with
+`scope "ledger:ReadIndexes" not allowed for key`. A fixed operator mints each
+maintenance token with only its command's scopes, so the running `rc.5` Pods
+accept it. It resumes the persisted upgrade without a Pod restart or a manual
+change to the `Credentials`.
+
+The upgrade must finish on `v3.0.0-rc.6`. Keep that Ledger image and keep the
+Cluster spec unchanged until the Cluster reports `Running`. The operator stores
+the target tag and a hash of the spec in `status.upgrade`, and refuses to
+continue when either one differs.
+
+**Preferred: an operator build based on RC.6 that contains this fix.** It reads
+every RC.6 Cluster field and keeps the RC.6 default image. Use it for every
+blocked Cluster if such a build is available.
+
+**With an RC.7 or later operator**, check each blocked Cluster before you
+upgrade the chart:
+
+1. Check `spec.pebble.disableWAL`. If the field is present, even with the value
+   `false`, do not use this operator for the recovery. RC.6 included the field
+   in the stored hash, and RC.7 removed the field. The RC.7 operator computes
+   another hash and stops with `cluster workload spec changed during stopped
+   upgrade`. Removing the field or setting it again does not help. Use a fixed
+   build based on RC.6.
+2. Set `spec.image.tag` to `v3.0.0-rc.6` if it is omitted. Otherwise the new
+   chart changes the default tag (`LEDGER_IMAGE_TAG`) to its own version, and
+   the operator rejects that target before the preflight. Setting the tag
+   explicitly does not change the stored hash, because the operator hashes the
+   spec after it applies the default. You can instead set the chart value
+   `ledgerImage.tag` to `v3.0.0-rc.6`, which applies to every Cluster that omits
+   the tag.
+3. Upgrade the operator and wait for the Cluster to report `Running`.
+
+The move from RC.6 to RC.7 is a separate step that requires
+[fresh volumes](#release-requirement-from-v300-rc1).
+
 ## Release requirement from v3.0.0-rc.1
 
 `v3.0.0-rc.1` is the first supported v3 persisted-state baseline, except for
@@ -295,10 +334,8 @@ The `rc.5` to `rc.6` transition requires a full stop for the published
 `rc.6` operator can block this transition in `Preflighting` with
 `scope "ledger:ReadIndexes" not allowed for key`. Its maintenance tokens claim
 the index scopes added in `rc.6`, but the `rc.5` Pods loaded the operator
-key's `rc.5` scope list at startup. A later operator release mints each token
-with only its command's scopes and resumes the preflight against the running
-`rc.5` Pods. It needs no Pod restart and no manual change to the
-`Credentials`.
+key's `rc.5` scope list at startup. See
+[recovering a blocked RC.5 to RC.6 upgrade](#recovering-a-blocked-rc5-to-rc6-upgrade).
 RC.7 introduces Numscript input checkpoints and the schema-4
 signing format
 on the fresh-storage cutover described above. New RC.7 orders
