@@ -18,6 +18,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/adapter/apierr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
@@ -158,7 +159,7 @@ func TestConn_UnaryErrorIsReconstructed(t *testing.T) {
 	d, ok := apierr.Describe(err)
 	require.True(t, ok, "a forwarded business error must satisfy the boundary contract")
 	require.Equal(t, domain.ErrReasonMetadataFieldNotInSchema, d.Reason)
-	require.Equal(t, domain.KindPrecondition, d.Kind)
+	require.Equal(t, ledgerproto.KindPrecondition, d.Kind)
 
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), "the status code must survive")
 }
@@ -195,7 +196,7 @@ func TestConn_StreamErrorIsReconstructed(t *testing.T) {
 	d, ok := apierr.Describe(recvErr)
 	require.True(t, ok, "a business error arriving at Recv must also be reconstructed")
 	require.Equal(t, domain.ErrReasonLedgerDeleted, d.Reason)
-	require.Equal(t, domain.KindConflict, d.Kind, "409, not the 400 the wire code alone implies")
+	require.Equal(t, ledgerproto.KindConflict, d.Kind, "409, not the 400 the wire code alone implies")
 }
 
 // TestConn_StreamEndStillEOF pins the pagination contract: a clean stream end
@@ -323,7 +324,7 @@ func TestConn_UnknownReasonKeepsItsExactCodeOverTheWire(t *testing.T) {
 
 	d, ok := apierr.Describe(recvErr)
 	require.True(t, ok)
-	require.Equal(t, domain.KindInternal, d.Kind)
+	require.Equal(t, ledgerproto.KindInternal, d.Kind)
 	require.Equal(t, "SOME_REASON_FROM_A_NEWER_SERVER", d.Reason,
 		"the sender's reason is preserved verbatim")
 	require.Equal(t, map[string]string{"k": "v"}, d.Facts)

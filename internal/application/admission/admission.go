@@ -36,6 +36,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -1242,7 +1243,7 @@ type errIdempotencyKeyTooLong struct{}
 func (errIdempotencyKeyTooLong) Error() string {
 	return "idempotency key exceeds maximum length of 256 characters"
 }
-func (errIdempotencyKeyTooLong) Kind() domain.ErrorKind { return domain.KindValidation }
+func (errIdempotencyKeyTooLong) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 // The three admission guards in this file are domain.Classifiable and nothing
 // more. Each used to carry the generic VALIDATION reason, which duplicated its
@@ -1254,8 +1255,8 @@ var ErrIdempotencyKeyTooLong domain.Classifiable = errIdempotencyKeyTooLong{}
 // ErrIdempotencyKeyInvalidUTF8 is returned when an idempotency key contains invalid UTF-8.
 type errIdempotencyKeyInvalidUTF8 struct{}
 
-func (errIdempotencyKeyInvalidUTF8) Error() string          { return "idempotency key contains invalid UTF-8" }
-func (errIdempotencyKeyInvalidUTF8) Kind() domain.ErrorKind { return domain.KindValidation }
+func (errIdempotencyKeyInvalidUTF8) Error() string               { return "idempotency key contains invalid UTF-8" }
+func (errIdempotencyKeyInvalidUTF8) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 var ErrIdempotencyKeyInvalidUTF8 domain.Classifiable = errIdempotencyKeyInvalidUTF8{}
 
@@ -1274,7 +1275,7 @@ type errCheckpointOrderNotLast struct{}
 func (errCheckpointOrderNotLast) Error() string {
 	return "checkpoint trigger (CreateQueryCheckpoint) must be the last order in a bulk request"
 }
-func (errCheckpointOrderNotLast) Kind() domain.ErrorKind { return domain.KindValidation }
+func (errCheckpointOrderNotLast) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 var ErrCheckpointOrderNotLast domain.Classifiable = errCheckpointOrderNotLast{}
 
@@ -1982,7 +1983,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		)
 
 		if ref := createTx.CreateTransaction.GetNumscriptReference(); ref != nil && ref.GetName() != "" {
-			// The selector is already gated structurally (validateOrderContent),
+			// The selector is already gated by the LedgerApplyOrder input hook,
 			// so it is either "latest" or a full semver here.
 			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), &journal)
 			if notFound, missing := errors.AsType[*domain.ErrNumscriptNotFound](err); missing {
@@ -2253,8 +2254,8 @@ func declareNumscriptReferenceCoverage(p, orderNeeds *plan.Coverage, ledgerName,
 func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, batchSig *signaturepb.SignedApplyBatch, overlay *bulkOverlay) (*raftcmdpb.Order, error) {
 	order := &raftcmdpb.Order{}
 	if update, ok := req.GetType().(*servicepb.Request_UpdatePreparedQuery); ok {
-		if update.UpdatePreparedQuery == nil || update.UpdatePreparedQuery.Target == nil {
-			return nil, domain.ErrPreparedQueryTargetRequired
+		if err := update.UpdatePreparedQuery.ValidateInput(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -2265,12 +2266,40 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 	} else if !a.ledgerRequestToOrder(order, req, overlay) && !a.systemRequestToOrder(order, req, batchSig, overlay) {
 		return nil, fmt.Errorf("unsupported request type: %T", req.GetType())
 	}
-	// Validate storage-safety invariants (null bytes in ledger names, metadata keys, etc.)
-	if err := validateOrder(order); err != nil {
+	// Validate the fully constructed order before it enters the Raft pipeline.
+	if err := a.validateOrder(order); err != nil {
 		return nil, err
 	}
 
 	return order, nil
+}
+
+// validateOrder is the common admission gate for converted HTTP, gRPC and bulk
+// requests. Cron syntax failures remain audited FSM outcomes; generated input
+// validation checks only the schedule's viability here.
+func (*Admission) validateOrder(order *raftcmdpb.Order) error {
+	if key := order.GetSystemScoped().GetRegisterSigningKey(); key != nil && !signing.Supported(key.GetAlgorithm()) {
+		return &domain.BusinessError{Err: ErrSigningAlgorithmUnsupported}
+	}
+
+	create := order.GetLedgerScoped().GetCreateLedger()
+	if create.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+		for _, accountType := range create.GetAccountTypes() {
+			if accountType.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+				return &domain.BusinessError{Err: ErrMirrorTransientAccountType}
+			}
+		}
+	}
+
+	if err := validateOrderQueryCheckpointSchedule(order); err != nil {
+		return &domain.BusinessError{Err: err}
+	}
+
+	if err := order.ValidateInput(); err != nil {
+		return &domain.BusinessError{Err: err}
+	}
+
+	return nil
 }
 
 // applyRequestToOrder handles Apply's admission checks before wrapping its

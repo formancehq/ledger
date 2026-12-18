@@ -4,6 +4,36 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 
 ## Documents
 
+Admission invokes generated `ValidateInput` checks for ledger-scoped order
+name presence, characters, length and payload selection, explicit posting amounts, addresses and assets, prepared-query update targets, query presence and name shape,
+posting colors, sink configuration presence, names and selected URL syntax,
+mirror source URL syntax and IAM regions, query-checkpoint cron viability, transaction reference
+lengths, account-type removal names, and signing public-key lengths before proposing
+new orders. Admission returns the generated semantic errors directly; their
+`proto.FieldError` supplies classification, public presentation, and stable
+code-based matching with existing validation sentinels. Validators on order messages
+run only in admission; the FSM does not invoke them, so historical orders retain
+their replay semantics. The FSM continues to validate postings produced by
+Numscript and historical orders after resolution. Cron syntax errors also keep
+their audited FSM path; the generated admission rule checks only parseable
+schedules for a positive interval and a next occurrence.
+
+`Order.ValidateInput` runs generated local rules, registered custom
+validators, and annotated descendants in one traversal. The `LedgerApplyOrder`
+hook checks transaction content-source selection before recursion reaches
+explicit postings. Prepared-query hooks check filters against their executable
+targets; the create-ledger hook checks mirror mode, source and mapping
+compilation. The root hook checks metadata key and value shape through the
+shared domain walker. Each child error retains its semantic type. Domain and
+admission register their own hooks in `internal/proto` during package
+initialization; the generated manifest is checked before admission can serve.
+The mirror compiler hook depends on adapter code. The UTF-8
+guard still runs before the traversal so
+malformed protobuf strings cannot enter Raft. Relative error order between
+independent fields is not a client contract. The HTTP add-sink handler checks
+only `SinkConfig.ValidateInputLocal` before Apply: malformed connector URLs
+reach admission and retain the `VALIDATION` HTTP response.
+
 | Document | Description |
 |----------|-------------|
 | [pipeline.md](pipeline.md) | End-to-end pipeline from gRPC request to Raft proposal: gate, signature, order conversion, numscript, preload, proposal guard, predicted-index trick. |

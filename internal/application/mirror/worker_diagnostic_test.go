@@ -37,6 +37,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
+	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -99,7 +100,8 @@ func TestWorker_MalformedURLDoesNotDisclosePassword(t *testing.T) {
 	_, err = adm.Admit(ctx, servicepb.UnsignedApplyRequest("", &servicepb.Request{
 		Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{Name: ledgerName, Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: config}},
 	}))
-	require.ErrorIs(t, err, admission.ErrMirrorHTTPURLInvalid)
+	var invalidURL *proto.MirrorHttpUrlInvalid
+	require.ErrorAs(t, err, &invalidURL)
 	require.Equal(t, uint64(1), tracker.Next(), "rejection must not propose to Raft")
 	key := domain.LedgerKey{Name: ledgerName}
 	info := &commonpb.LedgerInfo{Name: ledgerName, Id: 1, Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: config}

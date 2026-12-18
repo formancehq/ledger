@@ -34,6 +34,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -260,7 +261,7 @@ func (e *checkpointCommittedNotReady) Error() string {
 	return fmt.Sprintf("Apply committed the batch, but query checkpoint %d is unavailable on the replica that handled readiness", e.id)
 }
 
-func (*checkpointCommittedNotReady) Kind() domain.ErrorKind { return domain.KindPrecondition }
+func (*checkpointCommittedNotReady) Kind() ledgerproto.ErrorKind { return ledgerproto.KindPrecondition }
 func (*checkpointCommittedNotReady) Reason() string {
 	return domain.ErrReasonCheckpointCommittedNotReady
 }
@@ -336,8 +337,8 @@ func (impl *BucketServiceServerImpl) adoptForwardedSnapshotIfTrusted(ctx context
 }
 
 func (impl *BucketServiceServerImpl) GetTransaction(ctx context.Context, req *servicepb.GetTransactionRequest) (*servicepb.GetTransactionResponse, error) {
-	if req.GetLedger() == "" {
-		return nil, domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
 	}
 
 	var (
@@ -538,8 +539,8 @@ func (impl *BucketServiceServerImpl) ListTransactions(req *servicepb.ListTransac
 	ctx, profile := withTransportQueryProfile(ctx)
 	defer impl.emitProfile(ctx, profile)
 
-	if req.GetLedger() == "" {
-		return domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return err
 	}
 
 	opts := req.GetOptions()
@@ -646,8 +647,8 @@ func (impl *BucketServiceServerImpl) GetLedger(ctx context.Context, req *service
 	ctx, span := bucketTracer.Start(ctx, "grpc.GetLedger")
 	defer span.End()
 
-	if req.GetLedger() == "" {
-		return nil, domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
 	}
 
 	read := req.GetRead()
@@ -667,8 +668,8 @@ func (impl *BucketServiceServerImpl) GetLedger(ctx context.Context, req *service
 }
 
 func (impl *BucketServiceServerImpl) GetAccount(ctx context.Context, req *servicepb.GetAccountRequest) (*commonpb.Account, error) {
-	if req.GetLedger() == "" {
-		return nil, domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
 	}
 
 	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
@@ -692,8 +693,8 @@ func (impl *BucketServiceServerImpl) ListAccounts(req *servicepb.ListAccountsReq
 	ctx, profile := withTransportQueryProfile(ctx)
 	defer impl.emitProfile(ctx, profile)
 
-	if req.GetLedger() == "" {
-		return domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return err
 	}
 
 	opts := req.GetOptions()
@@ -781,12 +782,20 @@ func (impl *BucketServiceServerImpl) GetIndexStatus(ctx context.Context, req *se
 // GetIndex returns a single Index registry entry. Scope aligns with
 // ListIndexes SCOPE_LEDGER (a per-ledger read tokens must be accepted).
 func (impl *BucketServiceServerImpl) GetIndex(ctx context.Context, req *servicepb.GetIndexRequest) (*commonpb.Index, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	return impl.ctrl.GetIndex(ctx, req)
 }
 
 // GetIndexEntryStatus returns the per-replica status view for a single
 // index. Same auth model as GetIndex.
 func (impl *BucketServiceServerImpl) GetIndexEntryStatus(ctx context.Context, req *servicepb.GetIndexEntryStatusRequest) (*servicepb.IndexEntry, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	return impl.ctrl.GetIndexEntryStatus(ctx, req)
 }
 
@@ -923,8 +932,8 @@ func (impl *BucketServiceServerImpl) ListLogs(req *servicepb.ListLogsRequest, st
 	}
 	defer cleanup()
 
-	if req.GetLedger() == "" {
-		return domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return err
 	}
 
 	page, err := query.DecodeCursor(opts.GetCursor())
@@ -1036,12 +1045,16 @@ func (impl *BucketServiceServerImpl) ListSigningKeys(req *servicepb.ListSigningK
 }
 
 func (impl *BucketServiceServerImpl) GetMetadataSchemaStatus(ctx context.Context, req *servicepb.GetMetadataSchemaStatusRequest) (*servicepb.GetMetadataSchemaStatusResponse, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	return impl.ctrl.GetMetadataSchemaStatus(ctx, req.GetLedger())
 }
 
 func (impl *BucketServiceServerImpl) AnalyzeAccounts(req *servicepb.AnalyzeAccountsRequest, stream servicepb.BucketService_AnalyzeAccountsServer) error {
-	if req.GetLedger() == "" {
-		return domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return err
 	}
 
 	onProgress := func(processed, total uint64) {
@@ -1067,8 +1080,8 @@ func (impl *BucketServiceServerImpl) AnalyzeAccounts(req *servicepb.AnalyzeAccou
 }
 
 func (impl *BucketServiceServerImpl) AnalyzeTransactions(req *servicepb.AnalyzeTransactionsRequest, stream servicepb.BucketService_AnalyzeTransactionsServer) error {
-	if req.GetLedger() == "" {
-		return domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return err
 	}
 
 	ctx, cancel := context.WithCancel(stream.Context())
@@ -1105,6 +1118,10 @@ func (impl *BucketServiceServerImpl) AnalyzeTransactions(req *servicepb.AnalyzeT
 }
 
 func (impl *BucketServiceServerImpl) ListPreparedQueries(ctx context.Context, req *servicepb.ListPreparedQueriesRequest) (*servicepb.ListPreparedQueriesResponse, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	queries, err := impl.ctrl.ListPreparedQueries(ctx, req.GetLedger())
 	if err != nil {
 		return nil, err
@@ -1114,6 +1131,10 @@ func (impl *BucketServiceServerImpl) ListPreparedQueries(ctx context.Context, re
 }
 
 func (impl *BucketServiceServerImpl) ExecutePreparedQuery(ctx context.Context, req *servicepb.ExecutePreparedQueryRequest) (*servicepb.ExecutePreparedQueryResponse, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	if req != nil && req.GetMode() == commonpb.QueryMode_QUERY_MODE_LIST {
 		req = proto.Clone(req).(*servicepb.ExecutePreparedQueryRequest)
 		req.PageSize = ctrl.ClampPageSize(req.GetPageSize())
@@ -1132,8 +1153,8 @@ func (impl *BucketServiceServerImpl) ExecutePreparedQuery(ctx context.Context, r
 }
 
 func (impl *BucketServiceServerImpl) GetLedgerStats(ctx context.Context, req *servicepb.GetLedgerStatsRequest) (*commonpb.LedgerStats, error) {
-	if req.GetLedger() == "" {
-		return nil, domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
 	}
 
 	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
@@ -1149,8 +1170,8 @@ func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *
 	ctx, profile := withTransportQueryProfile(ctx)
 	defer impl.emitProfile(ctx, profile)
 
-	if req.GetLedger() == "" {
-		return nil, domain.ErrLedgerNameRequired
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
 	}
 
 	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
@@ -1171,6 +1192,10 @@ func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *
 }
 
 func (impl *BucketServiceServerImpl) GetNumscript(ctx context.Context, req *servicepb.GetNumscriptRequest) (*commonpb.NumscriptInfo, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	read := req.GetRead()
 
 	c, cleanup, err := impl.readController(ctx, read.GetCheckpointId())
@@ -1188,6 +1213,10 @@ func (impl *BucketServiceServerImpl) GetNumscript(ctx context.Context, req *serv
 // EN-1946's certified projection horizon, so this endpoint does not wait for a
 // read-index or audit-index certificate.
 func (impl *BucketServiceServerImpl) GetTemplateUsage(ctx context.Context, req *servicepb.GetTemplateUsageRequest) (*commonpb.TemplateUsage, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	c, cleanup, err := impl.readController(ctx, 0)
 	if err != nil {
 		return nil, err
@@ -1205,6 +1234,9 @@ func (impl *BucketServiceServerImpl) ListNumscripts(req *servicepb.ListNumscript
 	read := opts.GetRead()
 
 	if err := ValidateListOptions(opts, ListOptionsSupport{Reverse: true, CheckpointID: true}); err != nil {
+		return err
+	}
+	if err := req.ValidateInput(); err != nil {
 		return err
 	}
 
@@ -1242,6 +1274,10 @@ func (impl *BucketServiceServerImpl) ListNumscripts(req *servicepb.ListNumscript
 }
 
 func (impl *BucketServiceServerImpl) ListNumscriptVersions(ctx context.Context, req *servicepb.ListNumscriptVersionsRequest) (*servicepb.ListNumscriptVersionsResponse, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	read := req.GetRead()
 
 	c, cleanup, err := impl.readController(ctx, read.GetCheckpointId())
@@ -1259,12 +1295,8 @@ func (impl *BucketServiceServerImpl) ListNumscriptVersions(ctx context.Context, 
 }
 
 func (impl *BucketServiceServerImpl) InspectIndex(ctx context.Context, req *servicepb.InspectIndexRequest) (*servicepb.InspectIndexResponse, error) {
-	if req.GetLedger() == "" {
-		return nil, domain.ErrLedgerNameRequired
-	}
-
-	if req.GetMetadataKey() == "" {
-		return nil, domain.ErrMetadataKeyRequired
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
 	}
 
 	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())

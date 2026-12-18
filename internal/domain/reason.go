@@ -3,6 +3,7 @@ package domain
 import (
 	"strings"
 
+	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -49,13 +50,13 @@ func ReasonString(code commonpb.ErrorReason) string {
 	return strings.TrimPrefix(code.String(), errorReasonPrefix)
 }
 
-// KindForReason returns the semantic ErrorKind for a reason. It re-derives the
+// KindForReason returns the semantic proto.ErrorKind for a reason. It re-derives the
 // kind a typed error reports from its reason alone, so a frozen idempotency
 // failure replays under the error's current classification and the checker can
 // verify the stored failure projection against the hash-chained AuditFailure
 // without the kind ever being persisted. Every typed error's Kind() must agree
 // with this switch — enforced by TestKindForReasonMatchesTypedErrors.
-func KindForReason(code commonpb.ErrorReason) ErrorKind {
+func KindForReason(code commonpb.ErrorReason) proto.ErrorKind {
 	//exhaustive:enforce
 	switch code {
 	case commonpb.ErrorReason_ERROR_REASON_VALIDATION,
@@ -82,7 +83,7 @@ func KindForReason(code commonpb.ErrorReason) ErrorKind {
 		// batch reproduces the same observation — a retryable code would spin
 		// the client forever.
 		commonpb.ErrorReason_ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH:
-		return KindValidation
+		return proto.KindValidation
 	case commonpb.ErrorReason_ERROR_REASON_LEDGER_NOT_FOUND,
 		commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_NOT_FOUND,
 		commonpb.ErrorReason_ERROR_REASON_TRANSACTION_NOT_FOUND,
@@ -92,7 +93,7 @@ func KindForReason(code commonpb.ErrorReason) ErrorKind {
 		commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_NOT_FOUND,
 		commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND,
 		commonpb.ErrorReason_ERROR_REASON_CHECKPOINT_NOT_FOUND:
-		return KindNotFound
+		return proto.KindNotFound
 	case commonpb.ErrorReason_ERROR_REASON_LEDGER_ALREADY_EXISTS,
 		commonpb.ErrorReason_ERROR_REASON_INDEX_ALREADY_EXISTS,
 		commonpb.ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_CONFLICT,
@@ -102,7 +103,7 @@ func KindForReason(code commonpb.ErrorReason) ErrorKind {
 		commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_VERSION_ALREADY_EXISTS,
 		commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS,
 		commonpb.ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS:
-		return KindAlreadyExists
+		return proto.KindAlreadyExists
 	case commonpb.ErrorReason_ERROR_REASON_LEDGER_DELETED,
 		commonpb.ErrorReason_ERROR_REASON_SINK_CONTROLLER_MISMATCH,
 		commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED,
@@ -110,7 +111,7 @@ func KindForReason(code commonpb.ErrorReason) ErrorKind {
 		commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS,
 		commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_CONFLICT,
 		commonpb.ErrorReason_ERROR_REASON_STALE_CLUSTER_POLICY:
-		return KindConflict
+		return proto.KindConflict
 	case commonpb.ErrorReason_ERROR_REASON_INSUFFICIENT_FUNDS,
 		commonpb.ErrorReason_ERROR_REASON_VOLUME_OVERFLOW,
 		commonpb.ErrorReason_ERROR_REASON_BALANCE_NOT_FOUND,
@@ -122,7 +123,7 @@ func KindForReason(code commonpb.ErrorReason) ErrorKind {
 		commonpb.ErrorReason_ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO,
 		commonpb.ErrorReason_ERROR_REASON_CHECKPOINT_LIMIT_REACHED,
 		commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR:
-		return KindPrecondition
+		return proto.KindPrecondition
 	case commonpb.ErrorReason_ERROR_REASON_BALANCE_NOT_PRELOADED,
 		commonpb.ErrorReason_ERROR_REASON_MAINTENANCE_MODE,
 		commonpb.ErrorReason_ERROR_REASON_STALE_PROPOSAL,
@@ -132,10 +133,10 @@ func KindForReason(code commonpb.ErrorReason) ErrorKind {
 		commonpb.ErrorReason_ERROR_REASON_CHECKPOINT_NOT_READY,
 		commonpb.ErrorReason_ERROR_REASON_CLUSTER_UNHEALTHY,
 		commonpb.ErrorReason_ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW:
-		return KindUnavailable
+		return proto.KindUnavailable
 	case commonpb.ErrorReason_ERROR_REASON_WRITES_BLOCKED_DISK_FULL,
 		commonpb.ErrorReason_ERROR_REASON_SEQUENCE_EXHAUSTED:
-		return KindResourceExhausted
+		return proto.KindResourceExhausted
 	case commonpb.ErrorReason_ERROR_REASON_UNSPECIFIED,
 		commonpb.ErrorReason_ERROR_REASON_INDEX_INCONSISTENT,
 		commonpb.ErrorReason_ERROR_REASON_INVALID_ORDER_TYPE,
@@ -150,8 +151,8 @@ func KindForReason(code commonpb.ErrorReason) ErrorKind {
 		commonpb.ErrorReason_ERROR_REASON_MIRROR_V2_LOG_ID_INVALID,
 		commonpb.ErrorReason_ERROR_REASON_VOLUME_NOT_MATERIALIZED,
 		commonpb.ErrorReason_ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT:
-		return KindInternal
+		return proto.KindInternal
 	default:
-		return KindInternal
+		return proto.KindInternal
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -115,5 +116,5 @@ send $all (
 	var execErr *domain.ErrNumscriptExecution
 	require.ErrorAs(t, err, &execErr)
 	require.Contains(t, execErr.Detail, "exceeds 256 bits")
-	require.Equal(t, domain.KindPrecondition, err.Kind())
+	require.Equal(t, ledgerproto.KindPrecondition, err.Kind())
 }

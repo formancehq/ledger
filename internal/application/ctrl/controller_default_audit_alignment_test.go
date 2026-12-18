@@ -19,6 +19,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -171,7 +172,7 @@ func TestListAuditEntriesOnlyWaitsWhenFilterUsesAuditProjection(t *testing.T) {
 	var disabled domain.Describable
 	require.ErrorAs(t, err, &disabled)
 	require.Equal(t, domain.ErrReasonAuditDisabled, disabled.Reason())
-	require.Equal(t, domain.KindPrecondition, disabled.Kind(),
+	require.Equal(t, ledgerproto.KindPrecondition, disabled.Kind(),
 		"a permanently disabled projection is a precondition, not a retryable build")
 
 	rs.SetAuditProjectionState(false, true)
@@ -180,7 +181,7 @@ func TestListAuditEntriesOnlyWaitsWhenFilterUsesAuditProjection(t *testing.T) {
 	require.ErrorAs(t, err, &rebuilding)
 	require.Equal(t, "audit (rebuilding)", rebuilding.Index)
 	require.Equal(t, domain.ErrReasonIndexBuilding, rebuilding.Reason())
-	require.Equal(t, domain.KindUnavailable, rebuilding.Kind(),
+	require.Equal(t, ledgerproto.KindUnavailable, rebuilding.Kind(),
 		"a rebuilding projection remains retryable")
 }
 
@@ -249,7 +250,7 @@ func TestListAuditEntriesMapsConcurrentProjectionFailureToUnavailable(t *testing
 		require.ErrorAs(t, err, &rebuilding)
 		require.Equal(t, "audit (rebuilding)", rebuilding.Index)
 		require.Equal(t, domain.ErrReasonIndexBuilding, rebuilding.Reason())
-		require.Equal(t, domain.KindUnavailable, rebuilding.Kind(),
+		require.Equal(t, ledgerproto.KindUnavailable, rebuilding.Kind(),
 			"a projection failure racing the wait must keep the retryable rebuilding contract")
 	})
 }

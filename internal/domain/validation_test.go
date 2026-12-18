@@ -7,6 +7,7 @@ import (
 
 	"github.com/formancehq/invariants"
 
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -41,7 +42,7 @@ func TestValidateWrapping(t *testing.T) {
 			t.Parallel()
 
 			require.Same(t, tt.want, tt.got, "wrapper must return the pre-instantiated sentinel")
-			require.Equal(t, KindValidation, tt.got.Kind())
+			require.Equal(t, ledgerproto.KindValidation, tt.got.Kind())
 			require.Equal(t, ErrReasonValidation, tt.got.Reason())
 			require.Empty(t, FailureFactsOf(tt.got.(SerializableError)).Facts)
 		})

@@ -22,6 +22,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/monitoring/diskusage"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 )
 
@@ -76,7 +77,7 @@ func TestHealthChecker_LeadershipChangeInvalidatesWriteGate(t *testing.T) {
 	hc.OnLeadershipChange(false)
 	require.Nil(t, hc.gate.Load())
 	require.ErrorIs(t, hc.CheckWritesAllowed(), errGateNotReady)
-	require.Equal(t, domain.KindUnavailable, errGateNotReady.Kind())
+	require.Equal(t, ledgerproto.KindUnavailable, errGateNotReady.Kind())
 	require.Empty(t, hc.checkNow)
 
 	hc.OnLeadershipChange(true)
