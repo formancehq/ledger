@@ -737,7 +737,11 @@ Processor (returns typed error)
 
 ## Store Check
 
-Verify store integrity (hash chain and derived data consistency). A successful
+Verify store integrity (hash chain and derived data consistency). The endpoint
+uses `OPS_READ`. It returns `FailedPrecondition` before sending any events when
+the target node has not
+[enabled the experimental checker](../../../../ops/correctness.md#enable-the-experimental-store-checker).
+A successful
 stream EOF is not by itself a healthy verdict: any error event is an integrity
 failure even if the RPC completes without a transport error. Preserve both the
 reported findings and the terminal RPC result:

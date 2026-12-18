@@ -8,6 +8,10 @@ The bloom filter is a **preload-time performance optimisation** that materially 
 
 Source: `internal/infra/bloom/bloom.go`.
 
+In RC.7, application Bloom filters are experimental and disabled by default.
+Operators opt in per type with a positive `expectedKeys`. See the
+[revision and sizing procedure](../../../../ops/deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
+
 ## Per-attribute filters
 
 There are **12 configured filters** for the attribute kinds below. The

@@ -9,6 +9,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -19,7 +20,7 @@ import (
 
 var _ = Describe("Strict index creation", func() {
 	It("accepts only one concurrent fresh create and audits duplicates without rebuilding a ready index", func() {
-		ctx, node := testutil.SetupSingleNode()
+		ctx, node := testutil.SetupSingleNode(testserver.WithExperimentalStoreCheck())
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		client := node.Client

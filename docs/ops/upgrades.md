@@ -106,8 +106,9 @@ See the [RC.7 changelog](../releases/v3.0.0-rc.7.md) for client impact.
    transaction, then take an RC.7 backup and confirm its manifest has
    `formatVersion: 2`. [Restore the backup](backup-restore.md#restore) into
    an isolated RC.7 cluster on fresh storage and read back the test
-   transaction there.
-6. Switch client traffic to RC.7 after the restore check passes.
+   transaction there. If business and audit verification is required, run
+   the [post-restore store check](backup-restore.md#post-restore-checking).
+6. Switch client traffic to RC.7 after the restore checks pass.
 
 To roll back, first stop client writes and pause backup schedules on RC.7.
 Suspend the RC.7 Cluster and wait until it reports `Suspended` and all its
@@ -1309,9 +1310,9 @@ drain and stop every RC.4 member before starting any RC.5 member.
 clients that call it receive `Unimplemented`, and rebuilt clients no longer
 have that method. RC.7 also removes the `ClusterService.IncrementalBackup`
 RPC; old callers receive `Unimplemented`. A fresh RC.7 cluster must use the
-current restore finalization flow and version-2 checkpoint backups. Run
-`ledgerctl store check` before opening client traffic when business and audit
-integrity checking is required.
+current restore finalization flow and version-2 checkpoint backups. Follow
+[post-restore checking](backup-restore.md#post-restore-checking) when business
+and audit integrity verification is required before opening client traffic.
 
 ### REST and gRPC input validation
 

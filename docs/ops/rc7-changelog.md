@@ -56,6 +56,13 @@
   or poll status. The operator's BackupRun Jobs use `--sync`.
 - The gRPC protocol revision stays at 40.
 
+## Store check RPC availability
+
+- `BucketService.CheckStore` returns `FailedPrecondition` by default. Enable
+  the [experimental store checker](correctness.md#enable-the-experimental-store-checker)
+  on the target node before running `ledgerctl store check` or calling the
+  RPC directly. The `OPS_READ` policy and gRPC protocol revision 40 remain in effect.
+
 ## Cluster API
 
 - `GetClusterState` now reports the leader's own `Nodes[].serviceAddress` as

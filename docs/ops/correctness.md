@@ -7,6 +7,29 @@ history and projections at a fixed point in time.
 
 <a id="store-integrity-check"></a>
 
+## Enable the experimental store checker
+
+The store checker is experimental in RC.7 and disabled by default. To run a
+check, restart the target server with `--experimental-store-check` or
+`EXPERIMENTAL_STORE_CHECK=true`. Each node logs its effective setting at normal
+startup as `Experimental store checker configuration` with an `enabled` field.
+
+For an Operator-managed Cluster, add the following entry to the existing
+`spec.extraEnv` and wait for the Pods to roll out.
+
+```yaml
+spec:
+  extraEnv:
+    - name: EXPERIMENTAL_STORE_CHECK
+      value: "true"
+```
+
+Target the enabled node directly when only some nodes have opted in. With
+authorization enabled, the RPC requires `ledger:ReadOps` through the
+`OPS_READ` policy. A disabled node returns gRPC `FailedPrecondition` before
+opening a snapshot or replay store. After the check, remove the opt-in and
+restart the server or wait for the Operator rollout.
+
 ## Run a store check
 
 `ledgerctl store check` connects to a running server over gRPC. It is not an

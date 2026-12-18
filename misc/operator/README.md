@@ -376,6 +376,12 @@ Use `always_on` for collector tail sampling or complete span-derived metrics.
 Head sampling can discard spans before a later error is known and biases
 metrics derived from those spans. Ledger adds no local trace-retention buffer.
 
+## Store checker
+
+For a temporary integrity check, set `EXPERIMENTAL_STORE_CHECK=true` through
+`spec.extraEnv`. See the
+[activation and removal procedure](../../docs/ops/correctness.md#enable-the-experimental-store-checker).
+
 ## Health check interval
 
 `spec.health.interval` accepts a Go duration that parses to a value greater
@@ -524,24 +530,8 @@ spec:
   pebble:
     memTableSize: 256Mi
     cacheSize: 1Gi
-  # Cache and bloom parameters are part of the Raft-replicated ClusterConfig.
-  # Editing them triggers a rolling restart of the StatefulSet; convergence
-  # is deterministic via applyClusterConfig (cache reset + bloom rebuild) and
-  # bounded by one election cycle after the last pod restarts.
   cache:
     rotationThreshold: 1000
-  # Supplied fpRate must be finite and strictly between 0 and 1.
-  # Omit it for the default; explicit zero, NaN and infinities are invalid.
-  bloom:
-    volumes:
-      expectedKeys: 100000000
-      fpRate: "0.01"
-    ledgerMetadata:
-      expectedKeys: 1000000
-      fpRate: "0.001"
-    preparedQueries:
-      expectedKeys: 1000000
-      fpRate: "0.001"
   persistence:
     wal:
       size: 5Gi
@@ -558,6 +548,10 @@ spec:
   # is 90; set it explicitly here so the resource policy is visible.
   goMemLimitRatio: 90
 ```
+
+Application Bloom filters are experimental in RC.7. To opt in per type via
+`spec.bloom`, follow the
+[sizing and policy revision procedure](../../docs/ops/deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
 
 ### Configure a NATS Event Sink
 

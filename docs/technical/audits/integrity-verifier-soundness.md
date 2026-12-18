@@ -96,6 +96,12 @@ until the independent [challenge](../contributing/ai-audit-challenge.md) at the
 same SHA tries to disprove it. Preserve stable finding identities and keep one
 root cause across multiple affected passes or callers.
 
+For RPC evidence, enable the experimental checker on the target node. A
+disabled node must return `FailedPrecondition` before pinning the primary
+snapshot or allocating replay storage. `TestCheckStoreDisabledBeforeExecution`
+exercises this boundary with no store or stream. Direct `Checker.Check`
+fixtures exercise the verifier independently of RPC availability.
+
 ## Production source map
 
 | Boundary | Sources and required evidence |

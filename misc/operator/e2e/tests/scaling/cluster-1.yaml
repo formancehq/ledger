@@ -3,6 +3,9 @@ kind: Cluster
 metadata:
   name: scale-cluster
 spec:
+  extraEnv:
+    - name: EXPERIMENTAL_STORE_CHECK
+      value: "true"
   replicas: 1
   image:
     repository: ledger

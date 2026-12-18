@@ -14,12 +14,26 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
 
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 )
+
+func TestCheckStoreDisabledBeforeExecution(t *testing.T) {
+	t.Parallel()
+
+	// No store or stream is available. Entering the checker would dereference
+	// one of them instead of returning the disabled status.
+	server := &BucketServiceServerImpl{}
+	err := server.CheckStore(&servicepb.CheckStoreRequest{}, nil)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Contains(t, status.Convert(err).Message(), "EXPERIMENTAL_STORE_CHECK=true")
+}
 
 // healthShim returns SERVING for any request so we can use the standard
 // health pb to validate connectivity through the multi-server.

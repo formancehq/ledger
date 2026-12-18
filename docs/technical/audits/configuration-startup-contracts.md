@@ -47,6 +47,13 @@ before reading the new one and rejects that prior layout before first-boot
 identity persistence. Test both physical keys and the unsafe-override path;
 the old probe is a rejection guard, not a compatibility read path.
 
+Verify that the server flag and environment binding for the experimental
+store checker default to disabled, that normal startup logs the effective
+setting on the node, and that Operator opt-in uses `spec.extraEnv`. The setting
+is local to the checker RPC. Run `TestLoadConfig_ExperimentalStoreCheck` and
+`TestLoadConfigBloomDisabledByDefault` for the startup defaults. Application
+Bloom sizing is enabled explicitly per attribute type.
+
 TTL, the query-checkpoint limit, and cache/bloom settings use committed
 `ClusterPolicy`; node-local flags describe desired values. The policy has one
 monotonic revision, and the persisted cluster-state row is derived from it.

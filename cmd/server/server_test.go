@@ -16,6 +16,31 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
+func TestLoadConfig_ExperimentalStoreCheck(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		env  string
+		args []string
+		want bool
+	}{
+		{name: "disabled by default"},
+		{name: "enabled by flag", args: []string{"--experimental-store-check"}, want: true},
+		{name: "enabled by environment", env: "true", want: true},
+		{name: "flag overrides environment", env: "true", args: []string{"--experimental-store-check=false"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("EXPERIMENTAL_STORE_CHECK", test.env)
+			cmd := NewRunCommand()
+			require.NoError(t, cmd.ParseFlags(append([]string{"--node-id=1", "--cluster-id=store-check-test"}, test.args...)))
+			require.NoError(t, service.BindEnvToCommandWithError(cmd))
+
+			cfg, err := LoadConfig(t.Context(), cmd)
+			require.NoError(t, err)
+			require.Equal(t, test.want, cfg.ExperimentalStoreCheck)
+		})
+	}
+}
+
 func TestLoadBloomConfigIncludesLedgerMetadata(t *testing.T) {
 	t.Parallel()
 

@@ -753,16 +753,20 @@ This ensures the Raft index is properly aligned with the restored data.
 ### Post-Restore Checking
 
 If the recovery procedure requires a business integrity check, keep client
-traffic blocked after normal startup and run the on-demand checker through the
-operator-accessible gRPC port:
+traffic blocked and [temporarily enable the experimental store checker](correctness.md#enable-the-experimental-store-checker)
+on the restored node. After normal startup, run the check through the
+operator-accessible gRPC port.
 
 ```bash
-ledgerctl --server localhost:9999 store check --timeout 30m
+set -o pipefail
+ledgerctl --server localhost:9999 store check --timeout 30m --json |
+  jq -e '.valid == true and .errorCount == 0'
 ```
 
-Inspect the result and open client traffic only after a successful check. The
-plain command exits non-zero on reported integrity errors; structured output
-must be inspected for `valid: false` because it does not use that exit status.
+Require both a successful command and `valid: true` before opening client
+traffic. The plain command exits non-zero on integrity findings. With JSON or
+YAML output, integrity findings set `valid: false` even when the command exits
+successfully.
 The checker verifies its documented audit-bound projections, not every
 technical dataset. Large checks can exhaust memory or exceed the timeout;
 allocate resources accordingly. A failed or interrupted check does not undo a
