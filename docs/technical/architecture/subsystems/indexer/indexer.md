@@ -67,8 +67,9 @@ carries the transient-volume exclusions. The builder reads the range from the
 same snapshot and verifies its digest before folding it. The raw postings
 backfill extracts its required wire fields directly from those log values.
 Audited refusals and successes without new logs move the audit cursor without
-moving the log watermark. A gap or inconsistent log range stops the fold
-before certification.
+moving the log watermark. A gap, inconsistent range, or invalid log payload stops the fold
+before certification. Cancellation ends the pass. A storage read error leaves
+the pending work eligible for retry.
 
 A Pebble batch contains only complete audit entries. The configured batch
 size is a soft limit so a single proposal can exceed it. The batch commits

@@ -1259,6 +1259,47 @@ func TestProcessAuditEntries_BatchBoundaryAndCursorAdvance(t *testing.T) {
 	assert.Equal(t, uint64(3), got, "no-op pass must not double-count")
 }
 
+func TestProcessAuditEntriesRetriesBatchAfterMissingLog(t *testing.T) {
+	t.Parallel()
+	const ledger = "ledger"
+	primary, usage := newUsageTestStores(t)
+	postings := []*commonpb.Posting{usagePosting("world", "account", "USD", 1)}
+	order := createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{Postings: postings})
+
+	seedAuditData(t, primary, []seedAuditEntry{{
+		seq: 1, success: true,
+		items: []seedAuditItem{
+			{order: order, logSeq: 1, log: createdTxLog(1, ledger, nil, postings, nil, nil, nil)},
+			{order: order, logSeq: 2},
+		},
+	}})
+	builder := newTestBuilder(primary, usage, 2)
+	cursor, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
+	require.ErrorContains(t, err, "missing log referenced by audit item at seq 2")
+	require.Zero(t, cursor)
+	progress, err := usage.ReadProgress()
+	require.NoError(t, err)
+	require.Zero(t, progress)
+	count, err := usage.GetCounter(ledger, usagestore.CounterPosting)
+	require.NoError(t, err)
+	require.Zero(t, count)
+
+	batch := primary.OpenWriteSession()
+	log := createdTxLog(2, ledger, nil, postings, nil, nil, nil)
+	require.NoError(t, batch.SetProto(usageColdLogKey(2), log.WithoutSequence()))
+	require.NoError(t, batch.Commit())
+
+	cursor, err = builder.processAuditEntries(t.Context(), cursor, time.Time{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, cursor)
+	progress, err = usage.ReadProgress()
+	require.NoError(t, err)
+	require.Equal(t, cursor, progress)
+	count, err = usage.GetCounter(ledger, usagestore.CounterPosting)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
+}
+
 // TestProcessAuditEntries_ResumeFromCursorSkipsProcessed verifies the cursor
 // filter: starting from a non-zero cursor skips already-consumed entries and
 // only folds the tail.

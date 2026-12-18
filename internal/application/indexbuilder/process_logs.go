@@ -2,6 +2,7 @@ package indexbuilder
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -162,9 +163,9 @@ func (b *Builder) foldAuditBatch(
 		if err != nil {
 			return watermark, err
 		}
-		logs, err := auditLogs.Read(ctx, record)
+		logs, err := readCommittedAuditLogs(ctx, auditLogs, record)
 		if err != nil {
-			return watermark, historyReplayInvariantf("%v", err)
+			return watermark, err
 		}
 		if first != 0 {
 			pending, horizon, err = b.foldAuditLogs(ctx, handle, batch, record, logs, last)
@@ -248,6 +249,15 @@ func auditLogRange(entry *auditpb.AuditEntry, previous, target uint64) (uint64, 
 	}
 
 	return first, last, nil
+}
+
+func readCommittedAuditLogs(ctx context.Context, reader *query.AuditLogReader, record *auditpb.AuditRecord) ([]*commonpb.Log, error) {
+	logs, err := reader.Read(ctx, record)
+	if errors.Is(err, query.ErrAuditLogIntegrity) {
+		return nil, fmt.Errorf("%w: %w", errHistoryReplayInvariant, err)
+	}
+
+	return logs, err
 }
 
 func (b *Builder) foldAuditLogs(

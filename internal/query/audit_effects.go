@@ -15,6 +15,10 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
+// ErrAuditLogIntegrity identifies invalid committed audit data. Iterator
+// failures and cancellation retain their original error classification.
+var ErrAuditLogIntegrity = errors.New("invalid committed audit effects")
+
 // MissingAuditLogError means the audit header references a log key that is absent.
 type MissingAuditLogError struct {
 	AuditSequence uint64
@@ -71,24 +75,28 @@ func (r *AuditLogReader) Verify(ctx context.Context, record *auditpb.AuditRecord
 }
 
 func (r *AuditLogReader) walk(ctx context.Context, record *auditpb.AuditRecord, visit func(uint64, []byte) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	entry, effects := record.GetEntry(), record.GetEffects()
 	if entry == nil {
-		return errors.New("missing audit header")
+		return fmt.Errorf("%w: missing audit header", ErrAuditLogIntegrity)
 	}
 	if effects != nil && len(effects.ProtoReflect().GetUnknown()) != 0 {
-		return fmt.Errorf("audit entry %d has unsupported transient effects fields", entry.GetSequence())
+		return fmt.Errorf("%w: audit entry %d has unsupported transient effects fields", ErrAuditLogIntegrity, entry.GetSequence())
 	}
 	success := entry.GetSuccess()
 	first, last := success.GetMinLogSequence(), success.GetMaxLogSequence()
 	switch {
 	case first == 0 && last == 0 && len(effects.GetTransientVolumes()) == 0:
 		if len(record.GetEffectsHash()) != 0 {
-			return fmt.Errorf("audit entry %d has a digest without committed effects", entry.GetSequence())
+			return fmt.Errorf("%w: audit entry %d has a digest without committed effects", ErrAuditLogIntegrity, entry.GetSequence())
 		}
 
 		return nil
 	case success == nil || (first == 0 && last != 0) || last < first:
-		return fmt.Errorf("audit entry %d has an inconsistent committed log range", entry.GetSequence())
+		return fmt.Errorf("%w: audit entry %d has an inconsistent committed log range", ErrAuditLogIntegrity, entry.GetSequence())
 	}
 
 	digest := sha256.New()
@@ -116,12 +124,12 @@ func (r *AuditLogReader) walk(ctx context.Context, record *auditpb.AuditRecord, 
 			} else {
 				found, err := logIndexSequence(r.iter.Key())
 				if err != nil {
-					return err
+					return fmt.Errorf("%w: %w", ErrAuditLogIntegrity, err)
 				}
 				valid = found == sequence
 			}
 			if !valid {
-				return &MissingAuditLogError{AuditSequence: entry.GetSequence(), LogSequence: sequence}
+				return fmt.Errorf("%w: %w", ErrAuditLogIntegrity, &MissingAuditLogError{AuditSequence: entry.GetSequence(), LogSequence: sequence})
 			}
 			value, err := r.iter.ValueAndErr()
 			if err != nil {
@@ -130,7 +138,7 @@ func (r *AuditLogReader) walk(ctx context.Context, record *auditpb.AuditRecord, 
 			auditpb.AppendLogToDigest(digest, value)
 			if visit != nil {
 				if err := visit(sequence, value); err != nil {
-					return fmt.Errorf("reading log %d for audit entry %d: %w", sequence, entry.GetSequence(), err)
+					return fmt.Errorf("%w: decoding log %d for audit entry %d: %w", ErrAuditLogIntegrity, sequence, entry.GetSequence(), err)
 				}
 			}
 			if sequence == last {
@@ -141,7 +149,7 @@ func (r *AuditLogReader) walk(ctx context.Context, record *auditpb.AuditRecord, 
 	}
 	auditpb.AppendTransientEffectsToDigest(digest, effects)
 	if !bytes.Equal(digest.Sum(nil), record.GetEffectsHash()) {
-		return fmt.Errorf("audit entry %d committed effects digest mismatch", entry.GetSequence())
+		return fmt.Errorf("%w: audit entry %d committed effects digest mismatch", ErrAuditLogIntegrity, entry.GetSequence())
 	}
 
 	return nil

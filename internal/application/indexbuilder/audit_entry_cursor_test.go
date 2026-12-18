@@ -2,9 +2,11 @@ package indexbuilder
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -20,6 +22,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -120,6 +123,7 @@ func TestAuditEntryCursorCommitsWholeProjection(t *testing.T) {
 
 	watermark, err := b.processLogs(ctx, 0, time.Time{})
 	require.ErrorContains(t, err, "references missing log 1")
+	require.ErrorIs(t, err, errHistoryReplayInvariant)
 	require.Zero(t, watermark)
 	assertAuditCursorProgress(t, b, 0, 0)
 
@@ -234,4 +238,37 @@ func newAuditCursorMachine(t *testing.T, b *Builder) *state.Machine {
 	machine.State.UpdateClusterPolicy(&commonpb.ClusterPolicy{Revision: 1, QueryCheckpointLimit: 10})
 
 	return machine
+}
+
+type auditLogIteratorFailure struct {
+	dal.PebbleReader
+
+	err error
+}
+
+func (r auditLogIteratorFailure) NewIter(*pebble.IterOptions) (*pebble.Iterator, error) {
+	return nil, r.err
+}
+
+func TestReadCommittedAuditLogsPreservesRetryableErrors(t *testing.T) {
+	t.Parallel()
+	injected := errors.New("opening log iterator failed")
+	reader := query.NewAuditLogReader(auditLogIteratorFailure{err: injected})
+	record := &auditpb.AuditRecord{Entry: &auditpb.AuditEntry{
+		Sequence: 1,
+		Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{
+			MinLogSequence: 1,
+			MaxLogSequence: 1,
+		}},
+	}}
+
+	_, err := readCommittedAuditLogs(t.Context(), reader, record)
+	require.ErrorIs(t, err, injected)
+	require.NotErrorIs(t, err, errHistoryReplayInvariant)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = readCommittedAuditLogs(ctx, reader, record)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, errHistoryReplayInvariant)
 }

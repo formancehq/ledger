@@ -181,16 +181,14 @@
   `AuditEvent`, and configure NATS streams for `{topic}.audit`. Configure a new
   table per bucket stream for ClickHouse and Databricks. The new defaults and
   format are documented in the [event sink contract](../technical/architecture/subsystems/events-mirror/events.md).
-- Primary history retains the audit records and log lookups. The FSM removes
-  the separate applied-proposal index in the RC.7 fresh-storage epoch.
-- Primary history stores each log's global sequence and ledger log date once
-  per proposal, through the audit range and timestamp. HTTP, gRPC and sink
-  log payloads retain both fields. Start RC.7 with the same build on all
-  nodes. Use fresh volumes when switching from an earlier RC.7 development
-  build with the previous audit log encoding.
-- A successful proposal that produces logs writes one history lookup row
-  at its last log sequence. Older RC.7 development binaries cannot read
-  the new range lookup rows.
+- Primary history stores one log row per global sequence. The key supplies the
+  sequence, and the value retains the ledger log date. The audit record stores
+  the committed log range, the effects digest, and transient-volume
+  classifications. The FSM removes the separate applied-proposal index in
+  the RC.7 fresh-storage epoch.
+- HTTP, gRPC and sink log payloads retain the sequence and date. Start RC.7 with
+  the same build on all nodes. Use fresh volumes when switching from an earlier
+  RC.7 development build with grouped logs.
 
 ## Audit index status
 

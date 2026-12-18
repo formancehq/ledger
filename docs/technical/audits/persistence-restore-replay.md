@@ -31,6 +31,10 @@ Verify that controller-stamped index creations before and after the first
 checkpoint retain their controller IDs in both the registry and audited
 creation orders after restoring the second checkpoint.
 
+For recovery, give the final log an explicit sequence below its key. Verify
+that recovery rejects the row before swapping the FSM state or deriving a
+next sequence that would reuse the committed key.
+
 ## Evidence boundary
 
 A successful backup captures a flushed Pebble checkpoint. The manifest points to

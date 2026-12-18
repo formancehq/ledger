@@ -175,6 +175,13 @@ committing a whole entry ending in checkpoint creation. Boot must find the
 pending action and retry without folding the entry again. While it is
 pending, a missing marker must not cause an early terminal Apply result.
 
+Test cancellation and a storage read error while obtaining audited logs.
+The joint fold and pending checkpoint actions must remain eligible for retry.
+A missing log or invalid committed payload must fail the joint projection.
+For usage, remove one referenced log from a multi-log entry and verify that
+the counters and cursor stay at the prior batch. Restore the log and retry
+the whole pending batch.
+
 Audit-search writes for serving fields share the business projection batch
 and resume cursor. An error in that batch leaves both at their earlier
 committed position. A frozen field that exceeds the synchronous backfill

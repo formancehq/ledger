@@ -6,6 +6,7 @@ import (
 	"context"
 	"math/big"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -19,6 +20,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
@@ -70,6 +73,8 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		ownedDeltaKey      = "owned-after"
 		creationPrefix     = "ledger-operator/index/restore-cr/"
 		purgedAddress      = "purge:account"
+		bulkLedger         = "restore-audit-bulk"
+		bulkKey            = "restore-audit-bulk"
 	)
 
 	// One logical node stops and returns across the three phases, so every
@@ -85,8 +90,10 @@ var _ = Describe("Restore index registry", Ordered, func() {
 
 		// sourceRows carries the source node's complete registry rows (keyed
 		// by metadata field key) from Phase 1 into the Phase 3 comparison.
-		sourceRows     map[string]*commonpb.Index
-		sourceVersions map[string]uint32
+		sourceRows        map[string]*commonpb.Index
+		sourceVersions    map[string]uint32
+		sourceBulkLogs    []*commonpb.Log
+		bulkAuditSequence uint64
 	)
 
 	metaIndexID := func(key string) *commonpb.IndexID {
@@ -356,6 +363,43 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(result.Errors).To(BeEmpty())
 		})
 
+		It("commits a multi-log proposal with a transient volume before the later checkpoint", func() {
+			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction(bulkLedger, nil)))
+			Expect(err).To(Succeed())
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.AddAccountTypeWithPersistenceAction(bulkLedger, "clearing", "clearing:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
+				actions.AddAccountTypeWithPersistenceAction(bulkLedger, "wallet", "wallet:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL),
+			))
+			Expect(err).To(Succeed())
+
+			response, err := client.Apply(ctx, servicepb.UnsignedApplyRequest(bulkKey,
+				actions.CreateTransactionAction(bulkLedger, []*commonpb.Posting{
+					actions.NewPosting("world", "clearing:1", big.NewInt(15), "USD"),
+				}, nil, nil),
+				actions.CreateTransactionAction(bulkLedger, []*commonpb.Posting{
+					actions.NewPosting("clearing:1", "wallet:1", big.NewInt(15), "USD"),
+				}, nil, nil),
+			))
+			Expect(err).To(Succeed())
+			Expect(response.GetLogs()).To(HaveLen(2))
+			for _, log := range response.GetLogs() {
+				stored, err := actions.GetLog(ctx, client, log.GetSequence())
+				Expect(err).To(Succeed())
+				Expect(stored.GetPayload().GetApply().GetLog().GetDate().GetData()).To(BeNumerically(">", 0))
+				sourceBulkLogs = append(sourceBulkLogs, stored)
+			}
+			entries, err := actions.ListAuditEntries(ctx, client, false)
+			Expect(err).To(Succeed())
+			for _, entry := range entries {
+				if entry.GetIdempotency().GetKey() == bulkKey {
+					bulkAuditSequence = entry.GetSequence()
+					Expect(entry.GetSuccess().GetMinLogSequence()).To(Equal(sourceBulkLogs[0].GetSequence()))
+					Expect(entry.GetSuccess().GetMaxLogSequence()).To(Equal(sourceBulkLogs[1].GetSequence()))
+				}
+			}
+			Expect(bulkAuditSequence).To(BeNumerically(">", 0))
+		})
+
 		It("publishes the later checkpoint and captures the source registry", func() {
 			incResp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{Storage: storage()})
 			Expect(err).To(Succeed())
@@ -438,6 +482,33 @@ var _ = Describe("Restore index registry", Ordered, func() {
 
 			_, err = restoreClient.FinalizeRestore(ctx, &restorepb.FinalizeRestoreRequest{})
 			Expect(err).To(Succeed())
+		})
+
+		It("preserves each log and the transient effects in the restored second checkpoint", func() {
+			checkpoint, err := dal.OpenReadOnly(filepath.Join(restoreDataDir, "checkpoints", "0"), logging.Testing())
+			Expect(err).To(Succeed())
+			DeferCleanup(checkpoint.Close)
+			handle, err := checkpoint.NewReadHandle()
+			Expect(err).To(Succeed())
+			DeferCleanup(handle.Close)
+
+			record, err := query.ReadAuditRecord(ctx, handle, bulkAuditSequence)
+			Expect(err).To(Succeed())
+			volumes := record.GetEffects().GetTransientVolumes()
+			Expect(volumes).To(HaveLen(1))
+			Expect(volumes[bulkLedger].GetVolumes()).To(HaveLen(1))
+			volume := volumes[bulkLedger].GetVolumes()[0]
+			Expect(volume.GetAccount()).To(Equal("clearing:1"))
+			Expect(volume.GetAsset()).To(Equal("USD"))
+
+			reader := query.NewAuditLogReader(handle)
+			DeferCleanup(reader.Close)
+			logs, err := reader.Read(ctx, record)
+			Expect(err).To(Succeed(), "the restored logs and transient effects must match the audit digest")
+			Expect(logs).To(HaveLen(len(sourceBulkLogs)))
+			for i, log := range logs {
+				Expect(proto.Equal(log, sourceBulkLogs[i])).To(BeTrue(), "restored log %d differs from its source value", log.GetSequence())
+			}
 		})
 	})
 

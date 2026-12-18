@@ -34,6 +34,10 @@ func ReadLastLog(reader dal.PebbleReader) (*commonpb.Log, error) {
 		return nil, fmt.Errorf("reading last log: %w", err)
 	}
 
+	if log.GetSequence() != iter.Sequence() {
+		return nil, fmt.Errorf("log at key %d carries sequence %d", iter.Sequence(), log.GetSequence())
+	}
+
 	return log, nil
 }
 

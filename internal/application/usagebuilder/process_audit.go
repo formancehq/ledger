@@ -680,8 +680,7 @@ type logVolumeAnnotations struct {
 }
 
 // readLog fetches the log at logSeq and returns its posting count plus the
-// three disjoint volume-annotation lists. Empty when the log does not exist
-// or carries no transaction / annotation.
+// three disjoint volume-annotation lists. A referenced log must exist.
 func (b *Builder) readLog(ctx context.Context, logs dal.PebbleReader, logSeq uint64) (logVolumeAnnotations, error) {
 	log, err := query.ReadLogBySequence(ctx, logs, logSeq)
 	if err != nil {
@@ -689,7 +688,7 @@ func (b *Builder) readLog(ctx context.Context, logs dal.PebbleReader, logSeq uin
 	}
 
 	if log == nil {
-		return logVolumeAnnotations{}, nil
+		return logVolumeAnnotations{}, fmt.Errorf("missing log referenced by audit item at seq %d", logSeq)
 	}
 
 	apply, ok := log.GetPayload().GetType().(*commonpb.LogPayload_Apply)
