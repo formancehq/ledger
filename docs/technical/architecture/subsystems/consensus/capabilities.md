@@ -300,16 +300,16 @@ those that ignore it. The marker is the persisted declaration: an entry without
 it keeps its historical semantics on replay, and the stopped upgrade guarantees
 that no voter that ignores the marker applies an entry that carries it.
 
-`OrderTechnical.numscript_planning_failed` is such a marker. An RC.7
-FSM re-plans the script of a flagged order and returns the planning failure; an
-RC.6 FSM ignores the flag and executes the script. Only RC.7 leaders produce
-flagged orders, and RC.7 starts on fresh volumes after every RC.6 voter has
-stopped: see the
-[RC.7 cutover](../../../../ops/upgrades.md#rc7-operator-cutover-procedure).
+A `REPLAN` preparation journal is such a marker. An RC.7 FSM repeats planning
+and can return the reproduced failure. Only RC.7 leaders produce these journals
+after the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#rc7-operator-cutover-procedure).
+A cluster not managed by the operator must stop every RC.6 member before
+starting an RC.7 member.
 
 The same cutover carries a change to an existing marker. An RC.7 FSM
 checks the transaction reference of an order marked
-`OrderTechnical.preload_unavailable` that whitelists
+the journal outcome `PRELOAD_UNAVAILABLE` that whitelists
 `TRANSACTION_REFERENCE_CONFLICT`, and skips it when the reference exists; an
 RC.6 FSM fails the batch with `PRELOAD_UNAVAILABLE` before that check. RC.7
 replays no RC.6 entry, so audit replay meets only RC.7 outcomes, and it reaches
@@ -410,7 +410,7 @@ required for the new transaction and Numscript metadata rule, not for `CreateLed
 
 Forwarded preload gaps also change apply at the same boundary without a
 capability. RC.4 rejects a keyed batch carrying an order marked
-`OrderTechnical.preload_unavailable` with the uncommitted `PRELOAD_UNAVAILABLE`
+the journal outcome `PRELOAD_UNAVAILABLE` with the uncommitted `PRELOAD_UNAVAILABLE`
 before executing any order. RC.5 executes the batch in sequence and fails the
 marked order at its own position, so an earlier definitive rejection is
 audited and frozen. RC.4 audited no such batch, so audit replay meets only
@@ -421,16 +421,23 @@ unchanged.
 Numscript resolution-input classification changes at the RC.6-to-RC.7 stopped
 boundary without a capability ID. A metadata value can redirect resolution to
 an undeclared balance before the historical aggregate hash can be compared;
-RC.6 rejects that coverage miss as fatal. New RC.7 orders carry eight-byte
-checkpoints chained from the preceding checkpoint and the sorted new inputs
-in each query batch; repeated reads add no checkpoint. Apply
-compares each checkpoint during coverage-gated resolution before following a
-changed dependency, returning retryable stale when a value moved. The
-checkpoint payload is the persisted semantic marker, independent of node-local
-state. The operator stops all RC.6 voters before starting RC.7 on empty
-schema-4 volumes. RC.7 removes aggregate-hash replay, and the original RC.6
-volumes remain available for rollback on RC.6. This change requires no
-capability activation and leaves the service gRPC fields and revision unchanged.
+RC.6 rejects that coverage miss as fatal. RC.7 uses
+`OrderTechnical.preparation_read_journal` at tag 2 as its Raft marker.
+Each completed call adds a 16-byte typed call fingerprint and a 16-byte
+observation fingerprint, including repeated calls. Selectors and re-execution
+of deferred preparation failures compare observations strictly. The `EXECUTION_READY` outcome
+verifies the VM trace during execution and permits changed values while the
+order's coverage still authorizes each access. Audit stores the business
+intent independently of this marker.
+The [preparation journal contract](../fsm/preload.md#ordered-preparation-reads)
+defines the verdicts and byte limits. The RC.7 schema 4
+cutover starts a fresh cluster after stopping every RC.6 voter. RC.7 removes
+the aggregate hash and compacts the internal `OrderTechnical` field numbers
+under that boundary. The release format also requires fresh volumes when coming from a development
+build with the previous numbering. RC.6 volumes
+and their WAL stay available for rollback with the RC.6 binaries. The service
+protocol revision remains unchanged. No capability activation is needed at
+this stopped boundary.
 
 Mirror ledgers refuse TRANSIENT account types from RC.7 without a capability
 ID. RC.6 stores such a type on a mirror, so the rule changes the outcome of a

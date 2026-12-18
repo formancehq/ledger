@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/big"
 	"math/rand"
-	"strings"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -145,9 +144,8 @@ send [USD 1] (
 	require.Equal(t, domain.ErrReasonValidation, both.Reason)
 }
 
-// A missing metadata read is state-dependent: under the workload's idempotency
-// key admission forwards it, and the FSM refuses it as PRELOAD_UNAVAILABLE.
-func TestScript_StateDependentResolutionForwarded(t *testing.T) {
+// A completed missing metadata read produces a VM failure at apply.
+func TestScript_MissingMetadataFailsAtApply(t *testing.T) {
 	t.Parallel()
 
 	res := NewGlobalState().Apply(bulkOf(scriptReq("L", `vars {
@@ -158,7 +156,7 @@ send [USD 1] (
 	destination = $dst
 )`, nil, false)))
 	require.False(t, res.OK)
-	require.Equal(t, domain.ErrReasonPreloadUnavailable, res.Reason)
+	require.Equal(t, domain.ErrReasonNumscriptExecutionError, res.Reason)
 }
 
 func TestScript_LibraryVersions(t *testing.T) {
@@ -404,10 +402,17 @@ send $m (
 )`, nil, false)
 
 	// The unfunded debit fails the floor in the FSM, yet admission folds it:
-	// a:1 reads negative, a state-dependent resolution failure.
-	verdict := NewGlobalState().admitScripts(bulkOf(oracletest.TxReqL("L", "a:1", "b:1", "USD", 10), readsBalance))
+	// a:1 reads a negative balance. The VM leaves the outcome to the FSM.
+	bulk := bulkOf(oracletest.TxReqL("L", "a:1", "b:1", "USD", 10), readsBalance)
+	var observedBalance *big.Int
+	verdict := NewGlobalState().admitScripts(bulk, func(store *scriptStore) {
+		var err error
+		observedBalance, err = store.GetBalance(t.Context(), "a:1", "", "USD", "")
+		require.NoError(t, err)
+	})
 	require.Empty(t, verdict.reason)
-	require.True(t, verdict.forwarded[1])
+	require.Equal(t, big.NewInt(-10), observedBalance)
+	require.Equal(t, domain.ErrReasonInsufficientFunds, NewGlobalState().Apply(bulk).Reason)
 
 	readsMeta := scriptReq("L", `vars {
 	account $dst = meta(@cfg:1, "dst")
@@ -421,14 +426,23 @@ send [USD 1] (
 	strict := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReq("users")))
 	require.True(t, strict.OK)
 
-	verdict = strict.State.admitScripts(bulkOf(oracletest.AddAccountMetaReq("cfg:1", "dst", commonpb.NewStringValue("b:1")), readsMeta))
+	bulk = bulkOf(oracletest.AddAccountMetaReq("cfg:1", "dst", commonpb.NewStringValue("b:1")), readsMeta)
+	var observedDestination string
+	verdict = strict.State.admitScripts(bulk, func(store *scriptStore) {
+		var present bool
+		var err error
+		observedDestination, present, err = store.GetMetadata(t.Context(), "cfg:1", "", "dst")
+		require.NoError(t, err)
+		require.True(t, present)
+	})
 	require.Empty(t, verdict.reason)
-	require.False(t, verdict.forwarded[1])
+	require.Equal(t, "b:1", observedDestination)
+	require.Equal(t, domain.ErrReasonAccountNotMatchingType, strict.State.Apply(bulk).Reason)
 }
 
 // Admission's batch effects are exact: a debit the FSM would refuse as a
-// volume overflow still leaves the account negative for a later balance(), so
-// the script is forwarded; the FSM refuses the debit before it reaches it.
+// volume overflow still leaves the account negative for a later balance().
+// The FSM refuses the debit before reaching that script.
 func TestScript_AdmissionEffectsDoNotWrap(t *testing.T) {
 	t.Parallel()
 
@@ -456,12 +470,16 @@ send $m (
 	// The FSM alone refuses the debit: a:1's output cannot take two more.
 	require.Equal(t, domain.ErrReasonVolumeOverflow, seeded.State.ApplyAdmitted(bulk, Admission{}).Reason)
 
-	// Admission folds the debit exactly, reads a:1 at 10-(2^256-1)-2 and
-	// forwards the script; wrapped at 2^256 the output would read 1 and the
-	// balance 9.
-	verdict := seeded.State.admitScripts(bulk)
+	// Admission folds the debit exactly. The FSM reaches the earlier debit
+	// first and refuses it before running the dependent script.
+	var observedBalance *big.Int
+	verdict := seeded.State.admitScripts(bulk, func(store *scriptStore) {
+		var err error
+		observedBalance, err = store.GetBalance(t.Context(), "a:1", "", "USD", "")
+		require.NoError(t, err)
+	})
 	require.Empty(t, verdict.reason)
-	require.True(t, verdict.forwarded[1])
+	require.Equal(t, new(big.Int).Sub(big.NewInt(8), maxAmount.ToBig()), observedBalance)
 	require.Equal(t, domain.ErrReasonVolumeOverflow, seeded.State.Apply(bulk).Reason)
 }
 
@@ -521,8 +539,8 @@ func TestScript_AdmissionOlderThanApply(t *testing.T) {
 	require.Equal(t, domain.ErrReasonLedgerDeleted, deleted.ApplyAdmitted(skipped, live.Admit(skipped)).Reason)
 
 	forwarded := bulkOf(scriptReq("L", metaReadScript, nil, false))
-	require.Equal(t, domain.ErrReasonPreloadUnavailable, live.Apply(forwarded).Reason)
-	require.Equal(t, domain.ErrReasonPreloadUnavailable, deleted.ApplyAdmitted(forwarded, live.Admit(forwarded)).Reason)
+	require.Equal(t, domain.ErrReasonNumscriptExecutionError, live.Apply(forwarded).Reason)
+	require.Equal(t, domain.ErrReasonLedgerDeleted, deleted.ApplyAdmitted(forwarded, live.Admit(forwarded)).Reason)
 }
 
 // A forwarded order fails the batch when the FSM reaches it: an earlier
@@ -537,20 +555,16 @@ func TestScript_ForwardedOrderFailsInSequence(t *testing.T) {
 	require.False(t, alone.OK)
 	require.NotEqual(t, domain.ErrReasonPreloadUnavailable, alone.Reason)
 
-	res := live.Apply(bulkOf(missingRevert, scriptReq("L", metaReadScript, nil, false)))
+	res := live.ApplyAdmitted(bulkOf(missingRevert, scriptReq("L", metaReadScript, nil, false)), Admission{forwarded: map[int]bool{1: true}})
 	require.Equal(t, alone.Reason, res.Reason)
 	require.Len(t, res.Orders, 1)
 
-	res = live.Apply(bulkOf(scriptReq("L", metaReadScript, nil, false), missingRevert))
+	res = live.ApplyAdmitted(bulkOf(scriptReq("L", metaReadScript, nil, false), missingRevert), Admission{forwarded: map[int]bool{0: true}})
 	require.Equal(t, domain.ErrReasonPreloadUnavailable, res.Reason)
 	require.Len(t, res.Orders, 1)
 }
 
-// Admission on an already deleted ledger reads its purged data: the reference
-// skip no longer applies, the library is empty and a mutable read forwards.
-// A forwarded order reaches the deleted-ledger check only when the FSM can
-// skip it on its reference. A missing reference and a script that resolves
-// cleanly both reach it.
+// The FSM checks the deleted ledger before executing a script with missing metadata.
 func TestScript_AdmissionOnDeletedLedger(t *testing.T) {
 	t.Parallel()
 
@@ -558,7 +572,7 @@ func TestScript_AdmissionOnDeletedLedger(t *testing.T) {
 
 	require.Equal(t, domain.ErrReasonLedgerDeleted,
 		deleted.Apply(bulkOf(withReference(scriptReq("L", metaReadScript, nil, false), "R", true))).Reason)
-	require.Equal(t, domain.ErrReasonPreloadUnavailable,
+	require.Equal(t, domain.ErrReasonLedgerDeleted,
 		deleted.Apply(bulkOf(withReference(scriptReq("L", metaReadScript, nil, false), "R", false))).Reason)
 	require.Equal(t, domain.ErrReasonLedgerDeleted, deleted.Apply(bulkOf(referenceReq("L", "ns0", "1.0.0", nil))).Reason)
 	require.Equal(t, domain.ErrReasonNumscriptParseError, deleted.Apply(bulkOf(scriptReq("L", "send [USD", nil, false))).Reason)
@@ -582,7 +596,7 @@ send [USD 1] (
 	destination = @b
 )`
 
-// A create the FSM can skip on its reference is never refused for its script.
+// A keyed create the FSM can skip on its reference forwards its planning failure.
 // Admission plans it whatever it predicts and hands a planning failure to the
 // FSM, which skips the order or re-plans it to the same failure.
 func TestScript_SkippableReferenceLeavesPlanningFailureToFSM(t *testing.T) {
@@ -595,7 +609,7 @@ func TestScript_SkippableReferenceLeavesPlanningFailureToFSM(t *testing.T) {
 	}
 
 	refused := live.Admit(bulkOf(unplannable("fresh", false)))
-	require.Equal(t, domain.ErrReasonNumscriptExecutionError, refused.reason)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, refused.reason)
 
 	// The reference exists: admission still plans the script, and the FSM skips.
 	skipped := Bulk{Requests: []*servicepb.Request{unplannable("R", true)}, IdempotencyKey: "k"}
@@ -618,11 +632,27 @@ func TestScript_SkippableReferenceLeavesPlanningFailureToFSM(t *testing.T) {
 	require.Equal(t, domain.ErrReasonLedgerDeleted, deleted.State.Apply(skipped).Reason)
 
 	// The reference is free: the FSM refuses with admission's reason.
-	fresh := bulkOf(unplannable("fresh", true))
+	fresh := Bulk{Requests: []*servicepb.Request{unplannable("fresh", true)}, IdempotencyKey: "fresh"}
 	verdict = live.Admit(fresh)
 	require.Empty(t, verdict.reason)
 	require.Contains(t, verdict.replanned, 0)
 	require.Equal(t, refused.reason, live.ApplyAdmitted(fresh, verdict).Reason)
+}
+
+func TestScript_EphemeralIdempotencyKeyLeavesPlanningFailureToFSM(t *testing.T) {
+	t.Parallel()
+
+	live, _ := scriptFixtures(t)
+	unplannable := withReference(scriptReq("L", unplannableScript, map[string]string{"m": "@world"}, false), "R", true)
+	bulk := bulkOf(oracletest.TxReqL("L", "unfunded", "a", "USD", 1), unplannable)
+
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, live.Apply(bulk).Reason)
+
+	bulk.HasEphemeralIdempotencyKey = true
+	verdict := live.Admit(bulk)
+	require.Empty(t, verdict.reason)
+	require.Contains(t, verdict.replanned, 1)
+	require.Equal(t, domain.ErrReasonInsufficientFunds, live.ApplyAdmitted(bulk, verdict).Reason)
 }
 
 // A library reference's planning failure is never refused at admission: the
@@ -636,7 +666,7 @@ func TestScript_ReferencePlanningFailureIsLeftToFSM(t *testing.T) {
 	vars := map[string]string{"m": "@world"}
 
 	inline := live.Admit(bulkOf(scriptReq("L", unplannableScript, vars, false)))
-	require.Equal(t, domain.ErrReasonNumscriptExecutionError, inline.reason)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, inline.reason)
 
 	saved := live.Apply(bulkOf(saveReq("L", "bad", "1.0.0", unplannableScript)))
 	require.True(t, saved.OK, saved.Reason)
@@ -674,19 +704,42 @@ func TestScript_ReplannedFailureIsStaleWhenLatestAdvances(t *testing.T) {
 	bulk := bulkOf(referenceReq("L", "bad", "latest", vars))
 	verdict := first.State.Admit(bulk)
 	require.Contains(t, verdict.replanned, 0)
-	require.Equal(t, domain.ErrReasonNumscriptExecutionError, first.State.ApplyAdmitted(bulk, verdict).Reason)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, first.State.ApplyAdmitted(bulk, verdict).Reason)
 
 	readmitted := second.State.Admit(bulk)
-	require.Equal(t, verdict.replanned[0].inputs, readmitted.replanned[0].inputs)
 	require.NotEqual(t, verdict.Key(), readmitted.Key())
 
 	stale := second.State.ApplyAdmitted(bulk, verdict)
-	require.Equal(t, domain.ErrStaleProposal.Reason(), stale.Reason)
+	require.Equal(t, domain.ErrStaleInputsResolution.Reason(), stale.Reason)
 	require.Equal(t, hashState(second.State), hashState(stale.State))
-	require.Equal(t, domain.ErrReasonNumscriptExecutionError, second.State.ApplyAdmitted(bulk, readmitted).Reason)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, second.State.ApplyAdmitted(bulk, readmitted).Reason)
 
 	exact := bulkOf(referenceReq("L", "bad", "1.0.0", vars))
-	require.Equal(t, domain.ErrReasonNumscriptExecutionError, second.State.ApplyAdmitted(exact, first.State.Admit(exact)).Reason)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, second.State.ApplyAdmitted(exact, first.State.Admit(exact)).Reason)
+}
+
+func TestScript_PreparedLatestIsStaleWhenVersionAdvances(t *testing.T) {
+	t.Parallel()
+
+	live, _ := scriptFixtures(t)
+	first := live.Apply(bulkOf(saveReq("L", "prepared", "1.0.0", "send [USD 1] (source = @world destination = @first)")))
+	require.True(t, first.OK, first.Reason)
+
+	bulk := bulkOf(referenceReq("L", "prepared", "latest", nil))
+	admitted := first.State.Admit(bulk)
+	require.Equal(t, "1.0.0", admitted.latestVersions[0])
+
+	second := first.State.Apply(bulkOf(saveReq("L", "prepared", "2.0.0", "send [USD 1] (source = @world destination = @second)")))
+	require.True(t, second.OK, second.Reason)
+	stale := second.State.ApplyAdmitted(bulk, admitted)
+	require.Equal(t, domain.ErrStaleInputsResolution.Reason(), stale.Reason)
+	require.Equal(t, hashState(second.State), hashState(stale.State))
+
+	readmitted := second.State.Admit(bulk)
+	require.Equal(t, "2.0.0", readmitted.latestVersions[0])
+	require.NotEqual(t, admitted.Key(), readmitted.Key())
+	applied := second.State.ApplyAdmitted(bulk, readmitted)
+	require.True(t, applied.OK, applied.Reason)
 }
 
 // A reference admission found missing is bound to its absence. When the script
@@ -724,8 +777,7 @@ func TestScript_ForwardedOrderChecksItsReferenceFirst(t *testing.T) {
 	live, _ := scriptFixtures(t)
 
 	bulk := bulkOf(withReference(scriptReq("L", metaReadScript, nil, false), "late", true))
-	verdict := live.Admit(bulk)
-	require.True(t, verdict.forwarded[0])
+	verdict := Admission{forwarded: map[int]bool{0: true}}
 	require.Equal(t, domain.ErrReasonPreloadUnavailable, live.ApplyAdmitted(bulk, verdict).Reason)
 
 	taken := live.Apply(bulkOf(oracletest.TxReqRefL("L", "late", "world", "a", "USD", 1)))
@@ -736,17 +788,16 @@ func TestScript_ForwardedOrderChecksItsReferenceFirst(t *testing.T) {
 	require.NotNil(t, skipped.Orders[0].Skipped)
 
 	unskippable := bulkOf(withReference(scriptReq("L", metaReadScript, nil, false), "late", false))
-	require.Equal(t, domain.ErrReasonPreloadUnavailable, taken.State.ApplyAdmitted(unskippable, live.Admit(unskippable)).Reason)
+	require.Equal(t, domain.ErrReasonPreloadUnavailable, taken.State.ApplyAdmitted(unskippable, verdict).Reason)
 }
 
-// The FSM reproduces a forwarded planning failure only over the values
-// admission read; a changed input is a retryable stale rejection.
-func TestScript_ReplannedFailureIsStaleWhenInputChanges(t *testing.T) {
+// The compiler rejects scaling before the VM observes the wallet.
+func TestScript_ReplannedCompileFailureIsIndependentOfBalanceChange(t *testing.T) {
 	t.Parallel()
 
 	live, _ := scriptFixtures(t)
 
-	bulk := bulkOf(withReference(scriptReq("L", unplannableAfterReadScript, nil, false), "fresh", true))
+	bulk := Bulk{Requests: []*servicepb.Request{withReference(scriptReq("L", unplannableAfterReadScript, nil, false), "fresh", true)}, IdempotencyKey: "scaling"}
 	verdict := live.Admit(bulk)
 	require.Empty(t, verdict.reason)
 	require.Contains(t, verdict.replanned, 0)
@@ -754,44 +805,16 @@ func TestScript_ReplannedFailureIsStaleWhenInputChanges(t *testing.T) {
 
 	funded := live.Apply(bulkOf(oracletest.TxReqL("L", "world", "a", "USD", 5)))
 	require.True(t, funded.OK, funded.Reason)
-	require.Equal(t, domain.ErrStaleInputsResolution.Reason(), funded.State.ApplyAdmitted(bulk, verdict).Reason)
+	require.Equal(t, domain.ErrNumscriptScalingUnsupported.Reason(), funded.State.ApplyAdmitted(bulk, verdict).Reason)
 	require.Equal(t, domain.ErrNumscriptScalingUnsupported.Reason(), funded.State.Apply(bulk).Reason)
 }
 
-// A script that reaches its planning failure through a balance or metadata
-// value is never refused at admission: with another value the batch can have
-// frozen another order's refusal under the key. The FSM re-plans it to the
-// same failure. Under force no balance is read, so admission refuses.
-func TestScript_FailureAfterStateReadIsLeftToFSM(t *testing.T) {
+// Inline scaling fails at admission before the balance origin is evaluated.
+func TestScript_InlineScalingRejectedBeforeStateRead(t *testing.T) {
 	t.Parallel()
 
 	live, _ := scriptFixtures(t)
-	scaling := domain.ErrNumscriptScalingUnsupported.Reason()
-
-	bulk := bulkOf(scriptReq("L", unplannableAfterReadScript, nil, false))
-	verdict := live.Admit(bulk)
-	require.Empty(t, verdict.reason)
-	require.Empty(t, verdict.forwarded)
-	require.Contains(t, verdict.replanned, 0)
-	require.Equal(t, scaling, live.ApplyAdmitted(bulk, verdict).Reason)
-
-	require.Equal(t, Admission{reason: scaling}, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, true))))
-
-	// A compile failure is raised once resolution is over, and follows the
-	// same rule.
-	var overflow strings.Builder
-	overflow.WriteString("vars {\n\tmonetary $amt = balance(@a, USD)\n}\nsend $amt (\n\tsource = @world\n\tdestination = {\n")
-	for i := range 299 {
-		fmt.Fprintf(&overflow, "\t\t1/300 to @d%d\n", i)
-	}
-	overflow.WriteString("\t\tremaining to @b\n\t}\n)")
-
-	bulk = bulkOf(scriptReq("L", overflow.String(), nil, false))
-	verdict = live.Admit(bulk)
-	require.Empty(t, verdict.reason)
-	require.Contains(t, verdict.replanned, 0)
-	require.Equal(t, domain.ErrReasonNumscriptCompileError, live.ApplyAdmitted(bulk, verdict).Reason)
-
-	require.Equal(t, Admission{reason: domain.ErrReasonNumscriptCompileError},
-		live.Admit(bulkOf(scriptReq("L", overflow.String(), nil, true))))
+	want := Admission{reason: domain.ErrNumscriptScalingUnsupported.Reason()}
+	require.Equal(t, want, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, false))))
+	require.Equal(t, want, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, true))))
 }

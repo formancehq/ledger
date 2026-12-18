@@ -33,9 +33,8 @@ import (
 // rc.4 node before starting rc.5. validateRCUpgrade checks adjacency, and
 // rc.6 removes the published ValidateRestore RPC at the unchanged service
 // protocol revision, so old and new restore-mode servers must not overlap.
-// RC.7 introduces Numscript input checkpoints after the published RC.6, whose
-// aggregate-hash apply path would classify the same order differently. Stop
-// RC.6 voters before checkpoint orders can be proposed. RC.7 requires fresh
+// RC.7 replaces the Numscript aggregate input hash with a preparation read
+// journal. Stop all RC.6 voters before proposing journaled orders. RC.7 requires fresh
 // volumes instead of the stopped upgrade path and changes signing persistence,
 // Discovery, and backup RPCs. validateRCUpgrade rejects old-to-RC.7 updates.
 // Keep the boundary listed so scripts/checkprotocolversion

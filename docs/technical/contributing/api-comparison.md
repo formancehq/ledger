@@ -268,11 +268,12 @@ the script's failure keeps its HTTP status, gRPC code, reason and context. For
 a keyed request it is now decided at apply; a definitive failure is audited
 and frozen under the key, while one the ledger cannot commit (such as an
 unclassified compile error) leaves the key free, so a same-key retry runs
-again. A keyed state-dependent failure (after a balance or metadata read),
-when the skip is not predicted, is skipped if the reference was committed
-before apply. Otherwise it fails the batch at that order with the retryable
-`PRELOAD_UNAVAILABLE`, unless an earlier order fails definitively. An unkeyed request that is not predicted to skip is
-still refused before consensus. A request whose script
+again. A completed balance or metadata read can produce a VM business failure.
+Admission proposes the covered order for execution on current inputs. A storage
+read error that leaves preparation incomplete can return retryable
+`PRELOAD_UNAVAILABLE` after the reference check, unless an earlier order fails
+or the reference permits a skip. Unkeyed inline parse, compile, and
+argument-binding failures stay at admission. A request whose script
 inputs change between admission and apply can return the retryable
 `STALE_INPUTS_RESOLUTION`. Routes, fields, envelopes and protocol revision 40
 are unchanged; v2 has no `skippableReasons`, so there is no v2 mapping.

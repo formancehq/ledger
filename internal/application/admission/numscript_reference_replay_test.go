@@ -8,6 +8,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -147,7 +148,7 @@ func TestAdmitKeyedReferencePlanningFailureIsDecidedAtApply(t *testing.T) {
 			require.NotEqual(t, domain.ErrReasonNumscriptNotFound, failure.Reason())
 			require.True(t, domain.IsFreezableFailure(failure.Kind()))
 			require.Len(t, h.proposals, proposals+1, "the planning failure must be decided at apply")
-			require.True(t, h.proposals[proposals].GetBatch().GetOrders()[0].GetTechnical().GetNumscriptPlanningFailed())
+			require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, h.proposals[proposals].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
 			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 			require.Equal(t, sequence, h.machine.State.NextSequenceID)
 
@@ -226,7 +227,9 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 				referenceDone <- err
 			}()
 			applyReference := <-h.pendingApplies
-			require.Equal(t, [][]uint32{{0}}, expectedAbsentOrders(h.proposals[1].GetExecutionPlan()))
+			missing := h.proposals[1]
+			require.Empty(t, missing.GetRequiredCapabilities())
+			require.Len(t, missing.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 
 			applySave()
 			require.NoError(t, <-saveDone)
@@ -244,20 +247,60 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 			require.NoError(t, err, "the key was not frozen and the retry plans the saved script")
 			require.False(t, result.Replayed)
 			require.Len(t, result.Logs, 1)
-			require.Empty(t, expectedAbsentOrders(h.proposals[2].GetExecutionPlan()))
+			require.NotNil(t, h.proposals[2].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal())
 		})
 	}
 }
 
-// expectedAbsentOrders returns the order list of every plan entry that some
-// order expects absent.
-func expectedAbsentOrders(executionPlan *raftcmdpb.ExecutionPlan) [][]uint32 {
-	var out [][]uint32
-	for _, entry := range executionPlan.GetAttributes() {
-		if orders := entry.GetExpectedAbsentForOrders(); len(orders) > 0 {
-			out = append(out, orders)
-		}
-	}
+func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
+	t.Parallel()
 
-	return out
+	for _, selector := range []string{"1.0.0", "latest"} {
+		t.Run(selector, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			save := numscriptReplaySave("ns", "1.0.0")
+			reference := numscriptReplayReference("ns", selector)
+
+			_, err := h.admission.Admit(ctx, numscriptReplayBatch("", reference, save))
+			var missing *domain.ErrNumscriptNotFound
+			require.ErrorAs(t, err, &missing)
+			require.Equal(t, "ns", missing.Name)
+			failed := h.proposals[0]
+
+			// A terminal absence must consume the entire journal before it
+			// can freeze NUMSCRIPT_NOT_FOUND.
+			incomplete := failed.CloneVT()
+			incomplete.PredictedIndex = 0
+			journal := incomplete.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
+			require.Len(t, journal.GetReads(), 1)
+			journal.Reads = append(journal.Reads, journal.GetReads()[0])
+			audit := h.machine.State.NextAuditSequenceID
+			require.ErrorContains(t, h.apply(incomplete).Error, "preparation journal read 1: unconsumed reads")
+			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+
+			// The failed batch left the save unapplied. The reverse order
+			// can save the same version and execute it in this batch.
+			reference.GetApply().GetAction().GetCreateTransaction().Reference = "occupied"
+			result, err := h.admission.Admit(ctx, numscriptReplayBatch("", save, reference))
+			require.NoError(t, err)
+			require.Len(t, result.Logs, 2)
+
+			// A missing reference before a save can skip. A later order
+			// in the same batch can read the key it observed as present.
+			skippable := numscriptReplayReference("other", selector)
+			skippable.GetApply().GetAction().GetCreateTransaction().Reference = "occupied"
+			skippable.GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT}
+			result, err = h.admission.Admit(ctx, numscriptReplayBatch("", skippable,
+				numscriptReplaySave("other", "1.0.0"), numscriptReplayReference("other", selector)))
+			require.NoError(t, err)
+			require.Len(t, result.Logs, 3)
+			require.NotNil(t, result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
+			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+			require.Len(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+			require.NotNil(t, orders[2].GetTechnical().GetPreparationReadJournal())
+		})
+	}
 }

@@ -137,12 +137,8 @@ type Scope interface {
 	IsCovered(kind byte, key CoverageKey) bool
 }
 
-// CoverageKey is the minimal shape a canonical key type must expose to
-// participate in the coverage gate: append its canonical bytes to a
-// caller-provided buffer. Every domain.*Key satisfies it via AppendBytes.
-type CoverageKey interface {
-	AppendBytes(dst []byte) []byte
-}
+// CoverageKey is the canonical attribute key used by the coverage gate.
+type CoverageKey = domain.AttributeKey
 
 // ScopeFactory builds a per-order Scope from the order's coverage_bits.
 // Each call returns an independent Scope with its own immutable coverage
@@ -170,11 +166,6 @@ type ScopeFactory interface {
 	// proposal-wide scope (admit every declared AttributeCoverage, e.g.
 	// for ValidateTransientVolumes) must use NewProposalScope.
 	NewScope(coverageBits []byte) (Scope, error)
-
-	// NewOrderScope is NewScope for batch order orderIndex: a read that
-	// finds a key the order expected absent (AttributeCoverage.expected_absent_for_orders)
-	// fails with domain.ErrStaleInputsResolution.
-	NewOrderScope(orderIndex int, coverageBits []byte) (Scope, error)
 
 	// NewProposalScope returns a scope that admits every AttributeCoverage
 	// the proposal declared. Distinct from NewScope(nil) so a per-order

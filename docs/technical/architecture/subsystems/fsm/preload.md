@@ -97,20 +97,16 @@ There is **no central proposal-type → `Coverage` registry**. Such a registry w
 
 Most declarations come from the request itself, so they are correct by construction: a posting-based create names its own accounts. Some do not. A revert's volume keys are only knowable from the *stored* target transaction, so the producer declares them from an **observation** of state rather than from request data.
 
-An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, `OrderTechnical.revert_target_digest` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
+An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, the revert target read in `OrderTechnical.preparation_read_journal` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.
 
-New Numscript orders bind resolved inputs as chained `input_checkpoints`
-when a query batch adds a distinct input. Apply compares each new digest and
-checks repeated values through the per-order gated Scope before the next
-dependent query. A changed metadata value returns retryable stale
-before resolution can follow it to an undeclared account. With matching
-checkpoints, a later coverage miss is a genuine under-declaration and remains
-fatal. A fixed,
-always-declared key such as a revert target uses its own digest check.
-
-Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the checkpoint check runs *before* the gate can fire for this cause, and never in place of it.
+The [preparation journal](#ordered-preparation-reads) lets Numscript apply
+use current values while its accesses stay covered. A change that leads to
+a new uncovered key triggers a retry before lookup. Library selectors and
+deferred planning verify observations strictly. Revert verification binds
+the target ID and ordered postings before any volume read. Audit replay
+derives the postings from replayed business state.
 
 That is a different thing from the `attrCode` → resolver registry described in the next section, which **is** central. Conflating the two is what made the older wording confusing:
 
@@ -131,6 +127,123 @@ func SubmitTechnical(
 ```
 
 in `internal/infra/plan/submit_technical.go`. It never inspects the command body — the caller supplies the `WriteOperation` slice, coverage included, along with an `identity` string used in error messages. Callers whose apply path performs no cache-keyed reads pass an empty `Coverage` (or a nil one). `SubmitTechnical` owns the shared lifecycle that the bootstrap technical proposals and the events emitter's cursor updates used to duplicate: per-attempt reset of `Id`/`PredictedIndex`/`ExecutionPlan`, `Build`/`Run` with coercive loader release, Raft-acceptance and FSM-apply waits, and a bounded retry of `domain.ErrStaleProposal` up to `maxTechnicalStaleRetries` (5) before giving up. The two production triggers are `bootstrap.proposeTechnical` (`internal/bootstrap/propose_technical.go`) and `events.Emitter.proposeSinkUpdate` (`internal/application/events/emitter.go`), both thin wrappers that stamp their caller `identity` and delegate here. Note the package: the stale sentinel lives in `internal/domain`. The `plan` package exports no `ErrStaleProposal` — its own errors are `ErrCacheHorizonExceeded`, `ErrMarshalProposal` and `ErrAcquireProposalGuard`.
+
+### Ordered preparation reads
+
+From the RC.7 fresh-storage cutover, live scripted orders and reverts carry
+`OrderTechnical.preparation_read_journal` for their preparation observations.
+Direct orders can omit the journal or carry an empty `READY`. The FSM rejects missing evidence when
+the handler reaches preparation, after retained idempotency outcomes and
+applicable order checks. An intent-only proposal that reports a
+serialized-size limit can reach idempotency lookup without executable orders.
+Audit replay derives preparation from business intent.
+
+Admission compiles the script and runs a single VM simulation against the
+state predicted at this order's position in the batch. The preloads cover
+the VM's reads and the existing volumes needed to apply postings.
+`EXECUTION_READY` journals the library selector reads and the VM's balance
+and metadata reads. Admission also declares predicted account-metadata
+destinations. Coverage declarations use one entry per distinct key.
+The journal preserves the completed reads leading to a simulated business
+failure. A completed `meta()` lookup with an absent or invalid value is
+evaluated on the current state at apply. Numscript validates an `account` or
+`asset` origin at the read, even when the script leaves that variable unused. A definitive VM failure is audited and
+retained under the idempotency key when present. An I/O error during the lookup
+leaves preparation incomplete. An empty trace is valid for a static inline script.
+Each entry contains separate 16-byte BLAKE3 fingerprints of the typed key and
+its observed value. The journal and coverage use the same attribute code and
+canonical key. One-byte domain tags separate read keys (`0x01`), read values
+(`0x02`), and output keys (`0x03`). A key fingerprint hashes its tag and
+attribute code followed by the length-prefixed canonical key. An absent value
+hashes only its tag. A present value also hashes its length-prefixed
+observation, including the zero length for a present empty value. Each reader
+supplies the value its operation consumes, such as the net balance for
+`balance()` or the ordered postings for a revert.
+
+After idempotency lookup and the ledger and transaction-reference checks, the
+FSM verifies library selectors exactly. Library resolution sees saves earlier
+in the batch. A changed pointer or content observation yields
+`STALE_INPUTS_RESOLUTION` before following it.
+
+The journal verifier starts in strict mode. A handler can switch to covered
+verification after consuming its strict prefix. For `EXECUTION_READY`,
+Numscript switches after verifying any library selectors and verifies the
+remaining trace during a single VM execution. The VM uses the current covered
+values. If an observation changed, the VM may
+take a different path using keys already covered for that order. A newly
+reached key outside both the trace and coverage yields
+`STALE_INPUTS_RESOLUTION` before it is read. An expected key missing from
+coverage reaches the gate and yields `COVERAGE_MISS`. Applying a posting
+reads the existing source and destination volumes, so both reads require
+coverage. When the VM read mutable state during preparation, the journal
+also carries `expected_outputs`, a sorted set of 16-byte fingerprints of
+the distinct typed output keys. An uncovered output in that set still reaches
+the gate after a VM input changes. An uncovered output outside the set after
+an input change requests re-admission before accessing its key. These
+fingerprints do not grant coverage or count toward the read budget. The
+serialized proposal size limit includes their bytes.
+
+An account-metadata assignment stages the new value directly. The indexer
+gets the previous value from its reverse index. An execution with no VM
+reads can stage the assignment without coverage for the metadata key.
+Account incarnation checks still apply. An order that later calls `meta()`
+on the same key needs coverage for its own read, even when the value comes
+from an earlier write in the batch.
+
+When an execution has journaled VM reads, apply checks the declared
+account-metadata destinations. That check yields `COVERAGE_MISS` for an
+undeclared metadata key with matching inputs or for an expected metadata
+output with missing coverage. If a changed VM input redirects a script-generated
+assignment to a new uncovered key, apply requests re-admission.
+
+A trace mismatch without an observed change or a malformed entry reached
+by the verifier yields `INVALID_EXECUTION_PLAN`. Uncommitted rejections
+discard staged writes and leave audit and idempotency outcomes untouched.
+
+RC.7 always journals the selector reads of unresolved library references,
+including the final absent pointer or content. After a matching absence,
+apply consumes the entire journal before returning `NUMSCRIPT_NOT_FOUND`.
+Deferred planning failures carry their selector reads and the exact prefix
+of preparation reads completed before the failure. After the usual prologue,
+the FSM repeats compilation and, if compilation succeeds, runs the VM
+without staging its effects. It can return the reproduced failure after
+consuming the entire journal. An input or sequence mismatch and a script
+that now succeeds return `STALE_INPUTS_RESOLUTION`. A malformed
+journal entry returns `INVALID_EXECUTION_PLAN`. A matching call whose key is
+undeclared propagates `COVERAGE_MISS` from the coverage gate.
+
+A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
+reads. A retained outcome takes precedence. Otherwise apply reaches the
+order in batch order, checks any eligible transaction-reference skip, and
+returns a retryable preparation error if the order cannot skip. The
+`READY` outcome covers strict selector verification for a missing reference,
+and the revert target check. `REPLAN` selects the failure path above. The
+`EXECUTION_READY` outcome adds a Raft enum value to the same journal field.
+It ships at the RC.7 stopped cutover. RC.6 voters cannot apply it.
+
+Admission records at most 16,384 reads in one scripted order and 524,288
+across the scripted orders in a batch. Each completed call takes 34 wire
+bytes, including framing. These limits count repeated reads of the same key. Repeated postings to the
+same keys consume coverage once per key and do not consume the read budget.
+When the next call would exceed a limit, admission records
+`READ_LIMIT_EXCEEDED` with the size, limit, and unit. The FSM first checks
+idempotency, processes earlier orders, and evaluates the scripted order's
+ledger and transaction-reference prologue. If it reaches preparation, it
+returns `EXECUTION_PLAN_TOO_LARGE` for the batch, discards staged writes,
+and leaves the audit chain and the key untouched. The limit applies to the
+work done in that admission attempt. Apply does not recheck the inputs of the
+interrupted preparation when it reaches the limit marker. A new submission
+can prepare against newer state.
+
+The proposal producer limits the serialized payload to 64 MiB minus 4 KiB
+to leave room for the predicted index and transport envelopes. If a keyed
+batch exceeds this limit or the attribute-count limit, admission rebuilds
+once with its original business intent, only its idempotency preload, and an
+`ExecutionBatch.plan_limit_exceeded` marker. The FSM processes the key using
+the normal hash, expiry and conflict checks. A key miss returns
+`EXECUTION_PLAN_TOO_LARGE` before order processing, without audit or a frozen
+outcome. The reduced batch must also fit the transport envelope. An unkeyed
+oversized batch fails at admission.
 
 ## Layers 2 and 3 — resolution and loading (typed)
 
@@ -193,7 +306,7 @@ The discriminator between them: **only the `CacheSnapshotter` method takes `attr
 
 ### `AttributeCoverage` — seed vs coverage-only
 
-`AttributeCoverage` (`misc/proto/raft_cmd.proto:793`) carries `AttributeID id = 1`, `uint32 attr_code = 2`, an **optional** `AttributeValue value = 3` and `repeated uint32 expected_absent_for_orders = 4` (see [absence expectations](#absence-expectations)). The optionality of `value` is the whole distinction:
+`AttributeCoverage` (`misc/proto/raft_cmd.proto:793`) carries `AttributeID id = 1`, `uint32 attr_code = 2`, an **optional** `AttributeValue value = 3`. The optionality of `value` is the whole distinction:
 
 - **`value` set ⇒ seed.** The key was a cache miss at admission and the Pebble load hit, so the entry carries the value and the FSM seeds the cache through `MirrorPreload`.
 - **`value` nil ⇒ coverage-only.** The entry authorises the read but writes nothing. No preemptive promote pass is needed: `AttributeCache.Get`'s gen0→gen1 fallback handles the read, and `KeyStore.Tombstone`'s lazy Gen0-tombstone fabrication handles the delete.
@@ -207,27 +320,6 @@ The discriminator between them: **only the `CacheSnapshotter` method takes `attr
 `Builder.Run` assigns the result onto each operation's `Target` **immediately before every marshal** — the happy path and the rare rebuild under the proposal guard alike. Bit positions must be re-resolved at marshal time because the `ExecutionPlan` is only finalised after `Build` and may be swapped out on a rebuild; a bitset computed once and reused would index into the wrong plan.
 
 The bitset lives on `OrderTechnical` (`misc/proto/raft_cmd.proto:64`) and `TechnicalUpdate` (`misc/proto/raft_cmd.proto:486`) — **not** on the order body. That move was EN-1558: technical execution data is kept out of the audit hashes, so stamping `coverage_bits` does not disturb the business-intent bytes the audit chain binds.
-
-### Absence expectations
-
-`AttributeCoverage.expected_absent_for_orders` lists the batch positions of the
-orders whose planning observed the entry's key as absent. A producer records an
-absence with `Coverage.ExpectAbsent`, which also declares the key, on the
-`WriteOperation` that sits at the order's batch position. `Builder.Run` fills
-the lists when it assigns coverage bits, for the first plan and for a plan
-rebuilt under the guard. The binding is per order, not per plan: a later order
-in the same batch can observe the key present, for example after a same-batch
-save, and is then not listed.
-
-The FSM validates the lists before preload: positions are strictly increasing,
-each names an order of the batch, and that order's `coverage_bits` select the
-entry. Anything else is `INVALID_EXECUTION_PLAN`. `ScopeFactory.NewOrderScope`
-binds an order's expectations while it walks the entries the order covers. The
-coverage gate enforces them on every gated read of that order: a read that
-finds an expected-absent key present fails with `STALE_INPUTS_RESOLUTION`,
-since the plan did not account for its value, and `domain.StoreFailure` keeps
-that reason. Handlers do not check expectations themselves. The Numscript
-reference resolution is the only producer.
 
 ### `PredictedIndex` and the proposal guard
 

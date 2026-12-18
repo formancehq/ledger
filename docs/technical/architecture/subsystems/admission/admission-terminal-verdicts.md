@@ -65,23 +65,29 @@ is one the FSM does not evaluate when the branch is taken.
 
 **Forward.** Admission keeps the order in the proposal instead of refusing it,
 with whatever technical marker the FSM needs, so the FSM applies it in log
-order. Three forms exist:
+order. The form depends on where preparation stopped:
 
 - Plain forwarding: the order carries its declared coverage and the FSM reaches
   the verdict itself (metadata limits, a missing Numscript reference under
   [#2508](https://github.com/formancehq/ledger/pull/2508)).
-- Marker forwarding: `OrderTechnical.preload_unavailable` tells the FSM that
+- Marker forwarding: a `PRELOAD_UNAVAILABLE` journal tells the FSM that
   preparation did not complete. A frozen key replays; otherwise the FSM returns
   the retryable, unaudited `PRELOAD_UNAVAILABLE`. This form is correct only when
   a later attempt can complete preparation. Otherwise a fresh request loops on
   `PRELOAD_UNAVAILABLE`.
-- Re-plan forwarding: `OrderTechnical.numscript_planning_failed` tells the FSM
+- Re-plan forwarding: a `REPLAN` preparation journal tells the FSM
   that admission's Numscript planning failed. The order carries the keys
-  planning read and the input checkpoints over their values. Past its own state-dependent
-  branch the FSM re-runs the same planning in place of execution. The same
+  planning read and the journal of their observed values. Past its own state-dependent
+  branch the FSM repeats compilation and runs the VM if compilation succeeds, without staging any effects. The same
   failure over the same values is the verdict, audited and frozen. Anything
   else is the retryable `STALE_INPUTS_RESOLUTION`, so a fresh request does not
   loop.
+- Limit forwarding: `READ_LIMIT_EXCEEDED` lets the FSM reach the scripted
+  order's preparation only after earlier orders, ledger checks and reference
+  checks. An oversized keyed batch that cannot carry its plan instead carries
+  `ExecutionBatch.plan_limit_exceeded` and only the key preload. The FSM checks
+  for replay or key conflict before returning the batch limit. Both limits
+  return uncommitted `EXECUTION_PLAN_TOO_LARGE` when reached.
 
 ## FSM order of checks
 
@@ -102,7 +108,7 @@ business proposal in this order:
    through.
 8. **Orders, in sequence** (`Processor.processOrders`,
    `internal/domain/processing/processor.go`). For each order:
-   1. **`preload_unavailable` marker**: an order that carries it fails the
+   1. **`PRELOAD_UNAVAILABLE` marker**: an order that carries it fails the
       batch here with `PRELOAD_UNAVAILABLE` (uncommitted, HLC restored), after
       every earlier order ran. An order that can skip on its transaction
       reference goes on to the next step instead and fails the same way right
@@ -113,7 +119,7 @@ business proposal in this order:
       `CreateTransaction` the handler checks the reference length, the
       reference conflict, the Numscript reference, and then compiles and
       executes the script, or re-plans it when the order carries
-      `numscript_planning_failed`.
+      a `REPLAN` journal.
    3. **Skip matching**: if the handler returns an error whose reason is in the
       order's `skippable_reasons`, `matchOrderSkip` turns it into an
       `OrderSkippedLog`. The order's staged writes are dropped and the batch
@@ -213,33 +219,41 @@ re-planned by the FSM and refused with the failure admission observed, audited
 and frozen ([details](idempotency.md#replay-after-a-referenced-script-is-removed)).
 The same script sent inline qualifies: its text is in the request.
 
-### Deterministic failure behind a state read: does not qualify (forwarded, #2508)
+<a id="deterministic-failure-behind-a-state-read-does-not-qualify-forwarded-2508"></a>
+### VM business failure after a completed read
 
-A keyed batch holds two orders. The first references `fees@1.0.0`, which does
-not exist. The second is an inline script that binds `meta(@cfg, "dest")` to a
-variable and then sends from a scaling source, which planning always rejects.
-`cfg` has no `dest`.
+A covered script that reads a missing `meta()` value proceeds as
+`EXECUTION_READY`. If an earlier order fails, its verdict takes precedence.
+Otherwise the FSM can use a value that became present before apply and
+execute successfully when the resulting accesses are covered. A definitive
+VM refusal is audited and is retained for a keyed batch. Deferred
+compilation uses `REPLAN` and verifies recorded inputs strictly. See
+[Numscript failures after a state read](idempotency.md#failures-reached-through-a-state-read).
 
-1. Admission: planning the second order stops on the missing metadata. That
-   failure is state-dependent, so the order is forwarded with
-   `preload_unavailable`. The batch is proposed.
-2. FSM: the first order is refused with `NUMSCRIPT_NOT_FOUND`, which the key
-   freezes.
-3. `dest` is set on `cfg`. The client retries the identical bytes.
-4. Admission: planning passes the metadata read and reaches the scaling
-   source. Refusing it returns a validation error for a key that holds
-   `NUMSCRIPT_NOT_FOUND`.
+### Unsupported Numscript features and static compile failures
 
-The scaling check is bytes-only, but admission reaches it only in the states
-where the read before it succeeds. It is not
-[evaluated unconditionally](#reading-the-criterion), so it does not qualify.
+Before proposing a library save, admission compiles parsed source without
+binding request arguments. The FSM still decides syntax errors. Ledger's
+compiler policy rejects unsupported asset scaling and `scoped()` in the
+constructs the compiler lowers, even when the script declares the feature
+flag. A fallback that the compiler omits from an uncapped `oneof` can still
+mention a denied feature. That branch produces no executable instructions.
+See the [library save contract](../scripting/numscript-library.md#syntax-validation).
 
-Under a key, admission forwards the order with the re-plan marker whenever
-planning read a balance or metadata value before the failure. The retry in
-step 3 reaches the dedup gate and replays. A fresh key is re-planned by the FSM
-and refused with the failure admission observed, audited and frozen
-([details](idempotency.md#failures-reached-through-a-state-read)). The same
-failure with no read before it qualifies.
+Admission checks library saves and eligible inline scripts across the whole
+batch before starting state-dependent Numscript preparation. A read-limit
+failure on an earlier order therefore cannot hide a static refusal on a
+later order, including on retries after the underlying metadata changes.
+A denied feature, an exceeded compiler capacity limit, a static typing
+error, or an invalid or missing required argument can reject an inline order
+before proposal. With a key, this applies to orders without a
+transaction-reference skip. Without a key, admission rejects the invalid
+inline script regardless of its reference. The refusal creates
+no audit entry or retained outcome, including on requests with a key. A
+corrected request can reuse the key. This changes the order observed on
+`main` when a missing metadata value previously let an earlier order reach
+the FSM. A planning failure for a keyed library reference still goes
+through the FSM so a retained outcome can replay before the script fails.
 
 ### Skip-predicted uncompilable script: does not qualify (forwarded)
 
@@ -267,8 +281,9 @@ was predicted, which is a state-dependent decision. The FSM bypasses it through
 skip matching. It does not qualify.
 
 Admission now plans the script of every order the FSM can skip on its
-reference, whatever it predicts, and forwards a planning failure with the
-re-plan marker instead of refusing it. The retry in step 3 reaches the dedup
+reference, whatever it predicts. It forwards planning failures for keyed
+orders with a re-plan marker. An invalid unkeyed inline script is refused
+before proposal even if admission predicts a skip. The retry in step 3 reaches the dedup
 gate and replays. A fresh request whose reference is absent passes the
 reference prologue, is re-planned by the FSM and is refused with the failure
 admission observed
@@ -283,7 +298,7 @@ attempt and refuses it with `NUMSCRIPT_COMPILE_ERROR`. On the FSM side, no
 branch can commit the batch without compiling this order: skip matching is not
 opted in, and the dedup gate is excluded by the quantifier. Ledger deletion,
 ledger absence, a reference conflict and an earlier order's failure all refuse
-the batch, which is reason precedence. `preload_unavailable` commits nothing. No
+the batch, which is reason precedence. `PRELOAD_UNAVAILABLE` commits nothing. No
 attempt carrying these bytes can commit, so the verdict qualifies.
 
 ## What forwarding costs

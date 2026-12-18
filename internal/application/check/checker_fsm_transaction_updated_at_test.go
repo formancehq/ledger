@@ -209,7 +209,7 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 					order := tombstoneFSMApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
 						RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: txID},
 					}})
-					order.Technical = &raftcmdpb.OrderTechnical{RevertTargetDigest: domain.RevertTargetDigest([]*commonpb.Posting{updatedAtPosting}, true)}
+					order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: order.GetLedgerScoped().GetLedger(), ID: txID}, []*commonpb.Posting{updatedAtPosting}, true)}}
 
 					return order
 				}()},

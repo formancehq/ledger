@@ -308,27 +308,6 @@ func (b *BuildResult) applyBits(_ *raftcmdpb.Proposal, plans []*raftcmdpb.Attrib
 		*op.Target = bits
 	}
 
-	return b.bindAbsences(plans, index)
-}
-
-// bindAbsences lists, on each entry of a freshly built plan, the positions
-// of the operations whose planning observed its key as absent. Positions are
-// appended in operation order, so each list is strictly increasing.
-func (b *BuildResult) bindAbsences(plans []*raftcmdpb.AttributeCoverage, index map[planLookupKey]uint32) error {
-	for position, op := range b.operations {
-		if op.Coverage == nil {
-			continue
-		}
-		for _, absent := range op.Coverage.Absent {
-			planPosition, ok := index[planLookupKey{id: absent.ID, attrCode: absent.AttrCode}]
-			if !ok || int(planPosition) >= len(plans) {
-				return fmt.Errorf("execution plan omits expected-absent attribute code 0x%x id %x", absent.AttrCode, absent.ID)
-			}
-			plan := plans[planPosition]
-			plan.ExpectedAbsentForOrders = append(plan.ExpectedAbsentForOrders, uint32(position)) // #nosec G115 -- a batch holds far fewer than 2^32 operations.
-		}
-	}
-
 	return nil
 }
 

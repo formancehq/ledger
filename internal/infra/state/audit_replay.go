@@ -1,7 +1,6 @@
 package state
 
 import (
-	"errors"
 	"fmt"
 	"os"
 
@@ -38,10 +37,6 @@ func (s *auditReplayScope) IsCovered(byte, processing.CoverageKey) bool      { r
 func (s *auditReplayScope) ForOrder(_, _ []byte) processing.Scope            { return s }
 
 func (f auditReplayScopeFactory) NewScope(_ []byte) (processing.Scope, error) {
-	return f.scope, nil
-}
-
-func (f auditReplayScopeFactory) NewOrderScope(int, []byte) (processing.Scope, error) {
 	return f.scope, nil
 }
 
@@ -179,31 +174,6 @@ func (r *AuditReplayer) LedgerBoundaries() (map[string]*raftcmdpb.LedgerBoundari
 func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order) ([]*commonpb.Log, error) {
 	buffer := r.machine.writeSet
 	buffer.Reset(at)
-
-	// Audit stores the order's logical identity without admission-only fields.
-	// Reconstruct each revert observation from the audit-derived replay state.
-	for _, order := range orders {
-		ls := order.GetLedgerScoped()
-		revert := ls.GetApply().GetRevertTransaction()
-		if revert == nil || len(order.GetTechnical().GetRevertTargetDigest()) != 0 {
-			continue
-		}
-		stored, err := buffer.TransactionStates().Get(domain.TransactionKey{
-			LedgerName: ls.GetLedger(),
-			ID:         revert.GetTransactionId(),
-		})
-		if err != nil && !errors.Is(err, domain.ErrNotFound) {
-			return nil, fmt.Errorf("reading audit replay revert target: %w", err)
-		}
-		if order.GetTechnical() == nil {
-			order.Technical = &raftcmdpb.OrderTechnical{}
-		}
-		var postings []*commonpb.Posting
-		if stored != nil {
-			postings = stored.Mutate().GetPostings()
-		}
-		order.Technical.RevertTargetDigest = domain.RevertTargetDigest(postings, stored != nil)
-	}
 
 	scope := &auditReplayScope{WriteSet: buffer}
 	var result *processing.OrdersResult

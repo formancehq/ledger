@@ -39,7 +39,7 @@ func TestApplyProposal_PreloadUnavailableIsNotAuditedOrFrozen(t *testing.T) {
 	keyed := func(id uint64, unavailable bool) *raftcmdpb.Proposal {
 		order := createLedgerOrder("preload-probe")
 		if unavailable {
-			order.Technical = &raftcmdpb.OrderTechnical{PreloadUnavailable: true}
+			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
 		}
 		proposal := makeProposal(id, order)
 		proposal.Idempotency = &commonpb.Idempotency{Key: "preload-key"}
@@ -801,7 +801,7 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 
 	forwarded := func() *raftcmdpb.Order {
 		order := createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 1))
-		order.Technical = &raftcmdpb.OrderTechnical{PreloadUnavailable: true}
+		order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
 
 		return order
 	}

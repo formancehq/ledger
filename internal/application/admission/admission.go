@@ -1,10 +1,12 @@
 package admission
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -481,7 +483,7 @@ func (a *Admission) recordPhaseOnExit(ctx context.Context, hist metric.Float64Hi
 func (a *Admission) Admit(ctx context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
 	return a.admit(ctx, func(ctx context.Context, caller *commonpb.CallerSnapshot) (*preparedAdmission, error) {
 		return a.prepareExecutionBatch(ctx, caller, req)
-	}, a.proposeAdmission)
+	}, a.proposeExecutionBatch)
 }
 
 // AdmitClusterPolicy admits the leader's internal cluster-policy reconciliation
@@ -540,8 +542,46 @@ func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.
 	}
 
 	prepared.command, prepared.build, err = a.buildExecutionBatchPreload(ctx, caller, batch, batchOrders)
+	if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized && batch.key != "" {
+		prepared.build, err = a.buildPlanLimitPreload(ctx, prepared.command, failure)
+	}
 
 	return prepared, err
+}
+
+// buildPlanLimitPreload keeps the original hashable intent and reloads only
+// the key. It is called before enqueueing, after the full plan's loaders have
+// been released. The FSM alone decides whether the key has a retained outcome.
+func (a *Admission) buildPlanLimitPreload(ctx context.Context, cmd *raftcmdpb.Proposal, failure *domain.ErrExecutionPlanTooLarge) (*plan.BuildResult, error) {
+	batch := cmd.GetBatch()
+	for _, order := range batch.GetOrders() {
+		order.Technical = nil
+	}
+	batch.PlanLimitExceeded = failure.ToProto()
+	needs := plan.NewCoverage()
+	needs.AddIdempotencyKey(cmd.GetIdempotency().GetKey())
+
+	return a.buildPreload(ctx, cmd, needs, nil)
+}
+
+func (a *Admission) proposeExecutionBatch(ctx context.Context, cmd *raftcmdpb.Proposal, build *plan.BuildResult) (*futures.Future[state.ApplyResult], func(), error) {
+	future, cleanup, err := a.proposeAdmission(ctx, cmd, build)
+	if !errors.Is(err, plan.ErrMarshalProposal) || cmd.GetIdempotency().GetKey() == "" || cmd.GetBatch().GetPlanLimitExceeded() != nil {
+		return future, cleanup, err
+	}
+	failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err)
+	if !oversized {
+		return future, cleanup, err
+	}
+
+	// The size check can fail on the original serialization or on a guarded
+	// cache-generation rebuild. Run released the old guard on both paths.
+	fallback, err := a.buildPlanLimitPreload(ctx, cmd, failure)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return a.proposeAdmission(ctx, cmd, fallback)
 }
 
 func (a *Admission) prepareClusterPolicy(ctx context.Context, caller *commonpb.CallerSnapshot, policy *commonpb.ClusterPolicy) (*preparedAdmission, error) {
@@ -1471,13 +1511,13 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 			// sidecar (the order itself carries only caller intent).
 			//
 			// When the target was observed absent there is nothing to declare.
-			// That observation is bound into the order's revert_target_digest,
+			// That observation is bound into the order's preparation_read_journal,
 			// so if apply finds the transaction after all it rejects the order
 			// before reading an undeclared volume instead of tripping the
 			// coverage gate.
 			// No state test: the loop declares one need per stored posting, and
 			// only a present observation ever carries any, so unobserved and
-			// absent both fall through declaring nothing. bindRevertTargetDigest
+			// absent both fall through declaring nothing. bindRevertTargetRead
 			// refuses the unobserved case before the order can reach Raft.
 			observation := overlay.revertTarget(ledgerName, applyData.RevertTransaction)
 			for _, posting := range observation.postings {
@@ -1655,26 +1695,25 @@ func orderTechnical(order *raftcmdpb.Order) *raftcmdpb.OrderTechnical {
 	return order.GetTechnical()
 }
 
-// markPreloadUnavailable stamps the OrderTechnical PreloadUnavailable flag — the
-// only mutation permitted on an accepted order before audit capture (invariant
-// #10 exempts OrderTechnical) — and reports forwarded=true so the caller
-// forwards the order to the FSM replay gate.
+// markPreloadUnavailable records a preparation gap and reports forwarded=true
+// so the caller submits the order to the FSM replay gate.
 func (a *Admission) markPreloadUnavailable(order *raftcmdpb.Order) bool {
-	orderTechnical(order).PreloadUnavailable = true
+	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
+		Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE,
+	}
 
 	return true
 }
 
-// describableCause returns the Describable a resolution failure wraps, so the
-// terminal inline/exact branch can surface the real numscript error rather than
-// the generic ErrDependencyDiscoveryFailed. errors.As walks through the
-// DependencyResolutionError's Unwrap to the underlying cause.
-func describableCause(cause error) (domain.Describable, bool) {
-	if d, ok := errors.AsType[domain.Describable](cause); ok {
-		return d, true
+// markPreparationReadLimit preserves the order's prologue and any earlier
+// orders. Later orders only need preparation if this one can be skipped.
+func markPreparationReadLimit(order *raftcmdpb.Order, failure *domain.ErrExecutionPlanTooLarge) bool {
+	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
+		Outcome:       raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED,
+		LimitExceeded: failure.ToProto(),
 	}
 
-	return nil, false
+	return len(order.GetLedgerScoped().GetApply().GetSkippableReasons()) != 0
 }
 
 func isContextError(err error) bool {
@@ -1688,113 +1727,73 @@ func planningFailureIsTerminal(err error) bool {
 	return isContextError(err) || numscript.IsPanic(err)
 }
 
-// classifyResolutionFailure decides what to do when admission cannot build the
-// preload for an order (discovery/skip-prediction failed against current state).
-// A failure that current state caused is a preparation gap. With an idempotency
-// key the batch may be a replay of a frozen outcome, and only the FSM
-// (log-ordered) can decide: the order is marked preload_unavailable and
-// forwarded. The FSM replays a frozen outcome if one exists, else rejects with
-// the retryable, non-frozen ERROR_REASON_PRELOAD_UNAVAILABLE. Without a key
-// there is no replay to preserve, so the cheap fail-fast is kept.
-//
-// A deterministic failure is returned as an error. Under a key the caller
-// forwards it for re-planning when the order's outcome still depends on state
-// (see resolveScriptsAndEnrichNeeds).
-//
-// refIsLatest only selects the error an unkeyed `latest` reference reports. It
-// is a standalone method (not a closure) so the classification is directly
-// unit-testable with synthetic causes (panic, cancellation, …) that are
-// impractical to trigger through the real-store resolution path.
-func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause error, refIsLatest, hasIdempotencyKey bool) (forwarded bool, err error) {
-	// A recovered numscript-library panic is a "should not happen" (invariant
-	// #7): it must surface loudly, never be masked as a retryable
-	// preload-unavailable. It is also deterministic (same script → same panic),
-	// so forwarding it would loop forever once an idempotency key is present.
-	// It is KindInternal (so the freezable check below would let it through)
-	// and errors.As on the DependencyResolutionError wrapper would unwrap past
-	// it — hence the explicit guard here, before both checks.
-	if numscript.IsPanic(cause) {
-		if pd, ok := errors.AsType[domain.Describable](cause); ok {
-			return false, &domain.BusinessError{Err: pd}
-		}
-
-		return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-	}
-
-	// Context cancellation / deadline is a genuine host condition, never a
-	// retryable business outcome — surface it loudly, never soften to
-	// PRELOAD_UNAVAILABLE (EN-1557, invariant #7). Checked before the freezable
-	// and provenance branches: a ctx error is neither, and the errors.As unwrap
-	// below would happily walk past it to the inner cause.
+// classifyResolutionFailure forwards an unavailable preparation under an
+// idempotency key. Deterministic refusals are returned to the caller, which
+// decides whether a library selector or a reference skip requires re-planning.
+func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause error, hasIdempotencyKey bool) (bool, error) {
 	if isContextError(cause) {
 		return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
 	}
 
-	// A definitive, deterministic rejection is NOT a preparation gap: the
-	// script could never have succeeded — a parse error, a validation failure,
-	// an unsupported scope-qualified write, an unsupported asset-scaling source
-	// (ErrNumscriptScalingUnsupported), a missing ledger, and so on — so there
-	// is no frozen outcome to replay and re-running always fails identically.
-	// Surface the real error rather than forwarding it as a retryable
-	// preload-unavailable (which would spin forever, since no retry can
-	// succeed). IsFreezableFailure captures exactly this "definitive &
-	// deterministic" class (validation, parse, not-found, already-exists,
-	// conflict, precondition). Scaling reaches this branch even when a prior
-	// successful balance()/meta() read set MutableReadAttempted, because the
-	// freezable check runs before the provenance branch (EN-1557).
-	var d domain.Describable
-	if errors.As(cause, &d) && domain.IsFreezableFailure(d.Kind()) {
-		// A precondition failure after a mutable balance/metadata read depends on
-		// state that may have changed since the key's original attempt (a
-		// meta()-referenced key deleted after an earlier success), so under a key
-		// it falls through to the provenance branch below, which forwards it.
-		dre, hasProvenance := errors.AsType[*numscript.DependencyResolutionError](cause)
-		stateDependent := d.Kind() == domain.KindPrecondition && hasProvenance && dre.MutableReadAttempted
-
-		if !hasIdempotencyKey || !stateDependent {
-			return false, &domain.BusinessError{Err: d}
-		}
+	if d, ok := errors.AsType[domain.Describable](cause); ok && (numscript.IsPanic(cause) || domain.IsFreezableFailure(d.Kind())) {
+		return false, &domain.BusinessError{Err: d}
 	}
 
-	// Provenance-based classification (EN-1557). A DependencyResolutionError
-	// carries whether resolution attempted a mutable balance/metadata read
-	// before failing, letting us tell a state-dependent failure from a
-	// deterministic one when the error kind alone cannot (KindInternal library
-	// residue, or a precondition failure after a mutable read under a key).
-	if dre, ok := errors.AsType[*numscript.DependencyResolutionError](cause); ok {
-		if dre.MutableReadAttempted {
-			// State-dependent: current state made resolution fail. With an
-			// idempotency key the batch may replay a frozen outcome, so forward;
-			// without one there is no replay to preserve, so fail fast.
-			if !hasIdempotencyKey {
-				return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-			}
-
-			return a.markPreloadUnavailable(order), nil
-		}
-
-		// No mutable read was attempted: the failure is a function of the script
-		// and vars alone, and marking it preload_unavailable would loop on
-		// PRELOAD_UNAVAILABLE (EN-1557). Surface the cause.
-		if refIsLatest && !hasIdempotencyKey {
-			return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-		}
-
-		if surfaced, ok := describableCause(cause); ok {
-			return false, &domain.BusinessError{Err: surfaced}
-		}
-
-		return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-	}
-
-	// No provenance (e.g. a predictOrderSkip cause carries no
-	// DependencyResolutionError): preserve the prior behavior — fail fast
-	// without a key, forward under one.
-	if !hasIdempotencyKey {
+	if numscript.IsPanic(cause) || !hasIdempotencyKey {
 		return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
 	}
 
 	return a.markPreloadUnavailable(order), nil
+}
+
+// validateBatchNumscriptCompilation checks all static admission refusals before
+// state-dependent preparation can stop the scan. A keyed reference skip and
+// a library selector are decided with the FSM's current state.
+func (a *Admission) validateBatchNumscriptCompilation(orders []*raftcmdpb.Order, hasIdempotencyKey bool) (map[int]*numscript.CompiledScript, error) {
+	var compiled map[int]*numscript.CompiledScript
+	for i, order := range orders {
+		ls := order.GetLedgerScoped()
+		if save := ls.GetSaveNumscript(); save != nil {
+			if err := a.numscriptCache.ValidateSaveCompilation(save.GetContent()); err != nil {
+				return nil, &domain.BusinessError{Err: err}
+			}
+
+			continue
+		}
+
+		apply := ls.GetApply()
+		if hasIdempotencyKey && skipsOnReferenceConflict(apply) {
+			continue
+		}
+
+		var script *commonpb.Script
+		switch data := apply.GetData().(type) {
+		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+			if len(data.CreateTransaction.GetPostings()) == 0 && data.CreateTransaction.GetNumscriptReference().GetName() == "" {
+				script = data.CreateTransaction.GetScript()
+			}
+		case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+			if data.ExecuteNumscript.GetNumscriptReference().GetName() == "" {
+				script = data.ExecuteNumscript.GetScript()
+			}
+		}
+
+		if script.GetPlain() == "" {
+			continue
+		}
+
+		program, err := numscript.CompileFromText(a.numscriptCache, script.GetPlain(), script.GetVars())
+		if err != nil {
+			return nil, &domain.BusinessError{Err: err}
+		}
+
+		if compiled == nil {
+			compiled = make(map[int]*numscript.CompiledScript)
+		}
+		compiled[i] = program
+	}
+
+	return compiled, nil
 }
 
 // resolveScriptsAndEnrichNeeds resolves ScriptReferences and discovers volume/metadata
@@ -1804,6 +1803,11 @@ func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause erro
 // This runs after extractPreloadNeeds (which preloads caller-supplied accountMetadata
 // keys but skips posting-driven volumes for script-based orders) and before Build.
 func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay, p *plan.Coverage, perOrder []*plan.Coverage, hasIdempotencyKey bool) error {
+	compiled, err := a.validateBatchNumscriptCompilation(orders, hasIdempotencyKey)
+	if err != nil {
+		return err
+	}
+
 	// effects accumulates the state changes of orders already processed in this
 	// atomic batch so each subsequent order resolves against the state the FSM
 	// will see when it reaches that order — pre-batch storage plus predecessors'
@@ -1812,6 +1816,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 	// depends on an earlier order in the same batch would hash stale at admission
 	// and be rejected as STALE_INPUTS_RESOLUTION on every retry.
 	effects := newBatchEffects()
+	var readBudget domain.PreparationReadBudget
 
 	for orderIdx, order := range orders {
 		ls := order.GetLedgerScoped()
@@ -1839,14 +1844,13 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// (matchOrderSkip), so that order applies NO state change. Admission must
 		// mirror that decision here — a predecessor predicted to skip contributes
 		// nothing to the batch overlay, or a later Numscript's
-		// input checkpoints would bind the phantom effects of an order the
+		// input verification would bind the phantom effects of an order the
 		// FSM actually dropped and be rejected STALE_INPUTS_RESOLUTION forever
 		// (EN-1406). The prediction is a pure function of the order plus the
 		// resolved batch state layered over Pebble.
 		skip, err := a.predictOrderSkip(order, ledgerName, effects)
 		if err != nil {
-			// skip-prediction failure is not a resolution failure; no DependencyResolutionError, so refIsLatest is irrelevant
-			if forwarded, ferr := a.classifyResolutionFailure(order, err, false, hasIdempotencyKey); ferr != nil {
+			if forwarded, ferr := a.classifyResolutionFailure(order, err, hasIdempotencyKey); ferr != nil {
 				return ferr
 			} else if forwarded {
 				continue
@@ -1965,6 +1969,8 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		var scriptText string
 		var scriptVars map[string]string
 		isReference := false
+		journal := readBudget.NewJournal()
+		outcome := raftcmdpb.PreparationReadJournal_EXECUTION_READY
 
 		// Resolve ScriptReference for planning only (parse, dependency discovery,
 		// preload). The accepted order is NOT mutated — its selector ("latest" or
@@ -1978,20 +1984,28 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		if ref := createTx.CreateTransaction.GetNumscriptReference(); ref != nil && ref.GetName() != "" {
 			// The selector is already gated structurally (validateOrderContent),
 			// so it is either "latest" or a full semver here.
-			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion())
+			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), &journal)
 			if notFound, missing := errors.AsType[*domain.ErrNumscriptNotFound](err); missing {
 				// The library is mutable replicated state (a ledger delete purges
 				// it), so the definitive refusal belongs to the FSM after
 				// idempotency lookup: a fresh refusal is audited, a retry replays.
-				// Declare exactly what its resolution reads, bind the missing key
-				// to the order and plan nothing else: the FSM refuses as stale,
-				// rather than execute, if a save commits before apply.
-				declareMissingNumscriptReference(p, orderNeeds, ledgerName, ref.GetName(), notFound.Version, ref.GetVersion() == "latest")
+				// Declare only its selector reads and bind their observations. A
+				// save before apply makes this journal stale before execution.
+				declareNumscriptReferenceCoverage(p, orderNeeds, ledgerName, ref.GetName(), notFound.Version, ref.GetVersion() == "latest")
+				orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
 
 				continue
 			}
 
 			if err != nil {
+				if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized {
+					if !markPreparationReadLimit(order, failure) {
+						return nil
+					}
+
+					continue
+				}
+
 				return err
 			}
 
@@ -2049,80 +2063,87 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		valueSource := &admissionValueSource{admission: a, ledgerName: ledgerName, effects: effects}
 
-		discover := numscript.DiscoverNumscriptDependencies
-		if skip {
-			discover = numscript.DiscoverNumscriptDependenciesWithoutEffects
+		var discovered *numscript.DiscoveryResult
+		if program := compiled[orderIdx]; program != nil {
+			discovered, err = program.PrepareDependencies(ledgerName, valueSource, createTx.CreateTransaction.GetForce(), &journal)
+		} else {
+			discovered, err = numscript.PrepareNumscriptDependencies(
+				a.numscriptCache,
+				scriptText,
+				scriptVars,
+				ledgerName,
+				valueSource,
+				createTx.CreateTransaction.GetForce(),
+				&journal,
+			)
 		}
-
-		discovered, err := discover(
-			a.numscriptCache,
-			scriptText,
-			scriptVars,
-			ledgerName,
-			valueSource,
-			createTx.CreateTransaction.GetForce(),
-		)
 		if err != nil {
-			// Discovery couldn't resolve the script against current state (e.g. an
-			// idempotent retry whose `meta(@cfg,"dest")` account was deleted after
-			// the original success). This is a preparation gap, NOT an authoritative
-			// verdict: with an idempotency key the batch may be a replay of a frozen
-			// outcome, and only the FSM (log-ordered) can decide. When the failure is
-			// state-dependent, classifyResolutionFailure marks the order
-			// preload_unavailable and forwards it — the FSM replays the
-			// frozen outcome, or rejects with the retryable, non-frozen
-			// ERROR_REASON_PRELOAD_UNAVAILABLE. Without a key there is no replay to
-			// preserve, so it fails fast (DEPENDENCY_DISCOVERY_FAILED). See EN-1406.
+			if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized {
+				if !markPreparationReadLimit(order, failure) {
+					return nil
+				}
+
+				continue
+			}
+
+			if _, readFailed := errors.AsType[*numscript.SimulationReadError](err); readFailed && !planningFailureIsTerminal(err) {
+				if skip || hasIdempotencyKey {
+					a.markPreloadUnavailable(order)
+
+					continue
+				}
+
+				return &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: err}}
+			}
+
+			// A completed VM read can yield a business failure, including a
+			// missing or invalid meta() value. Such failures are kept in the
+			// prepared execution and decided by apply on its current inputs.
 			//
 			// Admission answers a failure itself only when the FSM would reach
-			// the same failure in every state where the key is not frozen. Three
+			// the same failure in every state where the key is not frozen. Two
 			// orders fall outside that under a key, and are forwarded with the
 			// inputs planning read so apply re-plans them:
 			//   - an order the FSM can skip before it reaches the script;
 			//   - a library reference, whose content is stored state. A version
 			//     missing on one attempt (a frozen NUMSCRIPT_NOT_FOUND) can exist
 			//     on the next;
-			//   - a script that read a balance or metadata value on its way to
-			//     the failure. With another value the order can fail elsewhere,
-			//     or be forwarded, and the batch freeze another order's refusal.
-			// A predicted skip is forwarded with or without a key.
 			terminal := planningFailureIsTerminal(err)
 			fsmDecides := skip && !terminal
 			if !fsmDecides {
-				_, ferr := a.classifyResolutionFailure(order, err, refIsLatest, hasIdempotencyKey)
+				_, ferr := a.classifyResolutionFailure(order, err, hasIdempotencyKey)
 				if ferr == nil {
 					continue
 				}
 
-				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply) || discovered.MutableReadAttempted
+				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply)
 				if !hasIdempotencyKey || !fsmReplans || terminal {
 					return ferr
 				}
 			}
 
-			orderTechnical(order).NumscriptPlanningFailed = true
+			outcome = raftcmdpb.PreparationReadJournal_REPLAN
 		}
 
 		declareScriptCoverage(p, orderNeeds, discovered)
 
-		// Bind the resolved inputs to the order's technical sub-message. The
-		// FSM re-resolves against preloaded values and checks each query-batch
-		// checkpoint before the next dependent query. Scripts without state reads
-		// carry no checkpoints. Technical is shared with the coverage-bits pass.
-		orderTechnical(order).InputCheckpoints = discovered.Checkpoints
+		preparation := &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
+		if outcome == raftcmdpb.PreparationReadJournal_EXECUTION_READY && (len(discovered.ReadVolumes) != 0 || len(discovered.ReadMetadata) != 0) {
+			preparation.ExpectedOutputs = fingerprintScriptOutputs(ledgerName, discovered, createTx.CreateTransaction.GetAccountMetadata())
+		}
+		orderTechnical(order).PreparationReadJournal = preparation
 
 		// For references: preload the content for the version admission observed
 		// (the discovered greatest for "latest", or the exact semver). The FSM
-		// resolves the reference from the dual-gen cache. If a "latest" ref's
-		// greatest advanced since planning, the FSM's read of the newer version's
-		// content is not covered and surfaces as a retryable stale proposal.
+		// verifies the selector against the dual-gen cache. If "latest"
+		// advanced since planning, apply retries before reading its content.
 		if isReference {
 			declareNumscriptReferenceCoverage(p, orderNeeds, ledgerName, refName, resolvedVersion, refIsLatest)
 		}
 
 		// Skip parity: an order the FSM drops, or one that can only fail, leaves
 		// no trace for later orders of the batch.
-		if skip || err != nil {
+		if skip || err != nil || discovered.ExecutionFailed {
 			continue
 		}
 
@@ -2152,6 +2173,27 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 	return nil
 }
 
+func fingerprintScriptOutputs(ledger string, discovered *numscript.DiscoveryResult, accountMetadata map[string]*commonpb.MetadataMap) [][]byte {
+	outputs := make([][]byte, 0, len(discovered.WriteVolumes)+len(discovered.WriteMetadata))
+	for key := range discovered.WriteVolumes {
+		outputs = append(outputs, domain.PreparationOutputFingerprint(dal.SubAttrVolume, key))
+	}
+	for key := range discovered.WriteMetadata {
+		outputs = append(outputs, domain.PreparationOutputFingerprint(dal.SubAttrMetadata, key))
+	}
+	for account, metadata := range accountMetadata {
+		for key := range metadata.GetValues() {
+			canonical := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
+			if _, predicted := discovered.WriteMetadata[canonical]; !predicted {
+				outputs = append(outputs, domain.PreparationOutputFingerprint(dal.SubAttrMetadata, canonical))
+			}
+		}
+	}
+	slices.SortFunc(outputs, bytes.Compare)
+
+	return slices.CompactFunc(outputs, bytes.Equal)
+}
+
 // declareScriptCoverage declares every key a script's planning read or will
 // write, proposal-wide and for its own order.
 func declareScriptCoverage(p, orderNeeds *plan.Coverage, discovered *numscript.DiscoveryResult) {
@@ -2172,12 +2214,10 @@ func declareScriptCoverage(p, orderNeeds *plan.Coverage, discovered *numscript.D
 		addVolumeNeed(orderNeeds, key.LedgerName, key.Account, key.Asset, key.Color)
 	}
 
-	// Metadata reads must be preloaded so the FSM's stale-inputs
-	// re-resolution (which reads meta() through the coverage gate) and
-	// the metadata read on the apply path resolve from cache. Metadata
-	// writes must be preloaded too: the apply path captures the
-	// previous value before writing (indexbuilder relies on it, #186)
-	// via a coverage-gated read.
+	// meta() needs covered values in memory. Admission also declares
+	// predicted metadata destinations and their account incarnations.
+	// The FSM stages metadata assignments directly; the indexer resolves
+	// the previous value from its reverse map.
 	for key := range discovered.ReadMetadata {
 		addAccountMetadataNeed(p, key.LedgerName, key.Account, key.Key)
 		addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
@@ -2205,19 +2245,6 @@ func declareNumscriptReferenceCoverage(p, orderNeeds *plan.Coverage, ledgerName,
 		p.Add(dal.SubAttrNumscriptVersion, pointerKey)
 		orderNeeds.Add(dal.SubAttrNumscriptVersion, pointerKey)
 	}
-}
-
-// declareMissingNumscriptReference declares the reads that resolve a reference
-// admission observed as missing and binds the missing key to the order: the
-// observed version's content or, when "latest" found no version, the pointer.
-func declareMissingNumscriptReference(p, orderNeeds *plan.Coverage, ledgerName, name, version string, isLatest bool) {
-	declareNumscriptReferenceCoverage(p, orderNeeds, ledgerName, name, version, isLatest)
-	if version == "" {
-		orderNeeds.ExpectAbsent(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name}.Bytes())
-
-		return
-	}
-	orderNeeds.ExpectAbsent(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}.Bytes())
 }
 
 // requestToOrder converts one wire request into the corresponding Raft order.
@@ -2270,7 +2297,7 @@ func (a *Admission) applyRequestToOrder(ctx context.Context, order *raftcmdpb.Or
 	// coverage gate; a mismatch means admission declared coverage against a
 	// view apply does not share, and the order is rejected before it can
 	// read an undeclared volume.
-	if err := bindRevertTargetDigest(order, apply.GetLedger(), applyOrder, overlay); err != nil {
+	if err := bindRevertTargetRead(order, apply.GetLedger(), applyOrder, overlay); err != nil {
 		return err
 	}
 
@@ -2715,7 +2742,7 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 // overlay save at a lower version can never hide a greater committed one.
 // ErrNumscriptNotFound carries the version observed as missing, empty when a
 // "latest" selector found no version.
-func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName string, name, version string) (string, string, error) {
+func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName string, name, version string, journal *domain.PreparationReadJournal) (string, string, error) {
 	nsHandle, handleErr := a.store.NewDirectReadHandle()
 	if handleErr != nil {
 		return "", "", fmt.Errorf("creating read handle: %w", handleErr)
@@ -2723,6 +2750,10 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 	defer func() { _ = nsHandle.Close() }()
 
 	if version == "latest" {
+		read, readErr := journal.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name})
+		if readErr != nil {
+			return "", "", readErr
+		}
 		// Greatest = max(in-bulk greatest, persisted greatest).
 		greatest := ""
 		if ov, ok := overlay.numscriptLatest.Get(numscriptNameKey{Ledger: ledgerName, Name: name}); ok {
@@ -2738,31 +2769,37 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 			greatest = persisted
 		}
 
+		if err := read.Observe(greatest, greatest != ""); err != nil {
+			return "", "", err
+		}
 		if greatest == "" {
 			return "", "", &domain.BusinessError{Err: &domain.ErrNumscriptNotFound{Name: name}}
 		}
 
-		// Content for the greatest: overlay entry (in-bulk save) or Pebble.
-		if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: ledgerName, Name: name, Version: greatest}); ok {
-			return content, greatest, nil
-		}
-
 		version = greatest
-	} else if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: ledgerName, Name: name, Version: version}); ok {
-		// Exact selector saved earlier in the same bulk, not yet in Pebble.
-		return content, version, nil
 	}
 
+	read, readErr := journal.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version})
+	if readErr != nil {
+		return "", "", readErr
+	}
+	if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: ledgerName, Name: name, Version: version}); ok {
+		return content, version, read.Observe(content, true)
+	}
 	info, err := query.ReadNumscript(a.attrs.NumscriptVersion, a.attrs.NumscriptContent, nsHandle, ledgerName, name, version)
 	if err != nil {
 		return "", "", fmt.Errorf("reading numscript %q: %w", name, err)
 	}
 
 	if info == nil {
+		if err := read.Observe("", false); err != nil {
+			return "", "", err
+		}
+
 		return "", "", &domain.BusinessError{Err: &domain.ErrNumscriptNotFound{Name: name, Version: version}}
 	}
 
-	return info.GetContent(), info.GetVersion(), nil
+	return info.GetContent(), info.GetVersion(), read.Observe(info.GetContent(), true)
 }
 
 func (a *Admission) requestsToOrders(ctx context.Context, reqs []*servicepb.Request, batchSig *signaturepb.SignedApplyBatch) ([]*raftcmdpb.Order, *bulkOverlay, error) {

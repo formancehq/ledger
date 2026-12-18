@@ -13,7 +13,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
-func TestNumscriptCheckpoint_RedirectRejectsThenReadmitsOnce(t *testing.T) {
+func TestNumscriptJournal_RedirectRejectsThenReadmitsOnce(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(context.Background())
@@ -51,23 +51,12 @@ send [USD/2 100] (source = $src destination = @merchant)`
 	// the committed dependency visible in both Pebble and the FSM cache.
 	h.beforeApply = func(_ *raftcmdpb.Proposal) {
 		h.beforeApply = nil
-		account := domain.AccountKey{LedgerName: "metadata-replay", Account: "config"}
-		key := domain.MetadataKey{AccountKey: account, Key: "payout_account"}
-		incarnation, getErr := h.admission.attrs.AccountIncarnation.Get(h.admission.store, account.Bytes())
-		require.NoError(t, getErr)
-		require.NotNil(t, incarnation)
-		identity := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), incarnation.GetBirthSequence())
-		batch := h.admission.store.OpenWriteSession()
-		_, putErr := h.admission.attrs.Metadata.Set(batch, key.Bytes(), commonpb.NewStringValue("reserve"))
-		require.NoError(t, putErr)
-		_, _, putErr = h.machine.Registry.AccountMetadata.KeyStore().PutWithID(key.Bytes(), identity, commonpb.NewStringValue("reserve"))
-		require.NoError(t, putErr)
-		require.NoError(t, batch.Commit())
+		moveJournalTestPayoutAccount(t, h)
 	}
 	_, err := h.admission.Admit(ctx, scriptRequest)
 	require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
 	require.Len(t, h.proposals, 4)
-	require.NotEmpty(t, h.proposals[3].GetBatch().GetOrders()[0].GetTechnical().GetInputCheckpoints())
+	require.NotEmpty(t, h.proposals[3].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads())
 	readBalance := func(account string) string {
 		reader, readErr := h.admission.store.NewReadHandle()
 		require.NoError(t, readErr)
@@ -83,10 +72,27 @@ send [USD/2 100] (source = $src destination = @merchant)`
 	_, err = h.admission.Admit(ctx, scriptRequest)
 	require.NoError(t, err)
 	require.Len(t, h.proposals, 5)
-	require.NotEqual(t, h.proposals[3].GetBatch().GetOrders()[0].GetTechnical().GetInputCheckpoints(),
-		h.proposals[4].GetBatch().GetOrders()[0].GetTechnical().GetInputCheckpoints())
+	require.NotEqual(t, h.proposals[3].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads(),
+		h.proposals[4].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads())
 
 	require.Equal(t, "900", readBalance("reserve"), "successful re-admission must debit reserve once")
 	require.Equal(t, "1000", readBalance("treasury"), "redirect must leave treasury untouched")
 	require.Equal(t, "100", readBalance("merchant"))
+}
+
+func moveJournalTestPayoutAccount(t *testing.T, h *metadataReplayHarness) {
+	t.Helper()
+
+	account := domain.AccountKey{LedgerName: "metadata-replay", Account: "config"}
+	key := domain.MetadataKey{AccountKey: account, Key: "payout_account"}
+	incarnation, getErr := h.admission.attrs.AccountIncarnation.Get(h.admission.store, account.Bytes())
+	require.NoError(t, getErr)
+	require.NotNil(t, incarnation)
+	identity := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), incarnation.GetBirthSequence())
+	batch := h.admission.store.OpenWriteSession()
+	_, putErr := h.admission.attrs.Metadata.Set(batch, key.Bytes(), commonpb.NewStringValue("reserve"))
+	require.NoError(t, putErr)
+	_, _, putErr = h.machine.Registry.AccountMetadata.KeyStore().PutWithID(key.Bytes(), identity, commonpb.NewStringValue("reserve"))
+	require.NoError(t, putErr)
+	require.NoError(t, batch.Commit())
 }

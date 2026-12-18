@@ -1385,11 +1385,13 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		return result, nil
 	}
 
-	if invalid := validateAbsenceExpectations(proposal.GetExecutionPlan(), proposals.BatchOrders(proposal)); invalid != nil {
-		return &ApplyResult{
-			ProposalID: proposal.GetId(),
-			Error:      &domain.BusinessError{Err: invalid},
-		}, nil
+	planLimit := proposal.GetBatch().GetPlanLimitExceeded()
+	if planLimit != nil && (proposal.GetIdempotency().GetKey() == "" ||
+		len(proposals.BatchOrders(proposal)) == 0 || len(proposals.TechnicalUpdates(proposal)) != 0 ||
+		len(proposal.GetExecutionPlan().GetAttributes()) != 0) {
+		result.Error = &domain.BusinessError{Err: &domain.ErrInvalidExecutionPlan{Reason_: "invalid plan-limit batch"}}
+
+		return result, nil
 	}
 
 	// Preload is a no-op when the proposal carries no ExecutionPlan.
@@ -1646,9 +1648,13 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	// never re-walks `logs` to rebuild them.
 	var ordersResult *processing.OrdersResult
 	if err == nil {
-		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
-		if ordersResult != nil {
-			logs = ordersResult.Logs
+		if planLimit != nil {
+			err = domain.ExecutionPlanLimitVerdict(planLimit)
+		} else {
+			ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
+			if ordersResult != nil {
+				logs = ordersResult.Logs
+			}
 		}
 	}
 	// A rejected internal proposal has no committed business verdict. Discard

@@ -10,18 +10,10 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// replanScript reads @wallet's balance while binding its variable, then
-// reaches a scaling source, which planning rejects whatever the balance.
-const replanScript = `
-	vars { monetary $amt = balance(@wallet, USD/2) }
-	send $amt (
-		source = @wallet with scaling through @pool
-		destination = @out
-	)
-`
+// replanScript observes the wallet before failing for insufficient funds.
+const replanScript = `send [USD/2 5000] (source = @wallet destination = @out)`
 
 var replanWalletKey = domain.NewVolumeKey("test", "wallet", "USD/2", "")
 
@@ -32,30 +24,30 @@ func replanWalletVolume(input uint64) raftcmdpb.VolumePairReader {
 	}).AsReader()
 }
 
-// replanAdmissionCheckpoints are the checkpoints admission binds for
+// replanAdmissionReads are the journal reads admission binds for
 // replanScript when it reads the given @wallet balance.
-func replanAdmissionCheckpoints(t *testing.T, input uint64) [][]byte {
+func replanAdmissionReads(t *testing.T, input uint64) [][]byte {
 	t.Helper()
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(true).AnyTimes()
 	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(input), nil)
 
-	observed, err := numscript.DiscoverNumscriptDependencies(
+	var journal domain.PreparationReadJournal
+	_, err := numscript.PrepareNumscriptDependencies(
 		numscript.NewNumscriptCache(16), replanScript, nil, "test",
-		&declaredValueSource{scopeValueSource{store: mockStore, ledgerName: "test"}}, false,
+		&scopeValueSource{store: mockStore, ledgerName: "test"}, false, &journal,
 	)
-	require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported)
-	require.Len(t, observed.Checkpoints, 1)
+	require.NoError(t, err)
+	require.Len(t, journal.Reads(), 1)
 
-	return observed.Checkpoints
+	return journal.Reads()
 }
 
 func replan(t *testing.T, mockStore *MockScope, script string, vars map[string]string, expected [][]byte) domain.Describable {
 	t.Helper()
 
 	return replanFailedScript(mockStore, numscript.NewNumscriptCache(16), "test",
-		false, &commonpb.Script{Plain: script, Vars: vars}, expected)
+		false, &commonpb.Script{Plain: script, Vars: vars}, domain.VerifyPreparationPrefix(expected))
 }
 
 // TestReplan_SameInputsReproduceAdmissionFailure pins the definitive outcome:
@@ -63,18 +55,17 @@ func replan(t *testing.T, mockStore *MockScope, script string, vars map[string]s
 func TestReplan_SameInputsReproduceAdmissionFailure(t *testing.T) {
 	t.Parallel()
 
-	expected := replanAdmissionCheckpoints(t, 1000)
+	expected := replanAdmissionReads(t, 1000)
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(true)
 	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(1000), nil)
 
 	err := replan(t, mockStore, replanScript, nil, expected)
-	require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported)
+	require.ErrorAs(t, err, new(*domain.ErrInsufficientFunds))
 }
 
 // TestReplan_FailureBeforeAnyReadNeedsNoInput covers a failure of the script
-// and vars alone: nothing is read, so there is no checkpoint to compare.
+// and vars alone: nothing is read, so there is an empty journal suffices.
 func TestReplan_FailureBeforeAnyReadNeedsNoInput(t *testing.T) {
 	t.Parallel()
 
@@ -83,7 +74,7 @@ func TestReplan_FailureBeforeAnyReadNeedsNoInput(t *testing.T) {
 	err := replan(t, mockStore, "vars { monetary $m }\nsend $m (source = @world destination = @out)", map[string]string{"m": "@world"}, nil)
 	require.NotNil(t, err)
 	require.NotErrorIs(t, err, domain.ErrStaleInputsResolution)
-	require.Equal(t, domain.ErrReasonNumscriptExecutionError, err.Reason())
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, err.Reason())
 }
 
 // TestReplan_ChangedInputIsStale covers a value that moved since admission:
@@ -91,49 +82,44 @@ func TestReplan_FailureBeforeAnyReadNeedsNoInput(t *testing.T) {
 func TestReplan_ChangedInputIsStale(t *testing.T) {
 	t.Parallel()
 
-	expected := replanAdmissionCheckpoints(t, 1000)
+	expected := replanAdmissionReads(t, 1000)
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(true)
 	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(2000), nil)
 
 	require.ErrorIs(t, replan(t, mockStore, replanScript, nil, expected), domain.ErrStaleInputsResolution)
 }
 
-// TestReplan_UndeclaredReadIsStale covers a read outside the order's coverage.
-// It is probed, never fetched, so it records no coverage miss.
-func TestReplan_UndeclaredReadIsStale(t *testing.T) {
+// A matching journaled call must still hit the coverage gate.
+func TestReplan_MatchingReadPropagatesCoverageMiss(t *testing.T) {
 	t.Parallel()
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(false)
-
-	require.ErrorIs(t, replan(t, mockStore, replanScript, nil, [][]byte{[]byte("bound-at-admission")}), domain.ErrStaleInputsResolution)
+	setupVolumesStub(mockStore).expectGet(replanWalletKey, nil, coverageMissDescribable{})
+	failure := replan(t, mockStore, replanScript, nil, replanAdmissionReads(t, 1000))
+	require.Equal(t, domain.ErrReasonCoverageMiss, failure.Reason())
 }
 
-// TestReplan_FailureBeforeLastCheckpointIsStale covers a failure reached over
+// TestReplan_FailureBeforeLastReadIsStale covers a failure reached over
 // fewer inputs than admission bound: it is not the failure admission observed.
-func TestReplan_FailureBeforeLastCheckpointIsStale(t *testing.T) {
+func TestReplan_FailureBeforeLastReadIsStale(t *testing.T) {
 	t.Parallel()
 
-	expected := append(replanAdmissionCheckpoints(t, 1000), []byte("a-later-read"))
+	expected := replanAdmissionReads(t, 1000)
+	expected = append(expected, expected[0])
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(true)
 	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(1000), nil)
 
 	require.ErrorIs(t, replan(t, mockStore, replanScript, nil, expected), domain.ErrStaleInputsResolution)
 }
 
 // TestReplan_ReadAdmissionNeverBoundIsStale covers an order that carries no
-// checkpoint while its script reads a covered key at apply.
+// prior read while its script attempts to consult a key at apply.
 func TestReplan_ReadAdmissionNeverBoundIsStale(t *testing.T) {
 	t.Parallel()
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(true)
-	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(1000), nil)
-
 	require.ErrorIs(t, replan(t, mockStore, replanScript, nil, nil), domain.ErrStaleInputsResolution)
 }
 

@@ -95,11 +95,11 @@ type bulkOverlay struct {
 // downstream:
 //
 //   - revertTargetUnobserved — no revert order referenced this target, so there
-//     is nothing to bind. bindRevertTargetDigest refuses such an order rather
+//     is nothing to bind. bindRevertTargetRead refuses such an order rather
 //     than stamping a digest for a lookup that never happened.
 //   - revertTargetAbsent — admission looked and the transaction was not in the
 //     local store (missing, or committed but not yet applied here). That is an
-//     observation in its own right: it is bound into revert_target_digest so
+//     observation in its own right: it is bound into preparation_read_journal so
 //     apply rejects a stale view before reading an undeclared volume.
 //   - revertTargetPresent — admission read the target and declares volume
 //     coverage from its postings, exactly as stored.
@@ -145,8 +145,8 @@ func (o revertTargetObservation) observed() bool { return o.state != revertTarge
 // found reports whether the target was in the local store.
 func (o revertTargetObservation) found() bool { return o.state == revertTargetPresent }
 
-// bindRevertTargetDigest stamps a revert order's technical sub-message with a
-// digest of what admission observed of its target.
+// bindRevertTargetRead stamps a revert order's technical sub-message with a
+// journal of its target read.
 //
 // It is a no-op for every other order type, so a non-revert order keeps an empty
 // digest and the FSM skips the check. OrderTechnical is excluded wholesale from
@@ -159,7 +159,7 @@ func (o revertTargetObservation) found() bool { return o.state == revertTargetPr
 // assertion alone would let a future producer that skips recordRevertTarget
 // reach consensus before failing. Returning a plain invariant error here keeps
 // the admission layer free of domain/processing error types.
-func bindRevertTargetDigest(
+func bindRevertTargetRead(
 	order *raftcmdpb.Order,
 	ledgerName string,
 	applyOrder *raftcmdpb.LedgerApplyOrder,
@@ -176,15 +176,18 @@ func bindRevertTargetDigest(
 		// observation for every revert it builds. Leaving the digest empty here
 		// would silently disable the apply-time check, so say so loudly rather
 		// than binding a digest for a lookup that never happened.
-		assert.Unreachable("revert order reached digest binding without a recorded target observation", map[string]any{
+		assert.Unreachable("revert order reached journal binding without a recorded target observation", map[string]any{
 			"ledger":        ledgerName,
 			"transactionId": revert.RevertTransaction.GetTransactionId(),
 		})
 
-		return fmt.Errorf("invariant: revert order reached digest binding without a recorded target observation (ledger=%s, transactionId=%d)", ledgerName, revert.RevertTransaction.GetTransactionId())
+		return fmt.Errorf("invariant: revert order reached journal binding without a recorded target observation (ledger=%s, transactionId=%d)", ledgerName, revert.RevertTransaction.GetTransactionId())
 	}
 
-	orderTechnical(order).RevertTargetDigest = domain.RevertTargetDigest(observation.postings, observation.found())
+	key := domain.TransactionKey{LedgerName: ledgerName, ID: revert.RevertTransaction.GetTransactionId()}
+	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
+		Reads: domain.RevertPreparationReads(key, observation.postings, observation.found()),
+	}
 
 	return nil
 }

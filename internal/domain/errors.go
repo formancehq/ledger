@@ -1762,21 +1762,24 @@ func (e *ErrInvalidCallerAttribution) Error() string {
 }
 func (*ErrInvalidCallerAttribution) Kind() ErrorKind { return KindInternal }
 
-// ErrExecutionPlanTooLarge is raised by plan.Builder.Build when the
-// aggregated ExecutionPlan exceeds the configured cap. The cap is a
-// safeguard against pathological proposals (very large Numscript
-// scripts, or a malicious payload) that would otherwise force NewScope
-// to allocate proportionally-large coverage slices on the apply path.
-//
-// Categorized as KindValidation — the client can shrink the request
-// (split the script, reduce the touched accounts) and retry.
+// ErrExecutionPlanTooLarge reports a proposal that exceeds a budget for
+// distinct attributes, preparation reads, or encoded bytes. The client can
+// reduce or split the request and retry.
 type ErrExecutionPlanTooLarge struct {
 	Size  int
 	Limit int
+	// Unit is empty for the attribute-count limit.
+	Unit string
 }
 
 func (e *ErrExecutionPlanTooLarge) Error() string {
-	return fmt.Sprintf("execution plan too large: %d attributes (limit %d)", e.Size, e.Limit)
+	unit := e.Unit
+	if unit == "" {
+		unit = "attributes"
+	}
+
+	return fmt.Sprintf("execution plan too large: %d %s (limit %d)", e.Size, unit, e.Limit)
 }
-func (*ErrExecutionPlanTooLarge) Kind() ErrorKind { return KindValidation }
-func (*ErrExecutionPlanTooLarge) Reason() string  { return ErrReasonExecutionPlanTooLarge }
+func (*ErrExecutionPlanTooLarge) Kind() ErrorKind     { return KindValidation }
+func (*ErrExecutionPlanTooLarge) Reason() string      { return ErrReasonExecutionPlanTooLarge }
+func (*ErrExecutionPlanTooLarge) UncommittedFailure() {}

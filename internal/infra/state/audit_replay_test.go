@@ -12,10 +12,54 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
+
+func TestAuditReplayerAppliesNumscriptBusinessIntent(t *testing.T) {
+	t.Parallel()
+	const script = `vars { monetary $amount = balance(@bank, USD/2) }
+send $amount (source = @world destination = @bank:audit-proof)`
+	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+	order := func(payload *raftcmdpb.LedgerScopedOrder) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: payload}}
+	}
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{order(&raftcmdpb.LedgerScopedOrder{
+		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
+	})})
+	require.NoError(t, err)
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{order(&raftcmdpb.LedgerScopedOrder{
+		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{Source: "world", Destination: "bank", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(100)}},
+			}},
+		}},
+	})})
+	require.NoError(t, err)
+	scripted := order(&raftcmdpb.LedgerScopedOrder{
+		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+				Script: &commonpb.Script{Plain: script},
+			}},
+		}},
+	})
+	scripted.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{{1, 2, 3}}}}
+	encoded := processing.MarshalOrderBusinessIntent(scripted, nil)
+	decoded := new(raftcmdpb.Order)
+	require.NoError(t, decoded.UnmarshalVT(encoded))
+	require.Nil(t, decoded.GetTechnical())
+	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{decoded})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	postings := logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
+	require.Len(t, postings, 1)
+	require.Equal(t, uint64(100), postings[0].GetAmount().ToBigInt().Uint64())
+	require.Equal(t, "bank:audit-proof", postings[0].GetDestination())
+}
 
 func TestAuditReplayRevertUsesReversePostingOrder(t *testing.T) {
 	t.Parallel()
@@ -67,7 +111,7 @@ func TestAuditReplayRevertUsesReversePostingOrder(t *testing.T) {
 				logs, err := replayer.Replay(entry.GetTimestamp(), orders)
 				require.NoError(t, err)
 				if sequence == 2 {
-					require.Equal(t, proposal.GetRequiredCapabilities(), entry.GetRequiredCapabilities())
+					require.Nil(t, orders[0].GetTechnical())
 					got := logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction().GetPostings()
 					require.Equal(t, tc.expectedPostings, got)
 				}

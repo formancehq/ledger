@@ -31,7 +31,7 @@ require (
 	github.com/dustin/go-humanize v1.0.1
 	github.com/formancehq/go-libs/v5 v5.14.0
 	github.com/formancehq/invariants v0.11.0
-	github.com/formancehq/numscript v1.0.0 // #199 compiler+VM, #211 Exec releases the store on return, #215/#216 typed errors, #241/#244 capacity errors
+	github.com/formancehq/numscript v0.1.6-0.20261217105549-39b9049a212a // Typed VM metadata origins
 	github.com/fsnotify/fsnotify v1.5.4
 	github.com/getkin/kin-openapi v0.149.0
 	github.com/go-chi/chi/v5 v5.4.0

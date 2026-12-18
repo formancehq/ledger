@@ -924,9 +924,9 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, order.GetLedgerScoped().GetApply().GetRevertTransaction())
 
-		require.Equal(t, domain.RevertTargetDigest(nil, false), order.GetTechnical().GetRevertTargetDigest(),
+		require.Equal(t, domain.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, nil, false), order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an absent target must be bound as absent, not left empty")
-		require.NotEmpty(t, order.GetTechnical().GetRevertTargetDigest(),
+		require.NotEmpty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an empty digest disables the apply-time check entirely")
 	})
 
@@ -957,7 +957,7 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 
 		order, err := admission.requestToOrder(t.Context(), request, nil, newBulkOverlay())
 		require.NoError(t, err)
-		require.Empty(t, order.GetTechnical().GetRevertTargetDigest())
+		require.Empty(t, order.GetTechnical().GetPreparationReadJournal().GetReads())
 	})
 
 	t.Run("rejects a revert order whose target observation was never recorded", func(t *testing.T) {
@@ -974,11 +974,11 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 			},
 		}
 
-		err := bindRevertTargetDigest(order, testLedgerName, applyOrder, newBulkOverlay())
+		err := bindRevertTargetRead(order, testLedgerName, applyOrder, newBulkOverlay())
 
 		require.ErrorContains(t, err, "invariant:")
-		require.ErrorContains(t, err, "revert order reached digest binding without a recorded target observation")
-		require.Empty(t, order.GetTechnical().GetRevertTargetDigest(),
+		require.ErrorContains(t, err, "revert order reached journal binding without a recorded target observation")
+		require.Empty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"the order must be rejected, not stamped with a digest for a lookup that never happened")
 	})
 }
@@ -990,6 +990,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
 		admission, _ := createTestAdmission(t, store)
+		writeVolume(t, admission, testLedgerName, "users:alice", "USD/2", 1000, 0)
 
 		orders := []*raftcmdpb.Order{
 			{
@@ -1253,18 +1254,12 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		require.Zero(t, needs.Count(dal.SubAttrVolume))
 	})
 
-	t.Run("forwards discovery failure (marks preload_unavailable) when an idempotency key is present", func(t *testing.T) {
+	t.Run("covers a completed missing metadata read with an idempotency key", func(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
 		admission, _ := createTestAdmission(t, store)
 
-		// A STATE-DEPENDENT failure: meta(@cfg,"dest") attempts a metadata read and
-		// then fails because the key is absent against current state. That is
-		// exactly the class an idempotency key must still forward (EN-1557): the
-		// batch may be a replay of a frozen outcome, so admission marks the order
-		// preload_unavailable and forwards it for the FSM to decide. (A deterministic
-		// no-read failure — e.g. undeclared $amount — now terminates instead; see
-		// TestForwardOrFail_ProvenanceClassification.)
+		// The completed metadata read is covered even though the VM fails.
 		orders := []*raftcmdpb.Order{
 			{
 				Type: &raftcmdpb.Order_LedgerScoped{
@@ -1300,8 +1295,8 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		// hasIdempotencyKey = true → forward instead of fail-fast.
 		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true)
 		require.NoError(t, err)
-		require.True(t, orders[0].GetTechnical().GetPreloadUnavailable(),
-			"a forwarded order must be marked preload_unavailable for the FSM guard")
+		require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Len(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	})
 
 	t.Run("does NOT forward a definitive parse error even when an idempotency key is present", func(t *testing.T) {
@@ -1344,7 +1339,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 
 		var parseErr *domain.ErrNumscriptParse
 		require.ErrorAs(t, err, &parseErr, "definitive parse error must surface, not be forwarded")
-		require.False(t, orders[0].GetTechnical().GetPreloadUnavailable(),
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome(),
 			"a definitive error must NOT be marked preload_unavailable")
 	})
 
