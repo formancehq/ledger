@@ -3,6 +3,7 @@ package controller
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -231,7 +232,7 @@ func buildEnvVars(ledger *ledgerv1alpha1.Cluster, targetTLSMode string, credenti
 	}
 
 	// Bloom filters
-	if spec.Bloom != nil {
+	if spec.Bloom != nil && slices.Contains(spec.Experimental, ledgerv1alpha1.ExperimentalBloom) {
 		envs = appendBloomEnvVars(envs, spec.Bloom)
 	}
 
@@ -357,6 +358,10 @@ func buildEnvVars(ledger *ledgerv1alpha1.Cluster, targetTLSMode string, credenti
 			secretKey = "seed"
 		}
 		envs = append(envs, strEnv("RESPONSE_SIGNING_KEY", "/response-signing/"+secretKey))
+	}
+
+	if slices.Contains(spec.Experimental, ledgerv1alpha1.ExperimentalStoreCheck) {
+		envs = append(envs, boolEnv("EXPERIMENTAL_STORE_CHECK", true))
 	}
 
 	// Extra env vars from spec. validateExtraEnv rejects generated-name

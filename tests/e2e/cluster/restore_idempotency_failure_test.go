@@ -393,7 +393,7 @@ send [USD 10] (
 				Debug:     testutil.Debug,
 				Output:    GinkgoWriter,
 			})
-			instruments = append(instruments, testserver.WithBootstrap())
+			instruments = append(instruments, testserver.WithBootstrap(), testserver.WithExperimentalStoreCheck())
 
 			server = lease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(instruments...))
 			Expect(server.Start(ctx)).To(Succeed())

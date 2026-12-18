@@ -10,6 +10,18 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 )
 
+func TestLoadConfigBloomDisabledByDefault(t *testing.T) {
+	t.Parallel()
+
+	cmd := NewRunCommand()
+	require.NoError(t, cmd.ParseFlags([]string{"--node-id=1", "--cluster-id=bloom-defaults"}))
+
+	cfg, err := LoadConfig(t.Context(), cmd)
+	require.NoError(t, err)
+	filters := bloom.NewFilterSet(cfg.BloomConfig, noop.NewMeterProvider().Meter("test"))
+	require.False(t, filters.Enabled())
+}
+
 func TestLoadConfigBloomRates(t *testing.T) {
 	t.Parallel()
 

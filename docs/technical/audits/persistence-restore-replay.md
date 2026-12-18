@@ -52,8 +52,9 @@ older destination manifest. Staging reset, path containment, file
 size/hash validation, source persisted-config presence, and failure residue
 remain part of the restore contract. Neither entry point runs Checker before
 activation. Operators may run `CheckStore` after normal startup and before
-opening client traffic. Audit parity evidence still runs `CheckStore` as an
-independent oracle; it is not an activation gate. RC.7 starts with fresh Raft
+opening client traffic by explicitly enabling the checker on the restored
+node. Audit parity evidence uses a successful, finding-free `CheckStore` run
+as an independent oracle after activation. RC.7 starts with fresh Raft
 and data volumes and does not apply earlier RC incremental backup orders or
 recover their post-checkpoint deltas. Earlier artifacts require the matching
 older binary and volumes. Old export objects remain untouched by RC.7 backup

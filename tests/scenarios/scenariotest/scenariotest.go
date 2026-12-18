@@ -79,7 +79,7 @@ func (sc *ScenarioCluster) startServer() {
 		Debug:     os.Getenv("DEBUG") == "true",
 		Output:    os.Stderr,
 	})
-	instruments = append(instruments, testserver.WithCacheRotationThreshold(50))
+	instruments = append(instruments, testserver.WithCacheRotationThreshold(50), testserver.WithExperimentalStoreCheck())
 	if sc.bootstrap {
 		instruments = append(instruments, testserver.WithBootstrap())
 	}

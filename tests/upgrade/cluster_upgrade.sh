@@ -77,6 +77,7 @@ create_pod() {
 	  {apiVersion:"v1",kind:"Pod",metadata:{name:$name,labels:{app:"ledger-upgrade"}},
 	   spec:{hostname:$name,subdomain:"ledger-upgrade",restartPolicy:"Never",
 	     containers:[{name:"ledger",image:$image,imagePullPolicy:"Never",command:["/app/ledger-server"],
+	       env:[{name:"EXPERIMENTAL_STORE_CHECK",value:"true"}],
 	       args:($base + (if $mode == "bootstrap" then ["--bootstrap"] elif $mode == "join" then
 	         ["--join", ("ledger-upgrade-0.ledger-upgrade." + $namespace + ".svc.cluster.local:7777")] else [] end)),
 	       ports:[{name:"raft",containerPort:7777},{name:"grpc",containerPort:8888},{name:"http",containerPort:8080}],

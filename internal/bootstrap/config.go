@@ -207,6 +207,8 @@ type Config struct {
 	BloomConfig                 *commonpb.ClusterConfig
 	IdempotencyTTL              time.Duration
 	IdempotencyEvictionInterval time.Duration
+	// ExperimentalStoreCheck enables on-demand integrity checks through the local gRPC service.
+	ExperimentalStoreCheck bool
 	// ClusterPolicyRevision is the desired revision of the replicated cluster
 	// policy. The leader-side reconciler proposes the policy when it exceeds the
 	// applied revision. Node-local for now; PR4 derives it from the operator

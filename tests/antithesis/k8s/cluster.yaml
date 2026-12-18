@@ -50,6 +50,10 @@ spec:
     limits:
       memory: 2Gi
 
+  experimental:
+    - storeCheck
+    - bloom
+
   # Extra env vars not yet in the CRD spec.
   extraEnv:
   - name: INSECURE

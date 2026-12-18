@@ -2190,6 +2190,9 @@ ledgerctl store secondary metrics --node-id 3
 
 #### store check
 
+Requires the [experimental store checker](correctness.md#enable-the-experimental-store-checker)
+on the target node. A disabled node returns gRPC `FailedPrecondition`.
+
 Verify store integrity by checking the hash chain and derived data consistency.
 
 **Aliases:** `c`, `verify`
@@ -4178,7 +4181,10 @@ revision; it does not require an operator bump. Subsequent value changes do.
 
 ### Server Bloom Filter Flags
 
-Application-level bloom filters that avoid Pebble reads for keys known not to exist. Each attribute type has its own filter with independent sizing. Set `expected-keys` to `0` to disable a type.
+Experimental application Bloom filters can avoid Pebble reads for absent
+keys. A positive `expected-keys` opts in for that attribute type. The default
+`0` disables the type. The replicated `ClusterPolicy` determines the effective
+settings. Apply changes with a higher [cluster policy revision](#server-cluster-policy-flags).
 
 For an enabled filter, `fp-rate` must be finite and strictly between `0` and `1`.
 The CLI value `0` selects the default `0.01` before startup validation. Invalid
@@ -4510,6 +4516,12 @@ ledger-server run --grpc-slow-threshold 500ms [other flags...]
 ```
 
 ---
+
+### Server `--experimental-store-check` Flag
+
+`--experimental-store-check` (`EXPERIMENTAL_STORE_CHECK`) defaults to `false`.
+It enables the on-demand checker RPC on this node. See
+[temporary activation](correctness.md#enable-the-experimental-store-checker).
 
 ### Server Query Profiling Flags
 

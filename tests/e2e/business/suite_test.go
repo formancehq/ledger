@@ -11,6 +11,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -34,7 +35,7 @@ type sharedNodePorts struct {
 // SynchronizedBeforeSuite: process 1 starts the server, serializes port info.
 // All processes deserialize and create their gRPC clients.
 var _ = SynchronizedBeforeSuite(func() []byte {
-	ctx, node := testutil.SetupSingleNode()
+	ctx, node := testutil.SetupSingleNode(testserver.WithExperimentalStoreCheck())
 	sharedCtx = ctx
 	sharedClient = node.Client
 	sharedClusterClient = node.ClusterClient

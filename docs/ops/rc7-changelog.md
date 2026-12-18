@@ -56,6 +56,21 @@
   or poll status. The operator's BackupRun Jobs use `--sync`.
 - The gRPC protocol revision stays at 40.
 
+## Store check RPC availability
+
+- `BucketService.CheckStore` returns `FailedPrecondition` by default. Enable
+  the [experimental store checker](correctness.md#enable-the-experimental-store-checker)
+  on the target node before running `ledgerctl store check` or calling the
+  RPC directly. For an Operator-managed Cluster, add `storeCheck` to
+  `spec.experimental`. The `OPS_READ` policy and gRPC protocol
+  revision 40 remain in effect.
+
+## Application Bloom filter opt-in
+
+- The Operator applies sizing from `spec.bloom` when `spec.experimental`
+  includes `bloom`. Increase `spec.clusterPolicyRevision` when changing the opt-in or
+  sizing on an existing Cluster. See the [Bloom sizing procedure](deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
+
 ## Cluster API
 
 - `GetClusterState` now reports the leader's own `Nodes[].serviceAddress` as

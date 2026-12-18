@@ -385,6 +385,10 @@ func WithSentinelMode() testservice.InstrumentationFunc {
 	}
 }
 
+func WithExperimentalStoreCheck() testservice.Instrumentation {
+	return testservice.AppendArgsInstrumentation("--experimental-store-check")
+}
+
 func WithBloomTestConfig() testservice.InstrumentationFunc {
 	return func(ctx context.Context, cfg *testservice.RunConfiguration) error {
 		cfg.AppendArgs(

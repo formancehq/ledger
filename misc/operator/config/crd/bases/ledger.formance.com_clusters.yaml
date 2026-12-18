@@ -1055,7 +1055,8 @@ spec:
                 - message: bindAddr is immutable once set
                   rule: oldSelf == '' || self == oldSelf
               bloom:
-                description: Bloom filter configuration per attribute type.
+                description: Application Bloom filter configuration per attribute
+                  type. Used when spec.experimental includes bloom.
                 properties:
                   boundaries:
                     description: Boundaries bloom filter configuration.
@@ -1214,9 +1215,9 @@ spec:
                   ClusterPolicyRevision is the monotonic revision number the leader must
                   propose to replace the committed cluster policy. Bump this whenever you
                   change idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,
-                  bloom, or cache.rotationThreshold. The API server rejects such a change
-                  without a bump, and rejects a decrease. The leader proposes the policy
-                  only when this exceeds the applied revision.
+                  bloom sizing, the bloom opt-in, or cache.rotationThreshold. The API server
+                  rejects these changes without a bump and rejects decreases. The leader
+                  proposes the policy only when this exceeds the applied revision.
                   Default: 1.
                 format: int64
                 minimum: 1
@@ -1322,6 +1323,17 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              experimental:
+                description: Experimental lists the opt-in server features enabled
+                  on Ledger Pods.
+                items:
+                  description: ExperimentalFeature identifies an opt-in server feature.
+                  enum:
+                  - storeCheck
+                  - bloom
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
               extraEnv:
                 description: |-
                   ExtraEnv is a list of additional environment variables to inject into ledger containers.
@@ -4203,6 +4215,13 @@ spec:
                 ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision)
                 ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision)
                 ? oldSelf.clusterPolicyRevision : 1)'
+            - message: adding or removing bloom in experimental requires increasing
+                clusterPolicyRevision
+              rule: '(has(self.experimental) && ''bloom'' in self.experimental) ==
+                (has(oldSelf.experimental) && ''bloom'' in oldSelf.experimental) ||
+                (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1)
+                > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision
+                : 1)'
             - message: WAL storage backend is immutable after Cluster creation, including
                 hostPath.path
               rule: (has(self.persistence) && has(self.persistence.wal) && has(self.persistence.wal.hostPath))

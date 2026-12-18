@@ -73,6 +73,60 @@ func TestClusterPolicyRevisionAdmission(t *testing.T) {
 			reject: "requires increasing clusterPolicyRevision",
 		},
 		{
+			name: "bloom opt-in without bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
+			},
+			reject: "adding or removing bloom in experimental requires increasing clusterPolicyRevision",
+		},
+		{
+			name: "bloom opt-in with bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
+				s.ClusterPolicyRevision = ptr.To[int64](2)
+			},
+		},
+		{
+			name: "bloom opt-out without bump",
+			initial: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
+			},
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) { s.Experimental = nil },
+			reject: "adding or removing bloom in experimental requires increasing clusterPolicyRevision",
+		},
+		{
+			name: "bloom opt-out with bump",
+			initial: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
+			},
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = nil
+				s.ClusterPolicyRevision = ptr.To[int64](2)
+			},
+		},
+		{
+			name: "store check opt-in without bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalStoreCheck}
+			},
+		},
+		{
+			name: "experimental list rejects unknown features",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = []ledgerv1alpha1.ExperimentalFeature{"unknown"}
+			},
+			reject: "Unsupported value",
+		},
+		{
+			name: "experimental list rejects duplicate features",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = []ledgerv1alpha1.ExperimentalFeature{
+					ledgerv1alpha1.ExperimentalStoreCheck, ledgerv1alpha1.ExperimentalStoreCheck,
+				}
+			},
+			reject: "Duplicate value",
+		},
+		{
 			name: "cache rotation change without bump",
 			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
 				s.Cache = &ledgerv1alpha1.CacheConfig{RotationThreshold: ptr.To[int32](500)}

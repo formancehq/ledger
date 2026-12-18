@@ -306,7 +306,8 @@ done
 }
 
 patch="$(jq -n --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" \
-  '{spec:{image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}')"
+  '{spec:{image:{repository:$repository,tag:$tag,pullPolicy:"Never"},
+     experimental:["storeCheck"]}}')"
 k patch cluster "$cluster" --type=merge -p "$patch"
 echo "requested operator rollout $source_image -> $target_image"
 

@@ -246,6 +246,8 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 	runCmd.Flags().Int("audit-index-batch-size", 0, "Audit entries per Pebble batch commit (0 = default 1000)")
 	runCmd.Flags().Bool("disable-audit-index", false, "Disable the audit secondary index worker")
 
+	runCmd.Flags().Bool("experimental-store-check", false, "Enable the experimental store checker RPC on this node")
+
 	// Query profiling
 	runCmd.Flags().Duration("query-profile-threshold", 10*time.Millisecond, "Log and emit OTel attributes for reads whose total server-side handling (excluding the caller-requested read barrier) exceeds this duration; 0 disables")
 
@@ -300,6 +302,10 @@ func runServer(cmd *cobra.Command, bindings network.Bindings) error {
 		logger.Infof("GOMAXPROCS=%d NumCPU=%d GOMEMLIMIT=off", runtime.GOMAXPROCS(0), runtime.NumCPU())
 	} else {
 		logger.Infof("GOMAXPROCS=%d NumCPU=%d GOMEMLIMIT=%dMiB", runtime.GOMAXPROCS(0), runtime.NumCPU(), memlimit/(1024*1024))
+	}
+
+	if !cfg.Restore {
+		logger.WithFields(map[string]any{"enabled": cfg.ExperimentalStoreCheck}).Infof("Experimental store checker configuration")
 	}
 
 	logMemoryEstimate(logger, cfg, memlimit)
@@ -692,6 +698,7 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 
 	// Sentinel mode
 	cfg.SentinelMode = getBool("sentinel-mode", false)
+	cfg.ExperimentalStoreCheck = getBool("experimental-store-check", false)
 
 	// Background checkpoint interval
 	// Bloom filter per-type config
@@ -1108,11 +1115,11 @@ func registerBloomFlags(cmd *cobra.Command) {
 	for _, name := range bloomFlagNames {
 		cmd.Flags().Uint(
 			fmt.Sprintf("bloom-%s-expected-keys", name), 0,
-			fmt.Sprintf("Expected unique keys for %s bloom filter (0 = disable this type)", name),
+			fmt.Sprintf("Expected unique keys for the experimental %s Bloom filter (0 = disabled; positive = opt in)", name),
 		)
 		cmd.Flags().Float64(
 			fmt.Sprintf("bloom-%s-fp-rate", name), 0,
-			fmt.Sprintf("False positive rate for %s bloom filter (finite, > 0 and < 1; 0 = use 0.01 when enabled)", name),
+			fmt.Sprintf("False positive rate for the experimental %s Bloom filter (finite, > 0 and < 1; 0 = use 0.01 when enabled)", name),
 		)
 	}
 }
