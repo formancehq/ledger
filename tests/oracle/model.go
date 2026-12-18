@@ -141,6 +141,9 @@ type LedgerState struct {
 	// poller flips it to active; DropIndex removes it (instantaneous: a
 	// linearizable read issued after the drop's response observes it gone).
 	indexes Map[string, bool]
+	// indexVersions is each index's forward_encoding_version: 1 at creation,
+	// bumped by every declaration of its field's type.
+	indexVersions Map[string, uint32]
 
 	// preparedQueries is the ledger's prepared-query registry, keyed by name.
 	// The value is the stored definition (name, target, filter) — the exact
@@ -207,6 +210,7 @@ func NewLedgerState() LedgerState {
 		transactionFieldTypes: NewMap[string, commonpb.MetadataType](stringComparer{}, fieldTypeTerm("TF")),
 
 		indexes:               NewMap[string, bool](stringComparer{}, indexTerm),
+		indexVersions:         NewMap[string, uint32](stringComparer{}, indexVersionTerm),
 		preparedQueries:       NewMap[string, *commonpb.PreparedQuery](stringComparer{}, preparedQueryTerm),
 		numscripts:            NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptTerm),
 		numscriptDescriptions: NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptDescriptionTerm),
@@ -237,7 +241,7 @@ func (s *LedgerState) collections() []interface {
 		s.types, s.volumes, s.metadata, s.ledgerMeta,
 		s.accountFieldTypes, s.ledgerFieldTypes, s.transactionFieldTypes,
 		s.txs, s.indexes, s.preparedQueries, s.numscripts, s.logs, s.retypeWindows,
-		s.incarnations, s.numscriptDescriptions,
+		s.incarnations, s.numscriptDescriptions, s.indexVersions,
 	}
 }
 
@@ -367,6 +371,14 @@ func fieldTypeTerm(tag string) func(string, commonpb.MetadataType) Digest {
 // indexTerm fingerprints one index-registry entry. Readiness is part of the
 // identity: two bases differing only in whether an index exists or is active
 // predict different query outcomes, so they must not dedup.
+func indexVersionTerm(canonical string, version uint32) Digest {
+	t := newTerm("IV")
+	t.str(canonical)
+	t.u64(uint64(version))
+
+	return t.sum()
+}
+
 func indexTerm(canonical string, active bool) Digest {
 	t := newTerm("IX")
 	t.str(canonical)
@@ -1423,7 +1435,9 @@ func CanonicalServedLogPayload(data *commonpb.LedgerLogPayload) string {
 
 		return "target=" + strconv.Itoa(int(f.GetTargetType())) + "|key=" + f.GetKey()
 	case data.GetCreateIndex() != nil:
-		return "index=" + indexes.Canonical(data.GetCreateIndex().GetId())
+		created := data.GetCreateIndex()
+
+		return "index=" + indexes.Canonical(created.GetId()) + renderIndexBinding(created.GetBoundType(), created.GetBoundTypeDeclared())
 	case data.GetDropIndex() != nil:
 		return "index=" + indexes.Canonical(data.GetDropIndex().GetId())
 	case data.GetSavedMetadata() != nil:
@@ -1439,6 +1453,23 @@ func CanonicalServedLogPayload(data *commonpb.LedgerLogPayload) string {
 	default:
 		return ""
 	}
+}
+
+// indexBinding renders the type a created index's first version binds to: the
+// field's declared type for a metadata index, none for a builtin one.
+func (s *LedgerState) indexBinding(id *commonpb.IndexID) string {
+	meta := id.GetMetadata()
+	if meta == nil {
+		return renderIndexBinding(0, false)
+	}
+
+	t, declared := s.FieldTypeFor(meta.GetTarget(), meta.GetKey())
+
+	return renderIndexBinding(t, declared)
+}
+
+func renderIndexBinding(t commonpb.MetadataType, declared bool) string {
+	return "|bound=" + strconv.Itoa(int(t)) + "|declared=" + strconv.FormatBool(declared)
 }
 
 // canonicalTarget names a metadata target: an account by address, a
@@ -1477,6 +1508,9 @@ func (s *LedgerState) appendLog(req *servicepb.Request, oc OrderResult) {
 		kind:    logKindFor(req),
 		payload: logPayloadFor(req),
 		txID:    oc.TxID,
+	}
+	if id := req.GetCreateIndex().GetId(); id != nil {
+		rec.payload += s.indexBinding(id)
 	}
 	if oc.MetadataOnly {
 		ct := CreateOf(req)
@@ -2191,6 +2225,7 @@ func (s *LedgerState) applyCreateIndex(req *servicepb.CreateIndexRequest) OrderR
 	}
 
 	s.indexes = s.indexes.Set(canonical, false) // ambiguous: created, readiness not yet confirmed
+	s.indexVersions = s.indexVersions.Set(canonical, 1)
 
 	return OrderResult{OK: true}
 }
@@ -2375,6 +2410,7 @@ func (s *LedgerState) applyDeletePreparedQuery(req *servicepb.DeletePreparedQuer
 func (s *LedgerState) applyDropIndex(req *servicepb.DropIndexRequest) OrderResult {
 	canonical := indexes.Canonical(req.GetId())
 	s.indexes = s.indexes.Delete(canonical)
+	s.indexVersions = s.indexVersions.Delete(canonical)
 	s.retypeWindows = s.retypeWindows.Delete(canonical)
 
 	return OrderResult{OK: true}
@@ -2405,6 +2441,11 @@ func (s *LedgerState) applySetMetadataFieldType(req *servicepb.SetMetadataFieldT
 				s.retypeWindows = s.retypeWindows.Set(canonical, mask|1<<uint(oldType))
 			}
 		}
+	}
+
+	versionKey := indexes.Canonical(indexes.MetadataID(req.GetTargetType(), req.GetKey()))
+	if version, ok := s.indexVersions.Get(versionKey); ok {
+		s.indexVersions = s.indexVersions.Set(versionKey, version+1)
 	}
 
 	switch req.GetTargetType() {
@@ -2442,6 +2483,7 @@ func (s *LedgerState) applyRemoveMetadataFieldType(req *servicepb.RemoveMetadata
 
 	removedCanonical := indexes.Canonical(indexes.MetadataID(req.GetTargetType(), req.GetKey()))
 	s.indexes = s.indexes.Delete(removedCanonical)
+	s.indexVersions = s.indexVersions.Delete(removedCanonical)
 	s.retypeWindows = s.retypeWindows.Delete(removedCanonical)
 
 	return OrderResult{OK: true}

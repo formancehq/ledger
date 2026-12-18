@@ -107,6 +107,12 @@ func (s LedgerState) HasAccount(addr string) bool {
 // SetIndexActive / SetIndexAmbiguous.
 func (s LedgerState) Indexes() Map[string, bool] { return s.indexes }
 
+// IndexVersion is an index's forward_encoding_version, false when the index
+// does not exist.
+func (s LedgerState) IndexVersion(canonical string) (uint32, bool) {
+	return s.indexVersions.Get(canonical)
+}
+
 // IndexState reports whether the ledger has an index with the given canonical
 // IndexID, and if so whether it is active (READY confirmed) or ambiguous
 // (created, readiness not yet confirmed — a not-ready error is tolerated).
