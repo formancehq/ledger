@@ -259,8 +259,10 @@ var _ = Describe("Audit Log", Ordered, func() {
 		Expect(err).To(Succeed())
 		Expect(full.GetItems()).To(HaveLen(1))
 		firstOrder := full.GetItems()[0]
-		Expect(firstOrder.GetLedger()).To(Equal(ledgerForOrders))
-		Expect(firstOrder.GetOrderType()).To(Equal("create_ledger"))
+		Expect(firstOrder.GetOrderIndex()).To(BeZero())
+		creation, err := actions.GetLog(sharedCtx, sharedClient, firstOrder.GetLogSequence())
+		Expect(err).To(Succeed())
+		Expect(creation.GetPayload().GetCreateLedger().GetName()).To(Equal(ledgerForOrders))
 
 		// Create a transaction — produces an Apply/CreateTransaction order
 		_, err = sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest(createTransactionKey, actions.CreateTransactionAction(ledgerForOrders, []*commonpb.Posting{
@@ -279,8 +281,12 @@ var _ = Describe("Audit Log", Ordered, func() {
 		})
 		Expect(err).To(Succeed())
 		Expect(full.GetItems()).To(HaveLen(1))
-		Expect(full.GetItems()[0].GetLedger()).To(Equal(ledgerForOrders))
-		Expect(full.GetItems()[0].GetOrderType()).To(Equal("create_transaction"))
+		Expect(full.GetItems()[0].GetOrderIndex()).To(BeZero())
+		transaction, err := actions.GetLog(sharedCtx, sharedClient, full.GetItems()[0].GetLogSequence())
+		Expect(err).To(Succeed())
+		apply := transaction.GetPayload().GetApply()
+		Expect(apply.GetLedgerName()).To(Equal(ledgerForOrders))
+		Expect(apply.GetLog().GetData().GetCreatedTransaction()).NotTo(BeNil())
 	})
 
 	It("Should accept signed and unsigned batches and record audit entries", func() {
@@ -350,8 +356,12 @@ var _ = Describe("Audit Log", Ordered, func() {
 		})
 		Expect(err).To(Succeed())
 		Expect(full.GetItems()).To(HaveLen(2))
-		Expect(full.GetItems()[0].GetOrderType()).To(Equal("create_transaction"))
-		Expect(full.GetItems()[1].GetOrderType()).To(Equal("create_transaction"))
+		for i, item := range full.GetItems() {
+			Expect(item.GetOrderIndex()).To(BeNumerically("==", i))
+			log, err := actions.GetLog(sharedCtx, sharedClient, item.GetLogSequence())
+			Expect(err).To(Succeed())
+			Expect(log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction()).NotTo(BeNil())
+		}
 	})
 
 	It("Should get a single entry with items populated", func() {

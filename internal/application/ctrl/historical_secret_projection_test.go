@@ -149,7 +149,7 @@ func TestDefaultControllerGetAuditEntryReturnsProjectionWithoutMutatingStore(t *
 			KeyId: "key", Signature: []byte("signature"), Payload: publicBatch,
 		},
 	}
-	item := &auditpb.AuditItem{OrderIndex: 0, SerializedOrder: serializedOrder}
+	item := &auditpb.AuditItem{OrderIndex: 0, LogSequence: 12, SerializedOrder: serializedOrder}
 
 	batch := store.OpenWriteSession()
 	batch.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence())
@@ -161,7 +161,7 @@ func TestDefaultControllerGetAuditEntryReturnsProjectionWithoutMutatingStore(t *
 	projected, err := newSecretProjectionTestController(store).GetAuditEntry(context.Background(), entry.GetSequence())
 	require.NoError(t, err)
 	require.Len(t, projected.GetItems(), 1)
-	require.Equal(t, "add_events_sink", projected.GetItems()[0].GetOrderType())
+	require.EqualValues(t, 12, projected.GetItems()[0].GetLogSequence())
 	require.Equal(t, "key", projected.GetSigningKeyId())
 
 	handle, err := store.NewReadHandle()
@@ -248,7 +248,7 @@ func newSecretProjectionTestController(store *dal.Store) *DefaultController {
 	return NewDefaultController(nil, store, logger, attributes.New(), nil, nil, meter, nil)
 }
 
-func TestProjectAuditEntryForReadSummarizesOrdersAndOmitsSignedProof(t *testing.T) {
+func TestProjectAuditEntryForReadProjectsCoordinatesAndOmitsSignedProof(t *testing.T) {
 	t.Parallel()
 
 	sinkConfigs, sinkSecrets := secretBearingSinkConfigs()
@@ -263,6 +263,7 @@ func TestProjectAuditEntryForReadSummarizesOrdersAndOmitsSignedProof(t *testing.
 		order := addSinkOrder(config.CloneVT())
 		items = append(items, &auditpb.AuditItem{
 			OrderIndex:      uint32(len(items)),
+			LogSequence:     uint64(len(items)) + 1,
 			SerializedOrder: processing.MarshalOrderBusinessIntent(order, nil),
 		})
 		requests = append(requests, &servicepb.Request{Type: &servicepb.Request_AddEventsSink{
@@ -274,6 +275,7 @@ func TestProjectAuditEntryForReadSummarizesOrdersAndOmitsSignedProof(t *testing.
 		order := createLedgerOrder(source.CloneVT())
 		items = append(items, &auditpb.AuditItem{
 			OrderIndex:      uint32(len(items)),
+			LogSequence:     uint64(len(items)) + 1,
 			SerializedOrder: processing.MarshalOrderBusinessIntent(order, nil),
 		})
 		requests = append(requests, &servicepb.Request{Type: &servicepb.Request_CreateLedger{
@@ -302,12 +304,7 @@ func TestProjectAuditEntryForReadSummarizesOrdersAndOmitsSignedProof(t *testing.
 	require.Len(t, projected.GetItems(), len(items))
 	for index, item := range projected.GetItems() {
 		require.EqualValues(t, index, item.GetOrderIndex())
-		if index < len(sinkConfigs) {
-			require.Equal(t, "add_events_sink", item.GetOrderType())
-		} else {
-			require.Equal(t, "create_ledger", item.GetOrderType())
-			require.Equal(t, "mirror", item.GetLedger())
-		}
+		require.Equal(t, items[index].GetLogSequence(), item.GetLogSequence())
 	}
 
 	rendered, err := json.Marshal(projected)
@@ -349,22 +346,25 @@ func TestProjectAuditEntryForReadOmitsVerifiableEvidenceWithoutCredentials(t *te
 	projected, err := testProjectHistoricalAudit(entry)
 	require.NoError(t, err)
 	require.Equal(t, "signer-key", projected.GetSigningKeyId())
-	require.Equal(t, "remove_events_sink", projected.GetItems()[0].GetOrderType())
+	require.Len(t, projected.GetItems(), 1)
+	require.Zero(t, projected.GetItems()[0].GetLogSequence())
 	require.Equal(t, serializedOrder, entry.GetItems()[0].GetSerializedOrder())
 	require.Equal(t, batchPayload, entry.GetSignature().GetPayload())
 	require.Equal(t, []byte("original-signature"), entry.GetSignature().GetSignature())
 }
 
-func TestProjectAuditEntryForReadOmitsUnparseableSecretContainers(t *testing.T) {
+func TestProjectAuditEntryForReadProjectsCoordinatesWithoutDecodingOrder(t *testing.T) {
 	t.Parallel()
 
 	entry := &auditpb.AuditEntry{
-		Items:     []*auditpb.AuditItem{{SerializedOrder: []byte{0xff}}},
+		Items:     []*auditpb.AuditItem{{OrderIndex: 2, LogSequence: 7, SerializedOrder: []byte{0xff}}},
 		Signature: &signaturepb.SignedApplyBatch{Payload: []byte{0xff}, Signature: []byte("signature")},
 	}
 	projected, err := testProjectHistoricalAudit(entry)
 	require.NoError(t, err)
-	require.Equal(t, "unknown", projected.GetItems()[0].GetOrderType())
+	require.Len(t, projected.GetItems(), 1)
+	require.EqualValues(t, 2, projected.GetItems()[0].GetOrderIndex())
+	require.EqualValues(t, 7, projected.GetItems()[0].GetLogSequence())
 	require.Equal(t, []byte{0xff}, entry.GetItems()[0].GetSerializedOrder())
 	require.Equal(t, []byte{0xff}, entry.GetSignature().GetPayload())
 }

@@ -113,14 +113,11 @@ message AuditEntryView {
   repeated fixed32 required_capabilities = 14;
 }
 
-// AuditOrderView identifies an operation and its result without its input data.
+// AuditOrderView correlates an order position with its committed log.
 message AuditOrderView {
   uint32 order_index = 1;
-  string order_type = 2;
-  // Zero when the order produced no log.
-  fixed64 log_sequence = 3;
-  // Empty for a system-scoped order.
-  string ledger = 4;
+  // Zero when the order produced no committed log.
+  fixed64 log_sequence = 2;
 }
 
 // AuditSuccess records the log sequence range created by a successful proposal.

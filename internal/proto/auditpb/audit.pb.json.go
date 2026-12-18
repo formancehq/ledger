@@ -118,20 +118,16 @@ func (x *AuditEntryView) MarshalJSON() ([]byte, error) {
 //
 // orderIndex and logSequence carry meaning at zero, so they are serialized
 // unconditionally: orderIndex is zero-based (the first item of every entry is
-// 0) and logSequence is zero when the order committed no log. omitempty would drop these, making it impossible for a
-// client to locate the first order or interpret the no-log sentinel.
+// 0) and logSequence is zero when the order committed no log. Both values
+// remain present so clients can identify the first order or a missing log.
 func (x *AuditOrderView) MarshalJSON() ([]byte, error) {
 	type Aux struct {
 		OrderIndex  uint32 `json:"orderIndex"`
-		OrderType   string `json:"orderType"`
-		Ledger      string `json:"ledger,omitempty"`
 		LogSequence uint64 `json:"logSequence"`
 	}
 
 	aux := Aux{
 		OrderIndex:  x.GetOrderIndex(),
-		OrderType:   x.GetOrderType(),
-		Ledger:      x.GetLedger(),
 		LogSequence: x.GetLogSequence(),
 	}
 

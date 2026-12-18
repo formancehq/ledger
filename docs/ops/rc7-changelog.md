@@ -195,11 +195,12 @@
 ## Public audit view
 
 - Audit detail responses and sink envelopes expose per-order summaries with
-  order position, type, optional ledger and log sequence. Audit list responses
+  order position and log sequence. Audit list responses
   omit the summaries. Signed proposals expose `signingKeyId`.
 - HTTP and sink JSON remove `items[].serializedOrder` and `signature`.
   Regenerate gRPC and Protobuf sink bindings to use `AuditEntryView` and
-  `AuditOrderView`. The service protocol revision remains 40.
+  `AuditOrderView`. Its two fields are `order_index` (tag 1) and
+  `log_sequence` (tag 2). The service protocol revision remains 40.
 - Stored order bytes, signed payloads, and signatures remain available to the
   checker through the authoritative audit records. See the
   [public audit view](../technical/architecture/subsystems/api/historical-secret-projection.md).

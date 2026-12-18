@@ -281,9 +281,9 @@ func (s *identityServer) GetAuditEntry(ctx context.Context, req *servicepb.GetAu
 
 	entry := s.audit(req.GetSequence())
 	if s.cluster.scenario == "audit_body_equal" || s.cluster.scenario == "audit_body_mismatch" {
-		entry.Items = []*auditpb.AuditOrderView{{LogSequence: req.GetSequence(), OrderType: "create_transaction", Ledger: "ledger"}}
+		entry.Items = []*auditpb.AuditOrderView{{LogSequence: req.GetSequence()}}
 		if s.cluster.scenario == "audit_body_mismatch" && s.id == 3 {
-			entry.Items[0].OrderType = "revert_transaction"
+			entry.Items[0].OrderIndex++
 		}
 	}
 
@@ -483,7 +483,7 @@ func TestIdentityLatestAuditBodySDK(t *testing.T) {
 					entry, err := conn.Bucket.GetAuditEntry(internal.WithStaleConsistency(ctx), &servicepb.GetAuditEntryRequest{Sequence: 125})
 					require.NoError(t, err)
 					require.Len(t, entry.GetItems(), 1)
-					require.NotEmpty(t, entry.GetItems()[0].GetOrderType())
+					require.EqualValues(t, 125, entry.GetItems()[0].GetLogSequence())
 					if i == 0 {
 						reference = entry
 					}

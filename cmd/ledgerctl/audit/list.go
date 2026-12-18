@@ -71,7 +71,7 @@ Examples:
 	cmdutil.AddConsistencyFlags(cmd)
 	cmdutil.AddOutputFlags(cmd)
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
-	cmd.Flags().Bool("expand", false, "Expand orders within each audit entry")
+	cmd.Flags().Bool("expand", false, "Show order positions and log sequences for each entry")
 
 	return cmd
 }
@@ -251,15 +251,7 @@ func printAuditEntry(entry *auditpb.AuditEntryView, verbose bool) {
 			if i == len(items)-1 {
 				branch = "└─"
 			}
-			ledger := sanitizeDisplayText(item.GetLedger())
-			pterm.Printf("    %s [%d] %s", branch, item.GetOrderIndex(), pterm.Cyan(item.GetOrderType()))
-			if ledger != "" {
-				pterm.Printf(" ledger=%s", ledger)
-			}
-			if item.GetLogSequence() != 0 {
-				pterm.Printf(" log=%d", item.GetLogSequence())
-			}
-			pterm.Println()
+			pterm.Printf("    %s [%d] log=%d\n", branch, item.GetOrderIndex(), item.GetLogSequence())
 		}
 	} else if entry.GetOrderCount() > 0 {
 		pterm.Printf("    └─ %s orders\n", pterm.Cyan(strconv.FormatUint(uint64(entry.GetOrderCount()), 10)))

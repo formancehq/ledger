@@ -1,11 +1,12 @@
 # Historical secret projection
 
 Public audit reads return the typed `AuditEntryView`. A detail response
-includes one summary per order with its zero-based position, stable order
-type, optional ledger name and log sequence. The order type uses the same
-tokens as the audit filter. An unrecognized or undecodable order is reported
-as `unknown`. Log sequence zero means the order produced no committed log.
-List responses include the order count and omit the per-order summaries.
+includes the zero-based position of each order and the sequence of its
+committed log. Log sequence zero means the order produced no committed log.
+List responses include the order count and omit the per-order items. The
+proposal-level `ledgers` field identifies the set of affected ledgers.
+An `order_type` filter uses the stored orders through the corresponding audit
+index.
 
 Signed proposals expose the signing key ID. Serialized orders, signed request
 payloads and signature bytes stay in the authoritative audit record. Hash and

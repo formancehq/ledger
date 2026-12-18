@@ -53,7 +53,7 @@ func TestAuditDeliverySelectsEntireProposalAndProjectsItems(t *testing.T) {
 		},
 		Effects: effects, EffectsHash: effects.Digest(),
 	}))
-	require.NoError(t, write.SetProto(append(key(dal.SubHistoryAuditItem, 1), 0, 0, 0, 0), &auditpb.AuditItem{SerializedOrder: serialized}))
+	require.NoError(t, write.SetProto(append(key(dal.SubHistoryAuditItem, 1), 0, 0, 0, 0), &auditpb.AuditItem{LogSequence: 3, SerializedOrder: serialized}))
 	require.NoError(t, write.SetProto(key(dal.SubHistoryAudit, 2), &auditpb.AuditRecord{
 		Entry: &auditpb.AuditEntry{Sequence: 2, Outcome: &auditpb.AuditEntry_Failure{Failure: &auditpb.AuditFailure{}}},
 	}))
@@ -75,7 +75,7 @@ func TestAuditDeliverySelectsEntireProposalAndProjectsItems(t *testing.T) {
 	require.EqualValues(t, 1, batch[0].GetAudit().GetSequence())
 	items := batch[0].GetAudit().GetItems()
 	require.Len(t, items, 1)
-	require.Equal(t, "add_events_sink", items[0].GetOrderType())
+	require.EqualValues(t, 3, items[0].GetLogSequence())
 	for _, format := range []Format{FormatJSON, FormatProto} {
 		message, err := serializeAuditEvent(batch[0], format)
 		require.NoError(t, err)
@@ -84,7 +84,7 @@ func TestAuditDeliverySelectsEntireProposalAndProjectsItems(t *testing.T) {
 		require.NotContains(t, string(message), "synthetic-original-proof")
 		if format == FormatJSON {
 			require.Contains(t, string(message), `"signingKeyId":"signer"`)
-			require.Contains(t, string(message), `"orderType":"add_events_sink"`)
+			require.Contains(t, string(message), `"items":[{"orderIndex":0,"logSequence":3}]`)
 			require.NotContains(t, string(message), `"signature"`)
 			require.NotContains(t, string(message), `"serializedOrder"`)
 		} else {

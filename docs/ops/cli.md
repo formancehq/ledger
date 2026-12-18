@@ -2565,7 +2565,7 @@ ledgerctl audit list [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--expand` | `false` | Expand orders within each audit entry |
+| `--expand` | `false` | Show order positions and log sequences for each entry |
 Each entry's header line ends with its batch signing key (`signing-key=<keyId>`)
 or `unsigned`. With `--expand`, that marker moves to a line above the orders,
 together with the batch `idempotency=<key>` when one is set.
@@ -2624,7 +2624,7 @@ full-chain scan.
 **Behavior:**
 - Streams audit entries from the server, oldest first by default / chronological (`--reverse` for newest first)
 - Each entry shows: sequence number, timestamp, proposal ID, and outcome (OK/FAIL)
-- By default, shows the order count summary; use `--expand` to show full order details
+- By default, shows the order count summary; use `--expand` to show order positions and log sequences
 - Below each entry, all orders are listed in a tree structure with:
   - Order type and details (ledger name, reference, etc.)
   - Consecutive identical orders are grouped compactly (e.g. `MirrorIngest x500`)
@@ -2686,7 +2686,7 @@ With `--expand`:
 ```
   #2      2025-01-01T00:00:01Z  proposal=2    OK  logs=[2]
     signing-key=admin-key  idempotency=ik-1
-    └─ [0] create_transaction ledger=default log=2
+    └─ [0] log=2
 ```
 
 #### audit get

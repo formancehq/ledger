@@ -1,10 +1,6 @@
 package sensitive
 
-import (
-	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-)
+import "github.com/formancehq/ledger/v3/internal/proto/auditpb"
 
 // ProjectAuditEntry builds the public audit view from the stored header and
 // optional per-order details. The view holds no raw order or signature bytes.
@@ -33,17 +29,10 @@ func ProjectAuditEntry(redactor *Service, entry *auditpb.AuditEntry, items []*au
 		view.Outcome = &auditpb.AuditEntryView_Failure{Failure: outcome.Failure}
 	}
 	for _, item := range items {
-		summary := &auditpb.AuditOrderView{
+		view.Items = append(view.Items, &auditpb.AuditOrderView{
 			OrderIndex:  item.GetOrderIndex(),
 			LogSequence: item.GetLogSequence(),
-			OrderType:   "unknown",
-		}
-		order := &raftcmdpb.Order{}
-		if err := order.UnmarshalVT(item.GetSerializedOrder()); err == nil {
-			summary.OrderType = domain.AuditOrderType(order)
-			summary.Ledger = order.GetLedgerScoped().GetLedger()
-		}
-		view.Items = append(view.Items, summary)
+		})
 	}
 
 	return RedactWith(redactor, view)

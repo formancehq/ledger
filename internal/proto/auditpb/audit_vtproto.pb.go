@@ -189,9 +189,7 @@ func (m *AuditOrderView) CloneVT() *AuditOrderView {
 	}
 	r := new(AuditOrderView)
 	r.OrderIndex = m.OrderIndex
-	r.OrderType = m.OrderType
 	r.LogSequence = m.LogSequence
-	r.Ledger = m.Ledger
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -605,13 +603,7 @@ func (this *AuditOrderView) EqualVT(that *AuditOrderView) bool {
 	if this.OrderIndex != that.OrderIndex {
 		return false
 	}
-	if this.OrderType != that.OrderType {
-		return false
-	}
 	if this.LogSequence != that.LogSequence {
-		return false
-	}
-	if this.Ledger != that.Ledger {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -1179,25 +1171,11 @@ func (m *AuditOrderView) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if len(m.Ledger) > 0 {
-		i -= len(m.Ledger)
-		copy(dAtA[i:], m.Ledger)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.Ledger)))
-		i--
-		dAtA[i] = 0x22
-	}
 	if m.LogSequence != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.LogSequence))
 		i--
-		dAtA[i] = 0x19
-	}
-	if len(m.OrderType) > 0 {
-		i -= len(m.OrderType)
-		copy(dAtA[i:], m.OrderType)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.OrderType)))
-		i--
-		dAtA[i] = 0x12
+		dAtA[i] = 0x11
 	}
 	if m.OrderIndex != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.OrderIndex))
@@ -1650,16 +1628,8 @@ func (m *AuditOrderView) SizeVT() (n int) {
 	if m.OrderIndex != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.OrderIndex))
 	}
-	l = len(m.OrderType)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
 	if m.LogSequence != 0 {
 		n += 9
-	}
-	l = len(m.Ledger)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -2886,38 +2856,6 @@ func (m *AuditOrderView) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 		case 2:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field OrderType", wireType)
-			}
-			var stringLen uint64
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.OrderType = string(dAtA[iNdEx:postIndex])
-			iNdEx = postIndex
-		case 3:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field LogSequence", wireType)
 			}
@@ -2927,38 +2865,6 @@ func (m *AuditOrderView) UnmarshalVT(dAtA []byte) error {
 			}
 			m.LogSequence = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 4:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Ledger", wireType)
-			}
-			var stringLen uint64
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.Ledger = string(dAtA[iNdEx:postIndex])
-			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

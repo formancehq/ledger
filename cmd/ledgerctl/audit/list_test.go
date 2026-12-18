@@ -83,14 +83,14 @@ func TestPrintAuditEntry_BatchSignature(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			test.entry.Items = []*auditpb.AuditOrderView{{OrderType: "create_ledger", Ledger: "l1", LogSequence: 4}}
+			test.entry.Items = []*auditpb.AuditOrderView{{LogSequence: 4}}
 
 			out := captureOutput(func() { printAuditEntry(test.entry, true) })
 
 			for _, want := range test.want {
 				require.Contains(t, out, want)
 			}
-			require.Contains(t, out, "[0] create_ledger ledger=l1 log=4")
+			require.Contains(t, out, "[0] log=4")
 		})
 	}
 }

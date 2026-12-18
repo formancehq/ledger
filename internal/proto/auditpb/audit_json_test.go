@@ -30,7 +30,7 @@ func TestAuditEntryView_MarshalJSON_CamelCase(t *testing.T) {
 			MaxLogSequence: 12,
 		}},
 		Items: []*AuditOrderView{
-			{OrderIndex: 3, OrderType: "create_transaction", Ledger: "main", LogSequence: 11},
+			{OrderIndex: 3, LogSequence: 11},
 		},
 	}
 
@@ -55,8 +55,7 @@ func TestAuditEntryView_MarshalJSON_CamelCase(t *testing.T) {
 	require.NotContains(t, out, `"signature"`)
 	// The hash remains hex-encoded.
 	require.Contains(t, out, `"hash":"deadbeef"`)
-	require.Contains(t, out, `"orderType":"create_transaction"`)
-	require.Contains(t, out, `"ledger":"main"`)
+	require.Contains(t, out, `"items":[{"orderIndex":3,"logSequence":11}]`)
 	require.NotContains(t, out, `"serializedOrder"`)
 
 	// no snake_case leakage

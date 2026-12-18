@@ -83,10 +83,10 @@ The production controller regressions in
 reads, `ListLogs` with an unknown-field canary, and both direct and
 indexed/checkpoint audit-list branches. Require
 credential absence, omission of serialized orders and cryptographic proof for
-every audit entry, and unchanged authoritative store bytes. Registered transport paths remain separate
-audit checks; a controller test alone does not prove
-every serializer. Public projections remove unknown protobuf fields. The checker and restore
-consume authoritative audit records.
+every audit entry, and unchanged authoritative store bytes. Public items
+expose only the order position and associated log sequence. Verify each
+registered serializer separately. Public projections remove unknown protobuf
+fields. The checker and restore consume authoritative audit records.
 
 ### Operator backup credential oracle (EN-2060)
 

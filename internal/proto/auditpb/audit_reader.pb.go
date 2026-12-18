@@ -438,9 +438,7 @@ func NewAuditEntryViewListReader(s []*AuditEntryView) AuditEntryViewListReader {
 // Call Mutate() to obtain a mutable clone.
 type AuditOrderViewReader interface {
 	GetOrderIndex() uint32
-	GetOrderType() string
 	GetLogSequence() uint64
-	GetLedger() string
 	Mutate() *AuditOrderView
 }
 
@@ -450,16 +448,8 @@ func (r *auditOrderViewReadonly) GetOrderIndex() uint32 {
 	return (*AuditOrderView)(r).GetOrderIndex()
 }
 
-func (r *auditOrderViewReadonly) GetOrderType() string {
-	return (*AuditOrderView)(r).GetOrderType()
-}
-
 func (r *auditOrderViewReadonly) GetLogSequence() uint64 {
 	return (*AuditOrderView)(r).GetLogSequence()
-}
-
-func (r *auditOrderViewReadonly) GetLedger() string {
-	return (*AuditOrderView)(r).GetLedger()
 }
 
 func (r *auditOrderViewReadonly) Mutate() *AuditOrderView {

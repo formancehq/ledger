@@ -31,7 +31,7 @@ func TestHandleGetAuditEntry_Success(t *testing.T) {
 				OrderCount:   1,
 				SigningKeyId: "signer",
 				Items: []*auditpb.AuditOrderView{
-					{OrderIndex: 0, OrderType: "create_transaction", Ledger: "ledger", LogSequence: 12},
+					{OrderIndex: 0, LogSequence: 12},
 				},
 			}, nil
 		}).Times(1)
@@ -54,7 +54,7 @@ func TestHandleGetAuditEntry_Success(t *testing.T) {
 	require.Equal(t, "signer", resp.Data["signingKeyId"])
 	require.NotContains(t, resp.Data, "signature")
 	require.Equal(t, []any{map[string]any{
-		"orderIndex": float64(0), "orderType": "create_transaction", "ledger": "ledger", "logSequence": float64(12),
+		"orderIndex": float64(0), "logSequence": float64(12),
 	}}, items)
 }
 

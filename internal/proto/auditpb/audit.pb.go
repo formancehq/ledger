@@ -500,15 +500,12 @@ func (*AuditEntryView_Success) isAuditEntryView_Outcome() {}
 
 func (*AuditEntryView_Failure) isAuditEntryView_Outcome() {}
 
-// AuditOrderView identifies an operation and its result without its input data.
+// AuditOrderView correlates an order position with its committed log.
 type AuditOrderView struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	OrderIndex uint32                 `protobuf:"varint,1,opt,name=order_index,json=orderIndex,proto3" json:"order_index,omitempty"`
-	OrderType  string                 `protobuf:"bytes,2,opt,name=order_type,json=orderType,proto3" json:"order_type,omitempty"`
-	// Zero when the order produced no log.
-	LogSequence uint64 `protobuf:"fixed64,3,opt,name=log_sequence,json=logSequence,proto3" json:"log_sequence,omitempty"`
-	// Empty for a system-scoped order.
-	Ledger        string `protobuf:"bytes,4,opt,name=ledger,proto3" json:"ledger,omitempty"`
+	// Zero when the order produced no committed log.
+	LogSequence   uint64 `protobuf:"fixed64,2,opt,name=log_sequence,json=logSequence,proto3" json:"log_sequence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -550,25 +547,11 @@ func (x *AuditOrderView) GetOrderIndex() uint32 {
 	return 0
 }
 
-func (x *AuditOrderView) GetOrderType() string {
-	if x != nil {
-		return x.OrderType
-	}
-	return ""
-}
-
 func (x *AuditOrderView) GetLogSequence() uint64 {
 	if x != nil {
 		return x.LogSequence
 	}
 	return 0
-}
-
-func (x *AuditOrderView) GetLedger() string {
-	if x != nil {
-		return x.Ledger
-	}
-	return ""
 }
 
 // AuditSuccess records the log sequence range created by a successful proposal.
@@ -839,14 +822,11 @@ const file_audit_proto_rawDesc = "" +
 	"\vidempotency\x18\f \x01(\v2\x13.common.IdempotencyR\vidempotency\x12$\n" +
 	"\x0esigning_key_id\x18\r \x01(\tR\fsigningKeyId\x123\n" +
 	"\x15required_capabilities\x18\x0e \x03(\aR\x14requiredCapabilitiesB\t\n" +
-	"\aoutcome\"\x8b\x01\n" +
+	"\aoutcome\"T\n" +
 	"\x0eAuditOrderView\x12\x1f\n" +
 	"\vorder_index\x18\x01 \x01(\rR\n" +
-	"orderIndex\x12\x1d\n" +
-	"\n" +
-	"order_type\x18\x02 \x01(\tR\torderType\x12!\n" +
-	"\flog_sequence\x18\x03 \x01(\x06R\vlogSequence\x12\x16\n" +
-	"\x06ledger\x18\x04 \x01(\tR\x06ledger\"b\n" +
+	"orderIndex\x12!\n" +
+	"\flog_sequence\x18\x02 \x01(\x06R\vlogSequence\"b\n" +
 	"\fAuditSuccess\x12(\n" +
 	"\x10min_log_sequence\x18\x01 \x01(\x06R\x0eminLogSequence\x12(\n" +
 	"\x10max_log_sequence\x18\x02 \x01(\x06R\x0emaxLogSequence\"\x88\x01\n" +

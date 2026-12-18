@@ -10259,18 +10259,12 @@ components:
 
     AuditItem:
       type: object
-      description: Summary of one order within a proposal.
+      description: Position of one order within a proposal and the sequence of its committed log.
       properties:
         orderIndex:
           type: integer
           format: uint32
           description: Zero-based position of this order within the proposal
-        orderType:
-          type: string
-          description: Stable token used by the audit order-type filter. An unrecognized or undecodable order is reported as unknown.
-        ledger:
-          type: string
-          description: Target ledger name. Omitted for system-scoped orders.
         logSequence:
           type: integer
           format: uint64

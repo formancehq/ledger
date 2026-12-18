@@ -59,16 +59,26 @@ var _ = Describe("LedgerctlInitialIndexes", Ordered, func() {
 			detail, err := actions.GetAuditEntry(ctx, servers[0].Client, entry.GetSequence())
 			Expect(err).To(Succeed())
 			for _, item := range detail.GetItems() {
-				if item.GetOrderType() == "create_ledger" && item.GetLedger() == ledger {
+				if item.GetLogSequence() == 0 {
+					continue
+				}
+				log, err := actions.GetLog(ctx, servers[0].Client, item.GetLogSequence())
+				Expect(err).To(Succeed())
+				if log.GetPayload().GetCreateLedger().GetName() == ledger {
 					Expect(detail.GetItems()).To(HaveLen(4), "creation and all three indexes must share one audited proposal")
 					Expect(item.GetOrderIndex()).To(BeZero())
 					for _, indexItem := range detail.GetItems()[1:] {
-						Expect(indexItem.GetOrderType()).To(Equal("create_index"))
-						Expect(indexItem.GetLedger()).To(Equal(ledger))
+						indexLog, err := actions.GetLog(ctx, servers[0].Client, indexItem.GetLogSequence())
+						Expect(err).To(Succeed())
+						apply := indexLog.GetPayload().GetApply()
+						Expect(apply.GetLedgerName()).To(Equal(ledger))
+						Expect(apply.GetLog().GetData().GetCreateIndex()).NotTo(BeNil())
 					}
 					creationEnd = entry.GetSuccess().GetMaxLogSequence()
 				}
-				if item.GetOrderType() == "mirror_ingest" && item.GetLedger() == ledger && (ingestionStart == 0 || item.GetLogSequence() < ingestionStart) {
+				apply := log.GetPayload().GetApply()
+				if apply.GetLedgerName() == ledger && apply.GetLog().GetData().GetCreatedTransaction() != nil &&
+					(ingestionStart == 0 || item.GetLogSequence() < ingestionStart) {
 					ingestionStart = item.GetLogSequence()
 				}
 			}
