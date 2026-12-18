@@ -1576,7 +1576,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	var (
 		proposalHash []byte
-		logs         []*raftcmdpb.CreatedLogOrReference
+		replayedLogs []*raftcmdpb.CreatedLogOrReference
 		err          domain.Describable
 		replayed     bool
 	)
@@ -1610,9 +1610,9 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 				}
 			default:
 				replayed = true
-				logs = make([]*raftcmdpb.CreatedLogOrReference, stored.GetLogCount())
-				for i := range logs {
-					logs[i] = &raftcmdpb.CreatedLogOrReference{
+				replayedLogs = make([]*raftcmdpb.CreatedLogOrReference, stored.GetLogCount())
+				for i := range replayedLogs {
+					replayedLogs[i] = &raftcmdpb.CreatedLogOrReference{
 						Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{
 							ReferenceSequence: stored.GetFirstLogSequence() + uint64(i),
 						},
@@ -1633,34 +1633,49 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		if err != nil {
 			result.Error = &domain.BusinessError{Err: err}
 		} else {
-			result.Logs = logs
+			result.Logs = replayedLogs
 		}
 
 		return result, nil
 	}
 
-	// Process the proposal unless the dedup gate rejected it as a conflict
-	// (err set). Handlers see the gated Scope facade for state reads/writes;
-	// cross-order signals (schedule, sink config, cleanup, ...) are derived
-	// from the per-order log payloads via
-	// WriteSet.Absorb. OrdersResult carries the per-order log slice plus the
-	// derivations (createdLogs filter, min/max sequence) so applyProposal
-	// never re-walks `logs` to rebuild them.
+	// A key conflict skips order execution and goes through the same rejection
+	// path as a handler or proposal-wide validation failure.
 	var ordersResult *processing.OrdersResult
 	if err == nil {
 		if planLimit != nil {
 			err = domain.ExecutionPlanLimitVerdict(planLimit)
 		} else {
 			ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
-			if ordersResult != nil {
-				logs = ordersResult.Logs
-			}
 		}
 	}
-	// A rejected internal proposal has no committed business verdict. Discard
-	// the staged WriteSet and let the caller retry after its producer is fixed.
-	// The error type owns this disposition; successes still take the normal
-	// audited path, including historical cluster-policy orders.
+
+	auditLabel := "failure"
+	if err == nil {
+		// Transient volumes and account incarnations depend on the complete
+		// proposal. Their reads use the proposal-wide coverage scope.
+		validateScope, scopeErr := scopeFactory.NewProposalScope()
+		if scopeErr != nil {
+			// Preload already validated this plan. A disagreement is fatal.
+			assert.Unreachable("proposal scope construction failed after successful Preload", map[string]any{
+				"raftIndex":  raftIndex,
+				"proposalID": proposal.GetId(),
+				"error":      scopeErr.Error(),
+			})
+
+			return nil, fmt.Errorf("invariant: proposal scope construction failed after Preload (raft index %d, proposal %d): %w",
+				raftIndex, proposal.GetId(), scopeErr)
+		}
+
+		auditLabel = "transient validation failure"
+		err = buffer.ValidateTransientVolumes(validateScope)
+		if err == nil {
+			err = buffer.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
+		}
+	}
+
+	// An uncommitted rejection discards the staged WriteSet and restores the
+	// clock. It has no audit entry or frozen idempotency outcome.
 	if _, uncommitted := errors.AsType[domain.UncommittedFailure](err); uncommitted {
 		fsm.State.LastAppliedTimestamp = previousTimestamp
 		result.Error = &domain.BusinessError{Err: err}
@@ -1668,39 +1683,31 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		return result, nil
 	}
 
-	// Pre-marshal each order once. The same byte slices are (a) bound in
-	// the audit hash chain via buildPerItemPayload and (b) persisted to
-	// AuditItem.SerializedOrder, so verifiers re-hash the exact bytes
-	// captured at apply time instead of re-marshalling an Order proto.
-	// This decouples chain verification from vtprotobuf and from the
-	// Order proto schema.
+	// Capture each order before Merge. The hash and stored AuditItem share
+	// these exact bytes, independent of how a verifier marshals the order.
 	serializedOrders := marshalOrdersForAudit(orders)
-
-	// Hash and persist the same serialized order bytes for both outcomes.
 	writeAuditEntry := func(entry *auditpb.AuditEntry, logs []*raftcmdpb.CreatedLogOrReference, label string) error {
 		return fsm.writeProposalAuditEntry(batch, proposal, effectiveDate, idempotencyExpiresAt, serializedOrders, entry, logs, label)
 	}
 
 	if err != nil {
-		// FAILURE: write audit entry and return business error. Uncommitted
-		// failures returned above; every remaining failure is an audited
-		// business rejection by contract.
 		audited, ok := errors.AsType[domain.SerializableError](err)
 		if !ok {
-			assert.Unreachable("non-auditable order failure reached the audit path", map[string]any{
+			assert.Unreachable("non-auditable proposal failure reached the audit path", map[string]any{
 				"raftIndex":  raftIndex,
 				"proposalID": proposal.GetId(),
 				"reason":     err.Reason(),
+				"stage":      auditLabel,
 			})
 
-			return nil, fmt.Errorf("invariant: order failure %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
-				err.Reason(), raftIndex, proposal.GetId(), err)
+			return nil, fmt.Errorf("invariant: %s %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
+				auditLabel, err.Reason(), raftIndex, proposal.GetId(), err)
 		}
 
-		failureEntry := auditpb.AuditEntryFromVTPool()
-		failureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
-		appendErr := writeAuditEntry(failureEntry, nil, "failure")
-		failureEntry.ReturnToVTPool()
+		entry := auditpb.AuditEntryFromVTPool()
+		entry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
+		appendErr := writeAuditEntry(entry, nil, auditLabel)
+		entry.ReturnToVTPool()
 		if appendErr != nil {
 			return nil, appendErr
 		}
@@ -1715,76 +1722,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		return result, nil
 	}
 
-	// ValidateTransientVolumes runs after the per-order RestrictTo passes
-	// ProcessOrders ran with per-order scopes; the proposal `scope` itself
-	// was never narrowed, so the cross-order ledger probe below goes
-	// through the proposal-wide coverage the proposer shipped.
-	//
-	// Validate transient volumes have zero balance. This is a business
-	// error (rejected proposal), not a fatal FSM error, so it must be
-	// checked before Commit.
-	validateScope, scopeErr := scopeFactory.NewProposalScope()
-	if scopeErr != nil {
-		// Impossible after a successful Preload. Preload already ran
-		// validatePlan over every AttributeCoverage in this immutable
-		// ExecutionPlan (machine.go Preload), and applyAllPlans re-runs the
-		// SAME check on the SAME plan. A failure here means pre-validation
-		// and scope construction have diverged — an FSM invariant violation,
-		// never a business outcome. Fail loudly: write no audit failure,
-		// freeze no idempotency outcome, return no soft ApplyResult. The
-		// caller cancels the Pebble batch and propagates, so nothing commits.
-		assert.Unreachable("proposal scope construction failed after successful Preload", map[string]any{
-			"raftIndex":  raftIndex,
-			"proposalID": proposal.GetId(),
-			"error":      scopeErr.Error(),
-		})
-
-		return nil, fmt.Errorf("invariant: proposal scope construction failed after Preload (raft index %d, proposal %d): %w",
-			raftIndex, proposal.GetId(), scopeErr)
-	}
-
-	transientErr := buffer.ValidateTransientVolumes(validateScope)
-	if transientErr == nil {
-		transientErr = buffer.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
-	}
-
-	if err := transientErr; err != nil {
-		if _, uncommitted := errors.AsType[domain.UncommittedFailure](err); uncommitted {
-			fsm.State.LastAppliedTimestamp = previousTimestamp
-			result.Error = &domain.BusinessError{Err: err}
-
-			return result, nil
-		}
-		audited, ok := errors.AsType[domain.SerializableError](err)
-		if !ok {
-			assert.Unreachable("non-auditable transient validation failure reached the audit path", map[string]any{
-				"raftIndex":  raftIndex,
-				"proposalID": proposal.GetId(),
-				"reason":     err.Reason(),
-			})
-
-			return nil, fmt.Errorf("invariant: transient validation failure %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
-				err.Reason(), raftIndex, proposal.GetId(), err)
-		}
-
-		transientFailureEntry := auditpb.AuditEntryFromVTPool()
-		transientFailureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
-		appendErr := writeAuditEntry(transientFailureEntry, nil, "transient validation failure")
-		transientFailureEntry.ReturnToVTPool()
-		if appendErr != nil {
-			return nil, appendErr
-		}
-
-		if recErr := fsm.recordIdempotencyFailure(batch, idempotencyKey, proposalHash, audited, effectiveDate.GetData(), idempotencyExpiresAt); recErr != nil {
-			return nil, recErr
-		}
-
-		result.Error = &domain.BusinessError{Err: err}
-		result.AuditEntryWritten = true
-
-		return result, nil
-	}
-
+	logs := ordersResult.Logs
 	// Commit the successful overlay to the cache and Pebble batch, then
 	// append the audit and AppliedProposal records in key order.
 	sinkConfigChanged := buffer.SinkConfigChanged()
