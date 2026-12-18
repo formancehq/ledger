@@ -471,7 +471,7 @@ must inspect only the live-membership range. Preserve
 `TestReplayLiveVolumeMembershipFollowsLifecycle` for repeated postings, retained
 zero cells, drain, re-funding, move, per-cell deletion, account purge and ledger
 deletion with another ledger as a control. Membership is disposable scratch,
-refreshed from the independent replay volumes after each proposal's cell purges;
+refreshed from the independent replay volumes after each successful order's cell purges;
 it must not trust stored incarnation counts or execution annotations.
 
 ## Order-boundary ephemeral lifetimes
