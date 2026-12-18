@@ -362,6 +362,9 @@ const (
 	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
 	// an unlogged force removal mutates Raft membership.
 	SubGlobForceRemoveIntent byte = 0x19
+	// SubGlobPendingForceRemoval stores incarnation keys until a logged
+	// ConfChange confirms the local emergency removal.
+	SubGlobPendingForceRemoval byte = 0x1A
 )
 
 // ClusterTransient sub-prefixes (zone 0x07).

@@ -139,6 +139,14 @@ trust model of this barrier.
 does not require capability activation. Configuration entries and their FSM
 application retain their existing wire encoding.
 
+Forced-removal replication uses the existing `ConfChangeRemoveNode` entry,
+including its existing incarnation context. Its pending key is cluster-local
+coordination state. Old binaries ignore the key and continue applying peer
+deletion and tombstones from the same entry. They do not enforce the new
+ordinal admission fence or start reconciliation. An upgraded reconciler
+skips any node ID already configured by an older leader. These changes
+require no capability activation.
+
 ## Capabilities that change FSM semantics
 
 Active state lives in a separate bounded aggregate. Activation commits directly

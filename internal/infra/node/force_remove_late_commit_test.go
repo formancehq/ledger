@@ -94,10 +94,14 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 func startForceRemoveLateCommitNode(ctx context.Context, t *testing.T) (*Node, *testApplierSetup, *membership.Membership) {
 	t.Helper()
 
-	m := newTestMembership(t)
+	var m *membership.Membership
 	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
 		return m.WriteConfChange(entry, session)
 	})
+	var err error
+	m, err = membership.NewMembership(membership.NewPeerStore(setup.store), noopMemTransport{}, noopMemPool{},
+		1, "node-1:7000", "node-1:8000", []byte("0000000000000001"), logging.Testing(), membership.NoopClusterPolicyProvider)
+	require.NoError(t, err)
 	n, err := NewNode(
 		NodeConfig{
 			NodeID:                 1,

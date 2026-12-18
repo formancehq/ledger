@@ -290,6 +290,16 @@ material. The documented short window with reduced durable ConfState but stale
 peer/tombstone data is not independently a defect unless the implementation
 exceeds its stated operator-owned risk or fails to converge on retry/snapshot.
 
+Force removal also persists a cluster-local marker for the exact incarnation.
+Prove that a surviving replica learns the removal from a committed ordinary
+ConfChange over the retained Raft log, with no newer snapshot. A fresh pod at
+that ID must wait until confirming apply. Exercise local restart before
+submission, quorum loss before ReadIndex and after submission, leadership
+transfer, an older leader that admits a replacement, and cross-cluster
+restore. A delayed or retried confirmation must never remove an active
+replacement. The marker is coordination state for an emergency operation.
+It is outside the business audit and checker domains.
+
 ### Transport, forwarding, and ReadIndex
 
 Initial registration and replacement are distinct recovery triggers. Hold a
