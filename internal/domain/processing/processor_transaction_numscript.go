@@ -20,7 +20,7 @@ type numscriptPostingProducer struct {
 	ledgerName  string
 	assetCache  map[string]cachedAssetPrecision
 	preparation orderPreparation
-	effects *AccountEffects
+	effects     *AccountEffects
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {

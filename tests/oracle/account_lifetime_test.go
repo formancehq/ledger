@@ -3,6 +3,7 @@
 package oracle
 
 import (
+	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -117,7 +118,7 @@ func TestAccountLifetimeAdmissionDoesNotResolveClosedMetadata(t *testing.T) {
 	result := initial.State.Apply(bulkOf(oracletest.TxReq("e:one", "world", "USD", 5), oracletest.TxReq("world", "e:one", "USD", 3), scriptReq("L", `vars { account $dest = meta(@e:one, "owner") }
 send [USD 1] (source = @e:one destination = $dest)`, nil, false)))
 	require.False(t, result.OK)
-	require.Equal(t, domain.ErrReasonPreloadUnavailable, result.Reason)
+	require.Equal(t, domain.ErrReasonNumscriptExecutionError, result.Reason)
 }
 
 func TestOrdinaryTransientUsesFinalProposalChart(t *testing.T) {
@@ -211,4 +212,56 @@ func TestCandidateTransientDrainExpiresPriorNonzeroExemption(t *testing.T) {
 	require.False(t, result.OK, "draining the old persisted row expires its TRANSIENT exemption")
 	require.Equal(t, domain.ErrReasonTransientAccountNonZero, result.Reason)
 	require.Equal(t, before, result.State.Fingerprint(), "the rejected batch retains the original funded lifetime")
+}
+
+// Zero-net postings still touch an account and finalize its lifetime, even
+// when an earlier order already left a zero entry in the admission overlay.
+func TestAdmissionClosesZeroNetPostingTouches(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"direct", "script", "revert"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			roundTrip := func() *servicepb.Request {
+				return oracletest.TxReqMulti(false,
+					commonpb.NewColoredPosting("world", "e:one", "USD", "", big.NewInt(1)),
+					commonpb.NewColoredPosting("e:one", "world", "USD", "", big.NewInt(1)),
+				)
+			}
+			initial := NewGlobalState().Apply(bulkOf(
+				oracletest.AddTypeReq("e"),
+				roundTrip(),
+				oracletest.AddAccountMetaReq("e:one", "owner", commonpb.NewStringValue("destination")),
+			))
+			require.True(t, initial.OK, initial.Reason)
+			touch := roundTrip()
+			switch kind {
+			case "script":
+				touch = scriptReq("L", `send [USD 1] (source = @world destination = @e:one)
+send [USD 1] (source = @e:one destination = @world)`, nil, false)
+			case "revert":
+				touch = oracletest.RevertReqL("L", 1, true)
+			}
+			bulk := bulkOf(
+				roundTrip(),
+				oracletest.RemoveTypeReq("e"),
+				oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
+				touch,
+				scriptReq("L", `vars { account $dest = meta(@e:one, "owner") }
+send [USD 1] (source = @world destination = $dest)`, nil, false),
+			)
+			var present bool
+			var inspected int
+			admission := initial.State.admitScripts(bulk, func(store *scriptStore) {
+				var err error
+				_, present, err = store.GetMetadata(t.Context(), "e:one", "", "owner")
+				require.NoError(t, err)
+				inspected++
+			})
+			require.Positive(t, inspected)
+			require.False(t, present, "the final script must observe closure after the zero-net order")
+			result := initial.State.ApplyAdmitted(bulk, admission)
+			require.False(t, result.OK)
+			require.Equal(t, domain.ErrReasonNumscriptExecutionError, result.Reason)
+		})
+	}
 }
