@@ -33,9 +33,6 @@ func init() {
 			if !ok {
 				return &ledgerproto.InputValidatorUnavailable{Name: raftcmdpb.UpdatePreparedQueryOrderInputValidator + ": expected UpdatePreparedQueryOrder"}
 			}
-			if update.Target == nil {
-				return nil
-			}
 
 			return ValidateFilterForTarget(update.GetFilter(), update.GetTarget())
 		},

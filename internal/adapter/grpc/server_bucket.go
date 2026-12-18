@@ -34,6 +34,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -260,7 +261,7 @@ func (e *checkpointCommittedNotReady) Error() string {
 	return fmt.Sprintf("Apply committed the batch, but query checkpoint %d is unavailable on the replica that handled readiness", e.id)
 }
 
-func (*checkpointCommittedNotReady) Kind() domain.ErrorKind { return domain.KindPrecondition }
+func (*checkpointCommittedNotReady) Kind() ledgerproto.ErrorKind { return ledgerproto.KindPrecondition }
 func (*checkpointCommittedNotReady) Reason() string {
 	return domain.ErrReasonCheckpointCommittedNotReady
 }

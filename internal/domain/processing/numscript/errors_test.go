@@ -16,8 +16,8 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 // balanceReadingScript reads a balance DURING dependency resolution via

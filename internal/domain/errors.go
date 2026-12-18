@@ -1669,6 +1669,6 @@ func (e *ErrExecutionPlanTooLarge) Error() string {
 
 	return fmt.Sprintf("execution plan too large: %d %s (limit %d)", e.Size, unit, e.Limit)
 }
-func (*ErrExecutionPlanTooLarge) Kind() proto.ErrorKind     { return proto.KindValidation }
-func (*ErrExecutionPlanTooLarge) Reason() string      { return ErrReasonExecutionPlanTooLarge }
-func (*ErrExecutionPlanTooLarge) UncommittedFailure() {}
+func (*ErrExecutionPlanTooLarge) Kind() proto.ErrorKind { return proto.KindValidation }
+func (*ErrExecutionPlanTooLarge) Reason() string        { return ErrReasonExecutionPlanTooLarge }
+func (*ErrExecutionPlanTooLarge) UncommittedFailure()   {}

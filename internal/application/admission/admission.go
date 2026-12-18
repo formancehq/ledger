@@ -2282,6 +2282,19 @@ func (*Admission) validateOrder(order *raftcmdpb.Order) error {
 		return &domain.BusinessError{Err: ErrSigningAlgorithmUnsupported}
 	}
 
+	create := order.GetLedgerScoped().GetCreateLedger()
+	if create.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+		for _, accountType := range create.GetAccountTypes() {
+			if accountType.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+				return &domain.BusinessError{Err: ErrMirrorTransientAccountType}
+			}
+		}
+	}
+
+	if err := validateOrderQueryCheckpointSchedule(order); err != nil {
+		return &domain.BusinessError{Err: err}
+	}
+
 	if err := order.ValidateInput(); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
