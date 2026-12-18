@@ -51,7 +51,7 @@ func foldCallerAccountMetadata(effects *batchEffects, ledgerName string, ct *raf
 // reference/reverted marker behind.
 type batchEffects struct {
 	balanceDeltas     map[domain.VolumeKey]*big.Int
-	metadataWrites    map[domain.MetadataKey]metadataWrite
+	metadataWrites    map[domain.AccountKey]map[string]metadataWrite
 	createdReferences map[domain.TransactionReferenceKey]struct{}
 	revertedTxs       map[domain.TransactionKey]struct{}
 	ephemeral         *ephemeralMetadata
@@ -68,7 +68,7 @@ type metadataWrite struct {
 func newBatchEffects() *batchEffects {
 	return &batchEffects{
 		balanceDeltas:     make(map[domain.VolumeKey]*big.Int),
-		metadataWrites:    make(map[domain.MetadataKey]metadataWrite),
+		metadataWrites:    make(map[domain.AccountKey]map[string]metadataWrite),
 		createdReferences: make(map[domain.TransactionReferenceKey]struct{}),
 		revertedTxs:       make(map[domain.TransactionKey]struct{}),
 	}
@@ -109,15 +109,23 @@ func (b *batchEffects) hasReverted(key domain.TransactionKey) bool {
 // setMetadata records that a preceding order wrote value to an account-metadata
 // key (last write within the batch wins).
 func (b *batchEffects) setMetadata(key domain.MetadataKey, value string) {
-	b.ephemeral.trackMetadata(key)
-	b.metadataWrites[key] = metadataWrite{value: value}
+	b.ephemeral.trackAccount(key.AccountKey)
+	b.recordMetadata(key, metadataWrite{value: value})
 }
 
 // deleteMetadata records that a preceding order deleted an account-metadata key,
 // so a later meta() resolves absent even if the pre-batch snapshot holds a value.
 func (b *batchEffects) deleteMetadata(key domain.MetadataKey) {
-	b.ephemeral.trackMetadata(key)
-	b.metadataWrites[key] = metadataWrite{deleted: true}
+	b.ephemeral.trackAccount(key.AccountKey)
+	b.recordMetadata(key, metadataWrite{deleted: true})
+}
+
+// recordMetadata groups pending writes by account so closure drops them directly.
+func (b *batchEffects) recordMetadata(key domain.MetadataKey, write metadataWrite) {
+	if b.metadataWrites[key.AccountKey] == nil {
+		b.metadataWrites[key.AccountKey] = make(map[string]metadataWrite)
+	}
+	b.metadataWrites[key.AccountKey][key.Key] = write
 }
 
 // addBalanceDelta accumulates a (input−output) delta for a volume key.
@@ -230,7 +238,7 @@ func (s *admissionValueSource) Metadata(account, key string) (string, bool, erro
 	// snapshot (EN-1406 P1-1): a set returns its value as present, a delete
 	// resolves the key as absent even if the snapshot still holds a value.
 	if s.effects != nil {
-		if write, ok := s.effects.metadataWrites[metaKey]; ok {
+		if write, ok := s.effects.metadataWrites[metaKey.AccountKey][metaKey.Key]; ok {
 			if write.deleted {
 				return "", false, nil
 			}

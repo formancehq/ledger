@@ -181,5 +181,5 @@ type ScopeFactory interface {
 // idempotent and no-log outcomes never reach this contract. Errors abort the batch.
 // Processors never receive the sink; ProcessOrders owns completion.
 type SignalSink interface {
-	CompleteOrder(scope Scope, order *raftcmdpb.Order, log *commonpb.Log) domain.Describable
+	CompleteOrder(scope Scope, order *raftcmdpb.Order, log *commonpb.Log, effects *AccountEffects) domain.Describable
 }

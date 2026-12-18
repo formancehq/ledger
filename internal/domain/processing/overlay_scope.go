@@ -33,7 +33,7 @@ type orderOverlayScope struct {
 
 	ledgers           *stagedAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader]
 	boundaries        *stagedAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader]
-	volumes           *stagedVolumeAccessor
+	volumes           *stagedAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]
 	accountMetadata   *stagedAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
 	ledgerMetadata    *stagedAccessor[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
 	transactionRefs   *stagedAccessor[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue, commonpb.TransactionReferenceValueReader]
@@ -63,8 +63,8 @@ func newOrderOverlayScope(parent Scope) *orderOverlayScope {
 			func(v *commonpb.LedgerInfo) commonpb.LedgerInfoReader { return v.AsReader() }),
 		boundaries: newStagedAccessor(parent.Boundaries(),
 			func(v *raftcmdpb.LedgerBoundaries) raftcmdpb.LedgerBoundariesReader { return v.AsReader() }),
-		volumes: &stagedVolumeAccessor{newStagedAccessor(parent.Volumes(),
-			func(v *raftcmdpb.VolumePair) raftcmdpb.VolumePairReader { return v.AsReader() })},
+		volumes: newStagedAccessor(parent.Volumes(),
+			func(v *raftcmdpb.VolumePair) raftcmdpb.VolumePairReader { return v.AsReader() }),
 		accountMetadata: newStagedAccessor(parent.AccountMetadata(),
 			func(v *commonpb.MetadataValue) commonpb.MetadataValueReader { return v.AsReader() }),
 		ledgerMetadata: newStagedAccessor(parent.LedgerMetadata(),

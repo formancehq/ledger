@@ -20,6 +20,7 @@ type numscriptPostingProducer struct {
 	ledgerName  string
 	assetCache  map[string]cachedAssetPrecision
 	preparation orderPreparation
+	effects *AccountEffects
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
@@ -117,7 +118,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			return nil, domain.ErrStaleInputsResolution
 		}
 
-		sourceReader, err := readVolumeOrZero(s, sourceKey)
+		sourceReader, err := readVolumeForUpdate(s, sourceKey, p.effects)
 		if err != nil {
 			return nil, domain.StoreFailure(
 				fmt.Sprintf("source volume %s/%s color=%q", posting.Source, posting.Asset, posting.Color), err)
@@ -148,7 +149,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		}
 
 		sourceVol.GetOutput().SetFromUint256(&sum)
-		if err := putVolume(s.Volumes(), sourceKey, sourceVol); err != nil {
+		if err := p.effects.PutVolume(s, sourceKey, sourceVol); err != nil {
 			return nil, domain.StoreFailure("writing source volume", err)
 		}
 
@@ -159,7 +160,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			return nil, domain.ErrStaleInputsResolution
 		}
 
-		destReader, err := readVolumeOrZero(s, destKey)
+		destReader, err := readVolumeForUpdate(s, destKey, p.effects)
 		if err != nil {
 			return nil, domain.StoreFailure(
 				fmt.Sprintf("destination volume %s/%s color=%q", posting.Destination, posting.Asset, posting.Color), err)
@@ -188,7 +189,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		}
 
 		destVol.GetInput().SetFromUint256(&sum)
-		if err := putVolume(s.Volumes(), destKey, destVol); err != nil {
+		if err := p.effects.PutVolume(s, destKey, destVol); err != nil {
 			return nil, domain.StoreFailure("writing destination volume", err)
 		}
 	}

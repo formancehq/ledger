@@ -52,11 +52,10 @@ func TestEphemeralMetadataIgnoresNormalCellsInMixedChart(t *testing.T) {
 			effects.setMetadata(meta, "keep")
 			effects.addBalanceDelta(volume, big.NewInt(1))
 			require.NoError(t, effects.ephemeral.invalidateMetadata(h.admission, effects))
-			require.Equal(t, "keep", effects.metadataWrites[meta].value)
+			require.Equal(t, "keep", effects.metadataWrites[meta.AccountKey][meta.Key].value)
 			require.Empty(t, effects.baseBalances)
 			require.Empty(t, effects.ephemeral.accounts)
 			require.Empty(t, effects.ephemeral.pending)
-			require.Empty(t, effects.ephemeral.metadata)
 		})
 	}
 }
@@ -77,8 +76,8 @@ func TestEphemeralMetadataClosesMetadataOnlyAccount(t *testing.T) {
 	normal := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: owner.LedgerName, Account: "normal"}, Key: "owner"}
 	effects.setMetadata(normal, "keep")
 	require.NoError(t, effects.ephemeral.invalidateMetadata(h.admission, effects))
-	require.NotContains(t, effects.metadataWrites, key)
-	require.Contains(t, effects.metadataWrites, normal)
+	require.NotContains(t, effects.metadataWrites[key.AccountKey], key.Key)
+	require.Contains(t, effects.metadataWrites[normal.AccountKey], normal.Key)
 	source := admissionValueSource{admission: h.admission, ledgerName: owner.LedgerName, effects: effects}
 	_, present, err := source.Metadata(owner.Account, key.Key)
 	require.NoError(t, err)
@@ -107,10 +106,10 @@ func TestEphemeralMetadataWaitsForAllAssetsAndColors(t *testing.T) {
 	effects.addBalanceDelta(domain.NewVolumeKey(ledger, account, "USD", ""), big.NewInt(-5))
 	effects.addBalanceDelta(domain.NewVolumeKey(ledger, account, "EUR", "RED"), big.NewInt(-7))
 	require.NoError(t, effects.ephemeral.invalidateMetadata(h.admission, effects))
-	require.Contains(t, effects.metadataWrites, key, "BLUE still holds a balance")
+	require.Contains(t, effects.metadataWrites[key.AccountKey], key.Key, "BLUE still holds a balance")
 	effects.addBalanceDelta(domain.NewVolumeKey(ledger, account, "EUR", "BLUE"), big.NewInt(-11))
 	require.NoError(t, effects.ephemeral.invalidateMetadata(h.admission, effects))
-	require.NotContains(t, effects.metadataWrites, key)
+	require.NotContains(t, effects.metadataWrites[key.AccountKey], key.Key)
 	effects.addBalanceDelta(domain.NewVolumeKey(ledger, account, "USD", ""), big.NewInt(2))
 	effects.setMetadata(key, "fresh")
 	require.NoError(t, effects.ephemeral.invalidateMetadata(h.admission, effects))
@@ -218,5 +217,5 @@ func TestEphemeralMetadataPreservesSpeculativeUnderflowClamp(t *testing.T) {
 	require.NoError(t, effects.ephemeral.invalidateMetadata(h.admission, effects))
 	require.Zero(t, effects.ephemeral.accounts[volume.AccountKey].live)
 	require.True(t, effects.ephemeral.metadataCleared(volume.AccountKey))
-	require.NotContains(t, effects.metadataWrites, metadata)
+	require.NotContains(t, effects.metadataWrites[metadata.AccountKey], metadata.Key)
 }

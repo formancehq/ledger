@@ -81,7 +81,7 @@ func TestProcessOrders_NumscriptCommandMetadataCeiling(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			scope := metadataCommandScope(t, ctrl)
 			sink := NewMockSignalSink(ctrl)
-			sink.EXPECT().CompleteOrder(gomock.Any(), gomock.Any(), gomock.Any()).Times(tc.completed)
+			sink.EXPECT().CompleteOrder(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(tc.completed)
 			processor, err := NewRequestProcessor(nil, 0)
 			require.NoError(t, err)
 			result, procErr := processor.ProcessOrders(tc.orders(), mockFactory(scope), sink)

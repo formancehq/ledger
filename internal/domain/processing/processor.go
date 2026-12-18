@@ -50,6 +50,7 @@ type Context struct {
 	// Per-order — set by the dispatcher before calling the handler.
 	Scope       Scope
 	preparation orderPreparation
+	AccountEffects AccountEffects
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
 	// this batch mutated it, captured by processApply on the first *apply* order
@@ -363,7 +364,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 					},
 				}
 
-				if err := sink.CompleteOrder(orderScope, order, skipLog); err != nil {
+				if err := sink.CompleteOrder(orderScope, order, skipLog, nil); err != nil {
 					return nil, err
 				}
 
@@ -430,7 +431,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 
 		// Completion is mandatory: absorb signals before finalizing account
 		// lifetimes, after the processor captured historical transaction state.
-		if err := sink.CompleteOrder(orderScope, order, log); err != nil {
+		if err := sink.CompleteOrder(orderScope, order, log, &ctx.AccountEffects); err != nil {
 			return nil, err
 		}
 
@@ -556,6 +557,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		return nil, preparationErr
 	}
 	ctx.preparation = preparation
+	ctx.AccountEffects = AccountEffects{}
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil
 	ctx.LedgerInfo = nil

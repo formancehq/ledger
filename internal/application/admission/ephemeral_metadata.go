@@ -18,7 +18,6 @@ type ephemeralMetadata struct {
 	future   map[string][]accounttype.CompiledType
 	pending  map[domain.AccountKey]map[domain.VolumeKey]struct{}
 	accounts map[domain.AccountKey]*ephemeralMetadataAccount
-	metadata map[domain.AccountKey]map[domain.MetadataKey]struct{}
 }
 
 type ephemeralMetadataChart struct {
@@ -135,23 +134,6 @@ func (p *ephemeralMetadata) trackAccount(key domain.AccountKey) {
 	}
 }
 
-func (p *ephemeralMetadata) trackMetadata(key domain.MetadataKey) {
-	p.trackAccount(key.AccountKey)
-	if p == nil {
-		return
-	}
-	if _, tracked := p.pending[key.AccountKey]; !tracked {
-		return
-	}
-	if p.metadata == nil {
-		p.metadata = make(map[domain.AccountKey]map[domain.MetadataKey]struct{})
-	}
-	if p.metadata[key.AccountKey] == nil {
-		p.metadata[key.AccountKey] = make(map[domain.MetadataKey]struct{})
-	}
-	p.metadata[key.AccountKey][key] = struct{}{}
-}
-
 func (p *ephemeralMetadata) trackVolume(key domain.VolumeKey) {
 	if p == nil || !p.tracks(key.AccountKey) {
 		return
@@ -226,11 +208,7 @@ func (p *ephemeralMetadata) invalidateMetadata(a *Admission, effects *batchEffec
 			continue
 		}
 		account.cleared = true
-		// Index only candidate metadata so closure never scans unrelated writes.
-		for metadata := range p.metadata[key] {
-			delete(effects.metadataWrites, metadata)
-		}
-		delete(p.metadata, key)
+		delete(effects.metadataWrites, key)
 	}
 	clear(p.pending)
 

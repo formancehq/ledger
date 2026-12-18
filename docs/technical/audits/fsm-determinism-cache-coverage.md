@@ -739,12 +739,11 @@ Ordinary NORMAL and TRANSIENT addresses retain pre-existing proposal-boundary fi
 
 For script dependency discovery, admission predicts metadata invalidation only for current or proposed EPHEMERAL address patterns, including hidden fallbacks and future chart conversions. Ordinary mixed-batch addresses get no predictor incarnation or balance reads. Candidate live-cell state reuses balance overlays and tracks zero/nonzero flags; closure clears only indexed candidate metadata. Preserve skipped-order parity and all-asset/color closure without enumerating retained state or creating incarnations in admission. Exercise `TestEphemeralMetadataIgnoresNormalCellsInMixedChart`, `TestEphemeralMetadataWaitsForAllAssetsAndColors`, and the admission chart-conversion and skipped-addition controls.
 
-Covered volume writes capture the first prior cell state and latest value before
+Processor account effects capture the first prior cell state and latest value before
 successful order finalization. Exercise this production writer separately from
 raw-accessor finalization controls: repeated writes must read prior state once
 per distinct cell per order, temporary zero must not close an account, and
-skipped overlays must publish no capture. Check writer errors through overlay
-commit. Compare admission metadata resolution with direct and Numscript apply
+skipped overlays must publish no capture. Check capture errors before staging writes and preserve overlay discard. Compare admission metadata resolution with direct and Numscript apply
 across refill, closure/rebirth, and metadata-only chart conversion after earlier
 NORMAL writes. Vary retained-cell counts and repeated writes in writer cost
 checks; neither classification nor prior-state reads should repeat per posting.
@@ -769,3 +768,16 @@ signals; no-log and replay-reference outcomes bypass completion. Exercise
 `TestProcessOrdersCompletionFailureAbortsBatch` to prove completion errors
 abort before later orders and merge, alongside lifecycle and checker replay
 controls for live/replay parity.
+
+## Explicit account effects
+
+Processors own order-local first/final volume snapshots and dated metadata
+mutations. Completion consumes successful effects after historical snapshots
+and first-usage absorption. Check direct postings, Numscript, reverts,
+metadata-only and mirror source dates; skipped effects must be discarded with
+staged writes. Finalization uses the covered scope and order-visible chart,
+without optional writer capabilities or parent-write-set discovery. Raw-store
+controls construct effects only in test adapters. Retain temporary-zero,
+rollback, grouped/split usage, independent checker and second-checkpoint
+restore evidence. Capture costs scale with distinct order keys; ordinary
+accounts retain proposal-boundary lifecycle semantics.

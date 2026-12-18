@@ -199,10 +199,11 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			ledgerName:  ledger,
 			assetCache:  ctx.AssetCache,
 			preparation: ctx.preparation,
+			effects: &ctx.AccountEffects,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {
-		producer := &stdPostingProducer{assetCache: ctx.AssetCache}
+		producer := &stdPostingProducer{assetCache: ctx.AssetCache, effects: &ctx.AccountEffects}
 		result, err = producer.producePostings(s, ledger, postings, force)
 	}
 	if err != nil {
@@ -421,10 +422,10 @@ func writeExecutionAccountMetadata(
 	if !ctx.preparation.verifiesExecution() || !ctx.preparation.reads.HasCoveredReads() {
 		for account, mm := range metadata {
 			for key, value := range mm.GetValues() {
-				ctx.Scope.AccountMetadata().Put(domain.MetadataKey{
+				ctx.AccountEffects.PutMetadata(ctx.Scope, domain.MetadataKey{
 					AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
 					Key:        key,
-				}, value)
+				}, value, ctx.Scope.GetDate().Mutate())
 			}
 		}
 
@@ -445,7 +446,7 @@ func writeExecutionAccountMetadata(
 			if err := ctx.Scope.CheckCoverage(dal.SubAttrMetadata, metaKey); err != nil {
 				return domain.StoreFailure("checking execution metadata coverage", err)
 			}
-			ctx.Scope.AccountMetadata().Put(metaKey, values[key])
+			ctx.AccountEffects.PutMetadata(ctx.Scope, metaKey, values[key], ctx.Scope.GetDate().Mutate())
 		}
 	}
 
@@ -580,13 +581,14 @@ type produceResult struct {
 }
 
 type stdPostingProducer struct {
+	effects    *AccountEffects
 	assetCache map[string]cachedAssetPrecision
 }
 
 func (p *stdPostingProducer) producePostings(s Scope, ledger string, postings []*commonpb.Posting, force bool) (*produceResult, domain.Describable) {
 	for _, posting := range postings {
 		// Skip balance check when Force is true
-		err := applyPosting(s, ledger, posting, force, p.assetCache)
+		err := applyPosting(s, ledger, posting, force, p.assetCache, p.effects)
 		if err != nil {
 			return nil, err
 		}
