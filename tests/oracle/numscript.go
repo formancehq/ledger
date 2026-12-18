@@ -443,7 +443,7 @@ func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveO
 func skipsOnReference(req *servicepb.Request) bool {
 	apply := req.GetApply()
 
-	return apply.GetAction().GetCreateTransaction().GetReference() != "" &&
+	return CreateOf(req).GetReference() != "" &&
 		slices.Contains(apply.GetSkippableReasons(), domain.ReasonCode(domain.ErrReasonTransactionReferenceConflict))
 }
 
@@ -781,7 +781,7 @@ func staticScriptFailure(bulk Bulk) string {
 			continue
 		}
 
-		ct := req.GetApply().GetAction().GetCreateTransaction()
+		ct := CreateOf(req)
 		script := ct.GetScript()
 		if script.GetPlain() == "" || ct.GetScriptReference() != nil ||
 			len(ct.GetPostings()) != 0 || (keyed && skipsOnReference(req)) {
@@ -801,7 +801,7 @@ func staticScriptFailure(bulk Bulk) string {
 
 func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admission Admission) {
 	if !slices.ContainsFunc(bulk.Requests, func(req *servicepb.Request) bool {
-		return req.GetSaveNumscript() != nil || IsScripted(req.GetApply().GetAction().GetCreateTransaction())
+		return req.GetSaveNumscript() != nil || IsScripted(CreateOf(req))
 	}) {
 		return Admission{}
 	}
@@ -845,8 +845,8 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 		}
 
 		switch a := apply.GetAction().GetData().(type) {
-		case *servicepb.LedgerAction_CreateTransaction:
-			ct := a.CreateTransaction
+		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
+			ct := CreateOf(req)
 			skipsOnReference := skipsOnReference(req)
 			skipPredicted := skipsOnReference && ls.txByRef.Has(ct.GetReference())
 
@@ -1066,11 +1066,41 @@ func (s LedgerState) NumscriptSelect(name, selector string) (version, content st
 	return version, content, ok
 }
 
-// TemplateUsage counts the committed creates that ran a version of name.
+// scriptRun is one committed script execution as template usage folds it: the
+// library name it ran and its timestamp, nil while server-stamped and unlearned.
+type scriptRun struct {
+	template  string
+	timestamp *commonpb.Timestamp
+}
+
+// scriptRuns lists, in log order, every committed execution of a library
+// script: the transactions that ran one, and the metadata-only executions,
+// whose timestamp falls back to their log's date.
+func (s LedgerState) scriptRuns() []scriptRun {
+	var out []scriptRun
+	for i := range s.logs.Len() {
+		rec := s.logs.Get(i)
+		switch {
+		case rec.kind == "account_metadata_updated":
+			ts := rec.timestamp
+			if ts == nil {
+				ts = rec.date
+			}
+			out = append(out, scriptRun{template: rec.template, timestamp: ts})
+		case rec.txID != 0:
+			tx := s.txs.Get(int(rec.txID - 1))
+			out = append(out, scriptRun{template: tx.template, timestamp: tx.timestamp})
+		}
+	}
+
+	return out
+}
+
+// TemplateUsage counts the committed executions that ran a version of name.
 func (s LedgerState) TemplateUsage(name string) uint64 {
 	var n uint64
-	for i := range s.txs.Len() {
-		if s.txs.Get(i).template == name {
+	for _, run := range s.scriptRuns() {
+		if run.template == name {
 			n++
 		}
 	}
@@ -1078,25 +1108,40 @@ func (s LedgerState) TemplateUsage(name string) uint64 {
 	return n
 }
 
-// TemplateLastUsed returns the greatest timestamp among the first count creates
-// that ran name, in log order: the last_used of a usage counter that folded
-// them. exact is false when one of them has a server-stamped timestamp the
-// model has not learned yet; latest is then only a lower bound, nil when no
+// MetadataOnlyExecutions counts the committed executions that wrote account
+// metadata alone.
+func (s LedgerState) MetadataOnlyExecutions() uint64 {
+	var n uint64
+	for i := range s.logs.Len() {
+		if s.logs.Get(i).kind == "account_metadata_updated" {
+			n++
+		}
+	}
+
+	return n
+}
+
+// TemplateLastUsed returns the greatest timestamp among the first count
+// executions that ran name, in log order: the last_used of a usage counter that
+// folded them. exact is false when one of them has a server-stamped timestamp
+// the model has not learned yet; latest is then only a lower bound, nil when no
 // timestamp is known.
 func (s LedgerState) TemplateLastUsed(name string, count uint64) (latest *commonpb.Timestamp, exact bool) {
 	exact = true
-	for i := 0; i < s.txs.Len() && count > 0; i++ {
-		rec := s.txs.Get(i)
-		if rec.template != name {
+	for _, run := range s.scriptRuns() {
+		if count == 0 {
+			break
+		}
+		if run.template != name {
 			continue
 		}
 		count--
 
 		switch {
-		case rec.timestamp == nil:
+		case run.timestamp == nil:
 			exact = false
-		case latest == nil || rec.timestamp.GetData() > latest.GetData():
-			latest = rec.timestamp
+		case latest == nil || run.timestamp.GetData() > latest.GetData():
+			latest = run.timestamp
 		}
 	}
 

@@ -102,6 +102,8 @@ func requestKinds(b oracle.Bulk) string {
 				if oracle.IsScripted(r.GetApply().GetAction().GetCreateTransaction()) {
 					parts[i] = "txScript"
 				}
+			case *servicepb.LedgerAction_ExecuteNumscript:
+				parts[i] = "execute"
 			case *servicepb.LedgerAction_AddMetadata:
 				parts[i] = "addMeta"
 			case *servicepb.LedgerAction_DeleteMetadata:

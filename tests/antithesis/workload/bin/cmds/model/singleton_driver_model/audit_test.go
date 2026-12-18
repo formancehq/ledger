@@ -348,6 +348,7 @@ func TestAuditOrderTypeTableMatchesTheDomain(t *testing.T) {
 	}
 	orders := map[string]*raftcmdpb.Order{
 		"created_transaction":              apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{}}),
+		"executed_numscript":               apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{}}),
 		"reverted_transaction":             apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{}}),
 		"saved_metadata":                   apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{}}),
 		"deleted_metadata":                 apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{}}),
@@ -516,6 +517,7 @@ func TestRequestLogKindCoversEveryAuditToken(t *testing.T) {
 
 	reqs := []*servicepb.Request{
 		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{}}),
+		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{}}),
 		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_RevertTransaction{}}),
 		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_AddMetadata{}}),
 		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_DeleteMetadata{}}),

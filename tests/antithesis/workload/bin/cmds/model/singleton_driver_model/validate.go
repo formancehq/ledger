@@ -73,6 +73,7 @@ func isSuccessfulBusinessWrite(req *servicepb.Request, log *commonpb.Log) bool {
 
 	switch action.GetData().(type) {
 	case *servicepb.LedgerAction_CreateTransaction,
+		*servicepb.LedgerAction_ExecuteNumscript,
 		*servicepb.LedgerAction_RevertTransaction,
 		*servicepb.LedgerAction_AddMetadata,
 		*servicepb.LedgerAction_DeleteMetadata:
@@ -308,7 +309,7 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 			// entry back (validateTransactionRead), not at commit.
 		} else if order.TxID != 0 {
 			tx := data.GetCreatedTransaction().GetTransaction()
-			ct := req.GetApply().GetAction().GetCreateTransaction()
+			ct := oracle.CreateOf(req)
 
 			if tx.GetId() != order.TxID {
 				assert.Unreachable("singleton_driver_model: transaction id mismatch", internal.Details{
@@ -357,6 +358,20 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 			}
 
 			noteScriptCommit(bulk, i, ct, order)
+		} else if order.MetadataOnly {
+			updated := data.GetAccountMetadataUpdated()
+			if updated == nil || !accountMetaMapEqual(order.AccountMetadata, updated.GetAccountMetadata()) {
+				assert.Unreachable("singleton_driver_model: metadata-only execution response mismatch", internal.Details{
+					"ledger":   oracle.LedgerOf(req),
+					"model":    len(order.AccountMetadata),
+					"returned": len(updated.GetAccountMetadata()),
+					"kind":     serverLogKind(logs[i]),
+				})
+
+				return
+			}
+
+			emitCoverage(true, coverageMetadataOnlyMessage, internal.Details{"ledger": oracle.LedgerOf(req)})
 		}
 
 		// DeleteMetadata (account or transaction) echoes the deleted target and key
@@ -957,7 +972,7 @@ func responseMetaEffect(req *servicepb.Request, log *commonpb.Log) (saved map[st
 	case *servicepb.Request_Apply:
 		data := log.GetPayload().GetApply().GetLog().GetData()
 		switch r.Apply.GetAction().GetData().(type) {
-		case *servicepb.LedgerAction_CreateTransaction:
+		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
 			return data.GetCreatedTransaction().GetTransaction().GetMetadata()
 		case *servicepb.LedgerAction_AddMetadata:
 			return data.GetSavedMetadata().GetMetadata()

@@ -422,12 +422,19 @@ type logRecord struct {
 	// can be held to the same record ListTransactions is held to. Zero for
 	// every other kind.
 	txID uint64
+	// template and timestamp are a metadata-only execution's library name
+	// (empty for an inline script) and client timestamp, which feed template
+	// usage the way a transaction's do.
+	template  string
+	timestamp *commonpb.Timestamp
 }
 
 func logTerm(idx int, l *logRecord) Digest {
 	t := newTerm("LOG")
 	t.u64(uint64(idx), l.id, l.sequence, l.txID)
-	t.str(l.kind, l.payload, l.purged, l.newKept, l.ephemeral, l.purgedAccounts)
+	t.str(l.kind, l.payload, l.purged, l.newKept, l.ephemeral, l.purgedAccounts, l.template)
+	t.boolean(l.timestamp != nil)
+	t.u64(l.timestamp.GetData())
 
 	// A nil date (not yet learned) must not collide with any concrete value.
 	t.boolean(l.date != nil)
@@ -737,6 +744,9 @@ type OrderResult struct {
 	// create, the script's product under the caller's for a scripted one.
 	Postings        []*commonpb.Posting
 	AccountMetadata map[string]*commonpb.MetadataMap
+	// MetadataOnly marks an ExecuteNumscript that committed account metadata
+	// alone: its log is account_metadata_updated and no transaction exists.
+	MetadataOnly bool
 }
 
 // metaEffect is a metadata write's predicted effect, for asserting the server's
@@ -938,9 +948,15 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		if ct := req.GetApply().GetAction().GetCreateTransaction(); ct.GetScriptReference() != nil && ct.GetScript().GetPlain() != "" {
 			return ApplyResult{Reason: domain.ErrScriptAndReferenceConflict.Reason(), State: g}
 		}
+		if executeConflict(req) {
+			return ApplyResult{Reason: domain.ErrScriptAndReferenceConflict.Reason(), State: g}
+		}
 	}
 	for _, req := range bulk.Requests {
 		if reason := createContentReason(req.GetApply().GetAction().GetCreateTransaction()); reason != "" {
+			return ApplyResult{OK: false, Reason: reason, State: g}
+		}
+		if reason := executeContentReason(req); reason != "" {
 			return ApplyResult{OK: false, Reason: reason, State: g}
 		}
 		if reason := preparedQueryAdmissionReason(req); reason != "" {
@@ -1059,7 +1075,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		beforeOrder := ls
 
 		var oc OrderResult
-		ct := req.GetApply().GetAction().GetCreateTransaction()
+		ct := CreateOf(req)
 		referenceFree := !ls.txByRef.Has(ct.GetReference())
 		if plan, replanned := admission.replanned[i]; replanned && referenceFree {
 			// Admission forwarded this order's planning failure. Its reference
@@ -1130,7 +1146,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 					payload: canonicalSkippedLog(oc.Skipped),
 				})
 			} else {
-				ls.appendLog(req, oc.TxID)
+				ls.appendLog(req, oc)
 			}
 		}
 
@@ -1301,7 +1317,7 @@ func logKindFor(req *servicepb.Request) string {
 		switch r.Apply.GetAction().GetData().(type) {
 		case *servicepb.LedgerAction_SetDefaultEnforcementMode:
 			return "updated_default_enforcement_mode"
-		case *servicepb.LedgerAction_CreateTransaction:
+		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
 			return "created_transaction"
 		case *servicepb.LedgerAction_AddMetadata:
 			return "saved_metadata"
@@ -1395,6 +1411,8 @@ func CanonicalServedLogPayload(data *commonpb.LedgerLogPayload) string {
 		m := data.GetDeletedMetadata()
 
 		return "target=" + canonicalTarget(m.GetTarget()) + "|key=" + m.GetKey()
+	case data.GetAccountMetadataUpdated() != nil:
+		return canonicalAccountMetadata(data.GetAccountMetadataUpdated().GetAccountMetadata())
 	default:
 		return ""
 	}
@@ -1430,18 +1448,23 @@ func canonicalMetadata(m map[string]*commonpb.MetadataValue) string {
 
 // appendLog records the log a committed request produced, if it produced one.
 // The id is the stream's position, dense from 1.
-func (s *LedgerState) appendLog(req *servicepb.Request, txID uint64) {
-	kind := logKindFor(req)
-	if kind == "" {
+func (s *LedgerState) appendLog(req *servicepb.Request, oc OrderResult) {
+	rec := &logRecord{
+		id:      uint64(s.logs.Len()) + 1,
+		kind:    logKindFor(req),
+		payload: logPayloadFor(req),
+		txID:    oc.TxID,
+	}
+	if oc.MetadataOnly {
+		ct := CreateOf(req)
+		rec.kind, rec.payload = "account_metadata_updated", canonicalAccountMetadata(oc.AccountMetadata)
+		rec.template, rec.timestamp = ct.GetScriptReference().GetName(), ct.GetTimestamp()
+	}
+	if rec.kind == "" {
 		return
 	}
 
-	s.logs = s.logs.Append(&logRecord{
-		id:      uint64(s.logs.Len()) + 1,
-		kind:    kind,
-		payload: logPayloadFor(req),
-		txID:    txID,
-	})
+	s.logs = s.logs.Append(rec)
 }
 
 // volumeAnnotations are the three per-log volume lists the FSM derives at end
@@ -1633,7 +1656,9 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 
 			return OrderResult{OK: true}
 		case *servicepb.LedgerAction_CreateTransaction:
-			return s.applyTransaction(a.CreateTransaction, touched)
+			return s.applyTransaction(a.CreateTransaction, touched, false)
+		case *servicepb.LedgerAction_ExecuteNumscript:
+			return s.applyTransaction(CreateOf(req), touched, true)
 		case *servicepb.LedgerAction_AddMetadata:
 			return s.applyAddMetadata(a.AddMetadata)
 		case *servicepb.LedgerAction_DeleteMetadata:
@@ -1662,7 +1687,10 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 // types (produce() then validatePostingsAgainstAccountTypes). So an underfunded
 // transaction reports INSUFFICIENT_FUNDS even when an address also fails the
 // chart; match that order — floor first, then STRICT chart enforcement.
-func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool) OrderResult {
+//
+// execute marks an ExecuteNumscript, whose posting-less script may commit
+// account metadata alone (applyMetadataOnly).
+func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool, execute bool) OrderResult {
 	// A reference must be unique; the FSM checks this first, before producing
 	// postings or enforcing the chart, so a duplicate wins over any floor/chart
 	// issue the same transaction might also have.
@@ -1684,6 +1712,10 @@ func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, t
 		}
 
 		if len(product.postings) == 0 {
+			if execute {
+				return s.applyMetadataOnly(ct, product)
+			}
+
 			return OrderResult{Reason: domain.ErrEmptyTransaction.Reason()}
 		}
 
@@ -1705,16 +1737,8 @@ func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, t
 		return OrderResult{Reason: domain.ErrReasonAccountNotMatchingType}
 	}
 
-	// Match the processor's stable address-then-chart validation order.
-	compiled := s.compiled()
-	for _, account := range slices.Sorted(maps.Keys(accountMetadata)) {
-		if err := domain.ValidateAccountAddress(account); err != nil {
-			return OrderResult{Reason: err.Reason()}
-		}
-		if s.defaultEnforcementMode == commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT &&
-			len(compiled) > 0 && account != "world" && s.match(account, compiled) == nil {
-			return OrderResult{Reason: domain.ErrReasonAccountNotMatchingType}
-		}
+	if reason := s.accountMetadataAddressReason(accountMetadata); reason != "" {
+		return OrderResult{Reason: reason}
 	}
 	for account, mm := range accountMetadata {
 		for key, val := range mm.GetValues() {
@@ -1751,6 +1775,23 @@ func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, t
 	}
 
 	return OrderResult{OK: true, PCV: pcv, Meta: meta, TxID: id, Postings: postings, AccountMetadata: accountMetadata}
+}
+
+// accountMetadataAddressReason matches the processor's stable
+// address-then-chart validation order over account metadata targets.
+func (s *LedgerState) accountMetadataAddressReason(accountMetadata map[string]*commonpb.MetadataMap) string {
+	compiled := s.compiled()
+	for _, account := range slices.Sorted(maps.Keys(accountMetadata)) {
+		if err := domain.ValidateAccountAddress(account); err != nil {
+			return err.Reason()
+		}
+		if s.defaultEnforcementMode == commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT &&
+			len(compiled) > 0 && account != "world" && s.match(account, compiled) == nil {
+			return domain.ErrReasonAccountNotMatchingType
+		}
+	}
+
+	return ""
 }
 
 // applyRevert predicts a RevertTransaction: it reverses the original postings

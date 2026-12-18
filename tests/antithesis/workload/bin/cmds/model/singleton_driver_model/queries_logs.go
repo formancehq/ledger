@@ -308,6 +308,8 @@ func serverLogKind(l *commonpb.Log) string {
 		return "updated_default_enforcement_mode"
 	case d.GetCreatedTransaction() != nil:
 		return "created_transaction"
+	case d.GetAccountMetadataUpdated() != nil:
+		return "account_metadata_updated"
 	case d.GetRevertedTransaction() != nil:
 		return "reverted_transaction"
 	case d.GetSavedMetadata() != nil:

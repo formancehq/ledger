@@ -545,6 +545,8 @@ func requestLogKind(req *servicepb.Request) string {
 		switch r.Apply.GetAction().GetData().(type) {
 		case *servicepb.LedgerAction_CreateTransaction:
 			return "created_transaction"
+		case *servicepb.LedgerAction_ExecuteNumscript:
+			return "executed_numscript"
 		case *servicepb.LedgerAction_RevertTransaction:
 			return "reverted_transaction"
 		case *servicepb.LedgerAction_AddMetadata:

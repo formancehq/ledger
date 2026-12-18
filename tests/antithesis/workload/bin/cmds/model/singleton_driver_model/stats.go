@@ -28,9 +28,10 @@ type statsUsage struct {
 
 // modelUsage counts what the usagebuilder counts (usagestore/keys.go): postings
 // summed over every created and revert transaction, creates carrying a
-// reference, revert orders, and scripted creates.
+// reference, revert orders, and script executions — scripted creates and
+// metadata-only executions alike.
 func modelUsage(ls oracle.LedgerState) statsUsage {
-	var u statsUsage
+	u := statsUsage{numscripts: ls.MetadataOnlyExecutions()}
 
 	txs := ls.Txs()
 	for i := range txs.Len() {

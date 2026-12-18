@@ -15,7 +15,7 @@ import (
 func validSkippableReasons(req *servicepb.LedgerApplyRequest) bool {
 	var allowed commonpb.ErrorReason
 	switch req.GetAction().GetData().(type) {
-	case *servicepb.LedgerAction_CreateTransaction:
+	case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
 		allowed = commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
 	case *servicepb.LedgerAction_RevertTransaction:
 		allowed = commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED
@@ -53,7 +53,7 @@ func predictSkippedLog(s LedgerState, req *servicepb.Request, reason string) *co
 	action := req.GetApply().GetAction()
 	switch reason {
 	case domain.ErrReasonTransactionReferenceConflict:
-		ref := action.GetCreateTransaction().GetReference()
+		ref := CreateOf(req).GetReference()
 		id, ok := s.txByRef.Get(ref)
 		if !ok {
 			panic("model: reference-conflict skip without an existing transaction")

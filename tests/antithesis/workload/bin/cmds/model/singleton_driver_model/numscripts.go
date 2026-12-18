@@ -91,14 +91,15 @@ func rollNumscriptBulk(src *generation.Source) bool {
 func generateNumscriptBulk(src *generation.Source, g oracle.GlobalState, ledger string) []*servicepb.Request {
 	ls := g.Ledger(ledger)
 
-	switch generation.Choice(src, indexPool(10)) {
+	switch generation.Choice(src, indexPool(11)) {
 	case 0, 1, 2, 3:
 		gen, accounts := generateScript(src)
+		create := maybeExecute(src, scriptedCreate(src, ledger, inlineScript(src, gen), accounts))
 
-		return append(seedScriptInputs(src, ledger, ls, gen), maybeAddSkippableReason(src, ls, scriptedCreate(src, ledger, inlineScript(src, gen), accounts)))
+		return append(seedScriptInputs(src, ledger, ls, gen), maybeAddSkippableReason(src, ls, create))
 	case 4, 5:
 		if req := referenceCreate(src, ledger, ls); req != nil {
-			return []*servicepb.Request{maybeAddSkippableReason(src, ls, req)}
+			return []*servicepb.Request{maybeAddSkippableReason(src, ls, maybeExecute(src, req))}
 		}
 
 		return nil
@@ -116,7 +117,9 @@ func generateNumscriptBulk(src *generation.Source, g oracle.GlobalState, ledger 
 			ref.Vars = e.vars
 		}
 
-		return []*servicepb.Request{save, scriptedCreate(src, ledger, ref, nil)}
+		return []*servicepb.Request{save, maybeExecute(src, scriptedCreate(src, ledger, ref, nil))}
+	case 8:
+		return []*servicepb.Request{maybeAddSkippableReason(src, ls, metadataOnlyExecute(src, ledger))}
 	default:
 		return []*servicepb.Request{malformedScriptCreate(src, ledger)}
 	}
@@ -270,6 +273,74 @@ func scriptedCreate(src *generation.Source, ledger string, script any, accounts 
 	}
 
 	return applyCreate(ledger, payload)
+}
+
+// maybeExecute sends a quarter of scripted creates as ExecuteNumscript, which
+// runs the same script with no postings and no force.
+func maybeExecute(src *generation.Source, req *servicepb.Request) *servicepb.Request {
+	ct := req.GetApply().GetAction().GetCreateTransaction()
+	if ct == nil || len(ct.GetPostings()) > 0 || !oneIn(src, 4) {
+		return req
+	}
+
+	return applyExecute(req.GetApply().GetLedger(), &servicepb.ExecuteNumscriptPayload{
+		Script:          ct.GetScript(),
+		ScriptReference: ct.GetScriptReference(),
+		Timestamp:       ct.GetTimestamp(),
+		Metadata:        ct.GetMetadata(),
+		AccountMetadata: ct.GetAccountMetadata(),
+		Reference:       ct.GetReference(),
+	})
+}
+
+// metadataOnlyExecute runs a script that writes account metadata and moves no
+// money. Sometimes it also sets transaction metadata or carries a reference,
+// both refused on that path, names no script, or names a script and a
+// reference at once.
+func metadataOnlyExecute(src *generation.Source, ledger string) *servicepb.Request {
+	accounts := scriptAccounts(src)[:1+src.Intn(3)]
+
+	var body strings.Builder
+	body.WriteString("vars {\n")
+	vars := map[string]string{}
+	for i, account := range accounts {
+		fmt.Fprintf(&body, "\taccount $a%d\n", i)
+		vars[fmt.Sprintf("a%d", i)] = account
+	}
+	body.WriteString("}\n")
+	for i := range accounts {
+		fmt.Fprintf(&body, "set_account_meta($a%d, \"k%d\", \"script\")\n", i, src.Intn(5))
+	}
+	if oneIn(src, 8) {
+		body.WriteString("set_tx_meta(\"t\", \"script\")\n")
+	}
+
+	ex := &servicepb.ExecuteNumscriptPayload{Script: &commonpb.Script{Plain: body.String(), Vars: vars}}
+	if oneIn(src, 4) {
+		ex.AccountMetadata = map[string]*commonpb.MetadataMap{generation.Choice(src, accounts): {Values: scriptMetaMap(src)}}
+	}
+	if oneIn(src, 8) {
+		ex.Metadata = scriptMetaMap(src)
+	}
+	if oneIn(src, 8) {
+		ex.Reference = txRef()
+	}
+
+	switch {
+	case oneIn(src, 16):
+		ex.Script = &commonpb.Script{}
+	case oneIn(src, 16):
+		ex.ScriptReference = &servicepb.ScriptReference{Name: generation.Choice(src, numscriptNames), Version: "latest"}
+	}
+
+	return applyExecute(ledger, ex)
+}
+
+func applyExecute(ledger string, payload *servicepb.ExecuteNumscriptPayload) *servicepb.Request {
+	return &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: ledger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{ExecuteNumscript: payload}},
+	}}}
 }
 
 func scriptMetaMap(src *generation.Source) map[string]*commonpb.MetadataValue {
@@ -461,7 +532,7 @@ func validateSavedNumscriptLog(expected *commonpb.NumscriptInfo, payload *common
 
 // scriptText is the script a create runs in g, for diagnostics.
 func scriptText(g oracle.GlobalState, req *servicepb.Request) string {
-	ct := req.GetApply().GetAction().GetCreateTransaction()
+	ct := oracle.CreateOf(req)
 	if ref := ct.GetScriptReference(); ref != nil {
 		ls := g.Ledger(req.GetApply().GetLedger())
 		version := ref.GetVersion()
