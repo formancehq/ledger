@@ -62,9 +62,9 @@ func TestOrderLifecycleCostDoesNotGrowWithRetainedCells(t *testing.T) {
 			log.GetPayload().GetApply().LedgerName = key.LedgerName
 			log.Sequence = 2
 			require.NoError(t, completeRawOrder(ws, scope, log))
-			require.Len(t, ws.closedAccounts, 1)
-			require.Len(t, ws.ephemeral.accounts[key.AccountKey].volumes, 1)
-			require.Len(t, ws.ephemeral.purged, 1)
+			require.Len(t, ws.accounts.closedAccounts, 1)
+			require.Len(t, ws.accounts.ephemeral.accounts[key.AccountKey].volumes, 1)
+			require.Len(t, ws.accounts.ephemeral.purged, 1)
 		})
 	}
 }
@@ -83,12 +83,12 @@ func TestOrderLifecycleRetainsPersistedJournalOnlyForSentinels(t *testing.T) {
 			log.GetPayload().GetApply().LedgerName = key.LedgerName
 			log.Sequence = 2
 			require.NoError(t, completeRawOrder(ws, scope, log))
-			require.Len(t, ws.closedAccounts, 1)
-			require.Len(t, ws.ephemeral.logical, 1, "posting conservation always retains the closed lifetime")
+			require.Len(t, ws.accounts.closedAccounts, 1)
+			require.Len(t, ws.accounts.ephemeral.logical, 1, "posting conservation always retains the closed lifetime")
 			if enabled {
-				require.Len(t, ws.ephemeral.persisted, 1)
+				require.Len(t, ws.accounts.ephemeral.persisted, 1)
 			} else {
-				require.Nil(t, ws.ephemeral.persisted)
+				require.Nil(t, ws.accounts.ephemeral.persisted)
 			}
 		})
 	}
@@ -168,7 +168,7 @@ func TestRepeatedOrderAccountingRetainsDistinctKeys(t *testing.T) {
 		logs = append(logs, log)
 	}
 	require.NoError(t, ws.ValidateTransientVolumes(scope))
-	require.Nil(t, ws.ephemeral)
+	require.Nil(t, ws.accounts.ephemeral)
 	updates, _, err := ws.Derived.Volumes.Merge()
 	require.NoError(t, err)
 	ws.allVolumeUpdates = updates
@@ -191,7 +191,7 @@ func TestEphemeralAccountingRetainsIntermediateDecrease(t *testing.T) {
 		log.Sequence = uint64(i) + 2
 		require.NoError(t, completeRawOrder(ws, scope, log))
 	}
-	require.ErrorContains(t, verifyVolumeUpdateMonotonicity(ws.ephemeral.logical), "volume input decreased")
+	require.ErrorContains(t, verifyVolumeUpdateMonotonicity(ws.accounts.ephemeral.logical), "volume input decreased")
 }
 
 func TestMixedBatchKeepsNormalVolumesOutOfOrderLifecycle(t *testing.T) {
@@ -217,15 +217,15 @@ func TestMixedBatchKeepsNormalVolumesOutOfOrderLifecycle(t *testing.T) {
 		log.GetPayload().GetApply().LedgerName = ephemeral.LedgerName
 		log.Sequence = uint64(i) + 2
 		require.NoError(t, completeRawOrder(ws, scope, log))
-		require.False(t, ws.tracksEphemeral(normal.AccountKey))
-		require.True(t, ws.tracksEphemeral(ephemeral.AccountKey))
+		require.False(t, ws.accounts.tracksEphemeral(normal.AccountKey))
+		require.True(t, ws.accounts.tracksEphemeral(ephemeral.AccountKey))
 		_, err := ws.Derived.AccountIncarnations.Get(normal.AccountKey)
 		require.ErrorIs(t, err, domain.ErrNotFound)
-		require.Len(t, ws.ephemeral.logical, i+1)
+		require.Len(t, ws.accounts.ephemeral.logical, i+1)
 	}
 	// The ordinary owner is created only on the existing batch path.
 	require.NoError(t, ws.ValidateTransientVolumes(scope))
-	require.NoError(t, ws.ensureAccountIncarnations(scope, 2))
+	require.NoError(t, ws.accounts.ensureAccountIncarnations(scope, 2))
 	owner, err := ws.Derived.AccountIncarnations.Get(normal.AccountKey)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), owner.GetBirthSequence())

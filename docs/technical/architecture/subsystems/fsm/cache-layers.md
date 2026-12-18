@@ -36,6 +36,24 @@ The parent `WriteSet` supplies the raw accessors. See
 [`accessor.go`](../../../../../internal/infra/state/accessor.go) and
 [`scope.go`](../../../../../internal/infra/state/scope.go).
 
+## Account lifecycle ownership
+
+`accountLifecycle` composes with `WriteSet` over the same proposal-local
+`DerivedRegistry`. It owns account persistence classification, incarnation
+creation and closure, first usage, transient validation, and lifecycle log
+annotations. Successful order completion passes explicit `AccountEffects` to
+this component through the original covered scope; skipped orders contribute
+no effects. Live apply and audit replay use the same component.
+
+At merge, the component resolves logical accounting transitions separately
+from final stored rows and supplies account range deletions and cache updates.
+This preserves accounting evidence from closed lifetimes even when only a later
+incarnation survives. `WriteSet` consumes these resolved effects without
+branching on account persistence modes. It alone publishes shared-cache changes
+and stages Pebble writes, with account range deletions before surviving rows.
+The component has no `Machine` or storage handle; proposal rejection and fatal
+merge/commit failure behavior remain as described below.
+
 ## WriteSet merge phases
 
 `WriteSet.Merge` coordinates one proposal through ordered, private phases. `drainDerived` first merges the derived stores into a local `mergeDrained` snapshot and partitions volumes using the ledger types resolved by the gated validation pass. The overlay merge may already mutate the in-memory cache; a later validation failure is fatal to the applier, which discards the uncommitted Pebble batch rather than retrying with that cache.

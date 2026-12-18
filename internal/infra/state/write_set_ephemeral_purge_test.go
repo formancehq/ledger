@@ -133,9 +133,9 @@ func TestPartitionEphemeralVolumes(t *testing.T) {
 	derived.Ledgers.Put(domain.LedgerKey{Name: "test"}, ledgerInfo)
 
 	buf := &WriteSet{
-		fsm:              machine,
-		Derived:          derived,
-		gatedLedgerTypes: gatedTypesFor(ledgerInfo),
+		fsm:      machine,
+		Derived:  derived,
+		accounts: accountLifecycle{derived: derived, gatedLedgerTypes: gatedTypesFor(ledgerInfo)},
 	}
 
 	updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{
@@ -182,7 +182,7 @@ func TestPartitionEphemeralVolumes(t *testing.T) {
 		},
 	}
 
-	result, err := buf.partitionVolumes(updates)
+	result, err := buf.accounts.partitionVolumes(updates)
 	require.NoError(t, err)
 
 	require.Len(t, result.purged, 1)
@@ -230,9 +230,9 @@ func TestPartitionVolumesTransient(t *testing.T) {
 	derived.Ledgers.Put(domain.LedgerKey{Name: "test"}, ledgerInfo)
 
 	buf := &WriteSet{
-		fsm:              machine,
-		Derived:          derived,
-		gatedLedgerTypes: gatedTypesFor(ledgerInfo),
+		fsm:      machine,
+		Derived:  derived,
+		accounts: accountLifecycle{derived: derived, gatedLedgerTypes: gatedTypesFor(ledgerInfo)},
 	}
 
 	updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{
@@ -265,7 +265,7 @@ func TestPartitionVolumesTransient(t *testing.T) {
 		},
 	}
 
-	result, err := buf.partitionVolumes(updates)
+	result, err := buf.accounts.partitionVolumes(updates)
 	require.NoError(t, err)
 
 	require.Len(t, result.transient, 2)
@@ -308,9 +308,9 @@ func TestPartitionVolumesTransient_PreExistingBalance(t *testing.T) {
 	derived.Ledgers.Put(domain.LedgerKey{Name: "test"}, ledgerInfo)
 
 	buf := &WriteSet{
-		fsm:              machine,
-		Derived:          derived,
-		gatedLedgerTypes: gatedTypesFor(ledgerInfo),
+		fsm:      machine,
+		Derived:  derived,
+		accounts: accountLifecycle{derived: derived, gatedLedgerTypes: gatedTypesFor(ledgerInfo)},
 	}
 
 	preExistingUnbalanced := &raftcmdpb.VolumePair{
@@ -382,7 +382,7 @@ func TestPartitionVolumesTransient_PreExistingBalance(t *testing.T) {
 		},
 	}
 
-	result, err := buf.partitionVolumes(updates)
+	result, err := buf.accounts.partitionVolumes(updates)
 	require.NoError(t, err)
 
 	require.Len(t, result.kept, 1)

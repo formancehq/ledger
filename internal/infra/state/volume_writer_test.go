@@ -20,7 +20,7 @@ func TestCoveredVolumeWriterDefersClosureUntilOrderSuccess(t *testing.T) {
 	effects := &processing.AccountEffects{}
 	drained := &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(5), Output: commonpb.NewUint256FromUint64(5)}
 	require.NoError(t, effects.PutVolume(scope, key, drained))
-	require.Empty(t, ws.closedAccounts)
+	require.Empty(t, ws.accounts.closedAccounts)
 	// The same successful order replenishes the cell after its temporary zero.
 	funded := &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(10), Output: commonpb.NewUint256FromUint64(5)}
 	require.NoError(t, effects.PutVolume(scope, key, funded))
@@ -31,7 +31,7 @@ func TestCoveredVolumeWriterDefersClosureUntilOrderSuccess(t *testing.T) {
 	log.GetPayload().GetApply().LedgerName = key.LedgerName
 	log.Sequence = 2
 	require.NoError(t, ws.CompleteOrder(scope, nil, log, effects))
-	require.Empty(t, ws.closedAccounts)
+	require.Empty(t, ws.accounts.closedAccounts)
 	owner, err := ws.Derived.AccountIncarnations.Get(key.AccountKey)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), owner.GetLiveVolumeCount())
@@ -42,12 +42,12 @@ func TestCoveredVolumeWriterDefersClosureUntilOrderSuccess(t *testing.T) {
 	effects = &processing.AccountEffects{}
 	drained = &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(10), Output: commonpb.NewUint256FromUint64(10)}
 	require.NoError(t, effects.PutVolume(scope, key, drained))
-	require.Empty(t, ws.closedAccounts)
+	require.Empty(t, ws.accounts.closedAccounts)
 	log = sentinelLog(false)
 	log.GetPayload().GetApply().LedgerName = key.LedgerName
 	log.Sequence = 3
 	require.NoError(t, ws.CompleteOrder(scope, nil, log, effects))
-	require.Len(t, ws.closedAccounts, 1)
+	require.Len(t, ws.accounts.closedAccounts, 1)
 	require.Equal(t, []string{key.Account}, log.GetPayload().GetApply().GetLog().GetPurgedAccounts())
 
 	// Re-funding starts with a fresh cell and a new order birth.
@@ -94,8 +94,8 @@ func TestCoveredVolumeWriterReadsPriorStateOncePerCell(t *testing.T) {
 			}
 			require.Equal(t, 1, counted.reads)
 			require.Len(t, effects.Volumes, 1)
-			require.Nil(t, ws.ephemeral)
-			require.Empty(t, ws.closedAccounts)
+			require.Nil(t, ws.accounts.ephemeral)
+			require.Empty(t, ws.accounts.closedAccounts)
 			require.Equal(t, commonpb.NewUint256FromUint64(1004), effects.Volumes[key].After.GetInput())
 		})
 	}
@@ -146,5 +146,29 @@ func TestExplicitAccountEffectsRejectMissingFinalValue(t *testing.T) {
 	var failure *domain.ErrStorageOperation
 	require.ErrorAs(t, err, &failure)
 	require.ErrorContains(t, failure.Cause, "successful volume effect has no final value")
-	require.Empty(t, ws.closedAccounts)
+	require.Empty(t, ws.accounts.closedAccounts)
+}
+
+// Apply advances the proposal date after technical updates. Account lifecycle
+// completion must use that effective date while retaining the business date as
+// first usage, even though its overlay was initialized before the advance.
+func TestAccountLifecycleUsesEffectiveProposalDate(t *testing.T) {
+	t.Parallel()
+	ws, scope, key := orderLifecycleCostFixture(t, 0)
+	ws.Reset(&commonpb.Timestamp{Data: 1})
+	ws.SetDate(&commonpb.Timestamp{Data: 20})
+	ws.BeginOrder(0)
+	effects := &processing.AccountEffects{}
+	require.NoError(t, effects.PutVolume(scope, key, &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(6)}))
+	log := sentinelLog(false, sentinelPosting("world", key.Account, key.Asset, "", 1))
+	log.GetPayload().GetApply().LedgerName = key.LedgerName
+	log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().Timestamp = &commonpb.Timestamp{Data: 7}
+	log.Sequence = 2
+	require.NoError(t, ws.CompleteOrder(scope, nil, log, effects))
+
+	owner, err := ws.Derived.AccountIncarnations.Get(key.AccountKey)
+	require.NoError(t, err)
+	require.Equal(t, uint64(20), owner.GetInsertedAt().GetData())
+	require.Equal(t, uint64(20), owner.GetUpdatedAt().GetData())
+	require.Equal(t, uint64(7), owner.GetFirstUsage().GetData())
 }

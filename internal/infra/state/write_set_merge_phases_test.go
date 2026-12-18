@@ -25,14 +25,14 @@ func TestAnnotateLogsKeepsOrderSlotsAcrossReplay(t *testing.T) {
 	buf.Volumes().Put(created, &raftcmdpb.VolumePair{})
 
 	fresh := sentinelLog(false)
-	logs, err := buf.annotateLogs(volumePartitionResult{
+	logs, err := buf.accounts.annotateLogs(volumePartitionResult{
 		kept: []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{
 			{Key: replayed}, {Key: created},
 		},
 	}, []*raftcmdpb.CreatedLogOrReference{
 		{Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{ReferenceSequence: 7}},
 		{Type: &raftcmdpb.CreatedLogOrReference_CreatedLog{CreatedLog: fresh}},
-	})
+	}, buf.volumes.Slots())
 	require.NoError(t, err)
 	require.Equal(t, []*commonpb.Log{fresh}, logs)
 	require.Equal(t, []*commonpb.TouchedVolume{{Account: "created", Asset: "USD"}}, fresh.GetPayload().GetApply().GetLog().GetNewKeptVolumes())

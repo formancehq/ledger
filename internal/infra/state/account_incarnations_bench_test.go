@@ -27,7 +27,7 @@ func BenchmarkEnsureAccountIncarnationsHot(b *testing.B) {
 			registry := NewStateRegistry(c, attributes.New())
 			ws := NewWriteSet(&Machine{Registry: registry, State: &FSMState{}})
 			ws.Reset(&commonpb.Timestamp{Data: 1})
-			ws.gatedLedgerTypes = map[string]gatedLedgerType{"ledger": {found: true}}
+			ws.accounts.gatedLedgerTypes = map[string]gatedLedgerType{"ledger": {found: true}}
 			plan := &raftcmdpb.ExecutionPlan{}
 			keys := make([]domain.VolumeKey, accounts)
 			for i := range keys {
@@ -49,7 +49,7 @@ func BenchmarkEnsureAccountIncarnationsHot(b *testing.B) {
 				for _, key := range keys {
 					ws.Derived.Volumes.Put(key, &raftcmdpb.VolumePair{})
 				}
-				if err := ws.ensureAccountIncarnations(scope, 1); err != nil {
+				if err := ws.accounts.ensureAccountIncarnations(scope, 1); err != nil {
 					b.Fatal(err)
 				}
 			}

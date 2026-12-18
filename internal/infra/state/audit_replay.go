@@ -174,7 +174,7 @@ func (r *AuditReplayer) LedgerBoundaries() (map[string]*raftcmdpb.LedgerBoundari
 func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order) ([]*commonpb.Log, error) {
 	buffer := r.machine.writeSet
 	buffer.Reset(at)
-	buffer.prepareAccountTypes(orders)
+	buffer.accounts.prepareAccountTypes(orders)
 
 	scope := &auditReplayScope{WriteSet: buffer}
 	var result *processing.OrdersResult
@@ -186,7 +186,7 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	if validateErr := buffer.ValidateTransientVolumes(scope); validateErr != nil {
 		return nil, fmt.Errorf("validating audited transient volumes: %w", validateErr)
 	}
-	if err := buffer.ensureAccountIncarnations(scope, result.MinLogSequence); err != nil {
+	if err := buffer.accounts.ensureAccountIncarnations(scope, result.MinLogSequence); err != nil {
 		return nil, fmt.Errorf("opening audited account incarnations: %w", err)
 	}
 
