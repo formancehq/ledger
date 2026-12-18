@@ -8,6 +8,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 )
@@ -57,7 +58,6 @@ func TestBatchBalanceReadsAreCachedWithoutAliasing(t *testing.T) {
 	writeVolume(t, h.admission, ledger, account, "USD", 10, 5)
 	newSource := func() admissionValueSource {
 		effects := newBatchEffects()
-		effects.trackAccountLifecycles = true
 
 		return admissionValueSource{admission: h.admission, ledgerName: ledger, effects: effects}
 	}
@@ -103,9 +103,11 @@ func TestBatchLifecycleSkipsStableNonEphemeralChart(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
 	effects := newBatchEffects()
-	effects.trackAccountLifecycles = true
+	effects.ephemeral = newEphemeralMetadata(nil)
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "metadata-replay"}}}
+	require.NoError(t, effects.ephemeral.observeAccountTypes(h.admission, order))
 	effects.addBalanceDelta(domain.NewVolumeKey("metadata-replay", "normal", "USD", ""), big.NewInt(1))
-	require.NoError(t, effects.finalizeAccountLifecycles(h.admission))
-	require.Empty(t, effects.lifecycle.live, "non-ephemeral charts need no incarnation reads")
-	require.Empty(t, effects.lifecycle.baseBalances, "non-ephemeral charts need no lifecycle balance reads")
+	require.NoError(t, effects.ephemeral.invalidateMetadata(h.admission, effects))
+	require.Empty(t, effects.ephemeral.accounts, "non-ephemeral charts need no incarnation reads")
+	require.Empty(t, effects.baseBalances, "non-ephemeral charts need no lifecycle balance reads")
 }
