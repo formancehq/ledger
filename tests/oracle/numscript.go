@@ -850,16 +850,13 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 			deltas[name] = admissionDeltas{}
 		}
 
-		beforeDeltas := map[VolumeKey]*big.Int{}
-		for key, value := range deltas[name] {
-			beforeDeltas[key] = new(big.Int).Set(value)
-		}
 		beforeMetadata := ls.metadata
 		skippable := func(reason string) bool {
 			return slices.Contains(apply.GetSkippableReasons(), domain.ReasonCode(reason))
 		}
 
 		var scriptMetadata map[string]struct{}
+		var postingTouches []*commonpb.Posting
 		switch a := apply.GetAction().GetData().(type) {
 		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
 			ct := CreateOf(req)
@@ -916,7 +913,8 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 					continue
 				}
 
-				deltas[name].fold(ct.GetPostings())
+				postingTouches = ct.GetPostings()
+				deltas[name].fold(postingTouches)
 			}
 
 			for account, mm := range ct.GetAccountMetadata() {
@@ -946,6 +944,7 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 				reversed[j] = &commonpb.Posting{Source: p.GetDestination(), Destination: p.GetSource(), Amount: p.GetAmount(), Asset: p.GetAsset(), Color: p.GetColor()}
 			}
 
+			postingTouches = reversed
 			deltas[name].fold(reversed)
 
 			marked := *orig
@@ -983,10 +982,9 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 		if target := apply.GetAction().GetDeleteMetadata().GetTarget().GetAccount(); target != nil {
 			accounts[target.GetAddr()] = struct{}{}
 		}
-		for key, value := range deltas[name] {
-			if before := beforeDeltas[key]; before == nil || before.Cmp(value) != 0 {
-				accounts[key.Address] = struct{}{}
-			}
+		for _, posting := range postingTouches {
+			accounts[posting.GetSource()] = struct{}{}
+			accounts[posting.GetDestination()] = struct{}{}
 		}
 		for key, value := range ls.metadata.All() {
 			before, _ := beforeMetadata.Get(key)
@@ -1074,6 +1072,10 @@ func (s *LedgerState) foldScriptEffects(ct *servicepb.CreateTransactionPayload, 
 	}
 
 	touched := map[string]struct{}{}
+	for _, posting := range product.postings {
+		touched[posting.GetSource()] = struct{}{}
+		touched[posting.GetDestination()] = struct{}{}
+	}
 	deltas.fold(product.postings)
 	for account, values := range product.accountMeta {
 		if len(values) > 0 {

@@ -48,8 +48,8 @@ type Context struct {
 	metadataBudget *commandMetadataBudget
 
 	// Per-order — set by the dispatcher before calling the handler.
-	Scope       Scope
-	preparation orderPreparation
+	Scope          Scope
+	preparation    orderPreparation
 	AccountEffects AccountEffects
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before

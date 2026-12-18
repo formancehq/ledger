@@ -199,7 +199,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			ledgerName:  ledger,
 			assetCache:  ctx.AssetCache,
 			preparation: ctx.preparation,
-			effects: &ctx.AccountEffects,
+			effects:     &ctx.AccountEffects,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {
