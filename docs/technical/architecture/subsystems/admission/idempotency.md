@@ -281,13 +281,15 @@ mismatch or a newly successful preparation requires another admission.
 
 ### Failures reached through a state read
 
-When a keyed script can reach a failure only after reading a balance or
-metadata value, admission must preserve an outcome the FSM retained when that
-value led elsewhere. A different value may have caused the batch to reach Raft
-and freeze the outcome of an earlier order. A deterministic failure reached
-through a read is forwarded with a `REPLAN` journal. The FSM first looks up the
-key. If the key is fresh, it checks the order's prologue and re-plans against
-the journaled reads. See [the keyed batch example](admission-terminal-verdicts.md#deterministic-failure-behind-a-state-read-does-not-qualify-forwarded-2508).
+After a completed balance or metadata read, a VM business failure produces an
+`EXECUTION_READY` order with the observed coverage. The FSM first looks up the
+idempotency key and runs the order's prologue. A fresh request executes using
+current covered values. For example, a completed lookup that finds an absent
+`meta()` value can succeed on the same attempt if the value is present at apply
+and the resulting accesses are covered. A definitive refusal is audited and
+retained under the key. A deferred planning failure, such as a compile error
+in a keyed library reference, instead uses strict `REPLAN` verification.
+
 
 ## TTL and Eviction
 

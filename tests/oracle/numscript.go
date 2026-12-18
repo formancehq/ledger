@@ -466,20 +466,23 @@ type scriptProduct struct {
 // the scope, sign and width checks and the overflow-checked volume update, then
 // the script's metadata validation.
 func (s *LedgerState) produceScript(ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool) (scriptProduct, map[VolumeKey]VolumePair, string) {
-	return s.produceScriptWith(ct, nil, nil, touched)
+	return s.produceScriptWith(ct, nil, nil, touched, nil)
 }
 
 // produceScriptWith is produceScript resolving a reference through ov too. With
 // deltas set it is admission's run: balances read through the batch's exact
 // effects and the FSM's volume guards do not apply, since admission folds a
 // script's postings whether or not the FSM would accept them.
-func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas, touched map[VolumeKey]bool) (scriptProduct, map[VolumeKey]VolumePair, string) {
+func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas, touched map[VolumeKey]bool, inspect func(*scriptStore)) (scriptProduct, map[VolumeKey]VolumePair, string) {
 	text, vars, _, reason, _ := s.scriptOf(ct, ov)
 	if reason != "" {
 		return scriptProduct{}, nil, reason
 	}
 
 	store := &scriptStore{s: s, deltas: deltas, force: ct.GetForce()}
+	if inspect != nil {
+		inspect(store)
+	}
 
 	result, runErr := parseScript(text).result.Run(context.Background(), vars, store)
 	if runErr != nil {
@@ -719,7 +722,7 @@ func (a Admission) Key() string {
 
 // Admit runs the admission pass on g.
 func (g GlobalState) Admit(bulk Bulk) Admission {
-	return g.admitScripts(bulk)
+	return g.admitScripts(bulk, nil)
 }
 
 func staticScriptFailure(bulk Bulk) string {
@@ -756,7 +759,7 @@ func staticScriptFailure(bulk Bulk) string {
 	return ""
 }
 
-func (g GlobalState) admitScripts(bulk Bulk) (admission Admission) {
+func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admission Admission) {
 	if !slices.ContainsFunc(bulk.Requests, func(req *servicepb.Request) bool {
 		return req.GetSaveNumscript() != nil || IsScripted(req.GetApply().GetAction().GetCreateTransaction())
 	}) {
@@ -847,7 +850,7 @@ func (g GlobalState) admitScripts(bulk Bulk) (admission Admission) {
 					continue
 				}
 
-				if !ls.foldScriptEffects(ct, overlays[name], deltas[name]) {
+				if !ls.foldScriptEffects(ct, overlays[name], deltas[name], inspect) {
 					continue
 				}
 			} else {
@@ -918,8 +921,8 @@ func (g GlobalState) admitScripts(bulk Bulk) (admission Admission) {
 // foldScriptEffects folds what a script's admission-time run produces: its
 // postings into deltas and the account metadata it sets into s. A run that
 // fails folds nothing.
-func (s *LedgerState) foldScriptEffects(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas) bool {
-	product, _, reason := s.produceScriptWith(ct, ov, deltas, map[VolumeKey]bool{})
+func (s *LedgerState) foldScriptEffects(ct *servicepb.CreateTransactionPayload, ov *saveOverlay, deltas admissionDeltas, inspect func(*scriptStore)) bool {
+	product, _, reason := s.produceScriptWith(ct, ov, deltas, map[VolumeKey]bool{}, inspect)
 	if reason != "" {
 		return false
 	}

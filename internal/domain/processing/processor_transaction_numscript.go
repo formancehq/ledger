@@ -315,11 +315,8 @@ type scopeValueSource struct {
 }
 
 func (s *scopeValueSource) Balance(account, asset, color string) (*big.Int, error) {
-	// #1560 (EN-1406) resolves dependencies through the upstream
-	// ResolveDependencies API, which threads color: a colored balance read
-	// resolves its own segregated (account, asset, color) bucket through the
-	// coverage-gated Scope (scope-qualified reads are still rejected earlier via
-	// domain.ErrScopedBalanceUnsupported).
+	// Color selects the volume bucket. The VM adapter rejects scopes
+	// before this lookup.
 	volumeKey := domain.NewVolumeKey(s.ledgerName, account, asset, color)
 
 	vol, err := readVolumeOrZero(s.store, volumeKey)

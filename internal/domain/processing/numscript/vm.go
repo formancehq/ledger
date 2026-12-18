@@ -94,11 +94,9 @@ func safeExecVM(vm *numscriptlib.Vm, vars *numscriptlib.Vars, store *VMStore) (r
 	return result, convertVMError(execErr)
 }
 
-// NewVMStore adapts a ValueSource to the numscript VM's Store interface, the
-// per-key counterpart of the resolver-facing Store built by NewStore: same
-// ValueSource, same force semantics (unlimited balances, real metadata), same
-// scope rejection — a scope view of (account, asset) would collapse onto the
-// single volume (EN-1406 P1-2), and account metadata has no scope dimension.
+// NewVMStore adapts a ValueSource to the Numscript VM's store. Force mode
+// supplies unlimited balances and reads stored metadata normally. Both
+// balances and account metadata use Ledger keys without a scope dimension.
 func NewVMStore(source ValueSource, force bool) *VMStore {
 	return &VMStore{source: source, force: force}
 }

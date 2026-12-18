@@ -29,6 +29,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 )
@@ -449,8 +450,20 @@ func TestBackup_NumscriptPreparationReadFailureDoesNotFreezeKey(t *testing.T) {
 	request := actions.WithIdempotencyKey("metadata-read-gap", actions.CreateScriptTransactionAction(
 		numscriptRestoreLedger, `vars { account $dest = meta(@cfg, "dest") }
 send [USD/2 1] (source = @world destination = $dest)`, nil, nil))
+	readAuditSequence := func() uint64 {
+		t.Helper()
+		handle, err := srcStore.NewDirectReadHandle()
+		require.NoError(t, err)
+		defer func() { require.NoError(t, handle.Close()) }()
+		sequence, err := query.ReadLastAuditSequence(handle)
+		require.NoError(t, err)
+
+		return sequence
+	}
+	beforeGap := readAuditSequence()
 	_, err = src.admission.Admit(ctx, request)
 	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
+	require.Equal(t, beforeGap, readAuditSequence())
 	writeMetadataBytes(original)
 
 	require.NoError(t, srcStore.Flush())

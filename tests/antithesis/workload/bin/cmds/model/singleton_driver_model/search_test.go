@@ -9,6 +9,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 	"github.com/formancehq/ledger/v3/tests/oracle/oracletest"
 )
@@ -208,4 +209,35 @@ send [USD 1] (
 
 	c.validateFailure(1, failed, reasonErr(t, codes.FailedPrecondition, domain.ErrReasonLedgerDeleted))
 	require.Contains(t, c.rejections, rejectedBulk{ledgers: "L", orders: 1, reason: domain.ErrReasonLedgerDeleted})
+}
+
+func TestValidateFailure_UsesEarlierLatestSelectorVerdict(t *testing.T) {
+	t.Parallel()
+
+	const first = "send [USD 1] (source = @world destination = @first)"
+	const second = "send [USD 1] (source = @world destination = @second)"
+	c := NewChecker([]string{"L"}, nil)
+	saved := c.modelState.Apply(bulkOf(actions.SaveNumscriptWithVersionAction("L", "pay", first, "1.0.0")))
+	require.True(t, saved.OK, saved.Reason)
+	c.modelState = saved.State
+	c.inflight[1] = bulkOf(actions.SaveNumscriptWithVersionAction("L", "pay", second, "2.0.0"))
+
+	request := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: "L",
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{
+			CreateTransaction: &servicepb.CreateTransactionPayload{
+				ScriptReference: &servicepb.ScriptReference{Name: "pay", Version: "latest"},
+			},
+		}},
+	}}}
+	bulk := bulkOf(request)
+	newer := c.modelState.Apply(c.inflight[1])
+	require.True(t, newer.OK, newer.Reason)
+	require.True(t, c.modelState.Apply(bulk).OK)
+	require.True(t, newer.State.Apply(bulk).OK)
+	stale := domain.ErrStaleInputsResolution.Reason()
+	require.Equal(t, stale, newer.State.ApplyAdmitted(bulk, c.modelState.Admit(bulk)).Reason)
+
+	c.validateFailure(1, bulk, reasonErr(t, codes.Unavailable, stale))
+	require.Contains(t, c.rejections, rejectedBulk{ledgers: "L", orders: 1, reason: stale})
 }

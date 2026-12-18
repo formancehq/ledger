@@ -136,3 +136,13 @@
 - Repeated postings to the same accounts use the same coverage keys. The
   preparation journal counts reads and no longer adds two entries per
   posting.
+
+
+### Execution plan limits
+
+- Apply can return `EXECUTION_PLAN_TOO_LARGE` for repeated reads even when
+  distinct attribute coverage fits, or when the serialized Raft proposal
+  exceeds the byte limit. The response may include a `unit` for its
+  `size` and `limit` values. A fresh refusal leaves the idempotency key
+  free. A retained outcome takes precedence. See
+  [preparation limits](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).

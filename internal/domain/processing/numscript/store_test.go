@@ -20,7 +20,7 @@ import (
 func TestStore_ServesColoredBalanceQuery(t *testing.T) {
 	t.Parallel()
 
-	store := NewStore(newFakeSource().withColoredBalance("acc", "COIN", "RED", 100).build(t), false)
+	store := newResolverStore(newFakeSource().withColoredBalance("acc", "COIN", "RED", 100).build(t), false)
 
 	balances, err := store.GetBalances(context.Background(), numscriptlib.BalanceQuery{
 		{Account: "acc", Asset: "COIN", Color: "RED"},
@@ -37,7 +37,7 @@ func TestStore_ServesColoredBalanceQuery(t *testing.T) {
 func TestStore_RejectsScopedBalanceQuery(t *testing.T) {
 	t.Parallel()
 
-	store := NewStore(newFakeSource().withBalance("acc", "COIN", 100).build(t), false)
+	store := newResolverStore(newFakeSource().withBalance("acc", "COIN", 100).build(t), false)
 
 	_, err := store.GetBalances(context.Background(), numscriptlib.BalanceQuery{
 		{Account: "acc", Asset: "COIN", Scope: "reserve"},
@@ -50,7 +50,7 @@ func TestStore_RejectsScopedBalanceQuery(t *testing.T) {
 func TestStore_ServesColoredBalanceInForceMode(t *testing.T) {
 	t.Parallel()
 
-	store := NewStore(newFakeSource().build(t), true)
+	store := newResolverStore(newFakeSource().build(t), true)
 
 	balances, err := store.GetBalances(context.Background(), numscriptlib.BalanceQuery{
 		{Account: "acc", Asset: "COIN", Color: "RED"},
@@ -67,7 +67,7 @@ func TestStore_ServesColoredBalanceInForceMode(t *testing.T) {
 func TestStore_RejectsScopedMetadataQuery(t *testing.T) {
 	t.Parallel()
 
-	store := NewStore(newFakeSource().withMetadata("acc", "k", "v").build(t), false)
+	store := newResolverStore(newFakeSource().withMetadata("acc", "k", "v").build(t), false)
 
 	_, err := store.GetAccountsMetadata(context.Background(), numscriptlib.MetadataQuery{
 		{Account: "acc", Scope: "s", Keys: []string{"k"}},
@@ -80,7 +80,7 @@ func TestStore_RejectsScopedMetadataQuery(t *testing.T) {
 func TestStore_AllowsUncoloredQueries(t *testing.T) {
 	t.Parallel()
 
-	store := NewStore(newFakeSource().withBalance("acc", "COIN", 100).withMetadata("acc", "k", "v").build(t), false)
+	store := newResolverStore(newFakeSource().withBalance("acc", "COIN", 100).withMetadata("acc", "k", "v").build(t), false)
 
 	balances, err := store.GetBalances(context.Background(), numscriptlib.BalanceQuery{
 		{Account: "acc", Asset: "COIN"},
@@ -112,8 +112,8 @@ func TestPreparationReads_BindsMetadataRecordBoundaries(t *testing.T) {
 	t.Parallel()
 	a := &domain.PreparationReadJournal{}
 	b := &domain.PreparationReadJournal{}
-	first := NewStore(WithPreparationReads(newFakeSource().withMetadata("acct", "k1", "v\nacct:k2=w").build(t), "ledger", a), false)
-	second := NewStore(WithPreparationReads(newFakeSource().withMetadata("acct", "k1", "v").withMetadata("acct", "k2", "w").build(t), "ledger", b), false)
+	first := newResolverStore(WithPreparationReads(newFakeSource().withMetadata("acct", "k1", "v\nacct:k2=w").build(t), "ledger", a), false)
+	second := newResolverStore(WithPreparationReads(newFakeSource().withMetadata("acct", "k1", "v").withMetadata("acct", "k2", "w").build(t), "ledger", b), false)
 	query := numscriptlib.MetadataQuery{{Account: "acct", Keys: []string{"k1", "k2"}}}
 	_, err := first.GetAccountsMetadata(t.Context(), query)
 	require.NoError(t, err)
@@ -146,8 +146,7 @@ func TestPreparationReads_TracksFailedLookups(t *testing.T) {
 			source := NewMockValueSource(gomock.NewController(t))
 			journal := &domain.PreparationReadJournal{}
 			values := &preparationValueSource{source: source, ledger: "ledger", journal: journal}
-			require.False(t, values.mutableReadAttempted)
-			store := NewStore(values, tc.force)
+			store := newResolverStore(values, tc.force)
 			var wantErr error
 			if tc.fails {
 				wantErr = cause
@@ -165,7 +164,7 @@ func TestPreparationReads_TracksFailedLookups(t *testing.T) {
 				_, err = store.GetBalances(t.Context(), balances)
 			}
 			require.ErrorIs(t, err, wantErr)
-			require.Equal(t, tc.attempted, values.mutableReadAttempted)
+			require.ErrorIs(t, values.readError, wantErr)
 			if tc.fails || !tc.attempted {
 				require.Empty(t, journal.Reads())
 			} else {

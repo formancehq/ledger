@@ -152,7 +152,7 @@ func TestSafeResolveDependencies_DescribableSurvivesLibrary(t *testing.T) {
 	source.EXPECT().Balance(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().Return(nil, sentinel)
 	source.EXPECT().Metadata(gomock.Any(), gomock.Any()).AnyTimes().Return("", false, nil)
 
-	store := NewStore(source, false)
+	store := newResolverStore(source, false)
 
 	_, err := SafeResolveDependencies(parsed, context.Background(), numscriptlib.VariablesMap{}, store)
 	require.NotNil(t, err)
@@ -189,7 +189,7 @@ func TestSafeResolveDependencies_RecoversPanic(t *testing.T) {
 		})
 	source.EXPECT().Metadata(gomock.Any(), gomock.Any()).AnyTimes().Return("", false, nil)
 
-	store := NewStore(source, false)
+	store := newResolverStore(source, false)
 
 	var recovered domain.Describable
 	require.NotPanics(t, func() {
@@ -351,7 +351,7 @@ send $m ( source = @world destination = @x )`,
 			vars := numscriptlib.VariablesMap{}
 			maps.Copy(vars, tc.vars)
 
-			_, err := SafeResolveDependencies(parsed, context.Background(), vars, NewStore(tc.source, false))
+			_, err := SafeResolveDependencies(parsed, context.Background(), vars, newResolverStore(tc.source, false))
 			require.NotNil(t, err)
 			require.False(t, IsPanic(err))
 

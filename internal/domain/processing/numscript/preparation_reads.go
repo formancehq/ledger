@@ -7,7 +7,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 )
 
-// WithPreparationReads wraps the resolver or VM's covered value source.
+// WithPreparationReads wraps the VM's covered value source.
 func WithPreparationReads(source ValueSource, ledger string, journal *domain.PreparationReadJournal) ValueSource {
 	if journal == nil {
 		return source
@@ -17,12 +17,11 @@ func WithPreparationReads(source ValueSource, ledger string, journal *domain.Pre
 }
 
 type preparationValueSource struct {
-	source               ValueSource
-	ledger               string
-	journal              *domain.PreparationReadJournal
-	discovery            *DiscoveryResult
-	mutableReadAttempted bool
-	readError            error
+	source    ValueSource
+	ledger    string
+	journal   *domain.PreparationReadJournal
+	discovery *DiscoveryResult
+	readError error
 }
 
 func (s *preparationValueSource) Balance(account, asset, color string) (*big.Int, error) {
@@ -31,7 +30,6 @@ func (s *preparationValueSource) Balance(account, asset, color string) (*big.Int
 	if readErr != nil {
 		return nil, readErr
 	}
-	s.mutableReadAttempted = true
 	balance, err := s.source.Balance(account, asset, color)
 	if err != nil {
 		s.readError = err
@@ -55,7 +53,6 @@ func (s *preparationValueSource) Metadata(account, key string) (string, bool, er
 	if readErr != nil {
 		return "", false, readErr
 	}
-	s.mutableReadAttempted = true
 	value, present, err := s.source.Metadata(account, key)
 	if err != nil {
 		s.readError = err

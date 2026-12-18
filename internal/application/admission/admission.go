@@ -1716,18 +1716,6 @@ func markPreparationReadLimit(order *raftcmdpb.Order, failure *domain.ErrExecuti
 	return len(order.GetLedgerScoped().GetApply().GetSkippableReasons()) != 0
 }
 
-// describableCause returns the Describable a resolution failure wraps, so the
-// terminal inline/exact branch can surface the real numscript error rather than
-// the generic ErrDependencyDiscoveryFailed. errors.As walks through the
-// DependencyResolutionError's Unwrap to the underlying cause.
-func describableCause(cause error) (domain.Describable, bool) {
-	if d, ok := errors.AsType[domain.Describable](cause); ok {
-		return d, true
-	}
-
-	return nil, false
-}
-
 func isContextError(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
@@ -1739,119 +1727,19 @@ func planningFailureIsTerminal(err error) bool {
 	return isContextError(err) || numscript.IsPanic(err)
 }
 
-// failedAfterStateRead reports a planning failure the script reached through a
-// balance or metadata value: other values can lead the same script elsewhere.
-func failedAfterStateRead(err error, discovered *numscript.DiscoveryResult) bool {
-	if dre, ok := errors.AsType[*numscript.DependencyResolutionError](err); ok {
-		return dre.MutableReadAttempted
-	}
-
-	return len(discovered.ReadVolumes) > 0 || len(discovered.ReadMetadata) > 0
-}
-
-// classifyResolutionFailure decides what to do when admission cannot build the
-// preload for an order (discovery/skip-prediction failed against current state).
-// A failure that current state caused is a preparation gap. With an idempotency
-// key the batch may be a replay of a frozen outcome, and only the FSM
-// (log-ordered) can decide: the order is marked preload_unavailable and
-// forwarded. The FSM replays a frozen outcome if one exists, else rejects with
-// the retryable, non-frozen ERROR_REASON_PRELOAD_UNAVAILABLE. Without a key
-// there is no replay to preserve, so the cheap fail-fast is kept.
-//
-// A deterministic failure is returned as an error. Under a key the caller
-// forwards it for re-planning when the order's outcome still depends on state
-// (see resolveScriptsAndEnrichNeeds).
-//
-// refIsLatest only selects the error an unkeyed `latest` reference reports. It
-// is a standalone method (not a closure) so the classification is directly
-// unit-testable with synthetic causes (panic, cancellation, …) that are
-// impractical to trigger through the real-store resolution path.
-func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause error, refIsLatest, hasIdempotencyKey bool) (forwarded bool, err error) {
-	// A recovered numscript-library panic is a "should not happen" (invariant
-	// #7): it must surface loudly, never be masked as a retryable
-	// preload-unavailable. It is also deterministic (same script → same panic),
-	// so forwarding it would loop forever once an idempotency key is present.
-	// It is KindInternal (so the freezable check below would let it through)
-	// and errors.As on the DependencyResolutionError wrapper would unwrap past
-	// it — hence the explicit guard here, before both checks.
-	if numscript.IsPanic(cause) {
-		if pd, ok := errors.AsType[domain.Describable](cause); ok {
-			return false, &domain.BusinessError{Err: pd}
-		}
-
-		return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-	}
-
-	// Context cancellation / deadline is a genuine host condition, never a
-	// retryable business outcome — surface it loudly, never soften to
-	// PRELOAD_UNAVAILABLE (EN-1557, invariant #7). Checked before the freezable
-	// and provenance branches: a ctx error is neither, and the errors.As unwrap
-	// below would happily walk past it to the inner cause.
+// classifyResolutionFailure forwards an unavailable preparation under an
+// idempotency key. Deterministic refusals are returned to the caller, which
+// decides whether a library selector or a reference skip requires re-planning.
+func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause error, hasIdempotencyKey bool) (bool, error) {
 	if isContextError(cause) {
 		return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
 	}
 
-	// A definitive, deterministic rejection is NOT a preparation gap: the
-	// script could never have succeeded — a parse error, a validation failure,
-	// an unsupported scope-qualified write, an unsupported asset-scaling source
-	// (ErrNumscriptScalingUnsupported), a missing ledger, and so on — so there
-	// is no frozen outcome to replay and re-running always fails identically.
-	// Surface the real error rather than forwarding it as a retryable
-	// preload-unavailable (which would spin forever, since no retry can
-	// succeed). IsFreezableFailure captures exactly this "definitive &
-	// deterministic" class (validation, parse, not-found, already-exists,
-	// conflict, precondition). Scaling reaches this branch even when a prior
-	// successful balance()/meta() read set MutableReadAttempted, because the
-	// freezable check runs before the provenance branch (EN-1557).
-	var d domain.Describable
-	if errors.As(cause, &d) && domain.IsFreezableFailure(d.Kind()) {
-		// A precondition failure after a mutable balance/metadata read depends on
-		// state that may have changed since the key's original attempt (a
-		// meta()-referenced key deleted after an earlier success), so under a key
-		// it falls through to the provenance branch below, which forwards it.
-		dre, hasProvenance := errors.AsType[*numscript.DependencyResolutionError](cause)
-		stateDependent := d.Kind() == domain.KindPrecondition && hasProvenance && dre.MutableReadAttempted
-
-		if !hasIdempotencyKey || !stateDependent {
-			return false, &domain.BusinessError{Err: d}
-		}
+	if d, ok := errors.AsType[domain.Describable](cause); ok && (numscript.IsPanic(cause) || domain.IsFreezableFailure(d.Kind())) {
+		return false, &domain.BusinessError{Err: d}
 	}
 
-	// Provenance-based classification (EN-1557). A DependencyResolutionError
-	// carries whether resolution attempted a mutable balance/metadata read
-	// before failing, letting us tell a state-dependent failure from a
-	// deterministic one when the error kind alone cannot (KindInternal library
-	// residue, or a precondition failure after a mutable read under a key).
-	if dre, ok := errors.AsType[*numscript.DependencyResolutionError](cause); ok {
-		if dre.MutableReadAttempted {
-			// State-dependent: current state made resolution fail. With an
-			// idempotency key the batch may replay a frozen outcome, so forward;
-			// without one there is no replay to preserve, so fail fast.
-			if !hasIdempotencyKey {
-				return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-			}
-
-			return a.markPreloadUnavailable(order), nil
-		}
-
-		// No mutable read was attempted: the failure is a function of the script
-		// and vars alone, and marking it preload_unavailable would loop on
-		// PRELOAD_UNAVAILABLE (EN-1557). Surface the cause.
-		if refIsLatest && !hasIdempotencyKey {
-			return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-		}
-
-		if surfaced, ok := describableCause(cause); ok {
-			return false, &domain.BusinessError{Err: surfaced}
-		}
-
-		return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-	}
-
-	// No provenance (e.g. a predictOrderSkip cause carries no
-	// DependencyResolutionError): preserve the prior behavior — fail fast
-	// without a key, forward under one.
-	if !hasIdempotencyKey {
+	if numscript.IsPanic(cause) || !hasIdempotencyKey {
 		return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
 	}
 
@@ -1962,8 +1850,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// resolved batch state layered over Pebble.
 		skip, err := a.predictOrderSkip(order, ledgerName, effects)
 		if err != nil {
-			// skip-prediction failure is not a resolution failure; no DependencyResolutionError, so refIsLatest is irrelevant
-			if forwarded, ferr := a.classifyResolutionFailure(order, err, false, hasIdempotencyKey); ferr != nil {
+			if forwarded, ferr := a.classifyResolutionFailure(order, err, hasIdempotencyKey); ferr != nil {
 				return ferr
 			} else if forwarded {
 				continue
@@ -2214,25 +2101,22 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// prepared execution and decided by apply on its current inputs.
 			//
 			// Admission answers a failure itself only when the FSM would reach
-			// the same failure in every state where the key is not frozen. Three
+			// the same failure in every state where the key is not frozen. Two
 			// orders fall outside that under a key, and are forwarded with the
 			// inputs planning read so apply re-plans them:
 			//   - an order the FSM can skip before it reaches the script;
 			//   - a library reference, whose content is stored state. A version
 			//     missing on one attempt (a frozen NUMSCRIPT_NOT_FOUND) can exist
 			//     on the next;
-			//   - a script that read a balance or metadata value on its way to
-			//     the failure. With another value the order can fail elsewhere,
-			//     or be forwarded, and the batch freeze another order's refusal.
 			terminal := planningFailureIsTerminal(err)
 			fsmDecides := skip && !terminal
 			if !fsmDecides {
-				_, ferr := a.classifyResolutionFailure(order, err, refIsLatest, hasIdempotencyKey)
+				_, ferr := a.classifyResolutionFailure(order, err, hasIdempotencyKey)
 				if ferr == nil {
 					continue
 				}
 
-				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply) || failedAfterStateRead(err, discovered)
+				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply)
 				if !hasIdempotencyKey || !fsmReplans || terminal {
 					return ferr
 				}

@@ -219,13 +219,16 @@ re-planned by the FSM and refused with the failure admission observed, audited
 and frozen ([details](idempotency.md#replay-after-a-referenced-script-is-removed)).
 The same script sent inline qualifies: its text is in the request.
 
-### Deterministic failure behind a state read: does not qualify (forwarded, #2508)
+<a id="deterministic-failure-behind-a-state-read-does-not-qualify-forwarded-2508"></a>
+### VM business failure after a completed read
 
-A deterministic check can depend on state for its position in admission. If
-planning reaches the check only after a balance or metadata read succeeds,
-another value can cause admission to propose the batch and the FSM to retain an
-earlier order's verdict. For a keyed request, a failure reached through such a
-read goes to the FSM with a `REPLAN` journal. See [the replay contract](idempotency.md#failures-reached-through-a-state-read).
+A covered script that reads a missing `meta()` value proceeds as
+`EXECUTION_READY`. If an earlier order fails, its verdict takes precedence.
+Otherwise the FSM can use a value that became present before apply and
+execute successfully when the resulting accesses are covered. A definitive
+VM refusal is audited and is retained for a keyed batch. Deferred
+compilation uses `REPLAN` and verifies recorded inputs strictly. See
+[Numscript failures after a state read](idempotency.md#failures-reached-through-a-state-read).
 
 ### Unsupported Numscript features and static compile failures
 

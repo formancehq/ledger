@@ -155,45 +155,25 @@ send $amount (source = @world destination = @merchant)
 	require.Len(t, journal.Reads(), 1)
 }
 
-// TestDiscover_ResolveErrorCarriesReadProvenance pins EN-1557: when dependency
-// resolution consults a mutable balance (here via balance() in a vars block) and
-// that lookup fails, DiscoverNumscriptDependencies returns a
-// *DependencyResolutionError whose MutableReadAttempted is true. The recording
-// store sets the flag BEFORE delegating to the failing source, so the failure is
-// classified as state-dependent (forwardable) rather than deterministic.
-func TestDiscover_ResolveErrorCarriesReadProvenance(t *testing.T) {
+// A failed balance lookup leaves the VM journal incomplete.
+func TestPrepareNumscriptDependencies_BalanceReadFailure(t *testing.T) {
 	t.Parallel()
 
-	script := `
-vars {
-  monetary $amt = balance(@wallet, USD/2)
-}
-send $amt (source = @world destination = @out)
-`
+	const script = `vars { monetary $amt = balance(@wallet, USD/2) }
+send $amt (source = @world destination = @out)`
 	boom := errors.New("state source unavailable")
 	source := newFakeSource().withBalanceError(boom)
+	var journal domain.PreparationReadJournal
 
-	cache := NewNumscriptCache(16)
-	_, err := DiscoverNumscriptDependencies(cache, script, nil, "ledger", source.build(t), false)
-	require.Error(t, err)
-
-	var dre *DependencyResolutionError
-	require.True(t, errors.As(err, &dre),
-		"a resolve failure must be wrapped in *DependencyResolutionError")
-	require.True(t, dre.MutableReadAttempted,
-		"a balance read was attempted before the failure, so provenance must be state-dependent")
+	result, err := PrepareNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", source.build(t), false, &journal)
+	require.ErrorAs(t, err, new(*SimulationReadError))
+	require.ErrorIs(t, err, boom)
+	require.Empty(t, result.ReadVolumes)
+	require.Empty(t, journal.Reads())
 }
 
-// TestDiscover_ReadThenScalingIsFreezable is the EN-1557 regression flemzord
-// asked for: a script that reads a balance SUCCESSFULLY in a var origin and then
-// hits an unsupported asset-scaling source. Resolution binds var origins before
-// walking statements, so the successful balance() read sets MutableReadAttempted
-// BEFORE SourceWithScaling deterministically returns ErrScalingNotSupported. The
-// provenance flag alone would misclassify this as state-dependent (forwardable);
-// the fix maps scaling to the freezable domain.ErrNumscriptScalingUnsupported so
-// it terminates. This pins BOTH facts: the read provenance is recorded, yet the
-// carried cause is the freezable scaling sentinel — never a KindInternal runtime
-// error that would be forwarded under an idempotency key.
+// The legacy resolver used by these comparison fixtures validates a scaling
+// source after reading variable origins.
 func TestDiscover_ReadThenScalingIsFreezable(t *testing.T) {
 	t.Parallel()
 
@@ -210,28 +190,9 @@ send $amt (
 	source := newFakeSource()
 
 	cache := NewNumscriptCache(16)
-	_, err := DiscoverNumscriptDependencies(cache, script, nil, "ledger", source.build(t), false)
-	require.Error(t, err)
-
-	var dre *DependencyResolutionError
-	require.True(t, errors.As(err, &dre),
-		"a resolve failure must be wrapped in *DependencyResolutionError")
-	require.True(t, dre.MutableReadAttempted,
-		"a balance() origin was read before the scaling source failed, so the flag is set")
-
-	require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported,
-		"an unsupported scaling source must surface as the freezable scaling sentinel")
-	require.True(t, domain.IsFreezableFailure(func() domain.SerializableError {
-		var target domain.SerializableError
-		_ = errors.As(dre.Cause, &target)
-
-		return target
-	}().Kind()),
-		"the carried cause must be freezable so admission terminates instead of forwarding")
-
-	var runtimeErr *domain.ErrNumscriptRuntime
-	require.NotErrorAs(t, err, &runtimeErr,
-		"scaling must NOT be the KindInternal runtime error that MutableReadAttempted would forward under a key")
+	result, err := DiscoverNumscriptDependencies(cache, script, nil, "ledger", source.build(t), false)
+	require.Contains(t, result.ReadVolumes, domain.NewVolumeKey("ledger", "wallet", "USD/2", ""))
+	require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported)
 }
 
 // TestDiscover_Simple: world source (unbounded) is a write, not a read; the
@@ -731,12 +692,9 @@ func discoverNumscriptDependencies(
 		ReadMetadata: make(map[domain.MetadataKey]struct{}),
 	}
 	reads := &preparationValueSource{source: source, ledger: ledgerName, journal: journal, discovery: result}
-	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, NewStore(reads, force))
+	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, newResolverStore(reads, force))
 	if err != nil {
-		return result, &DependencyResolutionError{
-			Cause:                err,
-			MutableReadAttempted: reads.mutableReadAttempted,
-		}
+		return result, err
 	}
 	result.WriteVolumes = make(map[domain.VolumeKey]struct{}, len(resolved.AccountsWrites))
 	result.WriteMetadata = make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites))

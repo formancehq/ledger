@@ -570,7 +570,7 @@ A keyed order that resolves a library reference is treated the same way, whether
 
 See the replay contracts for [a skipped scripted transaction](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction) and [a removed or late-saved reference](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 
-These rules apply the [admission terminal-verdict criterion](../architecture/subsystems/admission/admission-terminal-verdicts.md): admission refuses only a failure that is a function of the request bytes, such as a compile error in an inline script, evaluated on every attempt on a path no FSM branch can bypass. `Admission.classifyResolutionFailure` separates the failures a state read caused; the decision flow is in [Numscript dependency-resolution failures](../architecture/subsystems/admission/idempotency.md#numscript-dependency-resolution-failures).
+These rules apply the [admission terminal-verdict criterion](../architecture/subsystems/admission/admission-terminal-verdicts.md): admission refuses only a failure that is a function of the request bytes, such as a compile error in an inline script, evaluated on every attempt on a path no FSM branch can bypass. See the decision flow in [Numscript dependency-resolution failures](../architecture/subsystems/admission/idempotency.md#numscript-dependency-resolution-failures).
 
 ### Notes
 

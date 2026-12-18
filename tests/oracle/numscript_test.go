@@ -403,9 +403,16 @@ send $m (
 
 	// The unfunded debit fails the floor in the FSM, yet admission folds it:
 	// a:1 reads a negative balance. The VM leaves the outcome to the FSM.
-	verdict := NewGlobalState().admitScripts(bulkOf(oracletest.TxReqL("L", "a:1", "b:1", "USD", 10), readsBalance))
+	bulk := bulkOf(oracletest.TxReqL("L", "a:1", "b:1", "USD", 10), readsBalance)
+	var observedBalance *big.Int
+	verdict := NewGlobalState().admitScripts(bulk, func(store *scriptStore) {
+		var err error
+		observedBalance, err = store.GetBalance(t.Context(), "a:1", "", "USD", "")
+		require.NoError(t, err)
+	})
 	require.Empty(t, verdict.reason)
-	require.False(t, verdict.forwarded[1])
+	require.Equal(t, big.NewInt(-10), observedBalance)
+	require.Equal(t, domain.ErrReasonInsufficientFunds, NewGlobalState().Apply(bulk).Reason)
 
 	readsMeta := scriptReq("L", `vars {
 	account $dst = meta(@cfg:1, "dst")
@@ -419,9 +426,18 @@ send [USD 1] (
 	strict := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReq("users")))
 	require.True(t, strict.OK)
 
-	verdict = strict.State.admitScripts(bulkOf(oracletest.AddAccountMetaReq("cfg:1", "dst", commonpb.NewStringValue("b:1")), readsMeta))
+	bulk = bulkOf(oracletest.AddAccountMetaReq("cfg:1", "dst", commonpb.NewStringValue("b:1")), readsMeta)
+	var observedDestination string
+	verdict = strict.State.admitScripts(bulk, func(store *scriptStore) {
+		var present bool
+		var err error
+		observedDestination, present, err = store.GetMetadata(t.Context(), "cfg:1", "", "dst")
+		require.NoError(t, err)
+		require.True(t, present)
+	})
 	require.Empty(t, verdict.reason)
-	require.False(t, verdict.forwarded[1])
+	require.Equal(t, "b:1", observedDestination)
+	require.Equal(t, domain.ErrReasonAccountNotMatchingType, strict.State.Apply(bulk).Reason)
 }
 
 // Admission's batch effects are exact: a debit the FSM would refuse as a
@@ -456,9 +472,14 @@ send $m (
 
 	// Admission folds the debit exactly. The FSM reaches the earlier debit
 	// first and refuses it before running the dependent script.
-	verdict := seeded.State.admitScripts(bulk)
+	var observedBalance *big.Int
+	verdict := seeded.State.admitScripts(bulk, func(store *scriptStore) {
+		var err error
+		observedBalance, err = store.GetBalance(t.Context(), "a:1", "", "USD", "")
+		require.NoError(t, err)
+	})
 	require.Empty(t, verdict.reason)
-	require.False(t, verdict.forwarded[1])
+	require.Equal(t, new(big.Int).Sub(big.NewInt(8), maxAmount.ToBig()), observedBalance)
 	require.Equal(t, domain.ErrReasonVolumeOverflow, seeded.State.Apply(bulk).Reason)
 }
 
