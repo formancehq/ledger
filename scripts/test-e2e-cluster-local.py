@@ -50,7 +50,9 @@ def run(root, processes, seed, *, business=False):
         )
         wrapper.chmod(0o755)
         command = [
-            ginkgo, f"--procs={processes}", "--timeout=20m", "--fail-on-empty",
+            # A spec still running after 3m reports where it is blocked.
+            ginkgo, f"--procs={processes}", "--timeout=20m",
+            "--poll-progress-after=3m", "--poll-progress-interval=1m", "--fail-on-empty",
             f"--json-report={directory / 'ginkgo.json'}",
         ]
         if seed:

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,69 +13,97 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 )
 
-func TestPortSetClaimsEachPortOnce(t *testing.T) {
-	t.Parallel()
+// fakeListener stands in for a bound socket, so the allocator can be tested on
+// chosen port numbers without binding them.
+type fakeListener struct{ port int }
 
-	set := &portSet{ports: map[int]struct{}{}}
-
-	require.True(t, set.claim(40001))
-	require.False(t, set.claim(40001), "a claimed port must not be handed out twice")
-	require.True(t, set.claim(40002))
+func (l fakeListener) Accept() (net.Conn, error) { return nil, net.ErrClosed }
+func (l fakeListener) Close() error              { return nil }
+func (l fakeListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.ParseIP(loopbackHost), Port: l.port}
 }
 
-func TestBindFreshSkipsAPortThisProcessAlreadyClaimed(t *testing.T) {
-	t.Parallel()
+// fakeBind binds every port except those listed as already in use.
+func fakeBind(inUse ...int) func(int) (net.Listener, error) {
+	return func(port int) (net.Listener, error) {
+		if slices.Contains(inUse, port) {
+			return nil, fmt.Errorf("binding port %d: %w", port, syscall.EADDRINUSE)
+		}
 
-	// Two real loopback listeners standing in for what the kernel offers. The
-	// first one's port is already spoken for — the shape AllocateDeadAddress
-	// creates, where a port is claimed while nothing listens on it — so
-	// bindFresh must walk past it. A test cannot make the real kernel offer a
-	// chosen port, hence the injected bind.
-	claimed := mustBindLoopbackZero(t)
-	free := mustBindLoopbackZero(t)
+		return fakeListener{port: port}, nil
+	}
+}
 
-	offered := []net.Listener{claimed, free}
-	bind := func() (net.Listener, error) {
-		listener := offered[0]
-		offered = offered[1:]
+func allocatePorts(t *testing.T, allocator *portAllocator, count int) []int {
+	t.Helper()
 
-		return listener, nil
+	ports := make([]int, 0, count)
+	for range count {
+		listener, err := allocator.allocate()
+		require.NoError(t, err)
+		ports = append(ports, listenerPort(listener))
 	}
 
-	set := &portSet{ports: map[int]struct{}{}}
-	require.True(t, set.claim(listenerPort(claimed)))
-
-	got, err := set.bindFresh(bind)
-	require.NoError(t, err)
-	require.Equal(t, listenerPort(free), listenerPort(got), "bindFresh must skip the claimed port")
-	require.Empty(t, offered, "bindFresh must have asked for a second candidate")
+	return ports
 }
 
-func TestBindFreshGivesUpInsteadOfSpinning(t *testing.T) {
+func TestPortAllocatorNeverOffersAPortTwice(t *testing.T) {
 	t.Parallel()
 
-	listener := mustBindLoopbackZero(t)
+	const low = 20000
+	allocator := newPortAllocator(t.TempDir(), low, low+2*portBlockSize, fakeBind())
 
-	set := &portSet{ports: map[int]struct{}{}}
-	require.True(t, set.claim(listenerPort(listener)))
+	// Every port of both blocks, then nothing: a port handed out once stays
+	// spoken for, because a stopped node keeps it for a restart and a dead
+	// address must stay dead.
+	ports := allocatePorts(t, allocator, 2*portBlockSize)
+	slices.Sort(ports)
+	require.Equal(t, low, ports[0])
+	require.Equal(t, low+2*portBlockSize-1, ports[len(ports)-1])
+	require.Len(t, slices.Compact(ports), 2*portBlockSize, "no port may be offered twice")
 
-	// Only ever offers the one claimed port: the search must end with an error
-	// rather than loop forever or hand back the port it refused.
-	_, err := set.bindFresh(func() (net.Listener, error) {
-		return listener, nil
-	})
-	require.ErrorContains(t, err, "already-claimed ports in a row")
+	_, err := allocator.allocate()
+	require.ErrorContains(t, err, "every block of test ports")
 }
 
-func TestBindFreshReportsABindFailure(t *testing.T) {
+func TestPortAllocatorSkipsAPortSomethingElseListensOn(t *testing.T) {
 	t.Parallel()
 
-	set := &portSet{ports: map[int]struct{}{}}
+	const low = 20000
+	allocator := newPortAllocator(t.TempDir(), low, low+portBlockSize, fakeBind(low))
 
-	_, err := set.bindFresh(func() (net.Listener, error) {
-		return nil, net.ErrClosed
+	ports := allocatePorts(t, allocator, portBlockSize-1)
+	require.NotContains(t, ports, low, "a port in use outside these suites must be skipped")
+	require.Equal(t, low+1, ports[0])
+
+	_, err := allocator.allocate()
+	require.ErrorContains(t, err, "every block of test ports", "a skipped port must not be offered later")
+}
+
+func TestPortAllocatorReportsABindFailure(t *testing.T) {
+	t.Parallel()
+
+	allocator := newPortAllocator(t.TempDir(), 20000, 20000+portBlockSize, func(int) (net.Listener, error) {
+		return nil, syscall.EACCES
 	})
-	require.ErrorIs(t, err, net.ErrClosed)
+
+	_, err := allocator.allocate()
+	require.ErrorIs(t, err, syscall.EACCES)
+}
+
+func TestNodeLeasePortsAreBelowTheKernelsAutomaticRange(t *testing.T) {
+	t.Parallel()
+
+	// The kernel only hands out ports from its automatic range, to bind(":0")
+	// and to outgoing connections. A lease port below it cannot be taken that
+	// way while its node is stopped between generations.
+	automaticLow := automaticPortLow()
+	ports := AllocateNodeLease().Ports()
+	for _, port := range []int{ports.HTTP(), ports.GRPC(), ports.Peer(), ports.Raft()} {
+		require.GreaterOrEqual(t, port, leasePortLow)
+		require.Less(t, port, automaticLow, "port %d is in the kernel's automatic range", port)
+		require.Less(t, port, leasePortHigh, "port %d is in the model runner's range", port)
+	}
 }
 
 func TestAllocateNodeLeaseHoldsFourDistinctPortsBound(t *testing.T) {
@@ -170,12 +200,14 @@ func TestAllocateDeadAddressLeavesNothingListening(t *testing.T) {
 		t.Fatalf("a dead address must refuse connections, but %s accepted one", address)
 	}
 
-	// Released at the OS level, but still spoken for here: a later allocation
-	// must not hand this number to a live node.
+	// Released at the OS level, but from the allocator's range: the kernel
+	// cannot hand it out on its own, and the allocator never offers it again
+	// (TestPortAllocatorNeverOffersAPortTwice).
 	var number int
 	_, err = fmt.Sscanf(port, "%d", &number)
 	require.NoError(t, err)
-	require.False(t, claimedPorts.claim(number), "a dead address must stay claimed")
+	require.GreaterOrEqual(t, number, leasePortLow)
+	require.Less(t, number, min(leasePortHigh, automaticPortLow()))
 }
 
 func TestZeroValueNodePortsIsNotAllocated(t *testing.T) {
@@ -208,14 +240,4 @@ func TestHealthDiskThresholdsConfigureBothTestVolumes(t *testing.T) {
 		"--health-wal-resume-threshold", "0.99",
 		"--health-data-resume-threshold", "0.99",
 	}, cfg.GetArgs())
-}
-
-func mustBindLoopbackZero(t *testing.T) net.Listener {
-	t.Helper()
-
-	listener, err := bindLoopbackZero()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
-
-	return listener
 }
