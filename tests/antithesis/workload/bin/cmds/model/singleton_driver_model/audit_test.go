@@ -569,3 +569,14 @@ func TestAuditEntryMatchesMixedOrInOnePass(t *testing.T) {
 	require.True(t, auditEntryMatches(mixed, ledgerA, metadataOnly), "the ledger arm holds")
 	require.True(t, auditEntryMatches(mixed, ledgerB, nil), "unknown orders leave the order-type arm holding")
 }
+
+func TestAuditExpiryViolation(t *testing.T) {
+	t.Parallel()
+
+	keyed := auditEntry{idemKey: "k", timestamp: 100}
+	require.Empty(t, auditExpiryViolation(auditEntry{idemKey: "k", timestamp: 100, idemExpiry: 150}, 50))
+	require.NotEmpty(t, auditExpiryViolation(keyed, 50), "a keyed entry carries its expiry")
+	require.Empty(t, auditExpiryViolation(keyed, 0), "no TTL means never")
+	require.NotEmpty(t, auditExpiryViolation(auditEntry{timestamp: 100, idemExpiry: 150}, 50), "no key, no expiry")
+	require.Empty(t, auditExpiryViolation(auditEntry{idemKey: "k", timestamp: math.MaxUint64 - 1, idemExpiry: math.MaxUint64}, 50), "saturates")
+}

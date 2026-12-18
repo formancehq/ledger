@@ -122,7 +122,10 @@ type Checker struct {
 	accountDates map[accountRef]map[uint64]*lifetimeDates
 
 	// Frozen business states are published only as their creation drains.
-	checkpoints                map[uint64]checkpointSnapshot
+	checkpoints map[uint64]checkpointSnapshot
+	// idemTTL is the cluster policy's idempotency TTL, learned from Discovery.
+	idemTTL                    uint64
+	idemTTLKnown               bool
 	deletedCheckpoints         []uint64
 	deletedCheckpointSnapshots map[uint64]checkpointSnapshot
 

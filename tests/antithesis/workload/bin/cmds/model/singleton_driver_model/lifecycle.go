@@ -41,6 +41,15 @@ func validateLifecycleLog(req *servicepb.Request, expectedPreparedQuery, payload
 		if log == nil || log.GetEnabled() != r.SetMaintenanceMode.GetEnabled() {
 			return errors.New("maintenance response does not match requested mode")
 		}
+	case *servicepb.Request_SaveLedgerMetadata:
+		if log := payload.GetSavedLedgerMetadata(); log == nil || log.GetLedger() != r.SaveLedgerMetadata.GetLedger() {
+			return errors.New("saved ledger metadata response names another ledger")
+		}
+	case *servicepb.Request_DeleteLedgerMetadata:
+		log := payload.GetDeletedLedgerMetadata()
+		if log == nil || log.GetLedger() != r.DeleteLedgerMetadata.GetLedger() || log.GetKey() != r.DeleteLedgerMetadata.GetKey() {
+			return errors.New("deleted ledger metadata response does not match the request")
+		}
 	}
 
 	return nil
