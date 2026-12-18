@@ -36,6 +36,10 @@ func (s *auditReplayScope) CheckCoverage(byte, processing.CoverageKey) error { r
 func (s *auditReplayScope) IsCovered(byte, processing.CoverageKey) bool      { return true }
 func (s *auditReplayScope) ForOrder(_, _ []byte) processing.Scope            { return s }
 
+func (s *auditReplayScope) Volumes() processing.Accessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader] {
+	return &volumeWriter{Accessor: s.WriteSet.Volumes(), scope: s, batch: s.WriteSet}
+}
+
 func (s *auditReplayScope) FinishOrder(log *commonpb.Log) domain.Describable {
 	return s.finishEphemeralIncarnations(s, log)
 }

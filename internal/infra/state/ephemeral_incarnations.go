@@ -21,6 +21,7 @@ import (
 // current-state rows are absent from the final write set.
 type ephemeralIncarnations struct {
 	accounts           map[domain.AccountKey]*ephemeralAccount
+	writes             map[domain.VolumeKey]ephemeralVolumeWrite
 	purged             map[domain.VolumeKey]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
 	logical, persisted []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
 }
@@ -35,6 +36,110 @@ type ephemeralVolume struct {
 	value                      *raftcmdpb.VolumePair
 	persistence                commonpb.AccountTypePersistence
 	persisted, transientExempt bool
+}
+
+// ephemeralVolumeWrite captures the order's first prior state and latest value.
+// Intermediate zero balances never trigger closure.
+type ephemeralVolumeWrite struct {
+	before ephemeralVolume
+	value  *raftcmdpb.VolumePair
+}
+
+// volumeWriter gives the business write path an error-returning operation for
+// coverage-checked capture, without adding reads to generic Accessor.Put.
+type volumeWriter struct {
+	processing.Accessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]
+
+	scope processing.Scope
+	batch *WriteSet
+}
+
+func (w *volumeWriter) PutVolume(key domain.VolumeKey, value *raftcmdpb.VolumePair) error {
+	b := w.batch
+	if b.ephemeral != nil {
+		if write, captured := b.ephemeral.writes[key]; captured {
+			write.value = value
+			b.ephemeral.writes[key] = write
+			w.Put(key, value)
+
+			return nil
+		}
+	}
+	chart, err := b.volumeWriteChart(w.scope, key.LedgerName)
+	if err != nil {
+		return err
+	}
+	candidate, classified := b.volumeCandidates[key.AccountKey]
+	if !classified && (len(chart) > 0 || len(b.futureEphemeralTypes[key.LedgerName]) > 0 || b.tracksEphemeral(key.AccountKey)) {
+		candidate = b.tracksEphemeral(key.AccountKey) || accounttype.FindMatchingType(key.Account, b.futureEphemeralTypes[key.LedgerName]) != nil
+		for _, typ := range chart {
+			if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+				if _, matches := accounttype.MatchAddress(key.Account, typ.Segments); matches {
+					candidate = true
+
+					break
+				}
+			}
+		}
+		if b.volumeCandidates == nil {
+			b.volumeCandidates = make(map[domain.AccountKey]bool)
+		}
+		b.volumeCandidates[key.AccountKey] = candidate
+	}
+	if candidate {
+		// Read before replacing the value, under this order's volume and owner
+		// coverage. Retain the first prior state across repeated writes.
+		previous, err := w.Get(key)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		if b.ephemeral == nil {
+			b.ephemeral = &ephemeralIncarnations{accounts: make(map[domain.AccountKey]*ephemeralAccount), purged: make(map[domain.VolumeKey]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair])}
+		}
+		if b.ephemeral.writes == nil {
+			b.ephemeral.writes = make(map[domain.VolumeKey]ephemeralVolumeWrite)
+		}
+		write, known := b.ephemeral.writes[key]
+		if !known {
+			if account := b.ephemeral.accounts[key.AccountKey]; account != nil {
+				write.before, known = account.volumes[key]
+			}
+			if !known && previous != nil {
+				write.before.value = previous.Mutate()
+				write.before.persisted = true
+			}
+		}
+		write.value = value
+		b.ephemeral.writes[key] = write
+	}
+	w.Put(key, value)
+
+	return nil
+}
+
+// One business order writes a single ledger. Cache its chart without allocating
+// a map for ordinary NORMAL/TRANSIENT orders. BeginOrder invalidates this view.
+func (b *WriteSet) volumeWriteChart(scope processing.Scope, ledger string) ([]accounttype.CompiledType, error) {
+	if b.volumeChartLedger == ledger {
+		return b.volumeChart, nil
+	}
+	info, err := scope.Ledgers().Get(domain.LedgerKey{Name: ledger})
+	if err != nil {
+		return nil, err
+	}
+	hasEphemeral := false
+	info.GetAccountTypes().Range(func(_ string, typ commonpb.AccountTypeReader) bool {
+		hasEphemeral = typ.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
+
+		return !hasEphemeral
+	})
+	b.volumeChartLedger = ledger
+	b.volumeChart = nil
+	if hasEphemeral {
+		b.volumeChart = accounttype.CompileTypesReader(info.GetAccountTypes())
+	}
+
+	return b.volumeChart, nil
 }
 
 // Include future EPHEMERAL patterns so earlier NORMAL writes to a conversion
@@ -172,7 +277,11 @@ func (b *WriteSet) finishEphemeralIncarnations(scope processing.Scope, log *comm
 			if err := scope.CheckCoverage(dal.SubAttrVolume, volume); err != nil {
 				return domain.StoreFailure("checking ephemeral volume coverage", err)
 			}
+			write, captured := b.ephemeral.writes[volume]
 			before, known := account.volumes[volume]
+			if captured {
+				before, known = write.before, true
+			}
 			if !known {
 				old, err := b.Derived.Volumes.GetBase(volume)
 				if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -180,9 +289,15 @@ func (b *WriteSet) finishEphemeralIncarnations(scope processing.Scope, log *comm
 				}
 				before.value, before.persisted = old, old != nil
 			}
-			value, err := b.Derived.Volumes.Get(volume)
-			if err != nil {
-				return domain.StoreFailure("reading ephemeral volume", err)
+			value := write.value
+			if !captured {
+				// Raw engine writes (recovery and replay fixtures) do not use
+				// the covered business writer. Reduce them under this scope.
+				var err error
+				value, err = b.Derived.Volumes.Get(volume)
+				if err != nil {
+					return domain.StoreFailure("reading ephemeral volume", err)
+				}
 			}
 			update := attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{Key: volume, CanonicalKey: volume.Bytes(), New: value}
 			if before.value != nil {

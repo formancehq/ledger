@@ -738,3 +738,13 @@ Run TestEphemeralOrderLifecycleAtomicityAndAccounting and TestCheckerFSMEphemera
 Ordinary NORMAL and TRANSIENT addresses retain pre-existing proposal-boundary finalization, proposal-minimum birth sequences and proposal-wide volume annotation deduplication. Only addresses matching current or proposed EPHEMERAL patterns use per-order incarnation bookkeeping, including earlier NORMAL writes before a metadata-only conversion or removal of a NORMAL override. Actual candidate persistence follows each successful order chart; chart-only changes do not retroactively convert untouched accounts. Candidate transition journals preserve conservation and sentinel evidence across closure/rebirth; final stored values contain only the surviving incarnation. Apply, audit replay and independent folds retain declared coverage and the same boundary.
 
 For script dependency discovery, admission predicts metadata invalidation only for current or proposed EPHEMERAL address patterns, including hidden fallbacks and future chart conversions. Ordinary mixed-batch addresses get no predictor incarnation or balance reads. Candidate live-cell state reuses balance overlays and tracks zero/nonzero flags; closure clears only indexed candidate metadata. Preserve skipped-order parity and all-asset/color closure without enumerating retained state or creating incarnations in admission. Exercise `TestEphemeralMetadataIgnoresNormalCellsInMixedChart`, `TestEphemeralMetadataWaitsForAllAssetsAndColors`, and the admission chart-conversion and skipped-addition controls.
+
+Covered volume writes capture the first prior cell state and latest value before
+successful order finalization. Exercise this production writer separately from
+raw-accessor finalization controls: repeated writes must read prior state once
+per distinct cell per order, temporary zero must not close an account, and
+skipped overlays must publish no capture. Check writer errors through overlay
+commit. Compare admission metadata resolution with direct and Numscript apply
+across refill, closure/rebirth, and metadata-only chart conversion after earlier
+NORMAL writes. Vary retained-cell counts and repeated writes in writer cost
+checks; neither classification nor prior-state reads should repeat per posting.
