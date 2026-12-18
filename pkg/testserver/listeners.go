@@ -23,8 +23,7 @@ import (
 // 127.0.0.1 or localhost.
 const loopbackHost = "127.0.0.1"
 
-// Lease ports come from [leasePortLow, the kernel's automatic range), never from
-// bind(":0").
+// Lease ports come from [leasePortLow, leasePortHigh), never from bind(":0").
 //
 // A node's ports are unbound between its stop and its restart. A port the
 // kernel chose can be chosen again in that window: by bind(":0") in any process,
@@ -36,6 +35,9 @@ const loopbackHost = "127.0.0.1"
 // goes through portAllocator.
 const (
 	leasePortLow = 10000
+	// leasePortHigh stays below 20000, where tests/antithesis/run_model_test.sh
+	// picks its own node ports outside these locks.
+	leasePortHigh = 20000
 	// defaultAutomaticPortLow is where Linux's automatic range starts by
 	// default. macOS starts at 49152, so this bound is below both.
 	defaultAutomaticPortLow = 32768
@@ -47,13 +49,13 @@ const (
 // AllocateDeadAddress. It is built on first use, so packages that import
 // testserver without starting a node never create its lock directory.
 var leasePorts = sync.OnceValue(func() *portAllocator {
-	high := automaticPortLow()
+	high := min(leasePortHigh, automaticPortLow())
 	if high-leasePortLow < portBlockSize {
 		panic(fmt.Sprintf("testserver: the kernel's automatic port range starts at %d, leaving no room for test ports from %d",
 			high, leasePortLow))
 	}
 
-	lockDir := filepath.Join(os.TempDir(), fmt.Sprintf("ledger-testserver-ports-%d", os.Getuid()))
+	lockDir := filepath.Join(portLockRoot(), fmt.Sprintf("ledger-testserver-ports-%d", os.Getuid()))
 	if err := os.MkdirAll(lockDir, 0o700); err != nil {
 		panic(fmt.Sprintf("testserver: creating the port lock directory: %v", err))
 	}

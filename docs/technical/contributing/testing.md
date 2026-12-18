@@ -202,8 +202,9 @@ failures, and keep the original failure report when investigating a flake.
 
 Ginkgo reports any spec still running after three minutes, then every minute,
 with the stack where it is blocked. In CI, `scripts/ginkgo-coverage-exec.py`
-also stops Ginkgo at five sixths of the `go test -timeout`. Ginkgo then reports
-the running specs before `go test` kills the workers.
+also stops Ginkgo at five sixths of the `go test -timeout`, so Ginkgo reports the
+running specs before the workers' own Go timeout fires and `go test` kills
+them.
 
 `just test-e2e-local` adds the complete light Business suite before Cluster.
 `agent-check-pr` uses this combined recipe when its diff selects E2E checks.
@@ -321,12 +322,14 @@ built from it.
 Between a node's stop and its restart its ports are unbound. Lease ports and
 dead addresses are therefore never chosen by the kernel:
 
-- They come from 10000 up to the start of the kernel's automatic port range
-  (32768 by default on Linux). The kernel only assigns ports from that range, to
-  `bind(":0")` and to outgoing connections, so neither can take a stopped
-  node's port.
+- They come from 10000 to 19999. That is below the kernel's automatic port
+  range (32768 by default on Linux), which the kernel uses for `bind(":0")` and
+  for outgoing connections, so neither can take a stopped node's port. It is also
+  below 20000, where `tests/antithesis/run_model_test.sh` picks its own ports.
 - Each process takes the range in blocks of 64 ports and locks each block's file
-  under `$TMPDIR/ledger-testserver-ports-<uid>` until it exits. Parallel Ginkgo
+  under `/tmp/ledger-testserver-ports-<uid>` until it exits. The directory does
+  not follow `TMPDIR`, so a test that re-executes itself with a replaced
+  environment still sees the same locks. Parallel Ginkgo
   workers and concurrent test binaries therefore never share a port. Before
   this, a worker could bind a port a sibling's node had just released for a
   restart, and the restart failed with `address already in use`.
@@ -335,8 +338,7 @@ dead addresses are therefore never chosen by the kernel:
 
 Only a process outside these suites that binds that exact port can still take
 it during a restart. Closing that too would mean putting a proxy in front of
-every node, which these suites do not justify. Processes coordinate only when
-they share `TMPDIR`.
+every node, which these suites do not justify.
 
 ### Test Helpers
 

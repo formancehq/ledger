@@ -13,23 +13,23 @@ SPEC.loader.exec_module(EXEC)
 
 
 class GinkgoTimingTest(unittest.TestCase):
-    def test_ginkgo_stops_before_go_test_and_workers_lose_the_go_timeout(self):
-        flags, workers = EXEC.ginkgo_timing([
+    def test_ginkgo_stops_before_go_test(self):
+        flags = EXEC.ginkgo_timing_flags([
             "-test.gocoverdir=/tmp/c", "-test.timeout=30m0s", "-test.v=true",
         ])
-        self.assertIn("--timeout=1500s", flags)
+        self.assertIn("--timeout=1500000ms", flags)
         self.assertIn("--poll-progress-after=3m", flags)
-        self.assertEqual(["-test.gocoverdir=/tmp/c", "-test.v=true"], workers)
+        self.assertIn("--poll-progress-interval=1m", flags)
 
     def test_without_a_go_timeout_ginkgo_uses_the_ci_default(self):
-        flags, workers = EXEC.ginkgo_timing(["-test.v=true"])
-        self.assertIn("--timeout=1500s", flags)
-        self.assertEqual(["-test.v=true"], workers)
+        self.assertIn("--timeout=1500000ms", EXEC.ginkgo_timing_flags(["-test.v=true"]))
 
     def test_a_disabled_go_timeout_keeps_the_default(self):
-        flags, workers = EXEC.ginkgo_timing(["-test.timeout=0s"])
-        self.assertIn("--timeout=1500s", flags)
-        self.assertEqual([], workers)
+        self.assertIn("--timeout=1500000ms", EXEC.ginkgo_timing_flags(["-test.timeout=0s"]))
+
+    def test_a_short_go_timeout_never_becomes_zero(self):
+        # Ginkgo drops a zero timeout and falls back to its one-hour default.
+        self.assertIn("--timeout=833ms", EXEC.ginkgo_timing_flags(["-test.timeout=1s"]))
 
     def test_parses_go_durations(self):
         self.assertEqual(5400, EXEC.go_duration_seconds("1h30m0s"))

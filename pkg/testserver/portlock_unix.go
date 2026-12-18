@@ -9,6 +9,13 @@ import (
 	"syscall"
 )
 
+// portLockRoot is where the port block locks live. It is fixed rather than
+// os.TempDir(): a test that re-executes itself with a replaced environment
+// drops TMPDIR, and its locks must still be the ones its sibling processes see.
+func portLockRoot() string {
+	return "/tmp"
+}
+
 // lockPortBlock opens and locks a port block's file without waiting. It returns
 // errPortBlockHeld when another process holds the lock.
 //

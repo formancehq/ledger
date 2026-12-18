@@ -7,6 +7,11 @@ import (
 	"os"
 )
 
+// portLockRoot is where the port block files live.
+func portLockRoot() string {
+	return os.TempDir()
+}
+
 // lockPortBlock opens a port block's file without locking it. Without flock,
 // blocks are exclusive only within one process: the allocator itself never
 // takes a block twice. The test suites run on Unix.
