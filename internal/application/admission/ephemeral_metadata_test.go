@@ -83,6 +83,9 @@ func TestEphemeralMetadataClosesMetadataOnlyAccount(t *testing.T) {
 	_, present, err := source.Metadata(owner.Account, key.Key)
 	require.NoError(t, err)
 	require.False(t, present, "closed metadata must not fall through to the stale persisted value")
+	absent, err := h.admission.accountMetadataAbsent(owner.LedgerName, owner.Account, key.Key, effects)
+	require.NoError(t, err)
+	require.True(t, absent, "skip prediction and Numscript must agree after closure")
 	persisted, err := h.admission.attrs.Metadata.Get(h.admission.store, key.Bytes())
 	require.NoError(t, err)
 	require.Equal(t, commonpb.NewStringValue("stale"), persisted, "dependency tracking does not mutate durable state")
@@ -161,6 +164,29 @@ func TestEphemeralMetadataSkippedTypeAdditionLeavesNormalMetadata(t *testing.T) 
 	result, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("",
 		normalLifecycleMove(ledger, account, "world", "USD", "", 5),
 		actions.WithSkippableReasons(&servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{Ledger: ledger, Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_AddAccountType{AddAccountType: &servicepb.AddAccountTypeRequest{AccountType: &commonpb.AccountType{Name: "pool", Pattern: "pool:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}}}}}}}, commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS),
+		actions.CreateScriptTransactionAction(ledger, `vars { account $dest = meta(@pool:one, "owner") }
+send [USD 1] (source = @world destination = $dest)`, nil, nil)))
+	require.NoError(t, err)
+	skipped := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+	require.NotNil(t, skipped)
+	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS, skipped.GetReason())
+	volume, err := h.admission.attrs.Volume.Get(h.admission.store, domain.NewVolumeKey(ledger, "destination", "USD", "").Bytes())
+	require.NoError(t, err)
+	require.Equal(t, "1", volume.GetInput().ToBigInt().String())
+}
+
+func TestEphemeralMetadataSkippedTypeAdditionWithMetadataWriteLeavesNormalMetadata(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	const ledger, account = "metadata-replay", "pool:one"
+	_, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("",
+		actions.AddAccountTypeAction(ledger, "pool", "pool:{id}"), actions.AddAccountTypeAction(ledger, "destination", "destination"),
+		normalLifecycleMove(ledger, "world", account, "USD", "", 5), actions.SaveAccountMetadataAction(ledger, account, map[string]string{"owner": "destination"})))
+	require.NoError(t, err)
+	result, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("",
+		normalLifecycleMove(ledger, account, "world", "USD", "", 5),
+		actions.WithSkippableReasons(&servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{Ledger: ledger, Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_AddAccountType{AddAccountType: &servicepb.AddAccountTypeRequest{AccountType: &commonpb.AccountType{Name: "pool", Pattern: "pool:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}}}}}}}, commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS),
+		actions.SaveAccountMetadataAction(ledger, account, map[string]string{"trigger": "closure"}),
 		actions.CreateScriptTransactionAction(ledger, `vars { account $dest = meta(@pool:one, "owner") }
 send [USD 1] (source = @world destination = $dest)`, nil, nil)))
 	require.NoError(t, err)

@@ -40,10 +40,6 @@ func (s *auditReplayScope) Volumes() processing.Accessor[domain.VolumeKey, *raft
 	return &volumeWriter{Accessor: s.WriteSet.Volumes(), scope: s, batch: s.WriteSet}
 }
 
-func (s *auditReplayScope) FinishOrder(log *commonpb.Log) domain.Describable {
-	return s.finishEphemeralIncarnations(s, log)
-}
-
 func (f auditReplayScopeFactory) NewScope(_ []byte) (processing.Scope, error) {
 	return f.scope, nil
 }

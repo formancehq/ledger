@@ -65,7 +65,7 @@ func BenchmarkDistinctNormalAccountFinalization(b *testing.B) {
 					log := sentinelLog(false)
 					log.GetPayload().GetApply().LedgerName = ledgerKey.Name
 					log.Sequence = uint64(i) + 2
-					if err := scope.(processing.OrderFinalizer).FinishOrder(log); err != nil {
+					if err := ws.CompleteOrder(scope, nil, log); err != nil {
 						b.Fatal(err)
 					}
 				}

@@ -363,7 +363,9 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 					},
 				}
 
-				sink.Absorb(order, skipLog)
+				if err := sink.CompleteOrder(orderScope, order, skipLog); err != nil {
+					return nil, err
+				}
 
 				if result.recordCreatedLog(skipLog) {
 					stagedTransactions++
@@ -426,18 +428,10 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			},
 		}
 
-		// Absorb the (order, log) pair into the sink in the same
-		// per-order pass that produced the log — no second walk over
-		// `logs`. Processors stay focused on (a) mutating state via
-		// Scope and (b) returning the log; the sink interprets the
-		// log payload and updates whatever cross-order accumulator
-		// the framework needs.
-		sink.Absorb(order, log)
-
-		if finalizer, ok := orderScope.(OrderFinalizer); ok {
-			if err := finalizer.FinishOrder(log); err != nil {
-				return nil, err
-			}
+		// Completion is mandatory: absorb signals before finalizing account
+		// lifetimes, after the processor captured historical transaction state.
+		if err := sink.CompleteOrder(orderScope, order, log); err != nil {
+			return nil, err
 		}
 
 		// Accumulate the derivations applyProposal previously rebuilt

@@ -44,6 +44,34 @@ func (p *ephemeralMetadata) observeAccountTypes(a *Admission, order *raftcmdpb.O
 		return nil
 	}
 	ls := order.GetLedgerScoped()
+	chart, err := p.chart(a, order)
+	if err != nil {
+		return err
+	}
+	apply := ls.GetApply()
+	changed := ls.GetCreateLedger() != nil
+	if added := apply.GetAddAccountType(); added != nil {
+		typ := added.GetAccountType()
+		if accounttype.ValidateAddition(chart.types, typ) != nil {
+			return nil
+		}
+		chart.types[typ.GetName()] = typ
+		changed = true
+	}
+	if removed := apply.GetRemoveAccountType(); removed != nil {
+		delete(chart.types, removed.GetName())
+		changed = true
+	}
+	if changed {
+		chart.compiled = accounttype.CompileTypes(chart.types)
+	}
+
+	return nil
+}
+
+// chart prepares the order-visible chart before skip prediction or observation.
+func (p *ephemeralMetadata) chart(a *Admission, order *raftcmdpb.Order) (*ephemeralMetadataChart, error) {
+	ls := order.GetLedgerScoped()
 	if p.charts == nil {
 		p.charts = make(map[string]*ephemeralMetadataChart)
 	}
@@ -57,7 +85,7 @@ func (p *ephemeralMetadata) observeAccountTypes(a *Admission, order *raftcmdpb.O
 	} else if chart == nil {
 		info, err := a.attrs.Ledger.Get(a.store, (domain.LedgerKey{Name: ls.GetLedger()}).Bytes())
 		if err != nil {
-			return err
+			return nil, err
 		}
 		chart = &ephemeralMetadataChart{types: make(map[string]*commonpb.AccountType)}
 		if info != nil {
@@ -66,22 +94,8 @@ func (p *ephemeralMetadata) observeAccountTypes(a *Admission, order *raftcmdpb.O
 		p.charts[ls.GetLedger()] = chart
 		chart.compiled = accounttype.CompileTypes(chart.types)
 	}
-	apply := ls.GetApply()
-	changed := ls.GetCreateLedger() != nil
-	if added := apply.GetAddAccountType(); added != nil {
-		typ := added.GetAccountType()
-		chart.types[typ.GetName()] = typ
-		changed = true
-	}
-	if removed := apply.GetRemoveAccountType(); removed != nil {
-		delete(chart.types, removed.GetName())
-		changed = true
-	}
-	if changed {
-		chart.compiled = accounttype.CompileTypes(chart.types)
-	}
 
-	return nil
+	return chart, nil
 }
 
 func (p *ephemeralMetadata) tracks(key domain.AccountKey) bool {

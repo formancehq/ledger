@@ -114,6 +114,15 @@ order overlay flushes into the parent. Failed or skipped orders therefore cannot
 publish lifecycle effects. Audit replay uses the same writer. Raw engine writes
 retain covered reduction at order finalization.
 
+`ProcessOrders` invokes the required `SignalSink.CompleteOrder(scope, order, log)`
+contract for each newly produced log, after the successful order overlay has
+flushed and its historical transaction snapshot has been captured. The write
+set absorbs log-derived signals, including first usage, before finalizing
+lifetimes through the order's covered scope. Skipped logs are absorbed without
+finalizing business effects; replay references and no-log outcomes do not invoke
+completion. A completion error aborts the proposal before merge. Live apply and
+audit replay use the same completion contract.
+
 Each candidate order reduces only its touched cells. Live-cell counts avoid
 scanning retained assets/colors. Closure clears locally staged volume/metadata
 keys for that address and stages account-exact range tombstones for old primary

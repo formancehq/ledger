@@ -838,10 +838,12 @@ func (s *scopeImpl) DeleteIndex(_ domain.IndexKey)                 {}
 // not from in-memory signal accumulation.
 type emitterImpl struct{ engine *testEngine }
 
-func (e *emitterImpl) Absorb(_ *raftcmdpb.Order, log *commonpb.Log) {
+func (e *emitterImpl) CompleteOrder(_ processing.Scope, _ *raftcmdpb.Order, log *commonpb.Log) domain.Describable {
 	if p, ok := log.GetPayload().GetType().(*commonpb.LogPayload_DeleteLedger); ok {
 		e.engine.pendingLedgerDeletions = append(e.engine.pendingLedgerDeletions, p.DeleteLedger.GetName())
 	}
+
+	return nil
 }
 
 // Helper functions for building orders
