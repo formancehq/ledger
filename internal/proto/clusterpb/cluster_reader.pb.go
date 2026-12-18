@@ -420,13 +420,11 @@ func NewGetDrainStatusRequestListReader(s []*GetDrainStatusRequest) GetDrainStat
 // Call Mutate() to obtain a mutable clone.
 type DrainStatusReader interface {
 	GetLocalNode() uint64
-	GetSupportsDrain() bool
 	GetDrainEpoch() string
 	GetDrainIndex() uint64
 	GetLastPersistedIndex() uint64
 	GetSyncStatus() string
 	GetReleaseIndex() uint64
-	GetSupportsRelease() bool
 	Mutate() *DrainStatus
 }
 
@@ -434,10 +432,6 @@ type drainStatusReadonly DrainStatus
 
 func (r *drainStatusReadonly) GetLocalNode() uint64 {
 	return (*DrainStatus)(r).GetLocalNode()
-}
-
-func (r *drainStatusReadonly) GetSupportsDrain() bool {
-	return (*DrainStatus)(r).GetSupportsDrain()
 }
 
 func (r *drainStatusReadonly) GetDrainEpoch() string {
@@ -458,10 +452,6 @@ func (r *drainStatusReadonly) GetSyncStatus() string {
 
 func (r *drainStatusReadonly) GetReleaseIndex() uint64 {
 	return (*DrainStatus)(r).GetReleaseIndex()
-}
-
-func (r *drainStatusReadonly) GetSupportsRelease() bool {
-	return (*DrainStatus)(r).GetSupportsRelease()
 }
 
 func (r *drainStatusReadonly) Mutate() *DrainStatus {
@@ -881,7 +871,6 @@ type ClusterStateReader interface {
 	GetIndexProgress() IndexProgressReader
 	GetClusterConfig() commonpb.ClusterConfigReader
 	GetNodeVersion() string
-	GetSupportsDrain() bool
 	GetDrainEpoch() string
 	GetDrainIndex() uint64
 	Mutate() *ClusterState
@@ -943,10 +932,6 @@ func (r *clusterStateReadonly) GetClusterConfig() commonpb.ClusterConfigReader {
 
 func (r *clusterStateReadonly) GetNodeVersion() string {
 	return (*ClusterState)(r).GetNodeVersion()
-}
-
-func (r *clusterStateReadonly) GetSupportsDrain() bool {
-	return (*ClusterState)(r).GetSupportsDrain()
 }
 
 func (r *clusterStateReadonly) GetDrainEpoch() string {

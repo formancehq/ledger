@@ -75,6 +75,11 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderSigningKey(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
+	// Runs before the cron parser, which panics on a time zone prefix without a
+	// following space.
+	if err := validateOrderQueryCheckpointSchedule(order); err != nil {
+		return &domain.BusinessError{Err: err}
+	}
 	if scheduleOrder := order.GetSystemScoped().GetSetQueryCheckpointSchedule(); scheduleOrder != nil {
 		schedule, err := processing.CronParser.Parse(scheduleOrder.GetCron())
 		if err == nil && processing.NonPositiveCronInterval(scheduleOrder.GetCron()) {
@@ -176,6 +181,13 @@ func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
 			}
 			if len(create.CreateLedger.GetAccountTypes()[name].GetPattern()) > domain.MaxAccountTypePatternLength {
 				return domain.ErrAccountTypePatternTooLong
+			}
+		}
+		if create.CreateLedger.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+			for _, accountType := range create.CreateLedger.GetAccountTypes() {
+				if accountType.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+					return ErrMirrorTransientAccountType
+				}
 			}
 		}
 
@@ -435,15 +447,11 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			return err
 		}
 
-		// New requests have an explicit target. Keep the nil path for historical
-		// targetless orders, whose stored target the FSM validates during replay.
-		if p.UpdatePreparedQuery.Target != nil {
-			if !domain.IsPreparedQueryExecutableTarget(p.UpdatePreparedQuery.GetTarget()) {
-				return domain.ErrPreparedQueryTargetUnsupported
-			}
-			if err := domain.ValidateFilterForTarget(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget()); err != nil {
-				return err
-			}
+		if !domain.IsPreparedQueryExecutableTarget(p.UpdatePreparedQuery.GetTarget()) {
+			return domain.ErrPreparedQueryTargetUnsupported
+		}
+		if err := domain.ValidateFilterForTarget(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget()); err != nil {
+			return err
 		}
 
 		return domain.ValidateFilterAdmissionShape(p.UpdatePreparedQuery.GetFilter())

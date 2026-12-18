@@ -241,8 +241,6 @@ message DeleteLedgerRequest {
   string name = 1;
 }
 
-message DeleteLedgerResponse {}
-
 message ListLedgersRequest {
   common.ListOptions options = 1;
 }

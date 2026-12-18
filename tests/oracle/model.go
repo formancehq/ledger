@@ -895,6 +895,9 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		if reason := preparedQueryAdmissionReason(req); reason != "" {
 			return ApplyResult{OK: false, Reason: reason, State: g}
 		}
+		if reason := mirrorCreateReason(req); reason != "" {
+			return ApplyResult{OK: false, Reason: reason, State: g}
+		}
 	}
 
 	if admission.reason != "" {
@@ -920,6 +923,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	next := g.clone()
 	orders := make([]OrderResult, 0, len(bulk.Requests))
 	touched := map[string]map[VolumeKey]bool{}
+	accountTouches := map[string]map[string]struct{}{}
 	retired := map[string]struct{}{}
 
 	// Per-order cells, kept beside the per-ledger union: the FSM hangs each
@@ -942,8 +946,11 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 	for i, req := range bulk.Requests {
 		// A forwarded order was never prepared: reaching it fails the batch,
-		// after any earlier order's rejection and before its own skip matching.
-		if admission.forwarded[i] {
+		// after any earlier order's rejection. One that can skip on its
+		// transaction reference first goes through the ledger checks and the
+		// reference check below.
+		forwardedCreate := admission.forwarded[i] && skipsOnReference(req)
+		if admission.forwarded[i] && !forwardedCreate {
 			return ApplyResult{Reason: domain.ErrReasonPreloadUnavailable, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonPreloadUnavailable})}
 		}
 
@@ -977,7 +984,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			return ApplyResult{Reason: reason, State: g, Orders: append(orders, OrderResult{Reason: reason})}
 		}
 
-		if lc, exists := next.lifecycle.Get(name); exists && lc.Mode == commonpb.LedgerMode_LEDGER_MODE_MIRROR && !mirrorSafeRequest(req) {
+		if lc, exists := next.lifecycle.Get(name); exists && lc.Mode == commonpb.LedgerMode_LEDGER_MODE_MIRROR && mirrorRefuses(req) {
 			return ApplyResult{Reason: domain.ErrReasonLedgerInMirrorMode, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonLedgerInMirrorMode})}
 		}
 		ls, ok := next.ledgers[name]
@@ -999,7 +1006,27 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		orderCells := map[VolumeKey]bool{}
 
 		beforeOrder := ls
-		oc := ls.applyOne(req, orderCells, batchInitialTxCount[name])
+
+		var oc OrderResult
+		ct := req.GetApply().GetAction().GetCreateTransaction()
+		referenceFree := !ls.txByRef.Has(ct.GetReference())
+		if plan, replanned := admission.replanned[i]; replanned && referenceFree {
+			// Admission forwarded this order's planning failure. Its reference
+			// is free, so the FSM re-plans the script in place of running it.
+			oc = OrderResult{Reason: ls.replan(ct, plan)}
+		} else if forwardedCreate && referenceFree {
+			return ApplyResult{Reason: domain.ErrReasonPreloadUnavailable, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonPreloadUnavailable})}
+		} else if _, _, _, missing, _ := ls.scriptOf(ct, nil); admission.absent[i] && referenceFree && missing == "" {
+			// The reference admission found missing was saved since: the FSM
+			// rejects the order as stale and never runs the unplanned script.
+			stale := domain.ErrStaleInputsResolution.Reason()
+
+			return ApplyResult{Reason: stale, State: g, Orders: append(orders, OrderResult{Reason: stale})}
+		} else {
+			// A forwarded create whose reference is taken fails on it here,
+			// before its script, and is skipped below.
+			oc = ls.applyOne(req, orderCells, batchInitialTxCount[name])
+		}
 		if !oc.OK && slices.Contains(req.GetApply().GetSkippableReasons(), domain.ReasonCode(oc.Reason)) {
 			ls = beforeOrder
 			orderCells = map[VolumeKey]bool{}
@@ -1008,6 +1035,30 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 		for key := range orderCells {
 			cells[key] = true
+		}
+
+		if oc.OK && oc.Skipped == nil {
+			accounts := accountTouches[name]
+			if accounts == nil {
+				accounts = map[string]struct{}{}
+				accountTouches[name] = accounts
+			}
+			for key := range orderCells {
+				accounts[key.Address] = struct{}{}
+			}
+			for address, metadata := range oc.AccountMetadata {
+				if len(metadata.GetValues()) != 0 {
+					accounts[address] = struct{}{}
+				}
+			}
+			action := req.GetApply().GetAction()
+			if add := action.GetAddMetadata(); add.GetTarget().GetAccount() != nil && len(add.GetMetadata()) != 0 {
+				accounts[add.GetTarget().GetAccount().GetAddr()] = struct{}{}
+			}
+			if del := action.GetDeleteMetadata(); del.GetTarget().GetAccount() != nil {
+				address := del.GetTarget().GetAccount().GetAddr()
+				accounts[address] = struct{}{}
+			}
 		}
 
 		logsBefore := ls.logs.Len()
@@ -1058,6 +1109,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
 		purged := ls.purgeZeroBalance(cells)
+		ls.closeEphemeralAccounts(accountTouches[name])
 
 		ann := ls.classifyVolumes(&base, cells, purged)
 		for _, ot := range orderTouches {
@@ -1847,8 +1899,7 @@ func (s *LedgerState) recordIndexedAddrs(base *LedgerState, firstNew uint64) {
 }
 
 // applyAddMetadata predicts a SaveMetadata, dispatching on the target. Metadata
-// lives outside the volume table, so it never touches the transient/purge
-// write-set.
+// lives outside the volume table but participates in account lifetime cleanup.
 func (s *LedgerState) applyAddMetadata(cmd *commonpb.SaveMetadataCommand) OrderResult {
 	switch t := cmd.GetTarget().GetTarget().(type) {
 	case *commonpb.Target_Account:
@@ -2279,6 +2330,44 @@ func (s *LedgerState) transientViolation(base *LedgerState, touched map[VolumeKe
 	return "", false
 }
 
+// closeEphemeralAccounts removes current state only when no asset/color cell
+// keeps the lifetime alive. Metadata-only births close at this boundary too.
+func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
+	compiled := s.compiled()
+	for address := range touched {
+		matched := s.match(address, compiled)
+		if matched == nil || matched.Persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			continue
+		}
+		live := false
+		for key, volume := range s.volumes.From(VolumeKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			if volume.Input.Cmp(&volume.Output) != 0 {
+				live = true
+
+				break
+			}
+		}
+		if live {
+			continue
+		}
+		for key := range s.volumes.From(VolumeKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			s.volumes = s.volumes.Delete(key)
+		}
+		for key := range s.metadata.From(MetaKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			s.metadata = s.metadata.Delete(key)
+		}
+	}
+}
+
 // purgeZeroBalance drops touched EPHEMERAL/TRANSIENT cells that landed at a zero
 // balance, mirroring the server's post-commit write-set sweep (PR #151).
 func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool) map[VolumeKey]bool {
@@ -2541,27 +2630,38 @@ func (g GlobalState) SeedQueryCheckpoints(ids []uint64, nextID uint64) GlobalSta
 	return g
 }
 
-func mirrorSafeRequest(req *servicepb.Request) bool {
-	switch req.GetType().(type) {
-	case *servicepb.Request_SetMetadataFieldType,
-		*servicepb.Request_RemoveMetadataFieldType,
-		*servicepb.Request_CreateIndex,
-		*servicepb.Request_DropIndex,
-		*servicepb.Request_SaveLedgerMetadata,
-		*servicepb.Request_DeleteLedgerMetadata,
-		*servicepb.Request_AddAccountType,
-		*servicepb.Request_RemoveAccountType,
-		*servicepb.Request_SetDefaultEnforcementMode,
-		*servicepb.Request_SaveNumscript:
-		return true
+// mirrorRefuses is the documented client-write contract of a mirror ledger
+// (mirror.md, "Client writes on a mirror ledger"): business writes would
+// diverge from the source, and a TRANSIENT account type would stall ingestion.
+// Every other ledger-scoped request is local configuration and is accepted.
+func mirrorRefuses(req *servicepb.Request) bool {
+	if at := chartRequest(req).GetAddAccountType(); at != nil {
+		return at.GetAccountType().GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
 	}
-
 	switch req.GetApply().GetAction().GetData().(type) {
-	case *servicepb.LedgerAction_AddAccountType,
-		*servicepb.LedgerAction_RemoveAccountType,
-		*servicepb.LedgerAction_SetDefaultEnforcementMode:
+	case *servicepb.LedgerAction_CreateTransaction,
+		*servicepb.LedgerAction_ExecuteNumscript,
+		*servicepb.LedgerAction_RevertTransaction,
+		*servicepb.LedgerAction_AddMetadata,
+		*servicepb.LedgerAction_DeleteMetadata:
 		return true
 	default:
 		return false
 	}
+}
+
+// mirrorCreateReason rejects a mirror ledger created with a TRANSIENT account
+// type before the batch reaches Raft, for the same reason as mirrorRefuses.
+func mirrorCreateReason(req *servicepb.Request) string {
+	create := req.GetCreateLedger()
+	if create.GetMode() != commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+		return ""
+	}
+	for _, at := range create.GetAccountTypes() {
+		if at.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+			return domain.ErrReasonValidation
+		}
+	}
+
+	return ""
 }

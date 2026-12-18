@@ -127,11 +127,14 @@ created by the published source binary, then verifies non-empty replay and
 post-upgrade writes on the target. A locally built source candidate is useful
 preflight evidence but does not replace the published-source upgrade test.
 
-If RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
-use the separate cutover criteria. With populated volumes from the published
+RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+Use the separate cutover criteria. With populated volumes from the published
 RC.6 binary, verify that an ordinary image upgrade cannot start RC.7 on those
 volumes. Verify the explicit cutover stops the source, starts the target on
-fresh volumes, and allows writes.
+fresh volumes, and allows writes. Backup Jobs use the checkpoint-only
+`ledgerctl store backup` command; the removed incremental-backup CLI is not a
+current execution path. Test that an old backup manifest cannot be used as an
+RC.7 restore source or overwritten by a new RC.7 backup.
 
 ## Derived object ownership boundary
 
@@ -245,6 +248,19 @@ memory, so reading the stored Cluster tag can produce an invalid backup image.
 Check both an omitted tag and a desired tag awaiting rollout; the Job must use
 the existing workload image in either case. A missing Ledger container or
 empty workload image must prevent Job creation and remain retryable.
+Operator ledgerctl invocations must carry explicit scopes declared by the
+operation builder, independently of CLI argument values. Verify that a mirror
+source ledger named `--index` does not add `WriteIndexes`, while actual initial
+index operations do. Index attribution reads need `ReadAudit` in addition to
+`ReadIndexes`, even when the ledger name resembles an option. Missing or
+ungranted scopes must fail before execution. Exercise the actual drain,
+suspension, backup and disk measurement paths against the RC.5 operator key
+allowlist; updating Credentials cannot change the allowlist loaded by old Pods.
+Synchronous backup Jobs need `WriteCluster` to start and `ReadCluster` to poll
+completion. The [CLI regression](../../../cmd/ledgerctl/store/backup_auth_test.go)
+exercises the real CLI against authenticated RPC policies: a write-only
+token starts the backup but fails the status read; both scopes allow completion.
+
 In-pod ledgerctl calls from Ledger and EventSink reconciliation must also
 return a retryable lookup error before exec while the StatefulSet is absent,
 then read the recreated workload mode on retry. Cover both callers separately

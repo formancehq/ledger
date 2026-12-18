@@ -14,9 +14,11 @@ func TestLockPreemptingCancelsPreemptibleHolder(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		var c Coordinator
-		holderCtx, unlock := c.LockPreemptible(context.Background())
+		lock, err := c.LockPreemptibleUntilSubmit(t.Context())
+		require.NoError(t, err)
+		holderCtx, unlock := lock.Context(), lock.Close
 
-		// The holder models a ConfChange waiting for a quorum that never
+		// The holder models a drain preflight waiting for a quorum that never
 		// returns: it releases the lock only once it is cancelled.
 		released := make(chan struct{})
 		go func() {
@@ -49,10 +51,11 @@ func TestLockPreemptingCancelsHolderAcquiredAfterFirstAttempt(t *testing.T) {
 		// retries. The retry must cancel the new holder too.
 		holderReady := make(chan context.Context, 1)
 		go func() {
-			holderCtx, unlock := c.LockPreemptible(context.Background())
-			holderReady <- holderCtx
-			<-holderCtx.Done()
-			unlock()
+			lock, err := c.LockPreemptibleUntilSubmit(t.Context())
+			require.NoError(t, err)
+			holderReady <- lock.Context()
+			<-lock.Context().Done()
+			lock.Close()
 		}()
 		c.Unlock()
 
@@ -87,8 +90,10 @@ func TestLockPreemptibleUnlockClearsHolder(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		var c Coordinator
-		holderCtx, unlock := c.LockPreemptible(context.Background())
-		unlock()
+		lock, err := c.LockPreemptibleUntilSubmit(t.Context())
+		require.NoError(t, err)
+		holderCtx := lock.Context()
+		lock.Close()
 
 		// A finished holder is not cancelled by a later force path.
 		require.NoError(t, c.LockPreempting(context.Background()))
@@ -206,8 +211,10 @@ func TestLockPreemptingDoesNotPreemptAfterCancellation(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		var c Coordinator
-		holderCtx, unlock := c.LockPreemptible(context.Background())
-		defer unlock()
+		lock, err := c.LockPreemptibleUntilSubmit(t.Context())
+		require.NoError(t, err)
+		holderCtx := lock.Context()
+		defer lock.Close()
 
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

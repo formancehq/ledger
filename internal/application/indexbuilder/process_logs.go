@@ -268,7 +268,7 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 
 			cfg := b.ledgerConfig(ledgerName)
 			var excludedVolumes *postingExclusions
-			if cfg.indexesPostingDerived() {
+			if cfg.indexesPostingDerived() || len(ledgerLog.GetPurgedAccounts()) > 0 {
 				excludedVolumes = proposals.excludedForLog(lastSeq, ledgerName, ledgerLog)
 			}
 
@@ -307,6 +307,11 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 			}
 
 			if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload(), excludedVolumes); err != nil {
+				_ = batch.Cancel()
+
+				return cursor, err
+			}
+			if err := b.indexPurgedAccounts(cfg, ledgerName, ledgerLog.GetPurgedAccounts()); err != nil {
 				_ = batch.Cancel()
 
 				return cursor, err
@@ -397,16 +402,11 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 		// independently maintained audit projection may already be ahead; audit
 		// queries trim its candidates to the main checkpoint's audit sequence.
 		// The materialization is atomic (temp dir + fsync + rename + .ready marker
-		// last), so a reader never observes a partial checkpoint. A live audit
-		// rebuild is waited through here, and a lifecycle transition during
-		// materialization retries the snapshot under the new ready generation.
-		// The indexed cursor is committed only after this block, so a builder
-		// that dies anywhere in it resumes at this same log and materializes
-		// again; a marked directory makes that a no-op. Until then reads on this
-		// replica return the retryable ErrCheckpointNotReady (Unavailable). Only
-		// a disabled or failed audit projection leaves the checkpoint behind for
-		// good: the cursor then moves on and the client deletes and recreates it
-		// (see openCheckpointStores).
+		// last), so a reader never observes a partial checkpoint. The audit
+		// wait is bounded. If the projection cannot certify the checkpoint, the
+		// builder resumes the business fold and leaves the checkpoint unavailable.
+		// Until the cursor moves, a restart can still materialize the checkpoint
+		// at the same business boundary.
 		if cpID := pendingCheckpointCreate; cpID > 0 {
 			b.pendingCheckpointMaterialization = pendingCheckpointMaterialization{
 				id:      cpID,

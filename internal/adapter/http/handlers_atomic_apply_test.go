@@ -42,8 +42,9 @@ func TestAtomicApplyHTTPRejectsInvalidRequests(t *testing.T) {
 		name, body, query string
 		headers           http.Header
 		status            int
-		code              string
+		code, detail      string
 	}{
+		{name: "removed script content hash", body: `{"requests":[{"apply":{"ledger":"one","action":{"executeNumscript":{"script":{"plain":"send","contentHash":"AQ=="}}}}}]}`, status: 400, code: "INVALID_REQUEST", detail: `unknown field "contentHash" in Script`},
 		{name: "empty batch", body: `{"requests":[]}`, status: 400, code: "INVALID_REQUEST"},
 		{name: "missing operation", body: `{"requests":[{}]}`, status: 400, code: "INVALID_REQUEST"},
 		{name: "null operation", body: `{"requests":[null]}`, status: 400, code: "INVALID_REQUEST"},
@@ -65,7 +66,11 @@ func TestAtomicApplyHTTPRejectsInvalidRequests(t *testing.T) {
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, r)
 			require.Equal(t, tc.status, w.Code, w.Body.String())
-			require.Equal(t, tc.code, decodeResponse[ErrorResponse](t, w).ErrorCode)
+			response := decodeResponse[ErrorResponse](t, w)
+			require.Equal(t, tc.code, response.ErrorCode)
+			if tc.detail != "" {
+				require.Contains(t, response.ErrorMessage, tc.detail)
+			}
 		})
 	}
 }

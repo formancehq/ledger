@@ -179,7 +179,7 @@ func TestPreload_IdempotencyOnlyProposalAppliesKeys(t *testing.T) {
 
 	const gen0Byte byte = 0
 
-	value := &commonpb.IdempotencyKeyValue{FirstLogSequence: 42, LogCount: 1, Hash: []byte("h"), HashVersion: 1, CreatedAt: 1700000000}
+	value := &commonpb.IdempotencyKeyValue{FirstLogSequence: 42, LogCount: 1, Hash: []byte("h"), CreatedAt: 1700000000}
 
 	executionPlan := &raftcmdpb.ExecutionPlan{
 		LastPersistedIndex: machine.Registry.Cache.BaseIndex.Gen0,

@@ -82,17 +82,17 @@ func (r *LedgerReconciler) handleIndexReconcile(ctx context.Context, ledger *led
 // Each ledgerctl invocation runs under its own exec timeout (ledgerExecTimeout)
 // since the reconcile issues several sequential commands.
 func (r *LedgerReconciler) reconcileIndexes(ctx context.Context, ledger *ledgerv1alpha1.Ledger, cluster *ledgerv1alpha1.Cluster, grpcPort int32) (bool, error) {
-	exec := func(args ...string) (string, error) {
+	exec := func(invocation ledgerctlInvocation) (string, error) {
 		execCtx, cancel := context.WithTimeout(ctx, ledgerExecTimeout)
 		defer cancel()
 
-		return r.ledgerctlExecOutput(execCtx, cluster, grpcPort, args...)
+		return r.ledgerctlExecOutput(execCtx, cluster, grpcPort, invocation)
 	}
 
 	return reconcileIndexesWithExec(ctx, ledger, exec)
 }
 
-func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger, exec func(...string) (string, error)) (bool, error) {
+func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger, exec func(ledgerctlInvocation) (string, error)) (bool, error) {
 	log := ctrl.LoggerFrom(ctx)
 	ledgerName := ledger.Spec.Name
 
@@ -109,7 +109,12 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 
 	desired := desiredIndexes(ledger.Spec.Indexes)
 
-	listOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json")
+	listOut, err := exec(ledgerctlInvocation{
+		Args:   []string{"indexes", "list", "--ledger", ledgerName, "--json"},
+		Scopes: []string{"ledger:ReadIndexes"},
+		// ListIndexes, then GetIndexStatus.
+		PreIndexScopes: []string{"ledger:ReadLedger", "ledger:ReadOps"},
+	})
 	if err != nil {
 		return false, err
 	}
@@ -119,7 +124,11 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		return false, err
 	}
 
-	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix)
+	attributedOut, err := exec(ledgerctlInvocation{
+		Args:           []string{"indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix},
+		Scopes:         []string{"ledger:ReadIndexes", "ledger:ReadAudit"},
+		PreIndexScopes: []string{"ledger:ReadLedger", "ledger:ReadOps", "ledger:ReadAudit"},
+	})
 	if err != nil {
 		return false, err
 	}
@@ -144,7 +153,10 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		}
 
 		if schema == nil {
-			schemaOut, schemaErr := exec("ledgers", "get-schema", "--json", "--", ledgerName)
+			schemaOut, schemaErr := exec(ledgerctlInvocation{
+				Args:   []string{"ledgers", "get-schema", "--json", "--", ledgerName},
+				Scopes: []string{"ledger:ReadAccount"},
+			})
 			if schemaErr != nil {
 				return false, schemaErr
 			}
@@ -156,7 +168,10 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		}
 
 		if metadataFieldNeedsUpdate(schema, mi) {
-			if _, setErr := exec(mi.setMetadataTypeArgs(ledgerName)...); setErr != nil {
+			if _, setErr := exec(ledgerctlInvocation{
+				Args:   mi.setMetadataTypeArgs(ledgerName),
+				Scopes: []string{"ledger:WriteMetadata"},
+			}); setErr != nil {
 				return false, setErr
 			}
 
@@ -169,7 +184,11 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	diff := diffIndexes(desired, actual, applied)
 
 	for _, mi := range diff.toCreate {
-		if _, createErr := exec(append(mi.createArgs(ledgerName), "--idempotency-key", creationPrefix+uuid.NewString())...); createErr != nil {
+		if _, createErr := exec(ledgerctlInvocation{
+			Args:           append(mi.createArgs(ledgerName), "--idempotency-key", creationPrefix+uuid.NewString()),
+			Scopes:         []string{"ledger:WriteIndexes"},
+			PreIndexScopes: []string{"ledger:WriteLedger"},
+		}); createErr != nil {
 			return false, createErr
 		}
 
@@ -186,7 +205,11 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		// gone out-of-band need no command but must still be relinquished from
 		// ownership below so a later external recreate is not mistaken as ours.
 		if actual[mi.canonical] {
-			if _, dropErr := exec(mi.dropArgs(ledgerName)...); dropErr != nil && !isLedgerNotFound(dropErr) {
+			if _, dropErr := exec(ledgerctlInvocation{
+				Args:           mi.dropArgs(ledgerName),
+				Scopes:         []string{"ledger:WriteIndexes"},
+				PreIndexScopes: []string{"ledger:WriteLedger"},
+			}); dropErr != nil && !isLedgerNotFound(dropErr) {
 				return false, dropErr
 			}
 

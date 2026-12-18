@@ -45,43 +45,6 @@ func TestHashOrders_ExcludesCoverageBits(t *testing.T) {
 		"CoverageBits must not change the idempotency hash")
 }
 
-// TestHashOrders_ExcludesInputsResolutionHash pins EN-1406 P1-3: the
-// per-CreateTransaction inputs_resolution_hash is admission-derived (admission
-// re-resolves the Numscript against CURRENT balances/metadata each time), so a
-// retry of the SAME state-reading request re-resolves at a changed balance and
-// carries a different hash. It MUST be excluded from the idempotency hash, or a
-// legitimate replay would be rejected as IDEMPOTENCY_KEY_CONFLICT.
-func TestHashOrders_ExcludesInputsResolutionHash(t *testing.T) {
-	t.Parallel()
-
-	makeOrder := func(resolutionHash []byte) *raftcmdpb.Order {
-		return &raftcmdpb.Order{
-			Type: &raftcmdpb.Order_LedgerScoped{
-				LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-					Ledger: "L",
-					Payload: &raftcmdpb.LedgerScopedOrder_Apply{
-						Apply: &raftcmdpb.LedgerApplyOrder{
-							Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
-								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-									Script: &commonpb.Script{Plain: "send [USD/2 10] (source = @a destination = @b)"},
-								},
-							},
-						},
-					},
-				},
-			},
-			Technical: &raftcmdpb.OrderTechnical{InputsResolutionHash: resolutionHash},
-		}
-	}
-
-	base := HashOrders([]*raftcmdpb.Order{makeOrder(nil)})
-
-	require.Equal(t, base, HashOrders([]*raftcmdpb.Order{makeOrder([]byte{0xde, 0xad})}),
-		"a resolution hash must not change the idempotency hash")
-	require.Equal(t, base, HashOrders([]*raftcmdpb.Order{makeOrder([]byte{0xbe, 0xef, 0x01})}),
-		"a DIFFERENT resolution hash (retry re-resolved at a changed balance) must still hash identically")
-}
-
 func TestHashOrders_ExcludesInputCheckpoints(t *testing.T) {
 	t.Parallel()
 	order := &raftcmdpb.Order{
@@ -141,9 +104,9 @@ func TestMarshalOrderBusinessIntent_ExcludesTechnical(t *testing.T) {
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger-a"},
 		},
 		Technical: &raftcmdpb.OrderTechnical{
-			CoverageBits:         []byte{0b1010_1010},
-			InputsResolutionHash: []byte("resolution-hash"),
-			PreloadUnavailable:   true,
+			CoverageBits:       []byte{0b1010_1010},
+			InputCheckpoints:   [][]byte{[]byte("checkpnt")},
+			PreloadUnavailable: true,
 		},
 	}
 
@@ -186,11 +149,11 @@ func TestHashOrders_MatchesHashProposal(t *testing.T) {
 		},
 	}
 
-	require.Equal(t, processor.HashProposal(&raftcmdpb.Proposal{Orders: orders}), HashOrders(orders),
+	require.Equal(t, processor.HashProposal(&raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}}), HashOrders(orders),
 		"HashOrders must be byte-identical to HashProposal so the checker re-derives the frozen hash")
 }
 
-func TestHashOrders_RevertRetryAcrossPostingOrderUpgrade(t *testing.T) {
+func TestHashOrders_RevertRetryAcrossCapabilityDeclaration(t *testing.T) {
 	t.Parallel()
 
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
@@ -200,13 +163,15 @@ func TestHashOrders_RevertRetryAcrossPostingOrderUpgrade(t *testing.T) {
 			}},
 		}},
 	}}
-	historical := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}}
-	upgraded := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}, RequiredCapabilities: []uint32{uint32(capabilities.RevertReversePostingOrder)}}
+	unmarked := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}}}
+	marked := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}}, RequiredCapabilities: []uint32{uint32(capabilities.TransactionUpdatedAt)}}
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
-	require.Equal(t, processor.HashProposal(historical), processor.HashProposal(upgraded),
+	require.Equal(t, processor.HashProposal(unmarked), processor.HashProposal(marked),
 		"proposal capability declaration must not change keyed request identity")
-	require.Equal(t, MarshalOrderBusinessIntent(historical.GetOrders()[0], nil), MarshalOrderBusinessIntent(upgraded.GetOrders()[0], nil))
+	require.Equal(t, MarshalOrderBusinessIntent(unmarked.GetBatch().GetOrders()[0], nil), MarshalOrderBusinessIntent(marked.GetBatch().GetOrders()[0], nil))
 }
 
 func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
@@ -235,8 +200,8 @@ func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
 	}
 
 	proposal := &raftcmdpb.Proposal{
-		Id:     1,
-		Orders: []*raftcmdpb.Order{order},
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}},
+		Id:      1,
 	}
 
 	// No idempotency check should be made
@@ -249,7 +214,7 @@ func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
 	mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
 
-	response, err := processor.ProcessOrders(proposal.GetOrders(), mockFactory(mockStore), noopSink{}, nil)
+	response, err := processor.ProcessOrders(proposal.GetBatch().GetOrders(), mockFactory(mockStore), noopSink{})
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	require.Len(t, response.Logs, 1)
@@ -360,7 +325,7 @@ func TestCreateLedgerAndTransactInSameBatch(t *testing.T) {
 		}},
 	}
 
-	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), noopSink{}, nil)
+	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), noopSink{})
 	require.NoError(t, err)
 	require.Len(t, response.Logs, 2)
 
@@ -428,7 +393,7 @@ func TestProcessOrders_OrdersResultAccumulator(t *testing.T) {
 		}}},
 	}
 
-	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), noopSink{}, nil)
+	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), noopSink{})
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	require.Len(t, response.Logs, 2)
@@ -527,7 +492,7 @@ func TestProcessOrders_SkipOnReferenceConflict(t *testing.T) {
 		},
 	}
 
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, nil)
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{})
 	require.NoError(t, err, "skip-tolerant order must not surface the whitelisted failure")
 	require.NotNil(t, response)
 
@@ -574,7 +539,7 @@ func TestProcessOrders_OrdersResultEmpty(t *testing.T) {
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
 
-	response, err := processor.ProcessOrders(nil, mockFactory(mockStore), noopSink{}, nil)
+	response, err := processor.ProcessOrders(nil, mockFactory(mockStore), noopSink{})
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	require.Empty(t, response.Logs)
@@ -620,7 +585,7 @@ func TestProcessOrders_MirrorReplayEmitsNoLog(t *testing.T) {
 	}
 
 	sink := &countingSink{}
-	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), sink, nil)
+	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), sink)
 	require.NoError(t, err)
 	require.NotNil(t, response)
 
@@ -681,15 +646,109 @@ func TestProcessOrders_PreloadUnavailableFailsInSequence(t *testing.T) {
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "prepared"}, nil)
 	mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
 
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{createLedger("prepared"), forwarded}, mockFactory(mockStore), noopSink{}, nil)
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{createLedger("prepared"), forwarded}, mockFactory(mockStore), noopSink{})
 	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
 	require.Nil(t, response)
+}
+
+// TestProcessOrders_PreloadUnavailableChecksReferenceFirst pins what a
+// forwarded order that whitelists TRANSACTION_REFERENCE_CONFLICT does at its
+// position: a conflicting reference skips it, an absent one fails the batch
+// with PRELOAD_UNAVAILABLE. The strict mock rejects any read past the
+// reference check, so the unplanned script is never resolved.
+func TestProcessOrders_PreloadUnavailableChecksReferenceFirst(t *testing.T) {
+	t.Parallel()
+
+	refKey := domain.TransactionReferenceKey{LedgerName: "test-ledger", Reference: "ref-x"}
+	forwarded := func(reasons ...commonpb.ErrorReason) *raftcmdpb.Order {
+		return &raftcmdpb.Order{
+			Technical: &raftcmdpb.OrderTechnical{PreloadUnavailable: true},
+			Type: &raftcmdpb.Order_LedgerScoped{
+				LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+					Ledger: "test-ledger",
+					Payload: &raftcmdpb.LedgerScopedOrder_Apply{
+						Apply: &raftcmdpb.LedgerApplyOrder{
+							SkippableReasons: reasons,
+							Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
+								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+									NumscriptReference: &raftcmdpb.NumscriptReference{Name: "ns", Version: "1.0.0"},
+									Reference:          "ref-x",
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+	setup := func(t *testing.T) (*MockScope, *kindStub[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue, commonpb.TransactionReferenceValueReader]) {
+		t.Helper()
+
+		mockStore := NewMockScope(gomock.NewController(t))
+		expectDefaultMetadataLimits(mockStore)
+		boundaries := &raftcmdpb.LedgerBoundaries{NextTransactionId: 1, NextLogId: 42}
+		expectGetLedger(mockStore, domain.LedgerKey{Name: "test-ledger"}, (&commonpb.LedgerInfo{Name: "test-ledger", Id: 1}).AsReader(), nil).AnyTimes()
+		expectGetBoundaries(mockStore, domain.LedgerKey{Name: "test-ledger"}, boundaries.AsReader(), nil).AnyTimes()
+
+		stubs := stubsFor(mockStore)
+		stubs.volumesStubFor(mockStore)
+		stubs.accountMetadataStubFor(mockStore)
+		stubs.transactionStatesStubFor(mockStore)
+		stubs.indexesStubFor(mockStore)
+		mockStore.EXPECT().LedgerMetadata().Return(&kindStub[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]{}).AnyTimes()
+		mockStore.EXPECT().PreparedQueries().Return(&kindStub[domain.PreparedQueryKey, *commonpb.PreparedQuery, commonpb.PreparedQueryReader]{}).AnyTimes()
+		trStub, _ := stubs.transactionReferencesStubFor(mockStore)
+
+		return mockStore, trStub
+	}
+
+	t.Run("conflicting reference skips the order", func(t *testing.T) {
+		t.Parallel()
+
+		mockStore, trStub := setup(t)
+		trStub.expectGet(refKey, (&commonpb.TransactionReferenceValue{TransactionId: 7}).AsReader(), nil)
+		mockStore.EXPECT().GetDate().Return((&commonpb.Timestamp{Data: 1234567890}).AsReader())
+		expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
+		mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
+
+		processor, err := NewRequestProcessor(nil, 0)
+		require.NoError(t, err)
+		response, err := processor.ProcessOrders(
+			[]*raftcmdpb.Order{forwarded(commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)},
+			mockFactory(mockStore), noopSink{})
+		require.NoError(t, err)
+		require.Len(t, response.Logs, 1)
+		skipped := response.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+		require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT, skipped.GetReason())
+	})
+
+	for name, reasons := range map[string][]commonpb.ErrorReason{
+		"absent reference fails the batch": {commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT},
+		"the failure itself is never skipped": {
+			commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT,
+			commonpb.ErrorReason_ERROR_REASON_PRELOAD_UNAVAILABLE,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mockStore, trStub := setup(t)
+			trStub.expectGet(refKey, nil, domain.ErrNotFound)
+
+			processor, err := NewRequestProcessor(nil, 0)
+			require.NoError(t, err)
+			response, err := processor.ProcessOrders([]*raftcmdpb.Order{forwarded(reasons...)}, mockFactory(mockStore), noopSink{})
+			require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
+			require.Nil(t, response)
+		})
+	}
 }
 
 // TestProcessOrders_PreloadUnavailableIsNeverSkipped pins that a
 // skippable_reasons whitelist naming PRELOAD_UNAVAILABLE does not turn a
 // forwarded order into a skip log: the order was never prepared, so there is
-// no executed outcome to skip over.
+// no executed outcome to skip over. Without a transaction reference the order
+// never reaches a scope.
 func TestProcessOrders_PreloadUnavailableIsNeverSkipped(t *testing.T) {
 	t.Parallel()
 
@@ -720,7 +779,7 @@ func TestProcessOrders_PreloadUnavailableIsNeverSkipped(t *testing.T) {
 		},
 	}
 
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, nil)
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{})
 	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
 	require.Nil(t, response)
 }

@@ -175,7 +175,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		Expect(manifest.Checkpoint.LastAuditSequence).To(BeNumerically(">", 0))
 		Expect(manifest.Checkpoint.LastLogSequence).To(Equal(resp.GetLastLogSequence()))
 		Expect(manifest.Checkpoint.LastAuditSequence).To(Equal(resp.GetLastAuditSequence()))
-		Expect(manifest.FormatVersion).To(Equal(backup.ManifestFormatVersion))
+		Expect(manifest.FormatVersion).To(Equal(backup.CurrentManifestFormatVersion))
 
 		// Verify all checkpoint files exist on S3 at their content-addressed keys.
 		for _, cf := range manifest.Checkpoint.Files {
@@ -244,7 +244,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		Expect(response.GetLastAuditSequence()).To(BeNumerically(">", beforeAudit))
 		manifest, err := readS3BackupManifest(ctx, s3Client)
 		Expect(err).To(Succeed())
-		Expect(manifest.FormatVersion).To(Equal(backup.ManifestFormatVersion))
+		Expect(manifest.FormatVersion).To(Equal(backup.CurrentManifestFormatVersion))
 		Expect(manifest.Checkpoint.Files).NotTo(BeEmpty())
 		Expect(manifest.Checkpoint.LastLogSequence).To(Equal(response.GetLastLogSequence()))
 		Expect(manifest.Checkpoint.LastAuditSequence).To(Equal(response.GetLastAuditSequence()))

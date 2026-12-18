@@ -882,14 +882,12 @@ func accountMatchesCollapsed(ls oracle.LedgerState, addr string, serverAcct *com
 		return false
 	}
 
-	// First usage has no server-side lifecycle yet. Incarnation dates appear
-	// together once history is active; the model does not predict their HLC
-	// values, but a served last update cannot precede insertion.
-	if serverAcct.GetFirstUsage() != nil {
-		return false
-	}
-	inserted, updated := serverAcct.GetInsertionDate(), serverAcct.GetUpdatedAt()
-	if (inserted == nil) != (updated == nil) ||
+	// Incarnation dates appear together once history is active; the model
+	// does not predict their values, but a served last update cannot precede
+	// insertion. First usage follows client transaction timestamps, so it is
+	// unordered with the other two.
+	inserted, updated, firstUsage := serverAcct.GetInsertionDate(), serverAcct.GetUpdatedAt(), serverAcct.GetFirstUsage()
+	if (inserted == nil) != (updated == nil) || (inserted == nil) != (firstUsage == nil) ||
 		inserted != nil && updated.GetData() < inserted.GetData() {
 		return false
 	}

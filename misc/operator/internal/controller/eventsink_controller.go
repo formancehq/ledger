@@ -115,14 +115,17 @@ func (r *EventSinkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return r.sinkFailure(ctx, &sink, "WaitingForCluster", errors.New("waiting for Ledger StatefulSet rollout"), sinkRequeueInterval)
 	}
 
-	exec := func(args ...string) (string, error) {
+	exec := func(invocation ledgerctlInvocation) (string, error) {
 		execCtx, cancel := context.WithTimeout(ctx, ledgerExecTimeout)
 		defer cancel()
 		delegate := ClusterReconciler{Client: r.Client, Config: r.Config, Clientset: r.Clientset}
 
-		return delegate.ledgerctlExecOutput(execCtx, &cluster, cluster.Spec.GrpcPort, args...)
+		return delegate.ledgerctlExecOutput(execCtx, &cluster, cluster.Spec.GrpcPort, invocation)
 	}
-	stdout, err := exec("events", "list", "--json")
+	stdout, err := exec(ledgerctlInvocation{
+		Args:   []string{"events", "list", "--json"},
+		Scopes: []string{"ledger:ReadOps"},
+	})
 	if err != nil {
 		return r.sinkFailure(ctx, &sink, "ListFailed", err, sinkRequeueInterval)
 	}
@@ -225,7 +228,10 @@ func reconcileSinkRuntime(sink *ledgerv1alpha1.EventSink, actual actualEventSink
 		if !exists {
 			return sinkActionAbsent, nil
 		}
-		_, err := exec("events", "remove-sink", "--name", sink.Name, "--controller-id", owner)
+		_, err := exec(ledgerctlInvocation{
+			Args:   []string{"events", "remove-sink", "--name", sink.Name, "--controller-id", owner},
+			Scopes: []string{"ledger:WriteOps"},
+		})
 		if err != nil {
 			return sinkActionFailed, err
 		}
@@ -236,7 +242,10 @@ func reconcileSinkRuntime(sink *ledgerv1alpha1.EventSink, actual actualEventSink
 		if eventSinksEqual(desiredEventSink(sink), actual) {
 			return sinkActionSynced, nil
 		}
-		_, err := exec("events", "remove-sink", "--name", sink.Name, "--controller-id", owner)
+		_, err := exec(ledgerctlInvocation{
+			Args:   []string{"events", "remove-sink", "--name", sink.Name, "--controller-id", owner},
+			Scopes: []string{"ledger:WriteOps"},
+		})
 		if err != nil {
 			return sinkActionFailed, err
 		}
@@ -244,7 +253,10 @@ func reconcileSinkRuntime(sink *ledgerv1alpha1.EventSink, actual actualEventSink
 		return sinkActionRemoved, nil
 	}
 	args := append(addNATSSinkArgs(desiredEventSink(sink)), "--controller-id", owner)
-	if _, err := exec(args...); err != nil {
+	if _, err := exec(ledgerctlInvocation{
+		Args:   args,
+		Scopes: []string{"ledger:WriteOps"},
+	}); err != nil {
 		return sinkActionFailed, err
 	}
 

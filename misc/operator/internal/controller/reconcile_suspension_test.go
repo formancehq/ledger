@@ -357,17 +357,22 @@ func runSuspensionCycle(t *testing.T, cancelPhase string, historicalHash bool) {
 	enableCalls := 0
 	exec := func(_ context.Context, _ *rest.Config, _ kubernetes.Interface, _, _, _ string, command []string) (*execResult, error) {
 		script := command[len(command)-1]
+		requireTokenScopesWithin(t, script, rc5OperatorCredentialScopes)
 		switch {
 		case strings.Contains(script, "'enable'"):
+			require.Equal(t, []string{"ledger:WriteOps"}, tokenScopes(t, script))
 			enableCalls++
 			maintenance = true
 
 			return nil, errors.New("injected lost maintenance response")
 		case strings.Contains(script, "'disable'"):
+			require.Equal(t, []string{"ledger:WriteOps"}, tokenScopes(t, script))
 			maintenance = false
 
 			return &execResult{}, nil
 		case strings.Contains(script, "'status'"):
+			require.Equal(t, []string{"ledger:ReadCluster"}, tokenScopes(t, script))
+
 			return &execResult{Stdout: fmt.Sprintf(`{"state":"Leader","leader":1,"maintenanceMode":%t,"nodes":[{"id":1,"suffrage":"Voter"}],"raftStatus":{"commit":10,"lastPersistedIndex":10}}`, maintenance)}, nil
 		default:
 			t.Fatalf("unexpected ledgerctl command: %v", command)

@@ -48,12 +48,12 @@ func TestApplyMirrorSyncUpdate_KeysOffEnvelopeNotProjection(t *testing.T) {
 	}
 
 	proposal := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{
+			{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: envelope, SourceLogCount: 7}}},
+		}}},
 		Id:            1,
 		Date:          &commonpb.Timestamp{Data: 1700000000},
 		ExecutionPlan: executionPlan,
-		TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{
-			{Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: envelope, SourceLogCount: 7}}},
-		},
 	}
 	// Stamp coverage bits on the TU so its scope admits the declared ledger
 	// (mirrors what makeEntry/admission does for production proposals).

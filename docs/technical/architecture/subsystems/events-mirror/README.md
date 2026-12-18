@@ -1,6 +1,7 @@
 # Events & Mirror
 
-Two leader-only background workers that tail the global log.
+Two leader-only background subsystems: events tail the committed global log;
+mirror workers poll external v2 sources and propose translated orders.
 
 - **Events** (`internal/application/events`) — emits domain events (transaction created, target-scoped metadata saved, account metadata updated by Numscript, etc.) to external sinks: NATS, Kafka, ClickHouse, Databricks, HTTP webhooks. At-least-once delivery, Raft-replicated cursors. Created-ledger events use a detached credential-redacted log projection; see [events](events.md#event-structure).
 - **Mirror** (`internal/application/mirror`) — runs per-ledger ingest from an external source (HTTP or PostgreSQL) and translates the source's logs into `MirrorIngest` Raft commands.
@@ -27,4 +28,4 @@ driver cancellation limits during leadership loss and shutdown.
 
 ## Related
 
-- [Consensus](../consensus/) — both workers tail the Raft log, both checkpoint via Raft.
+- [Consensus](../consensus/) — both workers rely on leader readiness and commit their progress through Raft.

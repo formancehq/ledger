@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
@@ -108,6 +109,16 @@ func (c *Checker) handleObservation(obs observation) {
 
 	c.removeInflight(obs.ticket)
 	defer c.tryDrain()
+
+	if replayFailure, ok := errors.AsType[*checkpointReplayFailure](obs.err); ok {
+		if !errors.Is(obs.err, context.Canceled) && !errors.Is(obs.err, context.DeadlineExceeded) {
+			assert.Unreachable("singleton_driver_model: committed checkpoint replay must return its logs",
+				internal.Details{"checkpointId": replayFailure.id, "error": obs.err.Error()})
+		}
+		markObservationProcessed(obs)
+
+		return
+	}
 
 	// Transient gRPC errors leave the model untouched — the bulk
 	// effectively didn't happen. Shutdown errors (ctx cancelled / deadline

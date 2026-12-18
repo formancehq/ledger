@@ -15,6 +15,10 @@ and both `linux/amd64` and `linux/arm64` images: `ledger` and
 tag; only stable releases also update `latest`. The release workflow then
 publishes the operator Helm charts, after their image is available.
 
+Ledger archives include the Apache-2.0 license for the embedded etcd WAL at
+`licenses/etcd-wal/LICENSE`, alongside the Ledger license. Ledger container
+images include the same texts under `/usr/share/licenses/ledger/`.
+
 ### Software bills of materials
 
 For a tag, including a release candidate, GoReleaser uses Syft from the
@@ -117,8 +121,11 @@ tagged on `main` while `release/vX.Y` only points at a commit.
 
 ## Pending: v3.1 marker
 
-`release/v3.0` was cut at `v3.0.0-rc.3` (`0e044f13`) without a marker, so
-`main` nightlies are `v3.0.0-rc.3.dev.N.g<sha>`.
+`release/v3.0` was cut at `v3.0.0-rc.3` (`0e044f13`) without a marker.
+While `main` continues the v3.0 release-candidate line, its nightly version
+follows the highest reachable RC tag; it is not permanently based on RC.3.
+Check `git describe --tags --abbrev=0` on the target commit before interpreting
+a nightly version.
 
 When `main` becomes v3.1 work, create `v3.1.0-0` on `0e044f13` with the steps
 above. Dispatch the workflow with `branch: release/v3.0`.

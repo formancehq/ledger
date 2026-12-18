@@ -222,6 +222,51 @@ func TestRunBackup_EndpointAliasAfterUncertainProposal(t *testing.T) {
 	}
 }
 
+func TestRunBackup_EndpointAliasesSharePublicationVersion(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRecoveryFixture(t)
+	fixture.orchestrator.jobs = fixture.jobs
+	storage := newRemoteStorage()
+	fixture.objects = storage.objects
+
+	first := testDestination()
+	first.GetS3().Endpoint = "http://localhost:9000"
+	second := first.CloneVT()
+	second.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
+	require.NotEqual(t, state.CanonicalDestinationKey(first), state.CanonicalDestinationKey(second))
+
+	manifestKey := backupinfra.ManifestKey(first.GetBucketId())
+	for i, attempt := range []struct {
+		destination *raftcmdpb.BackupDestination
+		version     string
+	}{
+		{first, "B"},
+		{second, "C"},
+		{first, "D"},
+	} {
+		sequence := uint64(i + 1)
+		fixture.seedLedger(sequence)
+		result, err := fixture.orchestrator.RunBackup(t.Context(), attempt.destination, storage, nil)
+		require.NoError(t, err, "checkpoint %d must publish against the current ETag", sequence)
+		require.Equal(t, sequence, result.LastLogSequence)
+		body, version, err := storage.GetVersionedFile(t.Context(), manifestKey)
+		require.NoError(t, err)
+		require.NoError(t, body.Close())
+		require.Equal(t, attempt.version, version)
+		fixture.dst = attempt.destination
+		fixture.assertRestorable(sequence)
+	}
+
+	reader, err := fixture.store.NewDirectReadHandle()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	recovered := state.NewBackupJobsState()
+	require.NoError(t, recovered.RestoreFromStore(reader))
+	require.Equal(t, "D", recovered.PublishedByDestination(first).GetManifestVersion())
+	require.Equal(t, "D", recovered.PublishedByDestination(second).GetManifestVersion())
+}
+
 type destinationObjects struct {
 	mu      sync.Mutex
 	objects map[string][]byte

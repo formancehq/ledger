@@ -139,6 +139,16 @@ archives:
   - tar.gz
   name_template: '{{ .ProjectName }}_{{ if or (not .IsNightly) (index .Env "DEV_VERSION") }}v{{ end }}{{ .Version }}_{{ .Os }}-{{ .Arch }}'
   wrap_in_directory: true
+  files:
+  - license*
+  - LICENSE*
+  - readme*
+  - README*
+  - changelog*
+  - CHANGELOG*
+  - src: internal/storage/wal/etcdwal/LICENSE
+    dst: licenses/etcd-wal
+    strip_parent: true
 - id: ledger-windows
   ids:
   - ledgerctl-windows
@@ -147,6 +157,16 @@ archives:
   - zip
   name_template: '{{ .ProjectName }}_{{ if or (not .IsNightly) (index .Env "DEV_VERSION") }}v{{ end }}{{ .Version }}_{{ .Os }}-{{ .Arch }}'
   wrap_in_directory: true
+  files:
+  - license*
+  - LICENSE*
+  - readme*
+  - README*
+  - changelog*
+  - CHANGELOG*
+  - src: internal/storage/wal/etcdwal/LICENSE
+    dst: licenses/etcd-wal
+    strip_parent: true
 
 # Catalog the actual downloaded archives, including their Go dependencies.
 sboms:
@@ -186,6 +206,9 @@ dockers_v2:
   - ledgerctl
   - ledger-pebble
   dockerfile: build.Dockerfile
+  extra_files:
+  - LICENSE
+  - internal/storage/wal/etcdwal/LICENSE
   images:
   - "{{ .Env.IMAGE_REPOSITORY }}"
   tags:

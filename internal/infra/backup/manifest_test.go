@@ -22,8 +22,9 @@ func TestValidateCheckpointOnlyManifest(t *testing.T) {
 		manifest Manifest
 		want     string
 	}{
-		{name: "checkpoint", manifest: Manifest{Checkpoint: checkpoint}},
-		{name: "missing checkpoint", manifest: Manifest{}, want: "no checkpoint files"},
+		{name: "checkpoint", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion, Checkpoint: checkpoint}},
+		{name: "old checkpoint", manifest: Manifest{Checkpoint: checkpoint}, want: "unsupported backup manifest format"},
+		{name: "missing checkpoint", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion}, want: "no checkpoint files"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -60,7 +61,7 @@ func TestReadManifest_CurrentFormatDecodes(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	storage := NewMockStorage(ctrl)
 
-	current := `{"formatVersion":1,"checkpoint":{"timestamp":"t","lastAppliedIndex":1,"lastLogSequence":1,"lastAuditSequence":1,"files":{"000001.sst":{"size":123,"key":"b/data/000001.sst.abc"}}}}`
+	current := `{"formatVersion":2,"checkpoint":{"timestamp":"t","lastAppliedIndex":1,"lastLogSequence":1,"lastAuditSequence":1,"files":{"000001.sst":{"size":123,"key":"b/data/000001.sst.abc"}}}}`
 	storage.EXPECT().GetFile(gomock.Any(), "k").
 		Return(io.NopCloser(bytes.NewReader([]byte(current))), nil)
 
@@ -91,15 +92,15 @@ func TestDecodeManifestRejectsOldFormat(t *testing.T) {
 	t.Parallel()
 	_, err := DecodeManifest([]byte(`{"checkpoint":{"files":{"CURRENT":{"size":1,"key":"b/data/CURRENT.hash"}}}}`))
 	require.ErrorContains(t, err, "unsupported backup manifest format version 0")
-	_, err = DecodeManifest([]byte(`{"formatVersion":1,"checkpoint":{"files":{"CURRENT":{"size":1,"key":"b/data/CURRENT.hash"}}},"exports":[]}`))
-	require.ErrorContains(t, err, "unknown field")
+	_, err = DecodeManifest([]byte(`{"formatVersion":1,"checkpoint":{"files":{"CURRENT":{"size":1,"key":"b/data/CURRENT.hash"}}}}`))
+	require.ErrorContains(t, err, "unsupported backup manifest format version 1")
 }
 
 func TestReadManifestOrEmpty_CorruptManifestReturnsError(t *testing.T) {
 	t.Parallel()
 
-	// A corrupt/undecodable manifest must NOT be masked as an empty manifest —
-	// doing so would reset backup history and let later incrementals skip data.
+	// A corrupt/undecodable manifest must not be masked as an empty manifest;
+	// doing so would discard the published checkpoint inventory.
 	ctrl := gomock.NewController(t)
 	storage := NewMockStorage(ctrl)
 	storage.EXPECT().GetFile(gomock.Any(), "k").

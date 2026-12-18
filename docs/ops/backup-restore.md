@@ -19,7 +19,7 @@ Pebble WAL files; the Raft WAL is not a backup artifact.
 A transaction confirmed before the backup's capture point is present in the
 checkpoint, whether in an SST or its Pebble WAL. Transactions concurrent with
 capture may be included or left for the next backup. Restore uses the latest
-checkpoint directly. The manifest must carry `formatVersion: 1`; previous
+checkpoint directly. The manifest must carry `formatVersion: 2`; previous
 backup formats are rejected before staging is activated. Start a new backup
 chain in a new destination namespace after the RC.7 storage break. Old
 object-store artifacts cannot be restored or reused by this binary. See [the upgrade policy](./upgrades.md#release-requirement-from-v300-rc1).
@@ -449,7 +449,7 @@ sequenceDiagram
 ### Starting the Server in Restore Mode
 
 ```bash
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./data --restore --grpc-port 8888
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./data --restore --grpc-port 8888
 ```
 
 In restore mode, only a minimal subset of the application runs:
@@ -494,9 +494,12 @@ The client calls `RestoreService.StartDownloadBackup`, which returns a job ID
 immediately and runs the actual transfer on a goroutine detached from the
 calling RPC. The client then polls `RestoreService.GetDownloadStatus` on
 `--poll-interval` until the job reaches a terminal state (SUCCEEDED, FAILED,
-or CANCELED). Pressing `Ctrl+C` issues `RestoreService.CancelDownload` so the
-staging directory is wiped before the CLI exits — the server-side goroutine
-never outlives the CLI.
+or CANCELED). Pressing `Ctrl+C` attempts `RestoreService.CancelDownload` using a fresh,
+bounded RPC context. The server cancels the job and waits up to five seconds
+for it to drain; cleanup may finish later. A failed cancel RPC, a polling
+transport error, or abrupt CLI termination can leave the detached job running.
+Do not treat CLI exit or a cancel acknowledgement as proof that staging cleanup
+has completed; verify the job state before retrying.
 
 The server-side job:
 
@@ -631,8 +634,9 @@ Client                       Restore Server                    Disk / Object Sto
    On Ctrl+C while polling:
   |--- CancelDownload ----------->|                               |
   |                               |--- cancel job ctx             |
-  |                               |--- wipe restore-staging/      |
-  |<-- ack ----------------------|                               |
+  |                               |--- wait up to 5s for drain    |
+  |<-- ack -----------------------|                               |
+  |                               |--- cleanup may finish later   |
 ```
 
 ---
@@ -715,7 +719,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 ledgerctl store bootstrap --driver azure --azure-account-name myaccount --azure-account-key <key> --azure-container backups --data-dir ./fresh-data --yes
 
 # 2. Start the server normally
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
 ```
 
 **File**: `cmd/ledgerctl/store/bootstrap.go`
@@ -727,13 +731,13 @@ ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootst
 After finalize (either via `restore finalize` or `store bootstrap`), restart the server in normal mode:
 
 ```bash
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./data --bootstrap --wal-dir ./wal --grpc-port 8888
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./data --bootstrap --wal-dir ./wal --grpc-port 8888
 ```
 
 On startup, the node detects the `RESTORED` marker in `NewNode()`:
 
 1. WAL is empty (first start) AND `RESTORED` marker exists:
-   - Calls `fsm.RecoverState()` to recover in-memory FSM counters from Pebble:
+   - Calls `Recovery.RecoverState()` to recover in-memory FSM counters from Pebble:
      - `nextLedgerID` from the highest existing ledger ID
      - `nextSequenceID` from the last log sequence
      - `lastAuditHash` and `nextAuditSequenceID` from the last audit entry
@@ -802,21 +806,21 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 ```bash
 # ── On the running cluster ──
 
-# 1. Create a backup to S3
-ledgerctl store backup --driver s3 --s3-bucket my-bucket --s3-region us-east-1
+# 1. Create a backup to S3 and wait for its publication
+ledgerctl store backup --driver s3 --s3-bucket my-bucket --s3-region us-east-1 --sync
 
 # ── On a fresh server ──
 
 # 2a. OPTION A: Offline bootstrap (no server needed, downloads from S3)
 ledgerctl store bootstrap --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data --yes
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
 
 # 2b. OPTION B: Online restore (3-step gRPC flow, downloads from S3)
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --restore --grpc-port 9999
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --restore --grpc-port 9999
 ledgerctl --server localhost:9999 restore download --s3-bucket my-bucket --s3-region us-east-1
 ledgerctl --server localhost:9999 restore finalize --yes
 # Stop restore server, then restart normally:
-ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
+ledger-server run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
 ```
 
 ---
@@ -843,6 +847,6 @@ ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootst
 | `cmd/ledgerctl/store/bootstrap.go` | `store bootstrap` CLI command (offline) |
 | **Post-Restore Bootstrap** | |
 | `internal/infra/node/restored_marker.go` | RESTORED marker read/write/remove |
-| `internal/infra/state/machine.go` | `RecoverState()` — FSM state recovery from Pebble |
+| `internal/infra/state/recovery.go` | `Recovery.RecoverState()` — FSM state recovery from Pebble |
 | **Integrity Checker** | |
 | `internal/application/check/checker.go` | Hash chain, volumes, metadata verification |

@@ -23,8 +23,8 @@ An earlier design carried one typed field per attribute kind all the way from th
 ```mermaid
 flowchart TB
     D["Declaration — GENERIC<br/>plan.Coverage<br/>Attributes[attrCode][U128] = CoverageEntry"]
-    R["Resolution — TYPED<br/>attrResolver registry<br/>12 dal.SubAttr* codes"]
-    L["Loading — TYPED<br/>preload.Loaders<br/>12 named fields"]
+    R["Resolution — TYPED<br/>attrResolver registry<br/>13 dal.SubAttr* codes"]
+    L["Loading — TYPED<br/>preload.Loaders<br/>13 named fields"]
     D -->|"attrCode dispatch"| R --> L
 ```
 
@@ -45,7 +45,10 @@ type Coverage struct {
 }
 ```
 
-The map-of-maps shape collapses **12** of the 13 former typed key fields into a single generic dispatch keyed by attribute code — the same code the FSM uses to route through `AttributeCoverage.attr_code`. The 13th, idempotency, did **not** collapse: it survives as the separate `IdempotencyKeys` field and is never routed by `attr_code`. See [idempotency keys are a separate channel](#idempotency-keys-are-a-separate-channel) for why.
+The map-of-maps dispatch is keyed by attribute code — the same code the FSM uses
+to route `AttributeCoverage.attr_code`. Account incarnations are included among
+the 13 current attribute kinds. Idempotency remains a separate `IdempotencyKeys`
+field and is never routed by `attr_code`. See [idempotency keys are a separate channel](#idempotency-keys-are-a-separate-channel) for why.
 
 **`Coverage.Add(attrCode byte, canonical []byte)`** records one key. `attributes.MakeKey(canonical)` returns `(id attributes.U128, tag uint64)`; the `id` becomes the map key and the `tag` is stored alongside the canonical bytes. `Add` is **idempotent** — a repeat `Add` for the same key is a no-op, so duplicate declarations within one proposal deduplicate for free. The caller **transfers ownership** of the slice: it must not mutate `canonical` afterwards.
 
@@ -85,7 +88,7 @@ Every component that emits a proposal declares its own `Coverage`, next to the c
 | Mirror worker | `extractMirrorNeeds` — `internal/application/mirror/worker.go`; the same `MirrorIngest` payload helper is used, while the worker declares its own `MirrorSync` technical-update needs |
 | Events emitter | `internal/application/events/emitter.go` — empty `Coverage` |
 | Backup proposer | `internal/bootstrap/backup_proposer.go` |
-| Cluster-config reconciler | `proposeClusterConfigIfNeeded` — `internal/bootstrap/module.go` — empty `Coverage` |
+| Cluster policy reconciler | `reconcileClusterPolicy` in `internal/bootstrap/module.go` calls `AdmitClusterPolicy` with empty `Coverage`. |
 | Idempotency-eviction scheduler | `internal/infra/state/idempotency_eviction_scheduler.go`, wired in `internal/bootstrap/module.go` — empty `Coverage` |
 
 There is **no central proposal-type → `Coverage` registry**. Such a registry was rejected: it couples the preload package to every proposal type and reliably falls behind reality. The component knows what it reads, so the component declares it.
@@ -104,7 +107,7 @@ checks repeated values through the per-order gated Scope before the next
 dependent query. A changed metadata value returns retryable stale
 before resolution can follow it to an undeclared account. With matching
 checkpoints, a later coverage miss is a genuine under-declaration and remains
-fatal. Older orders retain their aggregate-hash path on replay. A fixed,
+fatal. A fixed,
 always-declared key such as a revert target uses its own digest check.
 
 Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the checkpoint check runs *before* the gate can fire for this cause, and never in place of it.
@@ -131,17 +134,17 @@ in `internal/infra/plan/submit_technical.go`. It never inspects the command body
 
 ## Layers 2 and 3 — resolution and loading (typed)
 
-`internal/infra/plan/attribute_resolvers.go` holds a `map[byte]attrResolver`, with **12** registered `dal.SubAttr*` codes:
+`internal/infra/plan/attribute_resolvers.go` holds a `map[byte]attrResolver`, with **13** registered `dal.SubAttr*` codes:
 
-`SubAttrLedger`, `SubAttrBoundary`, `SubAttrVolume`, `SubAttrReference`, `SubAttrSinkConfig`, `SubAttrNumscriptVersion`, `SubAttrNumscriptContent`, `SubAttrTransaction`, `SubAttrMetadata`, `SubAttrPreparedQuery`, `SubAttrLedgerMetadata`, `SubAttrIndex`.
+`SubAttrLedger`, `SubAttrBoundary`, `SubAttrVolume`, `SubAttrReference`, `SubAttrSinkConfig`, `SubAttrNumscriptVersion`, `SubAttrNumscriptContent`, `SubAttrTransaction`, `SubAttrMetadata`, `SubAttrPreparedQuery`, `SubAttrLedgerMetadata`, `SubAttrIndex`, `SubAttrAccountIncarnation`.
 
 Each is a `protoAttrResolver[T]` carrying its `attrCode`, `typeName`, `cache`, `loader`, `getValue` and `bloom`. The generic `Coverage.Attributes` key — the `attrCode` byte — is what selects the resolver, and from there everything is typed again.
 
 The bloom filter is consulted **here**, at the resolution layer, not below it: `bloom` is a field on the resolver, and it is held as a closure rather than a captured pointer because `bloom.FilterSet` is swappable across the ledger's lifetime.
 
-`internal/infra/preload/loader.go` defines the typed loading layer. `Loaders`, built by `preload.NewLoaders()`, has **12 named fields** — one per attribute type, each an `*AttributeLoader[T]`:
+`internal/infra/preload/loader.go` defines the typed loading layer. `Loaders`, built by `preload.NewLoaders()`, has **13 named fields** — one per attribute type, each an `*AttributeLoader[T]`:
 
-`Volumes`, `References`, `Ledgers`, `Boundaries`, `SinkConfigs`, `AccountMetadata`, `NumscriptVersions`, `Transactions`, `NumscriptContents`, `PreparedQueries`, `LedgerMetadata`, `Indexes`.
+`Volumes`, `References`, `Ledgers`, `Boundaries`, `SinkConfigs`, `AccountMetadata`, `NumscriptVersions`, `Transactions`, `NumscriptContents`, `PreparedQueries`, `LedgerMetadata`, `Indexes`, `AccountIncarnations`.
 
 This is the surviving typed shape, and `loader.go` (plus its test) is the entire package — the loaders are the only thing `internal/infra/preload` contains. Everything upstream of them, including the parallel resolution that drives them, lives in `internal/infra/plan`.
 
@@ -169,7 +172,7 @@ func (s *CacheSnapshotter) MirrorPreload(
 ) error
 ```
 
-It populates **both** in-memory generations and mirrors to `0xFF` at both byte positions. `attrCode` picks the slot; `value.raw_value` carries the vtproto-marshalled bytes; `attrID` carries the U128 plus the xxh3 collision tag.
+It populates **both** in-memory generations and mirrors to `ZoneCache` (`0x02`) at both byte positions. `attrCode` picks the slot; `value.raw_value` carries the vtproto-marshalled bytes; `attrID` carries the U128 plus the xxh3 collision tag.
 
 There is **also** a slot-level `MirrorPreload` on `protoSnapshotSlot[V]` — the inner call the `CacheSnapshotter` method dispatches to once `attrCode` has selected the slot. It takes the two generation bytes, the `attrID` and the marshalled bytes directly, with no `attrCode` and no `*raftcmdpb.AttributeValue`, because the slot already knows its own type.
 
@@ -179,24 +182,23 @@ The discriminator between them: **only the `CacheSnapshotter` method takes `attr
 
 `Builder.Build(aggregate *Coverage, operations []WriteOperation) (*BuildResult, error)` (`internal/infra/plan/builder.go`) resolves the aggregate and produces the `ExecutionPlan` the proposal carries. `Builder.Run(...)` (`internal/infra/plan/runner.go`) drives the whole propose sequence around it.
 
-`ExecutionPlan` (`misc/proto/raft_cmd.proto:761`):
+`ExecutionPlan` (`misc/proto/raft_cmd.proto:756`):
 
 | Field | Meaning |
 |-------|---------|
 | `fixed64 lastPersistedIndex = 1` | cache-generation boundary index computed at propose time from the *predicted* next Raft index (`cache.BoundaryIndex(nextIndex, GenerationThreshold)`, `internal/infra/plan/builder.go`); `Machine.Preload` requires it to equal the base index of Gen0 or Gen1, else the seeds would target a generation that no longer exists (hard error + `assert.Unreachable`). Despite the name it is **not** a persistence cursor — that is `Machine.LastPersistedIndex()`, an unrelated value. |
-| `fixed64 cache_epoch = 4` | cache epoch at admission time; the FSM rejects on mismatch |
-| `repeated AttributeCoverage attributes = 6` | the resolved coverage entries |
-| `repeated ReloadIdempotencyKey idempotency_keys = 7` | the separate idempotency channel |
-| `reserved 2, 3, 5, 8` | former `preloads`, `touches`, `declared`, `productions` |
+| `fixed64 cache_epoch = 2` | cache epoch at admission time; the FSM rejects on mismatch |
+| `repeated AttributeCoverage attributes = 3` | the resolved coverage entries |
+| `repeated ReloadIdempotencyKey idempotency_keys = 4` | the separate idempotency channel |
 
 ### `AttributeCoverage` — seed vs coverage-only
 
-`AttributeCoverage` (`misc/proto/raft_cmd.proto:793`) carries `AttributeID id = 1`, `uint32 attr_code = 2` and an **optional** `AttributeValue value = 3`. That optionality is the whole distinction:
+`AttributeCoverage` (`misc/proto/raft_cmd.proto:793`) carries `AttributeID id = 1`, `uint32 attr_code = 2`, an **optional** `AttributeValue value = 3` and `repeated uint32 expected_absent_for_orders = 4` (see [absence expectations](#absence-expectations)). The optionality of `value` is the whole distinction:
 
 - **`value` set ⇒ seed.** The key was a cache miss at admission and the Pebble load hit, so the entry carries the value and the FSM seeds the cache through `MirrorPreload`.
 - **`value` nil ⇒ coverage-only.** The entry authorises the read but writes nothing. No preemptive promote pass is needed: `AttributeCache.Get`'s gen0→gen1 fallback handles the read, and `KeyStore.Tombstone`'s lazy Gen0-tombstone fabrication handles the delete.
 
-`AttributeValue` holds a single `bytes raw_value = 1` — the value is type-erased on the wire, and the FSM dispatches the typed unmarshal via the parent entry's `attr_code`.
+`AttributeValue` holds `bytes raw_value = 1` and `uint64 birth_sequence = 2`. The value is type-erased on the wire, and the FSM dispatches the typed unmarshal via the parent entry's `attr_code`. Only volume and account metadata seeds use the birth sequence to select an incarnation-scoped cache slot, including birth zero; other attribute types ignore it. Coverage-only entries carry no value or birth sequence.
 
 ### `coverage_bits`, computed per operation at marshal time
 
@@ -205,6 +207,27 @@ The discriminator between them: **only the `CacheSnapshotter` method takes `attr
 `Builder.Run` assigns the result onto each operation's `Target` **immediately before every marshal** — the happy path and the rare rebuild under the proposal guard alike. Bit positions must be re-resolved at marshal time because the `ExecutionPlan` is only finalised after `Build` and may be swapped out on a rebuild; a bitset computed once and reused would index into the wrong plan.
 
 The bitset lives on `OrderTechnical` (`misc/proto/raft_cmd.proto:64`) and `TechnicalUpdate` (`misc/proto/raft_cmd.proto:486`) — **not** on the order body. That move was EN-1558: technical execution data is kept out of the audit hashes, so stamping `coverage_bits` does not disturb the business-intent bytes the audit chain binds.
+
+### Absence expectations
+
+`AttributeCoverage.expected_absent_for_orders` lists the batch positions of the
+orders whose planning observed the entry's key as absent. A producer records an
+absence with `Coverage.ExpectAbsent`, which also declares the key, on the
+`WriteOperation` that sits at the order's batch position. `Builder.Run` fills
+the lists when it assigns coverage bits, for the first plan and for a plan
+rebuilt under the guard. The binding is per order, not per plan: a later order
+in the same batch can observe the key present, for example after a same-batch
+save, and is then not listed.
+
+The FSM validates the lists before preload: positions are strictly increasing,
+each names an order of the batch, and that order's `coverage_bits` select the
+entry. Anything else is `INVALID_EXECUTION_PLAN`. `ScopeFactory.NewOrderScope`
+binds an order's expectations while it walks the entries the order covers. The
+coverage gate enforces them on every gated read of that order: a read that
+finds an expected-absent key present fails with `STALE_INPUTS_RESOLUTION`,
+since the plan did not account for its value, and `domain.StoreFailure` keeps
+that reason. Handlers do not check expectations themselves. The Numscript
+reference resolution is the only producer.
 
 ### `PredictedIndex` and the proposal guard
 
@@ -274,7 +297,7 @@ sequenceDiagram
     else match
         FSM->>FSM: Machine.Preload: pre-validate ALL AttributeCoverage
         alt entry carries a value
-            FSM->>C: MirrorPreload → both generations + 0xFF mirror
+            FSM->>C: MirrorPreload → both generations + ZoneCache mirror
         else coverage-only
             FSM->>FSM: authorize the read, write nothing
         end

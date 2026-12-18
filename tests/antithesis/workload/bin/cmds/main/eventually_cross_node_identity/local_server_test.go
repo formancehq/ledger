@@ -44,9 +44,10 @@ func TestIdentityOracleLocalServer(t *testing.T) {
 	state, err := cluster.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
 	require.NoError(t, err)
 	require.Len(t, state.GetNodes(), 1)
-	// The bootstrap advertises the host IP; localhost above reaches exactly
-	// that same leased local server. Production candidates dial advertised DNS.
-	candidate := &internal.PerNodeConn{Addr: state.GetNodes()[0].GetServiceAddress(), NodeID: state.GetLocalNode(), Bucket: client, Cluster: cluster}
+	// The sole member advertises its peer port; the candidate dials the public port.
+	peerAddr := state.GetNodes()[0].GetServiceAddress()
+	require.NotEqual(t, os.Getenv("LEDGER_GRPC_ADDR"), peerAddr)
+	candidate := &internal.PerNodeConn{Addr: os.Getenv("LEDGER_GRPC_ADDR"), PeerAddr: peerAddr, NodeID: state.GetLocalNode(), Bucket: client, Cluster: cluster}
 	reports := runOracle(ctx, internal.PerNodeConns{candidate}, oracleConfig{Attempts: 3, ConvergenceWindow: 5 * time.Second, CallTimeout: 5 * time.Second, Wait: pollDelay})
 	require.NotEmpty(t, reports)
 	last := reports[len(reports)-1]

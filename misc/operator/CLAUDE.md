@@ -15,7 +15,7 @@ nix develop --command go test ./...
 nix develop --command golangci-lint run
 ```
 
-## ClusterConfig Reconciliation
+## Cluster policy reconciliation
 
 `spec.cache.rotationThreshold` and every `spec.bloom.*` field are part of
 `computeSpecHash` (see `hash.go`). Any change to these fields:
@@ -25,16 +25,14 @@ nix develop --command golangci-lint run
    strategy in `reconcile_statefulset.go::buildStatefulSetSpec`.
 3. Each new pod boots with the updated env vars (mapped from CLI flags by
    `service.BindEnvToCommand` in go-libs).
-4. When the new template's eventual leader fires `LeaderReadyEvent`,
-   `internal/bootstrap/module.go::proposeClusterConfigIfNeeded` diffs the
-   CLI-derived config against the persisted state and proposes a Raft entry
-   carrying `ClusterConfig`.
-5. The FSM applies via `applyClusterConfig` — deterministic across all nodes
-   (cache reset + bloom rebuild). The "Cache is the source of authority"
-   invariant from `CLAUDE.md` holds because the apply is replicated, not
-   per-node.
+4. The leader runs `reconcileClusterPolicy` in `internal/bootstrap/module.go`.
+   It compares the desired configuration and revision with the committed policy
+   and submits a `SetClusterPolicy` control for a newer revision.
+5. The FSM applies the committed settings on every node. Cache rotation and
+   Bloom rebuilds use this replicated policy.
 
-Convergence is therefore bounded by: time to roll the STS + one election cycle.
+Reconciliation retries while the node stays leader. Changes to the desired
+configuration require a newer `clusterPolicyRevision`.
 
 Validation lives in `cluster_controller.go::validateClusterConfig`. Defaults
 remain server-side (`cmd/server/server.go::loadBloomConfig`) — do not mirror

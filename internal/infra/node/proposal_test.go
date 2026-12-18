@@ -39,13 +39,14 @@ func TestProposalSetPredictedIndexPatchesSerializedPayload(t *testing.T) {
 
 func TestProposalSerializesPreparedCapabilityAfterPredictedIndex(t *testing.T) {
 	t.Parallel()
-	command := &raftcmdpb.Proposal{Id: 1, Orders: []*raftcmdpb.Order{{
-		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+	command := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{
+			Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+					Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+				}},
 			}},
-		}},
-	}}}
+		}}}}, Id: 1}
 	command.RequiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 	proposal, err := NewProposal(1, command)
 	require.NoError(t, err)
@@ -57,7 +58,7 @@ func TestProposalSerializesPreparedCapabilityAfterPredictedIndex(t *testing.T) {
 	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes}, proposal.RequiredCapabilities())
 }
 
-func TestNewProposalMarksUnifiedClusterConfigWithoutReplacingBusinessMarker(t *testing.T) {
+func TestNewProposalDoesNotMarkPolicyControl(t *testing.T) {
 	t.Parallel()
 	command := &raftcmdpb.Proposal{Id: 1, RequiredCapabilities: []uint32{uint32(capabilities.StrictAccountTypes)},
 		Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
@@ -65,22 +66,22 @@ func TestNewProposalMarksUnifiedClusterConfigWithoutReplacingBusinessMarker(t *t
 		}}}
 	proposal, err := NewProposal(1, command)
 	require.NoError(t, err)
-	want := []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.UnifiedClusterConfig)}
+	want := []uint32{uint32(capabilities.StrictAccountTypes)}
 	require.Equal(t, want, command.GetRequiredCapabilities())
 	decoded := new(raftcmdpb.Proposal)
 	require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
 	require.Equal(t, want, decoded.GetRequiredCapabilities())
-	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.UnifiedClusterConfig}, proposal.RequiredCapabilities())
+	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes}, proposal.RequiredCapabilities())
 }
 
-func TestNewProposalLeavesLegacyPolicyControlUnmarked(t *testing.T) {
+func TestNewProposalLeavesPolicyControlWithoutTechnicalFieldsUnmarked(t *testing.T) {
 	t.Parallel()
 	command := &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
 		Policy: &commonpb.ClusterPolicy{Revision: 2},
 	}}}
 	proposal, err := NewProposal(1, command)
 	require.NoError(t, err)
-	require.Empty(t, command.GetRequiredCapabilities(), "released policy proposals remain valid before activation")
+	require.Empty(t, command.GetRequiredCapabilities())
 	require.Empty(t, proposal.RequiredCapabilities())
 }
 
@@ -111,41 +112,10 @@ func TestNewProposalReservesPredictedIndexCapacity(t *testing.T) {
 	}
 }
 
-func TestNewProposalDerivesActivePolicyCapabilities(t *testing.T) {
+func TestNewProposalDerivesActiveCapabilitiesFromTransition(t *testing.T) {
 	command := &raftcmdpb.Proposal{
-		Id: 1,
-		Orders: []*raftcmdpb.Order{{
-			Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
-				Payload: &raftcmdpb.SystemScopedOrder_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyOrder{
-					Policy: &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
-						{Id: 7, Active: true},
-						{Id: 8, Active: false},
-					}},
-				}},
-			}},
-		}},
-	}
-
-	proposal, err := NewProposal(1, command)
-	require.NoError(t, err)
-	require.Equal(t, []capabilities.CapabilityID{7}, proposal.ActivePolicyCapabilities())
-
-	active := proposal.ActivePolicyCapabilities()
-	active[0] = 99
-	require.Equal(t, []capabilities.CapabilityID{7}, proposal.ActivePolicyCapabilities(), "candidate metadata must be defensive")
-}
-
-func TestNewProposalDerivesActivePolicyCapabilitiesFromNativePolicy(t *testing.T) {
-	command := &raftcmdpb.Proposal{
-		Id: 1,
-		Payload: &raftcmdpb.Proposal_SetClusterPolicy{
-			SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
-				Policy: &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
-					{Id: 7, Active: true},
-					{Id: 8, Active: false},
-				}},
-			},
-		},
+		Id:      1,
+		Payload: &raftcmdpb.Proposal_CapabilityActivation{CapabilityActivation: &commonpb.CapabilityActivation{Id: 7, Active: true}},
 	}
 
 	proposal, err := NewProposal(1, command)

@@ -3,7 +3,6 @@ package processing
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/zeebo/blake3"
@@ -13,7 +12,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -43,7 +41,6 @@ type RequestProcessor struct {
 // apply-child handlers. Per-batch fields (caches) are owned by the
 // *RequestProcessor and live for the lifetime of a ProcessOrders call.
 type Context struct {
-	requiredCapabilities []uint32
 	// auditReplay executes recorded business intent without operational quotas.
 	auditReplay bool
 
@@ -52,20 +49,26 @@ type Context struct {
 
 	// Per-order — set by the dispatcher before calling the handler.
 	Scope Scope
-	// InputsResolutionHash is the admission-derived Numscript inputs hash for
-	// THIS order (from OrderTechnical). It lives on the parent Order, not the
-	// CreateTransactionOrder handlers see, so the dispatcher stages it here for
-	// the stale-inputs check. Empty when the order carries no resolution hash.
-	InputsResolutionHash []byte
 	// InputCheckpoints chain sorted batches of admission's new inputs.
 	InputCheckpoints [][]byte
 
 	// RevertTargetDigest is the admission-derived digest of what the revert
 	// target looked like when admission declared THIS order's volume coverage
-	// (from OrderTechnical). Like InputsResolutionHash it lives on the parent
+	// (from OrderTechnical). It lives on the parent
 	// Order, so the dispatcher stages it here for processRevertTransaction.
 	// Empty for every non-revert order.
 	RevertTargetDigest []byte
+
+	// PreloadUnavailable is set when admission forwarded THIS order without
+	// planning its script (from OrderTechnical). Nothing past the order's
+	// transaction reference check is covered.
+	PreloadUnavailable bool
+
+	// NumscriptPlanningFailed is set when admission forwarded THIS order after
+	// its Numscript planning failed (from OrderTechnical). The
+	// CreateTransaction handler then re-runs that planning in place of
+	// execution, against InputCheckpoints.
+	NumscriptPlanningFailed bool
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
 	// this batch mutated it, captured by processApply on the first *apply* order
@@ -103,24 +106,16 @@ type Context struct {
 	AssetCache     map[string]cachedAssetPrecision
 }
 
-func (ctx *Context) hasCapability(id capabilities.CapabilityID) bool {
-	return slices.Contains(ctx.requiredCapabilities, uint32(id))
-}
-
 // stampTransactionUpdate records the scope date as the last update of an
-// existing transaction when the order carries capability TransactionUpdatedAt.
+// existing transaction.
 func (ctx *Context) stampTransactionUpdate(state *commonpb.TransactionState) {
-	if ctx.hasCapability(capabilities.TransactionUpdatedAt) {
-		state.UpdatedAt = ctx.Scope.GetDate().Mutate()
-	}
+	state.UpdatedAt = ctx.Scope.GetDate().Mutate()
 }
 
 // stampTransactionUpdateAt is stampTransactionUpdate with the source date of
 // a mirror ingest.
 func (ctx *Context) stampTransactionUpdateAt(state *commonpb.TransactionState, sourceDate *commonpb.Timestamp) {
-	if ctx.hasCapability(capabilities.TransactionUpdatedAt) {
-		state.UpdatedAt = sourceDate.CloneVT()
-	}
+	state.UpdatedAt = sourceDate.CloneVT()
 }
 
 // NewRequestProcessor creates a new RequestProcessor with the given meter.
@@ -255,19 +250,16 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // Successive calls return independent scopes — the previous scope's
 // coverage map is never mutated. Per-order isolation is therefore
 // structural: order N's scope cannot read keys declared by order M.
-// requiredCapabilities is the declaration persisted on the proposal; nil
-// retains historical unmarked behavior.
-func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, false, requiredCapabilities)
+func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, false)
 }
 
-// ProcessAuditedOrders replays recorded business effects under their persisted
-// capability declaration. Operational quotas are live apply concerns.
-func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, true, requiredCapabilities)
+// ProcessAuditedOrders replays recorded business effects without operational quotas.
+func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, true)
 }
 
-func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
 
@@ -277,7 +269,6 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	// orchestrators.
 	ctx := &Context{
 		auditReplay:          auditReplay,
-		requiredCapabilities: slices.Clone(requiredCapabilities),
 		NumscriptCache:       p.numscriptCache,
 		CompiledTypes:        p.compiledTypesCache,
 		AssetCache:           p.assetCache,
@@ -300,15 +291,16 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// dedup gate could replay an earlier outcome under the batch's key.
 		// Reaching it means every earlier order applied and there is nothing
 		// to replay: fail here, in sequence, so an earlier order's definitive
-		// rejection wins over this preparation gap. The marker sits before the
-		// skip matcher on purpose: a skippable_reasons whitelist cannot turn a
-		// never-prepared order into a skip. The flag is part of the committed
+		// rejection wins over this preparation gap. An order that can skip on
+		// its transaction reference goes on to its handler, which checks the
+		// reference and then fails the same way: that check reads only keys
+		// the request itself declares. The flag is part of the committed
 		// order bytes, so every voter reaches the same verdict.
-		if order.GetTechnical().GetPreloadUnavailable() {
+		if order.GetTechnical().GetPreloadUnavailable() && !skipsOnReferenceConflict(order) {
 			return nil, domain.ErrPreloadUnavailable
 		}
 
-		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
+		orderScope, scopeErr := scopeFactory.NewOrderScope(i, order.GetTechnical().GetCoverageBits())
 		if scopeErr != nil {
 			// Invariant violation surfaced by the FSM: the execution plan
 			// shipped by admission is structurally inconsistent. Detected
@@ -508,9 +500,8 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 // MarshalOrderBusinessIntent returns the deterministic wire bytes of an order's
 // business intent: the order with its OrderTechnical sub-message excluded. This
 // defines what the audit hash chain (AuditItem.serialized_order) and the
-// order-based idempotency hash bind. The proposal's RequiredCapabilities
-// declares revert posting order separately and is outside the idempotency
-// hash, so retries across an upgrade match their frozen outcomes.
+// order-based idempotency hash bind. Proposal-level metadata is outside
+// these bytes.
 //
 // Execution metadata normally lives on OrderTechnical, which is excluded so the
 // SAME logical request always serializes identically (idempotency dedup / replay
@@ -519,11 +510,6 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 //
 //   - coverage_bits: admission rebuilds it from the proposal-wide ExecutionPlan,
 //     so the same order in a different batch would otherwise serialize differently.
-//   - inputs_resolution_hash: admission recomputes it by re-resolving the
-//     Numscript against CURRENT balances/metadata, so a retry of a state-reading
-//     script re-resolves at a changed balance and would otherwise differ — turning
-//     a legitimate replay into an IDEMPOTENCY_KEY_CONFLICT (EN-1406 P1-3). It is a
-//     preload/staleness hint, not logical identity.
 //   - input_checkpoints: cumulative admission-time distinct-input digests used
 //     by new orders to detect a change before the next dependent query.
 //   - preload_unavailable: an admission-forwarding marker, never logical identity.
@@ -589,12 +575,12 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 // handlers; system-scoped handlers don't receive it.
 func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
-	// Stage this order's admission-derived inputs hash (from OrderTechnical) for
-	// the stale-inputs check in the numscript producer, which only sees the
-	// CreateTransactionOrder.
-	ctx.InputsResolutionHash = order.GetTechnical().GetInputsResolutionHash()
+	// Stage the input checkpoints from OrderTechnical for Numscript replay,
+	// where the script runner sees only the inner transaction order.
 	ctx.InputCheckpoints = order.GetTechnical().GetInputCheckpoints()
 	ctx.RevertTargetDigest = order.GetTechnical().GetRevertTargetDigest()
+	ctx.PreloadUnavailable = order.GetTechnical().GetPreloadUnavailable()
+	ctx.NumscriptPlanningFailed = order.GetTechnical().GetNumscriptPlanningFailed()
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil
 	ctx.LedgerInfo = nil
@@ -667,8 +653,6 @@ func processSystemScoped(ss *raftcmdpb.SystemScopedOrder, ctx *Context) (*common
 		return processSetQueryCheckpointSchedule(payload.SetQueryCheckpointSchedule, ctx)
 	case *raftcmdpb.SystemScopedOrder_DeleteQueryCheckpointSchedule:
 		return processDeleteQueryCheckpointSchedule(ctx)
-	case *raftcmdpb.SystemScopedOrder_SetClusterPolicy:
-		return processSetClusterPolicy(payload.SetClusterPolicy, ctx)
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", ss.GetPayload())}
 	}

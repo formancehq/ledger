@@ -150,7 +150,7 @@ shell. See [Local validation](local-validation.md).
 After any change to interfaces annotated with `//go:generate mockgen`, regenerate mocks:
 
 ```bash
-go generate ./...
+bash scripts/agent-validation-env --ephemeral nix develop --command go generate ./...
 ```
 
 Do not maintain a static interface inventory here; annotations are the source

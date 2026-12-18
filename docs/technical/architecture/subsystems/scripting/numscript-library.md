@@ -9,8 +9,8 @@ The numscript library is a per-ledger repository for storing, retrieving, and re
 Each numscript is identified by a **name** (e.g. `payment-with-fees`) scoped to a ledger, and holds one or more **versions**. The library is **immutable and append-only**:
 
 - **Every version is an explicit full semver** (`major.minor.patch`). Saving with an empty, `"latest"`, or partial version is rejected with `NUMSCRIPT_INVALID_VERSION`.
-- **Content entries are immutable.** Once `payment-with-fees` `1.0.0` is stored it can never be overwritten or removed. Re-saving the same `(name, version)` returns `NUMSCRIPT_VERSION_ALREADY_EXISTS`.
-- **There is no delete and no restore.** Nothing tombstones or clears a version; the only mutation is appending a new one.
+- **Content entries are immutable.** Within a live ledger, `payment-with-fees` `1.0.0` cannot be overwritten or individually removed. Re-saving the same `(name, version)` returns `NUMSCRIPT_VERSION_ALREADY_EXISTS`.
+- **There is no per-version delete or restore.** Deleting the owning ledger range-deletes its library projections; retained audit history remains available to the checker.
 - **A version can carry a description.** The optional free-text `description` (at most 1024 bytes) is stored with that version and is part of its immutable entry, so changing it means saving a new version. It is part of the audited `SaveNumscriptOrder` and `SavedNumscriptLog`, and the checker compares it with the stored entry. Newline and tab are allowed; any other C0, DEL or C1 control character is rejected so stored text cannot carry terminal escape sequences. Both rejections return reason `VALIDATION`; the audit log records the failure code `NUMSCRIPT_DESCRIPTION_TOO_LONG` or `NUMSCRIPT_DESCRIPTION_INVALID_CHAR`. ledgerctl escapes control characters, including newline and tab, when it prints a description. Servers before `v3.0.0-rc.5` ignore the field and still save the version, so a client that depends on the description checks that the save response echoes it.
 - **Each name has a `latest` pointer equal to the greatest stored semver.** Saving advances the pointer to `max(current, saved)`. Versions may be saved out of order — saving `1.0.0` after `2.0.0` leaves the pointer at `2.0.0`.
 
@@ -26,8 +26,8 @@ The read-only APIs (`GetNumscript`) resolve the `version` selector as follows:
 |---|---|---|
 | `""` (empty) or `"latest"` | Read the latest pointer (greatest stored semver), then fetch that exact version | Greatest stored semver, or `NOT_FOUND` if the name has no versions |
 | `"1.0.0"` (full semver) | Direct lookup on the exact semver key | Exact match or `NOT_FOUND` |
-| `"1.0"` (major.minor) | Range scan `[1.0.0, 1.1.0)`, take the **highest** | Highest `1.0.x` patch |
-| `"1"` (major only) | Range scan `[1.0.0, 2.0.0)`, take the **highest** | Highest `1.x.y` minor+patch |
+| `"1.0"` (major.minor) | Scan the name’s versions, filter major/minor, take the highest numeric semver | Highest `1.0.x` patch |
+| `"1"` (major only) | Scan the name’s versions, filter major, take the highest numeric semver | Highest `1.x.y` minor+patch |
 | Anything else: a non-canonical spelling (`"01.0.0"`, `"1.02"`, `"01"`) or not a version (`"x"`, `"1.2.3.4"`) | None | `NOT_FOUND` |
 
 Every component of a full or partial selector must be canonical decimal, with no sign and no leading zero, the same form `SaveNumscript` requires. A stored version is only reachable through its exact spelling, so `"01.0.0"` does not read `1.0.0`.
@@ -41,7 +41,9 @@ An **executable** `ScriptReference` in a transaction is stricter — `version` i
 
 ### Syntax Validation
 
-Scripts are parsed and validated **at save time**, not at transaction-creation time. This catches syntax errors early. The parser uses the same Numscript interpreter as transaction execution, with all experimental features enabled.
+Saved scripts are parsed at save time so syntax errors surface before use.
+Transaction execution still resolves, compiles, and validates the selected program
+and its variables. This catches syntax errors early. The parser uses the same Numscript interpreter as transaction execution, with all experimental features enabled.
 
 ### Read-only source analysis
 
@@ -75,6 +77,9 @@ same source and server version, with no persisted effect.
 ## API
 
 ### HTTP Endpoints
+
+Library paths below are relative to `/v3/{ledger}`. The source-analysis
+endpoint above is cluster-scoped and uses its explicitly shown path.
 
 | Method | Path | Description |
 |---|---|---|
@@ -213,19 +218,19 @@ Transaction metadata and transaction references are not valid in this mode.
 Numscript content is a Pebble-backed projection, and the FSM apply path must never read Pebble (invariant #3) — so a transaction that references `"latest"` cannot resolve the pointer at apply time by itself. Resolution is split between admission (which reads Pebble but must not mutate the audited order) and the FSM (which is deterministic but reads only the cache through the coverage gate):
 
 1. **Admission does not rewrite the reference.** The `"latest"` (or exact) selector is carried into the `raftcmdpb.Order` verbatim so the audited command matches what the client sent. Admission's only job is to *plan* the reads the FSM will make.
-2. **Admission declares the coverage the FSM needs.** For a `"latest"` reference it declares the per-name latest-pointer key (`SubAttrNumscriptVersion`) and, having discovered the current greatest semver, the corresponding content key (`SubAttrNumscriptContent`). The greatest is computed as `max(intra-bulk overlay, persisted)` so a save earlier in the same bulk is visible.
+2. **Admission declares the coverage the FSM needs.** For a `"latest"` reference it declares the per-name latest-pointer key (`SubAttrNumscriptVersion`) and, having discovered the current greatest semver, the corresponding content key (`SubAttrNumscriptContent`). The greatest is computed as `max(intra-bulk overlay, persisted)` so a save earlier in the same bulk is visible. A save later in the bulk is not: the FSM applies it after the reference, so admission records the absence instead.
 3. **The FSM resolves at apply time.** `processCreateTransaction` reads the latest pointer through the gated `Scope`, then checks that the greatest version's content was actually preloaded:
 
    ```go
    greatest, _ := s.GetNumscriptLatestVersion(ledger, name)
-   if s.CheckCoverage(dal.SubAttrNumscriptContent,
-       domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) != nil {
+   if !s.IsCovered(dal.SubAttrNumscriptContent,
+       domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) {
        return domain.ErrStaleProposal   // retryable
    }
    info, _ := s.ResolveNumscriptContent(ledger, name, greatest)
    ```
 
-4. **Skew is handled by stale-retry.** If another proposal advanced the latest pointer between admission's read and this apply, the content the FSM now needs was never preloaded, the coverage check misses, and the order is rejected with `ErrStaleProposal` (`KindUnavailable`, retryable). Re-admission observes the new greatest and declares the right content key. This is the same class of backstop as `PredictedIndex`: a no-op on the happy path, a bounded retry on genuine cross-proposal races.
+4. **Skew is handled by stale-retry.** If another proposal advanced the latest pointer between admission's read and this apply, the content the FSM now needs was never preloaded. `Scope.IsCovered` reports it without recording a coverage miss, since this is an expected race rather than an admission bug, and the order is rejected with `ErrStaleProposal` (`KindUnavailable`, retryable). Re-admission observes the new greatest and declares the right content key. This is the same class of backstop as `PredictedIndex`: a no-op on the happy path, a bounded retry on genuine cross-proposal races.
 
 ```
 POST /{ledger}/transactions  { scriptReference: { name: "payment", version: "latest" } }
@@ -242,7 +247,7 @@ Raft replication (all nodes)
     ▼
 FSM Apply: processCreateTransaction
     ├── GetNumscriptLatestVersion → greatest
-    ├── CheckCoverage(SubAttrNumscriptContent, {name, greatest})
+    ├── IsCovered(SubAttrNumscriptContent, {name, greatest})
     │        └── miss → ErrStaleProposal (retry)
     └── ResolveNumscriptContent(name, greatest) → content
     │
@@ -329,7 +334,9 @@ Numscript data lives in the attributes zone as two projections, both keyed by le
 | `SubAttrNumscriptContent` (`0x0A`) | `NumscriptEntryKey{LedgerName, Name, Version}` | `NumscriptInfo` | Immutable per-version content entry |
 | `SubAttrNumscriptVersion` (`0x09`) | `NumscriptVersionKey{LedgerName, Name}` | `NumscriptVersionValue` | Per-name latest pointer (greatest stored semver) |
 
-`NumscriptEntryKey` encodes `[ledger padded 64B][name]\x00[version]`; the version is stored as a plain semver string. `NumscriptVersionKey` encodes `[ledger padded 64B][name]`. Partial-version range scans on the read path exploit the ordering of the semver-string component within the content key range.
+`NumscriptEntryKey` encodes `[ledger padded 64B][name]\x00[version]`; the version is stored as a plain semver string. `NumscriptVersionKey` encodes `[ledger padded 64B][name]`. Partial selectors scan all content entries for the ledger/name prefix, parse
+each semver, and choose the highest matching numeric version. Lexicographic
+string order is not semantic version order (for example `1.10.0` vs `1.2.0`).
 
 Both projections are audit-log derivable and are re-verified by the checker — see [Checker: `compareNumscripts`](../checker/checker.md).
 
@@ -342,12 +349,13 @@ Numscript data uses the same preloading pattern as other system attributes (see 
 | `NumscriptVersions` | `NumscriptVersionKey{LedgerName, Name}` | `NumscriptVersionValue` | Latest pointer per name |
 | `NumscriptContents` | `NumscriptEntryKey{LedgerName, Name, Version}` | `NumscriptInfo` | Per-version content |
 
-The FSM reads both only through the gated `Scope` (`GetNumscriptLatestVersion`, `ResolveNumscriptContent`, `CheckCoverage`), so every read is admitted by the per-order coverage bits (invariant #9).
+The FSM reads both only through the gated `Scope` (`GetNumscriptLatestVersion`, `ResolveNumscriptContent`, `IsCovered`), so every read is admitted by the per-order coverage bits (invariant #9).
 
 ### Admission Preloading
 
 - **Save.** Admission declares both the latest pointer (`SubAttrNumscriptVersion`) and the target content key (`SubAttrNumscriptContent`) for the `(name, version)` being written, so the FSM can enforce immutability (duplicate → `NUMSCRIPT_VERSION_ALREADY_EXISTS`) and advance the pointer to the greatest semver.
 - **Reference.** For a `"latest"` reference, admission declares the latest pointer plus the content key for the discovered greatest semver (see [Resolution Flow](#resolution-flow--admission-plans-the-fsm-resolves)). For an exact reference, it declares just that content key. Absent keys are declared with a `Declare` plan so a never-recorded script surfaces as `ErrNotFound` (→ `NUMSCRIPT_NOT_FOUND`) rather than a coverage fault.
+- **Unresolved reference.** Admission does not refuse a reference it cannot resolve. It declares the same keys, omitting the content key when a `"latest"` selector found no version, plans no script dependencies and records the missing key, the content or the `"latest"` pointer, as an absence expectation of that order in the execution plan. If a save commits before apply, the FSM rejects the order as stale instead of executing the unplanned script. The FSM returns `NUMSCRIPT_NOT_FOUND` after idempotency lookup: a fresh refusal is audited, and a keyed retry replays its retained outcome after a ledger deletion purges the library. See [the replay contract](../admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 
 ### Intra-Batch Propagation
 

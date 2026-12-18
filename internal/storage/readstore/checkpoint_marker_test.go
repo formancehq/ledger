@@ -67,6 +67,9 @@ func TestCheckpointMarkerRequiresStableAuditGeneration(t *testing.T) {
 		"a rebuild that starts during materialization must keep the checkpoint unavailable")
 
 	s.SetAuditProjectionState(false, false)
+	ready, err = s.MarkCheckpointReadyAtAuditGeneration(dir, generation)
+	require.NoError(t, err)
+	require.False(t, ready, "a completed rebuild must also invalidate the old generation")
 	_, _, generation = s.AuditProjectionStateWithGeneration()
 	ready, err = s.MarkCheckpointReadyAtAuditGeneration(dir, generation)
 	require.NoError(t, err)
@@ -131,7 +134,7 @@ func TestWaitForCheckpointFastPath(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	require.NoError(t, s.WaitForCheckpoint(ctx, dir, nil))
+	require.NoError(t, s.WaitForCheckpoint(ctx, dir, dir, 0, nil))
 }
 
 // TestWaitForCheckpointBlocksUntilMarker reproduces the EN-1460 create-side
@@ -149,7 +152,7 @@ func TestWaitForCheckpointBlocksUntilMarker(t *testing.T) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			waitErr <- s.WaitForCheckpoint(ctx, dir, nil)
+			waitErr <- s.WaitForCheckpoint(ctx, dir, dir, 0, nil)
 		}()
 
 		// The waiter must not return yet — the marker is absent. Wait returns
@@ -190,7 +193,7 @@ func TestWaitForCheckpointContextCancel(t *testing.T) {
 
 		waitErr := make(chan error, 1)
 		go func() {
-			waitErr <- s.WaitForCheckpoint(ctx, dir, nil)
+			waitErr <- s.WaitForCheckpoint(ctx, dir, dir, 0, nil)
 		}()
 
 		synctest.Wait()
@@ -224,14 +227,14 @@ func TestWaitForCheckpointDeletedWhileWaiting(t *testing.T) {
 		var deleted atomic.Bool
 		waitErr := make(chan error, 1)
 		go func() {
-			waitErr <- s.WaitForCheckpoint(ctx, dir, func() (bool, error) {
+			waitErr <- s.WaitForCheckpoint(ctx, dir, dir, 0, func() (CheckpointPrimaryState, error) {
 				value := deleted.Load()
 				select {
 				case checked <- struct{}{}:
 				default:
 				}
 
-				return value, nil
+				return CheckpointPrimaryState{Deleted: value}, nil
 			})
 		}()
 		select {
@@ -262,10 +265,55 @@ func TestWaitForCheckpointDeletionCheckError(t *testing.T) {
 	// The lifecycle check must not be bypassed by the ready-marker fast path.
 	require.NoError(t, dal.MarkCheckpointReady(dir))
 	wantErr := errors.New("checkpoint lifecycle unavailable")
-	err := s.WaitForCheckpoint(context.Background(), dir, func() (bool, error) {
-		return false, wantErr
+	err := s.WaitForCheckpoint(context.Background(), dir, dir, 0, func() (CheckpointPrimaryState, error) {
+		return CheckpointPrimaryState{}, wantErr
 	})
 	require.ErrorIs(t, err, wantErr)
+}
+
+func TestWaitForCheckpointDeletionSupersedesMissedReadCapture(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	mainDir, readDir := t.TempDir(), t.TempDir()
+	require.NoError(t, dal.MarkCheckpointReady(mainDir))
+	require.NoError(t, dal.MarkCheckpointReady(readDir))
+	batch := s.NewBatch()
+	const sequence = 7
+	require.NoError(t, s.WriteProgress(batch, sequence))
+	require.NoError(t, batch.Commit())
+
+	checks := 0
+	err := s.WaitForCheckpoint(t.Context(), mainDir, readDir, sequence, func() (CheckpointPrimaryState, error) {
+		checks++
+		if checks == 1 {
+			// The first snapshot saw a live checkpoint. Deletion commits
+			// and cleans up the markers before the waiter observes them.
+			require.NoError(t, os.RemoveAll(mainDir))
+			require.NoError(t, os.RemoveAll(readDir))
+
+			return CheckpointPrimaryState{}, nil
+		}
+
+		return CheckpointPrimaryState{Deleted: true}, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, checks)
+}
+
+func TestWaitForCheckpointChecksMainMarkerAfterPrimaryProgress(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	mainDir, readDir := t.TempDir(), t.TempDir()
+	require.NoError(t, dal.MarkCheckpointReady(readDir))
+
+	err := s.WaitForCheckpoint(t.Context(), mainDir, readDir, 0, func() (CheckpointPrimaryState, error) {
+		// The applier published the marker and then advanced the cursor
+		// before the waiter sampled the primary snapshot.
+		require.NoError(t, dal.MarkCheckpointReady(mainDir))
+
+		return CheckpointPrimaryState{PastCreation: true}, nil
+	})
+	require.NoError(t, err)
 }
 
 func TestWaitForCheckpointReturnsTerminalProjectionFailure(t *testing.T) {
@@ -275,7 +323,7 @@ func TestWaitForCheckpointReturnsTerminalProjectionFailure(t *testing.T) {
 	s := newTestStore(t)
 	waitErr := make(chan error, 1)
 	go func() {
-		waitErr <- s.WaitForCheckpoint(context.Background(), dir, nil)
+		waitErr <- s.WaitForCheckpoint(context.Background(), dir, dir, 0, nil)
 	}()
 
 	s.SetReadProjectionFailed()

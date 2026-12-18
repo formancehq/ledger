@@ -268,7 +268,7 @@ func newOracleLifecycleClients(t *testing.T, fixture *oracleLifecycleFixture) (s
 	client := servicepb.NewBucketServiceClient(conn)
 
 	return client, internal.PerNodeConns{&internal.PerNodeConn{
-		Addr: "replica-1", NodeID: 1, Bucket: client, Cluster: clusterpb.NewClusterServiceClient(conn),
+		Addr: "replica-1:8888", PeerAddr: "replica-1", NodeID: 1, Bucket: client, Cluster: clusterpb.NewClusterServiceClient(conn),
 	}}
 }
 
@@ -280,7 +280,7 @@ func newOracleLifecycleFleet(t *testing.T, fixture *oracleLifecycleFixture, cand
 		conn := newOracleTestConn(t, fixture.bucket(addr), &oracleLifecycleClusterServer{fixture: fixture, addr: addr})
 		conns = append(conns, &internal.PerNodeConn{
 			// Candidate addresses are not proof of membership or node ID.
-			Addr: addr, Bucket: servicepb.NewBucketServiceClient(conn), Cluster: clusterpb.NewClusterServiceClient(conn),
+			Addr: addr, PeerAddr: addr, Bucket: servicepb.NewBucketServiceClient(conn), Cluster: clusterpb.NewClusterServiceClient(conn),
 		})
 	}
 

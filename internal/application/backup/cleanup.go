@@ -174,9 +174,8 @@ func (c *Cleanup) tick(ctx context.Context) {
 	}
 }
 
-// reconcilePublication either finalizes the intent already visible in S3 or
-// changes the old manifest's ETag before releasing the destination. The
-// conditional S3 write fences a delayed Put from the previous leader.
+// reconcilePublication either finalizes the intent already visible in object
+// storage or fences a delayed publication from the previous leader.
 func (c *Cleanup) reconcilePublication(ctx context.Context, job *raftcmdpb.BackupJob) error {
 	dst := job.GetDestination()
 	if dst.GetS3() == nil && dst.GetAzure() == nil {

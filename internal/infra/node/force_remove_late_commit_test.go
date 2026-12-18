@@ -51,35 +51,24 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, removed, "a refused force removal must not write a tombstone")
 
-	// The refused call still preempted the promotion's caller; the entry
-	// remains in the log.
 	select {
 	case err := <-promotion:
-		require.ErrorIs(t, err, membership.ErrConfChangePreempted)
-		require.ErrorIs(t, err, context.Canceled)
-	case <-ctx.Done():
-		t.Fatal("PromoteLearner was not preempted")
+		t.Fatalf("refused force removal ended pending promotion: %v", err)
+	default:
 	}
 
 	// Removing the other unreachable voter makes node 1 a quorum. The
-	// preempted promotion then commits and applies without a waiter.
+	// same promotion caller receives the committed and applied result.
 	require.NoError(t, n.ForceRemoveNode(ctx, 2))
-	require.Eventually(t, func() bool {
-		return setup.fsm.LastPersistedIndex() >= promotionIndex
-	}, 10*time.Second, time.Millisecond, "the preempted promotion did not apply after quorum shrank")
+	require.NoError(t, receiveForceRemoveError(t, promotion))
+	require.GreaterOrEqual(t, setup.fsm.LastPersistedIndex(), promotionIndex)
 	require.ElementsMatch(t, []uint64{1, 3}, n.confState.Load().GetVoters())
 	_, registered := m.PeerAddresses()[3]
 	require.True(t, registered, "the late promotion must keep node 3's peer row")
 
 	// Node 3 is now an unreachable voter with nothing pending, so the
 	// operator's retry succeeds once the promotion has applied.
-	var retryErr error
-	require.Eventually(t, func() bool {
-		retryErr = n.ForceRemoveNode(ctx, 3)
-
-		return !errors.Is(retryErr, ErrForceRemovePendingConfChange)
-	}, 10*time.Second, 10*time.Millisecond)
-	require.NoError(t, retryErr)
+	require.NoError(t, forceRemoveOnceApplied(ctx, t, n, 3))
 
 	require.ElementsMatch(t, []uint64{1}, n.confState.Load().GetVoters())
 	snapshot, err := setup.wal.Snapshot()
@@ -181,17 +170,8 @@ func TestForceRemoveNodeAllowsTargetOfUnappliedRefresh(t *testing.T) {
 	refreshIndex := waitForConfChangeInWAL(t, n, raftpb.ConfChangeUpdateNode, 2)
 
 	require.NoError(t, n.ForceRemoveNode(ctx, 2))
-	select {
-	case err := <-refresh:
-		require.ErrorIs(t, err, membership.ErrConfChangePreempted)
-	case <-ctx.Done():
-		t.Fatal("RefreshMembership was not preempted")
-	}
-
-	// Node 1 alone is now the quorum, so the refresh commits and applies.
-	require.Eventually(t, func() bool {
-		return setup.fsm.LastPersistedIndex() >= refreshIndex
-	}, 10*time.Second, time.Millisecond, "the preempted refresh did not apply after quorum shrank")
+	require.NoError(t, receiveForceRemoveError(t, refresh))
+	require.GreaterOrEqual(t, setup.fsm.LastPersistedIndex(), refreshIndex)
 	require.ElementsMatch(t, []uint64{1}, n.confState.Load().GetVoters())
 	require.Empty(t, n.confState.Load().GetLearners())
 	_, wired := m.PeerAddresses()[2]
@@ -238,9 +218,8 @@ func TestRemoveNodeVerifiesAbsence(t *testing.T) {
 	require.ErrorContains(t, err, "ConfChangeAddLearnerNode of node 3")
 	select {
 	case err := <-addition:
-		require.ErrorIs(t, err, membership.ErrConfChangePreempted)
-	case <-ctx.Done():
-		t.Fatal("AddLearner was not preempted")
+		t.Fatalf("refused force removal ended pending addition: %v", err)
+	default:
 	}
 	removed, err := m.IsRemoved(3, instance3)
 	require.NoError(t, err)
@@ -256,16 +235,31 @@ func TestRemoveNodeVerifiesAbsence(t *testing.T) {
 	// Removing the dead voter lets the addition commit; node 3 becomes a
 	// learner and can then be removed.
 	require.NoError(t, n.ForceRemoveNode(ctx, 2))
-	require.Eventually(t, func() bool {
-		return setup.fsm.LastPersistedIndex() >= additionIndex
-	}, 10*time.Second, time.Millisecond, "the preempted learner addition did not apply")
+	require.NoError(t, receiveForceRemoveError(t, addition))
+	require.GreaterOrEqual(t, setup.fsm.LastPersistedIndex(), additionIndex)
 	require.Contains(t, n.confState.Load().GetLearners(), uint64(3))
-	require.NoError(t, n.ForceRemoveNode(ctx, 3))
+	require.NoError(t, forceRemoveOnceApplied(ctx, t, n, 3))
 	require.Empty(t, n.confState.Load().GetLearners())
 	removed, err = m.IsRemoved(3, instance3)
 	require.NoError(t, err)
 	require.True(t, removed)
 	require.NoError(t, n.ForceRemoveNode(ctx, 3), "repeating a completed removal succeeds")
+}
+
+// forceRemoveOnceApplied retries ForceRemoveNode while it reports a pending
+// ConfChange. A ConfChange caller returns once the FSM applies the entry, but
+// the scan treats it as pending until RawNode acknowledges that apply.
+func forceRemoveOnceApplied(ctx context.Context, t *testing.T, n *Node, nodeID uint64) error {
+	t.Helper()
+
+	var err error
+	require.Eventually(t, func() bool {
+		err = n.ForceRemoveNode(ctx, nodeID)
+
+		return !errors.Is(err, ErrForceRemovePendingConfChange)
+	}, 10*time.Second, 10*time.Millisecond)
+
+	return err
 }
 
 // waitForConfChangeInWAL returns the index of the first WAL entry proposing
@@ -318,4 +312,40 @@ func waitForConfChangeInWAL(t *testing.T, n *Node, changeType raftpb.ConfChangeT
 	require.NoError(t, scanErr)
 
 	return index
+}
+
+// A leader can stop owning a reservation even though the next leader may
+// still commit its entry. Verify both the RPC result and the retained suffix.
+func TestConfChangeReservationEndsWhenLeaderStepsDown(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	n, setup, _ := startForceRemoveLateCommitNode(ctx, t)
+	require.NoError(t, n.AddLearner(ctx, 2, "node-2:7000", "node-2:8000", []byte("0000000000000002"), nil))
+	require.NoError(t, n.PromoteLearner(ctx, 2))
+	result := make(chan error, 1)
+	go func() {
+		result <- n.AddLearner(ctx, 3, "node-3:7000", "node-3:8000", []byte("0000000000000003"), nil)
+	}()
+	index := waitForConfChangeInWAL(t, n, raftpb.ConfChangeAddLearnerNode, 3)
+	require.False(t, n.confChangeMu.TryReserveOrdinary(), "the uncommitted addition owns the reservation")
+
+	require.NoError(t, n.execClusterCommand(ctx, true, func() error {
+		status := n.rawNode.BasicStatus()
+		heartbeat := msgWithIndex(raftpb.MsgHeartbeat, 2, 1, 0)
+		heartbeat.Term = new(status.GetTerm() + 1)
+		heartbeat.Commit = new(status.GetCommit())
+
+		return n.rawNode.Step(heartbeat)
+	}))
+
+	require.ErrorIs(t, receiveForceRemoveError(t, result), ErrNotLeader)
+	require.True(t, n.confChangeMu.TryReserveOrdinary(), "the previous leader released its reservation")
+	n.confChangeMu.ReleaseOrdinary()
+	require.Less(t, setup.fsm.LastPersistedIndex(), index)
+	entries, err := n.wal.Entries(index, index+1, ^uint64(0))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, raftpb.EntryConfChangeV2, entries[0].GetType())
 }

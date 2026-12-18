@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -92,6 +91,10 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		}
 	}
 
+	if ctx.PreloadUnavailable {
+		return nil, domain.ErrPreloadUnavailable
+	}
+
 	// Resolve script reference: load content from the preloaded cache. The
 	// audited order keeps its selector ("latest" or an exact semver); "latest"
 	// is resolved here, at apply time, to the greatest stored semver.
@@ -113,8 +116,9 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			// Admission preloaded the content for the version it observed as the
 			// greatest. If the greatest advanced since planning (a concurrent
 			// save committed first), that content key is not covered — reject as
-			// stale so the retry re-plans against the new greatest.
-			if s.CheckCoverage(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) != nil {
+			// stale so the retry re-plans against the new greatest. An expected
+			// race, so it is probed without recording a coverage miss.
+			if !s.IsCovered(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) {
 				return nil, domain.ErrStaleProposal
 			}
 
@@ -159,16 +163,19 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		advancedTransactionID = advanced
 	}
 
+	if ctx.NumscriptPlanningFailed {
+		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.InputCheckpoints)
+	}
+
 	// Produce postings (handles balance checks and buffer updates)
 	var result *produceResult
 	var err domain.Describable
 	if isNumscript {
 		producer := &numscriptPostingProducer{
-			cache:                ctx.NumscriptCache,
-			ledgerName:           ledger,
-			assetCache:           ctx.AssetCache,
-			inputsResolutionHash: ctx.InputsResolutionHash,
-			inputCheckpoints:     ctx.InputCheckpoints,
+			cache:            ctx.NumscriptCache,
+			ledgerName:       ledger,
+			assetCache:       ctx.AssetCache,
+			inputCheckpoints: ctx.InputCheckpoints,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {
@@ -393,9 +400,6 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 }
 
 func validateTransactionAccountMetadataAddresses(ledger string, metadata map[string]*commonpb.MetadataMap, ctx *Context) domain.Describable {
-	if !ctx.hasCapability(capabilities.StrictAccountTypes) {
-		return domain.ValidateAccountMetadataAddresses(metadata)
-	}
 	compiled := compiledTypesFor(ctx.CompiledTypes, ledger, ctx.LedgerInfo)
 	for _, account := range slices.Sorted(maps.Keys(metadata)) {
 		if err := domain.ValidateAccountAddress(account); err != nil {

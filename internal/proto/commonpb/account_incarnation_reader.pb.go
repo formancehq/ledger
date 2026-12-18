@@ -10,6 +10,9 @@ type AccountIncarnationReader interface {
 	GetInsertedAt() TimestampReader
 	GetUpdatedAt() TimestampReader
 	GetVolumeCount() uint64
+	GetBirthSequence() uint64
+	GetLiveVolumeCount() uint64
+	GetFirstUsage() TimestampReader
 	Mutate() *AccountIncarnation
 }
 
@@ -37,6 +40,22 @@ func (r *accountIncarnationReadonly) GetUpdatedAt() TimestampReader {
 
 func (r *accountIncarnationReadonly) GetVolumeCount() uint64 {
 	return (*AccountIncarnation)(r).GetVolumeCount()
+}
+
+func (r *accountIncarnationReadonly) GetBirthSequence() uint64 {
+	return (*AccountIncarnation)(r).GetBirthSequence()
+}
+
+func (r *accountIncarnationReadonly) GetLiveVolumeCount() uint64 {
+	return (*AccountIncarnation)(r).GetLiveVolumeCount()
+}
+
+func (r *accountIncarnationReadonly) GetFirstUsage() TimestampReader {
+	v := (*AccountIncarnation)(r).GetFirstUsage()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *accountIncarnationReadonly) Mutate() *AccountIncarnation {

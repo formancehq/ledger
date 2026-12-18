@@ -1,8 +1,4 @@
 # Historical traceability only. Each repeated key allows one occurrence in that file.
-docs/drafts/README.md	EN-1288 EN-1406 EN-1532 EN-1545 EN-1545 EN-1945
-docs/drafts/advanced-read-queries.md	EN-1945
-docs/drafts/apply-simulation-rfc.md	EN-1288 EN-1288 EN-1288 EN-1288 EN-1288 EN-1288 EN-1288 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1521 EN-1521 EN-1532 EN-1532 EN-1532 EN-1532 EN-1532 EN-1532 EN-1545 EN-1545 EN-1545
-docs/drafts/prepared-queries.md	EN-1945
 docs/ops/backup-restore.md	EN-2001 EN-2060
 docs/ops/cli.md	EN-1511 EN-1511 EN-1549 EN-1549 EN-1859
 docs/ops/cluster-operations.md	EN-1080 EN-1436 EN-2738

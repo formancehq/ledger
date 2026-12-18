@@ -9,14 +9,16 @@
 
 ```bash
 # Clone the repository
-git clone <repo-url> && cd ledger
-
-# Generate flake.lock (first time only)
-nix flake update
+git clone https://github.com/formancehq/ledger.git
+cd ledger
 
 # Allow direnv to load the Nix environment (first time only)
 direnv allow
 ```
+
+Use the committed `flake.lock`; `nix flake update` changes dependency versions
+and is not a setup step. If you do not use direnv, enter the environment with
+`nix develop`.
 
 After setup, `direnv` automatically loads the Nix development environment whenever you `cd` into the project directory.
 
@@ -40,8 +42,10 @@ Add a tool to `ci` only when a workflow step, or a recipe or script that a workf
 Go uses the upstream `go_1_27` package from the locked stable `nixpkgs` input,
 so CI can reuse its binary cache instead of rebuilding an imported compiler
 recipe. Mockgen uses the same Go 1.27 builder so it can load the root module.
-Both flakes install golangci-lint `v2.16.0`, built with Go 1.27, from the
-upstream GitHub release archives. Each flake pins the version and the
+Both flakes install golangci-lint `v2.16.0+sylr.1`, built with Go 1.27, from the
+release archives of the [sylr/golangci-lint](https://github.com/sylr/golangci-lint)
+fork. The fork bumps `golang.org/x/tools` so that goimports runs `go env` only
+when it has to add an import. Each flake pins the version and the
 per-platform SHA-256 from the release's `checksums.txt`, so the linter is
 never compiled locally or in CI. To upgrade, change `golangciLintVersion` and
 the three hashes in both `flake.nix` and `misc/operator/flake.nix`.
@@ -89,14 +93,13 @@ ledger/
 
 ```bash
 # Build the server and client
-just build
-just build-client
+bash scripts/agent-validation-env --ephemeral nix develop --command just build build-client
 
 # Start a single node locally
-just run
+bash scripts/agent-validation-env --ephemeral nix develop --command just run
 
 # Or manually
-go run . run \
+bash scripts/agent-validation-env --ephemeral nix develop --command go run . run \
   --node-id 1 \
   --cluster-id local-dev \
   --bootstrap \
@@ -110,10 +113,10 @@ go run . run \
 
 ```bash
 # Unit tests
-just test
+bash scripts/agent-validation-env --ephemeral nix develop --command just test
 
-# End-to-end tests
-just test-e2e
+# Docker-free in-process business and cluster tests
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-local
 ```
 
 ## Development Workflow

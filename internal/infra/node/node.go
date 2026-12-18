@@ -429,7 +429,8 @@ type Node struct {
 	// pendingConfChanges is keyed by the proposal-specific ID committed in
 	// ConfChangeContext, never by node ID. A canceled proposal may commit late;
 	// its entry must not resolve a newer, different operation for the same node.
-	pendingConfChanges SyncMap[string, *pendingConfChange]
+	pendingConfChanges   SyncMap[string, *pendingConfChange]
+	confChangeSubmission *confChangeSubmission // orchestrate goroutine only
 
 	// pendingRemovals closes the post-commit/pre-apply admission window. Once
 	// Raft has removed a member, the same (nodeID, instanceID) must not be
@@ -630,10 +631,6 @@ func NewNode(
 				Voters:   voters,
 				Learners: learners,
 			}
-			if err := membership.MarkNativeFormat(); err != nil {
-				return nil, fmt.Errorf("initializing membership format: %w", err)
-			}
-
 			// EN-1413: persist self (Bootstrap only — Join's self lands
 			// later via the AddLearner ConfChange) + every cfg.Peers
 			// entry BEFORE marking the cluster joined. This closes the
@@ -1092,11 +1089,11 @@ func (node *Node) doMaintenance() error {
 	// A membership operation may be waiting on the orchestrator while Run
 	// joins maintenance during shutdown. Retry on the next tick instead of
 	// blocking task shutdown behind that operation.
-	if !node.confChangeMu.TryLock() {
+	if !node.confChangeMu.TryLockOrdinary() {
 		return nil
 	}
 	err = node.wal.CreateSnapshot(capturedIndex, node.confState.Load(), nil)
-	node.confChangeMu.Unlock()
+	node.confChangeMu.UnlockOrdinary()
 	if err != nil {
 		// The WAL directory is gone: every later acknowledgement is unrecoverable,
 		// so the next tick has nothing to retry.
@@ -1521,6 +1518,7 @@ func (node *Node) processReadyLeadership(ctx context.Context, stop chan struct{}
 				}
 
 				generation := newLeaderReadyGeneration(ctx)
+				generation.term = rd.Entries[len(rd.Entries)-1].GetTerm()
 				node.leaderReady.Store(generation)
 
 				node.applier.Drain(stop)
@@ -1995,8 +1993,8 @@ func (node *Node) takePendingConfChange(cc *raftpb.ConfChangeV2, index uint64) (
 
 	pending, ok := node.pendingConfChanges.Load(proposalID)
 	if !ok {
-		// The caller may have canceled after proposing. Its committed effect is
-		// still applied, but there is no longer a local waiter to resolve.
+		// The old leader may have released its waiter on step-down. The
+		// committed effect is still applied.
 		return nil, nil
 	}
 
@@ -2361,6 +2359,7 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 // set readyTerminated. Must be called from the orchestrate goroutine.
 func (node *Node) emitReady() {
 	rd := node.rawNode.Ready()
+	node.observeConfChangeSubmission(rd.Entries)
 	node.readyEntriesInFlight = rd.Entries
 	// A Ready carries every entry RawNode has not handed out yet.
 	node.confChangeAwaitingReady = false
@@ -2770,23 +2769,6 @@ func (node *Node) Logger() logging.Logger {
 	return node.logger
 }
 
-// isLeaderReady reports, without blocking, whether the current readiness
-// generation has completed. Work on the orchestrate loop uses it to skip
-// store-dependent steps until the FSM has caught up.
-func (node *Node) isLeaderReady() bool {
-	generation := node.leaderReady.Load()
-	if generation == nil {
-		return true
-	}
-
-	select {
-	case <-generation.ready:
-		return true
-	default:
-		return false
-	}
-}
-
 // WaitLeaderReady blocks until the leader's FSM has caught up after a
 // leadership transition. During steady-state the channel is already
 // closed, so this returns immediately.
@@ -3132,169 +3114,6 @@ func (node *Node) SetObserver(obs *Observer) {
 	node.observer = obs
 }
 
-// proposeConfChangeAndWait proposes a ConfChange via the orchestrate loop and
-// waits for its durable commit notification. The caller owns one pending waiter
-// for the entire logical operation. Returns (index, true, nil) on notification,
-// (0, false, nil) when the retry timer expires before notification, or
-// (0, false, err) on error.
-// The proposeFn is dispatched via execClusterCommand (rawNode is not thread-safe).
-func (node *Node) proposeConfChangeAndWait(
-	ctx context.Context,
-	proposalID string,
-	pending *pendingConfChange,
-	proposeFn func() error,
-	timeout time.Duration,
-) (uint64, bool, error) {
-	err := node.execClusterCommand(ctx, false, func() error {
-		current, ok := node.pendingConfChanges.Load(proposalID)
-		if !ok {
-			// finishReady consumed this operation's waiter at commit. A retry
-			// queued during WAL persistence must await that same future rather
-			// than revalidate or propose the already-committed change.
-			return nil
-		}
-		if current != pending {
-			return fmt.Errorf("invariant: ConfChange proposal %q has a different waiter", proposalID)
-		}
-
-		return proposeFn()
-	})
-	if err != nil {
-		return 0, false, err
-	}
-
-	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	committedIndex, err := pending.future.Wait(timeoutCtx)
-	if err != nil {
-		// A timeout permits another attempt, which rechecks on the orchestrator
-		// whether this operation already committed before proposing again.
-		if timeoutCtx.Err() != nil && ctx.Err() == nil {
-			return 0, false, nil
-		}
-
-		return 0, false, err
-	}
-
-	return committedIndex, true, nil
-}
-
-// retryConfChange acquires confChangeMu and retries a ConfChange proposal until
-// it commits or the context is cancelled. etcd/raft silently drops ConfChange
-// proposals when another is pending; this method handles that transparently.
-//
-// Proposals wait for leader readiness first: the removed-member registry and
-// instance identities checked before proposing live in the store, and a leader
-// elected while its store is behind its Raft log (see shouldTickRaft) restores
-// them only once its FSM has caught up. ForceRemoveNode does not pass through
-// here and keeps working without a quorum: it cancels the change in progress
-// with membership.ErrConfChangePreempted instead of waiting for its commit. The
-// preempted entry stays in the log and may commit as soon as force removal
-// shrinks the voter set; ForceRemoveNode refuses to remove a node that such an
-// entry would add or promote.
-//
-// Every successful return is gated on the correlated entry's durable local FSM
-// application while confChangeMu is still held. The future in finishReady
-// resolves after the ConfState WAL update but before the async applier has
-// processed the entry, so commit alone is not a sufficient response boundary.
-// With no hook, retryConfChange supplies the common applied-index barrier used
-// by addition and promotion. A postApplyFn replaces that default and must
-// establish at least the same barrier before any operation-specific checks;
-// RemoveNode does so while also verifying the RemovedMemberEntry tombstone
-// before a racing JoinAsLearner's blacklist re-check runs (EN-1045).
-func (node *Node) retryConfChange(
-	ctx context.Context,
-	proposalID string,
-	nodeID uint64,
-	name string,
-	expectedTypes []raftpb.ConfChangeType,
-	proposeFn func() error,
-	postApplyFn func(ctx context.Context, committedIndex uint64) error,
-) error {
-	return node.retryConfChangeThen(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn, nil)
-}
-
-// retryConfChangeThen is retryConfChange with an onAbsent hook. When proposeFn
-// returns ErrNodeNotInCluster, a non-nil onAbsent replaces that error and runs
-// while confChangeMu is still held.
-func (node *Node) retryConfChangeThen(
-	ctx context.Context,
-	proposalID string,
-	nodeID uint64,
-	name string,
-	expectedTypes []raftpb.ConfChangeType,
-	proposeFn func() error,
-	postApplyFn func(ctx context.Context, committedIndex uint64) error,
-	onAbsent func(ctx context.Context) error,
-) error {
-	if err := node.WaitLeaderReady(ctx); err != nil {
-		return err
-	}
-
-	// The change cannot commit without a quorum, so ForceRemoveNode may cancel
-	// it to restore one; see membership.Coordinator.
-	callerCtx := ctx
-	ctx, unlock := node.confChangeMu.LockPreemptible(callerCtx)
-	defer unlock()
-
-	err := node.retryConfChangeLocked(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn)
-	if onAbsent != nil && errors.Is(err, ErrNodeNotInCluster) {
-		err = onAbsent(ctx)
-	}
-	if err != nil && callerCtx.Err() == nil && errors.Is(context.Cause(ctx), membership.ErrConfChangePreempted) {
-		return fmt.Errorf("%s: %w: %w", name, membership.ErrConfChangePreempted, err)
-	}
-
-	return err
-}
-
-// retryConfChangeLocked runs the retryConfChange proposal loop while the caller
-// holds confChangeMu.
-func (node *Node) retryConfChangeLocked(
-	ctx context.Context,
-	proposalID string,
-	nodeID uint64,
-	name string,
-	expectedTypes []raftpb.ConfChangeType,
-	proposeFn func() error,
-	postApplyFn func(ctx context.Context, committedIndex uint64) error,
-) error {
-	// The timer retries proposals that Raft may have dropped, not the logical
-	// operation. Keep its waiter even after finishReady consumes the map entry
-	// and while WAL persistence still delays resolution of the original future.
-	pending := &pendingConfChange{
-		nodeID:        nodeID,
-		expectedTypes: append([]raftpb.ConfChangeType(nil), expectedTypes...),
-		future:        futures.New[uint64](),
-	}
-	node.pendingConfChanges.Store(proposalID, pending)
-	defer node.pendingConfChanges.CompareAndDelete(proposalID, pending)
-
-	retryInterval := max(node.config.TickInterval*time.Duration(node.config.HeartbeatTick)*3, 500*time.Millisecond)
-
-	for {
-		committedIndex, committed, err := node.proposeConfChangeAndWait(
-			ctx,
-			proposalID,
-			pending,
-			proposeFn,
-			retryInterval,
-		)
-		if err != nil {
-			return err
-		}
-
-		if committed {
-			return node.completeCommittedConfChange(ctx, committedIndex, postApplyFn)
-		}
-
-		node.logger.WithFields(map[string]any{
-			"nodeID": nodeID,
-		}).Infof("%s: retrying (previous proposal likely dropped due to pending ConfChange)", name)
-	}
-}
-
 // completeCommittedConfChange establishes the common success boundary for
 // normal membership changes. A nil operation-specific hook waits for the
 // correlated Raft index to be durable in the local FSM. A hook replaces that
@@ -3406,9 +3225,8 @@ func (node *Node) WithStableDrainMembership(ctx context.Context, fn func(ctx con
 	if err := holderCtx.Err(); err != nil {
 		return membership.PreemptionError(ctx, holderCtx, err)
 	}
-	// A caller can cancel after a ConfChange was accepted but before it
-	// applied, releasing confChangeMu. This ordered empty entry settles any
-	// such earlier change before the capability snapshot is taken.
+	// This ordered empty entry settles earlier automatic or inherited
+	// changes before the capability snapshot is taken.
 	if err := node.waitForPriorMembership(holderCtx); err != nil {
 		return membership.PreemptionError(ctx, holderCtx, err)
 	}
@@ -3991,11 +3809,11 @@ func (node *Node) isRemovalPending(nodeID uint64, instanceID []byte) bool {
 //
 // Must be called on the leader.
 //
-// A consensus-based membership change waiting for a lost quorum would hold
-// confChangeMu forever, so this call cancels it rather than waiting for it.
+// A consensus-based membership change waiting for a lost quorum retains
+// only its ordinary reservation, so it leaves emergency admission available.
 // It still waits for a pending cluster policy apply.
 //
-// Cancelling a change does not remove its entry from the log. Shrinking the
+// An outstanding change keeps its entry in the log. Shrinking the
 // voter set can make the leader alone a quorum, so that entry may commit
 // right after this call. The call therefore refuses with
 // ErrForceRemovePendingConfChange while an unapplied entry would add or
@@ -4379,10 +4197,10 @@ func checkForceRemoveConflict(entries []*raftpb.Entry, nodeID uint64) error {
 func (node *Node) checkAndPromoteLearners() error {
 	// Skip if an external ConfChange operation (AddLearner, RemoveNode, etc.)
 	// is in-flight. etcd/raft would silently drop our proposal anyway.
-	if !node.confChangeMu.TryLock() {
+	if !node.confChangeMu.TryLockOrdinary() {
 		return nil
 	}
-	defer node.confChangeMu.Unlock()
+	defer node.confChangeMu.UnlockOrdinary()
 
 	status := node.rawNode.Status()
 	if status.RaftState != raft.StateLeader {
@@ -4391,7 +4209,7 @@ func (node *Node) checkAndPromoteLearners() error {
 
 	// The registry and identity checks below read the store, which a leader
 	// elected while out of sync restores only once its FSM has caught up.
-	if !node.isLeaderReady() {
+	if !node.isMembershipLeaderReady(status.GetTerm()) {
 		return nil
 	}
 	if node.drainActiveOrPending() {

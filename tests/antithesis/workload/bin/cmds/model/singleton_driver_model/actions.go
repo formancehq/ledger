@@ -148,6 +148,11 @@ func generateBulk(src *generation.Source, g oracle.GlobalState, ledgers []string
 	if req := generateLifecycle(src, g, ledgers, newLedger, liveTarget); req != nil {
 		return oracle.Bulk{Requests: []*servicepb.Request{req}}
 	}
+	if mirrors := mirrorLedgers(g, ledgers); len(mirrors) > 0 && (len(active) == 0 || generation.Choice(src, indexPool(8)) == 0) {
+		if req := generateMirrorWrite(src, g, generation.Choice(src, mirrors)); req != nil {
+			return oracle.Bulk{Requests: []*servicepb.Request{req}}
+		}
+	}
 	if len(active) == 0 {
 		return oracle.Bulk{}
 	}
@@ -280,6 +285,61 @@ func generateBulk(src *generation.Source, g oracle.GlobalState, ledgers []string
 	return oracle.Bulk{Requests: requests}
 }
 
+func mirrorLedgers(g oracle.GlobalState, ledgers []string) []string {
+	var out []string
+	for _, name := range liveLedgerNames(g, ledgers) {
+		if lc, ok := g.Lifecycle(name); ok && lc.Mode == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+			out = append(out, name)
+		}
+	}
+
+	return out
+}
+
+// generateMirrorWrite sends one client write to a mirror ledger: local
+// configuration the mirror accepts (chart ops including EPHEMERAL types,
+// enforcement mode, field types, ledger metadata, indexes, prepared queries,
+// Numscript saves) or a write it refuses (a TRANSIENT type, transactions,
+// reverts, account metadata). It carries no skippable reasons, so a refusal
+// fails the bulk.
+func generateMirrorWrite(src *generation.Source, g oracle.GlobalState, ledger string) *servicepb.Request {
+	ls := g.Ledger(ledger)
+	switch generation.Choice(src, indexPool(10)) {
+	case 0:
+		return generateChartOp(src, ledger)
+	case 1:
+		return actions.AddAccountTypeWithPersistenceAction(ledger, poolName(src), poolName(src)+":{id}",
+			generation.Choice(src, []commonpb.AccountTypePersistence{
+				commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
+				commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
+			}))
+	case 2:
+		return generateEnforcementMode(src, ledger)
+	case 3:
+		return generateSchemaOp(src, ledger, ls)
+	case 4:
+		if req := generateDeleteLedgerMetadata(src, ledger, ls); req != nil && oneIn(src, 3) {
+			return req
+		}
+
+		return generateSaveLedgerMetadata(src, ledger)
+	case 5:
+		return generateIndexOp(src, g, ledger)
+	case 6:
+		return generatePreparedQueryOp(src, g, ledger)
+	case 7:
+		return saveNumscript(src, ledger, ls)
+	case 8:
+		return generateTransaction(src, ledger, ls)
+	default:
+		if oneIn(src, 2) {
+			return actions.RevertTransactionAction(ledger, src.Uint64Range(1, 4), false, false, nil)
+		}
+
+		return generateAddMetadata(src, ledger)
+	}
+}
+
 func activeLedgers(g oracle.GlobalState, ledgers []string) []string {
 	live := liveLedgerNames(g, ledgers)
 	out := make([]string, 0, len(live))
@@ -302,11 +362,20 @@ func generateLifecycle(src *generation.Source, g oracle.GlobalState, ledgers []s
 	}
 	if len(live) < liveTarget {
 		if generation.Choice(src, []uint8{0, 1, 2, 3}) == 0 {
-			return &servicepb.Request{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
+			request := &servicepb.Request{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
 				Name: newLedger, Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR,
 				Metadata:     randomMetaMap(src),
 				MirrorSource: &commonpb.MirrorSourceConfig{LedgerName: "unused"},
 			}}}
+			// An initial chart exercises the TRANSIENT refusal at creation.
+			if oneIn(src, 4) {
+				name := poolName(src)
+				request.GetCreateLedger().AccountTypes = map[string]*commonpb.AccountType{
+					name: {Pattern: name + ":{id}", Persistence: pickPersistence(src)},
+				}
+			}
+
+			return request
 		}
 
 		request := actions.CreateLedgerAction(newLedger, nil)

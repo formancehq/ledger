@@ -18,6 +18,9 @@ var (
 	ErrMirrorSourceRequiresMirrorMode = &invalidIntegrationConfig{message: "mirrorSource requires mode MIRROR"}
 	ErrMirrorModeRequiresSource       = &invalidIntegrationConfig{message: "mode MIRROR requires mirrorSource"}
 	ErrSinkConfigIncomplete           = &invalidIntegrationConfig{message: "sink name and one sink type are required"}
+	// Mirror ingestion cannot keep a matching account at zero, so a TRANSIENT
+	// type would reject later ingest batches that leave one non-zero.
+	ErrMirrorTransientAccountType = &invalidIntegrationConfig{message: "mode MIRROR does not accept a TRANSIENT account type"}
 
 	// ErrMirrorHTTPURLInvalid rejects unusable HTTP source URLs before the
 	// configuration reaches Raft. Never include the credential-bearing input

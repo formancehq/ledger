@@ -33,7 +33,8 @@ Built by `state.BuildHashedHeaderPayload(entry)` (`internal/infra/state/audit_en
 | `CallerSnapshot` | length-prefixed bytes |
 | `IdempotencyKey` | length-prefixed bytes |
 | `IdempotencyExpiresAt` | `uint64` BE |
-| `Signature` | length-prefixed bytes (Ed25519 from the originator) |
+| `Signature` | length-prefixed signing envelope, including its algorithm number |
+| `RequiredCapabilities` | when nonempty: count and capability IDs as `uint32` BE |
 
 Every field is hashed — none is "informational and excluded". `IdempotencyExpiresAt` is the server-derived retention deadline computed once from the committed policy TTL at apply time (HLC microseconds; `0` = never expires). It is stamped on every keyed proposal — including ones that freeze no outcome (an `IDEMPOTENCY_KEY_CONFLICT`, or a non-freezable failure), where it is the deadline the freeze *would* have taken; the checker derives no expectation from those entries (`IdempotencyValueFromAudit` returns `ok=false`), so the stamped value is inert for them. Binding it into the chain lets restore and the checker read the expiry back from the audit entry without consulting any node-local TTL configuration.
 
@@ -80,28 +81,15 @@ Items are concatenated in `OrderIndex` order before being fed into the hash. A s
 
 ### Chain link
 
-`HashGenerator.Compute(prevHash, slices...)` (`internal/domain/processing/hash.go:54-77`) feeds `prevHash || header || items` into the BLAKE3 keyed hash. The resulting `hash` is stored on the `AuditEntry`; the *next* entry then consumes this as `prevHash`. Genesis (the first entry, `Sequence = 1`) hashes `nil || header || items` — no external seed is required because the cluster-specific BLAKE3 key already domain-separates two distinct clusters.
+`HashGenerator.Compute(prevHash, slices...)` (`internal/domain/processing/hash.go:54-77`) feeds `header || items || prevHash` into the BLAKE3 keyed hash. The resulting `hash` is stored on the `AuditEntry`; the *next* entry then consumes this as `prevHash`. Genesis (the first entry, `Sequence = 1`) hashes `header || items` — no external seed is required because the cluster-specific BLAKE3 key already domain-separates two distinct clusters.
 
 ## `AuditEntry` proto and persistence
 
-`misc/proto/audit.proto:14-77` — hashed fields plus the chained `hash` itself:
-
-```
-message AuditEntry {
-  uint64 sequence       = 1;   // hashed
-  uint64 timestamp      = 2;   // hashed
-  uint64 proposal_id    = 3;   // hashed
-  oneof outcome { ... }        // hashed (Success | Failure)
-  uint32 order_count    = 5;   // hashed
-  repeated string ledgers = 6; // hashed (sorted)
-  repeated AuditItem items = 7;// per-item payloads enter the hash via order_index
-  uint32 hash_version   = 8;   // hashed
-  bytes  hash           = 9;   // BLAKE3 output, chained
-  bytes  caller_snapshot = 10; // hashed
-  bytes  idempotency    = 11;  // hashed
-  bytes  signature      = 12;  // hashed
-}
-```
+The complete wire schema is [audit.proto](../../../../../misc/proto/audit.proto).
+`AuditEntry` includes the sequence, timestamp, proposal ID, outcome, order count,
+item projection, targeted ledgers, hash/version, caller snapshot, idempotency,
+signature, and required capabilities. Use the schema for field numbers and wire
+types; the canonical hash encoding above is distinct from protobuf encoding.
 
 Persistence layout:
 
@@ -124,8 +112,8 @@ sequenceDiagram
     HG-->>FSM: new hash
     FSM->>FSM: entry.Hash ← new hash
     FSM->>Batch: appendAuditEntries(entry, items)
+    FSM->>FSM: State.LastAuditHash ← new hash (prepared private state)
     Batch->>Batch: Commit() — atomic with all other writes
-    FSM->>FSM: State.LastAuditHash ← new hash
 ```
 
 Reference: `internal/infra/state/machine.go:1370-1384`. The hash is bound to the entry *before* any byte hits the disk, and the same batch commits the entry plus every projection write produced by the proposal — so a crash mid-commit either rolls back the whole proposal or persists the entry already chained.
@@ -136,7 +124,7 @@ Reference: `internal/infra/state/machine.go:1370-1384`. The hash is bound to the
 
 An `UncommittedFailure` is a technical interruption before a business verdict: preload unavailability, a coverage or execution-plan fault, and an invalid or conflicting cluster-policy update take this path. The FSM discards staged writes and restores the prior HLC; it writes no `AuditEntry`, `AuditItem`, log, or frozen idempotency result. A corrected request or repaired environment may be retried. Absence from the audit chain therefore does not prove that no Raft proposal was attempted; the chain attests committed business outcomes, not every technical attempt. A keyed retry can still replay an earlier frozen outcome before reaching this path.
 
-Each successful order produces a `Log` (`internal/proto/commonpb/common.proto`, `message Log { LogPayload payload = …; }`). The audit chain binds the orders via `AuditItem.SerializedOrder` (the order's canonical vtprotobuf bytes); the resulting `Log` rows are addressable separately by `LogSequence` and bound transitively through the items.
+Each successful order produces a `Log` (`misc/proto/common.proto`, `message Log { LogPayload payload = …; }`). The audit chain binds the orders via `AuditItem.SerializedOrder` (the order's canonical vtprotobuf bytes); the resulting `Log` rows are addressable separately by `LogSequence` and bound transitively through the items.
 
 `TypedFailureOf` reads each error's required `FailureDetails()` projection.
 The error owns its reason and typed details; the selected oneof arm must declare
@@ -161,7 +149,7 @@ arm and a service protocol revision.
 
 The log surface has **two levels**:
 
-### Top-level `LogPayload` (~28 variants)
+### Top-level `LogPayload`
 
 Covers everything a Raft proposal can produce, system-wide and ledger-management. Notably:
 
@@ -173,13 +161,13 @@ Covers everything a Raft proposal can produce, system-wide and ledger-management
 | Event sinks | `added_events_sink`, `removed_events_sink` |
 | Maintenance | `set_maintenance_mode` |
 | Prepared queries | `created_prepared_query`, `updated_prepared_query`, `deleted_prepared_query` |
-| Numscript library | `saved_numscript`, `deleted_numscript` |
+| Numscript library | `saved_numscript` (the library is append-only) |
 | Query checkpoints | `created_query_checkpoint`, `deleted_query_checkpoint`, `set_query_checkpoint_schedule`, `delete_query_checkpoint_schedule` |
 | Ledger metadata | `saved_ledger_metadata`, `deleted_ledger_metadata` |
 
 Every one of these is hashed via the corresponding `AuditItem.SerializedOrder`.
 
-### Inner `LedgerLogPayload` (12 variants)
+### Inner `LedgerLogPayload`
 
 Only valid inside an `apply` (`ApplyLedgerLog`) wrapper. These are the *ledger-internal* mutations:
 
@@ -197,6 +185,8 @@ Only valid inside an `apply` (`ApplyLedgerLog`) wrapper. These are the *ledger-i
 | `added_account_type` | `AddedAccountType` |
 | `removed_account_type` | `RemovedAccountType` |
 | `updated_default_enforcement_mode` | `UpdateDefaultEnforcementMode` |
+| `order_skipped` | A whitelisted business rejection accepted by the caller |
+| `account_metadata_updated` | A successful metadata-only Numscript execution |
 
 The two layers exist because ledger-internal mutations have a fundamentally different identity model (they target a specific ledger's state) than top-level operations (which target the cluster or a ledger's metadata). The hash chain doesn't care — every `AuditItem` carries the order's full serialized form regardless of where in the hierarchy its log variant lives.
 
@@ -231,14 +221,16 @@ The order-less paths also bypass audit: a technical-only proposal drains its ove
 use the ordinary FSM failure path after idempotency lookup. A fresh refusal
 records the attempted orders and definitive failure, with no committed business
 writes. A retained same-content success or failure replays without another
-audit entry. No persisted format or checker rule changes.
+audit entry. No persisted format or checker rule changes. A
+[missing Numscript library reference](../admission/idempotency.md#replay-after-a-referenced-script-is-removed)
+follows the same path.
 
 An FSM-side same-key-different-hash conflict, by contrast, is **not** a replay — it's a fresh rejection, so it takes the Failure column (1 audit entry, N items each with `LogSequence = 0`, no applied proposal, no log).
 
 Two independent monotone counters, bridged per successful non-replayed proposal:
 
 - **`audit_sequence`** advances by 1 for each audited success or definitive failure (`AppendAuditEntry` in `internal/infra/state/fsmstate.go`). Replay, order-less paths and `UncommittedFailure` do not advance it. The allocated values themselves are **dense** (no gaps in the numbering), although multiple unaudited proposals can occur between consecutive entries.
-- **`log_sequence`** advances only when a log is produced. The mapping `audit_seq → [MinLog, MaxLog]` is sparse: failures contribute zero logs; a success in which every order took the no-log outcome in `ProcessOrders` — today an idempotent mirror replay, or a historical `SetClusterPolicy` order re-proposal at the applied revision — contributes `[0, 0]`. (The in-batch idempotent *reference* that used to produce this shape no longer exists: per-batch idempotency moved out of `ProcessOrders` into the FSM apply path, which short-circuits replays before the processor runs, so `ReferenceSequence` items are no longer produced — `internal/domain/processing/processor.go`.)
+- **`log_sequence`** advances only when a log is produced. The mapping `audit_seq → [MinLog, MaxLog]` is sparse: failures contribute zero logs; a success in which every order took a no-log outcome in `ProcessOrders`, such as an idempotent mirror replay, contributes `[0, 0]`. (The in-batch idempotent *reference* that used to produce this shape no longer exists: per-batch idempotency moved out of `ProcessOrders` into the FSM apply path, which short-circuits replays before the processor runs, so `ReferenceSequence` items are no longer produced — `internal/domain/processing/processor.go`.)
 
 Gaps live on the **companion streams**, not on `audit_sequence` itself:
 
@@ -308,7 +300,8 @@ to the canonical header hash preimage as a big-endian count followed by
 big-endian capability IDs in proposal order. An absent list adds no bytes,
 preserving every historical entry's hash. Checker and replay read the stored
 entry; the list does not participate in request identity or idempotency.
-The current binary supports no active semantic capability IDs, so it cannot
-emit a nonempty declaration while mixed with an older binary. A later feature
-must activate its capability only after this audit format is available on all
-voters, preserving identical apply output during rolling upgrades.
+The current supported IDs are defined by
+[`capabilities.SupportedIDs`](../../../../../internal/infra/capabilities/capabilities.go).
+Activation is independent from support and requires committed membership evidence;
+see [capabilities](../consensus/capabilities.md). A new semantic feature must retain
+identical apply output throughout its supported rollout.

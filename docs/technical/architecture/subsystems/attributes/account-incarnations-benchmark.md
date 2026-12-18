@@ -14,22 +14,28 @@ This prototype has no dedicated Bloom filter for incarnation keys. A cache miss 
 
 The FSM checks incarnation coverage after each proposal that passes transient-volume validation. A missing key rejects the proposal before audit and commit, including when the plan declares zero incarnation keys. Production admission adds the keys through `addVolumeNeed` and account-metadata coverage. Concurrent proposals that first touch the same account apply in Raft order. The first opens the incarnation, and later accepted writes update its timestamp.
 
-## Deliberate limits
+## Current lifecycle contract
 
-The FSM tracks the number of persisted `(asset, color)` volume cells per incarnation. A normal account retains its incarnation at zero cells. An ephemeral account closes its incarnation when its last cell is purged; a later write opens a new one with a new `inserted_at`. Other assets can keep the same ephemeral incarnation alive, and account metadata is retained after closure. A transient account with no previous incarnation does not open one. If a normal account is reclassified as transient, its existing incarnation remains: each accepted account write updates `updated_at` and the recorded persistence, and draining the last volume leaves the incarnation at zero cells. The FSM checks declared incarnation coverage before reading either kind of transient account. This remains a benchmark prototype: it does not enforce a pinned type or add an explicit account lifecycle operation.
+The fixtures follow the [account lifetime contract](account-lifecycle.md).
+Both baseline and existing-account cases declare incarnation coverage. Cache
+entries carry their canonical collision tags; dependent volume entries use the
+owner's birth-scoped identity.
 
 ## Local benchmark
 
 Run the paired admission benchmarks on the same checkout and host:
 
 ```bash
-go test ./internal/infra/plan -run '^$' -bench 'BenchmarkAdmissionCoverage' -benchtime=1s -count=3 -benchmem
-go test ./internal/infra/state -run '^$' -bench '^BenchmarkEnsureAccountIncarnationsHot$' -benchtime=100x -count=3 -benchmem
+bash scripts/agent-validation-env --ephemeral nix develop --command go test ./internal/infra/plan -run '^$' -bench 'BenchmarkAdmissionCoverage' -benchtime=1s -count=3 -benchmem
+bash scripts/agent-validation-env --ephemeral nix develop --command go test ./internal/infra/state -run '^$' -bench '^BenchmarkEnsureAccountIncarnationsHot$' -benchtime=100x -count=3 -benchmem
 ```
 
-`BenchmarkAdmissionCoverage` is the volume-only baseline. `WithIncarnations` adds a hot incarnation key per account. `WithColdIncarnations` persists those keys in Pebble but leaves them outside the cache, modeling the first admission after rotation. The benchmark builds coverage, resolves preloads, and assigns coverage bits. It excludes Raft apply, Pebble commit, and network latency; its ratios must not be interpreted as end-to-end transaction latency.
+`BenchmarkAdmissionCoverage` models known-absent accounts with hot incarnation tombstones. `WithIncarnations` models existing accounts with hot incarnation and volume entries. `WithColdIncarnations` persists those keys in Pebble but leaves them outside the cache, modeling the first admission after rotation. The benchmark builds coverage, resolves preloads, and assigns coverage bits. It excludes Raft apply, Pebble commit, and network latency; its ratios must not be interpreted as end-to-end transaction latency.
 
-On an Apple M5 Pro (Darwin arm64), the median of three 100-iteration runs was:
+The following historical prototype measurements predate these fixture updates;
+they compare the former volume-only baseline and must not be used as measurements
+of the current lifecycle contract. On an Apple M5 Pro (Darwin arm64), the median
+of three 100-iteration runs was:
 
 | Shape | Volume-only | Hot incarnations | Cold incarnations |
 | --- | ---: | ---: | ---: |

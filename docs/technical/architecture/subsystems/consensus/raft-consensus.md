@@ -87,10 +87,10 @@ stateDiagram-v2
 
 The single Raft group handles all commands through a unified FSM:
 
-**Managed Commands**:
-- `CreateLedgerCommand`: Create a new ledger
-- `DeleteLedgerCommand`: Delete an existing ledger
-- `CreateLogCommand`: Insert a log (transaction, metadata changes, reversions) into any ledger
+**Business orders** include ledger creation/deletion and ledger-scoped
+transaction, metadata, and reversion actions. They travel in an execution batch
+inside `raftcmdpb.Proposal`; operational controls use their own payloads. See
+[proposal payloads](proposal-payloads.md) and `misc/proto/raft_cmd.proto`.
 
 **FSM**: `internal/infra/state/machine.go`
 
@@ -109,7 +109,7 @@ Machine state (conceptual):
 
   Registry.Ledgers        KeyStore      // Per-ledger LedgerInfo
   Registry.Boundaries     KeyStore      // Per-ledger LedgerBoundaries (next log/tx IDs, counters)
-  Registry.Volumes        KeyStore      // Per-ledger per-account per-asset VolumePair
+  Registry.Volumes        KeyStore      // Per-ledger per-account per-asset per-color VolumePair
   Registry.AccountMetadata KeyStore     // Per-ledger per-account metadata
   Registry.References     KeyStore      // Per-ledger transaction references
   Registry.Reversions     map[string]*Bitset  // Per-ledger reversion bitsets
@@ -122,7 +122,7 @@ The recoverable scalars live on `FSMState` (`internal/infra/state/fsmstate.go`);
 
 1. **Simplified Operations**: Only one Raft group to monitor and maintain
 2. **Unified Snapshots**: Single snapshot contains all ledger states
-3. **Atomic Multi-Ledger Operations**: Easier to implement cross-ledger features in the future
+3. **Atomic Multi-Ledger Operations**: Supported through atomic gRPC Apply and HTTP /_/apply batches
 4. **Reduced Resource Usage**: No overhead from multiple Raft leaders and elections
 
 ## Technical Implementation
@@ -653,49 +653,31 @@ the request context is cancelled after commit but before local durable apply,
 the call returns an error even though the committed change may still apply;
 only a nil response establishes the full local durability postcondition.
 
-The internal retry timer detects configuration proposals that Raft may have
-dropped while another change was pending; it is not a durability deadline.
-One logical operation retains the same proposal ID and waiter across attempts.
-Once `finishReady` consumes that waiter for a correlated committed entry, a
-queued retry must skip admission and proposal on the orchestrator, even if WAL
-ConfState persistence has not yet resolved the future. Otherwise an already
-committed promotion or removal can be reported as an admission error, or a
-retry can wait on a replacement future that no entry will resolve. The original
-future completes only after the existing WAL update, followed by the unchanged
-durable FSM barrier. Caller cancellation still bounds the wait; a distinct API
-invocation retains its own identity and admission checks.
+An ordinary membership operation reserves admission until its outcome is
+known. The Raft loop holds the admission lock while it validates and submits an
+attempt. The first Ready after submission determines whether etcd/raft
+appended a configuration entry with the operation's proposal ID. If etcd/raft
+substituted an empty normal entry, the caller can retry while its context is
+live. Once the actual ConfChange is visible, the operation waits for that
+entry without retrying.
 
-This adds a constant-time waiter lookup per retry and retains one waiter per
-serialized membership operation, rather than allocating one per attempt. It
-changes no Raft entry, persisted format, quorum, or apply behavior, so mixed
-release-candidate versions continue to apply identical committed entries.
+Cancellation before the admission decision prevents submission. After
+submission, the server follows the result independently of the caller. It
+keeps ordinary membership, policy, drain preflight, and maintenance snapshot
+publication fenced through local application. A leader that steps down before
+observing commit releases its local reservation. The entry may survive in the
+journal and apply under a new leader. The new leader waits for its term's
+no-op to apply before admitting membership changes.
 
-#### Force removal preempts consensus-based membership changes
+#### Force removal during consensus-based membership changes
 
-Consensus-based membership changes (`AddLearner`, `RemoveNode`,
-`PromoteLearner`, and `RefreshMembership`, which the leader's capability
-activation reconciler calls on its own every second) hold the membership
-coordinator lock until their ConfChange commits and applies. Without a quorum,
-that commit never happens. The reconciler's context has no deadline, so before
-preemption it could hold the lock indefinitely, and the emergency
-`ForceRemoveNode`, the documented way to restore a quorum, queued behind it.
-
-`retryConfChange` therefore acquires the lock with
-`Coordinator.LockPreemptible`, and `ForceRemoveNode` acquires it with
-`Coordinator.LockPreempting`. The force path does the following, in order:
-
-1. If the lock is free, it takes it.
-2. If a consensus-based change holds the lock, it cancels that change's context
-   with `membership.ErrConfChangePreempted`. It cancels every preemptible holder
-   it finds, including one that acquired the lock after a previous attempt.
-3. It retries every 10 ms until it holds the lock or its own context ends.
-
-The preempted call returns an error that wraps both
-`ErrConfChangePreempted` and `context.Canceled`, so gRPC callers receive
-`Unavailable` and may retry. Cancelling the caller does not remove its
-ConfChange from the leader's log. Force removal shrinks the voter set, so the
-leader alone may become a quorum and commit that entry right away, without a
-waiter. Retrying the call reuses the existing idempotency checks.
+`ForceRemoveNode` takes the admission lock independently of the ordinary
+reservation. An ordinary change waiting for quorum or local apply leaves that
+lock free. If force removal restores quorum and the pending entry commits,
+its original caller can receive the applied result while its context is live.
+The force path protects its scan and local mutation with the same admission
+lock used by proposal attempts. Maintenance and automatic promotion use
+non-blocking acquisition of both fences.
 
 Capability activation and drain hold the lock while they wait on
 preconditions, then submit their own entry. They acquire it with
@@ -739,9 +721,9 @@ entries identically.
 
 #### Force removal refuses a node targeted by an unapplied ConfChange
 
-A ConfChange left in the leader's log can commit after a force removal: a
-preempted call, a cancelled RPC, a learner auto-promotion, or an entry
-inherited from a previous term. When that entry adds or promotes the
+A ConfChange left in the leader's log can commit after a force removal.
+This includes an ordinary operation with a live or cancelled caller, a learner
+auto-promotion, and an entry inherited from a previous term. When that entry adds or promotes the
 force-removed node, applying it puts the node back into the Raft configuration
 and recreates its peer row while the removal tombstone remains. A promotion of
 a dead learner would then cost the quorum the removal just restored.
@@ -840,8 +822,8 @@ absent target while holding the membership lock. They return
 `AddNode` or `AddLearnerNode` targets it, and succeed without any mutation
 otherwise.
 
-The consensus path checks locally first, so a pending addition fails fast even
-without a quorum. A clean check could still come from a partitioned former
+The consensus path checks locally first, even while the target addition holds
+the ordinary reservation, so a pending addition fails fast without a quorum. A clean check could still come from a partitioned former
 leader whose peers have since added the node, so it then confirms its
 leadership with a quorum `ReadIndex`, waits until the read index and every entry
 committed at the first check are applied locally, and checks again. The wait
@@ -879,7 +861,7 @@ and a `ReadOnlySafe` `ReadIndex` cannot complete without quorum confirmation.
 That temporary role disagreement is not a split brain at the committed-state
 level. Explicit `stale` reads intentionally bypass the quorum barrier and may
 return an older local view. They should not be used when quorum-confirmed
-freshness is required during a partition. All non-stale reads require a
+freshness is required during a partition. All non-stale live reads routed through `readCtrl` require a
 successful `ReadIndex`, including reads served on the node that currently
 reports itself as leader.
 
@@ -958,17 +940,17 @@ A snapshot whose file fails to save for any other reason is not published: the W
 
 ### Snapshot Contents
 
-A snapshot contains:
-- Complete FSM state at a given index (all ledgers and their states)
-- Metadata necessary to restore the state
+The Raft snapshot carries the log index, term, and committed membership, without
+business data. The separate Pebble checkpoint carries the complete primary
+store, including ledger state, history, and mirrored cache generations.
 
 ### Restoring from a Snapshot
 
-When a node joins the cluster or recovers after a failure:
-1. It loads the most recent snapshot
-2. It restores the FSM state from the snapshot
-3. It applies log entries after the snapshot index
-4. For each ledger, it syncs missing logs from the leader via gRPC streaming
+A usable local main store recovers through WAL replay. A received Raft snapshot
+updates the expected frontier; if the store cannot cover it, the node installs
+a donor's complete Pebble checkpoint and replays its current Spool suffix.
+Startup resets the prior process's Spool. There is no per-ledger `StreamLogs`
+repair stage. See [follower synchronization](../storage/follower-sync.md).
 
 ## Failure Management
 
@@ -1112,22 +1094,11 @@ can be unreachable, or resynchronizing itself after winning an election while
 out of sync; a donor in that state refuses and the follower tries the next
 one. See [Donor Selection](../../data-flows.md#donor-selection).
 
-The `SynchronizeWithLeader` method handles the complex task of bringing the store up to date:
-
-1. **Ledger reconciliation**: Compare FSM ledgers with store ledgers
-   - Delete ledgers that exist in store but not in FSM
-   - Register new ledgers that exist in FSM but not in store
-2. **Log synchronization**: For each ledger, stream missing logs from the leader
-3. **Store update**: Apply logs to bring balances and metadata up to date
-
-#### Why Two-Level Synchronization?
-
-The snapshot contains only the **FSM state** (ledger metadata, next IDs). After receiving a snapshot, the follower must also sync **business logs** from the leader's Store:
-
-1. **Snapshot** → FSM state (lightweight, ~KB)
-2. **gRPC StreamLogs** → Transaction logs per ledger (can be large, ~GB)
-
-This two-level approach avoids embedding large transaction data in Raft snapshots.
+`SynchronizeWithLeader` installs a complete donor checkpoint, recovers the FSM
+and cache from its persisted rows, and resumes committed-entry replay. Raft
+snapshot metadata and out-of-band Pebble transfer have separate roles: the
+former establishes the consensus frontier, while the latter supplies business
+state. It is not a ledger-list reconciliation or per-ledger log-stream protocol.
 
 See [Follower Synchronization](../../data-flows.md#follower-synchronization) for the detailed synchronization flow
 
@@ -1146,7 +1117,7 @@ Emergency force-removal bypasses this model; see
 Recovery after failure is automatic:
 - Nodes reconnect automatically
 - Synchronization happens via logs or snapshots
-- No manual intervention is required
+- Ordinary transient lag recovers automatically; persistent disk, configuration, or integrity failures require operator diagnosis
 
 ## Performance and Optimizations
 

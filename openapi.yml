@@ -79,6 +79,10 @@ paths:
         still be audited and frozen. Success returns ordered public logs,
         including optional server response signatures. A post-commit readiness,
         signing, encoding or transport failure cannot roll back committed work.
+        If a fresh batch commits a checkpoint that cannot be served on the
+        replica handling readiness, the response is HTTP 400 with errorCode
+        CHECKPOINT_COMMITTED_NOT_READY and the checkpoint ID in the message.
+        A replay with the retained key returns the original logs.
         This operation does not change the existing ledger bulk modes.
       security:
         - BearerAuth: []
@@ -361,6 +365,7 @@ paths:
         events and rejected. Other underscore-prefixed names remain valid.
         MIRROR requires mirrorSource. NORMAL, including when mode is omitted,
         must omit mirrorSource. A mismatch returns HTTP 400 without creating a ledger.
+        MIRROR also rejects a TRANSIENT entry in accountTypes with HTTP 400.
       operationId: v3CreateLedger
       x-speakeasy-name-override: CreateLedger
       tags:
@@ -1316,7 +1321,9 @@ paths:
   /v3/{ledgerName}/accounts/{address}:
     get:
       summary: Get an account
-      description: Retrieves account information including metadata for a specific account address. Requires `ledger:read` scope.
+      description: |
+        Retrieves account information including metadata for a specific account address. Requires `ledger:read` scope.
+        An EPHEMERAL address without a current incarnation returns 404, including after its last non-zero balance is drained.
       operationId: v3GetAccount
       x-speakeasy-name-override: GetAccount
       tags:
@@ -3035,6 +3042,11 @@ paths:
       description: |
         Adds a new account type to a ledger's chart of accounts. Account types define
         address patterns for account validation. Requires `ledger:WriteMetadata` scope.
+        This type-only change preserves existing accounts and their current state.
+        Later account writes use the final chart of their successful proposal;
+        when the final chart classifies an existing NORMAL account as EPHEMERAL,
+        it closes if no live volume cells remain, including on metadata-only writes.
+        A mirror ledger refuses a TRANSIENT type with `409 LEDGER_IN_MIRROR_MODE`.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:
@@ -3208,7 +3220,12 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
     delete:
       summary: Remove an account type
-      description: Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
+      description: |
+        Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
+        This type-only change preserves existing accounts and their current state.
+        Later account writes use the final chart of their successful proposal;
+        accounts that then become EPHEMERAL close if no live volume cells remain,
+        including on metadata-only writes.
       operationId: v3RemoveAccountType
       x-speakeasy-name-override: RemoveAccountType
       tags:
@@ -6164,9 +6181,6 @@ components:
     AtomicApplyScript:
       additionalProperties: false
       properties:
-        contentHash:
-          format: byte
-          type: string
         plain:
           type: string
         vars:
@@ -6393,6 +6407,7 @@ components:
       additionalProperties: false
       properties:
         cron:
+          description: Cron expression. The only accepted time zone prefix is `TZ=UTC` or `CRON_TZ=UTC` followed by a space; admission rejects any other prefix with `INVALID_CRON_EXPRESSION`.
           type: string
       type: object
     AtomicApplySetSigningConfigRequest:
@@ -7467,7 +7482,10 @@ components:
           description: |
             Version selector: the literal `latest` or an exact full semver
             (`1.2.3`). Partial selectors such as `1` or `1.2` are read-only and
-            rejected here.
+            rejected here. A reference to a missing script returns 404 with
+            reason `NUMSCRIPT_NOT_FOUND`; the refusal is audited, and a live
+            retained idempotency key replays its historical outcome even after
+            the library changes.
         vars:
           type: object
           additionalProperties:
@@ -7519,6 +7537,9 @@ components:
             error whose typed reason matches one of these entries, the
             order is recorded as an `OrderSkippedLog` (no state mutation)
             and the bulk result's `data` surfaces the skip context.
+            A `CREATE_TRANSACTION` whose reference exists is skipped before
+            its script is looked at, so the skip applies even to a script
+            that would fail.
             Reasons outside the per-action business whitelist (structural
             / internal reasons) are rejected at admission. Accepted
             reasons per action on this REST endpoint:
@@ -7879,6 +7900,10 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/MetadataValue'
           description: Account metadata (typed values)
+        firstUsage:
+          type: string
+          format: date-time
+          description: Earliest effective date of a write to this account's current incarnation in this ledger. Writes made by a created or reverted transaction take effect at the transaction timestamp; other writes take effect when they are accepted. A later write with an earlier effective date lowers this value, and a future-dated transaction can place it after insertionDate. Available for normal and live ephemeral accounts with a stored incarnation. Closing an ephemeral incarnation removes this date; reopening starts a new date.
         insertionDate:
           type: string
           format: date-time
