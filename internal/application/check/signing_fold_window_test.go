@@ -56,7 +56,7 @@ func writeSigningAuditEntry(
 		},
 	}
 
-	record := signAuditFixtureRecord(entry)
+	record := signAuditFixtureRecord(t, store, entry)
 	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 

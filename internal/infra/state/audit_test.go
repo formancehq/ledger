@@ -54,9 +54,12 @@ func TestApplyUnmarkedSignedEnvelopeBindsCommittedEffects(t *testing.T) {
 	require.Equal(t, signaturepb.Algorithm(1), entry.GetSignature().GetAlgorithm())
 	record, err := query.ReadAuditRecord(t.Context(), handle, 1)
 	require.NoError(t, err)
-	require.NoError(t, record.VerifyEffects())
-	require.Len(t, record.GetEffects().GetLogs(), 1)
-	require.Equal(t, record.GetEffectsHash(), record.GetEffects().Digest())
+	auditLogs := query.NewAuditLogReader(handle)
+	defer func() { require.NoError(t, auditLogs.Close()) }()
+	logs, err := auditLogs.Read(t.Context(), record)
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	require.Nil(t, record.GetEffects())
 	header, err := BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 	require.Equal(t, goldenBuildRecord(record), header)
@@ -73,7 +76,7 @@ func TestApplyUnmarkedSignedEnvelopeBindsCommittedEffects(t *testing.T) {
 	require.Equal(t, expectedHash, recovered.State.LastAuditHash)
 }
 
-func TestApplyPersistsCompactAuditLogs(t *testing.T) {
+func TestApplyPersistsOneRowPerLog(t *testing.T) {
 	t.Parallel()
 	machine, store, _ := newTestMachine(t)
 	ledger := "compact-audit"
@@ -98,34 +101,29 @@ func TestApplyPersistsCompactAuditLogs(t *testing.T) {
 	defer func() { require.NoError(t, handle.Close()) }()
 	record, err := query.ReadAuditRecord(t.Context(), handle, 2)
 	require.NoError(t, err)
-	require.NoError(t, record.VerifyEffects())
-	stored := record.GetEffects().GetLogs()
-	require.Len(t, stored, 2)
+	auditLogs := query.NewAuditLogReader(handle)
+	defer func() { require.NoError(t, auditLogs.Close()) }()
+	verified, err := auditLogs.Read(t.Context(), record)
+	require.NoError(t, err)
+	require.Len(t, verified, 2)
 	first := record.GetEntry().GetSuccess().GetMinLogSequence()
 	require.EqualValues(t, 2, first)
-	key := func(seq uint64) []byte {
-		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(seq).Build()
-	}
-	val, err := dal.GetValue(handle, key(first))
-	require.NoError(t, err)
-	require.Nil(t, val, "the first log must have no independent lookup row")
-	val, err = dal.GetValue(handle, key(first+1))
-	require.NoError(t, err)
-	ref := dal.EncodeLogRangeReference(2)
-	require.Equal(t, ref[:], val)
-	for i, compact := range stored {
-		require.Zero(t, compact.GetSequence())
-		require.Nil(t, compact.GetPayload().GetApply().GetLog().GetDate())
+	for i, expected := range verified {
 		sequence := first + uint64(i)
+		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
+		stored, err := dal.ReadProto[*commonpb.Log](handle, key)
+		require.NoError(t, err)
+		require.NotNil(t, stored)
+		require.Zero(t, stored.GetSequence())
+		require.True(t, record.GetEntry().GetTimestamp().EqualVT(stored.GetPayload().GetApply().GetLog().GetDate()))
+
 		log, err := query.ReadLogBySequence(t.Context(), handle, sequence)
 		require.NoError(t, err)
 		responseLog := result.Results[0].Logs[i].GetCreatedLog()
 		require.Equal(t, sequence, responseLog.GetSequence())
-		require.True(t, record.GetEntry().GetTimestamp().EqualVT(log.GetPayload().GetApply().GetLog().GetDate()))
 		require.True(t, responseLog.EqualVT(log))
-		require.True(t, responseLog.EqualVT(record.CommittedLogs()[i]))
+		require.True(t, responseLog.EqualVT(expected))
 	}
-	require.NoError(t, record.VerifyEffectsDigest())
 }
 
 func TestApplyProposalPersistsRequiredCapabilities(t *testing.T) {

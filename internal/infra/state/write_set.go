@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"hash"
 	"slices"
 	"sort"
 
@@ -284,10 +285,10 @@ type mergeDrained struct {
 // New write sites must follow the relevant zone and sub-prefix. Route a new
 // write through its zone helper rather than appending it after finalization.
 func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference) error {
-	return b.merge(batch, logsOrRefs, 0)
+	return b.merge(batch, logsOrRefs, nil)
 }
 
-func (b *WriteSet) merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference, auditSequence uint64) error {
+func (b *WriteSet) merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference, digest hash.Hash) error {
 	// A generation byte is shared by every attribute/cache flush in this batch.
 	genByte := byte(b.fsm.Registry.Cache.CurrentGeneration() % 2)
 	d, err := b.drainDerived()
@@ -310,13 +311,7 @@ func (b *WriteSet) merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 		return err
 	}
 	// History logs precede the later history rows written by applyProposal.
-	if auditSequence != 0 {
-		err = appendLogRangeReference(batch, createdLogs, auditSequence)
-	} else {
-		// Isolated order replay has no audit record to reference.
-		err = AppendLogs(batch, createdLogs)
-	}
-	if err != nil {
+	if err := appendLogRows(batch, createdLogs, digest); err != nil {
 		return fmt.Errorf("failed appending pending logs: %w", err)
 	}
 	if err := b.Derived.Idempotency.Merge(batch); err != nil {

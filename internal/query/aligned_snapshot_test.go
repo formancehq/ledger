@@ -181,15 +181,14 @@ func TestAlignedIndexSnapshotDoesNotResolveLastLog(t *testing.T) {
 	appendLogs(t, store, sequence, &commonpb.Log{Sequence: sequence})
 	batch := store.OpenWriteSession()
 	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
-	locator := dal.EncodeLogReference(1000)
-	require.NoError(t, batch.SetBytes(key, locator[:]))
+	require.NoError(t, batch.SetBytes(key, []byte{0x80}))
 	require.NoError(t, batch.Commit())
 
 	handle, err := store.NewReadHandle()
 	require.NoError(t, err)
 	defer func() { require.NoError(t, handle.Close()) }()
 	_, err = query.ReadLastLog(handle)
-	require.ErrorContains(t, err, "reference to missing or unsuccessful audit record 1000")
+	require.ErrorContains(t, err, "unexpected EOF")
 
 	rs := newTestReadStore(t)
 	setReadStoreProgress(t, rs, sequence)

@@ -105,10 +105,13 @@ func (b *Builder) finishCheckpointActions(ctx context.Context, handle *dal.ReadH
 	if err != nil {
 		return err
 	}
-	if err := record.VerifyEffects(); err != nil {
+	auditLogs := query.NewAuditLogReader(handle)
+	defer func() { _ = auditLogs.Close() }()
+	logs, err := auditLogs.Read(ctx, record)
+	if err != nil {
 		return historyReplayInvariantf("%v", err)
 	}
-	for _, log := range record.CommittedLogs() {
+	for _, log := range logs {
 		sequence := log.GetSequence()
 		if sequence < b.pendingCheckpointLog {
 			continue

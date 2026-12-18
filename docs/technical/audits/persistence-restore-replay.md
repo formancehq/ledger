@@ -22,11 +22,10 @@ checkpoint restore, and committed-history replay. It does not turn an audit run
 into permission to modify code, tickets, or GitHub state.
 
 Use the second complete checkpoint after a meaningful mutation to confirm
-that audit records retain their committed logs, transient-volume effects,
-and the authenticated effects digest on the destination. Resolve the
-restored range lookup rows against that same record, including the first log
-of a proposal with several logs. Verify that stored logs omit the global
-sequence and ledger log date. Compare both reconstructed fields with the source. Run the checker
+that audit records retain their transient-volume effects and authenticated
+effects digest and that each log retains its own row. Read every log of a
+multi-log proposal by its global sequence key and compare its date and
+payload with the source. Verify the effects digest on the destination. Run the checker
 before admitting new work into the restored history.
 Verify that controller-stamped index creations before and after the first
 checkpoint retain their controller IDs in both the registry and audited

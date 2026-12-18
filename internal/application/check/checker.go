@@ -477,9 +477,8 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	expectedSeq := uint64(1)
 
 	// What the loop measures about the stored rows, for logBoundsVerifier.compare
-	// below. Each sequence is obtained from the history index. Range rows expand
-	// only after their boundary matches the referenced audit record. Legacy
-	// rows count by physical key even if their payload sequence diverges.
+	// below. Each sequence is obtained from its primary log key,
+	// independently of the payload.
 	//
 	// highestKey is filled in from the pre-loop read rather than accumulated:
 	// same pinned snapshot, same bounds, so the two cannot disagree, and
@@ -2254,6 +2253,8 @@ func (c *Checker) verifyAuditHashChain(
 	}
 
 	defer func() { _ = auditCursor.Close() }()
+	auditLogs := query.NewAuditLogReader(reader)
+	defer func() { _ = auditLogs.Close() }()
 
 	replayer, err := state.NewAuditReplayer(c.logger, auditKey)
 	if err != nil {
@@ -2348,9 +2349,6 @@ func (c *Checker) verifyAuditHashChain(
 		}
 
 		headerPayload, headerErr := state.BuildHashedRecordPayload(record)
-		if headerErr == nil {
-			headerErr = record.VerifyEffectsDigest()
-		}
 		if headerErr == nil && entry.GetFailure() != nil {
 			failure := entry.GetFailure()
 			_, headerErr = domain.FailureFactsFromDetails(failure.GetDetails())
@@ -2426,6 +2424,25 @@ func (c *Checker) verifyAuditHashChain(
 			folds.markLiveTruncated()
 
 			return result, nil
+		}
+
+		// The authenticated header still establishes the log bound if a
+		// projection row is missing. The log walk reports missing rows
+		// against that bound. Report digest failures without truncating it.
+		success := entry.GetSuccess()
+		first, last := success.GetMinLogSequence(), success.GetMaxLogSequence()
+		if (first == 0 && last == 0) || (first != 0 && first <= last) {
+			var missing *query.MissingAuditLogError
+			if err := auditLogs.Verify(ctx, record); err != nil && !errors.As(err, &missing) {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				callback(errorEvent(
+					servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH,
+					fmt.Sprintf("audit entry %d: %v", entry.GetSequence(), err),
+					logSequenceFromAuditEntry(entry), "", "", "",
+				))
+			}
 		}
 
 		lastHash = entry.GetHash()

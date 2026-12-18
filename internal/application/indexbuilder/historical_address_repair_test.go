@@ -110,7 +110,7 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 					process = b.processBackfill
 				}
 				err = process(context.Background(), make(chan struct{}), task, time.Now().Add(time.Second))
-				require.ErrorContains(t, err, "inconsistent log range")
+				require.ErrorContains(t, err, "committed effects digest mismatch")
 				require.Zero(t, task.cursor)
 				require.Equal(t, []uint64{tc.retained}, historicalRepairIDs(t, b, tc.prefix, ledger, address))
 				writeLogToFSM(t, b, netZero)

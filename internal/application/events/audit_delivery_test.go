@@ -37,7 +37,7 @@ func TestAuditDeliverySelectsEntireProposalAndProjectsItems(t *testing.T) {
 		}}},
 		{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{
 			Apply: &commonpb.ApplyLedgerLog{LedgerName: "orders", Log: &commonpb.LedgerLog{
-				Id: 1, Data: &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_FillGap{FillGap: &commonpb.FilledGapLog{}}},
+				Id: 1, Date: date, Data: &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_FillGap{FillGap: &commonpb.FilledGapLog{}}},
 			}},
 		}}},
 	}}
@@ -45,13 +45,16 @@ func TestAuditDeliverySelectsEntireProposalAndProjectsItems(t *testing.T) {
 	key := func(zone byte, sequence uint64) []byte {
 		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, zone).PutUint64(sequence).Build()
 	}
+	for i, log := range effects.GetLogs() {
+		require.NoError(t, write.SetProtoDeterministic(key(dal.SubHistoryLog, uint64(i+1)), log))
+	}
 	require.NoError(t, write.SetProtoDeterministic(key(dal.SubHistoryAudit, 1), &auditpb.AuditRecord{
 		Entry: &auditpb.AuditEntry{
 			Sequence: 1, Timestamp: date, OrderCount: 1,
 			Signature: &signaturepb.SignedApplyBatch{KeyId: "signer", Payload: []byte("synthetic-original-payload"), Signature: []byte("synthetic-original-proof")},
 			Outcome:   &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 3}},
 		},
-		Effects: effects, EffectsHash: effects.Digest(),
+		EffectsHash: effects.Digest(),
 	}))
 	require.NoError(t, write.SetProto(append(key(dal.SubHistoryAuditItem, 1), 0, 0, 0, 0), &auditpb.AuditItem{LogSequence: 3, SerializedOrder: serialized}))
 	require.NoError(t, write.SetProto(key(dal.SubHistoryAudit, 2), &auditpb.AuditRecord{
@@ -100,4 +103,13 @@ func TestAuditDeliverySelectsEntireProposalAndProjectsItems(t *testing.T) {
 	require.Len(t, batch, 1)
 	require.NotNil(t, batch[0].GetAudit().GetFailure())
 	require.Empty(t, batch[0].GetLogs())
+
+	// A missing independently keyed log keeps the entire envelope pending.
+	write = store.OpenWriteSession()
+	require.NoError(t, write.DeleteKey(key(dal.SubHistoryLog, 1)))
+	require.NoError(t, write.Commit())
+	batch, scanned, _, err = emitter.collectAuditBatch(t.Context(), 0)
+	require.ErrorContains(t, err, "audit entry 1 references missing log 1")
+	require.Empty(t, batch)
+	require.Zero(t, scanned)
 }

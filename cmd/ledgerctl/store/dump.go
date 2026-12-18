@@ -222,17 +222,6 @@ func decodeValue(key, val []byte) string {
 			return tryProtoJSON(record.GetEntry().MarshalDeterministicVT(nil), &auditpb.AuditEntry{})
 		}
 
-		auditSequence, err := dal.DecodeLogReference(val)
-		if err != nil {
-			return "(invalid log reference)"
-		}
-		if dal.IsLogRangeReference(val) {
-			return fmt.Sprintf("(log range reference to audit sequence %d; key is the inclusive upper bound)", auditSequence)
-		}
-		if auditSequence != 0 {
-			return fmt.Sprintf("(log reference to audit sequence %d)", auditSequence)
-		}
-
 		return tryProtoJSON(val, &commonpb.Log{})
 	case dal.ZonePerLedger:
 		if len(key) >= 2 && key[1] == dal.SubPLPreparedQuery {

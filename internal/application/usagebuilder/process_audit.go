@@ -169,8 +169,6 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 	}
 
 	defer func() { _ = entriesCursor.Close() }()
-	logs := query.NewLogReader(handle)
-	defer func() { _ = logs.Close() }()
 
 	startCursor := cursor
 	lastProgressLog := b.currentTime()
@@ -249,7 +247,7 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 						entry.GetSequence(), item.GetOrderIndex(), err)
 				}
 
-				if err := b.dispatchOrder(ctx, logs, order, item.GetLogSequence(), state, entryState); err != nil {
+				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state, entryState); err != nil {
 					return cursor, err
 				}
 			}
@@ -299,7 +297,7 @@ func (b *Builder) processAuditEntriesFrom(ctx context.Context, handle dal.Pebble
 // applyVolumeAnnotations.
 func (b *Builder) dispatchOrder(
 	ctx context.Context,
-	logs *query.LogReader,
+	logs dal.PebbleReader,
 	order *raftcmdpb.Order,
 	logSeq uint64,
 	state *batchState,
@@ -372,7 +370,7 @@ func (b *Builder) dispatchOrder(
 // travel across the mirror wire.
 func (b *Builder) dispatchMirrorIngest(
 	ctx context.Context,
-	logs *query.LogReader,
+	logs dal.PebbleReader,
 	ledger string,
 	mle *raftcmdpb.MirrorLogEntry,
 	logSeq uint64,
@@ -541,7 +539,7 @@ func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) erro
 // dispatchCreateTransaction projects the effects of a transaction creation.
 func (b *Builder) dispatchCreateTransaction(
 	ctx context.Context,
-	logs *query.LogReader,
+	logs dal.PebbleReader,
 	ledger string,
 	order *raftcmdpb.CreateTransactionOrder,
 	logSeq uint64,
@@ -555,7 +553,7 @@ func (b *Builder) dispatchCreateTransaction(
 // metadata-only execution without changing the order's type.
 func (b *Builder) dispatchExecuteNumscript(
 	ctx context.Context,
-	logs *query.LogReader,
+	logs dal.PebbleReader,
 	ledger string,
 	order *raftcmdpb.ExecuteNumscriptOrder,
 	logSeq uint64,
@@ -574,7 +572,7 @@ type transactionUsageSource interface {
 
 func (b *Builder) dispatchTransactionUsage(
 	ctx context.Context,
-	logs *query.LogReader,
+	logs dal.PebbleReader,
 	ledger string,
 	order transactionUsageSource,
 	logSeq uint64,
@@ -632,7 +630,7 @@ func (b *Builder) dispatchTransactionUsage(
 // purged volumes and newly-created volumes live on the produced log.
 func (b *Builder) dispatchRevertTransaction(
 	ctx context.Context,
-	logs *query.LogReader,
+	logs dal.PebbleReader,
 	ledger string,
 	logSeq uint64,
 	state *batchState,
@@ -684,8 +682,8 @@ type logVolumeAnnotations struct {
 // readLog fetches the log at logSeq and returns its posting count plus the
 // three disjoint volume-annotation lists. Empty when the log does not exist
 // or carries no transaction / annotation.
-func (b *Builder) readLog(ctx context.Context, logs *query.LogReader, logSeq uint64) (logVolumeAnnotations, error) {
-	log, err := logs.ReadBySequence(ctx, logSeq)
+func (b *Builder) readLog(ctx context.Context, logs dal.PebbleReader, logSeq uint64) (logVolumeAnnotations, error) {
+	log, err := query.ReadLogBySequence(ctx, logs, logSeq)
 	if err != nil {
 		return logVolumeAnnotations{}, fmt.Errorf("reading log at seq %d: %w", logSeq, err)
 	}

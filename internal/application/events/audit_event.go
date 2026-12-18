@@ -32,8 +32,7 @@ func matchesAuditEvent(types map[commonpb.EventType]struct{}, logs []*commonpb.L
 	})
 }
 
-func projectAuditEvent(redactor *sensitive.Service, record *auditpb.AuditRecord, items []*auditpb.AuditItem) *eventspb.AuditEvent {
-	sourceLogs := record.CommittedLogs()
+func projectAuditEvent(redactor *sensitive.Service, entry *auditpb.AuditEntry, items []*auditpb.AuditItem, sourceLogs []*commonpb.Log) *eventspb.AuditEvent {
 	logs := make([]*commonpb.Log, len(sourceLogs))
 	for i, log := range sourceLogs {
 		logs[i] = sensitive.RedactWith(redactor, log)
@@ -42,7 +41,7 @@ func projectAuditEvent(redactor *sensitive.Service, record *auditpb.AuditRecord,
 	return &eventspb.AuditEvent{
 		App:     EventApp,
 		Version: AuditEventVersion,
-		Audit:   sensitive.ProjectAuditEntry(redactor, record.GetEntry(), items),
+		Audit:   sensitive.ProjectAuditEntry(redactor, entry, items),
 		Logs:    logs,
 	}
 }

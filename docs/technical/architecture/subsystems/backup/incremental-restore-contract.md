@@ -53,12 +53,11 @@ before activation. The audit secret remains with the chain. Source Raft applied
 indexes in business records remain provenance, not destination Raft certificates.
 The destination genesis and index builders must use the restored checkpoint
 boundary as specified in their own subsystem contracts. The complete primary
-checkpoint includes each audit record and the log range lookup row that
-addresses it when the proposal produces logs. Per-sink delivery cursors cover audit sequences and survive with
-their replicated sink configuration. They commit atomically in the source primary
-store. After restoring a second checkpoint, resolve its post-mutation logs
-through the restored range reference, including sequences before the key
-at its upper bound. Compare them with the embedded payloads.
+checkpoint includes each audit record, its individual log rows and its audit
+items. Per-sink delivery cursors cover audit sequences and survive with
+their replicated sink configuration. After restoring a second checkpoint,
+read every post-mutation log by its own key and compare it with the source.
+Verify the committed-effects digest over the restored range and classifications.
 
 ## Required regression evidence
 

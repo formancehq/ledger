@@ -151,7 +151,7 @@ func persistSuccessAuditEntries(t *testing.T, store *dal.Store, ranges [][2]uint
 			},
 		}
 
-		record := signAuditFixtureRecord(entry)
+		record := signAuditFixtureRecord(t, store, entry)
 		headerPayload, err := state.BuildHashedRecordPayload(record)
 		require.NoError(t, err)
 
@@ -259,7 +259,7 @@ func appendEngineAuditEntry(t *testing.T, in engineAuditEntry) {
 
 	gen := processing.NewHashGenerator(commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3, engine.clusterID)
 
-	record := signAuditFixtureRecord(in.entry)
+	record := signAuditFixtureRecord(t, engine.store, in.entry)
 	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 
@@ -582,12 +582,12 @@ func TestCheck_LogBounds_RestoreLostTailIsOtherwiseInvisible(t *testing.T) {
 	require.Contains(t, errs[0].GetMessage(), "(3 logs)")
 }
 
-func TestCheckLogBoundsReportsDeletedRange(t *testing.T) {
+func TestCheckLogBoundsReportsDeletedProposalLogs(t *testing.T) {
 	t.Parallel()
 	store, attrs := setupPurgedTransientCell(t)
 	head, rows := highestStoredLogKey(t, store)
 	require.EqualValues(t, 3, head)
-	require.Equal(t, 2, rows, "ledger creation and the two-order proposal each write one row")
+	require.Equal(t, 3, rows, "one row per log, including both logs from the two-order proposal")
 	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
 
 	deleteLogRowsAbove(t, store, 1)
@@ -599,9 +599,7 @@ func TestCheckLogBoundsReportsDeletedRange(t *testing.T) {
 }
 
 // TestCheck_LogBounds_InjectedLogAboveAuditedRange covers the reverse
-// direction: a Log row nothing in the audit chain produced. Log rows are not
-// hash-bound, so the audited ranges are the only statement of which positions
-// the FSM ever allocated.
+// direction: a Log row outside every chain-bound proposal range.
 func TestCheck_LogBounds_InjectedLogAboveAuditedRange(t *testing.T) {
 	t.Parallel()
 
@@ -1006,7 +1004,7 @@ func persistItemlessSuccessAuditEntry(t *testing.T, store *dal.Store, minSeq, ma
 		},
 	}
 
-	record := signAuditFixtureRecord(entry)
+	record := signAuditFixtureRecord(t, store, entry)
 	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 
@@ -1226,7 +1224,7 @@ func TestCheck_LogBounds_SuccessRangeWithoutItemsIsNotAnOracle(t *testing.T) {
 				},
 			}
 
-			record := signAuditFixtureRecord(entry)
+			record := signAuditFixtureRecord(t, store, entry)
 			headerPayload, err := state.BuildHashedRecordPayload(record)
 			require.NoError(t, err)
 
@@ -1277,13 +1275,8 @@ func TestCheck_LogBounds_ItemlessRangeAloneIsRejected(t *testing.T) {
 		"got %v", errs)
 }
 
-// TestCheck_LogBounds_HeadIsKeyDerived pins the run's head to the Pebble KEY of
-// the last Log row, not to that row's `sequence` field.
-//
-// The two are bound by convention alone — Log rows are not hash-bound — and the
-// field is the one an attacker edits: it used to size the progress total and to
-// align the reverse-map oracle, so a single edit moved both. The edit is itself
-// a reported finding, which is exactly why nothing may be measured from it.
+// TestCheck_LogBounds_HeadIsKeyDerived pins progress to the last log key
+// with both an implicit sequence and a corrupted explicit sequence.
 func TestCheck_LogBounds_HeadIsKeyDerived(t *testing.T) {
 	t.Parallel()
 
@@ -1291,9 +1284,7 @@ func TestCheck_LogBounds_HeadIsKeyDerived(t *testing.T) {
 		name          string
 		valueSequence uint64
 	}{
-		// 0 is the dangerous value: it is what an empty store reports, so on the
-		// last row it forged an empty history.
-		{"last row claims sequence zero", 0},
+		{"last row uses implicit sequence", 0},
 		{"last row claims a later sequence", 99},
 	}
 
@@ -1323,13 +1314,14 @@ func TestCheck_LogBounds_HeadIsKeyDerived(t *testing.T) {
 				"the progress total must come from the key, not from the edited value field")
 			require.EqualValues(t, head, last.GetLogsChecked())
 
-			// The edit is still reported, and it is still the only finding: the
-			// row is replayed under its key sequence, so no projection diverges.
 			errs := collectCheckErrors(t, engine.store, engine.attrs)
-			require.Len(t, errs, 1, "the edited field must be the only finding, got %v", errs)
-			require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH,
-				errs[0].GetErrorType())
-
+			if tc.valueSequence == 0 {
+				require.Empty(t, errs)
+			} else {
+				require.Len(t, errs, 2)
+				require.Len(t, errorsOfType(errs, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH), 1)
+				require.Len(t, errorsOfType(errs, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH), 1)
+			}
 			requireNoLogBoundFindings(t, errs)
 		})
 	}

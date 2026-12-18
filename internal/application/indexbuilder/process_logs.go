@@ -141,7 +141,9 @@ func (b *Builder) foldAuditBatch(
 		}
 	}
 	var pending, horizon uint64
-	logLimit := uint64(max(b.batchSize, 1))                // #nosec G115 -- The limit is positive.
+	logLimit := uint64(max(b.batchSize, 1)) // #nosec G115 -- The limit is positive.
+	auditLogs := query.NewAuditLogReader(handle)
+	defer func() { _ = auditLogs.Close() }()
 	auditLimit := uint64(auditBatchSize(b.auditBatchSize)) // #nosec G115 -- The limit is positive.
 	for lastAudit < b.projectionTargetAudit {
 		if err := ctx.Err(); err != nil {
@@ -152,9 +154,6 @@ func (b *Builder) foldAuditBatch(
 			return watermark, fmt.Errorf("reading next audit entry after %d: %w", lastAudit, err)
 		}
 		entry := record.GetEntry()
-		if err := record.VerifyEffects(); err != nil {
-			return watermark, historyReplayInvariantf("%v", err)
-		}
 		if entry.GetSequence() != lastAudit+1 {
 			return watermark, historyReplayInvariantf("missing audit entry after %d (found %d)", lastAudit, entry.GetSequence())
 		}
@@ -163,8 +162,12 @@ func (b *Builder) foldAuditBatch(
 		if err != nil {
 			return watermark, err
 		}
+		logs, err := auditLogs.Read(ctx, record)
+		if err != nil {
+			return watermark, historyReplayInvariantf("%v", err)
+		}
 		if first != 0 {
-			pending, horizon, err = b.foldAuditLogs(ctx, handle, batch, record, last)
+			pending, horizon, err = b.foldAuditLogs(ctx, handle, batch, record, logs, last)
 			if err != nil {
 				return watermark, err
 			}
@@ -248,14 +251,14 @@ func auditLogRange(entry *auditpb.AuditEntry, previous, target uint64) (uint64, 
 }
 
 func (b *Builder) foldAuditLogs(
-	ctx context.Context, handle *dal.ReadHandle, batch *dal.WriteSession, record *auditpb.AuditRecord, last uint64,
+	ctx context.Context, handle *dal.ReadHandle, batch *dal.WriteSession, record *auditpb.AuditRecord, logs []*commonpb.Log, last uint64,
 ) (pending, horizon uint64, err error) {
 	effects := record.GetEffects()
 	transient := make(map[string]map[domain.AccountAssetKey]struct{}, len(effects.GetTransientVolumes()))
 	for ledger, volumes := range effects.GetTransientVolumes() {
 		transient[ledger] = domain.TouchedVolumeSet(volumes.GetVolumes())
 	}
-	for _, log := range record.CommittedLogs() {
+	for _, log := range logs {
 		if err := ctx.Err(); err != nil {
 			return 0, 0, err
 		}

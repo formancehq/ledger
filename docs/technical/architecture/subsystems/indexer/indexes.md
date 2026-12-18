@@ -309,7 +309,7 @@ Transaction ANY, SOURCE and DESTINATION mappings describe retained transaction
 postings, so purged EPHEMERAL volume cells remain discoverable after their current
 account state disappears. TRANSIENT volume cells remain excluded. These buckets
 are additive peer secondary state; the builder reconstructs them from permanent
-the committed transaction logs and transient exclusions embedded in the audit history.
+the committed transaction logs in each audit range and the transient exclusions stored with its audit header.
 
 An upgrade does not automatically revisit a READY index's historical rows.
 Explicit drop/recreate schedules normal backfill on each replica. Unlike a

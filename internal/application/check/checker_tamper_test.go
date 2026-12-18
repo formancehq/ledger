@@ -322,7 +322,10 @@ func persistAuditEntryAfter(t *testing.T, store *dal.Store, entry *auditpb.Audit
 
 	gen := processing.NewHashGenerator(commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3, checkerTestAuditKey)
 
-	record := signAuditFixtureRecord(entry)
+	if success := entry.GetSuccess(); success.GetMinLogSequence() != 0 && success.GetMaxLogSequence() >= success.GetMinLogSequence() {
+		writeRawLogRows(t, store, success.GetMinLogSequence(), success.GetMaxLogSequence())
+	}
+	record := signAuditFixtureRecord(t, store, entry)
 
 	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
@@ -339,23 +342,30 @@ func persistAuditEntryAfter(t *testing.T, store *dal.Store, entry *auditpb.Audit
 	writeAuditRecordForCheck(t, store, record, items)
 }
 
-// auditFixtureRecord gives synthetic checker histories a private payload.
-// Boundary tests vary the header and items on purpose and exercise their
-// existing independent correctness checks, even when the range is malformed.
-func auditFixtureRecord(entry *auditpb.AuditEntry) *auditpb.AuditRecord {
+// signAuditFixtureRecord binds whatever log rows the fixture has written.
+// Some checker fixtures deliberately omit logs or declare malformed bounds.
+func signAuditFixtureRecord(t *testing.T, store *dal.Store, entry *auditpb.AuditEntry) *auditpb.AuditRecord {
+	t.Helper()
 	record := &auditpb.AuditRecord{Entry: entry}
-	if success := entry.GetSuccess(); success.GetMinLogSequence() != 0 || success.GetMaxLogSequence() != 0 {
-		record.Effects = &auditpb.AuditEffects{}
+	success := entry.GetSuccess()
+	first, last := success.GetMinLogSequence(), success.GetMaxLogSequence()
+	if first == 0 || last < first {
+		return record
 	}
-
-	return record
-}
-
-func signAuditFixtureRecord(entry *auditpb.AuditEntry) *auditpb.AuditRecord {
-	record := auditFixtureRecord(entry)
-	if effects := record.GetEffects(); effects != nil {
-		record.EffectsHash = effects.Digest()
+	reader, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, reader.Close()) }()
+	rows, err := query.ReadLogsSinceRaw(t.Context(), reader, first-1)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	effects := &auditpb.AuditEffects{}
+	for rows.First(); rows.Valid() && rows.Sequence() <= last; rows.Next() {
+		log, err := dal.ReadProto[*commonpb.Log](reader, logRowKey(rows.Sequence()))
+		require.NoError(t, err)
+		effects.Logs = append(effects.Logs, log)
 	}
+	require.NoError(t, rows.Error())
+	record.EffectsHash = effects.Digest()
 
 	return record
 }
@@ -376,7 +386,7 @@ func rewriteAuditEntry(t *testing.T, store *dal.Store, entry *auditpb.AuditEntry
 	existing, err := query.ReadAuditRecord(t.Context(), handle, entry.GetSequence())
 	require.NoError(t, handle.Close())
 	if errors.Is(err, domain.ErrNotFound) {
-		existing = auditFixtureRecord(entry)
+		existing = &auditpb.AuditRecord{Entry: entry}
 	} else {
 		require.NoError(t, err)
 	}
@@ -664,13 +674,11 @@ func TestVerifyAuditHashChainDetectsChangedCommittedEffects(t *testing.T) {
 	persistAuditEntry(t, store, entry, items, "")
 	require.Empty(t, runChainVerifier(t, store, ""))
 
-	primary, err := store.NewReadHandle()
-	require.NoError(t, err)
-	record, err := query.ReadAuditRecord(t.Context(), primary, entry.GetSequence())
-	require.NoError(t, err)
-	require.NoError(t, primary.Close())
-	record.GetEffects().Logs = append(record.GetEffects().GetLogs(), &commonpb.Log{Sequence: 98})
-	writeAuditRecordForCheck(t, store, record, items)
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto(logRowKey(entry.GetSuccess().GetMinLogSequence()), &commonpb.Log{
+		Sequence: 98,
+	}))
+	require.NoError(t, batch.Commit())
 
 	findings := runChainVerifier(t, store, "")
 	require.Len(t, findings, 1)

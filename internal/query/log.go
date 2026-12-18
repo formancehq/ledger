@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -82,102 +83,34 @@ func readLastHistorySequence(reader dal.PebbleReader, sub byte) (uint64, error) 
 
 // ReadLogBySequence retrieves a log by its sequence number from the given reader.
 func ReadLogBySequence(ctx context.Context, reader dal.PebbleReader, sequence uint64) (*commonpb.Log, error) {
-	logs := NewLogReader(reader)
-	defer func() { _ = logs.Close() }()
-
-	return logs.ReadBySequence(ctx, sequence)
-}
-
-// LogReader resolves point reads from one reader, retaining the most recent
-// audit record. Use one per ordered batch and close it before its reader.
-type LogReader struct {
-	reader dal.PebbleReader
-	iter   *pebble.Iterator
-	record auditLogPayloads
-	// Only a range reference authorizes serving later reads from the record
-	// without looking up their individual keys.
-	indexedRange bool
-}
-
-func NewLogReader(reader dal.PebbleReader) *LogReader {
-	return &LogReader{reader: reader}
-}
-
-func (r *LogReader) Close() error {
-	if r.iter == nil {
-		return nil
-	}
-
-	err := r.iter.Close()
-	r.iter = nil
-	r.indexedRange = false
-
-	return err
-}
-
-func (r *LogReader) ReadBySequence(ctx context.Context, sequence uint64) (*commonpb.Log, error) {
 	_, span := queryTracer.Start(ctx, "query.get_log",
-		trace.WithAttributes(attribute.Int64("sequence", int64(sequence)))) // #nosec G115 -- The signed conversion is for the trace attribute only; the sequence remains unsigned.
+		trace.WithAttributes(attribute.Int64("sequence", int64(sequence)))) // #nosec G115 -- The signed conversion is for the trace attribute only.
 	defer span.End()
 
-	return r.read(sequence)
+	return readLogByKey(reader, sequence)
 }
 
-func (r *LogReader) read(sequence uint64) (*commonpb.Log, error) {
-	log := new(commonpb.Log)
-	if r.indexedRange && r.record.contains(sequence) {
-		if err := r.record.decode(sequence, log); err != nil {
-			return nil, err
-		}
-	} else if found, err := r.readFromIndex(sequence, log); !found || err != nil {
+func readLogByKey(reader dal.PebbleReader, sequence uint64) (*commonpb.Log, error) {
+	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(sequence).Build()
+	value, closer, err := reader.Get(key)
+	if errors.Is(err, pebble.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	if log.GetSequence() != sequence {
-		return nil, fmt.Errorf("log at key %d carries sequence %d", sequence, log.GetSequence())
+	defer func() { _ = closer.Close() }()
+
+	log := &commonpb.Log{}
+	if err := log.UnmarshalVT(value); err != nil {
+		return nil, err
 	}
+	if stored := log.GetSequence(); stored != 0 && stored != sequence {
+		return nil, fmt.Errorf("log at key %d carries sequence %d", sequence, stored)
+	}
+	log.Sequence = sequence
 
 	return log, nil
-}
-
-func (r *LogReader) readFromIndex(sequence uint64, log *commonpb.Log) (bool, error) {
-	if r.iter == nil {
-		var err error
-		r.iter, err = openLogIndex(r.reader, 0)
-		if err != nil {
-			return false, err
-		}
-	}
-	var key [10]byte
-	key[0], key[1] = dal.ZoneHistory, dal.SubHistoryLog
-	binary.BigEndian.PutUint64(key[2:], sequence)
-	if !r.iter.SeekGE(key[:]) {
-		return false, r.iter.Error()
-	}
-	end, err := logIndexSequence(r.iter.Key())
-	if err != nil {
-		return false, err
-	}
-	value, err := r.iter.ValueAndErr()
-	if err != nil {
-		return false, err
-	}
-	r.indexedRange = false
-	if dal.IsLogRangeReference(value) {
-		if err := r.record.loadIndexedRange(r.reader, end, value); err != nil {
-			return false, err
-		}
-		r.indexedRange = true
-		if !r.record.contains(sequence) {
-			return false, nil
-		}
-
-		return true, r.record.decode(sequence, log)
-	}
-	if end != sequence {
-		return false, nil
-	}
-
-	return true, r.record.decodePoint(r.reader, sequence, value, log)
 }
 
 func logIndexSequence(key []byte) (uint64, error) {
@@ -191,9 +124,9 @@ func logIndexSequence(key []byte) (uint64, error) {
 // ledgerLogCursor iterates over pre-fetched global sequences and fetches full
 // Log entries from its pinned Pebble reader on demand.
 type ledgerLogCursor struct {
-	logs *LogReader
-	seqs []uint64
-	pos  int
+	reader dal.PebbleReader
+	seqs   []uint64
+	pos    int
 }
 
 func (c *ledgerLogCursor) Next() (*commonpb.Log, error) {
@@ -206,7 +139,7 @@ func (c *ledgerLogCursor) Next() (*commonpb.Log, error) {
 
 	// Log history is permanent: an indexed sequence missing from the log
 	// zone is a consistency failure, never a legitimate miss.
-	log, err := c.logs.read(seq)
+	log, err := readLogByKey(c.reader, seq)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +151,7 @@ func (c *ledgerLogCursor) Next() (*commonpb.Log, error) {
 	return log, nil
 }
 
-func (c *ledgerLogCursor) Close() error { return c.logs.Close() }
+func (c *ledgerLogCursor) Close() error { return nil }
 
 // ReadLedgerLogsCompiled returns a cursor over log entries using pre-compiled
 // logID bytes from the Compile framework. It resolves logIDs → global sequences
@@ -282,79 +215,29 @@ func ReadLedgerLogsCompiled(
 		_ = closer.Close()
 	}
 
-	return &ledgerLogCursor{logs: NewLogReader(pebbleReader), seqs: seqs}, nil
+	return &ledgerLogCursor{reader: pebbleReader, seqs: seqs}, nil
 }
 
-// RawLogIterator walks logical log sequences, expanding each physical range
-// row in order. A gap in the index stays a gap in the logical sequence stream.
+// RawLogIterator walks individual global log rows in key order.
 type RawLogIterator struct {
-	iter          *pebble.Iterator
-	reader        dal.PebbleReader
-	record        auditLogPayloads
-	after         uint64
-	sequence, end uint64
-	value         []byte
-	inRange       bool
-	err           error
+	iter     *pebble.Iterator
+	sequence uint64
+	err      error
 }
 
-func (i *RawLogIterator) First() bool {
-	return i.position(i.iter.First(), 0, false)
-}
+func (i *RawLogIterator) First() bool { return i.position(i.iter.First()) }
 
-func (i *RawLogIterator) Last() bool {
-	if !i.position(i.iter.Last(), 0, false) {
-		return false
-	}
-	i.sequence = i.end
+func (i *RawLogIterator) Last() bool { return i.position(i.iter.Last()) }
 
-	return true
-}
+func (i *RawLogIterator) Next() bool { return i.position(i.iter.Next()) }
 
-func (i *RawLogIterator) Next() bool {
-	if !i.Valid() {
-		return false
-	}
-	if i.sequence < i.end {
-		i.sequence++
-
-		return true
-	}
-
-	return i.position(i.iter.Next(), i.end, true)
-}
-
-func (i *RawLogIterator) position(valid bool, previous uint64, advancing bool) bool {
+func (i *RawLogIterator) position(valid bool) bool {
 	if !valid || i.err != nil {
 		return false
 	}
-	i.end, i.err = logIndexSequence(i.iter.Key())
-	if i.err != nil {
-		return false
-	}
-	i.value, i.err = i.iter.ValueAndErr()
-	if i.err != nil {
-		return false
-	}
-	i.sequence = i.end
-	i.inRange = dal.IsLogRangeReference(i.value)
-	if i.inRange {
-		i.err = i.record.loadIndexedRange(i.reader, i.end, i.value)
-		if i.err != nil {
-			return false
-		}
-		i.sequence = i.record.first
-		if advancing && i.sequence <= previous {
-			i.err = fmt.Errorf("log range [%d, %d] overlaps previous key %d", i.sequence, i.end, previous)
+	i.sequence, i.err = logIndexSequence(i.iter.Key())
 
-			return false
-		}
-		if i.sequence <= i.after {
-			i.sequence = i.after + 1
-		}
-	}
-
-	return true
+	return i.err == nil
 }
 
 func (i *RawLogIterator) Valid() bool { return i.err == nil && i.iter.Valid() }
@@ -371,14 +254,21 @@ func (i *RawLogIterator) Error() error {
 
 func (i *RawLogIterator) Close() error { return i.iter.Close() }
 
-// DecodeLog resolves the current sequence into a fresh or reset log.
-// Standalone and legacy values retain their sequences for checker diagnostics.
+// DecodeLog restores the sequence supplied by the key. An explicit wrong
+// sequence is retained so the checker can diagnose it.
 func (i *RawLogIterator) DecodeLog(log *commonpb.Log) error {
-	if i.inRange {
-		return i.record.decode(i.sequence, log)
+	value, err := i.iter.ValueAndErr()
+	if err != nil {
+		return err
+	}
+	if err := log.UnmarshalVT(value); err != nil {
+		return err
+	}
+	if log.GetSequence() == 0 {
+		log.Sequence = i.sequence
 	}
 
-	return i.record.decodePoint(i.reader, i.sequence, i.value, log)
+	return nil
 }
 
 func openLogIndex(reader dal.PebbleReader, after uint64) (*pebble.Iterator, error) {
@@ -403,7 +293,7 @@ func ReadLogsSinceRaw(_ context.Context, reader dal.PebbleReader, afterSequence 
 		return nil, fmt.Errorf("creating raw iterator for logs: %w", err)
 	}
 
-	return &RawLogIterator{iter: iter, reader: reader, after: afterSequence}, nil
+	return &RawLogIterator{iter: iter}, nil
 }
 
 // ReadLogsSince returns a cursor over global log entries strictly after the

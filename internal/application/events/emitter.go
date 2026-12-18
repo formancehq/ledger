@@ -279,6 +279,8 @@ func (e *Emitter) collectAuditBatch(ctx context.Context, cursor uint64) ([]*even
 		return nil, cursor, false, err
 	}
 	defer func() { _ = records.Close() }()
+	auditLogs := query.NewAuditLogReader(handle)
+	defer func() { _ = auditLogs.Close() }()
 
 	batchSize := max(e.config.BatchSize, 1)
 	batch := make([]*eventspb.AuditEvent, 0, batchSize)
@@ -296,7 +298,8 @@ func (e *Emitter) collectAuditBatch(ctx context.Context, cursor uint64) ([]*even
 		if err != nil {
 			return nil, cursor, false, err
 		}
-		if err := record.VerifyEffects(); err != nil {
+		logs, err := auditLogs.Read(ctx, record)
+		if err != nil {
 			return nil, cursor, false, err
 		}
 		entry := record.GetEntry()
@@ -307,7 +310,7 @@ func (e *Emitter) collectAuditBatch(ctx context.Context, cursor uint64) ([]*even
 			return nil, cursor, false, fmt.Errorf("audit delivery entry %d has no outcome", entry.GetSequence())
 		}
 		scanned = entry.GetSequence()
-		if !matchesAuditEvent(e.config.EventTypes, record.GetEffects().GetLogs()) {
+		if !matchesAuditEvent(e.config.EventTypes, logs) {
 			continue
 		}
 
@@ -323,7 +326,7 @@ func (e *Emitter) collectAuditBatch(ctx context.Context, cursor uint64) ([]*even
 				return nil, cursor, false, fmt.Errorf("non-contiguous audit items at sequence %d", scanned)
 			}
 		}
-		batch = append(batch, projectAuditEvent(e.redactor, record, items))
+		batch = append(batch, projectAuditEvent(e.redactor, entry, items, logs))
 	}
 
 	return batch, scanned, true, nil

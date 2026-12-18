@@ -37,11 +37,11 @@ func appendAuditedTestLogs(batch *dal.WriteSession, logs []*commonpb.Log) error 
 			date = &commonpb.Timestamp{}
 		}
 		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
-		effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{log.WithCoordinates(0, nil)}}
+		effects := &auditpb.AuditEffects{Logs: []*commonpb.Log{log.WithoutSequence()}}
 		entry := &auditpb.AuditEntry{Sequence: sequence, Timestamp: date, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: sequence, MaxLogSequence: sequence},
 		}}
-		if err := batch.SetProto(key, &auditpb.AuditRecord{Entry: entry, Effects: effects, EffectsHash: effects.Digest()}); err != nil {
+		if err := batch.SetProto(key, &auditpb.AuditRecord{Entry: entry, EffectsHash: effects.Digest()}); err != nil {
 			return err
 		}
 	}
@@ -104,18 +104,31 @@ func TestAuditEntryCursorCommitsWholeProjection(t *testing.T) {
 	require.Error(t, apply(5, auditCursorCreateLedger("first")).Results[0].Error)
 
 	// Fail audit-key construction after the entry's business logs were staged.
-	// Also remove the first ordinary log row to prove the live fold reads the
-	// embedded copy. The last ordinary log remains the pinned watermark.
+	// Removing a log also fails closed without advancing either watermark.
 	b.batchSize = 1
 	b.auditBatchSize = 1
 	itemKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAuditItem).PutUint64(1).PutUint32(1).Build()
 	logKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(1).Build()
 	primary := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, primary.SetProto(itemKey, &auditpb.AuditItem{SerializedOrder: []byte{0xff}, OrderIndex: 1}))
+	handle, err := b.pebbleStore.NewReadHandle()
+	require.NoError(t, err)
+	raw, err := dal.GetValue(handle, logKey)
+	require.NoError(t, err)
+	require.NoError(t, handle.Close())
 	require.NoError(t, primary.DeleteKey(logKey))
 	require.NoError(t, primary.Commit())
 
 	watermark, err := b.processLogs(ctx, 0, time.Time{})
+	require.ErrorContains(t, err, "references missing log 1")
+	require.Zero(t, watermark)
+	assertAuditCursorProgress(t, b, 0, 0)
+
+	primary = b.pebbleStore.OpenWriteSession()
+	require.NoError(t, primary.SetBytes(logKey, raw))
+	require.NoError(t, primary.SetProto(itemKey, &auditpb.AuditItem{SerializedOrder: []byte{0xff}, OrderIndex: 1}))
+	require.NoError(t, primary.Commit())
+
+	watermark, err = b.processLogs(ctx, 0, time.Time{})
 	require.ErrorContains(t, err, "unmarshaling order for audit seq 1 item 1")
 	require.Zero(t, watermark)
 	assertAuditCursorProgress(t, b, 0, 0)

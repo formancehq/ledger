@@ -169,9 +169,8 @@ func appendTestLogs(t *testing.T, s *dal.Store, logs ...*commonpb.Log) {
 			Entry: &auditpb.AuditEntry{Sequence: sequence, Timestamp: date, Outcome: &auditpb.AuditEntry_Success{
 				Success: &auditpb.AuditSuccess{MinLogSequence: sequence, MaxLogSequence: sequence},
 			}},
-			Effects: &auditpb.AuditEffects{Logs: []*commonpb.Log{log.WithCoordinates(0, nil)}},
 		}
-		record.EffectsHash = record.GetEffects().Digest()
+		record.EffectsHash = (&auditpb.AuditEffects{Logs: []*commonpb.Log{log.WithoutSequence()}}).Digest()
 		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(sequence).Build()
 		require.NoError(t, batch.SetProtoDeterministic(key, record))
 	}

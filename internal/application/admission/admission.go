@@ -1021,7 +1021,7 @@ func resolveResponseLogs(
 	openReader func() (dal.PebbleReader, error),
 ) ([]*commonpb.Log, error) {
 	logs := make([]*commonpb.Log, len(results))
-	var reader *query.LogReader
+	var reader dal.PebbleReader
 	for i, logOrRef := range results {
 		if created := logOrRef.GetCreatedLog(); created != nil {
 			logs[i] = created
@@ -1039,11 +1039,10 @@ func resolveResponseLogs(
 			if err != nil {
 				return nil, fmt.Errorf("opening read handle for idempotent response: %w", err)
 			}
-			reader = query.NewLogReader(handle)
-			defer func() { _ = reader.Close() }()
+			reader = handle
 		}
 
-		log, err := reader.ReadBySequence(ctx, refSeq)
+		log, err := query.ReadLogBySequence(ctx, reader, refSeq)
 		if err != nil {
 			return nil, fmt.Errorf("fetching referenced log %d for idempotent response: %w", refSeq, err)
 		}

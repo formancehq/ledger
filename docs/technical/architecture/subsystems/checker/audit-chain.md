@@ -94,8 +94,8 @@ types; the canonical hash encoding above is distinct from protobuf encoding.
 Persistence layout:
 
 - The record lives under zone `History`, sub `Audit`. The `AuditRecord`
-  envelope contains the public `AuditEntry` header and the private
-  `AuditEffects`. Public audit reads return the header. The stored header's
+  envelope contains an `AuditEntry` header, any transient-volume effects,
+  and the committed-effects digest. Public audit reads project the header. The stored header's
   `items` field is nil. Items live under `History` / `AuditItem` keys by
   `(audit_sequence, order_index)`, and their per-item payloads enter the chain
   separately.
@@ -129,32 +129,26 @@ Reference: `internal/infra/state/machine.go:1370-1384`. The hash is bound to the
 
 An `UncommittedFailure` is a technical interruption before a business verdict: preload unavailability, a coverage or execution-plan fault, and an invalid or conflicting cluster-policy update take this path. The FSM discards staged writes and restores the prior HLC; it writes no `AuditEntry`, `AuditItem`, log, or frozen idempotency result. A corrected request or repaired environment may be retried. Absence from the audit chain therefore does not prove that no Raft proposal was attempted; the chain attests committed business outcomes, not every technical attempt. A keyed retry can still replay an earlier frozen outcome before reaching this path.
 
-Each fresh successful order produces a `Log`. The successful audit record
-carries those logs in sequence order and the batch's transient-volume sets.
-Each log's global sequence is
-`AuditSuccess.min_log_sequence` plus its zero-based position in the list.
-For a ledger-scoped log, `LedgerLog.date` is the audit entry's effective
-timestamp. Ledger-local IDs and business timestamps remain in the payload.
-Readers reconstruct both coordinates for log responses, sink delivery and
-projection replay. The stored entries in `AuditEffects.logs` omit both fields.
+Each fresh successful order produces a `Log`. The FSM stores one value under
+`History/Log` per global sequence. The key supplies the sequence, and the
+value keeps the effective date for ledger-scoped logs. Point reads fetch the
+exact key. Paged ledger reads resolve the selected log IDs to global
+sequences and read those keys.
 
 The private audit preimage binds the SHA-256 digest of the deterministic
-stored `AuditEffects` protobuf encoding. The checker verifies that encoding
-before reconstructing the public logs and authenticates the header through
-the chain. For a proposal with logs, the FSM stages one history lookup
-key at the range's inclusive maximum. Its value identifies the owning audit
-record. The index row, audit record and audit items commit in the same Pebble
-batch. A failed batch leaves none of those staged writes durable, and Raft
-replay applies the entry again.
+`AuditEffects` encoding. During apply, the FSM hashes the bytes of each log
+row in sequence order with its protobuf field framing. It then hashes the
+deterministically encoded transient-volume classifications. The audit record
+keeps those classifications and the digest. The audit header supplies the
+inclusive range. The logs, audit record, and audit items commit in the same
+Pebble batch. A failed batch leaves none of those staged writes durable, and
+Raft replay applies the entry again.
 
-Point reads seek to the first lookup key at or above the requested sequence.
-A range row must agree with the audit record's maximum, and the record must
-cover the requested sequence before a read can return a log. Paged ledger
-reads resolve their selected log IDs to global sequences and reuse the
-current range. Sequential readers expand valid ranges, and the checker
-rejects overlapping or mismatched ranges and detects missing sequences.
-Readers also accept individual log lookup rows written by development
-builds. Backfills continue to read audit records in order.
+The indexer and sinks walk audit entries by audit sequence and validate the
+complete log range against the digest before processing each entry. The checker
+authenticates the header through the chain, compares the digest with the stored
+log rows and transient classifications, and checks for missing rows against
+the authenticated range. It also compares business logs with independent replay.
 `AuditItem.SerializedOrder` continues to bind the order's canonical bytes
 independently of its committed effects.
 

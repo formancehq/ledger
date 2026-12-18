@@ -61,11 +61,11 @@ changing the reader's fixed horizon or readiness checks.
 ## Business projection fold
 
 The builder samples the audit head, log head, and Raft applied index from one
-primary snapshot. It resumes after the last folded audit entry. Each successful audit record carries its committed logs and transient-volume
-exclusions. The builder folds those effects directly. Historical log
-iterators resolve the sequence index through the audit record. The raw
-postings backfill borrows the embedded wire bytes and reuses the most
-recent record across the logs it contains.
+primary snapshot. It resumes after the last folded audit entry. Each successful
+audit record declares an inclusive range of independently keyed logs and
+carries the transient-volume exclusions. The builder reads the range from the
+same snapshot and verifies its digest before folding it. The raw postings
+backfill extracts its required wire fields directly from those log values.
 Audited refusals and successes without new logs move the audit cursor without
 moving the log watermark. A gap or inconsistent log range stops the fold
 before certification.
@@ -415,7 +415,7 @@ Two distinct backfill paths share the same atomic-switch primitive:
 
 **Index backfill** (a `CreateIndex` on a `NON_EMPTY` ledger): the builder allocates `pending = HighWater + 1`, keeps `Current = 0`, and queries return `ErrIndexBuilding` until the switch — there is no served `v_current` yet. `effectiveCurrentVersion` maps `0 → pending` for live writes, so the dual-write call site degenerates to a single write in the pending version, which is also where the backfill replays history. No real dual-write occurs.
 
-Both generic and posting/address backfills scan the primary audit from their persisted audit sequence. Each batch processes complete entries and persists the last audit sequence and log watermark with the index rows. Refusals advance only the audit sequence. Prepare the transient-volume exclusion set once per entry for the ledger being rebuilt. The posting path reads only its required wire fields from the embedded logs. Each genuine late index on a `NON_EMPTY` ledger scans bucket-wide audit history, including entries without logs.
+Both generic and posting/address backfills scan the primary audit from their persisted audit sequence. Each batch processes complete entries and persists the last audit sequence and log watermark with the index rows. Refusals advance only the audit sequence. Prepare the transient-volume exclusion set once per entry for the ledger being rebuilt. The posting path reads only its required wire fields from the individual log rows. Each genuine late index on a `NON_EMPTY` ledger scans bucket-wide audit history, including entries without logs.
 
 **Schema rewrite** (`SetMetadataFieldType` on an already-built index): the builder preserves `Current = N` and allocates `Pending = max(Current, Pending, HighWater) + 1`. In steady state that is `N+1`; repeated retypes keep climbing rather than reusing an abandoned version. Queries continue to serve `v_current = N` while live writes are dual-written to both keyspaces (see [Dual-write while a rewrite is in flight](#dual-write-while-a-rewrite-is-in-flight)), and the rewrite scan re-encodes pre-existing rows into `v_pending`.
 

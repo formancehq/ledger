@@ -3,6 +3,7 @@ package state
 import (
 	"encoding/binary"
 	"fmt"
+	"hash"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
@@ -13,8 +14,12 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// AppendLogs writes inline logs to an isolated replay store.
+// AppendLogs writes one deterministic value per log. The key supplies the sequence.
 func AppendLogs(b *dal.WriteSession, logs []*commonpb.Log) error {
+	return appendLogRows(b, logs, nil)
+}
+
+func appendLogRows(b *dal.WriteSession, logs []*commonpb.Log, digest hash.Hash) error {
 	for _, log := range logs {
 		b.KeyBuilder.
 			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
@@ -22,8 +27,12 @@ func AppendLogs(b *dal.WriteSession, logs []*commonpb.Log) error {
 
 		key := b.KeyBuilder.Consume()
 
-		if err := b.SetProto(key, log); err != nil {
+		value := b.MarshalProtoDeterministic(log.WithoutSequence())
+		if err := b.SetBytes(key, value); err != nil {
 			return fmt.Errorf("inserting system log: %w", err)
+		}
+		if digest != nil {
+			auditpb.AppendLogToDigest(digest, value)
 		}
 	}
 
@@ -69,22 +78,6 @@ func appendAuditRecord(b *dal.WriteSession, record *auditpb.AuditRecord) error {
 	b.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(record.GetEntry().GetSequence())
 	if err := b.SetProtoDeterministic(b.KeyBuilder.Consume(), record); err != nil {
 		return fmt.Errorf("inserting audit record: %w", err)
-	}
-
-	return nil
-}
-
-// appendLogRangeReference writes one lookup row for a proposal with logs.
-func appendLogRangeReference(batch *dal.WriteSession, logs []*commonpb.Log, auditSequence uint64) error {
-	if len(logs) == 0 {
-		return nil
-	}
-
-	last := logs[len(logs)-1].GetSequence()
-	key := batch.KeyBuilder.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(last).Consume()
-	ref := dal.EncodeLogRangeReference(auditSequence)
-	if err := batch.SetBytes(key, ref[:]); err != nil {
-		return fmt.Errorf("inserting reference for log range ending at %d: %w", last, err)
 	}
 
 	return nil

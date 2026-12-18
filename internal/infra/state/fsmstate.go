@@ -324,7 +324,9 @@ func verifyAuditKeyAgainstGenesis(handle *dal.ReadHandle, auditKey string) error
 	if err != nil {
 		return fmt.Errorf("reading first audit entry: %w", err)
 	}
-	if err := record.VerifyEffectsDigest(); err != nil {
+	logs := query.NewAuditLogReader(handle)
+	defer func() { _ = logs.Close() }()
+	if err := logs.Verify(context.Background(), record); err != nil {
 		return fmt.Errorf("verifying first audit effects: %w", err)
 	}
 	entry := record.GetEntry()

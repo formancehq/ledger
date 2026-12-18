@@ -283,8 +283,8 @@ func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 			for ledger, touched := range e.transientVolumes {
 				volumes[ledger] = &proposalpb.TouchedVolumeList{Volumes: touched}
 			}
-			record.Effects = &auditpb.AuditEffects{TransientVolumes: volumes}
-			record.EffectsHash = record.GetEffects().Digest()
+			record.Effects = &auditpb.AuditTransientEffects{TransientVolumes: volumes}
+			record.EffectsHash = (&auditpb.AuditEffects{TransientVolumes: volumes}).Digest()
 		}
 		require.NoError(t, batch.SetProto(usageColdAuditKey(e.seq), record))
 
@@ -1426,31 +1426,32 @@ func (c *usageAuditReadCounter) Get(key []byte) ([]byte, io.Closer, error) {
 	return c.PebbleReader.Get(key)
 }
 
-func TestProcessAuditEntriesSharesAuditRecordAcrossLogReads(t *testing.T) {
+func TestProcessAuditEntriesReadsAuditOnceThroughItsCursor(t *testing.T) {
 	t.Parallel()
 	primary, usage := newUsageTestStores(t)
 	const auditSeq, logCount = 1, 64
 	const ledger = "ledger"
 	auditKey := usageColdAuditKey(auditSeq)
-	locator := dal.EncodeLogRangeReference(auditSeq)
 	effects := &auditpb.AuditEffects{}
 	order, err := createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}).MarshalVT()
 	require.NoError(t, err)
 	batch := primary.OpenWriteSession()
 	for index := range uint32(logCount) {
 		seq := uint64(index) + 1
-		effects.Logs = append(effects.Logs, createdTxLog(seq, ledger, nil,
-			[]*commonpb.Posting{usagePosting("world", "alice", "USD", 1)}, nil, nil, nil).WithCoordinates(0, nil))
+		log := createdTxLog(seq, ledger, nil,
+			[]*commonpb.Posting{usagePosting("world", "alice", "USD", 1)}, nil, nil, nil)
+		stored := log.WithoutSequence()
+		require.NoError(t, batch.SetProtoDeterministic(usageColdLogKey(seq), stored))
+		effects.Logs = append(effects.Logs, stored)
 		require.NoError(t, batch.SetProto(usageColdAuditItemKey(auditSeq, index), &auditpb.AuditItem{
 			OrderIndex: index, SerializedOrder: order, LogSequence: seq,
 		}))
 	}
-	require.NoError(t, batch.SetBytes(usageColdLogKey(logCount), locator[:]))
 	require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditRecord{
 		Entry: &auditpb.AuditEntry{Sequence: auditSeq, Timestamp: &commonpb.Timestamp{}, Outcome: &auditpb.AuditEntry_Success{
 			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: logCount},
 		}},
-		Effects: effects, EffectsHash: effects.Digest(),
+		EffectsHash: effects.Digest(),
 	}))
 	require.NoError(t, batch.Commit())
 
@@ -1464,6 +1465,6 @@ func TestProcessAuditEntriesSharesAuditRecordAcrossLogReads(t *testing.T) {
 	count, err := usage.GetCounter(ledger, usagestore.CounterPosting)
 	require.NoError(t, err)
 	require.EqualValues(t, logCount, count)
-	// The range pays one audit lookup; transient volumes come from the audit cursor.
-	require.Equal(t, 1, reader.reads)
+	// The audit cursor supplies the header and transient volumes without point reads.
+	require.Zero(t, reader.reads)
 }

@@ -582,7 +582,7 @@ func NewAuditSuccessListReader(s []*AuditSuccess) AuditSuccessListReader {
 // Call Mutate() to obtain a mutable clone.
 type AuditRecordReader interface {
 	GetEntry() AuditEntryReader
-	GetEffects() AuditEffectsReader
+	GetEffects() AuditTransientEffectsReader
 	GetEffectsHash() []byte
 	Mutate() *AuditRecord
 }
@@ -597,7 +597,7 @@ func (r *auditRecordReadonly) GetEntry() AuditEntryReader {
 	return v.AsReader()
 }
 
-func (r *auditRecordReadonly) GetEffects() AuditEffectsReader {
+func (r *auditRecordReadonly) GetEffects() AuditTransientEffectsReader {
 	v := (*AuditRecord)(r).GetEffects()
 	if v == nil {
 		return nil
@@ -661,6 +661,104 @@ func (l auditRecordListReadonly) Range(yield func(int, AuditRecordReader) bool) 
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewAuditRecordListReader(s []*AuditRecord) AuditRecordListReader {
 	return auditRecordListReadonly(s)
+}
+
+// AuditTransientEffectsReader provides read-only access to AuditTransientEffects.
+// Call Mutate() to obtain a mutable clone.
+type AuditTransientEffectsReader interface {
+	GetTransientVolumes() AuditTransientEffects_TransientVolumesMapReader
+	Mutate() *AuditTransientEffects
+}
+
+type auditTransientEffectsReadonly AuditTransientEffects
+
+func (r *auditTransientEffectsReadonly) GetTransientVolumes() AuditTransientEffects_TransientVolumesMapReader {
+	return auditTransientEffects_transientVolumesMapReadonly((*AuditTransientEffects)(r).GetTransientVolumes())
+}
+
+func (r *auditTransientEffectsReadonly) Mutate() *AuditTransientEffects {
+	return (*AuditTransientEffects)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AuditTransientEffects.
+func (m *AuditTransientEffects) AsReader() AuditTransientEffectsReader {
+	if m == nil {
+		return nil
+	}
+	return (*auditTransientEffectsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AuditTransientEffects.
+func (m *AuditTransientEffects) Mutate() *AuditTransientEffects {
+	return m.CloneVT()
+}
+
+// AuditTransientEffectsListReader provides read-only iteration over []*AuditTransientEffects.
+type AuditTransientEffectsListReader interface {
+	Len() int
+	Get(i int) AuditTransientEffectsReader
+	Range(yield func(int, AuditTransientEffectsReader) bool)
+}
+
+type auditTransientEffectsListReadonly []*AuditTransientEffects
+
+func (l auditTransientEffectsListReadonly) Len() int { return len(l) }
+
+func (l auditTransientEffectsListReadonly) Get(i int) AuditTransientEffectsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l auditTransientEffectsListReadonly) Range(yield func(int, AuditTransientEffectsReader) bool) {
+	for i, v := range l {
+		var r AuditTransientEffectsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAuditTransientEffectsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAuditTransientEffectsListReader(s []*AuditTransientEffects) AuditTransientEffectsListReader {
+	return auditTransientEffectsListReadonly(s)
+}
+
+// AuditTransientEffects_TransientVolumesMapReader provides read-only access to AuditTransientEffects.TransientVolumes.
+type AuditTransientEffects_TransientVolumesMapReader interface {
+	Len() int
+	Get(k string) (proposalpb.TouchedVolumeListReader, bool)
+	Range(yield func(string, proposalpb.TouchedVolumeListReader) bool)
+}
+
+type auditTransientEffects_transientVolumesMapReadonly map[string]*proposalpb.TouchedVolumeList
+
+func (m auditTransientEffects_transientVolumesMapReadonly) Len() int { return len(m) }
+
+func (m auditTransientEffects_transientVolumesMapReadonly) Get(k string) (proposalpb.TouchedVolumeListReader, bool) {
+	v, ok := m[k]
+	if !ok || v == nil {
+		return nil, ok
+	}
+	return v.AsReader(), true
+}
+
+func (m auditTransientEffects_transientVolumesMapReadonly) Range(yield func(string, proposalpb.TouchedVolumeListReader) bool) {
+	for k, v := range m {
+		var r proposalpb.TouchedVolumeListReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(k, r) {
+			return
+		}
+	}
 }
 
 // AuditEffectsReader provides read-only access to AuditEffects.
