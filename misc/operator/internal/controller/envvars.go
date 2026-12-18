@@ -359,6 +359,10 @@ func buildEnvVars(ledger *ledgerv1alpha1.Cluster, targetTLSMode string, credenti
 		envs = append(envs, strEnv("RESPONSE_SIGNING_KEY", "/response-signing/"+secretKey))
 	}
 
+	if spec.Experimental != nil && spec.Experimental.StoreCheck {
+		envs = append(envs, boolEnv("EXPERIMENTAL_STORE_CHECK", true))
+	}
+
 	// Extra env vars from spec. validateExtraEnv rejects generated-name
 	// collisions before the StatefulSet can be reconciled.
 	envs = append(envs, spec.ExtraEnv...)

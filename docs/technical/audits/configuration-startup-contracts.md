@@ -49,8 +49,11 @@ the old probe is a rejection guard, not a compatibility read path.
 
 Verify that the server flag and environment binding for the experimental
 store checker default to disabled, that normal startup logs the effective
-setting on the node, and that Operator opt-in uses `spec.extraEnv`. The setting
-is local to the checker RPC. Run `TestLoadConfig_ExperimentalStoreCheck` and
+setting on the node, and that Operator opt-in uses
+`spec.experimental.storeCheck`. Run `TestBuildEnvVars_ExperimentalStoreCheck`
+and `TestValidateExtraEnv` for rendering and rejection of the reserved
+environment variable in `spec.extraEnv`. The setting is local to the checker
+RPC. Run `TestLoadConfig_ExperimentalStoreCheck` and
 `TestLoadConfigBloomDisabledByDefault` for the startup defaults. Application
 Bloom sizing is enabled explicitly per attribute type.
 

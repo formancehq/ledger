@@ -50,10 +50,11 @@ spec:
     limits:
       memory: 2Gi
 
+  experimental:
+    storeCheck: true
+
   # Extra env vars not yet in the CRD spec.
   extraEnv:
-  - name: EXPERIMENTAL_STORE_CHECK
-    value: "true"
   - name: INSECURE
     value: "true"
   # Chaos-tuned: 256 KiB spool segments (default 256 MiB) so rotation seals segments and Prune has work to do.

@@ -48,6 +48,7 @@ func TestValidateExtraEnv(t *testing.T) {
 		},
 		{name: "future credentials", env: []corev1.EnvVar{{Name: "AUTH_ED25519_KEYS"}}, want: "AUTH_ED25519_KEYS"},
 		{name: "cluster secret injected outside builder", env: []corev1.EnvVar{{Name: "CLUSTER_SECRET", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "custom"}, Key: "secret"}}}}, want: "CLUSTER_SECRET"},
+		{name: "experimental store checker", env: []corev1.EnvVar{{Name: "EXPERIMENTAL_STORE_CHECK", Value: "true"}}, want: "EXPERIMENTAL_STORE_CHECK"},
 		{name: "duplicate custom", env: []corev1.EnvVar{{Name: "CUSTOM"}, {Name: "CUSTOM"}}, want: "duplicate name"},
 		{name: "custom", env: []corev1.EnvVar{{Name: "CUSTOM"}}},
 	} {

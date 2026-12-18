@@ -324,6 +324,10 @@ type ClusterSpec struct {
 	// +optional
 	GoMemLimitRatio *int32 `json:"goMemLimitRatio,omitempty"`
 
+	// Experimental configures opt-in server features.
+	// +optional
+	Experimental *ExperimentalConfig `json:"experimental,omitempty"`
+
 	// ExtraEnv is a list of additional environment variables to inject into ledger containers.
 	// Names must be unique and must not collide with environment variables generated
 	// by the operator from this Cluster's typed configuration.
@@ -1517,6 +1521,13 @@ type EndpointsStatus struct {
 
 	// External is true when endpoints are externally reachable (via Ingress).
 	External bool `json:"external"`
+}
+
+// ExperimentalConfig controls experimental server features.
+type ExperimentalConfig struct {
+	// StoreCheck enables the on-demand CheckStore RPC on Ledger Pods. Defaults to false.
+	// +optional
+	StoreCheck bool `json:"storeCheck,omitempty"`
 }
 
 // BloomConfig holds bloom filter configuration per attribute type.

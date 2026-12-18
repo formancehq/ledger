@@ -626,6 +626,20 @@ func TestBuildEnvVars_CollectorTraceSampling(t *testing.T) {
 	assertNoEnv(t, envs, "TRACE_SAMPLING_SUCCESS_RATIO")
 }
 
+func TestBuildEnvVars_ExperimentalStoreCheck(t *testing.T) {
+	t.Parallel()
+	cluster := newMinimalCluster()
+	const name = "EXPERIMENTAL_STORE_CHECK"
+
+	assertNoEnv(t, buildEnvVars(cluster, tlsModeDisabled, nil), name)
+
+	cluster.Spec.Experimental = &ledgerv1alpha1.ExperimentalConfig{StoreCheck: true}
+	assertEnv(t, buildEnvVars(cluster, tlsModeDisabled, nil), name, "true")
+
+	cluster.Spec.Experimental.StoreCheck = false
+	assertNoEnv(t, buildEnvVars(cluster, tlsModeDisabled, nil), name)
+}
+
 func TestBuildEnvVars_ExtraEnv(t *testing.T) {
 	t.Parallel()
 

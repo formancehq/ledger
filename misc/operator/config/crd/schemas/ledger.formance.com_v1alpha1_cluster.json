@@ -1224,6 +1224,17 @@
           ],
           "x-kubernetes-list-type": "map"
         },
+        "experimental": {
+          "additionalProperties": false,
+          "description": "Experimental configures opt-in server features.",
+          "properties": {
+            "storeCheck": {
+              "description": "StoreCheck enables the on-demand CheckStore RPC on Ledger Pods. Defaults to false.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "extraEnv": {
           "description": "ExtraEnv is a list of additional environment variables to inject into ledger containers.\nNames must be unique and must not collide with environment variables generated\nby the operator from this Cluster's typed configuration.",
           "items": {

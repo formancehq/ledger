@@ -378,8 +378,8 @@ metrics derived from those spans. Ledger adds no local trace-retention buffer.
 
 ## Store checker
 
-For a temporary integrity check, set `EXPERIMENTAL_STORE_CHECK=true` through
-`spec.extraEnv`. See the
+For a temporary integrity check, set `spec.experimental.storeCheck: true`
+on the Cluster. The default is `false`. See the
 [activation and removal procedure](../../docs/ops/correctness.md#enable-the-experimental-store-checker).
 
 ## Health check interval

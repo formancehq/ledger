@@ -61,7 +61,9 @@
 - `BucketService.CheckStore` returns `FailedPrecondition` by default. Enable
   the [experimental store checker](correctness.md#enable-the-experimental-store-checker)
   on the target node before running `ledgerctl store check` or calling the
-  RPC directly. The `OPS_READ` policy and gRPC protocol revision 40 remain in effect.
+  RPC directly. For an Operator-managed Cluster, set
+  `spec.experimental.storeCheck: true`. The `OPS_READ` policy and gRPC protocol
+  revision 40 remain in effect.
 
 ## Cluster API
 
