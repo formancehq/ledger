@@ -418,8 +418,8 @@ func (b *Builder) dispatchMirrorIngest(
 }
 
 // entryVolumeState deduplicates ordinary volume annotations across one audit
-// entry. Closing an account forgets only that account's seen cells, allowing a
-// later incarnation at the same address to contribute fresh transitions.
+// entry. Opposing cell transitions release their previous markers; account
+// closure forgets all of that account's cells before a later incarnation.
 type entryVolumeState struct {
 	closedAccounts map[accountKey]struct{}
 	seenNewKept    map[volumeSetKey]struct{}
@@ -450,7 +450,7 @@ func newEntryVolumeState() *entryVolumeState {
 }
 
 // forgetClosedAccounts leaves ordinary proposal-wide deduplication intact.
-// Only a completed account closure allows its cells to count again.
+// A completed account closure also releases every cell for a later incarnation.
 func (e *entryVolumeState) forgetClosedAccounts() {
 	if len(e.closedAccounts) == 0 {
 		return
@@ -467,8 +467,8 @@ func (e *entryVolumeState) forgetClosedAccounts() {
 }
 
 // applyVolumeAnnotations folds disjoint per-log volume lists, deduplicating
-// tuples across the proposal until the account closes. Closure is completed
-// before the next order.
+// repeated ordinary tuples across the proposal. A purge/recreation starts a new
+// cell lifetime even if another live cell prevents account closure.
 func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
 	for _, account := range ann.purgedAccounts {
 		entry.closedAccounts[accountKey{ledger: ledger, account: account}] = struct{}{}
@@ -479,6 +479,7 @@ func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batc
 			continue
 		}
 		entry.seenNewKept[k] = struct{}{}
+		delete(entry.seenPurged, k)
 		state.addCounter(ledger, usagestore.CounterVolume, 1)
 		state.addAccountVolumes(accountKey{ledger: ledger, account: v.GetAccount()}, 1)
 	}
@@ -494,6 +495,7 @@ func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batc
 			continue
 		}
 		entry.seenPurged[k] = struct{}{}
+		delete(entry.seenNewKept, k)
 		state.addCounter(ledger, usagestore.CounterVolume, -1)
 		state.addAccountVolumes(accountKey{ledger: ledger, account: v.GetAccount()}, -1)
 		state.addCounter(ledger, usagestore.CounterEphemeralEvicted, 1)
