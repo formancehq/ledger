@@ -87,6 +87,12 @@ See the [RC.7 changelog](../releases/v3.0.0-rc.7.md) for client impact.
 
 ### RC.7 operator cutover procedure
 
+If the RC.6 source uses `spec.bloom`, complete steps 2 and 3 with the RC.6
+Operator before installing the target Operator in step 1. This keeps the
+target Operator from reconciling the Bloom opt-in while the source Pods
+are still serving. If you roll back this source, restore the RC.6 Operator
+before resuming its Cluster.
+
 1. Install the target Operator and its CRDs. Keep the source Cluster pinned
    to RC.6 and retain access to its original image, WAL and data PVCs, and
    backup destination for rollback.

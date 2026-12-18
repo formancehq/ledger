@@ -73,6 +73,44 @@ func TestClusterPolicyRevisionAdmission(t *testing.T) {
 			reject: "requires increasing clusterPolicyRevision",
 		},
 		{
+			name: "bloom opt-in without bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = &ledgerv1alpha1.ExperimentalConfig{Bloom: true}
+			},
+			reject: "changing experimental.bloom requires increasing clusterPolicyRevision",
+		},
+		{
+			name: "bloom opt-in with bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = &ledgerv1alpha1.ExperimentalConfig{Bloom: true}
+				s.ClusterPolicyRevision = ptr.To[int64](2)
+			},
+		},
+		{
+			name: "bloom opt-out without bump",
+			initial: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = &ledgerv1alpha1.ExperimentalConfig{Bloom: true}
+			},
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) { s.Experimental = nil },
+			reject: "changing experimental.bloom requires increasing clusterPolicyRevision",
+		},
+		{
+			name: "bloom opt-out with bump",
+			initial: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = &ledgerv1alpha1.ExperimentalConfig{Bloom: true}
+			},
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental.Bloom = false
+				s.ClusterPolicyRevision = ptr.To[int64](2)
+			},
+		},
+		{
+			name: "store check opt-in without bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Experimental = &ledgerv1alpha1.ExperimentalConfig{StoreCheck: true}
+			},
+		},
+		{
 			name: "cache rotation change without bump",
 			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
 				s.Cache = &ledgerv1alpha1.CacheConfig{RotationThreshold: ptr.To[int32](500)}

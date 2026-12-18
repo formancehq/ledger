@@ -55,7 +55,10 @@ and `TestValidateExtraEnv` for rendering and rejection of the reserved
 environment variable in `spec.extraEnv`. The setting is local to the checker
 RPC. Run `TestLoadConfig_ExperimentalStoreCheck` and
 `TestLoadConfigBloomDisabledByDefault` for the startup defaults. Application
-Bloom sizing is enabled explicitly per attribute type.
+Bloom sizing is configured per attribute type. Check that the Operator emits
+the configured sizing only with `spec.experimental.bloom: true`. Exercise
+enable and disable transitions in `TestClusterPolicyRevisionAdmission`,
+including rejection without a revision increase.
 
 TTL, the query-checkpoint limit, and cache/bloom settings use committed
 `ClusterPolicy`; node-local flags describe desired values. The policy has one

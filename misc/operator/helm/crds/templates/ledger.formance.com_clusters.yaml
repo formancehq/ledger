@@ -1055,7 +1055,8 @@ spec:
                 - message: bindAddr is immutable once set
                   rule: oldSelf == '' || self == oldSelf
               bloom:
-                description: Bloom filter configuration per attribute type.
+                description: Application Bloom filter configuration per attribute
+                  type. Used when experimental.bloom is true.
                 properties:
                   boundaries:
                     description: Boundaries bloom filter configuration.
@@ -1214,8 +1215,8 @@ spec:
                   ClusterPolicyRevision is the monotonic revision number the leader must
                   propose to replace the committed cluster policy. Bump this whenever you
                   change idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,
-                  bloom, or cache.rotationThreshold. The API server rejects such a change
-                  without a bump, and rejects a decrease. The leader proposes the policy
+                  bloom, experimental.bloom, or cache.rotationThreshold. The API server rejects
+                  such a change without a bump, and rejects a decrease. The leader proposes the policy
                   only when this exceeds the applied revision.
                   Default: 1.
                 format: int64
@@ -1325,6 +1326,11 @@ spec:
               experimental:
                 description: Experimental configures opt-in server features.
                 properties:
+                  bloom:
+                    description: |-
+                      Bloom enables application Bloom filters configured in spec.bloom. Defaults to false.
+                      Changing this setting requires increasing clusterPolicyRevision.
+                    type: boolean
                   storeCheck:
                     description: StoreCheck enables the on-demand CheckStore RPC on
                       Ledger Pods. Defaults to false.
@@ -4210,6 +4216,12 @@ spec:
                 : 0) == (has(oldSelf.cache) && has(oldSelf.cache.rotationThreshold)
                 ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision)
                 ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision)
+                ? oldSelf.clusterPolicyRevision : 1)'
+            - message: changing experimental.bloom requires increasing clusterPolicyRevision
+              rule: '(has(self.experimental) && has(self.experimental.bloom) && self.experimental.bloom)
+                == (has(oldSelf.experimental) && has(oldSelf.experimental.bloom) &&
+                oldSelf.experimental.bloom) || (has(self.clusterPolicyRevision) ?
+                self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision)
                 ? oldSelf.clusterPolicyRevision : 1)'
             - message: WAL storage backend is immutable after Cluster creation, including
                 hostPath.path

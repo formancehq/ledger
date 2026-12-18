@@ -345,6 +345,8 @@ volume keys and 250,000 metadata keys; it adds roughly 25% headroom:
 
 ```yaml
 spec:
+  experimental:
+    bloom: true
   bloom:
     volumes:
       expectedKeys: 32000000
@@ -354,9 +356,11 @@ spec:
       fpRate: "0.01"
 ```
 
-Leave every other type omitted, which is equivalent to `expectedKeys: 0`.
-To change the settings on an existing Cluster, increase
-`spec.clusterPolicyRevision` in the same update. For a direct deployment,
+The Operator uses sizing from `spec.bloom` when `spec.experimental.bloom` is
+`true`. Leave every other type omitted, which is equivalent to
+`expectedKeys: 0`. To enable, disable, or resize application filters on an
+existing Cluster, increase `spec.clusterPolicyRevision` in the same update.
+Set `spec.experimental.bloom: false` to disable all configured filters. For a direct deployment,
 roll the new settings and a higher `--cluster-policy-revision` to the nodes.
 Wait for the leader to commit the new revision. The replicated policy is
 the effective configuration. To disable a type, set its size to zero or omit

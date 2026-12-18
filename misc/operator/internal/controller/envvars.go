@@ -231,7 +231,7 @@ func buildEnvVars(ledger *ledgerv1alpha1.Cluster, targetTLSMode string, credenti
 	}
 
 	// Bloom filters
-	if spec.Bloom != nil {
+	if spec.Bloom != nil && spec.Experimental != nil && spec.Experimental.Bloom {
 		envs = appendBloomEnvVars(envs, spec.Bloom)
 	}
 

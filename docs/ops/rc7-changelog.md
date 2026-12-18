@@ -65,6 +65,12 @@
   `spec.experimental.storeCheck: true`. The `OPS_READ` policy and gRPC protocol
   revision 40 remain in effect.
 
+## Application Bloom filter opt-in
+
+- The Operator applies sizing from `spec.bloom` when `spec.experimental.bloom`
+  is `true`. Increase `spec.clusterPolicyRevision` when changing the opt-in or
+  sizing on an existing Cluster. See the [Bloom sizing procedure](deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
+
 ## Cluster API
 
 - `GetClusterState` now reports the leader's own `Nodes[].serviceAddress` as

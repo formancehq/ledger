@@ -52,6 +52,7 @@ spec:
 
   experimental:
     storeCheck: true
+    bloom: true
 
   # Extra env vars not yet in the CRD spec.
   extraEnv:

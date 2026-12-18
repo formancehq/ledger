@@ -12,6 +12,8 @@ spec:
     rotationThreshold: 1000
   raft:
     maintenanceInterval: 1h
+  experimental:
+    bloom: true
   bloom:
     volumes:
       expectedKeys: 10000

@@ -45,6 +45,7 @@ type ClusterList struct {
 // +kubebuilder:validation:XValidation:rule="(has(self.backupHistoryLimit) == has(oldSelf.backupHistoryLimit) && (!has(self.backupHistoryLimit) || self.backupHistoryLimit == oldSelf.backupHistoryLimit)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing backupHistoryLimit requires increasing clusterPolicyRevision"
 // +kubebuilder:validation:XValidation:rule="(has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) >= (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="clusterPolicyRevision must not decrease"
 // +kubebuilder:validation:XValidation:rule="(has(self.hashAlgorithm) == has(oldSelf.hashAlgorithm) && (!has(self.hashAlgorithm) || self.hashAlgorithm == oldSelf.hashAlgorithm) && has(self.bloom) == has(oldSelf.bloom) && (!has(self.bloom) || self.bloom == oldSelf.bloom) && (has(self.cache) && has(self.cache.rotationThreshold) ? self.cache.rotationThreshold : 0) == (has(oldSelf.cache) && has(oldSelf.cache.rotationThreshold) ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing hashAlgorithm, bloom, or cache.rotationThreshold requires increasing clusterPolicyRevision"
+// +kubebuilder:validation:XValidation:rule="(has(self.experimental) && has(self.experimental.bloom) && self.experimental.bloom) == (has(oldSelf.experimental) && has(oldSelf.experimental.bloom) && oldSelf.experimental.bloom) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing experimental.bloom requires increasing clusterPolicyRevision"
 // +kubebuilder:validation:XValidation:rule="(has(self.persistence) && has(self.persistence.wal) && has(self.persistence.wal.hostPath)) == (has(oldSelf.persistence) && has(oldSelf.persistence.wal) && has(oldSelf.persistence.wal.hostPath)) && (!has(self.persistence) || !has(self.persistence.wal) || !has(self.persistence.wal.hostPath) || self.persistence.wal.hostPath.path == oldSelf.persistence.wal.hostPath.path)",message="WAL storage backend is immutable after Cluster creation, including hostPath.path"
 // +kubebuilder:validation:XValidation:rule="(has(self.persistence) && has(self.persistence.data) && has(self.persistence.data.hostPath)) == (has(oldSelf.persistence) && has(oldSelf.persistence.data) && has(oldSelf.persistence.data.hostPath)) && (!has(self.persistence) || !has(self.persistence.data) || !has(self.persistence.data.hostPath) || self.persistence.data.hostPath.path == oldSelf.persistence.data.hostPath.path)",message="data storage backend is immutable after Cluster creation, including hostPath.path"
 type ClusterSpec struct {
@@ -211,8 +212,8 @@ type ClusterSpec struct {
 	// ClusterPolicyRevision is the monotonic revision number the leader must
 	// propose to replace the committed cluster policy. Bump this whenever you
 	// change idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,
-	// bloom, or cache.rotationThreshold. The API server rejects such a change
-	// without a bump, and rejects a decrease. The leader proposes the policy
+	// bloom, experimental.bloom, or cache.rotationThreshold. The API server rejects
+	// such a change without a bump, and rejects a decrease. The leader proposes the policy
 	// only when this exceeds the applied revision.
 	// Default: 1.
 	// +kubebuilder:validation:Minimum=1
@@ -269,7 +270,7 @@ type ClusterSpec struct {
 	// +optional
 	Snapshot *SnapshotConfig `json:"snapshot,omitempty"`
 
-	// Bloom filter configuration per attribute type.
+	// Application Bloom filter configuration per attribute type. Used when experimental.bloom is true.
 	// +optional
 	Bloom *BloomConfig `json:"bloom,omitempty"`
 
@@ -1528,6 +1529,11 @@ type ExperimentalConfig struct {
 	// StoreCheck enables the on-demand CheckStore RPC on Ledger Pods. Defaults to false.
 	// +optional
 	StoreCheck bool `json:"storeCheck,omitempty"`
+
+	// Bloom enables application Bloom filters configured in spec.bloom. Defaults to false.
+	// Changing this setting requires increasing clusterPolicyRevision.
+	// +optional
+	Bloom bool `json:"bloom,omitempty"`
 }
 
 // BloomConfig holds bloom filter configuration per attribute type.

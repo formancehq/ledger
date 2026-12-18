@@ -549,8 +549,10 @@ spec:
   goMemLimitRatio: 90
 ```
 
-Application Bloom filters are experimental in RC.7. To opt in per type via
-`spec.bloom`, follow the
+Application Bloom filters are experimental in RC.7. Set
+`spec.experimental.bloom: true` to use the per-type settings in `spec.bloom`.
+On an existing Cluster, increase `spec.clusterPolicyRevision` when changing
+the opt-in or sizing. Follow the
 [sizing and policy revision procedure](../../docs/ops/deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
 
 ### Configure a NATS Event Sink
