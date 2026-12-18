@@ -20,9 +20,22 @@ import (
 
 // TypeState is the model's view of one account type.
 type TypeState struct {
-	Name        string
-	Pattern     string
-	Persistence commonpb.AccountTypePersistence
+	Name         string
+	Pattern      string
+	Persistence  commonpb.AccountTypePersistence
+	SegmentTypes map[string]*commonpb.SegmentType
+}
+
+func typeStateOf(name string, at *commonpb.AccountType) TypeState {
+	var segmentTypes map[string]*commonpb.SegmentType
+	for variable, st := range at.GetSegmentTypes() {
+		if segmentTypes == nil {
+			segmentTypes = map[string]*commonpb.SegmentType{}
+		}
+		segmentTypes[variable] = st.CloneVT()
+	}
+
+	return TypeState{Name: name, Pattern: at.GetPattern(), Persistence: at.GetPersistence(), SegmentTypes: segmentTypes}
 }
 
 // Incarnation is the model's view of an account's lifetime, from which the
@@ -267,6 +280,7 @@ func (s *LedgerState) compiled() []accounttype.CompiledType {
 		}
 
 		s.compiledChart = accounttype.CompileTypes(pb)
+		s.constrainChart(s.compiledChart)
 	}
 
 	return s.compiledChart
@@ -293,7 +307,7 @@ func (s *LedgerState) match(addr string, compiled []accounttype.CompiledType) *T
 
 func typeTerm(name string, ts TypeState) Digest {
 	t := newTerm("T")
-	t.str(name, ts.Name, ts.Pattern)
+	t.str(name, ts.Name, ts.Pattern, RenderSegmentTypes(ts.SegmentTypes))
 	t.u64(uint64(ts.Persistence))
 
 	return t.sum()
@@ -1618,7 +1632,7 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 			}
 		}
 
-		s.types = s.types.Set(name, TypeState{Name: name, Pattern: at.GetPattern(), Persistence: at.GetPersistence()})
+		s.types = s.types.Set(name, typeStateOf(name, at))
 		s.compiledChart = nil
 
 		return OrderResult{OK: true}
@@ -2779,7 +2793,7 @@ func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool)
 				}
 			}
 			parsedTypes[key] = segments
-			ls.types = ls.types.Set(key, TypeState{Name: key, Pattern: at.GetPattern(), Persistence: at.GetPersistence()})
+			ls.types = ls.types.Set(key, typeStateOf(key, at))
 		}
 		for _, field := range r.CreateLedger.GetInitialSchema() {
 			ls.applySetMetadataFieldType(&servicepb.SetMetadataFieldTypeRequest{Ledger: name, TargetType: field.GetTargetType(), Key: field.GetKey(), Type: field.GetType()})

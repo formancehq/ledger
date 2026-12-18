@@ -847,7 +847,8 @@ func chartMatches(ls oracle.LedgerState, serverTypes map[string]*commonpb.Accoun
 
 	for name, t := range ls.Types().All() {
 		st, ok := serverTypes[name]
-		if !ok || st.GetPattern() != t.Pattern || st.GetPersistence() != t.Persistence {
+		if !ok || st.GetPattern() != t.Pattern || st.GetPersistence() != t.Persistence ||
+			!oracle.SegmentTypesEqual(st.GetSegmentTypes(), t.SegmentTypes) {
 			return false
 		}
 	}

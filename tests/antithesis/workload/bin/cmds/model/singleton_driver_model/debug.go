@@ -378,7 +378,7 @@ func (c *Checker) modelChartDump(ledger string) string {
 func renderChart(types map[string]*commonpb.AccountType) string {
 	var parts []string
 	for name, t := range types {
-		parts = append(parts, fmt.Sprintf("%s=%s|%d", name, t.GetPattern(), t.GetPersistence()))
+		parts = append(parts, fmt.Sprintf("%s=%s|%d|%s", name, t.GetPattern(), t.GetPersistence(), oracle.RenderSegmentTypes(t.GetSegmentTypes())))
 	}
 	sort.Strings(parts)
 
