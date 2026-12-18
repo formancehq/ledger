@@ -1347,20 +1347,23 @@ func (ctrl *DefaultController) GetIndexStatus(ctx context.Context, req *servicep
 			continue
 		}
 
-		canonical := indexes.Canonical(idx.GetId())
-		entry := &servicepb.IndexEntry{
-			Ledger: name,
-			Index:  idx,
-			Cursor: cursors[cursorKey{ledger: name, canonical: canonical}],
+		auditStatus, err := readAuditIndexStatus(readSnap, idx.GetId())
+		if err != nil {
+			return nil, err
 		}
-		if audit, err := fillAuditIndexStatus(readSnap, entry); audit {
-			if err != nil {
-				return nil, err
-			}
+		entry := &servicepb.IndexEntry{
+			Ledger:      name,
+			Index:       idx,
+			AuditStatus: auditStatus,
+		}
+		if auditStatus != nil {
 			entries = append(entries, entry)
 
 			continue
 		}
+
+		canonical := indexes.Canonical(idx.GetId())
+		entry.Cursor = cursors[cursorKey{ledger: name, canonical: canonical}]
 
 		state, ok, stateErr := readstore.ReadIndexVersionStateFrom(readSnap, name, canonical)
 		if stateErr != nil {
@@ -1474,8 +1477,14 @@ func (ctrl *DefaultController) GetIndexEntryStatus(ctx context.Context, req *ser
 	readSnap := ctrl.readStore.NewSnapshot()
 	defer func() { _ = readSnap.Close() }()
 
-	if audit, err := fillAuditIndexStatus(readSnap, entry); audit {
-		return entry, err
+	auditStatus, err := readAuditIndexStatus(readSnap, req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	if auditStatus != nil {
+		entry.AuditStatus = auditStatus
+
+		return entry, nil
 	}
 
 	backfillEntries, err := ctrl.readStore.ListBackfillProgressFrom(readSnap)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -103,12 +104,16 @@ func TestOperatorIndexOwnership(t *testing.T) {
 	create := exec.CommandContext(ctx, cli, "indexes", "create", "--type", "audit:idempotency_key", "--idempotency-key", "bucket-index-e2e", "--server", endpoint, "--insecure")
 	output, err = create.CombinedOutput()
 	require.NoError(t, err, "%s", output)
-	require.Eventually(t, func() bool {
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		entry, err := bucket.GetIndexEntryStatus(ctx, &servicepb.GetIndexEntryStatusRequest{
 			Id: indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY),
 		})
-
-		return err == nil && entry.GetCurrentVersion() != 0
+		if !assert.NoError(c, err) {
+			return
+		}
+		status := entry.GetAuditStatus()
+		assert.Equal(c, entry.GetIndex().GetCreatedAt().GetData(), status.GetCreatedAt().GetData())
+		assert.NotZero(c, status.GetAppliedIndex())
 	}, 10*time.Second, 20*time.Millisecond)
 	audit, err = bucket.ListAuditEntries(ctx, request)
 	require.NoError(t, err)

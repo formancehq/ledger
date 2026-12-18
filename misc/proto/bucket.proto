@@ -1349,15 +1349,15 @@ message GetIndexRequest {
 }
 
 // GetIndexEntryStatusRequest identifies a single index whose per-replica
-// status view (registry entry + backfill cursor + IndexVersionState) is
-// returned.
+// status is returned.
 message GetIndexEntryStatusRequest {
   string ledger = 1;
   common.IndexID id = 2;
 }
 
-// IndexEntry joins a ledger's index definition (identifier + audit metadata)
-// with its backfill cursor position. Replaces the former IndexBackfillProgress.
+// IndexEntry joins an index registry row with this replica's build state.
+// Audit indexes use audit_status. The cursor and version fields apply to
+// business indexes.
 //
 // current_version + pending_version surface the per-replica forward-
 // encoding version state (EN-1323). current_version == 0 means the
@@ -1381,6 +1381,18 @@ message IndexEntry {
   fixed64 cursor = 3;         // backfill cursor (0 when not in backfill or done)
   uint32 current_version = 4; // per-replica live keyspace; 0 until first switch
   uint32 pending_version = 5; // per-replica in-flight rewrite target; 0 when idle
+  AuditIndexStatus audit_status = 6;
+}
+
+// AuditIndexStatus reports the local projection state of a bucket audit index.
+message AuditIndexStatus {
+  // Creation timestamp of the local state. Absent before any local state is
+  // written. Compare it with Index.created_at to identify the incarnation.
+  common.Timestamp created_at = 1;
+  // Last audit sequence folded into this field.
+  fixed64 sequence = 2;
+  // Latest certified Raft index for this incarnation. Zero until certified.
+  fixed64 applied_index = 3;
 }
 
 // ListIndexesRequest streams the bucket-scoped index registry.

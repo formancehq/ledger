@@ -19,6 +19,21 @@ The canonical IDs are `audit:outcome`, `audit:ledger`, `audit:caller_subject`,
 `CreateIndex` and `DropIndex` requests with an empty ledger. Read definitions
 and local progress with the existing bucket list and status endpoints.
 
+## Local build status
+
+The bucket index status endpoints and aggregated index status report
+`IndexEntry.audit_status` (`auditStatus` in HTTP JSON). It contains the local
+incarnation's creation timestamp, indexed audit sequence and certified Raft
+applied index. An absent local creation timestamp means no state has been
+written for the field. A different timestamp identifies a previous incarnation.
+The field has completed its first build when the timestamp matches the
+registry and the certified applied index is nonzero. A specific filtered read
+still requires a certificate covering its pinned horizon.
+
+The business-index cursor and version fields are zero for an audit index.
+The CLI reads `auditStatus` for the bucket's text table. Its structured list
+still returns the registry definitions consumed by the Operator.
+
 ## Query availability
 
 List audit entries without a filter or with sequence bounds to read the

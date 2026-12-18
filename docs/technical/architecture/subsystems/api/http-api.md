@@ -1549,6 +1549,8 @@ Only an unknown ledger returns `404`.
 All index registry and status reads require `ledger:ReadIndexes`, for both
 ledger-targeted and bucket-wide routes. `ReadLedger` and `ReadOps` alone do not
 open these routes. Create and drop require `ledger:WriteIndexes`.
+The `/status` routes expose replica-local `auditStatus` for audit indexes. See
+[local build status](../indexer/audit-indexes.md#local-build-status).
 
 A new bucket has no secondary audit indexes. Each `audit:<field>` index is
 registered once for the bucket and serves audit queries across its ledgers.

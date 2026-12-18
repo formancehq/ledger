@@ -2124,12 +2124,26 @@ func (x *IndexEntry) MarshalJSON() ([]byte, error) {
 		Cursor         uint64 `json:"cursor"`
 		CurrentVersion uint32 `json:"currentVersion"`
 		PendingVersion uint32 `json:"pendingVersion"`
+		AuditStatus    any    `json:"auditStatus,omitempty,omitzero"`
 	}{
 		Ledger:         x.Ledger,
 		Index:          x.Index,
 		Cursor:         x.Cursor,
 		CurrentVersion: x.CurrentVersion,
 		PendingVersion: x.PendingVersion,
+		AuditStatus:    x.AuditStatus,
+	})
+}
+
+func (x *AuditIndexStatus) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		CreatedAt    any    `json:"createdAt,omitempty,omitzero"`
+		Sequence     uint64 `json:"sequence"`
+		AppliedIndex uint64 `json:"appliedIndex"`
+	}{
+		CreatedAt:    x.CreatedAt,
+		Sequence:     x.Sequence,
+		AppliedIndex: x.AppliedIndex,
 	})
 }
 

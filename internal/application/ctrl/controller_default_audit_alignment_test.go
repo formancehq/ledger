@@ -23,6 +23,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -339,5 +340,44 @@ func TestAuditMissingNumericReferencesRejectEmptyRanges(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAuditIndexStatusReadsLocalStateWithoutSynthesizingVersions(t *testing.T) {
+	t.Parallel()
+	ctrl, rs := newAuditAlignmentController(t, 12, 1)
+	id := indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_LEDGER)
+	batch := ctrl.store.OpenWriteSession()
+	_, err := ctrl.attrs.Index.Set(batch, indexes.KeyFor("", id).Bytes(), &commonpb.Index{
+		Id: id, CreatedAt: &commonpb.Timestamp{Data: 42}, ForwardEncodingVersion: 1,
+	})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+
+	request := &servicepb.GetIndexEntryStatusRequest{Id: id}
+	entry, err := ctrl.GetIndexEntryStatus(t.Context(), request)
+	require.NoError(t, err)
+	require.NotNil(t, entry.GetAuditStatus())
+	require.Nil(t, entry.GetAuditStatus().GetCreatedAt())
+
+	peer := rs.NewBatch()
+	require.NoError(t, readstore.WriteAuditFieldState(peer, readstore.AuditFieldLedger, readstore.AuditFieldState{
+		CreatedAt: 41, Sequence: 7, AppliedIndex: 11,
+	}))
+	require.NoError(t, peer.Commit())
+
+	single, err := ctrl.GetIndexEntryStatus(t.Context(), request)
+	require.NoError(t, err)
+	aggregate, err := ctrl.GetIndexStatus(t.Context(), &servicepb.GetIndexStatusRequest{})
+	require.NoError(t, err)
+	require.Len(t, aggregate.GetIndexes(), 1)
+	for _, entry := range []*servicepb.IndexEntry{single, aggregate.GetIndexes()[0]} {
+		require.EqualValues(t, 42, entry.GetIndex().GetCreatedAt().GetData())
+		require.EqualValues(t, 41, entry.GetAuditStatus().GetCreatedAt().GetData())
+		require.EqualValues(t, 7, entry.GetAuditStatus().GetSequence())
+		require.EqualValues(t, 11, entry.GetAuditStatus().GetAppliedIndex())
+		require.Zero(t, entry.GetCursor())
+		require.Zero(t, entry.GetCurrentVersion())
+		require.Zero(t, entry.GetPendingVersion())
 	}
 }

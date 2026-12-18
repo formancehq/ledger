@@ -9703,6 +9703,7 @@ type IndexEntryReader interface {
 	GetCursor() uint64
 	GetCurrentVersion() uint32
 	GetPendingVersion() uint32
+	GetAuditStatus() AuditIndexStatusReader
 	Mutate() *IndexEntry
 }
 
@@ -9730,6 +9731,14 @@ func (r *indexEntryReadonly) GetCurrentVersion() uint32 {
 
 func (r *indexEntryReadonly) GetPendingVersion() uint32 {
 	return (*IndexEntry)(r).GetPendingVersion()
+}
+
+func (r *indexEntryReadonly) GetAuditStatus() AuditIndexStatusReader {
+	v := (*IndexEntry)(r).GetAuditStatus()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *indexEntryReadonly) Mutate() *IndexEntry {
@@ -9783,6 +9792,87 @@ func (l indexEntryListReadonly) Range(yield func(int, IndexEntryReader) bool) {
 // NewIndexEntryListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewIndexEntryListReader(s []*IndexEntry) IndexEntryListReader { return indexEntryListReadonly(s) }
+
+// AuditIndexStatusReader provides read-only access to AuditIndexStatus.
+// Call Mutate() to obtain a mutable clone.
+type AuditIndexStatusReader interface {
+	GetCreatedAt() commonpb.TimestampReader
+	GetSequence() uint64
+	GetAppliedIndex() uint64
+	Mutate() *AuditIndexStatus
+}
+
+type auditIndexStatusReadonly AuditIndexStatus
+
+func (r *auditIndexStatusReadonly) GetCreatedAt() commonpb.TimestampReader {
+	v := (*AuditIndexStatus)(r).GetCreatedAt()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *auditIndexStatusReadonly) GetSequence() uint64 {
+	return (*AuditIndexStatus)(r).GetSequence()
+}
+
+func (r *auditIndexStatusReadonly) GetAppliedIndex() uint64 {
+	return (*AuditIndexStatus)(r).GetAppliedIndex()
+}
+
+func (r *auditIndexStatusReadonly) Mutate() *AuditIndexStatus {
+	return (*AuditIndexStatus)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AuditIndexStatus.
+func (m *AuditIndexStatus) AsReader() AuditIndexStatusReader {
+	if m == nil {
+		return nil
+	}
+	return (*auditIndexStatusReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AuditIndexStatus.
+func (m *AuditIndexStatus) Mutate() *AuditIndexStatus {
+	return m.CloneVT()
+}
+
+// AuditIndexStatusListReader provides read-only iteration over []*AuditIndexStatus.
+type AuditIndexStatusListReader interface {
+	Len() int
+	Get(i int) AuditIndexStatusReader
+	Range(yield func(int, AuditIndexStatusReader) bool)
+}
+
+type auditIndexStatusListReadonly []*AuditIndexStatus
+
+func (l auditIndexStatusListReadonly) Len() int { return len(l) }
+
+func (l auditIndexStatusListReadonly) Get(i int) AuditIndexStatusReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l auditIndexStatusListReadonly) Range(yield func(int, AuditIndexStatusReader) bool) {
+	for i, v := range l {
+		var r AuditIndexStatusReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAuditIndexStatusListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAuditIndexStatusListReader(s []*AuditIndexStatus) AuditIndexStatusListReader {
+	return auditIndexStatusListReadonly(s)
+}
 
 // ListIndexesRequestReader provides read-only access to ListIndexesRequest.
 // Call Mutate() to obtain a mutable clone.

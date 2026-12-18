@@ -15,25 +15,27 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
-func fillAuditIndexStatus(reader dal.PebbleGetter, entry *servicepb.IndexEntry) (bool, error) {
-	field, ok := readstore.AuditFieldStorageKey(entry.GetIndex().GetId().GetAudit())
+// readAuditIndexStatus reads the local state of an audit field. The returned
+// timestamp identifies the local incarnation, even when it differs from the
+// current registry entry.
+func readAuditIndexStatus(reader dal.PebbleGetter, id *commonpb.IndexID) (*servicepb.AuditIndexStatus, error) {
+	field, ok := readstore.AuditFieldStorageKey(id.GetAudit())
 	if !ok {
-		return false, nil
+		return nil, nil
 	}
 	state, err := readstore.ReadAuditFieldState(reader, field)
 	if err != nil {
-		return true, err
+		return nil, err
 	}
-	entry.PendingVersion = 1
-	if state.CreatedAt == entry.GetIndex().GetCreatedAt().GetData() {
-		entry.Cursor = state.Sequence
-		if state.AppliedIndex != 0 {
-			entry.CurrentVersion = 1
-			entry.PendingVersion = 0
-		}
+	status := &servicepb.AuditIndexStatus{
+		Sequence:     state.Sequence,
+		AppliedIndex: state.AppliedIndex,
+	}
+	if state.CreatedAt != 0 {
+		status.CreatedAt = &commonpb.Timestamp{Data: state.CreatedAt}
 	}
 
-	return true, nil
+	return status, nil
 }
 
 func (ctrl *DefaultController) openRegisteredAuditProjection(ctx context.Context, main dal.PebbleGetter, rs *readstore.Store, filter *commonpb.QueryFilter, horizon uint64) (*pebble.Snapshot, error) {

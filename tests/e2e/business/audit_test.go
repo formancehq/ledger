@@ -93,7 +93,11 @@ var _ = Describe("Audit Log", Ordered, func() {
 			Eventually(func(g Gomega) {
 				entry, err := sharedClient.GetIndexEntryStatus(sharedCtx, &servicepb.GetIndexEntryStatusRequest{Id: create.GetCreateIndex().GetId()})
 				g.Expect(err).To(Succeed())
-				g.Expect(entry.GetCurrentVersion()).To(BeNumerically(">", 0))
+				status := entry.GetAuditStatus()
+				g.Expect(status.GetCreatedAt().GetData()).To(Equal(entry.GetIndex().GetCreatedAt().GetData()))
+				g.Expect(status.GetAppliedIndex()).To(BeNumerically(">", 0))
+				g.Expect(entry.GetCurrentVersion()).To(BeZero())
+				g.Expect(entry.GetPendingVersion()).To(BeZero())
 			}, time.Second*10, time.Millisecond*20).Should(Succeed())
 		}
 		// Create the test ledger (generates 1 audit entry)

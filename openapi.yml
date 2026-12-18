@@ -3914,8 +3914,7 @@ paths:
     get:
       summary: Get the per-replica status of a single bucket-scoped index
       description: |
-        Returns the `IndexEntry` (registry entry + backfill cursor +
-        per-replica IndexVersionState) for a bucket-scoped index.
+        Returns the registry definition and this replica's local audit projection state.
         Requires `ledger:ReadIndexes` scope.
       operationId: v3GetBucketIndexEntryStatus
       x-speakeasy-name-override: GetBucketIndexEntryStatus
@@ -3945,9 +3944,7 @@ paths:
                   - data
                 properties:
                   data:
-                    type: object
-                    additionalProperties: true
-                    description: IndexEntry (protobuf JSON representation)
+                    $ref: '#/components/schemas/IndexEntryStatus'
             application/vnd.formance.typed-metadata+json:
               schema:
                 type: object
@@ -3955,9 +3952,7 @@ paths:
                   - data
                 properties:
                   data:
-                    type: object
-                    additionalProperties: true
-                    description: IndexEntry (protobuf JSON representation)
+                    $ref: '#/components/schemas/IndexEntryStatus'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3973,9 +3968,9 @@ paths:
     get:
       summary: Get aggregated index registry status
       description: |
-        Returns the aggregated index registry status: per-index backfill cursor,
-        per-replica IndexVersionState (current/pending), and cluster-wide
-        counters (LastIndexedSequence, LastLogSequence, Lag, IndexFileSize).
+        Returns per-replica status for registered indexes and bucket-wide counters.
+        Business entries carry backfill cursors and keyspace versions. Audit
+        entries carry their local audit sequence and Raft certificate in `auditStatus`.
         The optional `ledger` query parameter narrows the per-index entries to
         a single ledger; the aggregated counters always cover the bucket.
         Requires `ledger:ReadIndexes` scope.
@@ -4010,6 +4005,11 @@ paths:
                     type: object
                     additionalProperties: true
                     description: GetIndexStatusResponse (protobuf JSON representation)
+                    properties:
+                      indexes:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/IndexEntryStatus'
             application/vnd.formance.typed-metadata+json:
               schema:
                 type: object
@@ -4020,6 +4020,11 @@ paths:
                     type: object
                     additionalProperties: true
                     description: GetIndexStatusResponse (protobuf JSON representation)
+                    properties:
+                      indexes:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/IndexEntryStatus'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -7210,6 +7215,32 @@ components:
       properties:
         data:
           $ref: '#/components/schemas/LedgerInfo'
+
+    IndexEntryStatus:
+      type: object
+      additionalProperties: true
+      description: Index registry entry with replica-local build status.
+      properties:
+        auditStatus:
+          type: object
+          description: |
+            Local state of a bucket audit index. Compare createdAt with the
+            registry timestamp before using its sequence or appliedIndex.
+            Ledger index entries omit this object.
+          required: [sequence, appliedIndex]
+          properties:
+            createdAt:
+              type: string
+              format: date-time
+              description: Timestamp of the local incarnation. Omitted before local state exists.
+            sequence:
+              type: integer
+              format: uint64
+              description: Highest audit sequence folded into the local incarnation.
+            appliedIndex:
+              type: integer
+              format: uint64
+              description: Latest Raft index certified by the local incarnation. Zero until certified.
 
     CreateIndexResponse:
       type: object

@@ -283,7 +283,9 @@ bucket audit index with a non-empty controller ID must fail before proposal.
 Exercise both public scoped names and legacy canonical identifiers for index
 routes. Check that they resolve to the same typed ID, that create returns the
 normalized name, and that routing decodes a metadata key containing a slash
-or colon exactly once.
+or colon exactly once. Compare point and aggregate audit index status with
+local state, including a previous incarnation with a nonzero certificate.
+Audit rows expose that incarnation and leave business versions at zero.
 
 For index inspection (EN-2905), HTTP omission selects summary and preserves
 the backend's page-size default of 100 for paginated modes. Accept `summary`,

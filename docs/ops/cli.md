@@ -1001,7 +1001,7 @@ ledgerctl indexes list [flags]
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
-- Shows copyable index names and local build status. Structured JSON and YAML output retains the typed index IDs
+- Shows copyable index names and local build status. A bucket audit index reports its indexed audit sequence while building and shows READY after its first certificate. Structured JSON and YAML output retains the typed registry entries.
 - If no indexes are configured, shows a hint to create one
 
 The ledger-only controller identity filter reads current registry rows

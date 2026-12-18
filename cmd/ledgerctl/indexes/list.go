@@ -107,42 +107,16 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 		entries = filterIndexesByOwner(entries, controllerID)
 	}
 
-	// The per-replica readiness signal lives in IndexEntry.current_version
-	// (>0 ⇒ local atomic switch has fired; EN-1323). Fetch IndexStatus
-	// unconditionally so the status column reflects the local replica's
-	// view.
-	//
-	// statusOK distinguishes "RPC succeeded, got real data" from "RPC
-	// failed, no version info available" — the renderer uses it to
-	// show UNKNOWN instead of falsely reporting BUILDING when we
-	// genuinely have no signal.
-	var (
-		statusOK           bool
-		cursorByID         map[string]uint64
-		currentVersionByID map[string]uint32
-		pendingVersionByID map[string]uint32
-		lastLogSeq         uint64
-	)
-
+	// Fetch build status from the serving replica. Structured output keeps
+	// the registry entries consumed by the Operator.
+	statusByID := make(map[string]*servicepb.IndexEntry)
 	idxStatus, statusErr := client.GetIndexStatus(ctx, &servicepb.GetIndexStatusRequest{Ledger: ledgerName})
 	if statusErr != nil {
 		spinner.Fail(fmt.Sprintf("Failed to fetch index status: %v", statusErr))
-	} else {
-		statusOK = true
-		lastLogSeq = idxStatus.GetLastLogSequence()
-		cursorByID = make(map[string]uint64)
-		currentVersionByID = make(map[string]uint32)
-		pendingVersionByID = make(map[string]uint32)
-
-		for _, e := range idxStatus.GetIndexes() {
-			if e.GetLedger() != ledgerName {
-				continue
-			}
-
-			canonical := indexes.Canonical(e.GetIndex().GetId())
-			cursorByID[canonical] = e.GetCursor()
-			currentVersionByID[canonical] = e.GetCurrentVersion()
-			pendingVersionByID[canonical] = e.GetPendingVersion()
+	}
+	for _, entry := range idxStatus.GetIndexes() {
+		if entry.GetLedger() == ledgerName {
+			statusByID[indexes.Canonical(entry.GetIndex().GetId())] = entry
 		}
 	}
 
@@ -167,15 +141,14 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 	})
 
 	for _, idx := range sorted {
-		canonical := indexes.Canonical(idx.GetId())
-		progressTarget := lastLogSeq
-		if bucket {
-			progressTarget = 0 // Bucket audit cursors count audit entries.
+		entry := statusByID[indexes.Canonical(idx.GetId())]
+		var status string
+		if idx.GetId().GetAudit() != commonpb.AuditField_AUDIT_FIELD_UNSPECIFIED {
+			status = auditIndexStatus(idx, entry.GetAuditStatus())
+		} else {
+			status = indexStatusWithProgress(statusErr == nil, entry, idxStatus.GetLastLogSequence())
 		}
-		table = append(table, []string{
-			indexes.Name(idx.GetId()),
-			indexStatusWithProgress(statusOK, currentVersionByID[canonical], pendingVersionByID[canonical], cursorByID, progressTarget, canonical),
-		})
+		table = append(table, []string{indexes.Name(idx.GetId()), status})
 	}
 
 	if len(table) == 1 {
@@ -208,41 +181,40 @@ func filterIndexesByOwner(entries []*commonpb.Index, controllerID string) []*com
 	return owned
 }
 
-// indexStatusWithProgress derives the per-replica status from
-// IndexVersionState (current_version > 0 = READY locally, pending_version
-// != 0 = rewrite in flight). When the IndexStatus RPC failed entirely
-// (statusOK=false) we surface UNKNOWN rather than the misleading
-// BUILDING the old code returned — pre-fix an RPC outage looked
-// identical to a fresh-CreateIndex still-priming case.
-func indexStatusWithProgress(statusOK bool, currentVersion, pendingVersion uint32, cursorByID map[string]uint64, lastLogSeq uint64, canonical string) string {
+func auditIndexStatus(index *commonpb.Index, status *servicepb.AuditIndexStatus) string {
+	switch {
+	case status == nil:
+		return pterm.Gray("UNKNOWN")
+	case status.GetCreatedAt() == nil || status.GetCreatedAt().GetData() != index.GetCreatedAt().GetData():
+		return pterm.Yellow("BUILDING")
+	case status.GetAppliedIndex() != 0:
+		return pterm.Green("READY")
+	case status.GetSequence() != 0:
+		return pterm.Yellow(fmt.Sprintf("BUILDING (audit sequence %d)", status.GetSequence()))
+	default:
+		return pterm.Yellow("BUILDING")
+	}
+}
+
+// indexStatusWithProgress renders the local keyspace state of a business index.
+func indexStatusWithProgress(statusOK bool, entry *servicepb.IndexEntry, lastLogSeq uint64) string {
 	if !statusOK {
-		// GetIndexStatus failed — we have no signal at all. Don't
-		// pretend BUILDING; that would let an operator misread an
-		// RPC outage as a healthy still-priming index.
 		return pterm.Gray("UNKNOWN")
 	}
 
+	currentVersion, pendingVersion := entry.GetCurrentVersion(), entry.GetPendingVersion()
 	switch {
 	case currentVersion == 0 && pendingVersion == 0:
-		// IndexStatus returned but no IndexVersionState entry for this
-		// index — the local backfill hasn't primed it yet.
 		return pterm.Yellow("BUILDING")
-	case currentVersion == 0 && pendingVersion != 0:
-		// Initial backfill in flight on this replica.
-		if cursorByID == nil || lastLogSeq == 0 {
+	case currentVersion == 0:
+		if lastLogSeq == 0 {
 			return pterm.Yellow("BUILDING")
 		}
 
-		cursor, ok := cursorByID[canonical]
-		if !ok {
-			return pterm.Yellow("BUILDING (starting...)")
-		}
-
-		pct := cursor * 100 / lastLogSeq
+		pct := entry.GetCursor() * 100 / lastLogSeq
 
 		return pterm.Yellow(fmt.Sprintf("BUILDING (%d%%)", pct))
-	case currentVersion != 0 && pendingVersion != 0:
-		// Rewrite in flight; v_current keeps serving queries.
+	case pendingVersion != 0:
 		return pterm.Cyan(fmt.Sprintf("READY (v%d, rewriting → v%d)", currentVersion, pendingVersion))
 	default:
 		return pterm.Green(fmt.Sprintf("READY (v%d)", currentVersion))

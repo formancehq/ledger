@@ -192,6 +192,15 @@
   at its last log sequence. Older RC.7 development binaries cannot read
   the new range lookup rows.
 
+## Audit index status
+
+- Bucket audit indexes report `auditStatus` in HTTP and `audit_status` in
+  gRPC. The object contains the local incarnation's timestamp, indexed audit
+  sequence and certified Raft applied index. Scripts that previously polled
+  the synthesized `currentVersion` must check the incarnation and the
+  nonzero certificate. Ledger index status and the protocol revision stay
+  the same. See [local build status](../technical/architecture/subsystems/indexer/audit-indexes.md#local-build-status).
+
 ## Public audit view
 
 - Audit detail responses and sink envelopes expose per-order summaries with
