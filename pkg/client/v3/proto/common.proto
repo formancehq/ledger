@@ -38,10 +38,6 @@ enum AuthScope {
 enum DynamicAuthResolver {
   DYNAMIC_AUTH_RESOLVER_UNSPECIFIED = 0;
   DYNAMIC_AUTH_RESOLVER_APPLY = 1;
-  // Retained for enum-number and name stability; index RPCs use fixed scopes.
-  DYNAMIC_AUTH_RESOLVER_GET_INDEX = 2;
-  DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS = 3;
-  DYNAMIC_AUTH_RESOLVER_LIST_INDEXES = 4;
 }
 
 // MethodAuthPolicy requires every public-service RPC to choose exactly one
@@ -149,8 +145,7 @@ message Transaction {
   bool reverted = 6;
   Timestamp inserted_at = 7;
   // Date of the last change: the insertion, a metadata save or delete that
-  // changes the metadata, or being reverted. Changes committed before capability TransactionUpdatedAt
-  // activated leave the insertion date.
+  // changes the metadata, or being reverted.
   Timestamp updated_at = 8;
   Timestamp reverted_at = 9;
   // Id of the transaction that reverted this one. 0 = not reverted.
@@ -166,7 +161,6 @@ message Transaction {
 message Script {
   string plain = 1;
   map<string, string> vars = 2;
-  bytes content_hash = 3;  // BLAKE3 hash of the script content (32 bytes)
 }
 
 // ============================================================================
@@ -430,7 +424,6 @@ message LogPayload {
     DeletedQueryCheckpointScheduleLog delete_query_checkpoint_schedule = 18;
     SavedLedgerMetadataLog saved_ledger_metadata = 19;
     DeletedLedgerMetadataLog deleted_ledger_metadata = 20;
-    SetClusterPolicyLog set_cluster_policy = 21;
   }
 }
 
@@ -492,12 +485,6 @@ message SetMaintenanceModeLog {
   bool enabled = 1;
 }
 
-// SetClusterPolicyLog records a cluster policy change.
-message SetClusterPolicyLog {
-	option (ledger_json) = true;
-  ClusterPolicy policy = 1;
-}
-
 // BloomTypeConfig holds the configuration for a single bloom filter type.
 message BloomTypeConfig {
 	option (ledger_json) = true;
@@ -511,9 +498,8 @@ enum HashAlgorithm {
   HASH_ALGORITHM_XXH3 = 1;    // Non-cryptographic (corruption detection only), 16-byte output. ~5-10x faster.
 }
 
-// Released technical-update and persisted-state format. The current desired
-// settings are flat fields in ClusterPolicy; this message remains decodable
-// for historical Raft entries and retained checkpoints/backups.
+// ClusterConfig groups the technical settings used by the cache, Bloom filters,
+// and audit hashing. ClusterPolicy stores their committed values as flat fields.
 message ClusterConfig {
 	option (ledger_json) = true;
   uint64 rotation_threshold = 1;
@@ -534,7 +520,8 @@ message ClusterConfig {
 
 // ClusterPolicy is the Raft-replicated, revisioned flag-derived configuration.
 // It controls idempotency expiration, query-checkpoint admission, metadata
-// limits, and (after capability activation) cache/bloom/hash settings. A stale
+// limits, and cache/bloom/hash settings. Capability activations are stored in
+// the independent CapabilityState row. A stale
 // proposal cannot overwrite a newer committed revision.
 //
 // The metadata ceilings are the configurable form of the canonical metadata
@@ -556,29 +543,26 @@ message ClusterPolicy {
   fixed64 metadata_max_value_bytes = 6;
   fixed64 metadata_max_entity_bytes = 7;
   fixed64 metadata_max_command_bytes = 8;
-  // Compatibility view of the separately committed capability state. This is
-  // never a node-local flag and does not consume a configuration revision.
-  repeated CapabilityActivation capability_activations = 13;
-  // False denotes a policy committed before unified configuration activation.
-  // Once true, all technical settings below share this policy revision.
-  bool technical_config_present = 14;
-  uint64 rotation_threshold = 15;
-  BloomTypeConfig bloom_volumes = 16;
-  BloomTypeConfig bloom_metadata = 17;
-  BloomTypeConfig bloom_references = 18;
-  BloomTypeConfig bloom_ledgers = 19;
-  BloomTypeConfig bloom_boundaries = 20;
-  BloomTypeConfig bloom_transactions = 21;
-  BloomTypeConfig bloom_sink_configs = 22;
-  BloomTypeConfig bloom_numscript_versions = 23;
-  BloomTypeConfig bloom_numscript_contents = 24;
-  HashAlgorithm hash_algorithm = 25;
-  BloomTypeConfig bloom_ledger_metadata = 26;
-  BloomTypeConfig bloom_prepared_queries = 27;
-  BloomTypeConfig bloom_indexes = 28;
-  // Maximum retained terminal backup jobs. Zero in an older policy uses the
-  // deterministic legacy default until a new policy revision is committed.
-  fixed64 backup_history_limit = 29;
+  // False before the initial technical settings are committed. When true,
+  // the technical settings below share this policy revision.
+  bool technical_config_present = 9;
+  uint64 rotation_threshold = 10;
+  BloomTypeConfig bloom_volumes = 11;
+  BloomTypeConfig bloom_metadata = 12;
+  BloomTypeConfig bloom_references = 13;
+  BloomTypeConfig bloom_ledgers = 14;
+  BloomTypeConfig bloom_boundaries = 15;
+  BloomTypeConfig bloom_transactions = 16;
+  BloomTypeConfig bloom_sink_configs = 17;
+  BloomTypeConfig bloom_numscript_versions = 18;
+  BloomTypeConfig bloom_numscript_contents = 19;
+  HashAlgorithm hash_algorithm = 20;
+  BloomTypeConfig bloom_ledger_metadata = 21;
+  BloomTypeConfig bloom_prepared_queries = 22;
+  BloomTypeConfig bloom_indexes = 23;
+  // Maximum retained terminal backup jobs. Zero selects the deterministic
+  // default before the first configured policy is committed.
+  fixed64 backup_history_limit = 24;
 }
 
 // CreatedPreparedQueryLog records the creation of a prepared query.
@@ -595,8 +579,7 @@ message UpdatedPreparedQueryLog {
   string name = 2;
   QueryFilter previous_filter = 3;
   QueryFilter new_filter = 4;
-  // Present for updates that explicitly set a target. Historical filter-only
-  // updates omit both fields so their existing audit bytes remain unchanged.
+  // RC.7 supplies both targets for every update, including an unchanged target.
   optional QueryTarget previous_target = 5;
   optional QueryTarget new_target = 6;
 }
@@ -852,6 +835,10 @@ message LedgerLog {
   //     (previous encoding carried them in both purged_volumes AND
   //     new_volumes, doubling bytes on ephemeral-heavy workloads).
   repeated TouchedVolume ephemeral_volumes = 6;
+  // Accounts whose complete EPHEMERAL current state closed at this log's
+  // proposal boundary. Secondary stores fold this signal before publishing
+  // progress; transaction history remains indexed separately.
+  repeated string purged_accounts = 7;
 }
 
 // TouchedVolume identifies a (ledger-local) volume cell — an account paired
@@ -2116,10 +2103,10 @@ message DeleteMetadataCommand {
 // (domain.ReasonCode / domain.ReasonString) with no hand-maintained table.
 // FailureDetails declares this on each variant so the error kind can be
 // re-derived from the reason (domain.KindForReason) at replay and check time.
-// Since v3.0.0-rc.1, these persisted values are append-only. Never renumber or
-// reuse a published number; reserve removed values and migrate stored data when
-// required. Completeness against
-// domain errors is enforced by TestEveryDomainErrorImplementsDescribable.
+// The RC.7 storage and protocol cutover compacts this enum. After RC.7,
+// published numbers are append-only. Reserve removed values and migrate stored
+// data when required. TestEveryDomainErrorImplementsDescribable checks
+// completeness against domain errors.
 enum ErrorReason {
   ERROR_REASON_UNSPECIFIED = 0;
   ERROR_REASON_LEDGER_ALREADY_EXISTS = 1;
@@ -2194,46 +2181,43 @@ enum ErrorReason {
   // exists the FSM emits THIS reason: retryable (Kind=Unavailable), NOT frozen —
   // a preparation gap, never an authoritative business verdict. See EN-1406.
   ERROR_REASON_PRELOAD_UNAVAILABLE = 59;
-  // 60 was AGGREGATE_OVERFLOW; aggregate totals are exact.
-  reserved 60;
-  reserved "ERROR_REASON_AGGREGATE_OVERFLOW";
-  ERROR_REASON_BALANCE_NOT_FOUND = 61;
+  ERROR_REASON_BALANCE_NOT_FOUND = 60;
   // ERROR_REASON_STALE_CLUSTER_POLICY: a cluster-policy update carried a
   // revision lower than the applied one. Deterministic rejection — a newer
   // policy already won; the leader-side reconciler re-evaluates on the next
   // tick. See EN-1827.
-  ERROR_REASON_STALE_CLUSTER_POLICY = 62;
+  ERROR_REASON_STALE_CLUSTER_POLICY = 61;
   // ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT: two cluster-policy updates
   // carried the same revision with different payloads. The control plane must
   // assign a fresh revision per distinct policy, so this is a contract
   // violation surfaced deterministically on every node. See EN-1827.
-  ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT = 63;
+  ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT = 62;
   // ERROR_REASON_CLUSTER_POLICY_INVALID: a cluster-policy update carried a
   // structurally invalid payload (missing policy, or query_checkpoint_limit
   // below 1). See EN-1827.
-  ERROR_REASON_CLUSTER_POLICY_INVALID = 64;
+  ERROR_REASON_CLUSTER_POLICY_INVALID = 63;
   // ERROR_REASON_CHECKPOINT_LIMIT_REACHED: a CreateQueryCheckpoint was rejected
   // because the live query-checkpoint count is at the replicated policy limit.
   // Creation never evicts; an existing checkpoint must be deleted first. See
   // EN-1501.
-  ERROR_REASON_CHECKPOINT_LIMIT_REACHED = 65;
+  ERROR_REASON_CHECKPOINT_LIMIT_REACHED = 64;
   // ERROR_REASON_CHECKPOINT_NOT_FOUND: a DeleteQueryCheckpoint targeted an id
   // that is not live (never created, or already deleted). See EN-1501.
-  ERROR_REASON_CHECKPOINT_NOT_FOUND = 66;
+  ERROR_REASON_CHECKPOINT_NOT_FOUND = 65;
   // ERROR_REASON_SEQUENCE_EXHAUSTED: an authoritative transaction, ledger-log,
   // global-log, or audit sequence reached its final allocatable value. The
   // operation is rejected before uint64 wrap can publish a zero/reused key.
   // Permanent (Kind=ResourceExhausted): retrying cannot create another ID.
   // See EN-1860.
-  ERROR_REASON_SEQUENCE_EXHAUSTED = 67;
+  ERROR_REASON_SEQUENCE_EXHAUSTED = 66;
   // A fresh CreateIndex targets an existing ledger/canonical IndexID.
-  ERROR_REASON_INDEX_ALREADY_EXISTS = 68;
+  ERROR_REASON_INDEX_ALREADY_EXISTS = 67;
   // ERROR_REASON_METADATA_LIMIT_EXCEEDED: a command carried — or a Numscript
   // program produced — metadata beyond a ceiling of the canonical metadata size
   // contract (entry count, key bytes, value bytes, per-entity bytes, or
   // per-command bytes). Permanent (Kind=Validation): the caller must send less
   // metadata, so a retry of the same payload cannot succeed. See EN-1829.
-  ERROR_REASON_METADATA_LIMIT_EXCEEDED = 69;
+  ERROR_REASON_METADATA_LIMIT_EXCEEDED = 68;
   // ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH: a revert targeted a
   // transaction created by an earlier order in the same atomic batch. Admission
   // resolves a revert's original postings from the local store only, and the
@@ -2242,19 +2226,15 @@ enum ErrorReason {
   // (Kind=Validation): the whole batch is rejected, so the create never lands
   // and re-admitting the identical batch reproduces the same observation.
   // Submit the revert in a later batch.
-  ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH = 70;
-  ERROR_REASON_SINK_CONTROLLER_MISMATCH = 71;
-  // 72 was briefly assigned to INVALID_CALLER_ATTRIBUTION, but that trust
-  // boundary violation is internal-only and never a public ErrorReason.
-  reserved 72;
-  reserved "ERROR_REASON_INVALID_CALLER_ATTRIBUTION";
+  ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH = 69;
+  ERROR_REASON_SINK_CONTROLLER_MISMATCH = 70;
   // ERROR_REASON_NUMSCRIPT_COMPILE_ERROR: a script that parsed and resolved
   // cannot run on the Numscript VM — a static-semantics error the compiler's
   // typechecker catches, a feature used without its flag, an unsupported
   // construct, exceeded VM capacity, or a var value that does not bind.
   // Deterministic for a given script and vars (Kind=Validation); rejected at
   // admission, never proposed.
-  ERROR_REASON_NUMSCRIPT_COMPILE_ERROR = 73;
+  ERROR_REASON_NUMSCRIPT_COMPILE_ERROR = 71;
   // ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR: the script failed on its own
   // terms, during dependency resolution or execution — an invalid account
   // name, a missing or mistyped var, a negative amount, an allotment that does
@@ -2262,9 +2242,9 @@ enum ErrorReason {
   // amount wider than 256 bits, and the like. Values can come from balance() or
   // meta(), so the same script may succeed against other state
   // (Kind=Precondition).
-  ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 74;
+  ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 72;
   // A fresh signing-key registration targets an existing ID.
-  ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 75;
+  ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 73;
 }
 
 // ChartEnforcementMode controls how chart violations are handled.

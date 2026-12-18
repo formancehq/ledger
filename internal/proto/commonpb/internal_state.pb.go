@@ -101,9 +101,7 @@ type TransactionState struct {
 	RevertsTransaction uint64 `protobuf:"fixed64,7,opt,name=reverts_transaction,json=revertsTransaction,proto3" json:"reverts_transaction,omitempty"`
 	// Date of the last committed change to this transaction after its
 	// creation: a metadata save or delete that changes its metadata, or being
-	// reverted. Written only by
-	// orders marked with capability TransactionUpdatedAt; nil means the
-	// transaction's creation stamp is still its last update.
+	// reverted. Nil means the creation stamp is still its last update.
 	UpdatedAt     *ledgerpb.Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -204,11 +202,10 @@ type IdempotencyKeyValue struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	FirstLogSequence uint64                 `protobuf:"fixed64,1,opt,name=first_log_sequence,json=firstLogSequence,proto3" json:"first_log_sequence,omitempty"` // sequence of the proposal's first committed log
 	Hash             []byte                 `protobuf:"bytes,2,opt,name=hash,proto3" json:"hash,omitempty"`
-	HashVersion      uint32                 `protobuf:"varint,3,opt,name=hash_version,json=hashVersion,proto3" json:"hash_version,omitempty"` // Hash algorithm version (0 = legacy = v1)
-	CreatedAt        uint64                 `protobuf:"fixed64,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`      // HLC microseconds (from Raft entry timestamp)
-	Failure          *IdempotencyFailure    `protobuf:"bytes,5,opt,name=failure,proto3" json:"failure,omitempty"`                             // set instead of the log refs when the first apply was a definitive business failure
-	LogCount         uint32                 `protobuf:"varint,6,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`          // number of contiguous logs the proposal committed; 0 with failure set
-	ExpiresAt        uint64                 `protobuf:"fixed64,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`      // HLC microseconds; 0 = never expires. Frozen at write time from the committed policy TTL (created_at + IdempotencyTtlMicros).
+	CreatedAt        uint64                 `protobuf:"fixed64,3,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"` // HLC microseconds (from Raft entry timestamp)
+	Failure          *IdempotencyFailure    `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`                        // set instead of the log refs when the first apply was a definitive business failure
+	LogCount         uint32                 `protobuf:"varint,5,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`     // number of contiguous logs the proposal committed; 0 with failure set
+	ExpiresAt        uint64                 `protobuf:"fixed64,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // HLC microseconds; 0 = never expires. Frozen at write time from the committed policy TTL (created_at + IdempotencyTtlMicros).
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -255,13 +252,6 @@ func (x *IdempotencyKeyValue) GetHash() []byte {
 		return x.Hash
 	}
 	return nil
-}
-
-func (x *IdempotencyKeyValue) GetHashVersion() uint32 {
-	if x != nil {
-		return x.HashVersion
-	}
-	return 0
 }
 
 func (x *IdempotencyKeyValue) GetCreatedAt() uint64 {
@@ -516,17 +506,16 @@ const file_internal_state_proto_rawDesc = "" +
 	"updated_at\x18\b \x01(\v2\x11.common.TimestampR\tupdatedAt\x1aR\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
-	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"\x8b\x02\n" +
+	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"\xe8\x01\n" +
 	"\x13IdempotencyKeyValue\x12,\n" +
 	"\x12first_log_sequence\x18\x01 \x01(\x06R\x10firstLogSequence\x12\x12\n" +
-	"\x04hash\x18\x02 \x01(\fR\x04hash\x12!\n" +
-	"\fhash_version\x18\x03 \x01(\rR\vhashVersion\x12\x1d\n" +
+	"\x04hash\x18\x02 \x01(\fR\x04hash\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\x04 \x01(\x06R\tcreatedAt\x124\n" +
-	"\afailure\x18\x05 \x01(\v2\x1a.common.IdempotencyFailureR\afailure\x12\x1b\n" +
-	"\tlog_count\x18\x06 \x01(\rR\blogCount\x12\x1d\n" +
+	"created_at\x18\x03 \x01(\x06R\tcreatedAt\x124\n" +
+	"\afailure\x18\x04 \x01(\v2\x1a.common.IdempotencyFailureR\afailure\x12\x1b\n" +
+	"\tlog_count\x18\x05 \x01(\rR\blogCount\x12\x1d\n" +
 	"\n" +
-	"expires_at\x18\a \x01(\x06R\texpiresAt\"F\n" +
+	"expires_at\x18\x06 \x01(\x06R\texpiresAt\"F\n" +
 	"\x12IdempotencyFailure\x120\n" +
 	"\adetails\x18\x01 \x01(\v2\x16.common.FailureDetailsR\adetails\"B\n" +
 	"\x19TransactionReferenceValue\x12%\n" +

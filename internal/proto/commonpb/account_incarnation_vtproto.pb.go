@@ -404,7 +404,7 @@ func (m *AccountIncarnation) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.FirstUsage == nil {
-				m.FirstUsage = &Timestamp{}
+				m.FirstUsage = &ledgerpb.Timestamp{}
 			}
 			if err := m.FirstUsage.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
