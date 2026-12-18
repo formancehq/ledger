@@ -10,14 +10,16 @@
   incarnation. This change adds response fields. Existing gRPC clients can
   still call the account RPCs and decode their responses.
 - The service gRPC protocol revision stays at 40 for this change.
-- Ephemeral accounts close when their balances reach zero across all assets
+- Ephemeral accounts close after each successful order when their balances reach zero across all assets
   and colors. Their current volumes, metadata, incarnation, and indexed account
   membership are removed together; transaction and audit history remain.
   Funding the same address later opens a fresh incarnation. Adding a matching
   EPHEMERAL type or removing a more-specific type does not scan or immediately
-  convert older accounts. Later writes use the final account-type chart and
+  convert older accounts. Later writes use the account-type chart visible at that order and
   can convert an existing NORMAL incarnation to EPHEMERAL, closing it at zero
-  live cells. Newly opened incarnations use the same final chart.
+  live cells. Newly opened incarnations use the same chart. Draining and re-funding in one atomic batch creates a new
+  incarnation, just as separate batches do; old metadata and volume counters
+  do not survive. The batch still commits or rejects atomically.
 - `GetAccount` now returns 404 for an EPHEMERAL address without a current
   incarnation, including after purge. Normal zero-balance accounts retain
   their prior point-read behavior. This is a breaking response-status change;

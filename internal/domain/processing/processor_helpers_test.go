@@ -31,7 +31,9 @@ func auditedFacts(t *testing.T, d domain.Describable) domain.FailureFacts {
 // internal/infra/state/write_set_absorb_test.go.
 type noopSink struct{}
 
-func (noopSink) Absorb(_ *raftcmdpb.Order, _ *commonpb.Log) {}
+func (noopSink) CompleteOrder(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log, _ *AccountEffects) domain.Describable {
+	return nil
+}
 
 // kindStub is the generic test-side Accessor implementation: a per-key
 // Get table plus optional Get / Put / Delete hooks. Tests register the

@@ -10,7 +10,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 func TestMetadataOnlyNumscriptLogTouchesAccountsWithWrites(t *testing.T) {
@@ -136,4 +138,134 @@ func mustGetVolume(t *testing.T, volumes *volumeTracker, key domain.VolumeKey) *
 	require.NoError(t, err)
 
 	return value
+}
+
+func TestProposalFoldKeepsOrdinaryBirthAndFinalTransientChart(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFoldFixture(t, map[string]*commonpb.AccountType{"ordinary": {Name: "ordinary", Pattern: "n:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT}})
+	logs := []*commonpb.Log{
+		projectionFoldLog(10, nil),
+		projectionFoldLog(11, postingPayload("world", "n:one", "", 5)),
+		projectionFoldLog(12, postingPayload("n:one", "world", "", 5)),
+		projectionFoldLog(13, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_RemovedAccountType{RemovedAccountType: &commonpb.RemovedAccountTypeLog{Name: "ordinary"}}}),
+	}
+	require.NoError(t, f.processLogs(projectionFoldEntry(10), logs, nil))
+	row := f.rows[domain.AccountKey{LedgerName: "ledger", Account: "n:one"}]
+	require.NotNil(t, row)
+	require.Equal(t, uint64(10), row.GetBirthSequence(), "ordinary birth uses the proposal minimum, not its first touching log")
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, row.GetPersistence())
+	require.Equal(t, uint64(1), row.GetVolumeCount(), "the final NORMAL chart retains the balanced ordinary cell")
+	require.Zero(t, row.GetLiveVolumeCount())
+}
+
+func TestProposalFoldSelectsFutureFallbackAndAttemptedEphemeralPatterns(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"future_addition", "hidden_fallback", "skipped_addition"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			types := map[string]*commonpb.AccountType{"normal": {Name: "normal", Pattern: "n:{id}"}}
+			ephemeral := &commonpb.AccountType{Name: "ephemeral", Pattern: "n:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}
+			if scenario == "hidden_fallback" {
+				ephemeral.Pattern = "{pool}:{id}"
+				types[ephemeral.GetName()] = ephemeral
+			}
+			if scenario == "future_addition" {
+				delete(types, "normal") // Start from the default NORMAL policy.
+			}
+			f := newProjectionFoldFixture(t, types)
+			logs := []*commonpb.Log{projectionFoldLog(10, nil), projectionFoldLog(11, postingPayload("n:one", "n:one", "", 0))}
+			var attempted []*raftcmdpb.Order
+			switch scenario {
+			case "future_addition":
+				logs = append(logs, projectionFoldLog(12, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AddedAccountType{AddedAccountType: &commonpb.AddedAccountTypeLog{AccountType: ephemeral}}}))
+			case "hidden_fallback":
+				logs = append(logs, projectionFoldLog(12, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_RemovedAccountType{RemovedAccountType: &commonpb.RemovedAccountTypeLog{Name: "normal"}}}))
+			case "skipped_addition":
+				ephemeral.Name = "normal"
+				attempted = []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddAccountType{AddAccountType: &raftcmdpb.AddAccountTypeOrder{AccountType: ephemeral}}}}}}}}
+			}
+			require.NoError(t, f.processLogs(projectionFoldEntry(10), logs, attempted))
+			key := domain.AccountKey{LedgerName: "ledger", Account: "n:one"}
+			require.Equal(t, uint64(11), f.rows[key].GetBirthSequence(), "an EPHEMERAL candidate must be tracked from its first touch")
+			if scenario == "skipped_addition" {
+				return
+			}
+			metadata := &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: map[string]*commonpb.MetadataMap{"n:one": {Values: map[string]*commonpb.MetadataValue{"owner": commonpb.NewStringValue("new")}}}}}}
+			closing := projectionFoldLog(13, metadata)
+			closing.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"n:one"}
+			require.NoError(t, f.processLogs(projectionFoldEntry(13), []*commonpb.Log{closing}, nil))
+			require.NotContains(t, f.rows, key, "metadata-only conversion closes the earlier NORMAL zero-balance lifetime")
+			require.Nil(t, mustGetVolume(t, f.volumes, domain.NewVolumeKey("ledger", "n:one", "USD", "")))
+		})
+	}
+}
+
+func newProjectionFoldFixture(t *testing.T, types map[string]*commonpb.AccountType) *folder {
+	t.Helper()
+	volumes, err := newVolumeTracker(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, volumes.close()) })
+
+	return &folder{volumes: volumes, seen: newAccountSeen(), attrs: attributes.New(), rows: make(map[domain.AccountKey]*commonpb.AccountIncarnation), types: map[string]map[string]*commonpb.AccountType{"ledger": types}, compiled: map[string][]accounttype.CompiledType{"ledger": accounttype.CompileTypes(types)}, deletes: make(map[string]struct{})}
+}
+
+func projectionFoldLog(sequence uint64, data *commonpb.LedgerLogPayload) *commonpb.Log {
+	if created := data.GetCreatedTransaction(); created != nil {
+		created.GetTransaction().Timestamp = &commonpb.Timestamp{Data: sequence}
+	}
+
+	return &commonpb.Log{Sequence: sequence, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{LedgerName: "ledger", Log: &commonpb.LedgerLog{Data: data}}}}}
+}
+
+func projectionFoldEntry(minimum uint64) *auditpb.AuditEntry {
+	return &auditpb.AuditEntry{Timestamp: &commonpb.Timestamp{Data: 100}, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: minimum}}}
+}
+
+func TestCandidateTransientOverlayBecomesNewEphemeralCell(t *testing.T) {
+	t.Parallel()
+	for _, drained := range []uint64{2, 5} {
+		t.Run(strconv.FormatUint(drained, 10), func(t *testing.T) {
+			t.Parallel()
+			f := newProjectionFoldFixture(t, map[string]*commonpb.AccountType{"e": {Name: "e", Pattern: "e:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT}})
+			closing := projectionFoldLog(13, postingPayload("e:one", "world", "", drained))
+			if drained == 5 {
+				closing.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"e:one"}
+			}
+			logs := []*commonpb.Log{
+				projectionFoldLog(10, postingPayload("world", "e:one", "", 5)),
+				projectionFoldLog(11, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_RemovedAccountType{RemovedAccountType: &commonpb.RemovedAccountTypeLog{Name: "e"}}}),
+				projectionFoldLog(12, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AddedAccountType{AddedAccountType: &commonpb.AddedAccountTypeLog{AccountType: &commonpb.AccountType{Name: "e", Pattern: "e:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}}}}),
+				closing,
+			}
+			require.NoError(t, f.processLogs(projectionFoldEntry(10), logs, nil))
+			key := domain.AccountKey{LedgerName: "ledger", Account: "e:one"}
+			if drained == 5 {
+				require.NotContains(t, f.rows, key)
+
+				return
+			}
+			require.Equal(t, uint64(13), f.rows[key].GetBirthSequence())
+			require.Equal(t, uint64(1), f.rows[key].GetVolumeCount())
+			require.Equal(t, uint64(1), f.rows[key].GetLiveVolumeCount())
+			volume := mustGetVolume(t, f.volumes, domain.NewVolumeKey("ledger", "e:one", "USD", ""))
+			require.Equal(t, "5", volume.input.String())
+			require.Equal(t, "2", volume.output.String())
+		})
+	}
+}
+
+func TestRemovedEphemeralBeforeFirstTouchKeepsProposalBirth(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFoldFixture(t, map[string]*commonpb.AccountType{"e": {Name: "e", Pattern: "e:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}})
+	logs := []*commonpb.Log{
+		projectionFoldLog(10, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_RemovedAccountType{RemovedAccountType: &commonpb.RemovedAccountTypeLog{Name: "e"}}}),
+		projectionFoldLog(11, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AddedAccountType{AddedAccountType: &commonpb.AddedAccountTypeLog{AccountType: &commonpb.AccountType{Name: "e", Pattern: "e:{id}"}}}}),
+		projectionFoldLog(12, postingPayload("world", "e:one", "", 1)),
+		projectionFoldLog(13, postingPayload("world", "e:one", "", 1)),
+	}
+	require.NoError(t, f.processLogs(projectionFoldEntry(10), logs, nil))
+	key := domain.AccountKey{LedgerName: "ledger", Account: "e:one"}
+	require.Equal(t, uint64(10), f.rows[key].GetBirthSequence(), "selection uses the chart at the address's first touch")
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, f.rows[key].GetPersistence())
+	require.Equal(t, uint64(1), f.rows[key].GetVolumeCount())
 }

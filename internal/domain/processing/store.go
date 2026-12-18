@@ -174,24 +174,12 @@ type ScopeFactory interface {
 	NewProposalScope() (Scope, error)
 }
 
-// SignalSink absorbs the per-order (order, log) pair right after a
-// processor returns its log. The sink interprets the log payload itself
-// and applies whatever cross-order accumulator the framework needs
-// (sink-config tracking, lifecycle flags
-// consumed by applyProposal, …). Processors NEVER receive a
-// SignalSink — only ProcessOrders holds the reference. Folding the
-// "what to signal" decision into log production guarantees the two
-// can never desync.
-//
-// One method, one dispatch site: the log is the source of truth (it is
-// what the audit chain hashes), and signals are strictly derivative.
-// Maintaining a separate signal vocabulary would duplicate the log
-// schema; the implementer's type switch on log.GetPayload() is the
-// authoritative mapping.
-//
-// On the hot path this avoids both the per-signal allocation of a sum
-// type and the 13 virtual calls of a per-signal interface — Absorb
-// passes pointers and dispatches once.
+// SignalSink completes each newly logged order after its writes and historical
+// transaction snapshot have been staged. Completion absorbs cross-order signals
+// first, then finalizes successful business effects through the order's covered
+// scope. Skipped orders are absorbed without finalizing business mutations;
+// idempotent and no-log outcomes never reach this contract. Errors abort the batch.
+// Processors never receive the sink; ProcessOrders owns completion.
 type SignalSink interface {
-	Absorb(order *raftcmdpb.Order, log *commonpb.Log)
+	CompleteOrder(scope Scope, order *raftcmdpb.Order, log *commonpb.Log, effects *AccountEffects) domain.Describable
 }

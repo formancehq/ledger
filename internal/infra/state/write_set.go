@@ -11,7 +11,6 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
@@ -102,48 +101,7 @@ type WriteSet struct {
 	// correctly described when only some of its assets are transient.
 	transientVolumes map[string][]*commonpb.TouchedVolume
 
-	// gatedLedgerTypes holds the account types ValidateTransientVolumes
-	// resolved through the gated Scope, keyed by ledger name. partitionVolumes
-	// consumes it at Merge time so volume classification is driven by
-	// proposal-declared, coverage-gated data instead of a raw parent-cache
-	// read (invariant #9).
-	//
-	// Both consumers walk the same key set: DirtyValues() returns the very map
-	// Derived.Volumes.Merge() drains into volumeUpdates, and the only four
-	// volume writers (processor_posting.go, processor_transaction_numscript.go)
-	// live on the order path, which always runs ValidateTransientVolumes first
-	// (machine.go:1539 before machine.go:1568). A technical-only proposal has
-	// no orders, hence no volume updates, so the absence of an entry at Merge
-	// time is impossible by design rather than an expected miss.
-	gatedLedgerTypes    map[string]gatedLedgerType
-	incarnationsEnabled bool
-	closedAccounts      []accountClosure
-
-	// firstUsages holds, per account written by this proposal's logs, the
-	// earliest effective date of those writes (domain.VisitAccountWrites).
-	firstUsages map[domain.AccountKey]*commonpb.Timestamp
-
-	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
-	// drained to zero (had a prior non-zero balance, now zero and evicted
-	// from Pebble) by the log produced by order i. DISJOINT from
-	// newKeptByLog and ephemeralByLog. Injected into each
-	// LedgerLog.purged_volumes before AppendLogs.
-	purgedByLog [][]*commonpb.TouchedVolume
-
-	// newKeptByLog[i] is the deduplicated list of (account, asset) volumes
-	// whose persistent entry was newly created by order i AND survived
-	// past commit. DISJOINT from purgedByLog and ephemeralByLog. Injected
-	// into each LedgerLog.new_kept_volumes before AppendLogs. Feeds the
-	// usagebuilder's VolumeCount projection.
-	newKeptByLog [][]*commonpb.TouchedVolume
-
-	// ephemeralByLog[i] is the deduplicated list of (account, asset)
-	// volumes that were both newly created AND purged by order i — pure
-	// ephemeral. DISJOINT from purgedByLog and newKeptByLog. Injected
-	// into each LedgerLog.ephemeral_volumes before AppendLogs. Consumed
-	// by the index builder (skip acct->tx mappings) alongside
-	// purgedByLog; contributes 0 to VolumeCount.
-	ephemeralByLog [][]*commonpb.TouchedVolume
+	accounts accountLifecycle
 
 	// bloomUpdates collects canonical keys per attribute type during Merge
 	// for bloom filter updates before batch.Commit().
@@ -213,6 +171,7 @@ type mergeDrained struct {
 	ledgerUpdates             []attributes.Update[domain.LedgerKey, *commonpb.LedgerInfo]
 	ledgerDeletions           []attributes.Deletion[domain.LedgerKey]
 	volumeUpdates             []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
+	volumeEffects             accountVolumeEffects
 	partResult                volumePartitionResult
 	metadataUpdates           []attributes.Update[domain.MetadataKey, *commonpb.MetadataValue]
 	metadataDeletions         []attributes.Deletion[domain.MetadataKey]
@@ -293,13 +252,14 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 	if err != nil {
 		return err
 	}
+	// Remove prior rows before writing any surviving replacement rows.
+	for _, account := range d.volumeEffects.accountDeletions {
+		if err := deleteAccountCurrentAttributes(batch, account); err != nil {
+			return fmt.Errorf("deleting account current state %q: %w", account.Account, err)
+		}
+	}
 	if err := b.flushAttributes(batch, genByte, d); err != nil {
 		return err
-	}
-	for _, account := range b.closedAccounts {
-		if err := deleteAccountCurrentAttributes(batch, account.AccountKey); err != nil {
-			return fmt.Errorf("purging ephemeral account %q: %w", account.Account, err)
-		}
 	}
 	if err := b.flushPerLedger(batch, dirtyWords); err != nil {
 		return err
@@ -325,38 +285,19 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 		return d, fmt.Errorf("failed to merge ledgers: %w", err)
 	}
 
+	b.accounts.prepareDrain()
 	d.volumeUpdates, _, err = b.Derived.Volumes.Merge()
 	if err != nil {
 		return d, fmt.Errorf("failed to merge volumes: %w", err)
 	}
-	// Partition volumes by persistence mode: normal (kept), ephemeral (purged), transient (skipped).
-	d.partResult, err = b.partitionVolumes(d.volumeUpdates)
+	d.volumeEffects, err = b.accounts.resolveVolumes(d.volumeUpdates, b.fsm.sentinelMode)
 	if err != nil {
-		return d, fmt.Errorf("partitioning volumes: %w", err)
+		return d, err
 	}
-	if b.incarnationsEnabled {
-		if err := b.adjustIncarnationVolumeCounts(d.partResult); err != nil {
-			return d, fmt.Errorf("adjusting account incarnation volume counts: %w", err)
-		}
-	}
-	if len(b.closedAccounts) > 0 {
-		closed := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
-		for _, account := range b.closedAccounts {
-			closed[account.AccountKey] = struct{}{}
-		}
-		// The account range tombstone below removes both old and newly staged
-		// primary metadata. Do not merge new metadata under the absent
-		// incarnation's canonical cache identity: that would revive it on a
-		// later re-fund.
-		for key := range b.Derived.AccountMetadata.DirtyValues() {
-			if _, ok := closed[key.AccountKey]; ok {
-				delete(b.Derived.AccountMetadata.DirtyValues(), key)
-			}
-		}
-		for key := range b.Derived.AccountMetadata.DirtyDeletions() {
-			if _, ok := closed[key.AccountKey]; ok {
-				delete(b.Derived.AccountMetadata.DirtyDeletions(), key)
-			}
+	d.partResult = d.volumeEffects.final
+	for _, update := range d.volumeEffects.cacheUpdates {
+		if _, _, err := b.fsm.Registry.Volumes.KeyStore().PutWithID(update.CanonicalKey, attributes.IDWithTag{ID: update.ID, Tag: update.Tag}, update.New); err != nil {
+			return d, err
 		}
 	}
 	d.incarnationUpdates, d.incarnationDeletions, err = b.Derived.AccountIncarnations.Merge()
@@ -440,12 +381,16 @@ func (b *WriteSet) prepareMerge(d mergeDrained, logsOrRefs []*raftcmdpb.CreatedL
 		dirtyWords = append(dirtyWords, mergeDirtyWord{ledgerName: txKey.LedgerName, wordIndex: wi})
 	}
 
-	createdLogs, err := b.annotateLogs(d.partResult, logsOrRefs)
+	createdLogs, err := b.accounts.annotateLogs(d.volumeEffects.annotations, logsOrRefs, b.volumes.Slots())
 	if err != nil {
 		return nil, nil, err
 	}
 
 	return dirtyWords, createdLogs, nil
+}
+
+func (b *WriteSet) verifyPostingDeltas(logs []*commonpb.Log) error {
+	return verifyVolumeDeltasMatchPostings(b.allVolumeUpdates, logs)
 }
 
 // checkAndRecordVolumes validates the logical and persisted partitions before any Pebble write.
@@ -463,8 +408,9 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 		b.transientVolumes = collectUniqueVolumes(d.partResult.transient)
 	}
 
+	logicalUpdates := d.volumeEffects.logical
 	// Defensive check: double-entry invariant (on all updates, including purged).
-	if err := checkDoubleEntryInvariant(d.volumeUpdates); err != nil {
+	if err := checkDoubleEntryInvariant(logicalUpdates); err != nil {
 		assert.Unreachable("all volume updates conserve double entry", map[string]any{
 			"updates": len(d.volumeUpdates), "error": err.Error(),
 		})
@@ -478,9 +424,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	// Transient volumes are excluded: they are never written to Pebble and their
 	// individual zero-balance is verified separately by ValidateTransientVolumes.
 	if b.fsm.sentinelMode {
-		persistedUpdates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(d.partResult.kept)+len(d.partResult.purged))
-		persistedUpdates = append(persistedUpdates, d.partResult.kept...)
-		persistedUpdates = append(persistedUpdates, d.partResult.purged...)
+		persistedUpdates := d.volumeEffects.persisted
 		if err := checkDoubleEntryInvariant(persistedUpdates); err != nil {
 			assert.Unreachable("persisted volume updates conserve double entry", map[string]any{
 				"updates": len(persistedUpdates), "error": err.Error(),
@@ -522,7 +466,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 
 	// Defensive check: volumes must never decrease (stale base detection).
 	if b.fsm.sentinelMode {
-		if err := verifyVolumeUpdateMonotonicity(d.volumeUpdates); err != nil {
+		if err := verifyVolumeUpdateMonotonicity(logicalUpdates); err != nil {
 			return err
 		}
 	}
@@ -530,7 +474,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	// Store both sets: all updates for delta/posting cross-check (needs purged
 	// entries too), and kept-only for post-commit Pebble verification (purged
 	// entries are intentionally deleted from Pebble by applyEphemeralPurge).
-	b.allVolumeUpdates = d.volumeUpdates
+	b.allVolumeUpdates = logicalUpdates
 	b.keptVolumeUpdates = d.partResult.kept
 
 	// Fresh slice each Merge: exposed via ApplyResult and read later by
@@ -541,83 +485,6 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	}
 
 	return nil
-}
-
-// annotateLogs maps per-order volume changes onto fresh logs, skipping replays.
-func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*raftcmdpb.CreatedLogOrReference) ([]*commonpb.Log, error) {
-	// Build createdLogs (skipping idempotency replays) and inject the
-	// per-log volume annotation lists before persisting. Three disjoint
-	// sets — draining-purged, new-kept, and pure-ephemeral — are
-	// intersected with each order's touched volume slots to produce the
-	// per-log subsets. Order-indexed so the mapping uses the loop's i,
-	// not the createdLogs append index.
-	//
-	// The three-way split (vs. the earlier two-list encoding that
-	// duplicated ephemeral tuples across new_volumes and purged_volumes)
-	// keeps ephemeral-heavy workloads from paying 2× bytes on the log
-	// payload — see EN-1422.
-	ephemeralSet, drainingSet := splitPurged(partResult.purged)
-	newKeptSet := makeNewKeptKeySet(partResult.kept)
-
-	slots := b.volumes.Slots()
-	b.purgedByLog = buildTouchedByLog(slots, drainingSet)
-	b.newKeptByLog = buildTouchedByLog(slots, newKeptSet)
-	b.ephemeralByLog = buildTouchedByLog(slots, ephemeralSet)
-
-	createdLogs := make([]*commonpb.Log, 0, len(logsOrRefs))
-	for i, lr := range logsOrRefs {
-		log := lr.GetCreatedLog()
-		if log == nil {
-			// Idempotency replay (ReferenceSequence) — no fresh log to
-			// persist, and the prior log already carries any purged
-			// accounts from its original batch.
-			continue
-		}
-
-		hasPurged := i < len(b.purgedByLog) && len(b.purgedByLog[i]) > 0
-		hasNewKept := i < len(b.newKeptByLog) && len(b.newKeptByLog[i]) > 0
-		hasEphemeral := i < len(b.ephemeralByLog) && len(b.ephemeralByLog[i]) > 0
-
-		if hasPurged || hasNewKept || hasEphemeral {
-			apply := log.GetPayload().GetApply()
-			if apply == nil {
-				return nil, fmt.Errorf("invariant: order %d produced volume annotations but its log payload is not an ApplyLedgerLog (payload=%T)",
-					i, log.GetPayload())
-			}
-			ledgerLog := apply.GetLog()
-			if ledgerLog == nil {
-				return nil, fmt.Errorf("invariant: order %d produced volume annotations but its ApplyLedgerLog carries no LedgerLog", i)
-			}
-			if hasPurged {
-				ledgerLog.PurgedVolumes = b.purgedByLog[i]
-			}
-			if hasNewKept {
-				ledgerLog.NewKeptVolumes = b.newKeptByLog[i]
-			}
-			if hasEphemeral {
-				ledgerLog.EphemeralVolumes = b.ephemeralByLog[i]
-			}
-		}
-
-		createdLogs = append(createdLogs, log)
-	}
-	if len(b.closedAccounts) > 0 {
-		lastApply := make(map[string]*commonpb.LedgerLog)
-		for _, log := range createdLogs {
-			if apply := log.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
-				lastApply[apply.GetLedgerName()] = apply.GetLog()
-			}
-		}
-		for _, account := range b.closedAccounts {
-			ledgerLog := lastApply[account.LedgerName]
-			if ledgerLog == nil {
-				return nil, fmt.Errorf("invariant: purged account %q has no ledger log in its proposal", account.Account)
-			}
-			ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, account.Account)
-		}
-	}
-
-	return createdLogs, nil
 }
 
 func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d mergeDrained) error {
@@ -945,6 +812,7 @@ func NewWriteSet(fsm *Machine) *WriteSet {
 		Derived: NewDerivedRegistry(fsm.Registry),
 	}
 
+	ws.accounts.derived = ws.Derived
 	ws.ledgers = newRawAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](ws.Derived.Ledgers)
 	ws.boundaries = newRawAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader](ws.Derived.Boundaries)
 	ws.volumes = newRecorderAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](
@@ -985,15 +853,8 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.allVolumeUpdates = b.allVolumeUpdates[:0]
 	b.keptVolumeUpdates = b.keptVolumeUpdates[:0]
 	b.transientVolumes = nil
-	b.gatedLedgerTypes = nil
-	b.incarnationsEnabled = false
-	clear(b.firstUsages)
-	b.closedAccounts = b.closedAccounts[:0]
+	b.accounts.reset()
 	b.volumes.Reset()
-	for i := range b.purgedByLog {
-		b.purgedByLog[i] = nil
-	}
-	b.purgedByLog = b.purgedByLog[:0]
 	b.bloomUpdates.Reset()
 	b.pendingQueryCheckpointSaves = b.pendingQueryCheckpointSaves[:0]
 	b.pendingQueryCheckpointDeletes = b.pendingQueryCheckpointDeletes[:0]
@@ -1001,7 +862,16 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.queryCheckpointCreated = 0
 }
 
-// Absorb implements processing.SignalSink. It maps the log payload a
+// CompleteOrder implements processing.SignalSink. First usages must be absorbed
+// before closure clears their proposal-local state. Skips have no business
+// effects to finalize; all other effects remain proposal-local until Merge.
+func (b *WriteSet) CompleteOrder(scope processing.Scope, order *raftcmdpb.Order, log *commonpb.Log, effects *processing.AccountEffects) domain.Describable {
+	b.Absorb(order, log)
+
+	return b.accounts.completeOrder(scope, log, effects, b.Date, b.fsm.sentinelMode)
+}
+
+// Absorb records the log-derived cross-order signals. It maps the log payload a
 // processor just produced onto the WriteSet's cross-order accumulators
 // (sink-config tracking, lifecycle flags, schedule updates, ledger
 // cleanup). Called by ProcessOrders right after each (order, log) pair
@@ -1016,7 +886,7 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 func (b *WriteSet) Absorb(order *raftcmdpb.Order, log *commonpb.Log) {
 	switch p := log.GetPayload().GetType().(type) {
 	case *commonpb.LogPayload_Apply:
-		b.absorbFirstUsages(p.Apply)
+		b.accounts.absorbFirstUsages(p.Apply, b.Date)
 	case *commonpb.LogPayload_AddedEventsSink:
 		cfg := p.AddedEventsSink.GetConfig()
 		b.Derived.SinkConfigs.Put(domain.SinkConfigKey{Name: cfg.GetName()}, cfg)
@@ -1189,21 +1059,12 @@ func (b *WriteSet) ResolveNumscriptContent(ledgerName string, name, version stri
 	return info.AsReader(), nil
 }
 
-// BeginOrder tags subsequent PutVolume calls with the given zero-based order
+// BeginOrder tags subsequent volume writes with the given zero-based order
 // index. Called by ProcessOrders before each handler invocation so the
 // WriteSet can attribute volume touches to the order that produced them. See
 // purgedByLog for how the recorded touches are consumed at Merge time.
 func (b *WriteSet) BeginOrder(orderIndex int) {
 	b.volumes.BeginSlot(orderIndex)
-}
-
-// storageFault pairs a "should-not-happen" storage/coverage failure hit during
-// transient validation with the dirty-volume key that produced it, so
-// ValidateTransientVolumes can pick a deterministic one (smallest key) to
-// surface even though DirtyValues() ranges in Go's randomized map order.
-type storageFault struct {
-	key domain.VolumeKey
-	err domain.Describable
 }
 
 // compareVolumeKeys orders volume keys by (Account, Asset, Color, LedgerName).
@@ -1221,153 +1082,9 @@ func compareVolumeKeys(a, b domain.VolumeKey) int {
 	)
 }
 
-// gatedLedgerType records one ledger's account types as resolved through the
-// gated Scope. found distinguishes "the gate resolved this ledger to
-// ErrNotFound" (a genuine absence, compiled is nil) from "no entry at all"
-// (the gated pass never covered this key) — a distinction partitionVolumes
-// needs, since only the latter is an invariant violation.
-type gatedLedgerType struct {
-	compiled []accounttype.CompiledType
-	found    bool
-}
-
-// ValidateTransientVolumes checks that all transient account volumes have zero balance.
-// Must be called after ProcessOrders and before Commit, so that failures are
-// treated as business errors (rejected proposals) rather than fatal FSM errors.
-//
-// The end-of-batch zero-balance check only applies when the base volume (before
-// this batch) is itself zero-balance or absent — the steady-state transient case.
-// Pre-existing non-zero volumes (from before the transient pattern started matching
-// the account) are exempt: partitionVolumes routes those batches to the ephemeral-
-// mirror lifecycle (kept while unbalanced, purged once the running cumulative
-// returns to zero), so a balance check here would double-up with that flow.
-//
-// The scope parameter is the gated processing.Scope the rest of the proposal
-// used — coverage checks on ledger reads here go through the same gate as
-// every handler-level read so a missing ledger declaration surfaces as
-// *ErrCoverageMiss instead of an opaque "ledger not found" skip.
+// ValidateTransientVolumes checks proposal-wide account constraints before merge.
 func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Describable {
-	// Published on the WriteSet rather than kept local: partitionVolumes
-	// consumes it at Merge time so the same gated resolution drives both the
-	// zero-balance assertion here and the persistence classification there,
-	// with a single ledger read per proposal.
-	b.gatedLedgerTypes = make(map[string]gatedLedgerType)
-
-	var (
-		storageFaults []storageFault
-		offenders     []domain.VolumeKey
-	)
-	for key, vol := range b.Derived.Volumes.DirtyValues() {
-		entry, ok := b.gatedLedgerTypes[key.LedgerName]
-		if !ok {
-			info, err := scope.Ledgers().Get(domain.LedgerKey{Name: key.LedgerName})
-			if errors.Is(err, domain.ErrNotFound) {
-				// Record the gate's verdict (found:false) instead of just
-				// skipping: partitionVolumes must be able to tell this genuine
-				// absence apart from a key the gated pass never covered.
-				b.gatedLedgerTypes[key.LedgerName] = gatedLedgerType{}
-
-				continue
-			}
-
-			if err != nil {
-				storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("loading ledger for transient volume validation", err)})
-
-				continue
-			}
-
-			entry = gatedLedgerType{
-				compiled: accounttype.CompileTypes(info.Mutate().GetAccountTypes()),
-				found:    true,
-			}
-			b.gatedLedgerTypes[key.LedgerName] = entry
-		}
-
-		if !entry.found {
-			continue
-		}
-
-		matched := accounttype.FindMatchingType(key.Account, entry.compiled)
-		if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			continue
-		}
-
-		// Check if the parent KeyStore has a pre-existing non-zero volume.
-		// If so, the account had volumes before being marked transient —
-		// skip the zero-balance assertion.
-		//
-		// We need the BASE volume (pre-batch), not the in-batch overlay.
-		// Both the volume and its account incarnation are declared before
-		// resolving the lifetime-scoped cache identity.
-		if err := scope.CheckCoverage(dal.SubAttrVolume, key); err != nil {
-			storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("coverage check on transient base volume", err)})
-
-			continue
-		}
-		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key.AccountKey); err != nil {
-			storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("coverage check on transient base incarnation", err)})
-
-			continue
-		}
-
-		baseVol, baseErr := b.Derived.Volumes.GetBase(key)
-		if baseErr != nil && !errors.Is(baseErr, domain.ErrNotFound) {
-			// A non-ErrNotFound fault means the base read failed — the
-			// zero-balance assertion below would run on an unread base and
-			// mis-decide the proposal. Surface it loudly rather than
-			// silently treating the base as absent (invariant #7).
-			storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("reading transient base volume", baseErr)})
-
-			continue
-		}
-
-		if baseErr == nil && !isVolumeZeroBalance(baseVol) {
-			// Pre-existing non-zero base — exempt from the end-of-batch
-			// zero-balance assertion (handled by the ephemeral-mirror flow).
-			continue
-		}
-
-		// ErrNotFound or a nil-and-zero base: steady-state transient — the
-		// cumulative must be back to zero by end of batch.
-		if !isVolumeZeroBalance(vol) {
-			offenders = append(offenders, key)
-		}
-	}
-
-	// A storage/coverage fault means the check could not run correctly for at
-	// least one key, so surface it ahead of any business offender. Pick the
-	// (Account, Asset, Color, LedgerName)-smallest so the choice is
-	// deterministic (compareVolumeKeys — same order both call sites use).
-	if len(storageFaults) > 0 {
-		return slices.MinFunc(storageFaults, func(a, b storageFault) int {
-			return compareVolumeKeys(a.key, b.key)
-		}).err
-	}
-
-	if len(offenders) == 0 {
-		return nil
-	}
-
-	// One error listing every offending account, sorted by (Account, Asset,
-	// Color, LedgerName) and deduplicated to (Account, Asset, Color)
-	// granularity — the identity the error exposes. Color is part of the
-	// identity: two color buckets of the same (account, asset) are distinct
-	// transient cells and must not fuse into one offender (matches the
-	// checker's exclusion set, which keys on Color — checker.go). Sorting
-	// only the offenders (usually zero) keeps the byte-determinism guarantee
-	// off the happy path.
-	slices.SortFunc(offenders, compareVolumeKeys)
-	accounts := make([]domain.AccountAssetKey, 0, len(offenders))
-	for _, key := range offenders {
-		account := domain.AccountAssetKey{Account: key.Account, Asset: key.Asset, Color: key.Color}
-		if n := len(accounts); n > 0 && accounts[n-1] == account {
-			continue
-		}
-
-		accounts = append(accounts, account)
-	}
-
-	return &domain.ErrTransientAccountNonZero{Accounts: accounts}
+	return b.accounts.ValidateTransientVolumes(scope)
 }
 
 // GetReverted is the bool-valued reversion probe — stays discrete (no Reader).

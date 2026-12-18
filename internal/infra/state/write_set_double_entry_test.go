@@ -24,7 +24,7 @@ func TestWriteSetMergeRejectsUnbalancedVolumeUpdate(t *testing.T) {
 		Input:  commonpb.NewUint256FromUint64(100),
 		Output: commonpb.NewUint256FromUint64(0),
 	})
-	buf.gatedLedgerTypes = map[string]gatedLedgerType{
+	buf.accounts.gatedLedgerTypes = map[string]gatedLedgerType{
 		"test": {found: true},
 	}
 
@@ -53,7 +53,7 @@ func TestWriteSetMergeRejectsUnbalancedPersistedVolumeUpdate(t *testing.T) {
 	buf, machine, dataStore := newTestBuffer(t)
 	machine.sentinelMode = true
 	machine.sentinelTracer = NewSentinelTracer(machine.logger)
-	buf.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: "test", AccountTypes: map[string]*commonpb.AccountType{"transient": {Name: "transient", Pattern: "transient:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT}}})
+	buf.accounts.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: "test", AccountTypes: map[string]*commonpb.AccountType{"transient": {Name: "transient", Pattern: "transient:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT}}})
 	updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{sentinelVolume("transient:source", "USD", "", 0, 0, 0, 10), sentinelVolume("destination", "USD", "", 0, 0, 10, 0)}
 	require.NoError(t, checkDoubleEntryInvariant(updates))
 	for _, update := range updates {

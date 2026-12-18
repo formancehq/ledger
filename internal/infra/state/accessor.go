@@ -145,8 +145,8 @@ func (a *gatedAccessor[K, V, R]) checkAccountIncarnationCoverage(key K) error {
 // indices mean (today: per-order indices set by WriteSet.BeginOrder so
 // Merge can compute the per-log subset of purged ephemeral accounts).
 //
-// Get and Delete inherit from the embedded Accessor unchanged. Only Put
-// is overridden to fan out into the slots table. BeginSlot(-1) — the
+// Get inherits from the embedded Accessor unchanged. Put and Delete
+// record touched keys in the slots table. BeginSlot(-1) — the
 // zero value — disables recording; out-of-band Puts (recovery, technical
 // updates, ValidateTransientVolumes) flow through untracked.
 type recorderAccessor[K accessorKey, V any, R any] struct {
@@ -171,6 +171,20 @@ func (a *recorderAccessor[K, V, R]) Put(key K, value V) {
 		a.slots = append(a.slots, nil)
 	}
 	a.slots[a.slot] = append(a.slots[a.slot], key)
+}
+
+func (a *recorderAccessor[K, V, R]) Delete(key K) error {
+	if err := a.Accessor.Delete(key); err != nil {
+		return err
+	}
+	if a.slot >= 0 {
+		for len(a.slots) <= a.slot {
+			a.slots = append(a.slots, nil)
+		}
+		a.slots[a.slot] = append(a.slots[a.slot], key)
+	}
+
+	return nil
 }
 
 // BeginSlot advances the recording slot. -1 disables recording for

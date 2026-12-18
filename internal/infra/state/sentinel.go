@@ -55,8 +55,9 @@ func (e *ErrVolumeCachePebbleDivergence) Error() string {
 // Volumes purged by ephemeral purge in a later entry are excluded: the purge
 // deletes the Pebble entry written by the earlier entry, so verifying the
 // earlier entry's expected value would fail with "volume missing from pebble".
-// Account closure removes every cell at or before its result, including
-// untouched cells; a later funding belongs to a fresh lifetime and is checked.
+// Account closure removes expectations from earlier results, including untouched
+// cells. Each result supplies only its final surviving cells; funding after a
+// closure in that same result belongs to a fresh lifetime and remains checked.
 // Ledger deletion likewise removes all volume writes at or before its result,
 // including writes in the same proposal: Merge stages its deletion cascade last.
 // The result index matters: same-name recreation is rejected, so a later write
@@ -78,8 +79,8 @@ func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.
 
 	for i, r := range results {
 		for _, update := range r.volumeUpdates {
-			if closedAt, ok := lastClosure[update.Key.AccountKey]; ok && i <= closedAt {
-				continue // Account-wide closure is staged after this result's writes.
+			if closedAt, ok := lastClosure[update.Key.AccountKey]; ok && i < closedAt {
+				continue // These cells belong to a lifetime closed by a later result.
 			}
 			if deletedAt, ok := lastDeletion[update.Key.LedgerName]; ok && i <= deletedAt {
 				continue // This expected write is intentionally removed by the cascade.
@@ -298,13 +299,50 @@ func verifyVolumeDeltasMatchPostings(
 	volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
 	logs []*commonpb.Log,
 ) error {
-	// Compute expected deltas from postings
-	type delta struct {
-		input  *big.Int
-		output *big.Int
-	}
+	actual := make(map[domain.VolumeKey]*volumeDelta)
+	accumulateVolumeDeltas(actual, volumeUpdates)
 
-	expected := make(map[domain.VolumeKey]*delta)
+	return verifyVolumeDeltasAgainstPostings(actual, logs)
+}
+
+// volumeDelta uses arbitrary precision: repeated lifetimes at the same address
+// may together exceed a single persisted uint256 counter.
+type volumeDelta struct {
+	input, output *big.Int
+}
+
+func accumulateVolumeDeltas(actual map[domain.VolumeKey]*volumeDelta, volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) {
+	for _, update := range volumeUpdates {
+		newInput := update.New.GetInput().ToBigInt()
+		newOutput := update.New.GetOutput().ToBigInt()
+
+		// Post-EN-1378: an undefined Old is a legitimate "first write on a
+		// fresh (account, asset)" — admission's Declare leaves the cache
+		// empty, so the FSM's first PutVolume has no prior entry to record
+		// as Old. Baseline is VolumePair{0,0}; the delta reduces to the
+		// new values themselves.
+		oldInput := big.NewInt(0)
+		oldOutput := big.NewInt(0)
+
+		if update.Old.IsDefined() && update.Old.Value() != nil {
+			oldInput = update.Old.Value().GetInput().ToBigInt()
+			oldOutput = update.Old.Value().GetOutput().ToBigInt()
+		}
+
+		inputDelta := new(big.Int).Sub(newInput, oldInput)
+		outputDelta := new(big.Int).Sub(newOutput, oldOutput)
+
+		if accumulated := actual[update.Key]; accumulated != nil {
+			accumulated.input.Add(accumulated.input, inputDelta)
+			accumulated.output.Add(accumulated.output, outputDelta)
+		} else {
+			actual[update.Key] = &volumeDelta{input: inputDelta, output: outputDelta}
+		}
+	}
+}
+
+func verifyVolumeDeltasAgainstPostings(actual map[domain.VolumeKey]*volumeDelta, logs []*commonpb.Log) error {
+	expected := make(map[domain.VolumeKey]*volumeDelta)
 
 	for _, log := range logs {
 		if log.GetPayload() == nil {
@@ -339,43 +377,17 @@ func verifyVolumeDeltasMatchPostings(
 			dstKey := domain.NewVolumeKey(ledgerName, posting.GetDestination(), posting.GetAsset(), posting.GetColor())
 
 			if _, ok := expected[srcKey]; !ok {
-				expected[srcKey] = &delta{input: big.NewInt(0), output: big.NewInt(0)}
+				expected[srcKey] = &volumeDelta{input: big.NewInt(0), output: big.NewInt(0)}
 			}
 
 			expected[srcKey].output.Add(expected[srcKey].output, amount)
 
 			if _, ok := expected[dstKey]; !ok {
-				expected[dstKey] = &delta{input: big.NewInt(0), output: big.NewInt(0)}
+				expected[dstKey] = &volumeDelta{input: big.NewInt(0), output: big.NewInt(0)}
 			}
 
 			expected[dstKey].input.Add(expected[dstKey].input, amount)
 		}
-	}
-
-	// Compute actual deltas from volume updates
-	actual := make(map[domain.VolumeKey]*delta)
-
-	for _, update := range volumeUpdates {
-		newInput := update.New.GetInput().ToBigInt()
-		newOutput := update.New.GetOutput().ToBigInt()
-
-		// Post-EN-1378: an undefined Old is a legitimate "first write on a
-		// fresh (account, asset)" — admission's Declare leaves the cache
-		// empty, so the FSM's first PutVolume has no prior entry to record
-		// as Old. Baseline is VolumePair{0,0}; the delta reduces to the
-		// new values themselves.
-		oldInput := big.NewInt(0)
-		oldOutput := big.NewInt(0)
-
-		if update.Old.IsDefined() && update.Old.Value() != nil {
-			oldInput = update.Old.Value().GetInput().ToBigInt()
-			oldOutput = update.Old.Value().GetOutput().ToBigInt()
-		}
-
-		inputDelta := new(big.Int).Sub(newInput, oldInput)
-		outputDelta := new(big.Int).Sub(newOutput, oldOutput)
-
-		actual[update.Key] = &delta{input: inputDelta, output: outputDelta}
 	}
 
 	// Both scans range a map, so they collect every offender and report the

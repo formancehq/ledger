@@ -104,14 +104,19 @@ paths. The independent oracle retains the arithmetic value and separately models
 whether the row should exist. Missing a deliberately purged zero row is not lost
 money; keeping a wrong non-zero value or computing the wrong derived count is.
 For NORMAL-to-EPHEMERAL conversion, exercise a metadata-only closing write and
-an earlier write followed by a final chart change. Retained zero-balance cells
+a later write following a chart change. Retained zero-balance cells
 in untouched assets/colors must decrement volume cardinality and increment
 evictions through the persisted per-account usage count remaining after
-proposal-wide deduplicated per-cell purges. Compare closure logs, per-account
+that order's per-cell purges. Ordinary annotations remain proposal-deduplicated;
+complete each closure and reset only that account's deduplication entries before
+folding the next order. Compare closure logs, per-account
 projection rows and current usage at its exact audit cursor, then refund and
 rebuild to detect double counts or stale lifetime cardinality. Include closure
 and refund both within one usage batch and across batch/restart boundaries;
 closed rows must disappear and ledger deletion/recreation must reset baselines.
+Compare exact volume and eviction totals for repeated drain/refund/drain of the
+same cell within one proposal and across proposals, including a rebuild. Keep
+ordinary repeated-cell annotations as a proposal-deduplication control.
 
 ## Ownership and exclusions
 
@@ -179,3 +184,36 @@ Only a separately authorized task after merge runs
 by `bash scripts/ai-audit-challenge <audit-result>` at that same SHA. Product
 probes, fixes and Jira publication are separate phases. Revising this manifest
 does not run the product audit.
+
+## Order-boundary ephemeral lifetimes
+
+Logical accounting includes every order's gross volume deltas before per-order ephemeral resets; final stored values include only the surviving lifetime. Repeated same-batch closure/rebirth must neither hide posting deltas nor suppress final-value verification.
+
+Run TestEphemeralOrderLifecycleAtomicityAndAccounting with sentinels enabled, including repeated re-creation, a zero between postings in one transaction, a remaining second-asset balance and a rejected batch. Verify exact fresh input/output counters and unchanged prior state after rejection.
+
+Ephemeral transition journals supplement ordinary final-write-set accounting. Verify that
+conservation includes every transition, sentinel gross deltas remain arbitrary
+precision across repeated births, and an intermediate decrease remains detectable
+even when later writes recover the final counter. The repeated-account cost
+benchmark varies batch length at a fixed distinct-key count; ordinary accounts must retain no per-order incarnation state; ephemeral
+journals are bounded by the proposal's candidate volume writes.
+
+## Mixed proposal finalization
+
+Ordinary NORMAL and TRANSIENT addresses retain pre-existing proposal-boundary finalization, proposal-minimum birth sequences and proposal-wide volume annotation deduplication. Only addresses matching current or proposed EPHEMERAL patterns use per-order incarnation bookkeeping, including earlier NORMAL writes before a metadata-only conversion or removal of a NORMAL override. Actual candidate persistence follows each successful order chart; chart-only changes do not retroactively convert untouched accounts. Candidate transition journals preserve conservation and sentinel evidence across closure/rebirth; final stored values contain only the surviving incarnation. Apply, audit replay and independent folds retain declared coverage and the same boundary.
+
+For script dependency discovery, admission predicts metadata invalidation only for current or proposed EPHEMERAL address patterns, including hidden fallbacks and future chart conversions. Ordinary mixed-batch addresses get no predictor incarnation or balance reads. Candidate live-cell state reuses balance overlays and tracks zero/nonzero flags; closure clears only indexed candidate metadata. Preserve skipped-order parity and all-asset/color closure without enumerating retained state or creating incarnations in admission. Exercise `TestEphemeralMetadataIgnoresNormalCellsInMixedChart`, `TestEphemeralMetadataWaitsForAllAssetsAndColors`, and the admission chart-conversion and skipped-addition controls.
+
+## Explicit account effects
+
+Processors own order-local first/final volume snapshots and touched metadata
+keys with their latest deletion flag. First-usage dates come from audited logs,
+not duplicated metadata effects. Completion consumes successful effects after historical snapshots
+and first-usage absorption. Check direct postings, Numscript, reverts,
+metadata-only and mirror source dates; skipped effects must be discarded with
+staged writes. Finalization uses the covered scope and order-visible chart,
+without optional writer capabilities or parent-write-set discovery. Raw-store
+controls construct effects only in test adapters. Retain temporary-zero,
+rollback, grouped/split usage, independent checker and second-checkpoint
+restore evidence. Capture costs scale with distinct order keys; ordinary
+accounts retain proposal-boundary lifecycle semantics.

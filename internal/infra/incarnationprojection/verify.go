@@ -23,6 +23,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -253,15 +254,14 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 	if len(items) != int(entry.GetOrderCount()) {
 		return errors.New("audit item count mismatch")
 	}
-	touched := make(map[domain.AccountKey]struct{})
-	firstUsages := make(map[domain.AccountKey]*commonpb.Timestamp)
-	volumeTouched := make(map[domain.AccountKey]struct{})
-	metadataWritten := make(map[domain.AccountKey]map[string]struct{})
-	before := make(map[domain.VolumeKey]volumePresence)
-	deletedHere := make(map[string]struct{})
-	lastByLedger := make(map[string]uint64)
-	storedPurge := make(map[uint64][]string)
+	var logs []*commonpb.Log
+	var orders []*raftcmdpb.Order
 	for _, item := range items {
+		order := &raftcmdpb.Order{}
+		if err := order.UnmarshalVT(item.GetSerializedOrder()); err != nil {
+			return fmt.Errorf("decoding account-history order: %w", err)
+		}
+		orders = append(orders, order)
 		sequence := item.GetLogSequence()
 		if sequence == 0 || sequence < success.GetMinLogSequence() || sequence > success.GetMaxLogSequence() {
 			continue
@@ -270,20 +270,152 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		if err != nil || log == nil {
 			return fmt.Errorf("reading audit-linked log %d: %w", sequence, err)
 		}
-		if err := f.processLog(log, entry.GetTimestamp(), proposalAccountWrites{
-			touched: touched, firstUsages: firstUsages, metadata: metadataWritten, deletedLedgers: deletedHere,
-		}); err != nil {
-			return err
-		}
-		if apply := log.GetPayload().GetApply(); apply != nil {
-			lastByLedger[apply.GetLedgerName()] = sequence
-			storedPurge[sequence] = apply.GetLog().GetPurgedAccounts()
-			if err := f.applyPostings(apply.GetLedgerName(), apply.GetLog().GetData(), touched, volumeTouched, before); err != nil {
-				return err
-			}
+		logs = append(logs, log)
+	}
+
+	return f.processLogs(entry, logs, orders)
+}
+
+// processLogs keeps ordinary accounts on the proposal fold. Only addresses
+// matching a current EPHEMERAL pattern at first touch or a proposed addition
+// need order boundaries. Removed pre-proposal patterns cannot select later writes.
+func (f *folder) processLogs(entry *auditpb.AuditEntry, logs []*commonpb.Log, orders []*raftcmdpb.Order) error {
+	candidates := make(map[string][]accounttype.CompiledType)
+	add := func(ledger string, typ *commonpb.AccountType) {
+		if typ.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			candidates[ledger] = append(candidates[ledger], accounttype.CompileTypes(map[string]*commonpb.AccountType{typ.GetName(): typ})...)
 		}
 	}
-	volumeDeltas, liveDeltas, err := f.finalizeVolumes(before)
+	for _, log := range logs {
+		if created := log.GetPayload().GetCreateLedger(); created != nil {
+			for _, typ := range created.GetAccountTypes() {
+				add(created.GetName(), typ)
+			}
+		}
+		if apply := log.GetPayload().GetApply(); apply != nil {
+			add(apply.GetLedgerName(), apply.GetLog().GetData().GetAddedAccountType().GetAccountType())
+		}
+	}
+	// Attempted additions are conservative candidates too, including a
+	// skippable duplicate type addition that produced no AddedAccountType log.
+	for _, order := range orders {
+		ls := order.GetLedgerScoped()
+		if created := ls.GetCreateLedger(); created != nil {
+			for _, typ := range created.GetAccountTypes() {
+				add(ls.GetLedger(), typ)
+			}
+		}
+		add(ls.GetLedger(), ls.GetApply().GetAddAccountType().GetAccountType())
+	}
+	ordinary := proposalAccountFold{
+		proposalAccountWrites: proposalAccountWrites{
+			touched: make(map[domain.AccountKey]struct{}), firstUsages: make(map[domain.AccountKey]*commonpb.Timestamp),
+			metadata: make(map[domain.AccountKey]map[string]struct{}), deletedLedgers: make(map[string]struct{}),
+		},
+		volumeTouched: make(map[domain.AccountKey]struct{}), before: make(map[domain.VolumeKey]volumePresence), transient: make(map[domain.VolumeKey]bool), special: make(map[domain.AccountKey]bool),
+	}
+	for _, log := range logs {
+		if err := f.processOrderLog(entry, log, &ordinary, candidates); err != nil {
+			return err
+		}
+	}
+	volumeDeltas, liveDeltas, err := f.finalizeVolumes(ordinary.before)
+	if err != nil {
+		return err
+	}
+	for key := range ordinary.touched {
+		if _, deleted := ordinary.deletedLedgers[key.LedgerName]; deleted {
+			continue
+		}
+		if _, exists := f.types[key.LedgerName]; !exists {
+			return fmt.Errorf("account write without live ledger %q", key.LedgerName)
+		}
+		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
+			persistence = matched.GetPersistence()
+		}
+		firstUsage := ordinary.firstUsages[key]
+		if firstUsage == nil {
+			firstUsage = entry.GetTimestamp()
+		}
+		_, volumeWrite := ordinary.volumeTouched[key]
+		create := persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT || len(ordinary.metadata[key]) > 0
+		if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), firstUsage, entry.GetSuccess().GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], volumeWrite, create); err != nil {
+			return err
+		}
+	}
+	for key := range ordinary.transient {
+		if err := f.volumes.delete(key); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+type proposalAccountFold struct {
+	proposalAccountWrites
+
+	volumeTouched map[domain.AccountKey]struct{}
+	before        map[domain.VolumeKey]volumePresence
+	transient     map[domain.VolumeKey]bool
+	special       map[domain.AccountKey]bool
+}
+
+func (f *folder) processOrderLog(entry *auditpb.AuditEntry, log *commonpb.Log, ordinary *proposalAccountFold, candidates map[string][]accounttype.CompiledType) error {
+	sequence := log.GetSequence()
+	touched := make(map[domain.AccountKey]struct{})
+	firstUsages := make(map[domain.AccountKey]*commonpb.Timestamp)
+	volumeTouched := make(map[domain.AccountKey]struct{})
+	before := make(map[domain.VolumeKey]volumePresence)
+	deletedHere := make(map[string]struct{})
+	if err := f.processLog(log, entry.GetTimestamp(), proposalAccountWrites{touched: touched, firstUsages: firstUsages, metadata: ordinary.metadata, deletedLedgers: deletedHere}); err != nil {
+		return err
+	}
+	if apply := log.GetPayload().GetApply(); apply != nil {
+		if err := f.applyPostings(apply.GetLedgerName(), apply.GetLog().GetData(), touched, volumeTouched, before); err != nil {
+			return err
+		}
+	}
+	for key := range touched {
+		tracked, known := ordinary.special[key]
+		if !known {
+			tracked = accounttype.FindMatchingType(key.Account, candidates[key.LedgerName]) != nil
+			for _, typ := range f.compiled[key.LedgerName] {
+				if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+					if _, matches := accounttype.MatchAddress(key.Account, typ.Segments); matches {
+						tracked = true
+					}
+				}
+			}
+			ordinary.special[key] = tracked
+		}
+		if tracked {
+			continue
+		}
+		ordinary.touched[key] = struct{}{}
+		if at := firstUsages[key]; at != nil {
+			if prior := ordinary.firstUsages[key]; prior == nil || at.GetData() < prior.GetData() {
+				ordinary.firstUsages[key] = at
+			}
+		}
+		if _, wrote := volumeTouched[key]; wrote {
+			ordinary.volumeTouched[key] = struct{}{}
+		}
+		delete(touched, key)
+	}
+	for key, initial := range before {
+		if !ordinary.special[key.AccountKey] {
+			if _, known := ordinary.before[key]; !known {
+				ordinary.before[key] = initial
+			}
+			delete(before, key)
+		} else if ordinary.transient[key] {
+			before[key] = volumePresence{} // The numeric overlay is not a persisted cell.
+		}
+	}
+	maps.Copy(ordinary.deletedLedgers, deletedHere)
+	volumeDeltas, liveDeltas, err := f.finalizeVolumeTransitions(before, ordinary.transient)
 	if err != nil {
 		return err
 	}
@@ -305,20 +437,28 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 			firstUsage = entry.GetTimestamp()
 		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			hasMetadata := len(metadataWritten[key]) > 0
-			if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), firstUsage, success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], false, hasMetadata); err != nil {
+			hasMetadata := len(ordinary.metadata[key]) > 0
+			if row := f.rows[key]; !hasMetadata && row != nil && row.GetBirthSequence() >= entry.GetSuccess().GetMinLogSequence() && row.GetInsertedAt() == nil {
+				delete(f.rows, key)
+				if f.closed == nil {
+					f.closed = make(map[domain.AccountKey]struct{})
+				}
+				f.closed[key] = struct{}{}
+			}
+			if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), firstUsage, sequence, persistence, volumeDeltas[key], liveDeltas[key], false, hasMetadata); err != nil {
 				return err
 			}
 
 			continue
 		}
 		_, volumeWrite := volumeTouched[key]
-		if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), firstUsage, success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], volumeWrite); err != nil {
+		if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), firstUsage, sequence, persistence, volumeDeltas[key], liveDeltas[key], volumeWrite); err != nil {
 			return err
 		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
 			if _, closed := f.closed[key]; closed {
 				if _, present := f.rows[key]; !present {
+					delete(ordinary.metadata, key)
 					expectedPurge[key.LedgerName] = append(expectedPurge[key.LedgerName], key.Account)
 				}
 			}
@@ -328,15 +468,9 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		slices.Sort(accounts)
 		expectedPurge[ledger] = accounts
 	}
-	for sequence, actual := range storedPurge {
-		var expected []string
-		for ledger, last := range lastByLedger {
-			if last == sequence {
-				expected = expectedPurge[ledger]
-
-				break
-			}
-		}
+	if apply := log.GetPayload().GetApply(); apply != nil {
+		actual := apply.GetLog().GetPurgedAccounts()
+		expected := expectedPurge[apply.GetLedgerName()]
 		if !slices.Equal(actual, expected) {
 			return &PurgeSignalMismatch{Sequence: sequence, Stored: slices.Clone(actual), Expected: slices.Clone(expected)}
 		}
@@ -360,6 +494,12 @@ func presenceOf(value *volumeTotals) volumePresence {
 // only from touched cells. No account-wide scan is needed for either postings
 // or metadata-only writes, even when an account retains many colors.
 func (f *folder) finalizeVolumes(before map[domain.VolumeKey]volumePresence) (map[domain.AccountKey]int64, map[domain.AccountKey]int64, error) {
+	return f.finalizeVolumeTransitions(before, nil)
+}
+
+// A non-persisted candidate TRANSIENT cell remains in the proposal's numeric
+// overlay for later orders, while presence-based counts stay zero.
+func (f *folder) finalizeVolumeTransitions(before map[domain.VolumeKey]volumePresence, transient map[domain.VolumeKey]bool) (map[domain.AccountKey]int64, map[domain.AccountKey]int64, error) {
 	volumeDeltas := make(map[domain.AccountKey]int64)
 	liveDeltas := make(map[domain.AccountKey]int64)
 	for key, initial := range before {
@@ -371,13 +511,22 @@ func (f *folder) finalizeVolumes(before map[domain.VolumeKey]volumePresence) (ma
 		if err != nil {
 			return nil, nil, err
 		}
-		if value != nil && ((value.input.Cmp(value.output) == 0 && persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL) || (persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !initial.present)) {
+		deferredTransient := transient != nil && persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !initial.present
+		if deferredTransient {
+			transient[key] = true
+		} else {
+			delete(transient, key)
+		}
+		if !deferredTransient && value != nil && ((value.input.Cmp(value.output) == 0 && persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL) || (persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !initial.present)) {
 			if err := f.volumes.delete(key); err != nil {
 				return nil, nil, err
 			}
 			value = nil
 		}
 		after := presenceOf(value)
+		if deferredTransient {
+			after = volumePresence{}
+		}
 		if initial.present != after.present {
 			if after.present {
 				volumeDeltas[key.AccountKey]++

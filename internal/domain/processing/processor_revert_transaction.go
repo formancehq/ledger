@@ -132,7 +132,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 
 	for _, posting := range revertPostings {
 		// Apply the reversed posting (skip balance check if force is set)
-		err := applyPosting(s, ledger, posting, order.GetForce(), ctx.AssetCache)
+		err := applyPosting(s, ledger, posting, order.GetForce(), ctx.AssetCache, &ctx.AccountEffects)
 		if err != nil {
 			return nil, err
 		}

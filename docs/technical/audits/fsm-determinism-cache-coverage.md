@@ -138,7 +138,7 @@ attribute slot. Non-cache committed state can have another scoped contract; do
 not force it into this matrix, but verify that its access remains deterministic.
 
 Incarnation validation derives the affected accounts from the staged write
-set after transient-volume validation. An empty set of incarnation
+set after each successful order, before the next order executes. An empty set of incarnation
 declarations must still reject a proposal with account writes when those
 writes require incarnation coverage. Compare this case with a fully covered
 proposal and verify that rejection leaves no business effects or audit entry.
@@ -708,21 +708,77 @@ funding must succeed. A steady TRANSIENT account can store metadata under an
 undated owner.
 
 For terminal `EPHEMERAL` closure, compare the live volume-cell count across all
-assets and colors with the final proposal write set. Include metadata-only
+assets and colors after each successful order. Include metadata-only
 writes, same-proposal birth and closure, partial drains, rejected/skipped
 orders, and re-funding after closure. The cache and primary-store deletion must
 be one deterministic transition; FSM apply may not scan Pebble to discover
 metadata or volume keys. Add an EPHEMERAL type or remove a more-specific NORMAL
 type to expose an EPHEMERAL fallback. Require existing incarnations to remain
 unchanged until an account write touches them. Later funding, draining or
-metadata writes use the final chart, including conversion to EPHEMERAL and
+metadata writes use the chart visible at that order, including conversion to EPHEMERAL and
 closure at zero live cells. A newly opened matching account must still close
 at zero live cells. Account-type admission must not enumerate
 stored incarnations or grow its plan with matching account cardinality.
 Checker detection and checkpoint retention belong to their own audit domains.
 
-The model oracle in `tests/oracle/` applies the final chart only to accounts
-written by the successful proposal. Its state forks must preserve untouched
+The model oracle in `tests/oracle/` applies the chart visible at each successful order only to accounts
+written by that order. Its state forks must preserve untouched
 current state while later writes can convert and close older accounts. The
-deterministic account-lifetime tests cover type-only preservation, final-chart
+deterministic account-lifetime tests cover type-only preservation, ordered chart
 selection and terminal metadata cleanup independently of a stochastic run.
+
+## Order-boundary ephemeral lifetimes
+
+Each successful order finalizes ephemeral lifetimes in the proposal overlay. A drain followed by funding creates a new birth even in one atomic batch; a temporary zero between postings of one transaction does not close it. Old cache slots remain unreachable, old primary ranges are deleted before final new-lifetime writes, and rejection discards all staged transitions.
+
+Run TestEphemeralOrderLifecycleAtomicityAndAccounting and TestCheckerFSMEphemeralLifecycleIndependentOfBatchBoundaries. Compare batch sizes 100, 50 and 1; retain controls for remaining asset/color balances, skipped orders, repeated closure/rebirth, transient ownership and rejection after staging a new lifetime. Surviving re-funded values must still be checked by the post-commit sentinel.
+
+## Mixed proposal finalization
+
+Ordinary NORMAL and TRANSIENT addresses retain pre-existing proposal-boundary finalization, proposal-minimum birth sequences and proposal-wide volume annotation deduplication. Only addresses matching current or proposed EPHEMERAL patterns use per-order incarnation bookkeeping, including earlier NORMAL writes before a metadata-only conversion or removal of a NORMAL override. Actual candidate persistence follows each successful order chart; chart-only changes do not retroactively convert untouched accounts. Candidate transition journals preserve conservation and sentinel evidence across closure/rebirth; final stored values contain only the surviving incarnation. Apply, audit replay and independent folds retain declared coverage and the same boundary.
+
+For script dependency discovery, admission predicts metadata invalidation only for current or proposed EPHEMERAL address patterns, including hidden fallbacks and future chart conversions. Ordinary mixed-batch addresses get no predictor incarnation or balance reads. Candidate live-cell state reuses balance overlays and tracks zero/nonzero flags; closure clears only indexed candidate metadata. Preserve skipped-order parity and all-asset/color closure without enumerating retained state or creating incarnations in admission. Exercise `TestEphemeralMetadataIgnoresNormalCellsInMixedChart`, `TestEphemeralMetadataWaitsForAllAssetsAndColors`, and the admission chart-conversion and skipped-addition controls.
+
+Processor account effects capture the first prior cell state and latest value before
+successful order finalization. Exercise this production writer separately from
+raw-accessor finalization controls: repeated writes must read prior state once
+per distinct cell per order, temporary zero must not close an account, and
+skipped overlays must publish no capture. Check capture errors before staging writes and preserve overlay discard. Compare admission metadata resolution with direct and Numscript apply
+across refill, closure/rebirth, and metadata-only chart conversion after earlier
+NORMAL writes. Vary retained-cell counts and repeated writes in writer cost
+checks; neither classification nor prior-state reads should repeat per posting.
+
+Proposal candidate discovery shares a conservative collector across FSM,
+admission and decoded audit orders. Check attempted additions even when skipped,
+removed/re-added names and ledger isolation. Selection does not advance the
+order-visible chart; each caller retains that responsibility. The independent
+incarnation verifier remains a separate oracle for actual lifetime decisions.
+
+FSM and admission share pure live-cell arithmetic and the effective-type closure
+predicate. Apply rejects an arithmetic inconsistency; admission accepts only its
+existing speculative underflow clamp. Compare valid order boundaries with the
+independent incarnation verifier, and retain separate arithmetic-limit tests.
+Shared code must not replace the independent verifier's lifetime calculation.
+
+Order completion belongs to the required `SignalSink.CompleteOrder` contract,
+not an optional scope capability. Verify original covered scope propagation,
+historical snapshot capture and successful overlay commit before completion,
+and first-usage absorption before lifecycle finalization. Skips only absorb
+signals; no-log and replay-reference outcomes bypass completion. Exercise
+`TestProcessOrdersCompletionFailureAbortsBatch` to prove completion errors
+abort before later orders and merge, alongside lifecycle and checker replay
+controls for live/replay parity.
+
+## Explicit account effects
+
+Processors own order-local first/final volume snapshots and touched metadata
+keys with their latest deletion flag. First-usage dates come from audited logs,
+not duplicated metadata effects. Completion consumes successful effects after historical snapshots
+and first-usage absorption. Check direct postings, Numscript, reverts,
+metadata-only and mirror source dates; skipped effects must be discarded with
+staged writes. Finalization uses the covered scope and order-visible chart,
+without optional writer capabilities or parent-write-set discovery. Raw-store
+controls construct effects only in test adapters. Retain temporary-zero,
+rollback, grouped/split usage, independent checker and second-checkpoint
+restore evidence. Capture costs scale with distinct order keys; ordinary
+accounts retain proposal-boundary lifecycle semantics.

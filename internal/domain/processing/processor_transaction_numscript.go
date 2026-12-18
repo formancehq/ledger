@@ -20,6 +20,7 @@ type numscriptPostingProducer struct {
 	ledgerName  string
 	assetCache  map[string]cachedAssetPrecision
 	preparation orderPreparation
+	effects     *AccountEffects
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
@@ -117,7 +118,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			return nil, domain.ErrStaleInputsResolution
 		}
 
-		sourceReader, err := readVolumeOrZero(s, sourceKey)
+		sourceReader, err := readVolumeForUpdate(s, sourceKey, p.effects)
 		if err != nil {
 			return nil, domain.StoreFailure(
 				fmt.Sprintf("source volume %s/%s color=%q", posting.Source, posting.Asset, posting.Color), err)
@@ -148,7 +149,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		}
 
 		sourceVol.GetOutput().SetFromUint256(&sum)
-		s.Volumes().Put(sourceKey, sourceVol)
+		if err := p.effects.PutVolume(s, sourceKey, sourceVol); err != nil {
+			return nil, domain.StoreFailure("writing source volume", err)
+		}
 
 		// Update destination input (money coming in)
 		destKey := domain.NewVolumeKey(ledgerName, posting.Destination, posting.Asset, posting.Color)
@@ -157,7 +160,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			return nil, domain.ErrStaleInputsResolution
 		}
 
-		destReader, err := readVolumeOrZero(s, destKey)
+		destReader, err := readVolumeForUpdate(s, destKey, p.effects)
 		if err != nil {
 			return nil, domain.StoreFailure(
 				fmt.Sprintf("destination volume %s/%s color=%q", posting.Destination, posting.Asset, posting.Color), err)
@@ -186,7 +189,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		}
 
 		destVol.GetInput().SetFromUint256(&sum)
-		s.Volumes().Put(destKey, destVol)
+		if err := p.effects.PutVolume(s, destKey, destVol); err != nil {
+			return nil, domain.StoreFailure("writing destination volume", err)
+		}
 	}
 
 	// Collect account metadata from script execution for return. The caller

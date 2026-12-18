@@ -429,17 +429,34 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	if hasProposalEnd {
 		ephemeralPurgeBuffer = domainreplay.NewEphemeralPurgeBuffer()
 	}
-	flushPurge := func() error {
+	candidateTypes := make(map[string][]accounttype.CompiledType)
+	beginProposal := func() {
+		clear(candidateTypes)
+		for ledger, types := range proposalBoundaries.ephemeralCandidates {
+			candidateTypes[ledger] = append(candidateTypes[ledger], types...)
+		}
+	}
+	beginProposal()
+	flushPurge := func(proposalEnd bool) error {
 		if ephemeralPurgeBuffer == nil {
 			return nil
 		}
-		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+		var err error
+		if proposalEnd {
+			err = ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector)
+		} else {
+			err = ephemeralPurgeBuffer.FlushOrder(replay, ledgerAccountTypes, candidateTypes, exclusionCollector)
+		}
+		if err != nil {
 			return err
 		}
 		if err := replay.updateLiveVolumes(); err != nil {
 			return err
 		}
 		for key := range proposalTouched {
+			if !ephemeralPurgeBuffer.IsEphemeralCandidate(key.LedgerName, key.Account, ledgerAccountTypes, candidateTypes) {
+				continue
+			}
 			matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName])
 			if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
 				continue
@@ -452,6 +469,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				if err := replay.purgeAccount(key); err != nil {
 					return err
 				}
+				ephemeralPurgeBuffer.CloseAccount(key.LedgerName, key.Account)
 			}
 		}
 		clear(proposalTouched)
@@ -542,7 +560,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 
 		for ephemeralPurgeBuffer != nil && hasProposalEnd && seq > nextProposalEnd {
-			if err := flushPurge(); err != nil {
+			if err := flushPurge(true); err != nil {
 				return nil, fmt.Errorf("flushing replay ephemeral purge at missing log boundary %d: %w", nextProposalEnd, err)
 			}
 
@@ -550,6 +568,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			if err != nil {
 				return nil, fmt.Errorf("reading next proposal log boundary: %w", err)
 			}
+			beginProposal()
 		}
 
 		// 1. Detect gaps. Reported as one event per contiguous RUN, not one per
@@ -732,11 +751,16 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 							}
 						}
 						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched)
+						if ephemeralPurgeBuffer != nil {
+							for key := range proposalTouched {
+								ephemeralPurgeBuffer.IsEphemeralCandidate(key.LedgerName, key.Account, ledgerAccountTypes, candidateTypes)
+							}
+						}
 
 						// Verify the transaction's post-commit volume snapshot
 						// against the replay state NOW: ReplayLedgerLog has applied
 						// this entry's postings but the buffered ephemeral purge only
-						// flushes at the proposal boundary below, so the replay holds
+						// flushes after this log below, so the replay holds
 						// the exact pre-purge state the FSM captured. The buffered
 						// path is active whenever any transaction exists (every apply
 						// has a successful audit entry → a proposal boundary → a
@@ -809,6 +833,12 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			}
 		}
 
+		if ephemeralPurgeBuffer != nil {
+			if err := flushPurge(false); err != nil {
+				return nil, fmt.Errorf("flushing order lifecycle at log %d: %w", seq, err)
+			}
+		}
+
 		// Elision guard: run at every seq (outside the payload switch) so
 		// it also fires for tampered projections that never reach the
 		// well-formed Apply branch above — non-Apply payloads, nil
@@ -816,7 +846,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		dispatchElisionCheck(seq, log, expectedSkippable, chainBound, callback)
 
 		if ephemeralPurgeBuffer != nil && hasProposalEnd && seq == nextProposalEnd {
-			if err := flushPurge(); err != nil {
+			if err := flushPurge(true); err != nil {
 				return nil, fmt.Errorf("flushing replay ephemeral purge at log %d: %w", seq, err)
 			}
 
@@ -824,6 +854,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			if err != nil {
 				return nil, fmt.Errorf("reading next proposal log boundary: %w", err)
 			}
+			beginProposal()
 		}
 
 		// Emit progress periodically. The run's final position is emitted after
@@ -867,7 +898,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	}
 
 	if ephemeralPurgeBuffer != nil {
-		if err := flushPurge(); err != nil {
+		if err := flushPurge(true); err != nil {
 			return nil, fmt.Errorf("flushing final replay ephemeral purge: %w", err)
 		}
 	}
@@ -1593,10 +1624,10 @@ func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, r
 			// corruption/tampering signal, not something to skip: silently
 			// continuing would let the malformed row escape verification entirely
 			// (invariant #7 — an impossible-by-design state must fail loudly). Emit
-			// a store error and move on; the key is unparseable, so there is no
+			// a store error and move on; the key is unparsable, so there is no
 			// (ledger, account, asset) to compute an expectation against.
 			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-				fmt.Sprintf("unparseable volume projection key %x: %v", key, err), 0, "", "", ""))
+				fmt.Sprintf("unparsable volume projection key %x: %v", key, err), 0, "", "", ""))
 
 			errorCount++
 
@@ -1798,7 +1829,7 @@ func (c *Checker) compareMetadata(ctx context.Context, reader dal.PebbleReader, 
 
 		if err := mk.Unmarshal([]byte(key)); err != nil {
 			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-				fmt.Sprintf("unparseable metadata projection key %x: %v", key, err), 0, "", "", ""))
+				fmt.Sprintf("unparsable metadata projection key %x: %v", key, err), 0, "", "", ""))
 
 			errorCount++
 
@@ -1955,7 +1986,7 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 
 		var tk domain.TransactionKey
 		if err := tk.Unmarshal([]byte(key)); err != nil {
-			emitErr(fmt.Sprintf("unparseable transaction projection key %x: %v", key, err))
+			emitErr(fmt.Sprintf("unparsable transaction projection key %x: %v", key, err))
 
 			errorCount++
 
@@ -4529,8 +4560,11 @@ func metadataEqual(a, b map[string]string) bool {
 }
 
 type proposalBoundaryReader struct {
-	auditCursor cursor.Cursor[*auditpb.AuditEntry]
-	tracker     *domainreplay.ProposalBoundaryTracker
+	auditCursor         cursor.Cursor[*auditpb.AuditEntry]
+	tracker             *domainreplay.ProposalBoundaryTracker
+	ctx                 context.Context
+	reader              dal.PebbleReader
+	ephemeralCandidates map[string][]accounttype.CompiledType
 }
 
 func (c *Checker) newProposalBoundaryReader(
@@ -4545,6 +4579,7 @@ func (c *Checker) newProposalBoundaryReader(
 	return &proposalBoundaryReader{
 		auditCursor: auditCursor,
 		tracker:     domainreplay.NewProposalBoundaryTracker(0),
+		ctx:         ctx, reader: reader,
 	}, nil
 }
 
@@ -4565,6 +4600,19 @@ func (r *proposalBoundaryReader) Next() (uint64, bool, error) {
 		}
 
 		if boundary, ok := r.tracker.Accept(success.GetMaxLogSequence()); ok {
+			r.ephemeralCandidates = nil
+			items, err := query.ReadAuditItems(r.ctx, r.reader, entry.GetSequence())
+			if err != nil {
+				return 0, false, err
+			}
+			for _, item := range items {
+				order := &raftcmdpb.Order{}
+				if err := order.UnmarshalVT(item.GetSerializedOrder()); err != nil {
+					return 0, false, fmt.Errorf("decoding proposal lifecycle candidate: %w", err)
+				}
+				r.ephemeralCandidates = accounttype.AppendEphemeralCandidates(r.ephemeralCandidates, order)
+			}
+
 			return boundary, true, nil
 		}
 	}

@@ -291,3 +291,82 @@ func TestReplayLedgerLog_RemovedFieldTypeCascade(t *testing.T) {
 		},
 	}), boom)
 }
+
+type purgeBufferWriter struct {
+	writerStub
+
+	volumes map[string]*raftcmdpb.VolumePair
+}
+
+func (w *purgeBufferWriter) GetVolume(key []byte) (*raftcmdpb.VolumePair, error) {
+	return w.volumes[string(key)], nil
+}
+
+func (w *purgeBufferWriter) DeleteVolume(key []byte) error {
+	delete(w.volumes, string(key))
+
+	return nil
+}
+
+func TestPurgeBufferDefersOrdinaryTransientUntilFinalChart(t *testing.T) {
+	t.Parallel()
+	key := domain.NewVolumeKey("ledger", "t:one", "USD", "").Bytes()
+	w := &purgeBufferWriter{volumes: map[string]*raftcmdpb.VolumePair{string(key): {Input: commonpb.NewUint256FromUint64(5), Output: commonpb.NewUint256FromUint64(5)}}}
+	types := map[string][]accounttype.CompiledType{"ledger": accounttype.CompileTypes(map[string]*commonpb.AccountType{"t": {Name: "t", Pattern: "t:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT}})}
+	buffer := replay.NewEphemeralPurgeBuffer()
+	buffer.Add("ledger", []*commonpb.Posting{{Source: "world", Destination: "t:one", Asset: "USD"}})
+	require.NoError(t, buffer.FlushOrder(w, types, nil, nil))
+	require.Contains(t, w.volumes, string(key), "ordinary TRANSIENT cells must survive the order boundary")
+	delete(types, "ledger") // The proposal's final chart returns to NORMAL.
+	require.NoError(t, buffer.Flush(w, types, nil))
+	require.Contains(t, w.volumes, string(key))
+}
+
+func TestPurgeBufferCandidateChartOnlyChangeDoesNotRetroactivelyPurge(t *testing.T) {
+	t.Parallel()
+	key := domain.NewVolumeKey("ledger", "e:one", "USD", "").Bytes()
+	w := &purgeBufferWriter{volumes: map[string]*raftcmdpb.VolumePair{string(key): {Input: commonpb.NewUint256FromUint64(5), Output: commonpb.NewUint256FromUint64(5)}}}
+	candidates := map[string][]accounttype.CompiledType{"ledger": accounttype.CompileTypes(map[string]*commonpb.AccountType{"e": {Name: "e", Pattern: "e:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}})}
+	buffer := replay.NewEphemeralPurgeBuffer()
+	buffer.Add("ledger", []*commonpb.Posting{{Source: "world", Destination: "e:one", Asset: "USD"}})
+	require.NoError(t, buffer.FlushOrder(w, nil, candidates, nil))
+	require.NoError(t, buffer.FlushOrder(w, candidates, candidates, nil)) // A chart-only addition touched no cell.
+	require.NoError(t, buffer.Flush(w, candidates, nil))
+	require.Contains(t, w.volumes, string(key))
+	buffer.Add("ledger", []*commonpb.Posting{{Source: "world", Destination: "e:one", Asset: "USD"}})
+	require.NoError(t, buffer.FlushOrder(w, candidates, candidates, nil))
+	require.NotContains(t, w.volumes, string(key), "a later touching order applies the EPHEMERAL chart")
+}
+
+func TestPurgeBufferMixedEndpointsKeepSeparateBoundaries(t *testing.T) {
+	t.Parallel()
+	transient := domain.NewVolumeKey("ledger", "t:one", "USD", "").Bytes()
+	ephemeral := domain.NewVolumeKey("ledger", "e:one", "USD", "").Bytes()
+	balanced := &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(5), Output: commonpb.NewUint256FromUint64(5)}
+	w := &purgeBufferWriter{volumes: map[string]*raftcmdpb.VolumePair{string(transient): balanced, string(ephemeral): balanced}}
+	types := map[string][]accounttype.CompiledType{"ledger": accounttype.CompileTypes(map[string]*commonpb.AccountType{
+		"e": {Name: "e", Pattern: "e:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+		"t": {Name: "t", Pattern: "t:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
+	})}
+	candidates := map[string][]accounttype.CompiledType{"ledger": types["ledger"][:1]}
+	buffer := replay.NewEphemeralPurgeBuffer()
+	buffer.Add("ledger", []*commonpb.Posting{{Source: "t:one", Destination: "e:one", Asset: "USD"}})
+	var purged []string
+	collector := func(_, account, _, _ string) { purged = append(purged, account) }
+	require.NoError(t, buffer.FlushOrder(w, types, candidates, collector))
+	require.Equal(t, []string{"e:one"}, purged)
+	require.Contains(t, w.volumes, string(transient))
+	require.NoError(t, buffer.Flush(w, types, collector))
+	require.Equal(t, []string{"e:one", "t:one"}, purged)
+	require.Empty(t, w.volumes)
+}
+
+func TestPurgeBufferFreezesSelectionAtFirstTouch(t *testing.T) {
+	t.Parallel()
+	buffer := replay.NewEphemeralPurgeBuffer()
+	ephemeral := map[string][]accounttype.CompiledType{"ledger": accounttype.CompileTypes(map[string]*commonpb.AccountType{"e": {Name: "e", Pattern: "e:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}})}
+	require.False(t, buffer.IsEphemeralCandidate("ledger", "e:one", nil, nil), "a removed type is absent at first touch")
+	require.False(t, buffer.IsEphemeralCandidate("ledger", "e:one", ephemeral, nil), "a later chart cannot change the remembered boundary")
+	require.True(t, buffer.IsEphemeralCandidate("ledger", "e:two", ephemeral, nil), "current EPHEMERAL patterns select a fresh address")
+	require.True(t, buffer.IsEphemeralCandidate("ledger", "e:two", nil, nil), "removal after first touch preserves selection")
+}

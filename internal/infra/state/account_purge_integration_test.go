@@ -185,6 +185,9 @@ func TestAccountClosureAnnotatesUntouchedRetainedCells(t *testing.T) {
 			var logs []*raftcmdpb.CreatedLogOrReference
 			if trigger == "final-chart" {
 				logs = apply(4, metadata, chart)
+				require.Empty(t, logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetPurgedAccounts(), "a later chart change does not retroactively close an earlier write")
+				require.Empty(t, logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetPurgedAccounts(), "chart-only orders leave existing lifetimes untouched")
+				logs = apply(5, metadata)
 			} else {
 				apply(4, chart)
 				if trigger == "drain" {
@@ -215,7 +218,7 @@ func TestAccountClosureAnnotatesUntouchedRetainedCells(t *testing.T) {
 			}
 			refundIndex := uint64(6)
 			if trigger == "final-chart" {
-				refundIndex = 5
+				refundIndex = 6
 			}
 			if trigger == "drain" {
 				refundIndex = 7

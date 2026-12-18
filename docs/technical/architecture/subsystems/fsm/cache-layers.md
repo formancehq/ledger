@@ -27,15 +27,40 @@ flowchart TD
 The scope exposes typed accessors such as `Ledgers()` and `Volumes()`.
 `gatedAccessor.Get` and `Delete` check declared coverage before delegating;
 `Put` stages an overlay mutation without requiring a preload of the new key.
+Business volume mutations use the separate `VolumeWriter.PutVolume` operation,
+which can return coverage/read errors while capturing candidate before/after
+state. Successful order finalization consumes those captures; it alone decides
+closure. Skippable orders defer this operation until their staged volumes flush
+on success.
 The parent `WriteSet` supplies the raw accessors. See
 [`accessor.go`](../../../../../internal/infra/state/accessor.go) and
 [`scope.go`](../../../../../internal/infra/state/scope.go).
+
+## Account lifecycle ownership
+
+`accountLifecycle` composes with `WriteSet` over the same proposal-local
+`DerivedRegistry`. It owns account persistence classification, incarnation
+creation and closure, first usage, transient validation, and lifecycle log
+annotations. Successful order completion passes explicit `AccountEffects` to
+this component through the original covered scope; skipped orders contribute
+no effects. Live apply and audit replay use the same component.
+
+At merge, the component resolves logical accounting transitions separately
+from final stored rows and supplies account range deletions and cache updates.
+This preserves accounting evidence from closed lifetimes even when only a later
+incarnation survives. `WriteSet` consumes these resolved effects without
+branching on account persistence modes. It alone publishes shared-cache changes
+and stages Pebble writes, with account range deletions before surviving rows.
+The component has no `Machine` or storage handle; proposal rejection and fatal
+merge/commit failure behavior remain as described below.
 
 ## WriteSet merge phases
 
 `WriteSet.Merge` coordinates one proposal through ordered, private phases. `drainDerived` first merges the derived stores into a local `mergeDrained` snapshot and partitions volumes using the ledger types resolved by the gated validation pass. The overlay merge may already mutate the in-memory cache; a later validation failure is fatal to the applier, which discards the uncommitted Pebble batch rather than retrying with that cache.
 
-`prepareMerge` checks the full double-entry invariant, checks the persisted partition in sentinel mode, records the logical updates for post-commit verification, updates the in-memory reversion bitset, and annotates newly created logs by their original order slot. A replay reference consumes its slot but produces no new log. `flushAttributes` writes kept, purged, and transient volume cache state before the other attribute sub-prefixes; `flushPerLedger` writes reversions and mirror state; `AppendLogs` writes history; then idempotency and `flushGlobal` write their zones. `finalizeMerge` performs deleted-ledger cleanup and updates FSM counters.
+Successful order finalization closes and reopens EPHEMERAL incarnations in the proposal overlay before the next order. Only addresses matching current or proposed EPHEMERAL patterns use that path; earlier NORMAL writes to conversion candidates are included under their own coverage. Ordinary NORMAL and TRANSIENT accounts retain proposal-boundary finalization and proposal-minimum birth sequences. The shared cache remains untouched until Merge. Account range tombstones precede surviving writes so later incarnations survive old-state cleanup.
+
+`prepareMerge` checks the full double-entry invariant, checks the persisted partition in sentinel mode, records final surviving updates for post-commit verification using ordinary final updates plus ephemeral transition journals, updates the in-memory reversion bitset, and annotates newly created logs by their original order slot. A replay reference consumes its slot but produces no new log. `flushAttributes` writes kept, purged, and transient volume cache state before the other attribute sub-prefixes; `flushPerLedger` writes reversions and mirror state; `AppendLogs` writes history; then idempotency and `flushGlobal` write their zones. `finalizeMerge` performs deleted-ledger cleanup and updates FSM counters.
 
 The helper boundaries preserve the existing order of cache mutations and Pebble writes. The `mergeDrained` slices stay private to this call. The existing `WriteSet` accounting slices are populated before commit for the applier’s later checks, with the same fatal-error semantics as before. The exact zone and sub-prefix order is documented beside `WriteSet.Merge` in `internal/infra/state/write_set.go`.
 

@@ -6321,8 +6321,11 @@ type LedgerLog struct {
 	Data  *LedgerLogPayload      `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
 	Date  *Timestamp             `protobuf:"bytes,2,opt,name=date,proto3" json:"date,omitempty"`
 	Id    uint64                 `protobuf:"fixed64,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Volumes (account+asset) DRAINED to zero by THIS log — the entry had a
-	// pre-existing non-zero balance in Pebble and this log brought it back to
+	// EPHEMERAL candidates use order-boundary annotations. Other accounts use
+	// the proposal's final partition on every touching log. Consumers deduplicate
+	// within the proposal until purged_accounts closes an incarnation.
+	// Volumes (account+asset) DRAINED to zero — the entry had a
+	// non-zero balance before this order and this log brought it back to
 	// zero, causing the volume to be evicted from the attribute store at
 	// commit. Purged is DISJOINT from ephemeral_volumes and new_kept_volumes.
 	// The index builder records purged and ephemeral cells as no longer held
@@ -6331,15 +6334,16 @@ type LedgerLog struct {
 	// subtracts len(purged_volumes) from VolumeCount — a draining eviction
 	// decreases the live cardinality by one.
 	PurgedVolumes []*TouchedVolume `protobuf:"bytes,4,rep,name=purged_volumes,json=purgedVolumes,proto3" json:"purged_volumes,omitempty"`
-	// Volumes (account+asset) whose PERSISTENT entry was newly created by
-	// THIS log AND SURVIVED past commit. New + kept — disjoint from
+	// Volumes (account+asset) whose PERSISTENT entry is new and survives the
+	// relevant boundary. A later order can purge an EPHEMERAL candidate even
+	// in the same atomic batch. New + kept — disjoint from
 	// purged_volumes and ephemeral_volumes. The usagebuilder increments
-	// VolumeCount by len(new_kept_volumes) — a newly-persisted key raises
+	// VolumeCount after deduplication — a newly-persisted key raises
 	// the live cardinality by one.
 	NewKeptVolumes []*TouchedVolume `protobuf:"bytes,5,rep,name=new_kept_volumes,json=newKeptVolumes,proto3" json:"new_kept_volumes,omitempty"`
-	// Volumes (account+asset) that were both newly created AND purged by
-	// THIS log — pure ephemeral. Written to Pebble briefly then evicted at
-	// commit. Contributes +0 to VolumeCount (was zero, is zero after commit)
+	// Volumes (account+asset) both newly created AND purged at the relevant
+	// boundary — pure ephemeral. No persistent row survives that boundary.
+	// Contributes +0 to VolumeCount (was absent, remains absent)
 	// and is tracked separately so:
 	//   - the index builder can record them as no longer held for has-asset
 	//     (via purged_volumes ∪ ephemeral_volumes), while retaining history;
@@ -6348,7 +6352,8 @@ type LedgerLog struct {
 	//     new_volumes, doubling bytes on ephemeral-heavy workloads).
 	EphemeralVolumes []*TouchedVolume `protobuf:"bytes,6,rep,name=ephemeral_volumes,json=ephemeralVolumes,proto3" json:"ephemeral_volumes,omitempty"`
 	// Accounts whose complete EPHEMERAL current state closed at this log's
-	// proposal boundary. Secondary stores fold this signal before publishing
+	// order boundary. A later order can open a new incarnation in the same
+	// atomic batch. Secondary stores fold this signal before publishing
 	// progress; transaction history remains indexed separately.
 	PurgedAccounts []string `protobuf:"bytes,7,rep,name=purged_accounts,json=purgedAccounts,proto3" json:"purged_accounts,omitempty"`
 	unknownFields  protoimpl.UnknownFields

@@ -838,10 +838,12 @@ func (s *scopeImpl) DeleteIndex(_ domain.IndexKey)                 {}
 // not from in-memory signal accumulation.
 type emitterImpl struct{ engine *testEngine }
 
-func (e *emitterImpl) Absorb(_ *raftcmdpb.Order, log *commonpb.Log) {
+func (e *emitterImpl) CompleteOrder(_ processing.Scope, _ *raftcmdpb.Order, log *commonpb.Log, _ *processing.AccountEffects) domain.Describable {
 	if p, ok := log.GetPayload().GetType().(*commonpb.LogPayload_DeleteLedger); ok {
 		e.engine.pendingLedgerDeletions = append(e.engine.pendingLedgerDeletions, p.DeleteLedger.GetName())
 	}
+
+	return nil
 }
 
 // Helper functions for building orders
@@ -1290,7 +1292,7 @@ func TestCheckerComprehensive(t *testing.T) {
 	require.Empty(t, errors, "store built from valid operations should have no integrity errors")
 }
 
-func TestCheckerReplaysEphemeralPurgeAtProposalBoundary(t *testing.T) {
+func TestCheckerRejectsProposalBoundaryEphemeralPurge(t *testing.T) {
 	t.Parallel()
 
 	engine := newTestEngine(t)
@@ -1316,7 +1318,13 @@ func TestCheckerReplaysEphemeralPurgeAtProposalBoundary(t *testing.T) {
 	engine.processAndCommit(fund, drain, refund)
 
 	errors := collectCheckErrors(t, engine.store, engine.attrs)
-	require.Empty(t, errors, "ephemeral purge must use the proposal boundary, not each transaction log")
+	found := false
+	for _, finding := range errors {
+		if finding.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH && finding.GetAccount() == "orders:1" && finding.GetAsset() == "USD" && finding.GetMessage() == "input mismatch for orders:1/USD: expected 3, got 8" {
+			found = true
+		}
+	}
+	require.True(t, found, "the checker must identify old-lifetime volume counters retained by proposal-boundary purging")
 }
 
 // TestCheckerDetectsSequenceGap verifies the checker detects missing log entries.

@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -30,6 +31,8 @@ import (
 //     transaction is already reverted (processRevertTransaction's bitset probe).
 //     Admission checks the intra-batch revertedTxs set first, then the Pebble
 //     reversion bitset.
+//   - Chart edits / ACCOUNT_TYPE_ALREADY_EXISTS or ACCOUNT_TYPE_NOT_FOUND —
+//     preserve the chart when apply discards an attempted addition/removal.
 //   - DeleteMetadata / METADATA_NOT_FOUND — the FSM rejects when the targeted
 //     account-metadata key is absent. DeleteMetadata's only fold-relevant effect
 //     is a tombstone; predicting the skip prevents folding a phantom tombstone.
@@ -62,6 +65,34 @@ func (a *Admission) predictOrderSkip(order *raftcmdpb.Order, ledgerName string, 
 
 		return a.transactionReverted(ledgerName, data.RevertTransaction.GetTransactionId(), effects)
 
+	case *raftcmdpb.LedgerApplyOrder_AddAccountType:
+		if !slices.Contains(allowed, commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS) {
+			return false, nil
+		}
+		if effects.ephemeral == nil {
+			effects.ephemeral = newEphemeralMetadata(nil)
+		}
+		chart, err := effects.ephemeral.chart(a, order)
+		if err != nil {
+			return false, err
+		}
+		decision := accounttype.ValidateAddition(chart.types, data.AddAccountType.GetAccountType())
+
+		return decision != nil && decision.Reason() == domain.ErrReasonAccountTypeAlreadyExists, nil
+	case *raftcmdpb.LedgerApplyOrder_RemoveAccountType:
+		if !slices.Contains(allowed, commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND) || data.RemoveAccountType.GetName() == "" {
+			return false, nil
+		}
+		if effects.ephemeral == nil {
+			effects.ephemeral = newEphemeralMetadata(nil)
+		}
+		chart, err := effects.ephemeral.chart(a, order)
+		if err != nil {
+			return false, err
+		}
+		_, exists := chart.types[data.RemoveAccountType.GetName()]
+
+		return !exists, nil
 	case *raftcmdpb.LedgerApplyOrder_DeleteMetadata:
 		// Only account-targeted deletes leave a fold-relevant tombstone; a
 		// transaction-targeted delete is not observable by a later meta().
@@ -151,25 +182,10 @@ func (a *Admission) transactionReverted(ledgerName string, txID uint64, effects 
 }
 
 // accountMetadataAbsent reports whether an account-metadata key resolves absent,
-// checking the intra-batch metadataWrites first (a preceding set makes it
-// present; a preceding delete makes it absent) then Pebble — mirroring the state
-// the FSM's DeleteMetadata handler sees.
+// using the same pending writes and predicted closures as Numscript discovery.
 func (a *Admission) accountMetadataAbsent(ledgerName, account, metaKey string, effects *batchEffects) (bool, error) {
-	key := domain.MetadataKey{
-		AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-		Key:        metaKey,
-	}
+	source := admissionValueSource{admission: a, ledgerName: ledgerName, effects: effects}
+	_, present, err := source.Metadata(account, metaKey)
 
-	if effects != nil {
-		if write, ok := effects.metadataWrites[key]; ok {
-			return write.deleted, nil
-		}
-	}
-
-	value, err := a.attrs.Metadata.Get(a.store, key.Bytes())
-	if err != nil {
-		return false, err
-	}
-
-	return value == nil, nil
+	return !present, err
 }

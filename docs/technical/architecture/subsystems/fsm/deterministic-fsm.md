@@ -39,13 +39,13 @@ During in-flight replication/apply:
 
 ### 1.2 Workload patterns
 
-- **Hot accounts:** frequently reused (wallets, clearing accounts)  
+- **Hot accounts:** frequently reused (wallets, clearing accounts)
   → should remain in RAM nearly always.
 
-- **Cold / one-shot accounts:** touched once (or twice) then never again  
+- **Cold / one-shot accounts:** touched once (or twice) then never again
   → often absent from RAM, but must not degrade apply correctness.
 
-- **Mixed:** a few hot accounts + many cold accounts  
+- **Mixed:** a few hot accounts + many cold accounts
   → this is the primary motivation for deterministic cache + Preload to avoid Pebble Get storms and follower divergence.
 
 ---
@@ -312,7 +312,7 @@ and committed intervening writes remain represented in the deterministic cache.
 
 ## 7. Admission (Leader-side, Parallel)
 
-Admission must ensure that the entry is applyable everywhere.
+Admission must ensure that every node can apply the entry.
 
 ### 7.1 Parallel path and locking
 
@@ -343,7 +343,7 @@ defines the checks for posting volumes and account-metadata assignments.
 
 For each account with volume or metadata needs:
 
-- if it is not guaranteed in `Cache(nextIndex)` (i.e., outside `gen0 ∪ gen1` at `nextIndex`)  
+- if it is not guaranteed in `Cache(nextIndex)` (i.e., outside `gen0 ∪ gen1` at `nextIndex`)
   → include the required volumes/metadata in Preload.
 
 This rule is deterministic (index-based) and must not depend on best-effort caches.
@@ -659,8 +659,9 @@ the normal pipelined path.
 The sentinel's expected-volume reduction follows the durable batch's lifecycle
 order: a successful `WriteSet` deletion cascade invalidates that ledger's
 updates from earlier results and the same result (the cascade is staged after
-projection writes). Account closure invalidates every earlier or same-result
-cell for that account; later re-funding is checked under its new lifetime.
+projection writes). Account closure invalidates cells from earlier results for that account; each
+result exposes only its final surviving cells, including re-funding after an
+earlier order closed the account within that same result.
 Ephemeral cell purges invalidate individual keys; surviving keys retain their
 latest expected values. `ApplyResult` owns a copy of the deleted ledger names and closed account keys because the next proposal reuses
 the `WriteSet` backing arrays. Rejected proposals supply no successful deletion
@@ -690,9 +691,12 @@ touches and undefined `Old` values (zero baseline) remain valid. These checks
 impose no nonnegative balance requirement on forced transfers or world funding.
 
 `WriteSet.Merge` drains the overlay into the cache before its conservation
-checks. It retains the logical updates before transient cache resets and
-ephemeral purges, so those lifecycle effects cannot masquerade as negative
-posting deltas. The ordinary conservation check covers all updates; the
+checks. Order finalization reduces logical transitions before transient cache
+resets and ephemeral purges into conservation totals and, in sentinel mode,
+arbitrary-precision gross deltas per volume key. It retains only the first
+monotonicity violation for Merge to report. Lifecycle resets therefore cannot
+masquerade as negative posting deltas, and repeated account lifetimes do not
+require retaining every intermediate volume update. The ordinary conservation check covers all updates; the
 sentinel also checks the persisted partition, excluding transient updates.
 Merge failures remain fatal to the applier: the cache may already be mutated,
 while the uncommitted Pebble batch is discarded.

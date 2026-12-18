@@ -66,6 +66,9 @@ func ReplayLedgerLog(
 		}
 
 		tx := p.CreatedTransaction.GetTransaction()
+		if err := ephemeralPurgeBuffer.observeVolumes(ledger, tx.GetPostings(), w); err != nil {
+			return err
+		}
 		if err := ApplyPostings(ledger, tx.GetPostings(), w); err != nil {
 			return err
 		}
@@ -131,6 +134,9 @@ func ReplayLedgerLog(
 		}
 
 		revertTx := p.RevertedTransaction.GetRevertTransaction()
+		if err := ephemeralPurgeBuffer.observeVolumes(ledger, revertTx.GetPostings(), w); err != nil {
+			return err
+		}
 		if err := ApplyPostings(ledger, revertTx.GetPostings(), w); err != nil {
 			return err
 		}
@@ -275,7 +281,12 @@ func ReplayLedgerLog(
 }
 
 type pendingEphemeralPurge struct {
-	postings []*commonpb.Posting
+	postings   []*commonpb.Posting
+	orderStart int
+	ordered    bool
+	ordinary   map[string]bool
+	presence   map[domain.AccountAssetKey]bool
+	modes      map[domain.AccountAssetKey]commonpb.AccountTypePersistence
 }
 
 // ExclusionCollector is called once per (ledger, account, asset, color) that
@@ -290,8 +301,9 @@ type pendingEphemeralPurge struct {
 // replay consumers (backup rebuild) pass nil to discard.
 type ExclusionCollector func(ledger, account, asset, color string)
 
-// EphemeralPurgeBuffer accumulates transaction postings until the caller reaches
-// the same proposal boundary used by the FSM's WriteSet.Merge().
+// EphemeralPurgeBuffer accumulates transaction postings until the caller finishes
+// comparing pre-purge transaction snapshots. FlushOrder handles EPHEMERAL
+// candidates immediately; Flush retains proposal-boundary ordinary semantics.
 type EphemeralPurgeBuffer struct {
 	byLedger map[string]*pendingEphemeralPurge
 	ledgers  []string
@@ -311,17 +323,12 @@ func (b *EphemeralPurgeBuffer) Add(ledger string, postings []*commonpb.Posting) 
 		return
 	}
 
-	pending := b.byLedger[ledger]
-	if pending == nil {
-		pending = &pendingEphemeralPurge{}
-		b.byLedger[ledger] = pending
-		b.ledgers = append(b.ledgers, ledger)
-	}
+	pending := b.pendingLedger(ledger)
 
 	pending.postings = append(pending.postings, postings...)
 }
 
-// Flush applies the accumulated purge decisions once per replay batch.
+// Flush applies remaining ordinary purge decisions at the proposal boundary.
 // collector — when non-nil — is invoked once per purged (ledger, account,
 // asset) so the integrity checker can derive its exclusion set from the
 // hash-bound audit trail rather than the unhashed proto records.
@@ -336,13 +343,168 @@ func (b *EphemeralPurgeBuffer) Flush(
 
 	for _, ledger := range b.ledgers {
 		pending := b.byLedger[ledger]
-		if err := SimulateEphemeralPurge(ledger, pending.postings, w, ledgerAccountTypes, collector); err != nil {
+		var include func(domain.VolumeKey) bool
+		if pending.ordered {
+			include = func(key domain.VolumeKey) bool { return pending.ordinary[key.Account] }
+		}
+		for cell, mode := range pending.modes {
+			if mode != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT || pending.presence[cell] {
+				continue
+			}
+			key := domain.NewVolumeKey(ledger, cell.Account, cell.Asset, cell.Color)
+			pair, err := w.GetVolume(key.Bytes())
+			if err != nil {
+				return err
+			}
+			if pair == nil {
+				continue // A persisted transient cell may already have drained and purged.
+			}
+			if err := w.DeleteVolume(key.Bytes()); err != nil {
+				return err
+			}
+			if collector != nil {
+				collector(ledger, cell.Account, cell.Asset, cell.Color)
+			}
+		}
+		if err := simulateEphemeralPurge(ledger, pending.postings, w, ledgerAccountTypes, collector, include); err != nil {
 			return err
 		}
 	}
 
 	clear(b.byLedger)
 	b.ledgers = b.ledgers[:0]
+
+	return nil
+}
+
+// observeVolumes captures proposal-base row presence before postings change
+// the numeric overlay. A non-persisted TRANSIENT cell may still hold counters
+// that a later EPHEMERAL conversion must inherit.
+func (b *EphemeralPurgeBuffer) observeVolumes(ledger string, postings []*commonpb.Posting, w Writer) error {
+	if b == nil || len(postings) == 0 {
+		return nil
+	}
+	pending := b.pendingLedger(ledger)
+	if pending.presence == nil {
+		pending.presence = make(map[domain.AccountAssetKey]bool)
+	}
+	for _, posting := range postings {
+		for _, address := range []string{posting.GetSource(), posting.GetDestination()} {
+			cell := domain.AccountAssetKey{Account: address, Asset: posting.GetAsset(), Color: posting.GetColor()}
+			if _, known := pending.presence[cell]; known {
+				continue
+			}
+			pair, err := w.GetVolume(domain.NewVolumeKey(ledger, address, cell.Asset, cell.Color).Bytes())
+			if err != nil {
+				return fmt.Errorf("reading replay cell presence: %w", err)
+			}
+			pending.presence[cell] = pair != nil
+		}
+	}
+
+	return nil
+}
+
+func (b *EphemeralPurgeBuffer) pendingLedger(ledger string) *pendingEphemeralPurge {
+	pending := b.byLedger[ledger]
+	if pending == nil {
+		pending = &pendingEphemeralPurge{}
+		b.byLedger[ledger] = pending
+		b.ledgers = append(b.ledgers, ledger)
+	}
+
+	return pending
+}
+
+// CloseAccount forgets physical cells of a closed incarnation, while keeping
+// the address's proposal-local candidate selection for a possible rebirth.
+func (b *EphemeralPurgeBuffer) CloseAccount(ledger, address string) {
+	if pending := b.byLedger[ledger]; pending != nil {
+		for cell := range pending.presence {
+			if cell.Account == address {
+				pending.presence[cell] = false
+				delete(pending.modes, cell)
+			}
+		}
+	}
+}
+
+// IsEphemeralCandidate freezes an address's selection at its first write in
+// this proposal. Current EPHEMERAL fallback patterns and proposed additions
+// qualify, even when a NORMAL override currently wins the chart match.
+func (b *EphemeralPurgeBuffer) IsEphemeralCandidate(ledger, address string, types, future map[string][]accounttype.CompiledType) bool {
+	pending := b.pendingLedger(ledger)
+	if pending.ordinary == nil {
+		pending.ordinary = make(map[string]bool)
+	}
+	if ordinary, known := pending.ordinary[address]; known {
+		return !ordinary
+	}
+	tracked := accounttype.FindMatchingType(address, future[ledger]) != nil
+	for _, typ := range types[ledger] {
+		if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			if _, matches := accounttype.MatchAddress(address, typ.Segments); matches {
+				tracked = true
+			}
+		}
+	}
+	pending.ordinary[address] = !tracked
+
+	return tracked
+}
+
+// FlushOrder consumes the current order's candidate cells without letting a
+// later chart-only change reclassify them. Ordinary endpoints remain buffered.
+func (b *EphemeralPurgeBuffer) FlushOrder(w Writer, ledgerAccountTypes, candidates map[string][]accounttype.CompiledType, collector ExclusionCollector) error {
+	if b == nil {
+		return nil
+	}
+	for _, ledger := range b.ledgers {
+		pending := b.byLedger[ledger]
+		current := pending.postings[pending.orderStart:]
+		if pending.presence == nil {
+			pending.presence = make(map[domain.AccountAssetKey]bool)
+		}
+		if pending.modes == nil {
+			pending.modes = make(map[domain.AccountAssetKey]commonpb.AccountTypePersistence)
+		}
+		cells := make(map[domain.AccountAssetKey]struct{})
+		for _, posting := range current {
+			for _, address := range []string{posting.GetSource(), posting.GetDestination()} {
+				if !b.IsEphemeralCandidate(ledger, address, ledgerAccountTypes, candidates) {
+					continue
+				}
+				cell := domain.AccountAssetKey{Account: address, Asset: posting.GetAsset(), Color: posting.GetColor()}
+				mode := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+				if typ := accounttype.FindMatchingType(address, ledgerAccountTypes[ledger]); typ != nil {
+					mode = typ.GetPersistence()
+				}
+				pending.modes[cell] = mode
+				cells[cell] = struct{}{}
+			}
+		}
+		include := func(key domain.VolumeKey) bool {
+			cell := domain.AccountAssetKey{Account: key.Account, Asset: key.Asset, Color: key.Color}
+			_, candidate := cells[cell]
+
+			return candidate && (pending.modes[cell] != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT || pending.presence[cell])
+		}
+		if err := simulateEphemeralPurge(ledger, current, w, ledgerAccountTypes, collector, include); err != nil {
+			return err
+		}
+		for cell := range cells {
+			if pending.modes[cell] == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !pending.presence[cell] {
+				continue
+			}
+			pair, err := w.GetVolume(domain.NewVolumeKey(ledger, cell.Account, cell.Asset, cell.Color).Bytes())
+			if err != nil {
+				return fmt.Errorf("reading finalized replay cell: %w", err)
+			}
+			pending.presence[cell] = pair != nil
+		}
+		pending.ordered = true
+		pending.orderStart = len(pending.postings)
+	}
 
 	return nil
 }
@@ -443,6 +605,10 @@ func SimulateEphemeralPurge(
 	ledgerAccountTypes map[string][]accounttype.CompiledType,
 	collector ExclusionCollector,
 ) error {
+	return simulateEphemeralPurge(ledger, postings, w, ledgerAccountTypes, collector, nil)
+}
+
+func simulateEphemeralPurge(ledger string, postings []*commonpb.Posting, w Writer, ledgerAccountTypes map[string][]accounttype.CompiledType, collector ExclusionCollector, include func(domain.VolumeKey) bool) error {
 	compiled := ledgerAccountTypes[ledger]
 	if len(compiled) == 0 {
 		return nil
@@ -478,6 +644,9 @@ func SimulateEphemeralPurge(
 					Color:      p.GetColor(),
 				}
 
+				if include != nil && !include(vk) {
+					continue
+				}
 				keyBytes := vk.Bytes()
 
 				pair, err := w.GetVolume(keyBytes)

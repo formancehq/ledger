@@ -1845,38 +1845,40 @@ func (m *MockSignalSink) EXPECT() *MockSignalSinkMockRecorder {
 	return m.recorder
 }
 
-// Absorb mocks base method.
-func (m *MockSignalSink) Absorb(order *raftcmdpb.Order, log *commonpb.Log) {
+// CompleteOrder mocks base method.
+func (m *MockSignalSink) CompleteOrder(scope Scope, order *raftcmdpb.Order, log *commonpb.Log, effects *AccountEffects) domain.Describable {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "Absorb", order, log)
+	ret := m.ctrl.Call(m, "CompleteOrder", scope, order, log, effects)
+	ret0, _ := ret[0].(domain.Describable)
+	return ret0
 }
 
-// Absorb indicates an expected call of Absorb.
-func (mr *MockSignalSinkMockRecorder) Absorb(order, log any) *MockSignalSinkAbsorbCall {
+// CompleteOrder indicates an expected call of CompleteOrder.
+func (mr *MockSignalSinkMockRecorder) CompleteOrder(scope, order, log, effects any) *MockSignalSinkCompleteOrderCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Absorb", reflect.TypeOf((*MockSignalSink)(nil).Absorb), order, log)
-	return &MockSignalSinkAbsorbCall{Call: call}
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteOrder", reflect.TypeOf((*MockSignalSink)(nil).CompleteOrder), scope, order, log, effects)
+	return &MockSignalSinkCompleteOrderCall{Call: call}
 }
 
-// MockSignalSinkAbsorbCall wrap *gomock.Call
-type MockSignalSinkAbsorbCall struct {
+// MockSignalSinkCompleteOrderCall wrap *gomock.Call
+type MockSignalSinkCompleteOrderCall struct {
 	*gomock.Call
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockSignalSinkAbsorbCall) Return() *MockSignalSinkAbsorbCall {
-	c.Call = c.Call.Return()
+func (c *MockSignalSinkCompleteOrderCall) Return(arg0 domain.Describable) *MockSignalSinkCompleteOrderCall {
+	c.Call = c.Call.Return(arg0)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockSignalSinkAbsorbCall) Do(f func(*raftcmdpb.Order, *commonpb.Log)) *MockSignalSinkAbsorbCall {
+func (c *MockSignalSinkCompleteOrderCall) Do(f func(Scope, *raftcmdpb.Order, *commonpb.Log, *AccountEffects) domain.Describable) *MockSignalSinkCompleteOrderCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockSignalSinkAbsorbCall) DoAndReturn(f func(*raftcmdpb.Order, *commonpb.Log)) *MockSignalSinkAbsorbCall {
+func (c *MockSignalSinkCompleteOrderCall) DoAndReturn(f func(Scope, *raftcmdpb.Order, *commonpb.Log, *AccountEffects) domain.Describable) *MockSignalSinkCompleteOrderCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

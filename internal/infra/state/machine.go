@@ -1552,6 +1552,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	buffer.SetDate(effectiveDate)
 
 	orders := proposals.BatchOrders(proposal)
+	buffer.accounts.prepareAccountTypes(orders)
 
 	// The maintenance gate above is the only barrier between an
 	// admitted-before/applied-after write and the ledger state. Re-check the
@@ -1670,7 +1671,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		auditLabel = "transient validation failure"
 		err = buffer.ValidateTransientVolumes(validateScope)
 		if err == nil {
-			err = buffer.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
+			err = buffer.accounts.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
 		}
 	}
 
@@ -1768,7 +1769,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Cross-check: volume deltas must match postings in the committed logs.
 	if fsm.sentinelMode {
-		if err := verifyVolumeDeltasMatchPostings(buffer.AllVolumeUpdates(), createdLogs); err != nil {
+		if err := buffer.verifyPostingDeltas(createdLogs); err != nil {
 			return nil, fmt.Errorf("volume delta/posting cross-check failed at raft index %d: %w", raftIndex, err)
 		}
 	}
@@ -1846,7 +1847,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		queryCheckpointDeletes: buffer.snapshotQueryCheckpointDeletes(),
 		volumeUpdates:          buffer.KeptVolumeUpdates(),
 		purgedVolumeKeys:       buffer.PurgedVolumeKeys(),
-		closedAccounts:         slices.Clone(buffer.closedAccounts),
+		closedAccounts:         slices.Clone(buffer.accounts.closedAccounts),
 		deletedLedgerNames:     buffer.DeletedLedgerNames(),
 		createdLogs:            createdLogs,
 		ledgerNames:            ledgerNames,

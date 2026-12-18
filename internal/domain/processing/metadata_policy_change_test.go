@@ -137,7 +137,7 @@ func TestProcessOrdersSavedMetadataExactCommandBoundary(t *testing.T) {
 		writes++
 	})
 	sink := NewMockSignalSink(ctrl)
-	sink.EXPECT().Absorb(gomock.Any(), gomock.Any()).Times(2)
+	sink.EXPECT().CompleteOrder(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(2)
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
 	orders := []*raftcmdpb.Order{metadataPolicyChangeOrder("account"), metadataPolicyChangeOrder("account")}

@@ -48,8 +48,9 @@ type Context struct {
 	metadataBudget *commandMetadataBudget
 
 	// Per-order — set by the dispatcher before calling the handler.
-	Scope       Scope
-	preparation orderPreparation
+	Scope          Scope
+	preparation    orderPreparation
+	AccountEffects AccountEffects
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
 	// this batch mutated it, captured by processApply on the first *apply* order
@@ -363,7 +364,9 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 					},
 				}
 
-				sink.Absorb(order, skipLog)
+				if err := sink.CompleteOrder(orderScope, order, skipLog, nil); err != nil {
+					return nil, err
+				}
 
 				if result.recordCreatedLog(skipLog) {
 					stagedTransactions++
@@ -426,13 +429,11 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			},
 		}
 
-		// Absorb the (order, log) pair into the sink in the same
-		// per-order pass that produced the log — no second walk over
-		// `logs`. Processors stay focused on (a) mutating state via
-		// Scope and (b) returning the log; the sink interprets the
-		// log payload and updates whatever cross-order accumulator
-		// the framework needs.
-		sink.Absorb(order, log)
+		// Completion is mandatory: absorb signals before finalizing account
+		// lifetimes, after the processor captured historical transaction state.
+		if err := sink.CompleteOrder(orderScope, order, log, &ctx.AccountEffects); err != nil {
+			return nil, err
+		}
 
 		// Accumulate the derivations applyProposal previously rebuilt
 		// by walking the log slice again (createdLogs filter +
@@ -556,6 +557,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		return nil, preparationErr
 	}
 	ctx.preparation = preparation
+	ctx.AccountEffects = AccountEffects{}
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil
 	ctx.LedgerInfo = nil

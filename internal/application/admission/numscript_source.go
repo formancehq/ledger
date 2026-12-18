@@ -51,9 +51,11 @@ func foldCallerAccountMetadata(effects *batchEffects, ledgerName string, ct *raf
 // reference/reverted marker behind.
 type batchEffects struct {
 	balanceDeltas     map[domain.VolumeKey]*big.Int
-	metadataWrites    map[domain.MetadataKey]metadataWrite
+	metadataWrites    map[domain.AccountKey]map[string]metadataWrite
 	createdReferences map[domain.TransactionReferenceKey]struct{}
 	revertedTxs       map[domain.TransactionKey]struct{}
+	ephemeral         *ephemeralMetadata
+	baseBalances      map[domain.VolumeKey]*big.Int
 }
 
 // metadataWrite records the outcome of a preceding order's account-metadata
@@ -66,7 +68,7 @@ type metadataWrite struct {
 func newBatchEffects() *batchEffects {
 	return &batchEffects{
 		balanceDeltas:     make(map[domain.VolumeKey]*big.Int),
-		metadataWrites:    make(map[domain.MetadataKey]metadataWrite),
+		metadataWrites:    make(map[domain.AccountKey]map[string]metadataWrite),
 		createdReferences: make(map[domain.TransactionReferenceKey]struct{}),
 		revertedTxs:       make(map[domain.TransactionKey]struct{}),
 	}
@@ -107,17 +109,28 @@ func (b *batchEffects) hasReverted(key domain.TransactionKey) bool {
 // setMetadata records that a preceding order wrote value to an account-metadata
 // key (last write within the batch wins).
 func (b *batchEffects) setMetadata(key domain.MetadataKey, value string) {
-	b.metadataWrites[key] = metadataWrite{value: value}
+	b.ephemeral.trackAccount(key.AccountKey)
+	b.recordMetadata(key, metadataWrite{value: value})
 }
 
 // deleteMetadata records that a preceding order deleted an account-metadata key,
 // so a later meta() resolves absent even if the pre-batch snapshot holds a value.
 func (b *batchEffects) deleteMetadata(key domain.MetadataKey) {
-	b.metadataWrites[key] = metadataWrite{deleted: true}
+	b.ephemeral.trackAccount(key.AccountKey)
+	b.recordMetadata(key, metadataWrite{deleted: true})
+}
+
+// recordMetadata groups pending writes by account so closure drops them directly.
+func (b *batchEffects) recordMetadata(key domain.MetadataKey, write metadataWrite) {
+	if b.metadataWrites[key.AccountKey] == nil {
+		b.metadataWrites[key.AccountKey] = make(map[string]metadataWrite)
+	}
+	b.metadataWrites[key.AccountKey][key.Key] = write
 }
 
 // addBalanceDelta accumulates a (input−output) delta for a volume key.
 func (b *batchEffects) addBalanceDelta(key domain.VolumeKey, delta *big.Int) {
+	b.ephemeral.trackVolume(key)
 	if delta == nil || delta.Sign() == 0 {
 		return
 	}
@@ -167,6 +180,35 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 	// batch-effects lookup below is keyed by the same colored VolumeKey.
 	key := domain.NewVolumeKey(s.ledgerName, account, asset, color)
 
+	base, err := s.baseBalance(key)
+	if err != nil {
+		return nil, err
+	}
+	// Callers own their result; deltas and resolver values must not alias the cache.
+	balance := new(big.Int).Set(base)
+	// Layer earlier same-batch orders' net effect on this volume.
+	if s.effects != nil {
+		if delta, ok := s.effects.balanceDeltas[key]; ok {
+			balance.Add(balance, delta)
+		}
+	}
+
+	return balance, nil
+}
+
+// baseBalance memoizes successful reads only for this batch's dependency
+// discovery. A retry builds fresh effects; no values cross admission attempts.
+func (s *admissionValueSource) baseBalance(key domain.VolumeKey) (*big.Int, error) {
+	var bases map[domain.VolumeKey]*big.Int
+	if s.effects != nil {
+		if s.effects.baseBalances == nil {
+			s.effects.baseBalances = make(map[domain.VolumeKey]*big.Int)
+		}
+		bases = s.effects.baseBalances
+		if balance, ok := bases[key]; ok {
+			return balance, nil
+		}
+	}
 	vol, err := s.admission.attrs.Volume.Get(s.admission.store, key.Bytes())
 	if err != nil {
 		return nil, err
@@ -179,14 +221,8 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 		vol.GetOutput().IntoUint256(&outputVal)
 		balance.Sub(inputVal.ToBig(), outputVal.ToBig())
 	}
-	// vol == nil (or partially materialised) is a fresh account with a zero
-	// balance base.
-
-	// Layer earlier same-batch orders' net effect on this volume.
-	if s.effects != nil {
-		if delta, ok := s.effects.balanceDeltas[key]; ok {
-			balance.Add(balance, delta)
-		}
+	if bases != nil {
+		bases[key] = balance
 	}
 
 	return balance, nil
@@ -202,13 +238,17 @@ func (s *admissionValueSource) Metadata(account, key string) (string, bool, erro
 	// snapshot (EN-1406 P1-1): a set returns its value as present, a delete
 	// resolves the key as absent even if the snapshot still holds a value.
 	if s.effects != nil {
-		if write, ok := s.effects.metadataWrites[metaKey]; ok {
+		if write, ok := s.effects.metadataWrites[metaKey.AccountKey][metaKey.Key]; ok {
 			if write.deleted {
 				return "", false, nil
 			}
 
 			return write.value, true, nil
 		}
+	}
+
+	if s.effects != nil && s.effects.ephemeral.metadataCleared(metaKey.AccountKey) {
+		return "", false, nil
 	}
 
 	value, err := s.admission.attrs.Metadata.Get(s.admission.store, metaKey.Bytes())

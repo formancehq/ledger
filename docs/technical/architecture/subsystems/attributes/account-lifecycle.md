@@ -3,24 +3,30 @@
 An account incarnation is the current-state lifetime of one ledger address. Its
 primary row stores persistence, insertion, update and first-usage dates, a birth
 sequence, the number of persisted volume cells, and the number of cells with
-nonzero balance. A birth sequence comes from the proposal's log sequence and remains
-unique when a checkpoint is restored into another cluster.
+nonzero balance. An EPHEMERAL birth sequence comes from its opening order's log sequence.
+Ordinary NORMAL and TRANSIENT owners keep their existing proposal-minimum
+sequence. Both remain stable across checkpoint restore.
 
-For `EPHEMERAL`, a successful proposal closes the incarnation when its live
+For `EPHEMERAL`, each successful order closes the incarnation when its live
 cell count reaches zero across **all** assets and colors. Closure removes the
 incarnation, every current volume cell, and all current account metadata in the
-same Pebble write batch. This includes metadata-only ephemeral accounts. A
-`NORMAL` account retains its current state at zero balance. `TRANSIENT` keeps
+same proposal-local overlay. Later orders in the batch see the closure. A
+funding order opens a fresh incarnation identified by its own log sequence,
+with fresh volume counters and no metadata from the closed lifetime. A
+temporary zero between postings of one transaction does not close it.
+Splitting the same transaction sequence across batches preserves these lifetime
+transitions; proposal dates can differ. This includes metadata-only ephemeral
+accounts. The entire batch remains atomic: a later rejection discards all
+staged closures and births. A `NORMAL` account retains its current state at zero balance. `TRANSIENT` keeps
 its established write semantics. Transaction and audit history are retained.
 `GetAccount` returns 404 for an EPHEMERAL address without a current
 incarnation; a normal zero-balance address keeps its prior point-read behavior.
 The apply log records the closed addresses so the rebuildable read index can
 remove current account membership and metadata keys while retaining historical
-transaction relationships. For usage counters, its final fresh apply log also
-records the remaining persisted-cell count removed by the account range purge,
-excluding individually annotated purged cells. This scalar uses the already
-covered incarnation count and requires no enumeration of residual assets or
-colors; see [usage counters](../usage/counters.md#complete-account-closure).
+transaction relationships. The closing order carries the purge signal; a later funding order must not
+inherit it. Volume creation and purge annotations describe each order's
+transition rather than attributing the proposal's final partition to every
+order that touched a cell.
 
 Admission declares each dependent volume or metadata key and its account
 incarnation. Coverage-only declarations use the incarnation visible at apply.
@@ -42,22 +48,133 @@ An account-type-only proposal does not scan or reclassify existing accounts.
 Adding an EPHEMERAL type or removing a more-specific type leaves older
 incarnations and their current state untouched in that proposal.
 
-Later account writes use the final chart of their successful proposal. A
+Later account writes use the chart visible at that order. A
 matching existing NORMAL incarnation then becomes EPHEMERAL, and closes in
-that proposal if its live cell count is zero. This also applies to a
+that order if its live cell count is zero. This also applies to a
 metadata-only write on an older zero-balance account. A newly opened
-incarnation uses the same final chart. Writes staged before a chart change in
-the same proposal still use that final chart. Coverage from an earlier order
+incarnation uses the same chart. A chart change later in the batch does not
+retroactively reclassify an earlier write. Coverage from an earlier order
 does not imply that the order created or changed an account. TRANSIENT
-persistence keeps its established write behavior.
+persistence still requires new cells to balance to zero at the end of the
+atomic batch. A cell entering TRANSIENT with a held nonzero balance retains
+its existing draining exemption. A later chart-only or metadata-only order
+does not retroactively change the persistence of an earlier volume write.
 
 Account-type admission does not enumerate existing incarnations or attach a
 scan horizon or candidate list. Its coverage and proposal size do not grow
 with the number of matching stored accounts. Apply classifies only accounts
-in the proposal's final write set, using their declared incarnation coverage.
+touched by the successful order, using their declared incarnation coverage.
 
 Canonical audit replay and the primary-store checker derive the same
 persistence and purge state from verified audit history. Complete checkpoints
 retain the same current-state result, including untouched older accounts and
 accounts converted or closed by later writes. Funding a previously closed EPHEMERAL address opens a
 fresh lifetime.
+
+## Atomic storage flush and cost
+
+Order finalization updates only the proposal overlay and records logical posting
+updates separately from the final stored rows. Shared caches remain unchanged
+until the proposal passes its business and transient-volume checks. Merge then
+publishes the final cache state, stages account range tombstones before final
+volume and metadata writes, and commits them together. This order removes every
+old incarnation's primary rows without deleting a later incarnation's writes.
+A pre-merge rejection leaves prior account state intact. A failure during Merge
+can leave shared caches mutated; the applier fails fatally and discards the
+uncommitted storage batch. A post-commit verification failure leaves the writes
+durable and also fails fatally; there is no post-commit rollback.
+
+Ordinary NORMAL and TRANSIENT addresses use the existing final-write-set path,
+including in mixed proposals. They get no per-order owner updates or incarnation
+tracking. Only addresses matching current or proposed EPHEMERAL patterns enter
+the ephemeral overlay. Looking ahead at immutable proposed patterns lets earlier
+NORMAL writes to a conversion candidate be counted under their own coverage;
+a later metadata-only conversion does not reread undeclared volume keys. An
+existing EPHEMERAL fallback is considered even when a NORMAL override currently
+shadows it. Actual persistence still follows the chart at each candidate write.
+FSM apply, admission and checker proposal discovery share the conservative
+proposed-pattern collector in `domain/accounttype`. It retains attempted
+additions even if skipped and all patterns from removed/re-added names. Each
+caller still owns its order-visible chart and successful-order advancement.
+FSM apply and admission share the pure order-boundary calculation: starting
+live-cell count plus net zero/nonzero transitions, with closure only for an
+effective EPHEMERAL type at zero. Apply rejects arithmetic inconsistencies.
+Admission retains its speculative underflow clamp because observations can race;
+other arithmetic errors fail prediction. The independent incarnation verifier
+keeps its own lifetime rule rather than sharing this calculation.
+
+Processors describe account changes with an explicit order-local `AccountEffects`
+collection. Shared helpers retain each touched volume cell's actual first prior
+row and final value, plus touched account metadata keys and whether their latest
+mutation deletes them. Direct postings, Numscript, reverts, metadata-only orders
+and mirror orders use the same helpers. Posting capture reuses the existing covered read;
+repeated writes retain the first prior row and replace only the final value.
+Generic attribute `Put` stays read-free. Metadata attached to a transaction
+uses its transaction timestamp. Standalone metadata uses the apply date, or
+the source log date for mirror ingestion. Account insertion/update dates remain
+apply dates and first usage continues to follow the audited business date.
+
+`ProcessOrders` passes successful effects through the required
+`SignalSink.CompleteOrder(scope, order, log, effects)` contract after the order
+has captured its historical transaction snapshot and committed any skip overlay.
+Completion absorbs log-derived signals, including first usage, before reducing
+those effects under the original covered scope and effective account chart.
+Skipped logs receive no effects; replay references and no-log outcomes do not
+invoke completion. The next order starts a fresh collection. A completion error
+aborts before merge. Live apply and audit replay share this path, without an
+optional writer or finalizer capability. Raw-store fixtures construct effects
+with test-only adapters; production finalization never discovers mutations by
+walking accessor slots or rereading the parent write set.
+
+The collection costs O(V + M) memory for distinct volume and metadata keys in
+one order, including ordinary accounts, and is discarded after completion.
+Prior/final volume snapshots detach mutable values. Capturing final snapshots adds
+O(P) allocations across P posting-side writes, including ordinary accounts;
+retained memory is bounded by the distinct keys in the current order. No additional preload keys,
+Pebble reads, WAL fields or proposal fields are introduced. Only candidate
+accounts enter the proposal-wide lifetime/accounting journal. Volume keys are
+grouped per account for finalization and sorted within each group; no account
+scans another account's touched volumes. Temporary zero within one order does
+not close its lifetime. Skipped effects are discarded alongside staged writes.
+
+Each candidate order reduces only its touched cells. Live-cell counts avoid
+scanning retained assets/colors. Closure clears locally staged volume/metadata
+keys for that address and stages account-exact range tombstones for old primary
+rows. Repeated closures need only one range cleanup before surviving writes.
+Only candidate transitions are journaled for the existing merge conservation
+checks, so closed lifetimes remain represented in accounting. The separate
+persisted-transition journal is collected only when sentinel checks are enabled.
+Journal memory is bounded by candidate volume writes in the proposal; unrelated
+ordinary accounts retain only their existing final write set. Usage annotation
+dedup remains proposal-wide, with closed-account entries reset before refund.
+Closure cleanup in the usage builder scans proposal-local dedup sets, bounded by
+annotated request keys, without reading storage or scanning retained accounts.
+No new Raft fields or storage-key formats are introduced.
+
+For batches containing scripts, admission predicts metadata invalidation before
+resolving subsequent dependencies. Only addresses matching current or proposed
+EPHEMERAL patterns get liveness state, incarnation reads, and touched-cell
+balance reads for this prediction, including in mixed batches. Hidden EPHEMERAL
+fallbacks and future additions retain earlier balance transitions needed for a
+later metadata-only conversion. Skipped chart edits do not change the active
+chart. A candidate's zero/nonzero cell flags reuse the existing balance overlay;
+admission does not create incarnations or duplicate their persisted fields.
+Pending metadata writes are grouped by account so closure drops that account's
+map directly, without an auxiliary candidate-key index or unrelated scans. State is bounded
+by candidate accounts and touched keys in the request, independent of retained
+assets/colors. Successfully read base balances and charts are memoized for that
+admission attempt; no lifecycle locks cross proposal submission. Posting-only
+batches skip this additional admission work. Audit replay, the independent
+incarnation verifier, and the log-replay checker apply the same order boundaries;
+checkpoint restore retains the final committed lifetime. Admission and apply
+must agree on these metadata visibility boundaries even without concurrent
+writes: retries can repair a stale observation, but cannot repair different
+closure rules. Parity regressions cover temporary zero within one order,
+closure and recreation across orders, and earlier NORMAL volume writes followed
+by metadata-only EPHEMERAL conversion.
+
+`TestOrderLifecycleCostDoesNotGrowWithRetainedCells` gives finalization coverage
+for one touched cell and incarnation counts representing 0 or 10,000 retained
+zero cells, without declaring or loading those retained cells. `BenchmarkEphemeralOrderFinalization` compares the same retained-cell counts
+using the pinned development toolchain. This isolates
+lifecycle staging; it excludes posting execution and storage commit.

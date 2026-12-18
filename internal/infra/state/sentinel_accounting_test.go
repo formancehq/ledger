@@ -147,7 +147,7 @@ func TestSentinelMergePreservesLogicalPurgeDeltas(t *testing.T) {
 			buf, machine, store := newTestBuffer(t)
 			machine.sentinelMode = true
 			machine.sentinelTracer = NewSentinelTracer(machine.logger)
-			buf.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: "test", AccountTypes: map[string]*commonpb.AccountType{"clearing": {Name: "clearing", Pattern: "clearing:{id}", Persistence: persistence}}})
+			buf.accounts.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: "test", AccountTypes: map[string]*commonpb.AccountType{"clearing": {Name: "clearing", Pattern: "clearing:{id}", Persistence: persistence}}})
 			updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{sentinelVolume("world", "USD", "", 0, 0, 0, 10), sentinelVolume("clearing:1", "USD", "", 0, 0, 10, 10), sentinelVolume("destination", "USD", "", 0, 0, 10, 0)}
 			for _, update := range updates {
 				buf.Volumes().Put(update.Key, update.New)
@@ -186,7 +186,7 @@ func TestSentinelLaterPurgeWithinBatch(t *testing.T) {
 		{sentinelVolume("clearing:1", "USD", "", 10, 0, 10, 10), sentinelVolume("destination", "USD", "", 0, 0, 10, 0)},
 	} {
 		buf.Reset(&commonpb.Timestamp{Data: uint64(i + 1)})
-		buf.gatedLedgerTypes = types
+		buf.accounts.gatedLedgerTypes = types
 		for _, update := range updates {
 			buf.Volumes().Put(update.Key, update.New)
 		}
@@ -285,4 +285,24 @@ func TestVerifyVolumeDeltasMatchPostingsNamesTheLowestColorDeterministically(t *
 		require.Equal(t, first.Error(), verifyVolumeDeltasMatchPostings(updates, nil).Error(),
 			"map iteration must not change which offender is named")
 	}
+}
+
+func TestIncrementalVolumeDeltasAcrossLifetimesExceedUint256(t *testing.T) {
+	t.Parallel()
+	amount := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+	update := sentinelVolume("account", "USD", "red", 0, 0, 0, 0)
+	update.Old = kv.None[*raftcmdpb.VolumePair]()
+	update.New = &raftcmdpb.VolumePair{Input: &commonpb.Uint256{V0: ^uint64(0), V1: ^uint64(0), V2: ^uint64(0), V3: ^uint64(0)}, Output: &commonpb.Uint256{V0: ^uint64(0), V1: ^uint64(0), V2: ^uint64(0), V3: ^uint64(0)}}
+	actual := make(map[domain.VolumeKey]*volumeDelta)
+	var logs []*commonpb.Log
+	for range 2 {
+		accumulateVolumeDeltas(actual, []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{update})
+		p := sentinelPosting("account", "account", "USD", "red", 1)
+		p.Amount = &commonpb.Uint256{V0: ^uint64(0), V1: ^uint64(0), V2: ^uint64(0), V3: ^uint64(0)}
+		logs = append(logs, sentinelLog(false, p))
+	}
+	require.Equal(t, new(big.Int).Mul(amount, big.NewInt(2)), actual[update.Key].input)
+	require.NoError(t, verifyVolumeDeltasAgainstPostings(actual, logs))
+	logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().Postings[0].Amount = commonpb.NewUint256FromUint64(1)
+	require.ErrorContains(t, verifyVolumeDeltasAgainstPostings(actual, logs), "volume delta mismatch")
 }
