@@ -164,3 +164,39 @@ func TestIncarnation_FingerprintDistinguishesWrites(t *testing.T) {
 
 	require.NotEqual(t, g.Ledger("L").Fingerprint(), again.Ledger("L").Fingerprint())
 }
+
+// Closed accounts ride on the ledger's last log of the bulk, ascending.
+func TestIncarnation_PurgedAccountsOnLastLogOfBulk(t *testing.T) {
+	t.Parallel()
+
+	g := mustApply(t, NewGlobalState(), oracletest.AddTypeReqP("e", ephemeral), oracletest.AddTypeReqP("a", normal))
+	g = mustApply(t, g, oracletest.TxReq("world", "e:2", "USD", 5), oracletest.TxReq("world", "e:1", "USD", 5))
+	require.Empty(t, purgedAccounts(g), "live balances close nothing")
+
+	g = mustApply(t, g,
+		oracletest.TxReq("e:2", "world", "USD", 5),
+		oracletest.TxReq("e:1", "world", "USD", 5),
+		oracletest.AddAccountMetaReq("a:1", "k", commonpb.NewStringValue("v")),
+	)
+	rows := g.Ledger("L").LogRows()
+	last := rows[len(rows)-1]
+	require.Equal(t, "e:1,e:2", last.PurgedAccounts)
+	require.Equal(t, []string{"e:1,e:2"}, purgedAccounts(g))
+
+	g = mustApply(t, g, oracletest.AddAccountMetaReq("e:3", "k", commonpb.NewStringValue("v")))
+	require.Equal(t, []string{"e:1,e:2", "e:3"}, purgedAccounts(g), "a metadata-only birth closes too")
+
+	g = mustApply(t, g, oracletest.AddAccountMetaReq("a:1", "k", commonpb.NewStringValue("w")))
+	require.Equal(t, []string{"e:1,e:2", "e:3"}, purgedAccounts(g), "a NORMAL write closes nothing")
+}
+
+func purgedAccounts(g GlobalState) []string {
+	var out []string
+	for _, row := range g.Ledger("L").LogRows() {
+		if row.PurgedAccounts != "" {
+			out = append(out, row.PurgedAccounts)
+		}
+	}
+
+	return out
+}

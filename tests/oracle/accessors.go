@@ -330,6 +330,10 @@ func (s LedgerState) LogKinds() []string {
 // PurgedVolumes, NewKeptVolumes and EphemeralVolumes are the end-of-bulk volume
 // annotations, rendered as a comma-separated "account:asset" list ascending by
 // account then asset. Empty means the log carries none of that class.
+//
+// PurgedAccounts lists, ascending and comma-separated, the EPHEMERAL accounts
+// whose lifetime closed in the log's bulk; only the ledger's last log of the
+// bulk carries them.
 type LogRow struct {
 	ID               uint64
 	Kind             string
@@ -340,6 +344,7 @@ type LogRow struct {
 	PurgedVolumes    string
 	NewKeptVolumes   string
 	EphemeralVolumes string
+	PurgedAccounts   string
 }
 
 // LogRows returns every committed log, ascending by id.
@@ -363,6 +368,7 @@ func logRowOf(rec *logRecord) LogRow {
 		PurgedVolumes:    rec.purged,
 		NewKeptVolumes:   rec.newKept,
 		EphemeralVolumes: rec.ephemeral,
+		PurgedAccounts:   rec.purgedAccounts,
 	}
 }
 

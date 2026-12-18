@@ -409,8 +409,11 @@ type logRecord struct {
 	purged    string
 	newKept   string
 	ephemeral string
-	date      *commonpb.Timestamp
-	sequence  uint64
+	// purgedAccounts names the EPHEMERAL accounts whose lifetime closed in
+	// this log's bulk; the FSM hangs them on the ledger's last log of the bulk.
+	purgedAccounts string
+	date           *commonpb.Timestamp
+	sequence       uint64
 	// txID links a created_transaction / reverted_transaction log to the
 	// transaction it announces, so the transaction embedded in the served log
 	// can be held to the same record ListTransactions is held to. Zero for
@@ -421,7 +424,7 @@ type logRecord struct {
 func logTerm(idx int, l *logRecord) Digest {
 	t := newTerm("LOG")
 	t.u64(uint64(idx), l.id, l.sequence, l.txID)
-	t.str(l.kind, l.payload, l.purged, l.newKept, l.ephemeral)
+	t.str(l.kind, l.payload, l.purged, l.newKept, l.ephemeral, l.purgedAccounts)
 
 	// A nil date (not yet learned) must not collide with any concrete value.
 	t.boolean(l.date != nil)
@@ -1167,7 +1170,15 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			}
 		}
 
-		ls.settleIncarnations(cells)
+		if closed := ls.settleIncarnations(cells); len(closed) > 0 {
+			last := -1
+			for _, ot := range orderTouches {
+				if ot.ledger == name {
+					last = ot.logIdx
+				}
+			}
+			ls.annotatePurgedAccounts(name, last, closed)
+		}
 
 		next.ledgers[name] = ls
 	}
@@ -2482,7 +2493,7 @@ func (s *LedgerState) setAccountMeta(key MetaKey, val *commonpb.MetadataValue) {
 //
 // A write that changes nothing (a zero amount, an identical metadata value)
 // still counts.
-func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) {
+func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) []string {
 	written := map[string]bool{}
 	for key := range volumeCells {
 		written[key.Address] = true
@@ -2492,6 +2503,8 @@ func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) {
 	}
 
 	s.bulkMetaWritten = NewMap[string, bool](stringComparer{}, bulkWrittenTerm)
+
+	var closed []string
 
 	compiled := s.compiled()
 	for _, addr := range slices.Sorted(maps.Keys(written)) {
@@ -2514,10 +2527,25 @@ func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) {
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !s.holdsVolume(addr) {
 			inc.Open = false
 			inc.Writes = 0
+			closed = append(closed, addr)
 		}
 
 		s.incarnations = s.incarnations.Set(addr, inc)
 	}
+
+	return closed
+}
+
+// annotatePurgedAccounts hangs a bulk's closed accounts, ascending, on idx: the
+// last log the bulk appended to ledger name.
+func (s *LedgerState) annotatePurgedAccounts(name string, idx int, closed []string) {
+	if idx < 0 {
+		panic(fmt.Sprintf("oracle: ledger %q closed accounts %v without a log in the bulk", name, closed))
+	}
+
+	rec := *s.logs.Get(idx)
+	rec.purgedAccounts = strings.Join(closed, ",")
+	s.logs = s.logs.Set(idx, &rec)
 }
 
 // holdsVolume reports whether addr has at least one volume cell.

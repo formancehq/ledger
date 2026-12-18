@@ -209,6 +209,7 @@ type logWindowRow struct {
 	purged    string
 	newKept   string
 	ephemeral string
+	accounts  string
 	required  bool
 }
 
@@ -229,6 +230,7 @@ type serverLogRow struct {
 	purged    string
 	newKept   string
 	ephemeral string
+	accounts  string
 	signed    bool
 }
 
@@ -254,6 +256,7 @@ func serverLogRows(logs []*commonpb.Log) []serverLogRow {
 			purged:    renderServedVolumes(entry.GetPurgedVolumes()),
 			newKept:   renderServedVolumes(entry.GetNewKeptVolumes()),
 			ephemeral: renderServedVolumes(entry.GetEphemeralVolumes()),
+			accounts:  strings.Join(entry.GetPurgedAccounts(), ","),
 			signed:    l.GetResponseSignature() != nil,
 		})
 	}
@@ -365,7 +368,7 @@ func logWindowRowOf(ls oracle.LedgerState, row oracle.LogRow, required bool) log
 		tx: modelTxForLog(ls, row.TxID), revertsID: revertedIDForLog(ls, row),
 		date: row.Date, sequence: row.Sequence,
 		purged: row.PurgedVolumes, newKept: row.NewKeptVolumes, ephemeral: row.EphemeralVolumes,
-		required: required,
+		accounts: row.PurgedAccounts, required: required,
 	}
 }
 
@@ -505,10 +508,10 @@ func logRowMatches(ledger string, row logWindowRow, got serverLogRow) bool {
 		return false
 	}
 
-	// The three volume annotations are derived, never learned: the model runs
-	// the same end-of-bulk partition, so all three are pinned exactly — an
+	// The volume and closed-account annotations are derived, never learned: the
+	// model runs the same end-of-bulk partition, so all are pinned exactly — an
 	// empty list included.
-	if got.purged != row.purged || got.newKept != row.newKept || got.ephemeral != row.ephemeral {
+	if got.purged != row.purged || got.newKept != row.newKept || got.ephemeral != row.ephemeral || got.accounts != row.accounts {
 		return false
 	}
 
@@ -837,7 +840,7 @@ func describeServerLogRows(page []serverLogRow) string {
 
 		parts = append(parts, strconv.FormatUint(row.id, 10)+":"+row.kind+"@"+date+
 			"/seq"+strconv.FormatUint(row.sequence, 10)+"["+row.payload+"]"+
-			"{purged="+row.purged+";newKept="+row.newKept+";ephemeral="+row.ephemeral+"}")
+			"{purged="+row.purged+";newKept="+row.newKept+";ephemeral="+row.ephemeral+";accounts="+row.accounts+"}")
 	}
 
 	return strings.Join(parts, ",")

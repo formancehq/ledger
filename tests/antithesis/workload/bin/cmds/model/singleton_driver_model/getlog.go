@@ -178,7 +178,7 @@ func globalLogWindowRow(entry oracle.GlobalLogRow) logWindowRow {
 		id: entry.Row.ID, kind: entry.Row.Kind, payload: entry.Row.Payload,
 		date: entry.Row.Date, sequence: entry.Row.Sequence,
 		purged: entry.Row.PurgedVolumes, newKept: entry.Row.NewKeptVolumes, ephemeral: entry.Row.EphemeralVolumes,
-		required: true,
+		accounts: entry.Row.PurgedAccounts, required: true,
 	}
 
 	if entry.Tx != nil {
