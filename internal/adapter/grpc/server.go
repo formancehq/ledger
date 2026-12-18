@@ -658,6 +658,7 @@ func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) er
 		errors.Is(err, raft.ErrProposalDropped) ||
 		errors.Is(err, node.ErrLeadershipLost) ||
 		errors.Is(err, node.ErrNotLeader) ||
+		errors.Is(err, node.ErrForceRemovalReplicationPending) ||
 		errors.Is(err, node.ErrNodeSyncing) ||
 		errors.Is(err, node.ErrTransferLeaderTimeout) ||
 		errors.Is(err, commonpb.ErrNoLeader) ||

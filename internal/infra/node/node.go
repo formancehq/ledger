@@ -99,6 +99,10 @@ var (
 	// about to join.
 	ErrForceRemovePendingConfChange = errors.New("an unapplied configuration change targets this node")
 
+	// ErrForceRemovalReplicationPending lets a fresh incarnation retry admission
+	// once the former incarnation's forced removal has been logged and applied.
+	ErrForceRemovalReplicationPending = errors.New("the previous incarnation's forced removal is still pending replication")
+
 	// ErrNodeRemoved is returned by AddLearner / JoinAsLearner when the
 	// (nodeID, instance_id) tuple is present in the removed-member
 	// registry (EN-1045).
@@ -3483,6 +3487,14 @@ func (node *Node) addLearnerWithCapabilities(ctx context.Context, nodeID uint64,
 				})
 			}
 		}
+		pending, err := node.membership.PeerStore().HasPendingForceRemovalForNode(nodeID)
+		if err != nil {
+			return fmt.Errorf("checking forced removal of node %d: %w", nodeID, err)
+		}
+		if pending {
+			return ErrForceRemovalReplicationPending
+		}
+
 		if node.drainActiveOrPending() {
 			return domain.ErrMaintenanceMode
 		}
@@ -3913,6 +3925,74 @@ func scanLogTail(ctx context.Context, pass func() error) error {
 		case <-time.After(forceRemoveSettlePollInterval):
 		}
 	}
+}
+
+// ReplicateForcedRemovals submits at most one logged removal per pass. The
+// emergency operation decides recovery locally. Its durable marker keeps
+// retries independent of the force RPC and of this worker's lifetime.
+func (node *Node) ReplicateForcedRemovals(ctx context.Context) error {
+	if !node.IsLeader() {
+		return nil
+	}
+	pending, err := node.membership.PeerStore().PendingForceRemovals()
+	if err != nil {
+		return fmt.Errorf("loading pending forced removals: %w", err)
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	term := node.lastObservedTerm.Load()
+	if _, err := node.ReadIndexAndWait(ctx); err != nil {
+		return err
+	}
+
+	return node.execClusterCommand(ctx, false, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Emergency scans and other membership calls dispatch to this same
+		// loop. Acquire both membership fences without blocking it.
+		if !node.confChangeMu.TryLockOrdinary() {
+			return nil
+		}
+		defer node.confChangeMu.UnlockOrdinary()
+
+		status := node.rawNode.Status()
+		if status.RaftState != raft.StateLeader || status.GetTerm() != term || !node.isMembershipLeaderReady(status.GetTerm()) {
+			return ErrNotLeader
+		}
+		if node.drainActiveOrPending() {
+			return nil
+		}
+
+		for _, removal := range pending {
+			// A fresh incarnation may have been added by an older leader.
+			// Never log a removal by node ID while any incarnation is active.
+			if _, present := status.Progress[removal.NodeID]; present {
+				continue
+			}
+			stillPending, err := node.membership.PeerStore().HasPendingForceRemoval(removal.NodeID, removal.InstanceID)
+			if err != nil {
+				return err
+			}
+			if !stillPending {
+				continue
+			}
+			payload, err := membership.MarshalConfChangeContext(membership.ConfChangeContext{InstanceID: removal.InstanceID})
+			if err != nil {
+				return err
+			}
+
+			return node.proposeConfChange(&raftpb.ConfChangeV2{
+				Changes: []*raftpb.ConfChangeSingle{{
+					Type: new(raftpb.ConfChangeRemoveNode), NodeId: new(removal.NodeID),
+				}},
+				Context: payload,
+			})
+		}
+
+		return nil
+	})
 }
 
 // confirmRemovedLocked verifies that nodeID is absent from the Raft

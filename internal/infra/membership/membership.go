@@ -491,7 +491,8 @@ func (m *Membership) UnregisterAndBlacklist(nodeID uint64, instanceID []byte, re
 	return m.unregisterAndBlacklist(nodeID, instanceID, removedAt, false)
 }
 
-// CompleteForceRemove atomically consumes the durable intent with the peer deletion and tombstone.
+// CompleteForceRemove consumes the durable intent atomically with the peer
+// deletion, tombstone, and pending replication marker.
 func (m *Membership) CompleteForceRemove(nodeID uint64, instanceID []byte, removedAt uint64) error {
 	if err := ValidateInstanceID(instanceID); err != nil {
 		return err
@@ -528,6 +529,11 @@ func (m *Membership) unregisterAndBlacklist(nodeID uint64, instanceID []byte, re
 	}
 
 	if consumeIntent {
+		if err := session.SetBytes(pendingForceRemovalKey(nodeID, instanceID), nil); err != nil {
+			_ = session.Cancel()
+
+			return fmt.Errorf("recording pending force removal: %w", err)
+		}
 		if err := session.DeleteKey(forceRemoveIntentKey); err != nil {
 			_ = session.Cancel()
 
@@ -885,7 +891,16 @@ func (m *Membership) writeConfChange(entry *raftpb.Entry, session *dal.WriteSess
 
 	return WalkConfChangeContexts(cc, func(t raftpb.ConfChangeType, nodeID uint64, ctx *ConfChangeContext) error {
 		switch t {
-		case raftpb.ConfChangeAddNode, raftpb.ConfChangeAddLearnerNode, raftpb.ConfChangeUpdateNode:
+		case raftpb.ConfChangeAddNode, raftpb.ConfChangeAddLearnerNode:
+			// A logged registration supersedes pending removals of prior
+			// incarnations. An older leader may admit it without the fence.
+			lo, hi := pendingForceRemovalNodeBounds(nodeID)
+			if err := session.DeleteRangeNoSync(lo, hi); err != nil {
+				return fmt.Errorf("clearing superseded force removals for node %d: %w", nodeID, err)
+			}
+
+			return writeRegistration(nodeID, ctx)
+		case raftpb.ConfChangeUpdateNode:
 			return writeRegistration(nodeID, ctx)
 		case raftpb.ConfChangeRemoveNode:
 			if err := session.DeleteKey(peerKey(nodeID)); err != nil {
@@ -903,6 +918,9 @@ func (m *Membership) writeConfChange(entry *raftpb.Entry, session *dal.WriteSess
 				// wall-clock microsecond timestamp.
 			}); err != nil {
 				return err
+			}
+			if err := session.DeleteKey(pendingForceRemovalKey(nodeID, ctx.InstanceID)); err != nil {
+				return fmt.Errorf("confirming force removal of node %d: %w", nodeID, err)
 			}
 		}
 
