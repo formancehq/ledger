@@ -203,3 +203,16 @@ journals are bounded by the proposal's candidate volume writes.
 Ordinary NORMAL and TRANSIENT addresses retain pre-existing proposal-boundary finalization, proposal-minimum birth sequences and proposal-wide volume annotation deduplication. Only addresses matching current or proposed EPHEMERAL patterns use per-order incarnation bookkeeping, including earlier NORMAL writes before a metadata-only conversion or removal of a NORMAL override. Actual candidate persistence follows each successful order chart; chart-only changes do not retroactively convert untouched accounts. Candidate transition journals preserve conservation and sentinel evidence across closure/rebirth; final stored values contain only the surviving incarnation. Apply, audit replay and independent folds retain declared coverage and the same boundary.
 
 For script dependency discovery, admission predicts metadata invalidation only for current or proposed EPHEMERAL address patterns, including hidden fallbacks and future chart conversions. Ordinary mixed-batch addresses get no predictor incarnation or balance reads. Candidate live-cell state reuses balance overlays and tracks zero/nonzero flags; closure clears only indexed candidate metadata. Preserve skipped-order parity and all-asset/color closure without enumerating retained state or creating incarnations in admission. Exercise `TestEphemeralMetadataIgnoresNormalCellsInMixedChart`, `TestEphemeralMetadataWaitsForAllAssetsAndColors`, and the admission chart-conversion and skipped-addition controls.
+
+## Explicit account effects
+
+Processors own order-local first/final volume snapshots and dated metadata
+mutations. Completion consumes successful effects after historical snapshots
+and first-usage absorption. Check direct postings, Numscript, reverts,
+metadata-only and mirror source dates; skipped effects must be discarded with
+staged writes. Finalization uses the covered scope and order-visible chart,
+without optional writer capabilities or parent-write-set discovery. Raw-store
+controls construct effects only in test adapters. Retain temporary-zero,
+rollback, grouped/split usage, independent checker and second-checkpoint
+restore evidence. Capture costs scale with distinct order keys; ordinary
+accounts retain proposal-boundary lifecycle semantics.

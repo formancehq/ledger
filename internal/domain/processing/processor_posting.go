@@ -83,7 +83,7 @@ func cachedVolumeKey(ledgerName, account, asset, color string, assetCache map[st
 // Color is carried into both source and destination volume keys, so balances are
 // strictly segregated per (account, asset, color). The empty color is the
 // uncolored bucket and is itself one of these segregated buckets.
-func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBalanceCheck bool, assetCache map[string]cachedAssetPrecision) domain.Describable {
+func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBalanceCheck bool, assetCache map[string]cachedAssetPrecision, effects *AccountEffects) domain.Describable {
 	color := posting.GetColor()
 	sourceKey := cachedVolumeKey(ledgerName, posting.GetSource(), posting.GetAsset(), color, assetCache)
 
@@ -103,7 +103,7 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 	// balance (EN-1378); a coverage miss (admission contract violation) is
 	// returned verbatim by domain.StoreFailure — not wrapped at all — so its
 	// COVERAGE_MISS reason reaches the audit chain (EN-1379).
-	sourceReader, err := readVolumeOrZero(s, sourceKey)
+	sourceReader, err := readVolumeForUpdate(s, sourceKey, effects)
 	if err != nil {
 		return domain.StoreFailure("loading source volume", err)
 	}
@@ -164,14 +164,14 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 	}
 
 	sourceVol.GetOutput().SetFromUint256(&sum)
-	if err := putVolume(s.Volumes(), sourceKey, sourceVol); err != nil {
+	if err := effects.PutVolume(s, sourceKey, sourceVol); err != nil {
 		return domain.StoreFailure("writing source volume", err)
 	}
 
 	// Destination receives credit - increase Input
 	destKey := cachedVolumeKey(ledgerName, posting.GetDestination(), posting.GetAsset(), color, assetCache)
 
-	destReader, err := readVolumeOrZero(s, destKey)
+	destReader, err := readVolumeForUpdate(s, destKey, effects)
 	if err != nil {
 		return domain.StoreFailure("loading destination volume", err)
 	}
@@ -198,7 +198,7 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 	}
 
 	destVol.GetInput().SetFromUint256(&sum)
-	if err := putVolume(s.Volumes(), destKey, destVol); err != nil {
+	if err := effects.PutVolume(s, destKey, destVol); err != nil {
 		return domain.StoreFailure("writing destination volume", err)
 	}
 

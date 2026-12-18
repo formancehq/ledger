@@ -31,7 +31,7 @@ func auditedFacts(t *testing.T, d domain.Describable) domain.FailureFacts {
 // internal/infra/state/write_set_absorb_test.go.
 type noopSink struct{}
 
-func (noopSink) CompleteOrder(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log) domain.Describable {
+func (noopSink) CompleteOrder(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log, _ *AccountEffects) domain.Describable {
 	return nil
 }
 

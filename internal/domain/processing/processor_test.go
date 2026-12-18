@@ -491,7 +491,14 @@ func TestProcessOrders_SkipOnReferenceConflict(t *testing.T) {
 		},
 	}
 
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{})
+	sink := NewMockSignalSink(ctrl)
+	sink.EXPECT().CompleteOrder(mockStore, order, gomock.Any(), gomock.Nil()).DoAndReturn(func(_ Scope, _ *raftcmdpb.Order, log *commonpb.Log, effects *AccountEffects) domain.Describable {
+		require.NotNil(t, log.GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
+		require.Nil(t, effects, "skipped orders must discard their account effects")
+
+		return nil
+	})
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), sink)
 	require.NoError(t, err, "skip-tolerant order must not surface the whitelisted failure")
 	require.NotNil(t, response)
 
@@ -605,7 +612,7 @@ func TestProcessOrders_MirrorReplayEmitsNoLog(t *testing.T) {
 // assert a no-log order never reaches the sink.
 type countingSink struct{ count int }
 
-func (s *countingSink) CompleteOrder(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log) domain.Describable {
+func (s *countingSink) CompleteOrder(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log, _ *AccountEffects) domain.Describable {
 	s.count++
 
 	return nil
@@ -837,7 +844,7 @@ func TestProcessOrdersCompletionFailureAbortsBatch(t *testing.T) {
 	scope := metadataCommandScope(t, ctrl)
 	sink := NewMockSignalSink(ctrl)
 	order := metadataScriptOrder(t, `set_tx_meta("k", "v")`)
-	sink.EXPECT().CompleteOrder(scope, order, gomock.Any()).DoAndReturn(func(gotScope Scope, gotOrder *raftcmdpb.Order, log *commonpb.Log) domain.Describable {
+	sink.EXPECT().CompleteOrder(scope, order, gomock.Any(), gomock.Any()).DoAndReturn(func(gotScope Scope, gotOrder *raftcmdpb.Order, log *commonpb.Log, effects *AccountEffects) domain.Describable {
 		require.Same(t, scope, gotScope)
 		require.Same(t, order, gotOrder)
 		require.NotNil(t, log.GetPayload().GetApply())

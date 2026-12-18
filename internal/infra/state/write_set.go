@@ -120,9 +120,6 @@ type WriteSet struct {
 	closedAccounts       []accountClosure
 	ephemeral            *ephemeralIncarnations
 	futureEphemeralTypes map[string][]accounttype.CompiledType
-	volumeChartLedger    string
-	volumeChart          []accounttype.CompiledType
-	volumeCandidates     map[domain.AccountKey]bool
 
 	// firstUsages holds, per account written by this proposal's logs, the
 	// earliest effective date of those writes (domain.VisitAccountWrites).
@@ -177,7 +174,7 @@ type WriteSet struct {
 	ledgers               *rawAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader]
 	boundaries            *rawAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader]
 	volumes               *recorderAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]
-	accountMetadata       *recorderAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
+	accountMetadata       *rawAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
 	ledgerMetadata        *rawAccessor[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
 	transactionReferences *rawAccessor[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue, commonpb.TransactionReferenceValueReader]
 	transactionStates     *rawAccessor[domain.TransactionKey, *commonpb.TransactionState, commonpb.TransactionStateReader]
@@ -996,7 +993,7 @@ func NewWriteSet(fsm *Machine) *WriteSet {
 	ws.volumes = newRecorderAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](
 		newRawAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](ws.Derived.Volumes),
 	)
-	ws.accountMetadata = newRecorderAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader](newRawAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader](ws.Derived.AccountMetadata))
+	ws.accountMetadata = newRawAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader](ws.Derived.AccountMetadata)
 	ws.ledgerMetadata = newRawAccessor[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader](ws.Derived.LedgerMetadata)
 	ws.transactionReferences = newRawAccessor[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue, commonpb.TransactionReferenceValueReader](ws.Derived.References)
 	ws.transactionStates = newRawAccessor[domain.TransactionKey, *commonpb.TransactionState, commonpb.TransactionStateReader](ws.Derived.Transactions)
@@ -1035,13 +1032,9 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.incarnationsEnabled = false
 	b.ephemeral = nil
 	b.futureEphemeralTypes = nil
-	b.volumeChartLedger = ""
-	b.volumeChart = nil
-	clear(b.volumeCandidates)
 	clear(b.firstUsages)
 	b.closedAccounts = b.closedAccounts[:0]
 	b.volumes.Reset()
-	b.accountMetadata.Reset()
 	for i := range b.purgedByLog {
 		b.purgedByLog[i] = nil
 	}
@@ -1056,13 +1049,13 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 // CompleteOrder implements processing.SignalSink. First usages must be absorbed
 // before closure clears their proposal-local state. Skips have no business
 // effects to finalize; all other effects remain proposal-local until Merge.
-func (b *WriteSet) CompleteOrder(scope processing.Scope, order *raftcmdpb.Order, log *commonpb.Log) domain.Describable {
+func (b *WriteSet) CompleteOrder(scope processing.Scope, order *raftcmdpb.Order, log *commonpb.Log, effects *processing.AccountEffects) domain.Describable {
 	b.Absorb(order, log)
 	if log.GetPayload().GetApply().GetLog().GetData().GetOrderSkipped() != nil {
 		return nil
 	}
 
-	return b.finishEphemeralIncarnations(scope, log)
+	return b.finishEphemeralIncarnations(scope, log, effects)
 }
 
 // Absorb records the log-derived cross-order signals. It maps the log payload a
@@ -1253,19 +1246,12 @@ func (b *WriteSet) ResolveNumscriptContent(ledgerName string, name, version stri
 	return info.AsReader(), nil
 }
 
-// BeginOrder tags subsequent PutVolume calls with the given zero-based order
+// BeginOrder tags subsequent volume writes with the given zero-based order
 // index. Called by ProcessOrders before each handler invocation so the
 // WriteSet can attribute volume touches to the order that produced them. See
 // purgedByLog for how the recorded touches are consumed at Merge time.
 func (b *WriteSet) BeginOrder(orderIndex int) {
-	b.volumeChartLedger = ""
-	b.volumeChart = nil
-	clear(b.volumeCandidates)
-	if b.ephemeral != nil {
-		clear(b.ephemeral.writes)
-	}
 	b.volumes.BeginSlot(orderIndex)
-	b.accountMetadata.BeginSlot(orderIndex)
 }
 
 // storageFault pairs a "should-not-happen" storage/coverage failure hit during

@@ -103,25 +103,39 @@ Admission retains its speculative underflow clamp because observations can race;
 other arithmetic errors fail prediction. The independent incarnation verifier
 keeps its own lifetime rule rather than sharing this calculation.
 
-Business volume writes use a dedicated error-returning operation to capture the
-first covered prior value and latest value for each candidate cell. Repeated
-writes reuse that capture without rereading the prior state. Candidate matching
-is memoized per account within the order only on ledgers with relevant patterns.
-Generic attribute `Put` does not acquire a hidden read. Repeated writes keep the order's
-initial state, so a temporary zero balance does not close an account. Skippable
-orders buffer volumes first and capture transitions only when the successful
-order overlay flushes into the parent. Failed or skipped orders therefore cannot
-publish lifecycle effects. Audit replay uses the same writer. Raw engine writes
-retain covered reduction at order finalization.
+Processors describe account changes with an explicit order-local `AccountEffects`
+collection. Shared helpers retain each touched volume cell's actual first prior
+row and final value, plus account metadata writes/deletions and their effective
+dates. Direct postings, Numscript, reverts, metadata-only orders and mirror
+orders use the same helpers. Posting capture reuses the existing covered read;
+repeated writes retain the first prior row and replace only the final value.
+Generic attribute `Put` stays read-free. Metadata attached to a transaction
+uses its transaction timestamp. Standalone metadata uses the apply date, or
+the source log date for mirror ingestion. Account insertion/update dates remain
+apply dates and first usage continues to follow the audited business date.
 
-`ProcessOrders` invokes the required `SignalSink.CompleteOrder(scope, order, log)`
-contract for each newly produced log, after the successful order overlay has
-flushed and its historical transaction snapshot has been captured. The write
-set absorbs log-derived signals, including first usage, before finalizing
-lifetimes through the order's covered scope. Skipped logs are absorbed without
-finalizing business effects; replay references and no-log outcomes do not invoke
-completion. A completion error aborts the proposal before merge. Live apply and
-audit replay use the same completion contract.
+`ProcessOrders` passes successful effects through the required
+`SignalSink.CompleteOrder(scope, order, log, effects)` contract after the order
+has captured its historical transaction snapshot and committed any skip overlay.
+Completion absorbs log-derived signals, including first usage, before reducing
+those effects under the original covered scope and effective account chart.
+Skipped logs receive no effects; replay references and no-log outcomes do not
+invoke completion. The next order starts a fresh collection. A completion error
+aborts before merge. Live apply and audit replay share this path, without an
+optional writer or finalizer capability. Raw-store fixtures construct effects
+with test-only adapters; production finalization never discovers mutations by
+walking accessor slots or rereading the parent write set.
+
+The collection costs O(V + M) memory for distinct volume and metadata keys in
+one order, including ordinary accounts, and is discarded after completion.
+Prior/final snapshots detach mutable values. Capturing final snapshots adds
+O(P) allocations across P posting-side writes, including ordinary accounts;
+retained memory is bounded by the distinct keys in the current order. No additional preload keys,
+Pebble reads, WAL fields or proposal fields are introduced. Only candidate
+accounts enter the proposal-wide lifetime/accounting journal. Volume keys are
+grouped per account for finalization and sorted within each group; no account
+scans another account's touched volumes. Temporary zero within one order does
+not close its lifetime. Skipped effects are discarded alongside staged writes.
 
 Each candidate order reduces only its touched cells. Live-cell counts avoid
 scanning retained assets/colors. Closure clears locally staged volume/metadata
@@ -144,8 +158,8 @@ fallbacks and future additions retain earlier balance transitions needed for a
 later metadata-only conversion. Skipped chart edits do not change the active
 chart. A candidate's zero/nonzero cell flags reuse the existing balance overlay;
 admission does not create incarnations or duplicate their persisted fields.
-Candidate metadata keys are indexed so closure clears only that account's
-preceding writes, without scanning unrelated batch metadata. State is bounded
+Pending metadata writes are grouped by account so closure drops that account's
+map directly, without an auxiliary candidate-key index or unrelated scans. State is bounded
 by candidate accounts and touched keys in the request, independent of retained
 assets/colors. Successfully read base balances and charts are memoized for that
 admission attempt; no lifecycle locks cross proposal submission. Posting-only

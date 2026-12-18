@@ -275,7 +275,7 @@ func processMirrorCreatedTransaction(ledger string, ct *raftcmdpb.MirrorCreatedT
 
 	// Apply each posting with force=true (skip balance checks, auto-init missing volumes)
 	for _, posting := range ct.GetPostings() {
-		if err := applyPosting(s, ledger, posting, true, ctx.AssetCache); err != nil {
+		if err := applyPosting(s, ledger, posting, true, ctx.AssetCache, &ctx.AccountEffects); err != nil {
 			// applyPosting already returns a Describable (ErrBalanceNotPreloaded,
 			// ErrInsufficientFunds, ErrVolumeOverflow); propagate verbatim.
 			return nil, err
@@ -324,7 +324,7 @@ func processMirrorCreatedTransaction(ledger string, ct *raftcmdpb.MirrorCreatedT
 					Key:        key,
 				}
 
-				s.AccountMetadata().Put(metaKey, value)
+				ctx.AccountEffects.PutMetadata(s, metaKey, value, timestamp)
 			}
 		}
 	}
@@ -371,7 +371,7 @@ func processMirrorSavedMetadata(ledger string, sm *raftcmdpb.MirrorSavedMetadata
 					AccountKey: domain.AccountKey{LedgerName: ledger, Account: target.Account.GetAddr()},
 					Key:        key,
 				}
-				s.AccountMetadata().Put(metaKey, value)
+				ctx.AccountEffects.PutMetadata(s, metaKey, value, sourceDate)
 			}
 		case *commonpb.Target_TransactionId:
 			if len(sm.GetMetadata()) > 0 {
@@ -424,7 +424,7 @@ func processMirrorDeletedMetadata(ledger string, dm *raftcmdpb.MirrorDeletedMeta
 				AccountKey: domain.AccountKey{LedgerName: ledger, Account: target.Account.GetAddr()},
 				Key:        dm.GetKey(),
 			}
-			if err := s.AccountMetadata().Delete(metaKey); err != nil {
+			if err := ctx.AccountEffects.DeleteMetadata(s, metaKey, sourceDate); err != nil {
 				return nil, domain.StoreFailure("deleting account metadata", err)
 			}
 		case *commonpb.Target_TransactionId:
@@ -477,7 +477,7 @@ func processMirrorRevertedTransaction(ledger string, rt *raftcmdpb.MirrorReverte
 
 	// Apply reversed postings with force=true (auto-init missing volumes)
 	for _, posting := range rt.GetReversePostings() {
-		if err := applyPosting(s, ledger, posting, true, ctx.AssetCache); err != nil {
+		if err := applyPosting(s, ledger, posting, true, ctx.AssetCache, &ctx.AccountEffects); err != nil {
 			return nil, err
 		}
 	}

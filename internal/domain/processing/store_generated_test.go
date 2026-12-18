@@ -1846,17 +1846,17 @@ func (m *MockSignalSink) EXPECT() *MockSignalSinkMockRecorder {
 }
 
 // CompleteOrder mocks base method.
-func (m *MockSignalSink) CompleteOrder(scope Scope, order *raftcmdpb.Order, log *commonpb.Log) domain.Describable {
+func (m *MockSignalSink) CompleteOrder(scope Scope, order *raftcmdpb.Order, log *commonpb.Log, effects *AccountEffects) domain.Describable {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CompleteOrder", scope, order, log)
+	ret := m.ctrl.Call(m, "CompleteOrder", scope, order, log, effects)
 	ret0, _ := ret[0].(domain.Describable)
 	return ret0
 }
 
 // CompleteOrder indicates an expected call of CompleteOrder.
-func (mr *MockSignalSinkMockRecorder) CompleteOrder(scope, order, log any) *MockSignalSinkCompleteOrderCall {
+func (mr *MockSignalSinkMockRecorder) CompleteOrder(scope, order, log, effects any) *MockSignalSinkCompleteOrderCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteOrder", reflect.TypeOf((*MockSignalSink)(nil).CompleteOrder), scope, order, log)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteOrder", reflect.TypeOf((*MockSignalSink)(nil).CompleteOrder), scope, order, log, effects)
 	return &MockSignalSinkCompleteOrderCall{Call: call}
 }
 
@@ -1872,13 +1872,13 @@ func (c *MockSignalSinkCompleteOrderCall) Return(arg0 domain.Describable) *MockS
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockSignalSinkCompleteOrderCall) Do(f func(Scope, *raftcmdpb.Order, *commonpb.Log) domain.Describable) *MockSignalSinkCompleteOrderCall {
+func (c *MockSignalSinkCompleteOrderCall) Do(f func(Scope, *raftcmdpb.Order, *commonpb.Log, *AccountEffects) domain.Describable) *MockSignalSinkCompleteOrderCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockSignalSinkCompleteOrderCall) DoAndReturn(f func(Scope, *raftcmdpb.Order, *commonpb.Log) domain.Describable) *MockSignalSinkCompleteOrderCall {
+func (c *MockSignalSinkCompleteOrderCall) DoAndReturn(f func(Scope, *raftcmdpb.Order, *commonpb.Log, *AccountEffects) domain.Describable) *MockSignalSinkCompleteOrderCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
