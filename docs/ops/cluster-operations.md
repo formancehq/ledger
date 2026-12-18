@@ -630,6 +630,12 @@ The force path then:
 2. The updated `ConfState` is persisted to the WAL snapshot immediately (before the peer row is deleted, so a crash between the two heals to "voter absent, orphan address" rather than "voter present, unreachable")
 3. `Membership.CompleteForceRemove` uses one synchronized Pebble batch to delete the peer row and intent and write the removed-member tombstone. After that batch succeeds, it drops the peer from the in-memory cache, transport, and service pool. Raft processing resumes with the reduced quorum.
 
+After local recovery, the leader uses the regained quorum to commit the
+removal through Raft and propagate it to survivors. The force RPC can return
+before this completes. A replacement with the same node ID retries its join
+until the logged removal applies. If leadership changes before replication
+completes, the new leader may still have the prior configuration.
+
 The live etcd/raft tracker mutation in step 1 cannot be rolled back safely. If
 the WAL persistence in step 2 or the Pebble batch write or sync in step 3
 fails, the command returns an error and the node

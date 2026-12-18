@@ -161,13 +161,16 @@ limits for other hardware or concurrent workloads.
 
 #### Force path (`ForceRemoveNode`)
 
-This path is intentionally leader-local: `rawNode.ApplyConfChange` mutates only the leader's raft state; followers (if any survive) will learn about it via the next snapshot they receive to catch up. The design extends the existing two-write sequence to atomically embed the blacklist write in the second one:
+Emergency admission changes the local Raft tracker before replicas can
+agree on a new configuration. A separate reconciliation step replicates the
+removal once the reduced configuration can confirm a quorum.
 
 1. Validate the required member identity and write and sync a `ZoneClusterPersistent` force-removal intent with its `(nodeID, instanceID, removedAt)`, then call `rawNode.ApplyConfChange(cc)` — irreversible live tracker mutation; returns the new `ConfState`.
 2. `wal.UpdateSnapshotConfState(cs)` writes the local membership checkpoint before the Pebble cleanup batch and preserves the membership index.
 3. `membership.CompleteForceRemove(nodeID, instanceID, removedAt)` commits and synchronizes a Pebble batch atomic between:
    - Delete of the peer row.
    - Put of `RemovedMembers[nodeID, instanceID]`.
+   - Put of the pending replication key for the same identity.
    - Delete of the force-removal intent.
 
 The batch's `CommitSync` is the durability boundary for the peer deletion, tombstone, and intent deletion. A sync failure is terminal; startup repairs any remaining intent. There is no separate Pebble WAL barrier after the batch.
@@ -242,9 +245,26 @@ startup discards the intent and retains the peer. This decision precedes
 
 #### Follower learning about a force-remove
 
-Followers do not apply the leader's local `ApplyConfChange` — force is leader-local by design. They learn the new ConfState through Raft snapshot metadata and obtain the
-updated primary-store rows, including `RemovedMembers`, through the separate
-Pebble checkpoint synchronization. No new propagation mechanism is introduced.
+The emergency RPC completes after the local ConfState and tombstone are
+durable. A leader periodically checks for pending forced removals. When it
+can obtain a quorum ReadIndex, it checks that the target ID is still absent
+and proposes an ordinary `ConfChangeRemoveNode` with the removed instance ID.
+The entry reaches survivors over the regular Raft transport. Applying it
+clears the pending key for that exact identity together with the peer row
+deletion and replicated tombstone. The logged tombstone uses the ordinary
+`consensus` reason.
+
+Before that application, admission rejects fresh joins at the target ID
+with a retryable error. A logged registration at that ID supersedes any
+pending removal. The reconciler also skips an ID that is present in the
+current Raft configuration, including a replacement admitted by an older
+leader. The pending key lives in cluster-local storage. It survives local
+restart and in-cluster snapshots and is discarded on cross-cluster restore.
+
+A surviving replica that has only the prior configuration can still win
+leadership if the confirming removal has not committed. Followers can also
+learn the updated ConfState and tombstones through a Raft snapshot. Operators
+must still isolate the retired incarnation before force removal.
 
 ### Enforcement Points
 

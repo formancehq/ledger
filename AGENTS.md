@@ -97,7 +97,7 @@ Key rules that apply broadly:
 - Keep one file per command and one file per HTTP handler.
 - Do not introduce global variables for flags; use structs.
 - Do not ignore errors. Handle them explicitly, or use `_ = ...` with a justification comment when intentional.
-- Keep a struct's methods colocated with the struct; extract composed sub-types rather than scattering methods across files.
+- Define every method in the same Go file as its receiver struct. See the [code conventions](docs/technical/contributing/conventions.md#struct-methods-colocation).
 - Prefer existing repository patterns and DRY solutions over parallel abstractions.
 - Every CLI invoked by repository scripts or documented as a contributor prerequisite must be provided by the Nix development environment and pinned through `flake.lock`; do not add host-only CLI dependencies.
 - Build artifacts belong under `build/`, never the repository root.

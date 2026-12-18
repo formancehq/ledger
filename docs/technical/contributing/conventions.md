@@ -19,7 +19,12 @@ Each HTTP handler has its own file in `internal/adapter/http/`:
 
 ### Struct methods colocation
 
-All methods (receiver functions) for a given struct must be defined in the **same file** as the struct definition. Standalone functions (constructors, helpers) may live in separate files within the same package. If a file grows large because its struct has many methods, extract sub-types (composition) rather than splitting methods across files.
+Put every method with a value or pointer receiver in the **same Go source
+file** as its receiver struct. This applies to both exported and unexported
+methods, including methods added to existing structs. Standalone functions,
+including constructors and helpers, may live in other files in the package.
+If a struct accumulates too many responsibilities, extract a composed type
+and keep its methods with its own declaration.
 
 ## Naming
 
