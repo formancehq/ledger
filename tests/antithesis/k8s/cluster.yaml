@@ -51,8 +51,8 @@ spec:
       memory: 2Gi
 
   experimental:
-    storeCheck: true
-    bloom: true
+    - storeCheck
+    - bloom
 
   # Extra env vars not yet in the CRD spec.
   extraEnv:

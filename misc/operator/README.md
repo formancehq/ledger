@@ -378,8 +378,8 @@ metrics derived from those spans. Ledger adds no local trace-retention buffer.
 
 ## Store checker
 
-For a temporary integrity check, set `spec.experimental.storeCheck: true`
-on the Cluster. The default is `false`. See the
+For a temporary integrity check, add `storeCheck` to the Cluster's
+`spec.experimental` list. The checker is disabled by default. See the
 [activation and removal procedure](../../docs/ops/correctness.md#enable-the-experimental-store-checker).
 
 ## Health check interval
@@ -549,8 +549,7 @@ spec:
   goMemLimitRatio: 90
 ```
 
-Application Bloom filters are experimental in RC.7. Set
-`spec.experimental.bloom: true` to use the per-type settings in `spec.bloom`.
+Application Bloom filters are experimental in RC.7. Add `bloom` to `spec.experimental` to use the per-type settings in `spec.bloom`.
 On an existing Cluster, increase `spec.clusterPolicyRevision` when changing
 the opt-in or sizing. Follow the
 [sizing and policy revision procedure](../../docs/ops/deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).

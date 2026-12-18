@@ -13,7 +13,7 @@ spec:
   raft:
     maintenanceInterval: 1h
   experimental:
-    bloom: true
+    - bloom
   bloom:
     volumes:
       expectedKeys: 50000

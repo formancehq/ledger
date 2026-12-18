@@ -874,7 +874,7 @@
     },
     "bloom": {
       "additionalProperties": false,
-      "description": "Application Bloom filter configuration per attribute type. Used when experimental.bloom is true.",
+      "description": "Application Bloom filter configuration per attribute type. Used when spec.experimental includes bloom.",
       "properties": {
         "boundaries": {
           "additionalProperties": false,
@@ -1079,7 +1079,7 @@
       ]
     },
     "clusterPolicyRevision": {
-      "description": "ClusterPolicyRevision is the monotonic revision number the leader must\npropose to replace the committed cluster policy. Bump this whenever you\nchange idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,\nbloom, experimental.bloom, or cache.rotationThreshold. The API server rejects\nsuch a change without a bump, and rejects a decrease. The leader proposes the policy\nonly when this exceeds the applied revision.\nDefault: 1.",
+      "description": "ClusterPolicyRevision is the monotonic revision number the leader must\npropose to replace the committed cluster policy. Bump this whenever you\nchange idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,\nbloom sizing, the bloom opt-in, or cache.rotationThreshold. The API server\nrejects these changes without a bump and rejects decreases. The leader\nproposes the policy only when this exceeds the applied revision.\nDefault: 1.",
       "format": "int64",
       "minimum": 1,
       "type": "integer"
@@ -1204,19 +1204,18 @@
       "x-kubernetes-list-type": "map"
     },
     "experimental": {
-      "additionalProperties": false,
-      "description": "Experimental configures opt-in server features.",
-      "properties": {
-        "bloom": {
-          "description": "Bloom enables application Bloom filters configured in spec.bloom. Defaults to false.\nChanging this setting requires increasing clusterPolicyRevision.",
-          "type": "boolean"
-        },
-        "storeCheck": {
-          "description": "StoreCheck enables the on-demand CheckStore RPC on Ledger Pods. Defaults to false.",
-          "type": "boolean"
-        }
+      "description": "Experimental lists the opt-in server features enabled on Ledger Pods.",
+      "items": {
+        "description": "ExperimentalFeature identifies an opt-in server feature.",
+        "enum": [
+          "storeCheck",
+          "bloom"
+        ],
+        "type": "string"
       },
-      "type": "object"
+      "type": "array",
+      "uniqueItems": true,
+      "x-kubernetes-list-type": "set"
     },
     "extraEnv": {
       "description": "ExtraEnv is a list of additional environment variables to inject into ledger containers.\nNames must be unique and must not collide with environment variables generated\nby the operator from this Cluster's typed configuration.",
@@ -4122,8 +4121,8 @@
       "rule": "(has(self.hashAlgorithm) == has(oldSelf.hashAlgorithm) \u0026\u0026 (!has(self.hashAlgorithm) || self.hashAlgorithm == oldSelf.hashAlgorithm) \u0026\u0026 has(self.bloom) == has(oldSelf.bloom) \u0026\u0026 (!has(self.bloom) || self.bloom == oldSelf.bloom) \u0026\u0026 (has(self.cache) \u0026\u0026 has(self.cache.rotationThreshold) ? self.cache.rotationThreshold : 0) == (has(oldSelf.cache) \u0026\u0026 has(oldSelf.cache.rotationThreshold) ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) \u003e (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)"
     },
     {
-      "message": "changing experimental.bloom requires increasing clusterPolicyRevision",
-      "rule": "(has(self.experimental) \u0026\u0026 has(self.experimental.bloom) \u0026\u0026 self.experimental.bloom) == (has(oldSelf.experimental) \u0026\u0026 has(oldSelf.experimental.bloom) \u0026\u0026 oldSelf.experimental.bloom) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) \u003e (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)"
+      "message": "adding or removing bloom in experimental requires increasing clusterPolicyRevision",
+      "rule": "(has(self.experimental) \u0026\u0026 'bloom' in self.experimental) == (has(oldSelf.experimental) \u0026\u0026 'bloom' in oldSelf.experimental) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) \u003e (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)"
     },
     {
       "message": "WAL storage backend is immutable after Cluster creation, including hostPath.path",

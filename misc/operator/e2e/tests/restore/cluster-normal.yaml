@@ -4,7 +4,7 @@ metadata:
   name: restore-cluster
 spec:
   experimental:
-    storeCheck: true
+    - storeCheck
   replicas: 1
   image:
     repository: ledger

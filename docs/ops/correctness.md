@@ -14,19 +14,19 @@ check, restart the target server with `--experimental-store-check` or
 `EXPERIMENTAL_STORE_CHECK=true`. Each node logs its effective setting at normal
 startup as `Experimental store checker configuration` with an `enabled` field.
 
-For an Operator-managed Cluster, set `spec.experimental.storeCheck: true`
+For an Operator-managed Cluster, add `storeCheck` to `spec.experimental`
 and wait for the Pods to roll out.
 
 ```yaml
 spec:
   experimental:
-    storeCheck: true
+    - storeCheck
 ```
 
 If a development manifest already sets `EXPERIMENTAL_STORE_CHECK` in
 `spec.extraEnv`, remove that entry in the same edit. The Operator reserves
-the variable for the typed field. Omit the field or set it to `false` to
-disable the checker on the next rollout.
+the variable for the experimental feature list. Remove `storeCheck` from the
+list to disable the checker on the next rollout.
 
 Target the enabled node directly when only some nodes have opted in. With
 authorization enabled, the RPC requires `ledger:ReadOps` through the

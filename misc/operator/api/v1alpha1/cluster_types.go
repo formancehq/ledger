@@ -45,7 +45,7 @@ type ClusterList struct {
 // +kubebuilder:validation:XValidation:rule="(has(self.backupHistoryLimit) == has(oldSelf.backupHistoryLimit) && (!has(self.backupHistoryLimit) || self.backupHistoryLimit == oldSelf.backupHistoryLimit)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing backupHistoryLimit requires increasing clusterPolicyRevision"
 // +kubebuilder:validation:XValidation:rule="(has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) >= (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="clusterPolicyRevision must not decrease"
 // +kubebuilder:validation:XValidation:rule="(has(self.hashAlgorithm) == has(oldSelf.hashAlgorithm) && (!has(self.hashAlgorithm) || self.hashAlgorithm == oldSelf.hashAlgorithm) && has(self.bloom) == has(oldSelf.bloom) && (!has(self.bloom) || self.bloom == oldSelf.bloom) && (has(self.cache) && has(self.cache.rotationThreshold) ? self.cache.rotationThreshold : 0) == (has(oldSelf.cache) && has(oldSelf.cache.rotationThreshold) ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing hashAlgorithm, bloom, or cache.rotationThreshold requires increasing clusterPolicyRevision"
-// +kubebuilder:validation:XValidation:rule="(has(self.experimental) && has(self.experimental.bloom) && self.experimental.bloom) == (has(oldSelf.experimental) && has(oldSelf.experimental.bloom) && oldSelf.experimental.bloom) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing experimental.bloom requires increasing clusterPolicyRevision"
+// +kubebuilder:validation:XValidation:rule="(has(self.experimental) && 'bloom' in self.experimental) == (has(oldSelf.experimental) && 'bloom' in oldSelf.experimental) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="adding or removing bloom in experimental requires increasing clusterPolicyRevision"
 // +kubebuilder:validation:XValidation:rule="(has(self.persistence) && has(self.persistence.wal) && has(self.persistence.wal.hostPath)) == (has(oldSelf.persistence) && has(oldSelf.persistence.wal) && has(oldSelf.persistence.wal.hostPath)) && (!has(self.persistence) || !has(self.persistence.wal) || !has(self.persistence.wal.hostPath) || self.persistence.wal.hostPath.path == oldSelf.persistence.wal.hostPath.path)",message="WAL storage backend is immutable after Cluster creation, including hostPath.path"
 // +kubebuilder:validation:XValidation:rule="(has(self.persistence) && has(self.persistence.data) && has(self.persistence.data.hostPath)) == (has(oldSelf.persistence) && has(oldSelf.persistence.data) && has(oldSelf.persistence.data.hostPath)) && (!has(self.persistence) || !has(self.persistence.data) || !has(self.persistence.data.hostPath) || self.persistence.data.hostPath.path == oldSelf.persistence.data.hostPath.path)",message="data storage backend is immutable after Cluster creation, including hostPath.path"
 type ClusterSpec struct {
@@ -212,9 +212,9 @@ type ClusterSpec struct {
 	// ClusterPolicyRevision is the monotonic revision number the leader must
 	// propose to replace the committed cluster policy. Bump this whenever you
 	// change idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,
-	// bloom, experimental.bloom, or cache.rotationThreshold. The API server rejects
-	// such a change without a bump, and rejects a decrease. The leader proposes the policy
-	// only when this exceeds the applied revision.
+	// bloom sizing, the bloom opt-in, or cache.rotationThreshold. The API server
+	// rejects these changes without a bump and rejects decreases. The leader
+	// proposes the policy only when this exceeds the applied revision.
 	// Default: 1.
 	// +kubebuilder:validation:Minimum=1
 	// +optional
@@ -270,7 +270,7 @@ type ClusterSpec struct {
 	// +optional
 	Snapshot *SnapshotConfig `json:"snapshot,omitempty"`
 
-	// Application Bloom filter configuration per attribute type. Used when experimental.bloom is true.
+	// Application Bloom filter configuration per attribute type. Used when spec.experimental includes bloom.
 	// +optional
 	Bloom *BloomConfig `json:"bloom,omitempty"`
 
@@ -325,9 +325,10 @@ type ClusterSpec struct {
 	// +optional
 	GoMemLimitRatio *int32 `json:"goMemLimitRatio,omitempty"`
 
-	// Experimental configures opt-in server features.
+	// Experimental lists the opt-in server features enabled on Ledger Pods.
+	// +listType=set
 	// +optional
-	Experimental *ExperimentalConfig `json:"experimental,omitempty"`
+	Experimental []ExperimentalFeature `json:"experimental,omitempty"`
 
 	// ExtraEnv is a list of additional environment variables to inject into ledger containers.
 	// Names must be unique and must not collide with environment variables generated
@@ -1524,17 +1525,17 @@ type EndpointsStatus struct {
 	External bool `json:"external"`
 }
 
-// ExperimentalConfig controls experimental server features.
-type ExperimentalConfig struct {
-	// StoreCheck enables the on-demand CheckStore RPC on Ledger Pods. Defaults to false.
-	// +optional
-	StoreCheck bool `json:"storeCheck,omitempty"`
+// ExperimentalFeature identifies an opt-in server feature.
+// +kubebuilder:validation:Enum=storeCheck;bloom
+type ExperimentalFeature string
 
-	// Bloom enables application Bloom filters configured in spec.bloom. Defaults to false.
-	// Changing this setting requires increasing clusterPolicyRevision.
-	// +optional
-	Bloom bool `json:"bloom,omitempty"`
-}
+const (
+	// ExperimentalStoreCheck enables the on-demand CheckStore RPC.
+	ExperimentalStoreCheck ExperimentalFeature = "storeCheck"
+	// ExperimentalBloom enables sizing from spec.bloom. Adding or removing this
+	// feature requires increasing clusterPolicyRevision.
+	ExperimentalBloom ExperimentalFeature = "bloom"
+)
 
 // BloomConfig holds bloom filter configuration per attribute type.
 type BloomConfig struct {

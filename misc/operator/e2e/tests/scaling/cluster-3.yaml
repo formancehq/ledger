@@ -4,7 +4,7 @@ metadata:
   name: scale-cluster
 spec:
   experimental:
-    storeCheck: true
+    - storeCheck
   replicas: 3
   image:
     repository: ledger
