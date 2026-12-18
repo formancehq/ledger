@@ -827,13 +827,6 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 		pb.sentinelTracer = fsm.sentinelTracer
 	}
 
-	// Capture query checkpoint deletions.
-	for _, r := range ret.Results {
-		if cpID := r.QueryCheckpointDeleted; cpID > 0 {
-			pb.checkpointDeletes = append(pb.checkpointDeletes, cpID)
-		}
-	}
-
 	return pb, nil
 }
 
@@ -948,8 +941,10 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	}
 
 	// Dispatch post-commit side effects using captured data.
-	for _, cpID := range pb.checkpointDeletes {
-		fsm.deleteQueryCheckpointFiles(cpID)
+	for _, result := range pb.Result.Results {
+		for _, cpID := range result.queryCheckpointDeletes {
+			fsm.deleteQueryCheckpointFiles(cpID)
+		}
 	}
 
 	fsm.notifier.NotifyLogsCommitted(pb.lastSequenceID)
@@ -1893,12 +1888,9 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	fsm.logsAppendedCounter.Add(ctx, int64(len(createdLogs)))
 
-	// Detect query checkpoint create/delete for gating.
-	// The processor that created / deleted the checkpoint also emits the id;
-	// previously this was reconstructed by walking pendingQueryCheckpointSaves
-	// and proposals.BatchOrders(proposal).
+	// A creation triggers a checkpoint barrier. Deletions use the same staged
+	// IDs that Merge removed from the registry.
 	queryCheckpointCreated := buffer.QueryCheckpointCreated()
-	queryCheckpointDeleted := buffer.QueryCheckpointDeleted()
 
 	return &ApplyResult{
 		ProposalID:             proposal.GetId(),
@@ -1907,7 +1899,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		SinkConfigChanged:      sinkConfigChanged,
 		MirrorConfigChanged:    mirrorConfigChanged,
 		QueryCheckpointCreated: queryCheckpointCreated,
-		QueryCheckpointDeleted: queryCheckpointDeleted,
+		queryCheckpointDeletes: buffer.snapshotQueryCheckpointDeletes(),
 		volumeUpdates:          buffer.KeptVolumeUpdates(),
 		purgedVolumeKeys:       buffer.PurgedVolumeKeys(),
 		closedAccounts:         slices.Clone(buffer.closedAccounts),
@@ -2165,7 +2157,6 @@ type PreparedBatch struct {
 	mirrorConfigChanged   bool
 	bloomReplacement      bool
 	bloomReplacementEpoch uint64
-	checkpointDeletes     []uint64
 
 	// Sentinel data (captured during prepare, validated after commit).
 	sentinelMode               bool
@@ -2207,9 +2198,8 @@ type ApplyResult struct {
 	// physical Pebble checkpoints before continuing with remaining entries.
 	QueryCheckpointCreated uint64
 
-	// QueryCheckpointDeleted holds the checkpoint ID when a DeleteQueryCheckpoint
-	// order was processed. Signals ApplyEntries to clean up physical files after commit.
-	QueryCheckpointDeleted uint64
+	// queryCheckpointDeletes owns the registry deletions to clean up after commit.
+	queryCheckpointDeletes []uint64
 
 	// volumeUpdates and createdLogs are captured for post-commit verification.
 	// Not exported because they are only used internally by ApplyEntries.
