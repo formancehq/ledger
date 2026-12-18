@@ -215,14 +215,15 @@ undeclared propagates `COVERAGE_MISS` from the coverage gate.
 A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
 reads. A retained outcome takes precedence. Otherwise apply reaches the
 order in sequence. A handler can still check an opted-in skip using static
-coverage before it needs preparation. The `preparation_skip` options on
-`LedgerApplyOrder` generate this check and must agree with the
-[public skip whitelist](skippable-orders.md):
+coverage before it needs preparation. The generator derives the Raft
+check from the [public skip whitelist](skippable-orders.md):
 
 - Create transaction and execute Numscript check for an existing reference.
 - Revert checks whether the target transaction is already reverted.
 - Delete metadata checks whether the key is already absent on the target
   account or transaction.
+- Add and remove account type check whether the name already exists or is
+  already absent, respectively.
 
 A matching business refusal produces the usual audited skip. If the check
 finds that the operation can proceed, apply returns the retryable

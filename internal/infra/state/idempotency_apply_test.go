@@ -213,6 +213,77 @@ func checkPreloadUnavailableMetadataDeletion(t *testing.T, target *commonpb.Targ
 	require.NotNil(t, result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetDeletedMetadata())
 }
 
+func TestApplyProposal_PreloadUnavailableChecksAccountTypes(t *testing.T) {
+	t.Parallel()
+
+	machine, store, _ := newTestMachine(t)
+	const ledger = "forwarded-account-types"
+	accountType := &commonpb.AccountType{Name: "clearing", Pattern: "clearing:{id}"}
+	add := &raftcmdpb.LedgerApplyOrder_AddAccountType{
+		AddAccountType: &raftcmdpb.AddAccountTypeOrder{AccountType: accountType},
+	}
+	remove := &raftcmdpb.LedgerApplyOrder_RemoveAccountType{
+		RemoveAccountType: &raftcmdpb.RemoveAccountTypeOrder{Name: accountType.GetName()},
+	}
+	const exists = commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS
+	const missing = commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+
+	for i, tc := range []struct {
+		key       string
+		add       bool
+		forwarded bool
+		skip      commonpb.ErrorReason
+	}{
+		{key: "absent", forwarded: true, skip: missing},
+		{key: "add", add: true, forwarded: true},
+		{key: "add", add: true},
+		{key: "duplicate", add: true, forwarded: true, skip: exists},
+		{key: "remove", forwarded: true},
+		{key: "remove"},
+	} {
+		apply := &raftcmdpb.LedgerApplyOrder{Data: remove, SkippableReasons: []commonpb.ErrorReason{missing}}
+		if tc.add {
+			apply = &raftcmdpb.LedgerApplyOrder{Data: add, SkippableReasons: []commonpb.ErrorReason{exists}}
+		}
+		order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger:  ledger,
+			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: apply},
+		}}}
+		if tc.forwarded {
+			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
+		}
+		index := uint64(i) + 2
+		proposal := makeProposal(index, order)
+		proposal.Idempotency = &commonpb.Idempotency{Key: tc.key}
+		result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, proposal))
+		require.NoError(t, err, tc)
+		outcome := result.Results[0]
+		if tc.forwarded && tc.skip == commonpb.ErrorReason_ERROR_REASON_UNSPECIFIED {
+			require.ErrorIs(t, outcome.Error, domain.ErrPreloadUnavailable, tc)
+			require.False(t, outcome.AuditEntryWritten, tc)
+
+			continue
+		}
+
+		require.NoError(t, outcome.Error, tc)
+		require.True(t, outcome.AuditEntryWritten, tc)
+		require.False(t, outcome.Replayed, tc)
+		require.Len(t, outcome.Logs, 1, tc)
+		log := outcome.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData()
+		switch {
+		case tc.forwarded:
+			require.Equal(t, tc.skip, log.GetOrderSkipped().GetReason(), tc)
+		case tc.add:
+			require.Equal(t, accountType.GetName(), log.GetAddedAccountType().GetAccountType().GetName(), tc)
+		default:
+			require.Equal(t, accountType.GetName(), log.GetRemovedAccountType().GetName(), tc)
+		}
+	}
+}
+
 // TestApplyProposal_PerProposalIdempotency exercises the per-proposal
 // idempotency the FSM applies in applyProposal: a duplicate proposal (same key,
 // same ordered orders) replays the first outcome instead of re-executing, a

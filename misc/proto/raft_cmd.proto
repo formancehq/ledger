@@ -6,7 +6,6 @@ option go_package = "github.com/formancehq/ledger/v3/internal/proto/raftcmdpb";
 
 import "common.proto";
 import "signature.proto";
-import "google/protobuf/descriptor.proto";
 
 // Order represents a request to be processed by the FSM.
 // The FSM is responsible for interpreting the request and applying the changes.
@@ -275,19 +274,12 @@ message PromoteLedgerOrder {}
 
 message DeleteLedgerOrder {}
 
-// The annotated handler can decide this skip with static coverage before
-// returning PRELOAD_UNAVAILABLE. It must stop before any business write
-// when preparation is missing. This option only affects code generation.
-extend google.protobuf.FieldOptions {
-  common.ErrorReason preparation_skip = 71002;
-}
-
 message LedgerApplyOrder {
   oneof data {
-    CreateTransactionOrder create_transaction = 1 [(preparation_skip) = ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT];
+    CreateTransactionOrder create_transaction = 1;
     SaveMetadataOrder add_metadata = 2;
-    RevertTransactionOrder revert_transaction = 3 [(preparation_skip) = ERROR_REASON_TRANSACTION_ALREADY_REVERTED];
-    DeleteMetadataOrder delete_metadata = 4 [(preparation_skip) = ERROR_REASON_METADATA_NOT_FOUND];
+    RevertTransactionOrder revert_transaction = 3;
+    DeleteMetadataOrder delete_metadata = 4;
     SetMetadataFieldTypeOrder set_metadata_field_type = 5;
     RemoveMetadataFieldTypeOrder remove_metadata_field_type = 6;
     CreateIndexOrder create_index = 7;
@@ -295,7 +287,7 @@ message LedgerApplyOrder {
     AddAccountTypeOrder add_account_type = 9;
     RemoveAccountTypeOrder remove_account_type = 10;
     UpdateDefaultEnforcementModeOrder update_default_enforcement_mode = 11;
-    ExecuteNumscriptOrder execute_numscript = 13 [(preparation_skip) = ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT];
+    ExecuteNumscriptOrder execute_numscript = 13;
   }
   // skippable_reasons opts the apply order into a "continue-on-failure"
   // mode: when the FSM produces a business error whose `Reason()`

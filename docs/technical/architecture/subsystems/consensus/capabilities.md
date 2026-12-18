@@ -309,8 +309,8 @@ starting an RC.7 member.
 
 The same cutover changes the handling of the existing
 `PRELOAD_UNAVAILABLE` marker. RC.7 can decide an opted-in transaction
-reference, reversion, or metadata skip on a ledger account or transaction using the order's static
-coverage. The `preparation_skip` field options generate the Go check
+reference, reversion, metadata, or account-type skip using the order's
+static coverage. The public whitelist also generates the Raft check
 without changing encoded orders or adding a capability. RC.6 returns the gap
 before dispatch. RC.7 starts with a fresh
 Raft log and no mixed-version voters. Audit replay reaches the same skip

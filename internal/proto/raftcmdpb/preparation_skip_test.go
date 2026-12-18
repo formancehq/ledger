@@ -31,7 +31,9 @@ func TestCanCheckSkipBeforePreparation(t *testing.T) {
 		{"revert with wrong reason", &LedgerApplyOrder_RevertTransaction{RevertTransaction: &RevertTransactionOrder{}}, referenceConflict, false},
 		{"account metadata", &LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &DeleteMetadataOrder{Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "world"}}}}}, metadataMissing, true},
 		{"transaction metadata", &LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &DeleteMetadataOrder{Target: &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 1}}}}, metadataMissing, true},
-		{"account type", &LedgerApplyOrder_AddAccountType{AddAccountType: &AddAccountTypeOrder{}}, accountTypeExists, false},
+		{"account type", &LedgerApplyOrder_AddAccountType{AddAccountType: &AddAccountTypeOrder{}}, accountTypeExists, true},
+		{"remove account type", &LedgerApplyOrder_RemoveAccountType{RemoveAccountType: &RemoveAccountTypeOrder{}}, commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND, true},
+		{"unrelated action", &LedgerApplyOrder_AddMetadata{AddMetadata: &SaveMetadataOrder{}}, metadataMissing, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

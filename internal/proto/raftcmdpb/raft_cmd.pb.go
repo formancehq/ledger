@@ -11,7 +11,6 @@ import (
 	signaturepb "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
-	descriptorpb "google.golang.org/protobuf/types/descriptorpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -6425,28 +6424,11 @@ func (x *AttributeID) GetTag() uint64 {
 	return 0
 }
 
-var file_raft_cmd_proto_extTypes = []protoimpl.ExtensionInfo{
-	{
-		ExtendedType:  (*descriptorpb.FieldOptions)(nil),
-		ExtensionType: (*commonpb.ErrorReason)(nil),
-		Field:         71002,
-		Name:          "raft.preparation_skip",
-		Tag:           "varint,71002,opt,name=preparation_skip,enum=common.ErrorReason",
-		Filename:      "raft_cmd.proto",
-	},
-}
-
-// Extension fields to descriptorpb.FieldOptions.
-var (
-	// optional common.ErrorReason preparation_skip = 71002;
-	E_PreparationSkip = &file_raft_cmd_proto_extTypes[0]
-)
-
 var File_raft_cmd_proto protoreflect.FileDescriptor
 
 const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
-	"\x0eraft_cmd.proto\x12\x04raft\x1a\fcommon.proto\x1a\x0fsignature.proto\x1a google/protobuf/descriptor.proto\"\xc3\x01\n" +
+	"\x0eraft_cmd.proto\x12\x04raft\x1a\fcommon.proto\x1a\x0fsignature.proto\"\xc3\x01\n" +
 	"\x05Order\x12>\n" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
@@ -6601,12 +6583,12 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x06target\x18\x01 \x01(\v2\x0e.common.TargetR\x06target\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\"\x14\n" +
 	"\x12PromoteLedgerOrder\"\x13\n" +
-	"\x11DeleteLedgerOrder\"\x9c\b\n" +
-	"\x10LedgerApplyOrder\x12S\n" +
-	"\x12create_transaction\x18\x01 \x01(\v2\x1c.raft.CreateTransactionOrderB\x04\xd0\xd5\"\x05H\x00R\x11createTransaction\x12<\n" +
-	"\fadd_metadata\x18\x02 \x01(\v2\x17.raft.SaveMetadataOrderH\x00R\vaddMetadata\x12S\n" +
-	"\x12revert_transaction\x18\x03 \x01(\v2\x1c.raft.RevertTransactionOrderB\x04\xd0\xd5\"\bH\x00R\x11revertTransaction\x12J\n" +
-	"\x0fdelete_metadata\x18\x04 \x01(\v2\x19.raft.DeleteMetadataOrderB\x04\xd0\xd5\"\x12H\x00R\x0edeleteMetadata\x12X\n" +
+	"\x11DeleteLedgerOrder\"\x84\b\n" +
+	"\x10LedgerApplyOrder\x12M\n" +
+	"\x12create_transaction\x18\x01 \x01(\v2\x1c.raft.CreateTransactionOrderH\x00R\x11createTransaction\x12<\n" +
+	"\fadd_metadata\x18\x02 \x01(\v2\x17.raft.SaveMetadataOrderH\x00R\vaddMetadata\x12M\n" +
+	"\x12revert_transaction\x18\x03 \x01(\v2\x1c.raft.RevertTransactionOrderH\x00R\x11revertTransaction\x12D\n" +
+	"\x0fdelete_metadata\x18\x04 \x01(\v2\x19.raft.DeleteMetadataOrderH\x00R\x0edeleteMetadata\x12X\n" +
 	"\x17set_metadata_field_type\x18\x05 \x01(\v2\x1f.raft.SetMetadataFieldTypeOrderH\x00R\x14setMetadataFieldType\x12a\n" +
 	"\x1aremove_metadata_field_type\x18\x06 \x01(\v2\".raft.RemoveMetadataFieldTypeOrderH\x00R\x17removeMetadataFieldType\x12;\n" +
 	"\fcreate_index\x18\a \x01(\v2\x16.raft.CreateIndexOrderH\x00R\vcreateIndex\x125\n" +
@@ -6615,8 +6597,8 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x10add_account_type\x18\t \x01(\v2\x19.raft.AddAccountTypeOrderH\x00R\x0eaddAccountType\x12N\n" +
 	"\x13remove_account_type\x18\n" +
 	" \x01(\v2\x1c.raft.RemoveAccountTypeOrderH\x00R\x11removeAccountType\x12p\n" +
-	"\x1fupdate_default_enforcement_mode\x18\v \x01(\v2'.raft.UpdateDefaultEnforcementModeOrderH\x00R\x1cupdateDefaultEnforcementMode\x12P\n" +
-	"\x11execute_numscript\x18\r \x01(\v2\x1b.raft.ExecuteNumscriptOrderB\x04\xd0\xd5\"\x05H\x00R\x10executeNumscript\x12@\n" +
+	"\x1fupdate_default_enforcement_mode\x18\v \x01(\v2'.raft.UpdateDefaultEnforcementModeOrderH\x00R\x1cupdateDefaultEnforcementMode\x12J\n" +
+	"\x11execute_numscript\x18\r \x01(\v2\x1b.raft.ExecuteNumscriptOrderH\x00R\x10executeNumscript\x12@\n" +
 	"\x11skippable_reasons\x18\f \x03(\x0e2\x13.common.ErrorReasonR\x10skippableReasonsB\x06\n" +
 	"\x04data\"3\n" +
 	"\x10CreateIndexOrder\x12\x1f\n" +
@@ -6929,8 +6911,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x1dBACKUP_JOB_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19BACKUP_JOB_STATUS_RUNNING\x10\x01\x12\x1e\n" +
 	"\x1aBACKUP_JOB_STATUS_COMPLETE\x10\x02\x12\x1c\n" +
-	"\x18BACKUP_JOB_STATUS_FAILED\x10\x03:_\n" +
-	"\x10preparation_skip\x12\x1d.google.protobuf.FieldOptions\x18ڪ\x04 \x01(\x0e2\x13.common.ErrorReasonR\x0fpreparationSkipB:Z8github.com/formancehq/ledger/v3/internal/proto/raftcmdpbb\x06proto3"
+	"\x18BACKUP_JOB_STATUS_FAILED\x10\x03B:Z8github.com/formancehq/ledger/v3/internal/proto/raftcmdpbb\x06proto3"
 
 var (
 	file_raft_cmd_proto_rawDescOnce sync.Once
@@ -7075,7 +7056,6 @@ var file_raft_cmd_proto_goTypes = []any{
 	(*commonpb.IdempotencyKeyValue)(nil),         // 125: common.IdempotencyKeyValue
 	(*commonpb.MetadataValue)(nil),               // 126: common.MetadataValue
 	(*commonpb.MetadataMap)(nil),                 // 127: common.MetadataMap
-	(*descriptorpb.FieldOptions)(nil),            // 128: google.protobuf.FieldOptions
 }
 var file_raft_cmd_proto_depIdxs = []int32{
 	6,   // 0: raft.Order.ledger_scoped:type_name -> raft.LedgerScopedOrder
@@ -7226,12 +7206,10 @@ var file_raft_cmd_proto_depIdxs = []int32{
 	126, // 145: raft.SaveMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
 	126, // 146: raft.RevertTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
 	126, // 147: raft.SaveLedgerMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	128, // 148: raft.preparation_skip:extendee -> google.protobuf.FieldOptions
-	110, // 149: raft.preparation_skip:type_name -> common.ErrorReason
-	150, // [150:150] is the sub-list for method output_type
-	150, // [150:150] is the sub-list for method input_type
-	149, // [149:150] is the sub-list for extension type_name
-	148, // [148:149] is the sub-list for extension extendee
+	148, // [148:148] is the sub-list for method output_type
+	148, // [148:148] is the sub-list for method input_type
+	148, // [148:148] is the sub-list for extension type_name
+	148, // [148:148] is the sub-list for extension extendee
 	0,   // [0:148] is the sub-list for field type_name
 }
 
@@ -7330,14 +7308,13 @@ func file_raft_cmd_proto_init() {
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raft_cmd_proto_rawDesc), len(file_raft_cmd_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   96,
-			NumExtensions: 1,
+			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_raft_cmd_proto_goTypes,
 		DependencyIndexes: file_raft_cmd_proto_depIdxs,
 		EnumInfos:         file_raft_cmd_proto_enumTypes,
 		MessageInfos:      file_raft_cmd_proto_msgTypes,
-		ExtensionInfos:    file_raft_cmd_proto_extTypes,
 	}.Build()
 	File_raft_cmd_proto = out.File
 	file_raft_cmd_proto_goTypes = nil

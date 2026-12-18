@@ -11,7 +11,7 @@
 // add or extend a per-action whitelist, edit only the .proto annotation.
 // The Go admission code consumes the generated switch and never has to be
 // touched in lockstep. The plugin also emits the Raft preparation skip check
-// from separate annotations on LedgerApplyOrder.
+// from the same public action whitelist.
 //
 // Install:  go build -o protoc-gen-skippable .
 // Usage:    protoc --skippable_out=. --skippable_opt=module=<module> ...
@@ -108,14 +108,8 @@ func main() {
 			return fmt.Errorf("register extension %q: %w", extensionFullName, err)
 		}
 
-		preparationSkip := findExtensionType(gen, preparationSkipExtension)
-		if preparationSkip != nil {
-			if err := resolver.RegisterExtension(preparationSkip); err != nil {
-				return fmt.Errorf("register extension %q: %w", preparationSkipExtension, err)
-			}
-			if err := generatePreparationSkip(gen, extType, preparationSkip, resolver); err != nil {
-				return err
-			}
+		if err := generatePreparationSkip(gen, extType, resolver); err != nil {
+			return err
 		}
 
 		for _, f := range gen.Files {

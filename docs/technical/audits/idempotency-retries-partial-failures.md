@@ -50,7 +50,8 @@ executes in sequence and the forwarded order
 fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE` unless
 its handler can decide an opted-in skip using static coverage. The checks
 cover an existing transaction reference, an already reverted transaction, and
-absent metadata on an account or transaction. A skip commits a result under the key and can be
+absent metadata on an account or transaction, an already existing account type
+on add, and an absent account type on remove. A skip commits a result under the key and can be
 replayed on retry. An earlier order's definitive rejection (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, ...) is
 therefore audited and frozen under the key and replays on retry. Admission's
 overlay folds earlier effects without checking funds, so this ordering is what
