@@ -62,7 +62,11 @@ func TestDoMaintenanceSerializesSnapshotWithForceRemoval(t *testing.T) {
 	snapshot, err := h.durableWAL.Snapshot()
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), snapshot.GetMetadata().GetIndex())
-	require.Equal(t, []uint64{1, 2}, snapshot.GetMetadata().GetConfState().GetVoters())
+	require.Equal(t, []uint64{1, 2, 3}, snapshot.GetMetadata().GetConfState().GetVoters(),
+		"the physical snapshot still describes the configuration captured before removal")
+	sendable, err := h.durableWAL.SnapshotForRaft()
+	require.NoError(t, err)
+	require.Equal(t, []uint64{1, 2}, sendable.GetMetadata().GetConfState().GetVoters())
 	_, restartedVoters := h.restartedState(t)
 	require.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, restartedVoters)
 }
@@ -280,6 +284,7 @@ func TestDoMaintenance_AdvancesSnapshotAndCheckpoint(t *testing.T) {
 	node, setup := newTestMaintenanceNode(t)
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: entry.Term, Commit: entry.Index}, []*raftpb.Entry{entry}))
 	setup.applyEntry(t, ctx, entry)
 
 	persisted := node.fsm.LastPersistedIndex()
@@ -344,6 +349,7 @@ func TestBackgroundMaintenance_WALDirectoryMissing_StopsTheLoop(t *testing.T) {
 	node.config.MaintenanceInterval = time.Millisecond
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: entry.Term, Commit: entry.Index}, []*raftpb.Entry{entry}))
 	setup.applyEntry(t, ctx, entry)
 
 	require.NoError(t, os.RemoveAll(setup.walDir))
@@ -374,6 +380,7 @@ func TestDoMaintenance_SnapshotSaveFailure_RetriesNextTick(t *testing.T) {
 	node, setup := newTestMaintenanceNode(t)
 
 	entry, _ := makeCreateLedgerEntry(t, 1, "test-ledger")
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: entry.Term, Commit: entry.Index}, []*raftpb.Entry{entry}))
 	setup.applyEntry(t, ctx, entry)
 
 	snapDir := filepath.Join(setup.walDir, "snap")

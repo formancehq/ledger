@@ -379,11 +379,15 @@ func Module() fx.Option {
 					return nodeProvideResult{}, fmt.Errorf("reading WAL snapshot: %w", err)
 				}
 
-				freshStart := walFreshStart(len(snapshot.GetMetadata().GetConfState().GetVoters()) == 0)
+				_, confState, err := params.WAL.InitialState()
+				if err != nil {
+					return nodeProvideResult{}, fmt.Errorf("reading initial membership: %w", err)
+				}
+				freshStart := walFreshStart(len(confState.GetVoters()) == 0)
 				params.Logger.WithFields(map[string]any{
 					"freshStart":    freshStart,
-					"walVoters":     snapshot.GetMetadata().GetConfState().GetVoters(),
-					"walLearners":   snapshot.GetMetadata().GetConfState().GetLearners(),
+					"walVoters":     confState.GetVoters(),
+					"walLearners":   confState.GetLearners(),
 					"snapshotIndex": snapshot.GetMetadata().GetIndex(),
 					"snapshotTerm":  snapshot.GetMetadata().GetTerm(),
 				}).Infof("WAL fresh start detection")

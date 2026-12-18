@@ -11,8 +11,18 @@ type WAL interface {
 	// CreateSnapshot, UpdateSnapshotConfState and ApplySnapshot persist a
 	// snapshot file, so each can return ErrWALDirectoryMissing. That one is
 	// terminal: the caller must stop the node rather than retry.
+	// A nil configuration carries forward the live ConfState once the
+	// snapshot index covers it.
 	CreateSnapshot(i uint64, r *raftpb.ConfState, data []byte) error
+	// SnapshotForRaft returns ErrSnapshotTemporarilyUnavailable until the
+	// snapshot index covers the configuration sent to peers.
+	SnapshotForRaft() (*raftpb.Snapshot, error)
+	// UpdateSnapshotConfState persists an unlogged emergency configuration.
 	UpdateSnapshotConfState(cs *raftpb.ConfState) error
+	// VerifyAppliedConfState checks live Raft against durable membership coverage.
+	VerifyAppliedConfState(cs *raftpb.ConfState, index uint64) error
+	// MembershipIndex is the index covered by the configuration in InitialState.
+	MembershipIndex() uint64
 	Compact(u uint64) error
 	Append(state *raftpb.HardState, entries []*raftpb.Entry) error
 	// ApplySnapshot replaces the log with a received snapshot, its HardState,

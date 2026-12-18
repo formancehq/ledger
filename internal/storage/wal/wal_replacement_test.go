@@ -54,8 +54,9 @@ func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 			require.NoError(t, err, string(output))
 
 			restarted := newTestWALAt(t, dir)
-			state, _, err := restarted.InitialState()
+			state, cs, err := restarted.InitialState()
 			require.NoError(t, err)
+			covered := restarted.MembershipIndex()
 			require.Equal(t, uint64(6), state.GetTerm())
 			require.Equal(t, uint64(2), state.GetVote())
 			require.Equal(t, uint64(5), state.GetCommit())
@@ -69,10 +70,15 @@ func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 				loaded, err := restarted.Snapshot()
 				require.NoError(t, err)
 				require.Equal(t, uint64(0), loaded.GetMetadata().GetIndex(), "old WAL remains selected before the switch")
+				require.Equal(t, []uint64{1, 2}, cs.GetVoters())
+				require.Equal(t, uint64(2), covered)
 			} else {
 				loaded, err := restarted.Snapshot()
 				require.NoError(t, err)
 				require.Equal(t, uint64(4), loaded.GetMetadata().GetIndex())
+				require.Equal(t, []uint64{1, 2, 3}, cs.GetVoters())
+				require.Equal(t, uint64(4), covered)
+				require.NoFileExists(t, filepath.Join(dir, etcdWalDir, membershipCheckpointMarker))
 			}
 			_, err = os.Stat(filepath.Join(dir, replacementWALDir))
 			require.ErrorIs(t, err, os.ErrNotExist)
@@ -104,14 +110,17 @@ func TestWALReplacementCrashChild(t *testing.T) {
 	}
 	dir := os.Getenv("LEDGER_WAL_CRASH_DIR")
 	w := newTestWALAt(t, dir)
+	require.NoError(t, w.CreateSnapshot(0, &raftpb.ConfState{Voters: []uint64{1, 2}}, nil))
 	cs := &raftpb.ConfState{Voters: []uint64{1, 2, 3}}
 	require.NoError(t, w.Append(hs(6, 2, 2), []*raftpb.Entry{
-		ent(1, 1, nil), ent(2, 1, nil), ent(3, 3, nil),
+		ent(1, 1, nil), membershipLogEntry(t, 2, raftpb.ConfChangeAddNode, 4), ent(3, 3, nil),
 		ent(4, 3, nil), ent(5, 3, nil),
 	}))
 	require.NoError(t, w.Append(hs(6, 2, 5), []*raftpb.Entry{
 		ent(3, 2, nil), ent(4, 2, nil), ent(5, 6, nil),
 	}))
+	require.NoError(t, w.VerifyAppliedConfState(&raftpb.ConfState{Voters: []uint64{1, 2, 4}}, 2))
+	require.NoError(t, w.UpdateSnapshotConfState(&raftpb.ConfState{Voters: []uint64{1, 2}}))
 	snap := &raftpb.Snapshot{Metadata: snapshotMeta(4, 2, cs), Data: []byte("received")}
 	require.NoError(t, w.snapshotter.Save(snap))
 	if stage != "snapshot file only" {

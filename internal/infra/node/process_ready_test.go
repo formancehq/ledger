@@ -32,7 +32,7 @@ func TestProcessReadyPersistsBeforeSendingAndDefersLocalWork(t *testing.T) {
 		newTestMembership(t), setup.responseSink)
 	require.NoError(t, err)
 
-	cc := &raftpb.ConfChangeV2{}
+	cc := &raftpb.ConfChangeV2{Changes: []*raftpb.ConfChangeSingle{{Type: new(raftpb.ConfChangeUpdateNode), NodeId: new(uint64(1))}}}
 	data, err := proto.Marshal(cc)
 	require.NoError(t, err)
 	entry := &raftpb.Entry{Index: proto.Uint64(1), Term: proto.Uint64(1), Type: new(raftpb.EntryConfChangeV2), Data: data}
