@@ -52,9 +52,9 @@ func TestPartitionVolumes_MissingLedgerIsSoftKept(t *testing.T) {
 
 	buf, _, _ := newTestBuffer(t)
 
-	buf.gatedLedgerTypes = map[string]gatedLedgerType{"ghost": {}}
+	buf.accounts.gatedLedgerTypes = map[string]gatedLedgerType{"ghost": {}}
 
-	result, err := buf.partitionVolumes(volumeUpdate("ghost", "acc"))
+	result, err := buf.accounts.partitionVolumes(volumeUpdate("ghost", "acc"))
 	require.NoError(t, err)
 	require.Len(t, result.kept, 1)
 	require.Empty(t, result.purged)
@@ -93,9 +93,9 @@ func TestPartitionVolumes_UngatedLedgerFailsLoudly(t *testing.T) {
 
 	// No gated pass ran: the map is empty even though the parent cache would
 	// happily serve this ledger.
-	require.Empty(t, buf.gatedLedgerTypes)
+	require.Empty(t, buf.accounts.gatedLedgerTypes)
 
-	result, err := buf.partitionVolumes(volumeUpdate(ledgerName, "acc"))
+	result, err := buf.accounts.partitionVolumes(volumeUpdate(ledgerName, "acc"))
 	require.Error(t, err, "an ungated ledger must not be classified off the parent cache")
 	require.ErrorContains(t, err, "invariant:")
 	require.ErrorContains(t, err, ledgerName)
@@ -135,11 +135,11 @@ func TestValidateTransientVolumes_LedgerStorageFaultPropagates(t *testing.T) {
 	).NewProposalScope()
 	require.NoError(t, err)
 
-	describ := buf.ValidateTransientVolumes(scope)
-	require.NotNil(t, describ, "a non-ErrNotFound ledger read fault must surface")
+	describable := buf.ValidateTransientVolumes(scope)
+	require.NotNil(t, describable, "a non-ErrNotFound ledger read fault must surface")
 
-	_, ok := describ.(*domain.ErrStorageOperation)
-	require.True(t, ok, "expected a storage fault, got %T", describ)
+	_, ok := describable.(*domain.ErrStorageOperation)
+	require.True(t, ok, "expected a storage fault, got %T", describable)
 }
 
 // TestValidateTransientVolumes_PublishesGatedTypes pins the carry-forward
@@ -198,12 +198,12 @@ func TestValidateTransientVolumes_PublishesGatedTypes(t *testing.T) {
 
 	require.Nil(t, buf.ValidateTransientVolumes(scope))
 
-	present, ok := buf.gatedLedgerTypes[presentLedger]
+	present, ok := buf.accounts.gatedLedgerTypes[presentLedger]
 	require.True(t, ok, "a resolved ledger must be published")
 	require.True(t, present.found)
 	require.NotEmpty(t, present.compiled)
 
-	absent, ok := buf.gatedLedgerTypes["absent"]
+	absent, ok := buf.accounts.gatedLedgerTypes["absent"]
 	require.True(t, ok, "a gate-resolved absence must be published, not skipped")
 	require.False(t, absent.found)
 }

@@ -135,7 +135,7 @@ The disjoint encoding pays exactly `len(ephemeral)` per log instead of `2 × len
 
 ### FSM emission
 
-`internal/infra/state/ephemeral_incarnations.go` classifies lifecycle
+`internal/infra/state/account_lifecycle.go` classifies lifecycle
 candidates' distinct touched cells against their state at the preceding order
 boundary. It emits disjoint, deterministically sorted draining, newly kept and
 newly created/purged annotations on the successful order's log. Ordinary cells

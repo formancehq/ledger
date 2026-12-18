@@ -147,7 +147,7 @@ func TestSentinelMergePreservesLogicalPurgeDeltas(t *testing.T) {
 			buf, machine, store := newTestBuffer(t)
 			machine.sentinelMode = true
 			machine.sentinelTracer = NewSentinelTracer(machine.logger)
-			buf.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: "test", AccountTypes: map[string]*commonpb.AccountType{"clearing": {Name: "clearing", Pattern: "clearing:{id}", Persistence: persistence}}})
+			buf.accounts.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: "test", AccountTypes: map[string]*commonpb.AccountType{"clearing": {Name: "clearing", Pattern: "clearing:{id}", Persistence: persistence}}})
 			updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{sentinelVolume("world", "USD", "", 0, 0, 0, 10), sentinelVolume("clearing:1", "USD", "", 0, 0, 10, 10), sentinelVolume("destination", "USD", "", 0, 0, 10, 0)}
 			for _, update := range updates {
 				buf.Volumes().Put(update.Key, update.New)
@@ -186,7 +186,7 @@ func TestSentinelLaterPurgeWithinBatch(t *testing.T) {
 		{sentinelVolume("clearing:1", "USD", "", 10, 0, 10, 10), sentinelVolume("destination", "USD", "", 0, 0, 10, 0)},
 	} {
 		buf.Reset(&commonpb.Timestamp{Data: uint64(i + 1)})
-		buf.gatedLedgerTypes = types
+		buf.accounts.gatedLedgerTypes = types
 		for _, update := range updates {
 			buf.Volumes().Put(update.Key, update.New)
 		}

@@ -87,7 +87,7 @@ func completeBenchmarkAccountFinalization(tb testing.TB, ws *WriteSet, scope pro
 	if err := ws.ValidateTransientVolumes(scope); err != nil {
 		tb.Fatal(err)
 	}
-	if err := ws.ensureAccountIncarnations(scope, 2); err != nil {
+	if err := ws.accounts.ensureAccountIncarnations(scope, 2); err != nil {
 		tb.Fatal(err)
 	}
 	keys := make([]domain.VolumeKey, 0, len(ws.Derived.Volumes.DirtyValues()))
@@ -107,11 +107,11 @@ func completeBenchmarkAccountFinalization(tb testing.TB, ws *WriteSet, scope pro
 		}
 		updates = append(updates, u)
 	}
-	part, err := ws.partitionVolumes(updates)
+	part, err := ws.accounts.partitionVolumes(updates)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	if err := ws.adjustIncarnationVolumeCounts(ws.ordinaryPartition(part)); err != nil {
+	if err := ws.accounts.adjustIncarnationVolumeCounts(ws.accounts.ordinaryPartition(part)); err != nil {
 		tb.Fatal(err)
 	}
 }
