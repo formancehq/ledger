@@ -91,14 +91,11 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		}
 	}
 
-	if ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
-		return nil, domain.ErrPreloadUnavailable
-	}
-	if ctx.preparationLimit != nil {
-		return nil, domain.ExecutionPlanLimitVerdict(ctx.preparationLimit)
+	if failure := ctx.preparation.deferredFailure(); failure != nil {
+		return nil, failure
 	}
 
-	if !ctx.auditReplay && ctx.PreparationReads == nil &&
+	if !ctx.auditReplay && ctx.preparation.reads == nil &&
 		(order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")) {
 		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "scripted order carries no preparation journal"}
 	}
@@ -112,7 +109,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		version := ref.GetVersion()
 
 		if version == "latest" {
-			read, readErr := ctx.PreparationReads.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
+			read, readErr := ctx.preparation.reads.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
 			if readErr != nil {
 				return nil, readErr
 			}
@@ -125,7 +122,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 				return nil, err
 			}
 			if greatest == "" {
-				if err := ctx.PreparationReads.Complete(); err != nil {
+				if err := ctx.preparation.reads.Complete(); err != nil {
 					return nil, err
 				}
 
@@ -135,7 +132,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			version = greatest
 		}
 
-		read, readErr := ctx.PreparationReads.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
+		read, readErr := ctx.preparation.reads.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -148,7 +145,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			if err := read.Observe("", false); err != nil {
 				return nil, err
 			}
-			if err := ctx.PreparationReads.Complete(); err != nil {
+			if err := ctx.preparation.reads.Complete(); err != nil {
 				return nil, err
 			}
 
@@ -166,7 +163,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	}
 
 	isNumscript := script != nil && script.GetPlain() != ""
-	if isNumscript && !ctx.auditReplay && ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_READY {
+	if isNumscript && !ctx.auditReplay && ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_READY {
 		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "executable Numscript requires a VM preparation journal"}
 	}
 
@@ -189,8 +186,8 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		advancedTransactionID = advanced
 	}
 
-	if ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_REPLAN {
-		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.PreparationReads)
+	if ctx.preparation.replans() {
+		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.preparation.reads)
 	}
 
 	// Produce postings (handles balance checks and buffer updates)
@@ -198,12 +195,10 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	var err domain.Describable
 	if isNumscript {
 		producer := &numscriptPostingProducer{
-			cache:            ctx.NumscriptCache,
-			ledgerName:       ledger,
-			assetCache:       ctx.AssetCache,
-			preparationReads: ctx.PreparationReads,
-			verifyExecution:  ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_EXECUTION_READY,
-			expectedOutputs:  ctx.expectedOutputs,
+			cache:       ctx.NumscriptCache,
+			ledgerName:  ledger,
+			assetCache:  ctx.AssetCache,
+			preparation: ctx.preparation,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {
@@ -423,7 +418,7 @@ func writeExecutionAccountMetadata(
 	script map[string]map[string]*commonpb.MetadataValue,
 	ctx *Context,
 ) domain.Describable {
-	if ctx.PreparationOutcome != raftcmdpb.PreparationReadJournal_EXECUTION_READY || !ctx.PreparationReads.HasCoveredReads() {
+	if !ctx.preparation.verifiesExecution() || !ctx.preparation.reads.HasCoveredReads() {
 		for account, mm := range metadata {
 			for key, value := range mm.GetValues() {
 				ctx.Scope.AccountMetadata().Put(domain.MetadataKey{
@@ -436,13 +431,13 @@ func writeExecutionAccountMetadata(
 		return nil
 	}
 
-	inputChanged := ctx.PreparationReads.CoveredInputChanged()
+	inputChanged := ctx.preparation.reads.CoveredInputChanged()
 	for _, account := range slices.Sorted(maps.Keys(metadata)) {
 		values := metadata[account].GetValues()
 		for _, key := range slices.Sorted(maps.Keys(values)) {
 			metaKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
 			if _, scripted := script[account][key]; scripted && inputChanged &&
-				isNewUncoveredScriptOutput(ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey, ctx.expectedOutputs) {
+				ctx.preparation.isNewUncoveredOutput(ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey) {
 				return domain.ErrStaleInputsResolution
 			}
 			// Put stages a write. Surface missing coverage here before a

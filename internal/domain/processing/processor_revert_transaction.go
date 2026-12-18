@@ -247,7 +247,7 @@ func checkRevertTargetObservation(
 	if ctx.auditReplay {
 		return nil
 	}
-	journal := ctx.PreparationReads
+	journal := ctx.preparation.reads
 	if journal == nil {
 		return &domain.ErrInvalidExecutionPlan{
 			Reason_: "revert order carries no target preparation journal",

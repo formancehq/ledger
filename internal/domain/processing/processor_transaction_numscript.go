@@ -16,12 +16,10 @@ import (
 )
 
 type numscriptPostingProducer struct {
-	cache            *numscript.NumscriptCache
-	ledgerName       string
-	assetCache       map[string]cachedAssetPrecision
-	preparationReads *domain.PreparationReadJournal
-	verifyExecution  bool
-	expectedOutputs  domain.PreparedExecutionOutputs
+	cache       *numscript.NumscriptCache
+	ledgerName  string
+	assetCache  map[string]cachedAssetPrecision
+	preparation orderPreparation
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
@@ -32,17 +30,17 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	// Execute the script on the VM, the only execution engine. When Force is
 	// true, the store returns unlimited balances to bypass balance checks.
 	var vmSource numscript.ValueSource = &scopeValueSource{store: s, ledgerName: ledgerName}
-	if p.verifyExecution {
-		p.preparationReads.VerifyCoveredReads(s.IsCovered)
-		vmSource = numscript.WithPreparationReads(vmSource, ledgerName, p.preparationReads)
+	if p.preparation.verifiesExecution() {
+		p.preparation.reads.VerifyCoveredReads(s.IsCovered)
+		vmSource = numscript.WithPreparationReads(vmSource, ledgerName, p.preparation.reads)
 	}
 	vmStore := numscript.NewVMStore(vmSource, force)
 
 	result, execErr := numscript.SafeExecFromText(p.cache, script.GetPlain(), script.GetVars(), vmStore)
 	if execErr != nil {
-		if p.verifyExecution {
+		if p.preparation.verifiesExecution() {
 			if _, business := errors.AsType[domain.SerializableError](execErr); business {
-				if err := p.preparationReads.Complete(); err != nil {
+				if err := p.preparation.reads.Complete(); err != nil {
 					return nil, err
 				}
 			}
@@ -50,12 +48,12 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 
 		return nil, execErr
 	}
-	if p.verifyExecution {
-		if err := p.preparationReads.Complete(); err != nil {
+	if p.preparation.verifiesExecution() {
+		if err := p.preparation.reads.Complete(); err != nil {
 			return nil, err
 		}
 	}
-	inputChanged := p.verifyExecution && p.preparationReads.CoveredInputChanged()
+	inputChanged := p.preparation.verifiesExecution() && p.preparation.reads.CoveredInputChanged()
 
 	// Convert numscript postings to commonpb postings and update buffer
 	postings := make([]*commonpb.Posting, len(result.Postings))
@@ -115,7 +113,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update source output (money going out)
 		sourceKey := domain.NewVolumeKey(ledgerName, posting.Source, posting.Asset, posting.Color)
 
-		if inputChanged && isNewUncoveredScriptOutput(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey, p.expectedOutputs) {
+		if inputChanged && p.preparation.isNewUncoveredOutput(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey) {
 			return nil, domain.ErrStaleInputsResolution
 		}
 
@@ -155,7 +153,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update destination input (money coming in)
 		destKey := domain.NewVolumeKey(ledgerName, posting.Destination, posting.Asset, posting.Color)
 
-		if inputChanged && isNewUncoveredScriptOutput(s, dal.SubAttrVolume, destKey, destKey.AccountKey, p.expectedOutputs) {
+		if inputChanged && p.preparation.isNewUncoveredOutput(s, dal.SubAttrVolume, destKey, destKey.AccountKey) {
 			return nil, domain.ErrStaleInputsResolution
 		}
 
@@ -260,12 +258,6 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		TransactionMetadata: txMeta,
 		AccountsMetadata:    accountsMeta,
 	}, nil
-}
-
-// A changed input can introduce an uncovered output. An expected output must
-// still reach the scope gate so a missing declaration surfaces as a violation.
-func isNewUncoveredScriptOutput(s Scope, kind byte, key domain.AttributeKey, account domain.AccountKey, expected domain.PreparedExecutionOutputs) bool {
-	return (!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account)) && !expected.Contains(kind, key)
 }
 
 // replanFailedScript repeats a failed compilation or VM execution without

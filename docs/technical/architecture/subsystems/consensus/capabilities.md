@@ -439,6 +439,10 @@ and their WAL stay available for rollback with the RC.6 binaries. The service
 protocol revision remains unchanged. No capability activation is needed at
 this stopped boundary.
 
+The Go apply path decodes each order's preparation journal into private
+per-order state. This refactor preserves the journal bytes, coverage checks,
+verdict precedence and audit replay. It requires no capability activation.
+
 Mirror ledgers refuse TRANSIENT account types from RC.7 without a capability
 ID. RC.6 stores such a type on a mirror, so the rule changes the outcome of a
 historical order. RC.7 rejects RC.6 data directories and backups, so no RC.6

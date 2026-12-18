@@ -49,8 +49,10 @@ func newJournaledNumscriptProducer(t *testing.T) *numscriptPostingProducer {
 	_, err := numscript.PrepareNumscriptDependencies(producer.cache, staleScript, nil, "test", redirectedSource{}, false, &journal)
 	require.NoError(t, err)
 	require.NotEmpty(t, journal.Reads())
-	producer.preparationReads = domain.VerifyPreparationReadsStrictly(journal.Reads())
-	producer.verifyExecution = true
+	producer.preparation = orderPreparation{
+		outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+		reads:   domain.VerifyPreparationReadsStrictly(journal.Reads()),
+	}
 
 	return producer
 }
