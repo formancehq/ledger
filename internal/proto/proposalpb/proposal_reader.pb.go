@@ -4,7 +4,7 @@
 package proposalpb
 
 import (
-	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 )
 
 // AppliedProposalReader provides read-only access to AppliedProposal.
@@ -85,7 +85,7 @@ func (l appliedProposalListReadonly) Range(yield func(int, AppliedProposalReader
 
 // NewAppliedProposalListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAppliedProposalListReader(s []*AppliedProposal) AppliedProposalListReader {
+func NewAppliedProposalListReader(s []*AppliedProposal) appliedProposalListReadonly {
 	return appliedProposalListReadonly(s)
 }
 
@@ -123,14 +123,14 @@ func (m appliedProposal_transientVolumesMapReadonly) Range(yield func(string, To
 // TouchedVolumeListReader provides read-only access to TouchedVolumeList.
 // Call Mutate() to obtain a mutable clone.
 type TouchedVolumeListReader interface {
-	GetVolumes() commonpb.TouchedVolumeListReader
+	GetVolumes() ledgerpb.TouchedVolumeListReader
 	Mutate() *TouchedVolumeList
 }
 
 type touchedVolumeListReadonly TouchedVolumeList
 
-func (r *touchedVolumeListReadonly) GetVolumes() commonpb.TouchedVolumeListReader {
-	return commonpb.NewTouchedVolumeListReader((*TouchedVolumeList)(r).GetVolumes())
+func (r *touchedVolumeListReadonly) GetVolumes() ledgerpb.TouchedVolumeListReader {
+	return ledgerpb.NewTouchedVolumeListReader((*TouchedVolumeList)(r).GetVolumes())
 }
 
 func (r *touchedVolumeListReadonly) Mutate() *TouchedVolumeList {
@@ -183,6 +183,6 @@ func (l touchedVolumeListListReadonly) Range(yield func(int, TouchedVolumeListRe
 
 // NewTouchedVolumeListListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewTouchedVolumeListListReader(s []*TouchedVolumeList) TouchedVolumeListListReader {
+func NewTouchedVolumeListListReader(s []*TouchedVolumeList) touchedVolumeListListReadonly {
 	return touchedVolumeListListReadonly(s)
 }

@@ -22,6 +22,7 @@
     "internal/infra/state/machine.go",
     "internal/infra/state/cluster_policy_recovery_test.go",
     "misc/proto/common.proto",
+    "misc/proto/internal_state.proto",
     "misc/proto/raft_cmd.proto",
     "misc/operator/api/v1alpha1/cluster_types.go",
     "misc/operator/config/crd/bases/ledger.formance.com_clusters.yaml",

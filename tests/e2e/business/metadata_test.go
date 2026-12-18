@@ -511,7 +511,7 @@ var _ = Describe("Metadata", Ordered, func() {
 				tx := readBack(txID)
 				Expect(tx.GetInsertedAt().AsTime()).To(Equal(insertedAt), step.name)
 				Expect(tx.GetUpdatedAt().AsTime()).To(Equal(updatedAt), step.name)
-				Expect(tx.GetUpdatedAt().AsTime().Time).To(BeTemporally(">", insertedAt.Time), step.name)
+				Expect(tx.GetUpdatedAt().AsTime()).To(BeTemporally(">", insertedAt), step.name)
 			}
 		})
 	})

@@ -63,6 +63,9 @@ loading the routed documentation. Resolve library behavior from the version in
 
 ## Authorization generator evidence
 
+Inspect generated policy in `pkg/proto/v3/ledgerpb`, and follow the dial option
+in `pkg/client/v3/grpc/protocol.go` when exercising service protocol admission.
+
 `tools/protoc-gen-rpcauth/**` is explicitly in scope with its module and fixture
 tests. Read [the protobuf tooling contract](../contributing/protobuf.md) before
 following dynamic extension decoding, required-service selection and generated

@@ -3,26 +3,30 @@
 
 package commonpb
 
+import (
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
+)
+
 // AccountIncarnationReader provides read-only access to AccountIncarnation.
 // Call Mutate() to obtain a mutable clone.
 type AccountIncarnationReader interface {
-	GetPersistence() AccountTypePersistence
-	GetInsertedAt() TimestampReader
-	GetUpdatedAt() TimestampReader
+	GetPersistence() ledgerpb.AccountTypePersistence
+	GetInsertedAt() ledgerpb.TimestampReader
+	GetUpdatedAt() ledgerpb.TimestampReader
 	GetVolumeCount() uint64
 	GetBirthSequence() uint64
 	GetLiveVolumeCount() uint64
-	GetFirstUsage() TimestampReader
+	GetFirstUsage() ledgerpb.TimestampReader
 	Mutate() *AccountIncarnation
 }
 
 type accountIncarnationReadonly AccountIncarnation
 
-func (r *accountIncarnationReadonly) GetPersistence() AccountTypePersistence {
+func (r *accountIncarnationReadonly) GetPersistence() ledgerpb.AccountTypePersistence {
 	return (*AccountIncarnation)(r).GetPersistence()
 }
 
-func (r *accountIncarnationReadonly) GetInsertedAt() TimestampReader {
+func (r *accountIncarnationReadonly) GetInsertedAt() ledgerpb.TimestampReader {
 	v := (*AccountIncarnation)(r).GetInsertedAt()
 	if v == nil {
 		return nil
@@ -30,7 +34,7 @@ func (r *accountIncarnationReadonly) GetInsertedAt() TimestampReader {
 	return v.AsReader()
 }
 
-func (r *accountIncarnationReadonly) GetUpdatedAt() TimestampReader {
+func (r *accountIncarnationReadonly) GetUpdatedAt() ledgerpb.TimestampReader {
 	v := (*AccountIncarnation)(r).GetUpdatedAt()
 	if v == nil {
 		return nil
@@ -50,7 +54,7 @@ func (r *accountIncarnationReadonly) GetLiveVolumeCount() uint64 {
 	return (*AccountIncarnation)(r).GetLiveVolumeCount()
 }
 
-func (r *accountIncarnationReadonly) GetFirstUsage() TimestampReader {
+func (r *accountIncarnationReadonly) GetFirstUsage() ledgerpb.TimestampReader {
 	v := (*AccountIncarnation)(r).GetFirstUsage()
 	if v == nil {
 		return nil
@@ -108,6 +112,6 @@ func (l accountIncarnationListReadonly) Range(yield func(int, AccountIncarnation
 
 // NewAccountIncarnationListReader wraps s for read-only iteration. The returned
 // view aliases the underlying slice; do not mutate s afterwards.
-func NewAccountIncarnationListReader(s []*AccountIncarnation) AccountIncarnationListReader {
+func NewAccountIncarnationListReader(s []*AccountIncarnation) accountIncarnationListReadonly {
 	return accountIncarnationListReadonly(s)
 }

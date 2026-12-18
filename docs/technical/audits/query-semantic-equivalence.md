@@ -22,7 +22,7 @@ assuming exact historical account membership from a certificate alone.
 |---|---|
 | Supported plans | `internal/application/ctrl/list_entities.go` dispatches main-store-only, ascending, unfiltered descending and compiled descending reads. `internal/query/compile.go` implements target guards and the direction-generic compilation; `leaves.go` holds the direction-specific leaf constructors. Identify the caller/branch actually reached; equal empty outputs do not establish reachability. |
 | Boolean and range semantics | `compile.go` implements universes, AND/OR/NOT, signed/unsigned bounds and existence; `compile_and_merge.go` coalesces hardcoded same-field numeric ranges after served-type validation, against the one version a compilation resolves per index, and intentionally leaves parameterized bounds and rejected leaves unmerged. Compare both forms with independently evaluated endpoint membership and acceptance, not with the merge helper as oracle. |
-| Metadata | `resolveFieldMetadataCtx`, `validateAndCoerceCondition`, `requireIndexReady` and `compileExistsCondition` in `compile.go`, plus `internal/proto/commonpb/metadata_convert.go`, anchor the served-type and null/existence rules. Primary values remain raw; derive expected indexed values independently for each finite fixture. `includeNull` includes null-derived entries, not missing keys. HTTP JSON null deletion is a separate adapter contract. |
+| Metadata | `resolveFieldMetadataCtx`, `validateAndCoerceCondition`, `requireIndexReady` and `compileExistsCondition` in `compile.go`, plus `pkg/proto/v3/ledgerpb/metadata_convert.go`, anchor the served-type and null/existence rules. Primary values remain raw; derive expected indexed values independently for each finite fixture. `includeNull` includes null-derived entries, not missing keys. HTTP JSON null deletion is a separate adapter contract. |
 | Iterator ordering | `internal/storage/readstore/combinator_{and,or,not}.go`, `iterator_bounded_entity.go`, `iterator_address.go` and direction-specific leaves implement sorted identities, absolute seek and union/intersection. Compare exact windows, duplicates, terminal errors and reseeks with a separately sorted expected sequence. |
 | Prepared/direct | `internal/query/executor.go` loads the stored predicate, binds parameters through compilation and selects LIST or account aggregation. Direct callers normalize their own ordering: transaction list defaults cannot be equated with prepared traversal defaults. Compare effective ordering or full membership first, then verify each ordered window against its own documented direction. |
 | Aggregation strategies | `executor.go` routes exactly nil filters through `AggregateAllVolumes`; non-nil filters enumerate candidates for `AggregateVolumes` in `aggregate.go`. Compare equivalent options and complete bucket identities/values, including metadata-only accounts and zero buckets. Do not assume a non-nil empty filter takes the nil shortcut. |
@@ -87,7 +87,8 @@ boundaries. Concurrent changes between requests remain a temporal question;
 this oracle does not promise retained snapshots across page tokens.
 
 `tools/protoc-gen-queryfilter-validity/**`, its descriptor inputs in
-`misc/proto/common.proto` and generated validity code are acceptance evidence.
+`misc/proto/common.proto` and the generated validity table in
+`pkg/proto/v3/ledgerpb` are acceptance evidence.
 Independently enumerate every `QueryFilter` arm and `QueryTarget`, then compare
 annotations, emitted kinds/table and typed compiler verdicts with a separately
 justified expected target matrix. Include nested predicates and deliberately

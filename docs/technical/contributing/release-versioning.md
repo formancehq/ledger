@@ -19,6 +19,25 @@ Ledger archives include the Apache-2.0 license for the embedded etcd WAL at
 `licenses/etcd-wal/LICENSE`, alongside the Ledger license. Ledger container
 images include the same texts under `/usr/share/licenses/ledger/`.
 
+### Public Go module requirements
+
+Before creating a Ledger v3 release tag, commit the matching public-module
+requirements in the root `go.mod`. External Go builds use these requirements
+when importing Ledger packages such as `pkg/testserver`. A stable version in
+the root module would supersede a prerelease dependency selected by the SDK.
+
+```bash
+version=v3.0.0-rc.7
+bash scripts/agent-validation-env --ephemeral nix develop --command go mod edit \
+  -require="github.com/formancehq/ledger/pkg/proto/v3@${version}" \
+  -require="github.com/formancehq/ledger/pkg/client/v3@${version}"
+```
+
+Use the intended release version in this command and tag the commit containing
+both pins. The release workflow checks the pins before building. The
+[module publication workflow](../../public-client-boundary.md) publishes the
+nested versions after the release metadata PR merges.
+
 ### Software bills of materials
 
 For a tag, including a release candidate, GoReleaser uses Syft from the

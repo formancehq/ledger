@@ -50,6 +50,28 @@ func TestDiscoverRepositoryFuzzTargetsSkipsDeletedTrackedFiles(t *testing.T) {
 	require.Empty(t, targets)
 }
 
+func TestDiscoverFuzzTargetsRejectsConstraintsInPublicProtoModule(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	const module = "pkg/proto/v3"
+	require.NoError(t, os.MkdirAll(filepath.Join(module, "ledgerpb"), 0o750))
+	platformFile := filepath.Join(module, "ledgerpb", "fuzz_windows_test.go")
+	taggedFile := filepath.Join(module, "ledgerpb", "fuzz_tagged_test.go")
+	const source = "package ledgerpb\nimport \"testing\"\nfunc FuzzDecode(f *testing.F) {}\n"
+	require.NoError(t, os.WriteFile(platformFile, []byte(source), 0o600))
+	require.NoError(t, os.WriteFile(taggedFile, []byte("//go:build extra\n\n"+source), 0o600))
+
+	targets, err := discoverRepositoryFuzzTargets([]string{filepath.Join(module, "go.mod"), platformFile, taggedFile})
+	require.NoError(t, err)
+	require.Len(t, targets, 2)
+	reasons := make(map[string]string, len(targets))
+	for _, target := range targets {
+		reasons[target.location.path] = target.unreachableReason
+	}
+	require.Contains(t, reasons[filepath.ToSlash(platformFile)], "platform suffix _windows")
+	require.Contains(t, reasons[filepath.ToSlash(taggedFile)], "Go build constraint")
+}
+
 func TestFuzzFileConstraintReasonRejectsBuildAndPlatformConstraints(t *testing.T) {
 	t.Parallel()
 

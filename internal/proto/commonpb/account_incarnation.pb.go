@@ -7,6 +7,7 @@
 package commonpb
 
 import (
+	ledgerpb "github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -25,18 +26,18 @@ const (
 // last persisted volume is purged. The birth sequence distinguishes reused
 // addresses across account lifetimes and survives cross-cluster restore.
 type AccountIncarnation struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Persistence   AccountTypePersistence `protobuf:"varint,1,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`
-	InsertedAt    *Timestamp             `protobuf:"bytes,2,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
-	UpdatedAt     *Timestamp             `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	VolumeCount   uint64                 `protobuf:"varint,4,opt,name=volume_count,json=volumeCount,proto3" json:"volume_count,omitempty"`
-	BirthSequence uint64                 `protobuf:"varint,5,opt,name=birth_sequence,json=birthSequence,proto3" json:"birth_sequence,omitempty"`
+	state         protoimpl.MessageState          `protogen:"open.v1"`
+	Persistence   ledgerpb.AccountTypePersistence `protobuf:"varint,1,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`
+	InsertedAt    *ledgerpb.Timestamp             `protobuf:"bytes,2,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
+	UpdatedAt     *ledgerpb.Timestamp             `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	VolumeCount   uint64                          `protobuf:"varint,4,opt,name=volume_count,json=volumeCount,proto3" json:"volume_count,omitempty"`
+	BirthSequence uint64                          `protobuf:"varint,5,opt,name=birth_sequence,json=birthSequence,proto3" json:"birth_sequence,omitempty"`
 	// Number of distinct (asset, color) cells with non-zero balance. Normal
 	// accounts retain this even when their zero-balance rows remain stored.
 	LiveVolumeCount uint64 `protobuf:"varint,6,opt,name=live_volume_count,json=liveVolumeCount,proto3" json:"live_volume_count,omitempty"`
 	// Earliest effective date of a write in this lifetime. See
 	// domain.VisitAccountWrites for the date each write contributes.
-	FirstUsage    *Timestamp `protobuf:"bytes,7,opt,name=first_usage,json=firstUsage,proto3" json:"first_usage,omitempty"`
+	FirstUsage    *ledgerpb.Timestamp `protobuf:"bytes,7,opt,name=first_usage,json=firstUsage,proto3" json:"first_usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -71,21 +72,21 @@ func (*AccountIncarnation) Descriptor() ([]byte, []int) {
 	return file_account_incarnation_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *AccountIncarnation) GetPersistence() AccountTypePersistence {
+func (x *AccountIncarnation) GetPersistence() ledgerpb.AccountTypePersistence {
 	if x != nil {
 		return x.Persistence
 	}
-	return AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+	return ledgerpb.AccountTypePersistence(0)
 }
 
-func (x *AccountIncarnation) GetInsertedAt() *Timestamp {
+func (x *AccountIncarnation) GetInsertedAt() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.InsertedAt
 	}
 	return nil
 }
 
-func (x *AccountIncarnation) GetUpdatedAt() *Timestamp {
+func (x *AccountIncarnation) GetUpdatedAt() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.UpdatedAt
 	}
@@ -113,7 +114,7 @@ func (x *AccountIncarnation) GetLiveVolumeCount() uint64 {
 	return 0
 }
 
-func (x *AccountIncarnation) GetFirstUsage() *Timestamp {
+func (x *AccountIncarnation) GetFirstUsage() *ledgerpb.Timestamp {
 	if x != nil {
 		return x.FirstUsage
 	}
@@ -151,9 +152,9 @@ func file_account_incarnation_proto_rawDescGZIP() []byte {
 
 var file_account_incarnation_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_account_incarnation_proto_goTypes = []any{
-	(*AccountIncarnation)(nil),  // 0: common.AccountIncarnation
-	(AccountTypePersistence)(0), // 1: common.AccountTypePersistence
-	(*Timestamp)(nil),           // 2: common.Timestamp
+	(*AccountIncarnation)(nil),           // 0: common.AccountIncarnation
+	(ledgerpb.AccountTypePersistence)(0), // 1: common.AccountTypePersistence
+	(*ledgerpb.Timestamp)(nil),           // 2: common.Timestamp
 }
 var file_account_incarnation_proto_depIdxs = []int32{
 	1, // 0: common.AccountIncarnation.persistence:type_name -> common.AccountTypePersistence
@@ -172,7 +173,6 @@ func file_account_incarnation_proto_init() {
 	if File_account_incarnation_proto != nil {
 		return
 	}
-	file_common_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
