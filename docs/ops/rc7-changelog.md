@@ -148,6 +148,10 @@
 - A negative balance read into a `monetary` origin can now produce an
   audited FSM refusal and a retained keyed outcome where preparation
   previously returned retryable `PRELOAD_UNAVAILABLE`.
+- After idempotency lookup, any `PRELOAD_UNAVAILABLE` marker now refuses the
+  whole batch before order execution. The refusal is retryable, writes no
+  audit entry, and leaves a fresh idempotency key free. Clients can retry
+  once preparation succeeds.
 - Repeated postings to the same accounts use the same coverage keys. The
   preparation journal counts reads and no longer adds two entries per
   posting.

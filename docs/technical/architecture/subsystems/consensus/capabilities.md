@@ -307,13 +307,12 @@ after the
 A cluster not managed by the operator must stop every RC.6 member before
 starting an RC.7 member.
 
-The same cutover carries a change to an existing marker. An RC.7 FSM
-checks the transaction reference of an order marked
-the journal outcome `PRELOAD_UNAVAILABLE` that whitelists
-`TRANSACTION_REFERENCE_CONFLICT`, and skips it when the reference exists; an
-RC.6 FSM fails the batch with `PRELOAD_UNAVAILABLE` before that check. RC.7
-replays no RC.6 entry, so audit replay meets only RC.7 outcomes, and it reaches
-the same skip from the audited order alone.
+The same cutover changes the handling of the existing
+`PRELOAD_UNAVAILABLE` marker. RC.7 checks all orders after idempotency
+lookup and refuses an incomplete proposal before executing any order.
+RC.6 applies earlier orders before reaching the marked one. The marker's
+encoding stays the same. RC.7 starts with a fresh Raft log and no mixed-version
+voters. See the [preparation gap contract](../fsm/preload.md#ordered-preparation-reads).
 
 ## Adding a protocol-breaking capability
 

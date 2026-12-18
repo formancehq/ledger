@@ -193,12 +193,9 @@ retains them when the batch carries a key.
 
 A storage read error can leave preparation incomplete. Admission can forward
 `PRELOAD_UNAVAILABLE` under a key or when it predicts a reference skip.
-After idempotency lookup, the FSM reaches the order in batch order and runs
-the ledger and reference checks. An existing reference wins when the order
-allows the skip. Otherwise a preparation gap returns the retryable
-`PRELOAD_UNAVAILABLE`. An earlier definitive failure takes precedence.
-See
-[the replay contract](idempotency.md#replay-after-a-skipped-scripted-transaction).
+After idempotency lookup, the FSM checks for a gap in any order before
+executing the proposal. See the
+[preparation gap contract](../fsm/preload.md#ordered-preparation-reads).
 
 A keyed order whose library reference resolves is forwarded the same way when
 its planning fails without a state read having caused it, whether or not the

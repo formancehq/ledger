@@ -351,14 +351,10 @@ A completed `meta()` lookup can produce an audited VM refusal when the
 value is absent or invalid for the declared type.
 
 A forwarded order carries `PRELOAD_UNAVAILABLE` in its journal. The FSM first
-checks for a retained idempotency outcome. If order processing reaches the
-forwarded order and it is eligible for a transaction-reference skip, the
-handler checks the ledger and reference before deciding the preparation gap.
-An eligible reference conflict produces a skip log. If the order reaches the
-gap, it returns an uncommitted refusal at that batch position and apply
-discards the earlier staged writes. The skip matcher never converts
-`PRELOAD_UNAVAILABLE` itself into a skip log. Order processing returns
-`Describable`. Apply handles `UncommittedFailure` first and requires
+checks idempotency. If it reaches order execution with a marker anywhere in the
+proposal, it returns an uncommitted refusal before opening an order scope.
+An earlier business rejection or an opted-in skip therefore requires a prepared
+proposal. Apply handles `UncommittedFailure` first and requires
 `SerializableError` for an audited failure.
 
 ## Numscript VM execution state

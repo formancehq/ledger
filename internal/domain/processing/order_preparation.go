@@ -22,6 +22,10 @@ func decodeOrderPreparation(order *raftcmdpb.Order, auditReplay bool) (orderPrep
 		return preparation, nil
 	}
 
+	if journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+		return preparation, preparationGapVerdict(journal)
+	}
+
 	apply := order.GetLedgerScoped().GetApply()
 	create := apply.GetCreateTransaction()
 	execute := apply.GetExecuteNumscript()
@@ -32,8 +36,7 @@ func decodeOrderPreparation(order *raftcmdpb.Order, auditReplay bool) (orderPrep
 	if journal.GetLimitExceeded() != nil && preparation.outcome != raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED {
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal carries an unexpected read limit"}
 	}
-	if len(journal.GetExpectedOutputs()) != 0 && preparation.outcome != raftcmdpb.PreparationReadJournal_EXECUTION_READY &&
-		preparation.outcome != raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+	if len(journal.GetExpectedOutputs()) != 0 && preparation.outcome != raftcmdpb.PreparationReadJournal_EXECUTION_READY {
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "only a VM execution journal can carry expected outputs"}
 	}
 	switch preparation.outcome {
@@ -57,10 +60,6 @@ func decodeOrderPreparation(order *raftcmdpb.Order, auditReplay bool) (orderPrep
 			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can request re-planning"}
 		}
 		preparation.reads = domain.VerifyPreparationPrefix(journal.GetReads())
-	case raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE:
-		if failure := preparationGapVerdict(order, journal); failure != nil {
-			return orderPreparation{}, failure
-		}
 	case raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED:
 		if !scripted || len(journal.GetReads()) != 0 || journal.GetLimitExceeded() == nil {
 			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "invalid preparation read limit journal"}
@@ -81,37 +80,23 @@ func (p orderPreparation) replans() bool {
 	return p.outcome == raftcmdpb.PreparationReadJournal_REPLAN
 }
 
-// deferredFailure runs after the transaction reference check, which can still
-// produce a definitive rejection or a skip for an incompletely prepared order.
-func (p orderPreparation) deferredFailure() domain.Describable {
-	if p.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
-		return domain.ErrPreloadUnavailable
-	}
-	if p.readLimit != nil {
-		return domain.ExecutionPlanLimitVerdict(p.readLimit)
-	}
-
-	return nil
-}
-
 // An expected output must still reach the scope gate so a missing declaration
 // surfaces as a violation. Only an unplanned, uncovered output can need a replan.
 func (p orderPreparation) isNewUncoveredOutput(s Scope, kind byte, key domain.AttributeKey, account domain.AccountKey) bool {
 	return (!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account)) && !p.expectedOutputs.Contains(kind, key)
 }
 
-// preparationGapVerdict rejects a gap before any scoped reads. An order
-// eligible to skip on its reference reaches that check first.
-func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.PreparationReadJournal) domain.Describable {
+// preparationGapVerdict validates a forwarded gap before refusing the proposal.
+func preparationGapVerdict(journal *raftcmdpb.PreparationReadJournal) domain.Describable {
 	if len(journal.GetReads()) != 0 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries preparation reads"}
 	}
 	if len(journal.GetExpectedOutputs()) != 0 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries expected outputs"}
 	}
-	if !skipsOnReferenceConflict(order) {
-		return domain.ErrPreloadUnavailable
+	if journal.GetLimitExceeded() != nil {
+		return &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal carries an unexpected read limit"}
 	}
 
-	return nil
+	return domain.ErrPreloadUnavailable
 }

@@ -91,8 +91,8 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		}
 	}
 
-	if failure := ctx.preparation.deferredFailure(); failure != nil {
-		return nil, failure
+	if limit := ctx.preparation.readLimit; limit != nil {
+		return nil, domain.ExecutionPlanLimitVerdict(limit)
 	}
 
 	if !ctx.auditReplay && ctx.preparation.reads == nil &&

@@ -649,140 +649,19 @@ func TestProcessOrder_RejectsInvalidPreparationJournalOutcome(t *testing.T) {
 	}
 }
 
-// TestProcessOrders_PreloadUnavailableFailsInSequence pins that a forwarded
-// (preload_unavailable) order fails the batch at its own position: the orders
-// before it execute, so their definitive rejection would win, and the forwarded
-// order itself never reaches a scope.
-func TestProcessOrders_PreloadUnavailableFailsInSequence(t *testing.T) {
+func TestProcessOrders_PreloadUnavailableRefusesBeforeOpeningOrderScopes(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockStore := NewMockScope(ctrl)
-	expectDefaultMetadataLimits(mockStore)
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
 
-	createLedger := func(name string) *raftcmdpb.Order {
-		return &raftcmdpb.Order{
-			Type: &raftcmdpb.Order_LedgerScoped{
-				LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-					Ledger:  name,
-					Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
-				},
-			},
-		}
-	}
-	forwarded := createLedger("never-prepared")
-	forwarded.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
-
-	// Only the first order touches the scope; the strict mock rejects any
-	// read of "never-prepared".
-	expectGetLedger(mockStore, domain.LedgerKey{Name: "prepared"}, nil, domain.ErrNotFound)
-	mockStore.EXPECT().GetNextLedgerID().Return(uint32(1))
-	mockStore.EXPECT().IncrementNextLedgerID().Return(uint32(1))
-	mockStore.EXPECT().GetDate().Return((&commonpb.Timestamp{Data: 1234567890}).AsReader())
-	expectPutLedger(t, mockStore, domain.LedgerKey{Name: "prepared"}, nil)
-	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "prepared"}, nil)
-	mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
-
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{createLedger("prepared"), forwarded}, mockFactory(mockStore), noopSink{})
+	forwarded := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE},
+	}}
+	// Neither order may reach the scope factory, even with the gap last.
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{{}, forwarded}, nil, noopSink{})
 	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
 	require.Nil(t, response)
-}
-
-// TestProcessOrders_PreloadUnavailableChecksReferenceFirst pins what a
-// forwarded order that whitelists TRANSACTION_REFERENCE_CONFLICT does at its
-// position: a conflicting reference skips it, an absent one fails the batch
-// with PRELOAD_UNAVAILABLE. The strict mock rejects any read past the
-// reference check, so the unplanned script is never resolved.
-func TestProcessOrders_PreloadUnavailableChecksReferenceFirst(t *testing.T) {
-	t.Parallel()
-
-	refKey := domain.TransactionReferenceKey{LedgerName: "test-ledger", Reference: "ref-x"}
-	forwarded := func(reasons ...commonpb.ErrorReason) *raftcmdpb.Order {
-		return &raftcmdpb.Order{
-			Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}},
-			Type: &raftcmdpb.Order_LedgerScoped{
-				LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-					Ledger: "test-ledger",
-					Payload: &raftcmdpb.LedgerScopedOrder_Apply{
-						Apply: &raftcmdpb.LedgerApplyOrder{
-							SkippableReasons: reasons,
-							Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
-								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-									NumscriptReference: &raftcmdpb.NumscriptReference{Name: "ns", Version: "1.0.0"},
-									Reference:          "ref-x",
-								},
-							},
-						},
-					},
-				},
-			},
-		}
-	}
-	setup := func(t *testing.T) (*MockScope, *kindStub[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue, commonpb.TransactionReferenceValueReader]) {
-		t.Helper()
-
-		mockStore := NewMockScope(gomock.NewController(t))
-		expectDefaultMetadataLimits(mockStore)
-		boundaries := &raftcmdpb.LedgerBoundaries{NextTransactionId: 1, NextLogId: 42}
-		expectGetLedger(mockStore, domain.LedgerKey{Name: "test-ledger"}, (&commonpb.LedgerInfo{Name: "test-ledger", Id: 1}).AsReader(), nil).AnyTimes()
-		expectGetBoundaries(mockStore, domain.LedgerKey{Name: "test-ledger"}, boundaries.AsReader(), nil).AnyTimes()
-
-		stubs := stubsFor(mockStore)
-		stubs.volumesStubFor(mockStore)
-		stubs.accountMetadataStubFor(mockStore)
-		stubs.transactionStatesStubFor(mockStore)
-		stubs.indexesStubFor(mockStore)
-		mockStore.EXPECT().LedgerMetadata().Return(&kindStub[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]{}).AnyTimes()
-		mockStore.EXPECT().PreparedQueries().Return(&kindStub[domain.PreparedQueryKey, *commonpb.PreparedQuery, commonpb.PreparedQueryReader]{}).AnyTimes()
-		trStub, _ := stubs.transactionReferencesStubFor(mockStore)
-
-		return mockStore, trStub
-	}
-
-	t.Run("conflicting reference skips the order", func(t *testing.T) {
-		t.Parallel()
-
-		mockStore, trStub := setup(t)
-		trStub.expectGet(refKey, (&commonpb.TransactionReferenceValue{TransactionId: 7}).AsReader(), nil)
-		mockStore.EXPECT().GetDate().Return((&commonpb.Timestamp{Data: 1234567890}).AsReader())
-		expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
-		mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
-
-		processor, err := NewRequestProcessor(nil, 0)
-		require.NoError(t, err)
-		response, err := processor.ProcessOrders(
-			[]*raftcmdpb.Order{forwarded(commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)},
-			mockFactory(mockStore), noopSink{})
-		require.NoError(t, err)
-		require.Len(t, response.Logs, 1)
-		skipped := response.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
-		require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT, skipped.GetReason())
-	})
-
-	for name, reasons := range map[string][]commonpb.ErrorReason{
-		"absent reference fails the batch": {commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT},
-		"the failure itself is never skipped": {
-			commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT,
-			commonpb.ErrorReason_ERROR_REASON_PRELOAD_UNAVAILABLE,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			mockStore, trStub := setup(t)
-			trStub.expectGet(refKey, nil, domain.ErrNotFound)
-
-			processor, err := NewRequestProcessor(nil, 0)
-			require.NoError(t, err)
-			response, err := processor.ProcessOrders([]*raftcmdpb.Order{forwarded(reasons...)}, mockFactory(mockStore), noopSink{})
-			require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
-			require.Nil(t, response)
-		})
-	}
 }
 
 // TestProcessOrders_PreloadUnavailableIsNeverSkipped pins that a
