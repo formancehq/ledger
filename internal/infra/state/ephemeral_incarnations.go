@@ -153,10 +153,6 @@ func (b *WriteSet) tracksEphemeral(key domain.AccountKey) bool {
 	return b.ephemeral != nil && b.ephemeral.accounts[key] != nil
 }
 
-func (g *gatedScope) FinishOrder(log *commonpb.Log) domain.Describable {
-	return g.finishEphemeralIncarnations(g, log)
-}
-
 func (b *WriteSet) finishEphemeralIncarnations(scope processing.Scope, log *commonpb.Log) domain.Describable {
 	slot := b.volumes.slot
 	if (slot >= len(b.volumes.slots) || len(b.volumes.slots[slot]) == 0) && (slot >= len(b.accountMetadata.slots) || len(b.accountMetadata.slots[slot]) == 0) {

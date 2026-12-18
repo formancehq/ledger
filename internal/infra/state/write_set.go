@@ -1053,7 +1053,19 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.queryCheckpointCreated = 0
 }
 
-// Absorb implements processing.SignalSink. It maps the log payload a
+// CompleteOrder implements processing.SignalSink. First usages must be absorbed
+// before closure clears their proposal-local state. Skips have no business
+// effects to finalize; all other effects remain proposal-local until Merge.
+func (b *WriteSet) CompleteOrder(scope processing.Scope, order *raftcmdpb.Order, log *commonpb.Log) domain.Describable {
+	b.Absorb(order, log)
+	if log.GetPayload().GetApply().GetLog().GetData().GetOrderSkipped() != nil {
+		return nil
+	}
+
+	return b.finishEphemeralIncarnations(scope, log)
+}
+
+// Absorb records the log-derived cross-order signals. It maps the log payload a
 // processor just produced onto the WriteSet's cross-order accumulators
 // (sink-config tracking, lifecycle flags, schedule updates, ledger
 // cleanup). Called by ProcessOrders right after each (order, log) pair

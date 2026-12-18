@@ -134,7 +134,7 @@ func TestProcessOrdersBareMetadataKeysPolicyChange(t *testing.T) {
 				if success {
 					scope.EXPECT().GetDate().Return((&commonpb.Timestamp{Data: 100}).AsReader()).AnyTimes()
 					scope.EXPECT().IncrementNextSequenceID().Return(uint64(1), nil).Times(2)
-					sink.EXPECT().Absorb(gomock.Any(), gomock.Any()).Times(2)
+					sink.EXPECT().CompleteOrder(gomock.Any(), gomock.Any(), gomock.Any()).Times(2)
 				}
 				orders := []*raftcmdpb.Order{metadataKeyPolicyChangeOrder(kind, "abcde"), metadataKeyPolicyChangeOrder(kind, "fghij")}
 				if missing {

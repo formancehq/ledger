@@ -61,7 +61,7 @@ func TestOrderLifecycleCostDoesNotGrowWithRetainedCells(t *testing.T) {
 			log := sentinelLog(false)
 			log.GetPayload().GetApply().LedgerName = key.LedgerName
 			log.Sequence = 2
-			require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+			require.NoError(t, ws.CompleteOrder(scope, nil, log))
 			require.Len(t, ws.closedAccounts, 1)
 			require.Len(t, ws.ephemeral.accounts[key.AccountKey].volumes, 1)
 			require.Len(t, ws.ephemeral.purged, 1)
@@ -82,7 +82,7 @@ func BenchmarkEphemeralOrderFinalization(b *testing.B) {
 				log := sentinelLog(false)
 				log.GetPayload().GetApply().LedgerName = key.LedgerName
 				log.Sequence = 2
-				if err := scope.(processing.OrderFinalizer).FinishOrder(log); err != nil {
+				if err := ws.CompleteOrder(scope, nil, log); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -114,7 +114,7 @@ func BenchmarkRepeatedAccountOrderFinalization(b *testing.B) {
 						log := sentinelLog(false)
 						log.GetPayload().GetApply().LedgerName = key.LedgerName
 						log.Sequence = uint64(i) + 2
-						if err := scope.(processing.OrderFinalizer).FinishOrder(log); err != nil {
+						if err := ws.CompleteOrder(scope, nil, log); err != nil {
 							b.Fatal(err)
 						}
 					}
@@ -139,7 +139,7 @@ func TestRepeatedOrderAccountingRetainsDistinctKeys(t *testing.T) {
 		log := sentinelLog(false, sentinelPosting(key.Account, key.Account, key.Asset, "", 1))
 		log.GetPayload().GetApply().LedgerName = key.LedgerName
 		log.Sequence = uint64(i) + 2
-		require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+		require.NoError(t, ws.CompleteOrder(scope, nil, log))
 		logs = append(logs, log)
 	}
 	require.NoError(t, ws.ValidateTransientVolumes(scope))
@@ -164,7 +164,7 @@ func TestEphemeralAccountingRetainsIntermediateDecrease(t *testing.T) {
 		log := sentinelLog(false)
 		log.GetPayload().GetApply().LedgerName = key.LedgerName
 		log.Sequence = uint64(i) + 2
-		require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+		require.NoError(t, ws.CompleteOrder(scope, nil, log))
 	}
 	require.ErrorContains(t, verifyVolumeUpdateMonotonicity(ws.ephemeral.logical), "volume input decreased")
 }
@@ -191,7 +191,7 @@ func TestMixedBatchKeepsNormalVolumesOutOfOrderLifecycle(t *testing.T) {
 		log := sentinelLog(false)
 		log.GetPayload().GetApply().LedgerName = ephemeral.LedgerName
 		log.Sequence = uint64(i) + 2
-		require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+		require.NoError(t, ws.CompleteOrder(scope, nil, log))
 		require.False(t, ws.tracksEphemeral(normal.AccountKey))
 		require.True(t, ws.tracksEphemeral(ephemeral.AccountKey))
 		_, err := ws.Derived.AccountIncarnations.Get(normal.AccountKey)

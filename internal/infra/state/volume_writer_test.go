@@ -30,7 +30,7 @@ func TestCoveredVolumeWriterDefersClosureUntilOrderSuccess(t *testing.T) {
 	log := sentinelLog(false)
 	log.GetPayload().GetApply().LedgerName = key.LedgerName
 	log.Sequence = 2
-	require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+	require.NoError(t, ws.CompleteOrder(scope, nil, log))
 	require.Empty(t, ws.closedAccounts)
 	owner, err := ws.Derived.AccountIncarnations.Get(key.AccountKey)
 	require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestCoveredVolumeWriterDefersClosureUntilOrderSuccess(t *testing.T) {
 	log = sentinelLog(false)
 	log.GetPayload().GetApply().LedgerName = key.LedgerName
 	log.Sequence = 3
-	require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+	require.NoError(t, ws.CompleteOrder(scope, nil, log))
 	require.Len(t, ws.closedAccounts, 1)
 	require.Equal(t, []string{key.Account}, log.GetPayload().GetApply().GetLog().GetPurgedAccounts())
 
@@ -57,7 +57,7 @@ func TestCoveredVolumeWriterDefersClosureUntilOrderSuccess(t *testing.T) {
 	log = sentinelLog(false)
 	log.GetPayload().GetApply().LedgerName = key.LedgerName
 	log.Sequence = 4
-	require.NoError(t, scope.(processing.OrderFinalizer).FinishOrder(log))
+	require.NoError(t, ws.CompleteOrder(scope, nil, log))
 	owner, err = ws.Derived.AccountIncarnations.Get(key.AccountKey)
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), owner.GetBirthSequence())

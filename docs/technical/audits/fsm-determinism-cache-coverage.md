@@ -760,3 +760,12 @@ predicate. Apply rejects an arithmetic inconsistency; admission accepts only its
 existing speculative underflow clamp. Compare valid order boundaries with the
 independent incarnation verifier, and retain separate arithmetic-limit tests.
 Shared code must not replace the independent verifier's lifetime calculation.
+
+Order completion belongs to the required `SignalSink.CompleteOrder` contract,
+not an optional scope capability. Verify original covered scope propagation,
+historical snapshot capture and successful overlay commit before completion,
+and first-usage absorption before lifecycle finalization. Skips only absorb
+signals; no-log and replay-reference outcomes bypass completion. Exercise
+`TestProcessOrdersCompletionFailureAbortsBatch` to prove completion errors
+abort before later orders and merge, alongside lifecycle and checker replay
+controls for live/replay parity.
