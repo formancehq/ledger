@@ -93,10 +93,16 @@ func CompareVolumeKey(a, b VolumeKey) int {
 // hypothesized serializations by plain struct copy — forks never alias.
 type LedgerState struct {
 	defaultEnforcementMode commonpb.ChartEnforcementMode
-	types                  Map[string, TypeState]
-	volumes                Map[VolumeKey, VolumePair]
-	metadata               Map[MetaKey, *commonpb.MetadataValue]
-	ledgerMeta             Map[string, *commonpb.MetadataValue]
+
+	// ephemeralEvicted and transientUsed are the usage counters of the same
+	// name: cells purged or created-and-zeroed per bulk plus the cells a closing
+	// account still held, and the steady-state TRANSIENT cells per bulk.
+	ephemeralEvicted uint64
+	transientUsed    uint64
+	types            Map[string, TypeState]
+	volumes          Map[VolumeKey, VolumePair]
+	metadata         Map[MetaKey, *commonpb.MetadataValue]
+	ledgerMeta       Map[string, *commonpb.MetadataValue]
 	// Declared metadata field types per key, driving value coercion. Keyed by
 	// metadata key (the schema is per (target, key), not per address).
 	accountFieldTypes Map[string, commonpb.MetadataType]
@@ -226,7 +232,7 @@ func (s *LedgerState) collections() []interface {
 // enforcement mode and collections' fingerprints in fixed field order.
 func (s LedgerState) Fingerprint() Digest {
 	t := newTerm("ledger-state")
-	t.u64(uint64(s.defaultEnforcementMode))
+	t.u64(uint64(s.defaultEnforcementMode), s.ephemeralEvicted, s.transientUsed)
 	for _, c := range s.collections() {
 		t.digest(c.Fingerprint())
 	}
@@ -237,7 +243,8 @@ func (s LedgerState) Fingerprint() Digest {
 // IsEmpty reports whether the state holds nothing — the identity of a
 // fresh NewLedgerState.
 func (s LedgerState) IsEmpty() bool {
-	if s.defaultEnforcementMode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
+	if s.defaultEnforcementMode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT ||
+		s.ephemeralEvicted != 0 || s.transientUsed != 0 {
 		return false
 	}
 	for _, c := range s.collections() {
@@ -1180,9 +1187,11 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
 		purged := ls.purgeZeroBalance(cells)
-		ls.closeEphemeralAccounts(accountTouches[name])
+		closedCells := ls.closeEphemeralAccounts(accountTouches[name])
 
 		ann := ls.classifyVolumes(&base, cells, purged)
+		ls.ephemeralEvicted += uint64(len(ann.purged) + len(ann.ephemeral) + closedCells)
+		ls.transientUsed += uint64(len(ann.transient))
 		for _, ot := range orderTouches {
 			if ot.ledger == name {
 				ls.annotateLog(ot.logIdx, ot.cells, ann)
@@ -1473,10 +1482,13 @@ func (s *LedgerState) appendLog(req *servicepb.Request, oc OrderResult) {
 // bulk is ephemeral, and a surviving cell that did not exist before is newly
 // kept. Existence comes from map membership rather than the numeric value: a
 // persisted {0, 0} cell already exists, while a purged cell is absent.
+//
+// transient holds the steady-state TRANSIENT cells, which carry no annotation.
 type volumeAnnotations struct {
 	purged    map[VolumeKey]bool
 	newKept   map[VolumeKey]bool
 	ephemeral map[VolumeKey]bool
+	transient map[VolumeKey]bool
 }
 
 // classifyVolumes runs the model's copy of that partition over the cells this
@@ -1493,6 +1505,7 @@ func (s *LedgerState) classifyVolumes(base *LedgerState, touched, purged map[Vol
 		purged:    map[VolumeKey]bool{},
 		newKept:   map[VolumeKey]bool{},
 		ephemeral: map[VolumeKey]bool{},
+		transient: map[VolumeKey]bool{},
 	}
 
 	compiled := s.compiled()
@@ -1504,6 +1517,8 @@ func (s *LedgerState) classifyVolumes(base *LedgerState, touched, purged map[Vol
 		if newCell {
 			if t := s.match(key.Address, compiled); t != nil &&
 				t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+				out.transient[key] = true
+
 				continue
 			}
 		}
@@ -2453,7 +2468,9 @@ func (s *LedgerState) transientViolation(base *LedgerState, touched map[VolumeKe
 
 // closeEphemeralAccounts removes current state only when no asset/color cell
 // keeps the lifetime alive. Metadata-only births close at this boundary too.
-func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
+// It returns how many volume cells the closures deleted.
+func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) int {
+	deleted := 0
 	compiled := s.compiled()
 	for address := range touched {
 		matched := s.match(address, compiled)
@@ -2479,6 +2496,7 @@ func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
 				break
 			}
 			s.volumes = s.volumes.Delete(key)
+			deleted++
 		}
 		for key := range s.metadata.From(MetaKey{Address: address}) {
 			if key.Address != address {
@@ -2487,6 +2505,8 @@ func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
 			s.metadata = s.metadata.Delete(key)
 		}
 	}
+
+	return deleted
 }
 
 // purgeZeroBalance drops touched EPHEMERAL/TRANSIENT cells that landed at a zero

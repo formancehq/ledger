@@ -347,6 +347,14 @@ type LogRow struct {
 	PurgedAccounts   string
 }
 
+// EphemeralEvicted is the ledger's ephemeral_evicted_count once the usage
+// projection has folded every committed bulk.
+func (s LedgerState) EphemeralEvicted() uint64 { return s.ephemeralEvicted }
+
+// TransientUsed is the ledger's transient_used_count once the usage projection
+// has folded every committed bulk.
+func (s LedgerState) TransientUsed() uint64 { return s.transientUsed }
+
 // LogRows returns every committed log, ascending by id.
 func (s LedgerState) LogRows() []LogRow {
 	out := make([]LogRow, 0, s.logs.Len())

@@ -200,3 +200,19 @@ func purgedAccounts(g GlobalState) []string {
 
 	return out
 }
+
+func TestUsage_EvictedAndTransientCounters(t *testing.T) {
+	t.Parallel()
+
+	g := mustApply(t, NewGlobalState(), oracletest.AddTypeReqP("e", ephemeral), oracletest.AddTypeReqP("t", transient))
+	g = mustApply(t, g, oracletest.TxReq("world", "e:1", "USD", 5), oracletest.TxReq("e:1", "world", "USD", 5))
+	require.Equal(t, uint64(1), g.Ledger("L").EphemeralEvicted(), "created and zeroed in one bulk")
+
+	g = mustApply(t, g, oracletest.TxReq("world", "e:2", "USD", 5), oracletest.TxReq("world", "e:2", "EUR", 5))
+	g = mustApply(t, g, oracletest.TxReq("e:2", "world", "USD", 5), oracletest.TxReq("e:2", "world", "EUR", 5))
+	require.Equal(t, uint64(3), g.Ledger("L").EphemeralEvicted(), "two drained cells")
+
+	g = mustApply(t, g, oracletest.TxReq("world", "t:1", "USD", 5), oracletest.TxReq("t:1", "world", "USD", 5))
+	require.Equal(t, uint64(1), g.Ledger("L").TransientUsed())
+	require.Equal(t, uint64(3), g.Ledger("L").EphemeralEvicted())
+}
