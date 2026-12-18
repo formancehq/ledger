@@ -71,10 +71,10 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 	require.NoError(t, forceRemoveOnceApplied(ctx, t, n, 3))
 
 	require.ElementsMatch(t, []uint64{1}, n.confState.Load().GetVoters())
-	snapshot, err := setup.wal.Snapshot()
+	_, confState, err := setup.wal.InitialState()
 	require.NoError(t, err)
-	require.ElementsMatch(t, []uint64{1}, snapshot.GetMetadata().GetConfState().GetVoters())
-	require.Empty(t, snapshot.GetMetadata().GetConfState().GetLearners())
+	require.ElementsMatch(t, []uint64{1}, confState.GetVoters())
+	require.Empty(t, confState.GetLearners())
 	_, registered = m.PeerAddresses()[3]
 	require.False(t, registered)
 	removed, err = m.IsRemoved(3, instance3)

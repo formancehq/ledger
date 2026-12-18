@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/raftpb"
 
 	wal "github.com/formancehq/ledger/v3/internal/storage/wal/etcdwal"
@@ -28,8 +27,7 @@ func pathExists(path string) (bool, error) {
 }
 
 // recoverWALReplacement resolves the only two intermediate directory states
-// left by the two-rename switch. The active path remains the legacy etcd/
-// path, so an earlier Ledger binary can read every completed replacement.
+// left by the two-rename switch. The active path remains etcd/.
 func recoverWALReplacement(dataDir string) error {
 	active := filepath.Join(dataDir, etcdWalDir)
 	next := filepath.Join(dataDir, replacementWALDir)
@@ -102,10 +100,10 @@ func syncDirectory(path string) error {
 }
 
 // prepareReplacementWAL writes a complete candidate while etcd/ remains the
-// recovery source. The candidate contains all state needed by an older binary.
+// recovery source. The incoming snapshot supplies the candidate's membership.
 func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.HardState, suffix []*raftpb.Entry) error {
 	dir := filepath.Join(s.dataDir, replacementWALDir)
-	w, err := wal.Create(s.zapLogger, dir, nil)
+	w, err := wal.Create(s.zapLogger, dir, []byte(walFormat))
 	if err != nil {
 		return fmt.Errorf("creating replacement WAL: %w", err)
 	}
@@ -115,11 +113,7 @@ func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.
 
 		return err
 	}
-	walsnap := &walpb.Snapshot{
-		Index: new(snap.GetMetadata().GetIndex()), Term: new(snap.GetMetadata().GetTerm()),
-		ConfState: snap.GetMetadata().GetConfState(),
-	}
-	if err := w.SaveSnapshot(walsnap); err != nil {
+	if err := w.SaveSnapshot(snapshotRecord(snap)); err != nil {
 		return cleanup(fmt.Errorf("saving replacement WAL snapshot: %w", err))
 	}
 	if err := w.Save(state, suffix); err != nil {

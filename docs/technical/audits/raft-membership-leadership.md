@@ -128,7 +128,7 @@ it; check that neither path reports a node removed while its learner addition
 is pending, and that the operator relies on that result only for servers that
 verify it.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
-then the snapshot-file replacement, WAL snapshot record, and synchronized
+then the Ledger membership checkpoint, generation marker publication, and synchronized
 Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or
 sync must stop the process; restart repairs the named identity if
 durable ConfState excludes it, or clears an aborted intent if it includes it. A snapshot ConfState that
@@ -171,18 +171,37 @@ future activations on the RC.7 storage epoch.
 
 ### Normal membership changes
 
+Tear the standard `HardState` record that commits a removal and prove reopen
+reconstructs membership only through the previous durable commit. With the full
+record durable, interrupt a follower before the live tracker sees the change,
+then start with and without the removal already applied to Pebble. Require
+startup to reconstruct the committed configuration and apply the removal to
+Pebble exactly once. Compare the voter set, peer row and incarnation tombstone
+after restart. Check rotation, compaction that purges the original change, an
+installed snapshot with a committed membership suffix, and failure when the
+retained suffix ends before the durable commit.
+
+Recover the membership cursor when the standard snapshot file is absent. Prove
+a failed force checkpoint write keeps the previous configuration and verify
+that the checkpoint follows its WAL generation. A snapshot ahead of the durable
+commit must not clean up the previous checkpoint. A snapshot sent to peers must
+cover its ConfState at its own index. For a node that needs checkpoint
+synchronization, prove its serving RawNode redelivers the retained FSM suffix
+without applying the same configuration twice, and that retained committed
+routes are usable before downloading the checkpoint.
+
 Prove which `ConfChangeV2` was admitted and which configuration commits it.
 Inspect serialization against a pending ConfChange, learner/voter role checks,
 `ConfChangeContext`, proposal correlation, membership-row mutation, observer
 updates, the committed-index wait, and response/error mapping. Concurrent
 operations against the same node must be distinguished by proposal identity and
 expected change type; a late commit must not satisfy a replacement waiter.
-Within one logical operation, retries must retain the same waiter. Delay WAL
-ConfState persistence beyond the retry timer after consuming the correlated
-waiter, then release the WAL and queued retry. Require the original committed
-index, no second admission/proposal, and durable local FSM application before
-success. Cancellation must release the caller without resolving a different
-operation or reporting premature success.
+Within one logical operation, retries must retain the same waiter. Delay the
+check of the live tracker against the durable ConfState after consuming the
+correlated waiter. Require the reservation to remain held for the original
+committed index and require durable local FSM application before success.
+Cancellation must release the caller without releasing the reservation,
+resolving a different operation, or reporting premature success.
 
 For removal, every member carries a mandatory 16-byte instance_id (enforced at every admission, persistence, and promotion boundary). The replicated tombstone guarantee applies to every removal; identity-less phantom learners are no longer a supported member state. Distinguish a removal with a normal committed ConfChange from a force removal, which bypasses Raft consensus and relies on operator preconditions instead of quorum safety.
 Prove rejoin and promotion behavior through every production entry rather than
@@ -257,7 +276,7 @@ documented preconditions and the exact sequence:
 
 1. synced identity-specific recovery intent in Pebble;
 2. leader-local live `ApplyConfChange`;
-3. durable snapshot-file replacement and WAL snapshot-record update for the
+3. durable Ledger membership checkpoint and generation marker publication for the
    reduced `ConfState`;
 4. atomic peer deletion, tombstone write, and intent deletion in one
    synchronized Pebble batch;

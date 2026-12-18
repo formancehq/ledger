@@ -25,6 +25,8 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
@@ -129,8 +131,8 @@ func (f *pebbleWALFaultFile) SyncTo(length int64) (bool, error) {
 
 const (
 	forceRemoveNoFailure forceRemoveFailureStage = iota
-	forceRemoveBeforeSnapshotPersistence
-	forceRemoveAfterSnapshotFilePersistence
+	forceRemoveBeforeCheckpointPersistence
+	forceRemoveAfterCheckpointPersistence
 )
 
 type forceRemoveWAL struct {
@@ -138,7 +140,6 @@ type forceRemoveWAL struct {
 
 	mu           sync.Mutex
 	walDir       string
-	closed       bool
 	failureStage forceRemoveFailureStage
 	updateErr    error
 	updates      int
@@ -184,14 +185,13 @@ func (w *forceRemoveWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
 		}
 
 		return nil
-	case forceRemoveBeforeSnapshotPersistence:
-		// Fail the real snapshot-file write after UpdateSnapshotConfState has
-		// replaced its in-memory snapshot. The existing durable file survives.
+	case forceRemoveBeforeCheckpointPersistence:
+		// Block the temporary file without modifying the previous checkpoint.
 		snapshot, err := w.Snapshot()
 		if err != nil {
 			return fmt.Errorf("reading snapshot for failure injection: %w", err)
 		}
-		tmpPath := filepath.Join(w.walDir, "snap", fmt.Sprintf("%016x-%016x.snap.tmp",
+		tmpPath := filepath.Join(w.walDir, "etcd", "membership", fmt.Sprintf("%016x-%016x.snap.tmp",
 			snapshot.GetMetadata().GetTerm(), snapshot.GetMetadata().GetIndex()))
 		if err := os.Mkdir(tmpPath, 0700); err != nil {
 			return fmt.Errorf("blocking snapshot file creation: %w", err)
@@ -204,23 +204,22 @@ func (w *forceRemoveWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
 			return errors.New("invariant: snapshot write accepted a directory")
 		}
 
-		return fmt.Errorf("%w before snapshot-file persistence: %w", w.updateErr, err)
-	case forceRemoveAfterSnapshotFilePersistence:
-		// Closing the real etcd WAL makes its SaveSnapshot call fail while
-		// leaving Snapshotter.Save operational. This drives the production
-		// UpdateSnapshotConfState sequence through its atomic snapshot-file
-		// replacement and fails at the following WAL-record write.
-		if err := w.Close(); err != nil {
-			return fmt.Errorf("closing WAL for failure injection: %w", err)
+		return fmt.Errorf("%w before checkpoint persistence: %w", w.updateErr, err)
+	case forceRemoveAfterCheckpointPersistence:
+		// The checkpoint becomes durable before its marker is published.
+		tmpPath := filepath.Join(w.walDir, "etcd", "MEMBERSHIP_CHECKPOINT.tmp")
+		if err := os.Mkdir(tmpPath, 0700); err != nil {
+			return fmt.Errorf("blocking membership marker: %w", err)
 		}
-		w.closed = true
-
 		err := w.WAL.UpdateSnapshotConfState(cs)
+		if cleanupErr := os.Remove(tmpPath); cleanupErr != nil {
+			return fmt.Errorf("removing membership marker failure injection: %w", cleanupErr)
+		}
 		if err == nil {
-			return errors.New("invariant: closed WAL accepted snapshot record")
+			return errors.New("invariant: membership marker write accepted a directory")
 		}
 
-		return fmt.Errorf("%w after snapshot-file persistence: %w", w.updateErr, err)
+		return fmt.Errorf("%w after checkpoint persistence: %w", w.updateErr, err)
 	default:
 		return errors.New("invariant: unknown force-remove failure stage")
 	}
@@ -490,10 +489,7 @@ func (h *forceRemoveHarness) restartedState(t *testing.T) (*raftpb.HardState, ma
 	if !h.stopped {
 		require.NoError(t, h.stopAndWait(t))
 	}
-	// The post-file failure already closed the WAL to fail its record write.
-	if !h.injectedWAL.closed {
-		require.NoError(t, h.durableWAL.Close())
-	}
+	require.NoError(t, h.durableWAL.Close())
 	reopened, err := wal.New(
 		h.walDir,
 		logging.Testing(),
@@ -637,6 +633,73 @@ func TestForceRemoveNodeReturnedCleanupErrorRepairsOnRestart(t *testing.T) {
 	})
 }
 
+func TestForceRemoveNodeKeepsVoterOutAfterOlderPebbleCheckpointRestore(t *testing.T) {
+	t.Parallel()
+
+	h := newForceRemoveHarness(t, []uint64{1, 2}, forceRemoveNoFailure, nil, false)
+	const removedNodeID uint64 = 2
+	removedInstanceID := []byte("0000000000000002")
+
+	donor, donorStore, _ := newTestMembershipWithStore(t)
+	seedApplierAuditKey(t, donorStore)
+	require.NoError(t, donor.Register(removedNodeID, "node-2:7000", "node-2:8000", removedInstanceID, nil))
+	batch := donorStore.OpenWriteSession()
+	require.NoError(t, state.SetAppliedIndex(batch, h.baselineCommit))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig},
+		&commonpb.PersistedClusterState{Config: &commonpb.ClusterConfig{RotationThreshold: 1000}, CacheEpoch: 1}))
+	require.NoError(t, batch.Commit())
+	checkpointID, err := donorStore.CreateSnapshot()
+	require.NoError(t, err)
+	donorPath, err := donorStore.GetCheckpointPath(checkpointID)
+	require.NoError(t, err)
+
+	require.NoError(t, h.n.ForceRemoveNode(t.Context(), removedNodeID))
+	require.NoError(t, h.stopAndWait(t))
+	removed, err := h.membership.IsRemoved(removedNodeID, removedInstanceID)
+	require.NoError(t, err)
+	require.True(t, removed, "the force removal must have completed before replacing Pebble")
+
+	incomingPath, err := h.membershipStore.PrepareCheckpointRestore(checkpointID)
+	require.NoError(t, err)
+	require.NoError(t, os.CopyFS(incomingPath, os.DirFS(donorPath)))
+	require.NoError(t, h.membershipStore.RestoreCheckpoint(checkpointID))
+	peerStore := membership.NewPeerStore(h.membershipStore)
+	peers, err := peerStore.LoadAll()
+	require.NoError(t, err)
+	require.Equal(t, removedInstanceID, peers[removedNodeID].InstanceID, "the donor checkpoint must restore the old peer row")
+	removed, err = peerStore.IsRemoved(removedNodeID, removedInstanceID)
+	require.NoError(t, err)
+	require.False(t, removed, "the donor checkpoint predates the force-removal tombstone")
+
+	reopened := reopenJoinApplier(t, &testApplierSetup{
+		store: h.membershipStore, wal: h.durableWAL, walDir: h.walDir, spool: h.setup.spool,
+	}, 1000)
+	restartedMembership, err := membership.NewMembership(membership.NewPeerStore(reopened.store),
+		noopMemTransport{}, noopMemPool{}, 1, "node-1:7000", "node-1:8000", []byte("0000000000000001"),
+		logging.Testing(), membership.NoopClusterPolicyProvider)
+	require.NoError(t, err)
+	n, err := NewNode(NodeConfig{
+		NodeID: 1, WalDir: h.walDir, AdvertiseAddr: "node-1:7000", ServiceAdvertiseAddr: "node-1:8000",
+		InstanceID: []byte("0000000000000001"), ElectionTick: 10, HeartbeatTick: 1, MaxInflightMsgs: 256,
+	}, newForceRemoveTransport(t), reopened.applier, logging.Testing(), noop.Meter{}, reopened.wal,
+		reopened.fsm, reopened.applier.recovery, reopened.applier.synchronizer, restartedMembership, reopened.responseSink)
+	require.NoError(t, err)
+	raw, err := n.newRawNode(reopened.fsm.LastAppliedIndex())
+	require.NoError(t, err)
+	require.Equal(t, map[uint64]struct{}{1: {}}, raw.Status().Config.Voters.IDs(), "the restored peer must stay out of the quorum")
+	require.NoError(t, raw.Campaign())
+	for raw.BasicStatus().RaftState != raft.StateLeader && raw.HasReady() {
+		ready := raw.Ready()
+		require.NoError(t, reopened.wal.Append(ready.HardState, ready.Entries))
+		appendResponses, _, outbound := splitReadyMessages(1, ready.Messages)
+		require.Empty(t, outbound, "the survivor must not send votes to the removed peer")
+		for _, response := range appendResponses {
+			require.NoError(t, raw.Step(response))
+		}
+	}
+	require.Equal(t, raft.StateLeader, raw.BasicStatus().RaftState, "the survivor must be able to elect itself without the removed voter")
+}
+
 func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 	t.Parallel()
 	t.Run("absent node succeeds before any live mutation", func(t *testing.T) {
@@ -658,24 +721,24 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 		})
 	})
 
-	t.Run("failure before snapshot persistence fail-stops and restarts old membership", func(t *testing.T) {
+	t.Run("failure before checkpoint persistence fail-stops and restarts old membership", func(t *testing.T) {
 		t.Parallel()
 
 		synctest.Test(t, func(t *testing.T) {
 			injected := errors.New("injected before snapshot persistence")
 			h := newForceRemoveHarness(
-				t, []uint64{1, 2, 3}, forceRemoveBeforeSnapshotPersistence, injected, false,
+				t, []uint64{1, 2, 3}, forceRemoveBeforeCheckpointPersistence, injected, false,
 			)
 
 			err := h.n.ForceRemoveNode(context.Background(), 3)
 			require.ErrorIs(t, err, injected)
-			require.ErrorContains(t, err, "creating temp snap file")
+			require.ErrorContains(t, err, "creating temp membership checkpoint")
 			require.Equal(t, 1, h.injectedWAL.updateCount())
 			require.NotContains(t, h.rawNode.Status().Progress, uint64(3))
 			require.Equal(t, []uint64{1, 2}, h.n.confState.Load().GetVoters())
 			_, voters := walState(t, h.durableWAL)
-			require.Equal(t, []uint64{1, 2}, voters,
-				"the real WAL mutates its in-memory snapshot before attempting the file write")
+			require.Equal(t, []uint64{1, 2, 3}, voters,
+				"the WAL must leave its in-memory configuration unchanged on persistence failure")
 			require.Contains(t, h.membership.PeerAddresses(), uint64(3))
 			removed, lookupErr := h.membership.IsRemoved(3, []byte("0000000000000003"))
 			require.NoError(t, lookupErr)
@@ -693,13 +756,13 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 		})
 	})
 
-	t.Run("failure after snapshot file persistence fail-stops and restarts new membership", func(t *testing.T) {
+	t.Run("failure after checkpoint persistence fail-stops and restarts new membership", func(t *testing.T) {
 		t.Parallel()
 
 		synctest.Test(t, func(t *testing.T) {
-			injected := errors.New("injected WAL snapshot-record failure")
+			injected := errors.New("injected membership marker failure")
 			h := newForceRemoveHarness(
-				t, []uint64{1, 2, 3}, forceRemoveAfterSnapshotFilePersistence, injected, false,
+				t, []uint64{1, 2, 3}, forceRemoveAfterCheckpointPersistence, injected, false,
 			)
 
 			err := h.n.ForceRemoveNode(context.Background(), 3)
@@ -715,7 +778,7 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 
 			_, restartedVoters := h.restartedState(t)
 			require.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, restartedVoters,
-				"the atomically replaced snapshot file is the restart authority for its existing term/index")
+				"the atomically replaced local checkpoint is the restart authority for its existing term/index")
 		})
 	})
 
@@ -725,7 +788,7 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			injected := errors.New("blocked snapshot persistence failure")
 			h := newForceRemoveHarness(
-				t, []uint64{1, 2, 3}, forceRemoveBeforeSnapshotPersistence, injected, true,
+				t, []uint64{1, 2, 3}, forceRemoveBeforeCheckpointPersistence, injected, true,
 			)
 
 			forceCtx, cancelForce := context.WithCancel(context.Background())
@@ -792,13 +855,13 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 		restartedVoters map[uint64]struct{}
 	}{
 		{
-			name:            "before snapshot-file persistence",
-			stage:           forceRemoveBeforeSnapshotPersistence,
+			name:            "before checkpoint persistence",
+			stage:           forceRemoveBeforeCheckpointPersistence,
 			restartedVoters: map[uint64]struct{}{1: {}, 2: {}, 3: {}, 4: {}},
 		},
 		{
-			name:            "after snapshot-file persistence",
-			stage:           forceRemoveAfterSnapshotFilePersistence,
+			name:            "after checkpoint persistence",
+			stage:           forceRemoveAfterCheckpointPersistence,
 			restartedVoters: map[uint64]struct{}{1: {}, 2: {}, 3: {}},
 		},
 	} {
@@ -829,8 +892,8 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 				durableHardState, memoryVoters := walState(t, h.durableWAL)
 				require.Equal(t, baselineHardState.GetCommit(), durableHardState.GetCommit(),
 					"the live-only commit must not reach durable HardState")
-				require.Equal(t, []uint64{1, 2, 3}, memoryVoters,
-					"WAL memory advances before snapshot-file persistence; restart below proves durable membership")
+				require.Equal(t, []uint64{1, 2, 3, 4}, memoryVoters,
+					"the WAL only publishes its in-memory configuration after successful persistence")
 
 				restartedHardState, restartedVoters := h.restartedState(t)
 				require.Equal(t, baselineHardState.GetCommit(), restartedHardState.GetCommit())

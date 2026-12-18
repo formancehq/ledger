@@ -599,6 +599,10 @@ generate-proto:
         misc/proto/events.proto \
         misc/proto/restore.proto \
         misc/proto/proposal.proto
+    raft_module_dir=$(go mod download -json go.etcd.io/raft/v3 | jq -er .Dir)
+    cmp misc/proto/raftpb/raft.proto "$raft_module_dir/raftpb/raft.proto"
+    protoc --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
+        -I misc/proto misc/proto/wal_membership.proto
     go run ./scripts/fix-vtproto-capability-length.go
 
 test-rpcauth-generator:
