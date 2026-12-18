@@ -107,7 +107,7 @@ func TestProcessAddMetadata_StoresClientValueVerbatim(t *testing.T) {
 
 	expectGetBoundaries(mockStore, domain.LedgerKey{Name: "test-ledger"}, boundaries.AsReader(), nil)
 	expectGetLedger(mockStore, domain.LedgerKey{Name: "test-ledger"}, ledgerInfo.AsReader(), nil).AnyTimes()
-	mockStore.EXPECT().GetDate().Return(now.AsReader()).Times(2)
+	mockStore.EXPECT().GetDate().Return(now.AsReader())
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
 	expectPutAccountMetadata(t, mockStore, metaKey, clientSent)
 
@@ -209,7 +209,7 @@ func TestProcessDeleteMetadata_Account(t *testing.T) {
 	expectGetBoundaries(mockStore, domain.LedgerKey{Name: "test-ledger"}, boundaries.AsReader(), nil)
 	expectGetLedger(mockStore, domain.LedgerKey{Name: "test-ledger"}, (&commonpb.LedgerInfo{Name: "test-ledger", Id: 1}).AsReader(), nil).AnyTimes()
 	expectGetAccountMetadata(mockStore, metaKey, (&commonpb.MetadataValue{}).AsReader(), nil)
-	mockStore.EXPECT().GetDate().Return(now.AsReader()).Times(2)
+	mockStore.EXPECT().GetDate().Return(now.AsReader())
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
 	expectDeleteAccountMetadata(t, mockStore, metaKey)
 
@@ -315,7 +315,7 @@ func TestProcessDeleteMetadata_Account_NilValueDeletable(t *testing.T) {
 	expectGetBoundaries(mockStore, domain.LedgerKey{Name: "test-ledger"}, boundaries.AsReader(), nil)
 	expectGetLedger(mockStore, domain.LedgerKey{Name: "test-ledger"}, (&commonpb.LedgerInfo{Name: "test-ledger", Id: 1}).AsReader(), nil).AnyTimes()
 	expectGetAccountMetadata(mockStore, metaKey, nil, nil)
-	mockStore.EXPECT().GetDate().Return(now.AsReader()).Times(2)
+	mockStore.EXPECT().GetDate().Return(now.AsReader())
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
 	expectDeleteAccountMetadata(t, mockStore, metaKey)
 

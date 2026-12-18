@@ -324,7 +324,7 @@ func processMirrorCreatedTransaction(ledger string, ct *raftcmdpb.MirrorCreatedT
 					Key:        key,
 				}
 
-				ctx.AccountEffects.PutMetadata(s, metaKey, value, timestamp)
+				ctx.AccountEffects.PutMetadata(s, metaKey, value)
 			}
 		}
 	}
@@ -371,7 +371,7 @@ func processMirrorSavedMetadata(ledger string, sm *raftcmdpb.MirrorSavedMetadata
 					AccountKey: domain.AccountKey{LedgerName: ledger, Account: target.Account.GetAddr()},
 					Key:        key,
 				}
-				ctx.AccountEffects.PutMetadata(s, metaKey, value, sourceDate)
+				ctx.AccountEffects.PutMetadata(s, metaKey, value)
 			}
 		case *commonpb.Target_TransactionId:
 			if len(sm.GetMetadata()) > 0 {
@@ -424,7 +424,7 @@ func processMirrorDeletedMetadata(ledger string, dm *raftcmdpb.MirrorDeletedMeta
 				AccountKey: domain.AccountKey{LedgerName: ledger, Account: target.Account.GetAddr()},
 				Key:        dm.GetKey(),
 			}
-			if err := ctx.AccountEffects.DeleteMetadata(s, metaKey, sourceDate); err != nil {
+			if err := ctx.AccountEffects.DeleteMetadata(s, metaKey); err != nil {
 				return nil, domain.StoreFailure("deleting account metadata", err)
 			}
 		case *commonpb.Target_TransactionId:

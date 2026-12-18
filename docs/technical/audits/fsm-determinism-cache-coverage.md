@@ -771,8 +771,9 @@ controls for live/replay parity.
 
 ## Explicit account effects
 
-Processors own order-local first/final volume snapshots and dated metadata
-mutations. Completion consumes successful effects after historical snapshots
+Processors own order-local first/final volume snapshots and touched metadata
+keys with their latest deletion flag. First-usage dates come from audited logs,
+not duplicated metadata effects. Completion consumes successful effects after historical snapshots
 and first-usage absorption. Check direct postings, Numscript, reverts,
 metadata-only and mirror source dates; skipped effects must be discarded with
 staged writes. Finalization uses the covered scope and order-visible chart,

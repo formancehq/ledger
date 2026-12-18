@@ -22,13 +22,9 @@ type VolumeEffect struct {
 	Before, After *raftcmdpb.VolumePair
 }
 
-// MetadataEffect records the latest mutation and its effective business date.
-// Transaction account metadata uses the transaction timestamp; standalone
-// metadata uses the apply date, or source log date for mirror ingestion.
+// MetadataEffect records whether the latest mutation deletes the metadata key.
 type MetadataEffect struct {
-	Value   *commonpb.MetadataValue
 	Deleted bool
-	Date    *commonpb.Timestamp
 }
 
 func (e *AccountEffects) captureBefore(key domain.VolumeKey, value raftcmdpb.VolumePairReader) {
@@ -83,18 +79,18 @@ func readVolumeForUpdate(scope Scope, key domain.VolumeKey, effects *AccountEffe
 	return value, nil
 }
 
-// PutMetadata records a write with the date used by the owning processor.
-func (e *AccountEffects) PutMetadata(scope Scope, key domain.MetadataKey, value *commonpb.MetadataValue, date *commonpb.Timestamp) {
+// PutMetadata stages a write and records the touched metadata key.
+func (e *AccountEffects) PutMetadata(scope Scope, key domain.MetadataKey, value *commonpb.MetadataValue) {
 	scope.AccountMetadata().Put(key, value)
-	e.recordMetadata(key, MetadataEffect{Value: value.CloneVT(), Date: date.CloneVT()})
+	e.recordMetadata(key, MetadataEffect{})
 }
 
 // DeleteMetadata records only deletions successfully staged through coverage.
-func (e *AccountEffects) DeleteMetadata(scope Scope, key domain.MetadataKey, date *commonpb.Timestamp) error {
+func (e *AccountEffects) DeleteMetadata(scope Scope, key domain.MetadataKey) error {
 	if err := scope.AccountMetadata().Delete(key); err != nil {
 		return err
 	}
-	e.recordMetadata(key, MetadataEffect{Deleted: true, Date: date.CloneVT()})
+	e.recordMetadata(key, MetadataEffect{Deleted: true})
 
 	return nil
 }

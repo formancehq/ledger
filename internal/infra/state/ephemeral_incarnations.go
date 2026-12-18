@@ -205,8 +205,10 @@ func (b *WriteSet) finishEphemeralIncarnations(scope processing.Scope, log *comm
 			return domain.StoreFailure("updating ephemeral live cells", err)
 		}
 		b.ephemeral.logical = append(b.ephemeral.logical, updates...)
-		b.ephemeral.persisted = append(b.ephemeral.persisted, part.kept...)
-		b.ephemeral.persisted = append(b.ephemeral.persisted, part.purged...)
+		if b.fsm.sentinelMode {
+			b.ephemeral.persisted = append(b.ephemeral.persisted, part.kept...)
+			b.ephemeral.persisted = append(b.ephemeral.persisted, part.purged...)
+		}
 		for _, update := range part.purged {
 			b.ephemeral.purged[update.Key] = update
 		}

@@ -425,7 +425,7 @@ func writeExecutionAccountMetadata(
 				ctx.AccountEffects.PutMetadata(ctx.Scope, domain.MetadataKey{
 					AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
 					Key:        key,
-				}, value, ctx.Scope.GetDate().Mutate())
+				}, value)
 			}
 		}
 
@@ -446,7 +446,7 @@ func writeExecutionAccountMetadata(
 			if err := ctx.Scope.CheckCoverage(dal.SubAttrMetadata, metaKey); err != nil {
 				return domain.StoreFailure("checking execution metadata coverage", err)
 			}
-			ctx.AccountEffects.PutMetadata(ctx.Scope, metaKey, values[key], ctx.Scope.GetDate().Mutate())
+			ctx.AccountEffects.PutMetadata(ctx.Scope, metaKey, values[key])
 		}
 	}
 

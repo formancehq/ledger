@@ -107,12 +107,12 @@ func TestProcessOrdersMirrorMetadataExactCommandBoundary(t *testing.T) {
 	orders := []*raftcmdpb.Order{mirrorMetadataOrder(first), mirrorMetadataOrder(second)}
 	before := HashOrders(orders)
 	sink := NewMockSignalSink(ctrl)
-	sink.EXPECT().CompleteOrder(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ Scope, order *raftcmdpb.Order, _ *commonpb.Log, effects *AccountEffects) domain.Describable {
+	sink.EXPECT().CompleteOrder(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log, effects *AccountEffects) domain.Describable {
 		require.NotNil(t, effects)
 		key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "mirrored", Account: "a"}, Key: "k"}
 		effect := effects.Metadata[key.AccountKey][key]
-		require.Equal(t, order.GetLedgerScoped().GetMirrorIngest().GetEntry().GetDate(), effect.Date)
-		require.Equal(t, "12345", effect.Value.GetStringValue())
+		require.Contains(t, effects.Metadata[key.AccountKey], key)
+		require.False(t, effect.Deleted)
 
 		return nil
 	}).Times(2)
