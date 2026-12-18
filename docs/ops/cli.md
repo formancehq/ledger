@@ -4836,12 +4836,17 @@ ledger-server run --cluster-secret "my-cluster-secret" --auth-enabled \
 | `--tls-ca-cert-file` | string | `""` | Path to CA certificate file (PEM). When set, the server verifies any presented client certificate against this CA |
 | `--tls-require-client-cert` | bool | `false` | Reject inbound connections that do not present a CA-signed client certificate. Requires `--tls-ca-cert-file`. Defaults to `false`, which preserves the historical `VerifyClientCertIfGiven` posture (missing client certs fall through to cluster-secret / JWT auth) |
 
-The cert, key, and CA files are watched with fsnotify and re-read with a 60s
-polling fallback, so cert-manager rotations are picked up live for the server
-leaf cert and the inbound trust pool without restarting the node. Outbound
+The cert, key, and CA files are re-read every 60s, so cert-manager rotations
+are picked up live for the server leaf cert and the inbound trust pool without
+restarting the node, at most a minute after the files change. Outbound
 `RootCAs` are frozen at credentials-creation time (gRPC clones the
 `*tls.Config`); a CA-bundle rotation on the trust side still requires a
 process restart on each client node.
+
+A reload publishes nothing until the certificate, key and CA files all load,
+so a failure keeps the previous certificate, key and CA trust pool in use. A
+failure is logged once until its error changes, then once more at info level
+when a reload succeeds again.
 
 `--tls-require-client-cert` is the opt-in switch to enforced mTLS. With it
 set, peers without a valid CA-signed certificate are rejected at the TLS

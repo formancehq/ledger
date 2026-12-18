@@ -8,7 +8,7 @@ import (
 )
 
 // ServerTLSConfig returns the *tls.Config for inter-node and service gRPC
-// servers, plus a CertReloader that watches the configured files for
+// servers, plus a CertReloader that re-reads the configured files to pick up
 // rotations. Returns (nil, nil, nil) when TLS is disabled.
 //
 // The returned *tls.Config installs GetCertificate (server keypair) and, when
@@ -18,7 +18,7 @@ import (
 // CA-signed certificate are rejected at the TLS layer.
 //
 // The caller owns the CertReloader's lifecycle: Start it on a long-running
-// context to enable fs-watch + polling, and Stop it on shutdown. Short-lived
+// context to enable polling, and Stop it on shutdown. Short-lived
 // callers (CLIs, tests) may simply ignore it — the reloader's initial load
 // already populated the callbacks.
 func ServerTLSConfig(cfg TLSConfig) (*tls.Config, *CertReloader, error) {

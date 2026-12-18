@@ -4,9 +4,13 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -48,10 +52,8 @@ func TestCertReloader_GetCertificate_ReturnsErrWhenUnset(t *testing.T) {
 	require.Error(t, err)
 }
 
-// withFastReloaderPolling shortens the poll fallback for the duration of a
-// single test. Belt-and-braces against flaky fsnotify backends — and since
-// fsnotify on macOS occasionally misses Rename events on symlink swaps, the
-// polling fallback is the contract we care about anyway.
+// withFastReloaderPolling shortens the poll interval for the duration of a
+// single test.
 func withFastReloaderPolling(t *testing.T, d time.Duration) {
 	t.Helper()
 	prev := certReloaderPollInterval
@@ -66,7 +68,7 @@ func withFastReloaderPolling(t *testing.T, d time.Duration) {
 func TestCertReloader_ReloadsServerCertOnFileChange(t *testing.T) {
 	withFastReloaderPolling(t, 50*time.Millisecond)
 
-	// First keypair: written to the paths the reloader watches.
+	// First keypair: written to the paths the reloader polls.
 	dir := t.TempDir()
 	first, err := testserver.GenerateTestCerts(dir)
 	require.NoError(t, err)
@@ -89,8 +91,7 @@ func TestCertReloader_ReloadsServerCertOnFileChange(t *testing.T) {
 	initialFP := certFingerprint(t, initial.Certificate[0])
 
 	// Second keypair: generated in a sibling temp dir, then byte-copied over
-	// the paths the reloader is watching. fsnotify should pick this up;
-	// the polling fallback would catch it within a minute anyway.
+	// the paths the reloader polls.
 	swapDir := t.TempDir()
 	second, err := testserver.GenerateTestCerts(swapDir)
 	require.NoError(t, err)
@@ -202,8 +203,7 @@ func certFingerprint(t *testing.T, der []byte) string {
 }
 
 // copyFile copies src over dst atomically enough for our reload tests: we
-// write a tempfile next to dst then rename. The rename should fire a
-// Create/Rename event on most fsnotify backends.
+// write a tempfile next to dst then rename.
 func copyFile(t *testing.T, src, dst string) {
 	t.Helper()
 	data, err := os.ReadFile(src)
@@ -216,4 +216,134 @@ func copyFile(t *testing.T, src, dst string) {
 	require.NoError(t, err)
 	require.NoError(t, tmp.Close())
 	require.NoError(t, os.Rename(tmp.Name(), dst))
+}
+
+// recordingLogger records reloader logs.
+type recordingLogger struct {
+	logging.Logger
+
+	mu     sync.Mutex
+	errors []string
+	infos  []string
+}
+
+func (l *recordingLogger) Errorf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.errors = append(l.errors, fmt.Sprintf(format, args...))
+}
+
+func (l *recordingLogger) Infof(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.infos = append(l.infos, fmt.Sprintf(format, args...))
+}
+
+func (l *recordingLogger) snapshot() (errs, infos []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return slices.Clone(l.errors), slices.Clone(l.infos)
+}
+
+// TestCertReloader_KeepsPreviousStateOnCAFailure rotates a valid keypair next
+// to an unreadable CA file. Nothing may be published until every file loads.
+func TestCertReloader_KeepsPreviousStateOnCAFailure(t *testing.T) {
+	t.Parallel()
+
+	certs := generateTestCerts(t)
+
+	r, err := NewCertReloader(TLSConfig{
+		CertFile: certs.ServerCertFile,
+		KeyFile:  certs.ServerKeyFile,
+		CAFile:   certs.CACertFile,
+	})
+	require.NoError(t, err)
+
+	initial, err := r.GetCertificate(nil)
+	require.NoError(t, err)
+	initialPool := r.ClientCAs()
+
+	next, err := testserver.GenerateTestCerts(t.TempDir())
+	require.NoError(t, err)
+
+	copyFile(t, next.ServerCertFile, certs.ServerCertFile)
+	copyFile(t, next.ServerKeyFile, certs.ServerKeyFile)
+	require.NoError(t, os.Remove(certs.CACertFile))
+
+	require.ErrorContains(t, r.reload(), "reading CA certificate")
+
+	cur, err := r.GetCertificate(nil)
+	require.NoError(t, err)
+	require.Same(t, initial, cur, "a failed CA load must not publish the new keypair")
+	require.Same(t, initialPool, r.ClientCAs())
+
+	copyFile(t, next.CACertFile, certs.CACertFile)
+	require.NoError(t, r.reload())
+
+	cur, err = r.GetCertificate(nil)
+	require.NoError(t, err)
+	require.NotSame(t, initial, cur)
+	require.NotSame(t, initialPool, r.ClientCAs())
+}
+
+// TestCertReloader_ReportsFailureOncePerChange is the EN-3627 regression: a
+// certificate that stays unreadable is reported once, however many ticks
+// retry it, a different failure is reported again, and the recovery once.
+func TestCertReloader_ReportsFailureOncePerChange(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		certs := generateTestCerts(t)
+
+		r, err := NewCertReloader(TLSConfig{
+			CertFile: certs.ServerCertFile,
+			KeyFile:  certs.ServerKeyFile,
+		})
+		require.NoError(t, err)
+
+		initial, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+
+		logger := &recordingLogger{Logger: logging.Testing()}
+		r.Start(t.Context(), logger)
+		defer r.Stop()
+
+		backupDir := t.TempDir()
+		certBackup := filepath.Join(backupDir, "server-cert.pem")
+		keyBackup := filepath.Join(backupDir, "server-key.pem")
+		copyFile(t, certs.ServerCertFile, certBackup)
+		copyFile(t, certs.ServerKeyFile, keyBackup)
+
+		require.NoError(t, os.Remove(certs.ServerCertFile))
+		time.Sleep(5*certReloaderPollInterval + time.Second)
+		synctest.Wait()
+
+		errs, _ := logger.snapshot()
+		require.Len(t, errs, 1, "a failure repeated on every tick must be reported once: %v", errs)
+
+		cur, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+		require.Same(t, initial, cur, "the last good certificate must keep being served")
+
+		copyFile(t, certBackup, certs.ServerCertFile)
+		require.NoError(t, os.Remove(certs.ServerKeyFile))
+		time.Sleep(certReloaderPollInterval)
+		synctest.Wait()
+
+		errs, _ = logger.snapshot()
+		require.Len(t, errs, 2, "a different failure must be reported: %v", errs)
+
+		copyFile(t, keyBackup, certs.ServerKeyFile)
+		time.Sleep(certReloaderPollInterval)
+		synctest.Wait()
+
+		cur, err = r.GetCertificate(nil)
+		require.NoError(t, err)
+		require.NotSame(t, initial, cur, "restoring the files must reload them")
+
+		errs, infos := logger.snapshot()
+		require.Len(t, errs, 2)
+		require.Len(t, infos, 1, "recovery must be reported once: %v", infos)
+	})
 }

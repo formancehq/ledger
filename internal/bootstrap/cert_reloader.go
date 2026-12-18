@@ -1,30 +1,25 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"go.uber.org/fx"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 )
 
-// certReloaderPollInterval is the fallback TTL between mtime checks when
-// fsnotify either misses an event or is unavailable. Kubernetes mounts
-// ConfigMaps and Secrets as symlinks pointing into a `..data` directory that
-// is atomically swapped on update; not every fsnotify backend forwards those
-// rename events on every kernel, so we keep a coarse polling loop as a
-// belt-and-braces fallback. Cert rotations are rare (typically every 60–90
-// days), so a one-minute lag is well within the operational envelope.
+// certReloaderPollInterval is the time between two reloads. cert-manager
+// renews a certificate well before it expires, so a one-minute lag is
+// within the operational envelope.
 //
 // Variable rather than const so tests can shrink it; production code never
 // reassigns it.
@@ -41,11 +36,10 @@ var certReloaderPollInterval = time.Minute
 //   - NewCertReloader(cfg) performs the initial load and returns a ready-to-use
 //     instance even if Start is never called (used by short-lived CLIs and
 //     tests, which don't need background reloading).
-//   - Start(ctx, logger) launches the fsnotify watcher and a polling fallback.
-//     The watcher reloads on any write/rename event on the cert, key, or CA
-//     files (or on their parent directory, to track atomic K8s swaps).
-//   - Stop() drains the watcher; Start/Stop are idempotent and safe to call
-//     in any order.
+//   - Start(ctx, logger) launches the polling loop, which re-reads every
+//     configured file each certReloaderPollInterval.
+//   - Stop() ends the loop; Start/Stop are idempotent and safe to call in
+//     any order.
 type CertReloader struct {
 	cfg TLSConfig
 
@@ -54,9 +48,9 @@ type CertReloader struct {
 	clientCert atomic.Pointer[tls.Certificate]
 	caPool     atomic.Pointer[x509.CertPool]
 
-	// caPEM is the last bytes loaded from CAFile, used to skip a CertPool
-	// rebuild when the file content hasn't changed.
-	caMu  sync.Mutex
+	// mu serializes reload. caPEM is the last bytes loaded from CAFile, used
+	// to skip a CertPool rebuild when the file content hasn't changed.
+	mu    sync.Mutex
 	caPEM []byte
 
 	startOnce sync.Once
@@ -81,42 +75,53 @@ func NewCertReloader(cfg TLSConfig) (*CertReloader, error) {
 	return r, nil
 }
 
-// reload re-reads all configured files and atomically swaps the cached values.
-// Partial failures (e.g. a stale file written halfway through) are reported
-// but do not replace the previously cached values, so the cluster keeps
-// serving the old (still-valid) cert until rotation completes.
+// reload re-reads all configured files and publishes them only once every one
+// of them loaded, so a failure (e.g. a file written halfway through a
+// rotation) leaves the previous certificate, key and CA pool in use.
 func (r *CertReloader) reload() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var cert *tls.Certificate
+
 	if r.cfg.CertFile != "" && r.cfg.KeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(r.cfg.CertFile, r.cfg.KeyFile)
+		loaded, err := tls.LoadX509KeyPair(r.cfg.CertFile, r.cfg.KeyFile)
 		if err != nil {
 			return fmt.Errorf("loading certificate: %w", err)
 		}
 
-		r.serverCert.Store(&cert)
-		r.clientCert.Store(&cert)
+		cert = &loaded
 	}
 
+	var (
+		pool  *x509.CertPool
+		caPEM []byte
+	)
+
 	if r.cfg.CAFile != "" {
-		caPEM, err := os.ReadFile(r.cfg.CAFile)
+		var err error
+
+		caPEM, err = os.ReadFile(r.cfg.CAFile)
 		if err != nil {
 			return fmt.Errorf("reading CA certificate: %w", err)
 		}
 
-		r.caMu.Lock()
-		unchanged := len(r.caPEM) == len(caPEM) && string(r.caPEM) == string(caPEM)
-
-		if !unchanged {
-			pool := x509.NewCertPool()
+		if !bytes.Equal(r.caPEM, caPEM) {
+			pool = x509.NewCertPool()
 			if !pool.AppendCertsFromPEM(caPEM) {
-				r.caMu.Unlock()
-
 				return fmt.Errorf("failed to parse CA certificate from %s", r.cfg.CAFile)
 			}
-
-			r.caPool.Store(pool)
-			r.caPEM = caPEM
 		}
-		r.caMu.Unlock()
+	}
+
+	if cert != nil {
+		r.serverCert.Store(cert)
+		r.clientCert.Store(cert)
+	}
+
+	if pool != nil {
+		r.caPool.Store(pool)
+		r.caPEM = caPEM
 	}
 
 	return nil
@@ -159,9 +164,8 @@ func (r *CertReloader) RootCAs() *x509.CertPool {
 	return r.caPool.Load()
 }
 
-// Start launches the fsnotify watcher and the polling fallback. It is
-// idempotent: only the first call wires the goroutines; subsequent calls are
-// no-ops. Safe to skip entirely (CLIs, tests) — GetCertificate keeps working
+// Start launches the polling loop. It is idempotent: only the first call
+// starts the goroutine; subsequent calls are no-ops. Safe to skip entirely (CLIs, tests) — GetCertificate keeps working
 // against the initial load.
 func (r *CertReloader) Start(ctx context.Context, logger logging.Logger) {
 	r.startOnce.Do(func() {
@@ -191,129 +195,53 @@ func RegisterCertReloaderLifecycle(lc fx.Lifecycle, r *CertReloader, logger logg
 	})
 }
 
-// Stop signals the background watcher to exit. Idempotent.
-//
-// Stop returns immediately — it does not wait for the goroutine to finish
-// closing the fsnotify handle. fx Lifecycle teardown is async by nature and
-// the process is on its way out anyway, so a brief overlap is harmless. For
-// the small subset of tests that need synchronization, leak detection is the
-// right tool.
+// Stop signals the polling loop to exit. Idempotent. It returns without
+// waiting for the goroutine to finish.
 func (r *CertReloader) Stop() {
 	r.stopOnce.Do(func() {
 		close(r.stopCh)
 	})
 }
 
-// run is the background reload loop. It watches every configured file path
-// (and its parent directory, to catch atomic Kubernetes swaps that rename
-// `..data` rather than writing in place) plus a polling tick for kernels and
-// filesystems where fsnotify is unreliable.
+// run reloads every configured file on each tick until ctx or Stop ends it.
 func (r *CertReloader) run(ctx context.Context, logger logging.Logger) {
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		logger.Errorf("cert reloader: fsnotify unavailable, falling back to polling only: %v", err)
+	ticker := time.NewTicker(certReloaderPollInterval)
+	defer ticker.Stop()
 
-		r.pollLoop(ctx, logger)
+	reporter := reloadReporter{logger: logger}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.stopCh:
+			return
+		case <-ticker.C:
+			reporter.report(r.reload())
+		}
+	}
+}
+
+// reloadReporter logs reload outcomes only when they change: the first
+// failure, a different failure, and the recovery. A file that stays
+// unreadable is reported once, however many ticks retry it.
+type reloadReporter struct {
+	logger  logging.Logger
+	lastErr string
+}
+
+func (rr *reloadReporter) report(err error) {
+	if err == nil {
+		if rr.lastErr != "" {
+			rr.logger.Infof("cert reloader: reload succeeded after failure: %s", rr.lastErr)
+			rr.lastErr = ""
+		}
 
 		return
 	}
 
-	defer func() { _ = watcher.Close() }()
-
-	for _, p := range r.watchPaths() {
-		if err := watcher.Add(p); err != nil {
-			// Watching the parent directory is best-effort; an unreadable
-			// parent does not prevent us from reloading via the poll tick.
-			logger.Infof("cert reloader: cannot watch %s: %v (poll fallback remains active)", p, err)
-		}
+	if msg := err.Error(); msg != rr.lastErr {
+		rr.logger.Errorf("cert reloader: reload failed: %v", err)
+		rr.lastErr = msg
 	}
-
-	ticker := time.NewTicker(certReloaderPollInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-r.stopCh:
-			return
-		case <-ticker.C:
-			if err := r.reload(); err != nil {
-				logger.Errorf("cert reloader: poll reload failed: %v", err)
-			}
-		case ev, ok := <-watcher.Events:
-			if !ok {
-				return
-			}
-
-			if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) == 0 {
-				continue
-			}
-
-			if err := r.reload(); err != nil {
-				logger.Errorf("cert reloader: fsnotify reload failed: %v", err)
-			}
-		case err, ok := <-watcher.Errors:
-			if !ok {
-				return
-			}
-
-			logger.Infof("cert reloader: fsnotify error: %v", err)
-		}
-	}
-}
-
-// pollLoop runs the TTL fallback alone — used when fsnotify cannot be created
-// (e.g. inotify watch count exhausted on the host).
-func (r *CertReloader) pollLoop(ctx context.Context, logger logging.Logger) {
-	ticker := time.NewTicker(certReloaderPollInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-r.stopCh:
-			return
-		case <-ticker.C:
-			if err := r.reload(); err != nil {
-				logger.Errorf("cert reloader: poll reload failed: %v", err)
-			}
-		}
-	}
-}
-
-// watchPaths returns the set of files and parent directories to register with
-// fsnotify. Watching the parents catches atomic-rename strategies (Kubernetes
-// projects ConfigMap/Secret updates by swapping a `..data` symlink rather
-// than touching the file the application sees).
-func (r *CertReloader) watchPaths() []string {
-	seen := map[string]struct{}{}
-	out := make([]string, 0, 6)
-
-	add := func(p string) {
-		if p == "" {
-			return
-		}
-		if _, ok := seen[p]; ok {
-			return
-		}
-
-		seen[p] = struct{}{}
-		out = append(out, p)
-	}
-
-	for _, p := range []string{r.cfg.CertFile, r.cfg.KeyFile, r.cfg.CAFile} {
-		if p == "" {
-			// Skip empty entries entirely; filepath.Dir("") would otherwise
-			// return ".", causing us to register a watch on the process's
-			// current working directory.
-			continue
-		}
-
-		add(p)
-		add(filepath.Dir(p))
-	}
-
-	return out
 }

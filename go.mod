@@ -32,7 +32,6 @@ require (
 	github.com/formancehq/go-libs/v5 v5.14.0
 	github.com/formancehq/invariants v0.11.0
 	github.com/formancehq/numscript v1.0.0 // #199 compiler+VM, #211 Exec releases the store on return, #215/#216 typed errors, #241/#244 capacity errors
-	github.com/fsnotify/fsnotify v1.5.4
 	github.com/getkin/kin-openapi v0.149.0
 	github.com/go-chi/chi/v5 v5.4.0
 	github.com/go-jose/go-jose/v4 v4.1.6
@@ -176,6 +175,7 @@ require (
 	github.com/ebitengine/purego v0.10.0 // indirect
 	github.com/fatih/color v1.18.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
+	github.com/fsnotify/fsnotify v1.5.4 // indirect
 	github.com/getsentry/sentry-go v0.43.0 // indirect
 	github.com/go-chi/chi v4.1.2+incompatible // indirect
 	github.com/go-chi/render v1.0.3 // indirect
