@@ -96,6 +96,12 @@ FSM apply, admission and checker proposal discovery share the conservative
 proposed-pattern collector in `domain/accounttype`. It retains attempted
 additions even if skipped and all patterns from removed/re-added names. Each
 caller still owns its order-visible chart and successful-order advancement.
+FSM apply and admission share the pure order-boundary calculation: starting
+live-cell count plus net zero/nonzero transitions, with closure only for an
+effective EPHEMERAL type at zero. Apply rejects arithmetic inconsistencies.
+Admission retains its speculative underflow clamp because observations can race;
+other arithmetic errors fail prediction. The independent incarnation verifier
+keeps its own lifetime rule rather than sharing this calculation.
 
 Business volume writes use a dedicated error-returning operation to capture the
 first covered prior value and latest value for each candidate cell. Repeated
