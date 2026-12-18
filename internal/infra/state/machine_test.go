@@ -1114,9 +1114,10 @@ func TestCommitPreparedBatchDefersCheckpointDeletionForAcquiredReader(t *testing
 	require.True(t, acquired)
 
 	pb := &PreparedBatch{
-		batch:             store.OpenWriteSession(),
-		Result:            &ApplyEntriesResult{},
-		checkpointDeletes: []uint64{checkpointID},
+		batch: store.OpenWriteSession(),
+		Result: &ApplyEntriesResult{
+			Results: []ApplyResult{{queryCheckpointDeletes: []uint64{checkpointID}}},
+		},
 	}
 	require.NoError(t, machine.CommitPreparedBatch(context.Background(), pb))
 

@@ -67,6 +67,13 @@ idempotency outcome, so this change needs no capability activation. A leader
 on the previous binary can still reject the request before proposal while its
 audit projection is disabled or rebuilding.
 
+Query-checkpoint deletion dispatches local file cleanup for every registry
+entry removed by a committed proposal. It uses the existing reader lease
+gate. The change preserves the Raft payload, registry writes, audit bytes and
+apply results, so it needs no capability activation. A voter on the previous
+binary can still rely on its read index builder to clean up an earlier
+checkpoint deleted in the same proposal.
+
 ## RC.7 backup cutover
 
 RC.7 gives every backup Start the same destination-exclusion rule. Its

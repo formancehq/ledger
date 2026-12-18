@@ -159,14 +159,9 @@ type WriteSet struct {
 	// walking proposal.GetBatch().GetOrders().
 	mirrorConfigChanged bool
 
-	// queryCheckpointCreated / queryCheckpointDeleted hold the id of the
-	// query checkpoint the proposal created / deleted (zero when none).
-	// Absorb sets them from the CreatedQueryCheckpoint / DeletedQueryCheckpoint
-	// log payloads, applyProposal reads them in O(1) to populate
-	// ApplyResult.QueryCheckpointCreated / Deleted instead of walking
-	// pendingQueryCheckpointSaves and proposal.GetBatch().GetOrders() respectively.
+	// queryCheckpointCreated is the single creation trigger for this proposal
+	// (zero when none). Absorb sets it from the CreatedQueryCheckpoint log.
 	queryCheckpointCreated uint64
-	queryCheckpointDeleted uint64
 
 	// Per-kind accessors — instantiated once at NewWriteSet and reused
 	// across proposals. The Derived stores they wrap are reset between
@@ -1004,7 +999,6 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.pendingQueryCheckpointDeletes = b.pendingQueryCheckpointDeletes[:0]
 	b.mirrorConfigChanged = false
 	b.queryCheckpointCreated = 0
-	b.queryCheckpointDeleted = 0
 }
 
 // Absorb implements processing.SignalSink. It maps the log payload a
@@ -1080,8 +1074,6 @@ func (b *WriteSet) Absorb(order *raftcmdpb.Order, log *commonpb.Log) {
 		// walk that iterated pendingQueryCheckpointSaves and took the
 		// last seen id.
 		b.queryCheckpointCreated = p.CreatedQueryCheckpoint.GetCheckpointId()
-	case *commonpb.LogPayload_DeletedQueryCheckpoint:
-		b.queryCheckpointDeleted = p.DeletedQueryCheckpoint.GetCheckpointId()
 	}
 }
 
@@ -1098,10 +1090,10 @@ func (b *WriteSet) QueryCheckpointCreated() uint64 {
 	return b.queryCheckpointCreated
 }
 
-// QueryCheckpointDeleted returns the id of the query checkpoint
-// deleted during this proposal (zero when none).
-func (b *WriteSet) QueryCheckpointDeleted() uint64 {
-	return b.queryCheckpointDeleted
+// snapshotQueryCheckpointDeletes owns the IDs needed for post-commit cleanup.
+// The next proposal can reset and overwrite the pending deletes before commit.
+func (b *WriteSet) snapshotQueryCheckpointDeletes() []uint64 {
+	return slices.Clone(b.pendingQueryCheckpointDeletes)
 }
 
 // Engine surface: the per-kind Accessor methods, plus the hetero counter,
