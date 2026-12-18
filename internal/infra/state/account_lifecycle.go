@@ -37,7 +37,6 @@ type accountLifecycle struct {
 	// no orders, hence no volume updates, so the absence of an entry at Merge
 	// time is impossible by design rather than an expected miss.
 	gatedLedgerTypes     map[string]gatedLedgerType
-	incarnationsEnabled  bool
 	closedAccounts       []accountClosure
 	ephemeral            *ephemeralIncarnations
 	futureEphemeralTypes map[string][]accounttype.CompiledType
@@ -109,7 +108,6 @@ type accountClosure struct {
 // Transient metadata has a durable owner for cache provenance. Its owner
 // has no account dates until a non-transient write opens the account.
 func (b *accountLifecycle) ensureAccountIncarnations(scope processing.Scope, birthSequence uint64) domain.Describable {
-	b.incarnationsEnabled = true
 	seen := make(map[domain.AccountKey]bool) // whether this proposal writes account metadata
 	for volume := range b.derived.Volumes.DirtyValues() {
 		seen[volume.AccountKey] = false
@@ -608,7 +606,6 @@ func (b *accountLifecycle) logicalVolumeUpdates(final []attributes.Update[domain
 
 func (b *accountLifecycle) reset() {
 	b.gatedLedgerTypes = nil
-	b.incarnationsEnabled = false
 	b.ephemeral = nil
 	b.futureEphemeralTypes = nil
 	clear(b.firstUsages)
@@ -646,10 +643,8 @@ func (b *accountLifecycle) resolveVolumes(updates []attributes.Update[domain.Vol
 		result.cacheUpdates = result.final.purged[start:]
 	}
 	result.annotations = b.ordinaryPartition(result.final)
-	if b.incarnationsEnabled {
-		if err := b.adjustIncarnationVolumeCounts(result.annotations); err != nil {
-			return result, fmt.Errorf("adjusting account incarnation volume counts: %w", err)
-		}
+	if err := b.adjustIncarnationVolumeCounts(result.annotations); err != nil {
+		return result, fmt.Errorf("adjusting account incarnation volume counts: %w", err)
 	}
 	if len(b.closedAccounts) > 0 {
 		closed := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
