@@ -349,7 +349,7 @@ func testAuditEvents(logEvents ...*eventspb.Event) []*eventspb.AuditEvent {
 		entries = append(entries, &eventspb.AuditEvent{
 			App:     events.EventApp,
 			Version: events.AuditEventVersion,
-			Audit:   &auditpb.AuditEntry{Sequence: event.GetLogSequence(), Timestamp: event.GetDate()},
+			Audit:   &auditpb.AuditEntryView{Sequence: event.GetLogSequence(), Timestamp: event.GetDate()},
 			Logs:    []*commonpb.Log{event.GetLog()},
 		})
 	}

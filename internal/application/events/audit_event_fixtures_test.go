@@ -18,7 +18,7 @@ func testAuditEvents(logEvents ...*eventspb.Event) []*eventspb.AuditEvent {
 		message := &eventspb.AuditEvent{
 			App:     EventApp,
 			Version: AuditEventVersion,
-			Audit:   &auditpb.AuditEntry{Sequence: event.GetLogSequence(), Timestamp: event.GetDate()},
+			Audit:   &auditpb.AuditEntryView{Sequence: event.GetLogSequence(), Timestamp: event.GetDate()},
 			Logs:    []*commonpb.Log{},
 		}
 		if log := event.GetLog(); log != nil {

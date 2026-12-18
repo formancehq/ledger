@@ -13,7 +13,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -156,7 +155,7 @@ func runList(cmd *cobra.Command, _ []string) error {
 }
 
 // printAuditEntry prints a single audit entry in a human-readable format.
-func printAuditEntry(entry *auditpb.AuditEntry, verbose bool) {
+func printAuditEntry(entry *auditpb.AuditEntryView, verbose bool) {
 	ts := "-"
 	if entry.GetTimestamp() != nil {
 		ts = entry.GetTimestamp().AsTime().Format(time.RFC3339)
@@ -247,44 +246,37 @@ func printAuditEntry(entry *auditpb.AuditEntry, verbose bool) {
 
 	// Display items if populated (GetAuditEntry), otherwise show order count summary.
 	if items := entry.GetItems(); len(items) > 0 {
-		// AuditItem stores the deterministic order bytes (what the hash
-		// chain is computed over). For display we unmarshal them back
-		// into Order — best effort, since proto evolution is forward-
-		// and backward-compatible at the unmarshal level. A failure
-		// here is a display issue only; the hash chain itself is intact.
-		orders := make([]*raftcmdpb.Order, 0, len(items))
-		for _, item := range items {
-			order := &raftcmdpb.Order{}
-			if err := order.UnmarshalVT(item.GetSerializedOrder()); err != nil {
-				pterm.Printf("    %s order index=%d: %s\n",
-					pterm.Yellow("⚠"),
-					item.GetOrderIndex(),
-					pterm.Red(fmt.Sprintf("unable to decode (%s)", err)),
-				)
-
-				continue
+		for i, item := range items {
+			branch := "├─"
+			if i == len(items)-1 {
+				branch = "└─"
 			}
-
-			orders = append(orders, order)
+			ledger := sanitizeDisplayText(item.GetLedger())
+			pterm.Printf("    %s [%d] %s", branch, item.GetOrderIndex(), pterm.Cyan(item.GetOrderType()))
+			if ledger != "" {
+				pterm.Printf(" ledger=%s", ledger)
+			}
+			if item.GetLogSequence() != 0 {
+				pterm.Printf(" log=%d", item.GetLogSequence())
+			}
+			pterm.Println()
 		}
-
-		printGroupedOrders(orders, verbose)
 	} else if entry.GetOrderCount() > 0 {
 		pterm.Printf("    └─ %s orders\n", pterm.Cyan(strconv.FormatUint(uint64(entry.GetOrderCount()), 10)))
 	}
 }
 
 // signatureLabel renders the batch signing key, or "unsigned".
-func signatureLabel(entry *auditpb.AuditEntry) string {
-	if sig := entry.GetSignature(); sig != nil {
-		return "signature=" + pterm.Green(sig.GetKeyId())
+func signatureLabel(entry *auditpb.AuditEntryView) string {
+	if key := entry.GetSigningKeyId(); key != "" {
+		return "signing-key=" + pterm.Green(sanitizeDisplayText(key))
 	}
 
 	return pterm.Gray("unsigned")
 }
 
 // printBatchIdentity prints the batch-level signature and idempotency key.
-func printBatchIdentity(entry *auditpb.AuditEntry) {
+func printBatchIdentity(entry *auditpb.AuditEntryView) {
 	line := signatureLabel(entry)
 
 	if key := entry.GetIdempotency().GetKey(); key != "" {
@@ -361,107 +353,4 @@ func formatLogRange(minSeq, maxSeq uint64) string {
 	}
 
 	return fmt.Sprintf("logs=%d..%d", minSeq, maxSeq)
-}
-
-// orderGroup represents a run of consecutive identical order types.
-type orderGroup struct {
-	cmdutil.OneofDescription
-
-	count int
-}
-
-// printGroupedOrders groups consecutive identical orders and prints them compactly.
-func printGroupedOrders(orders []*raftcmdpb.Order, verbose bool) {
-	if len(orders) == 0 {
-		return
-	}
-
-	var groups []orderGroup
-
-	for _, order := range orders {
-		desc := describeOrder(order, verbose)
-
-		// Merge with previous group if same type+detail and no map lines
-		if len(groups) > 0 && len(desc.MapLines) == 0 {
-			last := &groups[len(groups)-1]
-			if last.Type == desc.Type && last.Detail == desc.Detail && len(last.MapLines) == 0 {
-				last.count++
-
-				continue
-			}
-		}
-
-		groups = append(groups, orderGroup{desc, 1})
-	}
-
-	for i, g := range groups {
-		prefix := "├─"
-		if i == len(groups)-1 && len(g.MapLines) == 0 {
-			prefix = "└─"
-		}
-
-		countStr := ""
-		if g.count > 1 {
-			countStr = fmt.Sprintf(" x%d", g.count)
-		}
-
-		if g.Detail != "" {
-			pterm.Printf("    %s %s%s %s\n", prefix, pterm.Cyan(g.Type), countStr, pterm.Gray(g.Detail))
-		} else {
-			pterm.Printf("    %s %s%s\n", prefix, pterm.Cyan(g.Type), countStr)
-		}
-
-		if len(g.MapLines) > 0 {
-			// Find max key length for alignment.
-			maxKeyLen := 0
-			for _, kv := range g.MapLines {
-				if len(kv[0]) > maxKeyLen {
-					maxKeyLen = len(kv[0])
-				}
-			}
-
-			for j, kv := range g.MapLines {
-				linePrefix := "│  "
-				if i == len(groups)-1 {
-					linePrefix = "   "
-				}
-				bullet := "├─"
-				if j == len(g.MapLines)-1 {
-					bullet = "└─"
-				}
-				pterm.Printf("    %s %s %s %s %s\n",
-					pterm.Gray(linePrefix), pterm.Gray(bullet),
-					pterm.Yellow(fmt.Sprintf("%-*s", maxKeyLen, kv[0])),
-					pterm.Gray("="),
-					kv[1],
-				)
-			}
-		}
-	}
-}
-
-// describeOrder returns the display description for a single order. For an
-// Apply payload the description bubbles up the inner data oneof (so the user
-// sees "create_transaction" rather than "apply") and prepends the ledger name
-// carried by the LedgerScopedOrder wrapper.
-func describeOrder(order *raftcmdpb.Order, verbose bool) cmdutil.OneofDescription {
-	if ls := order.GetLedgerScoped(); ls != nil {
-		if apply := ls.GetApply(); apply != nil {
-			desc := cmdutil.DescribeOneofField(apply.ProtoReflect(), "data", "LedgerScopedOrder", verbose)
-			desc.PrependField("ledger", ls.GetLedger())
-
-			return desc
-		}
-
-		desc := cmdutil.DescribeOneofField(ls.ProtoReflect(), "payload", "LedgerScopedOrder", verbose)
-		desc.PrependField("ledger", ls.GetLedger())
-
-		return desc
-	}
-
-	if ss := order.GetSystemScoped(); ss != nil {
-		return cmdutil.DescribeOneofField(ss.ProtoReflect(), "payload", "SystemScopedOrder", verbose)
-	}
-
-	return cmdutil.DescribeOneofField(order.ProtoReflect(), "type", "Order", verbose)
 }

@@ -17,7 +17,6 @@ import (
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
@@ -121,9 +120,11 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 			actions.SetMetadataFieldTypeAction(ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, key, commonpb.MetadataType_METADATA_TYPE_STRING)))
 		Expect(err).To(Succeed())
-		// The attribution proof requires a singleton creation batch.
+		// Store the owner in the registry and its audited creation.
+		create := actions.CreateAccountMetadataIndexAction(ledgerName, key)
+		create.GetCreateIndex().ControllerId = "restore-cr"
 		_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest(creationPrefix+key,
-			actions.CreateAccountMetadataIndexAction(ledgerName, key)))
+			create))
 		Expect(err).To(Succeed())
 	}
 
@@ -384,6 +385,8 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(sourceRows[removedKey]).To(BeNil(), "the cascade must have deleted the checkpoint row")
 			Expect(sourceRows[deltaKey]).ToNot(BeNil())
 			Expect(sourceRows[deltaKey].GetForwardEncodingVersion()).To(Equal(uint32(1)))
+			Expect(sourceRows[ownedCheckpointKey].GetControllerId()).To(Equal("restore-cr"))
+			Expect(sourceRows[ownedDeltaKey].GetControllerId()).To(Equal("restore-cr"))
 		})
 	})
 
@@ -494,6 +497,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 				Expect(restored.GetLedger()).To(Equal(source.GetLedger()), "%q: ledger", key)
 				Expect(restored.GetForwardEncodingVersion()).To(Equal(source.GetForwardEncodingVersion()), "%q: forward_encoding_version", key)
 				Expect(restored.GetCreatedAt().GetData()).To(Equal(source.GetCreatedAt().GetData()), "%q: created_at", key)
+				Expect(restored.GetControllerId()).To(Equal(source.GetControllerId()), "%q: controller_id", key)
 			}
 
 			expectSameRow(retypedKey)
@@ -574,12 +578,13 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(result.Errors).To(BeEmpty(), "CheckStore errors on the restored store: %v", result.Errors)
 		})
 
-		It("preserves singleton audit attribution in the later checkpoint", func() {
+		It("preserves registry ownership and audited creation in the later checkpoint", func() {
 			entries, err := actions.ListAuditEntries(ctx, client, false)
 			Expect(err).To(Succeed())
 			for _, key := range []string{ownedCheckpointKey, ownedDeltaKey} {
 				row := registryRow(client, ledgerName, key)
 				Expect(row).NotTo(BeNil())
+				Expect(row.GetControllerId()).To(Equal("restore-cr"))
 				found := 0
 				for _, entry := range entries {
 					if entry.GetIdempotency().GetKey() != creationPrefix+key {
@@ -596,10 +601,13 @@ var _ = Describe("Restore index registry", Ordered, func() {
 					Expect(item.GetLogSequence()).To(BeNumerically(">", 0))
 					Expect(item.GetLogSequence()).To(Equal(full.GetSuccess().GetMinLogSequence()))
 					Expect(item.GetLogSequence()).To(Equal(full.GetSuccess().GetMaxLogSequence()))
-					order := &raftcmdpb.Order{}
-					Expect(order.UnmarshalVT(item.GetSerializedOrder())).To(Succeed())
-					Expect(order.GetLedgerScoped().GetLedger()).To(Equal(ledgerName))
-					Expect(proto.Equal(order.GetLedgerScoped().GetApply().GetCreateIndex().GetId(), row.GetId())).To(BeTrue())
+					Expect(item.GetLedger()).To(Equal(ledgerName))
+					Expect(item.GetOrderType()).To(Equal("create_index"))
+					log, err := actions.GetLog(ctx, client, item.GetLogSequence())
+					Expect(err).To(Succeed())
+					create := log.GetPayload().GetApply().GetLog().GetData().GetCreateIndex()
+					Expect(proto.Equal(create.GetId(), row.GetId())).To(BeTrue())
+					Expect(create.GetControllerId()).To(Equal(row.GetControllerId()))
 				}
 				Expect(found).To(Equal(1), "attributed creation must survive restore: %s", key)
 				// The idempotency-key secondary index must also be rebuilt after restore:

@@ -2586,6 +2586,7 @@ func NewRemoveMetadataFieldTypeRequestListReader(s []*RemoveMetadataFieldTypeReq
 type CreateIndexRequestReader interface {
 	GetLedger() string
 	GetId() commonpb.IndexIDReader
+	GetControllerId() string
 	Mutate() *CreateIndexRequest
 }
 
@@ -2601,6 +2602,10 @@ func (r *createIndexRequestReadonly) GetId() commonpb.IndexIDReader {
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *createIndexRequestReadonly) GetControllerId() string {
+	return (*CreateIndexRequest)(r).GetControllerId()
 }
 
 func (r *createIndexRequestReadonly) Mutate() *CreateIndexRequest {

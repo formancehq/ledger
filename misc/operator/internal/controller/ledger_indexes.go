@@ -332,11 +332,11 @@ func diffIndexes(desired []managedIndex, actual map[string]bool, applied []strin
 }
 
 // nextAppliedIndexes computes the observed operator-created set to persist in
-// status.appliedIndexes after applying diff: the audit-attributed set plus the
+// status.appliedIndexes after applying diff: the registry-owned set plus the
 // indexes just created, minus the indexes just dropped. The caller reconstructs
-// oldApplied from current audit attribution instead of trusting prior status.
-// Desired indexes already present without matching audit attribution are not
-// adopted. Attribution excludes replacements visible at its read; a manual
+// oldApplied from current controller identities instead of trusting prior status.
+// Existing indexes without this controller identity are not adopted. The
+// pre-drop read excludes replacements already visible; a manual
 // replacement between that read and an unguarded drop remains an accepted race.
 func nextAppliedIndexes(oldApplied []string, diff indexDiff) []string {
 	owned := make(map[string]struct{}, len(oldApplied)+len(diff.toCreate))

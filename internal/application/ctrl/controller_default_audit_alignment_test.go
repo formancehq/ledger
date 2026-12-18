@@ -131,7 +131,7 @@ func auditLedgerFilter(ledger string) *commonpb.QueryFilter {
 	}}}
 }
 
-func collectAuditSequences(t *testing.T, c cursor.Cursor[*auditpb.AuditEntry]) []uint64 {
+func collectAuditSequences(t *testing.T, c cursor.Cursor[*auditpb.AuditEntryView]) []uint64 {
 	t.Helper()
 
 	entries, err := cursor.Collect(c)

@@ -2617,6 +2617,7 @@ type CreateIndexRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ledger        string                 `protobuf:"bytes,1,opt,name=ledger,proto3" json:"ledger,omitempty"`
 	Id            *commonpb.IndexID      `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	ControllerId  string                 `protobuf:"bytes,3,opt,name=controller_id,json=controllerId,proto3" json:"controller_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2663,6 +2664,13 @@ func (x *CreateIndexRequest) GetId() *commonpb.IndexID {
 		return x.Id
 	}
 	return nil
+}
+
+func (x *CreateIndexRequest) GetControllerId() string {
+	if x != nil {
+		return x.ControllerId
+	}
+	return ""
 }
 
 // DropIndexRequest requests the removal of an index from a ledger.
@@ -9407,10 +9415,11 @@ const file_bucket_proto_rawDesc = "" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x123\n" +
 	"\vtarget_type\x18\x02 \x01(\x0e2\x12.common.TargetTypeR\n" +
 	"targetType\x12\x10\n" +
-	"\x03key\x18\x03 \x01(\tR\x03key\"M\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\"r\n" +
 	"\x12CreateIndexRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1f\n" +
-	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"K\n" +
+	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\x12#\n" +
+	"\rcontroller_id\x18\x03 \x01(\tR\fcontrollerId\"K\n" +
 	"\x10DropIndexRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1f\n" +
 	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"K\n" +
@@ -9977,7 +9986,7 @@ const file_bucket_proto_rawDesc = "" +
 	"\x10InspectIndexMode\x12&\n" +
 	"\"INSPECT_INDEX_MODE_DISTINCT_VALUES\x10\x00\x12\x1d\n" +
 	"\x19INSPECT_INDEX_MODE_FACETS\x10\x01\x12\x1e\n" +
-	"\x1aINSPECT_INDEX_MODE_SUMMARY\x10\x022\xba\x17\n" +
+	"\x1aINSPECT_INDEX_MODE_SUMMARY\x10\x022\xc2\x17\n" +
 	"\rBucketService\x12G\n" +
 	"\vListLedgers\x12\x1a.ledger.ListLedgersRequest\x1a\x12.common.LedgerInfo\"\x06\xd2\xd5\"\x02\x10\x010\x01\x12A\n" +
 	"\tGetLedger\x12\x18.ledger.GetLedgerRequest\x1a\x12.common.LedgerInfo\"\x06\xd2\xd5\"\x02\x10\x01\x12@\n" +
@@ -9990,9 +9999,9 @@ const file_bucket_proto_rawDesc = "" +
 	"\x11GetPrimaryMetrics\x12 .ledger.GetPrimaryMetricsRequest\x1a!.ledger.GetPrimaryMetricsResponse\"\x06\xd2\xd5\"\x02\x10\t\x12f\n" +
 	"\x13GetSecondaryMetrics\x12\".ledger.GetSecondaryMetricsRequest\x1a#.ledger.GetSecondaryMetricsResponse\"\x06\xd2\xd5\"\x02\x10\t\x12J\n" +
 	"\n" +
-	"CheckStore\x12\x19.ledger.CheckStoreRequest\x1a\x17.ledger.CheckStoreEvent\"\x06\xd2\xd5\"\x02\x10\t0\x01\x12P\n" +
-	"\x10ListAuditEntries\x12\x1f.ledger.ListAuditEntriesRequest\x1a\x11.audit.AuditEntry\"\x06\xd2\xd5\"\x02\x10\a0\x01\x12H\n" +
-	"\rGetAuditEntry\x12\x1c.ledger.GetAuditEntryRequest\x1a\x11.audit.AuditEntry\"\x06\xd2\xd5\"\x02\x10\a\x12W\n" +
+	"CheckStore\x12\x19.ledger.CheckStoreRequest\x1a\x17.ledger.CheckStoreEvent\"\x06\xd2\xd5\"\x02\x10\t0\x01\x12T\n" +
+	"\x10ListAuditEntries\x12\x1f.ledger.ListAuditEntriesRequest\x1a\x15.audit.AuditEntryView\"\x06\xd2\xd5\"\x02\x10\a0\x01\x12L\n" +
+	"\rGetAuditEntry\x12\x1c.ledger.GetAuditEntryRequest\x1a\x15.audit.AuditEntryView\"\x06\xd2\xd5\"\x02\x10\a\x12W\n" +
 	"\x0eGetEventsSinks\x12\x1d.ledger.GetEventsSinksRequest\x1a\x1e.ledger.GetEventsSinksResponse\"\x06\xd2\xd5\"\x02\x10\t\x12:\n" +
 	"\bListLogs\x12\x17.ledger.ListLogsRequest\x1a\v.common.Log\"\x06\xd2\xd5\"\x02\x10\x010\x01\x124\n" +
 	"\x06GetLog\x12\x15.ledger.GetLogRequest\x1a\v.common.Log\"\x06\xd2\xd5\"\x02\x10\t\x12O\n" +
@@ -10217,7 +10226,7 @@ var file_bucket_proto_goTypes = []any{
 	(*descriptorpb.FieldOptions)(nil),              // 180: google.protobuf.FieldOptions
 	(*commonpb.LedgerInfo)(nil),                    // 181: common.LedgerInfo
 	(*commonpb.Account)(nil),                       // 182: common.Account
-	(*auditpb.AuditEntry)(nil),                     // 183: audit.AuditEntry
+	(*auditpb.AuditEntryView)(nil),                 // 183: audit.AuditEntryView
 	(*commonpb.SigningKey)(nil),                    // 184: common.SigningKey
 	(*commonpb.LedgerStats)(nil),                   // 185: common.LedgerStats
 	(*commonpb.NumscriptInfo)(nil),                 // 186: common.NumscriptInfo
@@ -10439,8 +10448,8 @@ var file_bucket_proto_depIdxs = []int32{
 	66,  // 212: ledger.BucketService.GetPrimaryMetrics:output_type -> ledger.GetPrimaryMetricsResponse
 	68,  // 213: ledger.BucketService.GetSecondaryMetrics:output_type -> ledger.GetSecondaryMetricsResponse
 	81,  // 214: ledger.BucketService.CheckStore:output_type -> ledger.CheckStoreEvent
-	183, // 215: ledger.BucketService.ListAuditEntries:output_type -> audit.AuditEntry
-	183, // 216: ledger.BucketService.GetAuditEntry:output_type -> audit.AuditEntry
+	183, // 215: ledger.BucketService.ListAuditEntries:output_type -> audit.AuditEntryView
+	183, // 216: ledger.BucketService.GetAuditEntry:output_type -> audit.AuditEntryView
 	89,  // 217: ledger.BucketService.GetEventsSinks:output_type -> ledger.GetEventsSinksResponse
 	155, // 218: ledger.BucketService.ListLogs:output_type -> common.Log
 	155, // 219: ledger.BucketService.GetLog:output_type -> common.Log

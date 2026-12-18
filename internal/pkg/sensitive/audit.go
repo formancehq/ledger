@@ -1,63 +1,50 @@
 package sensitive
 
 import (
-	"google.golang.org/protobuf/proto"
-
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
-// RedactAuditEntry returns a detached public view, including the contents of
-// serialized orders and signed payloads that descriptor traversal cannot see.
-func RedactAuditEntry(redactor *Service, entry *auditpb.AuditEntry) *auditpb.AuditEntry {
+// ProjectAuditEntry builds the public audit view from the stored header and
+// optional per-order details. The view holds no raw order or signature bytes.
+func ProjectAuditEntry(redactor *Service, entry *auditpb.AuditEntry, items []*auditpb.AuditItem) *auditpb.AuditEntryView {
 	if entry == nil {
 		return nil
 	}
-	projected := RedactWith(redactor, entry)
-	for _, item := range projected.GetItems() {
-		if len(item.GetSerializedOrder()) == 0 {
-			continue
+
+	view := &auditpb.AuditEntryView{
+		Sequence:             entry.GetSequence(),
+		Timestamp:            entry.GetTimestamp(),
+		ProposalId:           entry.GetProposalId(),
+		OrderCount:           entry.GetOrderCount(),
+		Ledgers:              entry.GetLedgers(),
+		Hash:                 entry.GetHash(),
+		HashVersion:          entry.GetHashVersion(),
+		CallerSnapshot:       entry.GetCallerSnapshot(),
+		Idempotency:          entry.GetIdempotency(),
+		SigningKeyId:         entry.GetSignature().GetKeyId(),
+		RequiredCapabilities: entry.GetRequiredCapabilities(),
+	}
+	switch outcome := entry.GetOutcome().(type) {
+	case *auditpb.AuditEntry_Success:
+		view.Outcome = &auditpb.AuditEntryView_Success{Success: outcome.Success}
+	case *auditpb.AuditEntry_Failure:
+		view.Outcome = &auditpb.AuditEntryView_Failure{Failure: outcome.Failure}
+	}
+	for _, item := range items {
+		summary := &auditpb.AuditOrderView{
+			OrderIndex:  item.GetOrderIndex(),
+			LogSequence: item.GetLogSequence(),
+			OrderType:   "unknown",
 		}
 		order := &raftcmdpb.Order{}
-		if err := proto.Unmarshal(item.GetSerializedOrder(), order); err != nil {
-			item.SerializedOrder = nil
-
-			continue
+		if err := order.UnmarshalVT(item.GetSerializedOrder()); err == nil {
+			summary.OrderType = domain.AuditOrderType(order)
+			summary.Ledger = order.GetLedgerScoped().GetLedger()
 		}
-		redacted := RedactWith(redactor, order)
-		if proto.Equal(order, redacted) {
-			continue
-		}
-		encoded, err := proto.Marshal(redacted)
-		if err != nil {
-			item.SerializedOrder = nil
-
-			continue
-		}
-		item.SerializedOrder = encoded
-	}
-	if signature := projected.GetSignature(); signature != nil && len(signature.GetPayload()) > 0 {
-		batch := &servicepb.ApplyBatch{}
-		if err := proto.Unmarshal(signature.GetPayload(), batch); err != nil {
-			signature.Payload = nil
-			signature.Signature = nil
-
-			return projected
-		}
-		redacted := RedactWith(redactor, batch)
-		if !proto.Equal(batch, redacted) {
-			encoded, err := proto.Marshal(redacted)
-			if err != nil {
-				signature.Payload = nil
-				signature.Signature = nil
-
-				return projected
-			}
-			signature.Payload = encoded
-			signature.Signature = nil // The original signature covers the original payload.
-		}
+		view.Items = append(view.Items, summary)
 	}
 
-	return projected
+	return RedactWith(redactor, view)
 }

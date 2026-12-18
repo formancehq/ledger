@@ -65,7 +65,6 @@ The offline `ledgerctl store rebuild-audit-index` command derives the same
 set from the primary registry and flushes before it reports success.
 
 For RC.7, recreate clusters on fresh volumes. Provision the audit indexes
-needed by existing filtered queries before running them. The current Operator
-ownership lookup uses `audit:idempotency_key`. Create this index and wait for
-it to build before enabling managed ledger indexes. See the
-[upgrade guide](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
+needed by existing filtered queries before running them. The Operator recovers
+ledger index ownership from the registry's `controller_id` field. See the
+[upgrade guide](../../../../ops/upgrades.md#signing-schema-4-boundary-next-rc).

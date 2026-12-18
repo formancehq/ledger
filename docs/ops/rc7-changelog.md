@@ -167,7 +167,9 @@
 - `ledger run` removes `--disable-audit-index`. Remove the flag from launch
   arguments. A fresh bucket starts with an empty audit index registry.
   Manage indexes with the [bucket index commands](../technical/architecture/subsystems/indexer/audit-indexes.md).
-
+- Ledger indexes created by the Operator carry the Ledger CR UID. The Operator
+  recovers ownership from the registry after losing a response or status update.
+  Ownership recovery works with an empty audit index registry.
 
 ## Event sink delivery
 
@@ -189,3 +191,15 @@
 - A successful proposal that produces logs writes one history lookup row
   at its last log sequence. Older RC.7 development binaries cannot read
   the new range lookup rows.
+
+## Public audit view
+
+- Audit detail responses and sink envelopes expose per-order summaries with
+  order position, type, optional ledger and log sequence. Audit list responses
+  omit the summaries. Signed proposals expose `signingKeyId`.
+- HTTP and sink JSON remove `items[].serializedOrder` and `signature`.
+  Regenerate gRPC and Protobuf sink bindings to use `AuditEntryView` and
+  `AuditOrderView`. The service protocol revision remains 40.
+- Stored order bytes, signed payloads, and signatures remain available to the
+  checker through the authoritative audit records. See the
+  [public audit view](../technical/architecture/subsystems/api/historical-secret-projection.md).

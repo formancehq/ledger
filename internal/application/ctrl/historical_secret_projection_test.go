@@ -38,8 +38,8 @@ func testProjectHistoricalLog(log *commonpb.Log) (*commonpb.Log, error) {
 	return projectHistoricalLog(historicalTestRedactor, log)
 }
 
-func testProjectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
-	return projectHistoricalAudit(historicalTestRedactor, entry)
+func testProjectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntryView, error) {
+	return sensitive.ProjectAuditEntry(historicalTestRedactor, entry, entry.GetItems()), nil
 }
 
 func TestDefaultControllerGetLogReturnsProjectionWithoutMutatingStore(t *testing.T) {
@@ -160,9 +160,9 @@ func TestDefaultControllerGetAuditEntryReturnsProjectionWithoutMutatingStore(t *
 
 	projected, err := newSecretProjectionTestController(store).GetAuditEntry(context.Background(), entry.GetSequence())
 	require.NoError(t, err)
-	require.NotContains(t, string(projected.GetItems()[0].GetSerializedOrder()), secrets[2])
-	require.NotContains(t, string(projected.GetSignature().GetPayload()), secrets[2])
-	require.Empty(t, projected.GetSignature().GetSignature())
+	require.Len(t, projected.GetItems(), 1)
+	require.Equal(t, "add_events_sink", projected.GetItems()[0].GetOrderType())
+	require.Equal(t, "key", projected.GetSigningKeyId())
 
 	handle, err := store.NewReadHandle()
 	require.NoError(t, err)
@@ -212,12 +212,12 @@ func TestListAuditEntriesProjectsSignedSecretsOnDirectAndIndexedCheckpointPaths(
 
 	for _, tc := range []struct {
 		name string
-		list func() (cursor.Cursor[*auditpb.AuditEntry], error)
+		list func() (cursor.Cursor[*auditpb.AuditEntryView], error)
 	}{
-		{name: "direct", list: func() (cursor.Cursor[*auditpb.AuditEntry], error) {
+		{name: "direct", list: func() (cursor.Cursor[*auditpb.AuditEntryView], error) {
 			return controller.ListAuditEntries(context.Background(), 10, 0, nil, false)
 		}},
-		{name: "indexed checkpoint", list: func() (cursor.Cursor[*auditpb.AuditEntry], error) {
+		{name: "indexed checkpoint", list: func() (cursor.Cursor[*auditpb.AuditEntryView], error) {
 			return controller.ListAuditEntriesFrom(context.Background(), controller.store, frozen, 10, 0, auditLedgerFilter("main"), false)
 		}},
 	} {
@@ -227,8 +227,8 @@ func TestListAuditEntriesProjectsSignedSecretsOnDirectAndIndexedCheckpointPaths(
 			entries, err := cursor.Collect(listed)
 			require.NoError(t, err)
 			require.Len(t, entries, 1)
-			require.NotContains(t, string(entries[0].GetSignature().GetPayload()), "historical-password")
-			require.Empty(t, entries[0].GetSignature().GetSignature())
+			require.Equal(t, "key", entries[0].GetSigningKeyId())
+			require.Empty(t, entries[0].GetItems())
 		})
 	}
 
@@ -248,7 +248,7 @@ func newSecretProjectionTestController(store *dal.Store) *DefaultController {
 	return NewDefaultController(nil, store, logger, attributes.New(), nil, nil, meter, nil)
 }
 
-func TestProjectAuditEntryForReadRedactsOrdersAndSignedPayload(t *testing.T) {
+func TestProjectAuditEntryForReadSummarizesOrdersAndOmitsSignedProof(t *testing.T) {
 	t.Parallel()
 
 	sinkConfigs, sinkSecrets := secretBearingSinkConfigs()
@@ -298,16 +298,16 @@ func TestProjectAuditEntryForReadRedactsOrdersAndSignedPayload(t *testing.T) {
 	projected, err := testProjectHistoricalAudit(entry)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(original, entry), "read projection must not mutate authoritative audit data")
-	require.Empty(t, projected.GetSignature().GetSignature(), "signature does not cover projected bytes")
-	require.Equal(t, "signer-key", projected.GetSignature().GetKeyId())
-
-	projectedBatch := &servicepb.ApplyBatch{}
-	require.NoError(t, projectedBatch.UnmarshalVT(projected.GetSignature().GetPayload()))
-	require.Len(t, projectedBatch.GetRequests(), len(requests))
-
-	for _, item := range projected.GetItems() {
-		order := &raftcmdpb.Order{}
-		require.NoError(t, order.UnmarshalVT(item.GetSerializedOrder()))
+	require.Equal(t, "signer-key", projected.GetSigningKeyId())
+	require.Len(t, projected.GetItems(), len(items))
+	for index, item := range projected.GetItems() {
+		require.EqualValues(t, index, item.GetOrderIndex())
+		if index < len(sinkConfigs) {
+			require.Equal(t, "add_events_sink", item.GetOrderType())
+		} else {
+			require.Equal(t, "create_ledger", item.GetOrderType())
+			require.Equal(t, "mirror", item.GetLedger())
+		}
 	}
 
 	rendered, err := json.Marshal(projected)
@@ -315,15 +315,13 @@ func TestProjectAuditEntryForReadRedactsOrdersAndSignedPayload(t *testing.T) {
 
 	for _, secret := range append(sinkSecrets, mirrorSecrets...) {
 		require.NotContains(t, string(rendered), secret)
-		require.NotContains(t, string(projected.GetSignature().GetPayload()), secret)
-		for _, item := range projected.GetItems() {
-			require.NotContains(t, string(item.GetSerializedOrder()), secret)
-		}
 	}
 	require.NotContains(t, string(rendered), "token-endpoint-password")
+	require.NotContains(t, string(rendered), `"serializedOrder"`)
+	require.NotContains(t, string(rendered), `"signature"`)
 }
 
-func TestProjectAuditEntryForReadPreservesVerifiableEvidenceWithoutCredentials(t *testing.T) {
+func TestProjectAuditEntryForReadOmitsVerifiableEvidenceWithoutCredentials(t *testing.T) {
 	t.Parallel()
 
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
@@ -350,10 +348,11 @@ func TestProjectAuditEntryForReadPreservesVerifiableEvidenceWithoutCredentials(t
 
 	projected, err := testProjectHistoricalAudit(entry)
 	require.NoError(t, err)
-	require.True(t, proto.Equal(entry, projected))
-	require.Equal(t, serializedOrder, projected.GetItems()[0].GetSerializedOrder())
-	require.Equal(t, batchPayload, projected.GetSignature().GetPayload())
-	require.Equal(t, []byte("original-signature"), projected.GetSignature().GetSignature())
+	require.Equal(t, "signer-key", projected.GetSigningKeyId())
+	require.Equal(t, "remove_events_sink", projected.GetItems()[0].GetOrderType())
+	require.Equal(t, serializedOrder, entry.GetItems()[0].GetSerializedOrder())
+	require.Equal(t, batchPayload, entry.GetSignature().GetPayload())
+	require.Equal(t, []byte("original-signature"), entry.GetSignature().GetSignature())
 }
 
 func TestProjectAuditEntryForReadOmitsUnparseableSecretContainers(t *testing.T) {
@@ -365,14 +364,12 @@ func TestProjectAuditEntryForReadOmitsUnparseableSecretContainers(t *testing.T) 
 	}
 	projected, err := testProjectHistoricalAudit(entry)
 	require.NoError(t, err)
-	require.Empty(t, projected.GetItems()[0].GetSerializedOrder())
-	require.Empty(t, projected.GetSignature().GetPayload())
-	require.Empty(t, projected.GetSignature().GetSignature())
+	require.Equal(t, "unknown", projected.GetItems()[0].GetOrderType())
 	require.Equal(t, []byte{0xff}, entry.GetItems()[0].GetSerializedOrder())
 	require.Equal(t, []byte{0xff}, entry.GetSignature().GetPayload())
 }
 
-func TestDefaultControllerGetAuditEntryOmitsLenientSignedPayload(t *testing.T) {
+func TestDefaultControllerGetAuditEntryDoesNotDecodeSignedPayload(t *testing.T) {
 	t.Parallel()
 
 	batch := &servicepb.ApplyBatch{Requests: []*servicepb.Request{{
@@ -400,9 +397,7 @@ func TestDefaultControllerGetAuditEntryOmitsLenientSignedPayload(t *testing.T) {
 
 	projected, err := newSecretProjectionTestController(store).GetAuditEntry(t.Context(), 8)
 	require.NoError(t, err)
-	require.Empty(t, projected.GetSignature().GetPayload())
-	require.Empty(t, projected.GetSignature().GetSignature())
-	require.Equal(t, "key", projected.GetSignature().GetKeyId())
+	require.Equal(t, "key", projected.GetSigningKeyId())
 
 	handle, err := store.NewReadHandle()
 	require.NoError(t, err)
@@ -452,7 +447,7 @@ func TestProjectingCursorPreservesItemsAndClose(t *testing.T) {
 	t.Parallel()
 
 	upstream := &projectionTestCursor{items: []*commonpb.Log{{Sequence: 1}}}
-	projected := &historicalCursor[*commonpb.Log]{inner: upstream, project: testProjectHistoricalLog}
+	projected := &historicalCursor[*commonpb.Log, *commonpb.Log]{inner: upstream, project: testProjectHistoricalLog}
 
 	item, err := projected.Next()
 	require.NoError(t, err)
@@ -492,7 +487,7 @@ func TestProjectingCursorReturnsProjectionErrors(t *testing.T) {
 	t.Parallel()
 
 	expected := errors.New("projection failed")
-	projected := &historicalCursor[*commonpb.Log]{
+	projected := &historicalCursor[*commonpb.Log, *commonpb.Log]{
 		inner:   cursor.NewSliceCursor([]*commonpb.Log{{Sequence: 1}}),
 		project: func(*commonpb.Log) (*commonpb.Log, error) { return nil, expected },
 	}

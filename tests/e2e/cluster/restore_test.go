@@ -116,7 +116,7 @@ var _ = Describe("Restore", Ordered, func() {
 		scheduleDeletionLogSequence uint64
 	)
 
-	checkpointAuditByCaller := func(client servicepb.BucketServiceClient, checkpointID uint64, filtered bool) ([]*auditpb.AuditEntry, error) {
+	checkpointAuditByCaller := func(client servicepb.BucketServiceClient, checkpointID uint64, filtered bool) ([]*auditpb.AuditEntryView, error) {
 		options := &commonpb.ListOptions{Read: &commonpb.ReadOptions{CheckpointId: checkpointID}}
 		if filtered {
 			options.Filter = &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{
@@ -759,7 +759,7 @@ var _ = Describe("Restore", Ordered, func() {
 			// freezes its restored audit index for the source-history comparison.
 			restoredCheckpointID, _, err := actions.CreateQueryCheckpoint(ctx, client)
 			Expect(err).To(Succeed())
-			var unfilteredCheckpoint []*auditpb.AuditEntry
+			var unfilteredCheckpoint []*auditpb.AuditEntryView
 			Eventually(func(g Gomega) {
 				var readErr error
 				unfilteredCheckpoint, readErr = checkpointAuditByCaller(client, restoredCheckpointID, false)
@@ -790,7 +790,7 @@ var _ = Describe("Restore", Ordered, func() {
 
 			entries, err := actions.ListAuditEntries(ctx, client, false)
 			Expect(err).To(Succeed())
-			var deltaEntry *auditpb.AuditEntry
+			var deltaEntry *auditpb.AuditEntryView
 			for _, entry := range entries {
 				if entry.GetIdempotency().GetKey() == deltaCallerKey {
 					deltaEntry = entry

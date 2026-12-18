@@ -1,37 +1,26 @@
 # Historical secret projection
 
-Public `GetLog`, `ListLogs`, `GetAuditEntry`, and `ListAuditEntries` results pass
-through a detached sensitive-field projection at the controller read boundary.
-This covers local and forwarded gRPC reads, live and checkpoint reads, and the
-HTTP routes that consume the same controller. The projection descends into
-serialized audit orders and signed request batches, where protobuf field
-annotations cannot reach nested bytes. Unknown protobuf fields are removed
-because their confidentiality is not known. URLs and DSNs use registered
-format-specific redactors. Per-ledger `ListLogs` currently has no annotated
-sensitive payload variants, but its projection also removes unknown fields
-that could contain credentials from a newer schema.
+Public audit reads return the typed `AuditEntryView`. A detail response
+includes one summary per order with its zero-based position, stable order
+type, optional ledger name and log sequence. The order type uses the same
+tokens as the audit filter. An unrecognized or undecodable order is reported
+as `unknown`. Log sequence zero means the order produced no committed log.
+List responses include the order count and omit the per-order summaries.
 
-If a stored serialized order or signed batch cannot be decoded or safely
-encoded for projection, the public response omits those opaque bytes (and the
-signature for an omitted batch). The stored audit record remains unchanged.
+Signed proposals expose the signing key ID. Serialized orders, signed request
+payloads and signature bytes stay in the authoritative audit record. Hash and
+hash-version fields identify the stored chain. Verification of original
+signed evidence requires access to the stored audit record.
 
-Response signatures are added to `Apply` response logs after storage, so
-historical `GetLog` and `ListLogs` reads do not contain signed log payloads.
+The controller projects before returning audit data to local and forwarded
+gRPC callers, HTTP handlers, and readers of live or checkpoint state. The
+audit envelope sent to event sinks uses the same view as the detail response.
 
-The persisted audit chain, system logs, accepted orders, hashes, checker input,
-and restore data retain their original bytes. A projected credential-bearing
-audit order is no longer a hash preimage. When a signed batch changes, its
-signature bytes are omitted because they cannot verify the projected payload.
-Entries without sensitive fields or unknown protobuf fields keep their original
-serialized order and signed payload bytes. Unknown fields are removed even
-when no annotated credential is present; this can also rewrite evidence bytes
-and cause signature omission. Public audit reads do not provide the original
-signed evidence for projected credential-bearing entries. A client cannot
-verify those entries through the public API; verification requires access to
-the original stored audit record, for which no public evidence-export endpoint
-is available.
+Public `GetLog` and `ListLogs` return detached log projections. URLs and DSNs
+use registered format-specific redactors. All historical projections remove
+unknown protobuf fields. Apply response signatures are added after storage.
 
-This is a response-only RC behavior change. Protobuf field numbers, wire types,
-persisted formats, Raft entries, snapshot and backup formats, and service
-protocol revision remain unchanged. Rolling upgrades require no data migration;
-older servers may still return unredacted historical responses until replaced.
+The view changes the public response types in RC.7 at service revision 40.
+Regenerate the gRPC bindings and update JSON readers during the RC.7 cutover.
+The projection leaves stored audit evidence, chain hashing, replay and
+checkpoint restore unchanged.

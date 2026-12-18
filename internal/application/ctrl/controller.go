@@ -44,8 +44,8 @@ type Controller interface {
 	GetLog(ctx context.Context, sequence uint64) (*commonpb.Log, error)
 
 	// Audit operations
-	ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntry], error)
-	GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntry, error)
+	ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntryView], error)
+	GetAuditEntry(ctx context.Context, sequence uint64) (*auditpb.AuditEntryView, error)
 
 	// Signing key operations
 	ListSigningKeys(ctx context.Context) (cursor.Cursor[*commonpb.SigningKey], error)

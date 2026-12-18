@@ -28,6 +28,9 @@ restored range lookup rows against that same record, including the first log
 of a proposal with several logs. Verify that stored logs omit the global
 sequence and ledger log date. Compare both reconstructed fields with the source. Run the checker
 before admitting new work into the restored history.
+Verify that controller-stamped index creations before and after the first
+checkpoint retain their controller IDs in both the registry and audited
+creation orders after restoring the second checkpoint.
 
 ## Evidence boundary
 

@@ -8,11 +8,13 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/eventspb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-func TestAuditDeliverySelectsEntireProposalAndRedactsItems(t *testing.T) {
+func TestAuditDeliverySelectsEntireProposalAndProjectsItems(t *testing.T) {
 	t.Parallel()
 	builder, store := newTestBuilder(t)
 	secret := "synthetic-webhook-canary"
@@ -44,9 +46,11 @@ func TestAuditDeliverySelectsEntireProposalAndRedactsItems(t *testing.T) {
 		return dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, zone).PutUint64(sequence).Build()
 	}
 	require.NoError(t, write.SetProtoDeterministic(key(dal.SubHistoryAudit, 1), &auditpb.AuditRecord{
-		Entry: &auditpb.AuditEntry{Sequence: 1, Timestamp: date, OrderCount: 1, Outcome: &auditpb.AuditEntry_Success{
-			Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 3},
-		}},
+		Entry: &auditpb.AuditEntry{
+			Sequence: 1, Timestamp: date, OrderCount: 1,
+			Signature: &signaturepb.SignedApplyBatch{KeyId: "signer", Payload: []byte("synthetic-original-payload"), Signature: []byte("synthetic-original-proof")},
+			Outcome:   &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: 1, MaxLogSequence: 3}},
+		},
 		Effects: effects, EffectsHash: effects.Digest(),
 	}))
 	require.NoError(t, write.SetProto(append(key(dal.SubHistoryAuditItem, 1), 0, 0, 0, 0), &auditpb.AuditItem{SerializedOrder: serialized}))
@@ -71,12 +75,23 @@ func TestAuditDeliverySelectsEntireProposalAndRedactsItems(t *testing.T) {
 	require.EqualValues(t, 1, batch[0].GetAudit().GetSequence())
 	items := batch[0].GetAudit().GetItems()
 	require.Len(t, items, 1)
-	require.NotEqual(t, serialized, items[0].GetSerializedOrder())
-	require.NotContains(t, string(items[0].GetSerializedOrder()), secret)
+	require.Equal(t, "add_events_sink", items[0].GetOrderType())
 	for _, format := range []Format{FormatJSON, FormatProto} {
 		message, err := serializeAuditEvent(batch[0], format)
 		require.NoError(t, err)
 		require.NotContains(t, string(message), secret)
+		require.NotContains(t, string(message), "synthetic-original-payload")
+		require.NotContains(t, string(message), "synthetic-original-proof")
+		if format == FormatJSON {
+			require.Contains(t, string(message), `"signingKeyId":"signer"`)
+			require.Contains(t, string(message), `"orderType":"add_events_sink"`)
+			require.NotContains(t, string(message), `"signature"`)
+			require.NotContains(t, string(message), `"serializedOrder"`)
+		} else {
+			var decoded eventspb.AuditEvent
+			require.NoError(t, proto.Unmarshal(message, &decoded))
+			require.True(t, proto.Equal(batch[0], &decoded))
+		}
 	}
 
 	emitter.config.EventTypes = nil

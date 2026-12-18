@@ -472,6 +472,7 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 |------|---------|-------------|
 | `--schema` | | Metadata schema in `target:key:type` format (repeatable; keys may contain colons) |
 | `--index` | | Initial index, builtin name or `metadata:target:key` with target `account` or `transaction` (repeatable) |
+| `--index-controller-id` | | Controller identity stored on each initial index; empty for manually created indexes |
 | `--idempotency-key` | | Idempotency key for the whole creation batch, including its indexes |
 | `--mode` | `normal` | Ledger mode: `normal` or `mirror` |
 | `--mirror-source-type` | `http` | Mirror source type: `http` or `postgres` |
@@ -857,8 +858,9 @@ Commands for creating, dropping, listing, and inspecting indexes on ledgers.
 #### indexes create
 
 Create an opt-in index on a ledger or an audit index on the bucket. A new
-bucket has no secondary audit indexes. Indexes build in the background.
-Queries that need the index are rejected until it is ready.
+bucket has no secondary audit indexes. Each replica builds its own indexes
+in the background. Queries that need an index are rejected until that replica
+can serve them. Unrelated queries remain available.
 
 **Aliases:** `c`
 
@@ -875,6 +877,7 @@ ledgerctl indexes create [flags]
 | `--target` | | Target type for a metadata index, either `account` or `transaction`. |
 | `--key` | | Metadata key name (for metadata index) |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
+| `--controller-id` | | Controller identity stored on a new ledger index. Omit for manual creation and for bucket audit indexes. |
 | `--timeout` | `10s` | Request timeout |
 
 **Index types:**
@@ -991,7 +994,7 @@ ledgerctl indexes list [flags]
 |------|---------|-------------|
 | `--ledger` | | List indexes for the named ledger. |
 | `--bucket` | `false` | List bucket-scoped indexes, including configured audit indexes. |
-| `--creation-key-prefix` | | With `--ledger`, select indexes backed by a successful singleton creation with this key prefix and matching creation date. Requires `audit:idempotency_key`. |
+| `--controller-id` | | With `--ledger`, select indexes with this stored controller identity. |
 | `--json` | `false` | Output as JSON. |
 | `--yaml` | `false` | Output as YAML. |
 | `--timeout` | `10s` | Request timeout |
@@ -1000,9 +1003,8 @@ ledgerctl indexes list [flags]
 - Shows all active indexes with their build status (BUILDING or READY)
 - If no indexes are configured, shows a hint to create one
 
-The creation-key filter reads audit history across pages and fails on read errors.
-It is attribution evidence, not an authorization check or an atomic deletion guard.
-Large histories can exceed the command timeout; no partial result is accepted.
+The ledger-only controller identity filter reads current registry rows
+without querying audit secondary indexes.
 
 **Example:**
 
@@ -2562,8 +2564,7 @@ ledgerctl audit list [flags]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--expand` | `false` | Expand orders within each audit entry |
-
-Each entry's header line ends with its batch signing key (`signature=<keyId>`)
+Each entry's header line ends with its batch signing key (`signing-key=<keyId>`)
 or `unsigned`. With `--expand`, that marker moves to a line above the orders,
 together with the batch `idempotency=<key>` when one is set.
 
@@ -2672,9 +2673,9 @@ ledgerctl audit list --json
 ```
   #1      2025-01-01T00:00:00Z  proposal=1    OK  logs=[1]  unsigned
     └─ 1 orders
-  #2      2025-01-01T00:00:01Z  proposal=2    OK  logs=[2]  signature=admin-key
+  #2      2025-01-01T00:00:01Z  proposal=2    OK  logs=[2]  signing-key=admin-key
     └─ 1 orders
-  #3      2025-01-01T00:00:02Z  proposal=3    FAIL  [INSUFFICIENT_FUNDS] ...  signature=admin-key
+  #3      2025-01-01T00:00:02Z  proposal=3    FAIL  [INSUFFICIENT_FUNDS] ...  signing-key=admin-key
     └─ 1 orders
 ```
 
@@ -2682,8 +2683,8 @@ With `--expand`:
 
 ```
   #2      2025-01-01T00:00:01Z  proposal=2    OK  logs=[2]
-    signature=admin-key  idempotency=ik-1
-    └─ CreateTransaction ledger=default ref=tx-001
+    signing-key=admin-key  idempotency=ik-1
+    └─ [0] create_transaction ledger=default log=2
 ```
 
 #### audit get
@@ -2703,7 +2704,7 @@ ledgerctl audit get <sequence> [flags]
 
 **Behavior:**
 - Retrieves a single audit entry by sequence number
-- Displays the same tree format as `audit list --expand` for the single entry, including the batch `signature=<keyId>` / `unsigned` line and the `idempotency=<key>` when set
+- Displays the same tree format as `audit list --expand` for the single entry, including the batch `signing-key=<keyId>` / `unsigned` line and the `idempotency=<key>` when set
 - Returns an error if the entry does not exist
 
 **Example:**

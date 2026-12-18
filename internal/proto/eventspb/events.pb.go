@@ -120,11 +120,11 @@ func (x *Event) GetVersion() string {
 // A failed proposal has an audit entry and no logs. Audit fields and logs
 // carry only their sensitive-data-projected values.
 type AuditEvent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	App           string                 `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
-	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	Audit         *auditpb.AuditEntry    `protobuf:"bytes,3,opt,name=audit,proto3" json:"audit,omitempty"`
-	Logs          []*commonpb.Log        `protobuf:"bytes,4,rep,name=logs,proto3" json:"logs,omitempty"`
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	App           string                  `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
+	Version       string                  `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	Audit         *auditpb.AuditEntryView `protobuf:"bytes,3,opt,name=audit,proto3" json:"audit,omitempty"`
+	Logs          []*commonpb.Log         `protobuf:"bytes,4,rep,name=logs,proto3" json:"logs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -173,7 +173,7 @@ func (x *AuditEvent) GetVersion() string {
 	return ""
 }
 
-func (x *AuditEvent) GetAudit() *auditpb.AuditEntry {
+func (x *AuditEvent) GetAudit() *auditpb.AuditEntryView {
 	if x != nil {
 		return x.Audit
 	}
@@ -199,12 +199,12 @@ const file_events_proto_rawDesc = "" +
 	"\flog_sequence\x18\x04 \x01(\x06R\vlogSequence\x12\x1d\n" +
 	"\x03log\x18\x05 \x01(\v2\v.common.LogR\x03log\x12\x10\n" +
 	"\x03app\x18\x06 \x01(\tR\x03app\x12\x18\n" +
-	"\aversion\x18\a \x01(\tR\aversion\"\x82\x01\n" +
+	"\aversion\x18\a \x01(\tR\aversion\"\x86\x01\n" +
 	"\n" +
 	"AuditEvent\x12\x10\n" +
 	"\x03app\x18\x01 \x01(\tR\x03app\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\x12'\n" +
-	"\x05audit\x18\x03 \x01(\v2\x11.audit.AuditEntryR\x05audit\x12\x1f\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12+\n" +
+	"\x05audit\x18\x03 \x01(\v2\x15.audit.AuditEntryViewR\x05audit\x12\x1f\n" +
 	"\x04logs\x18\x04 \x03(\v2\v.common.LogR\x04logsB9Z7github.com/formancehq/ledger/v3/internal/proto/eventspbb\x06proto3"
 
 var (
@@ -221,18 +221,18 @@ func file_events_proto_rawDescGZIP() []byte {
 
 var file_events_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_events_proto_goTypes = []any{
-	(*Event)(nil),              // 0: events.Event
-	(*AuditEvent)(nil),         // 1: events.AuditEvent
-	(commonpb.EventType)(0),    // 2: common.EventType
-	(*commonpb.Timestamp)(nil), // 3: common.Timestamp
-	(*commonpb.Log)(nil),       // 4: common.Log
-	(*auditpb.AuditEntry)(nil), // 5: audit.AuditEntry
+	(*Event)(nil),                  // 0: events.Event
+	(*AuditEvent)(nil),             // 1: events.AuditEvent
+	(commonpb.EventType)(0),        // 2: common.EventType
+	(*commonpb.Timestamp)(nil),     // 3: common.Timestamp
+	(*commonpb.Log)(nil),           // 4: common.Log
+	(*auditpb.AuditEntryView)(nil), // 5: audit.AuditEntryView
 }
 var file_events_proto_depIdxs = []int32{
 	2, // 0: events.Event.type:type_name -> common.EventType
 	3, // 1: events.Event.date:type_name -> common.Timestamp
 	4, // 2: events.Event.log:type_name -> common.Log
-	5, // 3: events.AuditEvent.audit:type_name -> audit.AuditEntry
+	5, // 3: events.AuditEvent.audit:type_name -> audit.AuditEntryView
 	4, // 4: events.AuditEvent.logs:type_name -> common.Log
 	5, // [5:5] is the sub-list for method output_type
 	5, // [5:5] is the sub-list for method input_type

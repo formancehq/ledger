@@ -19,9 +19,9 @@ variants.
 
 The RC.7 envelope has `app: "ledger"`, `version: "1"`, `audit` and `logs`.
 The audit header contains `sequence`, `timestamp`, the outcome, caller
-attribution, idempotency and the per-order items. Logs remain in their committed
+attribution, idempotency and [public per-order summaries](../api/historical-secret-projection.md). Logs remain in their committed
 order with their own log sequences. An envelope with no committed logs uses
-`logs: []` in JSON. Protobuf consumers decode `events.AuditEvent`.
+`logs: []` in JSON. Protobuf consumers decode `events.AuditEvent` with its `AuditEntryView` payload.
 
 The sink uses the same sensitive projection as the audit API, including its
 handling of credentials in serialized orders and signed payloads. The

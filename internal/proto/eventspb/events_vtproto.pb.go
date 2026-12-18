@@ -739,7 +739,7 @@ func (m *AuditEvent) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if m.Audit == nil {
-				m.Audit = &auditpb.AuditEntry{}
+				m.Audit = &auditpb.AuditEntryView{}
 			}
 			if err := m.Audit.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err

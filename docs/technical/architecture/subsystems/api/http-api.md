@@ -1450,7 +1450,8 @@ Query parameters:
   explicitly. A caller can cancel or set a deadline on a wait for a
   certificate. The consistency guarantee matches the gRPC surface.
 
-**Response**: `{ "data": [ AuditEntry, ... ], "next": …, "previous": …, "hasMore": … }` (list omits per-order `items`).
+**Response**: `{ "data": [ AuditEntry, ... ], "next": …, "previous": …, "hasMore": … }` (list omits per-order `items`). Signed proposals expose `signingKeyId`. See
+[the public audit view](historical-secret-projection.md).
 
 #### Get Audit Entry
 
@@ -1458,7 +1459,7 @@ Query parameters:
 GET /v3/_/audit-entries/{sequence}
 ```
 
-Returns a single `AuditEntry` by its global sequence, with per-order `items`
+Returns a single `AuditEntry` by its global sequence, with public per-order `items`
 populated. Missing sequences return `404`.
 ### Indexes
 

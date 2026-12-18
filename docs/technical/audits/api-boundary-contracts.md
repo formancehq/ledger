@@ -277,6 +277,10 @@ this contract preparation.
 
 ## Boundaries
 
+For index creation, verify that HTTP and gRPC preserve the optional controller
+ID on ledger-scoped requests and that omission creates an ownerless index. A
+bucket audit index with a non-empty controller ID must fail before proposal.
+
 For index inspection (EN-2905), HTTP omission selects summary and preserves
 the backend's page-size default of 100 for paginated modes. Accept `summary`,
 `distinctValues`, its `distinct-values` alias, and `facets`. Reject explicitly

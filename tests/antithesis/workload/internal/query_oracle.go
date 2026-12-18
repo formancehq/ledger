@@ -77,8 +77,8 @@ func ReadOracleTransactions(ctx context.Context, client servicepb.BucketServiceC
 
 // ReadOracleAuditEntries reads one page and retries on a building index in the
 // actual serving replica. An aborted stream never contributes partial rows.
-func ReadOracleAuditEntries(ctx context.Context, client servicepb.BucketServiceClient, filter *commonpb.QueryFilter) ([]*auditpb.AuditEntry, error) {
-	entries, err := readOraclePage(ctx, func(ctx context.Context) ([]*auditpb.AuditEntry, error) {
+func ReadOracleAuditEntries(ctx context.Context, client servicepb.BucketServiceClient, filter *commonpb.QueryFilter) ([]*auditpb.AuditEntryView, error) {
+	entries, err := readOraclePage(ctx, func(ctx context.Context) ([]*auditpb.AuditEntryView, error) {
 		stream, err := client.ListAuditEntries(ctx, &servicepb.ListAuditEntriesRequest{
 			Options: &commonpb.ListOptions{Filter: filter},
 		})
@@ -86,7 +86,7 @@ func ReadOracleAuditEntries(ctx context.Context, client servicepb.BucketServiceC
 			return nil, err
 		}
 
-		var entries []*auditpb.AuditEntry
+		var entries []*auditpb.AuditEntryView
 		for {
 			entry, err := stream.Recv()
 			if errors.Is(err, io.EOF) {

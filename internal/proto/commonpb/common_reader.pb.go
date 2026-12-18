@@ -2533,6 +2533,7 @@ type IndexReader interface {
 	GetCreatedAt() TimestampReader
 	GetLedger() string
 	GetForwardEncodingVersion() uint32
+	GetControllerId() string
 	Mutate() *Index
 }
 
@@ -2560,6 +2561,10 @@ func (r *indexReadonly) GetLedger() string {
 
 func (r *indexReadonly) GetForwardEncodingVersion() uint32 {
 	return (*Index)(r).GetForwardEncodingVersion()
+}
+
+func (r *indexReadonly) GetControllerId() string {
+	return (*Index)(r).GetControllerId()
 }
 
 func (r *indexReadonly) Mutate() *Index {
@@ -19185,6 +19190,7 @@ type CreatedIndexLogReader interface {
 	GetId() IndexIDReader
 	GetBoundType() MetadataType
 	GetBoundTypeDeclared() bool
+	GetControllerId() string
 	Mutate() *CreatedIndexLog
 }
 
@@ -19204,6 +19210,10 @@ func (r *createdIndexLogReadonly) GetBoundType() MetadataType {
 
 func (r *createdIndexLogReadonly) GetBoundTypeDeclared() bool {
 	return (*CreatedIndexLog)(r).GetBoundTypeDeclared()
+}
+
+func (r *createdIndexLogReadonly) GetControllerId() string {
+	return (*CreatedIndexLog)(r).GetControllerId()
 }
 
 func (r *createdIndexLogReadonly) Mutate() *CreatedIndexLog {

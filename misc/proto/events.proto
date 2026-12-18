@@ -28,6 +28,6 @@ message Event {
 message AuditEvent {
   string app = 1;
   string version = 2;
-  audit.AuditEntry audit = 3;
+  audit.AuditEntryView audit = 3;
   repeated common.Log logs = 4;
 }

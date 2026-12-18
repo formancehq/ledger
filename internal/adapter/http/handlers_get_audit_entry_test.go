@@ -23,14 +23,15 @@ func TestHandleGetAuditEntry_Success(t *testing.T) {
 
 	backend := NewMockBackend(gomock.NewController(t))
 	backend.EXPECT().GetAuditEntry(gomock.Any(), uint64(7)).DoAndReturn(
-		func(_ context.Context, sequence uint64) (*auditpb.AuditEntry, error) {
+		func(_ context.Context, sequence uint64) (*auditpb.AuditEntryView, error) {
 			require.EqualValues(t, 7, sequence)
 
-			return &auditpb.AuditEntry{
-				Sequence:   7,
-				OrderCount: 1,
-				Items: []*auditpb.AuditItem{
-					{OrderIndex: 0, LogSequence: 12},
+			return &auditpb.AuditEntryView{
+				Sequence:     7,
+				OrderCount:   1,
+				SigningKeyId: "signer",
+				Items: []*auditpb.AuditOrderView{
+					{OrderIndex: 0, OrderType: "create_transaction", Ledger: "ledger", LogSequence: 12},
 				},
 			}, nil
 		}).Times(1)
@@ -50,7 +51,11 @@ func TestHandleGetAuditEntry_Success(t *testing.T) {
 	// items are populated on the single-entry lookup (camelCase key).
 	items, ok := resp.Data["items"].([]any)
 	require.True(t, ok)
-	require.Len(t, items, 1)
+	require.Equal(t, "signer", resp.Data["signingKeyId"])
+	require.NotContains(t, resp.Data, "signature")
+	require.Equal(t, []any{map[string]any{
+		"orderIndex": float64(0), "orderType": "create_transaction", "ledger": "ledger", "logSequence": float64(12),
+	}}, items)
 }
 
 func TestHandleGetAuditEntry_NotFound(t *testing.T) {
@@ -58,7 +63,7 @@ func TestHandleGetAuditEntry_NotFound(t *testing.T) {
 
 	backend := NewMockBackend(gomock.NewController(t))
 	backend.EXPECT().GetAuditEntry(gomock.Any(), uint64(99)).DoAndReturn(
-		func(_ context.Context, sequence uint64) (*auditpb.AuditEntry, error) {
+		func(_ context.Context, sequence uint64) (*auditpb.AuditEntryView, error) {
 			return nil, commonpb.NewNotFoundError("audit entry %d not found", sequence)
 		}).Times(1)
 	srv := newTestServer(t, backend)
@@ -112,12 +117,12 @@ func TestAuditRoutes_FullRouteIntegration(t *testing.T) {
 
 	backend := NewMockBackend(gomock.NewController(t))
 	backend.EXPECT().ListAuditEntries(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ uint32, _ uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntry], error) {
-			return cursor.NewSliceCursor([]*auditpb.AuditEntry{{Sequence: 1}}), nil
+		func(_ context.Context, _ uint32, _ uint64, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*auditpb.AuditEntryView], error) {
+			return cursor.NewSliceCursor([]*auditpb.AuditEntryView{{Sequence: 1}}), nil
 		}).AnyTimes()
 	backend.EXPECT().GetAuditEntry(gomock.Any(), uint64(1)).DoAndReturn(
-		func(_ context.Context, _ uint64) (*auditpb.AuditEntry, error) {
-			return &auditpb.AuditEntry{Sequence: 1}, nil
+		func(_ context.Context, _ uint64) (*auditpb.AuditEntryView, error) {
+			return &auditpb.AuditEntryView{Sequence: 1}, nil
 		}).AnyTimes()
 
 	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)

@@ -116,8 +116,8 @@ sequenceDiagram
     FSM->>HG: Compute(LastAuditHash, slices...)
     HG-->>FSM: new hash
     FSM->>FSM: entry.Hash ← new hash
-    FSM->>Batch: appendAuditRecord(header, effects), items, and lookup references
     FSM->>FSM: State.LastAuditHash ← new hash (prepared private state)
+    FSM->>Batch: appendAuditRecord(header, effects), items
     Batch->>Batch: Commit() — atomic with all other writes
 ```
 

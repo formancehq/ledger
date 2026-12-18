@@ -261,6 +261,261 @@ func (l auditItemListReadonly) Range(yield func(int, AuditItemReader) bool) {
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewAuditItemListReader(s []*AuditItem) AuditItemListReader { return auditItemListReadonly(s) }
 
+// AuditEntryViewReader provides read-only access to AuditEntryView.
+// Call Mutate() to obtain a mutable clone.
+type AuditEntryViewReader interface {
+	GetSequence() uint64
+	GetTimestamp() commonpb.TimestampReader
+	GetProposalId() uint64
+	GetSuccess() AuditSuccessReader
+	GetFailure() AuditFailureReader
+	GetOrderCount() uint32
+	GetItems() AuditOrderViewListReader
+	GetLedgers() []string
+	GetHash() []byte
+	GetHashVersion() uint32
+	GetCallerSnapshot() commonpb.CallerSnapshotReader
+	GetIdempotency() commonpb.IdempotencyReader
+	GetSigningKeyId() string
+	GetRequiredCapabilities() []uint32
+	WhichOutcome() AuditEntryView_OutcomeReaderCase
+	Mutate() *AuditEntryView
+}
+
+type auditEntryViewReadonly AuditEntryView
+
+func (r *auditEntryViewReadonly) GetSequence() uint64 {
+	return (*AuditEntryView)(r).GetSequence()
+}
+
+func (r *auditEntryViewReadonly) GetTimestamp() commonpb.TimestampReader {
+	v := (*AuditEntryView)(r).GetTimestamp()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *auditEntryViewReadonly) GetProposalId() uint64 {
+	return (*AuditEntryView)(r).GetProposalId()
+}
+
+func (r *auditEntryViewReadonly) GetSuccess() AuditSuccessReader {
+	v, ok := (*AuditEntryView)(r).GetOutcome().(*AuditEntryView_Success)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.Success.AsReader()
+}
+
+func (r *auditEntryViewReadonly) GetFailure() AuditFailureReader {
+	v, ok := (*AuditEntryView)(r).GetOutcome().(*AuditEntryView_Failure)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.Failure.AsReader()
+}
+
+func (r *auditEntryViewReadonly) GetOrderCount() uint32 {
+	return (*AuditEntryView)(r).GetOrderCount()
+}
+
+func (r *auditEntryViewReadonly) GetItems() AuditOrderViewListReader {
+	return NewAuditOrderViewListReader((*AuditEntryView)(r).GetItems())
+}
+
+func (r *auditEntryViewReadonly) GetLedgers() []string {
+	return slices.Clone((*AuditEntryView)(r).GetLedgers())
+}
+
+func (r *auditEntryViewReadonly) GetHash() []byte {
+	return bytes.Clone((*AuditEntryView)(r).GetHash())
+}
+
+func (r *auditEntryViewReadonly) GetHashVersion() uint32 {
+	return (*AuditEntryView)(r).GetHashVersion()
+}
+
+func (r *auditEntryViewReadonly) GetCallerSnapshot() commonpb.CallerSnapshotReader {
+	v := (*AuditEntryView)(r).GetCallerSnapshot()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *auditEntryViewReadonly) GetIdempotency() commonpb.IdempotencyReader {
+	v := (*AuditEntryView)(r).GetIdempotency()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *auditEntryViewReadonly) GetSigningKeyId() string {
+	return (*AuditEntryView)(r).GetSigningKeyId()
+}
+
+func (r *auditEntryViewReadonly) GetRequiredCapabilities() []uint32 {
+	return slices.Clone((*AuditEntryView)(r).GetRequiredCapabilities())
+}
+
+// AuditEntryView_OutcomeReaderCase identifies a selected oneof arm by its protobuf field number.
+type AuditEntryView_OutcomeReaderCase int32
+
+const (
+	AuditEntryView_OutcomeReaderCase_Unset   AuditEntryView_OutcomeReaderCase = 0
+	AuditEntryView_OutcomeReaderCase_Success AuditEntryView_OutcomeReaderCase = 4
+	AuditEntryView_OutcomeReaderCase_Failure AuditEntryView_OutcomeReaderCase = 5
+)
+
+func (r *auditEntryViewReadonly) WhichOutcome() AuditEntryView_OutcomeReaderCase {
+	switch (*AuditEntryView)(r).GetOutcome().(type) {
+	case *AuditEntryView_Success:
+		return AuditEntryView_OutcomeReaderCase_Success
+	case *AuditEntryView_Failure:
+		return AuditEntryView_OutcomeReaderCase_Failure
+	default:
+		return AuditEntryView_OutcomeReaderCase_Unset
+	}
+}
+
+func (r *auditEntryViewReadonly) Mutate() *AuditEntryView {
+	return (*AuditEntryView)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AuditEntryView.
+func (m *AuditEntryView) AsReader() AuditEntryViewReader {
+	if m == nil {
+		return nil
+	}
+	return (*auditEntryViewReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AuditEntryView.
+func (m *AuditEntryView) Mutate() *AuditEntryView {
+	return m.CloneVT()
+}
+
+// AuditEntryViewListReader provides read-only iteration over []*AuditEntryView.
+type AuditEntryViewListReader interface {
+	Len() int
+	Get(i int) AuditEntryViewReader
+	Range(yield func(int, AuditEntryViewReader) bool)
+}
+
+type auditEntryViewListReadonly []*AuditEntryView
+
+func (l auditEntryViewListReadonly) Len() int { return len(l) }
+
+func (l auditEntryViewListReadonly) Get(i int) AuditEntryViewReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l auditEntryViewListReadonly) Range(yield func(int, AuditEntryViewReader) bool) {
+	for i, v := range l {
+		var r AuditEntryViewReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAuditEntryViewListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAuditEntryViewListReader(s []*AuditEntryView) AuditEntryViewListReader {
+	return auditEntryViewListReadonly(s)
+}
+
+// AuditOrderViewReader provides read-only access to AuditOrderView.
+// Call Mutate() to obtain a mutable clone.
+type AuditOrderViewReader interface {
+	GetOrderIndex() uint32
+	GetOrderType() string
+	GetLogSequence() uint64
+	GetLedger() string
+	Mutate() *AuditOrderView
+}
+
+type auditOrderViewReadonly AuditOrderView
+
+func (r *auditOrderViewReadonly) GetOrderIndex() uint32 {
+	return (*AuditOrderView)(r).GetOrderIndex()
+}
+
+func (r *auditOrderViewReadonly) GetOrderType() string {
+	return (*AuditOrderView)(r).GetOrderType()
+}
+
+func (r *auditOrderViewReadonly) GetLogSequence() uint64 {
+	return (*AuditOrderView)(r).GetLogSequence()
+}
+
+func (r *auditOrderViewReadonly) GetLedger() string {
+	return (*AuditOrderView)(r).GetLedger()
+}
+
+func (r *auditOrderViewReadonly) Mutate() *AuditOrderView {
+	return (*AuditOrderView)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AuditOrderView.
+func (m *AuditOrderView) AsReader() AuditOrderViewReader {
+	if m == nil {
+		return nil
+	}
+	return (*auditOrderViewReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AuditOrderView.
+func (m *AuditOrderView) Mutate() *AuditOrderView {
+	return m.CloneVT()
+}
+
+// AuditOrderViewListReader provides read-only iteration over []*AuditOrderView.
+type AuditOrderViewListReader interface {
+	Len() int
+	Get(i int) AuditOrderViewReader
+	Range(yield func(int, AuditOrderViewReader) bool)
+}
+
+type auditOrderViewListReadonly []*AuditOrderView
+
+func (l auditOrderViewListReadonly) Len() int { return len(l) }
+
+func (l auditOrderViewListReadonly) Get(i int) AuditOrderViewReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l auditOrderViewListReadonly) Range(yield func(int, AuditOrderViewReader) bool) {
+	for i, v := range l {
+		var r AuditOrderViewReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAuditOrderViewListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAuditOrderViewListReader(s []*AuditOrderView) AuditOrderViewListReader {
+	return auditOrderViewListReadonly(s)
+}
+
 // AuditSuccessReader provides read-only access to AuditSuccess.
 // Call Mutate() to obtain a mutable clone.
 type AuditSuccessReader interface {

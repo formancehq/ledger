@@ -201,7 +201,7 @@ func (s *identityServer) ListAccounts(req *servicepb.ListAccountsRequest, stream
 	return nil
 }
 
-func (s *identityServer) audit(sequence uint64) *auditpb.AuditEntry {
+func (s *identityServer) audit(sequence uint64) *auditpb.AuditEntryView {
 	hashValue := fmt.Sprintf("hash-%d", sequence)
 	if s.id == 3 && s.cluster.scenario == "audit_hash_mismatch" && sequence == 125 {
 		hashValue = "divergent-tip"
@@ -214,7 +214,7 @@ func (s *identityServer) audit(sequence uint64) *auditpb.AuditEntry {
 		version = 2
 	}
 
-	entry := &auditpb.AuditEntry{Sequence: sequence, Hash: []byte(hashValue), HashVersion: version}
+	entry := &auditpb.AuditEntryView{Sequence: sequence, Hash: []byte(hashValue), HashVersion: version}
 	if s.cluster.scenario == "audit_body_equal" || s.cluster.scenario == "audit_body_mismatch" {
 		entry.OrderCount = 1
 	}
@@ -271,7 +271,7 @@ func (s *identityServer) ListAuditEntries(req *servicepb.ListAuditEntriesRequest
 	return nil
 }
 
-func (s *identityServer) GetAuditEntry(ctx context.Context, req *servicepb.GetAuditEntryRequest) (*auditpb.AuditEntry, error) {
+func (s *identityServer) GetAuditEntry(ctx context.Context, req *servicepb.GetAuditEntryRequest) (*auditpb.AuditEntryView, error) {
 	if err := requireLocal(ctx); err != nil {
 		return nil, err
 	}
@@ -281,9 +281,9 @@ func (s *identityServer) GetAuditEntry(ctx context.Context, req *servicepb.GetAu
 
 	entry := s.audit(req.GetSequence())
 	if s.cluster.scenario == "audit_body_equal" || s.cluster.scenario == "audit_body_mismatch" {
-		entry.Items = []*auditpb.AuditItem{{LogSequence: req.GetSequence(), SerializedOrder: []byte("committed-order")}}
+		entry.Items = []*auditpb.AuditOrderView{{LogSequence: req.GetSequence(), OrderType: "create_transaction", Ledger: "ledger"}}
 		if s.cluster.scenario == "audit_body_mismatch" && s.id == 3 {
-			entry.Items[0].SerializedOrder = []byte("different-order")
+			entry.Items[0].OrderType = "revert_transaction"
 		}
 	}
 
@@ -478,19 +478,19 @@ func TestIdentityLatestAuditBodySDK(t *testing.T) {
 				// Independently establish that point responses have nonempty
 				// bodies, and only Items differ on the last replica. The stored
 				// header hash intentionally stays identical across replicas.
-				var reference *auditpb.AuditEntry
+				var reference *auditpb.AuditEntryView
 				for i, conn := range conns[:3] {
 					entry, err := conn.Bucket.GetAuditEntry(internal.WithStaleConsistency(ctx), &servicepb.GetAuditEntryRequest{Sequence: 125})
 					require.NoError(t, err)
 					require.Len(t, entry.GetItems(), 1)
-					require.NotEmpty(t, entry.GetItems()[0].GetSerializedOrder())
+					require.NotEmpty(t, entry.GetItems()[0].GetOrderType())
 					if i == 0 {
 						reference = entry
 					}
 					require.Equal(t, matching || i < 2, proto.Equal(reference.GetItems()[0], entry.GetItems()[0]))
-					header := proto.Clone(reference).(*auditpb.AuditEntry)
+					header := proto.Clone(reference).(*auditpb.AuditEntryView)
 					header.Items = nil
-					observedHeader := proto.Clone(entry).(*auditpb.AuditEntry)
+					observedHeader := proto.Clone(entry).(*auditpb.AuditEntryView)
 					observedHeader.Items = nil
 					require.True(t, proto.Equal(header, observedHeader), "body corruption must not alter any header field")
 				}

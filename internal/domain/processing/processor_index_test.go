@@ -86,7 +86,7 @@ func TestProcessCreateIndex_WritesRegistryNotLedgerInfo(t *testing.T) {
 		seenIdx = idx
 	}
 
-	order := &raftcmdpb.CreateIndexOrder{Id: indexID}
+	order := &raftcmdpb.CreateIndexOrder{Id: indexID, ControllerId: "controller-uid"}
 	payload, derr := processCreateIndex("test-ledger", order, &Context{Scope: mockStore})
 	require.Nil(t, derr)
 	require.NotNil(t, payload)
@@ -94,6 +94,8 @@ func TestProcessCreateIndex_WritesRegistryNotLedgerInfo(t *testing.T) {
 	require.Equal(t, "test-ledger", seenKey.LedgerName)
 	require.Equal(t, indexes.Canonical(indexID), seenKey.Canonical)
 	require.Equal(t, "test-ledger", seenIdx.GetLedger())
+	require.Equal(t, "controller-uid", seenIdx.GetControllerId())
+	require.Equal(t, "controller-uid", payload.GetCreateIndex().GetControllerId())
 	require.Equal(t, uint32(1), seenIdx.GetForwardEncodingVersion())
 	require.True(t, indexes.Equal(indexID, seenIdx.GetId()))
 }

@@ -6,8 +6,8 @@ multi-log proposal with exactly one matching event type and require delivery of
 its whole envelope. Repeat with an unfiltered audited rejection and verify that
 the transport receives an empty log list. A sink rejecting an envelope retains
 the preceding acknowledged audit cursor, even when it partially transmitted a
-batch. Check JSON/Protobuf public projection with paired secret and non-secret
-canaries in both a committed log and a serialized order.
+batch. Check the JSON and Protobuf view for public order summaries, omitted
+serialized orders and signed proof, and credential redaction in committed logs.
 
 
 The [manifest](event-delivery-contracts.json) covers the boundary from already

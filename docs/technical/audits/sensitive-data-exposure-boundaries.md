@@ -82,13 +82,11 @@ The production controller regressions in
 `internal/application/ctrl/historical_secret_projection_test.go` cover point
 reads, `ListLogs` with an unknown-field canary, and both direct and
 indexed/checkpoint audit-list branches. Require
-credential absence, omission of signatures when their payload changes, and
-unchanged authoritative store bytes. Registered transport paths remain separate
+credential absence, omission of serialized orders and cryptographic proof for
+every audit entry, and unchanged authoritative store bytes. Registered transport paths remain separate
 audit checks; a controller test alone does not prove
-every serializer. Unknown protobuf fields are removed from public projections
-and can change serialized evidence and signatures even without an annotated
-credential. Do not treat projected bytes as hash or signature preimages; the
-checker and restore must consume the authoritative form.
+every serializer. Public projections remove unknown protobuf fields. The checker and restore
+consume authoritative audit records.
 
 ### Operator backup credential oracle (EN-2060)
 

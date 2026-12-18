@@ -60,6 +60,13 @@ coordinated activation. Existing order variants retain their apply semantics.
 The new variants and their effects are part of the persisted baseline from
 RC.7 onward.
 
+RC.7 also adds `controller_id` to committed `CreateIndex` orders and their audited
+creation logs. An older voter would discard that field and persist a different
+index row. RC.7 starts on fresh volumes after RC.6 voters stop. All voters
+understand the field before the first owner-stamped order, so it needs no
+capability ID. Apply copies the identity from the committed order into the
+log and registry without reading local state.
+
 ## Local membership recovery
 
 The force-removal recovery intent is a dedicated local Pebble key in the

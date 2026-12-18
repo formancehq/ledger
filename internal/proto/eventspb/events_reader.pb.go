@@ -116,7 +116,7 @@ func NewEventListReader(s []*Event) EventListReader { return eventListReadonly(s
 type AuditEventReader interface {
 	GetApp() string
 	GetVersion() string
-	GetAudit() auditpb.AuditEntryReader
+	GetAudit() auditpb.AuditEntryViewReader
 	GetLogs() commonpb.LogListReader
 	Mutate() *AuditEvent
 }
@@ -131,7 +131,7 @@ func (r *auditEventReadonly) GetVersion() string {
 	return (*AuditEvent)(r).GetVersion()
 }
 
-func (r *auditEventReadonly) GetAudit() auditpb.AuditEntryReader {
+func (r *auditEventReadonly) GetAudit() auditpb.AuditEntryViewReader {
 	v := (*AuditEvent)(r).GetAudit()
 	if v == nil {
 		return nil

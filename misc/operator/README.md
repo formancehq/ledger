@@ -290,17 +290,18 @@ does not perform this read.
 ## Declarative ledger indexes
 
 For a Ledger with `spec.indexes`, reconciliation creates missing indexes in
-separate batches tagged with the Ledger CR UID through the existing idempotency
-key. It reconstructs `status.appliedIndexes` from successful audit creation
-records matching the current index creation dates. A crash, lost CLI response,
-or failed status update therefore does not permanently lose attribution.
+separate batches carrying the Ledger CR UID in `controller_id` and a distinct
+idempotency key for each attempt. Initial indexes receive the same identity in
+the ledger-create batch. A crash, lost CLI response, or failed status update
+does not lose attribution.
+Ownerless or differently owned indexes are never adopted or dropped.
 Strict creation conflicts are surfaced and retried without adopting the index.
 
 Operator-created indexes must be managed through the Kubernetes spec. External
 indexes are not adopted; replacements already visible during attribution are
 excluded. Manual replacement between verification and the unconditional drop
 can still be deleted: this race is explicitly accepted, and no atomic deletion
-precondition is provided. See the [audit attribution contract](../../docs/technical/architecture/subsystems/indexer/operator-ownership.md).
+precondition is provided. See the [ownership contract](../../docs/technical/architecture/subsystems/indexer/operator-ownership.md).
 
 ## TLS disable recovery
 
@@ -339,7 +340,7 @@ cover the emitted token in a regression test. Missing arguments or scopes and
 scopes outside the operator credential allowlist fail before execution.
 
 Ledger creation adds `WriteIndexes` only for initial index operations. Index
-attribution reads require both `ReadIndexes` and `ReadAudit`. Releases before
+attribution reads use `ReadIndexes` to query the registry. Releases before
 RC.6 check index operations with `ReadLedger`, `ReadOps` and `WriteLedger`
 instead, so every invocation that claims an index scope also declares
 `PreIndexScopes`. Execution selects one set from the StatefulSet image tag and

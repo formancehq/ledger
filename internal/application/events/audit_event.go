@@ -33,10 +33,6 @@ func matchesAuditEvent(types map[commonpb.EventType]struct{}, logs []*commonpb.L
 }
 
 func projectAuditEvent(redactor *sensitive.Service, record *auditpb.AuditRecord, items []*auditpb.AuditItem) *eventspb.AuditEvent {
-	// Copy the header before adding the separately stored audit items. The
-	// projection then clones and redacts both the header and its items.
-	header := record.GetEntry().CloneVT()
-	header.Items = items
 	sourceLogs := record.CommittedLogs()
 	logs := make([]*commonpb.Log, len(sourceLogs))
 	for i, log := range sourceLogs {
@@ -46,7 +42,7 @@ func projectAuditEvent(redactor *sensitive.Service, record *auditpb.AuditRecord,
 	return &eventspb.AuditEvent{
 		App:     EventApp,
 		Version: AuditEventVersion,
-		Audit:   sensitive.RedactAuditEntry(redactor, header),
+		Audit:   sensitive.ProjectAuditEntry(redactor, record.GetEntry(), items),
 		Logs:    logs,
 	}
 }
@@ -62,10 +58,10 @@ func serializeAuditEvent(event *eventspb.AuditEvent, format Format) ([]byte, err
 		}
 
 		return json.Marshal(struct {
-			App     string              `json:"app"`
-			Version string              `json:"version"`
-			Audit   *auditpb.AuditEntry `json:"audit"`
-			Logs    []*commonpb.Log     `json:"logs"`
+			App     string                  `json:"app"`
+			Version string                  `json:"version"`
+			Audit   *auditpb.AuditEntryView `json:"audit"`
+			Logs    []*commonpb.Log         `json:"logs"`
 		}{event.GetApp(), event.GetVersion(), event.GetAudit(), logs})
 	case FormatProto:
 		return event.MarshalVT()

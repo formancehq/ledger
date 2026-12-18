@@ -407,6 +407,13 @@ stripped of its `Id` must produce exactly one `Id`-drift `INDEX_MISMATCH`.
 Peer reverse-map contents remain outside the checker verdict; this regression
 tests only the primary-store index registry comparison.
 
+## Ledger index controller identity
+
+The surviving audited creation supplies the expected `controller_id`. Compare
+it with the registry row and report a forged or missing owner as
+`INDEX_MISMATCH`. `TestCompareIndexes_ControllerDrift` exercises the comparison
+with a changed owner.
+
 ## Bucket audit index creation identity
 
 `checker_bucket_index_test.go` runs the FSM through bucket audit index creation,

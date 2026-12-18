@@ -1785,6 +1785,5 @@ To deepen your understanding:
 
 A new bucket starts without audit secondary indexes. Create each field that
 clients need with `ledgerctl indexes create --type audit:<field>`. A single
-creation applies to the whole bucket. Replicas backfill locally. Deployments
-using the current managed ledger index reconciliation need
-a ready `audit:idempotency_key` index. See the [audit index contract](../technical/architecture/subsystems/indexer/audit-indexes.md).
+creation applies to the whole bucket. Replicas backfill locally. See the
+[audit index contract](../technical/architecture/subsystems/indexer/audit-indexes.md).

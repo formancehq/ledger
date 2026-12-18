@@ -78,11 +78,11 @@ service BucketService {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_OPS_READ };
   }
   // ListAuditEntries streams audit trail entries (success and failure)
-  rpc ListAuditEntries(ListAuditEntriesRequest) returns (stream audit.AuditEntry) {
+  rpc ListAuditEntries(ListAuditEntriesRequest) returns (stream audit.AuditEntryView) {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_AUDIT_READ };
   }
   // GetAuditEntry returns a single audit entry by sequence number
-  rpc GetAuditEntry(GetAuditEntryRequest) returns (audit.AuditEntry) {
+  rpc GetAuditEntry(GetAuditEntryRequest) returns (audit.AuditEntryView) {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_AUDIT_READ };
   }
   // GetEventsSinks returns the current per-sink configurations and statuses
@@ -432,6 +432,7 @@ message RemoveMetadataFieldTypeRequest {
 message CreateIndexRequest {
   string ledger = 1;
   common.IndexID id = 2;
+  string controller_id = 3;
 }
 
 // DropIndexRequest requests the removal of an index from a ledger.
