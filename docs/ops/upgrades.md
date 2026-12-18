@@ -1027,12 +1027,11 @@ failure the FSM cannot commit, such as an unclassified compile error, rejects
 the batch without an audit entry and leaves the key free, as admission's
 refusal did on RC.6. A failed storage read during preparation can be forwarded with a
 `PRELOAD_UNAVAILABLE` journal. An absent or invalid `meta()` value from a
-completed read reaches live VM execution. RC.7 voters check the order's transaction reference
-before they fail it: a reference committed since admission skips the order,
-and only a free one rejects the batch with the retryable
-`PRELOAD_UNAVAILABLE`. The ledger checks run first, so a deleted or missing
-ledger returns its own reason. RC.6 voters reject the batch before the
-reference check. When the FSM reaches a deferred planning failure, a
+completed read reaches live VM execution. RC.7 voters check idempotency
+first. If there is no retained outcome, any `PRELOAD_UNAVAILABLE` marker
+refuses the whole proposal before executing orders. The refusal writes no
+audit entry and does not occupy a fresh key. Clients can retry once
+preparation succeeds. When the FSM reaches a deferred planning failure, a
 mismatched journal observation returns retryable `STALE_INPUTS_RESOLUTION`
 without an audit entry.
 

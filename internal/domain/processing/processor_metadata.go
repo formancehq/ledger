@@ -153,10 +153,6 @@ func processDeleteMetadata(ledger string, order *raftcmdpb.DeleteMetadataOrder, 
 			return nil, domain.StoreFailure("checking account metadata", err)
 		}
 
-		if failure := ctx.preparation.deferredFailure(); failure != nil {
-			return nil, failure
-		}
-
 		if err := s.AccountMetadata().Delete(metaKey); err != nil {
 			return nil, domain.StoreFailure("deleting account metadata", err)
 		}
@@ -177,26 +173,21 @@ func processDeleteMetadata(ledger string, order *raftcmdpb.DeleteMetadataOrder, 
 			return nil, domain.StoreFailure("getting transaction state for delete", err)
 		}
 
+		state := stateReader.Mutate()
+
 		// Reject a missing key with METADATA_NOT_FOUND (master #492):
 		// callers that delete a key they never set get an explicit
 		// rejection instead of a silent skip.
-		if _, ok := stateReader.GetMetadata().Get(order.GetKey()); !ok {
+		if _, ok := state.GetMetadata()[order.GetKey()]; !ok {
 			return nil, &domain.ErrMetadataNotFound{
 				Target: strconv.FormatUint(txID, 10),
 				Key:    order.GetKey(),
 			}
 		}
 
-		if failure := ctx.preparation.deferredFailure(); failure != nil {
-			return nil, failure
-		}
-
-		state := stateReader.Mutate()
 		delete(state.GetMetadata(), order.GetKey())
 		ctx.stampTransactionUpdate(state)
 		s.TransactionStates().Put(txKey, state)
-	default:
-		return nil, domain.ErrTargetRequired
 	}
 
 	return &commonpb.LedgerLogPayload{

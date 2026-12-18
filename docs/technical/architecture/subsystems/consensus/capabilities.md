@@ -308,14 +308,11 @@ A cluster not managed by the operator must stop every RC.6 member before
 starting an RC.7 member.
 
 The same cutover changes the handling of the existing
-`PRELOAD_UNAVAILABLE` marker. RC.7 can decide an opted-in transaction
-reference, reversion, metadata, or account-type skip using the order's
-static coverage. The public whitelist also generates the Raft check
-without changing encoded orders or adding a capability. RC.6 returns the gap
-before dispatch. RC.7 starts with a fresh
-Raft log and no mixed-version voters. Audit replay reaches the same skip
-from the audited order and the preceding state. See the
-[preparation gap contract](../fsm/preload.md#ordered-preparation-reads).
+`PRELOAD_UNAVAILABLE` marker. RC.7 checks all orders after idempotency
+lookup and refuses an incomplete proposal before executing any order.
+RC.6 applies earlier orders before reaching the marked one. The marker's
+encoding stays the same. RC.7 starts with a fresh Raft log and no mixed-version
+voters. See the [preparation gap contract](../fsm/preload.md#ordered-preparation-reads).
 
 ## Adding a protocol-breaking capability
 

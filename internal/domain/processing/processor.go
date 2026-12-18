@@ -232,6 +232,15 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // coverage map is never mutated. Per-order isolation is therefore
 // structural: order N's scope cannot read keys declared by order M.
 func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
+	// Live apply calls this only after checking proposal idempotency. Refuse
+	// an incomplete proposal before opening any order scope.
+	for _, order := range orders {
+		journal := order.GetTechnical().GetPreparationReadJournal()
+		if journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+			return nil, preparationGapVerdict(journal)
+		}
+	}
+
 	return p.processOrders(orders, scopeFactory, sink, false)
 }
 
@@ -268,20 +277,6 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	stagedTransactions := 0
 
 	for i, order := range orders {
-		// Admission forwarded this order without a preload only so the FSM
-		// dedup gate could replay an earlier outcome under the batch's key.
-		// Reaching it means every earlier order applied and there is nothing
-		// to replay: fail here, in sequence, so an earlier order's definitive
-		// rejection wins over this preparation gap. An order with an opted-in
-		// skip check based on static coverage reaches that check in its handler
-		// before returning the preparation failure.
-		journal := order.GetTechnical().GetPreparationReadJournal()
-		if !auditReplay && journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
-			if failure := preparationGapVerdict(order, journal); failure != nil {
-				return nil, failure
-			}
-		}
-
 		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
 		if scopeErr != nil {
 			// Invariant violation surfaced by the FSM: the execution plan

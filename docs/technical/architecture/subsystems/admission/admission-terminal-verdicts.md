@@ -106,21 +106,20 @@ business proposal in this order:
    failure (`Replayed`, no audit entry). A live key with a different hash is an
    audited `IDEMPOTENCY_KEY_CONFLICT`. A missing, expired or evicted key falls
    through.
-8. **Orders, in sequence** (`Processor.processOrders`,
-   `internal/domain/processing/processor.go`). For each order:
-   1. **`PRELOAD_UNAVAILABLE` marker**: an order that carries it fails the
-      batch here with `PRELOAD_UNAVAILABLE` (uncommitted, HLC restored), after
-      every earlier order ran. An order with an opted-in skip based on static
-      coverage goes on to the next step to perform that check. See the
-      [preparation gap contract](../fsm/preload.md#ordered-preparation-reads).
-   2. Order processing. For a ledger-scoped apply, `processApply` checks ledger
+8. **Order execution** (`Processor.ProcessOrders`,
+   `internal/domain/processing/processor.go`). A `PRELOAD_UNAVAILABLE` marker
+   anywhere in the proposal returns the retryable refusal before any order
+   executes (uncommitted, HLC restored). See the
+   [preparation gap contract](../fsm/preload.md#ordered-preparation-reads).
+   The FSM then processes prepared orders in sequence.
+   1. Order processing. For a ledger-scoped apply, `processApply` checks ledger
       deletion (`LEDGER_DELETED`) and existence (`LEDGER_NOT_FOUND`), mirror
       mode and log-id exhaustion, then dispatches to the handler. For
       `CreateTransaction` the handler checks the reference length, the
       reference conflict, the Numscript reference, and then compiles and
       executes the script, or re-plans it when the order carries
       a `REPLAN` journal.
-   3. **Skip matching**: if the handler returns an error whose reason is in the
+   2. **Skip matching**: if the handler returns an error whose reason is in the
       order's `skippable_reasons`, `matchOrderSkip` turns it into an
       `OrderSkippedLog`. The order's staged writes are dropped and the batch
       continues. Any other error fails the batch at this order.

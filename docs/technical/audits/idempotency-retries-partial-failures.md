@@ -45,20 +45,10 @@ regression alone cannot prove the historical retry behavior.
 
 When a storage read error leaves preparation incomplete, admission can forward
 the order with `PRELOAD_UNAVAILABLE` under a key or when it predicts a reference
-skip. The FSM first checks for a retained outcome. With a fresh key, the batch
-executes in sequence and the forwarded order
-fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE` unless
-its handler can decide an opted-in skip using static coverage. The checks
-cover an existing transaction reference, an already reverted transaction, and
-absent metadata on an account or transaction, an already existing account type
-on add, and an absent account type on remove. A skip commits a result under the key and can be
-replayed on retry. An earlier order's definitive rejection (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, ...) is
-therefore audited and frozen under the key and replays on retry. Admission's
-overlay folds earlier effects without checking funds, so this ordering is what
-keeps a retry-forever client from looping on a gap that masks a real verdict.
-Evidence must show both directions: the earlier rejection wins and replays, and
-a gap after successful orders discards their effects, leaves no audit or
-idempotency row and lets a re-admitted retry under the same key execute.
+skip. The FSM checks idempotency first. With a fresh key, a marker anywhere
+refuses the whole proposal before the first order runs. The refusal leaves
+no audit entry or idempotency row. A retry under the same key can prepare again
+and execute, including returning a definitive business failure.
 
 Check the same replay precedence with a Numscript preparation journal.
 A journaled retry must replay a live result from an

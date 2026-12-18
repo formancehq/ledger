@@ -250,9 +250,8 @@ preparation step. A batch that grows beyond the serialized size limit on a
 retry keeps its original orders and preloads only the idempotency key.
 Both paths preserve the retained result. See the [preparation limits](../fsm/preload.md#ordered-preparation-reads).
 
-The marker is an internal Raft field that RC.6 voters ignore, and RC.6 voters
-fail a `PRELOAD_UNAVAILABLE` order before its reference check, so the change
-relies on the RC.6 to RC.7 stopped upgrade; see
+The preparation journal is an internal Raft field. The new journal outcomes
+and the proposal-wide gap check ship at the RC.6 to RC.7 stopped upgrade. See
 [the upgrade note](../../../../ops/upgrades.md#skipped-script-replay-recovery).
 
 ## Numscript Dependency-Resolution Failures
@@ -263,7 +262,8 @@ failure to choose whether to forward the order.
 
 - A storage read error can leave preparation incomplete. Admission can forward
   a retryable `PRELOAD_UNAVAILABLE` under a key or when it predicts a reference
-  skip. The FSM can first replay a retained outcome or apply the skip.
+  skip. The FSM first checks for a retained outcome, then refuses an
+  incomplete proposal before executing orders.
 - Completed reads can lead to VM business failures such as a missing or invalid
   `meta()` value or a negative balance read as a `monetary` value. Admission
   proposes the covered order. The FSM uses current inputs and audits a

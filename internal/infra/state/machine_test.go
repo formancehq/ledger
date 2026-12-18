@@ -419,17 +419,11 @@ func buildOrderDeclarations(orders []*raftcmdpb.Order) []*raftcmdpb.AttributeCov
 					accMeta[acctMetaKey{ledgerName: ledgerName, account: acc.GetAddr(), key: key}] = struct{}{}
 				}
 			}
-			if target, ok := sm.GetTarget().GetTarget().(*commonpb.Target_TransactionId); ok {
-				txs[txKeyT{ledgerName: ledgerName, id: target.TransactionId}] = struct{}{}
-			}
 		}
 
 		if dm := apply.GetDeleteMetadata(); dm != nil {
 			if acc := dm.GetTarget().GetAccount(); acc != nil {
 				accMeta[acctMetaKey{ledgerName: ledgerName, account: acc.GetAddr(), key: dm.GetKey()}] = struct{}{}
-			}
-			if target, ok := dm.GetTarget().GetTarget().(*commonpb.Target_TransactionId); ok {
-				txs[txKeyT{ledgerName: ledgerName, id: target.TransactionId}] = struct{}{}
 			}
 		}
 	}

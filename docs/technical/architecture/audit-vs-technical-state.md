@@ -164,17 +164,12 @@ Audit entries
 persisted before EN-1558 embed `OrderTechnical` in `serialized_order` and remain
 verifiable: the verifier hashes the stored bytes verbatim, requiring no migration.
 
-A keyed order whose preload could not be built is forwarded only to let the FSM
-check for an earlier idempotency outcome. When there is no outcome to replay,
-`ProcessOrders` executes the batch in sequence and fails the forwarded order at
-its own position with `PRELOAD_UNAVAILABLE`, so a definitive rejection of an
-earlier order is audited and frozen as usual. A forwarded order that
-whitelists `TRANSACTION_REFERENCE_CONFLICT` is first checked against its
-transaction reference and skipped when the reference exists. `PRELOAD_UNAVAILABLE` itself is a
-technical preparation interruption: it changes no business projection, creates
-no audit entry, and stores no idempotency result (the batch is atomic, so the
-earlier orders' staged effects are discarded with it). The retry can re-resolve
-its dependencies, while a concurrent proposal with the same business-intent hash
+A keyed order whose preload could not be built can be forwarded so the FSM
+can replay a retained idempotency outcome. Otherwise, a
+`PRELOAD_UNAVAILABLE` journal anywhere in the proposal refuses it before
+order execution. The refusal changes no business projection, creates no audit
+entry, and stores no idempotency result. The retry can re-resolve its
+dependencies, while a concurrent proposal with the same business-intent hash
 can still establish the authoritative outcome.
 
 The same disposition applies when order processing discovers a technical

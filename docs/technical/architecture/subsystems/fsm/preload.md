@@ -213,27 +213,14 @@ journal entry returns `INVALID_EXECUTION_PLAN`. A matching call whose key is
 undeclared propagates `COVERAGE_MISS` from the coverage gate.
 
 A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
-reads. A retained outcome takes precedence. Otherwise apply reaches the
-order in sequence. A handler can still check an opted-in skip using static
-coverage before it needs preparation. The generator derives the Raft
-check from the [public skip whitelist](skippable-orders.md):
+reads. A retained idempotency outcome takes precedence. With a fresh key
+or no key, a marker anywhere in the proposal returns the retryable
+`PRELOAD_UNAVAILABLE` before any order runs. No audit entry or idempotency
+outcome is written. A later submission can prepare again.
 
-- Create transaction and execute Numscript check for an existing reference.
-- Revert checks whether the target transaction is already reverted.
-- Delete metadata checks whether the key is already absent on the target
-  account or transaction.
-- Add and remove account type check whether the name already exists or is
-  already absent, respectively.
-
-A matching business refusal produces the usual audited skip. If the check
-finds that the operation can proceed, apply returns the retryable
-`PRELOAD_UNAVAILABLE` before using preparation evidence or staging business
-writes. The handler decides whether the check applies to the order. The
-transaction reference check, for example, runs only when a reference was
-provided. Orders without one of these opted-in checks return the gap before
-dispatch. The `READY` outcome covers strict selector verification for a missing reference,
-and the revert target check. `REPLAN` selects the failure path above. The
-`EXECUTION_READY` outcome adds a Raft enum value to the same journal field.
+The `READY` outcome covers strict selector verification for a missing
+reference and the revert target check. `REPLAN` selects the failure path
+above. `EXECUTION_READY` adds a Raft enum value to the same journal field.
 It ships at the RC.7 stopped cutover. RC.6 voters cannot apply it.
 
 Admission records at most 16,384 reads in one scripted order and 524,288

@@ -75,215 +75,6 @@ func TestApplyProposal_PreloadUnavailableIsNotAuditedOrFrozen(t *testing.T) {
 	require.Equal(t, auditedTimestamp, machine.State.LastAppliedTimestamp)
 }
 
-func TestApplyProposal_PreloadUnavailableChecksRevertedStatus(t *testing.T) {
-	t.Parallel()
-
-	machine, store, attrs := newTestMachine(t)
-	ctx := t.Context()
-	const ledger = "forwarded-revert"
-	funding := createTransactionOrder(ledger, true, newPosting("world", "alice", "EUR", 100))
-	result, err := machine.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger), funding)))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	original := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
-
-	forwarded := func(index uint64) *raftcmdpb.Proposal {
-		order := revertTransactionOrder(ledger, original.GetId())
-		order.Technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}
-		order.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED}
-		proposal := makeProposal(index, order)
-		proposal.Idempotency = &commonpb.Idempotency{Key: "forwarded-revert"}
-
-		return proposal
-	}
-
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 2, forwarded(2)))
-	require.NoError(t, err)
-	require.ErrorIs(t, result.Results[0].Error, domain.ErrPreloadUnavailable)
-	require.False(t, result.Results[0].AuditEntryWritten)
-	_, retained := machine.Registry.Idempotency.Get("forwarded-revert")
-	require.False(t, retained)
-
-	revert := revertObservedTransactionOrder(ledger, original.GetId(), original.GetPostings())
-	proposal := makeProposal(3, revert)
-	proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{funding})...)
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 3, proposal))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	require.NotNil(t, result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction())
-	ledgerKey := domain.LedgerKey{Name: ledger}
-	before, err := attrs.Boundary.Get(store, ledgerKey.Bytes())
-	require.NoError(t, err)
-
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 4, forwarded(4)))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	require.True(t, result.Results[0].AuditEntryWritten)
-	require.Len(t, result.Results[0].Logs, 1)
-	log := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog()
-	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED, log.GetData().GetOrderSkipped().GetReason())
-	require.Equal(t, before.GetNextLogId(), log.GetId())
-	after, err := attrs.Boundary.Get(store, ledgerKey.Bytes())
-	require.NoError(t, err)
-	require.Equal(t, before.GetNextTransactionId(), after.GetNextTransactionId())
-
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 5, forwarded(5)))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	require.True(t, result.Results[0].Replayed)
-	require.False(t, result.Results[0].AuditEntryWritten)
-}
-
-func TestApplyProposal_PreloadUnavailableChecksAccountMetadata(t *testing.T) {
-	t.Parallel()
-	checkPreloadUnavailableMetadataDeletion(t, &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "world"}}})
-}
-
-func TestApplyProposal_PreloadUnavailableChecksTransactionMetadata(t *testing.T) {
-	t.Parallel()
-	checkPreloadUnavailableMetadataDeletion(t, nil)
-}
-
-func checkPreloadUnavailableMetadataDeletion(t *testing.T, target *commonpb.Target) {
-	t.Helper()
-
-	machine, store, _ := newTestMachine(t)
-	ctx := t.Context()
-	const ledger = "forwarded-delete"
-	const key = "owner"
-
-	funding := createTransactionOrder(ledger, true, newPosting("world", "alice", "EUR", 100))
-	result, err := machine.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger), funding)))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	transaction := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
-	if target == nil {
-		target = &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: transaction.GetId()}}
-	}
-	applyOrder := func(apply *raftcmdpb.LedgerApplyOrder) *raftcmdpb.Order {
-		return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-			Ledger:  ledger,
-			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: apply},
-		}}}
-	}
-	deletion := func() *raftcmdpb.Order {
-		return applyOrder(&raftcmdpb.LedgerApplyOrder{
-			SkippableReasons: []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND},
-			Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{
-				DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{Target: target, Key: key},
-			},
-		})
-	}
-	forwarded := func(index uint64, idempotencyKey string) *raftcmdpb.Proposal {
-		order := deletion()
-		order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
-		proposal := makeProposal(index, order)
-		proposal.Idempotency = &commonpb.Idempotency{Key: idempotencyKey}
-
-		return proposal
-	}
-
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 2, forwarded(2, "absent-metadata")))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	require.True(t, result.Results[0].AuditEntryWritten)
-	require.Len(t, result.Results[0].Logs, 1)
-	log := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData()
-	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND, log.GetOrderSkipped().GetReason())
-
-	save := applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
-		AddMetadata: &raftcmdpb.SaveMetadataOrder{
-			Target: target, Metadata: map[string]*commonpb.MetadataValue{key: commonpb.NewStringValue("alice")},
-		},
-	}})
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 3, makeProposal(3, save)))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 4, forwarded(4, "present-metadata")))
-	require.NoError(t, err)
-	require.ErrorIs(t, result.Results[0].Error, domain.ErrPreloadUnavailable)
-	require.False(t, result.Results[0].AuditEntryWritten)
-
-	retry := makeProposal(5, deletion())
-	retry.Idempotency = &commonpb.Idempotency{Key: "present-metadata"}
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 5, retry))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	require.False(t, result.Results[0].Replayed)
-	require.NotNil(t, result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetDeletedMetadata())
-}
-
-func TestApplyProposal_PreloadUnavailableChecksAccountTypes(t *testing.T) {
-	t.Parallel()
-
-	machine, store, _ := newTestMachine(t)
-	const ledger = "forwarded-account-types"
-	accountType := &commonpb.AccountType{Name: "clearing", Pattern: "clearing:{id}"}
-	add := &raftcmdpb.LedgerApplyOrder_AddAccountType{
-		AddAccountType: &raftcmdpb.AddAccountTypeOrder{AccountType: accountType},
-	}
-	remove := &raftcmdpb.LedgerApplyOrder_RemoveAccountType{
-		RemoveAccountType: &raftcmdpb.RemoveAccountTypeOrder{Name: accountType.GetName()},
-	}
-	const exists = commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS
-	const missing = commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND
-	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-
-	for i, tc := range []struct {
-		key       string
-		add       bool
-		forwarded bool
-		skip      commonpb.ErrorReason
-	}{
-		{key: "absent", forwarded: true, skip: missing},
-		{key: "add", add: true, forwarded: true},
-		{key: "add", add: true},
-		{key: "duplicate", add: true, forwarded: true, skip: exists},
-		{key: "remove", forwarded: true},
-		{key: "remove"},
-	} {
-		apply := &raftcmdpb.LedgerApplyOrder{Data: remove, SkippableReasons: []commonpb.ErrorReason{missing}}
-		if tc.add {
-			apply = &raftcmdpb.LedgerApplyOrder{Data: add, SkippableReasons: []commonpb.ErrorReason{exists}}
-		}
-		order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-			Ledger:  ledger,
-			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: apply},
-		}}}
-		if tc.forwarded {
-			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
-		}
-		index := uint64(i) + 2
-		proposal := makeProposal(index, order)
-		proposal.Idempotency = &commonpb.Idempotency{Key: tc.key}
-		result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, proposal))
-		require.NoError(t, err, tc)
-		outcome := result.Results[0]
-		if tc.forwarded && tc.skip == commonpb.ErrorReason_ERROR_REASON_UNSPECIFIED {
-			require.ErrorIs(t, outcome.Error, domain.ErrPreloadUnavailable, tc)
-			require.False(t, outcome.AuditEntryWritten, tc)
-
-			continue
-		}
-
-		require.NoError(t, outcome.Error, tc)
-		require.True(t, outcome.AuditEntryWritten, tc)
-		require.False(t, outcome.Replayed, tc)
-		require.Len(t, outcome.Logs, 1, tc)
-		log := outcome.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData()
-		switch {
-		case tc.forwarded:
-			require.Equal(t, tc.skip, log.GetOrderSkipped().GetReason(), tc)
-		case tc.add:
-			require.Equal(t, accountType.GetName(), log.GetAddedAccountType().GetAccountType().GetName(), tc)
-		default:
-			require.Equal(t, accountType.GetName(), log.GetRemovedAccountType().GetName(), tc)
-		}
-	}
-}
-
 // TestApplyProposal_PerProposalIdempotency exercises the per-proposal
 // idempotency the FSM applies in applyProposal: a duplicate proposal (same key,
 // same ordered orders) replays the first outcome instead of re-executing, a
@@ -989,12 +780,9 @@ func TestApplyProposal_StalePreloadCannotResurrectSupersededOutcome(t *testing.T
 	require.Nil(t, r.Results[0].Logs[0].GetCreatedLog(), "after restart, a stale-plan duplicate still replays")
 }
 
-// TestApplyProposal_ForwardedOrderFailsInSequence pins where a forwarded
-// (preload_unavailable) order fails inside a keyed batch: at its own position.
-// An earlier order that fails definitively yields that audited, frozen
-// outcome; PRELOAD_UNAVAILABLE surfaces only when every earlier order applied,
-// and then commits nothing.
-func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
+// A forwarded preparation gap refuses the whole proposal after idempotency
+// lookup and before the first order can execute.
+func TestApplyProposal_PreloadUnavailablePrecedesEveryOrder(t *testing.T) {
 	t.Parallel()
 
 	machine, dataStore, attrs := newTestMachine(t)
@@ -1030,34 +818,43 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 
 	funded := readBusinessProjections(t, dataStore, attrs)
 
-	// An overdraw ahead of the forwarded order is the batch's verdict.
 	overdraw := func() *raftcmdpb.Order {
 		return createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 15))
 	}
+	auditSequence := machine.State.NextAuditSequenceID
+	auditedTimestamp := machine.State.LastAppliedTimestamp
 	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 2, keyed(2, "k-overdraw", overdraw(), forwarded())))
 	require.NoError(t, err)
-	require.Equal(t, domain.ErrReasonInsufficientFunds, reasonOf(t, r.Results[0].Error))
+	require.ErrorIs(t, r.Results[0].Error, domain.ErrPreloadUnavailable)
 	require.False(t, r.Results[0].Replayed)
-	require.True(t, r.Results[0].AuditEntryWritten)
+	require.False(t, r.Results[0].AuditEntryWritten)
+	require.Equal(t, auditSequence, machine.State.NextAuditSequenceID)
+	require.Equal(t, auditedTimestamp, machine.State.LastAppliedTimestamp)
 	_, frozen := machine.Registry.Idempotency.Get("k-overdraw")
-	require.True(t, frozen, "a definitive failure ahead of the forwarded order is frozen")
+	require.False(t, frozen)
 	require.Equal(t, funded, readBusinessProjections(t, dataStore, attrs))
 
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 3, keyed(3, "k-overdraw", overdraw(), forwarded())))
+	prepared := func() *raftcmdpb.Order {
+		return createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 1))
+	}
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 3, keyed(3, "k-overdraw", overdraw(), prepared())))
+	require.NoError(t, err)
+	require.Equal(t, domain.ErrReasonInsufficientFunds, reasonOf(t, r.Results[0].Error))
+	require.True(t, r.Results[0].AuditEntryWritten)
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 4, keyed(4, "k-overdraw", overdraw(), forwarded())))
 	require.NoError(t, err)
 	require.True(t, r.Results[0].Replayed)
+	require.False(t, r.Results[0].AuditEntryWritten)
 	var replayed *domain.ReplayedFailure
 	require.ErrorAs(t, r.Results[0].Error, &replayed)
 	require.Equal(t, domain.ErrReasonInsufficientFunds, replayed.Reason())
 
-	// Every earlier order applies: the forwarded order fails the batch with an
-	// uncommitted PRELOAD_UNAVAILABLE and the earlier effects are discarded.
 	spend := func() *raftcmdpb.Order {
 		return createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 5))
 	}
-	auditSequence := machine.State.NextAuditSequenceID
-	auditedTimestamp := machine.State.LastAppliedTimestamp
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 4, keyed(4, "k-funded", spend(), forwarded())))
+	auditSequence = machine.State.NextAuditSequenceID
+	auditedTimestamp = machine.State.LastAppliedTimestamp
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 5, keyed(5, "k-funded", spend(), forwarded())))
 	require.NoError(t, err)
 	require.ErrorIs(t, r.Results[0].Error, domain.ErrPreloadUnavailable)
 	require.False(t, r.Results[0].Replayed)
@@ -1069,8 +866,7 @@ func TestApplyProposal_ForwardedOrderFailsInSequence(t *testing.T) {
 	require.Equal(t, funded, readBusinessProjections(t, dataStore, attrs), "the funded spend ahead of the forwarded order must not land")
 
 	// A re-admitted retry under the same key executes the prepared batch.
-	prepared := createTransactionOrder(ledgerName, false, newPosting("alice", "bob", "USD", 1))
-	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 5, keyed(5, "k-funded", spend(), prepared)))
+	r, err = machine.ApplyEntries(ctx, dataStore, makeEntry(t, 6, keyed(6, "k-funded", spend(), prepared())))
 	require.NoError(t, err)
 	require.NoError(t, r.Results[0].Error)
 	require.False(t, r.Results[0].Replayed)

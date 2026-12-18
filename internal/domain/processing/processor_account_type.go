@@ -37,12 +37,12 @@ func processAddAccountType(ledger string, order *raftcmdpb.AddAccountTypeOrder, 
 		return nil, &domain.ErrInvalidPattern{Pattern: at.GetPattern(), Details: err.Error()}
 	}
 
-	if _, exists := info.GetAccountTypes()[at.GetName()]; exists {
-		return nil, &domain.ErrAccountTypeAlreadyExists{Name: at.GetName()}
+	if info.AccountTypes == nil {
+		info.AccountTypes = make(map[string]*commonpb.AccountType)
 	}
 
-	if failure := ctx.preparation.deferredFailure(); failure != nil {
-		return nil, failure
+	if _, exists := info.GetAccountTypes()[at.GetName()]; exists {
+		return nil, &domain.ErrAccountTypeAlreadyExists{Name: at.GetName()}
 	}
 
 	// Check for conflicts with existing account types. Iterate names in sorted
@@ -66,9 +66,6 @@ func processAddAccountType(ledger string, order *raftcmdpb.AddAccountTypeOrder, 
 		}
 	}
 
-	if info.AccountTypes == nil {
-		info.AccountTypes = make(map[string]*commonpb.AccountType)
-	}
 	info.AccountTypes[at.GetName()] = at
 	ctx.Scope.Ledgers().Put(domain.LedgerKey{Name: ledger}, info)
 	invalidateCompiledTypes(ctx.CompiledTypes, ledger)
@@ -105,10 +102,6 @@ func processRemoveAccountType(ledger string, order *raftcmdpb.RemoveAccountTypeO
 
 	if _, exists := info.GetAccountTypes()[order.GetName()]; !exists {
 		return nil, &domain.ErrAccountTypeNotFound{Name: order.GetName()}
-	}
-
-	if failure := ctx.preparation.deferredFailure(); failure != nil {
-		return nil, failure
 	}
 
 	delete(info.GetAccountTypes(), order.GetName())

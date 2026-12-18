@@ -41,10 +41,6 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 		return nil, &domain.ErrTransactionAlreadyReverted{TransactionID: order.GetTransactionId()}
 	}
 
-	if failure := ctx.preparation.deferredFailure(); failure != nil {
-		return nil, failure
-	}
-
 	// The original postings live on the transaction's own state, which
 	// admission preloaded (addTransactionTargetNeeds) and the FSM reads
 	// through the coverage gate — never off the order, which carries only
