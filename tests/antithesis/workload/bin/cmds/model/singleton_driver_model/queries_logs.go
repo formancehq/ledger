@@ -14,6 +14,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
@@ -593,6 +594,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 	var (
 		cursor   string
 		afterSeq uint64
+		back     bool
 	)
 
 	reverse := oneIn(src, 2)
@@ -605,9 +607,14 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 		// A ledger-local log id, aimed at the log the ledger actually holds so
 		// the resume lands inside the range rather than always in its first
 		// page: a few below the model's head, and occasionally far past it so
-		// the empty tail is exercised too.
+		// the empty tail is exercised too. One in four pages back from it.
 		afterSeq = c.rollLogResumeID(src, ledger)
-		cursor = pageToken(strconv.FormatUint(afterSeq, 10))
+		back = oneIn(src, 4)
+		cursor = pagecursor.Cursor{Key: strconv.FormatUint(afterSeq, 10), Back: back}.Encode()
+	case oneIn(src, 16):
+		// A keyless back cursor serves the last page.
+		back = true
+		cursor = pagecursor.Cursor{Back: true}.Encode()
 	}
 
 	c.mu.Lock()
@@ -633,8 +640,9 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 	})
 
 	var (
-		logs []*commonpb.Log
-		next string
+		logs              []*commonpb.Log
+		next              string
+		nextRaw, previous string
 	)
 
 	if err == nil {
@@ -643,6 +651,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 
 	if err == nil {
 		next = nextCursorOf(stream)
+		nextRaw, previous = nextTokenOf(stream), previousTokenOf(stream)
 	}
 
 	maxTicket := responseFrontier()
@@ -698,6 +707,38 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 	}
 
 	if err == nil && assertRefusedFilterServedNothing(refused, commonpb.QueryTarget_QUERY_TARGET_LOGS, ledger, filter, len(logs)) {
+		return
+	}
+
+	if err == nil {
+		requestKey := ""
+		if afterSeq > 0 {
+			requestKey = strconv.FormatUint(afterSeq, 10)
+		}
+		page := serverLogRows(logs)
+		first, last := "", lastLogKey(page)
+		if len(page) > 0 {
+			first = strconv.FormatUint(page[0].id, 10)
+		}
+		if !cursorLinksLegal(requestKey, back, first, last, len(page), nextRaw, previous) {
+			assert.Unreachable("singleton_driver_model: log page links break the cursor contract", internal.Details{
+				"ledger": ledger, "cursor": requestKey, "back": back, "rows": len(page),
+				"next": nextRaw, "previous": previous,
+			})
+
+			return
+		}
+	}
+
+	if back {
+		// A back page is the window after the cursor read the other way,
+		// served in query order; its previous link plays the next link's part.
+		slices.Reverse(logs)
+		c.validateLogQuery(ctx, client, maxTicket, ledger, filter, afterSeq, !reverse, pageSize, logs, previousCursorKey(previous), neededLogIndexes(filter), errKind, err)
+		if err == nil {
+			emitCoverage(true, coverageBackPageMessage, internal.Details{"ledger": ledger})
+		}
+
 		return
 	}
 

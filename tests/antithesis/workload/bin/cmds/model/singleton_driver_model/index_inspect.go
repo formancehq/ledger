@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
@@ -143,7 +145,7 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 		"pageSize": pageSize,
 	}
 
-	if why := inspectPageViolation(res, mode, pageSize); why != "" {
+	if why := cmp.Or(inspectPageViolation(res, mode, pageSize), inspectPreviousViolation(res, false)); why != "" {
 		details["why"] = why
 		assert.Unreachable("singleton_driver_model: index inspection violates its own contract", details)
 
@@ -251,6 +253,34 @@ func inspectPageViolation(res *servicepb.InspectIndexResponse, mode servicepb.In
 	}
 }
 
+// inspectPreviousViolation holds a page's previous link to the cursor contract:
+// none on a first page, and on a resumed one a back position, keyless when the
+// page came back empty.
+func inspectPreviousViolation(res *servicepb.InspectIndexResponse, resumed bool) string {
+	previous, rows := res.GetDistinctValues().GetPreviousCursor(), len(res.GetDistinctValues().GetValues())
+	if res.GetFacets() != nil {
+		previous, rows = res.GetFacets().GetPreviousCursor(), len(res.GetFacets().GetFacets())
+	}
+
+	if !resumed {
+		if previous != "" {
+			return "previous cursor on a first page"
+		}
+
+		return ""
+	}
+
+	c, err := pagecursor.Decode(previous)
+	switch {
+	case previous == "" || err != nil || !c.Back:
+		return "resumed page without a back cursor"
+	case (rows == 0) != (c.Key == ""):
+		return "back cursor key disagrees with the page"
+	}
+
+	return ""
+}
+
 // cursorPairing reports the inspection's resume contract: a token is published
 // exactly when the scan has more to serve.
 func cursorPairing(hasMore bool, next string) string {
@@ -313,7 +343,7 @@ func (c *Checker) resumeInspectIndex(
 		return
 	}
 
-	if why := inspectPageViolation(res, mode, pageSize); why != "" {
+	if why := cmp.Or(inspectPageViolation(res, mode, pageSize), inspectPreviousViolation(res, true)); why != "" {
 		details["cursor"], details["why"] = next, why
 		assert.Unreachable("singleton_driver_model: resumed index inspection violates its own contract", details)
 

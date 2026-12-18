@@ -42,6 +42,31 @@ func nextCursorOf[T any](stream grpc.ServerStreamingClient[T]) string {
 	return nextCursorKey(values[0])
 }
 
+// nextTokenOf returns the raw next-page token a drained stream published.
+func nextTokenOf[T any](stream grpc.ServerStreamingClient[T]) string {
+	values := stream.Trailer().Get(nextCursorTrailer)
+	if len(values) == 0 {
+		return ""
+	}
+
+	return values[0]
+}
+
+// previousCursorKey decodes a published previous token to its key, prefixed
+// with undecodableCursor when it is not a keyed back position.
+func previousCursorKey(token string) string {
+	if token == "" {
+		return ""
+	}
+
+	c, err := pagecursor.Decode(token)
+	if err != nil || !c.Back || c.Key == "" {
+		return undecodableCursor + token
+	}
+
+	return c.Key
+}
+
 // nextCursorKey decodes a published next token to its key. A token that does
 // not decode to a forward position comes back prefixed with
 // undecodableCursor, so it matches no key a page can end on.
@@ -55,6 +80,69 @@ func nextCursorKey(token string) string {
 }
 
 const undecodableCursor = "\x00undecodable:"
+
+// previousCursorTrailer carries the token of the page before the one a stream
+// just sent (adapter/grpc/stream_helper.go).
+const previousCursorTrailer = "x-previous-cursor"
+
+// previousTokenOf returns the raw previous-page token a drained stream
+// published, empty when it published none.
+func previousTokenOf[T any](stream grpc.ServerStreamingClient[T]) string {
+	values := stream.Trailer().Get(previousCursorTrailer)
+	if len(values) == 0 {
+		return ""
+	}
+
+	return values[0]
+}
+
+// The pagecursor contract fixes both links of a page from the request's
+// cursor and the page's own rows; cursorLinksLegal holds a served pair to it.
+//
+// A forward page links back only when its cursor named a key: to the last
+// page if it came back empty, else to the page ending before its first row.
+// It links forward when the model says a row follows (checked by the
+// endpoint's own window validation, so here only its direction).
+//
+// A back page links forward from any keyed cursor: to the head if it came
+// back empty, else past its last row; and back past its first row when a row
+// precedes it.
+func cursorLinksLegal(requestKey string, back bool, firstKey, lastKey string, rows int, next, previous string) bool {
+	if !back {
+		switch {
+		case requestKey == "":
+			return previous == ""
+		case rows == 0:
+			return tokenIs(previous, pagecursor.Cursor{Back: true})
+		default:
+			return tokenIs(previous, pagecursor.Cursor{Key: firstKey, Back: true})
+		}
+	}
+
+	if previous != "" && (rows == 0 || !tokenIs(previous, pagecursor.Cursor{Key: firstKey, Back: true})) {
+		return false
+	}
+
+	switch {
+	case requestKey == "":
+		return next == ""
+	case rows == 0:
+		return tokenIs(next, pagecursor.Cursor{})
+	default:
+		return tokenIs(next, pagecursor.Cursor{Key: lastKey})
+	}
+}
+
+// tokenIs reports whether a served token decodes to want.
+func tokenIs(token string, want pagecursor.Cursor) bool {
+	if token == "" {
+		return false
+	}
+
+	got, err := pagecursor.Decode(token)
+
+	return err == nil && got == want
+}
 
 // nextCursorLegal reports whether the token published alongside a page is the
 // one that page's own rows imply.
