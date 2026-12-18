@@ -100,6 +100,12 @@ The shared runner preserves this marker when it rebuilds preloads; the proposal
 factory serializes the command once before the proposal guard and carries the
 same declaration to the admission gate.
 
+Direct transactions with a single posting between distinct accounts can build
+their post-commit volumes from the pairs staged by the posting. The same
+coverage-gated reads still precede those writes. Both implementations encode
+the same log and audit data from the same proposal, so the optimization
+requires no capability marker or upgrade boundary.
+
 ## Admission and membership
 
 During bootstrap, restored bootstrap, and initial join, Pebble syncs the

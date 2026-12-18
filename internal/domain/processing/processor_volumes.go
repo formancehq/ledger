@@ -5,7 +5,44 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+// postingVolumes references the final pairs staged for one posting to two
+// distinct accounts. The log gets its own values before the next order runs.
+type postingVolumes struct {
+	source      *raftcmdpb.VolumePair
+	destination *raftcmdpb.VolumePair
+}
+
+func (v postingVolumes) postCommitVolumes(posting *commonpb.Posting) *commonpb.PostCommitVolumes {
+	asset, color := posting.GetAsset(), posting.GetColor()
+	var scratch uint256.Int
+
+	return &commonpb.PostCommitVolumes{VolumesByAccount: map[string]*commonpb.VolumesByAssets{
+		posting.GetSource(): {Volumes: []*commonpb.VolumeEntry{
+			newPostCommitVolumeEntry(asset, color, v.source.GetInput(), v.source.GetOutput(), &scratch),
+		}},
+		posting.GetDestination(): {Volumes: []*commonpb.VolumeEntry{
+			newPostCommitVolumeEntry(asset, color, v.destination.GetInput(), v.destination.GetOutput(), &scratch),
+		}},
+	}}
+}
+
+func newPostCommitVolumeEntry(asset, color string, input, output commonpb.Uint256Reader, scratch *uint256.Int) *commonpb.VolumeEntry {
+	input.IntoUint256(scratch)
+	in := commonpb.NewBigUintFromUint256(scratch)
+	output.IntoUint256(scratch)
+
+	return &commonpb.VolumeEntry{
+		Asset: asset,
+		Color: color,
+		Volumes: &commonpb.Volumes{
+			Input:  in,
+			Output: commonpb.NewBigUintFromUint256(scratch),
+		},
+	}
+}
 
 // buildPostCommitVolumes computes the post-commit volumes for all
 // (account, asset, color) tuples involved in the given postings. It reads the
@@ -52,7 +89,6 @@ func buildPostCommitVolumes(s Scope, ledgerName string, postings []*commonpb.Pos
 	}
 
 	volumesByAccount := make(map[string]*commonpb.VolumesByAssets, len(tuples))
-
 	var scratch uint256.Int
 
 	for _, t := range tuples {
@@ -61,24 +97,12 @@ func buildPostCommitVolumes(s Scope, ledgerName string, postings []*commonpb.Pos
 			return nil, domain.StoreFailure("loading post-commit volume", err)
 		}
 
-		vol.GetInput().IntoUint256(&scratch)
-		input := commonpb.NewBigUintFromUint256(&scratch)
-		vol.GetOutput().IntoUint256(&scratch)
-		output := commonpb.NewBigUintFromUint256(&scratch)
-
 		byAssets, ok := volumesByAccount[t.account]
 		if !ok {
 			byAssets = &commonpb.VolumesByAssets{}
 			volumesByAccount[t.account] = byAssets
 		}
-		byAssets.Volumes = append(byAssets.Volumes, &commonpb.VolumeEntry{
-			Asset: t.asset,
-			Color: t.color,
-			Volumes: &commonpb.Volumes{
-				Input:  input,
-				Output: output,
-			},
-		})
+		byAssets.Volumes = append(byAssets.Volumes, newPostCommitVolumeEntry(t.asset, t.color, vol.GetInput(), vol.GetOutput(), &scratch))
 	}
 
 	out := &commonpb.PostCommitVolumes{VolumesByAccount: volumesByAccount}

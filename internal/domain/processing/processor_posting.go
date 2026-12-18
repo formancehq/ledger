@@ -84,6 +84,10 @@ func cachedVolumeKey(ledgerName, account, asset, color string, assetCache map[st
 // strictly segregated per (account, asset, color). The empty color is the
 // uncolored bucket and is itself one of these segregated buckets.
 func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBalanceCheck bool, assetCache map[string]cachedAssetPrecision) domain.Describable {
+	return applyPostingAndCaptureVolumes(s, ledgerName, posting, skipBalanceCheck, assetCache, nil)
+}
+
+func applyPostingAndCaptureVolumes(s Scope, ledgerName string, posting *commonpb.Posting, skipBalanceCheck bool, assetCache map[string]cachedAssetPrecision, volumes *postingVolumes) domain.Describable {
 	color := posting.GetColor()
 	sourceKey := cachedVolumeKey(ledgerName, posting.GetSource(), posting.GetAsset(), color, assetCache)
 
@@ -197,6 +201,11 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 
 	destVol.GetInput().SetFromUint256(&sum)
 	s.Volumes().Put(destKey, destVol)
+
+	if volumes != nil {
+		volumes.source = sourceVol
+		volumes.destination = destVol
+	}
 
 	return nil
 }

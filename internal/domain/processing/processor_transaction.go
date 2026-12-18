@@ -343,9 +343,15 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	// Post-commit volumes are part of every persisted transaction: compute
 	// them unconditionally from the volume state after this transaction's
 	// postings applied (before any proposal-level ephemeral purge).
-	postCommitVolumes, pcvErr := buildPostCommitVolumes(s, ledger, result.Postings)
-	if pcvErr != nil {
-		return nil, pcvErr
+	var postCommitVolumes *commonpb.PostCommitVolumes
+	if result.volumes.source != nil {
+		postCommitVolumes = result.volumes.postCommitVolumes(result.Postings[0])
+	} else {
+		var pcvErr domain.Describable
+		postCommitVolumes, pcvErr = buildPostCommitVolumes(s, ledger, result.Postings)
+		if pcvErr != nil {
+			return nil, pcvErr
+		}
 	}
 
 	ctx.metadataBudget.bytes = total
@@ -577,6 +583,7 @@ type produceResult struct {
 	Postings            []*commonpb.Posting
 	TransactionMetadata map[string]*commonpb.MetadataValue            // Metadata from set_tx_meta in Numscript
 	AccountsMetadata    map[string]map[string]*commonpb.MetadataValue // Metadata from set_account_meta in Numscript
+	volumes             postingVolumes
 }
 
 type stdPostingProducer struct {
@@ -584,18 +591,23 @@ type stdPostingProducer struct {
 }
 
 func (p *stdPostingProducer) producePostings(s Scope, ledger string, postings []*commonpb.Posting, force bool) (*produceResult, domain.Describable) {
+	result := &produceResult{Postings: postings}
+	// With one posting and distinct keys, both final pairs are already
+	// available after the coverage-gated reads and writes in applyPosting.
+	var volumes *postingVolumes
+	if len(postings) == 1 && postings[0].GetSource() != postings[0].GetDestination() {
+		volumes = &result.volumes
+	}
+
 	for _, posting := range postings {
 		// Skip balance check when Force is true
-		err := applyPosting(s, ledger, posting, force, p.assetCache)
+		err := applyPostingAndCaptureVolumes(s, ledger, posting, force, p.assetCache, volumes)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	return &produceResult{
-		Postings:            postings,
-		TransactionMetadata: nil, // No script metadata for standard postings
-	}, nil
+	return result, nil
 }
 
 // commandMetadataBudget starts with all caller-supplied metadata in a proposal.

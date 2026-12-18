@@ -1,6 +1,7 @@
 package state
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 func TestAuditReplayerAppliesNumscriptBusinessIntent(t *testing.T) {
@@ -59,6 +61,80 @@ send $amount (source = @world destination = @bank:audit-proof)`
 	require.Len(t, postings, 1)
 	require.Equal(t, uint64(100), postings[0].GetAmount().ToBigInt().Uint64())
 	require.Equal(t, "bank:audit-proof", postings[0].GetDestination())
+}
+
+func TestAuditReplaySinglePostingVolumes(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "posting-volumes"
+	const color = "CASH"
+	machine, store, attrs := newTestMachine(t)
+	fund := newPosting("world", "bank", "USD", 7)
+	spend := newPosting("bank", "retail", "USD", 3)
+	fund.Color, spend.Color = color, color
+	proposal := makeProposal(1,
+		createLedgerOrder(ledger),
+		createTransactionOrder(ledger, false, fund),
+		createTransactionOrder(ledger, false, spend),
+	)
+	for _, account := range []string{"world", "bank", "retail"} {
+		key := domain.NewVolumeKey(ledger, account, "USD", color)
+		volume, _ := declareAccountTestPlan(key.AccountKey, key.Bytes(), dal.SubAttrVolume)
+		proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, volume)
+	}
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, proposal))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	liveLogs := result.Results[0].Logs
+	require.Len(t, liveLogs, 3)
+
+	for _, check := range []struct {
+		order  int
+		input  string
+		output string
+	}{
+		{order: 1, input: "7", output: "0"},
+		{order: 2, input: "7", output: "3"},
+	} {
+		tx := liveLogs[check.order].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+		require.NotNil(t, tx)
+		entries := tx.GetPostCommitVolumes().GetVolumesByAccount()["bank"].GetVolumes()
+		require.Len(t, entries, 1)
+		require.Equal(t, color, entries[0].GetColor())
+		require.Equal(t, check.input, entries[0].GetVolumes().GetInput().DecimalString())
+		require.Equal(t, check.output, entries[0].GetVolumes().GetOutput().DecimalString())
+	}
+	stored, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, "bank", "USD", color).Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	require.Equal(t, uint64(7), stored.GetInput().GetV0())
+	require.Equal(t, uint64(3), stored.GetOutput().GetV0())
+
+	reader, err := store.NewDirectReadHandle()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	entry, err := query.ReadAuditEntry(t.Context(), reader, 1)
+	require.NoError(t, err)
+	items, err := query.ReadAuditItems(t.Context(), reader, 1)
+	require.NoError(t, err)
+	orders := make([]*raftcmdpb.Order, len(items))
+	for i, item := range items {
+		orders[i] = new(raftcmdpb.Order)
+		require.NoError(t, orders[i].UnmarshalVT(item.GetSerializedOrder()))
+	}
+
+	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+	replayed, err := replayer.Replay(entry.GetTimestamp(), orders)
+	require.NoError(t, err)
+	require.Len(t, replayed, len(liveLogs))
+	for i, log := range replayed {
+		liveBytes := liveLogs[i].GetCreatedLog().MarshalDeterministicVT(nil)
+		require.Equal(t, liveBytes, log.MarshalDeterministicVT(nil))
+		t.Logf("log hash %x", sha256.Sum256(liveBytes))
+	}
+	t.Logf("audit hash %x", entry.GetHash())
 }
 
 func TestAuditReplayRevertUsesReversePostingOrder(t *testing.T) {

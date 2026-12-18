@@ -50,10 +50,12 @@ type benchScope struct {
 	ledgers      *kindStub[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader]
 	boundaries   *kindStub[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader]
 	volumes      *kindStub[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]
+	volumeWrites map[domain.VolumeKey]*raftcmdpb.VolumePair
 	transactions *kindStub[domain.TransactionKey, *commonpb.TransactionState, commonpb.TransactionStateReader]
 
 	date         commonpb.TimestampReader
 	nextSequence uint64
+	policy       commonpb.ClusterPolicy
 
 	baseInfo          *commonpb.LedgerInfo
 	info              *commonpb.LedgerInfo
@@ -81,6 +83,10 @@ func (s *benchScope) GetDate() commonpb.TimestampReader {
 	return s.date
 }
 
+func (s *benchScope) GetClusterPolicy() *commonpb.ClusterPolicy {
+	return &s.policy
+}
+
 func (s *benchScope) GetNextSequenceID() uint64 {
 	return s.nextSequence
 }
@@ -97,11 +103,12 @@ func (s *benchScope) IncrementNextSequenceID() (uint64, domain.Describable) {
 }
 
 // reset restores the pre-batch ledger and boundary snapshots for the next
-// benchmark iteration. It only reassigns pointers; no allocation happens here.
+// benchmark iteration and clears the staged volumes.
 func (s *benchScope) reset() {
 	s.info = s.baseInfo
 	s.currentBoundaries = s.baseBoundaries
 	s.nextSequence = 1
+	clear(s.volumeWrites)
 }
 
 // benchLedgerConfig describes the ledger the scope exposes to ProcessOrders.
@@ -175,6 +182,14 @@ func newBenchScope(cfg benchLedgerConfig) *benchScope {
 	}
 
 	s := &benchScope{
+		volumeWrites: make(map[domain.VolumeKey]*raftcmdpb.VolumePair),
+		policy: commonpb.ClusterPolicy{
+			MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
+			MetadataMaxKeyBytes:         domain.DefaultMetadataMaxKeyBytes,
+			MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
+			MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
+			MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
+		},
 		date:              (&commonpb.Timestamp{Data: 1700000000}).AsReader(),
 		nextSequence:      1,
 		baseInfo:          baseInfo,
@@ -200,8 +215,15 @@ func newBenchScope(cfg benchLedgerConfig) *benchScope {
 	})
 
 	s.volumes = &kindStub[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]{}
-	s.volumes.onGet(func(domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
+	s.volumes.onGet(func(key domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
+		if value := s.volumeWrites[key]; value != nil {
+			return value.AsReader(), nil
+		}
+
 		return zero.AsReader(), nil
+	})
+	s.volumes.onPut(func(key domain.VolumeKey, value *raftcmdpb.VolumePair) {
+		s.volumeWrites[key] = value
 	})
 
 	s.transactions = &kindStub[domain.TransactionKey, *commonpb.TransactionState, commonpb.TransactionStateReader]{}
