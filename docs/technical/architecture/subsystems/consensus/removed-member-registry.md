@@ -93,16 +93,18 @@ batch deletes the persisted peer row and writes
 `dal.WriteSession`. Both persisted mutations belong to the same Pebble
 transaction, so they are atomic. Cross-node convergence is guaranteed by [invariant #2](../../../../../CLAUDE.md#invariants) (FSM determinism): same input log entry on every node → same `RemovedMembers` on every node.
 
-Raft commit observation and durable FSM application are separate stages. Before
+Raft commit observation and durable FSM application are separate stages. The
+WAL synchronizes the membership change and the `HardState` that commits it.
+Startup reconstructs `ConfState` from that durable log and its snapshot or force
+checkpoint. Before
 submitting a Ready to the asynchronous applier, `finishReady` applies each
 configuration change to RawNode. For a removal it installs admission protection
-before removing the cached peer; for a registration it publishes the new peer
-to the cache/transport. It then persists the WAL snapshot ConfState, resolves
-correlated futures, and submits the committed
-entries. The FSM deletes the persisted peer row and writes the identity's
+before removing the cached peer. For a registration it publishes the new peer
+to the cache and transport. It verifies the durable configuration at its
+coverage index, resolves correlated futures, and submits the committed entries. The FSM deletes the persisted peer row and writes the identity's
 tombstone in one Pebble batch; its durable applied index is published only after
 commit. A crash before that batch leaves committed WAL entries to replay, even
-if the in-memory peer or WAL ConfState already changed. Startup replay and
+if the in-memory peer or Raft configuration already changed. Startup replay and
 membership rehydration recover the committed result. RawNode mutation is not
 part of the Pebble transaction.
 
@@ -162,7 +164,7 @@ limits for other hardware or concurrent workloads.
 This path is intentionally leader-local: `rawNode.ApplyConfChange` mutates only the leader's raft state; followers (if any survive) will learn about it via the next snapshot they receive to catch up. The design extends the existing two-write sequence to atomically embed the blacklist write in the second one:
 
 1. Validate the required member identity and write and sync a `ZoneClusterPersistent` force-removal intent with its `(nodeID, instanceID, removedAt)`, then call `rawNode.ApplyConfChange(cc)` — irreversible live tracker mutation; returns the new `ConfState`.
-2. `wal.UpdateSnapshotConfState(cs)` — WAL write, ordered before Pebble per EN-1413.
+2. `wal.UpdateSnapshotConfState(cs)` writes the local membership checkpoint before the Pebble cleanup batch and preserves the membership index.
 3. `membership.CompleteForceRemove(nodeID, instanceID, removedAt)` commits and synchronizes a Pebble batch atomic between:
    - Delete of the peer row.
    - Put of `RemovedMembers[nodeID, instanceID]`.
@@ -192,17 +194,14 @@ the process. The Pebble batch is not attempted. Applying an inverse add change
 is deliberately not used: it would create new progress, not restore the removed
 member's prior replication state.
 
-`UpdateSnapshotConfState` first replaces its in-memory snapshot, then performs
-two durable writes: it atomically replaces the snapshot file, then appends the
-matching etcd WAL snapshot record. A failure before file replacement leaves both
-the live Raft tracker and the WAL's in-memory ConfState reduced, while the old
-snapshot file remains the restart authority. Because a
-ConfState-only update retains the same snapshot term/index, a failure before the
-file replacement restarts with the old ConfState, while a failure after the
-replacement can restart with the new ConfState even if the following record
-write reports an error. Restart makes that durable snapshot authoritative. The
-running node is terminated for either error outcome, so neither residual state
-can serve concurrently with a contradictory live tracker.
+`UpdateSnapshotConfState` writes the local Ledger membership checkpoint
+atomically, then publishes the generation marker that identifies it and
+updates the in-memory configuration. The standard snapshot and its WAL record
+retain the configuration at the original snapshot index. Recovery uses the
+previous configuration if the checkpoint was not replaced. Once the checkpoint
+is durable, recovery uses the reduced configuration even if the following
+marker write reported an error. Either persistence failure stops the running
+node before it proceeds to the Pebble batch.
 
 Background maintenance takes the configuration-change lock while reading
 ConfState and publishing a WAL snapshot. Force removal holds that same lock
@@ -229,16 +228,17 @@ they can represent a later committed add awaiting WAL snapshot catch-up.
 
 | Crash between... | Resulting state on reboot | Impact |
 |---|---|---|
-| in-memory `ApplyConfChange` and atomic snapshot-file replacement | ConfState unchanged; peer still voter. A returned persistence error fail-stops the running node and fails queued work. | Restart reconstructs the old membership; the reduced live quorum is never used by a continuing node. |
-| snapshot-file replacement and WAL snapshot-record write | The replacement file contains the reduced ConfState at the snapshot's existing term/index. A record-write error still fail-stops the node and skips peer cleanup. | Restart may reconstruct the new membership from the durable replacement file; no contradictory process continues serving. |
+| in-memory `ApplyConfChange` and durable Ledger membership checkpoint | The previous snapshot or checkpoint still counts the peer. | Restart uses the previous checkpoint and clears the unsuccessful intent. A returned persistence error stops the node and fails queued work. |
+| durable Ledger membership checkpoint and generation marker publication | The checkpoint contains the reduced ConfState at the existing snapshot term and index. A marker-write error still stops the node and skips peer cleanup. | Restart uses the new checkpoint and repairs the remaining intent. |
 | durable ConfState and synchronized Pebble batch | ConfState says "removed"; the peer row may still be present, `RemovedMembers` may be empty, and the durable intent identifies the removed instance. | A batch write or sync failure stops the serving node. After an interrupted or failed commit, restart uses the intent to repair any missing peer deletion and tombstone before admission; failed repair prevents startup. |
 
 The intent is a dedicated Pebble key, separate from the replaceable peer row.
 Its write and WAL sync precede the live Raft mutation. Tombstone, peer deletion,
 and intent deletion share one Pebble batch. The intent survives local restart
 and in-cluster snapshots, and is discarded on cross-cluster restore with the
-source cluster membership. If durable ConfState still contains the member,
-startup discards the intent and retains the peer.
+source cluster membership. If the saved ConfState still contains the member,
+startup discards the intent and retains the peer. This decision precedes
+[peer reconciliation and FSM replay](raft-consensus.md#recovering-committed-membership-after-restart).
 
 #### Follower learning about a force-remove
 

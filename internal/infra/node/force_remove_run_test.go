@@ -29,7 +29,7 @@ func TestForceRemoveNodeDurabilityFailureStopsRun(t *testing.T) {
 		w := &forceRemoveWAL{
 			WAL:          setup.wal,
 			walDir:       setup.walDir,
-			failureStage: forceRemoveBeforeSnapshotPersistence,
+			failureStage: forceRemoveBeforeCheckpointPersistence,
 			updateErr:    injected,
 			started:      make(chan struct{}),
 		}

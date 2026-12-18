@@ -110,8 +110,9 @@ func TestHistoricalRemovalFollowerReplay(t *testing.T) {
 					rd := rawNode.Ready()
 					require.Equal(t, batch, rd.CommittedEntries, "the follower must expose the complete historical batch")
 					require.NoError(t, setup.wal.Append(rd.HardState, rd.Entries))
-					result := readyResult{rd: rd}
-					require.NoError(t, n.collectReadyConfChanges(rd, &result))
+					changes, err := collectCommittedConfChanges(rd.CommittedEntries)
+					require.NoError(t, err)
+					result := readyResult{rd: rd, confChanges: changes}
 					require.Len(t, result.confChanges, len(batch))
 					require.Equal(t, previous, n.fsm.LastPersistedIndex())
 

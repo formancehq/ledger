@@ -14,6 +14,9 @@ breaking:
     - SERVICE_NO_DELETE
     - RPC_NO_DELETE
 lint:
+  # The upstream Raft schema owns its numbering and layout.
+  ignore:
+    - raftpb/raft.proto
   # Initial-layout conventions for new types only; existing-types.txt exempts
   # types present when lint was introduced. See contributing/protobuf.md. The
   # builtin buf categories are not enabled: they mostly flag naming choices

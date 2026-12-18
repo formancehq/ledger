@@ -111,6 +111,7 @@ func TestFinishReadyCommittedRegistrationPublishesCompleteIdentity(t *testing.T)
 			cc := &raftpb.ConfChangeV2{Context: encoded, Changes: []*raftpb.ConfChangeSingle{{
 				Type: new(changeType), NodeId: new(target),
 			}}}
+			persistTestConfChange(t, n, 2, cc)
 			require.NoError(t, n.finishReady(readyResult{confChanges: []committedConfChange{{index: 2, change: cc}}}, make(chan struct{})))
 			require.Equal(t, payload, n.membership.PeerAddresses()[target])
 			progress, exists := n.rawNode.Status().Progress[target]
@@ -137,16 +138,30 @@ func TestFinishReadyCommittedRemovalProtectsAdmissionBeforeApply(t *testing.T) {
 	cc := &raftpb.ConfChangeV2{Context: encoded, Changes: []*raftpb.ConfChangeSingle{{
 		Type: new(raftpb.ConfChangeRemoveNode), NodeId: new(uint64(2)),
 	}}}
-	require.NoError(t, n.finishReady(readyResult{confChanges: []committedConfChange{{index: 42, change: cc}}}, make(chan struct{})))
+	persistTestConfChange(t, n, 2, cc)
+	require.NoError(t, n.finishReady(readyResult{confChanges: []committedConfChange{{index: 2, change: cc}}}, make(chan struct{})))
 	require.NotContains(t, n.rawNode.Status().Progress, uint64(2))
 	require.NotContains(t, n.membership.PeerAddresses(), uint64(2))
 	require.True(t, n.isRemovalPending(2, identity), "commit observation must protect admission even without an originating RPC")
-	pending, exists := n.pendingRemovals.load(2, 42)
+	pending, exists := n.pendingRemovals.load(2, 2)
 	require.True(t, exists)
-	require.Equal(t, uint64(42), pending.committedIndex)
-	require.Less(t, n.fsm.LastPersistedIndex(), uint64(42), "commit observation installs the barrier before the FSM applies the removal")
+	require.Equal(t, uint64(2), pending.committedIndex)
+	require.Less(t, n.fsm.LastPersistedIndex(), uint64(2), "commit observation installs the barrier before the FSM applies the removal")
 	_, persisted, err := n.wal.InitialState()
 	require.NoError(t, err)
 	require.Equal(t, []uint64{1}, persisted.GetVoters())
 	require.Empty(t, persisted.GetLearners())
+}
+
+func persistTestConfChange(t *testing.T, n *Node, index uint64, cc *raftpb.ConfChangeV2) {
+	t.Helper()
+	require.NoError(t, n.rawNode.ProposeConfChange(cc))
+	ready := n.rawNode.Ready()
+	require.Len(t, ready.Entries, 1)
+	require.Equal(t, index, ready.Entries[0].GetIndex())
+	require.Equal(t, raftpb.EntryConfChangeV2, ready.Entries[0].GetType())
+	term := ready.Entries[0].GetTerm()
+	require.NoError(t, n.wal.Append(
+		&raftpb.HardState{Term: new(term), Commit: new(index)}, ready.Entries,
+	))
 }

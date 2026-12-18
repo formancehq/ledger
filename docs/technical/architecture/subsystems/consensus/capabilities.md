@@ -215,6 +215,10 @@ registry, and malformed (zero, duplicate, or unsorted) declarations are
 rejected. Operators must therefore treat a compromised binary as outside the
 trust model of this barrier.
 
+[Raft membership recovery](raft-consensus.md#recovering-committed-membership-after-restart)
+does not require capability activation. Configuration entries and their FSM
+application retain their existing wire encoding.
+
 ## Capabilities that change FSM semantics
 
 Active state lives in a separate bounded aggregate. Activation commits directly
