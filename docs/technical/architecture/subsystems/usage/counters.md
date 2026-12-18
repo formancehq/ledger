@@ -135,14 +135,15 @@ The disjoint encoding pays exactly `len(ephemeral)` per log instead of `2 × len
 
 ### FSM emission
 
-`internal/infra/state/order_lifecycle.go` classifies each successful order's
-distinct touched cells against their state at the preceding order boundary.
-It separates draining purges, newly kept cells, and newly created/purged cells,
-then writes disjoint, deterministically sorted annotations onto that order's
-log. Later orders can purge or recreate the same tuple and carry their own
-transitions. The usage builder deduplicates only within a log and completes
-account closure before processing the next order. The proposal's final storage
-partition does not replace these ordered accounting events.
+`internal/infra/state/ephemeral_incarnations.go` classifies lifecycle
+candidates' distinct touched cells against their state at the preceding order
+boundary. It emits disjoint, deterministically sorted draining, newly kept and
+newly created/purged annotations on the successful order's log. Ordinary cells
+retain final-partition annotations and proposal-wide deduplication. The usage
+builder completes account closure after each order's per-cell transitions and
+resets only that closed account's deduplication entries, so a later incarnation
+can contribute fresh transitions for the same tuple. The proposal's final storage
+partition does not replace these ordered lifecycle events.
 
 The audit hash binds orders, not these derived annotations; the checker
 independently reconstructs lifecycle behavior from the authenticated history.
