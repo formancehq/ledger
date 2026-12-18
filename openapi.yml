@@ -1943,9 +1943,9 @@ paths:
           in: path
           required: true
           description: |
-            Canonical form of the target IndexID, e.g.
-            `metadata:TARGET_TYPE_ACCOUNT:color`. Must resolve to a metadata
-            index; builtin indexes (`tx_builtin:...`, etc.) are rejected.
+            Metadata index name such as `account:metadata:color`, or a legacy
+            identifier such as `metadata:TARGET_TYPE_ACCOUNT:color`.
+            URL-encode the name as a single path segment.
           schema:
             type: string
         - name: mode
@@ -3833,7 +3833,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -3931,7 +3931,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4092,9 +4092,7 @@ paths:
         while building or retyping, without changing its definition or progress.
         Replaying an identical batch with its retained `Idempotency-Key` returns
         the original result. The indexbuilder processes the accepted creation.
-        The request body carries the target `IndexID` in
-        canonical form (see `DELETE /v3/{ledgerName}/indexes/{canonicalId}`
-        for the format). Optional `controllerId` is stored as an opaque owner
+        The request body carries the index name. Optional `controllerId` is stored as an opaque owner
         identity; omission creates an ownerless index. Requires
         `ledger:WriteIndexes` scope.
       operationId: v3CreateIndex
@@ -4122,12 +4120,10 @@ paths:
                 id:
                   type: string
                   description: |
-                    Canonical form of the target IndexID. One of:
-                      `tx_builtin:<TX_BUILTIN_INDEX_*>`
-                      `log_builtin:<LOG_BUILTIN_INDEX_*>`
-                      `account_builtin:<ACCT_BUILTIN_INDEX_*>`
-                      `metadata:<TARGET_TYPE_*>:<key>`
-                  example: metadata:TARGET_TYPE_ACCOUNT:color
+                    Public index name such as `transaction:timestamp`,
+                    `account:asset`, `log:date`, or `account:metadata:color`.
+                    Legacy canonical identifiers remain accepted.
+                  example: account:metadata:color
                 controllerId:
                   type: string
                   description: Opaque controller identity, empty for an ownerless index.
@@ -4138,7 +4134,7 @@ paths:
           description: |
             Index creation queued. With skipResponse=true the body carries only
             the compact sequence acknowledgement. Otherwise it carries the
-            canonical id of the created index (round-trip normalized), usable directly on the
+            normalized public name of the created index, usable on the
             follow-up GET/DELETE `/v3/{ledgerName}/indexes/{canonicalId}` routes.
           content:
             application/json:
@@ -4196,7 +4192,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -4236,9 +4232,8 @@ paths:
     delete:
       summary: Drop an index from a ledger
       description: |
-        Removes an index from a ledger. The path parameter carries the target
-        `IndexID` in canonical form (e.g. `metadata:TARGET_TYPE_ACCOUNT:color`,
-        `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`). Requires `ledger:WriteIndexes` scope.
+        Removes an index from a ledger by public name or legacy canonical
+        identifier. Requires `ledger:WriteIndexes` scope.
 
         The drop is idempotent. An `IndexID` that has no registry entry on the
         ledger (never created, or already dropped) also answers `204`, and each
@@ -4260,7 +4255,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
         - name: Idempotency-Key
           in: header
           schema:
@@ -4315,7 +4310,7 @@ paths:
           required: true
           schema:
             type: string
-          description: Canonical form of the target IndexID.
+          description: Index name such as `transaction:timestamp` or a legacy canonical identifier.
       responses:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
@@ -7229,10 +7224,9 @@ components:
             id:
               type: string
               description: |
-                Canonical form of the created IndexID (round-trip normalized),
-                e.g. `metadata:TARGET_TYPE_ACCOUNT:color` or
-                `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`.
-              example: metadata:TARGET_TYPE_ACCOUNT:color
+                Normalized public index name such as `account:metadata:color`
+                or `transaction:timestamp`.
+              example: account:metadata:color
 
     GetLedgerResponse:
       type: object

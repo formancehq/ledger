@@ -36,8 +36,8 @@ const metadataTypeFlag = "metadata"
 
 // crdTxIndexToFlag maps CRD transaction enum values (camelCase, k8s-idiomatic)
 // to the ledgerctl `indexes create --type` values (kebab-case). It is the
-// single authority for the transaction-builtin identity; keep it in sync with
-// cmd/ledgerctl/indexes/id_helpers.go's indexTypeOptions.
+// operator-to-CLI mapping. These aliases also work when the operator invokes
+// ledgerctl from a pod image that predates scoped index names.
 var crdTxIndexToFlag = map[string]string{
 	"reference":          "reference",
 	"timestamp":          "timestamp",

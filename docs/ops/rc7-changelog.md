@@ -203,3 +203,15 @@
 - Stored order bytes, signed payloads, and signatures remain available to the
   checker through the authoritative audit records. See the
   [public audit view](../technical/architecture/subsystems/api/historical-secret-projection.md).
+
+## Index names
+
+- `ledgerctl` prefers scoped names such as `transaction:timestamp` and
+  `account:asset`. Use a full name such as `transaction:metadata:external:id`
+  for a metadata index in a ledger's initial index list. Legacy CLI spellings
+  remain accepted. The interactive list displays the full name in one column.
+- HTTP index mutations and index-by-ID reads accept the same names. Index
+  creation returns the normalized public name in `data.id`, including for
+  legacy request identifiers. Clients comparing the returned string with an
+  old enum-based identifier must use the new spelling. Typed registry rows
+  and gRPC use the existing `IndexID` messages.

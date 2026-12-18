@@ -471,7 +471,7 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--schema` | | Metadata schema in `target:key:type` format (repeatable; keys may contain colons) |
-| `--index` | | Initial index, builtin name or `metadata:target:key` with target `account` or `transaction` (repeatable) |
+| `--index` | | Initial ledger index name such as `transaction:reference` or `account:metadata:category` (repeatable) |
 | `--index-controller-id` | | Controller identity stored on each initial index; empty for manually created indexes |
 | `--idempotency-key` | | Idempotency key for the whole creation batch, including its indexes |
 | `--mode` | `normal` | Ledger mode: `normal` or `mirror` |
@@ -498,7 +498,7 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 **Behavior:**
 - In interactive mode (no `--schema` flags), prompts "Add metadata schema?" and loops through target/key/type selection
 - Initial schema and indexes are committed atomically with ledger creation. A mirror cannot ingest history between these declarations. An invalid index rejects the entire batch.
-- Builtin `--index` values are `address`, `source-address`, `destination-address`, `reference`, `timestamp`, `inserted-at`, `reverted-at`, and `account-asset`. Metadata indexes require a matching `--schema` declaration.
+- Initial indexes use the names from [indexes create](#indexes-create). Include the key in metadata names and provide its matching `--schema` declaration.
 - Retry an identical creation command with the same `--idempotency-key` to recover its original result within the server's idempotency retention window.
 - If the ledger is created with a schema, the schema is displayed in the output
 - For mirror mode, displays the mirror source configuration in the output
@@ -519,8 +519,8 @@ ledgerctl ledgers create my-ledger --schema account:age:int64 --schema account:a
 ledgerctl ledgers create indexed-mirror \
   --mode mirror --mirror-base-url https://v2-api.example.com \
   --schema transaction:external:id:string \
-  --index reference --index account-asset \
-  --index metadata:transaction:external:id \
+  --index transaction:reference --index account:asset \
+  --index transaction:metadata:external:id \
   --idempotency-key indexed-mirror-provisioning
 
 # Create a mirror ledger from an HTTP v2 source with OAuth2
@@ -874,8 +874,8 @@ ledgerctl indexes create [flags]
 |------|---------|-------------|
 | `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
 | `--type` | | Index type from the table below. Prompts for a type if omitted. |
-| `--target` | | Target type for a metadata index, either `account` or `transaction`. |
-| `--key` | | Metadata key name (for metadata index) |
+| `--target` | | Legacy target flag for `--type metadata`. |
+| `--key` | | Metadata key when the type does not already include it. |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
 | `--controller-id` | | Controller identity stored on a new ledger index. Omit for manual creation and for bucket audit indexes. |
 | `--timeout` | `10s` | Request timeout |
@@ -884,15 +884,16 @@ ledgerctl indexes create [flags]
 
 | Type | Description |
 |------|-------------|
-| `address` | Account-to-transaction mapping for any posting role |
-| `source-address` | Source account-to-transaction mapping |
-| `destination-address` | Destination account-to-transaction mapping |
-| `metadata` | Metadata field index (requires `--target` and `--key`) |
-| `reference` | Transaction reference exact-match index |
-| `timestamp` | Transaction timestamp (effective date) range-scan index |
-| `inserted-at` | Transaction creation date (`inserted_at`) range-scan index |
-| `reverted-at` | Transaction reversion date (`reverted_at`) range-scan index |
-| `account-asset` | Inverted index of accounts by asset; enables the `has asset` filter on account queries |
+| `transaction:address` | Account-to-transaction mapping for any posting role |
+| `transaction:source-address` | Source account-to-transaction mapping |
+| `transaction:destination-address` | Destination account-to-transaction mapping |
+| `account:metadata`, `transaction:metadata` | Metadata field index. Add `--key` or append `:<key>` to the type. |
+| `transaction:reference` | Transaction reference exact-match index |
+| `transaction:timestamp` | Transaction timestamp (effective date) range-scan index |
+| `transaction:inserted-at` | Transaction creation date (`inserted_at`) range-scan index |
+| `transaction:reverted-at` | Transaction reversion date (`reverted_at`) range-scan index |
+| `account:asset` | Inverted index of accounts by asset; enables the `has asset` filter on account queries |
+| `log:date` | Per-ledger log date range index |
 | `audit:<field>` | Bucket-wide index for one [audit filter field](../technical/architecture/subsystems/indexer/audit-indexes.md) |
 
 > **Note:** Filtering by transaction ID (`id`) does not require any index — it is always available via a direct range scan.
@@ -902,31 +903,31 @@ ledgerctl indexes create [flags]
 - Queries using the index are rejected until it reaches READY status on the serving replica. See the [build lifecycle](../technical/architecture/subsystems/indexer/indexes.md#build--rewrite-lifecycle).
 - Creating an index that already exists fails with `INDEX_ALREADY_EXISTS` (gRPC `AlreadyExists`), whether it is building, ready, or being retyped. The existing registry row and build progress remain unchanged.
 - Replaying an identical batch with its retained idempotency key returns the original result; a new create request or a different key is subject to the existence check.
-- `--target` and `--key` are only valid with `--type metadata`; passing them with any other type is rejected. In particular, there is no builtin address index scoped to accounts — `address`, `source-address`, and `destination-address` all index transactions.
+- Existing spellings such as `timestamp`, `account-asset`, and `metadata --target account --key category` still work. The preferred names identify the query target. For example, `transaction:address` filters transactions by account address.
 
 **Example:**
 
 ```bash
 # Create address index (any role)
-ledgerctl indexes create --ledger my-ledger --type address
+ledgerctl indexes create --ledger my-ledger --type transaction:address
 
 # Create source-only address index
-ledgerctl indexes create --ledger my-ledger --type source-address
+ledgerctl indexes create --ledger my-ledger --type transaction:source-address
 
 # Create metadata index
-ledgerctl indexes create --ledger my-ledger --type metadata --target account --key category
+ledgerctl indexes create --ledger my-ledger --type account:metadata --key category
 
 # Create reference index (enables filtering transactions by reference)
-ledgerctl indexes create --ledger my-ledger --type reference
+ledgerctl indexes create --ledger my-ledger --type transaction:reference
 
 # Create timestamp index (enables filtering transactions by effective date range)
-ledgerctl indexes create --ledger my-ledger --type timestamp
+ledgerctl indexes create --ledger my-ledger --type transaction:timestamp
 
 # Create inserted-at index (enables filtering transactions by creation date range)
-ledgerctl indexes create --ledger my-ledger --type inserted-at
+ledgerctl indexes create --ledger my-ledger --type transaction:inserted-at
 
 # Create account-asset index (enables 'has asset' filter on account queries)
-ledgerctl indexes create --ledger my-ledger --type account-asset
+ledgerctl indexes create --ledger my-ledger --type account:asset
 
 # Enable the timestamp filter for the bucket audit log
 ledgerctl indexes create --type audit:timestamp
@@ -952,26 +953,26 @@ ledgerctl indexes drop [flags]
 |------|---------|-------------|
 | `--ledger` | | Required for ledger index types. Omit for `audit:<field>`. |
 | `--type` | | Same index types as [indexes create](#indexes-create), including `audit:<field>`. Prompts for a type if omitted. |
-| `--target` | | Target type for a metadata index, either `account` or `transaction`. |
-| `--key` | | Metadata key name (for metadata index) |
+| `--target` | | Legacy target flag for `--type metadata`. |
+| `--key` | | Metadata key when the type does not already include it. |
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
 - Queries that require a dropped index are rejected. Unfiltered and sequence-only audit reads remain available after an audit index is dropped.
 - Dropping an absent index succeeds for a supported bucket audit index or an index on an existing ledger. Ledger index drops record a `DROP_INDEX` log entry. Use [indexes list](#indexes-list) to verify the configured indexes.
-- `--target` and `--key` are only valid with `--type metadata`; passing them with any other type is rejected.
+- Metadata index names and legacy aliases follow the same rules as [indexes create](#indexes-create).
 
 **Example:**
 
 ```bash
 # Drop address index
-ledgerctl indexes drop --ledger my-ledger --type address
+ledgerctl indexes drop --ledger my-ledger --type transaction:address
 
 # Drop metadata index
-ledgerctl indexes drop --ledger my-ledger --type metadata --target account --key category
+ledgerctl indexes drop --ledger my-ledger --type account:metadata:category
 
 # Drop reference index
-ledgerctl indexes drop --ledger my-ledger --type reference
+ledgerctl indexes drop --ledger my-ledger --type transaction:reference
 
 # Remove the bucket audit timestamp index
 ledgerctl indexes drop --type audit:timestamp
@@ -1000,7 +1001,7 @@ ledgerctl indexes list [flags]
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**
-- Shows all active indexes with their build status (BUILDING or READY)
+- Shows copyable index names and local build status. Structured JSON and YAML output retains the typed index IDs
 - If no indexes are configured, shows a hint to create one
 
 The ledger-only controller identity filter reads current registry rows
@@ -1019,12 +1020,12 @@ ledgerctl indexes list --bucket
 **Sample output:**
 
 ```
-TYPE             TARGET       KEY        STATUS
-address          -            -          READY
-source-address   -            -          BUILDING (42%)
-metadata         account      category   READY
-reference        -            -          READY
-timestamp        -            -          BUILDING (starting...)
+INDEX                        STATUS
+account:metadata:category    READY
+transaction:address          READY
+transaction:reference        READY
+transaction:source-address   BUILDING (42%)
+transaction:timestamp        BUILDING (starting...)
 ```
 
 #### indexes inspect
@@ -1042,8 +1043,9 @@ ledgerctl indexes inspect [flags]
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--ledger` | Name of the ledger (required) | |
-| `--key` | Metadata key to inspect (required) | |
-| `--target` | Target type: `account` or `transaction` | `account` |
+| `--type` | Metadata index name such as `transaction:metadata:external:id` | |
+| `--key` | Metadata key when the name omits it | |
+| `--target` | Legacy target flag when using `--key` alone | `account` |
 | `--mode` | Mode: `summary`, `distinct-values`, `facets` | `summary` |
 | `--page-size` | Page size for distinct-values/facets | `20` |
 | `--cursor` | Page token printed by a previous page (`Previous page: use --cursor …` or `More results available. Use --cursor …`) | |
@@ -1053,19 +1055,19 @@ ledgerctl indexes inspect [flags]
 
 ```bash
 # Get a summary of the "category" index
-ledgerctl indexes inspect --ledger my-ledger --key category
+ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category
 
 # List distinct values
-ledgerctl indexes inspect --ledger my-ledger --key category --mode distinct-values
+ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category --mode distinct-values
 
 # List facets (value + count)
-ledgerctl indexes inspect --ledger my-ledger --key status --mode facets --target transaction
+ledgerctl indexes inspect --ledger my-ledger --type transaction:metadata:status --mode facets
 
 # Paginate through distinct values
-ledgerctl indexes inspect --ledger my-ledger --key category --mode distinct-values --page-size 10
+ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category --mode distinct-values --page-size 10
 
 # Next (or previous) page, with a token printed by the previous call
-ledgerctl indexes inspect --ledger my-ledger --key category --mode distinct-values --page-size 10 --cursor <token>
+ledgerctl indexes inspect --ledger my-ledger --type account:metadata:category --mode distinct-values --page-size 10 --cursor <token>
 ```
 
 **Sample output (summary mode):**
@@ -1325,8 +1327,8 @@ audit-only conditions are rejected on other list endpoints.
 | `source ^= value` | Source address prefix match (transactions only) |
 | `destination == value` | Exact destination address match (transactions only) |
 | `destination ^= value` | Destination address prefix match (transactions only) |
-| `has asset BASE` | Accounts holding a volume cell of asset `BASE` with precision 0, in any color. EPHEMERAL accounts stop matching once drained and purged; TRANSIENT accounts match only through a cell persisted before their type became TRANSIENT, until it is drained (requires `account-asset` index) |
-| `has asset BASE/PRECISION` | Accounts holding a volume cell of asset `BASE` with the given precision, under the same rules (requires `account-asset` index) |
+| `has asset BASE` | Accounts holding a volume cell of asset `BASE` with precision 0, in any color. EPHEMERAL accounts stop matching once drained and purged; TRANSIENT accounts match only through a cell persisted before their type became TRANSIENT, until it is drained (requires `account:asset` index) |
+| `has asset BASE/PRECISION` | Accounts holding a volume cell of asset `BASE` with the given precision, under the same rules (requires `account:asset` index) |
 | `reference == value` / `reference in (v1, v2)` | Transaction reference exact match (transactions only; requires `reference` index). JSON: `{"$match":{"reference":"…"}}` |
 | `reverted == true` / `reverted == false` | Transaction revert status (transactions only). JSON: `{"$match":{"reverted":true}}` |
 | `id OP value` | Transaction ID for transaction queries, ledger-local log ID for log queries: `==`, `>`, `>=`, `<`, `<=`, `between` on raw unsigned integers. JSON: `{"$match":{"id":3}}`, `{"$gte":{"id":3}}` |
@@ -1412,10 +1414,10 @@ audit-only conditions are rejected on other list endpoints.
 # Grouping
 --filter '(metadata[a] == x or metadata[b] == y) and address ^= "users:"'
 
-# Has asset (precision 0) — requires account-asset index
+# Has asset (precision 0) — requires account:asset index
 --filter "has asset USD"
 
-# Has asset with explicit precision — requires account-asset index
+# Has asset with explicit precision — requires account:asset index
 --filter "has asset USD/2"
 
 # Combine has asset with other conditions

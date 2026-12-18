@@ -29,7 +29,7 @@ To create a mirror ledger, use --mode=mirror with source configuration flags.
 
 Examples:
   ledgerctl ledgers create my-ledger
-  ledgerctl ledgers create my-ledger --schema account:age:int64 --index reference
+  ledgerctl ledgers create my-ledger --schema account:age:int64 --index transaction:reference
   ledgerctl ledgers create  # Interactive mode`,
 		Args:              cobra.MaximumNArgs(1),
 		RunE:              runCreate,
@@ -37,7 +37,7 @@ Examples:
 	}
 
 	cmd.Flags().StringArray("schema", nil, "Metadata schema entries in target:key:type format (can be repeated, e.g. account:age:int64)")
-	cmd.Flags().StringArray("index", nil, "Initial index: a builtin type (e.g. reference) or metadata:<account|transaction>:<key> (repeatable; atomic with ledger creation)")
+	cmd.Flags().StringArray("index", nil, "Initial index name (e.g. transaction:reference or account:metadata:category) (repeatable; atomic with ledger creation)")
 	cmd.Flags().String("idempotency-key", "", "Idempotency key for the entire ledger creation batch")
 	cmd.Flags().String("index-controller-id", "", "Controller identity stored on initial indexes")
 	cmdutil.AddOutputFlags(cmd)

@@ -18,29 +18,15 @@ func NewCreateCommand() *cobra.Command {
 		Short:   "Create a ledger or bucket index",
 		Long: `Create an opt-in index on a ledger or on the bucket.
 
-Index types:
-  address              Account→transaction mapping (any role)
-  source-address       Source account→transaction mapping
-  destination-address  Destination account→transaction mapping
-  metadata             Metadata field index (requires --target and --key)
-  reference            Transaction reference index (exact-match filter)
-  timestamp            Transaction timestamp index (range filter)
-  inserted-at          Transaction inserted_at (creation date) index (range filter)
-  reverted-at          Transaction reverted_at (revert date) index (range filter)
-  log-ledger           Per-ledger log index (enables filtered log listing)
-  account-asset        Account asset-presence index (enables the 'has asset' account filter)
-  audit:<field>        Bucket-wide audit filter index (omit --ledger)
+Use transaction:<field>, account:<field>, log:<field>, or audit:<field>.
+A metadata index also needs a key. Audit indexes are bucket-scoped.
 
 Examples:
-  ledgerctl indexes create --ledger my-ledger --type address
-  ledgerctl indexes create --ledger my-ledger --type source-address
-  ledgerctl indexes create --ledger my-ledger --type metadata --target account --key category
-  ledgerctl indexes create --ledger my-ledger --type reference
-  ledgerctl indexes create --ledger my-ledger --type timestamp
-  ledgerctl indexes create --ledger my-ledger --type inserted-at
-  ledgerctl indexes create --ledger my-ledger --type reverted-at
-  ledgerctl indexes create --ledger my-ledger --type log-ledger
-  ledgerctl indexes create --ledger my-ledger --type account-asset
+  ledgerctl indexes create --ledger my-ledger --type transaction:timestamp
+  ledgerctl indexes create --ledger my-ledger --type account:asset
+  ledgerctl indexes create --ledger my-ledger --type transaction:metadata --key external:id
+  ledgerctl indexes create --ledger my-ledger --type transaction:metadata:external:id
+  ledgerctl indexes create --ledger my-ledger --type log:date
   ledgerctl indexes create --type audit:timestamp`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
@@ -50,8 +36,8 @@ Examples:
 	cmd.Flags().String(cmdutil.LedgerFlagName, "", "Ledger name (omit for bucket audit indexes)")
 	cmd.Flags().String("type", "", "Index type (see examples for ledger and bucket indexes)")
 	cmdutil.RegisterEnumCompletion(cmd, "type", mutationIndexTypeOptions()...)
-	cmd.Flags().String("target", "", "Target type for metadata index: account, transaction, or ledger")
-	cmdutil.RegisterEnumCompletion(cmd, "target", cmdutil.TargetTypeOptions()...)
+	cmd.Flags().String("target", "", "Legacy target flag for --type metadata: account or transaction")
+	cmdutil.RegisterEnumCompletion(cmd, "target", "account", "transaction")
 	cmd.Flags().String("key", "", "Metadata key name (for metadata index)")
 	cmd.Flags().String("idempotency-key", "", "Batch idempotency key, recorded in the audit and included in the signature")
 	cmd.Flags().String("controller-id", "", "Controller identity stored on the created ledger index")

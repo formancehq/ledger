@@ -23,8 +23,8 @@ func NewListCommand() *cobra.Command {
 		Short:   "List ledger or bucket indexes",
 		Long: `List configured indexes and their build status.
 
-Indexes are embedded in the ledger configuration and naturally bounded in size;
-this endpoint is intentionally not paginated.
+Read the index registry and local build status. Text output shows index names.
+JSON and YAML output contain the typed registry entries.
 
 Examples:
   ledgerctl indexes list --ledger my-ledger
@@ -157,26 +157,23 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 	pterm.Println(pterm.Gray("─────────────────────────────────"))
 
 	table := pterm.TableData{
-		{"TYPE", "TARGET", "KEY", "STATUS"},
+		{"INDEX", "STATUS"},
 	}
 
-	// Sort indexes by canonical id for stable output.
+	// Sort by the same names that appear in the table.
 	sorted := append([]*commonpb.Index(nil), entries...)
 	sort.Slice(sorted, func(i, j int) bool {
-		return indexes.Canonical(sorted[i].GetId()) < indexes.Canonical(sorted[j].GetId())
+		return indexes.Name(sorted[i].GetId()) < indexes.Name(sorted[j].GetId())
 	})
 
 	for _, idx := range sorted {
-		typeName, target, key := describeIndex(idx.GetId())
 		canonical := indexes.Canonical(idx.GetId())
 		progressTarget := lastLogSeq
 		if bucket {
 			progressTarget = 0 // Bucket audit cursors count audit entries.
 		}
 		table = append(table, []string{
-			typeName,
-			target,
-			key,
+			indexes.Name(idx.GetId()),
 			indexStatusWithProgress(statusOK, currentVersionByID[canonical], pendingVersionByID[canonical], cursorByID, progressTarget, canonical),
 		})
 	}
@@ -187,7 +184,7 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 		if bucket {
 			pterm.FgCyan.Println("  ledgerctl indexes create --type audit:timestamp")
 		} else {
-			pterm.FgCyan.Println("  ledgerctl indexes create --ledger " + ledgerName + " --type address")
+			pterm.FgCyan.Println("  ledgerctl indexes create --ledger " + ledgerName + " --type transaction:address")
 		}
 
 		return nil
@@ -209,56 +206,6 @@ func filterIndexesByOwner(entries []*commonpb.Index, controllerID string) []*com
 	}
 
 	return owned
-}
-
-// describeIndex returns the CLI-facing tuple (type, target, key) for an IndexID.
-func describeIndex(id *commonpb.IndexID) (typeName, target, key string) {
-	switch k := id.GetKind().(type) {
-	case *commonpb.IndexID_TxBuiltin:
-		switch k.TxBuiltin {
-		case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE:
-			return "reference", "-", "-"
-		case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP:
-			return "timestamp", "-", "-"
-		case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS:
-			return "address", "-", "-"
-		case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_SOURCE_ADDRESS:
-			return "source-address", "-", "-"
-		case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_DESTINATION_ADDRESS:
-			return "destination-address", "-", "-"
-		case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_INSERTED_AT:
-			return "inserted-at", "-", "-"
-		case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REVERTED_AT:
-			return "reverted-at", "-", "-"
-		}
-
-		return "tx-builtin", "-", k.TxBuiltin.String()
-	case *commonpb.IndexID_LogBuiltin:
-		return "log-" + k.LogBuiltin.String(), "-", "-"
-	case *commonpb.IndexID_AccountBuiltin:
-		return "account-builtin", "-", k.AccountBuiltin.String()
-	case *commonpb.IndexID_Metadata:
-		return "metadata", targetName(k.Metadata.GetTarget()), k.Metadata.GetKey()
-	case *commonpb.IndexID_Audit:
-		spelling, _ := commonpb.AuditFieldName(k.Audit)
-
-		return "audit", "bucket", spelling
-	}
-
-	return "unknown", "-", "-"
-}
-
-func targetName(t commonpb.TargetType) string {
-	switch t {
-	case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
-		return "account"
-	case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
-		return "transaction"
-	case commonpb.TargetType_TARGET_TYPE_LEDGER:
-		return "ledger"
-	}
-
-	return "-"
 }
 
 // indexStatusWithProgress derives the per-replica status from

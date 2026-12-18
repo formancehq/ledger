@@ -1,6 +1,7 @@
 package indexes
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -45,12 +46,38 @@ func TestIndexTypeOptionsResolve(t *testing.T) {
 	require.True(t, initial.EqualVT(id))
 
 	for _, name := range mutationIndexTypeOptions() {
-		if name == "metadata" {
-			continue
+		cmd := NewCreateCommand()
+		ledger := "payments"
+		if strings.HasPrefix(name, "audit:") {
+			ledger = ""
 		}
-		id, _, err := resolveNamedIndex(name)
+		if strings.HasSuffix(name, ":metadata") {
+			require.NoError(t, cmd.Flags().Set("key", "external:id"))
+		}
+		id, display, err := resolveMutationIndex(cmd, name, ledger)
 		require.NoError(t, err, "%s", name)
 		require.NotNil(t, id)
+		require.Contains(t, display, name)
+		if ledger != "" {
+			initial, err := ParseDefinition(display)
+			require.NoError(t, err)
+			require.True(t, initial.EqualVT(id))
+		}
 	}
 	require.NotContains(t, mutationIndexTypeOptions(), "audit:seq")
+	require.NotContains(t, mutationIndexTypeOptions(), "timestamp")
+}
+
+func TestScopedMetadataFlagConflicts(t *testing.T) {
+	t.Parallel()
+	cmd := NewCreateCommand()
+	require.NoError(t, cmd.Flags().Set("target", "account"))
+	require.NoError(t, cmd.Flags().Set("key", "external:id"))
+	_, _, err := resolveMutationIndex(cmd, "transaction:metadata", "payments")
+	require.ErrorContains(t, err, "--target is already specified")
+
+	cmd = NewDropCommand()
+	require.NoError(t, cmd.Flags().Set("key", "other"))
+	_, _, err = resolveMutationIndex(cmd, "account:metadata:external:id", "payments")
+	require.ErrorContains(t, err, "--key is only valid")
 }

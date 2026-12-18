@@ -1465,7 +1465,13 @@ populated. Missing sequences return `404`.
 
 Per-ledger and bucket-wide index management. See `openapi.yml` for the exhaustive schema; the flow below covers the create → observe → drop cycle.
 
-**Canonical form**: index identifiers are exchanged as opaque strings produced by `indexes.Canonical` (`internal/domain/indexes/id.go`) — e.g. `metadata:TARGET_TYPE_ACCOUNT:color`, `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`, `log_builtin:LOG_BUILTIN_INDEX_DATE`. Only metadata indexes carry a target + key; builtin indexes name a proto enum value.
+HTTP index names use the same syntax as [ledgerctl](../../../../ops/cli.md#indexes-create).
+Typical names are `transaction:timestamp`, `account:asset`, `log:date`,
+`account:metadata:color`, and `audit:timestamp`. In a metadata name, everything
+after `<target>:metadata:` is the key. URL-encode the name as a single path
+segment. Requests also accept legacy identifiers such as
+`metadata:TARGET_TYPE_ACCOUNT:color` and `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`.
+Both spellings resolve to the same typed `IndexID`.
 
 #### Create an index
 
@@ -1474,11 +1480,11 @@ POST /v3/{ledgerName}/indexes
 Content-Type: application/json
 
 {
-  "id": "metadata:TARGET_TYPE_ACCOUNT:color"
+  "id": "account:metadata:color"
 }
 ```
 
-Returns `201 Created` once the FSM has accepted creation. If the canonical index already exists on the ledger, returns `409 Conflict` with `errorCode: "INDEX_ALREADY_EXISTS"`, including while building or retyping. The existing index remains unchanged. An identical batch replay using its retained `Idempotency-Key` returns the original result. Poll `GET /v3/{ledgerName}/indexes/{canonicalId}/status` and wait for `currentVersion > 0` with `pendingVersion == 0` before running queries that need it. After a *retype*, the pre-retype keyspace stays live, so capture `currentVersion` before issuing the change and wait until it has advanced past that value with `pendingVersion == 0` (per-replica version numbers are local and not comparable to `forwardEncodingVersion`).
+Returns `201 Created` with the normalized public name in `data.id`. If the index already exists on the ledger, returns `409 Conflict` with `errorCode: "INDEX_ALREADY_EXISTS"`, including while building or retyping. The existing index remains unchanged. An identical batch replay using its retained `Idempotency-Key` returns the original result. Poll `GET /v3/{ledgerName}/indexes/{canonicalId}/status` and wait for `currentVersion > 0` with `pendingVersion == 0` before running queries that need it. After a *retype*, the pre-retype keyspace stays live, so capture `currentVersion` before issuing the change and wait until it has advanced past that value with `pendingVersion == 0` (per-replica version numbers are local and not comparable to `forwardEncodingVersion`).
 
 #### List indexes on a ledger
 

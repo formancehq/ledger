@@ -11,15 +11,15 @@ import (
 )
 
 // createIndexBody is the JSON body accepted on POST /{ledgerName}/indexes.
-// The id field carries the target IndexID in canonical form
-// (e.g. "metadata:TARGET_TYPE_ACCOUNT:color", "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP").
+// The id field carries the public index name
+// (e.g. "account:metadata:color", "transaction:timestamp").
 type createIndexBody struct {
 	ID           string `json:"id"`
 	ControllerID string `json:"controllerId"`
 }
 
 // createIndexResult is the JSON payload returned in the 201 response body.
-// The id is the canonical form of the created IndexID (round-trip normalized
+// The id is the public name of the created IndexID (normalized
 // from the request), so REST-only clients can obtain the exact identifier to
 // use on the subsequent GET/DELETE routes without re-deriving it themselves.
 type createIndexResult struct {
@@ -27,8 +27,7 @@ type createIndexResult struct {
 }
 
 // handleCreateIndex handles POST /{ledgerName}/indexes to create a new
-// index on a ledger. The request body carries the canonical form of the
-// target IndexID; the FSM starts the backfill on the next apply.
+// index on a ledger. The request body names the target index. The FSM starts the backfill on apply.
 func (s *Server) handleCreateIndex(w http.ResponseWriter, r *http.Request) {
 	ledgerName, ok := requireLedgerName(w, r)
 	if !ok {
@@ -51,7 +50,7 @@ func (s *Server) createIndex(w http.ResponseWriter, r *http.Request, ledgerName 
 		return
 	}
 
-	id, err := indexes.ParseCanonical(body.ID)
+	id, err := indexes.ParseName(body.ID)
 	if err != nil {
 		writeBadRequest(w, "INVALID_REQUEST", err)
 
@@ -85,7 +84,6 @@ func (s *Server) createIndex(w http.ResponseWriter, r *http.Request, ledgerName 
 		return
 	}
 
-	// Return the canonical id (round-trip normalized via indexes.Canonical) so
-	// REST clients get the exact identifier for the follow-up GET/DELETE routes.
-	writeCreated(w, r, createIndexResult{ID: indexes.Canonical(id)})
+	// The same public name identifies the index on subsequent GET and DELETE requests.
+	writeCreated(w, r, createIndexResult{ID: indexes.Name(id)})
 }

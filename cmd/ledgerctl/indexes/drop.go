@@ -19,18 +19,15 @@ func NewDropCommand() *cobra.Command {
 		Long: `Drop an opt-in index from a ledger or from the bucket. This stops the index
 from being updated and frees the associated storage.
 
-Index types:
-  address              Account→transaction mapping (any role)
-  source-address       Source account→transaction mapping
-  destination-address  Destination account→transaction mapping
-  metadata             Metadata field index (requires --target and --key)
-  account-asset        Account asset-presence index (the 'has asset' account filter)
-  audit:<field>        Bucket-wide audit filter index (omit --ledger)
+Use transaction:<field>, account:<field>, log:<field>, or audit:<field>.
+A metadata index also needs a key. Audit indexes are bucket-scoped.
 
 Examples:
-  ledgerctl indexes drop --ledger my-ledger --type address
-  ledgerctl indexes drop --ledger my-ledger --type metadata --target account --key category
-  ledgerctl indexes drop --ledger my-ledger --type account-asset
+  ledgerctl indexes drop --ledger my-ledger --type transaction:timestamp
+  ledgerctl indexes drop --ledger my-ledger --type account:asset
+  ledgerctl indexes drop --ledger my-ledger --type transaction:metadata --key external:id
+  ledgerctl indexes drop --ledger my-ledger --type transaction:metadata:external:id
+  ledgerctl indexes drop --ledger my-ledger --type log:date
   ledgerctl indexes drop --type audit:timestamp`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
@@ -40,8 +37,8 @@ Examples:
 	cmd.Flags().String(cmdutil.LedgerFlagName, "", "Ledger name (omit for bucket audit indexes)")
 	cmd.Flags().String("type", "", "Index type (see examples for ledger and bucket indexes)")
 	cmdutil.RegisterEnumCompletion(cmd, "type", mutationIndexTypeOptions()...)
-	cmd.Flags().String("target", "", "Target type for metadata index: account, transaction, or ledger")
-	cmdutil.RegisterEnumCompletion(cmd, "target", cmdutil.TargetTypeOptions()...)
+	cmd.Flags().String("target", "", "Legacy target flag for --type metadata: account or transaction")
+	cmdutil.RegisterEnumCompletion(cmd, "target", "account", "transaction")
 	cmd.Flags().String("key", "", "Metadata key name (for metadata index)")
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
