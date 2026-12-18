@@ -10,6 +10,52 @@ import sys
 import tempfile
 
 
+# Ginkgo stops this long before go test's -timeout. Equal timeouts fired
+# together, and go test killed the workers before Ginkgo reported which spec
+# hung (two Cluster runs ended with no diagnostics).
+GINKGO_TIMEOUT_FRACTION = 5 / 6
+DEFAULT_GO_TIMEOUT_SECONDS = 30 * 60
+# Report a spec still running after this, then periodically: a hung spec names
+# itself and shows where it is blocked before any timeout.
+POLL_PROGRESS_AFTER = "3m"
+POLL_PROGRESS_INTERVAL = "1m"
+
+GO_DURATION = re.compile(r"(\d+(?:\.\d+)?)(h|ms|m|s)")
+GO_DURATION_UNITS = {"h": 3600, "m": 60, "s": 1, "ms": 0.001}
+
+
+def go_duration_seconds(text):
+    """Parse a Go duration such as 30m0s, the form go test passes."""
+    parts = GO_DURATION.findall(text)
+    if not parts or "".join(value + unit for value, unit in parts) != text:
+        raise ValueError(f"unsupported Go duration: {text!r}")
+    return sum(float(value) * GO_DURATION_UNITS[unit] for value, unit in parts)
+
+
+def ginkgo_timing(arguments):
+    """Split go test's timeout from the worker arguments.
+
+    Returns the Ginkgo timing flags and the arguments for Ginkgo workers. The
+    workers lose -test.timeout so that their own Go timeout cannot preempt
+    Ginkgo's, which reports the running specs.
+    """
+    timeout = DEFAULT_GO_TIMEOUT_SECONDS
+    workers = []
+    for argument in arguments:
+        if argument.startswith("-test.timeout="):
+            value = go_duration_seconds(argument.split("=", 1)[1])
+            if value > 0:
+                timeout = value
+        else:
+            workers.append(argument)
+    flags = [
+        f"--timeout={int(timeout * GINKGO_TIMEOUT_FRACTION)}s",
+        f"--poll-progress-after={POLL_PROGRESS_AFTER}",
+        f"--poll-progress-interval={POLL_PROGRESS_INTERVAL}",
+    ]
+    return flags, workers
+
+
 def run(binary, arguments):
     processes = int(os.environ["GO_TEST_GINKGO_PROCESSES"])
     if processes < 1:
@@ -43,10 +89,11 @@ def run(binary, arguments):
             f"exec {shlex.quote(binary)} \"$@\"\n", encoding="utf-8",
         )
         launcher.chmod(0o755)
+        timing, workers = ginkgo_timing(forwarded)
         status = subprocess.run([
-            ginkgo, f"--procs={processes}", "--timeout=30m", "--fail-on-empty",
+            ginkgo, f"--procs={processes}", *timing, "--fail-on-empty",
             f"--json-report={report}", str(launcher), "--",
-            *forwarded, f"-test.run={pattern}",
+            *workers, f"-test.run={pattern}",
         ], check=False).returncode
         # A diagnostic -run targeting only TestCluster naturally excludes the
         # ordinary tests. In a full run they execute once, even if Ginkgo fails.

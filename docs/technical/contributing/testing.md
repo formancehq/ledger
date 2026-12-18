@@ -200,6 +200,11 @@ Use `just test-e2e`, `just test-e2e-full` or `just test-e2e-coverage` for those
 selections. Use fewer processes if local CPU or memory pressure causes timing
 failures, and keep the original failure report when investigating a flake.
 
+Ginkgo reports any spec still running after three minutes, then every minute,
+with the stack where it is blocked. In CI, `scripts/ginkgo-coverage-exec.py`
+also stops Ginkgo at five sixths of the `go test -timeout`. Ginkgo then reports
+the running specs before `go test` kills the workers.
+
 `just test-e2e-local` adds the complete light Business suite before Cluster.
 `agent-check-pr` uses this combined recipe when its diff selects E2E checks.
 Business failures remain fatal and do not prevent Cluster from running.
@@ -309,14 +314,29 @@ Peers that are deliberately never started need
 `testserver.AllocateDeadAddress()`. A hand-picked address for a phantom node can
 name a port a live node later gets, which points the leader's Raft transport at a
 real listener in its own cluster instead of at a dead address. A dead address is
-bound long enough to claim the number for this process and then released, so
-connections are refused and no later allocation can reuse it. `phantomPeer()` in
-`tests/e2e/cluster` is built from it.
+allocated like a lease port and then released, so connections are refused and
+no later allocation can reuse it. `phantomPeer()` in `tests/e2e/cluster` is
+built from it.
 
-One window remains, by design: between a node's stop and its restart the ports
-are unbound, so only an unrelated process could interpose. Closing that too
-would mean putting a proxy in front of every node, which these suites do not
-justify.
+Between a node's stop and its restart its ports are unbound. Lease ports and
+dead addresses are therefore never chosen by the kernel:
+
+- They come from 10000 up to the start of the kernel's automatic port range
+  (32768 by default on Linux). The kernel only assigns ports from that range, to
+  `bind(":0")` and to outgoing connections, so neither can take a stopped
+  node's port.
+- Each process takes the range in blocks of 64 ports and locks each block's file
+  under `$TMPDIR/ledger-testserver-ports-<uid>` until it exits. Parallel Ginkgo
+  workers and concurrent test binaries therefore never share a port. Before
+  this, a worker could bind a port a sibling's node had just released for a
+  restart, and the restart failed with `address already in use`.
+- A port is never offered twice, and a port something else already listens on is
+  skipped.
+
+Only a process outside these suites that binds that exact port can still take
+it during a restart. Closing that too would mean putting a proxy in front of
+every node, which these suites do not justify. Processes coordinate only when
+they share `TMPDIR`.
 
 ### Test Helpers
 

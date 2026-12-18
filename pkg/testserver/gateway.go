@@ -142,8 +142,9 @@ func (g *Gateway) Address(nodeIndex int) string {
 // Start starts the gateway servers on all configured ports.
 func (g *Gateway) Start(ctx context.Context) error {
 	for i, nodeAddr := range g.nodes {
-		// Bind first: the port belongs in the log fields the proxies carry.
-		lis, err := bindFresh()
+		// Bind first: the port belongs in the log fields the proxies carry. A
+		// gateway is never restarted, so a port the kernel chooses is enough.
+		lis, err := bindLoopbackZero()
 		if err != nil {
 			return fmt.Errorf("failed to bind a gateway port for node %s: %w", nodeAddr, err)
 		}

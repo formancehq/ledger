@@ -1,9 +1,15 @@
 package testserver
 
 import (
+	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -17,91 +23,185 @@ import (
 // 127.0.0.1 or localhost.
 const loopbackHost = "127.0.0.1"
 
-// freshBindAttempts bounds the search for a port this process has not already
-// claimed. The kernel picks the port, and it only has to avoid the handful this
-// process has released (see AllocateDeadAddress), so one attempt is the norm.
-const freshBindAttempts = 32
-
-// claimedPorts records every port this process has handed to a test fixture.
+// Lease ports come from [leasePortLow, the kernel's automatic range), never from
+// bind(":0").
 //
-// Entries are never removed. A port stays claimed after its listener closes —
-// a stopped node keeps its Raft address for a restart, and a dead peer address
-// must never resolve to a live node — so "claimed" means "spoken for", not
-// "currently bound". The kernel guarantees uniqueness among OPEN sockets; this
-// set extends that guarantee across the closed ones.
-var claimedPorts = &portSet{ports: map[int]struct{}{}}
+// A node's ports are unbound between its stop and its restart. A port the
+// kernel chose can be chosen again in that window: by bind(":0") in any process,
+// or as the local port of any outgoing connection. Since the Cluster suite runs
+// in parallel Ginkgo processes, a sibling process allocating its own nodes did
+// exactly that, and the restart failed with "address already in use". The
+// kernel never hands out a port below its automatic range on its own, so only
+// an explicit bind can take one there, and every explicit bind in these suites
+// goes through portAllocator.
+const (
+	leasePortLow = 10000
+	// defaultAutomaticPortLow is where Linux's automatic range starts by
+	// default. macOS starts at 49152, so this bound is below both.
+	defaultAutomaticPortLow = 32768
+	// portBlockSize is how many consecutive ports one process takes at a time.
+	portBlockSize = 64
+)
 
-type portSet struct {
-	mu    sync.Mutex
-	ports map[int]struct{}
-}
-
-// claim records port and reports whether it was free to take.
-func (s *portSet) claim(port int) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if _, taken := s.ports[port]; taken {
-		return false
+// leasePorts is the process-wide allocator behind AllocateNodeLease and
+// AllocateDeadAddress. It is built on first use, so packages that import
+// testserver without starting a node never create its lock directory.
+var leasePorts = sync.OnceValue(func() *portAllocator {
+	high := automaticPortLow()
+	if high-leasePortLow < portBlockSize {
+		panic(fmt.Sprintf("testserver: the kernel's automatic port range starts at %d, leaving no room for test ports from %d",
+			high, leasePortLow))
 	}
 
-	s.ports[port] = struct{}{}
+	lockDir := filepath.Join(os.TempDir(), fmt.Sprintf("ledger-testserver-ports-%d", os.Getuid()))
+	if err := os.MkdirAll(lockDir, 0o700); err != nil {
+		panic(fmt.Sprintf("testserver: creating the port lock directory: %v", err))
+	}
 
-	return true
+	return newPortAllocator(lockDir, leasePortLow, high, bindPort)
+})
+
+// automaticPortLow returns where the kernel's automatic port range starts, or
+// defaultAutomaticPortLow when the system does not say.
+func automaticPortLow() int {
+	data, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
+	if err != nil {
+		return defaultAutomaticPortLow // Not Linux: macOS's range starts above the default.
+	}
+
+	fields := strings.Fields(string(data))
+	if len(fields) != 2 {
+		return defaultAutomaticPortLow
+	}
+
+	low, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return defaultAutomaticPortLow
+	}
+
+	return min(low, defaultAutomaticPortLow)
 }
 
-// bindLoopbackZero binds a loopback port of the kernel's choosing.
-func bindLoopbackZero() (net.Listener, error) {
-	return net.Listen("tcp4", loopbackHost+":0")
-}
-
-// bindFresh binds a loopback port the kernel chooses and this process has never
-// claimed, and returns the listener still open.
-func bindFresh() (net.Listener, error) {
-	return claimedPorts.bindFresh(bindLoopbackZero)
-}
-
-// bindFresh takes the first port bind offers that this set has not claimed yet.
+// portAllocator hands out loopback ports from [low, high) without ever handing
+// the same port out twice, in this process or in any other process that uses
+// the same lock directory.
 //
-// A candidate that is already claimed is held open until the search ends, so the
-// same number cannot come back on the next attempt. bind is a parameter so the
-// skip can be tested against a chosen sequence of ports.
-func (s *portSet) bindFresh(bind func() (net.Listener, error)) (net.Listener, error) {
-	var quarantine []net.Listener
+// The range is split into blocks of portBlockSize. A process takes a block by
+// locking its file in the lock directory and keeps that lock until it exits, so
+// the kernel releases it even after a crash. Ports are then taken from the
+// block in order and never offered again: a stopped node keeps its ports for a
+// restart, and a dead address must stay dead. A port something else already
+// listens on is skipped. Separate test binaries, and the processes of one
+// parallel Ginkgo run, therefore never share a port, whether or not it is
+// currently bound.
+type portAllocator struct {
+	mu      sync.Mutex
+	lockDir string
+	low     int
+	high    int
+	bind    func(port int) (net.Listener, error)
 
-	defer func() {
-		for _, listener := range quarantine {
-			// Never handed out, and the port stays claimed, so closing it
-			// cannot hand the number to a node.
-			_ = listener.Close()
+	// blocks is the number of blocks in [low, high). The scan for a free block
+	// starts at first, which differs between processes so that they rarely
+	// contend for the same block file.
+	blocks  int
+	first   int
+	scanned int
+
+	locks  []*os.File // Held until the process exits.
+	cursor int        // Next port to offer in the current block.
+	end    int        // End of the current block; cursor == end means none.
+}
+
+func newPortAllocator(lockDir string, low, high int, bind func(port int) (net.Listener, error)) *portAllocator {
+	blocks := (high - low) / portBlockSize
+
+	return &portAllocator{
+		lockDir: lockDir,
+		low:     low,
+		high:    high,
+		bind:    bind,
+		blocks:  blocks,
+		first:   os.Getpid() % blocks,
+	}
+}
+
+// allocate binds and returns the next port this allocator owns.
+func (a *portAllocator) allocate() (net.Listener, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	for {
+		for a.cursor < a.end {
+			port := a.cursor
+			a.cursor++
+
+			listener, err := a.bind(port)
+			if err == nil {
+				return listener, nil
+			}
+			if !errors.Is(err, syscall.EADDRINUSE) {
+				return nil, err
+			}
+			// Something outside these suites listens here. The cursor has
+			// moved past it, so it is never offered again.
 		}
-	}()
 
-	for range freshBindAttempts {
-		listener, err := bind()
+		if err := a.takeBlock(); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// takeBlock locks the next block no other process holds and makes it current.
+func (a *portAllocator) takeBlock() error {
+	for a.scanned < a.blocks {
+		start := a.low + ((a.first+a.scanned)%a.blocks)*portBlockSize
+		a.scanned++
+
+		lock, err := lockPortBlock(filepath.Join(a.lockDir, fmt.Sprintf("ports-%d-%d.lock", start, start+portBlockSize)))
+		if errors.Is(err, errPortBlockHeld) {
+			continue
+		}
 		if err != nil {
-			return nil, fmt.Errorf("binding a loopback port: %w", err)
+			return err
 		}
 
-		if s.claim(listenerPort(listener)) {
-			return listener, nil
-		}
+		a.locks = append(a.locks, lock)
+		a.cursor, a.end = start, start+portBlockSize
 
-		quarantine = append(quarantine, listener)
+		return nil
 	}
 
-	return nil, fmt.Errorf("the kernel offered %d already-claimed ports in a row", freshBindAttempts)
+	return fmt.Errorf("every block of test ports in [%d, %d) is taken by this or another test process", a.low, a.high)
 }
 
-// bindClaimed binds a port this process already owns. Used to rebind a node's
-// advertised port for a restart.
-func bindClaimed(port int) (net.Listener, error) {
+// errPortBlockHeld reports that another process holds a port block's lock.
+var errPortBlockHeld = errors.New("port block held by another process")
+
+func mustAllocate(role string) net.Listener {
+	listener, err := leasePorts().allocate()
+	if err != nil {
+		panic(fmt.Sprintf("testserver: allocating the %s port: %v", role, err))
+	}
+
+	return listener
+}
+
+// bindPort binds a loopback port.
+func bindPort(port int) (net.Listener, error) {
 	listener, err := net.Listen("tcp4", fmt.Sprintf("%s:%d", loopbackHost, port))
 	if err != nil {
-		return nil, fmt.Errorf("rebinding %s:%d: %w", loopbackHost, port, err)
+		return nil, fmt.Errorf("binding %s:%d: %w", loopbackHost, port, err)
 	}
 
 	return listener, nil
+}
+
+// bindLoopbackZero binds a loopback port of the kernel's choosing. Only for
+// listeners that are never rebound, such as the gateway's.
+func bindLoopbackZero() (net.Listener, error) {
+	return net.Listen("tcp4", loopbackHost+":0")
 }
 
 // NodePorts holds the advertised ports of one test node.
@@ -155,11 +255,12 @@ type CommandFactory func(network.Bindings) *cobra.Command
 //
 // A generation is one-shot: the lifecycle releases every listener it was given,
 // including the ones it never served. NextGeneration therefore rebinds the same
-// ports for a restart, which is the one moment the ports are briefly unheld —
-// the lease still owns the numbers, so no other fixture in this process competes
-// for them, and only an unrelated process could interpose. Removing even that
-// window would need a proxy in front of every node, which is more machinery than
-// these suites justify.
+// ports for a restart, which is the one moment the ports are unbound. They come
+// from portAllocator, below the kernel's automatic range and from a block no
+// other test process uses, so neither bind(":0") nor an outgoing connection nor
+// another test fixture can take them in that window. Only a process outside
+// these suites that binds that exact port could; removing even that would need
+// a proxy in front of every node.
 type NodeLease struct {
 	mu       sync.Mutex
 	ports    NodePorts
@@ -170,18 +271,18 @@ type NodeLease struct {
 // AllocateNodeLease binds the four ports one test node needs.
 //
 // It panics rather than returning an error: every caller is a test fixture that
-// cannot proceed without a node, and a bind failure here means the machine is
-// out of loopback ports.
+// cannot proceed without a node, and a failure here means the test port range
+// is exhausted.
 //
 // Each port is bound independently. The Raft port is deliberately NOT derived
 // from the gRPC port: the old raftPort = grpcPort - 1000 rule projected a number
 // chosen in the "gRPC" range into the "HTTP" range, which is how gRPC 16200
 // became Raft 15200 and collided with a live HTTP listener (EN-1784).
 func AllocateNodeLease() *NodeLease {
-	httpListener := mustBindFresh("HTTP")
-	serviceListener := mustBindFresh("service gRPC")
-	peerListener := mustBindFresh("peer gRPC")
-	raftListener := mustBindFresh("Raft")
+	httpListener := mustAllocate("HTTP")
+	serviceListener := mustAllocate("service gRPC")
+	peerListener := mustAllocate("peer gRPC")
+	raftListener := mustAllocate("Raft")
 
 	return &NodeLease{
 		ports: NodePorts{
@@ -198,15 +299,6 @@ func AllocateNodeLease() *NodeLease {
 			Raft:    raftListener,
 		},
 	}
-}
-
-func mustBindFresh(role string) net.Listener {
-	listener, err := bindFresh()
-	if err != nil {
-		panic(fmt.Sprintf("testserver: allocating the %s port: %v", role, err))
-	}
-
-	return listener
 }
 
 func listenerPort(listener net.Listener) int {
@@ -249,7 +341,7 @@ func (l *NodeLease) NextGeneration() network.Bindings {
 }
 
 func mustBindClaimed(role string, p int) net.Listener {
-	listener, err := bindClaimed(p)
+	listener, err := bindPort(p)
 	if err != nil {
 		panic(fmt.Sprintf("testserver: rebinding the %s port for a restart: %v", role, err))
 	}
@@ -271,14 +363,11 @@ func (l *NodeLease) NewService(newCommand CommandFactory, opts ...testservice.Op
 //
 // A peer that is deliberately never started still needs an address, and that
 // address must stay dead: pointing a leader's Raft transport at a live listener
-// in its own cluster is exactly the confusion EN-1784 was. The port is bound
-// long enough to claim it and then released, so connections are refused, and the
-// claim keeps every later allocation in this process off that number.
+// in its own cluster is exactly the confusion EN-1784 was. The port comes from
+// portAllocator and is released at once, so connections are refused, and the
+// allocator never offers it again, to this process or to any other.
 func AllocateDeadAddress() string {
-	listener, err := bindFresh()
-	if err != nil {
-		panic(fmt.Sprintf("testserver: allocating a dead address: %v", err))
-	}
+	listener := mustAllocate("dead address")
 
 	address := listener.Addr().String()
 
