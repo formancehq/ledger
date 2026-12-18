@@ -171,3 +171,26 @@ send [USD 1] (source = @world destination = $dest)`, nil, nil)))
 	require.NoError(t, err)
 	require.Equal(t, "1", volume.GetInput().ToBigInt().String())
 }
+
+func TestEphemeralMetadataPreservesSpeculativeUnderflowClamp(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	const ledger, account = "metadata-replay", "ephemeral:one"
+	_, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("",
+		actions.AddEphemeralAccountTypeAction(ledger, "ephemeral", "ephemeral:{id}"),
+		normalLifecycleMove(ledger, "world", account, "USD", "", 5)))
+	require.NoError(t, err)
+	effects := ephemeralMetadataEffects(t, h)
+	volume := domain.NewVolumeKey(ledger, account, "USD", "")
+	// Model independently observed owner/cell values racing with a committed drain.
+	effects.ephemeral.accounts = map[domain.AccountKey]*ephemeralMetadataAccount{
+		volume.AccountKey: {live: 0, cells: map[domain.VolumeKey]bool{volume: true}},
+	}
+	metadata := domain.MetadataKey{AccountKey: volume.AccountKey, Key: "owner"}
+	effects.setMetadata(metadata, "old-lifetime")
+	effects.addBalanceDelta(volume, big.NewInt(-5))
+	require.NoError(t, effects.ephemeral.invalidateMetadata(h.admission, effects))
+	require.Zero(t, effects.ephemeral.accounts[volume.AccountKey].live)
+	require.True(t, effects.ephemeral.metadataCleared(volume.AccountKey))
+	require.NotContains(t, effects.metadataWrites, metadata)
+}

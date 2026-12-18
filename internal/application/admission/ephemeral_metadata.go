@@ -1,6 +1,7 @@
 package admission
 
 import (
+	"errors"
 	"maps"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -196,20 +197,18 @@ func (p *ephemeralMetadata) invalidateMetadata(a *Admission, effects *batchEffec
 			}
 			account.cells[volume] = after
 		}
-		// Reads can race with committed proposals. Clamp an inconsistent prediction;
-		// the FSM's bound input checks remain authoritative for a stale snapshot.
-		if delta < 0 {
-			decrease := uint64(-delta)
-			if decrease > account.live {
-				account.live = 0
-			} else {
-				account.live -= decrease
-			}
-		} else {
-			account.live += uint64(delta)
+		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+		if matched := accounttype.FindMatchingType(key.Account, p.charts[key.LedgerName].compiled); matched != nil {
+			persistence = matched.GetPersistence()
 		}
-		matched := accounttype.FindMatchingType(key.Account, p.charts[key.LedgerName].compiled)
-		if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL || account.live != 0 {
+		live, closes, err := accounttype.ResolveOrderBoundary(account.live, delta, persistence)
+		// Reads can race with committed proposals. Preserve the existing
+		// speculative underflow clamp; apply rejects the same inconsistency.
+		if err != nil && !errors.Is(err, accounttype.ErrLiveCellCountUnderflow) {
+			return err
+		}
+		account.live = live
+		if !closes {
 			continue
 		}
 		account.cleared = true

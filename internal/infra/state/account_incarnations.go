@@ -206,16 +206,11 @@ func (b *WriteSet) adjustAccountIncarnationCounts(key domain.AccountKey, delta i
 	} else {
 		count += uint64(delta.rows)
 	}
-	if delta.live < 0 && uint64(-delta.live) > row.GetLiveVolumeCount() {
-		return errors.New("account incarnation live volume count underflow")
+	live, closes, err := accounttype.ResolveOrderBoundary(row.GetLiveVolumeCount(), delta.live, row.GetPersistence())
+	if err != nil {
+		return err
 	}
-	live := row.GetLiveVolumeCount()
-	if delta.live < 0 {
-		live -= uint64(-delta.live)
-	} else {
-		live += uint64(delta.live)
-	}
-	if row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && live == 0 {
+	if closes {
 		b.Derived.AccountIncarnations.Delete(key)
 		b.closedAccounts = append(b.closedAccounts, accountClosure{AccountKey: key})
 

@@ -754,3 +754,9 @@ admission and decoded audit orders. Check attempted additions even when skipped,
 removed/re-added names and ledger isolation. Selection does not advance the
 order-visible chart; each caller retains that responsibility. The independent
 incarnation verifier remains a separate oracle for actual lifetime decisions.
+
+FSM and admission share pure live-cell arithmetic and the effective-type closure
+predicate. Apply rejects an arithmetic inconsistency; admission accepts only its
+existing speculative underflow clamp. Compare valid order boundaries with the
+independent incarnation verifier, and retain separate arithmetic-limit tests.
+Shared code must not replace the independent verifier's lifetime calculation.
