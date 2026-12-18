@@ -4,6 +4,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
@@ -90,11 +91,12 @@ func (s *LedgerState) constrainChart(compiled []accounttype.CompiledType) {
 }
 
 // RenderSegmentTypes names a type's constraints variable-sorted, for
-// fingerprints and diagnostics.
+// fingerprints and diagnostics. Names and regexes are quoted, so no
+// constraint text can read as a separator.
 func RenderSegmentTypes(types map[string]*commonpb.SegmentType) string {
 	parts := make([]string, 0, len(types))
 	for _, name := range slices.Sorted(maps.Keys(types)) {
-		parts = append(parts, name+"="+segmentTypeString(types[name]))
+		parts = append(parts, strconv.Quote(name)+"="+segmentTypeString(types[name]))
 	}
 
 	return strings.Join(parts, ",")
@@ -103,7 +105,7 @@ func RenderSegmentTypes(types map[string]*commonpb.SegmentType) string {
 func segmentTypeString(st *commonpb.SegmentType) string {
 	switch c := st.GetConstraint().(type) {
 	case *commonpb.SegmentType_Regex:
-		return "regex:" + c.Regex
+		return "regex:" + strconv.Quote(c.Regex)
 	case *commonpb.SegmentType_Uuid:
 		return "uuid"
 	case *commonpb.SegmentType_Uint64:
@@ -118,5 +120,5 @@ func segmentTypeString(st *commonpb.SegmentType) string {
 // SegmentTypesEqual reports whether two constraint maps declare the same
 // constraint for the same variables.
 func SegmentTypesEqual(a, b map[string]*commonpb.SegmentType) bool {
-	return RenderSegmentTypes(a) == RenderSegmentTypes(b)
+	return maps.EqualFunc(a, b, func(x, y *commonpb.SegmentType) bool { return x.EqualVT(y) })
 }

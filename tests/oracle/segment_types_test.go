@@ -65,3 +65,17 @@ func TestSegmentTypes_ConstraintSelectsTheType(t *testing.T) {
 	res := g.Apply(bulkOf(add("bad", "v:{id}", normal, map[string]*commonpb.SegmentType{"nope": digits["id"]})))
 	require.False(t, res.OK)
 }
+
+// Constraint text that looks like a separator neither collides nor compares
+// equal with a different map.
+func TestSegmentTypes_RenderingIsUnambiguous(t *testing.T) {
+	t.Parallel()
+
+	digits := &commonpb.SegmentType{Constraint: &commonpb.SegmentType_Uint64{Uint64: &commonpb.Uint64Constraint{}}}
+	one := map[string]*commonpb.SegmentType{"id": {Constraint: &commonpb.SegmentType_Regex{Regex: "a,x=uint64"}}}
+	two := map[string]*commonpb.SegmentType{"id": {Constraint: &commonpb.SegmentType_Regex{Regex: "a"}}, "x": digits}
+
+	require.NotEqual(t, RenderSegmentTypes(one), RenderSegmentTypes(two))
+	require.False(t, SegmentTypesEqual(one, two))
+	require.True(t, SegmentTypesEqual(two, map[string]*commonpb.SegmentType{"x": digits.CloneVT(), "id": two["id"].CloneVT()}))
+}
