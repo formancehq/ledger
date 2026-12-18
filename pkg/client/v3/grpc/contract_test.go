@@ -13,10 +13,13 @@ import (
 )
 
 func TestInternalCallerAttributionReasonIsAbsentFromPublicDescriptor(t *testing.T) {
+	t.Parallel()
+
 	reasons := ledgergrpc.File_common_proto.Enums().ByName("ErrorReason")
 	require.NotNil(t, reasons)
 	require.Nil(t, reasons.Values().ByName("ERROR_REASON_INVALID_CALLER_ATTRIBUTION"))
-	require.Nil(t, reasons.Values().ByNumber(72))
+	// RC.7 assigns the former caller-attribution slot to Numscript execution errors.
+	require.EqualValues(t, 72, ledgergrpc.ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR)
 }
 
 func TestPublicVolumesDoNotImplementServerAdapters(t *testing.T) {
