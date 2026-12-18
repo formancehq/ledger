@@ -106,17 +106,22 @@ Closure cleanup in the usage builder scans proposal-local dedup sets, bounded by
 annotated request keys, without reading storage or scanning retained accounts.
 No new Raft fields or storage-key formats are introduced.
 
-For batches containing scripts, admission mirrors live-cell transitions and
-metadata invalidation before resolving subsequent dependencies. It reads only
-incarnation rows and touched volume cells, memoizes each successfully read base
-balance for that admission attempt, caches charts, and keeps no lifecycle
-locks across proposal submission. A ledger whose chart stays non-ephemeral
-throughout the batch skips lifecycle incarnation and balance reads. Batches that
-edit a ledger's chart conservatively track it from the first order, including
-normal writes preceding conversion to ephemeral. Posting-only batches skip this additional
-admission work. Audit replay, the independent incarnation verifier, and the
-log-replay checker apply the same order boundaries; checkpoint restore retains
-the final committed lifetime.
+For batches containing scripts, admission predicts metadata invalidation before
+resolving subsequent dependencies. Only addresses matching current or proposed
+EPHEMERAL patterns get liveness state, incarnation reads, and touched-cell
+balance reads for this prediction, including in mixed batches. Hidden EPHEMERAL
+fallbacks and future additions retain earlier balance transitions needed for a
+later metadata-only conversion. Skipped chart edits do not change the active
+chart. A candidate's zero/nonzero cell flags reuse the existing balance overlay;
+admission does not create incarnations or duplicate their persisted fields.
+Candidate metadata keys are indexed so closure clears only that account's
+preceding writes, without scanning unrelated batch metadata. State is bounded
+by candidate accounts and touched keys in the request, independent of retained
+assets/colors. Successfully read base balances and charts are memoized for that
+admission attempt; no lifecycle locks cross proposal submission. Posting-only
+batches skip this additional admission work. Audit replay, the independent
+incarnation verifier, and the log-replay checker apply the same order boundaries;
+checkpoint restore retains the final committed lifetime.
 
 `TestOrderLifecycleCostDoesNotGrowWithRetainedCells` gives finalization coverage
 for one touched cell and incarnation counts representing 0 or 10,000 retained

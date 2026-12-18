@@ -1821,24 +1821,14 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		apply := order.GetLedgerScoped().GetApply()
 		create := apply.GetCreateTransaction()
 		if apply.GetExecuteNumscript() != nil || create.GetScript() != nil || create.GetNumscriptReference() != nil {
-			effects.trackAccountLifecycles = true
+			effects.ephemeral = newEphemeralMetadata(orders)
 
 			break
 		}
 	}
 
-	if effects.trackAccountLifecycles {
-		for _, order := range orders {
-			ls := order.GetLedgerScoped()
-			apply := ls.GetApply()
-			if ls.GetCreateLedger() != nil || apply.GetAddAccountType() != nil || apply.GetRemoveAccountType() != nil {
-				effects.accountLifecycles().changingCharts[ls.GetLedger()] = true
-			}
-		}
-	}
-
 	for orderIdx, order := range orders {
-		if err := effects.finalizeAccountLifecycles(a); err != nil {
+		if err := effects.ephemeral.invalidateMetadata(a, effects); err != nil {
 			return err
 		}
 		ls := order.GetLedgerScoped()
@@ -1856,7 +1846,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		applyPayload, ok := ls.GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
 		if !ok {
-			if err := effects.observeAccountTypes(a, order); err != nil {
+			if err := effects.ephemeral.observeAccountTypes(a, order); err != nil {
 				return err
 			}
 
@@ -1884,7 +1874,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		}
 
 		if !skip {
-			if err := effects.observeAccountTypes(a, order); err != nil {
+			if err := effects.ephemeral.observeAccountTypes(a, order); err != nil {
 				return err
 			}
 		}
