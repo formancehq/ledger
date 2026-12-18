@@ -462,9 +462,9 @@ func reversedPreparedPage(cur *commonpb.PreparedQueryCursor) *commonpb.PreparedQ
 		TransactionData: slices.Clone(cur.GetTransactionData()),
 		LogData:         slices.Clone(cur.GetLogData()),
 	}
-	slices.Reverse(out.AccountData)
-	slices.Reverse(out.TransactionData)
-	slices.Reverse(out.LogData)
+	slices.Reverse(out.GetAccountData())
+	slices.Reverse(out.GetTransactionData())
+	slices.Reverse(out.GetLogData())
 
 	return out
 }

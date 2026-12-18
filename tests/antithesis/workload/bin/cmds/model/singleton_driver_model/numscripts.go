@@ -326,10 +326,10 @@ func metadataOnlyExecute(src *generation.Source, ledger string) *servicepb.Reque
 		ex.Reference = txRef()
 	}
 
-	switch {
-	case oneIn(src, 16):
+	switch src.Intn(16) {
+	case 0:
 		ex.Script = &commonpb.Script{}
-	case oneIn(src, 16):
+	case 1:
 		ex.ScriptReference = &servicepb.ScriptReference{Name: generation.Choice(src, numscriptNames), Version: "latest"}
 	}
 

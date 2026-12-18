@@ -272,7 +272,8 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 			continue
 		}
 
-		if order.Revert != nil {
+		switch {
+		case order.Revert != nil:
 			rt := data.GetRevertedTransaction()
 			revTx := rt.GetRevertTransaction()
 
@@ -307,7 +308,7 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 			}
 			// The revert transaction's metadata is verified by reading its log
 			// entry back (validateTransactionRead), not at commit.
-		} else if order.TxID != 0 {
+		case order.TxID != 0:
 			tx := data.GetCreatedTransaction().GetTransaction()
 			ct := oracle.CreateOf(req)
 
@@ -358,7 +359,7 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 			}
 
 			noteScriptCommit(bulk, i, ct, order)
-		} else if order.MetadataOnly {
+		case order.MetadataOnly:
 			updated := data.GetAccountMetadataUpdated()
 			if updated == nil || !accountMetaMapEqual(order.AccountMetadata, updated.GetAccountMetadata()) {
 				assert.Unreachable("singleton_driver_model: metadata-only execution response mismatch", internal.Details{
