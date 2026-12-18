@@ -275,41 +275,19 @@ message PromoteLedgerOrder {}
 
 message DeleteLedgerOrder {}
 
-// PreparationSkip declares a business skip that apply can decide using
-// static coverage before it reaches a PRELOAD_UNAVAILABLE refusal. The
-// handler must check the condition before any preparation-dependent read or
-// business write. The option only affects code generation.
-message PreparationSkip {
-  enum Guard {
-    GUARD_UNSPECIFIED = 0;
-    GUARD_NONE = 1;
-    GUARD_REFERENCE = 2;
-    GUARD_ACCOUNT_TARGET = 3;
-  }
-
-  common.ErrorReason reason = 1;
-  Guard guard = 2;
-}
-
+// The annotated handler can decide this skip with static coverage before
+// returning PRELOAD_UNAVAILABLE. It must stop before any business write
+// when preparation is missing. This option only affects code generation.
 extend google.protobuf.FieldOptions {
-  PreparationSkip preparation_skip = 71002;
+  common.ErrorReason preparation_skip = 71002;
 }
 
 message LedgerApplyOrder {
   oneof data {
-    CreateTransactionOrder create_transaction = 1 [(preparation_skip) = {
-      reason: ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
-      guard: GUARD_REFERENCE
-    }];
+    CreateTransactionOrder create_transaction = 1 [(preparation_skip) = ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT];
     SaveMetadataOrder add_metadata = 2;
-    RevertTransactionOrder revert_transaction = 3 [(preparation_skip) = {
-      reason: ERROR_REASON_TRANSACTION_ALREADY_REVERTED
-      guard: GUARD_NONE
-    }];
-    DeleteMetadataOrder delete_metadata = 4 [(preparation_skip) = {
-      reason: ERROR_REASON_METADATA_NOT_FOUND
-      guard: GUARD_ACCOUNT_TARGET
-    }];
+    RevertTransactionOrder revert_transaction = 3 [(preparation_skip) = ERROR_REASON_TRANSACTION_ALREADY_REVERTED];
+    DeleteMetadataOrder delete_metadata = 4 [(preparation_skip) = ERROR_REASON_METADATA_NOT_FOUND];
     SetMetadataFieldTypeOrder set_metadata_field_type = 5;
     RemoveMetadataFieldTypeOrder remove_metadata_field_type = 6;
     CreateIndexOrder create_index = 7;
@@ -317,10 +295,7 @@ message LedgerApplyOrder {
     AddAccountTypeOrder add_account_type = 9;
     RemoveAccountTypeOrder remove_account_type = 10;
     UpdateDefaultEnforcementModeOrder update_default_enforcement_mode = 11;
-    ExecuteNumscriptOrder execute_numscript = 13 [(preparation_skip) = {
-      reason: ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
-      guard: GUARD_REFERENCE
-    }];
+    ExecuteNumscriptOrder execute_numscript = 13 [(preparation_skip) = ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT];
   }
   // skippable_reasons opts the apply order into a "continue-on-failure"
   // mode: when the FSM produces a business error whose `Reason()`

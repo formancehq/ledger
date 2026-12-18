@@ -136,12 +136,30 @@ func TestApplyProposal_PreloadUnavailableChecksRevertedStatus(t *testing.T) {
 
 func TestApplyProposal_PreloadUnavailableChecksAccountMetadata(t *testing.T) {
 	t.Parallel()
+	checkPreloadUnavailableMetadataDeletion(t, &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "world"}}})
+}
+
+func TestApplyProposal_PreloadUnavailableChecksTransactionMetadata(t *testing.T) {
+	t.Parallel()
+	checkPreloadUnavailableMetadataDeletion(t, nil)
+}
+
+func checkPreloadUnavailableMetadataDeletion(t *testing.T, target *commonpb.Target) {
+	t.Helper()
 
 	machine, store, _ := newTestMachine(t)
 	ctx := t.Context()
 	const ledger = "forwarded-delete"
 	const key = "owner"
-	target := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "world"}}}
+
+	funding := createTransactionOrder(ledger, true, newPosting("world", "alice", "EUR", 100))
+	result, err := machine.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger), funding)))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	transaction := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	if target == nil {
+		target = &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: transaction.GetId()}}
+	}
 	applyOrder := func(apply *raftcmdpb.LedgerApplyOrder) *raftcmdpb.Order {
 		return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger:  ledger,
@@ -165,9 +183,6 @@ func TestApplyProposal_PreloadUnavailableChecksAccountMetadata(t *testing.T) {
 		return proposal
 	}
 
-	result, err := machine.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
 	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 2, forwarded(2, "absent-metadata")))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)

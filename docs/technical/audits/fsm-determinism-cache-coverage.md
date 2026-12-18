@@ -355,7 +355,7 @@ checks for a retained idempotency outcome. If order processing reaches the
 forwarded order with an opted-in skip based on static coverage, the handler
 can decide the skip before reaching the preparation gap. The eligible checks
 are an existing transaction reference, an already reverted transaction, and
-absent account metadata. If the check passes and execution would need to
+absent metadata on an account or transaction. If the check passes and execution would need to
 continue, the gap returns an uncommitted refusal at that batch position and
 apply discards the earlier staged writes. The skip matcher never converts
 `PRELOAD_UNAVAILABLE` itself into a skip log. Order processing returns
@@ -646,7 +646,7 @@ consumer and identify the committed or audited observation it can change.
 | Deterministic serialization | Equal nested map contents with different insertion orders; explicit sorted-key wire expectations and separate standard-runtime decode, including default/map-free controls | Business-intent bytes or audit hashes at the same committed index; do not assume different deterministic protobuf implementations promise identical byte ordering |
 | Generated reader ownership | Mutate retained nested map, slice, byte and oneof aliases through the exposed interface, then compare the original payload and intent bytes | Accepted-order lifetime through audit capture; distinguish deliberately live views from an actual reachable mutation capability |
 | Proposal stamping | Descriptor field number and kind, explicit fixed64 bytes, generated marshal and standard decode with an existing nonempty prefix | The real plan stamping path preserves other fields and the full supported index range |
-| Skip-policy generation | Enumerate public whitelist and Raft preparation skip annotations independently. Compare the generated checks with unannotated and unknown controls, missing references, wrong targets, and missing opt-ins. Generation rejects a Raft reason outside the matching public whitelist. | Actual admission plus a permitted skip after a staged write, a forbidden reason, rollback, skip audit and later-order behavior. Exercise a forwarded preparation gap through apply. |
+| Skip-policy generation | Enumerate public whitelist and Raft preparation skip annotations independently. Compare the generated checks with unannotated and unknown controls, and missing opt-ins. Prove through apply that an empty reference cannot skip and that both metadata target types can skip. Generation rejects a Raft reason outside the matching public whitelist. | Actual admission plus a permitted skip after a staged write, a forbidden reason, rollback, skip audit and later-order behavior. Exercise a forwarded preparation gap through apply. |
 | Key-value and bitset helpers | A map oracle distinguishing absent/defined-zero/replaced values; bit positions 0, 63, 64 and 65 with explicit expected word bytes | Attribute old-value capture, write-set rollback and reversion cache/snapshot consumers at an established observation boundary |
 
 Use the existing `reader_immutability_test.go` files in commonpb, raftcmdpb and

@@ -24,13 +24,13 @@ func TestCanCheckSkipBeforePreparation(t *testing.T) {
 		want   bool
 	}{
 		{"create with reference", &LedgerApplyOrder_CreateTransaction{CreateTransaction: &CreateTransactionOrder{Reference: "ref"}}, referenceConflict, true},
-		{"create without reference", &LedgerApplyOrder_CreateTransaction{CreateTransaction: &CreateTransactionOrder{}}, referenceConflict, false},
+		{"create without reference", &LedgerApplyOrder_CreateTransaction{CreateTransaction: &CreateTransactionOrder{}}, referenceConflict, true},
 		{"script with reference", &LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &ExecuteNumscriptOrder{Reference: "ref"}}, referenceConflict, true},
-		{"script without reference", &LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &ExecuteNumscriptOrder{}}, referenceConflict, false},
+		{"script without reference", &LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &ExecuteNumscriptOrder{}}, referenceConflict, true},
 		{"revert", &LedgerApplyOrder_RevertTransaction{RevertTransaction: &RevertTransactionOrder{}}, alreadyReverted, true},
 		{"revert with wrong reason", &LedgerApplyOrder_RevertTransaction{RevertTransaction: &RevertTransactionOrder{}}, referenceConflict, false},
 		{"account metadata", &LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &DeleteMetadataOrder{Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "world"}}}}}, metadataMissing, true},
-		{"transaction metadata", &LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &DeleteMetadataOrder{Target: &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 1}}}}, metadataMissing, false},
+		{"transaction metadata", &LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &DeleteMetadataOrder{Target: &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 1}}}}, metadataMissing, true},
 		{"account type", &LedgerApplyOrder_AddAccountType{AddAccountType: &AddAccountTypeOrder{}}, accountTypeExists, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

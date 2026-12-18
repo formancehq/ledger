@@ -11,15 +11,15 @@ import (
 // CanCheckSkipBeforePreparation reports whether the order opts into a skip
 // that its handler can decide with static coverage before using preparation.
 func CanCheckSkipBeforePreparation(x *LedgerApplyOrder) bool {
-	switch data := x.GetData().(type) {
+	switch x.GetData().(type) {
 	case *LedgerApplyOrder_CreateTransaction:
-		return data != nil && data.CreateTransaction.GetReference() != "" && slices.Contains(x.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
+		return slices.Contains(x.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
 	case *LedgerApplyOrder_RevertTransaction:
-		return data != nil && data.RevertTransaction != nil && slices.Contains(x.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED)
+		return slices.Contains(x.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED)
 	case *LedgerApplyOrder_DeleteMetadata:
-		return data != nil && data.DeleteMetadata.GetTarget().GetAccount() != nil && slices.Contains(x.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND)
+		return slices.Contains(x.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND)
 	case *LedgerApplyOrder_ExecuteNumscript:
-		return data != nil && data.ExecuteNumscript.GetReference() != "" && slices.Contains(x.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
+		return slices.Contains(x.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
 	default:
 		return false
 	}

@@ -221,12 +221,15 @@ coverage before it needs preparation. The `preparation_skip` options on
 
 - Create transaction and execute Numscript check for an existing reference.
 - Revert checks whether the target transaction is already reverted.
-- Delete account metadata checks whether the key is already absent.
+- Delete metadata checks whether the key is already absent on the target
+  account or transaction.
 
 A matching business refusal produces the usual audited skip. If the check
 finds that the operation can proceed, apply returns the retryable
 `PRELOAD_UNAVAILABLE` before using preparation evidence or staging business
-writes. Orders without one of these opted-in checks return the gap before
+writes. The handler decides whether the check applies to the order. The
+transaction reference check, for example, runs only when a reference was
+provided. Orders without one of these opted-in checks return the gap before
 dispatch. The `READY` outcome covers strict selector verification for a missing reference,
 and the revert target check. `REPLAN` selects the failure path above. The
 `EXECUTION_READY` outcome adds a Raft enum value to the same journal field.

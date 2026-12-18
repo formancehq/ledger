@@ -14,7 +14,6 @@ const preparationSkipExtension = "raft.preparation_skip"
 type preparationSkipCase struct {
 	field  *protogen.Field
 	reason string
-	guard  string
 }
 
 func generatePreparationSkip(gen *protogen.Plugin, allowed, preparation protoreflect.ExtensionType, resolver *protoregistry.Types) error {
@@ -55,7 +54,7 @@ func generatePreparationSkip(gen *protogen.Plugin, allowed, preparation protoref
 			continue
 		}
 
-		c, err := decodePreparationSkip(field, value.Message(), publicReasons[field.Desc.Name()])
+		c, err := decodePreparationSkip(field, preparation.TypeDescriptor().Enum(), value.Enum(), publicReasons[field.Desc.Name()])
 		if err != nil {
 			return fmt.Errorf("invalid preparation skip on %s: %w", field.Desc.FullName(), err)
 		}
@@ -72,36 +71,17 @@ func generatePreparationSkip(gen *protogen.Plugin, allowed, preparation protoref
 	return nil
 }
 
-func decodePreparationSkip(field *protogen.Field, option protoreflect.Message, allowed []string) (preparationSkipCase, error) {
-	c := preparationSkipCase{field: field}
+func decodePreparationSkip(field *protogen.Field, reasons protoreflect.EnumDescriptor, number protoreflect.EnumNumber, allowed []string) (preparationSkipCase, error) {
 	if field.Oneof == nil || field.Oneof.Desc.Name() != "data" || field.Message == nil {
-		return c, fmt.Errorf("expected a message in the data oneof")
+		return preparationSkipCase{}, fmt.Errorf("expected a message in the data oneof")
 	}
 
-	fields := option.Descriptor().Fields()
-	reasonField := fields.ByName("reason")
-	reason := reasonField.Enum().Values().ByNumber(option.Get(reasonField).Enum())
-	if reason == nil || reason.Number() == 0 || !slices.Contains(allowed, string(reason.Name())) {
-		return c, fmt.Errorf("reason %d is not allowed on the matching public action", option.Get(reasonField).Enum())
+	reason := reasons.Values().ByNumber(number)
+	if reason == nil || number == 0 || !slices.Contains(allowed, string(reason.Name())) {
+		return preparationSkipCase{}, fmt.Errorf("reason %d is not allowed on the matching public action", number)
 	}
-	c.reason = string(reason.Name())
 
-	guardField := fields.ByName("guard")
-	guard := guardField.Enum().Values().ByNumber(option.Get(guardField).Enum())
-	if guard == nil {
-		return c, fmt.Errorf("unknown guard %d", option.Get(guardField).Enum())
-	}
-	switch guard.Name() {
-	case "GUARD_NONE":
-		c.guard = " != nil"
-	case "GUARD_REFERENCE":
-		c.guard = `.GetReference() != ""`
-	case "GUARD_ACCOUNT_TARGET":
-		c.guard = ".GetTarget().GetAccount() != nil"
-	default:
-		return c, fmt.Errorf("expected an explicit preparation skip guard")
-	}
-	return c, nil
+	return preparationSkipCase{field: field, reason: string(reason.Name())}, nil
 }
 
 func emitPreparationSkip(g *protogen.GeneratedFile, raft *protogen.Message, cases []preparationSkipCase, preparation protoreflect.ExtensionType) {
@@ -114,16 +94,16 @@ func emitPreparationSkip(g *protogen.GeneratedFile, raft *protogen.Message, case
 		return
 	}
 
-	enum := synthesizeEnum(preparation.TypeDescriptor().Message().Fields().ByName("reason").Enum())
+	enum := synthesizeEnum(preparation.TypeDescriptor().Enum())
 	contains := g.QualifiedGoIdent(protogen.GoIdent{GoName: "Contains", GoImportPath: "slices"})
-	g.P("switch data := x.GetData().(type) {")
+	g.P("switch x.GetData().(type) {")
 	for _, c := range cases {
 		reason := g.QualifiedGoIdent(protogen.GoIdent{
 			GoName:       enum.GoIdent.GoName + "_" + c.reason,
 			GoImportPath: enum.GoIdent.GoImportPath,
 		})
 		g.P("case *", c.field.GoIdent.GoName, ":")
-		g.P("return data != nil && data.", c.field.GoName, c.guard, " && ", contains, "(x.GetSkippableReasons(), ", reason, ")")
+		g.P("return ", contains, "(x.GetSkippableReasons(), ", reason, ")")
 	}
 	g.P("default:")
 	g.P("return false")

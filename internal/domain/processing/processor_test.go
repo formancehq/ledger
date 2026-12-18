@@ -763,6 +763,20 @@ func TestProcessOrders_PreloadUnavailableChecksReferenceFirst(t *testing.T) {
 		require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT, skipped.GetReason())
 	})
 
+	t.Run("order without a reference stops before resolving its script", func(t *testing.T) {
+		t.Parallel()
+
+		mockStore, _ := setup(t)
+		processor, err := NewRequestProcessor(nil, 0)
+		require.NoError(t, err)
+		order := forwarded(commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
+		order.GetLedgerScoped().GetApply().GetCreateTransaction().Reference = ""
+
+		response, errs := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{})
+		require.ErrorIs(t, errs, domain.ErrPreloadUnavailable)
+		require.Nil(t, response)
+	})
+
 	for name, reasons := range map[string][]commonpb.ErrorReason{
 		"absent reference fails the batch": {commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT},
 		"the failure itself is never skipped": {
