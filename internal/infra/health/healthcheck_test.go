@@ -492,3 +492,37 @@ func TestCheckWritesAllowed_NoTornStateBetweenReasons(t *testing.T) {
 		}
 	}
 }
+
+// A peer whose polls keep failing gets its connection re-dialed after
+// peerRestartAfterFailures polls, and the count starts again afterwards.
+func TestHealthChecker_RestartsStuckPeerConnection(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).Return(pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})).AnyTimes()
+		pool.EXPECT().RestartConnection(uint64(8)).Return(nil).Times(1)
+
+		ns := NewMocknodeState(ctrl)
+		ns.EXPECT().IsLeader().Return(true).AnyTimes()
+		ns.EXPECT().GetNodeID().Return(uint64(7)).AnyTimes()
+		ns.EXPECT().MemberIDs().Return([]uint64{7, 8}).AnyTimes()
+		pollFailures, err := sdkmetric.NewMeterProvider().Meter("health-check-test").Int64Counter("test.restart.poll.failures")
+		require.NoError(t, err)
+
+		hc := &HealthChecker{
+			node:         ns,
+			collector:    newFreshCollector(t),
+			servicePool:  pool,
+			logger:       logging.Testing(),
+			pollFailures: pollFailures,
+		}
+
+		for range peerRestartAfterFailures {
+			hc.check(make(chan struct{}))
+		}
+		// The count restarted, so one more failed poll must not restart again.
+		hc.check(make(chan struct{}))
+	})
+}
