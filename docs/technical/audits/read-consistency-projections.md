@@ -146,6 +146,14 @@ batch visibility from durability/flush guarantees. Compare every projected
 key/value with an independent fold of the exact source prefix; totals alone are
 too weak.
 
+Usage cell counters must also be independent of proposal grouping when an
+account stays open. Keep one asset funded while another cell is funded, purged
+and recreated, then repeat the cycle with a color variant. Feed actual FSM logs
+to the builder and compare the exact account count, ledger count, eviction count,
+primary rows and unchanged birth with separate proposals. Repeated ordinary
+annotations still deduplicate; a real cell recreation releases the previous
+purge/creation markers even without an account closure.
+
 ## Query-checkpoint publication
 
 A query checkpoint is a frozen main/read-store pair. The `.ready` marker is
