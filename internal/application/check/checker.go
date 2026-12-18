@@ -4600,28 +4600,17 @@ func (r *proposalBoundaryReader) Next() (uint64, bool, error) {
 		}
 
 		if boundary, ok := r.tracker.Accept(success.GetMaxLogSequence()); ok {
-			r.ephemeralCandidates = make(map[string][]accounttype.CompiledType)
+			r.ephemeralCandidates = nil
 			items, err := query.ReadAuditItems(r.ctx, r.reader, entry.GetSequence())
 			if err != nil {
 				return 0, false, err
-			}
-			add := func(ledger string, typ *commonpb.AccountType) {
-				if typ.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-					r.ephemeralCandidates[ledger] = append(r.ephemeralCandidates[ledger], accounttype.CompileTypes(map[string]*commonpb.AccountType{typ.GetName(): typ})...)
-				}
 			}
 			for _, item := range items {
 				order := &raftcmdpb.Order{}
 				if err := order.UnmarshalVT(item.GetSerializedOrder()); err != nil {
 					return 0, false, fmt.Errorf("decoding proposal lifecycle candidate: %w", err)
 				}
-				ls := order.GetLedgerScoped()
-				if create := ls.GetCreateLedger(); create != nil {
-					for _, typ := range create.GetAccountTypes() {
-						add(ls.GetLedger(), typ)
-					}
-				}
-				add(ls.GetLedger(), ls.GetApply().GetAddAccountType().GetAccountType())
+				r.ephemeralCandidates = accounttype.AppendEphemeralCandidates(r.ephemeralCandidates, order)
 			}
 
 			return boundary, true, nil

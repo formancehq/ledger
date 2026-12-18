@@ -92,6 +92,10 @@ NORMAL writes to a conversion candidate be counted under their own coverage;
 a later metadata-only conversion does not reread undeclared volume keys. An
 existing EPHEMERAL fallback is considered even when a NORMAL override currently
 shadows it. Actual persistence still follows the chart at each candidate write.
+FSM apply, admission and checker proposal discovery share the conservative
+proposed-pattern collector in `domain/accounttype`. It retains attempted
+additions even if skipped and all patterns from removed/re-added names. Each
+caller still owns its order-visible chart and successful-order advancement.
 
 Business volume writes use a dedicated error-returning operation to capture the
 first covered prior value and latest value for each candidate cell. Repeated

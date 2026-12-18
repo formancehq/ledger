@@ -748,3 +748,9 @@ commit. Compare admission metadata resolution with direct and Numscript apply
 across refill, closure/rebirth, and metadata-only chart conversion after earlier
 NORMAL writes. Vary retained-cell counts and repeated writes in writer cost
 checks; neither classification nor prior-state reads should repeat per posting.
+
+Proposal candidate discovery shares a conservative collector across FSM,
+admission and decoded audit orders. Check attempted additions even when skipped,
+removed/re-added names and ledger isolation. Selection does not advance the
+order-visible chart; each caller retains that responsibility. The independent
+incarnation verifier remains a separate oracle for actual lifetime decisions.

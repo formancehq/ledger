@@ -146,22 +146,7 @@ func (b *WriteSet) volumeWriteChart(scope processing.Scope, ledger string) ([]ac
 // candidate are counted under their own coverage. A metadata-only conversion
 // must not reread those earlier volume keys through its narrower scope.
 func (b *WriteSet) prepareAccountTypes(orders []*raftcmdpb.Order) {
-	add := func(ledger string, typ *commonpb.AccountType) {
-		if typ.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-			return
-		}
-		if b.futureEphemeralTypes == nil {
-			b.futureEphemeralTypes = make(map[string][]accounttype.CompiledType)
-		}
-		b.futureEphemeralTypes[ledger] = append(b.futureEphemeralTypes[ledger], accounttype.CompileTypes(map[string]*commonpb.AccountType{typ.GetName(): typ})...)
-	}
-	for _, order := range orders {
-		ls := order.GetLedgerScoped()
-		for _, typ := range ls.GetCreateLedger().GetAccountTypes() {
-			add(ls.GetLedger(), typ)
-		}
-		add(ls.GetLedger(), ls.GetApply().GetAddAccountType().GetAccountType())
-	}
+	b.futureEphemeralTypes = accounttype.CollectEphemeralCandidates(orders)
 }
 
 func (b *WriteSet) tracksEphemeral(key domain.AccountKey) bool {
