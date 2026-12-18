@@ -514,6 +514,71 @@ release:
 release-ci:
     goreleaser release --nightly --clean
 
+release-validate-sboms:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    failed=0
+    for sbom in build/release/*.spdx.json; do
+        [ -f "$sbom" ] || continue
+        if ! jq -e '.packages | length > 0' "$sbom" > /dev/null 2>&1; then
+            echo "error: SBOM has no packages: $sbom" >&2
+            failed=1
+        fi
+        if ! jq -e '.spdxVersion' "$sbom" > /dev/null 2>&1; then
+            echo "error: invalid SPDX document: $sbom" >&2
+            failed=1
+        fi
+    done
+    for cdx in build/release/*.cdx.json; do
+        [ -f "$cdx" ] || continue
+        if ! jq -e '.components | length > 0' "$cdx" > /dev/null 2>&1; then
+            echo "error: CycloneDX SBOM has no components: $cdx" >&2
+            failed=1
+        fi
+        if ! jq -e '.bomFormat' "$cdx" > /dev/null 2>&1; then
+            echo "error: invalid CycloneDX document: $cdx" >&2
+            failed=1
+        fi
+    done
+    exit $failed
+
+release-extract-digests:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    jq -re '
+        [.[] | select(.type=="Docker Manifest") | select(.name == "ghcr.io/formancehq/ledger")]
+        | if length != 1 then error("expected exactly one ledger manifest, got \(length)") else .[0].extra.Digest end
+    ' build/release/artifacts.json
+    jq -r '
+        [.[] | select(.type=="Docker Manifest") | select(.name == "ghcr.io/formancehq/ledger-operator")]
+        | if length == 1 then .[0].extra.Digest elif length == 0 then "" else error("expected 0 or 1 operator manifest, got \(length)") end
+    ' build/release/artifacts.json
+
+release-sign-images ledger_digest operator_digest='':
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cosign version
+    cosign sign --yes "ghcr.io/formancehq/ledger@{{ ledger_digest }}"
+    if [ -n "{{ operator_digest }}" ]; then
+        cosign sign --yes "ghcr.io/formancehq/ledger-operator@{{ operator_digest }}"
+    fi
+
+release-sign-sboms:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for sbom in build/release/*.spdx.json build/release/*.cdx.json; do
+        [ -f "$sbom" ] || continue
+        cosign sign-blob --yes --bundle "${sbom}.bundle" "$sbom"
+    done
+
+release-upload-bundles tag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for bundle in build/release/*.bundle; do
+        [ -f "$bundle" ] || continue
+        gh release upload "{{ tag }}" "$bundle" --clobber
+    done
+
 # Clean build artifacts
 clean:
     rm -rf ledgerctl ledger
