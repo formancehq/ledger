@@ -610,6 +610,7 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 	w.start = &walpb.Snapshot{}
 
 	w.metadata = metadata
+	w.state = state
 
 	if w.tail() != nil {
 		// create encoder (chain crc with the decoder), enable appending
@@ -635,11 +636,21 @@ func (w *WAL) LatestSnapshotEntry() (*walpb.Snapshot, error) {
 // ValidSnapshotEntries returns all the valid snapshot entries in the wal logs in the given directory.
 // Snapshot entries are valid if their index is less than or equal to the most recent committed hardstate.
 func ValidSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, error) {
+	return validSnapshotEntries(lg, walDir, nil)
+}
+
+// ValidSnapshotEntriesForFormat verifies the segment format before accepting
+// snapshots or allowing the caller to reopen the WAL for writing.
+func ValidSnapshotEntriesForFormat(lg *zap.Logger, walDir string, metadata []byte) ([]*walpb.Snapshot, error) {
+	return validSnapshotEntries(lg, walDir, metadata)
+}
+
+func validSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*walpb.Snapshot, error) {
 	const maxReadAttempts = 3
 
 	var lastErr error
 	for attempt := 1; attempt <= maxReadAttempts; attempt++ {
-		snaps, err := validSnapshotEntries(lg, walDir)
+		snaps, err := scanSnapshotEntries(lg, walDir, metadata)
 		if err == nil {
 			return snaps, nil
 		}
@@ -661,7 +672,7 @@ func ValidSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, err
 	return nil, lastErr
 }
 
-func validSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, error) {
+func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*walpb.Snapshot, error) {
 	var snaps []*walpb.Snapshot
 	state := &raftpb.HardState{}
 	var err error
@@ -686,9 +697,15 @@ func validSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, err
 
 	// create a new decoder from the readers on the WAL files
 	decoder := NewDecoder(rs...)
+	formatSeen := false
 
 	for err = decoder.Decode(rec); err == nil; err = decoder.Decode(rec) {
 		switch rec.GetType() {
+		case MetadataType:
+			if metadata != nil && !bytes.Equal(metadata, rec.GetData()) {
+				return nil, fmt.Errorf("unsupported Ledger WAL format %q", rec.GetData())
+			}
+			formatSeen = true
 		case SnapshotType:
 			loadedSnap := &walpb.Snapshot{}
 			pbutil.MustUnmarshalMessage(loadedSnap, rec.GetData())
@@ -704,6 +721,9 @@ func validSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, err
 			}
 			decoder.UpdateCRC(rec.GetCrc())
 		}
+	}
+	if metadata != nil && !formatSeen {
+		return nil, errors.New("missing Ledger WAL format metadata")
 	}
 	// We do not have to read out all the WAL entries
 	// as the decoder is opened in read mode.
@@ -1019,14 +1039,26 @@ func (w *WAL) saveState(s *raftpb.HardState) error {
 	if raft.IsEmptyHardState(s) {
 		return nil
 	}
+	rec := &walpb.Record{Type: new(StateType), Data: pbutil.MustMarshalMessage(s)}
+	if err := w.encoder.encode(rec); err != nil {
+		return err
+	}
 	w.state = s
-	b := pbutil.MustMarshalMessage(s)
-	rec := &walpb.Record{Type: new(StateType), Data: b}
 
-	return w.encoder.encode(rec)
+	return nil
 }
 
 func (w *WAL) Save(st *raftpb.HardState, ents []*raftpb.Entry) error {
+	return w.save(st, ents, false)
+}
+
+// SaveAndSync persists the entries and HardState even on a commit-only update
+// that raft.MustSync would otherwise allow to remain unsynced.
+func (w *WAL) SaveAndSync(st *raftpb.HardState, ents []*raftpb.Entry) error {
+	return w.save(st, ents, true)
+}
+
+func (w *WAL) save(st *raftpb.HardState, ents []*raftpb.Entry, forceSync bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -1041,7 +1073,7 @@ func (w *WAL) Save(st *raftpb.HardState, ents []*raftpb.Entry) error {
 		w.state = &raftpb.HardState{}
 	}
 
-	mustSync := raft.MustSync(st, w.state, len(ents))
+	mustSync := forceSync || raft.MustSync(st, w.state, len(ents))
 
 	// TODO(xiangli): no more reference operator
 	for i := range ents {

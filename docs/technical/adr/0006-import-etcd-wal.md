@@ -16,9 +16,10 @@ changes motivate maintaining the WAL implementation locally.
 2. **Recovery must pair a durable Raft commit with the membership it covers.**
    When the commit and the corresponding `ConfState` are published through
    separate durable writes, a crash between those writes can leave recovery
-   with a newer commit and an older configuration. A typed WAL record lets
-   Ledger persist the commit, the resulting `ConfState`, and its membership
-   index together, through the existing WAL write and recovery path.
+   with a newer commit and an older configuration. The initial proposal used a
+   typed WAL record for the commit and membership. The chosen design
+   reconstructs ordinary membership from the snapshot or local force checkpoint
+   and the entries through the durable commit.
    [Ledger membership durability change](https://github.com/formancehq/ledger/pull/2800)
 
 ## Decision
@@ -26,16 +27,15 @@ changes motivate maintaining the WAL implementation locally.
 Import the small `server/storage/wal` package from etcd into Ledger as a
 pinned copy. Keep upstream framing, checksums, tests, and Apache-2.0
 attribution. The package is small enough to review when updating the upstream
-base. Implement each recovery change where the WAL interprets or publishes
-records. Keeping the dependency as-is would leave the replay change tied to
-an upstream release and would require an extension to write and recover a
-Ledger-specific record. A wrapper sees the result of replay after the WAL
-has already interpreted the record order.
+base. Keeping the dependency as-is would tie the replay correction to an
+upstream release. A wrapper sees the result after the WAL has interpreted the
+record order. The local package also lets Ledger explicitly synchronize a
+commit-only `HardState` when that commit covers a membership change.
 
 The initial import uses `server/v3.7.5` and preserves its on-disk record format.
 It also carries the Ledger fix that preserves errors from syncing the WAL’s
-parent directory during creation. The replay truncation correction and the
-typed membership record are tracked separately from the import.
+parent directory during creation. The replay truncation correction and
+membership recovery are tracked separately from the import.
 [WAL import PR](https://github.com/formancehq/ledger/pull/2806)
 
 ## Consequences

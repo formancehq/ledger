@@ -669,6 +669,44 @@ observing commit releases its local reservation. The entry may survive in the
 journal and apply under a new leader. The new leader waits for its term's
 no-op to apply before admitting membership changes.
 
+#### Recovering committed membership after restart
+
+The physical Raft snapshot records the configuration at its own index. When the
+commit advances across a membership change, Ledger derives the resulting
+configuration with etcd/raft's configuration transitions. It synchronizes the
+new entries and standard WAL `HardState` before publishing the new in-memory
+configuration and its coverage index. The live tracker still applies each
+committed change through `ApplyConfChange` and must agree when it reaches that
+coverage index. Snapshot creation and sending wait for an index that covers the
+configuration. Creation also requires a durable commit at that index, except on
+initial restore into empty storage.
+
+A force removal persists the reduced configuration and its existing coverage in
+a local `MembershipCheckpoint` before using the reduced quorum. A generation
+marker beside the WAL segments identifies the snapshot that requires this
+checkpoint. If the required file is missing, startup fails. A newer coherent
+snapshot supersedes the older checkpoint. A received snapshot seeds a
+replacement WAL with the snapshot record, standard `HardState`, and the Ready
+suffix.
+
+After WAL recovery, startup starts with the snapshot configuration or its force
+checkpoint. It scans the retained committed suffix above that coverage through
+`HardState.Commit`, applying only configuration entries with the same transition
+logic used at commit. A torn `HardState` record leaves the previous durable commit
+as the replay limit. If the retained WAL does not reach that limit, startup
+fails. Reconstruction takes one pass over the already-loaded committed suffix
+and applies a transition only for each configuration entry. Startup initializes
+the serving RawNode with the reconstructed configuration and uses the independent
+FSM cursor for its applied position.
+
+Peer reconciliation and FSM replay run with the recovered configuration.
+Entries already covered by Pebble need no FSM work. A node that needs a donor
+checkpoint still receives outstanding entries for spooling. Its tracker skips
+configuration entries already covered by the WAL. Before starting Raft, the
+node restores retained committed routes for members in the recovered
+configuration so it can reach a donor even when Pebble contains an older peer
+address.
+
 #### Force removal during consensus-based membership changes
 
 `ForceRemoveNode` takes the admission lock independently of the ordinary
@@ -782,15 +820,8 @@ Two other change types targeting the node do not block the call:
   it. The second case covers a refresh that changed the instance ID: an
   `AddLearner` retry with a new identity queues an `UpdateNode`, and the
   tombstone names the identity at removal time. Replay records the nodes its
-  entries added. The cleanup keeps every other row: after a crash between the
-  durable commit and the ConfState update, replay writes a committed addition
-  that the durable ConfState does not list yet, even for a node removed
-  earlier under another identity. That case comes from a crash after the WAL
-  made the commit index durable and before `finishReady` applied the entry.
-  Replay applies the entry to the FSM but not to Raft, and RawNode restarts
-  with `Applied` past it, so the durable ConfState never gains the node and a
-  later restart drops its row through `ReconcileAgainstConfState`. That replay
-  gap predates the force-removal guard and is not closed by this cleanup.
+  entries added. Startup recovers logged membership before it reconciles
+  peer rows. The cleanup keeps every other row.
   This cleanup runs only when startup replays
   the WAL. A node that synchronizes from a leader checkpoint instead replays
   its spool afterwards, and a late refresh in that spool can still rewrite the

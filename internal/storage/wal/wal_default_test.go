@@ -1927,7 +1927,7 @@ func TestAppend_StaleEntriesPiggybackedHardStateIsPersisted(t *testing.T) {
 	require.NoError(t, w.CreateSnapshot(2, cs, nil))
 
 	require.NoError(t, w.Append(
-		hs(1, 1, 5),
+		hs(1, 1, 4),
 		[]*raftpb.Entry{
 			ent(3, 1, []byte("c")),
 			ent(4, 1, []byte("d")),
@@ -1935,10 +1935,10 @@ func TestAppend_StaleEntriesPiggybackedHardStateIsPersisted(t *testing.T) {
 		},
 	))
 
-	// Stale entries (1..2) + a piggy-backed Commit=10. The stale branch
+	// Stale entries (1..2) + a piggy-backed Commit=5. The stale branch
 	// must drop the entries but still flush the new HardState.
 	require.NoError(t, w.Append(
-		hs(1, 1, 10),
+		hs(1, 1, 5),
 		[]*raftpb.Entry{
 			ent(1, 1, []byte("a")),
 			ent(2, 1, []byte("b")),
@@ -1952,7 +1952,7 @@ func TestAppend_StaleEntriesPiggybackedHardStateIsPersisted(t *testing.T) {
 
 	hs, _, err := reopened.InitialState()
 	require.NoError(t, err)
-	require.Equal(t, uint64(10), hs.GetCommit(),
+	require.Equal(t, uint64(5), hs.GetCommit(),
 		"piggy-backed HardState commit on a stale-entry Append must survive across restart (#301)")
 }
 

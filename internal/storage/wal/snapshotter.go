@@ -14,6 +14,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 )
 
 // ErrWALDirectoryMissing reports that the directory holding the WAL — the etcd
@@ -132,42 +134,47 @@ func (s *Snapshotter) checkWALDir() error {
 // caller, which is what distinguishes a retryable failure from a lost WAL.
 func (s *Snapshotter) writeSnapFile(snap *raftpb.Snapshot, data []byte) error {
 	name := s.path(snapFileName(snap.GetMetadata().GetTerm(), snap.GetMetadata().GetIndex()))
+
+	return s.writeAtomicFile(name, data, "snap file")
+}
+
+func (s *Snapshotter) writeAtomicFile(name string, data []byte, label string) error {
 	tmpName := name + ".tmp"
 
 	f, err := s.root.Create(tmpName)
 	if err != nil {
-		return fmt.Errorf("creating temp snap file: %w", err)
+		return fmt.Errorf("creating temp %s: %w", label, err)
 	}
 
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		_ = s.root.Remove(tmpName)
 
-		return fmt.Errorf("writing temp snap file: %w", err)
+		return fmt.Errorf("writing temp %s: %w", label, err)
 	}
 
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
 		_ = s.root.Remove(tmpName)
 
-		return fmt.Errorf("syncing temp snap file: %w", err)
+		return fmt.Errorf("syncing temp %s: %w", label, err)
 	}
 
 	if err := f.Close(); err != nil {
 		_ = s.root.Remove(tmpName)
 
-		return fmt.Errorf("closing temp snap file: %w", err)
+		return fmt.Errorf("closing temp %s: %w", label, err)
 	}
 
 	if err := s.root.Rename(tmpName, name); err != nil {
 		_ = s.root.Remove(tmpName)
 
-		return fmt.Errorf("renaming temp snap file: %w", err)
+		return fmt.Errorf("renaming temp %s: %w", label, err)
 	}
 
 	// Fsync the directory to make the rename durable.
-	if err := s.syncDir(s.name); err != nil {
-		return fmt.Errorf("syncing snap directory: %w", err)
+	if err := s.syncDir(filepath.Dir(name)); err != nil {
+		return fmt.Errorf("syncing directory for %s: %w", label, err)
 	}
 
 	return nil
@@ -527,6 +534,120 @@ func (s *Snapshotter) LoadForIndex(term, index uint64) (*raftpb.Snapshot, error)
 
 func snapFileName(term, index uint64) string {
 	return fmt.Sprintf("%016x-%016x.snap", term, index)
+}
+
+const membershipCheckpointDir = "membership"
+
+func (s *Snapshotter) saveMembershipCheckpoint(meta *raftpb.SnapshotMetadata, cs *raftpb.ConfState, index uint64) error {
+	if cs == nil {
+		return errors.New("missing membership checkpoint ConfState")
+	}
+	checkpoint := &walmembershippb.MembershipCheckpoint{
+		SnapshotIndex:   new(meta.GetIndex()),
+		SnapshotTerm:    new(meta.GetTerm()),
+		MembershipIndex: new(index),
+		ConfState:       cs,
+	}
+	data, err := proto.Marshal(checkpoint)
+	if err != nil {
+		return fmt.Errorf("marshaling membership checkpoint: %w", err)
+	}
+	dir := filepath.Join(etcdWalDir, membershipCheckpointDir)
+	if err := s.root.Mkdir(dir, 0700); err == nil {
+		if err := s.syncDir(etcdWalDir); err != nil {
+			return s.classify(fmt.Errorf("syncing new membership directory: %w", err))
+		}
+	} else if !errors.Is(err, os.ErrExist) {
+		return s.classify(fmt.Errorf("creating membership directory: %w", err))
+	}
+	name := snapFileName(checkpoint.GetSnapshotTerm(), checkpoint.GetSnapshotIndex())
+	if err := s.writeAtomicFile(filepath.Join(dir, name), data, "membership checkpoint"); err != nil {
+		return s.classify(err)
+	}
+
+	return s.checkWALDir()
+}
+
+const membershipCheckpointMarker = "MEMBERSHIP_CHECKPOINT"
+
+// Keep the marker beside the segments so losing membership/ is detectable.
+// A newer snapshot already incorporates the forced removal.
+func (s *Snapshotter) readMembershipCheckpointMarker() (string, error) {
+	data, err := s.root.ReadFile(filepath.Join(etcdWalDir, membershipCheckpointMarker))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	name := string(data)
+	if term, index, ok := parseSnapFileName(name); !ok || snapFileName(term, index) != name {
+		return "", fmt.Errorf("invalid membership checkpoint marker %q", name)
+	}
+
+	return name, nil
+}
+
+func (s *Snapshotter) writeMembershipCheckpointMarker(name string) error {
+	if err := s.writeAtomicFile(filepath.Join(etcdWalDir, membershipCheckpointMarker), []byte(name), "membership checkpoint marker"); err != nil {
+		return s.classify(err)
+	}
+
+	return s.checkWALDir()
+}
+
+func (s *Snapshotter) loadMembershipCheckpoint(snap *raftpb.Snapshot, required bool) (*raftpb.ConfState, *uint64, error) {
+	metadata := snap.GetMetadata()
+	dir := filepath.Join(etcdWalDir, membershipCheckpointDir)
+	name := snapFileName(metadata.GetTerm(), metadata.GetIndex())
+	data, err := s.root.ReadFile(filepath.Join(dir, name))
+	if errors.Is(err, os.ErrNotExist) && !required {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading membership checkpoint %s: %w", name, err)
+	}
+	var checkpoint walmembershippb.MembershipCheckpoint
+	if err := proto.Unmarshal(data, &checkpoint); err != nil {
+		return nil, nil, fmt.Errorf("decoding membership checkpoint %s: %w", name, err)
+	}
+	if checkpoint.SnapshotIndex == nil || checkpoint.SnapshotTerm == nil || checkpoint.MembershipIndex == nil ||
+		checkpoint.GetSnapshotIndex() != metadata.GetIndex() || checkpoint.GetSnapshotTerm() != metadata.GetTerm() {
+		return nil, nil, fmt.Errorf("invalid membership checkpoint for snapshot %s", name)
+	}
+	if metadata == nil {
+		return nil, nil, errors.New("membership checkpoint has no matching WAL snapshot")
+	}
+	cs := checkpoint.GetConfState()
+	if cs == nil {
+		return nil, nil, fmt.Errorf("missing ConfState in membership checkpoint %s", name)
+	}
+
+	return cs, checkpoint.MembershipIndex, nil
+}
+
+func (s *Snapshotter) cleanupMembershipCheckpoints(keepIndex uint64) {
+	dir := filepath.Join(etcdWalDir, membershipCheckpointDir)
+	f, err := s.root.Open(dir)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		_, index, ok := parseSnapFileName(entry.Name())
+		if !ok || entry.IsDir() || index >= keepIndex {
+			continue
+		}
+		// Keep the checkpoint while its snapshot file can select it on boot.
+		if _, err := s.root.Stat(s.path(entry.Name())); errors.Is(err, os.ErrNotExist) {
+			_ = s.root.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
 }
 
 func parseSnapFileName(name string) (term, index uint64, ok bool) {
