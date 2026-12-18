@@ -32,26 +32,7 @@ type ephemeralMetadataAccount struct {
 }
 
 func newEphemeralMetadata(orders []*raftcmdpb.Order) *ephemeralMetadata {
-	p := &ephemeralMetadata{}
-	add := func(ledger string, typ *commonpb.AccountType) {
-		if typ.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-			return
-		}
-		if p.future == nil {
-			p.future = make(map[string][]accounttype.CompiledType)
-		}
-		// Retain every attempted pattern, including a name removed and re-added.
-		p.future[ledger] = append(p.future[ledger], accounttype.CompileTypes(map[string]*commonpb.AccountType{typ.GetName(): typ})...)
-	}
-	for _, order := range orders {
-		ls := order.GetLedgerScoped()
-		for _, typ := range ls.GetCreateLedger().GetAccountTypes() {
-			add(ls.GetLedger(), typ)
-		}
-		add(ls.GetLedger(), ls.GetApply().GetAddAccountType().GetAccountType())
-	}
-
-	return p
+	return &ephemeralMetadata{future: accounttype.CollectEphemeralCandidates(orders)}
 }
 
 // observeAccountTypes runs before a successful order's effects are recorded.
