@@ -133,6 +133,8 @@ type LedgerState struct {
 	// numscripts is the ledger's numscript library: immutable content per
 	// (name, version). "latest" is derived (NumscriptLatest), never stored.
 	numscripts Map[NumscriptKey, string]
+	// numscriptDescriptions holds the description saved with each version.
+	numscriptDescriptions Map[NumscriptKey, string]
 
 	// logs is the ledger's log stream: index i holds the log with ledger-local
 	// id i+1, dense from 1, mirroring the server's LedgerBoundaries.NextLogId
@@ -185,13 +187,14 @@ func NewLedgerState() LedgerState {
 		txByRef:               NewMap[string, int](stringComparer{}, txRefTerm),
 		transactionFieldTypes: NewMap[string, commonpb.MetadataType](stringComparer{}, fieldTypeTerm("TF")),
 
-		indexes:         NewMap[string, bool](stringComparer{}, indexTerm),
-		preparedQueries: NewMap[string, *commonpb.PreparedQuery](stringComparer{}, preparedQueryTerm),
-		numscripts:      NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptTerm),
-		retypeWindows:   NewMap[string, uint32](stringComparer{}, retypeWindowTerm),
-		logs:            NewList[*logRecord](logTerm),
-		incarnations:    NewMap[string, Incarnation](stringComparer{}, incarnationTerm),
-		bulkMetaWritten: NewMap[string, bool](stringComparer{}, bulkWrittenTerm),
+		indexes:               NewMap[string, bool](stringComparer{}, indexTerm),
+		preparedQueries:       NewMap[string, *commonpb.PreparedQuery](stringComparer{}, preparedQueryTerm),
+		numscripts:            NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptTerm),
+		numscriptDescriptions: NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptDescriptionTerm),
+		retypeWindows:         NewMap[string, uint32](stringComparer{}, retypeWindowTerm),
+		logs:                  NewList[*logRecord](logTerm),
+		incarnations:          NewMap[string, Incarnation](stringComparer{}, incarnationTerm),
+		bulkMetaWritten:       NewMap[string, bool](stringComparer{}, bulkWrittenTerm),
 	}
 }
 
@@ -215,7 +218,7 @@ func (s *LedgerState) collections() []interface {
 		s.types, s.volumes, s.metadata, s.ledgerMeta,
 		s.accountFieldTypes, s.ledgerFieldTypes, s.transactionFieldTypes,
 		s.txs, s.indexes, s.preparedQueries, s.numscripts, s.logs, s.retypeWindows,
-		s.incarnations,
+		s.incarnations, s.numscriptDescriptions,
 	}
 }
 

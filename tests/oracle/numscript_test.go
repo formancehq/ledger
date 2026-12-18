@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -817,4 +818,22 @@ func TestScript_InlineScalingRejectedBeforeStateRead(t *testing.T) {
 	want := Admission{reason: domain.ErrNumscriptScalingUnsupported.Reason()}
 	require.Equal(t, want, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, false))))
 	require.Equal(t, want, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, true))))
+}
+
+func TestDescriptionReason(t *testing.T) {
+	t.Parallel()
+
+	for description, want := range map[string]string{
+		"":                        "",
+		"line one\n\tline two":    "",
+		"Répartition":             "",
+		strings.Repeat("d", 1024): "",
+		strings.Repeat("d", 1025): domain.ErrNumscriptDescriptionTooLong.Reason(),
+		"bad\x01description":      domain.ErrNumscriptDescriptionInvalidChar.Reason(),
+		"bad\x7fdescription":      domain.ErrNumscriptDescriptionInvalidChar.Reason(),
+		"bad\u0085description":    domain.ErrNumscriptDescriptionInvalidChar.Reason(),
+		"bad\rdescription":        domain.ErrNumscriptDescriptionInvalidChar.Reason(),
+	} {
+		require.Equal(t, want, descriptionReason(description), "%q", description)
+	}
 }

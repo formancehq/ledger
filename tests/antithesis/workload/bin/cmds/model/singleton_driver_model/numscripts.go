@@ -331,7 +331,8 @@ func storedVersions(ls oracle.LedgerState, name string) []string {
 
 // saveNumscript saves a version of a pool name: usually the next one past the
 // latest, else an out-of-order or an existing one (VERSION_ALREADY_EXISTS), and
-// rarely a malformed version, an empty or garbled content, or a bad name.
+// rarely a malformed version, an empty or garbled content, a bad name, or a
+// description over the length limit or carrying a control character.
 func saveNumscript(src *generation.Source, ledger string, ls oracle.LedgerState) *servicepb.Request {
 	name := generation.Choice(src, numscriptNames)
 	if oneIn(src, 32) {
@@ -350,11 +351,36 @@ func saveNumscript(src *generation.Source, ledger string, ls oracle.LedgerState)
 	}
 
 	return &servicepb.Request{Type: &servicepb.Request_SaveNumscript{SaveNumscript: &servicepb.SaveNumscriptRequest{
-		Ledger:  ledger,
-		Name:    name,
-		Version: saveVersion(src, ls, name),
-		Content: content,
+		Ledger:      ledger,
+		Name:        name,
+		Version:     saveVersion(src, ls, name),
+		Content:     content,
+		Description: numscriptDescription(src),
 	}}}
+}
+
+// numscriptDescription is usually empty or a short line, sometimes multi-line
+// (newline and tab are allowed), at the 1024-byte limit, or one of the invalid
+// forms: one byte over the limit, a C0 control, DEL, or a C1 control.
+func numscriptDescription(src *generation.Source) string {
+	switch src.Intn(16) {
+	case 0, 1, 2, 3, 4, 5, 6:
+		return ""
+	case 7, 8, 9:
+		return generation.Choice(src, []string{"fee split", "payout", "Répartition"})
+	case 10:
+		return "line one\n\tline two"
+	case 11:
+		return strings.Repeat("d", 1024)
+	case 12:
+		return strings.Repeat("d", 1025)
+	case 13:
+		return "bad\x01description"
+	case 14:
+		return "bad\x7fdescription"
+	default:
+		return "bad\u0085description"
+	}
 }
 
 func saveVersion(src *generation.Source, ls oracle.LedgerState, name string) string {
@@ -424,7 +450,8 @@ func validateSavedNumscriptLog(expected *commonpb.NumscriptInfo, payload *common
 	}
 
 	if got.GetName() != expected.GetName() || got.GetVersion() != expected.GetVersion() ||
-		got.GetContent() != expected.GetContent() || got.GetLedger() != expected.GetLedger() {
+		got.GetContent() != expected.GetContent() || got.GetLedger() != expected.GetLedger() ||
+		got.GetDescription() != expected.GetDescription() {
 		return fmt.Errorf("saved numscript log %s@%s on %s does not match the save of %s@%s on %s",
 			got.GetName(), got.GetVersion(), got.GetLedger(), expected.GetName(), expected.GetVersion(), expected.GetLedger())
 	}

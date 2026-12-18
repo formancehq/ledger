@@ -79,8 +79,10 @@ const (
 // served after its account's EPHEMERAL predecessor closed. Without them the
 // cross-read date rules could pass vacuously.
 const (
-	coverageDatesMovedMessage    = coveragePrefix + "an account lifetime was observed at two write counts"
-	coverageDatesReopenedMessage = coveragePrefix + "a reopened account lifetime was observed"
+	coverageDatesMovedMessage     = coveragePrefix + "an account lifetime was observed at two write counts"
+	coverageDatesReopenedMessage  = coveragePrefix + "a reopened account lifetime was observed"
+	coveragePurgedAccountsMessage = coveragePrefix + "a served log listed closed accounts"
+	coverageDescriptionMessage    = coveragePrefix + "a numscript description was read back"
 )
 
 // Query probes are evaluated by served pages; lifecycle probes are evaluated
@@ -109,7 +111,8 @@ func checkpointCoverageMessages() []string {
 func coverageMessages() []string {
 	out := append(queryCoverageMessages(), checkpointCoverageMessages()...)
 
-	return append(out, coverageDeletionMessage, coveragePromotionMessage, coverageDatesMovedMessage, coverageDatesReopenedMessage)
+	return append(out, coverageDeletionMessage, coveragePromotionMessage, coverageDatesMovedMessage, coverageDatesReopenedMessage,
+		coveragePurgedAccountsMessage, coverageDescriptionMessage)
 }
 
 // registerCoverage declares every probe before the run loop starts, so one that

@@ -50,6 +50,13 @@ func numscriptTerm(k NumscriptKey, content string) Digest {
 	return t.sum()
 }
 
+func numscriptDescriptionTerm(k NumscriptKey, description string) Digest {
+	t := newTerm("NSD")
+	t.str(k.Name, k.Version, description)
+
+	return t.sum()
+}
+
 // maxForceBalance is what every balance read returns under force
 // (numscript.MaxForceBalance on the server).
 var maxForceBalance = new(big.Int).Lsh(big.NewInt(1), 256)
@@ -85,6 +92,13 @@ func (s LedgerState) NumscriptContent(name, version string) (string, bool) {
 	return s.numscripts.Get(NumscriptKey{Name: name, Version: version})
 }
 
+// NumscriptDescription returns the description saved with one exact version.
+func (s LedgerState) NumscriptDescription(name, version string) string {
+	description, _ := s.numscriptDescriptions.Get(NumscriptKey{Name: name, Version: version})
+
+	return description
+}
+
 // Numscripts returns every stored library version.
 func (s LedgerState) Numscripts() map[NumscriptKey]string {
 	out := maps.Collect(s.numscripts.All())
@@ -93,8 +107,8 @@ func (s LedgerState) Numscripts() map[NumscriptKey]string {
 }
 
 // savePayloadReason is the part of processSaveNumscript that runs before the
-// ledger is loaded: name, content, parse, then version syntax. Empty when the
-// payload is valid.
+// ledger is loaded: name, content, description, parse, then version syntax.
+// Empty when the payload is valid.
 func savePayloadReason(req *servicepb.SaveNumscriptRequest) string {
 	if err := domain.ValidateNumscriptName(req.GetName()); err != nil {
 		return err.Reason()
@@ -102,6 +116,10 @@ func savePayloadReason(req *servicepb.SaveNumscriptRequest) string {
 
 	if req.GetContent() == "" {
 		return domain.ErrNumscriptContentRequired.Reason()
+	}
+
+	if reason := descriptionReason(req.GetDescription()); reason != "" {
+		return reason
 	}
 
 	if parsed := parseScript(req.GetContent()); parsed.parseErr {
@@ -128,13 +146,35 @@ func (s *LedgerState) applySaveNumscript(req *servicepb.SaveNumscriptRequest) Or
 	}
 
 	s.numscripts = s.numscripts.Set(key, req.GetContent())
+	if req.GetDescription() != "" {
+		s.numscriptDescriptions = s.numscriptDescriptions.Set(key, req.GetDescription())
+	}
 
 	return OrderResult{OK: true, SavedNumscript: &commonpb.NumscriptInfo{
-		Name:    req.GetName(),
-		Content: req.GetContent(),
-		Version: req.GetVersion(),
-		Ledger:  req.GetLedger(),
+		Name:        req.GetName(),
+		Content:     req.GetContent(),
+		Version:     req.GetVersion(),
+		Ledger:      req.GetLedger(),
+		Description: req.GetDescription(),
 	}}
+}
+
+// descriptionReason holds a numscript description to the documented contract:
+// at most 1024 bytes, and no control character other than newline and tab
+// (C0, DEL and C1 are refused).
+func descriptionReason(description string) string {
+	if len(description) > 1024 {
+		return domain.ErrNumscriptDescriptionTooLong.Reason()
+	}
+
+	for _, r := range description {
+		control := r < 0x20 || (r >= 0x7f && r <= 0x9f)
+		if control && r != '\n' && r != '\t' {
+			return domain.ErrNumscriptDescriptionInvalidChar.Reason()
+		}
+	}
+
+	return ""
 }
 
 // parsedScript is one script text's parse and compile, which depend on the text

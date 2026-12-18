@@ -796,6 +796,8 @@ func (c *Checker) validateLogQuery(ctx context.Context, client servicepb.BucketS
 				// Coverage: a descending page matched the model.
 				assert.Reachable("singleton_driver_model: reverse log query served results", internal.Details{"ledger": ledger})
 			}
+			emitCoverage(slices.ContainsFunc(page, func(row serverLogRow) bool { return row.accounts != "" }),
+				coveragePurgedAccountsMessage, internal.Details{"ledger": ledger})
 		}
 
 		return
