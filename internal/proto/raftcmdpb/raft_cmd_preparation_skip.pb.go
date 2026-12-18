@@ -8,9 +8,9 @@ import (
 	slices "slices"
 )
 
-// CanCheckSkipBeforePreparation reports whether the order opts into a
+// IsSkippable reports whether the order opts into a
 // reason from the public action's allowed_skippable_reasons annotation.
-func CanCheckSkipBeforePreparation(x *LedgerApplyOrder) bool {
+func IsSkippable(x *LedgerApplyOrder) bool {
 	switch x.GetData().(type) {
 	case *LedgerApplyOrder_CreateTransaction:
 		return slices.Contains(x.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)

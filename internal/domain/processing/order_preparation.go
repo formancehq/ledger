@@ -109,7 +109,7 @@ func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.Preparatio
 	if len(journal.GetExpectedOutputs()) != 0 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries expected outputs"}
 	}
-	if !raftcmdpb.CanCheckSkipBeforePreparation(order.GetLedgerScoped().GetApply()) {
+	if !raftcmdpb.IsSkippable(order.GetLedgerScoped().GetApply()) {
 		return domain.ErrPreloadUnavailable
 	}
 

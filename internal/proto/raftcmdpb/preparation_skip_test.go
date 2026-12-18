@@ -8,7 +8,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
-func TestCanCheckSkipBeforePreparation(t *testing.T) {
+func TestIsSkippable(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -39,9 +39,9 @@ func TestCanCheckSkipBeforePreparation(t *testing.T) {
 			t.Parallel()
 
 			order := &LedgerApplyOrder{Data: tc.data}
-			require.False(t, CanCheckSkipBeforePreparation(order))
+			require.False(t, IsSkippable(order))
 			order.SkippableReasons = []commonpb.ErrorReason{tc.reason}
-			require.Equal(t, tc.want, CanCheckSkipBeforePreparation(order))
+			require.Equal(t, tc.want, IsSkippable(order))
 		})
 	}
 }

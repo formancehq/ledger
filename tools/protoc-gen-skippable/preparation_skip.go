@@ -64,9 +64,9 @@ func generatePreparationSkip(gen *protogen.Plugin, allowed protoreflect.Extensio
 	g.P()
 	g.P("package ", raftFile.GoPackageName)
 	g.P()
-	g.P("// CanCheckSkipBeforePreparation reports whether the order opts into a")
+	g.P("// IsSkippable reports whether the order opts into a")
 	g.P("// reason from the public action's allowed_skippable_reasons annotation.")
-	g.P("func CanCheckSkipBeforePreparation(x *", raft.GoIdent.GoName, ") bool {")
+	g.P("func IsSkippable(x *", raft.GoIdent.GoName, ") bool {")
 	if len(cases) != 0 {
 		contains := g.QualifiedGoIdent(protogen.GoIdent{GoName: "Contains", GoImportPath: "slices"})
 		g.P("switch x.GetData().(type) {")
