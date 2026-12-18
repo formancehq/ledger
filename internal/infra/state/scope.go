@@ -110,7 +110,7 @@ type gatedScope struct {
 	// NewScope/NewProposalScope rewrite in place between phases.
 	gatedLedgers               *gatedAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader]
 	gatedBoundaries            *gatedAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader]
-	gatedVolumes               *gatedAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]
+	gatedVolumes               *volumeWriter
 	gatedAccountMetadata       *gatedAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
 	gatedLedgerMetadata        *gatedAccessor[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
 	gatedTransactionReferences *gatedAccessor[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue, commonpb.TransactionReferenceValueReader]
@@ -291,7 +291,7 @@ func NewScopeFactory(
 	}
 	g.gatedLedgers = newGatedAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](inner.ledgers, g, dal.SubAttrLedger)
 	g.gatedBoundaries = newGatedAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader](inner.boundaries, g, dal.SubAttrBoundary)
-	g.gatedVolumes = newGatedAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](inner.volumes, g, dal.SubAttrVolume)
+	g.gatedVolumes = &volumeWriter{Accessor: newGatedAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](inner.volumes, g, dal.SubAttrVolume), scope: g, batch: inner}
 	g.gatedAccountMetadata = newGatedAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader](inner.accountMetadata, g, dal.SubAttrMetadata)
 	g.gatedLedgerMetadata = newGatedAccessor[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader](inner.ledgerMetadata, g, dal.SubAttrLedgerMetadata)
 	g.gatedTransactionReferences = newGatedAccessor[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue, commonpb.TransactionReferenceValueReader](inner.transactionReferences, g, dal.SubAttrReference)

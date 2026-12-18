@@ -27,6 +27,11 @@ flowchart TD
 The scope exposes typed accessors such as `Ledgers()` and `Volumes()`.
 `gatedAccessor.Get` and `Delete` check declared coverage before delegating;
 `Put` stages an overlay mutation without requiring a preload of the new key.
+Business volume mutations use the separate `VolumeWriter.PutVolume` operation,
+which can return coverage/read errors while capturing candidate before/after
+state. Successful order finalization consumes those captures; it alone decides
+closure. Skippable orders defer this operation until their staged volumes flush
+on success.
 The parent `WriteSet` supplies the raw accessors. See
 [`accessor.go`](../../../../../internal/infra/state/accessor.go) and
 [`scope.go`](../../../../../internal/infra/state/scope.go).

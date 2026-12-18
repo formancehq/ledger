@@ -148,7 +148,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		}
 
 		sourceVol.GetOutput().SetFromUint256(&sum)
-		s.Volumes().Put(sourceKey, sourceVol)
+		if err := putVolume(s.Volumes(), sourceKey, sourceVol); err != nil {
+			return nil, domain.StoreFailure("writing source volume", err)
+		}
 
 		// Update destination input (money coming in)
 		destKey := domain.NewVolumeKey(ledgerName, posting.Destination, posting.Asset, posting.Color)
@@ -186,7 +188,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		}
 
 		destVol.GetInput().SetFromUint256(&sum)
-		s.Volumes().Put(destKey, destVol)
+		if err := putVolume(s.Volumes(), destKey, destVol); err != nil {
+			return nil, domain.StoreFailure("writing destination volume", err)
+		}
 	}
 
 	// Collect account metadata from script execution for return. The caller

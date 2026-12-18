@@ -120,6 +120,9 @@ type WriteSet struct {
 	closedAccounts       []accountClosure
 	ephemeral            *ephemeralIncarnations
 	futureEphemeralTypes map[string][]accounttype.CompiledType
+	volumeChartLedger    string
+	volumeChart          []accounttype.CompiledType
+	volumeCandidates     map[domain.AccountKey]bool
 
 	// firstUsages holds, per account written by this proposal's logs, the
 	// earliest effective date of those writes (domain.VisitAccountWrites).
@@ -1032,6 +1035,9 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.incarnationsEnabled = false
 	b.ephemeral = nil
 	b.futureEphemeralTypes = nil
+	b.volumeChartLedger = ""
+	b.volumeChart = nil
+	clear(b.volumeCandidates)
 	clear(b.firstUsages)
 	b.closedAccounts = b.closedAccounts[:0]
 	b.volumes.Reset()
@@ -1240,6 +1246,12 @@ func (b *WriteSet) ResolveNumscriptContent(ledgerName string, name, version stri
 // WriteSet can attribute volume touches to the order that produced them. See
 // purgedByLog for how the recorded touches are consumed at Merge time.
 func (b *WriteSet) BeginOrder(orderIndex int) {
+	b.volumeChartLedger = ""
+	b.volumeChart = nil
+	clear(b.volumeCandidates)
+	if b.ephemeral != nil {
+		clear(b.ephemeral.writes)
+	}
 	b.volumes.BeginSlot(orderIndex)
 	b.accountMetadata.BeginSlot(orderIndex)
 }

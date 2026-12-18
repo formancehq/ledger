@@ -93,6 +93,17 @@ a later metadata-only conversion does not reread undeclared volume keys. An
 existing EPHEMERAL fallback is considered even when a NORMAL override currently
 shadows it. Actual persistence still follows the chart at each candidate write.
 
+Business volume writes use a dedicated error-returning operation to capture the
+first covered prior value and latest value for each candidate cell. Repeated
+writes reuse that capture without rereading the prior state. Candidate matching
+is memoized per account within the order only on ledgers with relevant patterns.
+Generic attribute `Put` does not acquire a hidden read. Repeated writes keep the order's
+initial state, so a temporary zero balance does not close an account. Skippable
+orders buffer volumes first and capture transitions only when the successful
+order overlay flushes into the parent. Failed or skipped orders therefore cannot
+publish lifecycle effects. Audit replay uses the same writer. Raw engine writes
+retain covered reduction at order finalization.
+
 Each candidate order reduces only its touched cells. Live-cell counts avoid
 scanning retained assets/colors. Closure clears locally staged volume/metadata
 keys for that address and stages account-exact range tombstones for old primary
@@ -121,7 +132,12 @@ assets/colors. Successfully read base balances and charts are memoized for that
 admission attempt; no lifecycle locks cross proposal submission. Posting-only
 batches skip this additional admission work. Audit replay, the independent
 incarnation verifier, and the log-replay checker apply the same order boundaries;
-checkpoint restore retains the final committed lifetime.
+checkpoint restore retains the final committed lifetime. Admission and apply
+must agree on these metadata visibility boundaries even without concurrent
+writes: retries can repair a stale observation, but cannot repair different
+closure rules. Parity regressions cover temporary zero within one order,
+closure and recreation across orders, and earlier NORMAL volume writes followed
+by metadata-only EPHEMERAL conversion.
 
 `TestOrderLifecycleCostDoesNotGrowWithRetainedCells` gives finalization coverage
 for one touched cell and incarnation counts representing 0 or 10,000 retained

@@ -164,7 +164,9 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 	}
 
 	sourceVol.GetOutput().SetFromUint256(&sum)
-	s.Volumes().Put(sourceKey, sourceVol)
+	if err := putVolume(s.Volumes(), sourceKey, sourceVol); err != nil {
+		return domain.StoreFailure("writing source volume", err)
+	}
 
 	// Destination receives credit - increase Input
 	destKey := cachedVolumeKey(ledgerName, posting.GetDestination(), posting.GetAsset(), color, assetCache)
@@ -196,7 +198,9 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 	}
 
 	destVol.GetInput().SetFromUint256(&sum)
-	s.Volumes().Put(destKey, destVol)
+	if err := putVolume(s.Volumes(), destKey, destVol); err != nil {
+		return domain.StoreFailure("writing destination volume", err)
+	}
 
 	return nil
 }
