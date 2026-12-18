@@ -222,7 +222,7 @@ type auditEntry struct {
 	itemSeqs   []uint64 // success only, one per order on direct reads; absent on list pages
 }
 
-func auditEntryOf(e *auditpb.AuditEntry) auditEntry {
+func auditEntryOf(e *auditpb.AuditEntryView) auditEntry {
 	out := auditEntry{
 		seq:        e.GetSequence(),
 		proposalID: e.GetProposalId(),

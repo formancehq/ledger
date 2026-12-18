@@ -218,7 +218,7 @@ func (s *Store) IsWriteStalled() bool {
 //	0x01  Attributes   — derived data (volumes, metadata, transactions, ...).
 //	0x02  Cache        — in-memory cache snapshot persisted before checkpoints.
 //	0x03  Per-ledger   — per-ledger config/state (prepared queries, reversions, mirror).
-//	0x04  History            — permanent history (logs, audit entries/items, applied proposals).
+//	0x04  History            — permanent history (log references and audit entries/items).
 //	0x05  Idempotency        — TTL-managed idempotency keys (evicted by Raft command).
 //	0x06  Global             — state retained across a cross-cluster restore.
 //	0x07  ClusterTransient   — FSM-tracked state that has no meaning after restore (backup jobs, future ephemeral state).
@@ -285,10 +285,10 @@ const (
 
 // History sub-prefixes (zone 0x04).
 const (
-	SubHistoryLog             byte = 0x01
-	SubHistoryAudit           byte = 0x02
-	SubHistoryAuditItem       byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
-	SubHistoryAppliedProposal byte = 0x04 // [ZoneHistory][SubHistoryAppliedProposal][applied_proposal_seq BE 8] → AppliedProposal
+	SubHistoryLog       byte = 0x01 // [ZoneHistory][SubHistoryLog][last_log_seq BE 8] → audit range reference
+	SubHistoryAudit     byte = 0x02 // [ZoneHistory][SubHistoryAudit][audit_seq BE 8] → AuditRecord
+	SubHistoryAuditItem byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
+	_                   byte = 0x04 // retired applied-proposal index
 )
 
 // Idempotency sub-prefixes (zone 0x05).
@@ -1788,9 +1788,22 @@ func WithResetFunc(fn func(proto.Message)) ProtoCursorOption {
 	return func(c *protoCursorConfig) { c.resetFunc = fn }
 }
 
+type protoIterator interface {
+	First() bool
+	Next() bool
+	Error() error
+	Close() error
+}
+
+type protoValueIterator interface {
+	protoIterator
+	ValueAndErr() ([]byte, error)
+}
+
 // ProtoCursor implements Cursor[T] for Pebble where T is a proto.Message pointer.
 type ProtoCursor[T proto.Message] struct {
-	iter      *pebble.Iterator
+	iter      protoIterator
+	decode    func(T) error
 	started   bool
 	elemTyp   reflect.Type
 	reuse     bool
@@ -1799,7 +1812,29 @@ type ProtoCursor[T proto.Message] struct {
 	item      T // reused when reuse=true
 }
 
-func NewProtoCursor[T proto.Message](iter *pebble.Iterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
+func NewProtoCursor[T proto.Message](iter protoValueIterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
+	return NewDecodedProtoCursor(iter, func(item T) error {
+		value, err := iter.ValueAndErr()
+		if err != nil {
+			return fmt.Errorf("reading value: %w", err)
+		}
+		// Fast path: vtprotobuf UnmarshalVT avoids reflection-based decoding.
+		if vu, ok := any(item).(vtUnmarshaler); ok {
+			err = vu.UnmarshalVT(value)
+		} else {
+			err = proto.Unmarshal(value, item)
+		}
+		if err != nil {
+			return fmt.Errorf("unmarshaling: %w", err)
+		}
+
+		return nil
+	}, opts...)
+}
+
+// NewDecodedProtoCursor decodes the positioned iterator value directly into
+// the result message, including any fields stored outside the value itself.
+func NewDecodedProtoCursor[T proto.Message](iter protoIterator, decode func(T) error, opts ...ProtoCursorOption) *ProtoCursor[T] {
 	var cfg protoCursorConfig
 	for _, o := range opts {
 		o(&cfg)
@@ -1809,6 +1844,7 @@ func NewProtoCursor[T proto.Message](iter *pebble.Iterator, opts ...ProtoCursorO
 
 	return &ProtoCursor[T]{
 		iter:      iter,
+		decode:    decode,
 		elemTyp:   reflect.TypeOf(zero).Elem(),
 		reuse:     cfg.reuse,
 		resetFunc: cfg.resetFunc,
@@ -1837,11 +1873,6 @@ func (c *ProtoCursor[T]) Next() (T, error) {
 		return zero, io.EOF
 	}
 
-	value, err := c.iter.ValueAndErr()
-	if err != nil {
-		return zero, fmt.Errorf("reading value: %w", err)
-	}
-
 	var item T
 	if c.reuse && c.hasItem {
 		if c.resetFunc != nil {
@@ -1858,13 +1889,8 @@ func (c *ProtoCursor[T]) Next() (T, error) {
 		}
 	}
 
-	// Fast path: vtprotobuf UnmarshalVT avoids reflection-based decoding.
-	if vu, ok := any(item).(vtUnmarshaler); ok {
-		if err := vu.UnmarshalVT(value); err != nil {
-			return zero, fmt.Errorf("unmarshaling: %w", err)
-		}
-	} else if err := proto.Unmarshal(value, item); err != nil {
-		return zero, fmt.Errorf("unmarshaling: %w", err)
+	if err := c.decode(item); err != nil {
+		return zero, err
 	}
 
 	return item, nil

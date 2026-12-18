@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/formancehq/ledger/v3/internal/pkg/httptransport"
@@ -75,16 +74,16 @@ func newHTTPSink(cfg HTTPSinkConfig, defaultTransport http.RoundTripper) (_ *HTT
 	}, nil
 }
 
-func (s *HTTPSink) Publish(ctx context.Context, events []*eventspb.Event) (retErr error) {
+func (s *HTTPSink) Publish(ctx context.Context, events []*eventspb.AuditEvent) (retErr error) {
 	defer s.errors.sanitizeReturned(&retErr)
 	for _, event := range events {
-		data, err := SerializeEvent(event, s.format)
+		data, err := serializeAuditEvent(event, s.format)
 		if err != nil {
-			return fmt.Errorf("serializing event seq=%d: %w", event.GetLogSequence(), err)
+			return fmt.Errorf("serializing event seq=%d: %w", event.GetAudit().GetSequence(), err)
 		}
 
 		if err := s.post(ctx, event, data); err != nil {
-			return fmt.Errorf("posting event seq=%d: %w", event.GetLogSequence(), err)
+			return fmt.Errorf("posting event seq=%d: %w", event.GetAudit().GetSequence(), err)
 		}
 	}
 
@@ -100,7 +99,7 @@ func (s *HTTPSink) Close() (retErr error) {
 	return nil
 }
 
-func (s *HTTPSink) post(ctx context.Context, event *eventspb.Event, body []byte) error {
+func (s *HTTPSink) post(ctx context.Context, event *eventspb.AuditEvent, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("creating request: %w", err)
@@ -112,9 +111,8 @@ func (s *HTTPSink) post(ctx context.Context, event *eventspb.Event, body []byte)
 	}
 
 	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("X-Event-Type", strings.ToLower(event.GetType().String()))
-	req.Header.Set("X-Ledger", event.GetLedger())
-	req.Header.Set("X-Log-Sequence", strconv.FormatUint(event.GetLogSequence(), 10))
+	req.Header.Set("X-Event-Version", event.GetVersion())
+	req.Header.Set("X-Audit-Sequence", strconv.FormatUint(event.GetAudit().GetSequence(), 10))
 
 	if s.secret != "" {
 		mac := hmac.New(sha256.New, []byte(s.secret))

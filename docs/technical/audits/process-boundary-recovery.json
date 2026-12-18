@@ -19,7 +19,6 @@
     "internal/infra/state/query_checkpoint_scheduler*.go",
     "internal/infra/state/recovery*.go",
     "internal/application/indexbuilder/**",
-    "internal/application/auditindexer/**",
     "internal/application/usagebuilder/**",
     "internal/application/backup/**",
     "internal/infra/backup/**",

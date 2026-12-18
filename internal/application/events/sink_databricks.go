@@ -62,16 +62,14 @@ func databricksConfigFromProto(pb *commonpb.DatabricksSinkConfig) (DatabricksSin
 	return cfg, nil
 }
 
-const defaultDatabricksTable = "ledger_events"
+const defaultDatabricksTable = "ledger_audit_events"
 
 // DatabricksCreateTableDDL returns the CREATE TABLE statement for the events
-// Delta table. DECIMAL(20,0) preserves every admitted uint64 log sequence;
+// Delta table. DECIMAL(20,0) preserves every admitted uint64 audit sequence;
 // the data column uses STRING to hold queryable JSON.
 func DatabricksCreateTableDDL(qualifiedTable string) string {
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-    log_sequence DECIMAL(20,0),
-    type         STRING,
-    ledger       STRING,
+    audit_sequence DECIMAL(20,0),
     date         TIMESTAMP,
     data         STRING
 ) USING DELTA`, qualifiedTable)
@@ -194,7 +192,7 @@ func initializeDatabricksSink(ctx context.Context, db *sql.DB, cfg DatabricksSin
 	}, nil
 }
 
-func (s *DatabricksSink) Publish(ctx context.Context, events []*eventspb.Event) (retErr error) {
+func (s *DatabricksSink) Publish(ctx context.Context, events []*eventspb.AuditEvent) (retErr error) {
 	defer s.errors.sanitizeReturned(&retErr)
 	if len(events) == 0 {
 		return nil
@@ -202,21 +200,20 @@ func (s *DatabricksSink) Publish(ctx context.Context, events []*eventspb.Event) 
 
 	var (
 		sb   strings.Builder
-		args = make([]any, 0, len(events)*5)
+		args = make([]any, 0, len(events)*3)
 	)
 
 	sb.WriteString("INSERT INTO ")
 	sb.WriteString(s.qualifiedTable)
-	sb.WriteString(" (log_sequence, type, ledger, date, data) VALUES ")
+	sb.WriteString(" (audit_sequence, date, data) VALUES ")
 
 	for i, event := range events {
-		data, err := eventToSinkJSON(event)
+		data, err := serializeAuditEvent(event, FormatJSON)
 		if err != nil {
-			return fmt.Errorf("serializing event seq=%d: %w", event.GetLogSequence(), err)
+			return fmt.Errorf("serializing event seq=%d: %w", event.GetAudit().GetSequence(), err)
 		}
 
-		eventType := strings.ToLower(event.GetType().String())
-		eventDate := event.GetDate().AsTime().Time
+		eventDate := event.GetAudit().GetTimestamp().AsTime().Time
 
 		if i > 0 {
 			sb.WriteString(", ")
@@ -225,9 +222,9 @@ func (s *DatabricksSink) Publish(ctx context.Context, events []*eventspb.Event) 
 		// Bind the exact base-10 digits as STRING: database/sql and the
 		// Databricks driver reject uint64 values above MaxInt64 before SQL runs.
 		// Cast explicitly so the warehouse stores an exact numeric sequence.
-		sb.WriteString("(CAST(? AS DECIMAL(20,0)), ?, ?, ?, ?)")
+		sb.WriteString("(CAST(? AS DECIMAL(20,0)), ?, ?)")
 
-		args = append(args, strconv.FormatUint(event.GetLogSequence(), 10), eventType, event.GetLedger(), eventDate, string(data))
+		args = append(args, strconv.FormatUint(event.GetAudit().GetSequence(), 10), eventDate, string(data))
 	}
 
 	if _, err := s.db.ExecContext(ctx, sb.String(), args...); err != nil {

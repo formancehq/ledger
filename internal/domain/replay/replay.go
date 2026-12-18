@@ -284,7 +284,7 @@ type pendingEphemeralPurge struct {
 // asset) can have different purge fates, and collapsing them would let
 // EXCLUSION_RECORD_MISMATCH miss a real divergence. The integrity checker
 // uses it to derive its exclusion set independently of the
-// AppliedProposal.TransientVolumes / LedgerLog.PurgedVolumes records —
+// AuditEffects.TransientVolumes / LedgerLog.PurgedVolumes records —
 // neither is bound to the audit hash chain, so trusting them would let a
 // tampered store hide live mutations on otherwise-purged accounts. Other
 // replay consumers (backup rebuild) pass nil to discard.
@@ -435,7 +435,7 @@ func ApplyPostings(
 // WriteSet.Merge(). When collector is non-nil, every purged
 // (ledger, account, asset) tuple is reported to it — the integrity checker
 // uses this to build its exclusion set independently of the unhashed
-// AppliedProposal / LedgerLog proto records.
+// AuditEffects / LedgerLog proto records.
 func SimulateEphemeralPurge(
 	ledger string,
 	postings []*commonpb.Posting,

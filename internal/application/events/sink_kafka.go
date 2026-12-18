@@ -86,7 +86,7 @@ func NewKafkaSink(cfg KafkaSinkConfig) (_ *KafkaSink, retErr error) {
 	return sink, nil
 }
 
-func (s *KafkaSink) Publish(ctx context.Context, events []*eventspb.Event) (retErr error) {
+func (s *KafkaSink) Publish(ctx context.Context, events []*eventspb.AuditEvent) (retErr error) {
 	defer s.errors.sanitizeReturned(&retErr)
 	if !s.beginPublish() {
 		return kafkaSinkClosedError()
@@ -97,20 +97,19 @@ func (s *KafkaSink) Publish(ctx context.Context, events []*eventspb.Event) (retE
 	deliveries := make([]chan *sarama.ProducerError, 0, len(events))
 
 	for _, event := range events {
-		data, err := SerializeEvent(event, s.format)
+		data, err := serializeAuditEvent(event, s.format)
 		if err != nil {
-			return fmt.Errorf("serializing event seq=%d: %w", event.GetLogSequence(), err)
+			return fmt.Errorf("serializing event seq=%d: %w", event.GetAudit().GetSequence(), err)
 		}
 
-		eventType := strings.ToLower(event.GetType().String())
 		delivery := make(chan *sarama.ProducerError, 1)
 		msgs = append(msgs, &sarama.ProducerMessage{
 			Topic:    s.topic,
-			Key:      sarama.StringEncoder(event.GetLedger()),
+			Key:      sarama.StringEncoder(EventApp),
 			Value:    sarama.ByteEncoder(data),
 			Metadata: delivery,
 			Headers: []sarama.RecordHeader{
-				{Key: []byte("event_type"), Value: []byte(eventType)},
+				{Key: []byte("event_version"), Value: []byte(event.GetVersion())},
 			},
 		})
 		deliveries = append(deliveries, delivery)

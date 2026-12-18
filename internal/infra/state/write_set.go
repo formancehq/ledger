@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"hash"
 	"slices"
 	"sort"
 
@@ -97,7 +98,7 @@ type WriteSet struct {
 	purgedVolumeKeys []domain.VolumeKey
 
 	// transientVolumes holds unique transient (account, asset) volumes per
-	// ledger, populated during Merge for inclusion in the AppliedProposal
+	// ledger, populated during Merge for inclusion in the AuditEffects
 	// entry. The asset dimension is preserved so a multi-asset account is
 	// correctly described when only some of its assets are transient.
 	transientVolumes map[string][]*commonpb.TouchedVolume
@@ -244,7 +245,8 @@ type mergeDrained struct {
 // created log or a reference back to an idempotency-matched prior log).
 // Merge filters out the ReferenceSequence entries, injects the per-log
 // purged_volumes subset (see purgedByLog), and writes the resulting logs to
-// Pebble via AppendLogs. Pass nil when the proposal produced no orders
+// Pebble. An audited proposal indexes references to its pending audit record.
+// Pass nil when the proposal produced no orders
 // (technical-only path).
 //
 // Merge is structured in four phases so Pebble keys are written in
@@ -266,8 +268,8 @@ type mergeDrained struct {
 //     mergeSimpleWithCache so the marshaled value bytes are shared.
 //     ZonePerLedger (0x03): SubPLReversions (01) → MirrorSourceHead (04) →
 //     MirrorStatus (06). Sub-prefix 05 is reserved and unused (EN-1513).
-//     ZoneHistory (0x04): SubHistoryLog (01) via AppendLogs. SubHistoryAudit (02),
-//     AuditItem (03) and AppliedProposal (04) are written by applyProposal
+//     ZoneHistory (0x04): SubHistoryLog range references (01). SubHistoryAudit (02),
+//     AuditItem (03) are written by applyProposal
 //     after Merge returns, preserving the global History ordering.
 //     ZoneIdempotency (0x05).
 //     ZoneGlobal (0x06): LedgerInfo (03) → SigningKey (04) → SigningConfig
@@ -283,6 +285,10 @@ type mergeDrained struct {
 // New write sites must follow the relevant zone and sub-prefix. Route a new
 // write through its zone helper rather than appending it after finalization.
 func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference) error {
+	return b.merge(batch, logsOrRefs, nil)
+}
+
+func (b *WriteSet) merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference, digest hash.Hash) error {
 	// A generation byte is shared by every attribute/cache flush in this batch.
 	genByte := byte(b.fsm.Registry.Cache.CurrentGeneration() % 2)
 	d, err := b.drainDerived()
@@ -305,7 +311,7 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 		return err
 	}
 	// History logs precede the later history rows written by applyProposal.
-	if err := AppendLogs(batch, createdLogs); err != nil {
+	if err := appendLogRows(batch, createdLogs, digest); err != nil {
 		return fmt.Errorf("failed appending pending logs: %w", err)
 	}
 	if err := b.Derived.Idempotency.Merge(batch); err != nil {
@@ -456,7 +462,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	}
 
 	// Collect unique transient (account, asset) volumes per ledger for the
-	// AppliedProposal entry. Purged volumes are not aggregated here — the
+	// AuditEffects record. Purged volumes are not aggregated here — the
 	// per-log subset is computed below via buildPurgedByLog and injected
 	// into each LedgerLog.purged_volumes.
 	if len(d.partResult.transient) > 0 {

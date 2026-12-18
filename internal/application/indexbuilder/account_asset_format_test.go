@@ -54,28 +54,27 @@ func TestAccountAssetMembershipFollowsHeldCells(t *testing.T) {
 			t.Parallel()
 			b := newTestBuilderWithStore(t)
 			cfg := acctAssetConfig()
-			proposals := newTestAppliedProposalSync(testAppliedProposal(1, 1, 6, "test"))
+			transient := transientTestAccounts()
 			b.initBatch(b.readStore.NewBatch())
 			for _, log := range heldCellsHistory("test") {
 				b.wb.SetEventSequence(log.GetSequence())
 				ll := log.GetPayload().GetApply().GetLog()
 				switch mode {
 				case "live":
-					require.NoError(t, b.indexPayload(b.kb, cfg, "test", ll.GetData().GetPayload(), proposals.excludedForLog(log.GetSequence(), "test", ll)))
+					require.NoError(t, b.indexPayload(b.kb, cfg, "test", ll.GetData().GetPayload(), newPostingExclusions(transient, ll)))
 				case "replay":
-					require.NoError(t, b.indexLogEntry(cfg, log, proposals))
+					require.NoError(t, b.indexLogEntry(cfg, log, transient))
 				case "fast-postings":
 					data, err := log.MarshalVT()
 					require.NoError(t, err)
 					var parsed parsedLog
 					require.NoError(t, parsePostingsFromLog(data, &parsed))
-					excluded := proposals.excludedForLog(parsed.Sequence, parsed.Ledger, &parsed)
+					excluded := newPostingExclusions(transient, &parsed)
 					for _, p := range parsed.Postings {
 						require.NoError(t, b.indexPostingAddressMappings(b.kb, cfg, parsed.Ledger, parsed.TxID, p.Source, p.Destination, p.Asset, p.Color, false, false, false, excluded))
 					}
 				}
 			}
-			require.NoError(t, proposals.err())
 			require.NoError(t, b.wb.Flush())
 
 			prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), "test", "USD", 2)
@@ -139,7 +138,7 @@ func TestAccountAssetBackfillRestoresEvictionsReclaimedByGC(t *testing.T) {
 	for _, log := range logs {
 		writeLogToFSM(t, b, log)
 	}
-	writeAppliedProposalToFSM(t, b, 1, 1, 6)
+
 	globalCursor, err := query.ReadLastSequence(mustReadHandle(t, b))
 	require.NoError(t, err)
 	persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
@@ -151,13 +150,12 @@ func TestAccountAssetBackfillRestoresEvictionsReclaimedByGC(t *testing.T) {
 	require.Len(t, b.backfillTasks, 1)
 
 	// Live fold of the three draining logs only: each cell holds a lone DEL.
-	proposals := newTestAppliedProposalSync(testAppliedProposal(1, 1, 6, ledger))
+	transient := transientTestAccounts()
 	b.initBatch(b.readStore.NewBatch())
 	for _, i := range []int{1, 3, 5} {
 		b.wb.SetEventSequence(logs[i].GetSequence())
-		require.NoError(t, b.indexLogEntry(acctAssetConfig(), logs[i], proposals))
+		require.NoError(t, b.indexLogEntry(acctAssetConfig(), logs[i], transient))
 	}
-	require.NoError(t, proposals.err())
 	require.NoError(t, b.wb.Flush())
 
 	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), ledger, "USD", 2)

@@ -48,25 +48,24 @@ func TestHistoricalAddressMappingsSurvivePurgedCells(t *testing.T) {
 				} else {
 					ll.PurgedVolumes = []*commonpb.TouchedVolume{cell}
 				}
-				proposals := newTestAppliedProposalSync(testAppliedProposal(1, 10, 10, "test", "transient", "transient-only-source", "transient-only-destination"))
+				transient := transientTestAccounts("transient", "transient-only-source", "transient-only-destination")
 				b.initBatch(b.readStore.NewBatch())
 				b.wb.SetEventSequence(10)
 				switch mode {
 				case "live":
-					require.NoError(t, b.indexPayload(b.kb, cfg, "test", ll.GetData().GetPayload(), proposals.excludedForLog(10, "test", ll)))
+					require.NoError(t, b.indexPayload(b.kb, cfg, "test", ll.GetData().GetPayload(), newPostingExclusions(transient, ll)))
 				case "replay":
-					require.NoError(t, b.indexLogEntry(cfg, log, proposals))
+					require.NoError(t, b.indexLogEntry(cfg, log, transient))
 				case "fast-postings":
 					data, err := log.MarshalVT()
 					require.NoError(t, err)
 					var parsed parsedLog
 					require.NoError(t, parsePostingsFromLog(data, &parsed))
-					excluded := proposals.excludedForLog(parsed.Sequence, parsed.Ledger, &parsed)
+					excluded := newPostingExclusions(transient, &parsed)
 					for _, p := range parsed.Postings {
 						require.NoError(t, b.indexPostingAddressMappings(b.kb, cfg, parsed.Ledger, parsed.TxID, p.Source, p.Destination, p.Asset, p.Color, true, true, true, excluded))
 					}
 				}
-				require.NoError(t, proposals.err())
 				require.NoError(t, b.wb.Flush())
 				for _, prefix := range []byte{readstore.PrefixAccountTx, readstore.PrefixSourceAccountTx, readstore.PrefixDestinationAccountTx} {
 					require.True(t, readStoreKeyExists(t, b.readStore, readstore.AccountTxKey(dal.NewKeyBuilder(), prefix, "test", "hold", 9)), "purged source must retain history in bucket %x", prefix)

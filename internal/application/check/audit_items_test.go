@@ -82,7 +82,7 @@ func TestVerifyAuditItemsStructuralCases(t *testing.T) {
 			batch := store.OpenWriteSession()
 			require.NoError(t, batch.SetProto(tc.key, tc.item))
 			if tc.parent != nil {
-				require.NoError(t, batch.SetProto(auditParentTestKey(tc.parentKey), tc.parent))
+				require.NoError(t, batch.SetProto(auditParentTestKey(tc.parentKey), &auditpb.AuditRecord{Entry: tc.parent}))
 			}
 			require.NoError(t, batch.Commit())
 			reader, err := store.NewReadHandle()
@@ -107,7 +107,7 @@ func TestVerifyAuditItemsParentLookupsAndBoundedDiagnostics(t *testing.T) {
 	store := createTestStore(t)
 	batch := store.OpenWriteSession()
 	// A large declared OrderCount must not cause a walk of absent item positions.
-	require.NoError(t, batch.SetProto(auditParentTestKey(7), &auditpb.AuditEntry{Sequence: 7, OrderCount: math.MaxUint32}))
+	require.NoError(t, batch.SetProto(auditParentTestKey(7), &auditpb.AuditRecord{Entry: &auditpb.AuditEntry{Sequence: 7, OrderCount: math.MaxUint32}}))
 	for _, seq := range []uint64{7, math.MaxUint64} {
 		for i := range uint32(100) {
 			require.NoError(t, batch.SetProto(auditItemTestKey(seq, i), &auditpb.AuditItem{OrderIndex: i}))
@@ -231,7 +231,7 @@ func BenchmarkVerifyAuditItems(b *testing.B) {
 			batch := store.OpenWriteSession()
 			for parent := range parents {
 				seq := uint64(parent + 1)
-				require.NoError(b, batch.SetProto(auditParentTestKey(seq), &auditpb.AuditEntry{Sequence: seq}))
+				require.NoError(b, batch.SetProto(auditParentTestKey(seq), &auditpb.AuditRecord{Entry: &auditpb.AuditEntry{Sequence: seq}}))
 				for index := range uint32(1000 / parents) {
 					require.NoError(b, batch.SetProto(auditItemTestKey(seq, index), &auditpb.AuditItem{OrderIndex: index}))
 				}

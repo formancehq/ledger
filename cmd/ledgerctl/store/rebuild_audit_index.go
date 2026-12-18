@@ -1,17 +1,16 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
-	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
-	"github.com/formancehq/ledger/v3/internal/application/auditindexer"
+	"github.com/formancehq/ledger/v3/internal/application/indexbuilder"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -84,13 +83,19 @@ func runRebuildAuditIndex(cmd *cobra.Command, _ []string) error {
 
 	spinner = cmdutil.StartSpinner("Rebuilding audit index...")
 
-	idx := auditindexer.New(auditindexer.Config{BatchSize: batchSize}, pebbleStore, rs, logger, noop.Meter{})
-	if err := idx.Rebuild(context.Background()); err != nil {
+	if err := indexbuilder.RebuildAuditSearch(cmd.Context(), pebbleStore, rs, attributes.New().Index, batchSize); err != nil {
 		spinner.Fail("Rebuild failed")
 
 		return cmdutil.Displayed(fmt.Errorf("rebuilding audit index: %w", err))
 	}
 
+	// This offline command closes immediately. With the peer WAL disabled,
+	// successful batch commits alone do not survive Close. Flush before success.
+	if err := rs.DB().Flush(); err != nil {
+		spinner.Fail("Persisting rebuilt audit index failed")
+
+		return cmdutil.Displayed(fmt.Errorf("persisting rebuilt audit index: %w", err))
+	}
 	spinner.Success("Audit index rebuild complete")
 
 	return nil

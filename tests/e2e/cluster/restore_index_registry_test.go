@@ -6,6 +6,7 @@ import (
 	"context"
 	"math/big"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -17,9 +18,10 @@ import (
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
@@ -71,6 +73,8 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		ownedDeltaKey      = "owned-after"
 		creationPrefix     = "ledger-operator/index/restore-cr/"
 		purgedAddress      = "purge:account"
+		bulkLedger         = "restore-audit-bulk"
+		bulkKey            = "restore-audit-bulk"
 	)
 
 	// One logical node stops and returns across the three phases, so every
@@ -86,8 +90,10 @@ var _ = Describe("Restore index registry", Ordered, func() {
 
 		// sourceRows carries the source node's complete registry rows (keyed
 		// by metadata field key) from Phase 1 into the Phase 3 comparison.
-		sourceRows     map[string]*commonpb.Index
-		sourceVersions map[string]uint32
+		sourceRows        map[string]*commonpb.Index
+		sourceVersions    map[string]uint32
+		sourceBulkLogs    []*commonpb.Log
+		bulkAuditSequence uint64
 	)
 
 	metaIndexID := func(key string) *commonpb.IndexID {
@@ -121,9 +127,11 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 			actions.SetMetadataFieldTypeAction(ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, key, commonpb.MetadataType_METADATA_TYPE_STRING)))
 		Expect(err).To(Succeed())
-		// The attribution proof requires a singleton creation batch.
+		// Store the owner in the registry and its audited creation.
+		create := actions.CreateAccountMetadataIndexAction(ledgerName, key)
+		create.GetCreateIndex().ControllerId = "restore-cr"
 		_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest(creationPrefix+key,
-			actions.CreateAccountMetadataIndexAction(ledgerName, key)))
+			create))
 		Expect(err).To(Succeed())
 	}
 
@@ -268,9 +276,13 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		})
 
 		It("mutates the registry before the later checkpoint", func() {
+			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateAuditIndexAction(commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY),
+				actions.CreateAuditIndexAction(commonpb.AuditField_AUDIT_FIELD_OUTCOME)))
+			Expect(err).To(Succeed())
 			createAttributed(client, ownedDeltaKey)
 			// Retype: the later checkpoint must include a version bump on the row.
-			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 				actions.SetMetadataFieldTypeAction(ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, retypedKey, commonpb.MetadataType_METADATA_TYPE_UINT64),
 			))
 			Expect(err).To(Succeed())
@@ -351,6 +363,43 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(result.Errors).To(BeEmpty())
 		})
 
+		It("commits a multi-log proposal with a transient volume before the later checkpoint", func() {
+			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction(bulkLedger, nil)))
+			Expect(err).To(Succeed())
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.AddAccountTypeWithPersistenceAction(bulkLedger, "clearing", "clearing:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
+				actions.AddAccountTypeWithPersistenceAction(bulkLedger, "wallet", "wallet:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL),
+			))
+			Expect(err).To(Succeed())
+
+			response, err := client.Apply(ctx, servicepb.UnsignedApplyRequest(bulkKey,
+				actions.CreateTransactionAction(bulkLedger, []*commonpb.Posting{
+					actions.NewPosting("world", "clearing:1", big.NewInt(15), "USD"),
+				}, nil, nil),
+				actions.CreateTransactionAction(bulkLedger, []*commonpb.Posting{
+					actions.NewPosting("clearing:1", "wallet:1", big.NewInt(15), "USD"),
+				}, nil, nil),
+			))
+			Expect(err).To(Succeed())
+			Expect(response.GetLogs()).To(HaveLen(2))
+			for _, log := range response.GetLogs() {
+				stored, err := actions.GetLog(ctx, client, log.GetSequence())
+				Expect(err).To(Succeed())
+				Expect(stored.GetPayload().GetApply().GetLog().GetDate().GetData()).To(BeNumerically(">", 0))
+				sourceBulkLogs = append(sourceBulkLogs, stored)
+			}
+			entries, err := actions.ListAuditEntries(ctx, client, false)
+			Expect(err).To(Succeed())
+			for _, entry := range entries {
+				if entry.GetIdempotency().GetKey() == bulkKey {
+					bulkAuditSequence = entry.GetSequence()
+					Expect(entry.GetSuccess().GetMinLogSequence()).To(Equal(sourceBulkLogs[0].GetSequence()))
+					Expect(entry.GetSuccess().GetMaxLogSequence()).To(Equal(sourceBulkLogs[1].GetSequence()))
+				}
+			}
+			Expect(bulkAuditSequence).To(BeNumerically(">", 0))
+		})
+
 		It("publishes the later checkpoint and captures the source registry", func() {
 			incResp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{Storage: storage()})
 			Expect(err).To(Succeed())
@@ -380,6 +429,8 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(sourceRows[removedKey]).To(BeNil(), "the cascade must have deleted the checkpoint row")
 			Expect(sourceRows[deltaKey]).ToNot(BeNil())
 			Expect(sourceRows[deltaKey].GetForwardEncodingVersion()).To(Equal(uint32(1)))
+			Expect(sourceRows[ownedCheckpointKey].GetControllerId()).To(Equal("restore-cr"))
+			Expect(sourceRows[ownedDeltaKey].GetControllerId()).To(Equal("restore-cr"))
 		})
 	})
 
@@ -431,6 +482,33 @@ var _ = Describe("Restore index registry", Ordered, func() {
 
 			_, err = restoreClient.FinalizeRestore(ctx, &restorepb.FinalizeRestoreRequest{})
 			Expect(err).To(Succeed())
+		})
+
+		It("preserves each log and the transient effects in the restored second checkpoint", func() {
+			checkpoint, err := dal.OpenReadOnly(filepath.Join(restoreDataDir, "checkpoints", "0"), logging.Testing())
+			Expect(err).To(Succeed())
+			DeferCleanup(checkpoint.Close)
+			handle, err := checkpoint.NewReadHandle()
+			Expect(err).To(Succeed())
+			DeferCleanup(handle.Close)
+
+			record, err := query.ReadAuditRecord(ctx, handle, bulkAuditSequence)
+			Expect(err).To(Succeed())
+			volumes := record.GetEffects().GetTransientVolumes()
+			Expect(volumes).To(HaveLen(1))
+			Expect(volumes[bulkLedger].GetVolumes()).To(HaveLen(1))
+			volume := volumes[bulkLedger].GetVolumes()[0]
+			Expect(volume.GetAccount()).To(Equal("clearing:1"))
+			Expect(volume.GetAsset()).To(Equal("USD"))
+
+			reader := query.NewAuditLogReader(handle)
+			DeferCleanup(reader.Close)
+			logs, err := reader.Read(ctx, record)
+			Expect(err).To(Succeed(), "the restored logs and transient effects must match the audit digest")
+			Expect(logs).To(HaveLen(len(sourceBulkLogs)))
+			for i, log := range logs {
+				Expect(proto.Equal(log, sourceBulkLogs[i])).To(BeTrue(), "restored log %d differs from its source value", log.GetSequence())
+			}
 		})
 	})
 
@@ -490,6 +568,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 				Expect(restored.GetLedger()).To(Equal(source.GetLedger()), "%q: ledger", key)
 				Expect(restored.GetForwardEncodingVersion()).To(Equal(source.GetForwardEncodingVersion()), "%q: forward_encoding_version", key)
 				Expect(restored.GetCreatedAt().GetData()).To(Equal(source.GetCreatedAt().GetData()), "%q: created_at", key)
+				Expect(restored.GetControllerId()).To(Equal(source.GetControllerId()), "%q: controller_id", key)
 			}
 
 			expectSameRow(retypedKey)
@@ -570,12 +649,13 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(result.Errors).To(BeEmpty(), "CheckStore errors on the restored store: %v", result.Errors)
 		})
 
-		It("preserves singleton audit attribution in the later checkpoint", func() {
+		It("preserves registry ownership and audited creation in the later checkpoint", func() {
 			entries, err := actions.ListAuditEntries(ctx, client, false)
 			Expect(err).To(Succeed())
 			for _, key := range []string{ownedCheckpointKey, ownedDeltaKey} {
 				row := registryRow(client, ledgerName, key)
 				Expect(row).NotTo(BeNil())
+				Expect(row.GetControllerId()).To(Equal("restore-cr"))
 				found := 0
 				for _, entry := range entries {
 					if entry.GetIdempotency().GetKey() != creationPrefix+key {
@@ -592,10 +672,14 @@ var _ = Describe("Restore index registry", Ordered, func() {
 					Expect(item.GetLogSequence()).To(BeNumerically(">", 0))
 					Expect(item.GetLogSequence()).To(Equal(full.GetSuccess().GetMinLogSequence()))
 					Expect(item.GetLogSequence()).To(Equal(full.GetSuccess().GetMaxLogSequence()))
-					order := &raftcmdpb.Order{}
-					Expect(order.UnmarshalVT(item.GetSerializedOrder())).To(Succeed())
-					Expect(order.GetLedgerScoped().GetLedger()).To(Equal(ledgerName))
-					Expect(proto.Equal(order.GetLedgerScoped().GetApply().GetCreateIndex().GetId(), row.GetId())).To(BeTrue())
+					Expect(item.GetOrderIndex()).To(BeZero())
+					log, err := actions.GetLog(ctx, client, item.GetLogSequence())
+					Expect(err).To(Succeed())
+					apply := log.GetPayload().GetApply()
+					Expect(apply.GetLedgerName()).To(Equal(ledgerName))
+					create := apply.GetLog().GetData().GetCreateIndex()
+					Expect(proto.Equal(create.GetId(), row.GetId())).To(BeTrue())
+					Expect(create.GetControllerId()).To(Equal(row.GetControllerId()))
 				}
 				Expect(found).To(Equal(1), "attributed creation must survive restore: %s", key)
 				// The idempotency-key secondary index must also be rebuilt after restore:

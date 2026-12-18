@@ -147,6 +147,37 @@ func (x *IndexID) MarshalJSON() ([]byte, error) {
 		}{
 			Metadata: oneofValueKind.Metadata,
 		})
+	case *IndexID_Audit:
+		return jsonv2.Marshal(struct {
+			Audit any `json:"audit"`
+		}{
+			Audit: func() any {
+				switch oneofValueKind.Audit {
+				case AuditField_AUDIT_FIELD_UNSPECIFIED:
+					return "AUDIT_FIELD_UNSPECIFIED"
+				case AuditField_AUDIT_FIELD_SEQUENCE:
+					return "AUDIT_FIELD_SEQUENCE"
+				case AuditField_AUDIT_FIELD_PROPOSAL_ID:
+					return "AUDIT_FIELD_PROPOSAL_ID"
+				case AuditField_AUDIT_FIELD_TIMESTAMP:
+					return "AUDIT_FIELD_TIMESTAMP"
+				case AuditField_AUDIT_FIELD_LOG_SEQUENCE:
+					return "AUDIT_FIELD_LOG_SEQUENCE"
+				case AuditField_AUDIT_FIELD_OUTCOME:
+					return "AUDIT_FIELD_OUTCOME"
+				case AuditField_AUDIT_FIELD_CALLER_SUBJECT:
+					return "AUDIT_FIELD_CALLER_SUBJECT"
+				case AuditField_AUDIT_FIELD_LEDGER:
+					return "AUDIT_FIELD_LEDGER"
+				case AuditField_AUDIT_FIELD_ORDER_TYPE:
+					return "AUDIT_FIELD_ORDER_TYPE"
+				case AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY:
+					return "AUDIT_FIELD_IDEMPOTENCY_KEY"
+				default:
+					return int32(oneofValueKind.Audit)
+				}
+			}(),
+		})
 	default:
 		return jsonv2.Marshal(struct {
 		}{})
@@ -159,11 +190,13 @@ func (x *Index) MarshalJSON() ([]byte, error) {
 		CreatedAt              any    `json:"createdAt,omitempty,omitzero"`
 		Ledger                 string `json:"ledger"`
 		ForwardEncodingVersion uint32 `json:"forwardEncodingVersion"`
+		ControllerId           string `json:"controllerId"`
 	}{
 		Id:                     x.Id,
 		CreatedAt:              x.CreatedAt,
 		Ledger:                 x.Ledger,
 		ForwardEncodingVersion: x.ForwardEncodingVersion,
+		ControllerId:           x.ControllerId,
 	})
 }
 
@@ -987,9 +1020,10 @@ func (x *DatabricksOAuthM2M) MarshalJSON() ([]byte, error) {
 
 func (x *CreatedIndexLog) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
-		Id                any  `json:"id,omitempty,omitzero"`
-		BoundType         any  `json:"boundType"`
-		BoundTypeDeclared bool `json:"boundTypeDeclared"`
+		Id                any    `json:"id,omitempty,omitzero"`
+		BoundType         any    `json:"boundType"`
+		BoundTypeDeclared bool   `json:"boundTypeDeclared"`
+		ControllerId      string `json:"controllerId"`
 	}{
 		Id: x.Id,
 		BoundType: func() any {
@@ -1021,6 +1055,7 @@ func (x *CreatedIndexLog) MarshalJSON() ([]byte, error) {
 			}
 		}(),
 		BoundTypeDeclared: x.BoundTypeDeclared,
+		ControllerId:      x.ControllerId,
 	})
 }
 

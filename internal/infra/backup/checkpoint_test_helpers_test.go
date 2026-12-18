@@ -23,12 +23,12 @@ func createLedgerLog(seq uint64, name string, id uint32) *commonpb.Log {
 	}
 }
 
-func auditSuccess(seq, minLogSeq, maxLogSeq uint64) *auditpb.AuditEntry {
-	return &auditpb.AuditEntry{
+func auditSuccess(seq, minLogSeq, maxLogSeq uint64) *auditpb.AuditRecord {
+	return &auditpb.AuditRecord{Entry: &auditpb.AuditEntry{
 		Sequence: seq,
 		Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{
 			MinLogSequence: minLogSeq,
 			MaxLogSequence: maxLogSeq,
 		}},
-	}
+	}}
 }

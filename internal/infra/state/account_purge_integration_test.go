@@ -195,7 +195,10 @@ func TestAccountClosureAnnotatesUntouchedRetainedCells(t *testing.T) {
 				}
 			}
 			closing := logs[len(logs)-1].GetCreatedLog()
-			persisted, err := query.ReadLogBySequence(t.Context(), store, closing.GetSequence())
+			handle, err := store.NewReadHandle()
+			require.NoError(t, err)
+			persisted, err := query.ReadLogBySequence(t.Context(), handle, closing.GetSequence())
+			require.NoError(t, handle.Close())
 			require.NoError(t, err)
 			final := persisted.GetPayload().GetApply().GetLog()
 			require.Equal(t, []string{address}, final.GetPurgedAccounts())

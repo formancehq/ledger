@@ -1,4 +1,4 @@
-package auditindexer
+package indexbuilder
 
 import (
 	"errors"

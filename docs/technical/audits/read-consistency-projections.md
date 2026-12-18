@@ -18,6 +18,7 @@ stale. A response body without these coordinates is insufficient evidence.
 | Raft barrier `R` | The commit index returned by `ReadIndex` and awaited by the FSM. It is an admission floor, not a projection cursor. |
 | Main horizon `H` | `internal/query/aligned_snapshot.go` reads `LastAppliedIndex` from the `dal.ReadHandle` used for main-store leaves and enrichment. It must satisfy `H >= R` when `R` exists and remain fixed while projections catch up. |
 | Native sequence | The main handle's log/audit sequence used for target-specific trimming and history leases. It differs from the Raft index because an entry may emit no native item. |
+| Native history pin | Read the last log or audit sequence from its validated key in the pinned snapshot. Use a large final proposal to verify that taking the pin performs no audit record lookup. |
 | Projection position | The readstore Raft certificate, audit-index progress, or usage progress read from the immutable peer-store snapshot supplying values. Record source cursor separately from Raft certification. |
 | Served index state | Index identity, target/field, `CurrentVersion`, pending version, and readiness from the pinned read-store view. A registry version does not select the local query keyspace. |
 | Checkpoint identity | Checkpoint id, declared boundary, main/read directories, frozen certificates, ready marker, and acquisition lifetime. Live and checkpoint stores are not interchangeable evidence. |
@@ -132,6 +133,18 @@ or dynamic fault campaign is launched by this maintenance change.
 
 ### Audit and usage projections
 
+Audit indexes are optional bucket declarations. A fresh bucket has none.
+Compare the registry at the pinned primary view with the field incarnation
+and certificate in the peer snapshot. Require `INDEX_NOT_FOUND` for absent
+declarations and `INDEX_BUILDING` for fields still building, including in
+empty ranges and AND/OR branches. Build two fields over existing history,
+interrupt one backfill, and check that the other keeps serving. Append audit
+entries between bounded backfill batches and verify that the field certifies
+its original target while the business cursor continues to advance. Exercise
+drop and recreation across query checkpoint publication and second-backup restore.
+Unfiltered and sequence-only reads stay on the primary audit. See
+[audit indexes](../architecture/subsystems/indexer/audit-indexes.md).
+
 Audit-index and usagebuilder paths enter scope when their values are served.
 Establish their documented freshness promise before judging lag. Usage is
 asynchronous, provides snapshots for coherent multi-counter reads, and rebuilds
@@ -154,9 +167,27 @@ state and must be rebuilt or removed. Opening re-validates that the frozen read
 projection certifies the main horizon. A frozen mismatch is an error because it
 cannot catch up.
 
-Observe the local outcome when audit certification exceeds the checkpoint
-wait budget. The builder advances the normal cursor without publishing
-`.ready`. A fresh Apply reports a committed but unavailable checkpoint.
+Observe the same read-store snapshot for the business audit cursor, log
+watermark, pending action, and projection rows. Force an error after staging
+the first log in a multi-log entry, then retry. An audited refusal must move
+the business audit cursor without moving the log watermark. Interrupt after
+committing a whole entry ending in checkpoint creation. Boot must find the
+pending action and retry without folding the entry again. While it is
+pending, a missing marker must not cause an early terminal Apply result.
+
+Test cancellation and a storage read error while obtaining audited logs.
+The joint fold and pending checkpoint actions must remain eligible for retry.
+A missing log or invalid committed payload must fail the joint projection.
+For usage, remove one referenced log from a multi-log entry and verify that
+the counters and cursor stay at the prior batch. Restore the log and retry
+the whole pending batch.
+
+Audit-search writes for serving fields share the business projection batch
+and resume cursor. An error in that batch leaves both at their earlier
+committed position. A frozen field that exceeds the synchronous backfill
+budget leaves the checkpoint without `.ready` and releases the business
+cursor. Verify that the temporary copy is removed, later business entries
+fold and a fresh Apply reports a committed but unavailable checkpoint.
 A keyed replay exposes the historical outcome, and historical reads still
 require both certified snapshots.
 
@@ -365,3 +396,17 @@ Interrupted reset/marker initialization must never retain an advanced cursor
 without its account counts. Unknown versions fail open. This domain owns lost
 progress or incoherent replay; arithmetic at an established cursor belongs to
 `accounting-invariants`.
+
+
+For historical business backfills, induce a failure after the first log of a
+multi-log audit entry and verify that the pending index rows and both persisted
+positions remain at the preceding commit. On retry the whole entry must be
+applied. Compare posting-optimized and generic replay with live projection at
+the same log pin, including a refusal that advances the audit cursor alone.
+
+For read-index checkpoint recovery with registered audit indexes, delay the
+primary marker at the creation index and require the pending action to remain
+durable until capture finishes. Exercise follower snapshot installation at
+the creation index and verify capture before spool replay. Separately advance the primary beyond that
+index without the marker. Verify that the builder releases the pending action,
+leaves the missed checkpoint unavailable, and publishes a later checkpoint.

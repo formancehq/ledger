@@ -4,7 +4,6 @@ package cluster
 
 import (
 	"context"
-	"encoding/json"
 	"math/big"
 	"time"
 
@@ -125,31 +124,12 @@ var _ = Describe("Events Sinks NATS", Ordered, func() {
 			for msg := range batch.Messages() {
 				msgs = append(msgs, msg)
 			}
-			g.Expect(len(msgs)).To(BeNumerically(">=", 2))
+			payloads := make([]string, len(msgs))
+			for i, msg := range msgs {
+				payloads[i] = string(msg.Data())
+			}
+			expectSinkAuditLogs(g, payloads, "nats-test")
 		}).Within(10 * time.Second).ProbeEvery(200 * time.Millisecond).Should(Succeed())
-
-		// Find CREATED_LEDGER and COMMITTED_TRANSACTION among received events
-		var (
-			foundCreatedLedger bool
-			foundCommittedTx   bool
-		)
-		for _, msg := range msgs {
-			var evt map[string]any
-			Expect(json.Unmarshal(msg.Data(), &evt)).To(Succeed())
-
-			evtType, _ := evt["type"].(string)
-			evtLedger, _ := evt["ledger"].(string)
-
-			if evtType == "CREATED_LEDGER" && evtLedger == "nats-test" {
-				foundCreatedLedger = true
-			}
-
-			if evtType == "COMMITTED_TRANSACTION" && evtLedger == "nats-test" {
-				foundCommittedTx = true
-			}
-		}
-		Expect(foundCreatedLedger).To(BeTrue(), "should receive CREATED_LEDGER event for nats-test")
-		Expect(foundCommittedTx).To(BeTrue(), "should receive COMMITTED_TRANSACTION event for nats-test")
 
 		// Verify sink status shows a healthy cursor
 		Eventually(func(g Gomega) {

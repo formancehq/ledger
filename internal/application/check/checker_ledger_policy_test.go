@@ -15,6 +15,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -282,7 +283,7 @@ func TestCheck_LedgerPolicyBrokenChain(t *testing.T) {
 	entry.Hash[0] ^= 1
 	batch := engine.store.OpenWriteSession()
 	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(entry.GetSequence()).Build()
-	require.NoError(t, batch.SetProto(key, entry))
+	require.NoError(t, batch.SetProto(key, &auditpb.AuditRecord{Entry: entry}))
 	require.NoError(t, batch.Commit())
 	events, terminalErr := runMetadataAuditCheck(engine)
 	require.NoError(t, terminalErr)

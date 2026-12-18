@@ -4,6 +4,7 @@ package events;
 
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/eventspb";
 
+import "audit.proto";
 import "common.proto";
 
 // ============================================================================
@@ -19,4 +20,14 @@ message Event {
   common.Log log = 5;
   string app = 6;      // Stable producer identifier ("ledger").
   string version = 7;  // Event envelope generation ("v3").
+}
+
+// AuditEvent is the externally delivered view of one committed audit entry.
+// A failed proposal has an audit entry and no logs. Audit fields and logs
+// carry only their sensitive-data-projected values.
+message AuditEvent {
+  string app = 1;
+  string version = 2;
+  audit.AuditEntryView audit = 3;
+  repeated common.Log logs = 4;
 }

@@ -4,7 +4,7 @@
 
 The checker claims coverage only for projections with an implemented checker pass. Prepared queries and persisted bloom blocks are not re-derived today; a clean checker run must not be interpreted as validating those projections.
 
-The audit hash chain is the **only cryptographically-bound dataset** in the system. Every other persisted dataset — volumes, metadata, transaction state, idempotency outcomes, applied-proposal records, the index registry, the read-side inverted index — is a *projection* of orders that already live in the audit chain, so every projection is derivable from the chain by replaying those orders. Per invariant #8 the checker must verify every such projection **it persists in the primary FSM store** on every `Check()` run (peer secondary stores are out of that scope), and it does so today for volumes, metadata, transactions, exclusion projections, reversion bitsets, idempotency outcomes, and the index **registry**. The mirror ingestion position (`LedgerBoundaries.last_mirror_v2_log_id`) is verified by `compareMirrorV2LogID` (EN-1550) — its stored value must equal the audit-derived max. The former **advanced-cursor path** (a separately persisted cursor advanced beyond the source head fetching no source logs and reporting FOLLOWING, silently under-ingesting v2→v3) is **closed**: EN-1513 removed that second durable position entirely, so the only durable ingestion position is the checker-verified boundary. The readstore inverted-index *contents* are a peer secondary store, out of main-store checker scope as a rule (in the main store only the registry presence/identity is checked); their integrity is a current open gap until per-replica detect/drop/rebuild is wired (`EN-1514` / `EN-1323`). Reverse-map (`0x03`) row presence and values are peer-store data and are not checked by `Check()`. Field removal uses a bounded `DeleteRange`, while automated corruption detection and repair remain open index-builder work. A few main-store projections remain derivable but **not yet** re-derived by a checker pass — notably prepared queries and persisted bloom blocks reloaded on restart. Those are tracked integrity gaps rather than checker-verified state; see [Audit-Bound vs Technical State](../../audit-vs-technical-state.md) for the current coverage map.
+The audit hash chain is the **only cryptographically-bound dataset** in the system. Every other persisted dataset — volumes, metadata, transaction state, idempotency outcomes, the index registry, the read-side inverted index — is a *projection* of orders that already live in the audit chain, so every projection is derivable from the chain by replaying those orders. Per invariant #8 the checker must verify every such projection **it persists in the primary FSM store** on every `Check()` run (peer secondary stores are out of that scope), and it does so today for volumes, metadata, transactions, exclusion projections, reversion bitsets, idempotency outcomes, and the index **registry**. The mirror ingestion position (`LedgerBoundaries.last_mirror_v2_log_id`) is verified by `compareMirrorV2LogID` (EN-1550) — its stored value must equal the audit-derived max. The former **advanced-cursor path** (a separately persisted cursor advanced beyond the source head fetching no source logs and reporting FOLLOWING, silently under-ingesting v2→v3) is **closed**: EN-1513 removed that second durable position entirely, so the only durable ingestion position is the checker-verified boundary. The readstore inverted-index *contents* are a peer secondary store, out of main-store checker scope as a rule (in the main store only the registry presence/identity is checked); their integrity is a current open gap until per-replica detect/drop/rebuild is wired (`EN-1514` / `EN-1323`). Reverse-map (`0x03`) row presence and values are peer-store data and are not checked by `Check()`. Field removal uses a bounded `DeleteRange`, while automated corruption detection and repair remain open index-builder work. A few main-store projections remain derivable but **not yet** re-derived by a checker pass — notably prepared queries and persisted bloom blocks reloaded on restart. Those are tracked integrity gaps rather than checker-verified state; see [Audit-Bound vs Technical State](../../audit-vs-technical-state.md) for the current coverage map.
 
 The chain serves two purposes:
 
@@ -93,7 +93,12 @@ types; the canonical hash encoding above is distinct from protobuf encoding.
 
 Persistence layout:
 
-- The entry itself lives under zone `History`, sub `Audit` (the `AuditEntry` row), with `items` **intentionally set to nil on disk** (`writeAuditEntry` in `internal/infra/state/machine.go`). Items live under their own keys (zone `History`, sub `AuditItem`), keyed by `(audit_sequence, order_index)`. This split prevents a `ListAuditEntries` reader from receiving items that have never been hash-checked against the chain.
+- The record lives under zone `History`, sub `Audit`. The `AuditRecord`
+  envelope contains an `AuditEntry` header, any transient-volume effects,
+  and the committed-effects digest. Public audit reads project the header. The stored header's
+  `items` field is nil. Items live under `History` / `AuditItem` keys by
+  `(audit_sequence, order_index)`, and their per-item payloads enter the chain
+  separately.
 - Reads that need item bodies join through the per-item keys; the checker uses `BuildPerItemPayload` to recompute the same byte sequence the writer used.
 
 ## When the hash is computed
@@ -111,8 +116,8 @@ sequenceDiagram
     FSM->>HG: Compute(LastAuditHash, slices...)
     HG-->>FSM: new hash
     FSM->>FSM: entry.Hash ← new hash
-    FSM->>Batch: appendAuditEntries(entry, items)
     FSM->>FSM: State.LastAuditHash ← new hash (prepared private state)
+    FSM->>Batch: appendAuditRecord(header, effects), items
     Batch->>Batch: Commit() — atomic with all other writes
 ```
 
@@ -124,7 +129,28 @@ Reference: `internal/infra/state/machine.go:1370-1384`. The hash is bound to the
 
 An `UncommittedFailure` is a technical interruption before a business verdict: preload unavailability, a coverage or execution-plan fault, and an invalid or conflicting cluster-policy update take this path. The FSM discards staged writes and restores the prior HLC; it writes no `AuditEntry`, `AuditItem`, log, or frozen idempotency result. A corrected request or repaired environment may be retried. Absence from the audit chain therefore does not prove that no Raft proposal was attempted; the chain attests committed business outcomes, not every technical attempt. A keyed retry can still replay an earlier frozen outcome before reaching this path.
 
-Each successful order produces a `Log` (`misc/proto/common.proto`, `message Log { LogPayload payload = …; }`). The audit chain binds the orders via `AuditItem.SerializedOrder` (the order's canonical vtprotobuf bytes); the resulting `Log` rows are addressable separately by `LogSequence` and bound transitively through the items.
+Each fresh successful order produces a `Log`. The FSM stores one value under
+`History/Log` per global sequence. The key supplies the sequence, and the
+value keeps the effective date for ledger-scoped logs. Point reads fetch the
+exact key. Paged ledger reads resolve the selected log IDs to global
+sequences and read those keys.
+
+The private audit preimage binds the SHA-256 digest of the deterministic
+`AuditEffects` encoding. During apply, the FSM hashes the bytes of each log
+row in sequence order with its protobuf field framing. It then hashes the
+deterministically encoded transient-volume classifications. The audit record
+keeps those classifications and the digest. The audit header supplies the
+inclusive range. The logs, audit record, and audit items commit in the same
+Pebble batch. A failed batch leaves none of those staged writes durable, and
+Raft replay applies the entry again.
+
+The indexer and sinks walk audit entries by audit sequence and validate the
+complete log range against the digest before processing each entry. The checker
+authenticates the header through the chain, compares the digest with the stored
+log rows and transient classifications, and checks for missing rows against
+the authenticated range. It also compares business logs with independent replay.
+`AuditItem.SerializedOrder` continues to bind the order's canonical bytes
+independently of its committed effects.
 
 `TypedFailureOf` reads each error's required `FailureDetails()` projection.
 The error owns its reason and typed details; the selected oneof arm must declare
@@ -210,7 +236,6 @@ The FSM writes up to four datasets per proposal, all in `ZoneHistory`, but they 
 |----------|-----|--------------------|--------------------|-------------------|----------------------|
 | `SubHistoryAudit = 0x02` — `AuditEntry` | `[seq BE 8]` | 1 | 1 | **0** | **0** |
 | `SubHistoryAuditItem = 0x03` — `AuditItem` | `[seq BE 8][order_idx BE 4]` | N | N, each with `LogSequence = 0` | **0** | **0** |
-| `SubHistoryAppliedProposal = 0x04` — `AppliedProposal` | `[seq BE 8]` | 1 | **0** | **0** | **0** |
 | `SubHistoryLog = 0x01` — `Log` | `[log_seq BE 8]` | 0..M (=`MaxLog-MinLog+1`) | 0 | 0 | 0 |
 
 **Idempotent replay writes no new `AuditEntry`:** when the proposal carries a previously-recorded idempotency key with a matching hash, `applyProposal` short-circuits (its `if replayed { … return }` branch, `internal/infra/state/machine.go`) and returns the recorded outcome verbatim — no new pipeline run, logs or audit entry. `audit_sequence` does **not** advance for that proposal. The first-time apply of that key is already recorded under the "Success" or "Definitive failure" column.
@@ -225,7 +250,7 @@ audit entry. No persisted format or checker rule changes. A
 [missing Numscript library reference](../admission/idempotency.md#replay-after-a-referenced-script-is-removed)
 follows the same path.
 
-An FSM-side same-key-different-hash conflict, by contrast, is **not** a replay — it's a fresh rejection, so it takes the Failure column (1 audit entry, N items each with `LogSequence = 0`, no applied proposal, no log).
+An FSM-side same-key-different-hash conflict, by contrast, is **not** a replay — it's a fresh rejection, so it takes the Failure column (1 audit entry, N items each with `LogSequence = 0`, no log).
 
 Two independent monotone counters, bridged per successful non-replayed proposal:
 
@@ -234,13 +259,12 @@ Two independent monotone counters, bridged per successful non-replayed proposal:
 
 Gaps live on the **companion streams**, not on `audit_sequence` itself:
 
-- `SubHistoryAppliedProposal` iteration shows a gap at every failed audit_seq.
 - `SubHistoryAuditItem[seq][…]` is dense across successes and failures alike — a failed audit_seq still carries one item per order, and no persisted audit_seq carries zero items: an order-less proposal writes no `AuditEntry` in the first place, so there is no such sequence to be sparse at.
 - A `Log` reader has no visibility into failures at all.
 
 ### Implication for downstream code
 
-**Neither the `Log` count nor the `AppliedProposal` count follows from the audit count.** A range consisting of only definitive business failures has one `AuditEntry` per such outcome (audit_seq advances), zero `AppliedProposal` rows and zero `Log` rows. An `UncommittedFailure` adds none of these rows or sequence advances. Anything that assumes the streams rise together — an indexer that scans `AppliedProposal` alongside `AuditEntry`, or a mirror that assumes a log per audit — must guard on each companion stream's own count.
+**The log and audit counts advance independently.** A definitive business failure adds an audit entry and contributes no logs. An uncommitted failure advances neither sequence. A successful entry can contain several logs or none.
 
 For each audited outcome, the `AuditItem` count equals its order count regardless of success or failure. Every persisted `AuditEntry` has at least one order, so every non-empty audit range has `auditItem.count > 0`. The writer (`writeAuditEntry` in `internal/infra/state/machine.go`) builds one item per serialized order. Missing items are a **corruption signal**: the per-item payloads are part of the hash pre-image and `OrderCount` is bound into the hashed header, so the chain reports `HASH_MISMATCH`. `LogSequence` does not identify the outcome: an item reads `0` on a failure, but also on a success whose order neither created a log nor resolved to a positive in-batch reference sequence. Only `AuditEntry.outcome` distinguishes the two.
 

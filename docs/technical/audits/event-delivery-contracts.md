@@ -1,5 +1,16 @@
 # Event delivery audit evidence and ownership
 
+For RC.7, the delivery unit is an audit envelope. Record its audit sequence,
+ordered log sequences, filter decision and remote acknowledgment. Use a
+multi-log proposal with exactly one matching event type and require delivery of
+its whole envelope. Repeat with an unfiltered audited rejection and verify that
+the transport receives an empty log list. A sink rejecting an envelope retains
+the preceding acknowledged audit cursor, even when it partially transmitted a
+batch. Check the JSON and Protobuf view for order positions and associated
+log sequences, omitted serialized orders and signed proof, and credential
+redaction in committed logs.
+
+
 The [manifest](event-delivery-contracts.json) covers the boundary from already
 committed global logs to selected event representations, external sink
 acknowledgement and the corresponding per-sink cursor. A focused domain is
@@ -90,9 +101,9 @@ or internal logs can advance it alone.
 
 ### Cursor and partial effects
 
-`processLogBatch` scans after its current cursor. Filtered logs can advance the
+`processAuditBatch` scans after its current cursor. Filtered logs can advance the
 local position immediately only when no selected event is pending; otherwise
-`pendingFilteredCursor` defers them. `publishBatch` calls the sink first, resets
+`scanned audit sequence` defers them. `publishBatch` calls the sink first, resets
 in-memory failure bookkeeping after success, and then proposes the last selected
 sequence with `ClearError`. The apply handler writes cursor/status through the
 main-store write session. A trailing filtered scan may require another update.

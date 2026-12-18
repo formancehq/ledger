@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/query"
 )
 
 // processBackfillPostings is the fast path for backfilling posting-related
@@ -25,20 +26,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 	}
 
 	defer func() { _ = handle.Close() }()
-
-	iter, err := query.ReadLogsSinceRaw(ctx, handle, task.cursor)
-	if err != nil {
-		return err
-	}
-
-	defer func() { _ = iter.Close() }()
-
-	proposals, err := newAppliedProposalSync(ctx, handle, task.appliedProposalSeq)
-	if err != nil {
-		return fmt.Errorf("creating applied proposal sync for postings backfill: %w", err)
-	}
-
-	defer func() { _ = proposals.close() }()
 
 	// Determine which posting-derived index this task drives. The shared
 	// posting walk gates each output on a flag (address mappings) or on the
@@ -83,160 +70,74 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 
 	var parsed parsedLog
 
-	// Position the iterator at the first entry.
-	iterValid := iter.First()
-
-	for time.Now().Before(deadline) {
-		select {
-		case <-stop:
-			return nil
-		default:
+	return b.replayBackfillAudit(ctx, handle, stop, task, deadline, func(raw []byte, coords auditpb.LogCoordinates, transient map[domain.AccountAssetKey]struct{}) error {
+		if err := parsePostingsFromLog(raw, &parsed); err != nil {
+			return err
+		}
+		if err := coords.ValidateSequence(parsed.Sequence); err != nil {
+			return err
 		}
 
-		var (
-			batchCount int
-			lastSeq    uint64
-			eof        bool
-		)
-
-		batch := b.readStore.NewBatch()
-		b.initBatch(batch)
-
-		for batchCount < backfillBatchSize {
-			if !iterValid {
-				eof = true
-
-				break
-			}
-
-			value, verr := iter.ValueAndErr()
-			if verr != nil {
-				_ = batch.Cancel()
-
-				return verr
-			}
-			if err := parsePostingsFromLog(value, &parsed); err != nil {
-				_ = batch.Cancel()
-
-				return err
-			}
-
-			lastSeq = parsed.Sequence
-			batchCount++
-
-			// Advance the iterator now (value was already consumed).
-			iterValid = iter.Next()
-
-			// DeleteLedger: only the ledger under construction matters. The
-			// backfill replays the GLOBAL log for a single-ledger task, so a
-			// historical delete for any *other* ledger must NOT be acted on.
-			// For task.ledger itself, purge only this task's target generation:
-			// a live-style full wipe here would destroy current-generation
-			// version/cursor/tracker state and unrelated READY indexes. The
-			// narrow purge still prevents a same-name recreate from retaining
-			// stale account-by-asset (or address-mapping) rows. The following
-			// clearAccountAssetDedupAfterLedgerDelete call invalidates the in-batch
-			// dedup state so the recreate's writes — queued after the range
-			// delete and ordered after it at commit — are not suppressed.
-			// processCreateLedger rejects a create under a soft-deleted name,
-			// so this branch is defensive.
-			if parsed.DeletedLedger != "" {
-				if parsed.DeletedLedger == task.ledger {
-					if err := b.purgeBackfillTaskGeneration(task); err != nil {
-						_ = batch.Cancel()
-
-						return err
-					}
-
-					b.clearAccountAssetDedupAfterLedgerDelete()
-				}
-
-				continue
-			}
-
-			// This task only builds task.ledger's index, and the writes below
-			// are keyed by parsed.Ledger — skip logs belonging to other ledgers.
-			if parsed.Ledger != task.ledger {
-				continue
-			}
-
-			// Metadata-only logs can still carry a terminal account purge.
-			if parsed.LogType == 0 && len(parsed.PurgedAccounts) == 0 {
-				continue
-			}
-
-			kb := b.kb
-			excludedVolumes := proposals.excludedForLog(parsed.Sequence, parsed.Ledger, &parsed)
-
-			// Stamp the account-by-asset rows with the source log's own
-			// sequence — the same value the live fold writes for this log,
-			// so a backfilled row and a live-written row are identical and
-			// pinned reads resolve them the same way on every replica.
-			b.wb.SetEventSequence(parsed.Sequence)
-
-			for i := range parsed.Postings {
-				p := &parsed.Postings[i]
-				if err := b.indexPostingAddressMappings(
-					kb, cfg, parsed.Ledger, parsed.TxID, p.Source, p.Destination, p.Asset, p.Color,
-					indexAny, indexSource, indexDestination, excludedVolumes,
-				); err != nil {
-					_ = batch.Cancel()
-
+		// DeleteLedger: only the ledger under construction matters. The
+		// backfill replays the GLOBAL log for a single-ledger task, so a
+		// historical delete for any *other* ledger must NOT be acted on.
+		// For task.ledger itself, purge only this task's target generation:
+		// a live-style full wipe here would destroy current-generation
+		// version/cursor/tracker state and unrelated READY indexes. The
+		// narrow purge still prevents a same-name recreate from retaining
+		// stale account-by-asset (or address-mapping) rows. The following
+		// clearAccountAssetDedupAfterLedgerDelete call invalidates the in-batch
+		// dedup state so the recreate's writes — queued after the range
+		// delete and ordered after it at commit — are not suppressed.
+		// processCreateLedger rejects a create under a soft-deleted name,
+		// so this branch is defensive.
+		if parsed.DeletedLedger != "" {
+			if parsed.DeletedLedger == task.ledger {
+				if err := b.purgeBackfillTaskGeneration(task); err != nil {
 					return err
 				}
-			}
-			if err := b.indexPurgedAccounts(cfg, parsed.Ledger, parsed.PurgedAccounts); err != nil {
-				_ = batch.Cancel()
 
+				b.clearAccountAssetDedupAfterLedgerDelete()
+			}
+
+			return nil
+		}
+
+		// This task only builds task.ledger's index, and the writes below
+		// are keyed by parsed.Ledger — skip logs belonging to other ledgers.
+		if parsed.Ledger != task.ledger {
+			return nil
+		}
+
+		// Metadata-only logs can still carry a terminal account purge.
+		if parsed.LogType == 0 && len(parsed.PurgedAccounts) == 0 {
+			return nil
+		}
+
+		kb := b.kb
+		excludedVolumes := newPostingExclusions(transient, &parsed)
+
+		// Stamp the account-by-asset rows with the source log's own
+		// sequence — the same value the live fold writes for this log,
+		// so a backfilled row and a live-written row are identical and
+		// pinned reads resolve them the same way on every replica.
+		b.wb.SetEventSequence(coords.Sequence)
+
+		for i := range parsed.Postings {
+			p := &parsed.Postings[i]
+			if err := b.indexPostingAddressMappings(
+				kb, cfg, parsed.Ledger, parsed.TxID, p.Source, p.Destination, p.Asset, p.Color,
+				indexAny, indexSource, indexDestination, excludedVolumes,
+			); err != nil {
 				return err
 			}
 		}
-
-		// AppliedProposal cursor errors set during excludedForLog must be
-		// surfaced BEFORE the batch is flushed: any call in this batch
-		// could have stashed an iterErr (coverage mismatch or corrupt
-		// proto) and returned an empty exclusion set, in which case the
-		// posting mappings already written into b.wb are incomplete.
-		// Committing them would persist account->tx mappings for volumes
-		// that should have been excluded.
-		if err := proposals.err(); err != nil {
-			_ = batch.Cancel()
-
-			return fmt.Errorf("applied proposal cursor failed: %w", err)
+		if err := b.indexPurgedAccounts(cfg, parsed.Ledger, parsed.PurgedAccounts); err != nil {
+			return err
 		}
 
-		// Persist backfill cursor and flush.
-		if batchCount > 0 {
-			if err := b.readStore.WriteBackfillProgress(batch, task.bbKey, lastSeq); err != nil {
-				_ = batch.Cancel()
-
-				return err
-			}
-
-			if err := b.flushWriteBatch(); err != nil {
-				return err
-			}
-		} else {
-			_ = batch.Cancel()
-		}
-
-		if batchCount == 0 {
-			break
-		}
-
-		task.cursor = lastSeq
-		proposals.advanceBefore(lastSeq + 1)
-		if err := proposals.err(); err != nil {
-			return fmt.Errorf("applied proposal cursor failed: %w", err)
-		}
-		task.appliedProposalSeq = proposals.resumeSequence()
-
-		if eof {
-			break
-		}
-	}
-
-	return nil
+		return nil
+	})
 }
 
 // isPostingIndex returns true if the index is replayed through the shared

@@ -166,7 +166,7 @@ service BucketService {
   rpc CheckStore(CheckStoreRequest) returns (stream CheckStoreEvent);
 
   // Audit
-  rpc ListAuditEntries(ListAuditEntriesRequest) returns (stream AuditEntry);
+  rpc ListAuditEntries(ListAuditEntriesRequest) returns (stream AuditEntryView);
 
   // ... and 20+ more RPCs (see bucket.proto for the full list)
 }
@@ -810,10 +810,13 @@ for {
 }
 ```
 
+Both methods return the [public audit view](historical-secret-projection.md).
+The point read includes per-order summaries. The list returns the order count.
+
 Live requests first linearize through Raft and capture one fixed main-store
 snapshot horizon. A filter containing any field other than `seq` then waits for
 the audit projection to certify that horizon before compiling candidates from
-its aligned snapshot; the matching `AuditEntry` values are loaded from the same
+its aligned snapshot; the matching audit entries are loaded from the same
 main-store snapshot. Unfiltered requests and `seq`-only conjunctions scan the
 audit zone directly and do not wait for the audit projection. Checkpoint reads
 use the projection snapshots frozen with the checkpoint.

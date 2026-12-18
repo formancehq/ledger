@@ -12,43 +12,60 @@ import (
 )
 
 func main() {
-	for _, path := range []string{
-		"internal/proto/auditpb/audit_vtproto.pb.go",
-		"internal/proto/raftcmdpb/raft_cmd_vtproto.pb.go",
+	for _, target := range []struct {
+		path string
+		arms int
+	}{
+		{"internal/proto/auditpb/audit_vtproto.pb.go", 2},
+		{"internal/proto/raftcmdpb/raft_cmd_vtproto.pb.go", 1},
 	} {
-		if err := fix(path); err != nil {
+		if err := fix(target.path, target.arms); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 	}
 }
 
-func fix(path string) error {
+func fix(path string, arms int) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	source := string(raw)
-	// Both generated decoders contain one packed RequiredCapabilities arm.
 	anchor := "elementCount = packedLen / 4\n\t\t\t\tif elementCount != 0 && len(m.RequiredCapabilities)"
-	if strings.Count(source, anchor) != 1 {
-		return fmt.Errorf("%s: expected one generated packed capability arm", path)
+	if strings.Count(source, anchor) != arms {
+		return fmt.Errorf("%s: expected %d generated packed capability arms", path, arms)
 	}
-	position := strings.Index(source, anchor)
+	for offset := 0; offset < len(source); {
+		position := strings.Index(source[offset:], anchor)
+		if position < 0 {
+			break
+		}
+		position += offset
+		var err error
+		source, offset, err = fixArm(path, source, position)
+		if err != nil {
+			return err
+		}
+	}
+
+	return os.WriteFile(path, []byte(source), 0o644)
+}
+
+func fixArm(path, source string, position int) (string, int, error) {
 	start := strings.LastIndex(source[:position], "\t\t\t} else if wireType == 2 {")
 	end := strings.Index(source[position:], "\t\t\t} else {")
 	if start < 0 || end < 0 {
-		return fmt.Errorf("%s: cannot locate generated packed capability arm", path)
+		return "", 0, fmt.Errorf("%s: cannot locate generated packed capability arm", path)
 	}
 	end += position
 	arm := source[start:end]
 	lengthCheck := "if packedLen < 0 {"
 	readCheck := "if (iNdEx + 4) > l {"
 	if strings.Count(arm, lengthCheck) != 1 || strings.Count(arm, readCheck) != 1 {
-		return fmt.Errorf("%s: unexpected generated packed capability decoder", path)
+		return "", 0, fmt.Errorf("%s: unexpected generated packed capability decoder", path)
 	}
 	arm = strings.Replace(arm, lengthCheck, "if packedLen < 0 || packedLen%4 != 0 {", 1)
 	arm = strings.Replace(arm, readCheck, "if (iNdEx + 4) > postIndex {", 1)
-	updated := source[:start] + arm + source[end:]
-	return os.WriteFile(path, []byte(updated), 0o644)
+	return source[:start] + arm + source[end:], start + len(arm), nil
 }

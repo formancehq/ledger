@@ -5,6 +5,7 @@ package audit;
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/auditpb";
 
 import "common.proto";
+import "proposal.proto";
 import "signature.proto";
 
 // ============================================================================
@@ -15,7 +16,7 @@ import "signature.proto";
 // Each proposal with a committed business outcome generates exactly one audit
 // entry. Retryable technical interruptions have no audit entry.
 // Per-order details are stored as separate AuditItem entries in Pebble
-// (zone 0x04, sub 0x03) and populated on GetAuditEntry responses.
+// (zone 0x04, sub 0x03). Public reads use AuditEntryView.
 message AuditEntry {
   fixed64 sequence = 1;
   common.Timestamp timestamp = 2;
@@ -26,7 +27,7 @@ message AuditEntry {
   }
   // Number of orders in the proposal (allows compact display without loading items).
   uint32 order_count = 6;
-  // Per-order detail lines. Populated by GetAuditEntry, empty on ListAuditEntries.
+  // Transient per-order details. The persisted header leaves this field empty.
   repeated AuditItem items = 7;
   // Distinct ledger names targeted by orders in this proposal.
   // Used for efficient filtering without loading items.
@@ -61,9 +62,8 @@ message AuditEntry {
   // Batch identity, bound into the hash chain (header_payload) so it is
   // tamper-evident. idempotency is the batch dedup key; signature is the
   // client's proof over the whole ApplyBatch (nil for unsigned batches).
-  // This is the authoritative, chain-verified home for batch non-repudiation;
-  // the AppliedProposal projection carries a copy of the idempotency key for
-  // event consumers, which the checker verifies against this entry.
+  // This is the authoritative, chain-verified home for batch non-repudiation.
+  // Sink delivery projects this entry after removing sensitive values.
   common.Idempotency idempotency = 12;
   signature.SignedApplyBatch signature = 13;
   // Proposal-level semantic requirements, preserved after Raft WAL compaction.
@@ -91,16 +91,63 @@ message AuditItem {
   fixed64 log_sequence = 3;
 }
 
+// AuditEntryView is the audit API and event representation of a committed proposal.
+message AuditEntryView {
+  fixed64 sequence = 1;
+  common.Timestamp timestamp = 2;
+  fixed64 proposal_id = 3;
+  oneof outcome {
+    AuditSuccess success = 4;
+    AuditFailure failure = 5;
+  }
+  uint32 order_count = 6;
+  // Empty on ListAuditEntries.
+  repeated AuditOrderView items = 7;
+  repeated string ledgers = 8;
+  bytes hash = 9;
+  uint32 hash_version = 10;
+  common.CallerSnapshot caller_snapshot = 11;
+  common.Idempotency idempotency = 12;
+  // Attribution only. Empty for an unsigned proposal.
+  string signing_key_id = 13;
+  repeated fixed32 required_capabilities = 14;
+}
+
+// AuditOrderView correlates an order position with its committed log.
+message AuditOrderView {
+  uint32 order_index = 1;
+  // Zero when the order produced no committed log.
+  fixed64 log_sequence = 2;
+}
+
 // AuditSuccess records the log sequence range created by a successful proposal.
-// Batch-level side effects (transient accounts, purged ephemeral accounts) live
-// in proposalpb.AppliedProposal and on each Log directly — the audit log keeps
-// only the integrity-relevant outcome data.
+// The complete committed effects are stored in the private AuditRecord envelope.
 message AuditSuccess {
   // Contiguous log sequence range [min_log_sequence, max_log_sequence] produced
   // by this proposal. Both are inclusive. When a proposal produces a single log,
   // min == max. When it produces no logs (all idempotent), both are 0.
   fixed64 min_log_sequence = 1;
   fixed64 max_log_sequence = 2;
+}
+
+// AuditRecord is the primary-store value. Public audit reads return only entry.
+message AuditRecord {
+  AuditEntry entry = 1;
+  AuditTransientEffects effects = 2;
+  // SHA-256 of the deterministic AuditEffects encoding, bound by the audit chain.
+  bytes effects_hash = 3;
+}
+
+// AuditTransientEffects stores volume classifications alongside the audit header.
+message AuditTransientEffects {
+  map<string, proposal.TouchedVolumeList> transient_volumes = 1;
+}
+
+// AuditEffects is the hash preimage, assembled from the log rows and transient effects.
+message AuditEffects {
+  // Sequence is supplied by the log key. LedgerLog.date is stored inline.
+  repeated common.Log logs = 1;
+  map<string, proposal.TouchedVolumeList> transient_volumes = 2;
 }
 
 // AuditFailure records the typed details of a failed proposal. The details arm

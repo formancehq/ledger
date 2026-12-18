@@ -169,7 +169,7 @@ func filterUsesReadIndex(filter *commonpb.QueryFilter, target commonpb.QueryTarg
 // through the handle's live view once the projection snapshot is open
 // (requireLedgerLive).
 func AlignedIndexSnapshot(ctx context.Context, rs *readstore.Store, mainReader *dal.ReadHandle, ledgerName string, releaseHold func()) (*pebble.Snapshot, uint64, func(), error) {
-	mainSeq, err := ReadLastSequence(mainReader)
+	mainSeq, err := ReadLogHeadSequence(mainReader)
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("reading main-store sequence: %w", err)
 	}

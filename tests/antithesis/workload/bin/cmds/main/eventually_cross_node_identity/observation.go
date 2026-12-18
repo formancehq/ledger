@@ -102,10 +102,10 @@ func readReplica(ctx context.Context, client servicepb.BucketServiceClient) (rep
 func readAudit(ctx context.Context, client servicepb.BucketServiceClient) (auditState, error) {
 	var result auditState
 	digest := sha256.New()
-	var last *auditpb.AuditEntry
-	err := readPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[auditpb.AuditEntry], error) {
+	var last *auditpb.AuditEntryView
+	err := readPages(ctx, func(ctx context.Context, cursor string) (grpc.ServerStreamingClient[auditpb.AuditEntryView], error) {
 		return client.ListAuditEntries(ctx, &servicepb.ListAuditEntriesRequest{Options: &commonpb.ListOptions{PageSize: 100, Cursor: cursor}})
-	}, func(entry *auditpb.AuditEntry) error {
+	}, func(entry *auditpb.AuditEntryView) error {
 		if entry.GetSequence() == 0 || entry.GetSequence() <= result.Last {
 			return errors.New("unordered or duplicate audit sequence")
 		}
@@ -126,7 +126,7 @@ func readAudit(ctx context.Context, client servicepb.BucketServiceClient) (audit
 	if err != nil {
 		return result, err
 	}
-	var tail *auditpb.AuditEntry
+	var tail *auditpb.AuditEntryView
 	for {
 		entry, err := stream.Recv()
 		if errors.Is(err, io.EOF) {

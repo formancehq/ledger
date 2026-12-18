@@ -130,6 +130,8 @@ message SystemScopedOrder {
     DeleteQueryCheckpointOrder delete_query_checkpoint = 8;
     SetQueryCheckpointScheduleOrder set_query_checkpoint_schedule = 9;
     DeleteQueryCheckpointScheduleOrder delete_query_checkpoint_schedule = 10;
+    CreateIndexOrder create_bucket_index = 12;
+    DropIndexOrder drop_bucket_index = 13;
   }
 }
 
@@ -319,6 +321,7 @@ message LedgerApplyOrder {
 // CreateIndexOrder requests the creation of a new index.
 message CreateIndexOrder {
   common.IndexID id = 1;
+  string controller_id = 2;
 }
 
 // DropIndexOrder requests the removal of an index.
@@ -780,7 +783,7 @@ message MirrorSyncUpdate {
 // EventsSinkUpdate carries a per-sink cursor advance or error status change.
 message EventsSinkUpdate {
   string sink_name = 1;
-  fixed64 cursor = 2;              // New log cursor position (0 = no change)
+  fixed64 cursor = 2;              // New audit cursor position (0 = no change)
   common.SinkError error = 3;     // Set error (nil = no change unless clear_error)
   bool clear_error = 4;           // If true, clear any existing error
 }

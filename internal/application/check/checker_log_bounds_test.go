@@ -151,7 +151,8 @@ func persistSuccessAuditEntries(t *testing.T, store *dal.Store, ranges [][2]uint
 			},
 		}
 
-		headerPayload, err := state.BuildHashedHeaderPayload(entry)
+		record := signAuditFixtureRecord(t, store, entry)
+		headerPayload, err := state.BuildHashedRecordPayload(record)
 		require.NoError(t, err)
 
 		hashSlices := make([][]byte, 0, 1+len(items))
@@ -164,7 +165,7 @@ func persistSuccessAuditEntries(t *testing.T, store *dal.Store, ranges [][2]uint
 		hashScratch, entry.Hash = gen.Compute(hashScratch, lastHash, hashSlices)
 		lastHash = entry.GetHash()
 
-		rewriteAuditEntry(t, store, entry, items)
+		writeAuditRecordForCheck(t, store, record, items)
 	}
 }
 
@@ -258,7 +259,8 @@ func appendEngineAuditEntry(t *testing.T, in engineAuditEntry) {
 
 	gen := processing.NewHashGenerator(commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3, engine.clusterID)
 
-	headerPayload, err := state.BuildHashedHeaderPayload(in.entry)
+	record := signAuditFixtureRecord(t, engine.store, in.entry)
+	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 
 	hashSlices := make([][]byte, 0, 1+len(in.items))
@@ -270,7 +272,7 @@ func appendEngineAuditEntry(t *testing.T, in engineAuditEntry) {
 
 	_, in.entry.Hash = gen.Compute(nil, engine.lastAuditHash, hashSlices)
 
-	rewriteAuditEntry(t, engine.store, in.entry, in.items)
+	writeAuditRecordForCheck(t, engine.store, record, in.items)
 
 	engine.lastAuditHash = in.entry.GetHash()
 	engine.nextAuditSequenceID++
@@ -580,10 +582,24 @@ func TestCheck_LogBounds_RestoreLostTailIsOtherwiseInvisible(t *testing.T) {
 	require.Contains(t, errs[0].GetMessage(), "(3 logs)")
 }
 
+func TestCheckLogBoundsReportsDeletedProposalLogs(t *testing.T) {
+	t.Parallel()
+	store, attrs := setupPurgedTransientCell(t)
+	head, rows := highestStoredLogKey(t, store)
+	require.EqualValues(t, 3, head)
+	require.Equal(t, 3, rows, "one row per log, including both logs from the two-order proposal")
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+
+	deleteLogRowsAbove(t, store, 1)
+	findings := runFSMPurgeCheck(t, store, attrs)
+	gaps := errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SEQUENCE_GAP)
+	require.Len(t, gaps, 1)
+	require.EqualValues(t, 2, gaps[0].GetLogSequence())
+	require.Contains(t, gaps[0].GetMessage(), "log sequences 2..3 are missing")
+}
+
 // TestCheck_LogBounds_InjectedLogAboveAuditedRange covers the reverse
-// direction: a Log row nothing in the audit chain produced. Log rows are not
-// hash-bound, so the audited ranges are the only statement of which positions
-// the FSM ever allocated.
+// direction: a Log row outside every chain-bound proposal range.
 func TestCheck_LogBounds_InjectedLogAboveAuditedRange(t *testing.T) {
 	t.Parallel()
 
@@ -988,12 +1004,13 @@ func persistItemlessSuccessAuditEntry(t *testing.T, store *dal.Store, minSeq, ma
 		},
 	}
 
-	headerPayload, err := state.BuildHashedHeaderPayload(entry)
+	record := signAuditFixtureRecord(t, store, entry)
+	headerPayload, err := state.BuildHashedRecordPayload(record)
 	require.NoError(t, err)
 
 	_, entry.Hash = gen.Compute(nil, nil, [][]byte{headerPayload})
 
-	rewriteAuditEntry(t, store, entry, nil)
+	writeAuditRecordForCheck(t, store, record, nil)
 }
 
 // TestCheck_LogBounds_SparseInjectedTailCountsRowsNotWidth pins the count on
@@ -1207,7 +1224,8 @@ func TestCheck_LogBounds_SuccessRangeWithoutItemsIsNotAnOracle(t *testing.T) {
 				},
 			}
 
-			headerPayload, err := state.BuildHashedHeaderPayload(entry)
+			record := signAuditFixtureRecord(t, store, entry)
+			headerPayload, err := state.BuildHashedRecordPayload(record)
 			require.NoError(t, err)
 
 			hashSlices := make([][]byte, 0, 1+len(tc.items))
@@ -1219,7 +1237,7 @@ func TestCheck_LogBounds_SuccessRangeWithoutItemsIsNotAnOracle(t *testing.T) {
 
 			_, entry.Hash = gen.Compute(nil, nil, hashSlices)
 
-			rewriteAuditEntry(t, store, entry, tc.items)
+			writeAuditRecordForCheck(t, store, record, tc.items)
 
 			errs := collectCheckErrors(t, store, attributes.New())
 			if len(tc.items) > 0 {
@@ -1257,13 +1275,8 @@ func TestCheck_LogBounds_ItemlessRangeAloneIsRejected(t *testing.T) {
 		"got %v", errs)
 }
 
-// TestCheck_LogBounds_HeadIsKeyDerived pins the run's head to the Pebble KEY of
-// the last Log row, not to that row's `sequence` field.
-//
-// The two are bound by convention alone — Log rows are not hash-bound — and the
-// field is the one an attacker edits: it used to size the progress total and to
-// align the reverse-map oracle, so a single edit moved both. The edit is itself
-// a reported finding, which is exactly why nothing may be measured from it.
+// TestCheck_LogBounds_HeadIsKeyDerived pins progress to the last log key
+// with both an implicit sequence and a corrupted explicit sequence.
 func TestCheck_LogBounds_HeadIsKeyDerived(t *testing.T) {
 	t.Parallel()
 
@@ -1271,9 +1284,7 @@ func TestCheck_LogBounds_HeadIsKeyDerived(t *testing.T) {
 		name          string
 		valueSequence uint64
 	}{
-		// 0 is the dangerous value: it is what an empty store reports, so on the
-		// last row it forged an empty history.
-		{"last row claims sequence zero", 0},
+		{"last row uses implicit sequence", 0},
 		{"last row claims a later sequence", 99},
 	}
 
@@ -1303,13 +1314,14 @@ func TestCheck_LogBounds_HeadIsKeyDerived(t *testing.T) {
 				"the progress total must come from the key, not from the edited value field")
 			require.EqualValues(t, head, last.GetLogsChecked())
 
-			// The edit is still reported, and it is still the only finding: the
-			// row is replayed under its key sequence, so no projection diverges.
 			errs := collectCheckErrors(t, engine.store, engine.attrs)
-			require.Len(t, errs, 1, "the edited field must be the only finding, got %v", errs)
-			require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH,
-				errs[0].GetErrorType())
-
+			if tc.valueSequence == 0 {
+				require.Empty(t, errs)
+			} else {
+				require.Len(t, errs, 2)
+				require.Len(t, errorsOfType(errs, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_SEQUENCE_MISMATCH), 1)
+				require.Len(t, errorsOfType(errs, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH), 1)
+			}
 			requireNoLogBoundFindings(t, errs)
 		})
 	}

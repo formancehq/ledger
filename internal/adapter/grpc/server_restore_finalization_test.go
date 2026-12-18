@@ -370,12 +370,12 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 				CreateLedger: &commonpb.CreatedLedgerLog{Name: name, Id: id},
 			}},
 		}))
-		require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditEntry{
+		require.NoError(t, batch.SetProto(auditKey, &auditpb.AuditRecord{Entry: &auditpb.AuditEntry{
 			Sequence: seq,
 			Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{
 				MinLogSequence: seq, MaxLogSequence: seq,
 			}},
-		}))
+		}}))
 	}
 
 	// Capture a complete Pebble checkpoint with both ledger projections.
@@ -433,9 +433,9 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 		log, readErr := dal.ReadProto[*commonpb.Log](checkpoint, logKey)
 		require.NoError(t, readErr)
 		require.Equal(t, seq, log.GetSequence())
-		audit, readErr := dal.ReadProto[*auditpb.AuditEntry](checkpoint, auditKey)
+		audit, readErr := dal.ReadProto[*auditpb.AuditRecord](checkpoint, auditKey)
 		require.NoError(t, readErr)
-		require.Equal(t, seq, audit.GetSequence())
+		require.Equal(t, seq, audit.GetEntry().GetSequence())
 	}
 	require.NoError(t, checkpoint.Close())
 	requirePublishedRestore(t, server)

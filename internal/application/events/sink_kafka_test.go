@@ -192,7 +192,7 @@ func TestKafkaSinkPublishSanitizesDeliveryError(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, sink.Close()) })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	err := sink.Publish(ctx, []*eventspb.Event{{LogSequence: 42}})
+	err := sink.Publish(ctx, testAuditEvents(&eventspb.Event{LogSequence: 42}))
 	require.Error(t, err)
 	require.NoError(t, ctx.Err(), "test must observe the producer failure, not a timeout")
 	var failures sarama.ProducerErrors

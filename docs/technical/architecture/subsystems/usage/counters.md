@@ -17,7 +17,7 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
 | `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with per-cell deduplication per proposal |
-| `0x06` | `CounterTransientUsed` | `len(AppliedProposal.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
+| `0x06` | `CounterTransientUsed` | `len(AuditEffects.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
 | `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` minus `PurgedVolumes` per proposal, minus remaining cells of closed accounts | net change in live volume-key cardinality |
 
 Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
@@ -68,7 +68,7 @@ The three sets partition every volume update the log touched into DISJOINT categ
 | New + kept | undefined/tombstoned | persisted | `new_kept_volumes` |
 | Pure ephemeral | undefined/tombstoned | evicted (zero balance) | `ephemeral_volumes` |
 | Normal update | defined, including `{0, 0}` | still persisted (updated value) | (none — no annotation needed) |
-| Transient | any | never persisted | (none — carried on `AppliedProposal.TransientVolumes` at batch level) |
+| Transient | any | never persisted | (none — carried on `AuditEffects.TransientVolumes` at batch level) |
 
 ### Complete account closure
 
@@ -176,11 +176,11 @@ Full keyspace conventions in `internal/storage/usagestore/keys.go`. The `[ledger
 
 ### Indexer consumer
 
-`internal/application/indexbuilder/applied_proposal_sync.go`'s `extractPurgedVolumes` returns the UNION of `LedgerLog.PurgedVolumes ∪ LedgerLog.EphemeralVolumes` because both categories share the same downstream treatment (Pebble entry gone → update current asset membership while preserving historical transaction mappings). The protowire fast path (`protowire_postings.go`) parses field 6 alongside field 4 and exposes `GetEphemeralVolumes` on `parsedLog`.
+`internal/application/indexbuilder/posting_exclusions.go`'s `extractPurgedVolumes` returns the UNION of `LedgerLog.PurgedVolumes ∪ LedgerLog.EphemeralVolumes` because both categories share the same downstream treatment (Pebble entry gone → update current asset membership while preserving historical transaction mappings). The protowire fast path (`protowire_postings.go`) parses field 6 alongside field 4 and exposes `GetEphemeralVolumes` on `parsedLog`.
 
 ### Checker consumer
 
-`compareExclusionProjections` (`internal/application/check/checker.go`) accumulates `PurgedVolumes` and `EphemeralVolumes` from every log into the stored projection set, then compares against the exclusion set derived by replaying the audit chain (`AppliedProposal.TransientVolumes` union). Both eviction lists have identical semantics for the checker — the split is a pure log-payload compaction, not an invariant change. This pass verifies the exclusion projection *in the primary store* — the set the indexbuilder consumes.
+`compareExclusionProjections` (`internal/application/check/checker.go`) accumulates `PurgedVolumes` and `EphemeralVolumes` from every log into the stored projection set, then compares against the exclusion set derived by replaying the audit chain (`AuditEffects.TransientVolumes` union). Both eviction lists have identical semantics for the checker — the split is a pure log-payload compaction, not an invariant change. This pass verifies the exclusion projection *in the primary store* — the set the indexbuilder consumes.
 
 ### Why the usagestore counters are not a checker target (design decision, not a gap)
 
@@ -204,4 +204,4 @@ Registered in `misc/devenv/monitoring-dashboards/jsonnet/lib/metrics.libsonnet`:
 | `usage.builder.lag` | Difference between the two (indicator of the eventual-consistency window). |
 | `usagestore.level.size` / `memtable.size` / `cache.hits` / `cache.misses` | Pebble-internal metrics for the usagestore instance (parallel to the readindex namespace). |
 
-The three progress gauges are registered through `tailworker.RegisterTailGauges` — the same helper the audit indexer uses — so the naming pattern (`{ns}.last_indexed_sequence`, `{ns}.{source}_last_sequence`, `{ns}.lag`) stays consistent across every tail-worker subsystem.
+The three progress gauges are registered through `tailworker.RegisterTailGauges` — the same helper the index builder uses — so the naming pattern (`{ns}.last_indexed_sequence`, `{ns}.{source}_last_sequence`, `{ns}.lag`) stays consistent across every tail-worker subsystem.

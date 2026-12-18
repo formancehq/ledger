@@ -8,6 +8,7 @@ package auditpb
 
 import (
 	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	proposalpb "github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	signaturepb "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -27,7 +28,7 @@ const (
 // Each proposal with a committed business outcome generates exactly one audit
 // entry. Retryable technical interruptions have no audit entry.
 // Per-order details are stored as separate AuditItem entries in Pebble
-// (zone 0x04, sub 0x03) and populated on GetAuditEntry responses.
+// (zone 0x04, sub 0x03). Public reads use AuditEntryView.
 type AuditEntry struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Sequence   uint64                 `protobuf:"fixed64,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
@@ -40,7 +41,7 @@ type AuditEntry struct {
 	Outcome isAuditEntry_Outcome `protobuf_oneof:"outcome"`
 	// Number of orders in the proposal (allows compact display without loading items).
 	OrderCount uint32 `protobuf:"varint,6,opt,name=order_count,json=orderCount,proto3" json:"order_count,omitempty"`
-	// Per-order detail lines. Populated by GetAuditEntry, empty on ListAuditEntries.
+	// Transient per-order details. The persisted header leaves this field empty.
 	Items []*AuditItem `protobuf:"bytes,7,rep,name=items,proto3" json:"items,omitempty"`
 	// Distinct ledger names targeted by orders in this proposal.
 	// Used for efficient filtering without loading items.
@@ -78,9 +79,8 @@ type AuditEntry struct {
 	// Batch identity, bound into the hash chain (header_payload) so it is
 	// tamper-evident. idempotency is the batch dedup key; signature is the
 	// client's proof over the whole ApplyBatch (nil for unsigned batches).
-	// This is the authoritative, chain-verified home for batch non-repudiation;
-	// the AppliedProposal projection carries a copy of the idempotency key for
-	// event consumers, which the checker verifies against this entry.
+	// This is the authoritative, chain-verified home for batch non-repudiation.
+	// Sink delivery projects this entry after removing sensitive values.
 	Idempotency *commonpb.Idempotency         `protobuf:"bytes,12,opt,name=idempotency,proto3" json:"idempotency,omitempty"`
 	Signature   *signaturepb.SignedApplyBatch `protobuf:"bytes,13,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Proposal-level semantic requirements, preserved after Raft WAL compaction.
@@ -319,10 +319,243 @@ func (x *AuditItem) GetLogSequence() uint64 {
 	return 0
 }
 
+// AuditEntryView is the audit API and event representation of a committed proposal.
+type AuditEntryView struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Sequence   uint64                 `protobuf:"fixed64,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	Timestamp  *commonpb.Timestamp    `protobuf:"bytes,2,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	ProposalId uint64                 `protobuf:"fixed64,3,opt,name=proposal_id,json=proposalId,proto3" json:"proposal_id,omitempty"`
+	// Types that are valid to be assigned to Outcome:
+	//
+	//	*AuditEntryView_Success
+	//	*AuditEntryView_Failure
+	Outcome    isAuditEntryView_Outcome `protobuf_oneof:"outcome"`
+	OrderCount uint32                   `protobuf:"varint,6,opt,name=order_count,json=orderCount,proto3" json:"order_count,omitempty"`
+	// Empty on ListAuditEntries.
+	Items          []*AuditOrderView        `protobuf:"bytes,7,rep,name=items,proto3" json:"items,omitempty"`
+	Ledgers        []string                 `protobuf:"bytes,8,rep,name=ledgers,proto3" json:"ledgers,omitempty"`
+	Hash           []byte                   `protobuf:"bytes,9,opt,name=hash,proto3" json:"hash,omitempty"`
+	HashVersion    uint32                   `protobuf:"varint,10,opt,name=hash_version,json=hashVersion,proto3" json:"hash_version,omitempty"`
+	CallerSnapshot *commonpb.CallerSnapshot `protobuf:"bytes,11,opt,name=caller_snapshot,json=callerSnapshot,proto3" json:"caller_snapshot,omitempty"`
+	Idempotency    *commonpb.Idempotency    `protobuf:"bytes,12,opt,name=idempotency,proto3" json:"idempotency,omitempty"`
+	// Attribution only. Empty for an unsigned proposal.
+	SigningKeyId         string   `protobuf:"bytes,13,opt,name=signing_key_id,json=signingKeyId,proto3" json:"signing_key_id,omitempty"`
+	RequiredCapabilities []uint32 `protobuf:"fixed32,14,rep,packed,name=required_capabilities,json=requiredCapabilities,proto3" json:"required_capabilities,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *AuditEntryView) Reset() {
+	*x = AuditEntryView{}
+	mi := &file_audit_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditEntryView) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditEntryView) ProtoMessage() {}
+
+func (x *AuditEntryView) ProtoReflect() protoreflect.Message {
+	mi := &file_audit_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditEntryView.ProtoReflect.Descriptor instead.
+func (*AuditEntryView) Descriptor() ([]byte, []int) {
+	return file_audit_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *AuditEntryView) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+func (x *AuditEntryView) GetTimestamp() *commonpb.Timestamp {
+	if x != nil {
+		return x.Timestamp
+	}
+	return nil
+}
+
+func (x *AuditEntryView) GetProposalId() uint64 {
+	if x != nil {
+		return x.ProposalId
+	}
+	return 0
+}
+
+func (x *AuditEntryView) GetOutcome() isAuditEntryView_Outcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return nil
+}
+
+func (x *AuditEntryView) GetSuccess() *AuditSuccess {
+	if x != nil {
+		if x, ok := x.Outcome.(*AuditEntryView_Success); ok {
+			return x.Success
+		}
+	}
+	return nil
+}
+
+func (x *AuditEntryView) GetFailure() *AuditFailure {
+	if x != nil {
+		if x, ok := x.Outcome.(*AuditEntryView_Failure); ok {
+			return x.Failure
+		}
+	}
+	return nil
+}
+
+func (x *AuditEntryView) GetOrderCount() uint32 {
+	if x != nil {
+		return x.OrderCount
+	}
+	return 0
+}
+
+func (x *AuditEntryView) GetItems() []*AuditOrderView {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *AuditEntryView) GetLedgers() []string {
+	if x != nil {
+		return x.Ledgers
+	}
+	return nil
+}
+
+func (x *AuditEntryView) GetHash() []byte {
+	if x != nil {
+		return x.Hash
+	}
+	return nil
+}
+
+func (x *AuditEntryView) GetHashVersion() uint32 {
+	if x != nil {
+		return x.HashVersion
+	}
+	return 0
+}
+
+func (x *AuditEntryView) GetCallerSnapshot() *commonpb.CallerSnapshot {
+	if x != nil {
+		return x.CallerSnapshot
+	}
+	return nil
+}
+
+func (x *AuditEntryView) GetIdempotency() *commonpb.Idempotency {
+	if x != nil {
+		return x.Idempotency
+	}
+	return nil
+}
+
+func (x *AuditEntryView) GetSigningKeyId() string {
+	if x != nil {
+		return x.SigningKeyId
+	}
+	return ""
+}
+
+func (x *AuditEntryView) GetRequiredCapabilities() []uint32 {
+	if x != nil {
+		return x.RequiredCapabilities
+	}
+	return nil
+}
+
+type isAuditEntryView_Outcome interface {
+	isAuditEntryView_Outcome()
+}
+
+type AuditEntryView_Success struct {
+	Success *AuditSuccess `protobuf:"bytes,4,opt,name=success,proto3,oneof"`
+}
+
+type AuditEntryView_Failure struct {
+	Failure *AuditFailure `protobuf:"bytes,5,opt,name=failure,proto3,oneof"`
+}
+
+func (*AuditEntryView_Success) isAuditEntryView_Outcome() {}
+
+func (*AuditEntryView_Failure) isAuditEntryView_Outcome() {}
+
+// AuditOrderView correlates an order position with its committed log.
+type AuditOrderView struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	OrderIndex uint32                 `protobuf:"varint,1,opt,name=order_index,json=orderIndex,proto3" json:"order_index,omitempty"`
+	// Zero when the order produced no committed log.
+	LogSequence   uint64 `protobuf:"fixed64,2,opt,name=log_sequence,json=logSequence,proto3" json:"log_sequence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AuditOrderView) Reset() {
+	*x = AuditOrderView{}
+	mi := &file_audit_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditOrderView) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditOrderView) ProtoMessage() {}
+
+func (x *AuditOrderView) ProtoReflect() protoreflect.Message {
+	mi := &file_audit_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditOrderView.ProtoReflect.Descriptor instead.
+func (*AuditOrderView) Descriptor() ([]byte, []int) {
+	return file_audit_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *AuditOrderView) GetOrderIndex() uint32 {
+	if x != nil {
+		return x.OrderIndex
+	}
+	return 0
+}
+
+func (x *AuditOrderView) GetLogSequence() uint64 {
+	if x != nil {
+		return x.LogSequence
+	}
+	return 0
+}
+
 // AuditSuccess records the log sequence range created by a successful proposal.
-// Batch-level side effects (transient accounts, purged ephemeral accounts) live
-// in proposalpb.AppliedProposal and on each Log directly — the audit log keeps
-// only the integrity-relevant outcome data.
+// The complete committed effects are stored in the private AuditRecord envelope.
 type AuditSuccess struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Contiguous log sequence range [min_log_sequence, max_log_sequence] produced
@@ -336,7 +569,7 @@ type AuditSuccess struct {
 
 func (x *AuditSuccess) Reset() {
 	*x = AuditSuccess{}
-	mi := &file_audit_proto_msgTypes[2]
+	mi := &file_audit_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -348,7 +581,7 @@ func (x *AuditSuccess) String() string {
 func (*AuditSuccess) ProtoMessage() {}
 
 func (x *AuditSuccess) ProtoReflect() protoreflect.Message {
-	mi := &file_audit_proto_msgTypes[2]
+	mi := &file_audit_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -361,7 +594,7 @@ func (x *AuditSuccess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditSuccess.ProtoReflect.Descriptor instead.
 func (*AuditSuccess) Descriptor() ([]byte, []int) {
-	return file_audit_proto_rawDescGZIP(), []int{2}
+	return file_audit_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *AuditSuccess) GetMinLogSequence() uint64 {
@@ -378,6 +611,167 @@ func (x *AuditSuccess) GetMaxLogSequence() uint64 {
 	return 0
 }
 
+// AuditRecord is the primary-store value. Public audit reads return only entry.
+type AuditRecord struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Entry   *AuditEntry            `protobuf:"bytes,1,opt,name=entry,proto3" json:"entry,omitempty"`
+	Effects *AuditTransientEffects `protobuf:"bytes,2,opt,name=effects,proto3" json:"effects,omitempty"`
+	// SHA-256 of the deterministic AuditEffects encoding, bound by the audit chain.
+	EffectsHash   []byte `protobuf:"bytes,3,opt,name=effects_hash,json=effectsHash,proto3" json:"effects_hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AuditRecord) Reset() {
+	*x = AuditRecord{}
+	mi := &file_audit_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditRecord) ProtoMessage() {}
+
+func (x *AuditRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_audit_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditRecord.ProtoReflect.Descriptor instead.
+func (*AuditRecord) Descriptor() ([]byte, []int) {
+	return file_audit_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *AuditRecord) GetEntry() *AuditEntry {
+	if x != nil {
+		return x.Entry
+	}
+	return nil
+}
+
+func (x *AuditRecord) GetEffects() *AuditTransientEffects {
+	if x != nil {
+		return x.Effects
+	}
+	return nil
+}
+
+func (x *AuditRecord) GetEffectsHash() []byte {
+	if x != nil {
+		return x.EffectsHash
+	}
+	return nil
+}
+
+// AuditTransientEffects stores volume classifications alongside the audit header.
+type AuditTransientEffects struct {
+	state            protoimpl.MessageState                   `protogen:"open.v1"`
+	TransientVolumes map[string]*proposalpb.TouchedVolumeList `protobuf:"bytes,1,rep,name=transient_volumes,json=transientVolumes,proto3" json:"transient_volumes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *AuditTransientEffects) Reset() {
+	*x = AuditTransientEffects{}
+	mi := &file_audit_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditTransientEffects) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditTransientEffects) ProtoMessage() {}
+
+func (x *AuditTransientEffects) ProtoReflect() protoreflect.Message {
+	mi := &file_audit_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditTransientEffects.ProtoReflect.Descriptor instead.
+func (*AuditTransientEffects) Descriptor() ([]byte, []int) {
+	return file_audit_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *AuditTransientEffects) GetTransientVolumes() map[string]*proposalpb.TouchedVolumeList {
+	if x != nil {
+		return x.TransientVolumes
+	}
+	return nil
+}
+
+// AuditEffects is the hash preimage, assembled from the log rows and transient effects.
+type AuditEffects struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Sequence is supplied by the log key. LedgerLog.date is stored inline.
+	Logs             []*commonpb.Log                          `protobuf:"bytes,1,rep,name=logs,proto3" json:"logs,omitempty"`
+	TransientVolumes map[string]*proposalpb.TouchedVolumeList `protobuf:"bytes,2,rep,name=transient_volumes,json=transientVolumes,proto3" json:"transient_volumes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *AuditEffects) Reset() {
+	*x = AuditEffects{}
+	mi := &file_audit_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditEffects) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditEffects) ProtoMessage() {}
+
+func (x *AuditEffects) ProtoReflect() protoreflect.Message {
+	mi := &file_audit_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditEffects.ProtoReflect.Descriptor instead.
+func (*AuditEffects) Descriptor() ([]byte, []int) {
+	return file_audit_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *AuditEffects) GetLogs() []*commonpb.Log {
+	if x != nil {
+		return x.Logs
+	}
+	return nil
+}
+
+func (x *AuditEffects) GetTransientVolumes() map[string]*proposalpb.TouchedVolumeList {
+	if x != nil {
+		return x.TransientVolumes
+	}
+	return nil
+}
+
 // AuditFailure records the typed details of a failed proposal. The details arm
 // determines its reason, stable subcode, and structured facts at read time.
 type AuditFailure struct {
@@ -389,7 +783,7 @@ type AuditFailure struct {
 
 func (x *AuditFailure) Reset() {
 	*x = AuditFailure{}
-	mi := &file_audit_proto_msgTypes[3]
+	mi := &file_audit_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -401,7 +795,7 @@ func (x *AuditFailure) String() string {
 func (*AuditFailure) ProtoMessage() {}
 
 func (x *AuditFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_audit_proto_msgTypes[3]
+	mi := &file_audit_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -414,7 +808,7 @@ func (x *AuditFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditFailure.ProtoReflect.Descriptor instead.
 func (*AuditFailure) Descriptor() ([]byte, []int) {
-	return file_audit_proto_rawDescGZIP(), []int{3}
+	return file_audit_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AuditFailure) GetDetails() *commonpb.FailureDetails {
@@ -428,7 +822,7 @@ var File_audit_proto protoreflect.FileDescriptor
 
 const file_audit_proto_rawDesc = "" +
 	"\n" +
-	"\vaudit.proto\x12\x05audit\x1a\fcommon.proto\x1a\x0fsignature.proto\"\xe9\x04\n" +
+	"\vaudit.proto\x12\x05audit\x1a\fcommon.proto\x1a\x0eproposal.proto\x1a\x0fsignature.proto\"\xe9\x04\n" +
 	"\n" +
 	"AuditEntry\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x06R\bsequence\x12/\n" +
@@ -453,10 +847,48 @@ const file_audit_proto_rawDesc = "" +
 	"\vorder_index\x18\x01 \x01(\rR\n" +
 	"orderIndex\x12)\n" +
 	"\x10serialized_order\x18\x02 \x01(\fR\x0fserializedOrder\x12!\n" +
-	"\flog_sequence\x18\x03 \x01(\x06R\vlogSequence\"b\n" +
+	"\flog_sequence\x18\x03 \x01(\x06R\vlogSequence\"\xdd\x04\n" +
+	"\x0eAuditEntryView\x12\x1a\n" +
+	"\bsequence\x18\x01 \x01(\x06R\bsequence\x12/\n" +
+	"\ttimestamp\x18\x02 \x01(\v2\x11.common.TimestampR\ttimestamp\x12\x1f\n" +
+	"\vproposal_id\x18\x03 \x01(\x06R\n" +
+	"proposalId\x12/\n" +
+	"\asuccess\x18\x04 \x01(\v2\x13.audit.AuditSuccessH\x00R\asuccess\x12/\n" +
+	"\afailure\x18\x05 \x01(\v2\x13.audit.AuditFailureH\x00R\afailure\x12\x1f\n" +
+	"\vorder_count\x18\x06 \x01(\rR\n" +
+	"orderCount\x12+\n" +
+	"\x05items\x18\a \x03(\v2\x15.audit.AuditOrderViewR\x05items\x12\x18\n" +
+	"\aledgers\x18\b \x03(\tR\aledgers\x12\x12\n" +
+	"\x04hash\x18\t \x01(\fR\x04hash\x12!\n" +
+	"\fhash_version\x18\n" +
+	" \x01(\rR\vhashVersion\x12?\n" +
+	"\x0fcaller_snapshot\x18\v \x01(\v2\x16.common.CallerSnapshotR\x0ecallerSnapshot\x125\n" +
+	"\vidempotency\x18\f \x01(\v2\x13.common.IdempotencyR\vidempotency\x12$\n" +
+	"\x0esigning_key_id\x18\r \x01(\tR\fsigningKeyId\x123\n" +
+	"\x15required_capabilities\x18\x0e \x03(\aR\x14requiredCapabilitiesB\t\n" +
+	"\aoutcome\"T\n" +
+	"\x0eAuditOrderView\x12\x1f\n" +
+	"\vorder_index\x18\x01 \x01(\rR\n" +
+	"orderIndex\x12!\n" +
+	"\flog_sequence\x18\x02 \x01(\x06R\vlogSequence\"b\n" +
 	"\fAuditSuccess\x12(\n" +
 	"\x10min_log_sequence\x18\x01 \x01(\x06R\x0eminLogSequence\x12(\n" +
-	"\x10max_log_sequence\x18\x02 \x01(\x06R\x0emaxLogSequence\"@\n" +
+	"\x10max_log_sequence\x18\x02 \x01(\x06R\x0emaxLogSequence\"\x91\x01\n" +
+	"\vAuditRecord\x12'\n" +
+	"\x05entry\x18\x01 \x01(\v2\x11.audit.AuditEntryR\x05entry\x126\n" +
+	"\aeffects\x18\x02 \x01(\v2\x1c.audit.AuditTransientEffectsR\aeffects\x12!\n" +
+	"\feffects_hash\x18\x03 \x01(\fR\veffectsHash\"\xda\x01\n" +
+	"\x15AuditTransientEffects\x12_\n" +
+	"\x11transient_volumes\x18\x01 \x03(\v22.audit.AuditTransientEffects.TransientVolumesEntryR\x10transientVolumes\x1a`\n" +
+	"\x15TransientVolumesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
+	"\x05value\x18\x02 \x01(\v2\x1b.proposal.TouchedVolumeListR\x05value:\x028\x01\"\xe9\x01\n" +
+	"\fAuditEffects\x12\x1f\n" +
+	"\x04logs\x18\x01 \x03(\v2\v.common.LogR\x04logs\x12V\n" +
+	"\x11transient_volumes\x18\x02 \x03(\v2).audit.AuditEffects.TransientVolumesEntryR\x10transientVolumes\x1a`\n" +
+	"\x15TransientVolumesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
+	"\x05value\x18\x02 \x01(\v2\x1b.proposal.TouchedVolumeListR\x05value:\x028\x01\"@\n" +
 	"\fAuditFailure\x120\n" +
 	"\adetails\x18\x01 \x01(\v2\x16.common.FailureDetailsR\adetailsB8Z6github.com/formancehq/ledger/v3/internal/proto/auditpbb\x06proto3"
 
@@ -472,32 +904,54 @@ func file_audit_proto_rawDescGZIP() []byte {
 	return file_audit_proto_rawDescData
 }
 
-var file_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_audit_proto_goTypes = []any{
 	(*AuditEntry)(nil),                   // 0: audit.AuditEntry
 	(*AuditItem)(nil),                    // 1: audit.AuditItem
-	(*AuditSuccess)(nil),                 // 2: audit.AuditSuccess
-	(*AuditFailure)(nil),                 // 3: audit.AuditFailure
-	(*commonpb.Timestamp)(nil),           // 4: common.Timestamp
-	(*commonpb.CallerSnapshot)(nil),      // 5: common.CallerSnapshot
-	(*commonpb.Idempotency)(nil),         // 6: common.Idempotency
-	(*signaturepb.SignedApplyBatch)(nil), // 7: signature.SignedApplyBatch
-	(*commonpb.FailureDetails)(nil),      // 8: common.FailureDetails
+	(*AuditEntryView)(nil),               // 2: audit.AuditEntryView
+	(*AuditOrderView)(nil),               // 3: audit.AuditOrderView
+	(*AuditSuccess)(nil),                 // 4: audit.AuditSuccess
+	(*AuditRecord)(nil),                  // 5: audit.AuditRecord
+	(*AuditTransientEffects)(nil),        // 6: audit.AuditTransientEffects
+	(*AuditEffects)(nil),                 // 7: audit.AuditEffects
+	(*AuditFailure)(nil),                 // 8: audit.AuditFailure
+	nil,                                  // 9: audit.AuditTransientEffects.TransientVolumesEntry
+	nil,                                  // 10: audit.AuditEffects.TransientVolumesEntry
+	(*commonpb.Timestamp)(nil),           // 11: common.Timestamp
+	(*commonpb.CallerSnapshot)(nil),      // 12: common.CallerSnapshot
+	(*commonpb.Idempotency)(nil),         // 13: common.Idempotency
+	(*signaturepb.SignedApplyBatch)(nil), // 14: signature.SignedApplyBatch
+	(*commonpb.Log)(nil),                 // 15: common.Log
+	(*commonpb.FailureDetails)(nil),      // 16: common.FailureDetails
+	(*proposalpb.TouchedVolumeList)(nil), // 17: proposal.TouchedVolumeList
 }
 var file_audit_proto_depIdxs = []int32{
-	4, // 0: audit.AuditEntry.timestamp:type_name -> common.Timestamp
-	2, // 1: audit.AuditEntry.success:type_name -> audit.AuditSuccess
-	3, // 2: audit.AuditEntry.failure:type_name -> audit.AuditFailure
-	1, // 3: audit.AuditEntry.items:type_name -> audit.AuditItem
-	5, // 4: audit.AuditEntry.caller_snapshot:type_name -> common.CallerSnapshot
-	6, // 5: audit.AuditEntry.idempotency:type_name -> common.Idempotency
-	7, // 6: audit.AuditEntry.signature:type_name -> signature.SignedApplyBatch
-	8, // 7: audit.AuditFailure.details:type_name -> common.FailureDetails
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	11, // 0: audit.AuditEntry.timestamp:type_name -> common.Timestamp
+	4,  // 1: audit.AuditEntry.success:type_name -> audit.AuditSuccess
+	8,  // 2: audit.AuditEntry.failure:type_name -> audit.AuditFailure
+	1,  // 3: audit.AuditEntry.items:type_name -> audit.AuditItem
+	12, // 4: audit.AuditEntry.caller_snapshot:type_name -> common.CallerSnapshot
+	13, // 5: audit.AuditEntry.idempotency:type_name -> common.Idempotency
+	14, // 6: audit.AuditEntry.signature:type_name -> signature.SignedApplyBatch
+	11, // 7: audit.AuditEntryView.timestamp:type_name -> common.Timestamp
+	4,  // 8: audit.AuditEntryView.success:type_name -> audit.AuditSuccess
+	8,  // 9: audit.AuditEntryView.failure:type_name -> audit.AuditFailure
+	3,  // 10: audit.AuditEntryView.items:type_name -> audit.AuditOrderView
+	12, // 11: audit.AuditEntryView.caller_snapshot:type_name -> common.CallerSnapshot
+	13, // 12: audit.AuditEntryView.idempotency:type_name -> common.Idempotency
+	0,  // 13: audit.AuditRecord.entry:type_name -> audit.AuditEntry
+	6,  // 14: audit.AuditRecord.effects:type_name -> audit.AuditTransientEffects
+	9,  // 15: audit.AuditTransientEffects.transient_volumes:type_name -> audit.AuditTransientEffects.TransientVolumesEntry
+	15, // 16: audit.AuditEffects.logs:type_name -> common.Log
+	10, // 17: audit.AuditEffects.transient_volumes:type_name -> audit.AuditEffects.TransientVolumesEntry
+	16, // 18: audit.AuditFailure.details:type_name -> common.FailureDetails
+	17, // 19: audit.AuditTransientEffects.TransientVolumesEntry.value:type_name -> proposal.TouchedVolumeList
+	17, // 20: audit.AuditEffects.TransientVolumesEntry.value:type_name -> proposal.TouchedVolumeList
+	21, // [21:21] is the sub-list for method output_type
+	21, // [21:21] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_audit_proto_init() }
@@ -509,13 +963,17 @@ func file_audit_proto_init() {
 		(*AuditEntry_Success)(nil),
 		(*AuditEntry_Failure)(nil),
 	}
+	file_audit_proto_msgTypes[2].OneofWrappers = []any{
+		(*AuditEntryView_Success)(nil),
+		(*AuditEntryView_Failure)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_audit_proto_rawDesc), len(file_audit_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

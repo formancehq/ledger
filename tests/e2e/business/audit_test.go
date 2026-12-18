@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"math/big"
 	"strconv"
+	"time"
 
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
@@ -16,7 +17,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -25,7 +25,7 @@ import (
 )
 
 // collectAuditEntries collects all audit entries from the streaming RPC.
-func collectAuditEntries(ctx context.Context, client servicepb.BucketServiceClient, req *servicepb.ListAuditEntriesRequest) ([]*auditpb.AuditEntry, error) {
+func collectAuditEntries(ctx context.Context, client servicepb.BucketServiceClient, req *servicepb.ListAuditEntriesRequest) ([]*auditpb.AuditEntryView, error) {
 	return actions.ListAuditEntriesWithRequest(ctx, client, req)
 }
 
@@ -50,22 +50,10 @@ func filterReq(filter *commonpb.QueryFilter) *servicepb.ListAuditEntriesRequest 
 	return &servicepb.ListAuditEntriesRequest{Options: &commonpb.ListOptions{Filter: filter}}
 }
 
-// decodeOrder unmarshals AuditItem.serialized_order back into a typed Order.
-// The audit hash chain hashes the stored bytes directly (cf.
-// docs/ops/correctness.md); typed Order access is a display-side concern,
-// so any UnmarshalVT failure here is a fatal test invariant violation
-// rather than a chain-integrity signal.
-func decodeOrder(item *auditpb.AuditItem) *raftcmdpb.Order {
-	order := &raftcmdpb.Order{}
-	Expect(order.UnmarshalVT(item.GetSerializedOrder())).To(Succeed())
-
-	return order
-}
-
-func auditEntryWithIdempotency(entries []*auditpb.AuditEntry, key string) *auditpb.AuditEntry {
+func auditEntryWithIdempotency(entries []*auditpb.AuditEntryView, key string) *auditpb.AuditEntryView {
 	GinkgoHelper()
 
-	matches := make([]*auditpb.AuditEntry, 0, 1)
+	matches := make([]*auditpb.AuditEntryView, 0, 1)
 	for _, entry := range entries {
 		if entry.GetIdempotency().GetKey() == key {
 			matches = append(matches, entry)
@@ -94,6 +82,24 @@ var _ = Describe("Audit Log", Ordered, func() {
 	const ledgerName = "audit-test"
 
 	BeforeAll(func() {
+		for _, field := range []commonpb.AuditField{
+			commonpb.AuditField_AUDIT_FIELD_LEDGER,
+			commonpb.AuditField_AUDIT_FIELD_OUTCOME,
+			commonpb.AuditField_AUDIT_FIELD_ORDER_TYPE,
+		} {
+			create := actions.CreateAuditIndexAction(field)
+			_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", create))
+			Expect(err).To(Succeed())
+			Eventually(func(g Gomega) {
+				entry, err := sharedClient.GetIndexEntryStatus(sharedCtx, &servicepb.GetIndexEntryStatusRequest{Id: create.GetCreateIndex().GetId()})
+				g.Expect(err).To(Succeed())
+				status := entry.GetAuditStatus()
+				g.Expect(status.GetCreatedAt().GetData()).To(Equal(entry.GetIndex().GetCreatedAt().GetData()))
+				g.Expect(status.GetAppliedIndex()).To(BeNumerically(">", 0))
+				g.Expect(entry.GetCurrentVersion()).To(BeZero())
+				g.Expect(entry.GetPendingVersion()).To(BeZero())
+			}, time.Second*10, time.Millisecond*20).Should(Succeed())
+		}
 		// Create the test ledger (generates 1 audit entry)
 		_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction(ledgerName, nil)))
 		Expect(err).To(Succeed())
@@ -256,10 +262,11 @@ var _ = Describe("Audit Log", Ordered, func() {
 		})
 		Expect(err).To(Succeed())
 		Expect(full.GetItems()).To(HaveLen(1))
-		firstOrder := decodeOrder(full.GetItems()[0])
-		Expect(firstOrder.GetLedgerScoped()).NotTo(BeNil())
-		Expect(firstOrder.GetLedgerScoped().GetLedger()).To(Equal(ledgerForOrders))
-		Expect(firstOrder.GetLedgerScoped().GetCreateLedger()).NotTo(BeNil())
+		firstOrder := full.GetItems()[0]
+		Expect(firstOrder.GetOrderIndex()).To(BeZero())
+		creation, err := actions.GetLog(sharedCtx, sharedClient, firstOrder.GetLogSequence())
+		Expect(err).To(Succeed())
+		Expect(creation.GetPayload().GetCreateLedger().GetName()).To(Equal(ledgerForOrders))
 
 		// Create a transaction — produces an Apply/CreateTransaction order
 		_, err = sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest(createTransactionKey, actions.CreateTransactionAction(ledgerForOrders, []*commonpb.Posting{
@@ -278,12 +285,12 @@ var _ = Describe("Audit Log", Ordered, func() {
 		})
 		Expect(err).To(Succeed())
 		Expect(full.GetItems()).To(HaveLen(1))
-		ls := decodeOrder(full.GetItems()[0]).GetLedgerScoped()
-		Expect(ls).NotTo(BeNil())
-		Expect(ls.GetLedger()).To(Equal(ledgerForOrders))
-		apply := ls.GetApply()
-		Expect(apply).NotTo(BeNil())
-		Expect(apply.GetCreateTransaction()).NotTo(BeNil())
+		Expect(full.GetItems()[0].GetOrderIndex()).To(BeZero())
+		transaction, err := actions.GetLog(sharedCtx, sharedClient, full.GetItems()[0].GetLogSequence())
+		Expect(err).To(Succeed())
+		apply := transaction.GetPayload().GetApply()
+		Expect(apply.GetLedgerName()).To(Equal(ledgerForOrders))
+		Expect(apply.GetLog().GetData().GetCreatedTransaction()).NotTo(BeNil())
 	})
 
 	It("Should accept signed and unsigned batches and record audit entries", func() {
@@ -310,16 +317,13 @@ var _ = Describe("Audit Log", Ordered, func() {
 		_, err = sigClient.Apply(sigCtx, signedLedger)
 		Expect(err).To(Succeed())
 
-		// The batch signature is recorded once per proposal on AppliedProposal,
-		// not on the Log, and AppliedProposal has no public read endpoint yet —
-		// so the signature itself can't be asserted through the API here. What
-		// is observable: admission verified the signed batch (the Apply above
-		// succeeded) and both batches produced audit entries with their items.
 		entries, err := collectAuditEntries(sigCtx, sigClient, &servicepb.ListAuditEntriesRequest{})
 		Expect(err).To(Succeed())
 		Expect(len(entries)).To(BeNumerically(">=", 2))
 
 		last := entries[len(entries)-1]
+		Expect(last.GetSigningKeyId()).To(Equal(keyID))
+		Expect(entries[0].GetSigningKeyId()).To(BeEmpty())
 		full, err := sigClient.GetAuditEntry(sigCtx, &servicepb.GetAuditEntryRequest{
 			Sequence: last.Sequence,
 		})
@@ -356,8 +360,12 @@ var _ = Describe("Audit Log", Ordered, func() {
 		})
 		Expect(err).To(Succeed())
 		Expect(full.GetItems()).To(HaveLen(2))
-		Expect(decodeOrder(full.GetItems()[0]).GetLedgerScoped().GetApply()).NotTo(BeNil())
-		Expect(decodeOrder(full.GetItems()[1]).GetLedgerScoped().GetApply()).NotTo(BeNil())
+		for i, item := range full.GetItems() {
+			Expect(item.GetOrderIndex()).To(BeNumerically("==", i))
+			log, err := actions.GetLog(sharedCtx, sharedClient, item.GetLogSequence())
+			Expect(err).To(Succeed())
+			Expect(log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction()).NotTo(BeNil())
+		}
 	})
 
 	It("Should get a single entry with items populated", func() {
@@ -384,7 +392,7 @@ var _ = Describe("Audit Log", Ordered, func() {
 		}, nil, nil)))
 		Expect(err).To(HaveOccurred())
 
-		var last *auditpb.AuditEntry
+		var last *auditpb.AuditEntryView
 		Eventually(func(g Gomega) {
 			entries, err := collectAuditEntries(sharedCtx, sharedClient,
 				filterReq(auditStringFilter(commonpb.AuditField_AUDIT_FIELD_OUTCOME, "failure")))

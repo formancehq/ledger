@@ -10,8 +10,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
 func TestCallerLabel_PrincipalKinds(t *testing.T) {
@@ -65,41 +63,34 @@ func authenticatedCaller(subject, issuer, keyID string) *commonpb.CallerSnapshot
 }
 
 func TestPrintAuditEntry_BatchSignature(t *testing.T) {
-	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-		Ledger:  "l1",
-		Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
-	}}}
-	serialized, err := order.MarshalVT()
-	require.NoError(t, err)
-
 	tests := map[string]struct {
-		entry *auditpb.AuditEntry
+		entry *auditpb.AuditEntryView
 		want  []string
 	}{
 		"signed": {
-			entry: &auditpb.AuditEntry{Signature: &signaturepb.SignedApplyBatch{KeyId: "admin"}},
-			want:  []string{"signature=admin"},
+			entry: &auditpb.AuditEntryView{SigningKeyId: "admin"},
+			want:  []string{"signing-key=admin"},
 		},
 		"unsigned": {
-			entry: &auditpb.AuditEntry{},
+			entry: &auditpb.AuditEntryView{},
 			want:  []string{"unsigned"},
 		},
 		"idempotency key": {
-			entry: &auditpb.AuditEntry{Idempotency: &commonpb.Idempotency{Key: "ik-1"}},
+			entry: &auditpb.AuditEntryView{Idempotency: &commonpb.Idempotency{Key: "ik-1"}},
 			want:  []string{"unsigned", "idempotency=ik-1"},
 		},
 	}
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			test.entry.Items = []*auditpb.AuditItem{{SerializedOrder: serialized}}
+			test.entry.Items = []*auditpb.AuditOrderView{{LogSequence: 4}}
 
 			out := captureOutput(func() { printAuditEntry(test.entry, true) })
 
 			for _, want := range test.want {
 				require.Contains(t, out, want)
 			}
-			require.NotContains(t, out, "key=unsigned")
+			require.Contains(t, out, "[0] log=4")
 		})
 	}
 }
@@ -113,11 +104,11 @@ func TestSanitizeDisplayText(t *testing.T) {
 
 func TestPrintAuditEntry_CompactSignature(t *testing.T) {
 	tests := map[string]struct {
-		entry *auditpb.AuditEntry
+		entry *auditpb.AuditEntryView
 		want  string
 	}{
-		"signed":   {entry: &auditpb.AuditEntry{Signature: &signaturepb.SignedApplyBatch{KeyId: "admin"}}, want: "signature=admin"},
-		"unsigned": {entry: &auditpb.AuditEntry{}, want: "unsigned"},
+		"signed":   {entry: &auditpb.AuditEntryView{SigningKeyId: "admin"}, want: "signing-key=admin"},
+		"unsigned": {entry: &auditpb.AuditEntryView{}, want: "unsigned"},
 	}
 
 	for name, test := range tests {

@@ -116,7 +116,7 @@ func TestInitializeDatabricksSink_TransfersConnectionOwnershipOnSuccess(t *testi
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	sink, err := initializeDatabricksSink(t.Context(), db, DatabricksSinkConfig{Catalog: "main", Schema: "default"})
 	require.NoError(t, err)
-	require.Equal(t, "main.default.ledger_events", sink.qualifiedTable)
+	require.Equal(t, "main.default.ledger_audit_events", sink.qualifiedTable)
 	require.Equal(t, 1, conn.execCalls)
 	require.Zero(t, conn.closeCalls, "a live sink retains its connection")
 	require.NoError(t, sink.Close())

@@ -78,11 +78,11 @@ service BucketService {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_OPS_READ };
   }
   // ListAuditEntries streams audit trail entries (success and failure)
-  rpc ListAuditEntries(ListAuditEntriesRequest) returns (stream audit.AuditEntry) {
+  rpc ListAuditEntries(ListAuditEntriesRequest) returns (stream audit.AuditEntryView) {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_AUDIT_READ };
   }
   // GetAuditEntry returns a single audit entry by sequence number
-  rpc GetAuditEntry(GetAuditEntryRequest) returns (audit.AuditEntry) {
+  rpc GetAuditEntry(GetAuditEntryRequest) returns (audit.AuditEntryView) {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_AUDIT_READ };
   }
   // GetEventsSinks returns the current per-sink configurations and statuses
@@ -432,6 +432,7 @@ message RemoveMetadataFieldTypeRequest {
 message CreateIndexRequest {
   string ledger = 1;
   common.IndexID id = 2;
+  string controller_id = 3;
 }
 
 // DropIndexRequest requests the removal of an index from a ledger.
@@ -858,7 +859,7 @@ enum CheckStoreErrorType {
   CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH = 6;
   CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH = 7;
   // Emitted when the (ledger, account, asset) tuples persisted in
-  // AppliedProposal.TransientVolumes or LedgerLog.PurgedVolumes do not
+  // AuditEffects.TransientVolumes or LedgerLog.PurgedVolumes do not
   // match the set the replay-time SimulateEphemeralPurge derived for the
   // same proposal. Surfaces corruption on the unhashed projection caches
   // the index builder consumes — the audit hash chain itself is
@@ -1348,15 +1349,15 @@ message GetIndexRequest {
 }
 
 // GetIndexEntryStatusRequest identifies a single index whose per-replica
-// status view (registry entry + backfill cursor + IndexVersionState) is
-// returned.
+// status is returned.
 message GetIndexEntryStatusRequest {
   string ledger = 1;
   common.IndexID id = 2;
 }
 
-// IndexEntry joins a ledger's index definition (identifier + audit metadata)
-// with its backfill cursor position. Replaces the former IndexBackfillProgress.
+// IndexEntry joins an index registry row with this replica's build state.
+// Audit indexes use audit_status. The cursor and version fields apply to
+// business indexes.
 //
 // current_version + pending_version surface the per-replica forward-
 // encoding version state (EN-1323). current_version == 0 means the
@@ -1380,6 +1381,18 @@ message IndexEntry {
   fixed64 cursor = 3;         // backfill cursor (0 when not in backfill or done)
   uint32 current_version = 4; // per-replica live keyspace; 0 until first switch
   uint32 pending_version = 5; // per-replica in-flight rewrite target; 0 when idle
+  AuditIndexStatus audit_status = 6;
+}
+
+// AuditIndexStatus reports the local projection state of a bucket audit index.
+message AuditIndexStatus {
+  // Creation timestamp of the local state. Absent before any local state is
+  // written. Compare it with Index.created_at to identify the incarnation.
+  common.Timestamp created_at = 1;
+  // Last audit sequence folded into this field.
+  fixed64 sequence = 2;
+  // Latest certified Raft index for this incarnation. Zero until certified.
+  fixed64 applied_index = 3;
 }
 
 // ListIndexesRequest streams the bucket-scoped index registry.

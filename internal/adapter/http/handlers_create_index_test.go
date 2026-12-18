@@ -31,11 +31,11 @@ func TestHandleCreateIndex_Success(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	body := strings.NewReader(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color"}`)
+	body := strings.NewReader(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color","controllerId":"controller-uid"}`)
 	r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
 		"ledgerName": "ledger1",
 	})
-	r.ContentLength = int64(len(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color"}`))
+	r.ContentLength = int64(len(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color","controllerId":"controller-uid"}`))
 
 	srv.handleCreateIndex(w, r)
 
@@ -44,6 +44,7 @@ func TestHandleCreateIndex_Success(t *testing.T) {
 	ci, ok := capturedRequest.GetType().(*servicepb.Request_CreateIndex)
 	require.True(t, ok)
 	require.Equal(t, "ledger1", ci.CreateIndex.GetLedger())
+	require.Equal(t, "controller-uid", ci.CreateIndex.GetControllerId())
 	meta := ci.CreateIndex.GetId().GetMetadata()
 	require.NotNil(t, meta)
 	require.Equal(t, "color", meta.GetKey())
@@ -52,31 +53,38 @@ func TestHandleCreateIndex_Success(t *testing.T) {
 	// The 201 body must carry the canonical id under the standard data envelope
 	// so REST clients can drive the follow-up GET/DELETE routes.
 	resp := decodeResponse[BaseResponse[createIndexResult]](t, w)
-	require.Equal(t, "metadata:TARGET_TYPE_ACCOUNT:color", resp.Data.ID)
+	require.Equal(t, "account:metadata:color", resp.Data.ID)
 }
 
 func TestHandleCreateIndex_ResponseIDIsCanonicalized(t *testing.T) {
 	t.Parallel()
 
-	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().Apply(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
-			return &domain.ApplyResult{Logs: []*commonpb.Log{createIndexTestLog()}}, nil
-		}).AnyTimes()
-	srv := newTestServer(t, backend)
+	for _, id := range []string{"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP", "transaction:timestamp"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			backend := NewMockBackend(gomock.NewController(t))
+			backend.EXPECT().Apply(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
+					create := req.GetUnsigned().GetRequests()[0].GetCreateIndex()
+					require.Equal(t, commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP, create.GetId().GetTxBuiltin())
+					require.Equal(t, "ledger1", create.GetLedger())
 
-	w := httptest.NewRecorder()
-	body := strings.NewReader(`{"id":"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP"}`)
-	r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
-		"ledgerName": "ledger1",
-	})
-	r.ContentLength = int64(len(`{"id":"tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP"}`))
+					return &domain.ApplyResult{Logs: []*commonpb.Log{createIndexTestLog()}}, nil
+				})
+			srv := newTestServer(t, backend)
 
-	srv.handleCreateIndex(w, r)
+			w := httptest.NewRecorder()
+			body := strings.NewReader(`{"id":"` + id + `"}`)
+			r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
+				"ledgerName": "ledger1",
+			})
+			srv.handleCreateIndex(w, r)
 
-	require.Equal(t, http.StatusCreated, w.Code)
-	resp := decodeResponse[BaseResponse[createIndexResult]](t, w)
-	require.Equal(t, "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP", resp.Data.ID)
+			require.Equal(t, http.StatusCreated, w.Code)
+			resp := decodeResponse[BaseResponse[createIndexResult]](t, w)
+			require.Equal(t, "transaction:timestamp", resp.Data.ID)
+		})
+	}
 }
 
 func TestHandleCreateIndex_MissingLedgerName(t *testing.T) {

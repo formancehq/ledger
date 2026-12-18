@@ -30,7 +30,7 @@ type observedNATSSink struct {
 	resume  chan struct{}
 }
 
-func (s *observedNATSSink) Publish(ctx context.Context, batch []*eventspb.Event) error {
+func (s *observedNATSSink) Publish(ctx context.Context, batch []*eventspb.AuditEvent) error {
 	err := s.NATSSink.Publish(ctx, batch)
 	select {
 	case s.results <- err:
@@ -130,25 +130,27 @@ func TestNATSSinkIntegration_AdmittedLedgerNames(t *testing.T) {
 			info, err := stream.Info(t.Context())
 			require.NoError(t, err)
 			require.EqualValues(t, 2, info.State.Msgs)
-			for filter, count := range map[string]uint64{
-				"events.*.created_ledger":                2,
-				"events." + tc.token + ".created_ledger": 1,
-			} {
-				consumer, err := js.CreateConsumer(t.Context(), "EVENTS", jetstream.ConsumerConfig{FilterSubject: filter, AckPolicy: jetstream.AckExplicitPolicy})
-				require.NoError(t, err)
-				consumerInfo, err := consumer.Info(t.Context())
-				require.NoError(t, err)
-				require.Equal(t, count, consumerInfo.NumPending, filter)
-			}
-			for i, want := range []struct{ name, subject string }{{tc.name, "events." + tc.token + ".created_ledger"}, {"normal", "events.normal.created_ledger"}} {
+			consumer, err := js.CreateConsumer(t.Context(), "EVENTS", jetstream.ConsumerConfig{
+				FilterSubject: "events.audit", AckPolicy: jetstream.AckExplicitPolicy,
+			})
+			require.NoError(t, err)
+			consumerInfo, err := consumer.Info(t.Context())
+			require.NoError(t, err)
+			require.EqualValues(t, 2, consumerInfo.NumPending)
+			for i, name := range []string{tc.name, "normal"} {
 				msg, err := stream.GetMsg(t.Context(), uint64(i+1))
 				require.NoError(t, err)
-				require.Equal(t, want.subject, msg.Subject)
-				var payload map[string]any
+				require.Equal(t, "events.audit", msg.Subject)
+				var payload struct {
+					Audit struct {
+						Sequence uint64 `json:"sequence"`
+					} `json:"audit"`
+					Logs []json.RawMessage `json:"logs"`
+				}
 				require.NoError(t, json.Unmarshal(msg.Data, &payload))
-				require.Equal(t, want.name, payload["ledger"])
-				require.Equal(t, "CREATED_LEDGER", payload["type"])
-				require.Equal(t, float64(i+1), payload["logSequence"])
+				require.EqualValues(t, i+1, payload.Audit.Sequence)
+				require.Len(t, payload.Logs, 1)
+				require.Contains(t, string(payload.Logs[0]), name)
 			}
 		})
 	}
@@ -182,7 +184,7 @@ func TestNATSSinkIntegration_NameRetryAfterStreamRecovery(t *testing.T) {
 	// synchronized before allowing the emitter to retry the same pending batch.
 	err = sink.awaitResult(t)
 	require.ErrorIs(t, err, jetstream.ErrNoStreamResponse)
-	require.Contains(t, err.Error(), "events.a%2E%2Eb.created_ledger")
+	require.Contains(t, err.Error(), "events.audit")
 	cursor, err := query.ReadSinkCursor(store, "retry")
 	require.NoError(t, err)
 	require.Zero(t, cursor)
@@ -207,11 +209,14 @@ func TestNATSSinkIntegration_NameRetryAfterStreamRecovery(t *testing.T) {
 	for i, name := range []string{"a..b", "normal"} {
 		msg, err := stream.GetMsg(t.Context(), uint64(i+1))
 		require.NoError(t, err)
-		var event eventspb.Event
+		var event eventspb.AuditEvent
 		require.NoError(t, event.UnmarshalVT(msg.Data))
-		require.Equal(t, name, event.GetLedger())
-		require.Equal(t, uint64(i+1), event.GetLogSequence())
-		expected, err := events.SerializeEvent(events.LogToEvent(logs[i], nil), events.FormatProto)
+		require.Equal(t, "events.audit", msg.Subject)
+		require.EqualValues(t, i+1, event.GetAudit().GetSequence())
+		require.Len(t, event.GetLogs(), 1)
+		require.Equal(t, name, event.GetLogs()[0].GetPayload().GetCreateLedger().GetName())
+		require.True(t, logs[i].EqualVT(event.GetLogs()[0]))
+		expected, err := event.MarshalVT()
 		require.NoError(t, err)
 		require.Equal(t, expected, msg.Data, "retry must preserve final bytes")
 	}

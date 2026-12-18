@@ -370,6 +370,11 @@ func TestAuditEntry_MarshalDeterministicVT_StableAcrossRuns(t *testing.T) {
 // builder that diverges from this spec must also update this function —
 // the diff between the two is the contract.
 func goldenBuildHeader(e *auditpb.AuditEntry) []byte {
+	return goldenBuildRecord(&auditpb.AuditRecord{Entry: e})
+}
+
+func goldenBuildRecord(record *auditpb.AuditRecord) []byte {
+	e := record.GetEntry()
 	var buf []byte
 
 	buf = goldenU64(buf, e.GetSequence())
@@ -389,7 +394,11 @@ func goldenBuildHeader(e *auditpb.AuditEntry) []byte {
 	switch out := e.GetOutcome().(type) {
 	case *auditpb.AuditEntry_Success:
 		buf = append(buf, 0x00) // outcome_tag = success
-		buf = goldenLenBytes(buf, goldenBuildSuccess(out.Success))
+		success := goldenBuildSuccess(out.Success)
+		if len(record.GetEffectsHash()) != 0 {
+			success = goldenLenBytes(success, record.GetEffectsHash())
+		}
+		buf = goldenLenBytes(buf, success)
 	case *auditpb.AuditEntry_Failure:
 		buf = append(buf, 0x01) // outcome_tag = failure
 		buf = goldenLenBytes(buf, goldenBuildFailure(out.Failure))

@@ -191,7 +191,7 @@ var _ = Describe("HTTP request signing", func() {
 		Expect(err).To(Succeed())
 		Expect(transactions).To(HaveLen(2))
 	})
-	It("replays the same signed batch across HTTP and gRPC and retains its original signature in audit", func() {
+	It("replays the same signed batch across HTTP and gRPC and exposes the signing key ID in audit", func() {
 		apply(actions.SetSigningConfigAction(true))
 		requests := []*servicepb.Request{create("first"), create("second")}
 		envelope := sign("bulk-identity", requests...)
@@ -226,9 +226,7 @@ var _ = Describe("HTTP request signing", func() {
 		Expect(entries).To(HaveLen(len(before) + 1))
 		full, err := node.Client.GetAuditEntry(GinkgoT().Context(), &servicepb.GetAuditEntryRequest{Sequence: entries[len(entries)-1].GetSequence()})
 		Expect(err).To(Succeed())
-		Expect(full.GetSignature().GetPayload()).To(Equal(envelope.GetPayload()))
-		Expect(full.GetSignature().GetSignature()).To(Equal(envelope.GetSignature()))
-		Expect(ed25519.Verify(public, full.GetSignature().GetPayload(), full.GetSignature().GetSignature())).To(BeTrue())
+		Expect(full.GetSigningKeyId()).To(Equal(envelope.GetKeyId()))
 		Expect(full.GetItems()).To(HaveLen(2))
 		logs, err := actions.ListAllLogs(GinkgoT().Context(), node.Client, ledger)
 		Expect(err).To(Succeed())

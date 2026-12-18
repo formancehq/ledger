@@ -81,17 +81,17 @@ func NewNATSSink(cfg NATSSinkConfig) (_ *NATSSink, retErr error) {
 	}, nil
 }
 
-func (s *NATSSink) Publish(ctx context.Context, events []*eventspb.Event) (retErr error) {
+func (s *NATSSink) Publish(ctx context.Context, events []*eventspb.AuditEvent) (retErr error) {
 	defer s.errors.sanitizeReturned(&retErr)
 	for _, event := range events {
-		data, err := SerializeEvent(event, s.format)
+		data, err := serializeAuditEvent(event, s.format)
 		if err != nil {
-			return fmt.Errorf("serializing event seq=%d: %w", event.GetLogSequence(), err)
+			return fmt.Errorf("serializing event seq=%d: %w", event.GetAudit().GetSequence(), err)
 		}
 
-		subject := s.subject(event)
+		subject := s.subject()
 		if _, err := s.js.Publish(ctx, subject, data); err != nil {
-			return fmt.Errorf("publishing event seq=%d to %s: %w", event.GetLogSequence(), subject, err)
+			return fmt.Errorf("publishing event seq=%d to %s: %w", event.GetAudit().GetSequence(), subject, err)
 		}
 	}
 
@@ -106,21 +106,7 @@ func (s *NATSSink) Close() (retErr error) {
 }
 
 // subject returns the NATS subject for the given event.
-// Format: {topic}.{ledgerToken}.{type} (e.g., "ledger-events.orders.committed_transaction").
-// Keep ledger names in one token and distinguish the empty-ledger sentinel.
-// Payloads retain the original name; consumers must use this encoding in filters.
-func (s *NATSSink) subject(event *eventspb.Event) string {
-	ledger := event.GetLedger()
-	switch ledger {
-	case "":
-		ledger = "_system"
-	default:
-		// Escape the escape marker first so encoding remains unambiguous.
-		ledger = strings.ReplaceAll(ledger, "%", "%25")
-		ledger = strings.ReplaceAll(ledger, ".", "%2E")
-	}
-
-	eventType := strings.ToLower(event.GetType().String())
-
-	return fmt.Sprintf("%s.%s.%s", s.topic, ledger, eventType)
+// All audit envelopes use one subject; an entry can involve several ledgers.
+func (s *NATSSink) subject() string {
+	return s.topic + ".audit"
 }

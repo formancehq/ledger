@@ -246,6 +246,8 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Put("/{ledgerName}/numscripts/{name}", knownMutationQuery(server.handleSaveNumscript))
 			})
 			r.With(requireIndexesWrite).Group(func(r chi.Router) {
+				r.Post("/_/indexes", knownMutationQuery(server.handleCreateBucketIndex))
+				r.Delete("/_/indexes/{canonicalId}", knownQuery(server.handleDropBucketIndex))
 				r.Post("/{ledgerName}/indexes", knownMutationQuery(server.handleCreateIndex))
 				r.Delete("/{ledgerName}/indexes/{canonicalId}", knownQuery(server.handleDropIndex))
 			})

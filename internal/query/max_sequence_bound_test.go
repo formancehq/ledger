@@ -11,7 +11,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -46,16 +45,13 @@ func TestReadersIncludeMaxUint64Sequence(t *testing.T) {
 	logValue, err := (&commonpb.Log{Sequence: math.MaxUint64}).MarshalVT()
 	require.NoError(t, err)
 
-	auditValue, err := (&auditpb.AuditEntry{Sequence: math.MaxUint64}).MarshalVT()
-	require.NoError(t, err)
-
-	proposalValue, err := (&proposalpb.AppliedProposal{}).MarshalVT()
+	auditValue, err := (&auditpb.AuditRecord{Entry: &auditpb.AuditEntry{Sequence: math.MaxUint64}}).MarshalVT()
 	require.NoError(t, err)
 
 	batch := s.OpenWriteSession()
 	require.NoError(t, batch.SetBytes(sequenceKey(dal.ZoneHistory, dal.SubHistoryLog, math.MaxUint64), logValue))
 	require.NoError(t, batch.SetBytes(sequenceKey(dal.ZoneHistory, dal.SubHistoryAudit, math.MaxUint64), auditValue))
-	require.NoError(t, batch.SetBytes(sequenceKey(dal.ZoneHistory, dal.SubHistoryAppliedProposal, math.MaxUint64), proposalValue))
+
 	require.NoError(t, batch.Commit())
 
 	handle, err := s.NewDirectReadHandle()
@@ -90,7 +86,7 @@ func TestReadersIncludeMaxUint64Sequence(t *testing.T) {
 		defer func() { _ = iter.Close() }()
 
 		require.True(t, iter.First(), "the raw iterator must reach the row")
-		require.EqualValues(t, uint64(math.MaxUint64), binary.BigEndian.Uint64(iter.Key()[2:10]))
+		require.EqualValues(t, uint64(math.MaxUint64), iter.Sequence())
 	})
 
 	t.Run("ReadLastAuditEntry", func(t *testing.T) {
@@ -110,13 +106,13 @@ func TestReadersIncludeMaxUint64Sequence(t *testing.T) {
 		require.EqualValues(t, uint64(math.MaxUint64), entries[0].GetSequence())
 	})
 
-	t.Run("ReadAppliedProposals", func(t *testing.T) {
-		c, err := query.ReadAppliedProposals(ctx, handle, nil)
+	t.Run("ReadAuditReplayRecords", func(t *testing.T) {
+		c, err := query.ReadAuditReplayRecords(handle, 0)
 		require.NoError(t, err)
-
-		proposals, err := cursor.Collect[*proposalpb.AppliedProposal](c)
+		defer func() { require.NoError(t, c.Close()) }()
+		record, err := c.Next(ctx)
 		require.NoError(t, err)
-		require.Len(t, proposals, 1)
+		require.EqualValues(t, uint64(math.MaxUint64), record.Entry.GetSequence())
 	})
 }
 

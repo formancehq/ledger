@@ -33,7 +33,7 @@ func TestNATSSinkPublishSanitizesDriverError(t *testing.T) {
 		format: FormatProto,
 		errors: newSinkErrorSanitizer(nil, "nats-secret"),
 	}
-	err := sink.Publish(t.Context(), []*eventspb.Event{{LogSequence: 42}})
+	err := sink.Publish(t.Context(), testAuditEvents(&eventspb.Event{LogSequence: 42}))
 	require.ErrorIs(t, err, cause)
 	require.Contains(t, err.Error(), "publishing event seq=42 to ledger-events.")
 	require.Contains(t, err.Error(), "nats.example rejected password")
