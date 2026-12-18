@@ -65,7 +65,7 @@ func processAddMetadata(ledger string, order *raftcmdpb.SaveMetadataOrder, ctx *
 				Key: key,
 			}
 
-			ctx.AccountEffects.PutMetadata(s, metaKey, value, s.GetDate().Mutate())
+			ctx.AccountEffects.PutMetadata(s, metaKey, value)
 		}
 	case *commonpb.Target_TransactionId:
 		txID := target.TransactionId
@@ -153,7 +153,7 @@ func processDeleteMetadata(ledger string, order *raftcmdpb.DeleteMetadataOrder, 
 			return nil, domain.StoreFailure("checking account metadata", err)
 		}
 
-		if err := ctx.AccountEffects.DeleteMetadata(s, metaKey, s.GetDate().Mutate()); err != nil {
+		if err := ctx.AccountEffects.DeleteMetadata(s, metaKey); err != nil {
 			return nil, domain.StoreFailure("deleting account metadata", err)
 		}
 	case *commonpb.Target_TransactionId:

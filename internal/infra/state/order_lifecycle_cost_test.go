@@ -69,6 +69,31 @@ func TestOrderLifecycleCostDoesNotGrowWithRetainedCells(t *testing.T) {
 	}
 }
 
+func TestOrderLifecycleRetainsPersistedJournalOnlyForSentinels(t *testing.T) {
+	t.Parallel()
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sentinels=%t", enabled), func(t *testing.T) {
+			t.Parallel()
+			ws, scope, key := orderLifecycleCostFixture(t, 0)
+			ws.fsm.sentinelMode = enabled
+			ws.Reset(&commonpb.Timestamp{Data: 1})
+			ws.BeginOrder(0)
+			ws.Volumes().Put(key, &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(5), Output: commonpb.NewUint256FromUint64(5)})
+			log := sentinelLog(false)
+			log.GetPayload().GetApply().LedgerName = key.LedgerName
+			log.Sequence = 2
+			require.NoError(t, completeRawOrder(ws, scope, log))
+			require.Len(t, ws.closedAccounts, 1)
+			require.Len(t, ws.ephemeral.logical, 1, "posting conservation always retains the closed lifetime")
+			if enabled {
+				require.Len(t, ws.ephemeral.persisted, 1)
+			} else {
+				require.Nil(t, ws.ephemeral.persisted)
+			}
+		})
+	}
+}
+
 func BenchmarkEphemeralOrderFinalization(b *testing.B) {
 	for _, retained := range []uint64{0, 10000} {
 		b.Run(fmt.Sprintf("retained=%d", retained), func(b *testing.B) {

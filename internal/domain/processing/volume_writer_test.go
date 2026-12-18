@@ -81,21 +81,17 @@ func TestAccountEffectsCapturesFirstAndFinalValuesWithoutRepeatedRead(t *testing
 	require.Equal(t, uint64(10), effects.Volumes[key].After.GetInput().ToBigInt().Uint64(), "effects own their snapshots")
 }
 
-func TestAccountEffectsMetadataTracksLatestMutationAndDate(t *testing.T) {
+func TestAccountEffectsMetadataTracksLatestMutation(t *testing.T) {
 	t.Parallel()
 	stubs := wireOverlayParent(gomock.NewController(t))
 	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "account"}, Key: "owner"}
-	date := &commonpb.Timestamp{Data: 123}
 	effects := &AccountEffects{}
-	effects.PutMetadata(stubs.parent, key, commonpb.NewStringValue("old"), date)
-	require.NoError(t, effects.DeleteMetadata(stubs.parent, key, date))
+	effects.PutMetadata(stubs.parent, key, commonpb.NewStringValue("old"))
+	require.NoError(t, effects.DeleteMetadata(stubs.parent, key))
 	require.True(t, effects.Metadata[key.AccountKey][key].Deleted)
-	effects.PutMetadata(stubs.parent, key, commonpb.NewStringValue("new"), date)
+	effects.PutMetadata(stubs.parent, key, commonpb.NewStringValue("new"))
 	effect := effects.Metadata[key.AccountKey][key]
 	require.False(t, effect.Deleted)
-	require.Equal(t, "new", effect.Value.GetStringValue())
-	require.Equal(t, date, effect.Date)
-	require.NotSame(t, date, effect.Date)
 }
 
 func TestProcessOrdersAccountEffectsResetBetweenOrders(t *testing.T) {
@@ -111,8 +107,8 @@ func TestProcessOrdersAccountEffectsResetBetweenOrders(t *testing.T) {
 		sink.EXPECT().CompleteOrder(scope, first, gomock.Any(), gomock.Any()).DoAndReturn(func(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log, effects *AccountEffects) domain.Describable {
 			require.NotNil(t, effects)
 			firstEffects = *effects
-			require.Equal(t, "v", effects.Metadata[key.AccountKey][key].Value.GetStringValue())
-			require.Equal(t, &commonpb.Timestamp{Data: 1234567890}, effects.Metadata[key.AccountKey][key].Date)
+			require.Contains(t, effects.Metadata[key.AccountKey], key)
+			require.False(t, effects.Metadata[key.AccountKey][key].Deleted)
 			require.Len(t, effects.Volumes, 2)
 
 			return nil
@@ -120,7 +116,7 @@ func TestProcessOrdersAccountEffectsResetBetweenOrders(t *testing.T) {
 		sink.EXPECT().CompleteOrder(scope, second, gomock.Any(), gomock.Any()).DoAndReturn(func(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log, effects *AccountEffects) domain.Describable {
 			require.Empty(t, effects.Metadata, "preceding order metadata must not leak")
 			require.Len(t, effects.Volumes, 2)
-			require.Equal(t, "v", firstEffects.Metadata[key.AccountKey][key].Value.GetStringValue(), "earlier effect snapshots stay intact")
+			require.Contains(t, firstEffects.Metadata[key.AccountKey], key, "earlier effects stay intact")
 
 			return nil
 		}),
@@ -168,22 +164,33 @@ func TestAccountEffectsTransactionMetadataUsesEffectiveTimestamp(t *testing.T) {
 			scope := metadataCommandScope(t, ctrl)
 			effective := &commonpb.Timestamp{Data: 12}
 			key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test-ledger", Account: "users:alice"}, Key: "k"}
-			assertEffects := func(effects *AccountEffects) {
-				require.Equal(t, effective, effects.Metadata[key.AccountKey][key].Date, "account metadata follows the transaction effective date, independent of apply/source date")
+			assertEffects := func(effects *AccountEffects, data *commonpb.LedgerLogPayload) {
+				require.Contains(t, effects.Metadata[key.AccountKey], key)
+				require.False(t, effects.Metadata[key.AccountKey][key].Deleted)
+				var dates []*commonpb.Timestamp
+				domain.VisitAccountWrites(data, &commonpb.Timestamp{Data: 22}, func(account string, at *commonpb.Timestamp) {
+					if account == key.Account {
+						dates = append(dates, at)
+					}
+				})
+				require.NotEmpty(t, dates)
+				for _, at := range dates {
+					require.Equal(t, effective, at, "first usage follows the audited transaction date")
+				}
 			}
 			if mirrored {
 				ctx := &Context{Scope: scope, Boundaries: &raftcmdpb.LedgerBoundaries{NextTransactionId: 1}}
-				_, err := processMirrorCreatedTransaction("test-ledger", &raftcmdpb.MirrorCreatedTransaction{
+				data, err := processMirrorCreatedTransaction("test-ledger", &raftcmdpb.MirrorCreatedTransaction{
 					TransactionId: 1, Timestamp: effective, AccountMetadata: map[string]*commonpb.MetadataMap{"users:alice": {Values: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}}},
 				}, &commonpb.Timestamp{Data: 22}, ctx)
 				require.NoError(t, err)
-				assertEffects(&ctx.AccountEffects)
+				assertEffects(&ctx.AccountEffects, data)
 			} else {
 				order := metadataScriptOrder(t, `set_account_meta(@users:alice,"k","v")`)
 				order.GetLedgerScoped().GetApply().GetCreateTransaction().Timestamp = effective
 				sink := NewMockSignalSink(ctrl)
-				sink.EXPECT().CompleteOrder(scope, order, gomock.Any(), gomock.Any()).DoAndReturn(func(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log, effects *AccountEffects) domain.Describable {
-					assertEffects(effects)
+				sink.EXPECT().CompleteOrder(scope, order, gomock.Any(), gomock.Any()).DoAndReturn(func(_ Scope, _ *raftcmdpb.Order, log *commonpb.Log, effects *AccountEffects) domain.Describable {
+					assertEffects(effects, log.GetPayload().GetApply().GetLog().GetData())
 
 					return nil
 				})

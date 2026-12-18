@@ -105,9 +105,9 @@ keeps its own lifetime rule rather than sharing this calculation.
 
 Processors describe account changes with an explicit order-local `AccountEffects`
 collection. Shared helpers retain each touched volume cell's actual first prior
-row and final value, plus account metadata writes/deletions and their effective
-dates. Direct postings, Numscript, reverts, metadata-only orders and mirror
-orders use the same helpers. Posting capture reuses the existing covered read;
+row and final value, plus touched account metadata keys and whether their latest
+mutation deletes them. Direct postings, Numscript, reverts, metadata-only orders
+and mirror orders use the same helpers. Posting capture reuses the existing covered read;
 repeated writes retain the first prior row and replace only the final value.
 Generic attribute `Put` stays read-free. Metadata attached to a transaction
 uses its transaction timestamp. Standalone metadata uses the apply date, or
@@ -128,7 +128,7 @@ walking accessor slots or rereading the parent write set.
 
 The collection costs O(V + M) memory for distinct volume and metadata keys in
 one order, including ordinary accounts, and is discarded after completion.
-Prior/final snapshots detach mutable values. Capturing final snapshots adds
+Prior/final volume snapshots detach mutable values. Capturing final snapshots adds
 O(P) allocations across P posting-side writes, including ordinary accounts;
 retained memory is bounded by the distinct keys in the current order. No additional preload keys,
 Pebble reads, WAL fields or proposal fields are introduced. Only candidate
@@ -142,7 +142,8 @@ scanning retained assets/colors. Closure clears locally staged volume/metadata
 keys for that address and stages account-exact range tombstones for old primary
 rows. Repeated closures need only one range cleanup before surviving writes.
 Only candidate transitions are journaled for the existing merge conservation
-and sentinel checks, so closed lifetimes remain represented in accounting.
+checks, so closed lifetimes remain represented in accounting. The separate
+persisted-transition journal is collected only when sentinel checks are enabled.
 Journal memory is bounded by candidate volume writes in the proposal; unrelated
 ordinary accounts retain only their existing final write set. Usage annotation
 dedup remains proposal-wide, with closed-account entries reset before refund.
