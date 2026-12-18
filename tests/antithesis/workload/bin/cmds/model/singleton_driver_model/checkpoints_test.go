@@ -135,7 +135,7 @@ func TestCheckpointCapturesCommitOrderInsteadOfResponseOrder(t *testing.T) {
 	second := c.registerInflight(create)
 	third := c.registerInflight(after)
 	c.handleObservation(observation{ticket: third, bulk: after, resp: afterResponse, observeTicket: third})
-	c.handleObservation(observation{ticket: second, bulk: create, resp: &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: 11, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: 1, MaxSequence: 10}}}}}}, observeTicket: third})
+	c.handleObservation(observation{ticket: second, bulk: create, resp: &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: 11, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: 1, MaxSequence: 10, AppliedIndex: 11, CreatedAt: &commonpb.Timestamp{Data: 1}}}}}}}, observeTicket: third})
 	require.Empty(t, c.checkpoints, "an observed but undrained creation cannot be read")
 	c.handleObservation(observation{ticket: first, bulk: before, resp: beforeResponse, observeTicket: third})
 	require.Len(t, c.checkpoints, 1)
@@ -251,7 +251,7 @@ func TestCheckpointReplayMustPreserveIdentityAndFrontier(t *testing.T) {
 }
 
 func checkpointCreateResponse(sequence, id uint64) *servicepb.ApplyResponse {
-	return &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: sequence, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: id, MaxSequence: sequence - 1}}}}}}
+	return &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Sequence: sequence, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreatedQueryCheckpoint{CreatedQueryCheckpoint: &commonpb.CreatedQueryCheckpointLog{CheckpointId: id, MaxSequence: sequence - 1, AppliedIndex: sequence, CreatedAt: &commonpb.Timestamp{Data: 1}}}}}}}
 }
 
 func TestDeletedCheckpointSnapshotsHaveBoundedRetention(t *testing.T) {

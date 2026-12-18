@@ -50,6 +50,13 @@ func numscriptTerm(k NumscriptKey, content string) Digest {
 	return t.sum()
 }
 
+func numscriptDescriptionTerm(k NumscriptKey, description string) Digest {
+	t := newTerm("NSD")
+	t.str(k.Name, k.Version, description)
+
+	return t.sum()
+}
+
 // maxForceBalance is what every balance read returns under force
 // (numscript.MaxForceBalance on the server).
 var maxForceBalance = new(big.Int).Lsh(big.NewInt(1), 256)
@@ -85,6 +92,13 @@ func (s LedgerState) NumscriptContent(name, version string) (string, bool) {
 	return s.numscripts.Get(NumscriptKey{Name: name, Version: version})
 }
 
+// NumscriptDescription returns the description saved with one exact version.
+func (s LedgerState) NumscriptDescription(name, version string) string {
+	description, _ := s.numscriptDescriptions.Get(NumscriptKey{Name: name, Version: version})
+
+	return description
+}
+
 // Numscripts returns every stored library version.
 func (s LedgerState) Numscripts() map[NumscriptKey]string {
 	out := maps.Collect(s.numscripts.All())
@@ -93,8 +107,8 @@ func (s LedgerState) Numscripts() map[NumscriptKey]string {
 }
 
 // savePayloadReason is the part of processSaveNumscript that runs before the
-// ledger is loaded: name, content, parse, then version syntax. Empty when the
-// payload is valid.
+// ledger is loaded: name, content, description, parse, then version syntax.
+// Empty when the payload is valid.
 func savePayloadReason(req *servicepb.SaveNumscriptRequest) string {
 	if err := domain.ValidateNumscriptName(req.GetName()); err != nil {
 		return err.Reason()
@@ -102,6 +116,10 @@ func savePayloadReason(req *servicepb.SaveNumscriptRequest) string {
 
 	if req.GetContent() == "" {
 		return domain.ErrNumscriptContentRequired.Reason()
+	}
+
+	if reason := descriptionReason(req.GetDescription()); reason != "" {
+		return reason
 	}
 
 	if parsed := parseScript(req.GetContent()); parsed.parseErr {
@@ -128,13 +146,35 @@ func (s *LedgerState) applySaveNumscript(req *servicepb.SaveNumscriptRequest) Or
 	}
 
 	s.numscripts = s.numscripts.Set(key, req.GetContent())
+	if req.GetDescription() != "" {
+		s.numscriptDescriptions = s.numscriptDescriptions.Set(key, req.GetDescription())
+	}
 
 	return OrderResult{OK: true, SavedNumscript: &commonpb.NumscriptInfo{
-		Name:    req.GetName(),
-		Content: req.GetContent(),
-		Version: req.GetVersion(),
-		Ledger:  req.GetLedger(),
+		Name:        req.GetName(),
+		Content:     req.GetContent(),
+		Version:     req.GetVersion(),
+		Ledger:      req.GetLedger(),
+		Description: req.GetDescription(),
 	}}
+}
+
+// descriptionReason holds a numscript description to the documented contract:
+// at most 1024 bytes, and no control character other than newline and tab
+// (C0, DEL and C1 are refused).
+func descriptionReason(description string) string {
+	if len(description) > 1024 {
+		return domain.ErrNumscriptDescriptionTooLong.Reason()
+	}
+
+	for _, r := range description {
+		control := r < 0x20 || (r >= 0x7f && r <= 0x9f)
+		if control && r != '\n' && r != '\t' {
+			return domain.ErrNumscriptDescriptionInvalidChar.Reason()
+		}
+	}
+
+	return ""
 }
 
 // parsedScript is one script text's parse and compile, which depend on the text
@@ -403,7 +443,7 @@ func (s *LedgerState) scriptOf(ct *servicepb.CreateTransactionPayload, ov *saveO
 func skipsOnReference(req *servicepb.Request) bool {
 	apply := req.GetApply()
 
-	return apply.GetAction().GetCreateTransaction().GetReference() != "" &&
+	return CreateOf(req).GetReference() != "" &&
 		slices.Contains(apply.GetSkippableReasons(), domain.ReasonCode(domain.ErrReasonTransactionReferenceConflict))
 }
 
@@ -741,7 +781,7 @@ func staticScriptFailure(bulk Bulk) string {
 			continue
 		}
 
-		ct := req.GetApply().GetAction().GetCreateTransaction()
+		ct := CreateOf(req)
 		script := ct.GetScript()
 		if script.GetPlain() == "" || ct.GetScriptReference() != nil ||
 			len(ct.GetPostings()) != 0 || (keyed && skipsOnReference(req)) {
@@ -761,7 +801,7 @@ func staticScriptFailure(bulk Bulk) string {
 
 func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admission Admission) {
 	if !slices.ContainsFunc(bulk.Requests, func(req *servicepb.Request) bool {
-		return req.GetSaveNumscript() != nil || IsScripted(req.GetApply().GetAction().GetCreateTransaction())
+		return req.GetSaveNumscript() != nil || IsScripted(CreateOf(req))
 	}) {
 		return Admission{}
 	}
@@ -805,8 +845,8 @@ func (g GlobalState) admitScripts(bulk Bulk, inspect func(*scriptStore)) (admiss
 		}
 
 		switch a := apply.GetAction().GetData().(type) {
-		case *servicepb.LedgerAction_CreateTransaction:
-			ct := a.CreateTransaction
+		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
+			ct := CreateOf(req)
 			skipsOnReference := skipsOnReference(req)
 			skipPredicted := skipsOnReference && ls.txByRef.Has(ct.GetReference())
 
@@ -1026,11 +1066,41 @@ func (s LedgerState) NumscriptSelect(name, selector string) (version, content st
 	return version, content, ok
 }
 
-// TemplateUsage counts the committed creates that ran a version of name.
+// scriptRun is one committed script execution as template usage folds it: the
+// library name it ran and its timestamp, nil while server-stamped and unlearned.
+type scriptRun struct {
+	template  string
+	timestamp *commonpb.Timestamp
+}
+
+// scriptRuns lists, in log order, every committed execution of a library
+// script: the transactions that ran one, and the metadata-only executions,
+// whose timestamp falls back to their log's date.
+func (s LedgerState) scriptRuns() []scriptRun {
+	var out []scriptRun
+	for i := range s.logs.Len() {
+		rec := s.logs.Get(i)
+		switch {
+		case rec.kind == "account_metadata_updated":
+			ts := rec.timestamp
+			if ts == nil {
+				ts = rec.date
+			}
+			out = append(out, scriptRun{template: rec.template, timestamp: ts})
+		case rec.txID != 0:
+			tx := s.txs.Get(int(rec.txID - 1))
+			out = append(out, scriptRun{template: tx.template, timestamp: tx.timestamp})
+		}
+	}
+
+	return out
+}
+
+// TemplateUsage counts the committed executions that ran a version of name.
 func (s LedgerState) TemplateUsage(name string) uint64 {
 	var n uint64
-	for i := range s.txs.Len() {
-		if s.txs.Get(i).template == name {
+	for _, run := range s.scriptRuns() {
+		if run.template == name {
 			n++
 		}
 	}
@@ -1038,25 +1108,40 @@ func (s LedgerState) TemplateUsage(name string) uint64 {
 	return n
 }
 
-// TemplateLastUsed returns the greatest timestamp among the first count creates
-// that ran name, in log order: the last_used of a usage counter that folded
-// them. exact is false when one of them has a server-stamped timestamp the
-// model has not learned yet; latest is then only a lower bound, nil when no
+// MetadataOnlyExecutions counts the committed executions that wrote account
+// metadata alone.
+func (s LedgerState) MetadataOnlyExecutions() uint64 {
+	var n uint64
+	for i := range s.logs.Len() {
+		if s.logs.Get(i).kind == "account_metadata_updated" {
+			n++
+		}
+	}
+
+	return n
+}
+
+// TemplateLastUsed returns the greatest timestamp among the first count
+// executions that ran name, in log order: the last_used of a usage counter that
+// folded them. exact is false when one of them has a server-stamped timestamp
+// the model has not learned yet; latest is then only a lower bound, nil when no
 // timestamp is known.
 func (s LedgerState) TemplateLastUsed(name string, count uint64) (latest *commonpb.Timestamp, exact bool) {
 	exact = true
-	for i := 0; i < s.txs.Len() && count > 0; i++ {
-		rec := s.txs.Get(i)
-		if rec.template != name {
+	for _, run := range s.scriptRuns() {
+		if count == 0 {
+			break
+		}
+		if run.template != name {
 			continue
 		}
 		count--
 
 		switch {
-		case rec.timestamp == nil:
+		case run.timestamp == nil:
 			exact = false
-		case latest == nil || rec.timestamp.GetData() > latest.GetData():
-			latest = rec.timestamp
+		case latest == nil || run.timestamp.GetData() > latest.GetData():
+			latest = run.timestamp
 		}
 	}
 

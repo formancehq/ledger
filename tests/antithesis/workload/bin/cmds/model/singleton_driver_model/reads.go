@@ -73,7 +73,7 @@ func runRead(src *generation.Source, ctx context.Context, client servicepb.Bucke
 		}
 		// NotFound = no entries server-side; validate as no volumes / no metadata.
 		if status.Code(err) == codes.NotFound {
-			c.validateAccountRead(maxTicket, ledger, addr, asset, nil, true, nil, false, collapsed)
+			c.validateAccountRead(maxTicket, ledger, addr, asset, nil, true, nil, false, collapsed, nil)
 
 			return
 		}
@@ -88,7 +88,7 @@ func runRead(src *generation.Source, ctx context.Context, client servicepb.Bucke
 	}
 
 	gotVols, wellFormed := accountVolumeSet(acct)
-	c.validateAccountRead(maxTicket, ledger, addr, asset, gotVols, wellFormed, acct.GetMetadata(), true, collapsed)
+	c.validateAccountRead(maxTicket, ledger, addr, asset, gotVols, wellFormed, acct.GetMetadata(), true, collapsed, acct)
 
 	if collapsed && len(gotVols) > 0 {
 		// Coverage: a colour-collapsed account read matched the folded model.

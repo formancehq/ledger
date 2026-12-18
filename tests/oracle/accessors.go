@@ -23,6 +23,14 @@ func (s LedgerState) Types() Map[string, TypeState]                    { return 
 func (s LedgerState) Volumes() Map[VolumeKey, VolumePair]              { return s.volumes }
 func (s LedgerState) Metadata() Map[MetaKey, *commonpb.MetadataValue]  { return s.metadata }
 func (s LedgerState) LedgerMeta() Map[string, *commonpb.MetadataValue] { return s.ledgerMeta }
+
+// Incarnation returns addr's lifetime; the zero value for an address that
+// never had one.
+func (s LedgerState) Incarnation(addr string) Incarnation {
+	inc, _ := s.incarnations.Get(addr)
+
+	return inc
+}
 func (s LedgerState) AccountFieldTypes() Map[string, commonpb.MetadataType] {
 	return s.accountFieldTypes
 }
@@ -98,6 +106,12 @@ func (s LedgerState) HasAccount(addr string) bool {
 // the active flag: true active, false ambiguous). Mutate index state through
 // SetIndexActive / SetIndexAmbiguous.
 func (s LedgerState) Indexes() Map[string, bool] { return s.indexes }
+
+// IndexVersion is an index's forward_encoding_version, false when the index
+// does not exist.
+func (s LedgerState) IndexVersion(canonical string) (uint32, bool) {
+	return s.indexVersions.Get(canonical)
+}
 
 // IndexState reports whether the ledger has an index with the given canonical
 // IndexID, and if so whether it is active (READY confirmed) or ambiguous
@@ -322,6 +336,10 @@ func (s LedgerState) LogKinds() []string {
 // PurgedVolumes, NewKeptVolumes and EphemeralVolumes are the end-of-bulk volume
 // annotations, rendered as a comma-separated "account:asset" list ascending by
 // account then asset. Empty means the log carries none of that class.
+//
+// PurgedAccounts lists, ascending and comma-separated, the EPHEMERAL accounts
+// whose lifetime closed in the log's bulk; only the ledger's last log of the
+// bulk carries them.
 type LogRow struct {
 	ID               uint64
 	Kind             string
@@ -332,7 +350,16 @@ type LogRow struct {
 	PurgedVolumes    string
 	NewKeptVolumes   string
 	EphemeralVolumes string
+	PurgedAccounts   string
 }
+
+// EphemeralEvicted is the ledger's ephemeral_evicted_count once the usage
+// projection has folded every committed bulk.
+func (s LedgerState) EphemeralEvicted() uint64 { return s.ephemeralEvicted }
+
+// TransientUsed is the ledger's transient_used_count once the usage projection
+// has folded every committed bulk.
+func (s LedgerState) TransientUsed() uint64 { return s.transientUsed }
 
 // LogRows returns every committed log, ascending by id.
 func (s LedgerState) LogRows() []LogRow {
@@ -355,6 +382,7 @@ func logRowOf(rec *logRecord) LogRow {
 		PurgedVolumes:    rec.purged,
 		NewKeptVolumes:   rec.newKept,
 		EphemeralVolumes: rec.ephemeral,
+		PurgedAccounts:   rec.purgedAccounts,
 	}
 }
 

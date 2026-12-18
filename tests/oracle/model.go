@@ -20,8 +20,39 @@ import (
 
 // TypeState is the model's view of one account type.
 type TypeState struct {
-	Name        string
-	Pattern     string
+	Name         string
+	Pattern      string
+	Persistence  commonpb.AccountTypePersistence
+	SegmentTypes map[string]*commonpb.SegmentType
+}
+
+func typeStateOf(name string, at *commonpb.AccountType) TypeState {
+	var segmentTypes map[string]*commonpb.SegmentType
+	for variable, st := range at.GetSegmentTypes() {
+		if segmentTypes == nil {
+			segmentTypes = map[string]*commonpb.SegmentType{}
+		}
+		segmentTypes[variable] = st.CloneVT()
+	}
+
+	return TypeState{Name: name, Pattern: at.GetPattern(), Persistence: at.GetPersistence(), SegmentTypes: segmentTypes}
+}
+
+// Incarnation is the model's view of an account's lifetime, from which the
+// served insertionDate and updatedAt derive. Dates are proposal timestamps the
+// model cannot predict; Epoch and Writes identify them instead. Every bulk is
+// one proposal with a strictly later date, so within an epoch insertionDate is
+// the date of write 1 and updatedAt the date of write Writes.
+type Incarnation struct {
+	// Epoch counts the lifetimes opened for the address, from 1.
+	Epoch uint64
+	// Writes counts the committed bulks that wrote a volume or metadata of
+	// the account in the current lifetime.
+	Writes uint64
+	// Open is false once an EPHEMERAL lifetime closed; the account then
+	// serves no dates until a write opens epoch Epoch+1.
+	Open bool
+	// Persistence is the account's type persistence as of its last write.
 	Persistence commonpb.AccountTypePersistence
 }
 
@@ -75,10 +106,16 @@ func CompareVolumeKey(a, b VolumeKey) int {
 // hypothesized serializations by plain struct copy — forks never alias.
 type LedgerState struct {
 	defaultEnforcementMode commonpb.ChartEnforcementMode
-	types                  Map[string, TypeState]
-	volumes                Map[VolumeKey, VolumePair]
-	metadata               Map[MetaKey, *commonpb.MetadataValue]
-	ledgerMeta             Map[string, *commonpb.MetadataValue]
+
+	// ephemeralEvicted and transientUsed are the usage counters of the same
+	// name: cells purged or created-and-zeroed per bulk plus the cells a closing
+	// account still held, and the steady-state TRANSIENT cells per bulk.
+	ephemeralEvicted uint64
+	transientUsed    uint64
+	types            Map[string, TypeState]
+	volumes          Map[VolumeKey, VolumePair]
+	metadata         Map[MetaKey, *commonpb.MetadataValue]
+	ledgerMeta       Map[string, *commonpb.MetadataValue]
 	// Declared metadata field types per key, driving value coercion. Keyed by
 	// metadata key (the schema is per (target, key), not per address).
 	accountFieldTypes Map[string, commonpb.MetadataType]
@@ -104,6 +141,9 @@ type LedgerState struct {
 	// poller flips it to active; DropIndex removes it (instantaneous: a
 	// linearizable read issued after the drop's response observes it gone).
 	indexes Map[string, bool]
+	// indexVersions is each index's forward_encoding_version: 1 at creation,
+	// bumped by every declaration of its field's type.
+	indexVersions Map[string, uint32]
 
 	// preparedQueries is the ledger's prepared-query registry, keyed by name.
 	// The value is the stored definition (name, target, filter) — the exact
@@ -115,6 +155,8 @@ type LedgerState struct {
 	// numscripts is the ledger's numscript library: immutable content per
 	// (name, version). "latest" is derived (NumscriptLatest), never stored.
 	numscripts Map[NumscriptKey, string]
+	// numscriptDescriptions holds the description saved with each version.
+	numscriptDescriptions Map[NumscriptKey, string]
 
 	// logs is the ledger's log stream: index i holds the log with ledger-local
 	// id i+1, dense from 1, mirroring the server's LedgerBoundaries.NextLogId
@@ -138,6 +180,14 @@ type LedgerState struct {
 	// rewrite pending; dies with the index on removal.
 	retypeWindows Map[string, uint32]
 
+	// incarnations holds every address that ever had a lifetime, closed ones
+	// included so a reopen takes the next epoch.
+	incarnations Map[string, Incarnation]
+	// bulkMetaWritten collects the addresses whose metadata the current bulk
+	// wrote; settleIncarnations consumes and empties it at end of bulk. Empty
+	// between bulks, so it is no part of the state's identity.
+	bulkMetaWritten Map[string, bool]
+
 	// compiledChart memoizes compiled() for the current types value — nil means
 	// not yet compiled (an empty chart compiles to a non-nil empty slice). Every
 	// types rebind must reset it to nil. Derived state: never mutated in place
@@ -159,11 +209,15 @@ func NewLedgerState() LedgerState {
 		txByRef:               NewMap[string, int](stringComparer{}, txRefTerm),
 		transactionFieldTypes: NewMap[string, commonpb.MetadataType](stringComparer{}, fieldTypeTerm("TF")),
 
-		indexes:         NewMap[string, bool](stringComparer{}, indexTerm),
-		preparedQueries: NewMap[string, *commonpb.PreparedQuery](stringComparer{}, preparedQueryTerm),
-		numscripts:      NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptTerm),
-		retypeWindows:   NewMap[string, uint32](stringComparer{}, retypeWindowTerm),
-		logs:            NewList[*logRecord](logTerm),
+		indexes:               NewMap[string, bool](stringComparer{}, indexTerm),
+		indexVersions:         NewMap[string, uint32](stringComparer{}, indexVersionTerm),
+		preparedQueries:       NewMap[string, *commonpb.PreparedQuery](stringComparer{}, preparedQueryTerm),
+		numscripts:            NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptTerm),
+		numscriptDescriptions: NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptDescriptionTerm),
+		retypeWindows:         NewMap[string, uint32](stringComparer{}, retypeWindowTerm),
+		logs:                  NewList[*logRecord](logTerm),
+		incarnations:          NewMap[string, Incarnation](stringComparer{}, incarnationTerm),
+		bulkMetaWritten:       NewMap[string, bool](stringComparer{}, bulkWrittenTerm),
 	}
 }
 
@@ -187,6 +241,7 @@ func (s *LedgerState) collections() []interface {
 		s.types, s.volumes, s.metadata, s.ledgerMeta,
 		s.accountFieldTypes, s.ledgerFieldTypes, s.transactionFieldTypes,
 		s.txs, s.indexes, s.preparedQueries, s.numscripts, s.logs, s.retypeWindows,
+		s.incarnations, s.numscriptDescriptions, s.indexVersions,
 	}
 }
 
@@ -194,7 +249,7 @@ func (s *LedgerState) collections() []interface {
 // enforcement mode and collections' fingerprints in fixed field order.
 func (s LedgerState) Fingerprint() Digest {
 	t := newTerm("ledger-state")
-	t.u64(uint64(s.defaultEnforcementMode))
+	t.u64(uint64(s.defaultEnforcementMode), s.ephemeralEvicted, s.transientUsed)
 	for _, c := range s.collections() {
 		t.digest(c.Fingerprint())
 	}
@@ -205,7 +260,8 @@ func (s LedgerState) Fingerprint() Digest {
 // IsEmpty reports whether the state holds nothing — the identity of a
 // fresh NewLedgerState.
 func (s LedgerState) IsEmpty() bool {
-	if s.defaultEnforcementMode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
+	if s.defaultEnforcementMode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT ||
+		s.ephemeralEvicted != 0 || s.transientUsed != 0 {
 		return false
 	}
 	for _, c := range s.collections() {
@@ -228,6 +284,7 @@ func (s *LedgerState) compiled() []accounttype.CompiledType {
 		}
 
 		s.compiledChart = accounttype.CompileTypes(pb)
+		s.constrainChart(s.compiledChart)
 	}
 
 	return s.compiledChart
@@ -254,7 +311,7 @@ func (s *LedgerState) match(addr string, compiled []accounttype.CompiledType) *T
 
 func typeTerm(name string, ts TypeState) Digest {
 	t := newTerm("T")
-	t.str(name, ts.Name, ts.Pattern)
+	t.str(name, ts.Name, ts.Pattern, RenderSegmentTypes(ts.SegmentTypes))
 	t.u64(uint64(ts.Persistence))
 
 	return t.sum()
@@ -272,6 +329,22 @@ func volumeTerm(k VolumeKey, v VolumePair) Digest {
 func accountMetaTerm(k MetaKey, v *commonpb.MetadataValue) Digest {
 	t := newTerm("M")
 	t.str(k.Address, k.Key, MetaValueString(v))
+
+	return t.sum()
+}
+
+func incarnationTerm(addr string, inc Incarnation) Digest {
+	t := newTerm("IN")
+	t.str(addr)
+	t.u64(inc.Epoch, inc.Writes, uint64(inc.Persistence))
+	t.boolean(inc.Open)
+
+	return t.sum()
+}
+
+func bulkWrittenTerm(addr string, _ bool) Digest {
+	t := newTerm("BW")
+	t.str(addr)
 
 	return t.sum()
 }
@@ -298,6 +371,14 @@ func fieldTypeTerm(tag string) func(string, commonpb.MetadataType) Digest {
 // indexTerm fingerprints one index-registry entry. Readiness is part of the
 // identity: two bases differing only in whether an index exists or is active
 // predict different query outcomes, so they must not dedup.
+func indexVersionTerm(canonical string, version uint32) Digest {
+	t := newTerm("IV")
+	t.str(canonical)
+	t.u64(uint64(version))
+
+	return t.sum()
+}
+
 func indexTerm(canonical string, active bool) Digest {
 	t := newTerm("IX")
 	t.str(canonical)
@@ -364,19 +445,29 @@ type logRecord struct {
 	purged    string
 	newKept   string
 	ephemeral string
-	date      *commonpb.Timestamp
-	sequence  uint64
+	// purgedAccounts names the EPHEMERAL accounts whose lifetime closed in
+	// this log's bulk; the FSM hangs them on the ledger's last log of the bulk.
+	purgedAccounts string
+	date           *commonpb.Timestamp
+	sequence       uint64
 	// txID links a created_transaction / reverted_transaction log to the
 	// transaction it announces, so the transaction embedded in the served log
 	// can be held to the same record ListTransactions is held to. Zero for
 	// every other kind.
 	txID uint64
+	// template and timestamp are a metadata-only execution's library name
+	// (empty for an inline script) and client timestamp, which feed template
+	// usage the way a transaction's do.
+	template  string
+	timestamp *commonpb.Timestamp
 }
 
 func logTerm(idx int, l *logRecord) Digest {
 	t := newTerm("LOG")
 	t.u64(uint64(idx), l.id, l.sequence, l.txID)
-	t.str(l.kind, l.payload, l.purged, l.newKept, l.ephemeral)
+	t.str(l.kind, l.payload, l.purged, l.newKept, l.ephemeral, l.purgedAccounts, l.template)
+	t.boolean(l.timestamp != nil)
+	t.u64(l.timestamp.GetData())
 
 	// A nil date (not yet learned) must not collide with any concrete value.
 	t.boolean(l.date != nil)
@@ -686,6 +777,9 @@ type OrderResult struct {
 	// create, the script's product under the caller's for a scripted one.
 	Postings        []*commonpb.Posting
 	AccountMetadata map[string]*commonpb.MetadataMap
+	// MetadataOnly marks an ExecuteNumscript that committed account metadata
+	// alone: its log is account_metadata_updated and no transaction exists.
+	MetadataOnly bool
 }
 
 // metaEffect is a metadata write's predicted effect, for asserting the server's
@@ -887,9 +981,15 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		if ct := req.GetApply().GetAction().GetCreateTransaction(); ct.GetScriptReference() != nil && ct.GetScript().GetPlain() != "" {
 			return ApplyResult{Reason: domain.ErrScriptAndReferenceConflict.Reason(), State: g}
 		}
+		if executeConflict(req) {
+			return ApplyResult{Reason: domain.ErrScriptAndReferenceConflict.Reason(), State: g}
+		}
 	}
 	for _, req := range bulk.Requests {
 		if reason := createContentReason(req.GetApply().GetAction().GetCreateTransaction()); reason != "" {
+			return ApplyResult{OK: false, Reason: reason, State: g}
+		}
+		if reason := executeContentReason(req); reason != "" {
 			return ApplyResult{OK: false, Reason: reason, State: g}
 		}
 		if reason := preparedQueryAdmissionReason(req); reason != "" {
@@ -1008,7 +1108,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		beforeOrder := ls
 
 		var oc OrderResult
-		ct := req.GetApply().GetAction().GetCreateTransaction()
+		ct := CreateOf(req)
 		referenceFree := !ls.txByRef.Has(ct.GetReference())
 		if plan, replanned := admission.replanned[i]; replanned && referenceFree {
 			// Admission forwarded this order's planning failure. Its reference
@@ -1079,7 +1179,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 					payload: canonicalSkippedLog(oc.Skipped),
 				})
 			} else {
-				ls.appendLog(req, oc.TxID)
+				ls.appendLog(req, oc)
 			}
 		}
 
@@ -1113,13 +1213,25 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
 		purged := ls.purgeZeroBalance(cells)
-		ls.closeEphemeralAccounts(accountTouches[name])
+		closedCells := ls.closeEphemeralAccounts(accountTouches[name])
 
 		ann := ls.classifyVolumes(&base, cells, purged)
+		ls.ephemeralEvicted += uint64(len(ann.purged) + len(ann.ephemeral) + closedCells)
+		ls.transientUsed += uint64(len(ann.transient))
 		for _, ot := range orderTouches {
 			if ot.ledger == name {
 				ls.annotateLog(ot.logIdx, ot.cells, ann)
 			}
+		}
+
+		if closed := ls.settleIncarnations(cells); len(closed) > 0 {
+			last := -1
+			for _, ot := range orderTouches {
+				if ot.ledger == name {
+					last = ot.logIdx
+				}
+			}
+			ls.annotatePurgedAccounts(name, last, closed)
 		}
 
 		next.ledgers[name] = ls
@@ -1240,7 +1352,7 @@ func logKindFor(req *servicepb.Request) string {
 		switch r.Apply.GetAction().GetData().(type) {
 		case *servicepb.LedgerAction_SetDefaultEnforcementMode:
 			return "updated_default_enforcement_mode"
-		case *servicepb.LedgerAction_CreateTransaction:
+		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
 			return "created_transaction"
 		case *servicepb.LedgerAction_AddMetadata:
 			return "saved_metadata"
@@ -1323,7 +1435,9 @@ func CanonicalServedLogPayload(data *commonpb.LedgerLogPayload) string {
 
 		return "target=" + strconv.Itoa(int(f.GetTargetType())) + "|key=" + f.GetKey()
 	case data.GetCreateIndex() != nil:
-		return "index=" + indexes.Canonical(data.GetCreateIndex().GetId())
+		created := data.GetCreateIndex()
+
+		return "index=" + indexes.Canonical(created.GetId()) + renderIndexBinding(created.GetBoundType(), created.GetBoundTypeDeclared())
 	case data.GetDropIndex() != nil:
 		return "index=" + indexes.Canonical(data.GetDropIndex().GetId())
 	case data.GetSavedMetadata() != nil:
@@ -1334,9 +1448,28 @@ func CanonicalServedLogPayload(data *commonpb.LedgerLogPayload) string {
 		m := data.GetDeletedMetadata()
 
 		return "target=" + canonicalTarget(m.GetTarget()) + "|key=" + m.GetKey()
+	case data.GetAccountMetadataUpdated() != nil:
+		return canonicalAccountMetadata(data.GetAccountMetadataUpdated().GetAccountMetadata())
 	default:
 		return ""
 	}
+}
+
+// indexBinding renders the type a created index's first version binds to: the
+// field's declared type for a metadata index, none for a builtin one.
+func (s *LedgerState) indexBinding(id *commonpb.IndexID) string {
+	meta := id.GetMetadata()
+	if meta == nil {
+		return renderIndexBinding(0, false)
+	}
+
+	t, declared := s.FieldTypeFor(meta.GetTarget(), meta.GetKey())
+
+	return renderIndexBinding(t, declared)
+}
+
+func renderIndexBinding(t commonpb.MetadataType, declared bool) string {
+	return "|bound=" + strconv.Itoa(int(t)) + "|declared=" + strconv.FormatBool(declared)
 }
 
 // canonicalTarget names a metadata target: an account by address, a
@@ -1369,18 +1502,26 @@ func canonicalMetadata(m map[string]*commonpb.MetadataValue) string {
 
 // appendLog records the log a committed request produced, if it produced one.
 // The id is the stream's position, dense from 1.
-func (s *LedgerState) appendLog(req *servicepb.Request, txID uint64) {
-	kind := logKindFor(req)
-	if kind == "" {
+func (s *LedgerState) appendLog(req *servicepb.Request, oc OrderResult) {
+	rec := &logRecord{
+		id:      uint64(s.logs.Len()) + 1,
+		kind:    logKindFor(req),
+		payload: logPayloadFor(req),
+		txID:    oc.TxID,
+	}
+	if id := req.GetCreateIndex().GetId(); id != nil {
+		rec.payload += s.indexBinding(id)
+	}
+	if oc.MetadataOnly {
+		ct := CreateOf(req)
+		rec.kind, rec.payload = "account_metadata_updated", canonicalAccountMetadata(oc.AccountMetadata)
+		rec.template, rec.timestamp = ct.GetScriptReference().GetName(), ct.GetTimestamp()
+	}
+	if rec.kind == "" {
 		return
 	}
 
-	s.logs = s.logs.Append(&logRecord{
-		id:      uint64(s.logs.Len()) + 1,
-		kind:    kind,
-		payload: logPayloadFor(req),
-		txID:    txID,
-	})
+	s.logs = s.logs.Append(rec)
 }
 
 // volumeAnnotations are the three per-log volume lists the FSM derives at end
@@ -1389,10 +1530,13 @@ func (s *LedgerState) appendLog(req *servicepb.Request, txID uint64) {
 // bulk is ephemeral, and a surviving cell that did not exist before is newly
 // kept. Existence comes from map membership rather than the numeric value: a
 // persisted {0, 0} cell already exists, while a purged cell is absent.
+//
+// transient holds the steady-state TRANSIENT cells, which carry no annotation.
 type volumeAnnotations struct {
 	purged    map[VolumeKey]bool
 	newKept   map[VolumeKey]bool
 	ephemeral map[VolumeKey]bool
+	transient map[VolumeKey]bool
 }
 
 // classifyVolumes runs the model's copy of that partition over the cells this
@@ -1409,6 +1553,7 @@ func (s *LedgerState) classifyVolumes(base *LedgerState, touched, purged map[Vol
 		purged:    map[VolumeKey]bool{},
 		newKept:   map[VolumeKey]bool{},
 		ephemeral: map[VolumeKey]bool{},
+		transient: map[VolumeKey]bool{},
 	}
 
 	compiled := s.compiled()
@@ -1420,6 +1565,8 @@ func (s *LedgerState) classifyVolumes(base *LedgerState, touched, purged map[Vol
 		if newCell {
 			if t := s.match(key.Address, compiled); t != nil &&
 				t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+				out.transient[key] = true
+
 				continue
 			}
 		}
@@ -1519,7 +1666,7 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 			}
 		}
 
-		s.types = s.types.Set(name, TypeState{Name: name, Pattern: at.GetPattern(), Persistence: at.GetPersistence()})
+		s.types = s.types.Set(name, typeStateOf(name, at))
 		s.compiledChart = nil
 
 		return OrderResult{OK: true}
@@ -1572,7 +1719,9 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 
 			return OrderResult{OK: true}
 		case *servicepb.LedgerAction_CreateTransaction:
-			return s.applyTransaction(a.CreateTransaction, touched)
+			return s.applyTransaction(a.CreateTransaction, touched, false)
+		case *servicepb.LedgerAction_ExecuteNumscript:
+			return s.applyTransaction(CreateOf(req), touched, true)
 		case *servicepb.LedgerAction_AddMetadata:
 			return s.applyAddMetadata(a.AddMetadata)
 		case *servicepb.LedgerAction_DeleteMetadata:
@@ -1601,7 +1750,10 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 // types (produce() then validatePostingsAgainstAccountTypes). So an underfunded
 // transaction reports INSUFFICIENT_FUNDS even when an address also fails the
 // chart; match that order — floor first, then STRICT chart enforcement.
-func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool) OrderResult {
+//
+// execute marks an ExecuteNumscript, whose posting-less script may commit
+// account metadata alone (applyMetadataOnly).
+func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool, execute bool) OrderResult {
 	// A reference must be unique; the FSM checks this first, before producing
 	// postings or enforcing the chart, so a duplicate wins over any floor/chart
 	// issue the same transaction might also have.
@@ -1623,6 +1775,10 @@ func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, t
 		}
 
 		if len(product.postings) == 0 {
+			if execute {
+				return s.applyMetadataOnly(ct, product)
+			}
+
 			return OrderResult{Reason: domain.ErrEmptyTransaction.Reason()}
 		}
 
@@ -1644,20 +1800,12 @@ func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, t
 		return OrderResult{Reason: domain.ErrReasonAccountNotMatchingType}
 	}
 
-	// Match the processor's stable address-then-chart validation order.
-	compiled := s.compiled()
-	for _, account := range slices.Sorted(maps.Keys(accountMetadata)) {
-		if err := domain.ValidateAccountAddress(account); err != nil {
-			return OrderResult{Reason: err.Reason()}
-		}
-		if s.defaultEnforcementMode == commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT &&
-			len(compiled) > 0 && account != "world" && s.match(account, compiled) == nil {
-			return OrderResult{Reason: domain.ErrReasonAccountNotMatchingType}
-		}
+	if reason := s.accountMetadataAddressReason(accountMetadata); reason != "" {
+		return OrderResult{Reason: reason}
 	}
 	for account, mm := range accountMetadata {
 		for key, val := range mm.GetValues() {
-			s.metadata = s.metadata.Set(MetaKey{Address: account, Key: key}, val)
+			s.setAccountMeta(MetaKey{Address: account, Key: key}, val)
 		}
 	}
 
@@ -1690,6 +1838,23 @@ func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, t
 	}
 
 	return OrderResult{OK: true, PCV: pcv, Meta: meta, TxID: id, Postings: postings, AccountMetadata: accountMetadata}
+}
+
+// accountMetadataAddressReason matches the processor's stable
+// address-then-chart validation order over account metadata targets.
+func (s *LedgerState) accountMetadataAddressReason(accountMetadata map[string]*commonpb.MetadataMap) string {
+	compiled := s.compiled()
+	for _, account := range slices.Sorted(maps.Keys(accountMetadata)) {
+		if err := domain.ValidateAccountAddress(account); err != nil {
+			return err.Reason()
+		}
+		if s.defaultEnforcementMode == commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT &&
+			len(compiled) > 0 && account != "world" && s.match(account, compiled) == nil {
+			return domain.ErrReasonAccountNotMatchingType
+		}
+	}
+
+	return ""
 }
 
 // applyRevert predicts a RevertTransaction: it reverses the original postings
@@ -1940,7 +2105,7 @@ func (s *LedgerState) applyAddAccountMetadata(addr string, md map[string]*common
 	saved := make(map[string]*commonpb.MetadataValue, len(md))
 
 	for key, val := range md {
-		s.metadata = s.metadata.Set(MetaKey{Address: addr, Key: key}, val)
+		s.setAccountMeta(MetaKey{Address: addr, Key: key}, val)
 		saved[key] = val
 	}
 
@@ -1984,6 +2149,7 @@ func (s *LedgerState) applyDeleteMetadata(cmd *commonpb.DeleteMetadataCommand) O
 		}
 
 		s.metadata = s.metadata.Delete(mk)
+		s.bulkMetaWritten = s.bulkMetaWritten.Set(mk.Address, true)
 
 		return OrderResult{OK: true}
 	case *commonpb.Target_TransactionId:
@@ -2059,6 +2225,7 @@ func (s *LedgerState) applyCreateIndex(req *servicepb.CreateIndexRequest) OrderR
 	}
 
 	s.indexes = s.indexes.Set(canonical, false) // ambiguous: created, readiness not yet confirmed
+	s.indexVersions = s.indexVersions.Set(canonical, 1)
 
 	return OrderResult{OK: true}
 }
@@ -2243,6 +2410,7 @@ func (s *LedgerState) applyDeletePreparedQuery(req *servicepb.DeletePreparedQuer
 func (s *LedgerState) applyDropIndex(req *servicepb.DropIndexRequest) OrderResult {
 	canonical := indexes.Canonical(req.GetId())
 	s.indexes = s.indexes.Delete(canonical)
+	s.indexVersions = s.indexVersions.Delete(canonical)
 	s.retypeWindows = s.retypeWindows.Delete(canonical)
 
 	return OrderResult{OK: true}
@@ -2273,6 +2441,11 @@ func (s *LedgerState) applySetMetadataFieldType(req *servicepb.SetMetadataFieldT
 				s.retypeWindows = s.retypeWindows.Set(canonical, mask|1<<uint(oldType))
 			}
 		}
+	}
+
+	versionKey := indexes.Canonical(indexes.MetadataID(req.GetTargetType(), req.GetKey()))
+	if version, ok := s.indexVersions.Get(versionKey); ok {
+		s.indexVersions = s.indexVersions.Set(versionKey, version+1)
 	}
 
 	switch req.GetTargetType() {
@@ -2310,6 +2483,7 @@ func (s *LedgerState) applyRemoveMetadataFieldType(req *servicepb.RemoveMetadata
 
 	removedCanonical := indexes.Canonical(indexes.MetadataID(req.GetTargetType(), req.GetKey()))
 	s.indexes = s.indexes.Delete(removedCanonical)
+	s.indexVersions = s.indexVersions.Delete(removedCanonical)
 	s.retypeWindows = s.retypeWindows.Delete(removedCanonical)
 
 	return OrderResult{OK: true}
@@ -2350,7 +2524,9 @@ func (s *LedgerState) transientViolation(base *LedgerState, touched map[VolumeKe
 
 // closeEphemeralAccounts removes current state only when no asset/color cell
 // keeps the lifetime alive. Metadata-only births close at this boundary too.
-func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
+// It returns how many volume cells the closures deleted.
+func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) int {
+	deleted := 0
 	compiled := s.compiled()
 	for address := range touched {
 		matched := s.match(address, compiled)
@@ -2376,6 +2552,7 @@ func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
 				break
 			}
 			s.volumes = s.volumes.Delete(key)
+			deleted++
 		}
 		for key := range s.metadata.From(MetaKey{Address: address}) {
 			if key.Address != address {
@@ -2384,6 +2561,8 @@ func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
 			s.metadata = s.metadata.Delete(key)
 		}
 	}
+
+	return deleted
 }
 
 // purgeZeroBalance drops touched EPHEMERAL/TRANSIENT cells that landed at a zero
@@ -2414,6 +2593,88 @@ func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool) map[VolumeKey
 	}
 
 	return purged
+}
+
+// setAccountMeta writes one account metadata entry and marks the account
+// written by the current bulk.
+func (s *LedgerState) setAccountMeta(key MetaKey, val *commonpb.MetadataValue) {
+	s.metadata = s.metadata.Set(key, val)
+	s.bulkMetaWritten = s.bulkMetaWritten.Set(key.Address, true)
+}
+
+// settleIncarnations applies a committed bulk's writes to account lifetimes,
+// after the purge and closeEphemeralAccounts so volumes hold what the bulk
+// left. volumeCells are the cells the bulk wrote. Per written account, under
+// the chart as of the end of the bulk:
+//   - an open lifetime records the write and takes the current persistence;
+//   - otherwise any type but TRANSIENT opens the next epoch;
+//   - an EPHEMERAL lifetime closes when no volume remains, so a metadata-only
+//     write opens and closes one in the same bulk.
+//
+// A write that changes nothing (a zero amount, an identical metadata value)
+// still counts.
+func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) []string {
+	written := map[string]bool{}
+	for key := range volumeCells {
+		written[key.Address] = true
+	}
+	for addr := range s.bulkMetaWritten.All() {
+		written[addr] = true
+	}
+
+	s.bulkMetaWritten = NewMap[string, bool](stringComparer{}, bulkWrittenTerm)
+
+	var closed []string
+
+	compiled := s.compiled()
+	for _, addr := range slices.Sorted(maps.Keys(written)) {
+		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+		if t := s.match(addr, compiled); t != nil {
+			persistence = t.Persistence
+		}
+
+		inc, _ := s.incarnations.Get(addr)
+		switch {
+		case inc.Open:
+			inc.Writes++
+		case persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
+			inc = Incarnation{Epoch: inc.Epoch + 1, Writes: 1, Open: true}
+		default:
+			continue
+		}
+		inc.Persistence = persistence
+
+		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !s.holdsVolume(addr) {
+			inc.Open = false
+			inc.Writes = 0
+			closed = append(closed, addr)
+		}
+
+		s.incarnations = s.incarnations.Set(addr, inc)
+	}
+
+	return closed
+}
+
+// annotatePurgedAccounts hangs a bulk's closed accounts, ascending, on idx: the
+// last log the bulk appended to ledger name.
+func (s *LedgerState) annotatePurgedAccounts(name string, idx int, closed []string) {
+	if idx < 0 {
+		panic(fmt.Sprintf("oracle: ledger %q closed accounts %v without a log in the bulk", name, closed))
+	}
+
+	rec := *s.logs.Get(idx)
+	rec.purgedAccounts = strings.Join(closed, ",")
+	s.logs = s.logs.Set(idx, &rec)
+}
+
+// holdsVolume reports whether addr has at least one volume cell.
+func (s *LedgerState) holdsVolume(addr string) bool {
+	for k := range s.volumes.From(VolumeKey{Address: addr}) {
+		return k.Address == addr
+	}
+
+	return false
 }
 
 func checkpointTerm(key string, id uint64) Digest {
@@ -2574,7 +2835,7 @@ func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool)
 				}
 			}
 			parsedTypes[key] = segments
-			ls.types = ls.types.Set(key, TypeState{Name: key, Pattern: at.GetPattern(), Persistence: at.GetPersistence()})
+			ls.types = ls.types.Set(key, typeStateOf(key, at))
 		}
 		for _, field := range r.CreateLedger.GetInitialSchema() {
 			ls.applySetMetadataFieldType(&servicepb.SetMetadataFieldTypeRequest{Ledger: name, TargetType: field.GetTargetType(), Key: field.GetKey(), Type: field.GetType()})

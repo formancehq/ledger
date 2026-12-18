@@ -116,8 +116,16 @@ type Checker struct {
 	// in-flight set onto.
 	modelState oracle.GlobalState
 
+	// accountDates holds the dates served for each observed account lifetime,
+	// keyed by the model's identity for it (see observeAccountDates). Guarded
+	// by mu.
+	accountDates map[accountRef]map[uint64]*lifetimeDates
+
 	// Frozen business states are published only as their creation drains.
-	checkpoints                map[uint64]checkpointSnapshot
+	checkpoints map[uint64]checkpointSnapshot
+	// idemTTL is the cluster policy's idempotency TTL, learned from Discovery.
+	idemTTL                    uint64
+	idemTTLKnown               bool
 	deletedCheckpoints         []uint64
 	deletedCheckpointSnapshots map[uint64]checkpointSnapshot
 
@@ -252,6 +260,7 @@ func NewChecker(ledgerNames []string, schemas map[string][]*commonpb.SetMetadata
 		committedBulks:             map[uint64]committedBulk{},
 		committedLogs:              map[uint64]committedLog{},
 		rejections:                 map[rejectedBulk]struct{}{},
+		accountDates:               map[accountRef]map[uint64]*lifetimeDates{},
 
 		indexCreateSeq:  map[string]map[string]uint64{},
 		indexPromotions: map[string]map[string]indexPromotion{},
@@ -539,6 +548,8 @@ func requestLogKind(req *servicepb.Request) string {
 		switch r.Apply.GetAction().GetData().(type) {
 		case *servicepb.LedgerAction_CreateTransaction:
 			return "created_transaction"
+		case *servicepb.LedgerAction_ExecuteNumscript:
+			return "executed_numscript"
 		case *servicepb.LedgerAction_RevertTransaction:
 			return "reverted_transaction"
 		case *servicepb.LedgerAction_AddMetadata:
