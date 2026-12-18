@@ -1,7 +1,6 @@
 package indexes
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/pterm/pterm"
@@ -71,32 +70,11 @@ func runDropIndex(cmd *cobra.Command, _ []string) error {
 		indexType = result
 	}
 
-	if err := rejectMetadataOnlyFlags(cmd, indexType); err != nil {
+	id, indexDesc, err := resolveMutationIndex(cmd, indexType, ledgerName)
+	if err != nil {
 		return err
 	}
-
-	req := &servicepb.DropIndexRequest{
-		Ledger: ledgerName,
-	}
-
-	var indexDesc string
-
-	if indexType == "metadata" {
-		if ledgerName == "" {
-			return errors.New("--ledger is required for metadata indexes")
-		}
-		target, key, err := resolveMetadataIndexFlags(cmd)
-		if err != nil {
-			return err
-		}
-		req.Id = metadataIndexID(target, key)
-		indexDesc = fmt.Sprintf("metadata %s.%s", cmdutil.TargetTypeString(target), key)
-	} else {
-		req.Id, indexDesc, err = mutationBuiltinIndex(indexType, ledgerName)
-		if err != nil {
-			return err
-		}
-	}
+	req := &servicepb.DropIndexRequest{Ledger: ledgerName, Id: id}
 
 	ctx, cancel := cmdutil.GetContext(cmd)
 	defer cancel()

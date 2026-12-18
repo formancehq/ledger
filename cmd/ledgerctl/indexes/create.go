@@ -1,14 +1,12 @@
 package indexes
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -83,32 +81,11 @@ func runCreateIndex(cmd *cobra.Command, _ []string) error {
 		indexType = result
 	}
 
-	if err := rejectMetadataOnlyFlags(cmd, indexType); err != nil {
+	id, indexDesc, err := resolveMutationIndex(cmd, indexType, ledgerName)
+	if err != nil {
 		return err
 	}
-
-	req := &servicepb.CreateIndexRequest{
-		Ledger: ledgerName,
-	}
-
-	var indexDesc string
-
-	if indexType == "metadata" {
-		if ledgerName == "" {
-			return errors.New("--ledger is required for metadata indexes")
-		}
-		target, key, err := resolveMetadataIndexFlags(cmd)
-		if err != nil {
-			return err
-		}
-		req.Id = metadataIndexID(target, key)
-		indexDesc = fmt.Sprintf("metadata %s.%s", cmdutil.TargetTypeString(target), key)
-	} else {
-		req.Id, indexDesc, err = mutationBuiltinIndex(indexType, ledgerName)
-		if err != nil {
-			return err
-		}
-	}
+	req := &servicepb.CreateIndexRequest{Ledger: ledgerName, Id: id}
 
 	ctx, cancel := cmdutil.GetContext(cmd)
 	defer cancel()
@@ -151,40 +128,4 @@ func runCreateIndex(cmd *cobra.Command, _ []string) error {
 	spinner.Success(fmt.Sprintf("Created index %s on %s", indexDesc, scope))
 
 	return nil
-}
-
-// resolveMetadataIndexFlags resolves the target and key for a metadata index.
-func resolveMetadataIndexFlags(cmd *cobra.Command) (commonpb.TargetType, string, error) {
-	targetStr, _ := cmd.Flags().GetString("target")
-	if targetStr == "" {
-		result, err := cmdutil.PromptSelect(pterm.DefaultInteractiveSelect.
-			WithOptions(cmdutil.TargetTypeOptions()).
-			WithDefaultText("Select target type"))
-		if err != nil {
-			return 0, "", fmt.Errorf("failed to read input: %w", err)
-		}
-
-		targetStr = result
-	}
-
-	target, err := cmdutil.ParseTargetType(targetStr)
-	if err != nil {
-		return 0, "", err
-	}
-
-	key, _ := cmd.Flags().GetString("key")
-	if key == "" {
-		result, err := cmdutil.PromptText(pterm.DefaultInteractiveTextInput.
-			WithDefaultText("Enter metadata key name"))
-		if err != nil {
-			return 0, "", fmt.Errorf("failed to read input: %w", err)
-		}
-
-		key = result
-		if key == "" {
-			return 0, "", errors.New("metadata key is required")
-		}
-	}
-
-	return target, key, nil
 }
