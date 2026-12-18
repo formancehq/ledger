@@ -352,11 +352,12 @@ value is absent or invalid for the declared type.
 
 A forwarded order carries `PRELOAD_UNAVAILABLE` in its journal. The FSM first
 checks for a retained idempotency outcome. If order processing reaches the
-forwarded order and it is eligible for a transaction-reference skip, the
-handler checks the ledger and reference before deciding the preparation gap.
-An eligible reference conflict produces a skip log. If the order reaches the
-gap, it returns an uncommitted refusal at that batch position and apply
-discards the earlier staged writes. The skip matcher never converts
+forwarded order with an opted-in skip based on static coverage, the handler
+can decide the skip before reaching the preparation gap. The eligible checks
+are an existing transaction reference, an already reverted transaction, and
+absent account metadata. If the check passes and execution would need to
+continue, the gap returns an uncommitted refusal at that batch position and
+apply discards the earlier staged writes. The skip matcher never converts
 `PRELOAD_UNAVAILABLE` itself into a skip log. Order processing returns
 `Describable`. Apply handles `UncommittedFailure` first and requires
 `SerializableError` for an audited failure.

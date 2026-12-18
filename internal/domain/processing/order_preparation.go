@@ -1,7 +1,10 @@
 package processing
 
 import (
+	"slices"
+
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -81,8 +84,8 @@ func (p orderPreparation) replans() bool {
 	return p.outcome == raftcmdpb.PreparationReadJournal_REPLAN
 }
 
-// deferredFailure runs after the transaction reference check, which can still
-// produce a definitive rejection or a skip for an incompletely prepared order.
+// deferredFailure stops a handler after its covered skip check and before
+// it uses preparation evidence or stages business writes.
 func (p orderPreparation) deferredFailure() domain.Describable {
 	if p.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
 		return domain.ErrPreloadUnavailable
@@ -100,8 +103,8 @@ func (p orderPreparation) isNewUncoveredOutput(s Scope, kind byte, key domain.At
 	return (!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account)) && !p.expectedOutputs.Contains(kind, key)
 }
 
-// preparationGapVerdict rejects a gap before any scoped reads. An order
-// eligible to skip on its reference reaches that check first.
+// preparationGapVerdict rejects a gap before acquiring a scope unless the
+// handler can check an opted-in skip using its static coverage.
 func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.PreparationReadJournal) domain.Describable {
 	if len(journal.GetReads()) != 0 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries preparation reads"}
@@ -109,9 +112,42 @@ func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.Preparatio
 	if len(journal.GetExpectedOutputs()) != 0 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries expected outputs"}
 	}
-	if !skipsOnReferenceConflict(order) {
+	if !canCheckSkipBeforePreparation(order) {
 		return domain.ErrPreloadUnavailable
 	}
 
 	return nil
+}
+
+// canCheckSkipBeforePreparation lists the handlers that can decide a skip
+// using only static coverage. Each calls deferredFailure before taking its
+// success path. Admission can forward these gaps when skip prediction or
+// later preparation fails.
+func canCheckSkipBeforePreparation(order *raftcmdpb.Order) bool {
+	apply := order.GetLedgerScoped().GetApply()
+
+	var reason commonpb.ErrorReason
+	switch data := apply.GetData().(type) {
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+		if data.CreateTransaction.GetReference() == "" {
+			return false
+		}
+		reason = commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
+	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		if data.ExecuteNumscript.GetReference() == "" {
+			return false
+		}
+		reason = commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
+	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
+		reason = commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED
+	case *raftcmdpb.LedgerApplyOrder_DeleteMetadata:
+		if data.DeleteMetadata.GetTarget().GetAccount() == nil {
+			return false
+		}
+		reason = commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND
+	default:
+		return false
+	}
+
+	return slices.Contains(apply.GetSkippableReasons(), reason)
 }

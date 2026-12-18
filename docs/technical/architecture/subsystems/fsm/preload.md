@@ -214,9 +214,18 @@ undeclared propagates `COVERAGE_MISS` from the coverage gate.
 
 A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
 reads. A retained outcome takes precedence. Otherwise apply reaches the
-order in batch order, checks any eligible transaction-reference skip, and
-returns a retryable preparation error if the order cannot skip. The
-`READY` outcome covers strict selector verification for a missing reference,
+order in sequence. A handler can still check an opted-in skip using static
+coverage before it needs preparation:
+
+- Create transaction and execute Numscript check for an existing reference.
+- Revert checks whether the target transaction is already reverted.
+- Delete account metadata checks whether the key is already absent.
+
+A matching business refusal produces the usual audited skip. If the check
+finds that the operation can proceed, apply returns the retryable
+`PRELOAD_UNAVAILABLE` before using preparation evidence or staging business
+writes. Orders without one of these opted-in checks return the gap before
+dispatch. The `READY` outcome covers strict selector verification for a missing reference,
 and the revert target check. `REPLAN` selects the failure path above. The
 `EXECUTION_READY` outcome adds a Raft enum value to the same journal field.
 It ships at the RC.7 stopped cutover. RC.6 voters cannot apply it.

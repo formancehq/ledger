@@ -153,6 +153,10 @@ func processDeleteMetadata(ledger string, order *raftcmdpb.DeleteMetadataOrder, 
 			return nil, domain.StoreFailure("checking account metadata", err)
 		}
 
+		if failure := ctx.preparation.deferredFailure(); failure != nil {
+			return nil, failure
+		}
+
 		if err := s.AccountMetadata().Delete(metaKey); err != nil {
 			return nil, domain.StoreFailure("deleting account metadata", err)
 		}

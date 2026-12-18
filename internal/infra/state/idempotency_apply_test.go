@@ -75,6 +75,129 @@ func TestApplyProposal_PreloadUnavailableIsNotAuditedOrFrozen(t *testing.T) {
 	require.Equal(t, auditedTimestamp, machine.State.LastAppliedTimestamp)
 }
 
+func TestApplyProposal_PreloadUnavailableChecksRevertedStatus(t *testing.T) {
+	t.Parallel()
+
+	machine, store, attrs := newTestMachine(t)
+	ctx := t.Context()
+	const ledger = "forwarded-revert"
+	funding := createTransactionOrder(ledger, true, newPosting("world", "alice", "EUR", 100))
+	result, err := machine.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger), funding)))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	original := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+
+	forwarded := func(index uint64) *raftcmdpb.Proposal {
+		order := revertTransactionOrder(ledger, original.GetId())
+		order.Technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}
+		order.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED}
+		proposal := makeProposal(index, order)
+		proposal.Idempotency = &commonpb.Idempotency{Key: "forwarded-revert"}
+
+		return proposal
+	}
+
+	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 2, forwarded(2)))
+	require.NoError(t, err)
+	require.ErrorIs(t, result.Results[0].Error, domain.ErrPreloadUnavailable)
+	require.False(t, result.Results[0].AuditEntryWritten)
+	_, retained := machine.Registry.Idempotency.Get("forwarded-revert")
+	require.False(t, retained)
+
+	revert := revertObservedTransactionOrder(ledger, original.GetId(), original.GetPostings())
+	proposal := makeProposal(3, revert)
+	proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{funding})...)
+	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 3, proposal))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.NotNil(t, result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction())
+	ledgerKey := domain.LedgerKey{Name: ledger}
+	before, err := attrs.Boundary.Get(store, ledgerKey.Bytes())
+	require.NoError(t, err)
+
+	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 4, forwarded(4)))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.True(t, result.Results[0].AuditEntryWritten)
+	require.Len(t, result.Results[0].Logs, 1)
+	log := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog()
+	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED, log.GetData().GetOrderSkipped().GetReason())
+	require.Equal(t, before.GetNextLogId(), log.GetId())
+	after, err := attrs.Boundary.Get(store, ledgerKey.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, before.GetNextTransactionId(), after.GetNextTransactionId())
+
+	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 5, forwarded(5)))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.True(t, result.Results[0].Replayed)
+	require.False(t, result.Results[0].AuditEntryWritten)
+}
+
+func TestApplyProposal_PreloadUnavailableChecksAccountMetadata(t *testing.T) {
+	t.Parallel()
+
+	machine, store, _ := newTestMachine(t)
+	ctx := t.Context()
+	const ledger = "forwarded-delete"
+	const key = "owner"
+	target := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "world"}}}
+	applyOrder := func(apply *raftcmdpb.LedgerApplyOrder) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger:  ledger,
+			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: apply},
+		}}}
+	}
+	deletion := func() *raftcmdpb.Order {
+		return applyOrder(&raftcmdpb.LedgerApplyOrder{
+			SkippableReasons: []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND},
+			Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{
+				DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{Target: target, Key: key},
+			},
+		})
+	}
+	forwarded := func(index uint64, idempotencyKey string) *raftcmdpb.Proposal {
+		order := deletion()
+		order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE}}
+		proposal := makeProposal(index, order)
+		proposal.Idempotency = &commonpb.Idempotency{Key: idempotencyKey}
+
+		return proposal
+	}
+
+	result, err := machine.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 2, forwarded(2, "absent-metadata")))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.True(t, result.Results[0].AuditEntryWritten)
+	require.Len(t, result.Results[0].Logs, 1)
+	log := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData()
+	require.Equal(t, commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND, log.GetOrderSkipped().GetReason())
+
+	save := applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
+		AddMetadata: &raftcmdpb.SaveMetadataOrder{
+			Target: target, Metadata: map[string]*commonpb.MetadataValue{key: commonpb.NewStringValue("alice")},
+		},
+	}})
+	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 3, makeProposal(3, save)))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 4, forwarded(4, "present-metadata")))
+	require.NoError(t, err)
+	require.ErrorIs(t, result.Results[0].Error, domain.ErrPreloadUnavailable)
+	require.False(t, result.Results[0].AuditEntryWritten)
+
+	retry := makeProposal(5, deletion())
+	retry.Idempotency = &commonpb.Idempotency{Key: "present-metadata"}
+	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 5, retry))
+	require.NoError(t, err)
+	require.NoError(t, result.Results[0].Error)
+	require.False(t, result.Results[0].Replayed)
+	require.NotNil(t, result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetDeletedMetadata())
+}
+
 // TestApplyProposal_PerProposalIdempotency exercises the per-proposal
 // idempotency the FSM applies in applyProposal: a duplicate proposal (same key,
 // same ordered orders) replays the first outcome instead of re-executing, a

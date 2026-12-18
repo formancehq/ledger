@@ -272,10 +272,9 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// dedup gate could replay an earlier outcome under the batch's key.
 		// Reaching it means every earlier order applied and there is nothing
 		// to replay: fail here, in sequence, so an earlier order's definitive
-		// rejection wins over this preparation gap. An order that can skip on
-		// its transaction reference goes on to its handler, which checks the
-		// reference and then fails the same way: that check reads only keys
-		// the request itself declares.
+		// rejection wins over this preparation gap. An order with an opted-in
+		// skip check based on static coverage reaches that check in its handler
+		// before returning the preparation failure.
 		journal := order.GetTechnical().GetPreparationReadJournal()
 		if !auditReplay && journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
 			if failure := preparationGapVerdict(order, journal); failure != nil {

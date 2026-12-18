@@ -47,10 +47,11 @@ When a storage read error leaves preparation incomplete, admission can forward
 the order with `PRELOAD_UNAVAILABLE` under a key or when it predicts a reference
 skip. The FSM first checks for a retained outcome. With a fresh key, the batch
 executes in sequence and the forwarded order
-fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE`. An order
-that whitelists `TRANSACTION_REFERENCE_CONFLICT` is checked against its
-transaction reference first and skipped when the reference exists. An earlier
-order's definitive rejection (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, ...) is
+fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE` unless
+its handler can decide an opted-in skip using static coverage. The checks
+cover an existing transaction reference, an already reverted transaction, and
+absent account metadata. A skip commits a result under the key and can be
+replayed on retry. An earlier order's definitive rejection (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, ...) is
 therefore audited and frozen under the key and replays on retry. Admission's
 overlay folds earlier effects without checking funds, so this ordering is what
 keeps a retry-forever client from looping on a gap that masks a real verdict.

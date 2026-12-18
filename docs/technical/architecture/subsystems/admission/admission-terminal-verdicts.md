@@ -110,9 +110,9 @@ business proposal in this order:
    `internal/domain/processing/processor.go`). For each order:
    1. **`PRELOAD_UNAVAILABLE` marker**: an order that carries it fails the
       batch here with `PRELOAD_UNAVAILABLE` (uncommitted, HLC restored), after
-      every earlier order ran. An order that can skip on its transaction
-      reference goes on to the next step instead and fails the same way right
-      after its reference check, so an existing reference skips it.
+      every earlier order ran. An order with an opted-in skip based on static
+      coverage goes on to the next step to perform that check. See the
+      [preparation gap contract](../fsm/preload.md#ordered-preparation-reads).
    2. Order processing. For a ledger-scoped apply, `processApply` checks ledger
       deletion (`LEDGER_DELETED`) and existence (`LEDGER_NOT_FOUND`), mirror
       mode and log-id exhaustion, then dispatches to the handler. For
