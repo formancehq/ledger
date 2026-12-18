@@ -310,7 +310,9 @@ starting an RC.7 member.
 The same cutover changes the handling of the existing
 `PRELOAD_UNAVAILABLE` marker. RC.7 can decide an opted-in transaction
 reference, reversion, or account metadata skip using the order's static
-coverage. RC.6 returns the gap before dispatch. RC.7 starts with a fresh
+coverage. The `preparation_skip` field options generate the Go check
+without changing encoded orders or adding a capability. RC.6 returns the gap
+before dispatch. RC.7 starts with a fresh
 Raft log and no mixed-version voters. Audit replay reaches the same skip
 from the audited order and the preceding state. See the
 [preparation gap contract](../fsm/preload.md#ordered-preparation-reads).

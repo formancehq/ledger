@@ -1,10 +1,7 @@
 package processing
 
 import (
-	"slices"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -112,42 +109,9 @@ func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.Preparatio
 	if len(journal.GetExpectedOutputs()) != 0 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries expected outputs"}
 	}
-	if !canCheckSkipBeforePreparation(order) {
+	if !raftcmdpb.CanCheckSkipBeforePreparation(order.GetLedgerScoped().GetApply()) {
 		return domain.ErrPreloadUnavailable
 	}
 
 	return nil
-}
-
-// canCheckSkipBeforePreparation lists the handlers that can decide a skip
-// using only static coverage. Each calls deferredFailure before taking its
-// success path. Admission can forward these gaps when skip prediction or
-// later preparation fails.
-func canCheckSkipBeforePreparation(order *raftcmdpb.Order) bool {
-	apply := order.GetLedgerScoped().GetApply()
-
-	var reason commonpb.ErrorReason
-	switch data := apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		if data.CreateTransaction.GetReference() == "" {
-			return false
-		}
-		reason = commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		if data.ExecuteNumscript.GetReference() == "" {
-			return false
-		}
-		reason = commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
-	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
-		reason = commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED
-	case *raftcmdpb.LedgerApplyOrder_DeleteMetadata:
-		if data.DeleteMetadata.GetTarget().GetAccount() == nil {
-			return false
-		}
-		reason = commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND
-	default:
-		return false
-	}
-
-	return slices.Contains(apply.GetSkippableReasons(), reason)
 }

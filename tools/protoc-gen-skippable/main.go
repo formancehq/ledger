@@ -10,7 +10,8 @@
 // The generator keeps the whitelist co-located with the wire declaration: to
 // add or extend a per-action whitelist, edit only the .proto annotation.
 // The Go admission code consumes the generated switch and never has to be
-// touched in lockstep.
+// touched in lockstep. The plugin also emits the Raft preparation skip check
+// from separate annotations on LedgerApplyOrder.
 //
 // Install:  go build -o protoc-gen-skippable .
 // Usage:    protoc --skippable_out=. --skippable_opt=module=<module> ...
@@ -105,6 +106,16 @@ func main() {
 		resolver := new(protoregistry.Types)
 		if err := resolver.RegisterExtension(extType); err != nil {
 			return fmt.Errorf("register extension %q: %w", extensionFullName, err)
+		}
+
+		preparationSkip := findExtensionType(gen, preparationSkipExtension)
+		if preparationSkip != nil {
+			if err := resolver.RegisterExtension(preparationSkip); err != nil {
+				return fmt.Errorf("register extension %q: %w", preparationSkipExtension, err)
+			}
+			if err := generatePreparationSkip(gen, extType, preparationSkip, resolver); err != nil {
+				return err
+			}
 		}
 
 		for _, f := range gen.Files {
@@ -270,58 +281,11 @@ func collectAnnotatedMessage(msg *protogen.Message, extType protoreflect.Extensi
 // from the extension descriptor at runtime; proto.GetExtension then
 // returns the annotation value as a protoreflect.List of enum numbers.
 func readAllowedReasons(field *protogen.Field, extType protoreflect.ExtensionType, resolver *protoregistry.Types) ([]string, *protogen.Field, bool) {
-	opts := field.Desc.Options()
-	if opts == nil {
+	value, err := readFieldOption(field, extType, resolver)
+	if err != nil || !value.IsValid() {
 		return nil, nil, false
 	}
-
-	// protogen loads FieldOptions using the well-known descriptorpb
-	// resolver, which doesn't know about our custom extension — so the
-	// annotation lands in the message's unknown-fields blob rather than
-	// being decoded onto the extension slot. Re-parse the options using
-	// a resolver that DOES know about extType and the extension surfaces
-	// on the fresh FieldOptions we can then read with proto.GetExtension.
-	//
-	// The alternative would be to hand-decode the wire bytes at the
-	// extension's tag, but that duplicates protobuf's decoder and breaks
-	// as soon as the annotation grows a new field.
-	data, err := proto.Marshal(opts)
-	if err != nil {
-		return nil, nil, false
-	}
-
-	reparsed := &descriptorpb.FieldOptions{}
-	if err := (proto.UnmarshalOptions{Resolver: resolver}).Unmarshal(data, reparsed); err != nil {
-		return nil, nil, false
-	}
-
-	var (
-		list  protoreflect.List
-		found bool
-	)
-
-	// After decoding with our resolver, the extension surfaces on
-	// reparsed under a FieldDescriptor whose FullName matches our
-	// registered extType. proto.HasExtension expects strict descriptor
-	// identity, which dynamicpb-built descriptors may not preserve
-	// across resolver boundaries — iterate the reflected fields and
-	// match by name instead.
-	reparsed.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		if fd.IsExtension() && string(fd.FullName()) == extensionFullName {
-			if lv, ok := v.Interface().(protoreflect.List); ok {
-				list = lv
-				found = true
-			}
-
-			return false
-		}
-
-		return true
-	})
-
-	if !found || list == nil {
-		return nil, nil, false
-	}
+	list := value.List()
 
 	extDesc := extType.TypeDescriptor().Descriptor()
 
@@ -348,6 +312,29 @@ func readAllowedReasons(field *protogen.Field, extType protoreflect.ExtensionTyp
 	}
 
 	return reasons, &protogen.Field{Enum: synthesizeEnum(enumDesc)}, true
+}
+
+// protogen retains options for custom extensions as unknown bytes. Decode
+// them with the local resolver and match by name across descriptor instances.
+func readFieldOption(field *protogen.Field, extension protoreflect.ExtensionType, resolver *protoregistry.Types) (protoreflect.Value, error) {
+	data, err := proto.Marshal(field.Desc.Options())
+	if err != nil {
+		return protoreflect.Value{}, err
+	}
+	options := &descriptorpb.FieldOptions{}
+	if err := (proto.UnmarshalOptions{Resolver: resolver}).Unmarshal(data, options); err != nil {
+		return protoreflect.Value{}, err
+	}
+
+	var value protoreflect.Value
+	options.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if fd.IsExtension() && fd.FullName() == extension.TypeDescriptor().FullName() {
+			value = v
+			return false
+		}
+		return true
+	})
+	return value, nil
 }
 
 // synthesizeEnum builds the minimal *protogen.Enum the emitter needs

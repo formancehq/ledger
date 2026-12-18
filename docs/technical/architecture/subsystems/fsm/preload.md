@@ -215,7 +215,9 @@ undeclared propagates `COVERAGE_MISS` from the coverage gate.
 A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
 reads. A retained outcome takes precedence. Otherwise apply reaches the
 order in sequence. A handler can still check an opted-in skip using static
-coverage before it needs preparation:
+coverage before it needs preparation. The `preparation_skip` options on
+`LedgerApplyOrder` generate this check and must agree with the
+[public skip whitelist](skippable-orders.md):
 
 - Create transaction and execute Numscript check for an existing reference.
 - Revert checks whether the target transaction is already reverted.
