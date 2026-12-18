@@ -80,7 +80,7 @@ func TestProcessRevertTransaction_StaleObservationIsRetryable(t *testing.T) {
 			Boundaries: boundaries,
 			LedgerInfo: (&commonpb.LedgerInfo{}).AsReader(),
 			// Admission looked and saw nothing.
-			PreparationReads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
+			preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false))},
 			// The target predates this batch, so a re-admission can see it.
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID + 1},
 		},
@@ -108,10 +108,10 @@ func TestProcessRevertTransaction_TargetCreatedInBatchIsPermanent(t *testing.T) 
 		staleTestLedger,
 		&raftcmdpb.RevertTransactionOrder{TransactionId: txID},
 		&Context{
-			Scope:            scope,
-			Boundaries:       boundaries,
-			LedgerInfo:       (&commonpb.LedgerInfo{}).AsReader(),
-			PreparationReads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
+			Scope:       scope,
+			Boundaries:  boundaries,
+			LedgerInfo:  (&commonpb.LedgerInfo{}).AsReader(),
+			preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false))},
 			// The ledger's horizon before this batch was the target's own id,
 			// so the target is allocated by an earlier order in this batch.
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID},
@@ -150,7 +150,7 @@ func TestProcessRevertTransaction_MatchingObservationProceeds(t *testing.T) {
 			Scope:                scope,
 			Boundaries:           boundaries,
 			LedgerInfo:           (&commonpb.LedgerInfo{}).AsReader(),
-			PreparationReads:     domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, postings, true)),
+			preparation:          orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, postings, true))},
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID + 1},
 		},
 	)
@@ -195,7 +195,7 @@ func TestProcessRevertTransaction_InvalidMetadataBeatsObservationCheck(t *testin
 			Boundaries: boundaries,
 			LedgerInfo: (&commonpb.LedgerInfo{}).AsReader(),
 			// Admission looked and saw nothing: the observation is stale too.
-			PreparationReads:     domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
+			preparation:          orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false))},
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID + 1},
 		},
 	)
@@ -259,10 +259,10 @@ func TestProcessRevertTransaction_NoBatchHorizonIsRejected(t *testing.T) {
 		staleTestLedger,
 		&raftcmdpb.RevertTransactionOrder{TransactionId: txID},
 		&Context{
-			Scope:            scope,
-			Boundaries:       boundaries,
-			LedgerInfo:       (&commonpb.LedgerInfo{}).AsReader(),
-			PreparationReads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
+			Scope:       scope,
+			Boundaries:  boundaries,
+			LedgerInfo:  (&commonpb.LedgerInfo{}).AsReader(),
+			preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false))},
 			// Another ledger's horizon only: this one has none.
 			batchInitialNextTxID: map[string]uint64{"other-ledger": txID + 1},
 		},
@@ -296,7 +296,7 @@ func TestProcessRevertTransaction_InconsistentStateNotSoftened(t *testing.T) {
 			Scope:                scope,
 			Boundaries:           boundaries,
 			LedgerInfo:           (&commonpb.LedgerInfo{}).AsReader(),
-			PreparationReads:     domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, revertTestPostings(), true)),
+			preparation:          orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, revertTestPostings(), true))},
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID + 1},
 		},
 	)
@@ -331,7 +331,7 @@ func TestProcessRevertTransaction_AlreadyRevertedBeatsObservationCheck(t *testin
 			Scope:                scope,
 			Boundaries:           &raftcmdpb.LedgerBoundaries{NextTransactionId: txID + 1},
 			LedgerInfo:           (&commonpb.LedgerInfo{}).AsReader(),
-			PreparationReads:     domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false)),
+			preparation:          orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: txID}, nil, false))},
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: txID},
 		},
 	)
@@ -357,7 +357,7 @@ func TestProcessRevertTransaction_NotFoundBeatsObservationCheck(t *testing.T) {
 			Scope:                NewMockScope(ctrl),
 			Boundaries:           &raftcmdpb.LedgerBoundaries{NextTransactionId: 5},
 			LedgerInfo:           (&commonpb.LedgerInfo{}).AsReader(),
-			PreparationReads:     domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: 999}, nil, false)),
+			preparation:          orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(domain.TransactionKey{LedgerName: staleTestLedger, ID: 999}, nil, false))},
 			batchInitialNextTxID: map[string]uint64{staleTestLedger: 5},
 		},
 	)

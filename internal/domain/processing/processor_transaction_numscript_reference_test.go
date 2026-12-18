@@ -72,12 +72,11 @@ func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.
 					Vars:    vars,
 				},
 			}, &Context{
-				Scope:              mockStore,
-				Boundaries:         &raftcmdpb.LedgerBoundaries{NextTransactionId: 1},
-				LedgerInfo:         (&commonpb.LedgerInfo{Name: ledger, Id: 1}).AsReader(),
-				NumscriptCache:     processor.numscriptCache,
-				PreparationReads:   referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true),
-				PreparationOutcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+				Scope:          mockStore,
+				Boundaries:     &raftcmdpb.LedgerBoundaries{NextTransactionId: 1},
+				LedgerInfo:     (&commonpb.LedgerInfo{Name: ledger, Id: 1}).AsReader(),
+				NumscriptCache: processor.numscriptCache,
+				preparation:    orderPreparation{reads: referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true), outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY},
 			})
 			require.NoError(t, processErr)
 			require.NotNil(t, payload)
@@ -208,8 +207,8 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 			payload, err := processCreateTransaction(ledger, &raftcmdpb.CreateTransactionOrder{
 				NumscriptReference: &raftcmdpb.NumscriptReference{Name: name, Version: tt.selector},
 			}, &Context{
-				Scope:            mockStore,
-				PreparationReads: referencePreparationReads(t, ledger, name, tt.selector, tt.admittedVersion, "", false),
+				Scope:       mockStore,
+				preparation: orderPreparation{reads: referencePreparationReads(t, ledger, name, tt.selector, tt.admittedVersion, "", false)},
 			})
 			require.Nil(t, payload)
 			require.Error(t, err)
