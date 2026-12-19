@@ -129,7 +129,7 @@ jobs:
           oauth-client-id: ${{ vars.PERF_TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.PERF_TS_OAUTH_SECRET }}
           tags: ${{ vars.PERF_TS_TAGS || 'tag:github-actions-ledger-perf' }}
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         if: steps.run.outputs.enabled == 'true'
         with:
           role-to-assume: ${{ vars.PERF_AWS_ROLE_ARN }}
