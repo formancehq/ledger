@@ -13,6 +13,20 @@ Use Ledger as a standalone service or as part of the [Formance Platform](https:/
 - Payment systems that move funds from acquiring through payout
 - Lending systems that track amounts due and amounts to be disbursed
 
+## Try the Ledger API in a virtual sandbox
+
+Explore the Ledger v3 API before running a node. Beeceptor uses the [Ledger OpenAPI specification](./openapi.yml) to create a virtual sandbox where you can test how your client handles a page of transactions.
+
+<a href="https://beeceptor.com/openapi-mock-server/?url=https%3A%2F%2Fraw.githubusercontent.com%2Fformancehq%2Fledger%2Fmain%2Fopenapi.yml"><img src="https://cdn.beeceptor.com/assets/images/buttons/mock-openapi-with-beeceptor.png" alt="Launch virtual sandbox on Beeceptor" width="376" /></a>
+
+Set `SANDBOX_URL` to the generated base URL and request a simulated transaction list:
+
+```sh
+curl "$SANDBOX_URL/v3/demo/transactions"
+```
+
+Use synthetic data only. Run a Ledger node to test posting rules, balances, and persistence.
+
 ## Run locally
 
 To start a single Ledger v3 node, follow the [local deployment guide](./docs/ops/deployment.md#local-deployment).
