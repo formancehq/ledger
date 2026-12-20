@@ -32,7 +32,7 @@ func NewBucketUpgrade() *cobra.Command {
 	}
 
 	service.AddFlags(cmd.Flags())
-	connect.AddFlags(cmd.Flags())
+	addConnectFlags(cmd.Flags())
 
 	return cmd
 }
