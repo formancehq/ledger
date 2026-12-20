@@ -17,7 +17,7 @@ Use Ledger as a standalone service or as part of the [Formance Platform](https:/
 
 Explore the Ledger v3 API before running a node. Beeceptor uses the [Ledger OpenAPI specification](./openapi.yml) to create a virtual sandbox where you can test how your client handles a page of transactions.
 
-<a href="https://beeceptor.com/openapi-mock-server/?url=https%3A%2F%2Fraw.githubusercontent.com%2Fformancehq%2Fledger%2Fmain%2Fopenapi.yml"><img src="https://cdn.beeceptor.com/assets/images/buttons/mock-openapi-with-beeceptor.png" alt="Launch virtual sandbox on Beeceptor" width="376" /></a>
+<a href="https://beeceptor.com/openapi-mock-server/?url=https%3A%2F%2Fraw.githubusercontent.com%2Fformancehq%2Fledger%2Fmain%2Fopenapi.yml"><img src="https://cdn.beeceptor.com/assets/images/buttons/try-the-api-now.png" alt="Try the API in a virtual sandbox on Beeceptor" width="376" /></a>
 
 Set `SANDBOX_URL` to the generated base URL and request a simulated transaction list:
 
