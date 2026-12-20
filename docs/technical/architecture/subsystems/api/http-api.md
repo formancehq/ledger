@@ -7,6 +7,18 @@ Ledger v3 exposes two types of APIs:
 1. **HTTP REST API**: Public API for clients (documented here)
 2. **gRPC API**: Inter-node communication and programmatic API (see [gRPC API](grpc-api.md))
 
+### Preview a transaction list without running a node
+
+To test how a client reads a transaction page, create a Beeceptor sandbox from the [Ledger v3 specification](https://github.com/formancehq/ledger/blob/main/openapi.yml). Set `SANDBOX_URL` to the generated base URL.
+
+<a href="https://beeceptor.com/openapi-mock-server/?url=https%3A%2F%2Fraw.githubusercontent.com%2Fformancehq%2Fledger%2Fmain%2Fopenapi.yml"><img src="https://cdn.beeceptor.com/assets/images/buttons/mock-openapi-with-beeceptor.png" alt="Launch virtual sandbox on Beeceptor" width="376" /></a>
+
+```sh
+curl "$SANDBOX_URL/v3/demo/transactions"
+```
+
+Use synthetic data only. The response simulates the page structure, including `data` and `hasMore`. Use a Ledger node to test posting rules, balances, and persistence.
+
 ## HTTP server lifecycle
 
 The run command registers SIGINT and SIGTERM handling before starting the service
