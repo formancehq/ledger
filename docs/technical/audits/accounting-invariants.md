@@ -91,6 +91,9 @@ in the following posting.
 Use `TestRevertPostingEffectsFeedLaterNumscript` to check a chained,
 multi-color revert. Compare the journal's original postings, the
 compensating posting order and the actual balance observed by the next order.
+Use `TestMergedAccountMetadataFeedsLaterNumscript` to compare the
+journaled value, persisted metadata type and untouched caller intent
+when caller and script both assign the same key.
 
 ## Projection and replay boundaries
 

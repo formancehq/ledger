@@ -275,6 +275,9 @@ For reverts, trace the journaled original postings separately from the
 shared projection of compensating postings. Check that the coverage
 and balance view reflect the compensation, while the journal still
 identifies the observed target in its stored order.
+Use `TestMergedAccountMetadataFeedsLaterNumscript` to check the later
+read observes the caller's winning value after either kind of script
+execution. Audit the script-origin keys separately when checking coverage.
 
 ## Post-commit lifecycle expectations
 

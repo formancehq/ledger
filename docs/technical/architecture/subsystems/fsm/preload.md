@@ -236,6 +236,14 @@ an input change requests re-admission before accessing its key. These
 fingerprints do not grant coverage or count toward the read budget. The
 serialized proposal size limit includes their bytes.
 
+Admission and apply project script-generated account metadata and merge
+it with caller metadata using the same functions. Caller values take
+precedence on the same account and key. Admission uses that merged
+view for subsequent `meta()` calls. Apply validates script metadata
+before merging and checks the merged metadata against its limits.
+Executions with covered reads also check destination coverage before
+staging metadata writes.
+
 An account-metadata assignment stages the new value directly. The indexer
 gets the previous value from its reverse index. An execution with no VM
 reads can stage the assignment without coverage for the metadata key.

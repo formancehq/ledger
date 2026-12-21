@@ -29,10 +29,10 @@ func processExecuteNumscript(ledger string, execution *raftcmdpb.ExecuteNumscrip
 		return nil, err
 	}
 	if len(staged.result.Postings) == 0 {
-		if (len(staged.result.TransactionMetadata) > 0 || len(execution.GetMetadata()) > 0) && (hasScriptAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata())) {
+		if (len(staged.result.TransactionMetadata) > 0 || len(execution.GetMetadata()) > 0) && (hasAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata())) {
 			return nil, domain.ErrMetadataOnlyTransactionMetadata
 		}
-		if hasScriptAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata()) {
+		if hasAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata()) {
 			return processMetadataOnly(ledger, execution, staged.result, ctx)
 		}
 
@@ -266,7 +266,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 
 	// Merge account metadata from script output and order.
 	// Order metadata takes precedence over script metadata (same key → order wins).
-	accountMetadata := mergeAccountMetadata(result.AccountsMetadata, order.GetAccountMetadata())
+	accountMetadata := domain.MergeAccountMetadata(result.AccountsMetadata, order.GetAccountMetadata())
 
 	// Same reasoning as the transaction map above, per account. Checked in its
 	// own pass — and reporting the lexicographically smallest offending account
@@ -348,7 +348,7 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 		return nil, domain.ErrPostingsAndScriptConflict
 	}
 
-	accountMetadata := mergeAccountMetadata(result.AccountsMetadata, order.GetAccountMetadata())
+	accountMetadata := domain.MergeAccountMetadata(result.AccountsMetadata, order.GetAccountMetadata())
 	if !hasAccountMetadataUpdates(accountMetadata) {
 		return nil, domain.ErrEmptyTransaction
 	}
@@ -384,7 +384,7 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 func writeExecutionAccountMetadata(
 	ledger string,
 	metadata map[string]*commonpb.MetadataMap,
-	script map[string]map[string]*commonpb.MetadataValue,
+	script map[string]*commonpb.MetadataMap,
 	ctx *Context,
 ) domain.Describable {
 	if !ctx.preparation.reads.HasCoveredReads() {
@@ -405,7 +405,7 @@ func writeExecutionAccountMetadata(
 		values := metadata[account].GetValues()
 		for _, key := range slices.Sorted(maps.Keys(values)) {
 			metaKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
-			if _, scripted := script[account][key]; scripted && inputChanged &&
+			if _, scripted := script[account].GetValues()[key]; scripted && inputChanged &&
 				ctx.preparation.isNewUncoveredOutput(ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey) {
 				return domain.ErrStaleInputsResolution
 			}
@@ -435,41 +435,9 @@ func validateTransactionAccountMetadataAddresses(ledger string, metadata map[str
 	return nil
 }
 
-// Caller supplied keys take precedence over keys emitted by the script.
-func mergeAccountMetadata(script map[string]map[string]*commonpb.MetadataValue, caller map[string]*commonpb.MetadataMap) map[string]*commonpb.MetadataMap {
-	if len(script) == 0 && len(caller) == 0 {
-		return nil
-	}
-	merged := make(map[string]*commonpb.MetadataMap, len(script)+len(caller))
-	for account, values := range script {
-		merged[account] = &commonpb.MetadataMap{Values: values}
-	}
-	for account, values := range caller {
-		if existing := merged[account]; existing != nil {
-			combined := maps.Clone(existing.GetValues())
-			maps.Copy(combined, values.GetValues())
-			merged[account] = &commonpb.MetadataMap{Values: combined}
-		} else {
-			merged[account] = values
-		}
-	}
-
-	return merged
-}
-
 func hasAccountMetadataUpdates(accountMetadata map[string]*commonpb.MetadataMap) bool {
 	for _, metadata := range accountMetadata {
 		if metadata != nil && len(metadata.GetValues()) > 0 {
-			return true
-		}
-	}
-
-	return false
-}
-
-func hasScriptAccountMetadataUpdates(accountMetadata map[string]map[string]*commonpb.MetadataValue) bool {
-	for _, metadata := range accountMetadata {
-		if len(metadata) > 0 {
 			return true
 		}
 	}
@@ -544,8 +512,8 @@ func validatePostings(postings []*commonpb.Posting) domain.SerializableError {
 // It includes the postings and any metadata set by the script.
 type produceResult struct {
 	Postings            []*commonpb.Posting
-	TransactionMetadata map[string]*commonpb.MetadataValue            // Metadata from set_tx_meta in Numscript
-	AccountsMetadata    map[string]map[string]*commonpb.MetadataValue // Metadata from set_account_meta in Numscript
+	TransactionMetadata map[string]*commonpb.MetadataValue // Metadata from set_tx_meta in Numscript
+	AccountsMetadata    map[string]*commonpb.MetadataMap   // Metadata from set_account_meta in Numscript
 }
 
 type stdPostingProducer struct {

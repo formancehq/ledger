@@ -8,6 +8,28 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
+// MergeAccountMetadata overlays caller keys on script keys. It leaves the
+// input maps untouched. Values shared with either input remain read-only.
+func MergeAccountMetadata(script, caller map[string]*commonpb.MetadataMap) map[string]*commonpb.MetadataMap {
+	if len(script) == 0 && len(caller) == 0 {
+		return nil
+	}
+	merged := make(map[string]*commonpb.MetadataMap, len(script)+len(caller))
+	maps.Copy(merged, script)
+	for account, callerMetadata := range caller {
+		if scriptMetadata := merged[account]; scriptMetadata != nil {
+			values := make(map[string]*commonpb.MetadataValue, len(scriptMetadata.GetValues())+len(callerMetadata.GetValues()))
+			maps.Copy(values, scriptMetadata.GetValues())
+			maps.Copy(values, callerMetadata.GetValues())
+			merged[account] = &commonpb.MetadataMap{Values: values}
+		} else {
+			merged[account] = callerMetadata
+		}
+	}
+
+	return merged
+}
+
 // MetadataWalk carries the visitors WalkOrderMetadata invokes. Declared before
 // its consumer.
 //
