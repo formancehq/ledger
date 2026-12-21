@@ -341,6 +341,9 @@ outcome can be committed. Exercise an unrelated journal on a direct
 order with a failing business check, a would-be skip, and a missing
 ledger. Check that ledger prerequisites, transaction references and
 revert target checks still take precedence over their own preparation.
+Exercise `TestFSMApplyAuditsRevertTargetCreatedInBatch` and
+`TestRevertOfSameBatchTargetAgainstServer`: a verified mismatch on a
+target created in the proposal keeps its permanent audited verdict.
 Verify that
 confirmed absence does not reach the VM, a newly present selector requests
 re-admission, and a matching script executes even with an empty VM trace.

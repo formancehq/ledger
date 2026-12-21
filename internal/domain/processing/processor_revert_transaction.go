@@ -280,7 +280,7 @@ func checkRevertTargetObservation(
 	}
 
 	if key.ID >= initial {
-		return &domain.ErrRevertTargetCreatedInBatch{TransactionID: key.ID}
+		return ctx.preparation.handledFailure(&domain.ErrRevertTargetCreatedInBatch{TransactionID: key.ID})
 	}
 
 	return domain.ErrStaleInputsResolution

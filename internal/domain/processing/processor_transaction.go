@@ -102,8 +102,12 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		}
 	}
 
-	if failure := ctx.preparation.deferredFailure(); failure != nil {
-		return nil, failure
+	// A conflict can decide the order before a deferred preparation failure.
+	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+		return nil, domain.ErrPreloadUnavailable
+	}
+	if limit := ctx.preparation.readLimit; limit != nil {
+		return nil, domain.ExecutionPlanLimitVerdict(limit)
 	}
 
 	if !ctx.auditReplay && scripted && ctx.preparation.reads == nil {
@@ -192,7 +196,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		advancedTransactionID = advanced
 	}
 
-	if ctx.preparation.replans() {
+	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_REPLAN {
 		failure := replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.preparation.reads)
 
 		return nil, ctx.preparation.handledFailure(failure)

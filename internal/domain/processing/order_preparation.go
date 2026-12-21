@@ -59,23 +59,6 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 	return preparation, nil
 }
 
-func (p orderPreparation) replans() bool {
-	return p.outcome == raftcmdpb.PreparationReadJournal_REPLAN
-}
-
-// deferredFailure runs after the transaction reference check, which can still
-// produce a definitive rejection or a skip for an incompletely prepared order.
-func (p orderPreparation) deferredFailure() domain.Describable {
-	if p.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
-		return domain.ErrPreloadUnavailable
-	}
-	if p.readLimit != nil {
-		return domain.ExecutionPlanLimitVerdict(p.readLimit)
-	}
-
-	return nil
-}
-
 // finish checks evidence before an order can succeed or yield an audited
 // failure, including a failure the batch converts into a skip.
 func (p orderPreparation) finish(failure domain.Describable) domain.Describable {
