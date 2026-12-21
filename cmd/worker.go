@@ -129,7 +129,7 @@ func NewWorkerCommand() *cobra.Command {
 
 	addWorkerFlags(cmd)
 	service.AddFlags(cmd.Flags())
-	connect.AddFlags(cmd.Flags())
+	addConnectFlags(cmd.Flags())
 	metrics.AddFlags(cmd.Flags())
 	traces.AddFlags(cmd.Flags())
 
