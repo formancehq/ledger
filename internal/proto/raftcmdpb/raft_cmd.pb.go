@@ -81,6 +81,8 @@ func (BackupJobStatus) EnumDescriptor() ([]byte, []int) {
 type PreparationReadJournal_Outcome int32
 
 const (
+	// Verify selector or revert observations. If the order has an executable
+	// Numscript, the remaining entries are its ordered VM reads.
 	PreparationReadJournal_READY PreparationReadJournal_Outcome = 0
 	// Admission could only plan up to a failure. Apply repeats planning
 	// after the usual idempotency and transaction-reference checks.
@@ -91,9 +93,6 @@ const (
 	// Admission hit a read budget. Apply returns the limit after the
 	// transaction prologue if neither replay nor a skip takes precedence.
 	PreparationReadJournal_READ_LIMIT_EXCEEDED PreparationReadJournal_Outcome = 3
-	// Selector observations are followed by the VM's ordered accesses.
-	// Apply verifies them as it executes the script.
-	PreparationReadJournal_EXECUTION_READY PreparationReadJournal_Outcome = 4
 )
 
 // Enum value maps for PreparationReadJournal_Outcome.
@@ -103,14 +102,12 @@ var (
 		1: "REPLAN",
 		2: "PRELOAD_UNAVAILABLE",
 		3: "READ_LIMIT_EXCEEDED",
-		4: "EXECUTION_READY",
 	}
 	PreparationReadJournal_Outcome_value = map[string]int32{
 		"READY":               0,
 		"REPLAN":              1,
 		"PRELOAD_UNAVAILABLE": 2,
 		"READ_LIMIT_EXCEEDED": 3,
-		"EXECUTION_READY":     4,
 	}
 )
 
@@ -331,8 +328,8 @@ type PreparationReadJournal struct {
 	Outcome       PreparationReadJournal_Outcome `protobuf:"varint,2,opt,name=outcome,proto3,enum=raft.PreparationReadJournal_Outcome" json:"outcome,omitempty"`
 	LimitExceeded *ExecutionPlanLimit            `protobuf:"bytes,3,opt,name=limit_exceeded,json=limitExceeded,proto3" json:"limit_exceeded,omitempty"`
 	// Sorted, distinct 16-byte fingerprints of predicted volume and account
-	// metadata destinations, including source volumes. Only EXECUTION_READY
-	// uses these to classify an uncovered output after a VM input changes.
+	// metadata destinations, including source volumes. A prepared Numscript uses
+	// these to classify an uncovered output after a VM input changes.
 	ExpectedOutputs [][]byte `protobuf:"bytes,4,rep,name=expected_outputs,json=expectedOutputs,proto3" json:"expected_outputs,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -6426,19 +6423,18 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x04type\"\x8d\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12V\n" +
-	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xc3\x02\n" +
+	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xae\x02\n" +
 	"\x16PreparationReadJournal\x12\x14\n" +
 	"\x05reads\x18\x01 \x03(\fR\x05reads\x12>\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2$.raft.PreparationReadJournal.OutcomeR\aoutcome\x12?\n" +
 	"\x0elimit_exceeded\x18\x03 \x01(\v2\x18.raft.ExecutionPlanLimitR\rlimitExceeded\x12)\n" +
-	"\x10expected_outputs\x18\x04 \x03(\fR\x0fexpectedOutputs\"g\n" +
+	"\x10expected_outputs\x18\x04 \x03(\fR\x0fexpectedOutputs\"R\n" +
 	"\aOutcome\x12\t\n" +
 	"\x05READY\x10\x00\x12\n" +
 	"\n" +
 	"\x06REPLAN\x10\x01\x12\x17\n" +
 	"\x13PRELOAD_UNAVAILABLE\x10\x02\x12\x17\n" +
-	"\x13READ_LIMIT_EXCEEDED\x10\x03\x12\x13\n" +
-	"\x0fEXECUTION_READY\x10\x04\"R\n" +
+	"\x13READ_LIMIT_EXCEEDED\x10\x03\"R\n" +
 	"\x12ExecutionPlanLimit\x12\x12\n" +
 	"\x04size\x18\x01 \x01(\x03R\x04size\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x03R\x05limit\x12\x12\n" +

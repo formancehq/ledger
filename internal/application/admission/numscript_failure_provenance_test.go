@@ -222,7 +222,7 @@ send $amt (
 		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
 
 		require.NoError(t, err, "a state-dependent (read-attempted) failure with a key must be forwarded")
-		require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Equal(t, raftcmdpb.PreparationReadJournal_READY, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 		require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	})
 
@@ -235,7 +235,7 @@ send $amt (
 		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, false)
 
 		require.NoError(t, err)
-		require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Equal(t, raftcmdpb.PreparationReadJournal_READY, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 		require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	})
 }

@@ -187,7 +187,7 @@ at admission, as does a canceled or timed-out request or a recovered Numscript
 panic.
 
 Completed reads can produce a VM business failure, such as a missing or invalid
-`meta()` value. Admission forwards the covered order as `EXECUTION_READY` with
+`meta()` value. Admission forwards the covered order as `READY` with
 or without a key. The FSM uses current inputs, audits definitive refusals, and
 retains them when the batch carries a key.
 

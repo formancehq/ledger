@@ -65,6 +65,8 @@ message PreparationReadJournal {
   // Each entry contains two 16-byte fingerprints: typed key, then value.
   repeated bytes reads = 1;
   enum Outcome {
+    // Verify selector or revert observations. If the order has an executable
+    // Numscript, the remaining entries are its ordered VM reads.
     READY = 0;
     // Admission could only plan up to a failure. Apply repeats planning
     // after the usual idempotency and transaction-reference checks.
@@ -75,15 +77,12 @@ message PreparationReadJournal {
     // Admission hit a read budget. Apply returns the limit after the
     // transaction prologue if neither replay nor a skip takes precedence.
     READ_LIMIT_EXCEEDED = 3;
-    // Selector observations are followed by the VM's ordered accesses.
-    // Apply verifies them as it executes the script.
-    EXECUTION_READY = 4;
   }
   Outcome outcome = 2;
   ExecutionPlanLimit limit_exceeded = 3;
   // Sorted, distinct 16-byte fingerprints of predicted volume and account
-  // metadata destinations, including source volumes. Only EXECUTION_READY
-  // uses these to classify an uncovered output after a VM input changes.
+  // metadata destinations, including source volumes. A prepared Numscript uses
+  // these to classify an uncovered output after a VM input changes.
   repeated bytes expected_outputs = 4;
 }
 

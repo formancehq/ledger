@@ -271,11 +271,10 @@ and RC.6 binaries.
 
 Earlier development builds also used incompatible internal Raft layouts.
 Start with fresh WAL and data directories when switching from a build that
-used Numscript checkpoints, the experimental journal capability, earlier
-journal fingerprint encodings, `READY`
-for executable scripts, or `EXECUTION_READY` journals containing output
-accesses. Live scripts now require `EXECUTION_READY`. The current `READY`
-outcome covers unresolved library selectors and revert targets. See the
+used Numscript checkpoints, the experimental journal capability, or earlier
+journal encodings, including the removed development-only `EXECUTION_READY`
+outcome. The RC.7 `READY` outcome covers library selectors,
+revert targets, and the VM trace for executable scripts. See the
 [ordered preparation reads contract](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
 
 ### Account-by-asset index in RC.7

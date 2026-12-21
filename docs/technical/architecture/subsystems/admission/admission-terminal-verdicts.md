@@ -223,7 +223,7 @@ The same script sent inline qualifies: its text is in the request.
 ### VM business failure after a completed read
 
 A covered script that reads a missing `meta()` value proceeds as
-`EXECUTION_READY`. If an earlier order fails, its verdict takes precedence.
+`READY`. If an earlier order fails, its verdict takes precedence.
 Otherwise the FSM can use a value that became present before apply and
 execute successfully when the resulting accesses are covered. A definitive
 VM refusal is audited and is retained for a keyed batch. Deferred

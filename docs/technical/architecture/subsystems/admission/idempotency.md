@@ -282,7 +282,7 @@ mismatch or a newly successful preparation requires another admission.
 ### Failures reached through a state read
 
 After a completed balance or metadata read, a VM business failure produces an
-`EXECUTION_READY` order with the observed coverage. The FSM first looks up the
+`READY` order with the observed coverage. The FSM first looks up the
 idempotency key and runs the order's prologue. A fresh request executes using
 current covered values. For example, a completed lookup that finds an absent
 `meta()` value can succeed on the same attempt if the value is present at apply

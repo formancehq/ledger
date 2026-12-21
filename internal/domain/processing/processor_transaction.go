@@ -163,9 +163,6 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	}
 
 	isNumscript := script != nil && script.GetPlain() != ""
-	if isNumscript && !ctx.auditReplay && ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_READY {
-		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "executable Numscript requires a VM preparation journal"}
-	}
 
 	// The persisted boundary stores the next allocatable ID. MaxUint64 itself
 	// is therefore not allocatable: advancing it would wrap the boundary to zero
@@ -418,7 +415,7 @@ func writeExecutionAccountMetadata(
 	script map[string]map[string]*commonpb.MetadataValue,
 	ctx *Context,
 ) domain.Describable {
-	if !ctx.preparation.verifiesExecution() || !ctx.preparation.reads.HasCoveredReads() {
+	if !ctx.preparation.reads.HasCoveredReads() {
 		for account, mm := range metadata {
 			for key, value := range mm.GetValues() {
 				ctx.Scope.AccountMetadata().Put(domain.MetadataKey{

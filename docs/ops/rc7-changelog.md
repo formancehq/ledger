@@ -126,8 +126,9 @@
   can change the result on the same attempt, including an audited
   `INSUFFICIENT_FUNDS` retained under the key. A change that directs execution
   to an uncovered key still returns retryable `STALE_INPUTS_RESOLUTION`.
-- Live Numscript execution now requires the `EXECUTION_READY` preparation
-  journal outcome. The [cutover guide](upgrades.md#rc7-operator-cutover-procedure)
+- Live Numscript execution uses the `READY` preparation journal outcome.
+  The journal records library selector observations, including absences, and
+  any VM reads. The [cutover guide](upgrades.md#rc7-operator-cutover-procedure)
   explains why WAL from earlier development builds must stay with their source
   cluster.
 

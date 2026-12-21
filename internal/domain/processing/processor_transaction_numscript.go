@@ -29,18 +29,22 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 
 	// Execute the script on the VM, the only execution engine. When Force is
 	// true, the store returns unlimited balances to bypass balance checks.
+	// Any live script reaching execution has verified its selector (if any).
+	// The remaining journal entries describe the VM reads. Audit replay
+	// executes without technical preparation evidence.
+	journal := p.preparation.reads
 	var vmSource numscript.ValueSource = &scopeValueSource{store: s, ledgerName: ledgerName}
-	if p.preparation.verifiesExecution() {
-		p.preparation.reads.VerifyCoveredReads(s.IsCovered)
-		vmSource = numscript.WithPreparationReads(vmSource, ledgerName, p.preparation.reads)
+	if journal != nil {
+		journal.VerifyCoveredReads(s.IsCovered)
+		vmSource = numscript.WithPreparationReads(vmSource, ledgerName, journal)
 	}
 	vmStore := numscript.NewVMStore(vmSource, force)
 
 	result, execErr := numscript.SafeExecFromText(p.cache, script.GetPlain(), script.GetVars(), vmStore)
 	if execErr != nil {
-		if p.preparation.verifiesExecution() {
+		if journal != nil {
 			if _, business := errors.AsType[domain.SerializableError](execErr); business {
-				if err := p.preparation.reads.Complete(); err != nil {
+				if err := journal.Complete(); err != nil {
 					return nil, err
 				}
 			}
@@ -48,12 +52,12 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 
 		return nil, execErr
 	}
-	if p.preparation.verifiesExecution() {
-		if err := p.preparation.reads.Complete(); err != nil {
+	if journal != nil {
+		if err := journal.Complete(); err != nil {
 			return nil, err
 		}
 	}
-	inputChanged := p.preparation.verifiesExecution() && p.preparation.reads.CoveredInputChanged()
+	inputChanged := journal.CoveredInputChanged()
 
 	// Convert numscript postings to commonpb postings and update buffer
 	postings := make([]*commonpb.Posting, len(result.Postings))

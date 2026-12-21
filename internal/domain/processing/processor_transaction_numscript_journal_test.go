@@ -66,7 +66,7 @@ func TestNumscriptJournal_MetadataRedirectStopsBeforeUndeclaredBalance(t *testin
 	})
 	producer := newNumscriptProducer()
 	producer.preparation = orderPreparation{
-		outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+		outcome: raftcmdpb.PreparationReadJournal_READY,
 		reads:   domain.VerifyPreparationReadsStrictly(first),
 	}
 	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})
@@ -88,7 +88,7 @@ func TestNumscriptJournal_MatchingPrefixKeepsCoverageMissFatal(t *testing.T) {
 	})
 	producer := newNumscriptProducer()
 	producer.preparation = orderPreparation{
-		outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+		outcome: raftcmdpb.PreparationReadJournal_READY,
 		reads:   domain.VerifyPreparationReadsStrictly(first),
 	}
 	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})

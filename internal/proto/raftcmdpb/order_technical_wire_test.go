@@ -34,8 +34,8 @@ func TestPreparationReadJournalExpectedOutputsWireLayout(t *testing.T) {
 	t.Parallel()
 
 	fingerprint := bytes.Repeat([]byte{1}, 16)
-	wire := append([]byte{0x10, 0x04, 0x22, 0x10}, fingerprint...) // outcome = 2, expected_outputs = 4
-	expected := &PreparationReadJournal{Outcome: PreparationReadJournal_EXECUTION_READY, ExpectedOutputs: [][]byte{fingerprint}}
+	wire := append([]byte{0x22, 0x10}, fingerprint...) // READY is the default, expected_outputs = 4
+	expected := &PreparationReadJournal{Outcome: PreparationReadJournal_READY, ExpectedOutputs: [][]byte{fingerprint}}
 	var standard, fast PreparationReadJournal
 	require.NoError(t, proto.Unmarshal(wire, &standard))
 	require.NoError(t, fast.UnmarshalVT(wire))

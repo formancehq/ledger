@@ -1295,7 +1295,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		// hasIdempotencyKey = true → forward instead of fail-fast.
 		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true)
 		require.NoError(t, err)
-		require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.Equal(t, raftcmdpb.PreparationReadJournal_READY, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
 		require.Len(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	})
 

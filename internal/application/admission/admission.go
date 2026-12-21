@@ -1970,7 +1970,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		var scriptVars map[string]string
 		isReference := false
 		journal := readBudget.NewJournal()
-		outcome := raftcmdpb.PreparationReadJournal_EXECUTION_READY
+		outcome := raftcmdpb.PreparationReadJournal_READY
 
 		// Resolve ScriptReference for planning only (parse, dependency discovery,
 		// preload). The accepted order is NOT mutated — its selector ("latest" or
@@ -2128,7 +2128,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		declareScriptCoverage(p, orderNeeds, discovered)
 
 		preparation := &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
-		if outcome == raftcmdpb.PreparationReadJournal_EXECUTION_READY && (len(discovered.ReadVolumes) != 0 || len(discovered.ReadMetadata) != 0) {
+		if outcome == raftcmdpb.PreparationReadJournal_READY && (len(discovered.ReadVolumes) != 0 || len(discovered.ReadMetadata) != 0) {
 			preparation.ExpectedOutputs = fingerprintScriptOutputs(ledgerName, discovered, createTx.CreateTransaction.GetAccountMetadata())
 		}
 		orderTechnical(order).PreparationReadJournal = preparation
