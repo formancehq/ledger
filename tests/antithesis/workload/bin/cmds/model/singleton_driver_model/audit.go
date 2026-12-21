@@ -229,6 +229,7 @@ type auditEntry struct {
 	orderCount uint32
 	failed     bool
 	reason     string   // failure only, in the domain's vocabulary
+	details    string   // failure only, canonicalFailureDetails of the served details
 	minLog     uint64   // success only
 	maxLog     uint64   // success only
 	itemSeqs   []uint64 // success only, one per order on direct reads; absent on list pages
@@ -249,6 +250,7 @@ func auditEntryOf(e *auditpb.AuditEntry) auditEntry {
 	if f := e.GetFailure(); f != nil {
 		out.failed = true
 		out.reason = strings.TrimPrefix(f.GetReason().String(), "ERROR_REASON_")
+		out.details = canonicalFailureDetails(f.GetDetails())
 
 		return out
 	}
@@ -565,7 +567,13 @@ func (c *Checker) bulksOutstandingAt(maxTicket uint64) bool {
 // rejectionExplains reports whether a recorded, model-explained rejection has
 // this entry's ledgers, order count and reason. Caller holds c.mu.
 func (c *Checker) rejectionExplains(e auditEntry) bool {
-	shape := rejectedBulk{ledgers: strings.Join(e.ledgers, ","), orders: e.orderCount, reason: e.reason}
+	shape := rejectedBulk{ledgers: strings.Join(e.ledgers, ","), orders: e.orderCount, reason: e.reason, details: e.details}
+	if _, ok := c.rejections[shape]; ok {
+		return true
+	}
+
+	// A rejection the model judged by reason alone explains any details.
+	shape.details = ""
 	if _, ok := c.rejections[shape]; ok {
 		return true
 	}

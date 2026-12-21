@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
@@ -49,17 +48,17 @@ func executeConflict(req *servicepb.Request) bool {
 // executeContentReason is admission's content check for an ExecuteNumscript:
 // it needs an inline body or a named reference (SCRIPT_REQUIRED), then follows
 // the create rules.
-func executeContentReason(req *servicepb.Request) string {
+func executeContentRejection(req *servicepb.Request) *rejection {
 	ex := req.GetApply().GetAction().GetExecuteNumscript()
 	if ex == nil {
-		return ""
+		return nil
 	}
 
 	if ex.GetScript().GetPlain() == "" && ex.GetScriptReference().GetName() == "" {
-		return domain.ErrScriptRequired.Reason()
+		return refuse("SCRIPT_REQUIRED", nil)
 	}
 
-	return createContentReason(CreateOf(req))
+	return createContentRejection(CreateOf(req))
 }
 
 // applyMetadataOnly settles an ExecuteNumscript whose script produced no
@@ -75,16 +74,16 @@ func (s *LedgerState) applyMetadataOnly(ct *servicepb.CreateTransactionPayload, 
 
 	switch {
 	case hasTxMeta && hasAccountMeta:
-		return OrderResult{Reason: domain.ErrMetadataOnlyTransactionMetadata.Reason()}
+		return refuse("METADATA_ONLY_TRANSACTION_METADATA", nil).order()
 	case !hasAccountMeta:
-		return OrderResult{Reason: domain.ErrEmptyTransaction.Reason()}
+		return refuse("EMPTY_TRANSACTION", nil).order()
 	case ct.GetReference() != "":
-		return OrderResult{Reason: domain.ErrMetadataOnlyReference.Reason()}
+		return refuse("METADATA_ONLY_REFERENCE", nil).order()
 	}
 
 	_, accountMetadata := mergeScriptMetadata(ct, product)
-	if reason := s.accountMetadataAddressReason(accountMetadata); reason != "" {
-		return OrderResult{Reason: reason}
+	if r := s.accountMetadataAddressRejection(accountMetadata); r != nil {
+		return r.order()
 	}
 
 	for account, mm := range accountMetadata {

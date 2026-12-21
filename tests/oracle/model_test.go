@@ -1154,9 +1154,9 @@ func TestPreparedQueryAdmissionReasonMirrorsAdmissionShapeGate(t *testing.T) {
 		want := domain.ValidateFilterAdmissionShape(tc.filter)
 		require.NotNil(t, want, name)
 
-		require.Equal(t, want.Reason(), preparedQueryAdmissionReason(pqReq("q", tc.target, tc.filter)), "create %s", name)
-		require.Equal(t, want.Reason(), preparedQueryAdmissionReason(pqUpdateReq("q", tc.filter)), "update %s", name)
-		require.Empty(t, preparedQueryPayloadReason(&commonpb.PreparedQuery{Name: "q", Target: tc.target, Filter: tc.filter}),
+		require.Equal(t, want.Reason(), preparedQueryAdmissionRejection(pqReq("q", tc.target, tc.filter)).Reason(), "create %s", name)
+		require.Equal(t, want.Reason(), preparedQueryAdmissionRejection(pqUpdateReq("q", tc.filter)).Reason(), "update %s", name)
+		require.Nil(t, preparedQueryPayloadRejection(&commonpb.PreparedQuery{Name: "q", Target: tc.target, Filter: tc.filter}),
 			"the FSM mirror must not refuse %s", name)
 	}
 }

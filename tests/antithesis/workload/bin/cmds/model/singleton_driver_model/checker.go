@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -456,15 +458,33 @@ type rejectedBulk struct {
 	ledgers string // distinct ledgers, ascending, comma-joined
 	orders  uint32
 	reason  string // domain reason name, e.g. INSUFFICIENT_FUNDS
+	details string // canonical failure details, empty when the model predicted none
 }
 
 // recordRejection remembers a rejection the model explained. Caller holds c.mu.
-func (c *Checker) recordRejection(bulk oracle.Bulk, reason string) {
+func (c *Checker) recordRejection(bulk oracle.Bulk, reason string, details *commonpb.FailureDetails) {
 	c.rejections[rejectedBulk{
 		ledgers: strings.Join(distinctLedgers(bulk), ","),
 		orders:  modelWireSize(len(bulk.Requests)),
 		reason:  reason,
+		details: canonicalFailureDetails(details),
 	}] = struct{}{}
+}
+
+// canonicalFailureDetails renders details as their code and sorted, quoted
+// facts, empty for none.
+func canonicalFailureDetails(details *commonpb.FailureDetails) string {
+	if details == nil {
+		return ""
+	}
+
+	facts := commonpb.FailureDetailsFacts(details)
+	parts := []string{commonpb.FailureDetailsCode(details)}
+	for _, key := range slices.Sorted(maps.Keys(facts)) {
+		parts = append(parts, strconv.Quote(key)+"="+strconv.Quote(facts[key]))
+	}
+
+	return strings.Join(parts, ",")
 }
 
 // distinctLedgers lists the ledgers a bulk's requests name, ascending.
