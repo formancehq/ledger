@@ -216,6 +216,12 @@ func main() {
 		})
 		log.Printf("restore cycle enabled (interval ~%s)", restoreInterval())
 	}
+	if trigger := selectBloomTrigger(); trigger != nil {
+		restore.Go(func() {
+			runBloomCycle(ctx, client, trigger, bloomInterval())
+		})
+		log.Printf("bloom cycle enabled (interval ~%s)", bloomInterval())
+	}
 
 	// Index readiness poller: reconciles each created index's active flag against
 	// per-replica CurrentVersion, so has-asset queries validate results once the
@@ -226,7 +232,7 @@ func main() {
 		runIndexReadinessPoller(ctx, checker, checkpointNodes, indexPollInterval)
 	})
 
-	// Workers stop on ctx.Done. Wait for the restore cycle and poller too before
+	// Workers stop on ctx.Done. Wait for the restore and Bloom cycles and the poller before
 	// closing the processor's channel, so nothing touches the checker during
 	// teardown.
 	workers.Wait()

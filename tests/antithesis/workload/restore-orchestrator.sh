@@ -24,6 +24,12 @@
 # resumes against a cluster stuck in restore mode.
 #
 # Each cycle captures a complete checkpoint after the driver quiesces.
+#
+# It also services the driver's Bloom rendezvous (MODEL_BLOOM_REQ/RESP), when
+# set: one request names a Bloom filter setting, applied with the next
+# clusterPolicyRevision so the leader commits it and every node rebuilds its
+# filters while the driver keeps writing. Both rendezvous are served by one
+# loop, so a Bloom change never overlaps a restore.
 set -uo pipefail
 
 NS="${NAMESPACE:-default}"
@@ -31,6 +37,8 @@ CLUSTER="${CLUSTER_NAME:-ledger}"
 REPLICAS="${CLUSTER_REPLICAS:-3}"
 REQ="${MODEL_RESTORE_REQ:?MODEL_RESTORE_REQ must be set}"
 RESP="${MODEL_RESTORE_RESP:?MODEL_RESTORE_RESP must be set}"
+BLOOM_REQ="${MODEL_BLOOM_REQ:-}"
+BLOOM_RESP="${MODEL_BLOOM_RESP:-}"
 
 STS="ledger-$CLUSTER"
 POD_PREFIX="ledger-$CLUSTER"
@@ -104,8 +112,8 @@ wait_pod_running() {
 }
 
 # capture_specs -- snapshots the live Cluster CR as the normal-mode spec and
-# derives the restore-mode variant. Runs once; the CR is deleted and re-created
-# from these on every cycle.
+# derives the restore-mode variant. Runs at startup and after every Bloom
+# change; the CR is deleted and re-created from these on every restore cycle.
 capture_specs() {
 	k get cluster "$CLUSTER" -o json \
 		| jq 'del(.status, .metadata.resourceVersion, .metadata.uid,
@@ -260,6 +268,52 @@ do_one_restore() {
 	log "cluster back up on the restored checkpoint store"
 }
 
+# wait_sts_generation_above GEN -- waits for the operator to roll a new pod
+# template into the StatefulSet, so a following rollout status observes the
+# new revision instead of the finished old one.
+wait_sts_generation_above() {
+	local gen="$1" deadline=$(( $(date +%s) + 300 ))
+	while [ "$(date +%s)" -lt "$deadline" ]; do
+		[ "$(k get statefulset "$STS" -o jsonpath='{.metadata.generation}' 2>/dev/null)" -gt "$gen" ] 2>/dev/null && return 0
+		sleep 2
+	done
+	return 1
+}
+
+# do_one_bloom CATEGORY EXPECTED_KEYS FP_RATE -- applies one Bloom setting with
+# the next clusterPolicyRevision, waits for the operator's rolling restart, and
+# re-captures the normal-mode spec so a later restore re-creates the Cluster
+# with it. Sets BLOOM_REVISION on success.
+do_one_bloom() {
+	local category="$1" keys="$2" rate="$3" current gen patch
+	current=$(k get cluster "$CLUSTER" -o jsonpath='{.spec.clusterPolicyRevision}') || return 1
+	BLOOM_REVISION=$(( ${current:-1} + 1 ))
+	gen=$(k get statefulset "$STS" -o jsonpath='{.metadata.generation}') || return 1
+	patch=$(jq -nc --arg c "$category" --argjson k "$keys" --arg r "$rate" --argjson v "$BLOOM_REVISION" \
+		'{spec: {clusterPolicyRevision: $v, bloom: {($c): {expectedKeys: $k, fpRate: $r}}}}') || return 1
+	k patch cluster "$CLUSTER" --type merge -p "$patch" || { log "bloom: patch refused"; return 1; }
+	retry 10 capture_specs || { log "bloom: cannot re-capture the cluster spec"; return 1; }
+	wait_sts_generation_above "$gen" || { log "bloom: operator never rolled the StatefulSet"; return 1; }
+	k rollout status "statefulset/$STS" --timeout=900s || { log "bloom: rolling restart did not finish"; return 1; }
+}
+
+# service_bloom_request handles one pending Bloom request, if any.
+service_bloom_request() {
+	[ -n "$BLOOM_REQ" ] && [ -n "$BLOOM_RESP" ] || return 1
+	mv "$BLOOM_REQ" "$BLOOM_REQ.claimed" 2>/dev/null || return 1
+	local kind category keys rate
+	read -r kind category keys rate < "$BLOOM_REQ.claimed"
+	rm -f "$BLOOM_REQ.claimed" "$BLOOM_RESP"
+	log "bloom change requested: $category expectedKeys=$keys fpRate=$rate"
+	if [ "$kind" != bloom ] || [ -z "$rate" ]; then
+		printf 'invariant: malformed bloom request\n' > "$BLOOM_RESP"
+	elif do_one_bloom "$category" "$keys" "$rate"; then
+		printf 'ok %s\n' "$BLOOM_REVISION" > "$BLOOM_RESP"
+	else
+		printf 'err\n' > "$BLOOM_RESP"
+	fi
+}
+
 main() {
 	log "waiting for $STS to reach $REPLICAS ready replicas"
 	wait_ready_replicas "$REPLICAS" 1800 || log "WARNING: cluster not ready at startup; continuing"
@@ -271,7 +325,10 @@ while true; do
 	# Atomic claim: the driver withdraws an expired request with a rename of
 	# its own, so exactly one side wins — a request the driver has withdrawn
 	# (it is no longer quiesced) can never start a cycle here.
-	if ! mv "$REQ" "$REQ.claimed" 2>/dev/null; then sleep 1; continue; fi
+	if ! mv "$REQ" "$REQ.claimed" 2>/dev/null; then
+		service_bloom_request || sleep 1
+		continue
+	fi
 	rm -f "$REQ.claimed" "$RESP"
 	log "restore cycle requested"
 	CYCLE_FAILURE=err
