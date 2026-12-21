@@ -1,6 +1,7 @@
 package state
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -51,6 +52,22 @@ func (c *AccountCacheEntry[K, V, C]) KeyStore() *attributes.KeyStore[K, C] {
 func (c *AccountCacheEntry[K, V, C]) derive(resolveBirth func(K) (kv.Optional[uint64], error)) *attributes.DerivedKeyStore[K, V] {
 	return attributes.NewDerivedKeyStoreWithAccess(
 		func(key K, canonical []byte) (payload V, id attributes.U128, err error) {
+			entry, id, found, err := c.store.Lookup(canonical)
+			if err != nil {
+				return payload, id, err
+			}
+			if !found {
+				return payload, id, domain.ErrNotFound
+			}
+			if entry.Deleted {
+				// A live candidate in Gen1 can belong to a different birth.
+				// With no such candidate there is no value to validate.
+				fallback, ok := c.cache.Gen1().Get(id)
+				if !ok || fallback.Deleted {
+					return payload, id, domain.ErrNotFound
+				}
+			}
+
 			birth, err := resolveBirth(key)
 			if err != nil {
 				return payload, id, err
@@ -58,22 +75,45 @@ func (c *AccountCacheEntry[K, V, C]) derive(resolveBirth func(K) (kv.Optional[ui
 			if !birth.IsDefined() {
 				return payload, id, domain.ErrNotFound
 			}
+			if matchesAccountBirth(entry.Data, birth) {
+				if entry.Deleted {
+					return payload, id, domain.ErrNotFound
+				}
+
+				return entry.Data.GetPayload(), id, nil
+			}
+
 			value, id, err := c.store.GetMatching(canonical, accountBirthMatches[V, C](birth))
 
 			return value.GetPayload(), id, err
 		},
 		func(key K, canonical []byte, payload V) (kv.Optional[V], attributes.IDWithTag, error) {
-			birth, err := resolveBirth(key)
-			if err != nil {
-				return kv.None[V](), attributes.IDWithTag{}, err
-			}
-			value := c.wrap(payload, optionalCacheBirth(birth))
-			old, id, err := c.store.PutMatching(canonical, value, accountBirthMatches[V, C](birth))
-			if old.IsDefined() {
-				return kv.Some(old.Value().GetPayload()), id, err
-			}
+			old := kv.None[V]()
+			id, err := c.store.PutPrepared(canonical, func(previous attributes.Entry[C], found bool) (value C, err error) {
+				birth, err := resolveBirth(key)
+				if err != nil {
+					return value, err
+				}
+				if found {
+					if matchesAccountBirth(previous.Data, birth) {
+						if !previous.Deleted {
+							old = kv.Some(previous.Data.GetPayload())
+						}
+					} else {
+						prior, _, err := c.store.GetMatching(canonical, accountBirthMatches[V, C](birth))
+						switch {
+						case err == nil:
+							old = kv.Some(prior.GetPayload())
+						case !errors.Is(err, domain.ErrNotFound):
+							return value, err
+						}
+					}
+				}
 
-			return kv.None[V](), id, err
+				return c.wrap(payload, optionalCacheBirth(birth)), nil
+			})
+
+			return old, id, err
 		},
 		func(key K, canonical []byte) (attributes.U128, uint64, error) {
 			birth, err := resolveBirth(key)
@@ -96,14 +136,18 @@ func optionalCacheBirth(birth kv.Optional[uint64]) *uint64 {
 	return nil
 }
 
+func matchesAccountBirth(value interface{ CacheBirth() *uint64 }, birth kv.Optional[uint64]) bool {
+	stored := value.CacheBirth()
+	if stored == nil {
+		return !birth.IsDefined()
+	}
+
+	return birth.IsDefined() && *stored == birth.Value()
+}
+
 func accountBirthMatches[V any, C accountCacheValue[V]](birth kv.Optional[uint64]) func(C) bool {
 	return func(value C) bool {
-		stored := value.CacheBirth()
-		if stored == nil {
-			return !birth.IsDefined()
-		}
-
-		return birth.IsDefined() && *stored == birth.Value()
+		return matchesAccountBirth(value, birth)
 	}
 }
 

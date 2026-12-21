@@ -70,10 +70,13 @@ Coverage bits for technical updates are computed by the runner's per-`WriteOpera
 A read at the handler level therefore travels: `Scope` (gate) → overlay → underlying KeyStore → cache, with **no Pebble Get** anywhere on the path.
 
 Volume and account-metadata overlays expose their protobuf payloads. On a
-parent read, their account adapter resolves the covered incarnation and
-selects a matching `VolumePairValue` or `AccountMetadataValue` by its birth.
-The same adapter wraps
-committed updates and preserves the birth in a tombstone. Generic cache
+parent read, their account adapter first checks the canonical slot. An empty
+slot or a tombstone without a live fallback needs no owner read. With a live
+candidate, the adapter resolves the covered incarnation and compares its
+birth against the cached `VolumePairValue` or `AccountMetadataValue`.
+The adapter checks the prior slot before preparing a write, stamps the
+new value, and counts a previous value only for the same birth. Tombstones
+retain the birth. Generic cache
 entries and overlay updates carry no account-specific fields. The durable
 account cache mirror reads the Gen0 row just written by the current write
 set, so it has the correct birth even when the owner closed during that

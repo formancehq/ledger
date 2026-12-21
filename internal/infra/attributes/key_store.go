@@ -76,23 +76,43 @@ func (s *KeyStore[K, T]) GetKey(key K) (value T, id U128, err error) {
 // ErrCollisionDetected is returned and the store is left unchanged.
 // Returns the old value (if any) and the new ID+tag.
 func (s *KeyStore[K, T]) Put(canonical []byte, value T) (kv.Optional[T], IDWithTag, error) {
-	return s.PutMatching(canonical, value, nil)
+	old := kv.None[T]()
+	key, err := s.PutPrepared(canonical, func(previous Entry[T], found bool) (T, error) {
+		if found && !previous.Deleted {
+			old = kv.Some(previous.Data)
+		}
+
+		return value, nil
+	})
+
+	return old, key, err
 }
 
-// PutMatching writes value and returns the previous live value accepted by match.
-func (s *KeyStore[K, T]) PutMatching(canonical []byte, value T, match func(T) bool) (kv.Optional[T], IDWithTag, error) {
+// PutPrepared reads the canonical slot before preparing a replacement.
+// A failure in prepare leaves the original slot untouched.
+func (s *KeyStore[K, T]) PutPrepared(canonical []byte, prepare func(Entry[T], bool) (T, error)) (IDWithTag, error) {
 	key := KeyIdentity(canonical)
-	existing, found, err := s.lookup(canonical, key, match)
+	existing, found, err := s.lookup(canonical, key, nil)
 	if err != nil {
-		return kv.None[T](), IDWithTag{}, err
+		return IDWithTag{}, err
+	}
+	value, err := prepare(existing, found)
+	if err != nil {
+		return IDWithTag{}, err
 	}
 
 	s.M.Put(key.ID, Entry[T]{Tag: key.Tag, Data: value})
-	if found && !existing.Deleted {
-		return kv.Some(existing.Data), key, nil
-	}
 
-	return kv.None[T](), key, nil
+	return key, nil
+}
+
+// Lookup reads the canonical slot and validates its tag, preserving the
+// distinction between a tombstone and an empty slot.
+func (s *KeyStore[K, T]) Lookup(canonical []byte) (Entry[T], U128, bool, error) {
+	key := KeyIdentity(canonical)
+	entry, found, err := s.lookup(canonical, key, nil)
+
+	return entry, key.ID, found, err
 }
 
 // Get retrieves a value by canonical key. Tombstones are treated as absent.

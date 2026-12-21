@@ -29,16 +29,22 @@ same address-based identity. Cache values and tombstones carry the owner's
 hashes into Bloom and bounds new cache state to one slot per key in each Raft
 cache generation, even when the account closes and reopens within that span.
 
-A hit requires the currently observed owner and a matching birth within the
-predicted cache horizon. Coverage-only declarations use the owner visible at
-apply. Admission reads disk-loaded children and their owner from the same
+An admission hit requires a matching owner birth within the predicted cache
+horizon. Admission reads disk-loaded children and their owner from the same
 Pebble snapshot and shares a load only with a caller that observed that birth.
+Coverage-only declarations use the owner visible at apply. The covered FSM
+read looks up the canonical key first. It resolves the owner only when a live
+candidate is present. A nonmatching Gen0 birth can fall through to a matching
+Gen1 row. A matching Gen0 tombstone shadows Gen1.
+
 Apply rejects an incarnation or attribute seed whose birth is at or beyond
 the next log sequence. Older seeds can fill empty canonical slots. The
 covered owner read makes those values invisible after closure or re-funding,
 and the current birth can replace them. Seeds preserve newer births and
-same-birth writes and tombstones in both cache generations. Gen0 wins reads,
-and a matching Gen1 value supplies the bytes when a seed needs to fill Gen0.
+same-birth writes and tombstones in both cache generations. A matching Gen1
+value supplies the bytes when a seed needs to fill Gen0. At merge, a write
+inspects the canonical slot before resolving the birth for the new value.
+Only a live predecessor of that birth counts as an existing volume cell.
 
 The cache lookup adds no coverage keys, Pebble reads or Raft bytes. Volumes
 and account metadata use `VolumePairValue` and `AccountMetadataValue` in

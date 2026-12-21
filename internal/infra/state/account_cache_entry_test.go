@@ -95,3 +95,95 @@ func TestAccountCacheEntryReplacesBirthInCanonicalSlot(t *testing.T) {
 	require.Equal(t, birth.Value(), entry.Data.GetBirthSequence())
 	require.Nil(t, entry.Data.GetPayload())
 }
+
+func TestAccountCacheEntryFindsCandidateBeforeResolvingBirth(t *testing.T) {
+	t.Parallel()
+	fsm, _, _ := newTestMachine(t)
+	account := fsm.Registry.AccountMetadata
+	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "alice"}, Key: "status"}
+	id := attributes.KeyIdentity(key.Bytes())
+	calls := 0
+	derived := account.derive(func(domain.MetadataKey) (kv.Optional[uint64], error) {
+		calls++
+
+		return kv.Some(uint64(42)), nil
+	})
+
+	_, err := derived.Get(key)
+	require.ErrorIs(t, err, domain.ErrNotFound)
+	require.Zero(t, calls, "an empty canonical slot needs no owner read")
+
+	cache := fsm.Registry.Cache.AccountMetadata
+	cache.Gen0().Put(id.ID, attributes.Entry[*raftcmdpb.AccountMetadataValue]{
+		Tag: id.Tag, Data: &raftcmdpb.AccountMetadataValue{BirthSequence: new(uint64(42))}, Deleted: true,
+	})
+	_, err = derived.Get(key)
+	require.ErrorIs(t, err, domain.ErrNotFound)
+	require.Zero(t, calls, "a tombstone with no live fallback needs no owner read")
+
+	cache.Gen0().Put(id.ID, attributes.Entry[*raftcmdpb.AccountMetadataValue]{Tag: id.Tag ^ 1})
+	derived.Put(key, commonpb.NewStringValue("new"))
+	_, _, err = derived.Merge()
+	var collision *attributes.ErrCollisionDetected
+	require.ErrorAs(t, err, &collision)
+	require.Zero(t, calls, "write must check the canonical slot before reading the owner")
+
+	empty := domain.MetadataKey{AccountKey: key.AccountKey, Key: "fresh"}
+	derived.Reset()
+	derived.Put(empty, commonpb.NewStringValue("first"))
+	updates, _, err := derived.Merge()
+	require.NoError(t, err)
+	require.Len(t, updates, 1)
+	require.False(t, updates[0].Old.IsDefined())
+	require.Equal(t, 1, calls, "a cold write still needs a birth for the new value")
+	entry, found := account.KeyStore().GetEntry(empty.Bytes())
+	require.True(t, found)
+	require.Equal(t, uint64(42), entry.Data.GetBirthSequence())
+}
+
+func TestAccountCacheEntryKeepsMatchingGen1Fallback(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name    string
+		deleted bool
+	}{
+		{name: "live"},
+		{name: "tombstone", deleted: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			fsm, _, _ := newTestMachine(t)
+			key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "alice"}, Key: "status"}
+			id := attributes.KeyIdentity(key.Bytes())
+			cache := fsm.Registry.Cache.AccountMetadata
+			prior := commonpb.NewStringValue("current Gen1")
+			cache.Gen1().Put(id.ID, attributes.Entry[*raftcmdpb.AccountMetadataValue]{
+				Tag: id.Tag, Data: accountMetadataValue(prior, new(uint64(42))),
+			})
+			var old *commonpb.MetadataValue
+			if !test.deleted {
+				old = commonpb.NewStringValue("old Gen0")
+			}
+			cache.Gen0().Put(id.ID, attributes.Entry[*raftcmdpb.AccountMetadataValue]{
+				Tag: id.Tag, Data: accountMetadataValue(old, new(uint64(41))), Deleted: test.deleted,
+			})
+			reads := 0
+			derived := fsm.Registry.AccountMetadata.derive(func(domain.MetadataKey) (kv.Optional[uint64], error) {
+				reads++
+
+				return kv.Some(uint64(42)), nil
+			})
+			value, err := derived.Get(key)
+			require.NoError(t, err)
+			require.Equal(t, prior, value)
+			require.Equal(t, 1, reads)
+
+			derived.Put(key, commonpb.NewStringValue("new"))
+			updates, _, err := derived.Merge()
+			require.NoError(t, err)
+			require.Len(t, updates, 1)
+			require.Equal(t, kv.Some(prior), updates[0].Old)
+			require.Equal(t, 2, reads)
+		})
+	}
+}

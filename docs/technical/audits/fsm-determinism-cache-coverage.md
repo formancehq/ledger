@@ -701,8 +701,12 @@ for the incarnation boundary. The canonical volume and metadata keys identify
 primary rows, coverage and cache slots. The typed account value carries its
 optional birth even in a tombstone, and its protobuf encoding preserves that
 presence on disk. Verify that only account attribute adapters and their
-codec interpret that field. A covered parent read unwraps the payload after
-matching the birth. The durable mirror encodes the birth from the current
+codec interpret that field. A covered parent read checks the canonical slot
+before resolving the birth, skips owner resolution when no live value is
+available, and unwraps the payload after matching. Exercise both live and
+tombstoned stale Gen0 slots with a current Gen1 fallback. A cache write
+first checks the canonical slot for a collision and then resolves the birth
+for its replacement. Check that the old value counts only for a matching birth. The durable mirror encodes the birth from the current
 write set's Gen0 entry, including when the account closes in that proposal.
 Coverage-only declarations use the owner at apply.
 Disk-loaded seeds carry the birth read from the same snapshot as the value.
