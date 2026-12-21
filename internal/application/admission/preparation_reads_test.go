@@ -777,10 +777,13 @@ send [USD/2 50] (source = @world destination = $dest)`
 
 	for _, tc := range []struct {
 		name      string
+		execute   bool
 		withPosts bool
+		wantError error
 	}{
-		{name: "metadata-only execution"},
+		{name: "metadata-only execution", execute: true},
 		{name: "transaction", withPosts: true},
+		{name: "create transaction without postings", wantError: domain.ErrEmptyTransaction},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -789,6 +792,10 @@ send [USD/2 50] (source = @world destination = $dest)`
 			ctx := attributedTestContext(t.Context())
 			_, err := h.admission.Admit(ctx, stateReadSetMetadata("users:script"))
 			require.NoError(t, err)
+			ledgerKey := domain.LedgerKey{Name: "metadata-replay"}
+			boundary, err := h.admission.attrs.Boundary.Get(h.admission.store, ledgerKey.Bytes())
+			require.NoError(t, err)
+			require.NotNil(t, boundary)
 
 			caller := &commonpb.MetadataMap{Values: map[string]*commonpb.MetadataValue{
 				"dest":        commonpb.NewStringValue("users:caller"),
@@ -797,11 +804,15 @@ send [USD/2 50] (source = @world destination = $dest)`
 			}}
 			original := caller.CloneVT()
 			metadata := map[string]*commonpb.MetadataMap{"cfg": caller}
+			script := metadataScript
+			if tc.withPosts {
+				script += "\nsend [USD/2 1] (source = @world destination = @funded)"
+			}
 			write := skipReplayCreate("", false, &servicepb.CreateTransactionPayload{
-				Script:          &commonpb.Script{Plain: metadataScript + "\nsend [USD/2 1] (source = @world destination = @funded)"},
+				Script:          &commonpb.Script{Plain: script},
 				AccountMetadata: metadata,
 			})
-			if !tc.withPosts {
+			if tc.execute {
 				write.GetApply().Action = &servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{
 					ExecuteNumscript: &servicepb.ExecuteNumscriptPayload{
 						Script:          &commonpb.Script{Plain: metadataScript},
@@ -810,25 +821,46 @@ send [USD/2 50] (source = @world destination = $dest)`
 				}}
 			}
 
-			result, err := h.admission.Admit(ctx, numscriptReplayBatch("", write, stateReadInline(readScript)))
-			require.NoError(t, err)
-			require.Len(t, result.Logs, 2)
+			const reference = "dependent-transaction"
+			read := skipReplayCreate(reference, true, &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: readScript}})
+			before := len(h.proposals)
+			result, err := h.admission.Admit(ctx, numscriptReplayBatch("", write, read))
+			require.Len(t, h.proposals, before+1)
 			require.True(t, original.EqualVT(caller))
 
-			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+			orders := h.proposals[before].GetBatch().GetOrders()
 			require.Len(t, orders, 2)
 			account := domain.AccountKey{LedgerName: "metadata-replay", Account: "cfg"}
 			journal := domain.VerifyPreparationReadsStrictly(orders[1].GetTechnical().GetPreparationReadJournal().GetReads())
-			require.NoError(t, journal.ObserveAttribute(dal.SubAttrMetadata, domain.MetadataKey{AccountKey: account, Key: "dest"}, "users:caller", true))
+			destKey := domain.MetadataKey{AccountKey: account, Key: "dest"}
+			referenceKey := domain.TransactionReferenceKey{LedgerName: account.LedgerName, Reference: reference}
+			if tc.wantError != nil {
+				require.ErrorIs(t, err, tc.wantError)
+				require.NoError(t, journal.ObserveAttribute(dal.SubAttrMetadata, destKey, "users:script", true))
+				stored, err := h.admission.attrs.Metadata.Get(h.admission.store, destKey.Bytes())
+				require.NoError(t, err)
+				require.True(t, commonpb.NewStringValue("users:script").EqualVT(stored))
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, result.Logs, 2)
+			require.NoError(t, journal.ObserveAttribute(dal.SubAttrMetadata, destKey, "users:caller", true))
 			tx := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
 			require.Len(t, tx.GetPostings(), 1)
 			require.Equal(t, "users:caller", tx.GetPostings()[0].GetDestination())
+			ref, err := h.admission.attrs.References.Get(h.admission.store, referenceKey.Bytes())
+			require.NoError(t, err)
+			require.NotNil(t, ref)
+			require.Equal(t, tx.GetId(), ref.GetTransactionId())
 
 			log := result.Logs[0].GetPayload().GetApply().GetLog().GetData()
 			if tc.withPosts {
 				require.NotNil(t, log.GetCreatedTransaction())
 			} else {
 				require.NotNil(t, log.GetAccountMetadataUpdated())
+				require.Equal(t, boundary.GetNextTransactionId(), tx.GetId(), "metadata-only execution leaves the next transaction ID available")
 			}
 			for key, expected := range map[string]*commonpb.MetadataValue{
 				"dest":        commonpb.NewStringValue("users:caller"),

@@ -17,6 +17,7 @@ const (
 // ExecutionIntent is a read-only view over a CreateTransaction or ExecuteNumscript
 // payload. The protobuf messages, slices and maps belong to the original order.
 type ExecutionIntent struct {
+	allowsMetadataOnly bool
 	Postings           []*commonpb.Posting
 	Force              bool
 	Script             *commonpb.Script
@@ -49,6 +50,7 @@ func NewExecutionIntent(order executionOrder) ExecutionIntent {
 		intent.Postings = create.GetPostings()
 		intent.Force = create.GetForce()
 	}
+	_, intent.allowsMetadataOnly = order.(*raftcmdpb.ExecuteNumscriptOrder)
 
 	return intent
 }
@@ -83,4 +85,47 @@ func (intent ExecutionIntent) PlanningSource() ExecutionSource {
 	}
 
 	return intent.Source()
+}
+
+// ExecutionOutput is the part of a producer's result that determines whether
+// it creates a transaction or updates account metadata only.
+type ExecutionOutput struct {
+	HasPostings            bool
+	HasTransactionMetadata bool
+	AccountMetadata        map[string]*commonpb.MetadataMap
+}
+
+type ExecutionResultKind uint8
+
+const (
+	ExecutionResultInvalid ExecutionResultKind = iota
+	ExecutionResultTransaction
+	ExecutionResultAccountMetadata
+)
+
+// ClassifyOutput is used after production. Prerequisites and validation of the
+// produced values remain with the caller.
+func (intent ExecutionIntent) ClassifyOutput(output ExecutionOutput) (ExecutionResultKind, Describable) {
+	switch {
+	case output.HasPostings:
+		return ExecutionResultTransaction, nil
+	case !intent.allowsMetadataOnly || (!hasAccountMetadataUpdates(output.AccountMetadata) && !hasAccountMetadataUpdates(intent.AccountMetadata)):
+		return ExecutionResultInvalid, ErrEmptyTransaction
+	case output.HasTransactionMetadata || len(intent.Metadata) > 0:
+		return ExecutionResultInvalid, ErrMetadataOnlyTransactionMetadata
+	case intent.Reference != "":
+		return ExecutionResultInvalid, ErrMetadataOnlyReference
+	default:
+		return ExecutionResultAccountMetadata, nil
+	}
+}
+
+func hasAccountMetadataUpdates(accountMetadata map[string]*commonpb.MetadataMap) bool {
+	for _, metadata := range accountMetadata {
+		if len(metadata.GetValues()) > 0 {
+			return true
+		}
+	}
+
+	return false
 }

@@ -12,36 +12,35 @@ import (
 )
 
 func processCreateTransaction(ledger string, order *raftcmdpb.CreateTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	intent := domain.NewExecutionIntent(order)
-	staged, err := stageLedgerExecution(ledger, intent, ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(staged.result.Postings) == 0 {
-		return nil, domain.ErrEmptyTransaction
-	}
-
-	return processProducedTransaction(ledger, intent, ctx, staged)
+	return processLedgerExecution(ledger, domain.NewExecutionIntent(order), ctx)
 }
 
 func processExecuteNumscript(ledger string, execution *raftcmdpb.ExecuteNumscriptOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	intent := domain.NewExecutionIntent(execution)
+	return processLedgerExecution(ledger, domain.NewExecutionIntent(execution), ctx)
+}
+
+func processLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
 	staged, err := stageLedgerExecution(ledger, intent, ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(staged.result.Postings) == 0 {
-		if (len(staged.result.TransactionMetadata) > 0 || len(intent.Metadata) > 0) && (hasAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(intent.AccountMetadata)) {
-			return nil, domain.ErrMetadataOnlyTransactionMetadata
-		}
-		if hasAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(intent.AccountMetadata) {
-			return processMetadataOnly(ledger, intent, staged.result, ctx)
-		}
 
-		return nil, domain.ErrEmptyTransaction
+	kind, failure := intent.ClassifyOutput(domain.ExecutionOutput{
+		HasPostings:            len(staged.result.Postings) > 0,
+		HasTransactionMetadata: len(staged.result.TransactionMetadata) > 0,
+		AccountMetadata:        staged.result.AccountsMetadata,
+	})
+	if failure != nil {
+		return nil, failure
 	}
-
-	return processProducedTransaction(ledger, intent, ctx, staged)
+	switch kind {
+	case domain.ExecutionResultTransaction:
+		return processProducedTransaction(ledger, intent, ctx, staged)
+	case domain.ExecutionResultAccountMetadata:
+		return processMetadataOnly(ledger, intent, staged.result.AccountsMetadata, ctx)
+	default:
+		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "unexpected classified execution result"}
+	}
 }
 
 type stagedLedgerExecution struct {
@@ -332,19 +331,8 @@ func processProducedTransaction(ledger string, intent domain.ExecutionIntent, ct
 // shares the producer and validation path with normal transaction creation, so
 // script execution, metadata limits, address validation, and proposal rollback
 // retain the same semantics.
-func processMetadataOnly(ledger string, intent domain.ExecutionIntent, result *produceResult, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	if len(result.Postings) > 0 {
-		return nil, domain.ErrPostingsAndScriptConflict
-	}
-
-	accountMetadata := domain.MergeAccountMetadata(result.AccountsMetadata, intent.AccountMetadata)
-	if !hasAccountMetadataUpdates(accountMetadata) {
-		return nil, domain.ErrEmptyTransaction
-	}
-	if intent.Reference != "" {
-		return nil, domain.ErrMetadataOnlyReference
-	}
-
+func processMetadataOnly(ledger string, intent domain.ExecutionIntent, scriptMetadata map[string]*commonpb.MetadataMap, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
+	accountMetadata := domain.MergeAccountMetadata(scriptMetadata, intent.AccountMetadata)
 	limits := ctx.metadataLimits()
 	if metaErr := validateMergedAccountMetadata(accountMetadata, limits); metaErr != nil {
 		return nil, metaErr
@@ -360,7 +348,7 @@ func processMetadataOnly(ledger string, intent domain.ExecutionIntent, result *p
 	if err := validateTransactionAccountMetadataAddresses(ledger, accountMetadata, ctx); err != nil {
 		return nil, err
 	}
-	if err := writeExecutionAccountMetadata(ledger, accountMetadata, result.AccountsMetadata, ctx); err != nil {
+	if err := writeExecutionAccountMetadata(ledger, accountMetadata, scriptMetadata, ctx); err != nil {
 		return nil, err
 	}
 	ctx.metadataBudget.bytes = total
@@ -422,16 +410,6 @@ func validateTransactionAccountMetadataAddresses(ledger string, metadata map[str
 	}
 
 	return nil
-}
-
-func hasAccountMetadataUpdates(accountMetadata map[string]*commonpb.MetadataMap) bool {
-	for _, metadata := range accountMetadata {
-		if metadata != nil && len(metadata.GetValues()) > 0 {
-			return true
-		}
-	}
-
-	return false
 }
 
 // validateMergedAccountMetadata checks every account's merged metadata map
