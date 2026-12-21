@@ -260,15 +260,15 @@ func compileRejection(err error) *rejection {
 	if e, ok := errors.AsType[numscript.CompilerTypeError](err); ok {
 		switch kind := e.Kind.(type) {
 		case numscript.TypecheckTypeMismatch:
-			return refuse("NUMSCRIPT_COMPILE_TYPE_MISMATCH", map[string]string{"expected": string(kind.Expected), "got": string(kind.Got)})
+			return refuse("NUMSCRIPT_COMPILE_TYPE_MISMATCH", map[string]string{"expected": kind.Expected, "got": kind.Got})
 		case numscript.TypecheckUnboundVariable:
-			return refuse("NUMSCRIPT_COMPILE_UNBOUND_VARIABLE", map[string]string{"name": kind.Name, "type": string(kind.Type)})
+			return refuse("NUMSCRIPT_COMPILE_UNBOUND_VARIABLE", map[string]string{"name": kind.Name, "type": kind.Type})
 		case numscript.TypecheckInvalidType:
 			return refuse("NUMSCRIPT_COMPILE_INVALID_TYPE", map[string]string{"name": kind.Name})
 		case numscript.TypecheckBadArity:
 			return refuse("NUMSCRIPT_COMPILE_BAD_ARITY", map[string]string{"expected": strconv.Itoa(kind.Expected), "actual": strconv.Itoa(kind.Actual)})
 		case numscript.TypecheckUnknownFunction:
-			return refuse("NUMSCRIPT_COMPILE_UNKNOWN_FUNCTION", map[string]string{"name": kind.Name, "wrongContext": string(kind.WrongContext)})
+			return refuse("NUMSCRIPT_COMPILE_UNKNOWN_FUNCTION", map[string]string{"name": kind.Name, "wrongContext": kind.WrongContext})
 		case numscript.TypecheckDuplicateVariable:
 			return refuse("NUMSCRIPT_COMPILE_DUPLICATE_VARIABLE", map[string]string{"name": kind.Name})
 		}
@@ -286,7 +286,7 @@ func compileRejection(err error) *rejection {
 	}
 
 	if e, ok := errors.AsType[numscript.CompilerCannotCastToString](err); ok {
-		return refuse("NUMSCRIPT_COMPILE_CANNOT_CAST_TO_STRING", map[string]string{"type": string(e.Type)})
+		return refuse("NUMSCRIPT_COMPILE_CANNOT_CAST_TO_STRING", map[string]string{"type": e.Type})
 	}
 	if e, ok := errors.AsType[numscript.CompilerExperimentalFeature](err); ok {
 		if e.FlagName == "experimental-asset-scaling" {
@@ -305,7 +305,7 @@ func compileRejection(err error) *rejection {
 		return refuse("NUMSCRIPT_COMPILE_MISSING_VARIABLE", map[string]string{"name": e.Name})
 	}
 	if e, ok := errors.AsType[numscript.CompilerInvalidVariableValue](err); ok {
-		return refuse("NUMSCRIPT_COMPILE_INVALID_VARIABLE_VALUE", map[string]string{"name": e.Name, "type": string(e.Type)})
+		return refuse("NUMSCRIPT_COMPILE_INVALID_VARIABLE_VALUE", map[string]string{"name": e.Name, "type": e.Type})
 	}
 
 	return refuseTechnical(domain.ErrReasonNumscriptCompileError)
