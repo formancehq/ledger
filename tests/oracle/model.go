@@ -108,7 +108,7 @@ type LedgerState struct {
 	defaultEnforcementMode commonpb.ChartEnforcementMode
 
 	// ephemeralEvicted and transientUsed are the usage counters of the same
-	// name: cells purged or created-and-zeroed per bulk plus the cells a closing
+	// name: cells purged or created-and-zeroed per order plus the cells a closing
 	// account still held, and the steady-state TRANSIENT cells per bulk.
 	ephemeralEvicted uint64
 	transientUsed    uint64
@@ -184,7 +184,7 @@ type LedgerState struct {
 	// included so a reopen takes the next epoch.
 	incarnations Map[string, Incarnation]
 	// bulkMetaWritten collects the addresses whose metadata the current bulk
-	// wrote; settleIncarnations consumes and empties it at end of bulk. Empty
+	// wrote; settleIncarnations consumes and empties it after each order. Empty
 	// between bulks, so it is no part of the state's identity.
 	bulkMetaWritten Map[string, bool]
 
@@ -1040,6 +1040,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	// creates — which admission could not observe, and which it therefore could
 	// not declare volume coverage for — from one that already existed.
 	batchInitialTxCount := map[string]uint64{}
+	writtenEpochs := map[string]map[string]uint64{}
 
 	for i, req := range bulk.Requests {
 		// A forwarded order was never prepared: reaching it fails the batch,
@@ -1224,7 +1225,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 					}
 				}
 				purged := ls.purgeZeroBalance(purgeCells)
-				ls.closeEphemeralAccounts(accounts)
+				closedCells := ls.closeEphemeralAccounts(accounts)
 				ann = ls.classifyVolumes(&classificationBase, specialCells, purged)
 				for key := range specialCells {
 					state := cellLifetimes[name][key]
@@ -1238,6 +1239,14 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 						state.exempt = false
 					}
 					cellLifetimes[name][key] = state
+				}
+
+				ls.ephemeralEvicted += uint64(len(ann.purged) + len(ann.ephemeral) + closedCells)
+				if writtenEpochs[name] == nil {
+					writtenEpochs[name] = map[string]uint64{}
+				}
+				if closed := ls.settleIncarnations(orderCells, writtenEpochs[name]); len(closed) > 0 {
+					ls.annotatePurgedAccounts(name, ls.logs.Len()-1, closed)
 				}
 
 				for key, state := range cellLifetimes[name] {
@@ -1311,15 +1320,8 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			ls.volumes = ls.volumes.Delete(key)
 		}
 
-		if closed := ls.settleIncarnations(cells); len(closed) > 0 {
-			last := -1
-			for _, ot := range orderTouches {
-				if ot.ledger == name {
-					last = ot.logIdx
-				}
-			}
-			ls.annotatePurgedAccounts(name, last, closed)
-		}
+		ls.ephemeralEvicted += uint64(len(ordinaryAnnotations.purged) + len(ordinaryAnnotations.ephemeral))
+		ls.transientUsed += uint64(len(transient))
 
 		next.ledgers[name] = ls
 	}
@@ -2732,18 +2734,17 @@ func (s *LedgerState) setAccountMeta(key MetaKey, val *commonpb.MetadataValue) {
 	s.bulkMetaWritten = s.bulkMetaWritten.Set(key.Address, true)
 }
 
-// settleIncarnations applies a committed bulk's writes to account lifetimes,
-// after the purge and closeEphemeralAccounts so volumes hold what the bulk
-// left. volumeCells are the cells the bulk wrote. Per written account, under
-// the chart as of the end of the bulk:
+// settleIncarnations applies a successful order's writes to account lifetimes
+// after purge and closeEphemeralAccounts. Dates count writing proposals once
+// per epoch; closure and rebirth use the chart and volumes at this order:
 //   - an open lifetime records the write and takes the current persistence;
 //   - otherwise any type but TRANSIENT opens the next epoch;
 //   - an EPHEMERAL lifetime closes when no volume remains, so a metadata-only
-//     write opens and closes one in the same bulk.
+//     write opens and closes one in the same order.
 //
 // A write that changes nothing (a zero amount, an identical metadata value)
 // still counts.
-func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) []string {
+func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool, writtenEpochs map[string]uint64) []string {
 	written := map[string]bool{}
 	for key := range volumeCells {
 		written[key.Address] = true
@@ -2766,12 +2767,15 @@ func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) []strin
 		inc, _ := s.incarnations.Get(addr)
 		switch {
 		case inc.Open:
-			inc.Writes++
+			if writtenEpochs[addr] != inc.Epoch {
+				inc.Writes++
+			}
 		case persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
 			inc = Incarnation{Epoch: inc.Epoch + 1, Writes: 1, Open: true}
 		default:
 			continue
 		}
+		writtenEpochs[addr] = inc.Epoch
 		inc.Persistence = persistence
 
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !s.holdsVolume(addr) {
@@ -2786,8 +2790,7 @@ func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) []strin
 	return closed
 }
 
-// annotatePurgedAccounts hangs a bulk's closed accounts, ascending, on idx: the
-// last log the bulk appended to ledger name.
+// annotatePurgedAccounts records the accounts closed by the order at idx.
 func (s *LedgerState) annotatePurgedAccounts(name string, idx int, closed []string) {
 	if idx < 0 {
 		panic(fmt.Sprintf("oracle: ledger %q closed accounts %v without a log in the bulk", name, closed))

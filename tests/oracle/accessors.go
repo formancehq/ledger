@@ -340,8 +340,7 @@ func (s LedgerState) LogKinds() []string {
 // account then asset. Empty means the log carries none of that class.
 //
 // PurgedAccounts lists, ascending and comma-separated, the EPHEMERAL accounts
-// whose lifetime closed in the log's bulk; only the ledger's last log of the
-// bulk carries them.
+// whose lifetime closed in this log's order.
 type LogRow struct {
 	ID               uint64
 	Kind             string

@@ -130,7 +130,7 @@ func TestIncarnation_TransientNeverOpens(t *testing.T) {
 	require.Equal(t, Incarnation{}, g.Ledger("L").Incarnation("t:1"))
 }
 
-func TestIncarnation_TypeChangesFollowEndOfBulkChart(t *testing.T) {
+func TestIncarnation_TypeChangesFollowOrderChart(t *testing.T) {
 	t.Parallel()
 
 	// Opened NORMAL, retyped EPHEMERAL: the next drain closes it.
@@ -141,9 +141,9 @@ func TestIncarnation_TypeChangesFollowEndOfBulkChart(t *testing.T) {
 	g = mustApply(t, g, oracletest.TxReq("x:1", "world", "USD", 5))
 	require.False(t, g.Ledger("L").Incarnation("x:1").Open)
 
-	// A type added later in the same bulk governs the bulk's writes.
+	// A type added later does not retroactively close an earlier write.
 	g = mustApply(t, NewGlobalState(), oracletest.TxReq("world", "y:1", "USD", 5), oracletest.TxReq("y:1", "world", "USD", 5), oracletest.AddTypeReqP("y", ephemeral))
-	require.False(t, g.Ledger("L").Incarnation("y:1").Open)
+	require.Equal(t, open(1, 1, normal), g.Ledger("L").Incarnation("y:1"))
 }
 
 func TestIncarnation_GrandfatheredTransientKeepsItsLifetime(t *testing.T) {
@@ -165,8 +165,8 @@ func TestIncarnation_FingerprintDistinguishesWrites(t *testing.T) {
 	require.NotEqual(t, g.Ledger("L").Fingerprint(), again.Ledger("L").Fingerprint())
 }
 
-// Closed accounts ride on the ledger's last log of the bulk, ascending.
-func TestIncarnation_PurgedAccountsOnLastLogOfBulk(t *testing.T) {
+// Closed accounts ride on the log of the closing order.
+func TestIncarnation_PurgedAccountsOnClosingOrder(t *testing.T) {
 	t.Parallel()
 
 	g := mustApply(t, NewGlobalState(), oracletest.AddTypeReqP("e", ephemeral), oracletest.AddTypeReqP("a", normal))
@@ -180,14 +180,16 @@ func TestIncarnation_PurgedAccountsOnLastLogOfBulk(t *testing.T) {
 	)
 	rows := g.Ledger("L").LogRows()
 	last := rows[len(rows)-1]
-	require.Equal(t, "e:1,e:2", last.PurgedAccounts)
-	require.Equal(t, []string{"e:1,e:2"}, purgedAccounts(g))
+	require.Empty(t, last.PurgedAccounts)
+	require.Equal(t, "e:2", rows[len(rows)-3].PurgedAccounts)
+	require.Equal(t, "e:1", rows[len(rows)-2].PurgedAccounts)
+	require.Equal(t, []string{"e:2", "e:1"}, purgedAccounts(g))
 
 	g = mustApply(t, g, oracletest.AddAccountMetaReq("e:3", "k", commonpb.NewStringValue("v")))
-	require.Equal(t, []string{"e:1,e:2", "e:3"}, purgedAccounts(g), "a metadata-only birth closes too")
+	require.Equal(t, []string{"e:2", "e:1", "e:3"}, purgedAccounts(g), "a metadata-only birth closes too")
 
 	g = mustApply(t, g, oracletest.AddAccountMetaReq("a:1", "k", commonpb.NewStringValue("w")))
-	require.Equal(t, []string{"e:1,e:2", "e:3"}, purgedAccounts(g), "a NORMAL write closes nothing")
+	require.Equal(t, []string{"e:2", "e:1", "e:3"}, purgedAccounts(g), "a NORMAL write closes nothing")
 }
 
 func purgedAccounts(g GlobalState) []string {
@@ -215,4 +217,24 @@ func TestUsage_EvictedAndTransientCounters(t *testing.T) {
 	g = mustApply(t, g, oracletest.TxReq("world", "t:1", "USD", 5), oracletest.TxReq("t:1", "world", "USD", 5))
 	require.Equal(t, uint64(1), g.Ledger("L").TransientUsed())
 	require.Equal(t, uint64(3), g.Ledger("L").EphemeralEvicted())
+}
+
+func TestIncarnation_ReopensWithinBulkAndCountsWritingProposals(t *testing.T) {
+	t.Parallel()
+
+	g := mustApply(t, NewGlobalState(), oracletest.AddTypeReqP("e", ephemeral))
+	g = mustApply(t, g,
+		oracletest.TxReq("world", "e:1", "USD", 5),
+		oracletest.TxReq("e:1", "world", "USD", 5),
+		oracletest.TxReq("world", "e:1", "USD", 5),
+		oracletest.AddAccountMetaReq("e:1", "k", commonpb.NewStringValue("v")),
+	)
+	require.Equal(t, open(2, 1, ephemeral), g.Ledger("L").Incarnation("e:1"))
+	rows := g.Ledger("L").LogRows()
+	require.Equal(t, "e:1", rows[len(rows)-3].PurgedAccounts)
+	require.Empty(t, rows[len(rows)-2].PurgedAccounts)
+	require.Equal(t, uint64(1), g.Ledger("L").EphemeralEvicted())
+
+	g = mustApply(t, g, oracletest.AddAccountMetaReq("e:1", "k", commonpb.NewStringValue("w")))
+	require.Equal(t, open(2, 2, ephemeral), g.Ledger("L").Incarnation("e:1"))
 }
