@@ -273,3 +273,29 @@ func TestPreparationReadLimitCannotHideBatchCompileFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparationReadLimitStopsWithoutSkippableReference(t *testing.T) {
+	t.Parallel()
+
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	_, err := h.admission.Admit(ctx, stateReadSetDestination())
+	require.NoError(t, err)
+
+	before := len(h.proposals)
+	audit := h.machine.State.NextAuditSequenceID
+	request := numscriptReplayBatch("read-limit",
+		skipReplayCreate("", true, preparationReadLimitScript()),
+		stateReadInline(`send [USD/2 1] (source = @world destination = @alice)`),
+	)
+	_, err = h.admission.Admit(ctx, request)
+	var limit *domain.ErrExecutionPlanTooLarge
+	require.ErrorAs(t, err, &limit)
+	require.Equal(t, "reads per order", limit.Unit)
+	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+	require.Len(t, h.proposals, before+1)
+	orders := h.proposals[before].GetBatch().GetOrders()
+	require.Len(t, orders, 2)
+	require.Equal(t, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome())
+	require.Nil(t, orders[1].GetTechnical().GetPreparationReadJournal(), "a reference conflict cannot skip the first order")
+}

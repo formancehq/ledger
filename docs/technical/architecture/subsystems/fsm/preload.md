@@ -297,7 +297,10 @@ across the scripted orders in a batch. Each completed call takes 34 wire
 bytes, including framing. These limits count repeated reads of the same key. Repeated postings to the
 same keys consume coverage once per key and do not consume the read budget.
 When the next call would exceed a limit, admission records
-`READ_LIMIT_EXCEEDED` with the size, limit, and unit. The FSM first checks
+`READ_LIMIT_EXCEEDED` with the size, limit, and unit. The static compilation
+pass has already checked the batch. Admission continues preparing later
+orders only if this order carries a transaction reference and opts into
+skipping on its conflict. The FSM first checks
 idempotency, processes earlier orders, and evaluates the scripted order's
 ledger and transaction-reference prologue. If it reaches preparation, it
 returns `EXECUTION_PLAN_TOO_LARGE` for the batch, discards staged writes,

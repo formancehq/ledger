@@ -11,14 +11,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-func processCreateTransaction(ledger string, order *raftcmdpb.CreateTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	return processLedgerExecution(ledger, domain.NewExecutionIntent(order), ctx)
-}
-
-func processExecuteNumscript(ledger string, execution *raftcmdpb.ExecuteNumscriptOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	return processLedgerExecution(ledger, domain.NewExecutionIntent(execution), ctx)
-}
-
 func processLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
 	staged, err := stageLedgerExecution(ledger, intent, ctx)
 	if err != nil {

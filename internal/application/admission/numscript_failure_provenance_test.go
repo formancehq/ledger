@@ -249,8 +249,6 @@ send $amt (
 func TestClassifyResolutionFailure(t *testing.T) {
 	t.Parallel()
 
-	admission, _ := createTestAdmission(t, createTestStore(t))
-
 	// panicCause produces a GENUINE numscript panic error the real way: a value
 	// source whose Balance panics, driven through PrepareNumscriptDependencies so
 	// the numscript recover path marks it. panicError is unexported and IsPanic
@@ -266,7 +264,7 @@ func TestClassifyResolutionFailure(t *testing.T) {
 		source.EXPECT().Metadata(gomock.Any(), gomock.Any()).AnyTimes().Return("", false, nil)
 
 		_, err := numscript.PrepareNumscriptDependencies(
-			admission.numscriptCache,
+			numscript.NewNumscriptCache(0),
 			`vars {
 	monetary $x = balance(@a, USD)
 }
@@ -289,9 +287,8 @@ send $x (
 			cause := panicCause(t)
 			order := scriptOrder(testLedgerName, "")
 
-			forwarded, err := admission.classifyResolutionFailure(order, cause, hasKey)
+			err := classifyResolutionFailure(order, cause, hasKey)
 
-			require.False(t, forwarded, "a panic must never be forwarded (hasKey=%v)", hasKey)
 			var businessErr *domain.BusinessError
 			require.ErrorAs(t, err, &businessErr)
 			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
@@ -311,8 +308,7 @@ send $x (
 		t.Parallel()
 		for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 			order := scriptOrder(testLedgerName, "")
-			forwarded, err := admission.classifyResolutionFailure(order, &numscript.SimulationReadError{Cause: cause}, true)
-			require.False(t, forwarded)
+			err := classifyResolutionFailure(order, &numscript.SimulationReadError{Cause: cause}, true)
 			require.ErrorIs(t, err, cause)
 			require.Nil(t, order.GetTechnical())
 		}
@@ -321,8 +317,7 @@ send $x (
 	t.Run("freezable validation preserves its reason", func(t *testing.T) {
 		t.Parallel()
 		order := scriptOrder(testLedgerName, "")
-		forwarded, err := admission.classifyResolutionFailure(order, domain.ErrEmptyTransaction, true)
-		require.False(t, forwarded)
+		err := classifyResolutionFailure(order, domain.ErrEmptyTransaction, true)
 		require.ErrorIs(t, err, domain.ErrEmptyTransaction)
 		require.Nil(t, order.GetTechnical())
 	})
