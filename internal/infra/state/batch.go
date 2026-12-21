@@ -9,7 +9,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -74,7 +73,7 @@ func StoreNextLedgerID(b *dal.WriteSession, nextID uint32) error {
 // is defence in depth: a cross-node byte compare on the audit stream
 // now functions, and a future tool that reasons about the audit stream
 // in bytes does not have to redo the canonicalisation. Log, AuditItem
-// (no maps), and AppliedProposal stay on the non-deterministic
+// (no maps) stay on the non-deterministic
 // SetProto path — they are not in the chain.
 //
 // SetProtoDeterministic reuses the session's marshal buffer, so each
@@ -88,21 +87,6 @@ func appendAuditEntries(b *dal.WriteSession, entries ...*auditpb.AuditEntry) err
 		if err := b.SetProtoDeterministic(b.KeyBuilder.Consume(), entry); err != nil {
 			return fmt.Errorf("inserting audit entry: %w", err)
 		}
-	}
-
-	return nil
-}
-
-// appendAppliedProposal records the successful proposal's side effects at
-// [ZoneHistory][SubHistoryAppliedProposal][sequence BE 8]. Failed proposals
-// emit no record, preserving the success-audit correspondence.
-func appendAppliedProposal(b *dal.WriteSession, applied *proposalpb.AppliedProposal) error {
-	b.KeyBuilder.
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).
-		PutUint64(applied.GetSequence())
-
-	if err := b.SetProto(b.KeyBuilder.Consume(), applied); err != nil {
-		return fmt.Errorf("inserting applied proposal entry: %w", err)
 	}
 
 	return nil

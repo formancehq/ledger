@@ -53,8 +53,7 @@ Checkpoint IDs are assigned sequentially by the FSM (1, 2, 3, ...).
    sequence visible in the frozen main store. A crash before the marker never
    exposes a partial checkpoint. Link/compaction races are retried from a clean
    temp directory. A checkpoint
-   log is always the only log of its builder batch, and the indexed cursor (and
-   the AppliedProposal cursor with it) is committed **after** the
+   log is always the only log of its builder batch, and the indexed cursor is committed **after** the
    materialization or a local decision to skip it, in a batch of its own. The
    first batch commits only the certificate. A builder that dies between those
    commits resumes at the checkpoint log and re-indexes nothing because the log

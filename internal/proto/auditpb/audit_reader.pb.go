@@ -265,6 +265,7 @@ func NewAuditItemListReader(s []*AuditItem) AuditItemListReader { return auditIt
 type AuditSuccessReader interface {
 	GetMinLogSequence() uint64
 	GetMaxLogSequence() uint64
+	GetNewVolumeCounts() NewVolumeCountListReader
 	Mutate() *AuditSuccess
 }
 
@@ -276,6 +277,10 @@ func (r *auditSuccessReadonly) GetMinLogSequence() uint64 {
 
 func (r *auditSuccessReadonly) GetMaxLogSequence() uint64 {
 	return (*AuditSuccess)(r).GetMaxLogSequence()
+}
+
+func (r *auditSuccessReadonly) GetNewVolumeCounts() NewVolumeCountListReader {
+	return NewNewVolumeCountListReader((*AuditSuccess)(r).GetNewVolumeCounts())
 }
 
 func (r *auditSuccessReadonly) Mutate() *AuditSuccess {
@@ -330,6 +335,78 @@ func (l auditSuccessListReadonly) Range(yield func(int, AuditSuccessReader) bool
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewAuditSuccessListReader(s []*AuditSuccess) AuditSuccessListReader {
 	return auditSuccessListReadonly(s)
+}
+
+// NewVolumeCountReader provides read-only access to NewVolumeCount.
+// Call Mutate() to obtain a mutable clone.
+type NewVolumeCountReader interface {
+	GetLedger() string
+	GetCount() uint64
+	Mutate() *NewVolumeCount
+}
+
+type newVolumeCountReadonly NewVolumeCount
+
+func (r *newVolumeCountReadonly) GetLedger() string {
+	return (*NewVolumeCount)(r).GetLedger()
+}
+
+func (r *newVolumeCountReadonly) GetCount() uint64 {
+	return (*NewVolumeCount)(r).GetCount()
+}
+
+func (r *newVolumeCountReadonly) Mutate() *NewVolumeCount {
+	return (*NewVolumeCount)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this NewVolumeCount.
+func (m *NewVolumeCount) AsReader() NewVolumeCountReader {
+	if m == nil {
+		return nil
+	}
+	return (*newVolumeCountReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this NewVolumeCount.
+func (m *NewVolumeCount) Mutate() *NewVolumeCount {
+	return m.CloneVT()
+}
+
+// NewVolumeCountListReader provides read-only iteration over []*NewVolumeCount.
+type NewVolumeCountListReader interface {
+	Len() int
+	Get(i int) NewVolumeCountReader
+	Range(yield func(int, NewVolumeCountReader) bool)
+}
+
+type newVolumeCountListReadonly []*NewVolumeCount
+
+func (l newVolumeCountListReadonly) Len() int { return len(l) }
+
+func (l newVolumeCountListReadonly) Get(i int) NewVolumeCountReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l newVolumeCountListReadonly) Range(yield func(int, NewVolumeCountReader) bool) {
+	for i, v := range l {
+		var r NewVolumeCountReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewNewVolumeCountListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewNewVolumeCountListReader(s []*NewVolumeCount) NewVolumeCountListReader {
+	return newVolumeCountListReadonly(s)
 }
 
 // AuditFailureReader provides read-only access to AuditFailure.

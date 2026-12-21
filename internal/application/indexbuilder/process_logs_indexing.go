@@ -90,7 +90,7 @@ func (b *Builder) backfillLogDateRow(cfg *ledgerIndexConfig, log *commonpb.Log) 
 // It does NOT call WriteProgress — the caller batches that.
 // cfg is the index configuration to use for this log entry (may differ from
 // b.indexConfig during backfill, where a temporary config is used).
-func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, proposals *appliedProposalSync) error {
+func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log) error {
 	if log.GetPayload() == nil {
 		return nil
 	}
@@ -123,11 +123,6 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 	ledgerLog := applyLog.Apply.GetLog()
 	if ledgerLog == nil || ledgerLog.GetData() == nil {
 		return nil
-	}
-
-	// Metadata-only backfills do not open an applied-proposal cursor.
-	if proposals != nil {
-		proposals.coverLog(log.GetSequence())
 	}
 
 	b.wb.SetEventSequence(log.GetSequence())
@@ -381,11 +376,11 @@ func (b *Builder) indexPostingAddressMappings(
 	if cfg.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET) {
 		assetBase, precision := domain.ParseAssetPrecision(asset)
 
-		if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision, readstore.IndexEventAdd); err != nil {
+		if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision); err != nil {
 			return err
 		}
 
-		if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision, readstore.IndexEventAdd); err != nil {
+		if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision); err != nil {
 			return err
 		}
 	}
@@ -419,13 +414,13 @@ func (b *Builder) indexPostingAddressMappings(
 // writeAccountByAssetDedup appends each cell event once per sequence in this
 // batch. Earlier backfill sequences can arrive after later live folds, so
 // committed membership cannot be used to suppress an event.
-func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, color, assetBase string, precision uint8, op byte) error {
-	key := readstore.AccountByAssetEventKey(kb, ledger, assetBase, precision, account, color, b.wb.EventSequence(), op)
+func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, color, assetBase string, precision uint8) error {
+	key := readstore.AccountByAssetEventKey(kb, ledger, assetBase, precision, account, color, b.wb.EventSequence(), readstore.IndexEventAdd)
 	sk := string(key)
 	if _, ok := b.seenAcctAsset[sk]; ok {
 		return nil
 	}
-	if err := b.wb.WriteAccountByAssetIndex(kb, ledger, account, color, assetBase, precision, op); err != nil {
+	if err := b.wb.WriteAccountByAssetIndex(kb, ledger, account, color, assetBase, precision); err != nil {
 		return err
 	}
 	b.seenAcctAsset[sk] = struct{}{}

@@ -65,6 +65,9 @@ func TestVerifyAuditHashChain_DetectsTampering(t *testing.T) {
 		}},
 
 		// AuditSuccess sub-fields.
+		{"success_new_volume_counts", "success", func(e *auditpb.AuditEntry, _ []*auditpb.AuditItem) {
+			e.GetSuccess().NewVolumeCounts = []*auditpb.NewVolumeCount{{Ledger: "tampered", Count: 1}}
+		}},
 		{"success_min_log_sequence", "success", func(e *auditpb.AuditEntry, _ []*auditpb.AuditItem) { e.GetSuccess().MinLogSequence++ }},
 		{"success_max_log_sequence", "success", func(e *auditpb.AuditEntry, _ []*auditpb.AuditItem) { e.GetSuccess().MaxLogSequence++ }},
 		// AuditFailure sub-fields.

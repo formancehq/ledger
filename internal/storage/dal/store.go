@@ -285,10 +285,10 @@ const (
 
 // History sub-prefixes (zone 0x04).
 const (
-	SubHistoryLog             byte = 0x01
-	SubHistoryAudit           byte = 0x02
-	SubHistoryAuditItem       byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
-	SubHistoryAppliedProposal byte = 0x04 // [ZoneHistory][SubHistoryAppliedProposal][applied_proposal_seq BE 8] → AppliedProposal
+	SubHistoryLog       byte = 0x01
+	SubHistoryAudit     byte = 0x02
+	SubHistoryAuditItem byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
+	// History sub-prefix 0x04 is reserved (former applied-proposal journal).
 )
 
 // Idempotency sub-prefixes (zone 0x05).

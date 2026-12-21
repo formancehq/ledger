@@ -14,10 +14,13 @@
   metadata and dates at zero balance. Account types now define address patterns
   and segment constraints only; HTTP/configuration account-type objects omit
   `persistence`, and `ledgerctl account-types add` no longer accepts `--persistence`.
+  HTTP creation/add-account-type and JSON/YAML configuration imports reject
+  non-null obsolete `persistence` settings rather than silently changing the
+  requested retention guarantee. Remove these settings before submitting.
 - Protobuf removes AccountTypePersistence, AccountType.persistence and ephemeral/
   transient account annotations and errors. Remaining field and enum tags are
   compacted: AccountType.segment_types is 3; AccountIncarnation dates are 1–3;
-  LedgerLog.new_kept_volumes is 4; LedgerStats has seven fields. Existing gRPC
+  LedgerLog omits new_kept_volumes; LedgerStats has seven fields. Existing gRPC
   clients must regenerate bindings to decode the new layouts and error values.
   HTTP stats omit ephemeralEvictedCount and transientUsedCount. Service methods
   remain callable and protocol revision stays 40. Use the existing fresh-storage

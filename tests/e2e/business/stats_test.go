@@ -107,13 +107,6 @@ var _ = Describe("GetLedgerStats", Ordered, func() {
 			Expect(err).To(Succeed())
 			logs := collectLogs(stream)
 			Expect(logs).To(HaveLen(2))
-			latest := logs[0]
-			for _, log := range logs[1:] {
-				if log.GetPayload().GetApply().GetLog().GetId() > latest.GetPayload().GetApply().GetLog().GetId() {
-					latest = log
-				}
-			}
-			Expect(latest.GetPayload().GetApply().GetLog().GetNewKeptVolumes()).To(BeEmpty())
 		})
 	})
 

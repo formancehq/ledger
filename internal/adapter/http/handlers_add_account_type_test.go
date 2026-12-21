@@ -209,3 +209,29 @@ func TestHandleAddAccountType_AlreadyExists(t *testing.T) {
 
 	require.Equal(t, http.StatusConflict, w.Code)
 }
+
+// Obsolete retention settings must fail before either endpoint submits a write.
+func TestAccountTypePersistenceRejected(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"NORMAL", "TRANSIENT", "EPHEMERAL", ""} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			for _, create := range []bool{false, true} {
+				srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
+				body := `{"name":"users","pattern":"users:*","persistence":"` + mode + `"}`
+				if create {
+					body = `{"accountTypes":{"users":` + body + `}}`
+				}
+				w := httptest.NewRecorder()
+				r := newRequest(t, http.MethodPost, "/ledger1", strings.NewReader(body), map[string]string{"ledgerName": "ledger1"})
+				if create {
+					srv.handleCreateLedger(w, r)
+				} else {
+					srv.handleAddAccountType(w, r)
+				}
+				require.Equal(t, http.StatusBadRequest, w.Code)
+				require.Contains(t, w.Body.String(), "persistence is no longer supported")
+			}
+		})
+	}
+}

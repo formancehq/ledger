@@ -91,15 +91,11 @@ func readHighestLogKey(reader dal.PebbleReader) (uint64, error) {
 }
 
 // auditComparableLog removes technical fields that cannot be reproduced from
-// the chain-bound business order. NewKeptVolumes feeds the rebuildable usage
-// projection. Query-checkpoint applied_index is Raft execution metadata and is
+// the chain-bound business order. Query-checkpoint applied_index is Raft execution metadata and is
 // checked separately against the checkpoint projection.
 func auditComparableLog(log *commonpb.Log, sequence uint64) *commonpb.Log {
 	ret := log.CloneVT()
 	ret.Sequence = sequence
-	if apply := ret.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
-		apply.Log.NewKeptVolumes = nil
-	}
 	if cp := ret.GetPayload().GetCreatedQueryCheckpoint(); cp != nil {
 		cp.AppliedIndex = 0
 	}

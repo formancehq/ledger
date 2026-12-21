@@ -418,7 +418,6 @@ type logRecord struct {
 	id       uint64
 	kind     string
 	payload  string
-	newKept  string
 	date     *commonpb.Timestamp
 	sequence uint64
 	// txID links a created_transaction / reverted_transaction log to the
@@ -436,7 +435,7 @@ type logRecord struct {
 func logTerm(idx int, l *logRecord) Digest {
 	t := newTerm("LOG")
 	t.u64(uint64(idx), l.id, l.sequence, l.txID)
-	t.str(l.kind, l.payload, l.newKept, l.template)
+	t.str(l.kind, l.payload, l.template)
 	t.boolean(l.timestamp != nil)
 	t.u64(l.timestamp.GetData())
 
@@ -959,17 +958,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	touched := map[string]map[VolumeKey]bool{}
 	retired := map[string]struct{}{}
 
-	// Per-order cells, kept beside the per-ledger union: the FSM hangs each
-	// log's volume annotations on the cells THAT order touched, so the union
-	// alone cannot reproduce them.
-	type orderTouch struct {
-		ledger string
-		logIdx int
-		cells  map[VolumeKey]bool
-	}
-
-	var orderTouches []orderTouch
-
 	// Transaction count per ledger as it stood before this bulk, captured on
 	// first touch. The server records the same horizon (processApply stores the
 	// pre-batch NextTransactionId) so it can tell a revert target this batch
@@ -1101,7 +1089,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 		if ls.logs.Len() > logsBefore {
 			oc.LogID = uint64(ls.logs.Len())
-			orderTouches = append(orderTouches, orderTouch{ledger: name, logIdx: ls.logs.Len() - 1, cells: orderCells})
 		}
 
 		// applyOne rebinds ls's persistent collections; write the updated value
@@ -1121,13 +1108,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 		ls.recordIndexedAddrs(uint64(base.Txs().Len()) + 1)
 
-		ann := ls.classifyVolumes(&base, cells)
 		ls.settleIncarnations(cells)
-		for _, ot := range orderTouches {
-			if ot.ledger == name {
-				ls.annotateLog(ot.logIdx, ot.cells, ann)
-			}
-		}
 
 		next.ledgers[name] = ls
 	}
@@ -1419,21 +1400,6 @@ func (s *LedgerState) appendLog(req *servicepb.Request, oc OrderResult) {
 	s.logs = s.logs.Append(rec)
 }
 
-type volumeAnnotations struct {
-	newKept map[VolumeKey]bool
-}
-
-func (s *LedgerState) classifyVolumes(base *LedgerState, touched map[VolumeKey]bool) volumeAnnotations {
-	out := volumeAnnotations{newKept: map[VolumeKey]bool{}}
-	for key := range touched {
-		if !base.volumes.Has(key) {
-			out.newKept[key] = true
-		}
-	}
-
-	return out
-}
-
 // sortedVolumeKeys orders a cell map for stable hashing and rendering.
 func sortedVolumeKeys[V any](cells map[VolumeKey]V) []VolumeKey {
 	keys := make([]VolumeKey, 0, len(cells))
@@ -1444,42 +1410,6 @@ func sortedVolumeKeys[V any](cells map[VolumeKey]V) []VolumeKey {
 	sort.Slice(keys, func(a, b int) bool { return CompareVolumeKey(keys[a], keys[b]) < 0 })
 
 	return keys
-}
-
-// renderTouchedVolumes names a set of cells the way the FSM orders them on a
-// log: deduplicated, ascending by account, then asset, then color.
-func renderTouchedVolumes(cells map[VolumeKey]bool) string {
-	if len(cells) == 0 {
-		return ""
-	}
-
-	keys := sortedVolumeKeys(cells)
-
-	parts := make([]string, 0, len(keys))
-	for _, key := range keys {
-		parts = append(parts, key.Address+":"+key.Asset+":"+key.Color)
-	}
-
-	return strings.Join(parts, ",")
-}
-
-// annotateLog hangs one order's share of the bulk's volume classification on
-// the log it produced: the cells IT touched, intersected with each class.
-func (s *LedgerState) annotateLog(idx int, cells map[VolumeKey]bool, ann volumeAnnotations) {
-	intersect := func(set map[VolumeKey]bool) map[VolumeKey]bool {
-		out := map[VolumeKey]bool{}
-		for key := range cells {
-			if set[key] {
-				out[key] = true
-			}
-		}
-
-		return out
-	}
-
-	rec := *s.logs.Get(idx)
-	rec.newKept = renderTouchedVolumes(intersect(ann.newKept))
-	s.logs = s.logs.Set(idx, &rec)
 }
 
 // applyOne mutates the (already-forked) working state for one request and

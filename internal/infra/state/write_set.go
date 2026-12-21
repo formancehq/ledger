@@ -78,9 +78,6 @@ type WriteSet struct {
 	// firstUsages tracks the earliest effective date written per account.
 	firstUsages map[domain.AccountKey]*commonpb.Timestamp
 
-	// newKeptByLog annotates each order's newly persisted volume cells.
-	newKeptByLog [][]*commonpb.TouchedVolume
-
 	// bloomUpdates collects canonical keys per attribute type during Merge
 	// for bloom filter updates before batch.Commit().
 	bloomUpdates bloom.BloomUpdates
@@ -101,7 +98,7 @@ type WriteSet struct {
 
 	ledgers               *rawAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader]
 	boundaries            *rawAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader]
-	volumes               *recorderAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]
+	volumes               processing.Accessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]
 	accountMetadata       *rawAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
 	ledgerMetadata        *rawAccessor[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
 	transactionReferences *rawAccessor[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue, commonpb.TransactionReferenceValueReader]
@@ -269,7 +266,7 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 	return d, nil
 }
 
-// prepareMerge checks accounting, updates in-memory state, and annotates fresh logs.
+// prepareMerge checks accounting, updates in-memory state, and collects fresh logs.
 func (b *WriteSet) prepareMerge(d mergeDrained, logsOrRefs []*raftcmdpb.CreatedLogOrReference) ([]mergeDirtyWord, []*commonpb.Log, error) {
 	if err := b.checkAndRecordVolumes(d); err != nil {
 		return nil, nil, err
@@ -284,9 +281,11 @@ func (b *WriteSet) prepareMerge(d mergeDrained, logsOrRefs []*raftcmdpb.CreatedL
 		dirtyWords = append(dirtyWords, mergeDirtyWord{ledgerName: txKey.LedgerName, wordIndex: wi})
 	}
 
-	createdLogs, err := b.annotateLogs(d.volumeUpdates, logsOrRefs)
-	if err != nil {
-		return nil, nil, err
+	createdLogs := make([]*commonpb.Log, 0, len(logsOrRefs))
+	for _, lr := range logsOrRefs {
+		if log := lr.GetCreatedLog(); log != nil {
+			createdLogs = append(createdLogs, log)
+		}
 	}
 
 	return dirtyWords, createdLogs, nil
@@ -310,44 +309,6 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	b.volumeUpdates = d.volumeUpdates
 
 	return nil
-}
-
-// annotateLogs maps per-order volume changes onto fresh logs, skipping replays.
-func (b *WriteSet) annotateLogs(volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], logsOrRefs []*raftcmdpb.CreatedLogOrReference) ([]*commonpb.Log, error) {
-	newKeptSet := makeNewVolumeKeySet(volumeUpdates)
-
-	slots := b.volumes.Slots()
-	b.newKeptByLog = buildTouchedByLog(slots, newKeptSet)
-
-	createdLogs := make([]*commonpb.Log, 0, len(logsOrRefs))
-	for i, lr := range logsOrRefs {
-		log := lr.GetCreatedLog()
-		if log == nil {
-			continue
-		}
-
-		hasNewKept := i < len(b.newKeptByLog) && len(b.newKeptByLog[i]) > 0
-
-		if hasNewKept {
-			apply := log.GetPayload().GetApply()
-			if apply == nil {
-				return nil, fmt.Errorf("invariant: order %d produced volume annotations but its log payload is not an ApplyLedgerLog (payload=%T)",
-					i, log.GetPayload())
-			}
-			ledgerLog := apply.GetLog()
-			if ledgerLog == nil {
-				return nil, fmt.Errorf("invariant: order %d produced volume annotations but its ApplyLedgerLog carries no LedgerLog", i)
-			}
-
-			if hasNewKept {
-				ledgerLog.NewKeptVolumes = b.newKeptByLog[i]
-			}
-		}
-
-		createdLogs = append(createdLogs, log)
-	}
-
-	return createdLogs, nil
 }
 
 func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d mergeDrained) error {
@@ -655,9 +616,7 @@ func NewWriteSet(fsm *Machine) *WriteSet {
 
 	ws.ledgers = newRawAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](ws.Derived.Ledgers)
 	ws.boundaries = newRawAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader](ws.Derived.Boundaries)
-	ws.volumes = newRecorderAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](
-		newRawAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](ws.Derived.Volumes),
-	)
+	ws.volumes = newRawAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](ws.Derived.Volumes)
 	ws.accountMetadata = newRawAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader](ws.Derived.AccountMetadata)
 	ws.ledgerMetadata = newRawAccessor[domain.LedgerMetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader](ws.Derived.LedgerMetadata)
 	ws.transactionReferences = newRawAccessor[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue, commonpb.TransactionReferenceValueReader](ws.Derived.References)
@@ -692,7 +651,6 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.deletedLedgers = b.deletedLedgers[:0]
 	b.volumeUpdates = b.volumeUpdates[:0]
 	clear(b.firstUsages)
-	b.volumes.Reset()
 
 	b.bloomUpdates.Reset()
 	b.pendingQueryCheckpointSaves = b.pendingQueryCheckpointSaves[:0]
@@ -881,10 +839,6 @@ func (b *WriteSet) ResolveNumscriptContent(ledgerName string, name, version stri
 	}
 
 	return info.AsReader(), nil
-}
-
-func (b *WriteSet) BeginOrder(orderIndex int) {
-	b.volumes.BeginSlot(orderIndex)
 }
 
 // GetReverted is the bool-valued reversion probe — stays discrete (no Reader).

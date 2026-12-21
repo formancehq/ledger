@@ -322,17 +322,13 @@ func (s LedgerState) LogKinds() []string {
 //
 // TxID names the transaction a created_transaction / reverted_transaction log
 // announces, zero for every other kind.
-//
-// annotations, rendered as a comma-separated "account:asset" list ascending by
-// account then asset. Empty means the log carries none of that class.
 type LogRow struct {
-	ID             uint64
-	Kind           string
-	Payload        string
-	TxID           uint64
-	Date           *commonpb.Timestamp
-	Sequence       uint64
-	NewKeptVolumes string
+	ID       uint64
+	Kind     string
+	Payload  string
+	TxID     uint64
+	Date     *commonpb.Timestamp
+	Sequence uint64
 }
 
 // LogRows returns every committed log, ascending by id.
@@ -347,13 +343,12 @@ func (s LedgerState) LogRows() []LogRow {
 
 func logRowOf(rec *logRecord) LogRow {
 	return LogRow{
-		ID:             rec.id,
-		Kind:           rec.kind,
-		Payload:        rec.payload,
-		TxID:           rec.txID,
-		Date:           rec.date,
-		Sequence:       rec.sequence,
-		NewKeptVolumes: rec.newKept,
+		ID:       rec.id,
+		Kind:     rec.kind,
+		Payload:  rec.payload,
+		TxID:     rec.txID,
+		Date:     rec.date,
+		Sequence: rec.sequence,
 	}
 }
 

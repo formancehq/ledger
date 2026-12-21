@@ -1106,6 +1106,11 @@ ledgerctl ledgers configuration export <name> [flags]
 
 Apply a configuration from a file to a ledger.
 
+JSON and YAML configuration imports reject non-null account-type `persistence`
+settings, including an empty string. Remove the setting before importing; all
+account volumes, metadata, and dates are retained at zero balance.
+
+
 ```bash
 ledgerctl ledgers configuration apply <name> [flags]
 ```

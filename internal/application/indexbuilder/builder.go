@@ -94,8 +94,6 @@ type Builder struct {
 	// Round-robin index for fair scheduling across backfill tasks.
 	nextBackfillIdx int
 
-	lastAppliedProposalSeq uint64
-
 	// projectionTarget is the fixed main-store snapshot horizon currently being
 	// folded. It survives deadline-driven yields so a busy store cannot turn a
 	// multi-batch fold into a chase of the moving head. The target is local
@@ -1060,15 +1058,6 @@ func (b *Builder) bootInit(ctx context.Context) (cursor uint64, pebbleLast uint6
 	}
 	if err := closeSnapshot(nil); err != nil {
 		return 0, 0, err
-	}
-
-	// Recover AppliedProposal sync progress (best-effort: a corrupt cursor
-	// surfaces loudly and falls back to a full re-sync from 0, since the
-	// projection is rebuildable, rather than aborting the whole builder).
-	if seq, err := b.readStore.ReadAppliedProposalProgress(); err != nil {
-		b.logger.Errorf("read applied-proposal cursor (re-syncing from 0): %v", err)
-	} else {
-		b.lastAppliedProposalSeq = seq
 	}
 
 	// Seed pebble last sequence. The handle is closed immediately after use

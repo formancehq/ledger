@@ -33,13 +33,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 
 	defer func() { _ = iter.Close() }()
 
-	proposals, err := newAppliedProposalSync(ctx, handle, task.appliedProposalSeq)
-	if err != nil {
-		return fmt.Errorf("creating applied proposal sync for postings backfill: %w", err)
-	}
-
-	defer func() { _ = proposals.close() }()
-
 	// Determine which posting-derived index this task drives. The shared
 	// posting walk gates each output on a flag (address mappings) or on the
 	// cfg (account-by-asset hook), so exactly one of the two backfill modes
@@ -163,7 +156,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 			}
 
 			kb := b.kb
-			proposals.coverLog(parsed.Sequence)
 
 			// Stamp the account-by-asset rows with the source log's own
 			// sequence — the same value the live fold writes for this log,
@@ -181,12 +173,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 					return err
 				}
 			}
-		}
-
-		if err := proposals.err(); err != nil {
-			_ = batch.Cancel()
-
-			return fmt.Errorf("applied proposal cursor failed: %w", err)
 		}
 
 		// Persist backfill cursor and flush.
@@ -209,11 +195,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 		}
 
 		task.cursor = lastSeq
-		proposals.advanceBefore(lastSeq + 1)
-		if err := proposals.err(); err != nil {
-			return fmt.Errorf("applied proposal cursor failed: %w", err)
-		}
-		task.appliedProposalSeq = proposals.resumeSequence()
 
 		if eof {
 			break

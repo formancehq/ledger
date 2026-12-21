@@ -144,7 +144,7 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 
 	// Batch identity: the idempotency key and its server-derived expires_at, then
 	// the signature sub-payload (0-length when unsigned). Binding all three makes
-	// the AppliedProposal idempotency projection, the outcome's retention window,
+	// the outcome's retention window,
 	// and the batch's non-repudiation proof tamper-evident via the chain.
 	buf = appendLenString(buf, entry.GetIdempotency().GetKey())
 	buf = appendU64(buf, entry.GetIdempotency().GetExpiresAt())
@@ -186,6 +186,11 @@ func buildAuditSuccessPayload(s *auditpb.AuditSuccess) []byte {
 
 	buf = appendU64(buf, s.GetMinLogSequence())
 	buf = appendU64(buf, s.GetMaxLogSequence())
+
+	for _, count := range s.GetNewVolumeCounts() {
+		buf = appendLenString(buf, count.GetLedger())
+		buf = appendU64(buf, count.GetCount())
+	}
 
 	return buf
 }

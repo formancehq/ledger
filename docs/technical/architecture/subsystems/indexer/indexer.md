@@ -44,9 +44,9 @@ On `Start()`, the builder runs a boot prologue (`bootInit`) that rebuilds the in
 
 1. Pins one read-store snapshot and reads the main progress cursor, every durable per-ledger `EMPTY`/`NON_EMPTY` history byte (`SubInternalLedgerHistory`), and all `IndexVersionState` entries from that same view.
 2. Rebuilds the index-config cache (`initIndexConfig`) at that recovered cursor. Ledger history seeds the historical ledgers; active version identities restore their dispatch entries, even when a newer main-store snapshot already contains their drop or ledger deletion. Current versions are live; pending-only versions resume historical backfills; current plus pending resumes a reverse-map schema rewrite with the persisted type binding and task cursor. Tombstones retain their version allocation high-water mark without activating an index. The main snapshot supplies bucket-scoped declarations and replay obligations: a registry row without a local active version must be resolved by its `CreatedIndexLog`, and a historical ledger already absent from main must reach `DeleteLedger`. That snapshot must contain every log up to the recovered cursor. Both stores commit with `pebble.NoSync` and lose unsynced writes independently on a crash, so the main store can reopen behind the read store; on an out-of-sync restart the builder also starts before follower sync installs the leader's checkpoint. Init then returns a retryable error rather than deriving obligations for a ledger or index the read store has already seen deleted, which no later log could resolve. Init resets its builder-local state, so retry cannot duplicate tasks.
-3. Reads AppliedProposal progress and the last-known Pebble sequence — see [Progress Cursors](#progress-cursors).
+3. Reads the last-known Pebble sequence — see [Progress Cursors](#progress-cursors).
 
-`bootInit` is wrapped in `worker.RetryWithBackoff` (100 ms → 10 s). A transient Pebble / read-store failure at boot must **not** advance the persisted cursor against an incomplete config, so boot retries until it succeeds or shutdown is requested. Durable tracker corruption and history/config invariant violations are terminal instead: the retry loop stops, the read projection is marked failed, gRPC health becomes `NOT_SERVING`, and projection waiters return `ErrReadProjectionFailed`. The config rebuild (including a main store still behind the read-store cursor), `LastIndexedSequence`, and the Pebble read-handle open otherwise remain retryable; the AppliedProposal-progress and last-sequence reads stay best-effort. After the retry returns, a `ctx.Err()` check distinguishes "init succeeded" from "shutdown requested" so the loop never processes logs against a failed init.
+`bootInit` is wrapped in `worker.RetryWithBackoff` (100 ms → 10 s). A transient Pebble / read-store failure at boot must **not** advance the persisted cursor against an incomplete config, so boot retries until it succeeds or shutdown is requested. Durable tracker corruption and history/config invariant violations are terminal instead: the retry loop stops, the read projection is marked failed, gRPC health becomes `NOT_SERVING`, and projection waiters return `ErrReadProjectionFailed`. The config rebuild (including a main store still behind the read-store cursor), `LastIndexedSequence`, and the Pebble read-handle open otherwise remain retryable; the last-sequence read stays best-effort. After the retry returns, a `ctx.Err()` check distinguishes "init succeeded" from "shutdown requested" so the loop never processes logs against a failed init.
 
 Only once boot init succeeds does the builder perform an **initial catch-up pass** with a larger batch size, stripping locally unbuilt indexes from the dispatch set so partially built keyspaces do not receive ordinary live writes before backfill resumes. At the first clean EOF it validates that every registry row was resolved, every expected ledger deletion was replayed, and every active ledger has a coherent history byte.
 
@@ -109,8 +109,8 @@ and index handlers.
   directory makes a repeated materialization harmless. Restored checkpoints
   and checkpoints already deleted in the fixed snapshot wait for the full
   destination Raft target before certification.
-- A run of batches without projection writes commits native and
-  AppliedProposal progress once at exit. It includes the Raft certificate only
+- A run of batches without projection writes commits native log
+  progress once at exit. It includes the Raft certificate only
   after reaching the fixed native target. When Raft advances without a native
   log, the builder commits the certificate alone after reaching that target.
 - `WriteBatch` records which event zones actually received an event-key put.
@@ -137,15 +137,16 @@ At `CreateIndex`, `EMPTY` promotes a fresh version directly (`current > 0`, `pen
 
 ### Current account cells and historical transaction addresses
 
-The FSM decides eviction once a proposal commits and stamps it on every log of
-the proposal that touched the cell, so a cell funded and drained inside one
-proposal records only `DEL` events, exactly as when the drain comes in a later
-proposal: membership does not depend on how orders were grouped.
+Postings emit `ADD` events for account-by-asset membership. Volume cells remain
+present after draining to zero, whether funding and draining occur in one
+proposal or separate proposals. Current account membership therefore retains
+those cells; historical transaction-address mappings retain every posting
+address as well.
 
 Index writes and cursor/progress publication retain the existing batch order
 and rollback contract. Previously omitted rows require explicit repair; see
 [Upgrades](../../../../ops/upgrades.md#repairing-historical-transaction-address-indexes).
-Current-account cleanup remains a separate lifecycle contract. Exact historical
+Ledger deletion clears current account membership. Exact historical
 matching and prefixes over current accounts are documented in the
 [query pipeline](../read-path/query-pipeline.md).
 
@@ -228,7 +229,6 @@ Internal sub-prefixes (`0xFE` + 1 B):
 | Sub | Purpose | Helper |
 |-----|---------|--------|
 | `0x01` | Last-indexed log sequence (main progress cursor) | `ProgressKey` |
-| `0x02` | Last-indexed AppliedProposal sequence | `AppliedProposalProgressKey` |
 | `0x03` | Backfill cursors (per index) | `BackfillCursorKey` |
 | `0x04` | Per-replica `IndexVersionState` (per index) | `IndexVersionStateKey` |
 | `0x05` | Audit secondary index entries | audit field key builders |

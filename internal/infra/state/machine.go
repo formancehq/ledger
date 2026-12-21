@@ -27,7 +27,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -1697,7 +1696,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	logs := ordersResult.Logs
 	// Commit the successful overlay to the cache and Pebble batch, then
-	// append the audit and AppliedProposal records in key order.
+	// append the audit records in key order.
 	sinkConfigChanged := buffer.SinkConfigChanged()
 	mirrorConfigChanged := buffer.MirrorConfigChanged()
 
@@ -1751,45 +1750,18 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	minLogSeq, maxLogSeq := ordersResult.MinLogSequence, ordersResult.MaxLogSequence
 
 	auditSuccess := &auditpb.AuditSuccess{
-		MinLogSequence: minLogSeq,
-		MaxLogSequence: maxLogSeq,
+		MinLogSequence:  minLogSeq,
+		MaxLogSequence:  maxLogSeq,
+		NewVolumeCounts: buffer.NewVolumeCounts(),
 	}
 
-	// SUCCESS: write the audit entry first (advances State + writes audit
-	// + audit items to the batch), then write the AppliedProposal record
-	// (SubHistoryAppliedProposal = 0x04, after the audit entries at 0x02 /
-	// 0x03 so the ZoneHistory Pebble writes stay monotonically increasing
-	// on the sub-prefix dimension — preferred by the memtable skiplist).
-	//
-	// `auditEntry.GetSequence()` is set by writeAuditEntry to the
-	// peeked NextAuditSequenceID, preserving the 1:1
-	// AppliedProposal.sequence == AuditEntry.sequence invariant on the
-	// success path. Failure paths write no AppliedProposal — the
-	// sequence space has gaps that index builder cursors tolerate.
-	//
-	// Write-failure convention applies here too: if appendAppliedProposal
-	// returns an error, the audit state has already advanced in-memory
-	// (see writeAuditEntry). The convention is to let that error
-	// propagate out of Run() and crash the process; a restart reloads
-	// from Pebble and Raft redelivers. Tracked for hardening in EN-1330.
+	// Persist the authoritative success bounds in the audit entry.
 	auditEntry := auditpb.AuditEntryFromVTPool()
 	auditEntry.Outcome = &auditpb.AuditEntry_Success{Success: auditSuccess}
 	appendErr := writeAuditEntry(auditEntry, logs, "success")
-	auditSequence := auditEntry.GetSequence()
 	auditEntry.ReturnToVTPool()
 	if appendErr != nil {
 		return nil, appendErr
-	}
-
-	applied := proposalpb.AppliedProposalFromVTPool()
-	applied.Sequence = auditSequence
-	applied.MinLogSequence = minLogSeq
-	applied.MaxLogSequence = maxLogSeq
-
-	appendErr = appendAppliedProposal(batch, applied)
-	applied.ReturnToVTPool()
-	if appendErr != nil {
-		return nil, fmt.Errorf("appending applied proposal: %w", appendErr)
 	}
 
 	fsm.logsAppendedCounter.Add(ctx, int64(len(createdLogs)))

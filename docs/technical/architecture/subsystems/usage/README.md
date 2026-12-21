@@ -10,7 +10,7 @@ The projections it maintains are exposed by the API — `GET /v3/{ledger}/stats`
 | Document | Description |
 |----------|-------------|
 | [usagebuilder.md](usagebuilder.md) | Pipeline mechanics: builder loop, audit-chain tailing, per-batch commit, log-payload consumption. |
-| [counters.md](counters.md) | Counter definitions, storage keys, `LedgerLog.new_kept_volumes` annotations, formula for each counter. |
+| [counters.md](counters.md) | Counter definitions, storage keys, `AuditSuccess.new_volume_counts`, formula for each counter. |
 
 ## Related
 

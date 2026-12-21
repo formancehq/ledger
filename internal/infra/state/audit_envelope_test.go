@@ -459,6 +459,11 @@ func goldenBuildSuccess(s *auditpb.AuditSuccess) []byte {
 	buf = goldenU64(buf, s.GetMinLogSequence())
 	buf = goldenU64(buf, s.GetMaxLogSequence())
 
+	for _, count := range s.GetNewVolumeCounts() {
+		buf = goldenLenString(buf, count.GetLedger())
+		buf = goldenU64(buf, count.GetCount())
+	}
+
 	return buf
 }
 

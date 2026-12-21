@@ -12,9 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
-	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -242,16 +240,11 @@ func TestIndexLogEntryIndexesAllPostingAccounts(t *testing.T) {
 	id := indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS)
 	cfg.byCanonical[indexes.Canonical(id)] = &commonpb.Index{Id: id}
 
-	proposals := newTestAppliedProposalSync(
-		testAppliedProposal(1, 1, 10),
-		testAppliedProposal(2, 20, 20),
-	)
-
 	log := makeCreatedTxLog(20, "ledger-b", 99, []*commonpb.Posting{
 		{Source: "accounts:source", Destination: "kept:dest", Asset: "USD"},
 	})
 
-	require.NoError(t, b.indexLogEntry(cfg, log, proposals))
+	require.NoError(t, b.indexLogEntry(cfg, log))
 	require.NoError(t, b.wb.Flush())
 
 	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
@@ -646,22 +639,6 @@ func TestIndexPostingAddressMappingsAccountByAssetDisabled(t *testing.T) {
 
 	got := scanAccountByAsset(t, store, "test", "USD", 2)
 	assert.Empty(t, got)
-}
-
-func newTestAppliedProposalSync(entries ...*proposalpb.AppliedProposal) *appliedProposalSync {
-	return newTestAppliedProposalSyncAfter(0, entries...)
-}
-
-func newTestAppliedProposalSyncAfter(afterSeq uint64, entries ...*proposalpb.AppliedProposal) *appliedProposalSync {
-	s := &appliedProposalSync{cursor: cursor.NewSliceCursor(entries)}
-	s.resumeAfterSeq = afterSeq
-	s.advance()
-
-	return s
-}
-
-func testAppliedProposal(sequence, minLogSeq, maxLogSeq uint64) *proposalpb.AppliedProposal {
-	return &proposalpb.AppliedProposal{Sequence: sequence, MinLogSequence: minLogSeq, MaxLogSequence: maxLogSeq}
 }
 
 func readStoreKeyExists(t *testing.T, store *readstore.Store, key []byte) bool {
@@ -1981,21 +1958,6 @@ func writeLogToFSM(t *testing.T, b *Builder, log *commonpb.Log) {
 	require.NoError(t, session.Commit())
 }
 
-func writeAppliedProposalToFSM(t *testing.T, b *Builder, seq, minLog, maxLog uint64) {
-	t.Helper()
-
-	kb := dal.NewKeyBuilder()
-	kb.PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).PutUint64(seq)
-
-	session := b.pebbleStore.OpenWriteSession()
-	require.NoError(t, session.SetProto(kb.Build(), &proposalpb.AppliedProposal{
-		Sequence:       seq,
-		MinLogSequence: minLog,
-		MaxLogSequence: maxLog,
-	}))
-	require.NoError(t, session.Commit())
-}
-
 // TestAccountAssetBackfillLifecycle exercises the end-to-end PENDING →
 // build lifecycle for an ACCT_BUILTIN_INDEX_ASSET index:
 // CreateIndex schedules a backfill, the driver replays historical
@@ -2011,21 +1973,18 @@ func TestAccountAssetBackfillLifecycle(t *testing.T) {
 	const ledger = "test"
 
 	// Historical logs: two CreatedTransaction touching USD/2, one
-	// RevertedTransaction touching EUR/2. AppliedProposals cover each.
+	// RevertedTransaction touching EUR/2. The fold consumes the logs directly.
 	writeLogToFSM(t, b, makeCreatedTxLog(1, ledger, 100, []*commonpb.Posting{
 		{Source: "accounts:alice", Destination: "accounts:bob", Asset: "USD/2"},
 	}))
-	writeAppliedProposalToFSM(t, b, 1, 1, 1)
 
 	writeLogToFSM(t, b, makeCreatedTxLog(2, ledger, 101, []*commonpb.Posting{
 		{Source: "accounts:bob", Destination: "accounts:carol", Asset: "USD/2"},
 	}))
-	writeAppliedProposalToFSM(t, b, 2, 2, 2)
 
 	writeLogToFSM(t, b, makeRevertedTxLog(3, ledger, 100, 102, []*commonpb.Posting{
 		{Source: "accounts:dave", Destination: "accounts:erin", Asset: "EUR/2"},
 	}))
-	writeAppliedProposalToFSM(t, b, 3, 3, 3)
 
 	globalCursor, err := query.ReadLastSequence(mustReadHandle(t, b))
 	require.NoError(t, err)
@@ -2105,17 +2064,14 @@ func TestAccountAssetBackfillWipesDeletedLedgerGeneration(t *testing.T) {
 	writeLogToFSM(t, b, makeCreatedTxLog(1, ledger, 100, []*commonpb.Posting{
 		{Source: "accounts:alice", Destination: "accounts:bob", Asset: "USD/2"},
 	}))
-	writeAppliedProposalToFSM(t, b, 1, 1, 1)
 
 	// DeleteLedger: the entire generation-1 keyspace must be wiped on replay.
 	writeLogToFSM(t, b, makeDeleteLedgerLog(2, ledger))
-	writeAppliedProposalToFSM(t, b, 2, 2, 2)
 
 	// Generation 2 (same name, recreated): only carol & dave touch USD/2.
 	writeLogToFSM(t, b, makeCreatedTxLog(3, ledger, 101, []*commonpb.Posting{
 		{Source: "accounts:carol", Destination: "accounts:dave", Asset: "USD/2"},
 	}))
-	writeAppliedProposalToFSM(t, b, 3, 3, 3)
 
 	globalCursor, err := query.ReadLastSequence(mustReadHandle(t, b))
 	require.NoError(t, err)
@@ -2192,20 +2148,16 @@ func TestAccountAssetBackfillDoesNotWipeUnrelatedLedger(t *testing.T) {
 	writeLogToFSM(t, b, makeCreatedTxLog(1, other, 100, []*commonpb.Posting{
 		{Source: "accounts:alice", Destination: "accounts:bob", Asset: "USD/2"},
 	}))
-	writeAppliedProposalToFSM(t, b, 1, 1, 1)
 
 	writeLogToFSM(t, b, makeDeleteLedgerLog(2, other))
-	writeAppliedProposalToFSM(t, b, 2, 2, 2)
 
 	writeLogToFSM(t, b, makeCreatedTxLog(3, other, 101, []*commonpb.Posting{
 		{Source: "accounts:carol", Destination: "accounts:dave", Asset: "USD/2"},
 	}))
-	writeAppliedProposalToFSM(t, b, 3, 3, 3)
 
 	writeLogToFSM(t, b, makeCreatedTxLog(4, task, 102, []*commonpb.Posting{
 		{Source: "accounts:zoe", Destination: "accounts:yan", Asset: "USD/2"},
 	}))
-	writeAppliedProposalToFSM(t, b, 4, 4, 4)
 
 	globalCursor, err := query.ReadLastSequence(mustReadHandle(t, b))
 	require.NoError(t, err)
@@ -2370,10 +2322,8 @@ func TestMetadataBackfillSkipsForeignLedgerLogs(t *testing.T) {
 	)
 
 	writeLogToFSM(t, b, makeSavedAccountMetadataLog(1, taskLedger, "accounts:own", metaKey, "v1"))
-	writeAppliedProposalToFSM(t, b, 1, 1, 1)
 
 	writeLogToFSM(t, b, makeSavedAccountMetadataLog(2, foreignLedger, "accounts:foreign", metaKey, "v2"))
-	writeAppliedProposalToFSM(t, b, 2, 2, 2)
 
 	globalCursor, err := query.ReadLastSequence(mustReadHandle(t, b))
 	require.NoError(t, err)
@@ -2468,110 +2418,4 @@ func TestPurgeBackfillTaskGenerationRejectsInvalidTasks(t *testing.T) {
 			b.rollbackFoldBatch()
 		})
 	}
-}
-
-func TestAppliedProposalSyncResumeSequenceOnlySkipsFullyConsumedRanges(t *testing.T) {
-	t.Parallel()
-
-	proposals := newTestAppliedProposalSync(
-		testAppliedProposal(1, 1, 10),
-		testAppliedProposal(2, 20, 30),
-	)
-
-	proposals.coverLog(25)
-	assert.Equal(t, uint64(1), proposals.resumeSequence())
-
-	proposals.advanceBefore(31)
-	assert.Equal(t, uint64(2), proposals.resumeSequence())
-}
-
-func TestAppliedProposalSyncResumeSequenceKeepsInitialResumeFloor(t *testing.T) {
-	t.Parallel()
-
-	proposals := newTestAppliedProposalSyncAfter(1,
-		testAppliedProposal(2, 20, 30),
-	)
-
-	proposals.coverLog(25)
-	assert.Equal(t, uint64(1), proposals.resumeSequence())
-}
-
-// TestAppliedProposalSyncSkipsAllIdempotentEntries guards the resume-advance
-// path for AppliedProposal entries with MaxLogSequence == 0 (all-idempotent
-// proposals: every order was a replay, no new log produced). The branch is
-// load-bearing for cursor correctness across gaps — if it regressed and
-// stopped advancing resumeAfterSeq on idempotent entries, a restart would
-// replay already-consumed proposals.
-
-func TestAppliedProposalSyncSkipsAllIdempotentEntries(t *testing.T) {
-	t.Parallel()
-
-	idempotent := &proposalpb.AppliedProposal{Sequence: 1, MinLogSequence: 0, MaxLogSequence: 0}
-
-	proposals := newTestAppliedProposalSync(
-		idempotent,
-		testAppliedProposal(2, 20, 30),
-	)
-
-	// Hitting a log inside the second (real) entry must still resolve
-	// correctly even though the cursor advanced through an all-idempotent
-	// entry on the way.
-	proposals.coverLog(25)
-
-	// The idempotent entry must have advanced the resume floor to its
-	// sequence so a restart skips it instead of replaying.
-	assert.GreaterOrEqual(t, proposals.resumeSequence(), uint64(1))
-}
-
-func TestAppliedProposalSyncFailsLoudlyWhenStreamExhaustedBeforeLog(t *testing.T) {
-	t.Parallel()
-
-	proposals := newTestAppliedProposalSync(
-		testAppliedProposal(1, 10, 15),
-	)
-
-	// Drain the only entry by asking about a log inside its range.
-	proposals.coverLog(12)
-	require.NoError(t, proposals.err(), "in-range query must not stash an error")
-
-	// Now ask about a log past the end of the stream. There is no
-	// AppliedProposal entry covering it — should-not-happen, must fail.
-	proposals.coverLog(99)
-	require.Error(t, proposals.err())
-	require.Contains(t, proposals.err().Error(), "applied proposal stream exhausted")
-	require.Contains(t, proposals.err().Error(), "log 99")
-}
-
-// TestAppliedProposalSyncFailsLoudlyOnEmptyStream guards the empty-stream
-// edge of the coverage invariant: if a log is being indexed but no
-// AppliedProposal exists at all (corrupted/missing projection), the
-// silent nil would mask the missing coverage.
-
-func TestAppliedProposalSyncFailsLoudlyOnEmptyStream(t *testing.T) {
-	t.Parallel()
-
-	proposals := newTestAppliedProposalSync()
-
-	proposals.coverLog(5)
-	require.Error(t, proposals.err())
-	require.Contains(t, proposals.err().Error(), "applied proposal stream exhausted")
-}
-
-// TestAppliedProposalSyncFailsLoudlyWhenLogPrecedesCurrentRange asserts
-// the second branch of the coverage invariant: if a logSeq lands in a
-// gap *before* the current proposal's native minimum log sequence (after
-// advanceBefore), it means the log has no covering proposal, which
-// every successful proposal is supposed to provide. Fail loudly.
-
-func TestAppliedProposalSyncFailsLoudlyWhenLogPrecedesCurrentRange(t *testing.T) {
-	t.Parallel()
-
-	// Single entry covering [10, 15]. Query for seq 5 — below the range.
-	proposals := newTestAppliedProposalSync(
-		testAppliedProposal(1, 10, 15),
-	)
-
-	proposals.coverLog(5)
-	require.Error(t, proposals.err())
-	require.Contains(t, proposals.err().Error(), "falls in a gap before applied proposal range")
 }

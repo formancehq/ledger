@@ -212,15 +212,3 @@ func buildTestLog() *commonpb.Log {
 		},
 	}
 }
-
-func TestResetLogForReuse_ClearsVolumeAnnotationLists(t *testing.T) {
-	t.Parallel()
-
-	log := buildTestLog()
-	ll := log.GetPayload().GetType().(*commonpb.LogPayload_Apply).Apply.GetLog()
-	ll.NewKeptVolumes = []*commonpb.TouchedVolume{{Account: "a:1", Asset: "USD"}}
-
-	resetLogForReuse(log)
-
-	assert.Empty(t, ll.GetNewKeptVolumes())
-}

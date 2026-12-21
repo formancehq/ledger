@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -182,11 +183,6 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				return cursor, fmt.Errorf("reading audit items for seq %d: %w", entry.GetSequence(), err)
 			}
 
-			// Fresh dedup sets per audit entry — the entry is the natural
-			// boundary for counting each newly persisted volume cell once.
-			// See applyVolumeAnnotations.
-			entryState := newEntryVolumeState()
-
 			for _, item := range items {
 				// LogSequence == 0 → idempotent replay or non-log-producing
 				// order (metadata schema changes, etc.). Skip: no work.
@@ -200,9 +196,16 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 						entry.GetSequence(), item.GetOrderIndex(), err)
 				}
 
-				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state, entryState); err != nil {
+				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state); err != nil {
 					return cursor, err
 				}
+			}
+			for _, count := range entry.GetSuccess().GetNewVolumeCounts() {
+				value := count.GetCount()
+				if value > math.MaxInt64 {
+					return cursor, fmt.Errorf("volume count exceeds signed delta range (audit_seq=%d, ledger=%q)", entry.GetSequence(), count.GetLedger())
+				}
+				state.addCounter(count.GetLedger(), usagestore.CounterVolume, counterDelta(value))
 			}
 		}
 
@@ -243,15 +246,13 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 // dispatchOrder inspects a raw Order and accumulates counter / template
 // deltas into the batch state. Fetches the produced log when the resolved
 // posting count is required (revert txs, script-backed create txs, mirror
-// ingests). entry carries the per-audit-entry dedup scratchpad — see
-// applyVolumeAnnotations.
+// ingests).
 func (b *Builder) dispatchOrder(
 	ctx context.Context,
 	handle dal.PebbleGetter,
 	order *raftcmdpb.Order,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
 	scoped := order.GetLedgerScoped()
 	if scoped == nil {
@@ -281,7 +282,7 @@ func (b *Builder) dispatchOrder(
 	// do not carry per-template invocation metadata, so we skip
 	// CounterNumscriptExecution and template usage for mirrored logs.
 	if mirror := scoped.GetMirrorIngest(); mirror != nil {
-		return b.dispatchMirrorIngest(ctx, handle, ledger, mirror.GetEntry(), logSeq, state, entry)
+		return b.dispatchMirrorIngest(ctx, handle, ledger, mirror.GetEntry(), logSeq, state)
 	}
 
 	apply := scoped.GetApply()
@@ -293,11 +294,11 @@ func (b *Builder) dispatchOrder(
 
 	switch data := apply.GetData().(type) {
 	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		return b.dispatchCreateTransaction(ctx, handle, ledger, data.CreateTransaction, logSeq, state, entry)
+		return b.dispatchCreateTransaction(ctx, handle, ledger, data.CreateTransaction, logSeq, state)
 	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		return b.dispatchExecuteNumscript(ctx, handle, ledger, data.ExecuteNumscript, logSeq, state, entry)
+		return b.dispatchExecuteNumscript(ctx, handle, ledger, data.ExecuteNumscript, logSeq, state)
 	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
-		return b.dispatchRevertTransaction(ctx, handle, ledger, logSeq, state, entry)
+		return b.dispatchRevertTransaction(ctx, handle, ledger, logSeq, state)
 	}
 
 	return nil
@@ -314,7 +315,6 @@ func (b *Builder) dispatchMirrorIngest(
 	mle *raftcmdpb.MirrorLogEntry,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
 	if mle == nil {
 		return nil
@@ -332,7 +332,7 @@ func (b *Builder) dispatchMirrorIngest(
 		if data.CreatedTransaction.GetReference() != "" {
 			state.addCounter(ledger, usagestore.CounterReference, 1)
 		}
-		applyVolumeAnnotations(ledger, ann, state, entry)
+
 	case *raftcmdpb.MirrorLogEntry_RevertedTransaction:
 		state.addCounter(ledger, usagestore.CounterRevert, 1)
 		ann, err := b.readLog(ctx, handle, logSeq)
@@ -342,47 +342,9 @@ func (b *Builder) dispatchMirrorIngest(
 		if ann.postings > 0 {
 			state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
 		}
-		applyVolumeAnnotations(ledger, ann, state, entry)
-	default:
-		ann, err := b.readLog(ctx, handle, logSeq)
-		if err != nil {
-			return err
-		}
-		applyVolumeAnnotations(ledger, ann, state, entry)
 	}
 
 	return nil
-}
-
-// entryVolumeState deduplicates volume transitions within one audit entry.
-type entryVolumeState struct {
-	seenNewKept map[volumeSetKey]struct{}
-}
-
-// volumeSetKey identifies a persisted volume cell, including its color.
-type volumeSetKey struct {
-	ledger  string
-	account string
-	asset   string
-	color   string
-}
-
-func newEntryVolumeState() *entryVolumeState {
-	return &entryVolumeState{
-		seenNewKept: make(map[volumeSetKey]struct{}),
-	}
-}
-
-// applyVolumeAnnotations counts each newly persisted cell once per audit entry.
-func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
-	for _, v := range ann.newKept {
-		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
-		if _, ok := entry.seenNewKept[k]; ok {
-			continue
-		}
-		entry.seenNewKept[k] = struct{}{}
-		state.addCounter(ledger, usagestore.CounterVolume, 1)
-	}
 }
 
 // dispatchCreateTransaction projects the effects of a transaction creation.
@@ -393,9 +355,8 @@ func (b *Builder) dispatchCreateTransaction(
 	order *raftcmdpb.CreateTransactionOrder,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
-	return b.dispatchTransactionUsage(ctx, handle, ledger, order, logSeq, state, entry)
+	return b.dispatchTransactionUsage(ctx, handle, ledger, order, logSeq, state)
 }
 
 // dispatchExecuteNumscript projects either a created transaction or a
@@ -407,9 +368,8 @@ func (b *Builder) dispatchExecuteNumscript(
 	order *raftcmdpb.ExecuteNumscriptOrder,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
-	return b.dispatchTransactionUsage(ctx, handle, ledger, order, logSeq, state, entry)
+	return b.dispatchTransactionUsage(ctx, handle, ledger, order, logSeq, state)
 }
 
 type transactionUsageSource interface {
@@ -426,9 +386,8 @@ func (b *Builder) dispatchTransactionUsage(
 	order transactionUsageSource,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
-	// Resolved posting count and volume annotations live on the log — the
+	// Resolved posting count live on the log — the
 	// order carries raw postings only for the non-scripted path, and never
 	// carries purge info.
 	ann, err := b.readLog(ctx, handle, logSeq)
@@ -439,8 +398,6 @@ func (b *Builder) dispatchTransactionUsage(
 	if ann.postings > 0 {
 		state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
 	}
-
-	applyVolumeAnnotations(ledger, ann, state, entry)
 
 	// Skipped orders contribute no success-scoped usage. A metadata-only
 	// result has no transaction, but is still a successful script execution.
@@ -475,14 +432,13 @@ func (b *Builder) dispatchTransactionUsage(
 }
 
 // dispatchRevertTransaction updates revert, posting and volume counters.
-// Resolved reverse-postings and new-volume annotations live on the produced log.
+// Resolved reverse-postings live on the produced log.
 func (b *Builder) dispatchRevertTransaction(
 	ctx context.Context,
 	handle dal.PebbleGetter,
 	ledger string,
 	logSeq uint64,
 	state *batchState,
-	entry *entryVolumeState,
 ) error {
 	ann, err := b.readLog(ctx, handle, logSeq)
 	if err != nil {
@@ -501,16 +457,13 @@ func (b *Builder) dispatchRevertTransaction(
 		state.addCounter(ledger, usagestore.CounterPosting, counterDelta(ann.postings))
 	}
 
-	applyVolumeAnnotations(ledger, ann, state, entry)
-
 	return nil
 }
 
-// logVolumeAnnotations carries per-log volume transitions and transaction timing.
+// logVolumeAnnotations carries resolved posting counts and transaction timing.
 type logVolumeAnnotations struct {
 	postings    int
-	newKept     []*commonpb.TouchedVolume // new + kept
-	txTimestamp *commonpb.Timestamp       // Transaction.Timestamp on Created/Reverted logs
+	txTimestamp *commonpb.Timestamp // Transaction.Timestamp on Created/Reverted logs
 
 	// Kind of the produced log. All false when the order was skipped.
 	isCreatedTx    bool
@@ -518,7 +471,7 @@ type logVolumeAnnotations struct {
 	isMetadataOnly bool
 }
 
-// readLog fetches posting counts and volume annotations for one ledger log.
+// readLog fetches posting counts and timing for one ledger log.
 func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq uint64) (logVolumeAnnotations, error) {
 	log, err := query.ReadLogBySequence(ctx, handle, logSeq)
 	if err != nil {
@@ -539,10 +492,8 @@ func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq u
 		return logVolumeAnnotations{}, nil
 	}
 
-	// Lists live on LedgerLog and are deduplicated across the audit entry.
-	result := logVolumeAnnotations{
-		newKept: ledgerLog.GetNewKeptVolumes(),
-	}
+	// Posting counts and timestamps come from the produced log.
+	result := logVolumeAnnotations{}
 
 	if ledgerLog.GetData() == nil {
 		return result, nil

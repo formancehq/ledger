@@ -9930,6 +9930,7 @@ components:
           example: '[A-Z]{2}[0-9]{14}'
 
     AddAccountTypeRequest:
+      description: Account address validation only. Non-null obsolete persistence settings are rejected with INVALID_REQUEST; account cells are retained at zero balance.
       type: object
       required:
         - name

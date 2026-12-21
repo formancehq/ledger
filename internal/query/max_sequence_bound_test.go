@@ -11,7 +11,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -49,13 +48,9 @@ func TestReadersIncludeMaxUint64Sequence(t *testing.T) {
 	auditValue, err := (&auditpb.AuditEntry{Sequence: math.MaxUint64}).MarshalVT()
 	require.NoError(t, err)
 
-	proposalValue, err := (&proposalpb.AppliedProposal{}).MarshalVT()
-	require.NoError(t, err)
-
 	batch := s.OpenWriteSession()
 	require.NoError(t, batch.SetBytes(sequenceKey(dal.ZoneHistory, dal.SubHistoryLog, math.MaxUint64), logValue))
 	require.NoError(t, batch.SetBytes(sequenceKey(dal.ZoneHistory, dal.SubHistoryAudit, math.MaxUint64), auditValue))
-	require.NoError(t, batch.SetBytes(sequenceKey(dal.ZoneHistory, dal.SubHistoryAppliedProposal, math.MaxUint64), proposalValue))
 	require.NoError(t, batch.Commit())
 
 	handle, err := s.NewDirectReadHandle()
@@ -108,15 +103,6 @@ func TestReadersIncludeMaxUint64Sequence(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, entries, 1)
 		require.EqualValues(t, uint64(math.MaxUint64), entries[0].GetSequence())
-	})
-
-	t.Run("ReadAppliedProposals", func(t *testing.T) {
-		c, err := query.ReadAppliedProposals(ctx, handle, nil)
-		require.NoError(t, err)
-
-		proposals, err := cursor.Collect[*proposalpb.AppliedProposal](c)
-		require.NoError(t, err)
-		require.Len(t, proposals, 1)
 	})
 }
 

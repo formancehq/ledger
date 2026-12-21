@@ -224,6 +224,11 @@ capability activation or mixed-version rehearsal is required or supported at
 this epoch boundary. Historical RC.1–RC.6 capability procedures below are
 retained only to explain those published releases.
 
+Before submitting account-type requests or importing JSON/YAML configuration,
+remove non-null `persistence` settings. RC.7 rejects obsolete retention settings;
+all account volumes, metadata, and dates remain present at zero balance.
+See the [RC.7 changelog](rc7-changelog.md).
+
 #### Maintainer decision and release requirements
 
 The Ledger maintainer approved this one-time storage exception to release RC.7
@@ -1436,7 +1441,7 @@ Use the same drop/create pair for the other affected configured types; do not
 create indexes that were deliberately absent. The committed drop removes the
 index definition; each replica removes local readiness when its builder folds
 that log, retaining the additive address-role buckets. Recreate allocates a fresh local version above the old high-water and
-replays retained transaction logs together with applied-proposal history to add
+replays retained transaction logs to add
 missing rows. Each replica promotes its rebuilt index only after catch-up.
 Existing valid rows remain; this procedure repairs omissions and does not remove
 incorrect extra mappings.

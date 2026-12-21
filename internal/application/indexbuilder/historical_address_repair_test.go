@@ -53,9 +53,6 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				})
 				for _, log := range []*commonpb.Log{fund, drain, netZero} {
 					writeLogToFSM(t, b, log)
-					if log.GetSequence() < 3 {
-						writeAppliedProposalToFSM(t, b, log.GetSequence(), log.GetSequence(), log.GetSequence())
-					}
 				}
 
 				cfg := b.getOrCreateLedgerConfig(ledger)
@@ -91,19 +88,26 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				require.Equal(t, uint32(2), pending)
 				require.Len(t, b.backfillTasks, 1)
 
-				// Missing proposal evidence after valid historical rows must reject the
-				// whole batch. Neither rows nor its resume cursor may advance, so the
-				// repaired evidence can be retried without skipping the missing rows.
+				// A malformed final log after valid historical rows must reject the
+				// whole batch without advancing rows or the resume cursor.
 				task := b.backfillTasks[0]
 				process := b.processBackfillPostings
 				if route == "generic" {
 					process = b.processBackfill
 				}
+				corruptKey := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(3).Build()
+				corrupt := b.pebbleStore.OpenWriteSession()
+				require.NoError(t, corrupt.SetBytes(corruptKey, []byte{0x80}))
+				require.NoError(t, corrupt.Commit())
 				err = process(context.Background(), make(chan struct{}), task, time.Now().Add(time.Second))
-				require.ErrorContains(t, err, "applied proposal cursor failed")
+				wantDecodeError := "unexpected EOF"
+				if route == "postings" {
+					wantDecodeError = "protowire: invalid tag in Log"
+				}
+				require.ErrorContains(t, err, wantDecodeError)
 				require.Zero(t, task.cursor)
 				require.Equal(t, []uint64{tc.retained}, historicalRepairIDs(t, b, tc.prefix, ledger, address))
-				writeAppliedProposalToFSM(t, b, 3, 3, 3)
+				writeLogToFSM(t, b, netZero)
 				if route == "generic" {
 					require.NoError(t, process(context.Background(), make(chan struct{}), task, time.Now().Add(time.Second)))
 					require.Equal(t, uint64(3), task.cursor)
@@ -164,7 +168,6 @@ func TestHistoricalAddressLiveFoldPreservesDrainedAccountHistory(t *testing.T) {
 	drain := makeCreatedTxLog(2, ledger, 11, []*commonpb.Posting{{Source: address, Destination: "merchant", Asset: "USD/2"}})
 	writeLogToFSM(t, b, fund)
 	writeLogToFSM(t, b, drain)
-	writeAppliedProposalToFSM(t, b, 1, 1, 2)
 	cursor, err := b.processLogs(context.Background(), 0, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), cursor)

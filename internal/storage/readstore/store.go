@@ -447,17 +447,6 @@ func (s *Store) MarkCheckpointReadyAtAuditGeneration(dir string, generation uint
 	return true, dal.MarkCheckpointReady(dir)
 }
 
-// ReadAppliedProposalProgress returns the last consumed AppliedProposal
-// sequence. Returns 0 if no progress has been recorded yet.
-func (s *Store) ReadAppliedProposalProgress() (uint64, error) {
-	return appliedProposalCursor.Read(s.db)
-}
-
-// WriteAppliedProposalProgress stores the last consumed AppliedProposal sequence.
-func (s *Store) WriteAppliedProposalProgress(batch *dal.WriteSession, sequence uint64) error {
-	return appliedProposalCursor.Write(batch, sequence)
-}
-
 // WriteBackfillProgress stores a backfill cursor.
 func (s *Store) WriteBackfillProgress(batch *dal.WriteSession, key []byte, cursor uint64) error {
 	prefix := BackfillKeyPrefix()

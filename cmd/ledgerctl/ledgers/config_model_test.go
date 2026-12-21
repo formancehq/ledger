@@ -260,3 +260,22 @@ func assertRoundTrip(
 	require.NoError(t, err)
 	require.Empty(t, actions, "round-trip should yield zero diff actions; payload:\n%s", buf.String())
 }
+
+func TestReadConfigFileRejectsAccountPersistence(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"NORMAL", "TRANSIENT", "EPHEMERAL", ""} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			for _, data := range []string{
+				`{"accountTypes":{"users":{"pattern":"users:*","persistence":"` + mode + `"}}}`,
+				"accountTypes:\n  users:\n    pattern: 'users:*'\n    persistence: '" + mode + "'\n",
+			} {
+				path := filepath.Join(t.TempDir(), "config")
+				require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+				cfg, err := ReadConfigFile(path)
+				require.ErrorContains(t, err, "persistence is no longer supported")
+				require.Nil(t, cfg)
+			}
+		})
+	}
+}

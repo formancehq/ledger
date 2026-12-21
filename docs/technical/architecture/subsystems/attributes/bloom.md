@@ -78,13 +78,12 @@ There is **no preload-time `Add`**. `MirrorPreload` writes to the cache and Pebb
 
 ### Persistence
 
-Dirty blocks are flushed to Pebble at cache rotations. Each successful
-proposal also writes its canonical volume and account-metadata blocks while
-Bloom is ready:
+Dirty blocks are flushed to Pebble at cache rotations. Changes between
+rotations remain recoverable from the canonical cache slots:
 
 - Key layout: `[ZoneClusterPersistent][SubGlobBloom][attrCode][blockIdx 8B BE]`.
 - `PersistDirtyBlocks()` (`bloom.go:113-131`) iterates dirty blocks and queues writes into the FSM batch — so the bloom flush is atomic with the rest of the batch's effects.
-- A complete projection carries a seal at `[ZoneClusterPersistent][SubGlobBloomProjectionSeal]`, outside the block namespace so an older binary can still read the blocks after rollback. The seal records the durable applied Raft index. The first rotation after a full attribute scan replaces the old Bloom namespace and writes the seal in the same batch. Further rotations in that prepared batch flush only dirty blocks for the same rebuild epoch. A separate prepared batch repeats the complete replacement until an earlier replacement commits, because its commit may still be pending. Every later ready applied batch advances the seal alongside `LastAppliedIndex`; each proposal has already staged its touched volume and account-metadata blocks, and rotations still flush all dirty blocks. A committed Bloom configuration change deletes both the blocks and the seal.
+- A complete projection carries a seal at `[ZoneClusterPersistent][SubGlobBloomProjectionSeal]`, outside the block namespace so an older binary can still read the blocks after rollback. The seal records the durable applied Raft index. The first rotation after a full attribute scan replaces the old Bloom namespace and writes the seal in the same batch. Further rotations in that prepared batch flush only dirty blocks for the same rebuild epoch. A separate prepared batch repeats the complete replacement until an earlier replacement commits, because its commit may still be pending. Every later ready applied batch advances the seal alongside `LastAppliedIndex`; canonical cache slots retain changes since the last rotation, and rotations flush all dirty blocks. A committed Bloom configuration change deletes both the blocks and the seal.
 - On boot, blocks with a seal matching the durable applied index are restored synchronously and merged via OR. Missing or stale seals require a full attribute scan. This catches writes by an older binary with Bloom locally disabled after a rollback: it advances `LastAppliedIndex` but cannot advance the seal.
 
 ### Boot path — populate from the attribute store
@@ -130,16 +129,15 @@ The mechanism:
 
 The "bloom must follow rotations strictly" rule appears in [CLAUDE.md invariant #5](../../../../../AGENTS.md): never delete cache entries outside of rotations. Adding a one-off `Remove` operation to the bloom would break the prediction primitive (false negatives are not recoverable in a standard bloom).
 
-The FSM adds canonical membership in memory while applying proposals, then
-stages the volume and account-metadata blocks selected by that proposal. It
-stages the applied-index seal at the end of the ready Pebble batch. Commit makes
-the attribute rows, blocks, and seal durable together. A preparation or commit
-failure remains fatal: memory may be ahead, but no newer durable seal certifies
-uncommitted blocks. A rebuild epoch is acknowledged only after commit. The
-additional persistence visits only the proposal's canonical volume and metadata
-keys, deduplicating their selected blocks (64 bytes each) per proposal. It
-neither scans nor clears the capacity-sized dirty bitmap, which remains owned
-by rotation persistence. No storage read enters apply.
+The FSM adds canonical membership in memory while applying proposals. At cache
+rotation it stages dirty blocks in the same Pebble batch as the cache rotation;
+at the end of a ready batch it stages the applied-index seal. Commit makes the
+cache slots, any staged blocks, and the seal durable together. On restart,
+canonical Gen0 and Gen1 cache slots reconstruct membership added since the last
+block flush before readiness is published. A preparation or commit failure
+remains fatal: memory may be ahead, but no newer durable seal certifies the
+uncommitted batch. A rebuild epoch is acknowledged only after commit. No
+storage read enters apply.
 
 ## Metrics
 

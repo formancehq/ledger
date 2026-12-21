@@ -16,7 +16,7 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
 | `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
-| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` per proposal | net change in live volume-key cardinality |
+| `0x07` | `CounterVolume` | `AuditSuccess.new_volume_counts` per ledger | net change in live volume-key cardinality |
 
 Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
 
@@ -40,36 +40,11 @@ Read path: `GET /v3/{ledger}/numscripts/{name}/usage` (`internal/adapter/http/ha
 The counters plus template usage need FSM-side annotations on the log or the audit chain. Two categories:
 
 - **From orders and their produced logs** (posting, revert, numscript-exec, reference, template usage): the order supplies intent such as library references; the produced log supplies resolved postings, success/skip classification, and fallback dates. Scripted posting counts cannot be derived from raw orders alone.
-- **Volume annotations on the log** (volume count): the FSM computes a per-log list during `WriteSet.Merge` and injects them into the `LedgerLog` message.
+- **New volume counts on audit success**: during `WriteSet.Merge`, the FSM counts final merged volume updates whose preloaded `Old.IsDefined()` is false. Each full account/asset/color key occurs once in those updates. Existing cells, including zero balances, contribute nothing. Deleted ledgers contribute no new cells.
 
-### `LedgerLog` volume annotations
+`AuditSuccess.new_volume_counts` carries one `(ledger, count)` per nonzero ledger count, sorted by ledger name for deterministic replicas. The canonical audit header binds these counts into the audit chain. The usage builder folds these counts once per successful audit entry after its orders; ledger deletion resets the ledger's counters. It needs no per-order volume tracking or tuple deduplication.
 
-`misc/proto/common.proto` — one volume-annotation field on `LedgerLog`:
-
-```protobuf
-message LedgerLog {
-  LedgerLogPayload data       = 1;
-  Timestamp        date       = 2;
-  fixed64          id         = 3;
-  repeated TouchedVolume new_kept_volumes  = 4;  // new + survives
-}
-```
-
-The annotation sets classify every volume update the log touched into DISJOINT categories:
-
-| Category | Prior value | Post-commit state | Field |
-|----------|-------------|-------------------|-------|
-| New + kept | undefined/tombstoned | persisted | `new_kept_volumes` |
-| Normal update | defined, including `{0, 0}` | still persisted (updated value) | (none — no annotation needed) |
-
-### FSM emission and preload
-
-The FSM records new persisted cells by testing each touched cell's preloaded
-`Old.IsDefined()` value. Existing zero-balance cells remain defined and do not
-increment cardinality again. Per-order touched-cell tracking assigns annotations
-to produced logs; deterministic account/asset/color sorting gives identical
-payloads on all replicas. New cells are deduplicated per proposal by the usage
-builder. The volume preload contract remains mandatory for correct classification.
+Checkpoint backups preserve these counts with audit history. An empty usage store rebuilds them from that history; a restored primary whose head precedes the usage cursor resets and replays the usage store. The volume preload contract remains mandatory to distinguish new cells from existing cells.
 
 ## Usagestore Layout
 
@@ -95,10 +70,7 @@ Full keyspace conventions in `internal/storage/usagestore/keys.go`. The `[ledger
 
 The checker (invariant #8) verifies projections persisted **in the primary Pebble store** — the store it operates on: `Volume`, `Metadata`, `Transaction`, `Reference`, `Boundary`, idempotency outcomes, the index registry,. The usagestore is a **distinct, peer secondary Pebble instance** (`<data-dir>/usage/`) holding a *derived cache* of counters, rebuilt from the permanent audit chain by the boot/tick fold. The fold resumes from the last explicitly flushed cursor; an empty or wiped store replays from audit sequence 0. If a primary restore leaves the usage cursor ahead of the new audit head, the builder automatically performs a durably flushed `usagestore.Reset()` before replaying from zero. Its authoritativeness is explicitly bounded by "eventually consistent with the FSM".
 
-Consequently, the volume annotations are deliberately **not** given a dedicated usagestore checker pass:
-
-- `NewKeptVolumes` has **no** primary-state consumer: it feeds the rebuildable usagestore and is explicitly excluded from main-store checker comparison as a usage-only, non-hash-bound log annotation.
-Corruption of a usagestore counter is therefore a *rebuild*, not an integrity incident: the recovery contract is "drop and replay from the audit chain", and the audit chain itself **is** cryptographically verified (`verifyAuditHashChain`). Serving a derived, rebuildable value through `GetLedgerStats` / `GetTemplateUsage` does not make it authoritative primary-store state. Extending audit-derived tamper coverage to the usagestore counters (which would require threading a new-volume collector through the shared `internal/domain/replay` package, also used by backup restore) is a separately-scoped effort tracked under the historical change — not a prerequisite for this subsystem.
+The audit-success counts are protected by audit-chain verification. The checker does not open or compare the separate usagestore; corrupted counters require dropping and rebuilding that peer projection from audit history.
 
 ## Metrics
 

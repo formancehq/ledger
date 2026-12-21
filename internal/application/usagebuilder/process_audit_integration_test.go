@@ -16,7 +16,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/usagestore"
@@ -28,20 +27,16 @@ import (
 // processAuditEntries reads, per audit sequence, from the PRIMARY pebble store:
 //   - the auditpb.AuditEntry             ([ZoneHistory][SubHistoryAudit][seq BE8])
 //   - its auditpb.AuditItem(s)           ([ZoneHistory][SubHistoryAuditItem][seq BE8][idx BE4])
-//   - the proposalpb.AppliedProposal     ([ZoneHistory][SubHistoryAppliedProposal][seq BE8])
 //   - the commonpb.LedgerLog per item    ([ZoneHistory][SubHistoryLog][logSeq BE8]) via readLog
 //
 // The FSM write helpers that produce these rows (state.batch.go) are
 // unexported, so we mirror their key layouts here with the DAL key builder —
-// the same layouts query/audit.go, query/applied_proposal.go and query/log.go
+// the same layouts query/audit.go and query/log.go
 // read back. Only structurally-sufficient fields are set: processAuditEntries
 // does not verify the hash chain (only the checker does), so a minimal but
 // valid (Sequence / Success / items referencing valid log sequences) fixture
 // drives every path.
 //
-// NOTE: query.ReadAppliedProposal returns domain.ErrNotFound when the row is
-// absent, which processAuditEntries treats as fatal — so every SUCCESS audit
-// entry must have a matching AppliedProposal row (possibly empty).
 // ---------------------------------------------------------------------------
 
 func newUsageTestStores(t *testing.T) (*dal.Store, *usagestore.Store) {
@@ -77,13 +72,6 @@ func usageColdAuditItemKey(seq uint64, idx uint32) []byte {
 		Build()
 }
 
-func usageColdAppliedProposalKey(seq uint64) []byte {
-	return dal.NewKeyBuilder().
-		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).
-		PutUint64(seq).
-		Build()
-}
-
 func usageColdLogKey(seq uint64) []byte {
 	return dal.NewKeyBuilder().
 		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
@@ -92,8 +80,14 @@ func usageColdLogKey(seq uint64) []byte {
 }
 
 // touchedVolume builds a (account, asset, color) volume identity tuple.
-func touchedVolume(account, asset, color string) *commonpb.TouchedVolume {
-	return &commonpb.TouchedVolume{Account: account, Asset: asset, Color: color}
+type testTouchedVolume struct{ Account, Asset, Color string }
+type usageLogFixture struct {
+	log     *commonpb.Log
+	volumes []*testTouchedVolume
+}
+
+func touchedVolume(account, asset, color string) *testTouchedVolume {
+	return &testTouchedVolume{Account: account, Asset: asset, Color: color}
 }
 
 // usagePosting builds a posting for the transaction payload — the posting
@@ -115,17 +109,16 @@ func createdTxLog(
 	ledger string,
 	ts *commonpb.Timestamp,
 	postings []*commonpb.Posting,
-	newKept []*commonpb.TouchedVolume,
-) *commonpb.Log {
-	return &commonpb.Log{
+	newKept []*testTouchedVolume,
+) *usageLogFixture {
+	return &usageLogFixture{volumes: newKept, log: &commonpb.Log{
 		Sequence: seq,
 		Payload: &commonpb.LogPayload{
 			Type: &commonpb.LogPayload_Apply{
 				Apply: &commonpb.ApplyLedgerLog{
 					LedgerName: ledger,
 					Log: &commonpb.LedgerLog{
-						Id:             seq,
-						NewKeptVolumes: newKept,
+						Id: seq,
 						Data: &commonpb.LedgerLogPayload{
 							Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
 								CreatedTransaction: &commonpb.CreatedTransaction{
@@ -141,7 +134,7 @@ func createdTxLog(
 				},
 			},
 		},
-	}
+	}}
 }
 
 // revertedTxLog builds an Apply log carrying a RevertedTransaction plus the
@@ -151,17 +144,16 @@ func revertedTxLog(
 	ledger string,
 	ts *commonpb.Timestamp,
 	postings []*commonpb.Posting,
-	newKept []*commonpb.TouchedVolume,
-) *commonpb.Log {
-	return &commonpb.Log{
+	newKept []*testTouchedVolume,
+) *usageLogFixture {
+	return &usageLogFixture{volumes: newKept, log: &commonpb.Log{
 		Sequence: seq,
 		Payload: &commonpb.LogPayload{
 			Type: &commonpb.LogPayload_Apply{
 				Apply: &commonpb.ApplyLedgerLog{
 					LedgerName: ledger,
 					Log: &commonpb.LedgerLog{
-						Id:             seq,
-						NewKeptVolumes: newKept,
+						Id: seq,
 						Data: &commonpb.LedgerLogPayload{
 							Payload: &commonpb.LedgerLogPayload_RevertedTransaction{
 								RevertedTransaction: &commonpb.RevertedTransaction{
@@ -177,7 +169,7 @@ func revertedTxLog(
 				},
 			},
 		},
-	}
+	}}
 }
 
 // createTxOrder wraps a CreateTransactionOrder in an Order the way the FSM
@@ -248,20 +240,20 @@ func mirrorCreatedOrder(ledger, reference string) *raftcmdpb.Order {
 type seedAuditItem struct {
 	order  *raftcmdpb.Order
 	logSeq uint64
-	log    *commonpb.Log
+	log    any
 }
 
 // seedAuditEntry describes one synthetic audit entry to write into the primary
-// store. success=false stages a failed proposal (GetSuccess() == nil, no
-// AppliedProposal). Successful proposals also stage their log-range projection.
+// store. success=false stages a failed proposal (GetSuccess() == nil).
+// Successful proposals carry their volume counts in the audit outcome.
 type seedAuditEntry struct {
 	seq     uint64
 	success bool
 	items   []seedAuditItem
 }
 
-// seedAuditData writes the full fixture (audit entries, items, applied
-// proposals and logs) into the primary store in a single committed batch.
+// seedAuditData writes audit entries, items and logs into the primary store
+// in a single committed batch.
 func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 	t.Helper()
 
@@ -269,22 +261,32 @@ func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 
 	for _, e := range entries {
 		auditEntry := &auditpb.AuditEntry{Sequence: e.seq}
+		counts := map[string]map[testTouchedVolume]struct{}{}
+		for _, item := range e.items {
+			if fixture, ok := item.log.(*usageLogFixture); ok && item.logSeq != 0 {
+				ledger := fixture.log.GetPayload().GetApply().GetLedgerName()
+				if counts[ledger] == nil {
+					counts[ledger] = map[testTouchedVolume]struct{}{}
+				}
+				for _, v := range fixture.volumes {
+					counts[ledger][*v] = struct{}{}
+				}
+			}
+		}
 		if e.success {
 			auditEntry.Outcome = &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}}
 		} else {
 			auditEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: &auditpb.AuditFailure{}}
 		}
 
-		require.NoError(t, batch.SetProto(usageColdAuditKey(e.seq), auditEntry))
-
-		// Only success entries carry an AppliedProposal — a failed proposal
-		// leaves a gap (ReadAppliedProposal → ErrNotFound), which is exactly
-		// the branch processAuditEntries skips via GetSuccess() == nil.
 		if e.success {
-			proposal := &proposalpb.AppliedProposal{Sequence: e.seq}
-
-			require.NoError(t, batch.SetProto(usageColdAppliedProposalKey(e.seq), proposal))
+			for ledger, cells := range counts {
+				if len(cells) > 0 {
+					auditEntry.GetSuccess().NewVolumeCounts = append(auditEntry.GetSuccess().NewVolumeCounts, &auditpb.NewVolumeCount{Ledger: ledger, Count: uint64(len(cells))})
+				}
+			}
 		}
+		require.NoError(t, batch.SetProto(usageColdAuditKey(e.seq), auditEntry))
 
 		for idx, item := range e.items {
 			raw, err := item.order.MarshalVT()
@@ -298,7 +300,16 @@ func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 			require.NoError(t, batch.SetProto(usageColdAuditItemKey(e.seq, uint32(idx)), auditItem))
 
 			if item.log != nil {
-				require.NoError(t, batch.SetProto(usageColdLogKey(item.logSeq), item.log))
+				var log *commonpb.Log
+				switch value := item.log.(type) {
+				case *commonpb.Log:
+					log = value
+				case *usageLogFixture:
+					log = value.log
+				default:
+					t.Fatalf("unexpected fixture %T", value)
+				}
+				require.NoError(t, batch.SetProto(usageColdLogKey(item.logSeq), log))
 			}
 		}
 	}
@@ -782,7 +793,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					logSeq: 10,
 					log: createdTxLog(10, ledger, ts,
 						[]*commonpb.Posting{usagePosting("world", "alice", "USD", 100)},
-						[]*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}),
+						[]*testTouchedVolume{touchedVolume("alice", "USD", "")}),
 				}},
 			}},
 			wantCursor: 1,
@@ -809,7 +820,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					logSeq: 10,
 					log: createdTxLog(10, ledger, nil,
 						[]*commonpb.Posting{usagePosting("world", "bob", "USD", 5)},
-						[]*commonpb.TouchedVolume{touchedVolume("bob", "USD", "")}),
+						[]*testTouchedVolume{touchedVolume("bob", "USD", "")}),
 				}},
 			}},
 			wantCursor: 1,
@@ -826,7 +837,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 			entries: []seedAuditEntry{{
 				seq: 1, success: true, items: []seedAuditItem{{
 					order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 5,
-					log: createdTxLog(5, ledger, nil, nil, []*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}),
+					log: createdTxLog(5, ledger, nil, nil, []*testTouchedVolume{touchedVolume("alice", "USD", "")}),
 				}},
 			}, {
 				seq:     2,
@@ -861,7 +872,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					logSeq: 10,
 					log: createdTxLog(10, ledger, ts,
 						[]*commonpb.Posting{usagePosting("world", "carol", "USD", 3)},
-						[]*commonpb.TouchedVolume{touchedVolume("carol", "USD", "")}),
+						[]*testTouchedVolume{touchedVolume("carol", "USD", "")}),
 				}},
 			}},
 			wantCursor: 1,
@@ -888,7 +899,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 10,
 						log: createdTxLog(10, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 1)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")}),
+							[]*testTouchedVolume{touchedVolume("bank:main", "USD", "")}),
 					},
 					{
 						order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{
@@ -897,7 +908,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 11,
 						log: createdTxLog(11, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 2)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")}),
+							[]*testTouchedVolume{touchedVolume("bank:main", "USD", "")}),
 					},
 					{
 						order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{
@@ -906,7 +917,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 12,
 						log: createdTxLog(12, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 3)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")}),
+							[]*testTouchedVolume{touchedVolume("bank:main", "USD", "")}),
 					},
 				},
 			}},
@@ -933,7 +944,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					logSeq: 10,
 					log: createdTxLog(10, ledger, nil,
 						[]*commonpb.Posting{usagePosting("world", "vault", "USD", 1)},
-						[]*commonpb.TouchedVolume{
+						[]*testTouchedVolume{
 							touchedVolume("vault", "USD", "red"),
 							touchedVolume("vault", "USD", "blue"),
 						}),
@@ -1265,4 +1276,16 @@ func TestProcessAuditEntries_ResumeFromCursorSkipsProcessed(t *testing.T) {
 	got, err := usage.GetCounter(ledger, usagestore.CounterPosting)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), got, "only the single post-cursor entry must be folded")
+}
+
+func TestProcessAuditEntriesRejectsOversizedVolumeCount(t *testing.T) {
+	t.Parallel()
+	primary, usage := newUsageTestStores(t)
+	batch := primary.OpenWriteSession()
+	require.NoError(t, batch.SetProto(usageColdAuditKey(1), &auditpb.AuditEntry{Sequence: 1, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{NewVolumeCounts: []*auditpb.NewVolumeCount{{Ledger: "test", Count: 1 << 63}}}}}))
+	require.NoError(t, batch.Commit())
+	builder := newTestBuilder(primary, usage, 10)
+	cursor, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
+	require.ErrorContains(t, err, "volume count exceeds signed delta range")
+	require.Zero(t, cursor)
 }

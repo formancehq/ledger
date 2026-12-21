@@ -396,8 +396,7 @@ message Idempotency {
 message Log {
   fixed64 sequence = 1;
   LogPayload payload = 2;
-  // Batch identity (idempotency key + signature) lives on AppliedProposal
-  // (proposal.proto), not on the log.
+  // Batch identity (idempotency key + signature) lives on AuditEntry.
   signature.SignedLog response_signature = 3; // public verification envelope, not a secret
 }
 
@@ -815,21 +814,6 @@ message LedgerLog {
   LedgerLogPayload data = 1;
   Timestamp date = 2;
   fixed64 id = 3;
-  // Volumes (account+asset) whose PERSISTENT entry was newly created by
-  // THIS log. The usagebuilder increments
-  // VolumeCount by len(new_kept_volumes) — a newly-persisted key raises
-  // the live cardinality by one.
-  repeated TouchedVolume new_kept_volumes = 4;
-}
-
-// TouchedVolume identifies a (ledger-local) volume cell — an account paired
-// with an asset and a color. The indexer distinguishes per-(asset, color) state inside a
-// multi-bucket account. The empty color is the uncolored bucket and is itself
-// just another segregated cell.
-message TouchedVolume {
-  string account = 1;
-  string asset = 2;
-  string color = 3;
 }
 
 message LedgerLogPayload {

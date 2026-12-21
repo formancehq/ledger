@@ -131,7 +131,7 @@ Key format: `[0x04][SubHistory][sequence (8 bytes BE)]`
 | `0x01` | Transaction logs (protobuf `Log`) |
 | `0x02` | Audit entries (protobuf `AuditEntry`) |
 | `0x03` | Audit items (protobuf `AuditItem`) |
-| `0x04` | Applied proposals (protobuf `AppliedProposal`) |
+| `0x04` | Reserved (former applied-proposal journal) |
 
 History zone data is permanent: it is never purged.
 

@@ -93,7 +93,7 @@ func benchmarkAccountAssetFoldRepeatedTouch(b *testing.B, events bool) {
 			asset := assets[touch%uint64(len(assets))]
 			for range 2 {
 				if events {
-					err = builder.writeAccountByAssetDedup(builder.kb, ledger, account, "", asset, precision, readstore.IndexEventAdd)
+					err = builder.writeAccountByAssetDedup(builder.kb, ledger, account, "", asset, precision)
 				} else {
 					err = benchmarkRC5AccountAssetTouch(builder, ledger, account, asset, precision)
 				}

@@ -29,7 +29,9 @@ type EditableConfig struct {
 
 // EditableAccountType is the editable address pattern of an account type.
 type EditableAccountType struct {
-	Pattern string `json:"pattern" yaml:"pattern"`
+	// Persistence is decoded only to reject obsolete retention settings.
+	Persistence *string `json:"persistence,omitempty" yaml:"persistence,omitempty"`
+	Pattern     string  `json:"pattern"               yaml:"pattern"`
 }
 
 // EditableMetaField is the editable subset of a metadata field declaration.
@@ -225,6 +227,12 @@ func ReadConfigFile(path string) (*EditableConfig, error) {
 	} else {
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
 			return nil, fmt.Errorf("parse YAML config: %w", err)
+		}
+	}
+
+	for name, at := range cfg.AccountTypes {
+		if at.Persistence != nil {
+			return nil, fmt.Errorf("account type %q: persistence is no longer supported; remove persistence; all account cells are retained", name)
 		}
 	}
 

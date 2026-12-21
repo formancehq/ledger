@@ -67,7 +67,6 @@ func resetLogPayload(p *commonpb.LogPayload) {
 
 func resetLedgerLog(ll *commonpb.LedgerLog) {
 	ll.Id = 0
-	ll.NewKeptVolumes = ll.GetNewKeptVolumes()[:0]
 	// Preserve ll.Date (always present in apply logs).
 	// Preserve ll.Data (always present).
 

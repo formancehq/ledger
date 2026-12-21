@@ -14,7 +14,7 @@ live(at capture) == restore(checkpoint(at capture))
 Compare logical business state, not byte-for-byte Pebble files. Cross-cluster
 restore intentionally removes cluster-local identity and caches and re-seeds the
 destination genesis. The audit chain, business projections, log, audit items,
-applied proposals, and last applied HLC are captured together in one Pebble
+success bounds within audit entries, and last applied HLC are captured together in one Pebble
 checkpoint. Regression tests must validate the restored business state with the checker;
 production gRPC finalization does not run it automatically.
 

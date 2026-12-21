@@ -10,7 +10,7 @@ This page covers the pipeline mechanics. For the **what** of counters (definitio
 
 The subsystem tails `AuditEntry + AuditItem` (`ZoneHistory` / `SubHistoryAudit` + `SubHistoryAuditItem`), not `ZoneHistory` / `SubHistoryLog`. The reason is Numscript template usage: the log's `CreatedTransaction` payload does not carry the `NumscriptReference` of the order — only the resolved postings and metadata. The reference survives on `AuditItem.SerializedOrder`, which is the deterministic serialised bytes of the original `raftcmdpb.Order`. Reading the audit chain lets the usagebuilder unmarshal the order, extract `NumscriptReference.Name` for template tracking, and decide whether the order should feed the numscript-execution counter.
 
-For counters that live on the log directly (posting count, new-volume annotations), the usagebuilder fetches the specific log at `AuditItem.LogSequence` via `query.ReadLogBySequence` — a single point read on the hot Pebble cache.
+For counters that live on the log directly (posting count), the usagebuilder fetches the specific log at `AuditItem.LogSequence` via `query.ReadLogBySequence` — a single point read on the hot Pebble cache.
 
 ## Builder Lifecycle
 

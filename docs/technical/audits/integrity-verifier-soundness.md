@@ -107,7 +107,7 @@ fixtures exercise the verifier independently of RPC availability.
 | Boundary | Sources and required evidence |
 | --- | --- |
 | Pass selection and verdict | `internal/application/check/checker.go`: trace `Check`, every comparison and early exit. Inventory current calls, not a frozen count from the documentation table. `Check` returns execution errors and emits corruption through its callback; progress and a nil return are not alone a healthy verdict. |
-| Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `applied_proposal.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. Every signed entry binds its algorithm number in the signature sub-payload, including zero for Ed25519. Check that changing the selector changes the hash and that schema-4 boot refuses older persisted histories before replay. |
+| Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. Every signed entry binds its algorithm number in the signature sub-payload, including zero for Ed25519. Check that changing the selector changes the hash and that schema-4 boot refuses older persisted histories before replay. |
 | Reconstruction | `checker.go`, `replay_store.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
 | Projection coverage | Inventory volumes, metadata, transactions and post-commit volumes, reversions, exclusions, idempotency outcomes, indexes, mirror position, numscript content/latest pointers, ledger presence/schema/account types/boundaries/references, signing and query checkpoints from actual calls. For query checkpoints include live rows, the next-ID allocator and schedule; derive the allocator from all audited creations even after deletion, and fold schedule set/delete in order. Map each field to expected-source and stored-row scans, including deletion and unmatched rows. This discovery list must be refreshed on the audited SHA. |
 | Storage boundary | `internal/storage/dal/`, `internal/infra/attributes/`: primary snapshot and cursor semantics. The checker does not read peer-store data for a verdict. Broad globs are counterevidence sources, not a general storage or index audit. |
@@ -399,3 +399,17 @@ the restored policy row and recovered FSM policy independently of the business
 checker result.
 
 ## Account incarnation projection
+
+## Retained volume count evidence
+
+AuditSuccess.new_volume_counts is the deterministic, ledger-sorted count of new retained account/asset/color cells at successful proposal commit. The audit header binds every ledger and count; changing a count or ledger must fail chain verification. The checker does not open the peer usagestore, whose counters rebuild from these audit-bound counts.
+
+Pair initial creation with repeated writes to one cell, distinct colors, a drain and refund, and ledger deletion. Read the committed audit source and the rebuilt usage counter; mutate the audit count with its hash unchanged and require a hash mismatch. Checkpoint restore preserves the count source with the complete audit history.
+
+## Proposal range source
+
+Successful proposal ranges are stored only in `AuditSuccess`. There is no
+separate applied-proposal journal or indexer proposal cursor. The read index
+folds committed logs using its native log cursor and Raft certificate; a missing
+retired journal row cannot abort live fold or backfill. Checker bounds continue
+to come from the verified audit stream, including empty and rejected outcomes.

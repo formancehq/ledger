@@ -55,6 +55,7 @@
     "docs/technical/architecture/subsystems/read-path/readstore-event-keys.md"
   ],
   "invariants": [
+    "Usage volume counts fold AuditSuccess.new_volume_counts exactly once per successful audit sequence, after order dispatch, with ledger deletion resetting the counters. Count new merged account/asset/color keys using Old.IsDefined at FSM commit; existing zero-balance cells do not count again. No public log tuple list or per-order deduplication supplies this projection. Preserve replay from an empty usage store and rollback-to-checkpoint cursor reset.",
     "A default live read executes ReadIndexAndWait, carries the barrier to local execution, and rejects a pinned main snapshot whose durable LastAppliedIndex is below it. A stale read may omit only the quorum barrier; it cannot be labeled default or bypass alignment for a projection it consults.",
     "The requested mode reaches RoutedController.readCtrl unchanged from either transport: gRPC x-consistency metadata and the HTTP X-Consistency header both store it via internal/query/consistency.go. An HTTP request with an unknown or repeated selector is rejected before any read and is never served as the default. A stale read is never forwarded, so it always describes the receiving replica.",
     "A request uses one fixed main-store handle and durable horizon H. It waits only for projections consulted, never chases a moving head, and reads each projection certificate from the immutable snapshot supplying the result.",

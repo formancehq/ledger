@@ -423,17 +423,6 @@ func (c *ledgerIndexConfig) isBuiltinIndexed(index commonpb.TransactionBuiltinIn
 	return c.isIndexed(indexes.TxBuiltinID(index))
 }
 
-func (c *ledgerIndexConfig) indexesPostingAddressMappings() bool {
-	return c.isBuiltinIndexed(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS) ||
-		c.isBuiltinIndexed(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_SOURCE_ADDRESS) ||
-		c.isBuiltinIndexed(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_DESTINATION_ADDRESS)
-}
-
-func (c *ledgerIndexConfig) indexesPostingDerived() bool {
-	return c.indexesPostingAddressMappings() ||
-		c.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
-}
-
 // isLogDateIndex reports whether id is the log date builtin — the one index
 // whose rows are per-log rather than per-entity, so its history is every log
 // of the ledger.

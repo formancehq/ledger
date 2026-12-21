@@ -207,13 +207,12 @@ type logWindowRow struct {
 	revertsID uint64
 	date      *commonpb.Timestamp
 	sequence  uint64
-	newKept   string
 	required  bool
 }
 
 // serverLogRow is one log of a page, reduced to what the model can pin: the
 // ledger it belongs to, its per-ledger id, its payload kind, the date the
-// server assigned it, its end-of-bulk volume annotations, and whether it
+// server assigned it, and whether it
 // arrived signed.
 type serverLogRow struct {
 	ledger    string
@@ -225,7 +224,6 @@ type serverLogRow struct {
 	date      uint64
 	hasDate   bool
 	sequence  uint64
-	newKept   string
 	signed    bool
 }
 
@@ -248,7 +246,6 @@ func serverLogRows(logs []*commonpb.Log) []serverLogRow {
 			date:      entry.GetDate().GetData(),
 			hasDate:   entry.GetDate() != nil,
 			sequence:  l.GetSequence(),
-			newKept:   renderServedVolumes(entry.GetNewKeptVolumes()),
 			signed:    l.GetResponseSignature() != nil,
 		})
 	}
@@ -270,24 +267,6 @@ func servedLogTransaction(data *commonpb.LedgerLogPayload) (*commonpb.Transactio
 	default:
 		return nil, 0
 	}
-}
-
-// renderServedVolumes names a served annotation list the way the oracle names
-// its own (renderTouchedVolumes): "account:asset:color" entries joined by
-// commas, verbatim in the order the server sent them, so a mis-sorted or
-// duplicated list is a mismatch. The colour segment is always present, empty
-// for the uncolored bucket.
-func renderServedVolumes(vols []*commonpb.TouchedVolume) string {
-	if len(vols) == 0 {
-		return ""
-	}
-
-	parts := make([]string, 0, len(vols))
-	for _, v := range vols {
-		parts = append(parts, v.GetAccount()+":"+v.GetAsset()+":"+v.GetColor())
-	}
-
-	return strings.Join(parts, ",")
 }
 
 // serverLogKind names a log's payload the way the model names it from the
@@ -361,7 +340,6 @@ func logWindowRowOf(ls oracle.LedgerState, row oracle.LogRow, required bool) log
 		id: row.ID, kind: row.Kind, payload: row.Payload,
 		tx: modelTxForLog(ls, row.TxID), revertsID: revertedIDForLog(ls, row),
 		date: row.Date, sequence: row.Sequence,
-		newKept:  row.NewKeptVolumes,
 		required: required,
 	}
 }
@@ -499,13 +477,6 @@ func logRowMatches(ledger string, row logWindowRow, got serverLogRow) bool {
 	// between them, so the model holds it only for a bulk whose response it
 	// folded; before that it says nothing.
 	if row.sequence != 0 && got.sequence != row.sequence {
-		return false
-	}
-
-	// The volume annotations are derived, never learned: the
-	// model runs the same end-of-bulk partition, so all are pinned exactly — an
-	// empty list included.
-	if got.newKept != row.newKept {
 		return false
 	}
 
@@ -862,7 +833,7 @@ func (c *Checker) validateLogQuery(ctx context.Context, client servicepb.BucketS
 }
 
 // describeServerLogRows renders every pinned field of a served page, the shape
-// a field mismatch is read from: id:kind@date/seq[payload]{volume annotations}.
+// a field mismatch is read from: id:kind@date/seq[payload].
 func describeServerLogRows(page []serverLogRow) string {
 	parts := make([]string, 0, len(page))
 
@@ -873,8 +844,7 @@ func describeServerLogRows(page []serverLogRow) string {
 		}
 
 		parts = append(parts, strconv.FormatUint(row.id, 10)+":"+row.kind+"@"+date+
-			"/seq"+strconv.FormatUint(row.sequence, 10)+"["+row.payload+"]"+
-			"{newKept="+row.newKept+"}")
+			"/seq"+strconv.FormatUint(row.sequence, 10)+"["+row.payload+"]")
 	}
 
 	return strings.Join(parts, ",")

@@ -31,10 +31,9 @@ const (
 	// PrefixInternal groups all non-ledger-scoped keys under a single prefix
 	// so that Comparer.Split can treat them uniformly (full key = prefix).
 	// New internal keys should be added as sub-prefixes here.
-	PrefixInternal                     byte = 0xFE
-	SubInternalProgress                byte = 0x01 // [0xFE][0x01] — last indexed log sequence
-	SubInternalAppliedProposalProgress byte = 0x02 // [0xFE][0x02] — last consumed AppliedProposal sequence
-	SubInternalBackfill                byte = 0x03 // [0xFE][0x03][ledgerName padded 64B][kind][...] — backfill cursors
+	PrefixInternal      byte = 0xFE
+	SubInternalProgress byte = 0x01 // [0xFE][0x01] — last indexed log sequence
+	SubInternalBackfill byte = 0x03 // [0xFE][0x03][ledgerName padded 64B][kind][...] — backfill cursors
 	// SubInternalIndexVersion stores the per-replica (current_version,
 	// pending_version, rewrite_progress) for each indexed metadata
 	// field. Key shape: [0xFE][0x04][ledgerName padded 64B][indexID canonical].
@@ -667,17 +666,6 @@ func BackfillBuiltinKey(ledgerName string, kind, builtin byte) []byte {
 	return append(key, kind, builtin)
 }
 
-// AppliedProposalProgressKey returns the full key for the AppliedProposal
-// sync progress entry.
-//
-//	[0xFE][0x02]
-func AppliedProposalProgressKey() []byte {
-	return []byte{PrefixInternal, SubInternalAppliedProposalProgress}
-}
-
-// AuditProgressKey returns the full key for the audit indexing cursor.
-//
-//	[0xFE][0x06]
 func AuditProgressKey() []byte {
 	return []byte{PrefixInternal, SubInternalAuditProgress}
 }

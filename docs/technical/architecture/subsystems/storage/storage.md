@@ -322,7 +322,7 @@ All Pebble keys start with a zone byte that groups data by access pattern:
 | **Attributes** | `0x01` | Volumes, metadata, boundaries, tx state, references, sink configs, numscript | Hot storage |
 | **Cache** | `0x02` | Generation-based cache mirror for fast restart | Rotated per generation |
 | **Per-Ledger** | `0x03` | Reversions, prepared queries, mirror state | Per-ledger lifecycle |
-| **History** | `0x04` | Logs + audit entries/items + applied proposals | Permanent |
+| **History** | `0x04` | Logs + audit entries/items | Permanent |
 | **Idempotency** | `0x05` | Deduplication keys + time index | TTL-based eviction |
 | **Global** | `0x06` | Timestamp, ledger info, signing, policy/configuration, audit key | Owning state lifecycle |
 | **Cluster Transient** | `0x07` | Backup jobs/publication and drain state | Cleared on cross-cluster restore |
@@ -332,7 +332,7 @@ See [Storage Drivers](storage-drivers.md) for the complete key schema.
 
 ### Decision record — permanent history
 
-History is permanent: every log, audit entry/item, and applied proposal stays
+History is permanent: every log and audit entry/item stays
 in the main store for the life of the bucket. An earlier design segmented
 history into **chapters** that could be closed, sealed, archived to S3 cold
 storage, and purged from Pebble.

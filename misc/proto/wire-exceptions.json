@@ -407,6 +407,12 @@
       "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
       "message": "Previously present field \"8\" with name \"numscript_execution_count\" on message \"LedgerStats\" was deleted without reserving the number \"8\".",
       "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.LedgerLog",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"4\" with name \"purged_volumes\" on message \"LedgerLog\" was deleted without reserving the number \"4\".",
+      "stop": "v3.0.0-rc.7"
     }
   ]
 }

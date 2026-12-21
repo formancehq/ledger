@@ -48,7 +48,6 @@ func servedRows(ls oracle.LedgerState, ledger string, ids ...uint64) []serverLog
 			date:      row.Date.GetData(),
 			hasDate:   row.Date != nil,
 			sequence:  row.Sequence,
-			newKept:   row.NewKeptVolumes,
 		})
 	}
 
@@ -247,6 +246,42 @@ func TestLogWindowMatches_LearnedDateIsRequired(t *testing.T) {
 // A page is compared field by field, not by id: the id can be right while the
 // ledger, the payload kind or the server-assigned date is not. Each of those
 // is a value the model derives or learned, so a mismatch is the server's.
+
+func TestLogWindowMatches_ComparesEveryPinnedField(t *testing.T) {
+	t.Parallel()
+
+	gs := buildGlobal(t, oracletest.TxReq("world", "acc:1", "USD/2", 5))
+
+	id := gs.Ledger("L").LogRows()[0].ID
+	gs.LearnLogDate("L", id, &commonpb.Timestamp{Data: 5})
+	gs.LearnLogSequence("L", id, 12)
+
+	ls := gs.Ledger("L")
+	filter := filterLogIDLeaf()
+
+	require.True(t, logWindowMatches(ls, "L", filter, 0, false, logTestPageSize, servedRows(ls, "L", id), ""),
+		"the model's own view of the row is what the server owes")
+
+	for _, tc := range []struct {
+		name   string
+		break_ func(*serverLogRow)
+	}{
+		{"another ledger's name", func(r *serverLogRow) { r.ledger = "other" }},
+		{"another payload kind", func(r *serverLogRow) { r.kind = "deleted_metadata" }},
+		{"a date the server never assigned", func(r *serverLogRow) { r.date = 6 }},
+		{"no date at all", func(r *serverLogRow) { r.hasDate = false }},
+		{"another global sequence", func(r *serverLogRow) { r.sequence = 77 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			page := servedRows(ls, "L", id)
+			tc.break_(&page[0])
+
+			require.False(t, logWindowMatches(ls, "L", filter, 0, false, logTestPageSize, page, ""))
+		})
+	}
+}
 
 func TestLogWindowMatches_UnlearnedDateSkipsOnlyTheDate(t *testing.T) {
 	t.Parallel()
@@ -451,22 +486,16 @@ func TestLogOutcome_IndexFreeFilterMayNotBeGated(t *testing.T) {
 		"a not-ready refusal of an index-free filter is a finding")
 }
 
-// serverLogRows must read the three volume annotations off the wire in the
-// order the FSM wrote them, and a colour — a dimension the model's volume key
-// does not carry — must take the whole comparison off rather than fail it.
-
-func TestLogWindowMatches_ColourSplitIsAMismatch(t *testing.T) {
+// Wire extraction must preserve the identity and learned fields used by the model.
+func TestServerLogRows_ReadsPinnedFields(t *testing.T) {
 	t.Parallel()
-
-	ls := buildGlobal(t, oracletest.TxReq("world", "acc:1", "USD/2", 5)).Ledger("L")
-	filter := filterLogIDLeaf()
-	id := ls.LogRows()[0].ID
-
-	require.True(t, logWindowMatches(ls, "L", filter, 0, false, logTestPageSize, servedRows(ls, "L", id), ""))
-
-	page := servedRows(ls, "L", id)
-	page[0].newKept = strings.ReplaceAll(page[0].newKept, "USD/2:", "USD/2:GRANTS")
-	require.False(t, logWindowMatches(ls, "L", filter, 0, false, logTestPageSize, page, ""))
+	rows := serverLogRows([]*commonpb.Log{{Sequence: 17, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{LedgerName: "L", Log: &commonpb.LedgerLog{Id: 3, Date: &commonpb.Timestamp{Data: 99}}}}}}})
+	require.Len(t, rows, 1)
+	require.Equal(t, "L", rows[0].ledger)
+	require.Equal(t, uint64(3), rows[0].id)
+	require.Equal(t, uint64(17), rows[0].sequence)
+	require.Equal(t, uint64(99), rows[0].date)
+	require.True(t, rows[0].hasDate)
 }
 
 // A transaction log carries its own copy of the transaction. ListTransactions

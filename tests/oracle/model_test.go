@@ -617,38 +617,7 @@ func TestGlobalState_Apply_PersistedZeroVolumeIsNotNewAgain(t *testing.T) {
 
 	logs := second.State.Ledger("L").LogRows()
 	require.Len(t, logs, 2)
-	require.Equal(t, "a:zero:USD:,world:USD:", logs[0].NewKeptVolumes)
-	require.Empty(t, logs[1].NewKeptVolumes)
-}
-
-// The volume annotations are part of a state's identity: the same transactions
-// grouped into different bulks leave identical volumes and identical logs, yet
-// the FSM annotates them differently. A fingerprint that collapsed the two
-// would let the checker substitute one candidate base for the other.
-func TestGlobalState_Fingerprint_DistinguishesVolumeAnnotations(t *testing.T) {
-	t.Parallel()
-
-	one := NewGlobalState().
-		Apply(bulkOf(oracletest.TxReq("world", "a:1", "USD", 5))).State.
-		Apply(bulkOf(oracletest.TxReq("world", "a:2", "USD", 5)))
-	require.True(t, one.OK)
-
-	together := NewGlobalState().Apply(bulkOf(
-		oracletest.TxReq("world", "a:1", "USD", 5),
-		oracletest.TxReq("world", "a:2", "USD", 5),
-	))
-	require.True(t, together.OK)
-
-	// Everything else about the two ledgers agrees.
-	require.Equal(t, one.State.Ledger("L").LogKinds(), together.State.Ledger("L").LogKinds())
-	require.Equal(t, one.State.Ledger("L").volumes.Fingerprint(), together.State.Ledger("L").volumes.Fingerprint())
-
-	// world is born inside the second bulk, so its second order is annotated
-	// too; across two bulks it is already old by then.
-	require.Equal(t, "a:2:USD:", one.State.Ledger("L").LogRows()[1].NewKeptVolumes)
-	require.Equal(t, "a:2:USD:,world:USD:", together.State.Ledger("L").LogRows()[1].NewKeptVolumes)
-
-	require.NotEqual(t, hashState(one.State), hashState(together.State))
+	require.Equal(t, 2, second.State.Ledger("L").volumes.Len())
 }
 
 // A second creation of a live index is rejected (EN-2009).
