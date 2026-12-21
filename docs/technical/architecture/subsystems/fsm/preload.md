@@ -165,6 +165,14 @@ FSM verifies library selectors exactly. Library resolution sees saves earlier
 in the batch. A changed pointer or content observation yields
 `STALE_INPUTS_RESOLUTION` before following it.
 
+The journal decoder validates the preparation envelope without inspecting
+the order payload. The component that consumes an observation selects its
+verification rule. Before accepting a successful order, the FSM checks
+that the trace was consumed under its verification rules, any predicted
+outputs accompany covered execution reads, and no preparation failure
+marker went unhandled. A refusal at this point
+discards the proposal's staged effects.
+
 The journal verifier starts in strict mode. A handler can switch to covered
 verification after consuming its strict prefix. For a live `READY` Numscript,
 the FSM switches when the script is available after verifying any library

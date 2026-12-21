@@ -62,6 +62,16 @@ type stagedLedgerExecution struct {
 }
 
 func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []*commonpb.Posting, force bool, ctx *Context) (*stagedLedgerExecution, domain.Describable) {
+	scripted := order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")
+	if !scripted {
+		if failure := ctx.preparation.checkUnconsumedExecutionEvidence(); failure != nil {
+			return nil, failure
+		}
+		if failure := ctx.preparation.reads.Complete(); failure != nil {
+			return nil, failure
+		}
+	}
+
 	if len(order.GetReference()) > domain.MaxTransactionReferenceLength {
 		return nil, domain.ErrTransactionReferenceTooLong
 	}
@@ -95,8 +105,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		return nil, failure
 	}
 
-	if !ctx.auditReplay && ctx.preparation.reads == nil &&
-		(order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")) {
+	if !ctx.auditReplay && scripted && ctx.preparation.reads == nil {
 		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "scripted order carries no preparation journal"}
 	}
 

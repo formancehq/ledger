@@ -12,6 +12,10 @@ import (
 )
 
 func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
+	if failure := ctx.preparation.checkUnconsumedExecutionEvidence(); failure != nil {
+		return nil, failure
+	}
+
 	boundaries := ctx.Boundaries
 	s := ctx.Scope
 	info := ctx.LedgerInfo

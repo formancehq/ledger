@@ -541,23 +541,39 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 // handlers; system-scoped handlers don't receive it.
 func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
-	preparation, preparationErr := decodeOrderPreparation(order, ctx.auditReplay)
-	if preparationErr != nil {
-		return nil, preparationErr
+	ctx.preparation = orderPreparation{}
+	if journal := order.GetTechnical().GetPreparationReadJournal(); journal != nil && !ctx.auditReplay {
+		preparation, preparationErr := decodeOrderPreparation(journal)
+		if preparationErr != nil {
+			return nil, preparationErr
+		}
+		if preparation.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE && !skipsOnReferenceConflict(order) {
+			return nil, domain.ErrPreloadUnavailable
+		}
+		ctx.preparation = preparation
 	}
-	ctx.preparation = preparation
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil
 	ctx.LedgerInfo = nil
 
+	var payload *commonpb.LogPayload
+	var failure domain.Describable
 	switch orderType := order.GetType().(type) {
 	case *raftcmdpb.Order_LedgerScoped:
-		return processLedgerScoped(orderType.LedgerScoped, ctx)
+		payload, failure = processLedgerScoped(orderType.LedgerScoped, ctx)
 	case *raftcmdpb.Order_SystemScoped:
-		return processSystemScoped(orderType.SystemScoped, ctx)
+		payload, failure = processSystemScoped(orderType.SystemScoped, ctx)
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", order.GetType())}
 	}
+	if failure != nil {
+		return nil, failure
+	}
+	if failure := ctx.preparation.complete(); failure != nil {
+		return nil, failure
+	}
+
+	return payload, nil
 }
 
 // processLedgerScoped dispatches a ledger-scoped order payload. It

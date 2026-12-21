@@ -15,52 +15,37 @@ type orderPreparation struct {
 	expectedOutputs domain.PreparedExecutionOutputs
 }
 
-func decodeOrderPreparation(order *raftcmdpb.Order, auditReplay bool) (orderPreparation, domain.Describable) {
+// decodeOrderPreparation validates the journal envelope. Consumers choose
+// how to verify its observations when they reach the relevant read.
+func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPreparation, domain.Describable) {
 	var preparation orderPreparation
-	journal := order.GetTechnical().GetPreparationReadJournal()
-	if journal == nil || auditReplay {
+	if journal == nil {
 		return preparation, nil
 	}
 
-	apply := order.GetLedgerScoped().GetApply()
-	create := apply.GetCreateTransaction()
-	execute := apply.GetExecuteNumscript()
-	scripted := create.GetNumscriptReference() != nil ||
-		(len(create.GetPostings()) == 0 && create.GetScript().GetPlain() != "") ||
-		execute.GetNumscriptReference() != nil || execute.GetScript().GetPlain() != ""
 	preparation.outcome = journal.GetOutcome()
 	if journal.GetLimitExceeded() != nil && preparation.outcome != raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED {
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal carries an unexpected read limit"}
 	}
 	if len(journal.GetExpectedOutputs()) != 0 && preparation.outcome != raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE &&
-		(preparation.outcome != raftcmdpb.PreparationReadJournal_READY || !scripted) {
+		preparation.outcome != raftcmdpb.PreparationReadJournal_READY {
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "only a VM execution journal can carry expected outputs"}
 	}
 	switch preparation.outcome {
 	case raftcmdpb.PreparationReadJournal_READY:
-		if scripted {
-			preparation.expectedOutputs = journal.GetExpectedOutputs()
-			if !preparation.expectedOutputs.IsCanonical() {
-				return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "invalid expected output fingerprints"}
-			}
+		preparation.expectedOutputs = journal.GetExpectedOutputs()
+		if !preparation.expectedOutputs.IsCanonical() {
+			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "invalid expected output fingerprints"}
 		}
-
-		if scripted || apply.GetRevertTransaction() != nil {
-			preparation.reads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
-		} else if len(journal.GetReads()) != 0 {
-			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "direct order carries unexpected preparation reads"}
-		}
+		preparation.reads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
 	case raftcmdpb.PreparationReadJournal_REPLAN:
-		if !scripted {
-			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can request re-planning"}
-		}
 		preparation.reads = domain.VerifyPreparationPrefix(journal.GetReads())
 	case raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE:
-		if failure := preparationGapVerdict(order, journal); failure != nil {
+		if failure := validatePreparationGap(journal); failure != nil {
 			return orderPreparation{}, failure
 		}
 	case raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED:
-		if !scripted || len(journal.GetReads()) != 0 || journal.GetLimitExceeded() == nil {
+		if len(journal.GetReads()) != 0 || journal.GetLimitExceeded() == nil {
 			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "invalid preparation read limit journal"}
 		}
 		preparation.readLimit = journal.GetLimitExceeded()
@@ -88,6 +73,36 @@ func (p orderPreparation) deferredFailure() domain.Describable {
 	return nil
 }
 
+// complete checks the evidence before the dispatcher accepts an order's
+// success. The proposal still owns all staged effects at this point.
+func (p orderPreparation) complete() domain.Describable {
+	if failure := p.checkUnconsumedExecutionEvidence(); failure != nil {
+		return failure
+	}
+	if p.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+		return domain.ErrPreloadUnavailable
+	}
+
+	return p.reads.Complete()
+}
+
+// checkUnconsumedExecutionEvidence checks for evidence that cannot be accepted
+// without covered execution. It also rejects unhandled failure markers.
+func (p orderPreparation) checkUnconsumedExecutionEvidence() domain.Describable {
+	switch p.outcome {
+	case raftcmdpb.PreparationReadJournal_REPLAN:
+		return &domain.ErrInvalidExecutionPlan{Reason_: "preparation failure requires re-planning"}
+	case raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED:
+		return &domain.ErrInvalidExecutionPlan{Reason_: "unhandled preparation read limit"}
+	}
+
+	if len(p.expectedOutputs) != 0 && !p.reads.HasCoveredReads() {
+		return &domain.ErrInvalidExecutionPlan{Reason_: "expected outputs require covered execution reads"}
+	}
+
+	return nil
+}
+
 // An expected output must still reach the scope gate so a missing declaration
 // surfaces as a violation. Only an unplanned, uncovered output can need a replan.
 func (p orderPreparation) isNewUncoveredOutput(s Scope, kind byte, key domain.AttributeKey, account domain.AccountKey) bool {
@@ -97,14 +112,22 @@ func (p orderPreparation) isNewUncoveredOutput(s Scope, kind byte, key domain.At
 // preparationGapVerdict rejects a gap before any scoped reads. An order
 // eligible to skip on its reference reaches that check first.
 func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.PreparationReadJournal) domain.Describable {
+	if failure := validatePreparationGap(journal); failure != nil {
+		return failure
+	}
+	if !skipsOnReferenceConflict(order) {
+		return domain.ErrPreloadUnavailable
+	}
+
+	return nil
+}
+
+func validatePreparationGap(journal *raftcmdpb.PreparationReadJournal) domain.Describable {
 	if len(journal.GetReads()) != 0 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries preparation reads"}
 	}
 	if len(journal.GetExpectedOutputs()) != 0 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries expected outputs"}
-	}
-	if !skipsOnReferenceConflict(order) {
-		return domain.ErrPreloadUnavailable
 	}
 
 	return nil
