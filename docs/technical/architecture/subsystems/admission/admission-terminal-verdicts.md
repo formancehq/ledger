@@ -265,7 +265,7 @@ an inline script that does not compile. `r1` already exists in the ledger.
 Before the fix:
 
 1. Admission: `predictOrderSkip` sees `r1` in the reference registry and
-   predicts a skip. `resolveScriptsAndEnrichNeeds` stops on that order before
+   predicts a skip. `prepareOrderEffects` stops on that order before
    resolving or compiling the script. The batch is proposed.
 2. FSM: the reference-conflict prologue fails, the reason is whitelisted, and
    the order is skipped. The batch commits as a success and the key freezes it.

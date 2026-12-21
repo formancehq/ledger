@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"slices"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -85,6 +87,29 @@ func (intent ExecutionIntent) PlanningSource() ExecutionSource {
 	}
 
 	return intent.Source()
+}
+
+// ValidateReference bounds the reference captured in any conflict failure.
+func (intent ExecutionIntent) ValidateReference() SerializableError {
+	if len(intent.Reference) > MaxTransactionReferenceLength {
+		return ErrTransactionReferenceTooLong
+	}
+
+	return nil
+}
+
+// ReferenceConflictIsSkippable reports whether a conflicting reference can
+// decide this order before preparation.
+func (intent ExecutionIntent) ReferenceConflictIsSkippable(reasons []commonpb.ErrorReason) bool {
+	return intent.Reference != "" && slices.Contains(reasons, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
+}
+
+// SkipsOnReferenceConflict applies the shared reference predicate to an order.
+func SkipsOnReferenceConflict(order *raftcmdpb.Order) bool {
+	apply := order.GetLedgerScoped().GetApply()
+	intent, _ := ExecutionIntentFor(apply)
+
+	return intent.ReferenceConflictIsSkippable(apply.GetSkippableReasons())
 }
 
 // ExecutionOutput is the part of a producer's result that determines whether

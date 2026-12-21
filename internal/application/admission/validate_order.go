@@ -323,8 +323,8 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 		return nil
 	}
 	_, execute := apply.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_ExecuteNumscript)
-	if len(intent.Reference) > domain.MaxTransactionReferenceLength {
-		return domain.ErrTransactionReferenceTooLong
+	if err := intent.ValidateReference(); err != nil {
+		return err
 	}
 	hasPostings := len(intent.Postings) > 0
 	hasInlineScript := intent.Script != nil && intent.Script.GetPlain() != ""

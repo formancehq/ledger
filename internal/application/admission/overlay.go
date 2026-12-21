@@ -6,23 +6,10 @@ import (
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/pkg/semver"
+	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
-
-// numscriptEntryKey identifies a specific numscript version.
-type numscriptEntryKey struct {
-	Ledger  string
-	Name    string
-	Version string
-}
-
-// numscriptNameKey identifies a numscript by ledger and name (without version).
-type numscriptNameKey struct {
-	Ledger string
-	Name   string
-}
 
 // overlay is a generic write-through overlay for intra-bulk data resolution.
 // It tracks puts and deletes within a bulk so that later requests can see
@@ -77,8 +64,8 @@ func (o *overlay[K, V]) Range(fn func(K, V) bool) {
 // bulkOverlay groups all typed overlays for a single bulk request.
 // Add new fields here when future data types need intra-bulk resolution.
 type bulkOverlay struct {
-	numscriptEntries *overlay[numscriptEntryKey, string]
-	numscriptLatest  *overlay[numscriptNameKey, string]
+	numscriptEntries *overlay[domain.NumscriptEntryKey, string]
+	numscriptLatest  *overlay[domain.NumscriptVersionKey, string]
 	sinks            *overlay[string, *commonpb.SinkConfig]
 	// What admission observed of each revert target, resolved once at
 	// order-build time from the transaction attribute and reused by the preload
@@ -187,8 +174,8 @@ func bindRevertTargetRead(
 
 func newBulkOverlay() *bulkOverlay {
 	return &bulkOverlay{
-		numscriptEntries: newOverlay[numscriptEntryKey, string](),
-		numscriptLatest:  newOverlay[numscriptNameKey, string](),
+		numscriptEntries: newOverlay[domain.NumscriptEntryKey, string](),
+		numscriptLatest:  newOverlay[domain.NumscriptVersionKey, string](),
 		sinks:            newOverlay[string, *commonpb.SinkConfig](),
 		revertTargets:    make(map[domain.TransactionKey]revertTargetObservation),
 	}
@@ -233,28 +220,12 @@ func revertTargetKey(ledgerName string, revert *raftcmdpb.RevertTransactionOrder
 // per-name latest to the greatest semver seen so far in this bulk, mirroring the
 // FSM's max-pointer maintenance.
 func (o *bulkOverlay) recordNumscriptSave(ledger, name, version, content string) {
-	o.numscriptEntries.Put(numscriptEntryKey{Ledger: ledger, Name: name, Version: version}, content)
+	o.numscriptEntries.Put(domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version}, content)
 
-	nameKey := numscriptNameKey{Ledger: ledger, Name: name}
-	if cur, ok := o.numscriptLatest.Get(nameKey); ok && !greaterSemver(version, cur) {
+	nameKey := domain.NumscriptVersionKey{LedgerName: ledger, Name: name}
+	if cur, ok := o.numscriptLatest.Get(nameKey); ok && !numscript.GreaterVersion(version, cur) {
 		return
 	}
 
 	o.numscriptLatest.Put(nameKey, version)
-}
-
-// greaterSemver reports whether a is a strictly greater full semver than b.
-// A non-semver b (or empty) is treated as smaller so a valid save always wins.
-func greaterSemver(a, b string) bool {
-	av, aerr := semver.Parse(a)
-	bv, berr := semver.Parse(b)
-	if aerr != nil {
-		return false
-	}
-
-	if berr != nil {
-		return true
-	}
-
-	return av.Compare(bv) > 0
 }

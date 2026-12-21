@@ -3,9 +3,8 @@ package admission
 import (
 	"math/big"
 
-	"github.com/holiman/uint256"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -30,7 +29,7 @@ import (
 // preceding order in the same batch registered, and a transaction a preceding
 // revert marked reverted. Only SUCCESSFUL predecessors record here — a
 // predecessor that would itself be skipped contributes nothing (see
-// resolveScriptsAndEnrichNeeds), exactly as the FSM's dropped overlay leaves no
+// prepareOrderEffects), exactly as the FSM's dropped overlay leaves no
 // reference/reverted marker behind.
 type batchEffects struct {
 	balanceDeltas     map[domain.VolumeKey]*big.Int
@@ -160,15 +159,10 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 		return nil, err
 	}
 
-	balance := new(big.Int)
-	if vol != nil && vol.GetInput() != nil && vol.GetOutput() != nil {
-		var inputVal, outputVal uint256.Int
-		vol.GetInput().IntoUint256(&inputVal)
-		vol.GetOutput().IntoUint256(&outputVal)
-		balance.Sub(inputVal.ToBig(), outputVal.ToBig())
+	balance := numscript.BalanceFromVolume(vol.AsReader())
+	if balance == nil {
+		balance = new(big.Int)
 	}
-	// vol == nil (or partially materialised) is a fresh account with a zero
-	// balance base.
 
 	// Layer earlier same-batch orders' net effect on this volume.
 	if s.effects != nil {
@@ -214,18 +208,7 @@ func (s *admissionValueSource) Metadata(account, key string) (string, bool, erro
 		return "", false, err
 	}
 
-	if value == nil {
-		// Absent key: Attribute.Get returns nil for a Pebble miss.
-		return "", false, nil
-	}
+	observed, present := numscript.MetadataObservation(value)
 
-	// Present key. Numscript sees the verbatim stored value — declared_type is an
-	// index hint only and MUST NOT influence resolution. Presence is driven ONLY
-	// by nil-ness: an empty string is a valid stored metadata value
-	// (ValidateMetadataString accepts ""), and MetadataValueToString returns ""
-	// for both a real StringValue("") and an untyped/nil value. Returning
-	// present=false on str=="" would make a valid meta() read of an empty string
-	// resolve as absent, diverging from the FSM-side scopeValueSource and
-	// poisoning the input checkpoints with the absent sentinel.
-	return commonpb.MetadataValueToString(value), true, nil
+	return observed, present, nil
 }

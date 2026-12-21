@@ -140,8 +140,9 @@ audit. See [the replay contract](idempotency.md#replay-after-metadata-limits-tig
 
 `prepareBatchOrders()` converts requests to orders, then calls
 `collectPreloadNeeds()` once for the batch. The collector fills
-`preparedBatchOrders.needs` with proposal-wide `plan.Coverage` and `perOrder`
-with the coverage used to compute `coverage_bits`. RC.7 applies the current
+`perOrder` with coverage from each request and its bound targets. The
+proposal-wide coverage is the union of those declarations after enrichment,
+and the same per-order sets determine `coverage_bits`. RC.7 applies the current
 business rules without capability declarations on these proposals.
 
 For `CreateTransaction` and `ExecuteNumscript`, admission declares coverage
@@ -156,7 +157,7 @@ idempotency-eviction scheduler each declare their own.
 
 ### 6. Numscript resolution + coverage enrichment
 
-For every script-backed `CreateTransaction` or `ExecuteNumscript` order, `resolveScriptsAndEnrichNeeds()` resolves the `NumscriptReference` against an intra-batch overlay (programs being created in the same batch) and falls back to the persisted numscript library. Each resolved program is parsed for its account / metadata / volume dependencies; those become additional coverage entries on the `plan.Coverage` that step 5 already produced — this stage enriches that aggregate and the matching per-order entry in place, it does not build a new one. That is why it runs second: it takes the aggregate and per-order slices as parameters. A script that emits account metadata but no postings can commit those updates through `ExecuteNumscript`, subject to the usual validation. The same script submitted through `CreateTransaction` returns `EMPTY_TRANSACTION`.
+For every script-backed `CreateTransaction` or `ExecuteNumscript` order, `prepareOrderEffects()` resolves the `NumscriptReference` against earlier saves in the same batch and the persisted library using the same version precedence as apply. The program's observed and projected dependencies enrich the order's coverage from step 5 before admission computes the union. A script that emits account metadata but no postings can commit those updates through `ExecuteNumscript`, subject to the usual validation. The same script submitted through `CreateTransaction` returns `EMPTY_TRANSACTION`.
 
 Dependency discovery must run before consensus because FSM apply cannot read
 Pebble (see [FSM cache layers](../fsm/cache-layers.md)). The FSM still compiles

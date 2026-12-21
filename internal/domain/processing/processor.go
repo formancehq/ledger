@@ -547,7 +547,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		if preparationErr != nil {
 			return nil, preparationErr
 		}
-		if preparation.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE && !skipsOnReferenceConflict(order) {
+		if preparation.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE && !domain.SkipsOnReferenceConflict(order) {
 			return nil, domain.ErrPreloadUnavailable
 		}
 		ctx.preparation = preparation
