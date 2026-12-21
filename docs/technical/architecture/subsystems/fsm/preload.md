@@ -103,9 +103,13 @@ prepare later orders. Apply processes the postings in order, updating
 cumulative output on the debit and cumulative input on the credit through
 the covered scope. Both updates still occur when the keys are equal.
 
-A revert's volume keys are only knowable from the *stored* target
-transaction, so the producer declares them from an **observation** of state
-rather than from request data.
+A revert observes the original postings of its stored target and binds
+them in the preparation journal. Admission projects the compensating
+postings from that observation to declare coverage and predict balance
+changes. After checking the original observation, apply uses the same
+compensation: swap the debit and credit of each posting and execute the
+postings from last to first. This order returns funds to intermediate
+accounts before debiting them along the earlier hop.
 
 An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, the revert target read in `OrderTechnical.preparation_read_journal` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
 

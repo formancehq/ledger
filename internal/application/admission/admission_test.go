@@ -368,7 +368,7 @@ func TestExtractNeededVolumes(t *testing.T) {
 func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 	t.Parallel()
 
-	t.Run("records original postings in sidecar for volume coverage", func(t *testing.T) {
+	t.Run("records compensating postings in sidecar for volume coverage", func(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
 		admission, attrs := createTestAdmission(t, store)
@@ -419,10 +419,11 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 		sidecar := overlay.revertTarget(testLedgerName, &raftcmdpb.RevertTransactionOrder{TransactionId: 1})
 		require.True(t, sidecar.observed())
 		require.True(t, sidecar.found(), "the target was present in the store")
-		require.Len(t, sidecar.postings, 1,
-			"admission reads TxState.Postings into the sidecar to declare volume coverage")
-		require.Equal(t, "world", sidecar.postings[0].GetSource())
-		require.Equal(t, "user:alice", sidecar.postings[0].GetDestination())
+		require.Len(t, sidecar.compensatingPostings, 1)
+		require.Equal(t, "user:alice", sidecar.compensatingPostings[0].GetSource())
+		require.Equal(t, "world", sidecar.compensatingPostings[0].GetDestination())
+		key := domain.TransactionKey{LedgerName: testLedgerName, ID: 1}
+		require.Equal(t, domaintest.RevertPreparationReads(key, expectedPostings, true), sidecar.reads)
 	})
 
 	t.Run("passes revert of non-existent transaction through to FSM (audited)", func(t *testing.T) {
@@ -462,7 +463,7 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 			"admission must record that it looked, so the absence can be bound into the order")
 		require.False(t, sidecar.found(),
 			"the source tx is absent from the local store")
-		require.Empty(t, sidecar.postings,
+		require.Empty(t, sidecar.compensatingPostings,
 			"admission must pass through with nil postings when the source tx is absent")
 	})
 

@@ -103,21 +103,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 		return nil, err
 	}
 
-	// Create reversed postings and update volumes
-	// For a revert: original destination becomes source, original source becomes destination.
-	// Color carries over from the original posting — the funds were segregated under
-	// (account, asset, color) on the way out, so they must return under the same bucket.
-	revertPostings := make([]*commonpb.Posting, len(originalPostings))
-	for i, originalPosting := range originalPostings {
-		index := len(originalPostings) - 1 - i
-		revertPostings[index] = &commonpb.Posting{
-			Source:      originalPosting.GetDestination(),
-			Destination: originalPosting.GetSource(),
-			Amount:      originalPosting.GetAmount(),
-			Asset:       originalPosting.GetAsset(),
-			Color:       originalPosting.GetColor(),
-		}
-	}
+	revertPostings := domain.ReversePostings(originalPostings)
 
 	// Validate reversed postings against account types.
 	if compiled := compiledTypesFor(ctx.CompiledTypes, ledger, info); len(compiled) > 0 {

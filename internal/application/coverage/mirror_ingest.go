@@ -21,6 +21,15 @@ func AddVolumeKey(p *plan.Coverage, key domain.VolumeKey) {
 	p.Add(dal.SubAttrAccountIncarnation, key.AccountKey.Bytes())
 }
 
+// AddPostingNeeds declares both volume cells and account incarnations.
+func AddPostingNeeds(p *plan.Coverage, ledger string, postings []*commonpb.Posting) {
+	for _, posting := range postings {
+		effect := domain.ProjectPosting(ledger, posting, nil)
+		AddVolumeKey(p, effect.Debit)
+		AddVolumeKey(p, effect.Credit)
+	}
+}
+
 // AddAccountMetadataNeed declares a metadata row and the account incarnation.
 // Deletions need the metadata key too:
 // the FSM uses it to create a cache tombstone.
