@@ -121,12 +121,12 @@ func TestEphemeralAccountPurgeRemovesCurrentStateAcrossAssets(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, current, value.Mutate())
 	cache := machine.Registry.Cache.AccountMetadata
-	for _, entryAt := range []func(attributes.U128) (attributes.Entry[attributes.AccountValue[*commonpb.MetadataValue]], bool){cache.Gen0().Get, cache.Gen1().Get} {
+	for _, entryAt := range []func(attributes.U128) (attributes.Entry[*raftcmdpb.AccountMetadataValue], bool){cache.Gen0().Get, cache.Gen1().Get} {
 		entry, found := entryAt(id.ID)
 		require.True(t, found)
-		require.True(t, entry.Data.Birth.IsDefined())
-		require.Equal(t, reopened.GetBirthSequence(), entry.Data.Birth.Value())
-		require.Equal(t, current, entry.Data.Payload)
+		require.NotNil(t, entry.Data.BirthSequence)
+		require.Equal(t, reopened.GetBirthSequence(), entry.Data.GetBirthSequence())
+		require.Equal(t, current, entry.Data.GetPayload())
 	}
 }
 

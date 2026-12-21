@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -126,9 +125,9 @@ func TestAttributeCache_PutGet(t *testing.T) {
 	ac := cache.Volumes
 
 	key := attributes.NewU128(1, 2)
-	entry := attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{
+	entry := attributes.Entry[*raftcmdpb.VolumePairValue]{
 		Tag:  123,
-		Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: &raftcmdpb.VolumePair{}},
+		Data: &raftcmdpb.VolumePairValue{Payload: &raftcmdpb.VolumePair{}},
 	}
 
 	// Get on empty cache
@@ -152,10 +151,10 @@ func TestAttributeCache_Size(t *testing.T) {
 
 	assert.Equal(t, uint64(0), ac.Size())
 
-	ac.Put(attributes.NewU128(1, 1), attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{})
+	ac.Put(attributes.NewU128(1, 1), attributes.Entry[*raftcmdpb.VolumePairValue]{})
 	assert.Equal(t, uint64(1), ac.Size())
 
-	ac.Put(attributes.NewU128(2, 2), attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{})
+	ac.Put(attributes.NewU128(2, 2), attributes.Entry[*raftcmdpb.VolumePairValue]{})
 	assert.Equal(t, uint64(2), ac.Size())
 }
 
@@ -171,7 +170,7 @@ func TestAttributeCache_Rotate(t *testing.T) {
 	key2 := attributes.NewU128(2, 2)
 
 	// Add to Gen0
-	ac.Put(key1, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 1})
+	ac.Put(key1, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 1})
 
 	// Rotate: Gen0 -> Gen1, new empty Gen0.
 	ac.Rotate()
@@ -181,7 +180,7 @@ func TestAttributeCache_Rotate(t *testing.T) {
 	assert.True(t, ok, "key1 must be reachable via Get's Gen1 fallback after rotation")
 
 	// Add key2 to new Gen0.
-	ac.Put(key2, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 2})
+	ac.Put(key2, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 2})
 
 	// Both keys visible via Get.
 	_, ok = ac.Get(key1)
@@ -208,7 +207,7 @@ func TestAttributeCache_CheckCache_SameGeneration(t *testing.T) {
 
 	// Gen0 hit → CacheHit.
 	gen0Key := attributes.NewU128(1, 1)
-	ac.Put(gen0Key, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{})
+	ac.Put(gen0Key, attributes.Entry[*raftcmdpb.VolumePairValue]{})
 	assert.Equal(t, CacheHit, ac.CheckCache(5, gen0Key))
 
 	// Gen1-only entry within the same-generation horizon: the FSM apply
@@ -216,7 +215,7 @@ func TestAttributeCache_CheckCache_SameGeneration(t *testing.T) {
 	// admission does not need to distinguish "already Gen0" from
 	// "Gen1-only" — both return CacheHit.
 	gen1Key := attributes.NewU128(3, 3)
-	ac.Gen1().Put(gen1Key, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{})
+	ac.Gen1().Put(gen1Key, attributes.Entry[*raftcmdpb.VolumePairValue]{})
 	assert.Equal(t, CacheHit, ac.CheckCache(5, gen1Key))
 
 	// Absent from both generations → CacheMiss.
@@ -239,11 +238,11 @@ func TestAttributeCache_CheckCache_NextGeneration(t *testing.T) {
 	// Put keyInGen0 in Gen0 (rotation will move it to new Gen1 by apply
 	// time; Get's gen0→gen1 fallback still surfaces it, and lazy Del
 	// promotes it if the handler tombstones).
-	ac.Put(keyInGen0, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{})
+	ac.Put(keyInGen0, attributes.Entry[*raftcmdpb.VolumePairValue]{})
 
 	// Simulate keyInGen1 being in Gen1 only (rotation will discard it —
 	// no promote can save it).
-	ac.Gen1().Put(keyInGen1, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{})
+	ac.Gen1().Put(keyInGen1, attributes.Entry[*raftcmdpb.VolumePairValue]{})
 
 	// Index 15 is in generation 1 (next generation): one rotation expected.
 	assert.Equal(t, CacheHit, ac.CheckCache(15, keyInGen0),
@@ -262,7 +261,7 @@ func TestAttributeCache_CheckCache_TwoGenerationsAhead(t *testing.T) {
 	cache.SetCurrentGeneration(0)
 
 	key := attributes.NewU128(1, 1)
-	ac.Put(key, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{})
+	ac.Put(key, attributes.Entry[*raftcmdpb.VolumePairValue]{})
 
 	// Index 25 is in generation 2 (two generations ahead): any preload
 	// computed now would be rotated out before apply. CheckCache surfaces
@@ -375,7 +374,7 @@ func TestCache_CheckRotationNeeded_SameGeneration(t *testing.T) {
 
 	// Add some data
 	key := attributes.NewU128(1, 1)
-	cache.Volumes.Put(key, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 1})
+	cache.Volumes.Put(key, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 1})
 
 	// Check at index 5 (still generation 0)
 	cache.CheckRotationNeeded(5)
@@ -395,7 +394,7 @@ func TestCache_CheckRotationNeeded_NewGeneration(t *testing.T) {
 
 	// Add some data
 	key := attributes.NewU128(1, 1)
-	cache.Volumes.Put(key, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 1})
+	cache.Volumes.Put(key, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 1})
 
 	// Check at index 11 (generation 1)
 	cache.CheckRotationNeeded(11)
@@ -417,14 +416,14 @@ func TestCache_CheckRotationNeeded_MultipleGenerations(t *testing.T) {
 	cache.SetCurrentGeneration(0)
 
 	keyGen0 := attributes.NewU128(1, 1)
-	cache.Volumes.Put(keyGen0, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 1})
+	cache.Volumes.Put(keyGen0, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 1})
 
 	// Move to generation 1
 	cache.CheckRotationNeeded(11)
 	assert.Equal(t, uint64(1), cache.CurrentGeneration())
 
 	keyGen1 := attributes.NewU128(2, 2)
-	cache.Volumes.Put(keyGen1, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 2})
+	cache.Volumes.Put(keyGen1, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 2})
 
 	// Both keys visible via Get (keyGen0 via the Gen1 fallback).
 	_, ok := cache.Volumes.Get(keyGen0)
@@ -458,7 +457,7 @@ func TestAttributeCache_Reset(t *testing.T) {
 	require.NoError(t, err)
 
 	key := attributes.NewU128(1, 1)
-	cache.Volumes.Put(key, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 42})
+	cache.Volumes.Put(key, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 42})
 
 	_, ok := cache.Volumes.Get(key)
 	require.True(t, ok)
@@ -478,8 +477,8 @@ func TestCache_Reset(t *testing.T) {
 
 	// Add data and advance generation
 	key := attributes.NewU128(1, 1)
-	cache.Volumes.Put(key, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 1})
-	cache.AccountMetadata.Put(key, attributes.Entry[attributes.AccountValue[*commonpb.MetadataValue]]{Tag: 2})
+	cache.Volumes.Put(key, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 1})
+	cache.AccountMetadata.Put(key, attributes.Entry[*raftcmdpb.AccountMetadataValue]{Tag: 2})
 	cache.CheckRotationNeeded(11)
 	require.Equal(t, uint64(1), cache.CurrentGeneration())
 
@@ -504,15 +503,15 @@ func TestAttributeCache_Iter(t *testing.T) {
 	key1 := attributes.NewU128(1, 1)
 	key2 := attributes.NewU128(2, 2)
 
-	ac.Put(key1, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 10})
-	ac.Put(key2, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 20})
+	ac.Put(key1, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 10})
+	ac.Put(key2, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 20})
 
 	// Rotate so key1/key2 are in gen1
 	ac.Rotate()
 
 	// Add key3 to gen0
 	key3 := attributes.NewU128(3, 3)
-	ac.Put(key3, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 30})
+	ac.Put(key3, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 30})
 
 	// Iter should yield all 3 entries
 	seen := make(map[uint64]bool)
@@ -564,8 +563,8 @@ func TestCache_AllAttributeCachesRotate(t *testing.T) {
 
 	// Add data to all caches
 	key := attributes.NewU128(1, 1)
-	cache.Volumes.Put(key, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 1})
-	cache.AccountMetadata.Put(key, attributes.Entry[attributes.AccountValue[*commonpb.MetadataValue]]{Tag: 2})
+	cache.Volumes.Put(key, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 1})
+	cache.AccountMetadata.Put(key, attributes.Entry[*raftcmdpb.AccountMetadataValue]{Tag: 2})
 
 	// Trigger rotation
 	cache.CheckRotationNeeded(11)

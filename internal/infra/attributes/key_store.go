@@ -171,9 +171,8 @@ func (s *KeyStore[K, T]) GetEntry(canonical []byte) (Entry[T], bool) {
 // removing it from the underlying store. On the dual-generation
 // AttributeCache, Put writes the tombstone to Gen0. Any pre-existing Gen1
 // entry is left untouched: the Gen0 tombstone shadows it on every read, and
-// the stale Gen1 row is purged on the next rotation. This mirrors the
-// single-byte writeCacheTombstone the FSM issues in the same batch, keeping
-// the in-memory cache equal to disk for the same applied index (invariant #1).
+// the stale Gen1 row is purged on the next rotation. The FSM mirrors the
+// Gen0 tombstone in the same batch, keeping memory and disk aligned.
 //
 // Returns domain.ErrNotFound only when the key is absent from both
 // generations. The caller (DerivedKeyStore.Merge) treats this as an

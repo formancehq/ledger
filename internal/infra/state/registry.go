@@ -21,8 +21,8 @@ import (
 type StateRegistry struct {
 	Cache               *cache.Cache
 	Attrs               *attributes.Attributes
-	Volumes             *AccountCacheEntry[domain.VolumeKey, *raftcmdpb.VolumePair]
-	AccountMetadata     *AccountCacheEntry[domain.MetadataKey, *commonpb.MetadataValue]
+	Volumes             *AccountCacheEntry[domain.VolumeKey, *raftcmdpb.VolumePair, *raftcmdpb.VolumePairValue]
+	AccountMetadata     *AccountCacheEntry[domain.MetadataKey, *commonpb.MetadataValue, *raftcmdpb.AccountMetadataValue]
 	Idempotency         *IdempotencyStore
 	References          *CacheAwareEntry[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue]
 	Ledgers             *CacheAwareEntry[domain.LedgerKey, *commonpb.LedgerInfo]
@@ -57,8 +57,8 @@ func NewStateRegistry(c *cache.Cache, attrs *attributes.Attributes) *StateRegist
 	return &StateRegistry{
 		Cache:           c,
 		Attrs:           attrs,
-		Volumes:         newAccountCacheEntry[domain.VolumeKey](c.Volumes, dal.SubAttrVolume),
-		AccountMetadata: newAccountCacheEntry[domain.MetadataKey](c.AccountMetadata, dal.SubAttrMetadata),
+		Volumes:         newAccountCacheEntry[domain.VolumeKey](c.Volumes, dal.SubAttrVolume, volumePairValue),
+		AccountMetadata: newAccountCacheEntry[domain.MetadataKey](c.AccountMetadata, dal.SubAttrMetadata, accountMetadataValue),
 		Idempotency:     NewIdempotencyStore(),
 		References: NewCacheAwareEntry(
 			attributes.NewKeyStore[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue](c.References),

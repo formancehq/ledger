@@ -7,7 +7,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/preload"
-	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -85,10 +84,12 @@ func checkAttributeCache[V any](ac *cache.AttributeCache[V]) cacheLookup {
 	}
 }
 
-func checkAccountCache[V any](ac *cache.AttributeCache[attributes.AccountValue[V]]) cacheLookup {
+func checkAccountCache[V interface{ CacheBirth() *uint64 }](ac *cache.AttributeCache[V]) cacheLookup {
 	return func(at uint64, id attributes.U128, tag uint64, owner accountCacheIdentity) cache.CacheStatus {
-		entry, status := ac.CheckCacheEntry(at, id, func(candidate attributes.Entry[attributes.AccountValue[V]]) bool {
-			return owner.present && (candidate.Tag != tag || candidate.Data.Birth == kv.Some(owner.birth))
+		entry, status := ac.CheckCacheEntry(at, id, func(candidate attributes.Entry[V]) bool {
+			birth := candidate.Data.CacheBirth()
+
+			return owner.present && (candidate.Tag != tag || birth != nil && *birth == owner.birth)
 		})
 		if status == cache.CacheHit && entry.Tag != tag {
 			return cache.CacheMiss

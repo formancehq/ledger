@@ -164,7 +164,7 @@ func TestSentinelMergePreservesLogicalPurgeDeltas(t *testing.T) {
 			cachedEntry, ok := machine.Registry.Volumes.KeyStore().GetEntry(key.Bytes())
 			require.True(t, ok, "tombstoned entry must remain cache-resident")
 			require.True(t, cachedEntry.Deleted, "purged ephemeral volume must be tombstoned")
-			require.Nil(t, cachedEntry.Data.Payload, "tombstone data must be zero")
+			require.Nil(t, cachedEntry.Data.GetPayload(), "tombstone data must be zero")
 			persisted, err := machine.Registry.Attrs.Volume.Get(store, key.Bytes())
 			require.NoError(t, err)
 			require.Nil(t, persisted)

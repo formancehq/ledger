@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
+	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -15,7 +16,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/preload"
-	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -294,10 +294,10 @@ func TestBuildPreloads_EmitsDeclareOnCacheHit(t *testing.T) {
 		Tag: incarnationTag, Data: &commonpb.AccountIncarnation{BirthSequence: 10},
 	})
 	cacheID := attributes.KeyIdentity(metaKey.Bytes())
-	c.AccountMetadata.Put(cacheID.ID, attributes.Entry[attributes.AccountValue[*commonpb.MetadataValue]]{
+	c.AccountMetadata.Put(cacheID.ID, attributes.Entry[*raftcmdpb.AccountMetadataValue]{
 		Tag: cacheID.Tag,
 
-		Data: attributes.AccountValue[*commonpb.MetadataValue]{Payload: &commonpb.MetadataValue{}, Birth: kv.Some(uint64(10))},
+		Data: &raftcmdpb.AccountMetadataValue{Payload: &commonpb.MetadataValue{}, BirthSequence: proto.Uint64(10)},
 	})
 
 	tracker := node.NewIndexTracker(1)

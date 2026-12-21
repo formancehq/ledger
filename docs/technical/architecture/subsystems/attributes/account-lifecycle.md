@@ -40,14 +40,17 @@ and the current birth can replace them. Seeds preserve newer births and
 same-birth writes and tombstones in both cache generations. Gen0 wins reads,
 and a matching Gen1 value supplies the bytes when a seed needs to fill Gen0.
 
-The cache lookup adds no coverage keys, Pebble reads or Raft bytes. New bound
-cache rows add eight bytes for the birth. In memory, only the volume and
-account metadata caches use `AccountValue`, which pairs the protobuf payload
-with its optional birth. A tombstone keeps that birth with an empty payload.
-The generic cache and write overlay select entries using operations supplied
-by their callers. Admission and the account cache adapter provide the birth
-match, and business handlers receive the protobuf payload.
-Recovery requires the [canonical account cache format](../../../../ops/upgrades.md#account-cache-format-in-rc7).
+The cache lookup adds no coverage keys, Pebble reads or Raft bytes. Volumes
+and account metadata use `VolumePairValue` and `AccountMetadataValue` in
+memory and in persisted cache rows. The write set encodes one account
+envelope per mirrored row. The messages carry their protobuf payload
+and an optional birth sequence. The payload is absent on tombstones. An
+unbound absence marker leaves the birth absent, while a value from birth zero
+sets it explicitly. The generic cache and write overlay select entries using
+operations supplied by their callers. Admission and the account cache adapter
+provide the birth match, and business handlers receive the inner protobuf
+payload. Recovery requires the
+[canonical account cache format](../../../../ops/upgrades.md#account-cache-format-in-rc7).
 A TRANSIENT account can have a
 dated incarnation from an earlier persistence mode. A steady TRANSIENT
 account that stores metadata gets an owner for seed provenance without

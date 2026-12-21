@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
+	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
-	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/pkg/worker"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -370,12 +370,18 @@ func TestCacheSnapshotter_PersistAndRestoreVolumes(t *testing.T) {
 		Input:  commonpb.NewUint256FromUint64(100),
 		Output: commonpb.NewUint256FromUint64(50),
 	}
-	registry.Cache.Volumes.Gen0().Put(u128, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{
-		Tag: 1, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: pair},
-	})
+	value := &raftcmdpb.VolumePairValue{Payload: pair, BirthSequence: proto.Uint64(0)}
+	registry.Cache.Volumes.Gen0().Put(u128, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 1, Data: value})
 
 	// Persist
 	require.NoError(t, persistToStore(snapshotter, dataStore))
+	key := fillCacheKey(0, dal.SubAttrVolume, u128)
+	row, closer, err := dataStore.Get(key[:])
+	require.NoError(t, err)
+	payload, err := proto.Marshal(value)
+	require.NoError(t, err)
+	require.Equal(t, append([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0x08}, payload...), row)
+	require.NoError(t, closer.Close())
 
 	// Save generation for comparison
 	savedGen := registry.Cache.CurrentGeneration()
@@ -390,9 +396,10 @@ func TestCacheSnapshotter_PersistAndRestoreVolumes(t *testing.T) {
 
 	restored, ok := registry.Cache.Volumes.Gen0().Get(u128)
 	require.True(t, ok)
-	require.Equal(t, int64(100), restored.Data.Payload.GetInput().ToBigInt().Int64())
-	require.Equal(t, int64(50), restored.Data.Payload.GetOutput().ToBigInt().Int64())
+	require.Equal(t, int64(100), restored.Data.GetPayload().GetInput().ToBigInt().Int64())
+	require.Equal(t, int64(50), restored.Data.GetPayload().GetOutput().ToBigInt().Int64())
 	require.Equal(t, uint64(1), restored.Tag)
+	require.Equal(t, proto.Uint64(0), restored.Data.BirthSequence)
 }
 
 func TestCacheSnapshotter_PersistAndRestoreMetadata(t *testing.T) {
@@ -404,8 +411,8 @@ func TestCacheSnapshotter_PersistAndRestoreMetadata(t *testing.T) {
 	metaKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "bank"}, Key: "label"}
 	u128 := attributes.HashU128(metaKey.Bytes())
 	metaValue := commonpb.NewStringValue("test-value")
-	registry.Cache.AccountMetadata.Gen0().Put(u128, attributes.Entry[attributes.AccountValue[*commonpb.MetadataValue]]{
-		Tag: 2, Data: attributes.AccountValue[*commonpb.MetadataValue]{Payload: metaValue},
+	registry.Cache.AccountMetadata.Gen0().Put(u128, attributes.Entry[*raftcmdpb.AccountMetadataValue]{
+		Tag: 2, Data: &raftcmdpb.AccountMetadataValue{Payload: metaValue},
 	})
 
 	// Persist and restore
@@ -416,7 +423,7 @@ func TestCacheSnapshotter_PersistAndRestoreMetadata(t *testing.T) {
 	// Verify
 	restored, ok := registry.Cache.AccountMetadata.Gen0().Get(u128)
 	require.True(t, ok)
-	require.Equal(t, "test-value", restored.Data.Payload.GetStringValue())
+	require.Equal(t, "test-value", restored.Data.GetPayload().GetStringValue())
 	require.Equal(t, uint64(2), restored.Tag)
 }
 
@@ -468,8 +475,8 @@ func TestCacheSnapshotter_PersistAndRestoreBothGenerations(t *testing.T) {
 	// Populate gen0 with a volume
 	volKey0 := newVolumeKey(domain.AccountKey{LedgerName: "test", Account: "alice"}, "USD")
 	u128_0 := attributes.HashU128(volKey0.Bytes())
-	registry.Cache.Volumes.Gen0().Put(u128_0, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{
-		Tag: 1, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: &raftcmdpb.VolumePair{
+	registry.Cache.Volumes.Gen0().Put(u128_0, attributes.Entry[*raftcmdpb.VolumePairValue]{
+		Tag: 1, Data: &raftcmdpb.VolumePairValue{Payload: &raftcmdpb.VolumePair{
 			Input:  commonpb.NewUint256FromUint64(200),
 			Output: commonpb.NewUint256FromUint64(0),
 		}},
@@ -478,8 +485,8 @@ func TestCacheSnapshotter_PersistAndRestoreBothGenerations(t *testing.T) {
 	// Populate gen1 with a different volume
 	volKey1 := newVolumeKey(domain.AccountKey{LedgerName: "test", Account: "bob"}, "EUR")
 	u128_1 := attributes.HashU128(volKey1.Bytes())
-	registry.Cache.Volumes.Gen1().Put(u128_1, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{
-		Tag: 2, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: &raftcmdpb.VolumePair{
+	registry.Cache.Volumes.Gen1().Put(u128_1, attributes.Entry[*raftcmdpb.VolumePairValue]{
+		Tag: 2, Data: &raftcmdpb.VolumePairValue{Payload: &raftcmdpb.VolumePair{
 			Input:  commonpb.NewUint256FromUint64(0),
 			Output: commonpb.NewUint256FromUint64(300),
 		}},
@@ -498,13 +505,13 @@ func TestCacheSnapshotter_PersistAndRestoreBothGenerations(t *testing.T) {
 	require.Equal(t, uint64(10), registry.Cache.BaseIndex.Gen0)
 	restoredGen0, ok := registry.Cache.Volumes.Gen0().Get(u128_0)
 	require.True(t, ok)
-	require.Equal(t, int64(200), restoredGen0.Data.Payload.GetInput().ToBigInt().Int64())
+	require.Equal(t, int64(200), restoredGen0.Data.GetPayload().GetInput().ToBigInt().Int64())
 
 	// Verify gen1
 	require.Equal(t, uint64(20), registry.Cache.BaseIndex.Gen1)
 	restoredGen1, ok := registry.Cache.Volumes.Gen1().Get(u128_1)
 	require.True(t, ok)
-	require.Equal(t, int64(300), restoredGen1.Data.Payload.GetOutput().ToBigInt().Int64())
+	require.Equal(t, int64(300), restoredGen1.Data.GetPayload().GetOutput().ToBigInt().Int64())
 }
 
 func TestCacheSnapshotter_RestoreFromEmptyStore(t *testing.T) {
@@ -655,8 +662,8 @@ func TestCacheSnapshotter_PersistOverwritesPrevious(t *testing.T) {
 	// First persist with one volume
 	volKey := newVolumeKey(domain.AccountKey{LedgerName: "test", Account: "alice"}, "USD")
 	u128 := attributes.HashU128(volKey.Bytes())
-	registry.Cache.Volumes.Gen0().Put(u128, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{
-		Tag: 1, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: &raftcmdpb.VolumePair{
+	registry.Cache.Volumes.Gen0().Put(u128, attributes.Entry[*raftcmdpb.VolumePairValue]{
+		Tag: 1, Data: &raftcmdpb.VolumePairValue{Payload: &raftcmdpb.VolumePair{
 			Input:  commonpb.NewUint256FromUint64(100),
 			Output: commonpb.NewUint256FromUint64(0),
 		}},
@@ -665,8 +672,8 @@ func TestCacheSnapshotter_PersistOverwritesPrevious(t *testing.T) {
 	require.NoError(t, persistToStore(snapshotter, dataStore))
 
 	// Update volume and persist again
-	registry.Cache.Volumes.Gen0().Put(u128, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{
-		Tag: 1, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: &raftcmdpb.VolumePair{
+	registry.Cache.Volumes.Gen0().Put(u128, attributes.Entry[*raftcmdpb.VolumePairValue]{
+		Tag: 1, Data: &raftcmdpb.VolumePairValue{Payload: &raftcmdpb.VolumePair{
 			Input:  commonpb.NewUint256FromUint64(500),
 			Output: commonpb.NewUint256FromUint64(200),
 		}},
@@ -680,8 +687,8 @@ func TestCacheSnapshotter_PersistOverwritesPrevious(t *testing.T) {
 
 	restored, ok := registry.Cache.Volumes.Gen0().Get(u128)
 	require.True(t, ok)
-	require.Equal(t, int64(500), restored.Data.Payload.GetInput().ToBigInt().Int64())
-	require.Equal(t, int64(200), restored.Data.Payload.GetOutput().ToBigInt().Int64())
+	require.Equal(t, int64(500), restored.Data.GetPayload().GetInput().ToBigInt().Int64())
+	require.Equal(t, int64(200), restored.Data.GetPayload().GetOutput().ToBigInt().Int64())
 }
 
 func TestCacheSnapshotter_PersistAndRestoreCurrentGeneration(t *testing.T) {
@@ -726,12 +733,10 @@ func TestCacheSnapshotter_RestorePreRotation(t *testing.T) {
 		Input:  commonpb.NewUint256FromUint64(0),
 		Output: commonpb.NewUint256FromUint64(0),
 	}
-	volBytes, err := volValue.MarshalVT()
-	require.NoError(t, err)
 
 	batch := dataStore.OpenWriteSession()
-	require.NoError(t, writeCacheRaw(batch, genByte, dal.SubAttrBoundary, boundaryU128, 11, false, boundaryBytes, kv.None[uint64]()))
-	require.NoError(t, writeCacheRaw(batch, genByte, dal.SubAttrVolume, volU128, 22, false, volBytes, kv.None[uint64]()))
+	require.NoError(t, writeCacheRaw(batch, genByte, dal.SubAttrBoundary, boundaryU128, 11, false, boundaryBytes))
+	require.NoError(t, writeCacheProto(batch, genByte, dal.SubAttrVolume, volU128, 22, false, &raftcmdpb.VolumePairValue{Payload: volValue}))
 	require.NoError(t, batch.Commit())
 
 	// Sanity: no meta keys written.
@@ -767,8 +772,8 @@ func TestCacheSnapshotter_MachineIntegration(t *testing.T) {
 	// Populate some data via the machine's registry
 	volKey := newVolumeKey(domain.AccountKey{LedgerName: "test", Account: "alice"}, "USD")
 	u128 := attributes.HashU128(volKey.Bytes())
-	machine.Registry.Cache.Volumes.Gen0().Put(u128, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{
-		Tag: 1, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: &raftcmdpb.VolumePair{
+	machine.Registry.Cache.Volumes.Gen0().Put(u128, attributes.Entry[*raftcmdpb.VolumePairValue]{
+		Tag: 1, Data: &raftcmdpb.VolumePairValue{Payload: &raftcmdpb.VolumePair{
 			Input:  commonpb.NewUint256FromUint64(100),
 			Output: commonpb.NewUint256FromUint64(0),
 		}},
@@ -785,7 +790,7 @@ func TestCacheSnapshotter_MachineIntegration(t *testing.T) {
 	// Verify
 	restored, ok := machine.Registry.Cache.Volumes.Gen0().Get(u128)
 	require.True(t, ok)
-	require.Equal(t, int64(100), restored.Data.Payload.GetInput().ToBigInt().Int64())
+	require.Equal(t, int64(100), restored.Data.GetPayload().GetInput().ToBigInt().Int64())
 }
 
 // TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart drives the full
@@ -826,7 +831,7 @@ func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	gen0ByteAtPut := byte(registry.Cache.CurrentGeneration() % 2)
 
 	batch := dataStore.OpenWriteSession()
-	require.NoError(t, writeCacheRaw(batch, gen0ByteAtPut, dal.SubAttrLedgerMetadata, id, tag, false, liveBytes, kv.None[uint64]()))
+	require.NoError(t, writeCacheRaw(batch, gen0ByteAtPut, dal.SubAttrLedgerMetadata, id, tag, false, liveBytes))
 	require.NoError(t, batch.Commit())
 
 	// Step 2: Rotate — memory rotation, then writeCacheRotation on disk.
@@ -854,7 +859,7 @@ func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	_, _, err = ks.Tombstone(canonical)
 	require.NoError(t, err, "Tombstone must succeed via the gen1→gen0 write")
 
-	require.NoError(t, writeCacheTombstone(batch, gen0Byte, dal.SubAttrLedgerMetadata, id, tag, kv.None[uint64]()))
+	require.NoError(t, writeCacheRaw(batch, gen0Byte, dal.SubAttrLedgerMetadata, id, tag, true, nil))
 	require.NoError(t, batch.Commit())
 
 	// Pre-restart sanity: Gen0 mem = fabricated tombstone (borrowed tag),
@@ -1236,15 +1241,27 @@ func TestReplayBloomIncludesCanonicalAccountSlots(t *testing.T) {
 	account := domain.AccountKey{LedgerName: "ledger", Account: "alice"}
 	volume := attributes.KeyIdentity(domain.NewVolumeKey(account.LedgerName, account.Account, "USD", "").Bytes())
 	metadata := attributes.KeyIdentity((domain.MetadataKey{AccountKey: account, Key: "status"}).Bytes())
-	fsm.Registry.Cache.Volumes.Gen0().Put(volume.ID, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{
-		Tag: volume.Tag, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: &raftcmdpb.VolumePair{}, Birth: kv.Some(uint64(13))},
+	fsm.Registry.Cache.Volumes.Gen0().Put(volume.ID, attributes.Entry[*raftcmdpb.VolumePairValue]{
+		Tag: volume.Tag, Data: &raftcmdpb.VolumePairValue{Payload: &raftcmdpb.VolumePair{}, BirthSequence: proto.Uint64(13)},
 	})
-	fsm.Registry.Cache.AccountMetadata.Gen1().Put(metadata.ID, attributes.Entry[attributes.AccountValue[*commonpb.MetadataValue]]{
-		Tag: metadata.Tag, Data: attributes.AccountValue[*commonpb.MetadataValue]{Payload: commonpb.NewStringValue("current"), Birth: kv.Some(uint64(13))},
+	fsm.Registry.Cache.AccountMetadata.Gen1().Put(metadata.ID, attributes.Entry[*raftcmdpb.AccountMetadataValue]{
+		Tag: metadata.Tag, Data: &raftcmdpb.AccountMetadataValue{Payload: commonpb.NewStringValue("current"), BirthSequence: proto.Uint64(13)},
 	})
 
 	require.NoError(t, fsm.cacheSnapshotter.replayBloomFromCache(t.Context()))
 	snap := filters.Snapshot()
 	require.True(t, snap.FilterForAttrType(dal.SubAttrVolume).MayContain(volume.ID))
 	require.True(t, snap.FilterForAttrType(dal.SubAttrMetadata).MayContain(metadata.ID))
+}
+
+func TestCacheSnapshotterRejectsAccountTombstoneWithPayload(t *testing.T) {
+	t.Parallel()
+	snapshotter, store, _ := newTestCacheSnapshotter(t, nil)
+	id := attributes.KeyIdentity([]byte("ledger/account/asset"))
+	batch := store.OpenWriteSession()
+	require.NoError(t, writeCacheProto(batch, 0, dal.SubAttrVolume, id.ID, id.Tag, true,
+		&raftcmdpb.VolumePairValue{Payload: &raftcmdpb.VolumePair{}, BirthSequence: proto.Uint64(0)}))
+	require.NoError(t, batch.Commit())
+
+	require.ErrorContains(t, snapshotter.RestoreFromStore(store), "account cache payload does not match tombstone flag")
 }

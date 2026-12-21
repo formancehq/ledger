@@ -275,8 +275,10 @@ outcome covers unresolved library selectors and revert targets. See the
 
 ### Account cache format in RC.7
 
-The RC.7 account cache uses canonical volume and metadata keys with the birth
-sequence in the value. Earlier development builds used a different format.
+The RC.7 account cache uses canonical volume and metadata keys with
+`VolumePairValue` and `AccountMetadataValue` protobuf values carrying the
+optional birth sequence. Earlier development builds used birth-scoped keys
+or encoded the birth in a fixed cache header.
 Recovery stops if an existing store or a follower checkpoint contains an
 account cache row in that format. It leaves the persisted rows intact.
 

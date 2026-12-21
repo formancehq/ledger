@@ -7797,3 +7797,155 @@ func (l attributeIDListReadonly) Range(yield func(int, AttributeIDReader) bool) 
 func NewAttributeIDListReader(s []*AttributeID) AttributeIDListReader {
 	return attributeIDListReadonly(s)
 }
+
+// VolumePairValueReader provides read-only access to VolumePairValue.
+// Call Mutate() to obtain a mutable clone.
+type VolumePairValueReader interface {
+	GetPayload() VolumePairReader
+	GetBirthSequence() uint64
+	Mutate() *VolumePairValue
+}
+
+type volumePairValueReadonly VolumePairValue
+
+func (r *volumePairValueReadonly) GetPayload() VolumePairReader {
+	v := (*VolumePairValue)(r).GetPayload()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *volumePairValueReadonly) GetBirthSequence() uint64 {
+	return (*VolumePairValue)(r).GetBirthSequence()
+}
+
+func (r *volumePairValueReadonly) Mutate() *VolumePairValue {
+	return (*VolumePairValue)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this VolumePairValue.
+func (m *VolumePairValue) AsReader() VolumePairValueReader {
+	if m == nil {
+		return nil
+	}
+	return (*volumePairValueReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this VolumePairValue.
+func (m *VolumePairValue) Mutate() *VolumePairValue {
+	return m.CloneVT()
+}
+
+// VolumePairValueListReader provides read-only iteration over []*VolumePairValue.
+type VolumePairValueListReader interface {
+	Len() int
+	Get(i int) VolumePairValueReader
+	Range(yield func(int, VolumePairValueReader) bool)
+}
+
+type volumePairValueListReadonly []*VolumePairValue
+
+func (l volumePairValueListReadonly) Len() int { return len(l) }
+
+func (l volumePairValueListReadonly) Get(i int) VolumePairValueReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l volumePairValueListReadonly) Range(yield func(int, VolumePairValueReader) bool) {
+	for i, v := range l {
+		var r VolumePairValueReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewVolumePairValueListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewVolumePairValueListReader(s []*VolumePairValue) VolumePairValueListReader {
+	return volumePairValueListReadonly(s)
+}
+
+// AccountMetadataValueReader provides read-only access to AccountMetadataValue.
+// Call Mutate() to obtain a mutable clone.
+type AccountMetadataValueReader interface {
+	GetPayload() commonpb.MetadataValueReader
+	GetBirthSequence() uint64
+	Mutate() *AccountMetadataValue
+}
+
+type accountMetadataValueReadonly AccountMetadataValue
+
+func (r *accountMetadataValueReadonly) GetPayload() commonpb.MetadataValueReader {
+	v := (*AccountMetadataValue)(r).GetPayload()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *accountMetadataValueReadonly) GetBirthSequence() uint64 {
+	return (*AccountMetadataValue)(r).GetBirthSequence()
+}
+
+func (r *accountMetadataValueReadonly) Mutate() *AccountMetadataValue {
+	return (*AccountMetadataValue)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AccountMetadataValue.
+func (m *AccountMetadataValue) AsReader() AccountMetadataValueReader {
+	if m == nil {
+		return nil
+	}
+	return (*accountMetadataValueReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AccountMetadataValue.
+func (m *AccountMetadataValue) Mutate() *AccountMetadataValue {
+	return m.CloneVT()
+}
+
+// AccountMetadataValueListReader provides read-only iteration over []*AccountMetadataValue.
+type AccountMetadataValueListReader interface {
+	Len() int
+	Get(i int) AccountMetadataValueReader
+	Range(yield func(int, AccountMetadataValueReader) bool)
+}
+
+type accountMetadataValueListReadonly []*AccountMetadataValue
+
+func (l accountMetadataValueListReadonly) Len() int { return len(l) }
+
+func (l accountMetadataValueListReadonly) Get(i int) AccountMetadataValueReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l accountMetadataValueListReadonly) Range(yield func(int, AccountMetadataValueReader) bool) {
+	for i, v := range l {
+		var r AccountMetadataValueReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAccountMetadataValueListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAccountMetadataValueListReader(s []*AccountMetadataValue) AccountMetadataValueListReader {
+	return accountMetadataValueListReadonly(s)
+}

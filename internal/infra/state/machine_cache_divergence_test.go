@@ -648,7 +648,7 @@ func buildProposalWithLeaderPreloads(
 						plans = append(plans, declareTestPlan(volU128, dal.SubAttrVolume))
 					case cache.CacheMiss:
 						value, _, err := leader.Registry.Volumes.KeyStore().Get(volCanonical)
-						vol := value.Payload
+						vol := value.GetPayload()
 						if err != nil || vol == nil {
 							vol = &raftcmdpb.VolumePair{
 								Input:  commonpb.NewUint256FromUint64(0),

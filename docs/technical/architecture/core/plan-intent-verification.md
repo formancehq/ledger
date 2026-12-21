@@ -59,9 +59,8 @@ T3  Delete(X.k) applies at raftIndex N > M
       processDeleteMetadata:
         s.AccountMetadata().Get(metaKey) → v (Gen0 miss, Gen1 fallback)
         s.AccountMetadata().Delete(metaKey)
-          → KeyStore.Tombstone(id)
-          → Gen0 miss, Gen1 hit → fabricate Gen0 tombstone (borrow Gen1's tag)
-          → writeCacheTombstone(gen0Byte, ...) mirrors to Pebble
+          → Gen0 miss, same-birth Gen1 hit → record a Gen0 tombstone
+          → persist the account metadata envelope with its birth and no payload
 ```
 
 Gen1's live row is intentionally left untouched: the Gen0 tombstone shadows it on every read (Get returns the tombstone via the gen0→gen1 fallback — Gen0 hits first, and a tombstone surfaces as `ErrNotFound`), and rotation purges the stale Gen1 row on the next generation flip.

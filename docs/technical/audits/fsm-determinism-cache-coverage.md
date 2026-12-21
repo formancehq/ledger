@@ -698,8 +698,9 @@ dispatch, coverage, or the existing proposal cutover boundary.
 
 Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
 for the incarnation boundary. The canonical volume and metadata keys identify
-primary rows, coverage and cache slots. The account value carries its birth
-even in a tombstone. Verify that only account attribute adapters and their
+primary rows, coverage and cache slots. The typed account value carries its
+optional birth even in a tombstone, and its protobuf encoding preserves that
+presence on disk. Verify that only account attribute adapters and their
 codec interpret that field. A covered parent read unwraps the payload after
 matching the birth. The durable mirror encodes the birth from the current
 write set's Gen0 entry, including when the account closes in that proposal.

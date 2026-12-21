@@ -68,7 +68,7 @@ func (c *CacheAwareEntry[K, V]) PutWithCache(
 		return old, idWithTag, fmt.Errorf("attribute set (0xF1): %w", err)
 	}
 
-	if err := writeCacheRaw(batch, genByte, c.cacheType, idWithTag.ID, idWithTag.Tag, false, valueBytes, kv.None[uint64]()); err != nil {
+	if err := writeCacheRaw(batch, genByte, c.cacheType, idWithTag.ID, idWithTag.Tag, false, valueBytes); err != nil {
 		return old, idWithTag, fmt.Errorf("cache write (0xFF): %w", err)
 	}
 

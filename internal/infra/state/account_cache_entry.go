@@ -7,30 +7,48 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/pkg/kv"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// AccountCacheEntry adapts a cache of account values to the payloads consumed
-// by order processing. The owner resolver reads the proposal's covered view.
-type AccountCacheEntry[K attributes.Key, V any] struct {
-	store     *attributes.KeyStore[K, attributes.AccountValue[V]]
-	cache     *cache.AttributeCache[attributes.AccountValue[V]]
-	cacheType byte
+type accountCacheValue[V any] interface {
+	snapshotProto
+	GetPayload() V
+	CacheBirth() *uint64
 }
 
-func newAccountCacheEntry[K attributes.Key, V any](ac *cache.AttributeCache[attributes.AccountValue[V]], attrCode byte) *AccountCacheEntry[K, V] {
-	return &AccountCacheEntry[K, V]{
-		store:     attributes.NewKeyStore[K, attributes.AccountValue[V]](ac),
+func volumePairValue(payload *raftcmdpb.VolumePair, birth *uint64) *raftcmdpb.VolumePairValue {
+	return &raftcmdpb.VolumePairValue{Payload: payload, BirthSequence: birth}
+}
+
+func accountMetadataValue(payload *commonpb.MetadataValue, birth *uint64) *raftcmdpb.AccountMetadataValue {
+	return &raftcmdpb.AccountMetadataValue{Payload: payload, BirthSequence: birth}
+}
+
+// AccountCacheEntry adapts a cache of account values to the payloads consumed
+// by order processing. The owner resolver reads the proposal's covered view.
+type AccountCacheEntry[K attributes.Key, V any, C accountCacheValue[V]] struct {
+	store     *attributes.KeyStore[K, C]
+	cache     *cache.AttributeCache[C]
+	cacheType byte
+	wrap      func(V, *uint64) C
+}
+
+func newAccountCacheEntry[K attributes.Key, V any, C accountCacheValue[V]](ac *cache.AttributeCache[C], attrCode byte, wrap func(V, *uint64) C) *AccountCacheEntry[K, V, C] {
+	return &AccountCacheEntry[K, V, C]{
+		store:     attributes.NewKeyStore[K, C](ac),
 		cache:     ac,
 		cacheType: attrCode,
+		wrap:      wrap,
 	}
 }
 
-func (c *AccountCacheEntry[K, V]) KeyStore() *attributes.KeyStore[K, attributes.AccountValue[V]] {
+func (c *AccountCacheEntry[K, V, C]) KeyStore() *attributes.KeyStore[K, C] {
 	return c.store
 }
 
-func (c *AccountCacheEntry[K, V]) derive(resolveBirth func(K) (kv.Optional[uint64], error)) *attributes.DerivedKeyStore[K, V] {
+func (c *AccountCacheEntry[K, V, C]) derive(resolveBirth func(K) (kv.Optional[uint64], error)) *attributes.DerivedKeyStore[K, V] {
 	return attributes.NewDerivedKeyStoreWithAccess(
 		func(key K, canonical []byte) (payload V, id attributes.U128, err error) {
 			birth, err := resolveBirth(key)
@@ -40,19 +58,19 @@ func (c *AccountCacheEntry[K, V]) derive(resolveBirth func(K) (kv.Optional[uint6
 			if !birth.IsDefined() {
 				return payload, id, domain.ErrNotFound
 			}
-			value, id, err := c.store.GetMatching(canonical, accountBirthMatches[V](birth))
+			value, id, err := c.store.GetMatching(canonical, accountBirthMatches[V, C](birth))
 
-			return value.Payload, id, err
+			return value.GetPayload(), id, err
 		},
 		func(key K, canonical []byte, payload V) (kv.Optional[V], attributes.IDWithTag, error) {
 			birth, err := resolveBirth(key)
 			if err != nil {
 				return kv.None[V](), attributes.IDWithTag{}, err
 			}
-			value := attributes.AccountValue[V]{Payload: payload, Birth: birth}
-			old, id, err := c.store.PutMatching(canonical, value, accountBirthMatches[V](birth))
+			value := c.wrap(payload, optionalCacheBirth(birth))
+			old, id, err := c.store.PutMatching(canonical, value, accountBirthMatches[V, C](birth))
 			if old.IsDefined() {
-				return kv.Some(old.Value().Payload), id, err
+				return kv.Some(old.Value().GetPayload()), id, err
 			}
 
 			return kv.None[V](), id, err
@@ -63,40 +81,55 @@ func (c *AccountCacheEntry[K, V]) derive(resolveBirth func(K) (kv.Optional[uint6
 				return attributes.U128{}, 0, err
 			}
 
-			return c.store.TombstoneMatching(canonical, attributes.AccountValue[V]{Birth: birth}, accountBirthMatches[V](birth))
+			var zero V
+
+			return c.store.TombstoneMatching(canonical, c.wrap(zero, optionalCacheBirth(birth)), accountBirthMatches[V, C](birth))
 		},
 	)
 }
 
-func accountBirthMatches[V any](birth kv.Optional[uint64]) func(attributes.AccountValue[V]) bool {
-	return func(value attributes.AccountValue[V]) bool {
-		return value.Birth == birth
+func optionalCacheBirth(birth kv.Optional[uint64]) *uint64 {
+	if birth.IsDefined() {
+		return new(birth.Value())
+	}
+
+	return nil
+}
+
+func accountBirthMatches[V any, C accountCacheValue[V]](birth kv.Optional[uint64]) func(C) bool {
+	return func(value C) bool {
+		stored := value.CacheBirth()
+		if stored == nil {
+			return !birth.IsDefined()
+		}
+
+		return birth.IsDefined() && *stored == birth.Value()
 	}
 }
 
 // writeRow mirrors the Gen0 entry installed by the current WriteSet. It reads
 // the birth from that exact value, including when a volume purge closed its owner.
-func (c *AccountCacheEntry[K, V]) writeRow(batch *dal.WriteSession, genByte byte, id attributes.U128, tag uint64, deleted bool, raw []byte) error {
+func (c *AccountCacheEntry[K, V, C]) writeRow(batch *dal.WriteSession, genByte byte, id attributes.U128, tag uint64, deleted bool, _ []byte) error {
 	entry, found := c.cache.Gen0().Get(id)
 	if !found || entry.Tag != tag || entry.Deleted != deleted {
 		return fmt.Errorf("account cache invariant: missing merged Gen0 entry for attribute 0x%x key %s", c.cacheType, id.Hex())
 	}
 
-	return writeCacheRaw(batch, genByte, c.cacheType, id, tag, deleted, raw, entry.Data.Birth)
+	return writeCacheProto(batch, genByte, c.cacheType, id, tag, deleted, entry.Data)
 }
 
 // tombstoneCacheOnly replaces a volume update with an absence marker for the
 // same birth. This only touches Gen0 and its persisted cache mirror.
-func (c *AccountCacheEntry[K, V]) tombstoneCacheOnly(batch *dal.WriteSession, genByte byte, id attributes.U128, tag uint64) error {
+func (c *AccountCacheEntry[K, V, C]) tombstoneCacheOnly(batch *dal.WriteSession, genByte byte, id attributes.U128, tag uint64) error {
 	gen0 := c.cache.Gen0()
 	entry, found := gen0.Get(id)
 	if !found || entry.Tag != tag {
 		return fmt.Errorf("account cache invariant: missing Gen0 volume update for key %s", id.Hex())
 	}
 	var zero V
-	entry.Data.Payload = zero
+	entry.Data = c.wrap(zero, entry.Data.CacheBirth())
 	entry.Deleted = true
 	gen0.Put(id, entry)
 
-	return writeCacheTombstone(batch, genByte, c.cacheType, id, tag, entry.Data.Birth)
+	return writeCacheProto(batch, genByte, c.cacheType, id, tag, true, entry.Data)
 }

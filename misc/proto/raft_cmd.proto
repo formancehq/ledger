@@ -921,3 +921,17 @@ message AttributeID {
   bytes id = 1;           // 16-byte U128 identifier
   fixed64 tag = 2;
 }
+
+// VolumePairValue is the persisted cache value for an account volume.
+// Tombstones omit the payload and retain the birth of the deleted value.
+message VolumePairValue {
+  VolumePair payload = 1;
+  optional uint64 birth_sequence = 2;
+}
+
+// AccountMetadataValue is the persisted cache value for account metadata.
+// Tombstones omit the payload and retain the birth of the deleted value.
+message AccountMetadataValue {
+  common.MetadataValue payload = 1;
+  optional uint64 birth_sequence = 2;
+}

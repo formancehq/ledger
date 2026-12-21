@@ -26,44 +26,30 @@ import (
 )
 
 // parseLeanValue validates the header for the slot's attribute type.
-func parseLeanValue(value []byte, cacheType byte) (tag uint64, deleted bool, birth kv.Optional[uint64], valueBytes []byte, err error) {
+func parseLeanValue(value []byte, cacheType byte) (tag uint64, deleted bool, valueBytes []byte, err error) {
 	if len(value) < cacheValueHeaderLen {
-		return 0, false, birth, nil, fmt.Errorf("cache 0xFF value of %d bytes is shorter than the %d-byte lean header — store corrupted",
+		return 0, false, nil, fmt.Errorf("cache 0xFF value of %d bytes is shorter than the %d-byte lean header — store corrupted",
 			len(value), cacheValueHeaderLen)
 	}
-
-	tag = binary.LittleEndian.Uint64(value[:8])
-	headerLen := cacheValueHeaderLen
 	flag := value[8]
-	switch flag &^ cacheValueFlagTombstone {
-	case cacheValueFlagLive:
-		if accountCacheType(cacheType) {
-			return 0, false, birth, nil, fmt.Errorf("incompatible account cache format for cache type 0x%02x", cacheType)
-		}
-	case cacheValueFlagBirth:
-		if !accountCacheType(cacheType) || len(value) < cacheValueBirthHeaderLen {
-			return 0, false, birth, nil, fmt.Errorf("cache 0xFF value has invalid birth header for cache type 0x%02x", cacheType)
-		}
-		headerLen = cacheValueBirthHeaderLen
-		birth = kv.Some(binary.LittleEndian.Uint64(value[cacheValueHeaderLen:headerLen]))
-	case cacheValueFlagUnboundAccount:
-		if !accountCacheType(cacheType) {
-			return 0, false, birth, nil, fmt.Errorf("cache 0xFF value has invalid unbound account flag for cache type 0x%02x", cacheType)
-		}
-	default:
-		return 0, false, birth, nil, fmt.Errorf("cache 0xFF value has unknown tombstone flag 0x%02x at offset 8", flag)
+	flagKind := flag &^ cacheValueFlagTombstone
+	switch {
+	case accountCacheType(cacheType) && flagKind != cacheValueFlagAccount:
+		return 0, false, nil, fmt.Errorf("incompatible account cache format for cache type 0x%02x", cacheType)
+	case !accountCacheType(cacheType) && flagKind != cacheValueFlagLive:
+		return 0, false, nil, fmt.Errorf("cache 0xFF value has unknown tombstone flag 0x%02x at offset 8", flag)
 	}
 	deleted = flag&cacheValueFlagTombstone != 0
-	if deleted && len(value) != headerLen {
-		return 0, false, birth, nil, fmt.Errorf("cache 0xFF tombstone row has %d trailing bytes after the %d-byte lean header — store corrupted or written by an incompatible binary",
-			len(value)-headerLen, headerLen)
+	if deleted && flagKind == cacheValueFlagLive && len(value) != cacheValueHeaderLen {
+		return 0, false, nil, fmt.Errorf("cache 0xFF tombstone row has %d trailing bytes after the %d-byte lean header — store corrupted or written by an incompatible binary",
+			len(value)-cacheValueHeaderLen, cacheValueHeaderLen)
 	}
 
-	return tag, deleted, birth, value[headerLen:], nil
+	return binary.LittleEndian.Uint64(value[:8]), deleted, value[cacheValueHeaderLen:], nil
 }
 
 // cacheSnapshotSlot captures the persist/restore logic for a single cache type.
-// Implemented by protoSnapshotSlot[V] for proto-backed caches.
+// Implemented by protoSnapshotSlot for proto-backed caches.
 type cacheSnapshotSlot interface {
 	// CacheType returns the Pebble attribute prefix byte for this cache type.
 	CacheType() byte
@@ -80,38 +66,22 @@ type cacheSnapshotSlot interface {
 }
 
 type snapshotProto interface {
-	MarshalVT() ([]byte, error)
+	cacheStoredValue
 	UnmarshalVT([]byte) error
-	SizeVT() int
-	MarshalToVT([]byte) (int, error)
 }
 
-// protoSnapshotSlot pairs a protobuf payload with its cached representation.
-type protoSnapshotSlot[V snapshotProto, C any] struct {
-	cacheType     byte
-	ac            *cache.AttributeCache[C]
-	newValue      func() V
-	pack          func(V, kv.Optional[uint64]) C
-	unpack        func(C) (V, kv.Optional[uint64])
-	marshalBuffer []byte // reusable buffer for MarshalToVT to avoid per-key allocations
+// protoSnapshotSlot pairs a preload payload with the protobuf stored in cache.
+type protoSnapshotSlot[V snapshotProto, C snapshotProto] struct {
+	cacheType  byte
+	ac         *cache.AttributeCache[C]
+	newValue   func() V
+	newCached  func() C
+	pack       func(V, *uint64) C
+	birth      func(C) *uint64
+	hasPayload func(C) bool
 }
 
 func (s *protoSnapshotSlot[V, C]) CacheType() byte { return s.cacheType }
-
-// marshalValue marshals v into s.marshalBuffer, growing it if needed.
-// The returned slice is valid until the next marshalValue call.
-func (s *protoSnapshotSlot[V, C]) marshalValue(v V) ([]byte, error) {
-	size := v.SizeVT()
-	if cap(s.marshalBuffer) >= size {
-		s.marshalBuffer = s.marshalBuffer[:size]
-	} else {
-		s.marshalBuffer = make([]byte, size)
-	}
-
-	n, err := v.MarshalToVT(s.marshalBuffer)
-
-	return s.marshalBuffer[:n], err
-}
 
 func (s *protoSnapshotSlot[V, C]) selectGen(genIndex int) kv.KV[attributes.U128, attributes.Entry[C]] {
 	if genIndex == 0 {
@@ -123,16 +93,13 @@ func (s *protoSnapshotSlot[V, C]) selectGen(genIndex int) kv.KV[attributes.U128,
 
 func (s *protoSnapshotSlot[V, C]) Persist(batch *dal.WriteSession, genByte byte, genIndex int) error {
 	for id, entry := range s.selectGen(genIndex).Iter() {
-		value, birth := s.unpack(entry.Data)
-		var raw []byte
-		if !entry.Deleted {
-			var err error
-			raw, err = value.MarshalVT()
-			if err != nil {
-				return fmt.Errorf("marshaling cache value: %w", err)
-			}
+		var err error
+		if entry.Deleted && s.birth == nil {
+			err = writeCacheRaw(batch, genByte, s.cacheType, id, entry.Tag, true, nil)
+		} else {
+			err = writeCacheProto(batch, genByte, s.cacheType, id, entry.Tag, entry.Deleted, entry.Data)
 		}
-		if err := writeCacheRaw(batch, genByte, s.cacheType, id, entry.Tag, entry.Deleted, raw, birth); err != nil {
+		if err != nil {
 			return err
 		}
 	}
@@ -160,22 +127,21 @@ func (s *protoSnapshotSlot[V, C]) MirrorPreload(
 	}
 
 	key := attributes.IDWithTag{ID: attributes.U128FromBytes(attrID.GetId()), Tag: attrID.GetTag()}
-	birth := kv.None[uint64]()
+	var birth *uint64
 	gen0, gen1 := s.ac.Gen0(), s.ac.Gen1()
 	existing0, found0 := gen0.Get(key.ID)
 	existing1, found1 := gen1.Get(key.ID)
-	if accountCacheType(s.cacheType) {
-		birth = kv.Some(value.GetBirthSequence())
-		_, birth0 := s.unpack(existing0.Data)
-		_, birth1 := s.unpack(existing1.Data)
+	if s.birth != nil {
+		seedBirth := value.GetBirthSequence()
+		birth = new(seedBirth)
+		birth0, birth1 := s.birth(existing0.Data), s.birth(existing1.Data)
 		// The birth filter hides an older seed from current reads. The
 		// seed can occupy an empty slot but cannot replace a newer birth.
-		if found0 && birth0.IsDefined() && birth0.Value() > birth.Value() ||
-			found1 && birth1.IsDefined() && birth1.Value() > birth.Value() {
+		if found0 && birth0 != nil && *birth0 > seedBirth || found1 && birth1 != nil && *birth1 > seedBirth {
 			return nil
 		}
-		found0 = found0 && birth0 == birth
-		found1 = found1 && birth1 == birth
+		found0 = found0 && birth0 != nil && *birth0 == seedBirth
+		found1 = found1 && birth1 != nil && *birth1 == seedBirth
 	}
 
 	// A matching tombstone beats a seed. Existing live values stay where
@@ -188,26 +154,26 @@ func (s *protoSnapshotSlot[V, C]) MirrorPreload(
 	}
 
 	entry := attributes.Entry[C]{Tag: key.Tag, Data: s.pack(typed, birth)}
-	valueBytes := rawValue
 	if found1 {
 		entry.Data = existing1.Data
-		effective, _ := s.unpack(entry.Data)
-		var err error
-		valueBytes, err = s.marshalValue(effective)
-		if err != nil {
-			return fmt.Errorf("marshaling preloaded value: %w", err)
+	}
+	write := func(genByte byte) error {
+		if s.birth == nil && !found1 {
+			return writeCacheRaw(batch, genByte, s.cacheType, key.ID, key.Tag, false, rawValue)
 		}
+
+		return writeCacheProto(batch, genByte, s.cacheType, key.ID, key.Tag, false, entry.Data)
 	}
 
 	if !found0 {
 		gen0.Put(key.ID, entry)
-		if err := writeCacheRaw(batch, gen0Byte, s.cacheType, key.ID, key.Tag, false, valueBytes, birth); err != nil {
+		if err := write(gen0Byte); err != nil {
 			return fmt.Errorf("persisting preloaded gen0 value: %w", err)
 		}
 	}
 	if !found1 {
 		gen1.Put(key.ID, entry)
-		if err := writeCacheRaw(batch, gen1Byte, s.cacheType, key.ID, key.Tag, false, valueBytes, birth); err != nil {
+		if err := write(gen1Byte); err != nil {
 			return fmt.Errorf("persisting preloaded gen1 value: %w", err)
 		}
 	}
@@ -246,21 +212,23 @@ func (s *protoSnapshotSlot[V, C]) RestoreEntry(genIndex int) func(u128 attribute
 	store := s.selectGen(genIndex)
 
 	return func(u128 attributes.U128, rawValue []byte) error {
-		tag, deleted, birth, valueBytes, err := parseLeanValue(rawValue, s.cacheType)
+		tag, deleted, valueBytes, err := parseLeanValue(rawValue, s.cacheType)
 		if err != nil {
 			return err
 		}
 
-		// Even an empty live payload decodes as a value (EN-1377).
-		var payload V
-		if !deleted {
-			payload = s.newValue()
-			if err := payload.UnmarshalVT(valueBytes); err != nil {
+		var cached C
+		if !deleted || s.birth != nil {
+			cached = s.newCached()
+			if err := cached.UnmarshalVT(valueBytes); err != nil {
 				return err
+			}
+			if s.hasPayload != nil && s.hasPayload(cached) == deleted {
+				return fmt.Errorf("account cache payload does not match tombstone flag for cache type 0x%02x", s.cacheType)
 			}
 		}
 
-		store.Put(u128, attributes.Entry[C]{Tag: tag, Data: s.pack(payload, birth), Deleted: deleted})
+		store.Put(u128, attributes.Entry[C]{Tag: tag, Data: cached, Deleted: deleted})
 
 		return nil
 	}
@@ -268,21 +236,22 @@ func (s *protoSnapshotSlot[V, C]) RestoreEntry(genIndex int) func(u128 attribute
 
 func newProtoSnapshotSlot[V snapshotProto](cacheType byte, ac *cache.AttributeCache[V], newValue func() V) cacheSnapshotSlot {
 	return &protoSnapshotSlot[V, V]{
-		cacheType: cacheType, ac: ac, newValue: newValue,
-		pack:   func(payload V, _ kv.Optional[uint64]) V { return payload },
-		unpack: func(payload V) (V, kv.Optional[uint64]) { return payload, kv.None[uint64]() },
+		cacheType: cacheType, ac: ac, newValue: newValue, newCached: newValue,
+		pack: func(payload V, _ *uint64) V { return payload },
 	}
 }
 
-func newAccountSnapshotSlot[V snapshotProto](cacheType byte, ac *cache.AttributeCache[attributes.AccountValue[V]], newValue func() V) cacheSnapshotSlot {
-	return &protoSnapshotSlot[V, attributes.AccountValue[V]]{
-		cacheType: cacheType, ac: ac, newValue: newValue,
-		pack: func(payload V, birth kv.Optional[uint64]) attributes.AccountValue[V] {
-			return attributes.AccountValue[V]{Payload: payload, Birth: birth}
-		},
-		unpack: func(value attributes.AccountValue[V]) (V, kv.Optional[uint64]) {
-			return value.Payload, value.Birth
-		},
+func newAccountSnapshotSlot[V interface {
+	snapshotProto
+	comparable
+}, C accountCacheValue[V]](cacheType byte, ac *cache.AttributeCache[C], newValue func() V, pack func(V, *uint64) C) cacheSnapshotSlot {
+	var zero V
+
+	return &protoSnapshotSlot[V, C]{
+		cacheType: cacheType, ac: ac, newValue: newValue, pack: pack,
+		newCached:  func() C { return pack(zero, nil) },
+		birth:      func(value C) *uint64 { return value.CacheBirth() },
+		hasPayload: func(value C) bool { return value.GetPayload() != zero },
 	}
 }
 
@@ -321,8 +290,8 @@ type CacheSnapshotter struct {
 func NewCacheSnapshotter(logger logging.Logger, registry *StateRegistry, bloomFilters *bloom.FilterSet) *CacheSnapshotter {
 	c := registry.Cache
 
-	volumes := newAccountSnapshotSlot(dal.SubAttrVolume, c.Volumes, func() *raftcmdpb.VolumePair { return &raftcmdpb.VolumePair{} })
-	metadata := newAccountSnapshotSlot(dal.SubAttrMetadata, c.AccountMetadata, func() *commonpb.MetadataValue { return &commonpb.MetadataValue{} })
+	volumes := newAccountSnapshotSlot(dal.SubAttrVolume, c.Volumes, func() *raftcmdpb.VolumePair { return &raftcmdpb.VolumePair{} }, volumePairValue)
+	metadata := newAccountSnapshotSlot(dal.SubAttrMetadata, c.AccountMetadata, func() *commonpb.MetadataValue { return &commonpb.MetadataValue{} }, accountMetadataValue)
 	ledgers := newProtoSnapshotSlot(dal.SubAttrLedger, c.Ledgers, func() *commonpb.LedgerInfo { return &commonpb.LedgerInfo{} })
 	boundaries := newProtoSnapshotSlot(dal.SubAttrBoundary, c.Boundaries, func() *raftcmdpb.LedgerBoundaries { return &raftcmdpb.LedgerBoundaries{} })
 	references := newProtoSnapshotSlot(dal.SubAttrReference, c.References, func() *commonpb.TransactionReferenceValue { return &commonpb.TransactionReferenceValue{} })

@@ -9,6 +9,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 func TestAbsentIncarnationUsesProposalOverlayButNotOldCache(t *testing.T) {
@@ -17,7 +18,7 @@ func TestAbsentIncarnationUsesProposalOverlayButNotOldCache(t *testing.T) {
 	account := fsm.Registry.AccountMetadata
 	store := account.KeyStore()
 	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "transient:a"}, Key: "status"}
-	_, _, err := store.Put(key.Bytes(), attributes.AccountValue[*commonpb.MetadataValue]{Payload: commonpb.NewStringValue("old-canonical-slot")})
+	_, _, err := store.Put(key.Bytes(), &raftcmdpb.AccountMetadataValue{Payload: commonpb.NewStringValue("old-canonical-slot")})
 	require.NoError(t, err)
 	derived := account.derive(func(domain.MetadataKey) (kv.Optional[uint64], error) {
 		return kv.None[uint64](), nil
@@ -90,6 +91,7 @@ func TestAccountCacheEntryReplacesBirthInCanonicalSlot(t *testing.T) {
 	entry, ok := account.KeyStore().GetEntry(key.Bytes())
 	require.True(t, ok)
 	require.True(t, entry.Deleted)
-	require.Equal(t, birth, entry.Data.Birth)
-	require.Nil(t, entry.Data.Payload)
+	require.NotNil(t, entry.Data.BirthSequence)
+	require.Equal(t, birth.Value(), entry.Data.GetBirthSequence())
+	require.Nil(t, entry.Data.GetPayload())
 }

@@ -71,7 +71,8 @@ A read at the handler level therefore travels: `Scope` (gate) → overlay → un
 
 Volume and account-metadata overlays expose their protobuf payloads. On a
 parent read, their account adapter resolves the covered incarnation and
-selects a matching `AccountValue` by its birth. The same adapter wraps
+selects a matching `VolumePairValue` or `AccountMetadataValue` by its birth.
+The same adapter wraps
 committed updates and preserves the birth in a tombstone. Generic cache
 entries and overlay updates carry no account-specific fields. The durable
 account cache mirror reads the Gen0 row just written by the current write

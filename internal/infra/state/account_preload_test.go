@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -89,8 +89,8 @@ func TestAccountPreloadKeepsAnOldSeedUnreachableAfterReopening(t *testing.T) {
 	canonical := attributes.KeyIdentity(key.Bytes())
 	entry, found := fsm.Registry.Cache.AccountMetadata.Get(canonical.ID)
 	require.True(t, found)
-	require.Equal(t, commonpb.NewStringValue("old status"), entry.Data.Payload)
-	require.Equal(t, kv.Some(uint64(100)), entry.Data.Birth)
+	require.Equal(t, commonpb.NewStringValue("old status"), entry.Data.GetPayload())
+	require.Equal(t, proto.Uint64(100), entry.Data.BirthSequence)
 	derived := NewDerivedRegistry(fsm.Registry)
 	_, err := derived.AccountMetadata.Get(key)
 	require.ErrorIs(t, err, domain.ErrNotFound)
@@ -116,7 +116,7 @@ func TestAccountPreloadKeepsAnOldSeedUnreachableAfterReopening(t *testing.T) {
 	require.Equal(t, fresh, got, "a same-birth seed must preserve the newer Gen0 write")
 	prior, found := fsm.Registry.Cache.AccountMetadata.Gen1().Get(canonical.ID)
 	require.True(t, found)
-	require.Equal(t, current, prior.Data.Payload, "the newer Gen0 write must not backdate Gen1")
+	require.Equal(t, current, prior.Data.GetPayload(), "the newer Gen0 write must not backdate Gen1")
 }
 
 func TestPrepareAccountPreloadUsesZeroBirthAfterDecode(t *testing.T) {

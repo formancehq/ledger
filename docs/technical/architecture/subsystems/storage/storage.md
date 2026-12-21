@@ -257,14 +257,15 @@ Each row is keyed by generation and cache type:
 [ZoneCache][gen][cacheType][U128]  ->  [8-byte tag LE][1-byte flag][value bytes]
 ```
 
-Flags `0x00` and `0x01` encode live entries and tombstones with the
-nine-byte header for attributes other than account volumes and metadata.
-Flags `0x02` and `0x03` encode canonical account volume and metadata
-entries and add an eight-byte little-endian birth sequence immediately after
-the flag. Flags `0x04` and `0x05` identify canonical account entries
-without a birth, including transient tombstones, with a nine-byte header. Live rows carry the attribute's vtproto
-bytes after the header, including an empty payload for an all-default message.
-Tombstones end at the header.
+The nine-byte header contains the tag and flag for every row. Flags `0x00`
+and `0x01` encode ordinary live entries and header-only tombstones. Flags
+`0x08` and `0x09` encode account volume and metadata entries whose payload
+after the header is a `VolumePairValue` or `AccountMetadataValue` protobuf.
+Both messages carry an optional `birth_sequence` and the attribute payload.
+A live entry carries the payload field, including an empty inner message when
+the value has default fields. An account tombstone omits the payload field
+and retains its birth when bound. The optional field distinguishes birth zero
+from an unbound value.
 
 Apply mutates the selected in-memory cache slot before staging its matching
 Pebble row in the write batch. Business writes and tombstones affect Gen0.
@@ -275,8 +276,8 @@ commits the primary changes, cache rows and applied index together. A failed
 preparation or commit is fatal to the applier. The in-memory cache may be
 ahead of the durable index and recovery rebuilds it from the committed rows.
 
-Recovery rejects account volume or metadata rows with flags `0x00` and
-`0x01`, malformed headers, and tombstones with a payload. Follower sync
+Recovery rejects account volume or metadata rows with earlier flags and
+rejects malformed headers and tombstones carrying an attribute payload. Follower sync
 reports this error during cache recovery after checkpoint installation, before
 the follower proceeds to spool replay. The cache format check leaves the
 persisted rows intact. See the [RC.7 upgrade procedure](../../../../ops/upgrades.md#account-cache-format-in-rc7).

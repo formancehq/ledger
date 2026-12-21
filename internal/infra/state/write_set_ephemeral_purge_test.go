@@ -421,16 +421,16 @@ func TestTombstoneVolumeCache_MarksKeyStoreAbsent(t *testing.T) {
 		Output: commonpb.NewUint256FromUint64(50),
 	}
 
-	_, _, err := machine.Registry.Volumes.KeyStore().Put(keyA.Bytes(), attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: cumulativeA})
+	_, _, err := machine.Registry.Volumes.KeyStore().Put(keyA.Bytes(), &raftcmdpb.VolumePairValue{Payload: cumulativeA})
 	require.NoError(t, err)
-	_, _, err = machine.Registry.Volumes.KeyStore().Put(keyB.Bytes(), attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: cumulativeB})
+	_, _, err = machine.Registry.Volumes.KeyStore().Put(keyB.Bytes(), &raftcmdpb.VolumePairValue{Payload: cumulativeB})
 	require.NoError(t, err)
 
 	// Sanity-check the precondition: the cumulative value is what GetKey returns.
 	got, _, err := machine.Registry.Volumes.KeyStore().GetKey(keyA)
 	require.NoError(t, err)
-	require.Equal(t, uint64(100), got.Payload.GetInput().GetV0())
-	require.Equal(t, uint64(100), got.Payload.GetOutput().GetV0())
+	require.Equal(t, uint64(100), got.GetPayload().GetInput().GetV0())
+	require.Equal(t, uint64(100), got.GetPayload().GetOutput().GetV0())
 
 	updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{
 		{

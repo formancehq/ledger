@@ -99,7 +99,7 @@ func TestCacheSnapshotter_BloomBootOrdering_RestoreIsSynchronous(t *testing.T) {
 			CanonicalKey: volumeKey.Bytes(),
 			New:          pair,
 		}}
-		registry.Cache.Volumes.Gen0().Put(id, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: 1, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: pair}})
+		registry.Cache.Volumes.Gen0().Put(id, attributes.Entry[*raftcmdpb.VolumePairValue]{Tag: 1, Data: &raftcmdpb.VolumePairValue{Payload: pair}})
 		require.NoError(t, mergeAttributeRows(attrs.Volume, batch, 0, updates, registry.Volumes.writeRow))
 		bloomFilters.AddCanonicalKeys(&bloom.BloomUpdates{Volumes: []attributes.U128{id}})
 

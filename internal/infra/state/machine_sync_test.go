@@ -17,7 +17,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
-	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -246,15 +245,15 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 	mirroredKey := domain.MetadataKey{AccountKey: account, Key: "mirrored"}
 	deletedKey := domain.MetadataKey{AccountKey: account, Key: "deleted"}
 	previous := commonpb.NewStringValue("stored Gen1")
-	raw, err := previous.MarshalVT()
+	raw, err := proto.Marshal(&raftcmdpb.AccountMetadataValue{Payload: previous, BirthSequence: proto.Uint64(0)})
 	require.NoError(t, err)
 
 	firstBatch := store.OpenWriteSession()
 	id := attributes.KeyIdentity(mirroredKey.Bytes())
-	// Fixture for the existing on-disk account value format, including birth zero.
-	priorRow := make([]byte, 17)
+	// Fixture using the standard protobuf codec and a present birth of zero.
+	priorRow := make([]byte, 9)
 	binary.LittleEndian.PutUint64(priorRow, id.Tag)
-	priorRow[8] = 0x02
+	priorRow[8] = 0x08
 	priorKey := fillCacheKey(1, dal.SubAttrMetadata, id.ID)
 	require.NoError(t, firstBatch.SetBytes(priorKey[:], append(priorRow, raw...)))
 	require.NoError(t, SetAppliedIndex(firstBatch, 1))
@@ -271,7 +270,7 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 	deleted := attributes.KeyIdentity(deletedKey.Bytes())
 	require.NoError(t, donor.Registry.AccountMetadata.tombstoneCacheOnly(newBatch, 0, deleted.ID, deleted.Tag))
 	unbound := attributes.KeyIdentity((domain.MetadataKey{AccountKey: account, Key: "transient"}).Bytes())
-	require.NoError(t, writeCacheTombstone(newBatch, 0, dal.SubAttrMetadata, unbound.ID, unbound.Tag, kv.None[uint64]()))
+	require.NoError(t, writeCacheProto(newBatch, 0, dal.SubAttrMetadata, unbound.ID, unbound.Tag, true, &raftcmdpb.AccountMetadataValue{}))
 	require.NoError(t, donor.Preload(plan, newBatch, 0))
 	require.NoError(t, SetAppliedIndex(newBatch, 2))
 	require.NoError(t, newBatch.Commit())
@@ -279,10 +278,12 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 	tombstoneKey := fillCacheKey(0, dal.SubAttrMetadata, deleted.ID)
 	persisted, closeRow, err := store.Get(tombstoneKey[:])
 	require.NoError(t, err)
-	expectedRow := make([]byte, 17)
+	expectedRow := make([]byte, 9)
 	binary.LittleEndian.PutUint64(expectedRow, deleted.Tag)
-	expectedRow[8] = 0x03
-	require.Equal(t, expectedRow, persisted)
+	expectedRow[8] = 0x09
+	expectedValue, err := proto.Marshal(&raftcmdpb.AccountMetadataValue{BirthSequence: proto.Uint64(0)})
+	require.NoError(t, err)
+	require.Equal(t, append(expectedRow, expectedValue...), persisted)
 	require.NoError(t, closeRow.Close())
 
 	assertCache := func(t *testing.T, fsm *Machine) {
@@ -290,17 +291,17 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 		cache := fsm.Registry.Cache.AccountMetadata
 		entry, found := cache.Gen0().Get(id.ID)
 		require.True(t, found)
-		require.Equal(t, kv.Some(uint64(0)), entry.Data.Birth)
-		require.Equal(t, previous, entry.Data.Payload, "stored Gen1 beats the stale seed")
+		require.Equal(t, proto.Uint64(0), entry.Data.BirthSequence)
+		require.True(t, proto.Equal(previous, entry.Data.GetPayload()), "stored Gen1 beats the stale seed")
 		deleted := attributes.KeyIdentity(deletedKey.Bytes())
 		entry, found = cache.Get(deleted.ID)
 		require.True(t, found)
 		require.True(t, entry.Deleted)
-		require.Equal(t, kv.Some(uint64(0)), entry.Data.Birth)
+		require.Equal(t, proto.Uint64(0), entry.Data.BirthSequence)
 		entry, found = cache.Get(unbound.ID)
 		require.True(t, found)
 		require.True(t, entry.Deleted)
-		require.False(t, entry.Data.Birth.IsDefined())
+		require.Nil(t, entry.Data.BirthSequence)
 	}
 	restarted := recoverMachineOnStore(t, store)
 	require.NoError(t, NewRecovery(restarted, store).RestoreCacheFromStore())
@@ -322,11 +323,25 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 
 func TestOldAccountCacheFormatStopsRecoveryAndFollowerSync(t *testing.T) {
 	t.Parallel()
+	for _, fixture := range []struct {
+		name string
+		row  []byte
+	}{
+		{name: "birth-scoped-key", row: []byte{0, 0, 0, 0, 0, 0, 0, 0, 1}},
+		{name: "fixed-birth-header", row: []byte{0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0}},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			t.Parallel()
+			checkOldAccountCacheRecovery(t, fixture.row)
+		})
+	}
+}
+
+func checkOldAccountCacheRecovery(t *testing.T, raw []byte) {
+	t.Helper()
 	donor, store, _ := newTestMachine(t)
 	batch := store.OpenWriteSession()
-	// Old account tombstones had a nine-byte header without an account flag.
 	key := fillCacheKey(1, dal.SubAttrVolume, attributes.HashU128([]byte("old cache slot")))
-	raw := []byte{0, 0, 0, 0, 0, 0, 0, 0, 1}
 	require.NoError(t, batch.SetBytes(key[:], raw))
 	require.NoError(t, SetAppliedIndex(batch, 1))
 	require.NoError(t, batch.Commit())

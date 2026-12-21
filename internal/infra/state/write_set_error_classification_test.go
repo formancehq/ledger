@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -321,8 +321,8 @@ func TestValidateTransientVolumes_BaseReadFaultSurfaces(t *testing.T) {
 	})
 	require.NoError(t, err)
 	cacheID := attributes.KeyIdentity(volKey.Bytes())
-	machine.Registry.Cache.Volumes.Put(cacheID.ID, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{
-		Tag: cacheID.Tag ^ 1, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: &raftcmdpb.VolumePair{}, Birth: kv.Some(uint64(0))},
+	machine.Registry.Cache.Volumes.Put(cacheID.ID, attributes.Entry[*raftcmdpb.VolumePairValue]{
+		Tag: cacheID.Tag ^ 1, Data: &raftcmdpb.VolumePairValue{Payload: &raftcmdpb.VolumePair{}, BirthSequence: proto.Uint64(0)},
 	})
 
 	// Build a proposal-wide gated scope that admits the ledger and the volume key.
