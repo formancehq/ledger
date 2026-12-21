@@ -225,8 +225,11 @@ do_one_restore() {
 	# nonempty manifest, not a nonzero upload count.
 	if command -v jq >/dev/null 2>&1; then
 		local files
-		files="$(printf '%s' "$out" | jq -r '.totalFiles // 0' 2>/dev/null)"
-		if [ "${files:-0}" = 0 ]; then
+		if ! files="$(printf '%s' "$out" | jq -r '.totalFiles // 0' 2>/dev/null)" || [ -z "$files" ]; then
+			log "restore: backup output is unreadable: $(printf '%s' "$out" | tail -1)"
+			return 1
+		fi
+		if [ "$files" = 0 ]; then
 			CYCLE_FAILURE="invariant: completed checkpoint backup reported no files: $(printf '%s' "$out" | head -c 300 | tr '\n' ' ')"
 			log "restore: $CYCLE_FAILURE"
 			return 1
