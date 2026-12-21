@@ -1236,20 +1236,15 @@ func TestReplayBloomIncludesCanonicalAccountSlots(t *testing.T) {
 	account := domain.AccountKey{LedgerName: "ledger", Account: "alice"}
 	volume := attributes.KeyIdentity(domain.NewVolumeKey(account.LedgerName, account.Account, "USD", "").Bytes())
 	metadata := attributes.KeyIdentity((domain.MetadataKey{AccountKey: account, Key: "status"}).Bytes())
-	legacy := attributes.LegacyIncarnationCacheKey(metadata, 12)
 	fsm.Registry.Cache.Volumes.Gen0().Put(volume.ID, attributes.Entry[*raftcmdpb.VolumePair]{
 		Tag: volume.Tag, Data: &raftcmdpb.VolumePair{}, BirthSequence: 13, HasBirth: true,
 	})
 	fsm.Registry.Cache.AccountMetadata.Gen1().Put(metadata.ID, attributes.Entry[*commonpb.MetadataValue]{
 		Tag: metadata.Tag, Data: commonpb.NewStringValue("current"), BirthSequence: 13, HasBirth: true,
 	})
-	fsm.Registry.Cache.AccountMetadata.Gen0().Put(legacy.ID, attributes.Entry[*commonpb.MetadataValue]{
-		Tag: legacy.Tag, Data: commonpb.NewStringValue("old"),
-	})
 
 	require.NoError(t, fsm.cacheSnapshotter.replayBloomFromCache(t.Context()))
 	snap := filters.Snapshot()
 	require.True(t, snap.FilterForAttrType(dal.SubAttrVolume).MayContain(volume.ID))
 	require.True(t, snap.FilterForAttrType(dal.SubAttrMetadata).MayContain(metadata.ID))
-	require.False(t, snap.FilterForAttrType(dal.SubAttrMetadata).MayContain(legacy.ID))
 }

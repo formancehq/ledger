@@ -258,9 +258,11 @@ Each row is keyed by generation and cache type:
 ```
 
 Flags `0x00` and `0x01` encode live entries and tombstones with the
-original nine-byte header. Flags `0x02` and `0x03` encode canonical
-account volume and metadata entries and add an eight-byte little-endian birth
-sequence immediately after the flag. Live rows carry the attribute's vtproto
+nine-byte header for attributes other than account volumes and metadata.
+Flags `0x02` and `0x03` encode canonical account volume and metadata
+entries and add an eight-byte little-endian birth sequence immediately after
+the flag. Flags `0x04` and `0x05` identify canonical account entries
+without a birth, including transient tombstones, with a nine-byte header. Live rows carry the attribute's vtproto
 bytes after the header, including an empty payload for an all-default message.
 Tombstones end at the header.
 
@@ -271,11 +273,11 @@ commits the primary changes, cache rows and applied index together. A failed
 preparation or commit is fatal to the applier. The in-memory cache may be
 ahead of the durable index and recovery rebuilds it from the committed rows.
 
-Recovery and in-cluster checkpoint installation accept both header layouts
-and reject malformed headers or tombstones carrying a payload. Legacy
-birth-scoped account keys remain readable through the
-[account lifetime lookup](../attributes/account-lifecycle.md) until ordinary
-rotation retires them.
+Recovery rejects account volume or metadata rows with flags `0x00` and
+`0x01`, malformed headers, and tombstones with a payload. Follower sync
+reports this error during cache recovery after checkpoint installation, before
+the follower proceeds to spool replay. The cache format check leaves the
+persisted rows intact. See the [RC.7 upgrade procedure](../../../../ops/upgrades.md#account-cache-format-in-rc7).
 
 Reversions are **not** part of the cache snapshot. They are stored per-word in Pebble zone `0x03` (`ZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble via `ReadReversions` on startup or snapshot restore.
 

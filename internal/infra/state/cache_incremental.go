@@ -16,12 +16,14 @@ import (
 // Cache values start with an 8-byte LE collision tag and a flag. Flags 0
 // and 1 retain the unbound live/tombstone layout. Flags 2 and 3 mark canonical
 // account entries and add an 8-byte LE birth before the live protobuf payload.
+// Flags 4 and 5 mark account entries without a birth.
 const (
-	cacheValueFlagLive       byte = 0x00
-	cacheValueFlagTombstone  byte = 0x01
-	cacheValueFlagBirth      byte = 0x02
-	cacheValueHeaderLen           = 9
-	cacheValueBirthHeaderLen      = cacheValueHeaderLen + 8
+	cacheValueFlagLive           byte = 0x00
+	cacheValueFlagTombstone      byte = 0x01
+	cacheValueFlagBirth          byte = 0x02
+	cacheValueFlagUnboundAccount byte = 0x04
+	cacheValueHeaderLen               = 9
+	cacheValueBirthHeaderLen          = cacheValueHeaderLen + 8
 )
 
 func accountCacheType(cacheType byte) bool {
@@ -48,6 +50,8 @@ func writeCacheRaw(batch *dal.WriteSession, genByte, cacheType byte, id attribut
 	if birth.IsDefined() {
 		headerLen = cacheValueBirthHeaderLen
 		flag |= cacheValueFlagBirth
+	} else if accountCacheType(cacheType) {
+		flag |= cacheValueFlagUnboundAccount
 	}
 	needed := headerLen
 	if deleted {

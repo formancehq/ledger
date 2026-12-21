@@ -47,10 +47,9 @@ require no capability activation.
 
 Canonical account cache keys reuse the existing coverage ID and the seed's
 existing `birth_sequence` field. Both versions decode the same Raft entries
-and gate reads against the same account incarnation. The new reader can
-recover both cache layouts. The older binary rejects the new local cache
-value header. This is a forward-readable cache format change in the RC.7
-development line and requires no capability ID. See the
+and gate reads against the same account incarnation. The local account cache
+layout changes at the RC.7 fresh-storage boundary. Recovery rejects account
+cache rows in the previous format. This change requires no capability ID. See the
 [account cache upgrade procedure](../../../../ops/upgrades.md#account-cache-format-in-rc7).
 
 The force-removal recovery intent is a dedicated local Pebble key in the

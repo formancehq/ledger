@@ -275,17 +275,16 @@ outcome covers unresolved library selectors and revert targets. See the
 
 ### Account cache format in RC.7
 
-The RC.7 account cache uses canonical volume and metadata keys with the
-birth sequence in the value. In the RC.7 development line, stop all voters
-before switching from a build that still writes birth-scoped cache keys.
-Keep the WAL and data volumes. The updated binary reads existing cache rows
-on restart and in-cluster checkpoint installation. Legacy rows retire through
-ordinary rotation. Client requests and responses keep the same format.
+The RC.7 account cache uses canonical volume and metadata keys with the birth
+sequence in the value. Earlier development builds used a different format.
+Recovery stops if an existing store or a follower checkpoint contains an
+account cache row in that format. It leaves the persisted rows intact.
 
-Use a checkpoint and its matching binary to return to an earlier development
-build. Once the new binary writes a birth-tagged cache row, the earlier
-reader rejects that row. The [RC.6 to RC.7 cutover](#one-time-compatibility-break-in-rc7)
-still uses fresh volumes.
+Stop every voter on the earlier development build and start the target on
+separate fresh WAL and data volumes. Retain the original volumes and use their
+matching binary for rollback. The [RC.6 to RC.7 cutover](#one-time-compatibility-break-in-rc7)
+continues to require fresh volumes. Client requests and responses keep the
+same format.
 
 ### Account-by-asset index in RC.7
 

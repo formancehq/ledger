@@ -82,7 +82,7 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 	tracker := node.NewIndexTracker(1)
 	p := NewBuilder(tracker, c, attrs, store, nil, logger, 0)
 
-	// Existing owners have hot birth-scoped children. Their incarnation is
+	// Existing owners have hot children with a birth token. Their incarnation is
 	// either hot or cold; absent owners instead force durable absence checks
 	// for dependent rows. Build resolves coverage without applying the seeds.
 	specs := make([]benchOrder, orders)

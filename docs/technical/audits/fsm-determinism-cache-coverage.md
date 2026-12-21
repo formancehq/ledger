@@ -219,12 +219,12 @@ normalize or safely tolerate an otherwise valid local history.
 ### Bloom projection provenance and commit boundary
 
 Bloom replay uses the canonical IDs of birth-tagged volume and account
-metadata slots, and skips legacy birth-scoped slots. Persisted canonical
+metadata slots. Persisted canonical
 blocks must still cover writes beyond what the retained cache can replay.
 Write after a rotation, restart before the next rotation, evict both cache
 generations and admit a later credit or metadata read. Compare the original
-totals and metadata. Check that replay adds canonical account IDs without
-adding salted legacy IDs.
+totals and metadata. Check that replay adds canonical account IDs from
+both generations.
 The added persistence work is bounded by proposal keys and their distinct
 blocks, without scanning filter capacity or all attributes on a sealed restart.
 
@@ -706,9 +706,8 @@ next log sequence before mutating the cache. Apply a delayed seed from the
 closed birth after re-funding with an empty child slot. Verify that a covered
 read misses, a current seed replaces the old slot in both generations, and
 a second late seed preserves the current value. Exercise same-birth live
-values and tombstones in each generation, including legacy rows.
-Concurrent NORMAL first
-funding must succeed. A steady TRANSIENT account can store metadata under an
+values and tombstones in each generation. Concurrent NORMAL first funding
+must succeed. A steady TRANSIENT account can store metadata under an
 undated owner.
 
 For terminal `EPHEMERAL` closure, compare the live volume-cell count across all

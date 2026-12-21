@@ -63,20 +63,23 @@ func (a *AttributeCache[T]) Gen1() *kv.ShardedMap[attributes.U128, attributes.En
 // MirrorPreload's gen1-wins seed decision, snapshot persistence) use the
 // Gen0() / Gen1() accessors.
 func (a *AttributeCache[T]) Get(k attributes.U128) (attributes.Entry[T], bool) {
-	if v, ok := a.gen0.Load().Get(k); ok {
-		return v, true
-	}
-
-	return a.gen1.Load().Get(k)
+	return a.GetMatching(k, nil)
 }
 
-// GetAccountEntry looks for the selected birth in Gen0, then Gen1.
-func (a *AttributeCache[T]) GetAccountEntry(key attributes.IDWithTag, birth uint64) (attributes.Entry[T], uint64, bool) {
-	if entry, tag, ok := attributes.LookupAccountEntry(a.Gen0(), key, birth); ok {
-		return entry, tag, true
+// GetMatching searches Gen0 then Gen1 for an entry accepted by match.
+// A nil predicate accepts any entry.
+func (a *AttributeCache[T]) GetMatching(k attributes.U128, match func(attributes.Entry[T]) bool) (attributes.Entry[T], bool) {
+	if entry, ok := getMatching(a.Gen0(), k, match); ok {
+		return entry, true
 	}
 
-	return attributes.LookupAccountEntry(a.Gen1(), key, birth)
+	return getMatching(a.Gen1(), k, match)
+}
+
+func getMatching[T any](gen *kv.ShardedMap[attributes.U128, attributes.Entry[T]], k attributes.U128, match func(attributes.Entry[T]) bool) (entry attributes.Entry[T], found bool) {
+	entry, found = gen.Get(k)
+
+	return entry, found && (match == nil || match(entry))
 }
 
 func (a *AttributeCache[T]) Put(k attributes.U128, v attributes.Entry[T]) {
@@ -161,27 +164,14 @@ const (
 // raft index `at`. Takes a read lock on the cache to ensure a consistent view
 // of currentGeneration and the gen0/gen1 data during the check.
 func (a *AttributeCache[T]) CheckCache(at uint64, k attributes.U128) CacheStatus {
-	return a.checkCache(at, func(gen *kv.ShardedMap[attributes.U128, attributes.Entry[T]]) (bool, bool) {
-		_, found := gen.Get(k)
+	_, status := a.CheckCacheEntry(at, k, nil)
 
-		return found, found
-	})
+	return status
 }
 
-// CheckAccountCache reports a hit only for a matching birth and collision tag.
-// Without an owner, only the cache horizon is relevant.
-func (a *AttributeCache[T]) CheckAccountCache(at uint64, key attributes.IDWithTag, birth uint64, ownerPresent bool) CacheStatus {
-	return a.checkCache(at, func(gen *kv.ShardedMap[attributes.U128, attributes.Entry[T]]) (bool, bool) {
-		if !ownerPresent {
-			return false, false
-		}
-		entry, tag, found := attributes.LookupAccountEntry(gen, key, birth)
-
-		return found, found && entry.Tag == tag
-	})
-}
-
-func (a *AttributeCache[T]) checkCache(at uint64, match func(*kv.ShardedMap[attributes.U128, attributes.Entry[T]]) (found, hit bool)) CacheStatus {
+// CheckCacheEntry selects the first matching entry that will survive until at.
+// A nil predicate accepts any entry.
+func (a *AttributeCache[T]) CheckCacheEntry(at uint64, k attributes.U128, match func(attributes.Entry[T]) bool) (entry attributes.Entry[T], status CacheStatus) {
 	a.Cache.mu.RLock()
 	defer a.Cache.mu.RUnlock()
 
@@ -206,7 +196,7 @@ func (a *AttributeCache[T]) checkCache(at uint64, match func(*kv.ShardedMap[attr
 	// the concurrent apply resolves the outcome; do NOT let the uint64
 	// subtraction underflow into the CacheUnreachable default branch.
 	if futureGeneration < actualGeneration {
-		return CacheMiss
+		return entry, CacheMiss
 	}
 
 	switch futureGeneration - actualGeneration {
@@ -215,38 +205,25 @@ func (a *AttributeCache[T]) checkCache(at uint64, match func(*kv.ShardedMap[attr
 		// gen holds the key: the FSM apply path reads via Get which
 		// falls back to Gen1, so the caller only needs to know "in
 		// cache anywhere".
-		found, hit := match(a.Gen0())
-		if !found {
-			_, hit = match(a.Gen1())
-		}
-		if hit {
-			return CacheHit
+		if entry, ok := a.GetMatching(k, match); ok {
+			return entry, CacheHit
 		}
 
-		return CacheMiss
+		return entry, CacheMiss
 	case 1:
-		// Next generation — one rotation expected before apply. Rotation
-		// moves old Gen0 into new Gen1 and empties new Gen0; old Gen1 is
-		// discarded.
-		//
-		// If Gen0 has the key now, post-rotation it sits in new Gen1 only.
-		// Get's gen0→gen1 fallback still surfaces it (and lazy Del promotes
-		// on tombstone if the handler deletes).
-		if _, hit := match(a.Gen0()); hit {
-			return CacheHit
+		// After one rotation, only current Gen0 entries survive.
+		if entry, ok := getMatching(a.Gen0(), k, match); ok {
+			return entry, CacheHit
 		}
 
-		// If Gen0 lacks the key, the entry (if it exists) lives in old
-		// Gen1 which rotation will discard — no promote can save it.
-		// Fall through to CacheMiss so the caller loads from store.
-		return CacheMiss
+		return entry, CacheMiss
 	default:
 		// 2+ generations ahead — any preload value computed now would be
 		// rotated out (gen0 -> gen1 -> discarded) before apply. Signal an
 		// unreachable horizon so admission can reject the proposal with a
 		// transient error; the client retries and admission re-admits with
 		// a fresh prediction once the FSM apply has caught up.
-		return CacheUnreachable
+		return entry, CacheUnreachable
 	}
 }
 

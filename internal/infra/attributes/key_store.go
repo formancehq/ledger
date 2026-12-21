@@ -118,22 +118,25 @@ func (s *KeyStore[K, T]) GetForBirth(canonical []byte, birth kv.Optional[uint64]
 func (s *KeyStore[K, T]) lookup(canonical []byte, key IDWithTag, birth kv.Optional[uint64]) (Entry[T], bool, error) {
 	var entry Entry[T]
 	var found bool
-	tag := key.Tag
 	if birth.IsDefined() {
-		// AttributeCache resolves each Raft generation in order. A plain KV
-		// (used by standalone stores) has only one generation to inspect.
-		if cache, ok := s.M.(interface {
-			GetAccountEntry(IDWithTag, uint64) (Entry[T], uint64, bool)
+		// Keep collisions visible to the caller even when the colliding
+		// entry belongs to a different birth.
+		match := func(entry Entry[T]) bool {
+			return entry.Tag != key.Tag || entry.MatchesBirth(birth.Value())
+		}
+		if source, ok := s.M.(interface {
+			GetMatching(U128, func(Entry[T]) bool) (Entry[T], bool)
 		}); ok {
-			entry, tag, found = cache.GetAccountEntry(key, birth.Value())
+			entry, found = source.GetMatching(key.ID, match)
 		} else {
-			entry, tag, found = LookupAccountEntry(s.M, key, birth.Value())
+			entry, found = s.M.Get(key.ID)
+			found = found && match(entry)
 		}
 	} else {
 		entry, found = s.M.Get(key.ID)
 	}
-	if found && entry.Tag != tag {
-		return Entry[T]{}, false, newErrCollisionDetected(canonical, entry.Tag, tag)
+	if found && entry.Tag != key.Tag {
+		return Entry[T]{}, false, newErrCollisionDetected(canonical, entry.Tag, key.Tag)
 	}
 
 	return entry, found && (birth.IsDefined() || !entry.HasBirth), nil
@@ -207,6 +210,10 @@ type Entry[T any] struct {
 	BirthSequence uint64
 	HasBirth      bool
 	Deleted       bool
+}
+
+func (e Entry[T]) MatchesBirth(birth uint64) bool {
+	return e.HasBirth && e.BirthSequence == birth
 }
 
 func (e Entry[T]) Birth() kv.Optional[uint64] {

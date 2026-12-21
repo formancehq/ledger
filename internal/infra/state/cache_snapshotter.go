@@ -25,8 +25,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// parseLeanValue accepts legacy unbound values and birth-tagged account
-// values. A malformed header or tombstone is a recovery error.
+// parseLeanValue validates the header for the slot's attribute type.
 func parseLeanValue(value []byte, cacheType byte) (tag uint64, deleted bool, birth kv.Optional[uint64], valueBytes []byte, err error) {
 	if len(value) < cacheValueHeaderLen {
 		return 0, false, birth, nil, fmt.Errorf("cache 0xFF value of %d bytes is shorter than the %d-byte lean header — store corrupted",
@@ -36,15 +35,23 @@ func parseLeanValue(value []byte, cacheType byte) (tag uint64, deleted bool, bir
 	tag = binary.LittleEndian.Uint64(value[:8])
 	headerLen := cacheValueHeaderLen
 	flag := value[8]
-	if flag & ^(cacheValueFlagTombstone|cacheValueFlagBirth) != 0 {
-		return 0, false, birth, nil, fmt.Errorf("cache 0xFF value has unknown tombstone flag 0x%02x at offset 8", flag)
-	}
-	if flag&cacheValueFlagBirth != 0 {
+	switch flag &^ cacheValueFlagTombstone {
+	case cacheValueFlagLive:
+		if accountCacheType(cacheType) {
+			return 0, false, birth, nil, fmt.Errorf("incompatible account cache format for cache type 0x%02x", cacheType)
+		}
+	case cacheValueFlagBirth:
 		if !accountCacheType(cacheType) || len(value) < cacheValueBirthHeaderLen {
 			return 0, false, birth, nil, fmt.Errorf("cache 0xFF value has invalid birth header for cache type 0x%02x", cacheType)
 		}
 		headerLen = cacheValueBirthHeaderLen
 		birth = kv.Some(binary.LittleEndian.Uint64(value[cacheValueHeaderLen:headerLen]))
+	case cacheValueFlagUnboundAccount:
+		if !accountCacheType(cacheType) {
+			return 0, false, birth, nil, fmt.Errorf("cache 0xFF value has invalid unbound account flag for cache type 0x%02x", cacheType)
+		}
+	default:
+		return 0, false, birth, nil, fmt.Errorf("cache 0xFF value has unknown tombstone flag 0x%02x at offset 8", flag)
 	}
 	deleted = flag&cacheValueFlagTombstone != 0
 	if deleted && len(value) != headerLen {
@@ -68,8 +75,8 @@ type cacheSnapshotSlot interface {
 	// and mirrors exactly those changes to 0xFF.
 	MirrorPreload(batch *dal.WriteSession, gen0Byte, gen1Byte byte, attrID *raftcmdpb.AttributeID, value *raftcmdpb.AttributeValue) error
 	ValidatePreload(attrID *raftcmdpb.AttributeID, value *raftcmdpb.AttributeValue) error
-	// IterKeys reports each hash and whether it is canonical for Bloom replay.
-	IterKeys(genIndex int) iter.Seq2[attributes.U128, bool]
+	// IterKeys reports the canonical keys in the given Raft generation.
+	IterKeys(genIndex int) iter.Seq[attributes.U128]
 }
 
 // protoSnapshotSlot implements cacheSnapshotSlot for a proto-backed AttributeCache.
@@ -136,25 +143,20 @@ func (s *protoSnapshotSlot[V]) MirrorPreload(
 	key := attributes.IDWithTag{ID: attributes.U128FromBytes(attrID.GetId()), Tag: attrID.GetTag()}
 	entry := attributes.Entry[V]{Tag: key.Tag, Data: typed}
 	gen0, gen1 := s.ac.Gen0(), s.ac.Gen1()
-	var existing0, existing1 attributes.Entry[V]
-	var found0, found1 bool
+	existing0, found0 := gen0.Get(key.ID)
+	existing1, found1 := gen1.Get(key.ID)
 	if accountCacheType(s.cacheType) {
 		birth := value.GetBirthSequence()
 		entry.BirthSequence = birth
 		entry.HasBirth = true
-		// A seed carries the source birth but no owner address. A stale
-		// seed can occupy an empty slot, where it stays invisible to reads
-		// of the current owner. It must never displace a newer birth.
-		for _, generation := range [...]*kv.ShardedMap[attributes.U128, attributes.Entry[V]]{gen0, gen1} {
-			if existing, ok := generation.Get(key.ID); ok && existing.HasBirth && existing.BirthSequence > birth {
-				return nil
-			}
+		// An older seed may occupy an empty slot. The birth filter hides it
+		// from current reads. It cannot displace a newer birth.
+		if found0 && existing0.HasBirth && existing0.BirthSequence > birth ||
+			found1 && existing1.HasBirth && existing1.BirthSequence > birth {
+			return nil
 		}
-		existing0, _, found0 = attributes.LookupAccountEntry(gen0, key, birth)
-		existing1, _, found1 = attributes.LookupAccountEntry(gen1, key, birth)
-	} else {
-		existing0, found0 = gen0.Get(key.ID)
-		existing1, found1 = gen1.Get(key.ID)
+		found0 = found0 && existing0.MatchesBirth(birth)
+		found1 = found1 && existing1.MatchesBirth(birth)
 	}
 
 	// A matching tombstone beats a seed. Existing live values stay where
@@ -202,24 +204,17 @@ func (s *protoSnapshotSlot[V]) ValidatePreload(attrID *raftcmdpb.AttributeID, va
 		if existing, ok := generation.Get(key.ID); ok && existing.Tag != key.Tag {
 			return fmt.Errorf("cacheType=0x%x: U128 collision with different tag", s.cacheType)
 		}
-		if accountCacheType(s.cacheType) {
-			legacy := attributes.LegacyIncarnationCacheKey(key, value.GetBirthSequence())
-			if existing, ok := generation.Get(legacy.ID); ok && !existing.HasBirth && existing.Tag != legacy.Tag {
-				return fmt.Errorf("cacheType=0x%x: legacy U128 collision with different tag", s.cacheType)
-			}
-		}
 	}
 
 	return nil
 }
 
-func (s *protoSnapshotSlot[V]) IterKeys(genIndex int) iter.Seq2[attributes.U128, bool] {
+func (s *protoSnapshotSlot[V]) IterKeys(genIndex int) iter.Seq[attributes.U128] {
 	store := s.selectGen(genIndex)
-	account := accountCacheType(s.cacheType)
 
-	return func(yield func(attributes.U128, bool) bool) {
-		for u128, entry := range store.Iter() {
-			if !yield(u128, !account || entry.HasBirth) {
+	return func(yield func(attributes.U128) bool) {
+		for u128 := range store.Iter() {
+			if !yield(u128) {
 				return
 			}
 		}
@@ -944,11 +939,9 @@ func (s *CacheSnapshotter) hasPersistedBloomBlocks(store dal.RecoveryReader) (bo
 	return present, nil
 }
 
-// replayBloomFromCache adds canonical keys from Gen0 and Gen1. Legacy account
-// slots are excluded because their hashes encode the account birth. Sealed
-// Bloom blocks already cover the durable primary rows behind those slots.
+// replayBloomFromCache adds canonical keys from Gen0 and Gen1.
 //
-// The filter snapshot is captured once so that all attribute types are resolved
+// // The filter snapshot is captured once so that all attribute types are resolved
 // from the same snapshot. Without this, a concurrent Rebuild could swap the
 // pointer between slots, causing some replays to target the old snapshot and
 // others the new one.
@@ -965,14 +958,12 @@ func (s *CacheSnapshotter) replayBloomFromCache(ctx context.Context) error {
 		}
 
 		for _, genIndex := range []int{0, 1} {
-			for u128, canonical := range slot.IterKeys(genIndex) {
+			for u128 := range slot.IterKeys(genIndex) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
 
-				if canonical {
-					f.Add(u128)
-				}
+				f.Add(u128)
 			}
 		}
 	}

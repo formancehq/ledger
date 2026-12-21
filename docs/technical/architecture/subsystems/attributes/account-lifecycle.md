@@ -41,9 +41,9 @@ same-birth writes and tombstones in both cache generations. Gen0 wins reads,
 and a matching Gen1 value supplies the bytes when a seed needs to fill Gen0.
 
 The cache lookup adds no coverage keys, Pebble reads or Raft bytes. New bound
-cache rows add eight bytes for the birth. During forward recovery, lookups
-can fall back to the legacy salted slot for the requested birth within each
-generation. Legacy rows age out through ordinary rotation.
+cache rows add eight bytes for the birth. The attribute cache selects entries
+using a caller-supplied predicate. Account birth checks stay with its callers.
+Recovery requires the [canonical account cache format](../../../../ops/upgrades.md#account-cache-format-in-rc7).
 A TRANSIENT account can have a
 dated incarnation from an earlier persistence mode. A steady TRANSIENT
 account that stores metadata gets an owner for seed provenance without

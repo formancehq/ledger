@@ -586,3 +586,30 @@ func TestCache_AllAttributeCachesRotate(t *testing.T) {
 	_, ok = cache.AccountMetadata.Get(key)
 	assert.False(t, ok)
 }
+
+func TestAttributeCacheSelectsEntriesWithinPredictedHorizon(t *testing.T) {
+	t.Parallel()
+	c, err := New(100, nil)
+	require.NoError(t, err)
+	ac := newAttributeCache[string](c, "test")
+	key := attributes.HashU128([]byte("attribute"))
+	ac.Put(key, attributes.Entry[string]{Data: "previous"})
+	ac.Rotate()
+	ac.Put(key, attributes.Entry[string]{Data: "latest"})
+
+	match := func(entry attributes.Entry[string]) bool { return entry.Data == "previous" }
+	got, found := ac.GetMatching(key, match)
+	require.True(t, found)
+	require.Equal(t, "previous", got.Data)
+	got, status := ac.CheckCacheEntry(1, key, match)
+	require.Equal(t, CacheHit, status)
+	require.Equal(t, "previous", got.Data)
+	_, status = ac.CheckCacheEntry(101, key, match)
+	require.Equal(t, CacheMiss, status)
+	_, status = ac.CheckCacheEntry(201, key, match)
+	require.Equal(t, CacheUnreachable, status)
+
+	got, status = ac.CheckCacheEntry(101, key, nil)
+	require.Equal(t, CacheHit, status)
+	require.Equal(t, "latest", got.Data)
+}

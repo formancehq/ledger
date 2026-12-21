@@ -193,7 +193,13 @@ func resolveCoverage[T interface {
 		identity, dependent := identities[id]
 		var status cache.CacheStatus
 		if dependent {
-			status = attrCache.CheckAccountCache(nextIndex, attributes.IDWithTag{ID: id, Tag: tag}, identity.birth, identity.present)
+			var cached attributes.Entry[T]
+			cached, status = attrCache.CheckCacheEntry(nextIndex, id, func(candidate attributes.Entry[T]) bool {
+				return identity.present && (candidate.Tag != tag || candidate.MatchesBirth(identity.birth))
+			})
+			if status == cache.CacheHit && cached.Tag != tag {
+				status = cache.CacheMiss
+			}
 		} else {
 			status = attrCache.CheckCache(nextIndex, id)
 		}

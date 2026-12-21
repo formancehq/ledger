@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"os"
 	"testing"
@@ -239,35 +238,21 @@ func TestSynchronizeWithLeaderDrainsBackgroundChannels(t *testing.T) {
 	require.Len(t, followerMachine.bloomRebuildCh, 0, "bloomRebuildCh leaked stale reason")
 }
 
-func TestAccountCacheRecoversMixedFormatsAndInstallsCheckpoint(t *testing.T) {
+func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 	t.Parallel()
 	donor, store, _ := newTestMachine(t)
 	account := domain.AccountKey{LedgerName: "ledger", Account: "alice"}
-	legacyKey := domain.MetadataKey{AccountKey: account, Key: "legacy"}
 	mirroredKey := domain.MetadataKey{AccountKey: account, Key: "mirrored"}
 	deletedKey := domain.MetadataKey{AccountKey: account, Key: "deleted"}
-	canonicalDeletedKey := domain.MetadataKey{AccountKey: account, Key: "canonical-delete"}
-	legacyValue := commonpb.NewStringValue("from legacy Gen1")
-	raw, err := legacyValue.MarshalVT()
+	previous := commonpb.NewStringValue("stored Gen1")
+	raw, err := previous.MarshalVT()
 	require.NoError(t, err)
 
-	oldBatch := store.OpenWriteSession()
-	// Use the original on-disk encoding directly, including an old birth-zero
-	// slot and tombstone. No new writer is involved in producing the fixture.
-	for _, key := range []domain.MetadataKey{legacyKey, mirroredKey, deletedKey} {
-		id := attributes.LegacyIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), 0)
-		diskKey := fillCacheKey(1, dal.SubAttrMetadata, id.ID)
-		header := make([]byte, 9)
-		binary.LittleEndian.PutUint64(header, id.Tag)
-		require.NoError(t, oldBatch.SetBytes(diskKey[:], append(header, raw...)))
-		if key == deletedKey {
-			diskKey = fillCacheKey(0, dal.SubAttrMetadata, id.ID)
-			tombstone := append(append([]byte(nil), header[:8]...), byte(1))
-			require.NoError(t, oldBatch.SetBytes(diskKey[:], tombstone))
-		}
-	}
-	require.NoError(t, SetAppliedIndex(oldBatch, 1))
-	require.NoError(t, oldBatch.Commit())
+	firstBatch := store.OpenWriteSession()
+	id := attributes.KeyIdentity(mirroredKey.Bytes())
+	require.NoError(t, writeCacheRaw(firstBatch, 1, dal.SubAttrMetadata, id.ID, id.Tag, false, raw, kv.Some(uint64(0))))
+	require.NoError(t, SetAppliedIndex(firstBatch, 1))
+	require.NoError(t, firstBatch.Commit())
 	firstCheckpoint, err := store.CreateSnapshot()
 	require.NoError(t, err)
 	require.NoError(t, NewRecovery(donor, store).RestoreCacheFromStore())
@@ -275,42 +260,35 @@ func TestAccountCacheRecoversMixedFormatsAndInstallsCheckpoint(t *testing.T) {
 	newBatch := store.OpenWriteSession()
 	plan := &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{
 		metadataPreloadSeed(t, mirroredKey, 0), metadataPreloadSeed(t, deletedKey, 0),
-		metadataPreloadSeed(t, canonicalDeletedKey, 0),
 	}}
 	require.NoError(t, donor.Preload(plan, newBatch, 0))
-	require.NoError(t, donor.Registry.AccountMetadata.TombstoneCacheOnly(newBatch, 0, canonicalDeletedKey.Bytes(), kv.Some(uint64(0))))
+	require.NoError(t, donor.Registry.AccountMetadata.TombstoneCacheOnly(newBatch, 0, deletedKey.Bytes(), kv.Some(uint64(0))))
+	unbound := attributes.KeyIdentity((domain.MetadataKey{AccountKey: account, Key: "transient"}).Bytes())
+	require.NoError(t, writeCacheTombstone(newBatch, 0, dal.SubAttrMetadata, unbound.ID, unbound.Tag, kv.None[uint64]()))
 	require.NoError(t, donor.Preload(plan, newBatch, 0))
 	require.NoError(t, SetAppliedIndex(newBatch, 2))
 	require.NoError(t, newBatch.Commit())
 
-	assertMixed := func(t *testing.T, fsm *Machine) {
+	assertCache := func(t *testing.T, fsm *Machine) {
 		t.Helper()
 		cache := fsm.Registry.Cache.AccountMetadata
-		key := attributes.KeyIdentity(mirroredKey.Bytes())
-		entry, found := cache.Gen0().Get(key.ID)
-		require.True(t, found, "the mirror fills the canonical Gen0 slot")
+		entry, found := cache.Gen0().Get(id.ID)
+		require.True(t, found)
 		require.Equal(t, kv.Some(uint64(0)), entry.Birth())
-		require.Equal(t, legacyValue, entry.Data, "legacy Gen1 beats the stale seed")
-		key = attributes.KeyIdentity(legacyKey.Bytes())
-		entry, tag, found := cache.GetAccountEntry(key, 0)
-		require.True(t, found)
-		require.Equal(t, tag, entry.Tag)
-		require.Equal(t, legacyValue, entry.Data)
-		key = attributes.KeyIdentity(deletedKey.Bytes())
-		entry, _, found = cache.GetAccountEntry(key, 0)
-		require.True(t, found)
-		require.True(t, entry.Deleted, "the legacy tombstone must shadow both the live row and the seed")
-		_, found = cache.Gen0().Get(key.ID)
-		require.False(t, found, "the stale seed must leave the canonical slot empty")
-		key = attributes.KeyIdentity(canonicalDeletedKey.Bytes())
-		entry, _, found = cache.GetAccountEntry(key, 0)
+		require.Equal(t, previous, entry.Data, "stored Gen1 beats the stale seed")
+		deleted := attributes.KeyIdentity(deletedKey.Bytes())
+		entry, found = cache.Get(deleted.ID)
 		require.True(t, found)
 		require.True(t, entry.Deleted)
 		require.Equal(t, kv.Some(uint64(0)), entry.Birth())
+		entry, found = cache.Get(unbound.ID)
+		require.True(t, found)
+		require.True(t, entry.Deleted)
+		require.False(t, entry.HasBirth)
 	}
 	restarted := recoverMachineOnStore(t, store)
 	require.NoError(t, NewRecovery(restarted, store).RestoreCacheFromStore())
-	assertMixed(t, restarted)
+	assertCache(t, restarted)
 
 	seq, err := store.CreateSnapshot()
 	require.NoError(t, err)
@@ -323,5 +301,31 @@ func TestAccountCacheRecoversMixedFormatsAndInstallsCheckpoint(t *testing.T) {
 	index, err := syncer.SynchronizeWithLeader(t.Context(), &copyDirFetcher{srcDir: dir}, nil)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), index)
-	assertMixed(t, follower)
+	assertCache(t, follower)
+}
+
+func TestOldAccountCacheFormatStopsRecoveryAndFollowerSync(t *testing.T) {
+	t.Parallel()
+	donor, store, _ := newTestMachine(t)
+	batch := store.OpenWriteSession()
+	// Old account tombstones had a nine-byte header without an account flag.
+	key := fillCacheKey(1, dal.SubAttrVolume, attributes.HashU128([]byte("old cache slot")))
+	raw := []byte{0, 0, 0, 0, 0, 0, 0, 0, 1}
+	require.NoError(t, batch.SetBytes(key[:], raw))
+	require.NoError(t, SetAppliedIndex(batch, 1))
+	require.NoError(t, batch.Commit())
+
+	err := NewRecovery(donor, store).RestoreCacheFromStore()
+	require.ErrorContains(t, err, "incompatible account cache format")
+
+	seq, err := store.CreateSnapshot()
+	require.NoError(t, err)
+	dir, err := store.GetCheckpointPath(seq)
+	require.NoError(t, err)
+	follower, followerStore, _ := newTestMachine(t)
+	syncer := NewSynchronizer(follower, NewRecovery(follower, followerStore), dal.NewIncomingRestoreFactory(followerStore))
+	require.NoError(t, syncer.InstallSnapshot(t.Context(), &raftpb.Snapshot{Metadata: &raftpb.SnapshotMetadata{Index: proto.Uint64(1)}}))
+	_, err = syncer.SynchronizeWithLeader(t.Context(), &copyDirFetcher{srcDir: dir}, nil)
+	require.ErrorContains(t, err, "restoring cache after sync")
+	require.ErrorContains(t, err, "incompatible account cache format")
 }
