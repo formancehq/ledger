@@ -526,3 +526,84 @@ func TestHealthChecker_RestartsStuckPeerConnection(t *testing.T) {
 		hc.check(make(chan struct{}))
 	})
 }
+
+// A successful poll clears the count, so failures separated by a success never
+// add up to a re-dial.
+func TestHealthChecker_SuccessClearsPeerFailureCount(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		failing := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
+		working := pollTestConn(t, &pollTestServer{})
+
+		polls := 0
+		results := []*grpc.ClientConn{failing, failing, working, failing, failing}
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).DoAndReturn(func(uint64) *grpc.ClientConn {
+			conn := results[polls]
+			polls++
+
+			return conn
+		}).Times(len(results))
+		pool.EXPECT().RestartConnection(gomock.Any()).Times(0)
+
+		ns := NewMocknodeState(ctrl)
+		ns.EXPECT().IsLeader().Return(true).AnyTimes()
+		ns.EXPECT().GetNodeID().Return(uint64(7)).AnyTimes()
+		ns.EXPECT().MemberIDs().Return([]uint64{7, 8}).AnyTimes()
+		pollFailures, err := sdkmetric.NewMeterProvider().Meter("health-check-test").Int64Counter("test.clear.poll.failures")
+		require.NoError(t, err)
+
+		hc := &HealthChecker{
+			node:         ns,
+			collector:    newFreshCollector(t),
+			servicePool:  pool,
+			logger:       logging.Testing(),
+			pollFailures: pollFailures,
+		}
+
+		for range results {
+			hc.check(make(chan struct{}))
+		}
+	})
+}
+
+// Failures counted while this node was leader do not add up with failures of a
+// later leadership term.
+func TestHealthChecker_LeadershipLossClearsPeerFailureCount(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).Return(pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})).AnyTimes()
+		pool.EXPECT().RestartConnection(gomock.Any()).Times(0)
+
+		leader := true
+		ns := NewMocknodeState(ctrl)
+		ns.EXPECT().IsLeader().DoAndReturn(func() bool { return leader }).AnyTimes()
+		ns.EXPECT().GetNodeID().Return(uint64(7)).AnyTimes()
+		ns.EXPECT().MemberIDs().Return([]uint64{7, 8}).AnyTimes()
+		pollFailures, err := sdkmetric.NewMeterProvider().Meter("health-check-test").Int64Counter("test.term.poll.failures")
+		require.NoError(t, err)
+
+		hc := &HealthChecker{
+			node:         ns,
+			collector:    newFreshCollector(t),
+			servicePool:  pool,
+			logger:       logging.Testing(),
+			pollFailures: pollFailures,
+		}
+
+		hc.check(make(chan struct{}))
+		hc.check(make(chan struct{}))
+
+		leader = false
+		hc.check(make(chan struct{}))
+
+		leader = true
+		hc.check(make(chan struct{}))
+		hc.check(make(chan struct{}))
+	})
+}

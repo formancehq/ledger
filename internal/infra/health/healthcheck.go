@@ -231,7 +231,10 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 	if !hc.node.IsLeader() {
 		// OnLeadershipChange invalidates the verdict synchronously. Keep the
 		// follower path side-effect free so a slow old-term poll cannot establish
-		// a current-term verdict.
+		// a current-term verdict. Failure counts from an earlier term are dropped
+		// so they cannot add up with failures of a later one.
+		hc.peerFailures = nil
+
 		return
 	}
 	leadershipEpoch := hc.leadershipEpoch.Load()
@@ -597,8 +600,6 @@ func (hc *HealthChecker) logIfAtBlock(nodeID uint64, walUsed, walTotal uint64, w
 	}
 }
 
-// exceedsClockSkew queries a peer's physical clock and returns true if the skew
-// exceeds the configured threshold.
 // restartStuckPeer re-dials the connection to a peer once its polls have failed
 // peerRestartAfterFailures times in a row, then starts counting again.
 func (hc *HealthChecker) restartStuckPeer(peerID uint64) {
@@ -625,6 +626,8 @@ func (hc *HealthChecker) restartStuckPeer(peerID uint64) {
 	hc.logger.WithFields(map[string]any{"node_id": peerID}).Infof("Restarted connection to peer after repeated failed polls")
 }
 
+// exceedsClockSkew queries a peer's physical clock and returns true if the skew
+// exceeds the configured threshold.
 func (hc *HealthChecker) exceedsClockSkew(baseCtx context.Context, client clusterpb.ClusterServiceClient, nodeID uint64) bool {
 	callCtx, callCancel := context.WithTimeout(baseCtx, healthCheckCallTimeout)
 	defer callCancel()
