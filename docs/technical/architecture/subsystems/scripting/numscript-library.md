@@ -246,7 +246,7 @@ Admission
 Raft replication (all nodes)
     │
     ▼
-FSM Apply: processCreateTransaction
+FSM Apply: processLedgerExecution
     ├── GetNumscriptLatestVersion → greatest
     ├── verify journaled pointer observation
     │        └── changed → STALE_INPUTS_RESOLUTION (retry)

@@ -237,7 +237,9 @@ scripted order that reaches preparation requires a journal. Prove that a
 retained outcome and an eligible reference skip still take precedence over a
 missing journal, and that reaching preparation without it leaves no audit
 entry or idempotency result. Exercise the same precedence when admission
-forwards `READ_LIMIT_EXCEEDED`, then prove that a fresh request which reaches
+forwards `READ_LIMIT_EXCEEDED`. Use
+`TestPreparationReadLimitStopsWithoutSkippableReference` to verify that an
+empty reference stops later preparation despite the skip opt-in. Prove that a fresh request which reaches
 the limit returns terminal `EXECUTION_PLAN_TOO_LARGE` without freezing the
 key. Grow the serialized plan of a keyed retry while keeping its intent
 unchanged. The reduced batch must replay a live key, preserve key-conflict

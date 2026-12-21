@@ -83,10 +83,9 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 		logPayload, err = processAddMetadata(ledger, applyData.AddMetadata, ctx)
 	case *raftcmdpb.LedgerApplyOrder_DeleteMetadata:
 		logPayload, err = processDeleteMetadata(ledger, applyData.DeleteMetadata, ctx)
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		logPayload, err = processCreateTransaction(ledger, applyData.CreateTransaction, ctx)
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		logPayload, err = processExecuteNumscript(ledger, applyData.ExecuteNumscript, ctx)
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction, *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		intent, _ := domain.ExecutionIntentFor(apply)
+		logPayload, err = processLedgerExecution(ledger, intent, ctx)
 	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
 		logPayload, err = processRevertTransaction(ledger, applyData.RevertTransaction, ctx)
 	case *raftcmdpb.LedgerApplyOrder_SetMetadataFieldType:

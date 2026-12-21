@@ -153,7 +153,7 @@ and records the selector reads through the final absence in the order's
 preparation journal. A matching absence produces a definitive refusal.
 
 At apply, the idempotency lookup runs first. A matching live key replays its
-outcome without an audit entry. Otherwise `processCreateTransaction` resolves the
+outcome without an audit entry. Otherwise `processLedgerExecution` resolves the
 selector from the covered cache entries and returns `NUMSCRIPT_NOT_FOUND`, with
 the name and, for an exact or observed version, the version. The failure audit
 records the attempted orders, and a keyed refusal is frozen like any other
@@ -227,7 +227,7 @@ does not predict to skip keeps the fail-fast refusal: no outcome is retained
 for it.
 
 At apply, the idempotency lookup runs first. A matching live key replays its
-outcome without an audit entry. Otherwise `processCreateTransaction` runs its
+outcome without an audit entry. Otherwise `processLedgerExecution` runs its
 usual checks: ledger deletion, then the reference. An existing reference skips
 the order. Past the reference check, `replanFailedScript` repeats compilation and, if
 compilation succeeds, runs the VM against the order's coverage without staging
