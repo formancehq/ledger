@@ -227,11 +227,17 @@ func replayOrdersMatch(bulk oracle.Bulk, orders []oracle.OrderResult, logs []*co
 
 		case order.TxID != 0:
 			tx := data.GetCreatedTransaction().GetTransaction()
-			ct := req.GetApply().GetAction().GetCreateTransaction()
+			ct := oracle.CreateOf(req)
 			if tx.GetId() != order.TxID ||
 				tx.GetReference() != ct.GetReference() ||
 				!postingsEqual(order.Postings, tx.GetPostings()) ||
 				!accountMetaMapEqual(order.AccountMetadata, data.GetCreatedTransaction().GetAccountMetadata()) {
+				return false
+			}
+
+		case order.MetadataOnly:
+			updated := data.GetAccountMetadataUpdated()
+			if updated == nil || !accountMetaMapEqual(order.AccountMetadata, updated.GetAccountMetadata()) {
 				return false
 			}
 		}

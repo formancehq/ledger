@@ -24,6 +24,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/invariants"
 
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 )
 
@@ -250,21 +251,21 @@ const (
 	ZoneClusterPersistent byte = 0x08
 )
 
-// Attribute sub-prefixes (zone 0x01), ordered by hot-path write frequency.
+// Attribute sub-prefixes (zone 0x01) reuse the canonical attribute codes.
 const (
-	SubAttrVolume             byte = 0x01
-	SubAttrMetadata           byte = 0x02
-	SubAttrTransaction        byte = 0x03
-	SubAttrLedger             byte = 0x04
-	SubAttrBoundary           byte = 0x05
-	SubAttrReference          byte = 0x06
-	SubAttrLedgerMetadata     byte = 0x07
-	SubAttrSinkConfig         byte = 0x08
-	SubAttrNumscriptVersion   byte = 0x09
-	SubAttrNumscriptContent   byte = 0x0A
-	SubAttrPreparedQuery      byte = 0x0B
-	SubAttrIndex              byte = 0x0C
-	SubAttrAccountIncarnation byte = 0x0D
+	SubAttrVolume             = attrcode.Volume
+	SubAttrMetadata           = attrcode.Metadata
+	SubAttrTransaction        = attrcode.Transaction
+	SubAttrLedger             = attrcode.Ledger
+	SubAttrBoundary           = attrcode.Boundary
+	SubAttrReference          = attrcode.Reference
+	SubAttrLedgerMetadata     = attrcode.LedgerMetadata
+	SubAttrSinkConfig         = attrcode.SinkConfig
+	SubAttrNumscriptVersion   = attrcode.NumscriptVersion
+	SubAttrNumscriptContent   = attrcode.NumscriptContent
+	SubAttrPreparedQuery      = attrcode.PreparedQuery
+	SubAttrIndex              = attrcode.Index
+	SubAttrAccountIncarnation = attrcode.AccountIncarnation
 )
 
 // Cache sub-prefixes (zone 0x02).

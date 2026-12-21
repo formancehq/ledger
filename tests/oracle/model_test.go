@@ -139,6 +139,30 @@ func TestGlobalState_Apply_ChartOps(t *testing.T) {
 	require.Equal(t, domain.ErrReasonAccountTypeNotFound, gone.Reason)
 }
 
+func TestGlobalState_Apply_AccountTypePatternConflict(t *testing.T) {
+	t.Parallel()
+
+	first := NewGlobalState().Apply(bulkOf(&servicepb.Request{
+		Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
+			Name: "L",
+			AccountTypes: map[string]*commonpb.AccountType{
+				"t-21": {Pattern: "t-1:{id}"},
+			},
+		}},
+	}))
+	require.True(t, first.OK, first.Reason)
+
+	add := oracletest.AddTypeReq("t-1")
+	conflict := first.State.Apply(bulkOf(add))
+	require.False(t, conflict.OK)
+	require.Equal(t, domain.ErrReasonAccountTypeConflict, conflict.Reason)
+	require.Equal(t, first.State.Fingerprint(), conflict.State.Fingerprint())
+
+	replaced := conflict.State.Apply(bulkOf(oracletest.RemoveTypeReq("t-21"), add))
+	require.True(t, replaced.OK, replaced.Reason)
+	require.True(t, replaced.State.Ledger("L").types.Has("t-1"))
+}
+
 func TestGlobalState_Apply_IdempotencyReplay(t *testing.T) {
 	t.Parallel()
 
@@ -1130,9 +1154,9 @@ func TestPreparedQueryAdmissionReasonMirrorsAdmissionShapeGate(t *testing.T) {
 		want := domain.ValidateFilterAdmissionShape(tc.filter)
 		require.NotNil(t, want, name)
 
-		require.Equal(t, want.Reason(), preparedQueryAdmissionReason(pqReq("q", tc.target, tc.filter)), "create %s", name)
-		require.Equal(t, want.Reason(), preparedQueryAdmissionReason(pqUpdateReq("q", tc.filter)), "update %s", name)
-		require.Empty(t, preparedQueryPayloadReason(&commonpb.PreparedQuery{Name: "q", Target: tc.target, Filter: tc.filter}),
+		require.Equal(t, want.Reason(), preparedQueryAdmissionRejection(pqReq("q", tc.target, tc.filter)).Reason(), "create %s", name)
+		require.Equal(t, want.Reason(), preparedQueryAdmissionRejection(pqUpdateReq("q", tc.filter)).Reason(), "update %s", name)
+		require.Nil(t, preparedQueryPayloadRejection(&commonpb.PreparedQuery{Name: "q", Target: tc.target, Filter: tc.filter}),
 			"the FSM mirror must not refuse %s", name)
 	}
 }

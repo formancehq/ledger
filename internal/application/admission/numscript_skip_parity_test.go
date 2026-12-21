@@ -76,10 +76,10 @@ func TestResolveScripts_SkippedExecuteNumscriptNotFolded(t *testing.T) {
 			`send [USD/2 100] (source = @world destination = @skip:src)`, "taken", true),
 		scriptOrder(testLedgerName, dependentBalanceScript("skip:src")),
 	}
-	got := resolveHashFor(t, admission, newBulkOverlay(), batch, 1)
+	got := resolveJournalFor(t, admission, newBulkOverlay(), batch, 1)
 	baselineStore := createTestStore(t)
 	baseline, _ := createTestAdmission(t, baselineStore)
-	want := resolveHashFor(t, baseline, newBulkOverlay(), []*raftcmdpb.Order{
+	want := resolveJournalFor(t, baseline, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, dependentBalanceScript("skip:src")),
 	}, 0)
 	require.Equal(t, want, got)
@@ -157,7 +157,7 @@ func writeReverted(t *testing.T, admission *Admission, ledger string, txID uint6
 }
 
 // dependentBalanceScript reads balance(@acct) and sends it onward — a script
-// whose resolution hash depends on the account's balance, so a phantom
+// whose preparation journal depends on the account's balance, so a phantom
 // predecessor balance effect would poison it.
 func dependentBalanceScript(acct string) string {
 	return `
@@ -173,7 +173,7 @@ send $all (source = @` + acct + ` destination = @dest)
 // TRANSACTION_REFERENCE_CONFLICT and carries a reference already present in
 // storage is dropped by the FSM (matchOrderSkip), so its balance effect must NOT
 // be folded into a later Numscript's resolution. Before the fix, admission folded
-// the phantom deposit and the dependent order's hash diverged from the FSM's,
+// the phantom deposit and the dependent order's journal diverged from the FSM's,
 // wedging the batch on STALE_INPUTS_RESOLUTION forever.
 func TestResolveScripts_SkippedReferenceConflictNotFolded(t *testing.T) {
 	t.Parallel()
@@ -190,31 +190,31 @@ func TestResolveScripts_SkippedReferenceConflictNotFolded(t *testing.T) {
 	admissionBatch, _ := createTestAdmission(t, storeBatch)
 	// The reference already exists → order 0 will be skipped by the FSM.
 	writeReference(t, admissionBatch, testLedgerName, "dup-ref", 42)
-	batchHash := resolveHashFor(t, admissionBatch, newBulkOverlay(), batch, 1)
-	require.NotEmpty(t, batchHash, "order 1 reads a balance, so it must carry a resolution hash")
+	batchReads := resolveJournalFor(t, admissionBatch, newBulkOverlay(), batch, 1)
+	require.NotEmpty(t, batchReads, "order 1 reads a balance, so it must carry a preparation journal")
 
 	// Reference: order 1 resolved standalone against an EMPTY store — the state
 	// the FSM sees once order 0 has been dropped (skip:src still at 0).
 	storeRef := createTestStore(t)
 	admissionRef, _ := createTestAdmission(t, storeRef)
-	refHash := resolveHashFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
+	referenceReads := resolveJournalFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, dependentBalanceScript("skip:src")),
 	}, 0)
 
-	require.Equal(t, refHash, batchHash,
-		"a skipped predecessor must contribute no balance effect — the dependent hash must match the empty-store resolution")
+	require.Equal(t, referenceReads, batchReads,
+		"a skipped predecessor must contribute no balance effect — the dependent journal must match the empty-store resolution")
 
 	// Sanity: had the predecessor been folded (the pre-fix bug), the resolved
-	// balance would be 100 and the hash would differ. Prove that by folding the
-	// same deposit via a NON-skippable predecessor and confirming a different hash.
+	// balance would be 100 and the journal would differ. Prove that by folding the
+	// same deposit via a NON-skippable predecessor and confirming a different journal.
 	storeFolded := createTestStore(t)
 	admissionFolded, _ := createTestAdmission(t, storeFolded)
-	foldedHash := resolveHashFor(t, admissionFolded, newBulkOverlay(), []*raftcmdpb.Order{
+	foldedReads := resolveJournalFor(t, admissionFolded, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, `send [USD/2 100] (source = @world destination = @skip:src)`),
 		scriptOrder(testLedgerName, dependentBalanceScript("skip:src")),
 	}, 1)
-	require.NotEqual(t, foldedHash, batchHash,
-		"folding the deposit (100) yields a different hash — confirming the skip actually suppressed the effect")
+	require.NotEqual(t, foldedReads, batchReads,
+		"folding the deposit (100) yields a different journal — confirming the skip actually suppressed the effect")
 }
 
 // TestResolveScripts_NonConflictingReferenceStillFolded pins the OTHER half of
@@ -235,8 +235,8 @@ func TestResolveScripts_NonConflictingReferenceStillFolded(t *testing.T) {
 
 	storeBatch := createTestStore(t)
 	admissionBatch, _ := createTestAdmission(t, storeBatch)
-	batchHash := resolveHashFor(t, admissionBatch, newBulkOverlay(), batch, 1)
-	require.NotEmpty(t, batchHash)
+	batchReads := resolveJournalFor(t, admissionBatch, newBulkOverlay(), batch, 1)
+	require.NotEmpty(t, batchReads)
 
 	// Reference: order 1 resolved standalone against a store where fresh:src
 	// already holds the post-deposit 100 — the state the FSM sees once order 0
@@ -244,11 +244,11 @@ func TestResolveScripts_NonConflictingReferenceStillFolded(t *testing.T) {
 	storeRef := createTestStore(t)
 	admissionRef, _ := createTestAdmission(t, storeRef)
 	writeVolume(t, admissionRef, testLedgerName, "fresh:src", "USD/2", 100, 0)
-	refHash := resolveHashFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
+	referenceReads := resolveJournalFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, dependentBalanceScript("fresh:src")),
 	}, 0)
 
-	require.Equal(t, refHash, batchHash,
+	require.Equal(t, referenceReads, batchReads,
 		"a successful predecessor (fresh reference) must still fold its balance effect, skip opt-in notwithstanding")
 }
 
@@ -273,32 +273,32 @@ func TestResolveScripts_SkippedAlreadyRevertedNotFolded(t *testing.T) {
 	admissionBatch, _ := createTestAdmission(t, storeBatch)
 	writeVolume(t, admissionBatch, testLedgerName, "rev:acct", "USD/2", 250, 0)
 	writeReverted(t, admissionBatch, testLedgerName, 1) // tx 1 already reverted
-	batchHash := resolveHashFor(t, admissionBatch, overlay, batch, 1)
-	require.NotEmpty(t, batchHash)
+	batchReads := resolveJournalFor(t, admissionBatch, overlay, batch, 1)
+	require.NotEmpty(t, batchReads)
 
 	// Reference: order 1 resolved standalone against rev:acct = 250 — the state
 	// the FSM sees once order 0 has been dropped (no reversed posting applied).
 	storeRef := createTestStore(t)
 	admissionRef, _ := createTestAdmission(t, storeRef)
 	writeVolume(t, admissionRef, testLedgerName, "rev:acct", "USD/2", 250, 0)
-	refHash := resolveHashFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
+	referenceReads := resolveJournalFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, dependentBalanceScript("rev:acct")),
 	}, 0)
 
-	require.Equal(t, refHash, batchHash,
-		"a skipped (already-reverted) predecessor must contribute no balance effect — the dependent hash must match the un-reverted 250 resolution")
+	require.Equal(t, referenceReads, batchReads,
+		"a skipped (already-reverted) predecessor must contribute no balance effect — the dependent journal must match the un-reverted 250 resolution")
 
 	// Sanity: a NON-already-reverted revert of the same shape folds the reversed
-	// posting (rev:acct → 150), yielding a different hash.
+	// posting (rev:acct → 150), yielding a different journal.
 	storeApplied := createTestStore(t)
 	admissionApplied, _ := createTestAdmission(t, storeApplied)
 	writeVolume(t, admissionApplied, testLedgerName, "rev:acct", "USD/2", 250, 0)
 	appliedOverlay := newBulkOverlay()
-	appliedHash := resolveHashFor(t, admissionApplied, appliedOverlay, []*raftcmdpb.Order{
+	appliedReads := resolveJournalFor(t, admissionApplied, appliedOverlay, []*raftcmdpb.Order{
 		revertOrderSkippable(appliedOverlay, testLedgerName, 1, posting("world", "rev:acct", "USD/2", 100)),
 		scriptOrder(testLedgerName, dependentBalanceScript("rev:acct")),
 	}, 1)
-	require.NotEqual(t, appliedHash, batchHash,
+	require.NotEqual(t, appliedReads, batchReads,
 		"an applied revert folds the reversed posting (250→150) — confirming the skip actually suppressed the effect")
 }
 
@@ -323,29 +323,29 @@ func TestResolveScripts_IntraBatchDuplicateReferenceSkipped(t *testing.T) {
 
 	storeBatch := createTestStore(t)
 	admissionBatch, _ := createTestAdmission(t, storeBatch)
-	batchHash := resolveHashFor(t, admissionBatch, newBulkOverlay(), batch, 2)
-	require.NotEmpty(t, batchHash)
+	batchReads := resolveJournalFor(t, admissionBatch, newBulkOverlay(), batch, 2)
+	require.NotEmpty(t, batchReads)
 
 	// Reference: order 2 resolved against ib:src = 100 (only the first deposit).
 	storeRef := createTestStore(t)
 	admissionRef, _ := createTestAdmission(t, storeRef)
 	writeVolume(t, admissionRef, testLedgerName, "ib:src", "USD/2", 100, 0)
-	refHash := resolveHashFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
+	referenceReads := resolveJournalFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, dependentBalanceScript("ib:src")),
 	}, 0)
 
-	require.Equal(t, refHash, batchHash,
+	require.Equal(t, referenceReads, batchReads,
 		"the second create (duplicate reference) is skipped intra-batch — only the first deposit (100) may fold")
 
-	// Sanity: had both deposits folded (200), the hash would differ.
+	// Sanity: had both deposits folded (200), the journal would differ.
 	storeBoth := createTestStore(t)
 	admissionBoth, _ := createTestAdmission(t, storeBoth)
 	writeVolume(t, admissionBoth, testLedgerName, "ib:src", "USD/2", 200, 0)
-	bothHash := resolveHashFor(t, admissionBoth, newBulkOverlay(), []*raftcmdpb.Order{
+	bothReads := resolveJournalFor(t, admissionBoth, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, dependentBalanceScript("ib:src")),
 	}, 0)
-	require.NotEqual(t, bothHash, batchHash,
-		"folding both deposits (200) yields a different hash — confirming the second create was suppressed")
+	require.NotEqual(t, bothReads, batchReads,
+		"folding both deposits (200) yields a different journal — confirming the second create was suppressed")
 }
 
 // TestResolveScripts_PostingsOnlyReferenceRecordedForIntraBatchSkip pins the
@@ -355,7 +355,7 @@ func TestResolveScripts_IntraBatchDuplicateReferenceSkipped(t *testing.T) {
 // (TRANSACTION_REFERENCE_CONFLICT) exactly as the FSM will drop it. Before the
 // fix the postings-only branch continued before the reference-recording block, so
 // the duplicate was NOT predicted to skip, its effects were folded as phantom
-// state, and the dependent order's inputs-resolution hash diverged from the FSM —
+// state, and the dependent order's preparation journal diverged from the FSM —
 // wedging the batch on STALE_INPUTS_RESOLUTION forever.
 func TestResolveScripts_PostingsOnlyReferenceRecordedForIntraBatchSkip(t *testing.T) {
 	t.Parallel()
@@ -372,30 +372,30 @@ func TestResolveScripts_PostingsOnlyReferenceRecordedForIntraBatchSkip(t *testin
 
 	storeBatch := createTestStore(t)
 	admissionBatch, _ := createTestAdmission(t, storeBatch)
-	batchHash := resolveHashFor(t, admissionBatch, newBulkOverlay(), batch, 2)
-	require.NotEmpty(t, batchHash)
+	batchReads := resolveJournalFor(t, admissionBatch, newBulkOverlay(), batch, 2)
+	require.NotEmpty(t, batchReads)
 
 	// Reference: order 2 resolved against ib:src = 100 (only the first deposit).
 	storeRef := createTestStore(t)
 	admissionRef, _ := createTestAdmission(t, storeRef)
 	writeVolume(t, admissionRef, testLedgerName, "ib:src", "USD/2", 100, 0)
-	refHash := resolveHashFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
+	referenceReads := resolveJournalFor(t, admissionRef, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, dependentBalanceScript("ib:src")),
 	}, 0)
 
-	require.Equal(t, refHash, batchHash,
+	require.Equal(t, referenceReads, batchReads,
 		"the postings-only duplicate-reference create is skipped intra-batch — only the first deposit (100) may fold")
 
-	// Sanity: had both deposits folded (200), the hash would differ — this is the
+	// Sanity: had both deposits folded (200), the journal would differ — this is the
 	// pre-fix behaviour where the postings-only reference was never recorded.
 	storeBoth := createTestStore(t)
 	admissionBoth, _ := createTestAdmission(t, storeBoth)
 	writeVolume(t, admissionBoth, testLedgerName, "ib:src", "USD/2", 200, 0)
-	bothHash := resolveHashFor(t, admissionBoth, newBulkOverlay(), []*raftcmdpb.Order{
+	bothReads := resolveJournalFor(t, admissionBoth, newBulkOverlay(), []*raftcmdpb.Order{
 		scriptOrder(testLedgerName, dependentBalanceScript("ib:src")),
 	}, 0)
-	require.NotEqual(t, bothHash, batchHash,
-		"folding both deposits (200) yields a different hash — confirming the second create was suppressed")
+	require.NotEqual(t, bothReads, batchReads,
+		"folding both deposits (200) yields a different journal — confirming the second create was suppressed")
 }
 
 // TestPredictOrderSkip_NoOptInNeverSkips guards the matchOrderSkip parity: an

@@ -64,7 +64,7 @@ func TestRoutedController_GetLedgerFallbackDoesNotFenceCheckpointMetadata(t *tes
 
 		return handler(ctx, req)
 	}))
-	servicepb.RegisterBucketServiceServer(leaderServer, grpcadp.NewBucketServiceServer(logger, leaderController, leaderController, leaderStore, nil, attrs, nil, nil, 0, "", meters, nil, nil, version.Info{}, nil))
+	servicepb.RegisterBucketServiceServer(leaderServer, grpcadp.NewBucketServiceServer(logger, leaderController, leaderController, leaderStore, nil, attrs, nil, nil, 0, "", meters, nil, nil, version.Info{}, nil, false))
 	clusterpb.RegisterClusterServiceServer(leaderServer, checkpointMetadataHandler(leaderStore))
 	leaderAddr := serveCheckpointFenceRPC(t, leaderServer)
 	pool := transport.NewConnectionPool(transport.TLSPolicy{}, transport.PoolConfig{})
@@ -81,7 +81,7 @@ func TestRoutedController_GetLedgerFallbackDoesNotFenceCheckpointMetadata(t *tes
 	require.Empty(t, followerState.GetNodes(), "followers report their local cursor without leader topology")
 	routed := NewRoutedController(followerController, follower, pool)
 	followerServer := grpc.NewServer()
-	servicepb.RegisterBucketServiceServer(followerServer, grpcadp.NewBucketServiceServer(logger, routed, followerController, followerStore, nil, attrs, nil, nil, 0, "", meters, follower, pool, version.Info{}, nil))
+	servicepb.RegisterBucketServiceServer(followerServer, grpcadp.NewBucketServiceServer(logger, routed, followerController, followerStore, nil, attrs, nil, nil, 0, "", meters, follower, pool, version.Info{}, nil, false))
 	clusterpb.RegisterClusterServiceServer(followerServer, checkpointMetadataHandler(followerStore))
 	followerConn := dialCheckpointFenceRPC(t, serveCheckpointFenceRPC(t, followerServer))
 	bucket := servicepb.NewBucketServiceClient(followerConn)

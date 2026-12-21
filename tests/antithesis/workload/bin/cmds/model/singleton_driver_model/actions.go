@@ -70,9 +70,27 @@ func poolName(src *generation.Source) string {
 }
 
 // "t-N:i" — same prefix space as type names. numIDsPerPrefix is
-// small enough that re-targeting the same cell is frequent.
+// small enough that re-targeting the same cell is frequent. One id in sixteen
+// is drawn from shapedIDs instead, so segment-type constraints see values
+// that only some of them accept.
 func poolAddress(src *generation.Source) string {
+	if oneIn(src, 16) {
+		return poolName(src) + ":" + generation.Choice(src, shapedIDs)
+	}
+
 	return fmt.Sprintf("%s:%d", poolName(src), src.Uint64Range(0, numIDsPerPrefix-1))
+}
+
+// shapedIDs straddle the segment-type constraints: hex of both cases and
+// parities, UUIDs of both cases and one malformed, a decimal past 2^64, and
+// plain words.
+var shapedIDs = []string{
+	"ab", "AB12", "abc", "x",
+	"123e4567-e89b-12d3-a456-426614174000",
+	"123E4567-E89B-12D3-A456-426614174000",
+	"123e4567e89b12d3a456426614174000",
+	"99999999999999999999999",
+	"word",
 }
 
 // randomColor uses explicit equal-probability decisions for the geometric
@@ -361,7 +379,7 @@ func generateLifecycle(src *generation.Source, g oracle.GlobalState, ledgers []s
 		return actions.CreateLedgerAction(generation.Choice(src, deleted), nil)
 	}
 	if len(live) < liveTarget {
-		if generation.Choice(src, []uint8{0, 1, 2, 3}) == 0 {
+		if oneIn(src, 8) {
 			request := &servicepb.Request{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
 				Name: newLedger, Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR,
 				Metadata:     randomMetaMap(src),
@@ -389,7 +407,9 @@ func generateLifecycle(src *generation.Source, g oracle.GlobalState, ledgers []s
 
 	switch generation.Choice(src, []uint8{0, 1, 2, 3}) {
 	case 0:
-		if len(live) > 0 {
+		// Rare: a deletion wipes the history (libraries, built indexes, account
+		// lifetimes) that the slower coverage probes need a ledger to accumulate.
+		if len(live) > 0 && oneIn(src, 8) {
 			return actions.DeleteLedgerAction(generation.Choice(src, live))
 		}
 
@@ -700,12 +720,47 @@ func generateAddAccountType(src *generation.Source, ledger string) *servicepb.Re
 			AddAccountType: &servicepb.AddAccountTypeLedgerRequest{
 				Ledger: ledger,
 				AccountType: &commonpb.AccountType{
-					Name:        name,
-					Pattern:     pattern,
-					Persistence: persistence,
+					Name:         name,
+					Pattern:      pattern,
+					Persistence:  persistence,
+					SegmentTypes: pickSegmentTypes(src),
 				},
 			},
 		},
+	}
+}
+
+// pickSegmentTypes leaves three types in four unconstrained. The rest
+// constrain {id} with each kind of SegmentType, and rarely with an invalid
+// regex or an unknown variable, both refused as INVALID_PATTERN.
+func pickSegmentTypes(src *generation.Source) map[string]*commonpb.SegmentType {
+	if !oneIn(src, 4) {
+		return nil
+	}
+
+	regex := func(re string) *commonpb.SegmentType {
+		return &commonpb.SegmentType{Constraint: &commonpb.SegmentType_Regex{Regex: re}}
+	}
+
+	switch src.Intn(9) {
+	case 0:
+		return map[string]*commonpb.SegmentType{"id": {Constraint: &commonpb.SegmentType_Uint64{Uint64: &commonpb.Uint64Constraint{}}}}
+	case 1:
+		return map[string]*commonpb.SegmentType{"id": {Constraint: &commonpb.SegmentType_Bytes{Bytes: &commonpb.BytesConstraint{}}}}
+	case 2:
+		return map[string]*commonpb.SegmentType{"id": {Constraint: &commonpb.SegmentType_Uuid{Uuid: &commonpb.UUIDConstraint{}}}}
+	case 3:
+		return map[string]*commonpb.SegmentType{"id": regex("[0-9]*[02468]")}
+	case 4:
+		return map[string]*commonpb.SegmentType{"id": regex("[a-z]+")}
+	case 5:
+		return map[string]*commonpb.SegmentType{"id": regex("[0-9]")}
+	case 6:
+		return map[string]*commonpb.SegmentType{"id": regex("(")}
+	case 7:
+		return map[string]*commonpb.SegmentType{"nope": {Constraint: &commonpb.SegmentType_Uint64{Uint64: &commonpb.Uint64Constraint{}}}}
+	default:
+		return map[string]*commonpb.SegmentType{"id": {}}
 	}
 }
 

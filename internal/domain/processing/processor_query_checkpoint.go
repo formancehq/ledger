@@ -66,8 +66,6 @@ func processDeleteQueryCheckpoint(order *raftcmdpb.DeleteQueryCheckpointOrder, c
 	}
 
 	ctx.Scope.DeleteQueryCheckpoint(id)
-	// QueryCheckpointDeleted is derived from DeletedQueryCheckpointLog by
-	// deriveSignals.
 
 	return &commonpb.LogPayload{
 		Type: &commonpb.LogPayload_DeletedQueryCheckpoint{

@@ -122,9 +122,7 @@ func NewOrderListReader(s []*Order) OrderListReader { return orderListReadonly(s
 // Call Mutate() to obtain a mutable clone.
 type OrderTechnicalReader interface {
 	GetCoverageBits() []byte
-	GetPreloadUnavailable() bool
-	GetRevertTargetDigest() []byte
-	GetInputCheckpoints() [][]byte
+	GetPreparationReadJournal() PreparationReadJournalReader
 	Mutate() *OrderTechnical
 }
 
@@ -134,24 +132,12 @@ func (r *orderTechnicalReadonly) GetCoverageBits() []byte {
 	return bytes.Clone((*OrderTechnical)(r).GetCoverageBits())
 }
 
-func (r *orderTechnicalReadonly) GetPreloadUnavailable() bool {
-	return (*OrderTechnical)(r).GetPreloadUnavailable()
-}
-
-func (r *orderTechnicalReadonly) GetRevertTargetDigest() []byte {
-	return bytes.Clone((*OrderTechnical)(r).GetRevertTargetDigest())
-}
-
-func (r *orderTechnicalReadonly) GetInputCheckpoints() [][]byte {
-	src := (*OrderTechnical)(r).GetInputCheckpoints()
-	if src == nil {
+func (r *orderTechnicalReadonly) GetPreparationReadJournal() PreparationReadJournalReader {
+	v := (*OrderTechnical)(r).GetPreparationReadJournal()
+	if v == nil {
 		return nil
 	}
-	out := make([][]byte, len(src))
-	for i, b := range src {
-		out[i] = bytes.Clone(b)
-	}
-	return out
+	return v.AsReader()
 }
 
 func (r *orderTechnicalReadonly) Mutate() *OrderTechnical {
@@ -206,6 +192,185 @@ func (l orderTechnicalListReadonly) Range(yield func(int, OrderTechnicalReader) 
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewOrderTechnicalListReader(s []*OrderTechnical) OrderTechnicalListReader {
 	return orderTechnicalListReadonly(s)
+}
+
+// PreparationReadJournalReader provides read-only access to PreparationReadJournal.
+// Call Mutate() to obtain a mutable clone.
+type PreparationReadJournalReader interface {
+	GetReads() [][]byte
+	GetOutcome() PreparationReadJournal_Outcome
+	GetLimitExceeded() ExecutionPlanLimitReader
+	GetExpectedOutputs() [][]byte
+	Mutate() *PreparationReadJournal
+}
+
+type preparationReadJournalReadonly PreparationReadJournal
+
+func (r *preparationReadJournalReadonly) GetReads() [][]byte {
+	src := (*PreparationReadJournal)(r).GetReads()
+	if src == nil {
+		return nil
+	}
+	out := make([][]byte, len(src))
+	for i, b := range src {
+		out[i] = bytes.Clone(b)
+	}
+	return out
+}
+
+func (r *preparationReadJournalReadonly) GetOutcome() PreparationReadJournal_Outcome {
+	return (*PreparationReadJournal)(r).GetOutcome()
+}
+
+func (r *preparationReadJournalReadonly) GetLimitExceeded() ExecutionPlanLimitReader {
+	v := (*PreparationReadJournal)(r).GetLimitExceeded()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *preparationReadJournalReadonly) GetExpectedOutputs() [][]byte {
+	src := (*PreparationReadJournal)(r).GetExpectedOutputs()
+	if src == nil {
+		return nil
+	}
+	out := make([][]byte, len(src))
+	for i, b := range src {
+		out[i] = bytes.Clone(b)
+	}
+	return out
+}
+
+func (r *preparationReadJournalReadonly) Mutate() *PreparationReadJournal {
+	return (*PreparationReadJournal)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this PreparationReadJournal.
+func (m *PreparationReadJournal) AsReader() PreparationReadJournalReader {
+	if m == nil {
+		return nil
+	}
+	return (*preparationReadJournalReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this PreparationReadJournal.
+func (m *PreparationReadJournal) Mutate() *PreparationReadJournal {
+	return m.CloneVT()
+}
+
+// PreparationReadJournalListReader provides read-only iteration over []*PreparationReadJournal.
+type PreparationReadJournalListReader interface {
+	Len() int
+	Get(i int) PreparationReadJournalReader
+	Range(yield func(int, PreparationReadJournalReader) bool)
+}
+
+type preparationReadJournalListReadonly []*PreparationReadJournal
+
+func (l preparationReadJournalListReadonly) Len() int { return len(l) }
+
+func (l preparationReadJournalListReadonly) Get(i int) PreparationReadJournalReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l preparationReadJournalListReadonly) Range(yield func(int, PreparationReadJournalReader) bool) {
+	for i, v := range l {
+		var r PreparationReadJournalReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewPreparationReadJournalListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewPreparationReadJournalListReader(s []*PreparationReadJournal) PreparationReadJournalListReader {
+	return preparationReadJournalListReadonly(s)
+}
+
+// ExecutionPlanLimitReader provides read-only access to ExecutionPlanLimit.
+// Call Mutate() to obtain a mutable clone.
+type ExecutionPlanLimitReader interface {
+	GetSize() int64
+	GetLimit() int64
+	GetUnit() string
+	Mutate() *ExecutionPlanLimit
+}
+
+type executionPlanLimitReadonly ExecutionPlanLimit
+
+func (r *executionPlanLimitReadonly) GetSize() int64 {
+	return (*ExecutionPlanLimit)(r).GetSize()
+}
+
+func (r *executionPlanLimitReadonly) GetLimit() int64 {
+	return (*ExecutionPlanLimit)(r).GetLimit()
+}
+
+func (r *executionPlanLimitReadonly) GetUnit() string {
+	return (*ExecutionPlanLimit)(r).GetUnit()
+}
+
+func (r *executionPlanLimitReadonly) Mutate() *ExecutionPlanLimit {
+	return (*ExecutionPlanLimit)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this ExecutionPlanLimit.
+func (m *ExecutionPlanLimit) AsReader() ExecutionPlanLimitReader {
+	if m == nil {
+		return nil
+	}
+	return (*executionPlanLimitReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this ExecutionPlanLimit.
+func (m *ExecutionPlanLimit) Mutate() *ExecutionPlanLimit {
+	return m.CloneVT()
+}
+
+// ExecutionPlanLimitListReader provides read-only iteration over []*ExecutionPlanLimit.
+type ExecutionPlanLimitListReader interface {
+	Len() int
+	Get(i int) ExecutionPlanLimitReader
+	Range(yield func(int, ExecutionPlanLimitReader) bool)
+}
+
+type executionPlanLimitListReadonly []*ExecutionPlanLimit
+
+func (l executionPlanLimitListReadonly) Len() int { return len(l) }
+
+func (l executionPlanLimitListReadonly) Get(i int) ExecutionPlanLimitReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l executionPlanLimitListReadonly) Range(yield func(int, ExecutionPlanLimitReader) bool) {
+	for i, v := range l {
+		var r ExecutionPlanLimitReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewExecutionPlanLimitListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewExecutionPlanLimitListReader(s []*ExecutionPlanLimit) ExecutionPlanLimitListReader {
+	return executionPlanLimitListReadonly(s)
 }
 
 // LedgerScopedOrderReader provides read-only access to LedgerScopedOrder.
@@ -4365,6 +4530,7 @@ func NewDeleteLedgerMetadataOrderListReader(s []*DeleteLedgerMetadataOrder) Dele
 type ExecutionBatchReader interface {
 	GetOrders() OrderListReader
 	GetTechnicalUpdates() TechnicalUpdateListReader
+	GetPlanLimitExceeded() ExecutionPlanLimitReader
 	Mutate() *ExecutionBatch
 }
 
@@ -4376,6 +4542,14 @@ func (r *executionBatchReadonly) GetOrders() OrderListReader {
 
 func (r *executionBatchReadonly) GetTechnicalUpdates() TechnicalUpdateListReader {
 	return NewTechnicalUpdateListReader((*ExecutionBatch)(r).GetTechnicalUpdates())
+}
+
+func (r *executionBatchReadonly) GetPlanLimitExceeded() ExecutionPlanLimitReader {
+	v := (*ExecutionBatch)(r).GetPlanLimitExceeded()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *executionBatchReadonly) Mutate() *ExecutionBatch {

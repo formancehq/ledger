@@ -572,19 +572,19 @@ func createTransactionOrder(ledger string, force bool, postings ...*commonpb.Pos
 // Use revertObservedTransactionOrder for a target that exists: apply compares
 // the bound digest with the postings it reads and rejects a mismatch.
 func revertTransactionOrder(ledger string, txID uint64) *raftcmdpb.Order {
-	return revertOrderWithDigest(ledger, txID, domain.RevertTargetDigest(nil, false))
+	return revertOrderWithObservation(ledger, txID, nil, false)
 }
 
 // revertObservedTransactionOrder builds a revert whose target admission
 // observed with these postings. Pass the postings the FSM stored for the
 // target, so the bound digest matches what apply re-derives.
 func revertObservedTransactionOrder(ledger string, txID uint64, postings []*commonpb.Posting) *raftcmdpb.Order {
-	return revertOrderWithDigest(ledger, txID, domain.RevertTargetDigest(postings, true))
+	return revertOrderWithObservation(ledger, txID, postings, true)
 }
 
-func revertOrderWithDigest(ledger string, txID uint64, digest []byte) *raftcmdpb.Order {
+func revertOrderWithObservation(ledger string, txID uint64, postings []*commonpb.Posting, found bool) *raftcmdpb.Order {
 	return &raftcmdpb.Order{
-		Technical: &raftcmdpb.OrderTechnical{RevertTargetDigest: digest},
+		Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, postings, found)}},
 		Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger: ledger,
@@ -1114,9 +1114,10 @@ func TestCommitPreparedBatchDefersCheckpointDeletionForAcquiredReader(t *testing
 	require.True(t, acquired)
 
 	pb := &PreparedBatch{
-		batch:             store.OpenWriteSession(),
-		Result:            &ApplyEntriesResult{},
-		checkpointDeletes: []uint64{checkpointID},
+		batch: store.OpenWriteSession(),
+		Result: &ApplyEntriesResult{
+			Results: []ApplyResult{{queryCheckpointDeletes: []uint64{checkpointID}}},
+		},
 	}
 	require.NoError(t, machine.CommitPreparedBatch(context.Background(), pb))
 

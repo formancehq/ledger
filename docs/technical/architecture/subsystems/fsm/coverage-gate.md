@@ -80,32 +80,27 @@ Both are catastrophic for an FSM that is supposed to be a pure function of its d
 
 A stale admission observation is not one, and must never reach the gate. When a producer derives coverage from a read rather than from request data — a revert's volume keys come from the stored target, not from the request — the declaration is only as good as what the producer saw. Admission reads the local store with no read barrier, so a target that is committed but not yet applied there reads as absent and the order declares no volume keys, while apply reads the real postings.
 
-Numscript dependency resolution has the same boundary: a metadata value may
-select an account whose balance was not declared when admission ran. New orders
-carry chained digests of distinct typed inputs. Admission adds a digest only
-after a query batch discovers a new key. Apply compares each new digest and
-checks repeated values before allowing the resolver to make its next dependent
-query. A shift returns retryable `STALE_INPUTS_RESOLUTION`; an undeclared read
-after matching checkpoints is a real contract violation. The
-sequence of newly discovered distinct input sets must remain deterministic
-for an order's lifetime.
+A changed Numscript observation can redirect execution to a key the producer
+did not declare. A prepared VM can follow changed values while its accesses
+remain covered. If it needs a previously unplanned key outside coverage, it
+returns `STALE_INPUTS_RESOLUTION` before lookup. A journaled key missing from
+coverage reaches the gate and raises `COVERAGE_MISS`, including during
+`REPLAN`. Library selectors and deferred failures use strict verification. See
+[ordered preparation reads](preload.md#ordered-preparation-reads).
 
-Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation (`OrderTechnical.revert_target_digest`) and the handler re-derives it, from state it is already authorized to read, *before* performing the dependent reads: `processRevertTransaction` compares digests before building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
+Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation in the revert target entry in `OrderTechnical.preparation_read_journal` and the handler re-derives it, from state it is already authorized to read, *before* performing the dependent reads: `processRevertTransaction` compares digests before building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
 
 A mismatch that reaches that comparison is classified by whether re-admission can converge — `STALE_INPUTS_RESOLUTION` when the target predates the batch, `REVERT_TARGET_CREATED_IN_BATCH` when the batch creates it. The comparison sits behind the handler's existing checks on the target, so an unknown, already-reverted or inconsistent target keeps its own reason; see [the revert-target observation](../admission/README.md#revert-target-observation). Neither classification is a softened coverage miss: an order whose digest *matches* and still reads an undeclared key reaches the gate and stays fatal.
 
-### Input digests do not replace declared coverage
+### Coverage authorizes reads during journal verification
 
-An aggregate input hash does not enumerate the keys or their presence. Rebuilding
-it requires resolution reads before the final comparison, so the historical
-aggregate-hash path cannot promise a check before every dependent read. New
-orders' incremental checkpoints compare observed input batches before the next
-dependent query, as described above; they still do not authorize any extra key.
-The conservative dependency set may include balances whose values resolution
-did not consult, so it is larger than the digest's input set. A successful VM
-run's actual branch is not a substitute for conservative dependency resolution.
-A matching digest followed by an undeclared read must keep its coverage failure,
-rather than being relabelled as retryable stale input.
+Admission simulates the Numscript VM and journals the completed reads on its
+observed path. It also declares the volume keys needed to apply the predicted
+postings. The FSM checks coverage before accessing each attribute, including
+expected reads and output keys identified by the journal. Missing coverage
+for an expected key yields `COVERAGE_MISS`. If a changed input leads to a new
+uncovered key, apply returns `STALE_INPUTS_RESOLUTION` before accessing it.
+See the [ordered preparation reads contract](preload.md#ordered-preparation-reads).
 
 ## How a violation surfaces
 
@@ -131,6 +126,13 @@ an import cycle. It walks ordinary and multi-error unwrap chains in stable
 order. The same handling applies to `gatedAccessor.Delete` when an overlay
 flushes a staged tombstone. Keeping the concrete miss intact lets the FSM
 recognise the uncommitted failure and lets operators retain its diagnostics.
+
+A handler that expects a key to be undeclared because of a cross-proposal race
+asks `Scope.IsCovered` first and rejects the order itself, so no miss is
+recorded. A Numscript VM whose input changed uses this probe for a divergent
+access. All covered accesses still go through the gate. Library selectors
+verify the observation returned by a covered read before following it. See
+[ordered preparation reads](preload.md#ordered-preparation-reads).
 
 `INVALID_EXECUTION_PLAN` is a separate plan error. It is also uncommitted:
 an admission/FSM coverage contract violation is not a business rejection.

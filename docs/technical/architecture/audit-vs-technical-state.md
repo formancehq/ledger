@@ -150,8 +150,8 @@ stored format, restore classification or committed-entry semantics.
 ### Technical execution metadata is excluded from the audit business-intent hash
 
 `AuditItem.serialized_order` stores the audit-bound bytes of the order — the
-order with its `OrderTechnical` sub-message (`coverage_bits`,
-`input_checkpoints`, `preload_unavailable`, `revert_target_digest`) excluded. These fields are
+order with its `OrderTechnical` sub-message (`coverage_bits` and
+`preparation_read_journal`) excluded. These fields are
 admission-derived execution metadata that rides in the Raft entry for the FSM apply
 path but is not part of the accepted user intent, so it must not participate in the
 audit hash. The exclusion is defined in `processing.MarshalOrderBusinessIntent`
@@ -168,7 +168,9 @@ A keyed order whose preload could not be built is forwarded only to let the FSM
 check for an earlier idempotency outcome. When there is no outcome to replay,
 `ProcessOrders` executes the batch in sequence and fails the forwarded order at
 its own position with `PRELOAD_UNAVAILABLE`, so a definitive rejection of an
-earlier order is audited and frozen as usual. `PRELOAD_UNAVAILABLE` itself is a
+earlier order is audited and frozen as usual. A forwarded order that
+whitelists `TRANSACTION_REFERENCE_CONFLICT` is first checked against its
+transaction reference and skipped when the reference exists. `PRELOAD_UNAVAILABLE` itself is a
 technical preparation interruption: it changes no business projection, creates
 no audit entry, and stores no idempotency result (the batch is atomic, so the
 earlier orders' staged effects are discarded with it). The retry can re-resolve
@@ -234,7 +236,7 @@ is an inconsistency surfaced loudly (invariant #7), not a routine not-found —
 that case is caught earlier by the `txID >= NextTransactionId` boundary check.
 
 The one piece of that observation that does ride the wire is technical:
-`OrderTechnical.revert_target_digest`, a digest of what admission saw. Admission
+`OrderTechnical.preparation_read_journal` with the target transaction read. Admission
 reads the target with no read barrier, so a target committed but not yet applied
 on the admitting node reads as absent and the order declares no volume coverage
 for it. The FSM re-derives the digest from the postings it reads and rejects a
@@ -474,3 +476,7 @@ each item:
   proposals?
 - If a future feature reuses this state, what would make the classification
   change?
+- If admission reads this state to refuse a request, is the refusal audited by
+  the FSM instead? An admission refusal leaves no audit entry and runs before
+  idempotency replay; see the
+  [terminal-verdict criterion](subsystems/admission/admission-terminal-verdicts.md).

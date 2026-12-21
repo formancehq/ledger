@@ -329,6 +329,26 @@ without exec when the StatefulSet is absent, then read its mode after recreation
 See [TLS migration](../../docs/ops/tls-migration.md) for phases, interruption
 boundaries and recovery guidance.
 
+## Maintenance command authorization
+
+Operator call sites build a `ledgerctlInvocation` containing both CLI arguments
+and the granular scopes required by the operation. Execution uses those explicit
+scopes to mint a short-lived token; it does not parse argument values to select
+privileges. When adding an operation, declare its scopes at construction and
+cover the emitted token in a regression test. Missing arguments or scopes and
+scopes outside the operator credential allowlist fail before execution.
+
+Ledger creation adds `WriteIndexes` only for initial index operations. Index
+attribution reads require both `ReadIndexes` and `ReadAudit`. Releases before
+RC.6 check index operations with `ReadLedger`, `ReadOps` and `WriteLedger`
+instead, so every invocation that claims an index scope also declares
+`PreIndexScopes`. Execution selects one set from the StatefulSet image tag and
+never merges them. Drain, suspension,
+backup and disk measurement use grants already available to RC.5 operator keys,
+so RC.5 Pods can accept their tokens during the RC.5 to RC.6 stopped upgrade.
+Pods load their key allowlists at startup; updating Credentials alone does not
+change authorization in running Pods. See [authentication](../../docs/ops/authentication.md).
+
 ## Pyroscope credentials
 
 `spec.monitoring.pyroscope.authTokenFrom` and `basicAuthPasswordFrom` accept
@@ -355,6 +375,12 @@ for supported policies, validation/status behavior and upgrade guidance.
 Use `always_on` for collector tail sampling or complete span-derived metrics.
 Head sampling can discard spans before a later error is known and biases
 metrics derived from those spans. Ledger adds no local trace-retention buffer.
+
+## Store checker
+
+For a temporary integrity check, add `storeCheck` to the Cluster's
+`spec.experimental` list. The checker is disabled by default. See the
+[activation and removal procedure](../../docs/ops/correctness.md#enable-the-experimental-store-checker).
 
 ## Health check interval
 
@@ -504,24 +530,8 @@ spec:
   pebble:
     memTableSize: 256Mi
     cacheSize: 1Gi
-  # Cache and bloom parameters are part of the Raft-replicated ClusterConfig.
-  # Editing them triggers a rolling restart of the StatefulSet; convergence
-  # is deterministic via applyClusterConfig (cache reset + bloom rebuild) and
-  # bounded by one election cycle after the last pod restarts.
   cache:
     rotationThreshold: 1000
-  # Supplied fpRate must be finite and strictly between 0 and 1.
-  # Omit it for the default; explicit zero, NaN and infinities are invalid.
-  bloom:
-    volumes:
-      expectedKeys: 100000000
-      fpRate: "0.01"
-    ledgerMetadata:
-      expectedKeys: 1000000
-      fpRate: "0.001"
-    preparedQueries:
-      expectedKeys: 1000000
-      fpRate: "0.001"
   persistence:
     wal:
       size: 5Gi
@@ -538,6 +548,11 @@ spec:
   # is 90; set it explicitly here so the resource policy is visible.
   goMemLimitRatio: 90
 ```
+
+Application Bloom filters are experimental in RC.7. Add `bloom` to `spec.experimental` to use the per-type settings in `spec.bloom`.
+On an existing Cluster, increase `spec.clusterPolicyRevision` when changing
+the opt-in or sizing. Follow the
+[sizing and policy revision procedure](../../docs/ops/deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
 
 ### Configure a NATS Event Sink
 

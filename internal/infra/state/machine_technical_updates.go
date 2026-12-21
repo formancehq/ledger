@@ -285,24 +285,27 @@ func (fsm *Machine) applyEventsSinkUpdate(batch *dal.WriteSession, update *raftc
 //
 // No log entry is produced.
 func (fsm *Machine) applyMirrorSyncUpdate(scope processing.Scope, buffer *WriteSet, update *raftcmdpb.MirrorSyncUpdate) error {
-	// Load through the gated Scope purely as an existence check: a stale
-	// update for a deleted ledger is skipped. The write below keys off the
-	// envelope, so the loaded projection is intentionally discarded.
-	_, err := scope.Ledgers().Get(domain.LedgerKey{Name: update.GetLedgerName()})
+	// Load through the gated Scope to skip stale updates for missing or
+	// deleted ledgers. Deletion retains LedgerInfo as a tombstone.
+	ledger, err := scope.Ledgers().Get(domain.LedgerKey{Name: update.GetLedgerName()})
 	if errors.Is(err, domain.ErrNotFound) {
-		return nil // ledger may have been deleted — stale update, skip
+		return nil // ledger never existed; skip the update
 	}
 
 	if err != nil {
 		return fmt.Errorf("loading ledger for mirror sync update: %w", err)
 	}
 
+	if ledger.GetDeletedAt() != nil {
+		return nil
+	}
+
 	buffer.QueueMirrorSync(MirrorSyncWrite{
 		// Key the write off the command envelope, not the loaded
 		// projection: a divergent LedgerInfo.name must never redirect the
 		// mirror status write to another ledger's keys. The load above
-		// still gates on the envelope key and preserves the ErrNotFound
-		// stale-update skip.
+		// still gates on the envelope key and skips missing or deleted
+		// ledgers.
 		LedgerName:     update.GetLedgerName(),
 		SourceLogCount: update.GetSourceLogCount(),
 		ClearError:     update.GetClearError(),

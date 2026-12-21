@@ -96,7 +96,7 @@ send [COIN/2 100] (
 )`
 	compiled, err := compileScript(mustEntry(t, script), nil)
 	require.Nil(t, compiled)
-	requireUnclassifiedCompileError(t, err)
+	require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported)
 	require.False(t, IsPanic(err))
 }
 
@@ -154,18 +154,9 @@ func TestCompileScript_CompilesOncePerCachedScript(t *testing.T) {
 	scaling := cache.getOrParseEntry(`#![feature("experimental-asset-scaling")]
  send [COIN/2 100] (source = @src with scaling through @swap destination = @dst)`)
 	_, firstErr := scaling.compileParsed()
-	requireUnclassifiedCompileError(t, firstErr)
+	require.ErrorIs(t, firstErr, domain.ErrNumscriptScalingUnsupported)
 	_, secondErr := scaling.compileParsed()
 	require.Same(t, firstErr, secondErr, "a compile failure is cached")
-}
-
-func requireUnclassifiedCompileError(t *testing.T, err domain.Describable) {
-	t.Helper()
-	require.NotNil(t, err)
-	var uncommitted interface{ UncommittedFailure() }
-	require.ErrorAs(t, err, &uncommitted)
-	_, auditable := err.(domain.SerializableError)
-	require.False(t, auditable)
 }
 
 // TestVMStore_ForceReturnsUnlimitedBalance mirrors the resolver-facing

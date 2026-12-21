@@ -176,9 +176,15 @@ the initial registry check and marker cleanup supersedes the failure.
 
 Deletion may block new acquisitions but must preserve both components until an
 existing reader releases them. Evidence must name the filesystem phase, marker,
-registry state, lease, and both horizons. Durable cross-cluster reconstruction
-of a checkpoint declaration belongs to `persistence-restore-replay`; coherent
-publication of the materialized pair belongs here.
+registry state, lease, and both horizons. Run
+`TestQueryCheckpointDeletionCleanup` with the read index idle. Compare two
+deletions in one proposal with two entries sharing one Pebble commit. In the
+pipelined case, prepare another deletion before committing the first batch and
+require each commit to clean up exactly its own directories. A rejected
+proposal must preserve both the registry and the directories. Durable
+cross-cluster reconstruction of a checkpoint declaration belongs to
+`persistence-restore-replay`; coherent publication of the materialized pair
+belongs here.
 
 ## Direct, prepared, and neighboring domains
 

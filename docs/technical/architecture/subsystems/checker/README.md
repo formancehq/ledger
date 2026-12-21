@@ -8,7 +8,9 @@ see [audit-chain.md](audit-chain.md) for the trust boundary.
 
 The checker is not run after backup creation, during restore finalization, or
 by offline bootstrap. After normal startup, an operator may run
-`ledgerctl store check` before opening client traffic. A completed download
+`ledgerctl store check` with the
+[experimental checker enabled on the target node](../../../../ops/correctness.md#enable-the-experimental-store-checker)
+before opening client traffic. A completed download
 checks checkpoint format, path confinement, file size, and SHA-256; it does not
 prove audit or business consistency. Large checks may exhaust available
 memory. A failed post-restore check does not undo the restore.

@@ -790,6 +790,11 @@ func (in *ClusterSpec) DeepCopyInto(out *ClusterSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.Experimental != nil {
+		in, out := &in.Experimental, &out.Experimental
+		*out = make([]ExperimentalFeature, len(*in))
+		copy(*out, *in)
+	}
 	if in.ExtraEnv != nil {
 		in, out := &in.ExtraEnv, &out.ExtraEnv
 		*out = make([]corev1.EnvVar, len(*in))

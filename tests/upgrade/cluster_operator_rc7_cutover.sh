@@ -87,6 +87,7 @@ jq -n --arg name "$cluster" --arg id "$target_cluster_id" \
   --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" '
   {apiVersion:"ledger.formance.com/v1alpha1",kind:"Cluster",metadata:{name:$name},
    spec:{clusterID:$id,replicas:3,image:{repository:$repository,tag:$tag,pullPolicy:"Never"},
+     experimental:["storeCheck"],
      persistence:{retentionPolicy:{whenScaled:"Retain",whenDeleted:"Retain"}}}}' | k_target apply -f -
 deadline=$(( $(date +%s) + 120 ))
 until k_target get statefulset "$statefulset" >/dev/null 2>&1; do
@@ -180,6 +181,7 @@ jq -n --arg name "$cluster" --arg id "$target_cluster_id" \
   --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" '
   {apiVersion:"ledger.formance.com/v1alpha1",kind:"Cluster",metadata:{name:$name},
    spec:{clusterID:$id,replicas:1,restore:true,
+     experimental:["storeCheck"],
      image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}' | k_restore apply -f -
 deadline=$(( $(date +%s) + 120 ))
 until k_restore get pod "$(pod 0)" -o json 2>/dev/null | jq -e '

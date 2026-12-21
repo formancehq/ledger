@@ -202,7 +202,7 @@ var _ = Describe("Restore", Ordered, func() {
 				Debug:     testutil.Debug,
 				Output:    GinkgoWriter,
 			})
-			instruments = append(instruments, testserver.WithBootstrap())
+			instruments = append(instruments, testserver.WithBootstrap(), testserver.WithExperimentalStoreCheck())
 			// Low rotation threshold so the source rotates the cache and
 			// persists bloom blocks to ZoneGlobal/SubGlobBloom before the
 			// backup. The full backup then carries those blocks, so the
@@ -625,7 +625,7 @@ var _ = Describe("Restore", Ordered, func() {
 				Debug:     testutil.Debug,
 				Output:    GinkgoWriter,
 			})
-			instruments = append(instruments, testserver.WithBootstrap())
+			instruments = append(instruments, testserver.WithBootstrap(), testserver.WithExperimentalStoreCheck())
 			// No background raft snapshot may exist when the learner-join spec
 			// below runs: it exercises the window where the leader's log is
 			// the only catch-up source, and a maintenance snapshot would

@@ -214,8 +214,10 @@ func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, c
 			b &= b - 1
 
 			plan := plans[bit]
-			slot := coverageSlotIndex[byte(plan.GetAttrCode())] // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
-			coverage[slot] = append(coverage[slot], attributes.U128FromBytes(plan.GetId().GetId()))
+			code := byte(plan.GetAttrCode()) // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
+			id := attributes.U128FromBytes(plan.GetId().GetId())
+			slot := coverageSlotIndex[code]
+			coverage[slot] = append(coverage[slot], id)
 		}
 	}
 
@@ -287,7 +289,6 @@ func NewScopeFactory(
 		miss:      missCounter,
 		raftIndex: raftIndex,
 	}
-
 	g.gatedLedgers = newGatedAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](inner.ledgers, g, dal.SubAttrLedger)
 	g.gatedBoundaries = newGatedAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader](inner.boundaries, g, dal.SubAttrBoundary)
 	g.gatedVolumes = newGatedAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader](inner.volumes, g, dal.SubAttrVolume)
@@ -349,19 +350,30 @@ func (g *gatedScope) NewProposalScope() (processing.Scope, error) {
 // retains a reference past the return, so overwriting the scratch on
 // the next call is safe.
 func (g *gatedScope) CheckCoverage(kind byte, key processing.CoverageKey) error {
+	if covered, id := g.covers(kind, key); !covered {
+		return g.coverageMiss(kind, g.scratch, id)
+	}
+
+	return nil
+}
+
+func (g *gatedScope) IsCovered(kind byte, key processing.CoverageKey) bool {
+	covered, _ := g.covers(kind, key)
+
+	return covered
+}
+
+// covers leaves the key's canonical bytes in g.scratch for miss reporting.
+func (g *gatedScope) covers(kind byte, key processing.CoverageKey) (bool, attributes.U128) {
 	g.scratch = key.AppendBytes(g.scratch[:0])
 
 	id, _ := attributes.MakeKey(g.scratch)
 	slot := coverageSlotIndex[kind]
 	if slot < 0 {
-		return g.coverageMiss(kind, g.scratch, id)
+		return false, id
 	}
 
-	if slices.Contains(g.coverage[slot], id) {
-		return nil
-	}
-
-	return g.coverageMiss(kind, g.scratch, id)
+	return slices.Contains(g.coverage[slot], id), id
 }
 
 func (g *gatedScope) coverageMiss(kind byte, canonical []byte, id attributes.U128) *ErrCoverageMiss {

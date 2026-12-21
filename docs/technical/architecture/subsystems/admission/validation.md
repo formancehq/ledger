@@ -16,8 +16,8 @@ The complementary rule is in [`feedback_admission_structural_fsm_invariant`](../
 ### Replicated-policy refusals
 
 For an authenticated, structurally valid client request, a definitive refusal
-whose outcome depends on mutable, Raft-replicated cluster policy belongs in the
-FSM. The FSM evaluates the policy committed before that proposal at its apply
+whose outcome depends on mutable, Raft-replicated state, such as cluster policy
+or the Numscript library, belongs in the FSM. The FSM evaluates the policy committed before that proposal at its apply
 index, after checking whether the idempotency key already has a recorded
 outcome. A new policy-based refusal is an audited failure; a replay returns the
 recorded outcome. An admission decision based on the currently observed policy
@@ -30,6 +30,11 @@ structural or operational constraint; it must not silently substitute for a
 business refusal governed by replicated policy. Node-local settings must never
 change the result of applying a committed entry. Internal producers need their
 own retry and failure analysis before moving a gate into the FSM.
+
+The [terminal-verdict criterion](admission-terminal-verdicts.md) generalizes
+this rule to every refusal that admission returns before the idempotency dedup
+gate: committed state, node-local configuration and checks a state-dependent
+FSM branch can bypass.
 
 This is the placement rule for new validators and for changes to existing
 validators. The inventory below records current behavior, including existing
@@ -57,8 +62,9 @@ not move any validator or change client behavior.
 | Account type name ≤ 256 bytes and pattern ≤ 4096 bytes | ✅ | ✅ | Admission rejects oversized inputs before consensus. The FSM repeats the bounds for replay and directly proposed orders so error facts retain the original value rather than a digest. |
 | Transaction reference ≤ 4096 bytes | ✅ | ✅ | The conflict fact contains the exact reference; both layers reject an oversized reference before a conflict can be audited. |
 | Idempotency key (UTF-8, ≤ 256 bytes) | ✅ | — | The *uniqueness* of the key is checked at FSM time against `SubIdempKeys`; the *shape* is checked at admission. |
-| Numscript parses + dependency analysis | ✅ | — | `DiscoverNumscriptDependencies` in admission. Syntax errors caught here. |
-| Numscript runtime execution | — | ✅ | `processCreateTransaction` runs the program with preloaded state. Runtime errors → `AuditFailure`. |
+| Numscript library reference exists | — | ✅ | `processCreateTransaction` resolves the selector after idempotency lookup. Admission forwards an unresolved reference with its resolution coverage, so a fresh `NUMSCRIPT_NOT_FOUND` is audited and a retained outcome replays after the library changes. |
+| Numscript parsing, compilation, and preparation | ✅ | ✅ for deferred planning | Admission can forward `REPLAN` for a keyed library reference or an order whose reference can skip execution. A storage read error can leave a retryable `PRELOAD_UNAVAILABLE` gap under a key or when admission predicts a reference skip. See [the preparation failure rules](idempotency.md#numscript-dependency-resolution-failures). |
+| Numscript runtime verdict | — | ✅ | Admission forwards completed-read VM business failures as `EXECUTION_READY`. The FSM executes on current covered inputs, audits definitive refusals, and retains them under an idempotency key when present. |
 | Account balance sufficient for posting | — | ✅ | Requires committed state — admission can't know. `processPosting`. |
 | Account-type constraints (SOURCE_ONLY, DEST_ONLY) | — | ✅ | Per-ledger account-type schema. |
 | Uint256 overflow on posting deltas | — | ✅ | `calculateAmountDelta`. |

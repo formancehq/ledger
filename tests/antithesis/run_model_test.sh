@@ -12,9 +12,10 @@
 #                and retries transients forever. This exercises leadership
 #                changes / recovery -- a lost-committed-state or double-apply
 #                bug surfaces as a model finding. Each killed node stays down
-#                DEAD_TIME seconds with a low snapshot threshold, so it rejoins
-#                via a snapshot install (not log replay) -- exercising snapshot
-#                transfer + follower restore.
+#                DEAD_TIME seconds on average with a low snapshot threshold, so
+#                a long outage rejoins via a snapshot install -- exercising
+#                snapshot transfer + follower restore -- and a short one via
+#                log replay.
 #
 # A "finding" is a failed antithesis assertion (a hit Unreachable, or an
 # Always/Sometimes whose condition was false), no verified model outcome, a
@@ -33,7 +34,8 @@
 #   RESTART_INTERVAL  seconds to soak between restarts, N>1 only; 0 disables restarts (default: 15)
 #   RECOVER_TIMEOUT   seconds to wait for N-voter recovery after a restart, N>1 only (default: 90)
 #   RESTORE_INTERVAL  seconds between backup/restore cycles, --restore only (default: 45)
-#   DEAD_TIME             seconds a killed node stays down, N>1 only (default: 30)
+#   DEAD_TIME             mean seconds a killed node stays down, drawn uniformly from
+#                         [DEAD_TIME/3, 2*DEAD_TIME-DEAD_TIME/3], N>1 only (default: 15)
 #   COMPACTION_MARGIN     raft log entries between snapshots; low forces snapshot recovery (default: 200)
 #   MAINTENANCE_INTERVAL  background WAL snapshot + checkpoint cadence (default: 10s)
 #   MODEL_LEDGERS     logical ledgers (default: driver default)
@@ -95,19 +97,21 @@ fi
 
 RESTART_INTERVAL="${RESTART_INTERVAL:-15}"
 RECOVER_TIMEOUT="${RECOVER_TIMEOUT:-90}"
-# A killed node stays down DEAD_TIME seconds (N>1). Combined with a low
-# COMPACTION_MARGIN and a short MAINTENANCE_INTERVAL, the leader snapshots and
-# compacts its Raft log past the dead node's last index during the outage, so
-# the node must rejoin via a snapshot install -- exercising the snapshot fetcher
-# / follower restore path -- instead of plain log replay. COMPACTION_MARGIN 200
-# matches the Antithesis runs.
-DEAD_TIME="${DEAD_TIME:-30}"
+# A killed node stays down DEAD_TIME seconds on average (N>1). Combined with a
+# low COMPACTION_MARGIN and a short MAINTENANCE_INTERVAL, the leader snapshots
+# and compacts its Raft log past the dead node's last index during a long
+# outage, so the node must rejoin via a snapshot install -- exercising the
+# snapshot fetcher / follower restore path; a short outage rejoins by log
+# replay. COMPACTION_MARGIN 200 matches the Antithesis runs.
+DEAD_TIME="${DEAD_TIME:-15}"
 COMPACTION_MARGIN="${COMPACTION_MARGIN:-200}"
 MAINTENANCE_INTERVAL="${MAINTENANCE_INTERVAL:-10s}"
 # WAL/data disk-usage guard (fraction). A blocked write is retried forever, so a
 # host above the guard wedges the whole run; the guard is a production concern,
 # not this runner's.
 HEALTH_THRESHOLD="${HEALTH_THRESHOLD:-0.95}"
+# Every node must share it before a backup with explicit S3 credentials starts.
+BACKUP_CREDENTIALS_KEY="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 CLUSTER_ID="model-test-cluster"
 # Fail-fast (on by default): stop the run the moment a finding appears instead
 # of running out the clock. Set to 0/off to run the full duration, or to a
@@ -216,16 +220,20 @@ stop_minio() { docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1; }
 do_one_restore() {
 	local srv="127.0.0.1:${GRPC_PORTS[0]}" out
 	out="$("$LEDGERCTL_BIN" store backup --insecure --server "$srv" \
-		"${S3_FLAGS[@]}" --json --timeout 120s 2>&1)" \
+		"${S3_FLAGS[@]}" --sync --json --timeout 120s 2>&1)" \
 		|| { log "restore: backup failed: $(printf '%s' "$out" | tail -1)"; return 1; }
 
 	# A successful checkpoint can reuse every existing object. Require a
 	# nonempty manifest, not a nonzero upload count.
 	if command -v jq >/dev/null 2>&1; then
 		local files
-		files="$(printf '%s' "$out" | jq -r '.totalFiles // 0' 2>/dev/null)"
-		if [ "${files:-0}" = 0 ]; then
-			log "restore: backup manifest has no checkpoint files; skipping"
+		if ! files="$(printf '%s' "$out" | jq -r '.totalFiles // 0' 2>/dev/null)" || [ -z "$files" ]; then
+			log "restore: backup output is unreadable: $(printf '%s' "$out" | tail -1)"
+			return 1
+		fi
+		if [ "$files" = 0 ]; then
+			CYCLE_FAILURE="invariant: completed checkpoint backup reported no files: $(printf '%s' "$out" | head -c 300 | tr '\n' ' ')"
+			log "restore: $CYCLE_FAILURE"
 			return 1
 		fi
 	fi
@@ -262,12 +270,13 @@ service_restore_request() {
 	mv "$RESTORE_REQ" "$RESTORE_REQ.claimed" 2>/dev/null || return 0
 	rm -f "$RESTORE_REQ.claimed"
 	log "restore: cycle requested"
+	CYCLE_FAILURE=err
 	if do_one_restore; then
 		RESTORE_CYCLES=$(( RESTORE_CYCLES + 1 ))
 		printf 'ok\n' >"$RESTORE_RESP"
 	else
 		RESTORE_FAILED_CYCLES=$(( RESTORE_FAILED_CYCLES + 1 ))
-		printf 'err\n' >"$RESTORE_RESP"
+		printf '%s\n' "$CYCLE_FAILURE" >"$RESTORE_RESP"
 	fi
 }
 
@@ -306,6 +315,7 @@ start_node() {
 		--maintenance-interval "$MAINTENANCE_INTERVAL" \
 		--health-wal-threshold "$HEALTH_THRESHOLD" \
 		--health-data-threshold "$HEALTH_THRESHOLD" \
+		--backup-credentials-key "$BACKUP_CREDENTIALS_KEY" \
 		${flags[@]+"${flags[@]}"} \
 		>> "${SERVER_LOGS[$i]}" 2>&1 &
 	SERVER_PIDS[$i]=$!
@@ -595,11 +605,13 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 		kill -9 "${SERVER_PIDS[$i]}" 2>/dev/null
 		wait "${SERVER_PIDS[$i]}" 2>/dev/null
 		SERVER_PIDS[$i]=""
-		# Stay down long enough for the leader to compact its log past this
-		# node's last index (the driver keeps writing on the surviving quorum),
-		# forcing a snapshot install on rejoin rather than log replay.
-		log "cycle $cycle: node $(( i + 1 )) down for ${DEAD_TIME}s"
-		sleep "$DEAD_TIME"
+		# A long outage lets the leader compact its log past this node's last
+		# index (the driver keeps writing on the surviving quorum), forcing a
+		# snapshot install on rejoin; a short one rejoins by log replay.
+		dead_min=$(( DEAD_TIME / 3 ))
+		dead_for=$(( dead_min + RANDOM % (2 * (DEAD_TIME - dead_min) + 1) ))
+		log "cycle $cycle: node $(( i + 1 )) down for ${dead_for}s"
+		sleep "$dead_for"
 		log "cycle $cycle: restarting node $(( i + 1 ))"
 		start_node "$i" rejoin
 		if wait_healthy "$RECOVER_TIMEOUT"; then

@@ -8,9 +8,9 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.T) {
@@ -52,10 +52,6 @@ func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.
 
 			if tt.resolveLatest {
 				mockStore.EXPECT().GetNumscriptLatestVersion(ledger, name).Return(tt.resolvedVersion, nil)
-				mockStore.EXPECT().CheckCoverage(
-					dal.SubAttrNumscriptContent,
-					domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: tt.resolvedVersion},
-				).Return(nil)
 			}
 
 			mockStore.EXPECT().ResolveNumscriptContent(ledger, name, tt.resolvedVersion).Return(
@@ -80,6 +76,7 @@ func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.
 				Boundaries:     &raftcmdpb.LedgerBoundaries{NextTransactionId: 1},
 				LedgerInfo:     (&commonpb.LedgerInfo{Name: ledger, Id: 1}).AsReader(),
 				NumscriptCache: processor.numscriptCache,
+				preparation:    orderPreparation{reads: referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true), outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY},
 			})
 			require.NoError(t, processErr)
 			require.NotNil(t, payload)
@@ -103,14 +100,14 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 	)
 
 	latestLookupErr := errors.New("latest lookup failed")
-	coverageErr := errors.New("content key is outside proposal coverage")
 	contentLookupErr := errors.New("content lookup failed")
 
 	tests := []struct {
-		name     string
-		selector string
-		setup    func(*MockScope)
-		assert   func(*testing.T, domain.Describable)
+		name            string
+		selector        string
+		admittedVersion string
+		setup           func(*MockScope)
+		assert          func(*testing.T, domain.Describable)
 	}{
 		{
 			name:     "latest lookup failure",
@@ -140,18 +137,15 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 			},
 		},
 		{
-			name:     "latest content coverage is stale",
-			selector: "latest",
+			name:            "latest pointer changed",
+			selector:        "latest",
+			admittedVersion: "1.2.3",
 			setup: func(mockStore *MockScope) {
 				mockStore.EXPECT().GetNumscriptLatestVersion(ledger, name).Return("2.0.0", nil)
-				mockStore.EXPECT().CheckCoverage(
-					dal.SubAttrNumscriptContent,
-					domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: "2.0.0"},
-				).Return(coverageErr)
 			},
 			assert: func(t *testing.T, err domain.Describable) {
 				t.Helper()
-				require.ErrorIs(t, err, domain.ErrStaleProposal)
+				require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
 			},
 		},
 		{
@@ -212,10 +206,36 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 
 			payload, err := processCreateTransaction(ledger, &raftcmdpb.CreateTransactionOrder{
 				NumscriptReference: &raftcmdpb.NumscriptReference{Name: name, Version: tt.selector},
-			}, &Context{Scope: mockStore})
+			}, &Context{
+				Scope:       mockStore,
+				preparation: orderPreparation{reads: referencePreparationReads(t, ledger, name, tt.selector, tt.admittedVersion, "", false)},
+			})
 			require.Nil(t, payload)
 			require.Error(t, err)
 			tt.assert(t, err)
 		})
 	}
+}
+
+// referencePreparationReads records the selector and content observed by the
+// fixture, so the handler is exercised through live journal verification.
+func referencePreparationReads(t *testing.T, ledger, name, selector, version, content string, present bool) *domain.PreparationReadJournal {
+	t.Helper()
+	var journal domain.PreparationReadJournal
+	if selector == "latest" {
+		read, err := journal.Begin(attrcode.NumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
+		require.NoError(t, err)
+		require.NoError(t, read.Observe(version, version != ""))
+		if version == "" {
+			return domain.VerifyPreparationReadsStrictly(journal.Reads())
+		}
+	} else {
+		version = selector
+	}
+
+	read, err := journal.Begin(attrcode.NumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
+	require.NoError(t, err)
+	require.NoError(t, read.Observe(content, present))
+
+	return domain.VerifyPreparationReadsStrictly(journal.Reads())
 }

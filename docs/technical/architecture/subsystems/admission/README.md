@@ -9,9 +9,11 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 | [pipeline.md](pipeline.md) | End-to-end pipeline from gRPC request to Raft proposal: gate, signature, order conversion, numscript, preload, proposal guard, predicted-index trick. |
 | [signing.md](signing.md) | Request and response signing, the Ed25519 compatibility baseline, algorithm selection, strict creation capability, key lifecycle, HTTP transaction envelope binding, audit proofs and replay nuance. |
 | [validation.md](validation.md) | Structural validation (including explicit posting amounts, HTTP mirror URLs before creation, and connector URL formats before proposal) vs behavioural validation (FSM, audit-bound). Reserved ledger names and shared sentinels. |
-| [idempotency.md](idempotency.md) | Idempotency key mechanism, hash-based conflict detection, TTL eviction, and FSM replay and audited refusals after metadata policy tightening. |
+| [idempotency.md](idempotency.md) | Idempotency key mechanism, hash-based conflict detection, TTL eviction, and FSM replay and audited refusals after metadata policy tightening, Numscript library removal or a skipped scripted transaction. |
 | [metadata-limits.md](metadata-limits.md) | Metadata size contract — the ceilings, how they are measured, where they are enforced (admission and FSM), and the replicated configuration. |
 | [admission-cache-horizon.md](admission-cache-horizon.md) | Rejecting proposals when the predicted apply-time generation is ≥ 2 ahead of the FSM's current generation. |
+| [admission-terminal-verdicts.md](admission-terminal-verdicts.md) | When admission may refuse a request before the FSM's idempotency dedup gate, and when it must forward it: the criterion, the FSM order of checks, worked examples and the cost of forwarding. |
+| [admission-terminal-verdicts-audit.md](admission-terminal-verdicts-audit.md) | Classification of every pre-proposal rejection against that criterion, with fix directions for the rows that do not qualify. |
 
 ## Related
 
@@ -67,7 +69,7 @@ of reading `TransactionState`.
   barrier, so a target that is committed but not yet applied on that node also
   reads as absent, and the order then declares no volume coverage while apply
   reads the real postings. Admission now binds what it observed into
-  `OrderTechnical.revert_target_digest`, and the FSM re-derives that digest from
+  `OrderTechnical.preparation_read_journal`, and the FSM re-derives that observation from
   the `TransactionState` it already reads through the coverage gate. See
   [the revert-target observation](#revert-target-observation).
 
@@ -89,7 +91,7 @@ legitimate revert would be reported as a server defect and, being
 `codes.Internal`, would not be retried by the client.
 
 Admission therefore binds what it observed into
-`OrderTechnical.revert_target_digest` (`domain.RevertTargetDigest`), and
+`OrderTechnical.preparation_read_journal` (`domain.RevertTargetDigest`), and
 `processRevertTransaction` re-derives the same digest from the `TransactionState`
 it already reads through the gate. The check runs **before** the reversed
 postings are built, so this cause can never reach the gate. It sits after the

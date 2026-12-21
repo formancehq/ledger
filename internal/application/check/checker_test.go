@@ -523,6 +523,8 @@ func (s *scopeImpl) GetRaftIndex() uint64 { return 0 }
 // to enforce, every read is admitted.
 func (s *scopeImpl) CheckCoverage(_ byte, _ processing.CoverageKey) error { return nil }
 
+func (s *scopeImpl) IsCovered(_ byte, _ processing.CoverageKey) bool { return true }
+
 // scopeFuncAccessor is the generic test-side Accessor: each operation is
 // a function closure wired against the scope's in-memory maps. The Put /
 // Delete functions tolerate being nil for kinds that the checker tests
@@ -972,7 +974,7 @@ func (e *testEngine) revertTransactionOrder(ledger string, txID uint64) *raftcmd
 
 	stored := e.transactionStates[string(domain.TransactionKey{LedgerName: ledger, ID: txID}.Bytes())]
 	order.Technical = &raftcmdpb.OrderTechnical{
-		RevertTargetDigest: domain.RevertTargetDigest(stored.GetPostings(), stored != nil),
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, stored.GetPostings(), stored != nil)},
 	}
 
 	return order

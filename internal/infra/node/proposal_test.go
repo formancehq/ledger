@@ -2,15 +2,39 @@ package node
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+func TestNewProposalRejectsOversizeJournalAtConstantCoverage(t *testing.T) {
+	t.Parallel()
+
+	// Reuse the same entry and order to test the encoded size without allocating
+	// a transport-sized buffer. All occurrences have the same coverage.
+	entry := make([]byte, 32)
+	order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{
+		CoverageBits: []byte{1},
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+			Reads: slices.Repeat([][]byte{entry}, 16<<10),
+		},
+	}}
+	command := &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_Batch{
+		Batch: &raftcmdpb.ExecutionBatch{Orders: slices.Repeat([]*raftcmdpb.Order{order}, 128)},
+	}}
+	proposal, err := NewProposal(1, command)
+	require.Nil(t, proposal)
+	require.Equal(t, &domain.ErrExecutionPlanTooLarge{
+		Size: command.SizeVT(), Limit: maxProposalWireBytes, Unit: "proposal bytes",
+	}, err)
+}
 
 func TestNewProposalBindsCapabilitiesToSerializedCommand(t *testing.T) {
 	command := &raftcmdpb.Proposal{Id: 1}

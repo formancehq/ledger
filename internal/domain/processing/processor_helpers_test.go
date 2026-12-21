@@ -541,6 +541,9 @@ func requestToOrderUnchecked(req *servicepb.Request) *raftcmdpb.Order {
 		applyOrder := &raftcmdpb.LedgerApplyOrder{}
 		switch data := reqType.Apply.GetAction().GetData().(type) {
 		case *servicepb.LedgerAction_CreateTransaction:
+			if data.CreateTransaction.GetScript().GetPlain() != "" {
+				order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY}}
+			}
 			applyOrder.Data = &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 				CreateTransaction: &raftcmdpb.CreateTransactionOrder{
 					Postings:        data.CreateTransaction.GetPostings(),
@@ -553,6 +556,9 @@ func requestToOrderUnchecked(req *servicepb.Request) *raftcmdpb.Order {
 				},
 			}
 		case *servicepb.LedgerAction_ExecuteNumscript:
+			if data.ExecuteNumscript.GetScript().GetPlain() != "" {
+				order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY}}
+			}
 			applyOrder.Data = &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &raftcmdpb.ExecuteNumscriptOrder{
 				Script: data.ExecuteNumscript.GetScript(), Timestamp: data.ExecuteNumscript.GetTimestamp(),
 				Metadata: data.ExecuteNumscript.GetMetadata(), AccountMetadata: data.ExecuteNumscript.GetAccountMetadata(),

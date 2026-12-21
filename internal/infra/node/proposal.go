@@ -3,12 +3,18 @@ package node
 import (
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/pkg/protowireutil"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+// Reserve space for the Raft entry and message, the gRPC request envelope,
+// and the predicted index appended after serialization.
+const maxProposalWireBytes = transport.GRPCMaxMsgSize - 4096
 
 var predictedIndexField = func() protowire.Number {
 	fd := (&raftcmdpb.Proposal{}).ProtoReflect().Descriptor().Fields().ByName("predicted_index")
@@ -58,6 +64,9 @@ func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, erro
 	selected := make([]capabilities.CapabilityID, len(command.GetRequiredCapabilities()))
 	for i, id := range command.GetRequiredCapabilities() {
 		selected[i] = capabilities.CapabilityID(id)
+	}
+	if size := command.SizeVT(); size > maxProposalWireBytes {
+		return nil, &domain.ErrExecutionPlanTooLarge{Size: size, Limit: maxProposalWireBytes, Unit: "proposal bytes"}
 	}
 	data, err := command.MarshalVT()
 	if err != nil {

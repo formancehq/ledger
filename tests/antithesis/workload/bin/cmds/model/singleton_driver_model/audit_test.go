@@ -348,6 +348,7 @@ func TestAuditOrderTypeTableMatchesTheDomain(t *testing.T) {
 	}
 	orders := map[string]*raftcmdpb.Order{
 		"created_transaction":              apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{}}),
+		"executed_numscript":               apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{}}),
 		"reverted_transaction":             apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{}}),
 		"saved_metadata":                   apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{}}),
 		"deleted_metadata":                 apply(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{}}),
@@ -481,12 +482,12 @@ func TestAuditHistoryIsNeverPruned(t *testing.T) {
 
 	c := &Checker{rejections: map[rejectedBulk]struct{}{}, ledgerLogSeqs: map[uint64]ledgerLogRecord{}}
 	first := oracle.Bulk{Requests: []*servicepb.Request{saveLedgerMetaReqL("L")}}
-	c.recordRejection(first, "VALIDATION")
+	c.recordRejection(first, "VALIDATION", nil)
 	c.learnLedgerLogSequences(first, []*commonpb.Log{{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SavedLedgerMetadata{}}}})
 
 	for i := uint64(2); i <= 20_000; i++ {
 		later := oracle.Bulk{Requests: []*servicepb.Request{saveLedgerMetaReqL("L"), saveLedgerMetaReqL("L")}}
-		c.recordRejection(later, "INSUFFICIENT_FUNDS")
+		c.recordRejection(later, "INSUFFICIENT_FUNDS", nil)
 		c.learnLedgerLogSequences(first, []*commonpb.Log{{Sequence: i, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SavedLedgerMetadata{}}}})
 	}
 
@@ -516,6 +517,7 @@ func TestRequestLogKindCoversEveryAuditToken(t *testing.T) {
 
 	reqs := []*servicepb.Request{
 		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{}}),
+		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{}}),
 		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_RevertTransaction{}}),
 		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_AddMetadata{}}),
 		apply(&servicepb.LedgerAction{Data: &servicepb.LedgerAction_DeleteMetadata{}}),
@@ -566,4 +568,15 @@ func TestAuditEntryMatchesMixedOrInOnePass(t *testing.T) {
 	ledgerA.ledgers = []string{"a"}
 	require.True(t, auditEntryMatches(mixed, ledgerA, metadataOnly), "the ledger arm holds")
 	require.True(t, auditEntryMatches(mixed, ledgerB, nil), "unknown orders leave the order-type arm holding")
+}
+
+func TestAuditExpiryViolation(t *testing.T) {
+	t.Parallel()
+
+	keyed := auditEntry{idemKey: "k", timestamp: 100}
+	require.Empty(t, auditExpiryViolation(auditEntry{idemKey: "k", timestamp: 100, idemExpiry: 150}, 50))
+	require.NotEmpty(t, auditExpiryViolation(keyed, 50), "a keyed entry carries its expiry")
+	require.Empty(t, auditExpiryViolation(keyed, 0), "no TTL means never")
+	require.NotEmpty(t, auditExpiryViolation(auditEntry{timestamp: 100, idemExpiry: 150}, 50), "no key, no expiry")
+	require.Empty(t, auditExpiryViolation(auditEntry{idemKey: "k", timestamp: math.MaxUint64 - 1, idemExpiry: math.MaxUint64}, 50), "saturates")
 }

@@ -111,7 +111,8 @@ type RestoreTrigger interface {
 // runRestoreCycle quiesces the driver, fires a restore, and resumes, on a jittered
 // interval. A cycle that errors (e.g. an injected fault interrupted the backup) is
 // logged and skipped: only wrong restored state — caught by the normal checks once
-// the driver resumes against the restored node — is a finding. resume always runs
+// the driver resumes against the restored node — or an orchestrator invariant
+// report (see fileTrigger) is a finding. resume always runs
 // so a stuck trigger cannot leave workers parked.
 func runRestoreCycle(ctx context.Context, c *Checker, trigger RestoreTrigger, interval time.Duration) {
 	for {
@@ -185,6 +186,13 @@ func (t *fileTrigger) Fire(ctx context.Context) error {
 			_ = os.Remove(t.respPath)
 			_ = os.Remove(t.reqPath)
 			if line := strings.TrimSpace(string(data)); line != "" && line != "ok" {
+				// Faults may fail a cycle; an orchestrator invariant may not.
+				if report, ok := strings.CutPrefix(line, "invariant:"); ok {
+					assert.Unreachable("singleton_driver_model: restore orchestrator invariant violated", internal.Details{
+						"report": strings.TrimSpace(report),
+					})
+				}
+
 				return fmt.Errorf("orchestrator reported: %s", line)
 			}
 

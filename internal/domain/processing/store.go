@@ -130,14 +130,15 @@ type Scope interface {
 	// fresh slice on every gated read (100 allocs / 50-tx proposal on
 	// the world-to-bank benchmark).
 	CheckCoverage(kind byte, key CoverageKey) error
+
+	// IsCovered reports whether the proposal declared the key for this scope,
+	// without recording a coverage miss. Only for reads whose absence from
+	// the plan is an expected cross-proposal race the caller rejects itself.
+	IsCovered(kind byte, key CoverageKey) bool
 }
 
-// CoverageKey is the minimal shape a canonical key type must expose to
-// participate in the coverage gate: append its canonical bytes to a
-// caller-provided buffer. Every domain.*Key satisfies it via AppendBytes.
-type CoverageKey interface {
-	AppendBytes(dst []byte) []byte
-}
+// CoverageKey is the canonical attribute key used by the coverage gate.
+type CoverageKey = domain.AttributeKey
 
 // ScopeFactory builds a per-order Scope from the order's coverage_bits.
 // Each call returns an independent Scope with its own immutable coverage

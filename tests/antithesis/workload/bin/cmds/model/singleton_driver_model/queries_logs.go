@@ -14,6 +14,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
@@ -209,6 +210,7 @@ type logWindowRow struct {
 	purged    string
 	newKept   string
 	ephemeral string
+	accounts  string
 	required  bool
 }
 
@@ -229,6 +231,7 @@ type serverLogRow struct {
 	purged    string
 	newKept   string
 	ephemeral string
+	accounts  string
 	signed    bool
 }
 
@@ -254,6 +257,7 @@ func serverLogRows(logs []*commonpb.Log) []serverLogRow {
 			purged:    renderServedVolumes(entry.GetPurgedVolumes()),
 			newKept:   renderServedVolumes(entry.GetNewKeptVolumes()),
 			ephemeral: renderServedVolumes(entry.GetEphemeralVolumes()),
+			accounts:  strings.Join(entry.GetPurgedAccounts(), ","),
 			signed:    l.GetResponseSignature() != nil,
 		})
 	}
@@ -305,6 +309,8 @@ func serverLogKind(l *commonpb.Log) string {
 		return "updated_default_enforcement_mode"
 	case d.GetCreatedTransaction() != nil:
 		return "created_transaction"
+	case d.GetAccountMetadataUpdated() != nil:
+		return "account_metadata_updated"
 	case d.GetRevertedTransaction() != nil:
 		return "reverted_transaction"
 	case d.GetSavedMetadata() != nil:
@@ -365,7 +371,7 @@ func logWindowRowOf(ls oracle.LedgerState, row oracle.LogRow, required bool) log
 		tx: modelTxForLog(ls, row.TxID), revertsID: revertedIDForLog(ls, row),
 		date: row.Date, sequence: row.Sequence,
 		purged: row.PurgedVolumes, newKept: row.NewKeptVolumes, ephemeral: row.EphemeralVolumes,
-		required: required,
+		accounts: row.PurgedAccounts, required: required,
 	}
 }
 
@@ -505,10 +511,10 @@ func logRowMatches(ledger string, row logWindowRow, got serverLogRow) bool {
 		return false
 	}
 
-	// The three volume annotations are derived, never learned: the model runs
-	// the same end-of-bulk partition, so all three are pinned exactly — an
+	// The volume and closed-account annotations are derived, never learned: the
+	// model runs the same end-of-bulk partition, so all are pinned exactly — an
 	// empty list included.
-	if got.purged != row.purged || got.newKept != row.newKept || got.ephemeral != row.ephemeral {
+	if got.purged != row.purged || got.newKept != row.newKept || got.ephemeral != row.ephemeral || got.accounts != row.accounts {
 		return false
 	}
 
@@ -588,6 +594,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 	var (
 		cursor   string
 		afterSeq uint64
+		back     bool
 	)
 
 	reverse := oneIn(src, 2)
@@ -600,9 +607,14 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 		// A ledger-local log id, aimed at the log the ledger actually holds so
 		// the resume lands inside the range rather than always in its first
 		// page: a few below the model's head, and occasionally far past it so
-		// the empty tail is exercised too.
+		// the empty tail is exercised too. One in four pages back from it.
 		afterSeq = c.rollLogResumeID(src, ledger)
-		cursor = pageToken(strconv.FormatUint(afterSeq, 10))
+		back = oneIn(src, 4)
+		cursor = pagecursor.Cursor{Key: strconv.FormatUint(afterSeq, 10), Back: back}.Encode()
+	case oneIn(src, 16):
+		// A keyless back cursor serves the last page.
+		back = true
+		cursor = pagecursor.Cursor{Back: true}.Encode()
 	}
 
 	c.mu.Lock()
@@ -628,8 +640,9 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 	})
 
 	var (
-		logs []*commonpb.Log
-		next string
+		logs              []*commonpb.Log
+		next              string
+		nextRaw, previous string
 	)
 
 	if err == nil {
@@ -638,6 +651,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 
 	if err == nil {
 		next = nextCursorOf(stream)
+		nextRaw, previous = nextTokenOf(stream), previousTokenOf(stream)
 	}
 
 	maxTicket := responseFrontier()
@@ -693,6 +707,38 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 	}
 
 	if err == nil && assertRefusedFilterServedNothing(refused, commonpb.QueryTarget_QUERY_TARGET_LOGS, ledger, filter, len(logs)) {
+		return
+	}
+
+	if err == nil {
+		requestKey := ""
+		if afterSeq > 0 {
+			requestKey = strconv.FormatUint(afterSeq, 10)
+		}
+		page := serverLogRows(logs)
+		first, last := "", lastLogKey(page)
+		if len(page) > 0 {
+			first = strconv.FormatUint(page[0].id, 10)
+		}
+		if !cursorLinksLegal(requestKey, back, first, last, len(page), nextRaw, previous) {
+			assert.Unreachable("singleton_driver_model: log page links break the cursor contract", internal.Details{
+				"ledger": ledger, "cursor": requestKey, "back": back, "rows": len(page),
+				"next": nextRaw, "previous": previous,
+			})
+
+			return
+		}
+	}
+
+	if back {
+		// A back page is the window after the cursor read the other way,
+		// served in query order; its previous link plays the next link's part.
+		slices.Reverse(logs)
+		c.validateLogQuery(ctx, client, maxTicket, ledger, filter, afterSeq, !reverse, pageSize, logs, previousCursorKey(previous), neededLogIndexes(filter), errKind, err)
+		if err == nil {
+			emitCoverage(true, coverageBackPageMessage, internal.Details{"ledger": ledger})
+		}
+
 		return
 	}
 
@@ -793,6 +839,8 @@ func (c *Checker) validateLogQuery(ctx context.Context, client servicepb.BucketS
 				// Coverage: a descending page matched the model.
 				assert.Reachable("singleton_driver_model: reverse log query served results", internal.Details{"ledger": ledger})
 			}
+			emitCoverage(slices.ContainsFunc(page, func(row serverLogRow) bool { return row.accounts != "" }),
+				coveragePurgedAccountsMessage, internal.Details{"ledger": ledger})
 		}
 
 		return
@@ -837,7 +885,7 @@ func describeServerLogRows(page []serverLogRow) string {
 
 		parts = append(parts, strconv.FormatUint(row.id, 10)+":"+row.kind+"@"+date+
 			"/seq"+strconv.FormatUint(row.sequence, 10)+"["+row.payload+"]"+
-			"{purged="+row.purged+";newKept="+row.newKept+";ephemeral="+row.ephemeral+"}")
+			"{purged="+row.purged+";newKept="+row.newKept+";ephemeral="+row.ephemeral+";accounts="+row.accounts+"}")
 	}
 
 	return strings.Join(parts, ",")

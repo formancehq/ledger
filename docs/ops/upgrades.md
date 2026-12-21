@@ -87,6 +87,12 @@ See the [RC.7 changelog](../releases/v3.0.0-rc.7.md) for client impact.
 
 ### RC.7 operator cutover procedure
 
+If the RC.6 source uses `spec.bloom`, complete steps 2 and 3 with the RC.6
+Operator before installing the target Operator in step 1. This keeps the
+target Operator from reconciling the Bloom opt-in while the source Pods
+are still serving. If you roll back this source, restore the RC.6 Operator
+before resuming its Cluster.
+
 1. Install the target Operator and its CRDs. Keep the source Cluster pinned
    to RC.6 and retain access to its original image, WAL and data PVCs, and
    backup destination for rollback.
@@ -106,8 +112,9 @@ See the [RC.7 changelog](../releases/v3.0.0-rc.7.md) for client impact.
    transaction, then take an RC.7 backup and confirm its manifest has
    `formatVersion: 2`. [Restore the backup](backup-restore.md#restore) into
    an isolated RC.7 cluster on fresh storage and read back the test
-   transaction there.
-6. Switch client traffic to RC.7 after the restore check passes.
+   transaction there. If business and audit verification is required, run
+   the [post-restore store check](backup-restore.md#post-restore-checking).
+6. Switch client traffic to RC.7 after the restore checks pass.
 
 To roll back, first stop client writes and pause backup schedules on RC.7.
 Suspend the RC.7 Cluster and wait until it reports `Suspended` and all its
@@ -143,6 +150,45 @@ when it starts. An old binary rejects `ReadIndexes` or `WriteIndexes` in
 configuration changes but before its binary is upgraded, it may fail to start
 until upgraded. Persisted, Raft, snapshot, backup, and audit formats and gRPC
 protocol revision 40 are unchanged.
+
+## Recovering a blocked RC.5 to RC.6 upgrade
+
+Use this procedure when an authenticated Cluster stays in
+`status.upgrade.phase=Preflighting` with
+`scope "ledger:ReadIndexes" not allowed for key`. A fixed operator mints each
+maintenance token with only its command's scopes, so the running `rc.5` Pods
+accept it. It resumes the persisted upgrade without a Pod restart or a manual
+change to the `Credentials`.
+
+The upgrade must finish on `v3.0.0-rc.6`. Keep that Ledger image and keep the
+Cluster spec unchanged until the Cluster reports `Running`. The operator stores
+the target tag and a hash of the spec in `status.upgrade`, and refuses to
+continue when either one differs.
+
+**Preferred: an operator build based on RC.6 that contains this fix.** It reads
+every RC.6 Cluster field and keeps the RC.6 default image. Use it for every
+blocked Cluster if such a build is available.
+
+**With an RC.7 or later operator**, check each blocked Cluster before you
+upgrade the chart:
+
+1. Check `spec.pebble.disableWAL`. If the field is present, even with the value
+   `false`, do not use this operator for the recovery. RC.6 included the field
+   in the stored hash, and RC.7 removed the field. The RC.7 operator computes
+   another hash and stops with `cluster workload spec changed during stopped
+   upgrade`. Removing the field or setting it again does not help. Use a fixed
+   build based on RC.6.
+2. Set `spec.image.tag` to `v3.0.0-rc.6` if it is omitted. Otherwise the new
+   chart changes the default tag (`LEDGER_IMAGE_TAG`) to its own version, and
+   the operator rejects that target before the preflight. Setting the tag
+   explicitly does not change the stored hash, because the operator hashes the
+   spec after it applies the default. You can instead set the chart value
+   `ledgerImage.tag` to `v3.0.0-rc.6`, which applies to every Cluster that omits
+   the tag.
+3. Upgrade the operator and wait for the Cluster to report `Running`.
+
+The move from RC.6 to RC.7 is a separate step that requires
+[fresh volumes](#release-requirement-from-v300-rc1).
 
 ## Release requirement from v3.0.0-rc.1
 
@@ -218,6 +264,15 @@ formats RC.7 can restore, the operator procedure, and the rollback boundary.
 After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
 and RC.6 binaries.
 
+Earlier development builds also used incompatible internal Raft layouts.
+Start with fresh WAL and data directories when switching from a build that
+used Numscript checkpoints, the experimental journal capability, earlier
+journal fingerprint encodings, `READY`
+for executable scripts, or `EXECUTION_READY` journals containing output
+accesses. Live scripts now require `EXECUTION_READY`. The current `READY`
+outcome covers unresolved library selectors and revert targets. See the
+[ordered preparation reads contract](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
+
 ### Account-by-asset index in RC.7
 
 `has asset` lists accounts with a volume cell for the asset, in any color.
@@ -291,20 +346,34 @@ save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
 The `rc.5` to `rc.6` transition requires a full stop for the published
-`ValidateRestore` RPC removal. RC.7 introduces Numscript input checkpoints and the schema-4
-signing format
-on the fresh-storage cutover described above. New RC.7 orders
-carry eight-byte checkpoints chained from the preceding checkpoint and the
-sorted new inputs in each query batch. Repeated reads add no checkpoint. Apply
-compares them during coverage-gated resolution before following a changed
-dependency. A metadata shift that redirects a balance read returns retryable
-`STALE_INPUTS_RESOLUTION`; RC.6 classifies the same coverage miss as fatal.
-The operator blocks an RC.6 image upgrade on retained volumes. Stop RC.6 and
-start a new RC.7 cluster on fresh WAL and data volumes. RC.7 does not replay
-RC.6 orders or use RC.6 volumes for recovery. After RC.7 accepts writes,
-recover with RC.7 from its own volumes or a backup supported by RC.7. Clients
-can retry a stale response against the new cluster; this checkpoint change
-does not change the request shape or service protocol revision.
+`ValidateRestore` RPC removal. With an authenticated Cluster, the published
+`rc.6` operator can block this transition in `Preflighting` with
+`scope "ledger:ReadIndexes" not allowed for key`. Its maintenance tokens claim
+the index scopes added in `rc.6`, but the `rc.5` Pods loaded the operator
+key's `rc.5` scope list at startup. See
+[recovering a blocked RC.5 to RC.6 upgrade](#recovering-a-blocked-rc5-to-rc6-upgrade).
+
+The `rc.6` to `rc.7` transition also requires
+that no RC.6 voter coexist with an RC.7 voter. RC.7 journals preparation observations
+for scripted orders and reverts. The FSM verifies library selectors and deferred
+planning reads strictly. For live script execution, it uses current covered
+values. A changed input that redirects execution to an uncovered key returns
+retryable `STALE_INPUTS_RESOLUTION`.
+Schema 4 requires the [fresh-storage cutover](#rc7-operator-cutover-procedure). Stop
+every RC.6 voter, retain its data and WAL volumes only for rollback, and start
+RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
+hash, input checkpoints, and standalone revert digest. The compact
+`OrderTechnical` carries only `coverage_bits` (tag 1) and
+`preparation_read_journal` (tag 2).
+
+The RC.6 WAL stays with the
+RC.6 volumes. A rollback resumes the untouched
+RC.6 cluster after stopping RC.7 and loses any writes made on RC.7.
+Clients can retry a stale response against the upgraded cluster; no request
+shape or service protocol revision changes.
+The same stop carries the Numscript library reference and skippable-order
+changes: see [Numscript-reference replay recovery](#numscript-reference-replay-recovery)
+and [Skipped-script replay recovery](#skipped-script-replay-recovery).
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
@@ -878,6 +947,112 @@ payload when recovering an ambiguous earlier attempt. The existing retention
 window and transport caps still apply; this adds no guarantee after expiry.
 See [the mechanism and cost boundary](../technical/architecture/subsystems/admission/idempotency.md#replay-after-metadata-limits-tighten).
 
+## Numscript-reference replay recovery
+
+RC.7 leaders forward a transaction whose Numscript library reference they
+cannot resolve, instead of refusing it. A keyed retry of a committed reference
+then replays its retained outcome after a ledger deletion purged the library.
+A fresh refusal, keyed or not, is an audited `NUMSCRIPT_NOT_FOUND` decided at
+apply; on a deleted ledger the earlier apply check returns `LEDGER_DELETED`.
+If a save commits between admission and apply, the request is rejected with a
+retryable `STALE_INPUTS_RESOLUTION`, without an audit entry.
+
+RC.7 orders carry the selector reads through the missing key in
+`OrderTechnical.preparation_read_journal`, alongside coverage for those reads.
+Earlier development builds used `AttributeCoverage.expected_absent_for_orders`
+at tag 4. RC.7 removes that tag, leaving tags 1 through 3. Start on fresh
+volumes when moving from either RC.6 or a development build that used the
+removed tag. This follows the
+[RC.7 fresh-storage cutover](#rc7-operator-cutover-procedure).
+The journal is Raft metadata. Audit items keep the business order, and the
+audit entry records the definitive failure. Refused orders have no business
+effects to reconstruct on restore. Service protocol revision 40 and the public wire are unchanged.
+See [the replay contract](../technical/architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
+
+A reference that resolves but whose script cannot be planned follows the same
+rule under an idempotency key. When no balance or metadata read caused the
+failure, RC.7 leaders forward the order with
+a `REPLAN` preparation journal instead of refusing it, for an exact
+version and for `latest`. A retry whose key holds a `NUMSCRIPT_NOT_FOUND`
+frozen while the version was missing replays it; RC.6 returned the planning
+error instead. A fresh keyed request keeps the failure's reason and details,
+now decided at apply, audited and frozen under the key. On RC.6 such a failure
+on a `latest` reference returned the retryable `PRELOAD_UNAVAILABLE` on every
+attempt; it is now definitive. Each such request costs one Raft entry and one
+failure audit entry.
+
+### Numscript validation and current-state execution
+
+Admission compiles library source before proposing a save. Scripts with asset
+scaling or `scoped()` in compiled branches are refused even if the script
+enables the feature. An uncapped `oneof` can contain a mention of either
+feature in a fallback the compiler omits. A refusal leaves the version and
+`latest` unchanged. A corrected save can reuse the version and key.
+
+Admission compiles inline scripts before evaluating variable origins. A
+denied feature, an exceeded static compiler limit, or a missing or invalid
+required argument can reject an inline order that has no
+transaction-reference skip. This can reject the entire batch before proposal,
+even when resolving a missing metadata value previously let an earlier order
+reach the FSM. The admission refusal adds no audit entry and does not retain
+an idempotency outcome. A corrected request can use the same key. See the
+[admission contract](../technical/architecture/subsystems/admission/admission-terminal-verdicts.md#unsupported-numscript-features-and-static-compile-failures)
+and [client-visible changes](rc7-changelog.md#numscript).
+
+Admission predicts a script's reads and effects to prepare coverage. At
+apply, the FSM uses the current covered values. A changed balance can alter a
+posting amount or lead to a definitive refusal such as `INSUFFICIENT_FUNDS`.
+When the FSM reaches a definitive refusal, it records the audit event and
+retains the outcome under the key. It discards the batch's staged business
+writes. If a changed input leads execution outside the prepared coverage,
+the FSM returns retryable `STALE_INPUTS_RESOLUTION` before the uncovered
+access, without an audit entry or a retained outcome.
+
+## Skipped-script replay recovery
+
+RC.7 leaders plan the Numscript of every transaction the FSM can skip on its
+reference: a create or Numscript execution that carries a `reference` and lists
+`TRANSACTION_REFERENCE_CONFLICT` in `skippableReasons`. They plan the script
+even when they predict the skip. A planning failure goes to the FSM when the
+skip is predicted or the request carries an idempotency key (a keyed
+incomplete preparation due to a failed read can use `PRELOAD_UNAVAILABLE`). Admission refuses
+an unkeyed inline parse, compile, or argument-binding failure regardless of
+skip prediction. It also refuses unkeyed failures when no skip is predicted,
+as well as host-context failures and recovered Numscript panics. A keyed retry of
+a batch that committed through such a skip then replays its retained outcome
+after a ledger deletion purged the references. On a fresh keyed request whose
+reference is absent, the script's failure keeps its reason and details and is
+decided at apply. A definitive failure is audited and frozen under the key. A
+failure the FSM cannot commit, such as an unclassified compile error, rejects
+the batch without an audit entry and leaves the key free, as admission's
+refusal did on RC.6. A failed storage read during preparation can be forwarded with a
+`PRELOAD_UNAVAILABLE` journal. An absent or invalid `meta()` value from a
+completed read reaches live VM execution. RC.7 voters check the order's transaction reference
+before they fail it: a reference committed since admission skips the order,
+and only a free one rejects the batch with the retryable
+`PRELOAD_UNAVAILABLE`. The ledger checks run first, so a deleted or missing
+ledger returns its own reason. RC.6 voters reject the batch before the
+reference check. When the FSM reaches a deferred planning failure, a
+mismatched journal observation returns retryable `STALE_INPUTS_RESOLUTION`
+without an audit entry.
+
+Planning a skipped duplicate costs what planning a first-time scripted
+transaction costs: the script's reads at admission, its coverage in the Raft
+entry and the preload of those keys. Bulk re-submissions of scripted
+transactions that rely on the skip are slower than on RC.6.
+
+The forwarded order carries a `REPLAN` preparation journal with the values
+planning read. RC.6 voters ignore the marker and would execute the
+script, and they fail a `preload_unavailable` order before its reference
+check. The [RC.7 fresh-storage cutover](#rc7-operator-cutover-procedure) keeps RC.6
+voters from applying RC.7 entries. The journal needs no
+[capability](../technical/architecture/subsystems/consensus/capabilities.md#order-markers-that-ride-a-stopped-upgrade).
+It stays in the Raft entry. Audit items keep the business order, and the audit
+entry records the definitive failure. Refused orders leave no business effects.
+This change keeps service protocol revision 40 and the existing public wire
+fields.
+See [the replay contract](../technical/architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction).
+
 ## Account metadata address validation
 
 RC.1 to RC.2 uses the maintenance-barrier rolling procedure below: writes pause,
@@ -1170,9 +1345,9 @@ drain and stop every RC.4 member before starting any RC.5 member.
 clients that call it receive `Unimplemented`, and rebuilt clients no longer
 have that method. RC.7 also removes the `ClusterService.IncrementalBackup`
 RPC; old callers receive `Unimplemented`. A fresh RC.7 cluster must use the
-current restore finalization flow and version-2 checkpoint backups. Run
-`ledgerctl store check` before opening client traffic when business and audit
-integrity checking is required.
+current restore finalization flow and version-2 checkpoint backups. Follow
+[post-restore checking](backup-restore.md#post-restore-checking) when business
+and audit integrity verification is required before opening client traffic.
 
 ### REST and gRPC input validation
 

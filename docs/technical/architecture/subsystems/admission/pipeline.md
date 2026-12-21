@@ -163,6 +163,50 @@ Pebble (see [FSM cache layers](../fsm/cache-layers.md)). The FSM still compiles
 and executes the accepted script against its covered inputs; admission does
 not replace deterministic execution.
 
+A reference admission cannot resolve is not refused here. The library is
+mutable replicated state: deleting a ledger purges it. Admission forwards the
+order with the reads the FSM resolution makes: the exact content key, or the
+latest pointer and the content key of any greatest version it observed. It
+plans no dependencies and journals the selector reads through the final
+absence. A script saved before apply makes the journal stale before execution.
+The FSM verifies the journal after the ledger and transaction-reference
+checks. If it confirms the absence, the FSM returns
+`NUMSCRIPT_NOT_FOUND` after idempotency lookup, so a fresh refusal is audited
+and a retained outcome replays. See
+[the replay contract](idempotency.md#replay-after-a-referenced-script-is-removed).
+
+An order the FSM can skip before it reaches its script is planned whatever
+`predictOrderSkip` answers: a `CreateTransaction` or `ExecuteNumscript` with a `reference` and
+`TRANSACTION_REFERENCE_CONFLICT` in `skippable_reasons`. The prediction only
+decides whether the order's effects feed later orders of the batch. If its
+planning fails and the skip is predicted, or the order is keyed and the
+failure is one admission would refuse, admission forwards the order with its
+declared keys and a `REPLAN` journal. The FSM skips the order or repeats
+planning. An unkeyed inline parse, compile, or argument-binding failure stays
+at admission, as does a canceled or timed-out request or a recovered Numscript
+panic.
+
+Completed reads can produce a VM business failure, such as a missing or invalid
+`meta()` value. Admission forwards the covered order as `EXECUTION_READY` with
+or without a key. The FSM uses current inputs, audits definitive refusals, and
+retains them when the batch carries a key.
+
+A storage read error can leave preparation incomplete. Admission can forward
+`PRELOAD_UNAVAILABLE` under a key or when it predicts a reference skip.
+After idempotency lookup, the FSM reaches the order in batch order and runs
+the ledger and reference checks. An existing reference wins when the order
+allows the skip. Otherwise a preparation gap returns the retryable
+`PRELOAD_UNAVAILABLE`. An earlier definitive failure takes precedence.
+See
+[the replay contract](idempotency.md#replay-after-a-skipped-scripted-transaction).
+
+A keyed order whose library reference resolves is forwarded the same way when
+its planning fails without a state read having caused it, whether or not the
+FSM can skip it: the script's content is stored state, and the key may hold a
+`NUMSCRIPT_NOT_FOUND` frozen while the version was missing. Only an inline
+script's failure is admission's to refuse. See
+[the terminal-verdict criterion](admission-terminal-verdicts.md).
+
 ### 7. Build the execution plan
 
 `builder.Build(aggregate, operations)` (`internal/infra/plan/builder.go`) dispatches each `plan.Coverage` entry to its `attrCode` resolver, hits the gen0/gen1 attribute cache first, and falls back to Pebble for misses. The result is an `ExecutionPlan` — the read-only view the FSM apply path will see when it runs.
@@ -258,6 +302,12 @@ Node-local operational policy is a separate category. Flags, environment variabl
 |----------------|-------------|------------|------------------------|
 | Write gate / maintenance / signature / structural validation | gRPC returns error, no Raft proposal | Client only | **No** — admission did not propose. |
 | Metadata policy | Existing FSM handlers, after idempotency lookup | Client | **Yes** for fresh refusals and conflicts; **no** new audit for a retained replay. |
+| Missing Numscript library reference | `processCreateTransaction`, after idempotency lookup | Client | **Yes** for fresh refusals; **no** new audit for a retained replay. |
+| Numscript planning failure forwarded with a `REPLAN` journal (an order the FSM can skip on its reference, when the skip is predicted or the request is keyed) | `processCreateTransaction`, after idempotency lookup and the reference check | Client | **Yes** for fresh definitive refusals and for a fresh batch that succeeds through the skip; **no** for a retained replay, a stale rejection, or a failure that cannot be committed (an unclassified compile error), which also leaves the key free. An unkeyed order not predicted to skip is refused at admission, without an audit entry. |
 | FSM apply (validation, overflow, balance, etc.) | Proposal returned with `Failure` outcome | Client + Raft log | **Yes** — `AuditEntry` with `outcome = Failure`, bound by the hash chain. |
+
+Which refusals may stay in the first row is decided by the
+[terminal-verdict criterion](admission-terminal-verdicts.md); the
+[audit](admission-terminal-verdicts-audit.md) classifies the current ones.
 
 This distinction matters: anything that lands in the audit chain is replayable and verifiable by the checker. A new rejection at admission is invisible to history because its orders never reached the cluster. A retained FSM replay returns an earlier historical outcome without adding to history.

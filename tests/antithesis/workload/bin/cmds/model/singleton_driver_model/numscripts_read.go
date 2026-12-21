@@ -109,9 +109,11 @@ func (c *Checker) validateGetNumscript(maxTicket uint64, ledger, name, selector 
 		version, content, ok := base.Ledger(ledger).NumscriptSelect(name, selector)
 
 		return ok && info.GetLedger() == ledger && info.GetName() == name && info.GetVersion() == version &&
-			info.GetContent() == content && info.GetCreatedAt() != nil
+			info.GetContent() == content && info.GetCreatedAt() != nil &&
+			info.GetDescription() == base.Ledger(ledger).NumscriptDescription(name, version)
 	}) {
 		assert.Reachable("singleton_driver_model: numscript read matched the library", internal.Details{"selector": selector})
+		emitCoverage(info.GetDescription() != "", coverageDescriptionMessage, internal.Details{"name": name})
 
 		return
 	}
@@ -174,7 +176,8 @@ func latestListingMatches(ls oracle.LedgerState, ledger string, served []*common
 		content, _ := ls.NumscriptContent(name, version)
 
 		got := served[i]
-		if got.GetLedger() != ledger || got.GetName() != name || got.GetVersion() != version || got.GetContent() != content || got.GetCreatedAt() == nil {
+		if got.GetLedger() != ledger || got.GetName() != name || got.GetVersion() != version || got.GetContent() != content || got.GetCreatedAt() == nil ||
+			got.GetDescription() != ls.NumscriptDescription(name, version) {
 			return false
 		}
 	}
@@ -188,6 +191,7 @@ func (c *Checker) validateListNumscriptVersions(maxTicket uint64, ledger, name s
 	}
 
 	served := make([]string, 0, len(resp.GetVersions()))
+	descriptions := make([]string, 0, len(resp.GetVersions()))
 	for _, v := range resp.GetVersions() {
 		if v.GetCreatedAt() == nil {
 			served = nil
@@ -196,6 +200,7 @@ func (c *Checker) validateListNumscriptVersions(maxTicket uint64, ledger, name s
 		}
 
 		served = append(served, v.GetVersion())
+		descriptions = append(descriptions, v.GetDescription())
 	}
 
 	if served != nil && c.matchesModel(maxTicket, "NUMSCRIPTVERSIONS", func(base oracle.GlobalState) bool {
@@ -205,7 +210,13 @@ func (c *Checker) validateListNumscriptVersions(maxTicket uint64, ledger, name s
 
 		ls := base.Ledger(ledger)
 
-		return resp.GetLatestVersion() == ls.NumscriptLatest(name) && slices.Equal(served, versionsHighestFirst(ls, name))
+		want := versionsHighestFirst(ls, name)
+		wantDescriptions := make([]string, 0, len(want))
+		for _, version := range want {
+			wantDescriptions = append(wantDescriptions, ls.NumscriptDescription(name, version))
+		}
+
+		return resp.GetLatestVersion() == ls.NumscriptLatest(name) && slices.Equal(served, want) && slices.Equal(descriptions, wantDescriptions)
 	}) {
 		if len(served) > 1 {
 			assert.Reachable("singleton_driver_model: numscript version history matched the library", internal.Details{"versions": len(served)})
@@ -215,10 +226,11 @@ func (c *Checker) validateListNumscriptVersions(maxTicket uint64, ledger, name s
 	}
 
 	assert.Unreachable("singleton_driver_model: numscript version history outside model", internal.Details{
-		"ledger": ledger,
-		"name":   name,
-		"latest": resp.GetLatestVersion(),
-		"served": served,
+		"ledger":       ledger,
+		"name":         name,
+		"latest":       resp.GetLatestVersion(),
+		"served":       served,
+		"descriptions": descriptions,
 	})
 }
 

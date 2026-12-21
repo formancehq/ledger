@@ -91,6 +91,15 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		}
 	}
 
+	if failure := ctx.preparation.deferredFailure(); failure != nil {
+		return nil, failure
+	}
+
+	if !ctx.auditReplay && ctx.preparation.reads == nil &&
+		(order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")) {
+		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "scripted order carries no preparation journal"}
+	}
+
 	// Resolve script reference: load content from the preloaded cache. The
 	// audited order keeps its selector ("latest" or an exact semver); "latest"
 	// is resolved here, at apply time, to the greatest stored semver.
@@ -100,35 +109,51 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		version := ref.GetVersion()
 
 		if version == "latest" {
+			read, readErr := ctx.preparation.reads.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
+			if readErr != nil {
+				return nil, readErr
+			}
 			greatest, gErr := s.GetNumscriptLatestVersion(ledger, name)
 			if gErr != nil {
 				return nil, domain.StoreFailure(fmt.Sprintf("resolving latest numscript %q", name), gErr)
 			}
 
-			if greatest == "" {
-				return nil, &domain.ErrNumscriptNotFound{Name: name}
+			if err := read.Observe(greatest, greatest != ""); err != nil {
+				return nil, err
 			}
+			if greatest == "" {
+				if err := ctx.preparation.reads.Complete(); err != nil {
+					return nil, err
+				}
 
-			// Admission preloaded the content for the version it observed as the
-			// greatest. If the greatest advanced since planning (a concurrent
-			// save committed first), that content key is not covered — reject as
-			// stale so the retry re-plans against the new greatest.
-			if s.CheckCoverage(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) != nil {
-				return nil, domain.ErrStaleProposal
+				return nil, &domain.ErrNumscriptNotFound{Name: name}
 			}
 
 			version = greatest
 		}
 
+		read, readErr := ctx.preparation.reads.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
+		if readErr != nil {
+			return nil, readErr
+		}
 		info, err := s.ResolveNumscriptContent(ledger, name, version)
 		if err != nil {
 			return nil, domain.StoreFailure(fmt.Sprintf("resolving numscript %q v%s", name, version), err)
 		}
 
 		if info == nil {
+			if err := read.Observe("", false); err != nil {
+				return nil, err
+			}
+			if err := ctx.preparation.reads.Complete(); err != nil {
+				return nil, err
+			}
+
 			return nil, &domain.ErrNumscriptNotFound{Name: name, Version: version}
 		}
-
+		if err := read.Observe(info.GetContent(), true); err != nil {
+			return nil, err
+		}
 		script = &commonpb.Script{
 			Plain: info.GetContent(),
 			Vars:  ref.GetVars(),
@@ -138,6 +163,9 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	}
 
 	isNumscript := script != nil && script.GetPlain() != ""
+	if isNumscript && !ctx.auditReplay && ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_READY {
+		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "executable Numscript requires a VM preparation journal"}
+	}
 
 	// The persisted boundary stores the next allocatable ID. MaxUint64 itself
 	// is therefore not allocatable: advancing it would wrap the boundary to zero
@@ -158,15 +186,19 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		advancedTransactionID = advanced
 	}
 
+	if ctx.preparation.replans() {
+		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.preparation.reads)
+	}
+
 	// Produce postings (handles balance checks and buffer updates)
 	var result *produceResult
 	var err domain.Describable
 	if isNumscript {
 		producer := &numscriptPostingProducer{
-			cache:            ctx.NumscriptCache,
-			ledgerName:       ledger,
-			assetCache:       ctx.AssetCache,
-			inputCheckpoints: ctx.InputCheckpoints,
+			cache:       ctx.NumscriptCache,
+			ledgerName:  ledger,
+			assetCache:  ctx.AssetCache,
+			preparation: ctx.preparation,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {
@@ -296,18 +328,8 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 		return nil, err
 	}
 
-	// Stored values are immutable; the FSM does not coerce on write and no
-	// longer captures previous values into the log. The indexer resolves
-	// the old encoded value via the reverse map on overwrite.
-	for account, mm := range accountMetadata {
-		for key, value := range mm.GetValues() {
-			metaKey := domain.MetadataKey{
-				AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
-				Key:        key,
-			}
-
-			s.AccountMetadata().Put(metaKey, value)
-		}
+	if err := writeExecutionAccountMetadata(ledger, accountMetadata, result.AccountsMetadata, ctx); err != nil {
+		return nil, err
 	}
 
 	// Store transaction reference if provided
@@ -380,14 +402,54 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 	if err := validateTransactionAccountMetadataAddresses(ledger, accountMetadata, ctx); err != nil {
 		return nil, err
 	}
-	for account, mm := range accountMetadata {
-		for key, value := range mm.GetValues() {
-			ctx.Scope.AccountMetadata().Put(domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}, value)
-		}
+	if err := writeExecutionAccountMetadata(ledger, accountMetadata, result.AccountsMetadata, ctx); err != nil {
+		return nil, err
 	}
 	ctx.metadataBudget.bytes = total
 
 	return &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: accountMetadata}}}, nil
+}
+
+// Check each metadata write in canonical order. The indexer resolves the
+// previous value from its reverse map.
+func writeExecutionAccountMetadata(
+	ledger string,
+	metadata map[string]*commonpb.MetadataMap,
+	script map[string]map[string]*commonpb.MetadataValue,
+	ctx *Context,
+) domain.Describable {
+	if !ctx.preparation.verifiesExecution() || !ctx.preparation.reads.HasCoveredReads() {
+		for account, mm := range metadata {
+			for key, value := range mm.GetValues() {
+				ctx.Scope.AccountMetadata().Put(domain.MetadataKey{
+					AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
+					Key:        key,
+				}, value)
+			}
+		}
+
+		return nil
+	}
+
+	inputChanged := ctx.preparation.reads.CoveredInputChanged()
+	for _, account := range slices.Sorted(maps.Keys(metadata)) {
+		values := metadata[account].GetValues()
+		for _, key := range slices.Sorted(maps.Keys(values)) {
+			metaKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
+			if _, scripted := script[account][key]; scripted && inputChanged &&
+				ctx.preparation.isNewUncoveredOutput(ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey) {
+				return domain.ErrStaleInputsResolution
+			}
+			// Put stages a write. Surface missing coverage here before a
+			// later effect can change the verdict.
+			if err := ctx.Scope.CheckCoverage(dal.SubAttrMetadata, metaKey); err != nil {
+				return domain.StoreFailure("checking execution metadata coverage", err)
+			}
+			ctx.Scope.AccountMetadata().Put(metaKey, values[key])
+		}
+	}
+
+	return nil
 }
 
 func validateTransactionAccountMetadataAddresses(ledger string, metadata map[string]*commonpb.MetadataMap, ctx *Context) domain.Describable {
@@ -415,7 +477,9 @@ func mergeAccountMetadata(script map[string]map[string]*commonpb.MetadataValue, 
 	}
 	for account, values := range caller {
 		if existing := merged[account]; existing != nil {
-			maps.Copy(existing.GetValues(), values.GetValues())
+			combined := maps.Clone(existing.GetValues())
+			maps.Copy(combined, values.GetValues())
+			merged[account] = &commonpb.MetadataMap{Values: combined}
 		} else {
 			merged[account] = values
 		}

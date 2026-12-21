@@ -7,39 +7,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	numscriptlib "github.com/formancehq/numscript"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-// rowFor returns the (account, asset) balance row from a Balances slice.
-func rowFor(t *testing.T, balances numscriptlib.Balances, account, asset string) numscriptlib.BalanceRow {
-	t.Helper()
-	for _, row := range balances {
-		if row.Account == account && row.Asset == asset {
-			return row
-		}
-	}
-	t.Fatalf("no balance row for %s/%s", account, asset)
-
-	return numscriptlib.BalanceRow{}
-}
-
-func metaValue(metas numscriptlib.AccountsMetadata, account, key string) (string, bool) {
-	for _, row := range metas {
-		if row.Account == account && row.Key == key {
-			return row.Value, true
-		}
-	}
-
-	return "", false
-}
-
-func newScopeStore(mockStore *MockScope, force bool) *numscript.Store {
-	return numscript.NewStore(&scopeValueSource{store: mockStore, ledgerName: "test"}, force)
+func newScopeStore(mockStore *MockScope, force bool) *numscript.VMStore {
+	return numscript.NewVMStore(&scopeValueSource{store: mockStore, ledgerName: "test"}, force)
 }
 
 func TestGetBalances_ForceMode(t *testing.T) {
@@ -51,17 +26,12 @@ func TestGetBalances_ForceMode(t *testing.T) {
 	mockStore := NewMockScope(ctrl)
 	store := newScopeStore(mockStore, true)
 
-	query := numscriptlib.BalanceQuery{
-		{Account: "bank", Asset: "USD"},
-		{Account: "bank", Asset: "EUR"},
+	ctx := context.Background()
+	for _, asset := range []string{"USD", "EUR"} {
+		balance, err := store.GetBalance(ctx, "bank", "", asset, "")
+		require.NoError(t, err)
+		require.Positive(t, balance.Sign())
 	}
-
-	balances, err := store.GetBalances(context.Background(), query)
-	require.NoError(t, err)
-
-	// In force mode, all balances should be MaxForceBalance (no store reads).
-	require.Positive(t, rowFor(t, balances, "bank", "USD").Amount.Sign())
-	require.Positive(t, rowFor(t, balances, "bank", "EUR").Amount.Sign())
 }
 
 func TestGetBalances_PreloadedVolumes(t *testing.T) {
@@ -81,11 +51,9 @@ func TestGetBalances_PreloadedVolumes(t *testing.T) {
 		Output: commonpb.NewUint256FromUint64(300),
 	}).AsReader(), nil)
 
-	query := numscriptlib.BalanceQuery{{Account: "bank", Asset: "USD"}}
-
-	balances, err := store.GetBalances(context.Background(), query)
+	balance, err := store.GetBalance(context.Background(), "bank", "", "USD", "")
 	require.NoError(t, err)
-	require.Equal(t, int64(700), rowFor(t, balances, "bank", "USD").Amount.Int64())
+	require.Equal(t, int64(700), balance.Int64())
 }
 
 func TestGetBalances_NotPreloaded(t *testing.T) {
@@ -102,9 +70,7 @@ func TestGetBalances_NotPreloaded(t *testing.T) {
 	// Volume exists but has no input values (not preloaded)
 	expectGetVolume(mockStore, volumeKey, (&raftcmdpb.VolumePair{}).AsReader(), nil)
 
-	query := numscriptlib.BalanceQuery{{Account: "bank", Asset: "USD"}}
-
-	_, err := store.GetBalances(context.Background(), query)
+	_, err := store.GetBalance(context.Background(), "bank", "", "USD", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not preloaded")
 }
@@ -125,11 +91,9 @@ func TestGetBalances_VolumeNotFound_TreatedAsZero(t *testing.T) {
 
 	expectGetVolume(mockStore, volumeKey, nil, domain.ErrNotFound)
 
-	query := numscriptlib.BalanceQuery{{Account: "bank", Asset: "USD"}}
-
-	balances, err := store.GetBalances(context.Background(), query)
+	balance, err := store.GetBalance(context.Background(), "bank", "", "USD", "")
 	require.NoError(t, err)
-	require.Equal(t, "0", rowFor(t, balances, "bank", "USD").Amount.String())
+	require.Equal(t, "0", balance.String())
 }
 
 func TestGetAccountsMetadata_Basic(t *testing.T) {
@@ -148,11 +112,8 @@ func TestGetAccountsMetadata_Basic(t *testing.T) {
 
 	expectGetAccountMetadata(mockStore, metaKey, commonpb.NewStringValue("active").AsReader(), nil)
 
-	query := numscriptlib.MetadataQuery{{Account: "users:001", Keys: []string{"status"}}}
-
-	result, err := store.GetAccountsMetadata(context.Background(), query)
+	value, ok, err := store.GetMetadata(context.Background(), "users:001", "", "status")
 	require.NoError(t, err)
-	value, ok := metaValue(result, "users:001", "status")
 	require.True(t, ok)
 	require.Equal(t, "active", value)
 }
@@ -161,9 +122,8 @@ func TestGetAccountsMetadata_Basic(t *testing.T) {
 // presence bug: a stored StringValue("") is a valid, PRESENT metadata value.
 // MetadataValueToString returns "" for both a present empty string and an
 // absent/nil value, so presence must be driven by nil-ness alone — never by
-// str=="". A present empty string must surface as a row (present) with value "",
-// otherwise a valid meta() read of an empty string resolves as absent and the
-// resolution hash embeds the wrong (absent) sentinel.
+// str=="". A present empty string must be present with value "",
+// otherwise a valid meta() read of an empty string would be treated as absent.
 func TestGetAccountsMetadata_PresentEmptyString(t *testing.T) {
 	t.Parallel()
 
@@ -180,11 +140,8 @@ func TestGetAccountsMetadata_PresentEmptyString(t *testing.T) {
 
 	expectGetAccountMetadata(mockStore, metaKey, commonpb.NewStringValue("").AsReader(), nil)
 
-	query := numscriptlib.MetadataQuery{{Account: "users:001", Keys: []string{"note"}}}
-
-	result, err := store.GetAccountsMetadata(context.Background(), query)
+	value, ok, err := store.GetMetadata(context.Background(), "users:001", "", "note")
 	require.NoError(t, err)
-	value, ok := metaValue(result, "users:001", "note")
 	require.True(t, ok, "a present empty-string metadata value must be reported as present")
 	require.Equal(t, "", value)
 }
@@ -205,11 +162,8 @@ func TestGetAccountsMetadata_NotFound(t *testing.T) {
 
 	expectGetAccountMetadata(mockStore, metaKey, nil, domain.ErrNotFound)
 
-	query := numscriptlib.MetadataQuery{{Account: "users:001", Keys: []string{"status"}}}
-
-	result, err := store.GetAccountsMetadata(context.Background(), query)
+	_, ok, err := store.GetMetadata(context.Background(), "users:001", "", "status")
 	require.NoError(t, err)
-	_, ok := metaValue(result, "users:001", "status")
 	require.False(t, ok, "absent metadata must not appear in the result")
 }
 
@@ -231,11 +185,8 @@ func TestGetAccountsMetadata_PreservesVerbatimAcrossDeclaredType(t *testing.T) {
 
 	expectGetAccountMetadata(mockStore, metaKey, commonpb.NewStringValue("030").AsReader(), nil)
 
-	query := numscriptlib.MetadataQuery{{Account: "users:001", Keys: []string{"age"}}}
-
-	result, err := store.GetAccountsMetadata(context.Background(), query)
+	value, ok, err := store.GetMetadata(context.Background(), "users:001", "", "age")
 	require.NoError(t, err)
-	value, ok := metaValue(result, "users:001", "age")
 	require.True(t, ok)
 	require.Equal(t, "030", value, "declared_type must not influence the value Numscript sees")
 }

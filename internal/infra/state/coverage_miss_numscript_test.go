@@ -1,13 +1,10 @@
 package state
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
-
-	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
@@ -16,11 +13,8 @@ import (
 
 // TestCoverageMissSurvivesNumscriptLibrary is the definitive proof for the
 // EN-1406 coverage-vs-stale fix: a real *ErrCoverageMiss returned by the store
-// during apply-time dependency re-resolution survives round-tripping through the
-// numscript library's error path with BOTH its concrete type (errors.As) and its
-// domain Reason intact. The library wraps store errors in QueryBalanceError,
-// which implements Unwrap, and numscript.convertNumscriptError returns the
-// underlying Describable as-is.
+// survives a VM store lookup with its concrete type (errors.As) and its
+// domain reason intact.
 //
 // This is why the FSM apply path can recognise a coverage-contract violation and
 // surface it loudly (invariant #7) instead of masking it as retryable
@@ -34,16 +28,15 @@ import (
 func TestCoverageMissSurvivesNumscriptLibrary(t *testing.T) {
 	t.Parallel()
 
-	// balance() in a var origin forces a store read during resolution.
-	parsed := numscriptlib.Parse(`
+	// balance() in a var origin forces a VM store read.
+	const script = `
 		vars { monetary $amt = balance(@wallet, USD/2) }
 		send $amt (source = @wallet destination = @out)
-	`)
-	require.Empty(t, parsed.GetParsingErrors())
+	`
 
 	// A real *ErrCoverageMiss (not a fake) returned from the generated
 	// MockValueSource — the same error the coverage-gated apply Scope returns
-	// when a Numscript resolution derives a key admission never declared.
+	// when Numscript reads a key admission never declared.
 	miss := &ErrCoverageMiss{Attribute: "volumes", IDHex: "deadbeef", RaftIndex: 42}
 
 	ctrl := gomock.NewController(t)
@@ -51,9 +44,8 @@ func TestCoverageMissSurvivesNumscriptLibrary(t *testing.T) {
 	source.EXPECT().Balance(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().Return(nil, miss)
 	source.EXPECT().Metadata(gomock.Any(), gomock.Any()).AnyTimes().Return("", false, nil)
 
-	store := numscript.NewStore(source, false)
-
-	_, err := numscript.SafeResolveDependencies(parsed, context.Background(), numscriptlib.VariablesMap{}, store)
+	store := numscript.NewVMStore(source, false)
+	_, err := numscript.SafeExecFromText(numscript.NewNumscriptCache(16), script, nil, store)
 	require.NotNil(t, err)
 
 	// Concrete type survives errors.As through the library's Unwrap chain.

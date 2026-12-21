@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"os"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
@@ -19,13 +22,27 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/rafttransportpb"
 )
 
-func newInitialProbeTransport(t *testing.T) (*DefaultTransport, string) {
+func newInitialProbeTransport(t *testing.T) (*DefaultTransport, func() net.Listener) {
 	t.Helper()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	// Bind without listening: connects fail while the port remains reserved.
+	// Closing a temporary listener would let another test claim this port.
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, 0)
 	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
+	unix.CloseOnExec(fd)
+	socket := os.NewFile(uintptr(fd), "initial-probe")
+	t.Cleanup(func() { require.NoError(t, socket.Close()) })
+	require.NoError(t, unix.Bind(fd, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}))
+	bound, err := unix.Getsockname(fd)
+	require.NoError(t, err)
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(bound.(*unix.SockaddrInet4).Port))
+	startListening := func() net.Listener {
+		require.NoError(t, unix.Listen(fd, unix.SOMAXCONN))
+		listener, err := net.FileListener(socket)
+		require.NoError(t, err)
+
+		return listener
+	}
 	pool := transportpkg.NewConnectionPool(transportpkg.TLSPolicy{
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 	}, transportpkg.PoolConfig{})
@@ -58,15 +75,14 @@ func newInitialProbeTransport(t *testing.T) (*DefaultTransport, string) {
 		t.Fatal("pending connection did not enter the unreachable/retry path")
 	}
 
-	return tr, addr
+	return tr, startListening
 }
 
 func TestDefaultTransport_InitialProbeFailureRecoversDelivery(t *testing.T) {
 	t.Parallel()
-	tr, addr := newInitialProbeTransport(t)
+	tr, startListening := newInitialProbeTransport(t)
 
-	listener, err := net.Listen("tcp", addr)
-	require.NoError(t, err)
+	listener := startListening()
 	server := grpc.NewServer()
 	pings := make(chan struct{}, 1)
 	messages := make(chan struct{}, 1)

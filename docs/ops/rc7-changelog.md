@@ -56,6 +56,21 @@
   or poll status. The operator's BackupRun Jobs use `--sync`.
 - The gRPC protocol revision stays at 40.
 
+## Store check RPC availability
+
+- `BucketService.CheckStore` returns `FailedPrecondition` by default. Enable
+  the [experimental store checker](correctness.md#enable-the-experimental-store-checker)
+  on the target node before running `ledgerctl store check` or calling the
+  RPC directly. For an Operator-managed Cluster, add `storeCheck` to
+  `spec.experimental`. The `OPS_READ` policy and gRPC protocol
+  revision 40 remain in effect.
+
+## Application Bloom filter opt-in
+
+- The Operator applies sizing from `spec.bloom` when `spec.experimental`
+  includes `bloom`. Increase `spec.clusterPolicyRevision` when changing the opt-in or
+  sizing on an existing Cluster. See the [Bloom sizing procedure](deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
+
 ## Cluster API
 
 - `GetClusterState` now reports the leader's own `Nodes[].serviceAddress` as
@@ -87,3 +102,62 @@
   checkpoint cannot be served reports `CHECKPOINT_COMMITTED_NOT_READY`.
   [Query checkpoint readiness and keyed replay](../technical/architecture/subsystems/read-path/query-checkpoints.md#readiness-and-error-contract)
   describe the response behavior.
+
+## Numscript
+
+- `SaveNumscript` compiles source before proposing the save. Unsupported asset
+  scaling and `scoped()` are refused in compiled branches even when the
+  script enables them. An unsuccessful save leaves the version and `latest`
+  unchanged. The same feature policy applies to inline scripts. See the
+  [scope of the compiler check](../technical/architecture/subsystems/scripting/numscript-library.md#syntax-validation).
+- For inline orders without a transaction-reference skip, admission can
+  reject unsupported asset scaling, a static compiler capacity limit, or a
+  missing or invalid required argument before proposing the batch. The error
+  can take precedence over a refusal from an earlier order. This adds no audit
+  entry and leaves the idempotency key available for a corrected request.
+- An invalid external variable value can now return `NUMSCRIPT_COMPILE_ERROR`
+  with `NumscriptCompileInvalidVariableValue`. For example, an account literal
+  supplied for a `monetary` argument previously returned
+  `NUMSCRIPT_EXECUTION_ERROR` with `NumscriptInvalidMonetaryLiteral`.
+- At apply, the VM uses current covered values. A concurrent balance change
+  can change the result on the same attempt, including an audited
+  `INSUFFICIENT_FUNDS` retained under the key. A change that directs execution
+  to an uncovered key still returns retryable `STALE_INPUTS_RESOLUTION`.
+- Live Numscript execution now requires the `EXECUTION_READY` preparation
+  journal outcome. The [cutover guide](upgrades.md#rc7-operator-cutover-procedure)
+  explains why WAL from earlier development builds must stay with their source
+  cluster.
+
+- An unkeyed inline script that fails to parse, compile, or bind its
+  arguments is rejected even when admission predicts a reference skip.
+- Missing or invalid `meta()` values return `NUMSCRIPT_EXECUTION_ERROR`
+  when apply observes the same failure. The FSM audits that refusal and retains
+  it under the idempotency key when present. Previously a keyed request could
+  repeatedly receive retryable `PRELOAD_UNAVAILABLE`.
+  Clients now receive `NUMSCRIPT_METADATA_NOT_FOUND` or
+  `NUMSCRIPT_BAD_META_VALUE` with `account` and `key`. The former `scope`
+  or `source` fact is absent.
+- VM execution reports an asset mismatch as `NUMSCRIPT_ASSET_MISMATCH` with
+  `expected` and `got`, and a negative balance as `NUMSCRIPT_NEGATIVE_BALANCE`
+  with `account` and `amount`. Both retain `NUMSCRIPT_EXECUTION_ERROR`.
+- Asset colors, account interpolation, mid-script calls, `get_amount()` and
+  `get_asset()` no longer require a feature pragma.
+- `save` preserves an account's negative balance when setting aside funds.
+  It cannot increase the room left within an overdraft limit. A script that
+  spends beyond the remaining room receives `INSUFFICIENT_FUNDS`.
+- A negative balance read into a `monetary` origin can now produce an
+  audited FSM refusal and a retained keyed outcome where preparation
+  previously returned retryable `PRELOAD_UNAVAILABLE`.
+- Repeated postings to the same accounts use the same coverage keys. The
+  preparation journal counts reads and no longer adds two entries per
+  posting.
+
+
+### Execution plan limits
+
+- Apply can return `EXECUTION_PLAN_TOO_LARGE` for repeated reads even when
+  distinct attribute coverage fits, or when the serialized Raft proposal
+  exceeds the byte limit. The response may include a `unit` for its
+  `size` and `limit` values. A fresh refusal leaves the idempotency key
+  free. A retained outcome takes precedence. See
+  [preparation limits](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).

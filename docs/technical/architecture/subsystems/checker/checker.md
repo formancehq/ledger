@@ -8,6 +8,10 @@ Its job is to verify audit-bound business truth and the persisted projections de
 
 `Checker.Check` runs five ordered phases: `pinCheckSnapshot` pins the primary-store snapshot and reads the log head from the primary Log key; `verifyCheckAudit` verifies the audit chain and builds the business oracle even when there are no logs; `replayLogs` scans logs once, emits replay findings and progress, and derives expected state; `compareProjections` checks stored rows against that state; `incarnationprojection.Verify` compares schema-4 incarnations with the verified audit history. The replay store and primary snapshot stay open through both projection phases. This ordering is part of the streamed event contract: audit findings precede replay progress, and projection findings follow it.
 
+The experimental opt-in gates the gRPC handler before it creates the checker
+or pins a snapshot. Direct calls to `Checker.Check` in tests exercise the
+verification phases independently of the server setting.
+
 ## Numscript projection ownership
 
 `numscriptProjection` in `internal/application/check/numscript_projection.go`

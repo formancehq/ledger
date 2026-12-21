@@ -48,16 +48,8 @@ type Context struct {
 	metadataBudget *commandMetadataBudget
 
 	// Per-order — set by the dispatcher before calling the handler.
-	Scope Scope
-	// InputCheckpoints chain sorted batches of admission's new inputs.
-	InputCheckpoints [][]byte
-
-	// RevertTargetDigest is the admission-derived digest of what the revert
-	// target looked like when admission declared THIS order's volume coverage
-	// (from OrderTechnical). It lives on the parent
-	// Order, so the dispatcher stages it here for processRevertTransaction.
-	// Empty for every non-revert order.
-	RevertTargetDigest []byte
+	Scope       Scope
+	preparation orderPreparation
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
 	// this batch mutated it, captured by processApply on the first *apply* order
@@ -280,12 +272,15 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// dedup gate could replay an earlier outcome under the batch's key.
 		// Reaching it means every earlier order applied and there is nothing
 		// to replay: fail here, in sequence, so an earlier order's definitive
-		// rejection wins over this preparation gap. The marker sits before the
-		// skip matcher on purpose: a skippable_reasons whitelist cannot turn a
-		// never-prepared order into a skip. The flag is part of the committed
-		// order bytes, so every voter reaches the same verdict.
-		if order.GetTechnical().GetPreloadUnavailable() {
-			return nil, domain.ErrPreloadUnavailable
+		// rejection wins over this preparation gap. An order that can skip on
+		// its transaction reference goes on to its handler, which checks the
+		// reference and then fails the same way: that check reads only keys
+		// the request itself declares.
+		journal := order.GetTechnical().GetPreparationReadJournal()
+		if !auditReplay && journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+			if failure := preparationGapVerdict(order, journal); failure != nil {
+				return nil, failure
+			}
 		}
 
 		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
@@ -498,15 +493,8 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 //
 //   - coverage_bits: admission rebuilds it from the proposal-wide ExecutionPlan,
 //     so the same order in a different batch would otherwise serialize differently.
-//   - input_checkpoints: cumulative admission-time distinct-input digests used
+//   - preparation_read_journal: ordered admission-time read evidence used
 //     by new orders to detect a change before the next dependent query.
-//   - preload_unavailable: an admission-forwarding marker, never logical identity.
-//   - revert_target_digest: what admission observed of the revert target when it
-//     derived that order's volume coverage. The same revert re-admitted against a
-//     node that has since applied the target binds a different digest, so hashing
-//     it would turn a legitimate replay into an IDEMPOTENCY_KEY_CONFLICT. It is a
-//     staleness binding, not logical identity — the caller's intent is the
-//     transaction id, which lives on the business payload.
 //
 // out is marshalled into buf[:0] (grown as needed) and returned; reuse it as buf
 // on the next call to amortize allocations. Pass nil to allocate a fresh slice
@@ -563,10 +551,11 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 // handlers; system-scoped handlers don't receive it.
 func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
-	// Stage the input checkpoints from OrderTechnical for Numscript replay,
-	// where the script runner sees only the inner transaction order.
-	ctx.InputCheckpoints = order.GetTechnical().GetInputCheckpoints()
-	ctx.RevertTargetDigest = order.GetTechnical().GetRevertTargetDigest()
+	preparation, preparationErr := decodeOrderPreparation(order, ctx.auditReplay)
+	if preparationErr != nil {
+		return nil, preparationErr
+	}
+	ctx.preparation = preparation
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil
 	ctx.LedgerInfo = nil

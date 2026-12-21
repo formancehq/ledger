@@ -77,9 +77,11 @@ type BucketServiceServerImpl struct {
 	applyDuration         metric.Float64Histogram
 	forwarder             nodeForwarder
 	checkpointStores      checkpointStoreCache
+
+	experimentalStoreCheck bool
 }
 
-func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service) servicepb.BucketServiceServer {
+func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service, experimentalStoreCheck bool) servicepb.BucketServiceServer {
 	responseSigners := make(map[signaturepb.Algorithm]signing.ResponseSigningKey)
 	if responseSigner != nil {
 		responseSigners[responseSigner.Algorithm()] = responseSigner
@@ -108,6 +110,8 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		redactor:              redactor,
 		applyDuration:         applyDuration,
 		forwarder:             nodeForwarder{node: n, servicePool: servicePool},
+
+		experimentalStoreCheck: experimentalStoreCheck,
 	}
 }
 
@@ -822,6 +826,10 @@ func (impl *BucketServiceServerImpl) ListIndexes(req *servicepb.ListIndexesReque
 }
 
 func (impl *BucketServiceServerImpl) CheckStore(_ *servicepb.CheckStoreRequest, stream servicepb.BucketService_CheckStoreServer) error {
+	if !impl.experimentalStoreCheck {
+		return status.Error(codes.FailedPrecondition, "experimental store checker is disabled on this node; restart it with --experimental-store-check or EXPERIMENTAL_STORE_CHECK=true")
+	}
+
 	checker := check.NewChecker(impl.store, impl.attrs, impl.logger)
 
 	return checker.Check(stream.Context(), func(event *servicepb.CheckStoreEvent) {

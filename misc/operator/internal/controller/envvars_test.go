@@ -459,6 +459,7 @@ func TestBuildEnvVars_BloomFilters(t *testing.T) {
 		t.Parallel()
 		ls := newMinimalCluster()
 		expectedKeys := int64(100000)
+		ls.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
 		ls.Spec.Bloom = &ledgerv1alpha1.BloomConfig{
 			Volumes: &ledgerv1alpha1.BloomFilterConfig{
 				ExpectedKeys: &expectedKeys,
@@ -478,6 +479,7 @@ func TestBuildEnvVars_BloomFilters(t *testing.T) {
 		ls := newMinimalCluster()
 		keys := int64(50000)
 		bf := &ledgerv1alpha1.BloomFilterConfig{ExpectedKeys: &keys, FPRate: "0.001"}
+		ls.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
 		ls.Spec.Bloom = &ledgerv1alpha1.BloomConfig{
 			Volumes:      bf,
 			Metadata:     bf,
@@ -497,6 +499,25 @@ func TestBuildEnvVars_BloomFilters(t *testing.T) {
 		}
 	})
 
+	t.Run("configured dimensions require opt-in", func(t *testing.T) {
+		t.Parallel()
+		cluster := newMinimalCluster()
+		keys := int64(10000)
+		cluster.Spec.Bloom = &ledgerv1alpha1.BloomConfig{
+			Volumes: &ledgerv1alpha1.BloomFilterConfig{ExpectedKeys: &keys, FPRate: "0.01"},
+		}
+		assertNoEnv(t, buildEnvVars(cluster, tlsModeDisabled, nil), "BLOOM_VOLUMES_EXPECTED_KEYS")
+
+		cluster.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalStoreCheck, ledgerv1alpha1.ExperimentalBloom}
+		assertEnv(t, buildEnvVars(cluster, tlsModeDisabled, nil), "BLOOM_VOLUMES_EXPECTED_KEYS", "10000")
+
+		cluster.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalStoreCheck}
+		envs := buildEnvVars(cluster, tlsModeDisabled, nil)
+		assertNoEnv(t, envs, "BLOOM_VOLUMES_EXPECTED_KEYS")
+		assertNoEnv(t, envs, "BLOOM_VOLUMES_FP_RATE")
+		assertEnv(t, envs, "EXPERIMENTAL_STORE_CHECK", "true")
+	})
+
 	t.Run("nil bloom omitted", func(t *testing.T) {
 		t.Parallel()
 		ls := newMinimalCluster()
@@ -508,6 +529,7 @@ func TestBuildEnvVars_BloomFilters(t *testing.T) {
 		t.Parallel()
 		ls := newMinimalCluster()
 		keys := int64(10000)
+		ls.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
 		ls.Spec.Bloom = &ledgerv1alpha1.BloomConfig{
 			Metadata: &ledgerv1alpha1.BloomFilterConfig{
 				ExpectedKeys: &keys,
@@ -624,6 +646,20 @@ func TestBuildEnvVars_CollectorTraceSampling(t *testing.T) {
 	assertEnv(t, envs, "OTEL_TRACES_SAMPLER", "always_on")
 	assertNoEnv(t, envs, "TRACE_SAMPLING_ENABLED")
 	assertNoEnv(t, envs, "TRACE_SAMPLING_SUCCESS_RATIO")
+}
+
+func TestBuildEnvVars_ExperimentalStoreCheck(t *testing.T) {
+	t.Parallel()
+	cluster := newMinimalCluster()
+	const name = "EXPERIMENTAL_STORE_CHECK"
+
+	assertNoEnv(t, buildEnvVars(cluster, tlsModeDisabled, nil), name)
+
+	cluster.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalStoreCheck}
+	assertEnv(t, buildEnvVars(cluster, tlsModeDisabled, nil), name, "true")
+
+	cluster.Spec.Experimental = nil
+	assertNoEnv(t, buildEnvVars(cluster, tlsModeDisabled, nil), name)
 }
 
 func TestBuildEnvVars_ExtraEnv(t *testing.T) {
@@ -977,6 +1013,7 @@ func TestBuildEnvVars_AllNewFields(t *testing.T) {
 		CheckScopes:          &bTrue,
 		ReadKeySetMaxRetries: &authRetries,
 	}
+	ls.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
 	ls.Spec.Bloom = &ledgerv1alpha1.BloomConfig{
 		Volumes: &ledgerv1alpha1.BloomFilterConfig{
 			ExpectedKeys: &bloomKeys,
@@ -1290,6 +1327,7 @@ func TestBuildEnvVars_BloomFiltersNewTypes(t *testing.T) {
 		t.Parallel()
 		ls := newMinimalCluster()
 		keys := int64(10000)
+		ls.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
 		ls.Spec.Bloom = &ledgerv1alpha1.BloomConfig{
 			SinkConfigs: &ledgerv1alpha1.BloomFilterConfig{
 				ExpectedKeys: &keys,
@@ -1305,6 +1343,7 @@ func TestBuildEnvVars_BloomFiltersNewTypes(t *testing.T) {
 		t.Parallel()
 		ls := newMinimalCluster()
 		keys := int64(5000)
+		ls.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
 		ls.Spec.Bloom = &ledgerv1alpha1.BloomConfig{
 			NumscriptVersions: &ledgerv1alpha1.BloomFilterConfig{
 				ExpectedKeys: &keys,
@@ -1320,6 +1359,7 @@ func TestBuildEnvVars_BloomFiltersNewTypes(t *testing.T) {
 		t.Parallel()
 		ls := newMinimalCluster()
 		keys := int64(8000)
+		ls.Spec.Experimental = []ledgerv1alpha1.ExperimentalFeature{ledgerv1alpha1.ExperimentalBloom}
 		ls.Spec.Bloom = &ledgerv1alpha1.BloomConfig{
 			NumscriptContents: &ledgerv1alpha1.BloomFilterConfig{
 				ExpectedKeys: &keys,

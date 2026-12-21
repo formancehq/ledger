@@ -149,8 +149,9 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 	})
 
 	var (
-		accounts []*commonpb.Account
-		next     string
+		accounts          []*commonpb.Account
+		next              string
+		nextRaw, previous string
 	)
 
 	if err == nil {
@@ -159,6 +160,7 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 
 	if err == nil {
 		next = nextCursorOf(stream)
+		nextRaw, previous = nextTokenOf(stream), previousTokenOf(stream)
 	}
 
 	// High-water at the read's completion: only bulks dispatched by now could be
@@ -204,6 +206,18 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 			"ledger": ledger,
 			"filter": describeFilter(filter),
 			"error":  err.Error(),
+		})
+
+		return
+	}
+
+	first := ""
+	if len(accounts) > 0 {
+		first = accounts[0].GetAddress()
+	}
+	if !cursorLinksLegal(cursor, false, first, lastAccountKey(accounts), len(accounts), nextRaw, previous) {
+		assert.Unreachable("singleton_driver_model: account page links break the cursor contract", internal.Details{
+			"ledger": ledger, "cursor": cursor, "rows": len(accounts), "next": nextRaw, "previous": previous,
 		})
 
 		return
@@ -308,8 +322,9 @@ func runTransactionQuery(src *generation.Source, ctx context.Context, client ser
 	})
 
 	var (
-		txs  []*commonpb.Transaction
-		next string
+		txs               []*commonpb.Transaction
+		next              string
+		nextRaw, previous string
 	)
 
 	if err == nil {
@@ -318,6 +333,7 @@ func runTransactionQuery(src *generation.Source, ctx context.Context, client ser
 
 	if err == nil {
 		next = nextCursorOf(stream)
+		nextRaw, previous = nextTokenOf(stream), previousTokenOf(stream)
 	}
 
 	maxTicket := responseFrontier()
@@ -362,6 +378,21 @@ func runTransactionQuery(src *generation.Source, ctx context.Context, client ser
 		assert.Unreachable("singleton_driver_model: malformed transaction cursor returned results", internal.Details{
 			"cursor": cursor,
 			"rows":   len(txs),
+		})
+
+		return
+	}
+
+	requestKey, first := "", ""
+	if afterID > 0 {
+		requestKey = strconv.FormatUint(afterID, 10)
+	}
+	if len(txs) > 0 {
+		first = strconv.FormatUint(txs[0].GetId(), 10)
+	}
+	if !cursorLinksLegal(requestKey, false, first, lastTransactionKey(txs), len(txs), nextRaw, previous) {
+		assert.Unreachable("singleton_driver_model: transaction page links break the cursor contract", internal.Details{
+			"ledger": ledger, "cursor": requestKey, "rows": len(txs), "next": nextRaw, "previous": previous,
 		})
 
 		return
@@ -536,6 +567,10 @@ func (c *Checker) validateAccountQuery(maxTicket uint64, ledger string, filter *
 
 		return accountPageMatches(ls, filter, cursor, pageSize, reverse, serverAccts, next)
 	}) {
+		for _, acct := range serverAccts {
+			c.observeAccountDates(maxTicket, ledger, acct)
+		}
+
 		return
 	}
 
@@ -882,13 +917,7 @@ func accountMatchesCollapsed(ls oracle.LedgerState, addr string, serverAcct *com
 		return false
 	}
 
-	// Incarnation dates appear together once history is active; the model
-	// does not predict their values, but a served last update cannot precede
-	// insertion. First usage follows client transaction timestamps, so it is
-	// unordered with the other two.
-	inserted, updated, firstUsage := serverAcct.GetInsertionDate(), serverAcct.GetUpdatedAt(), serverAcct.GetFirstUsage()
-	if (inserted == nil) != (updated == nil) || (inserted == nil) != (firstUsage == nil) ||
-		inserted != nil && updated.GetData() < inserted.GetData() {
+	if !accountDatesMatch(ls.Incarnation(addr), serverAcct) {
 		return false
 	}
 

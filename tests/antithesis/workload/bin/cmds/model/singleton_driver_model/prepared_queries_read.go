@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 	"github.com/formancehq/ledger/v3/tests/oracle"
 
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
@@ -282,7 +284,12 @@ func runExecutePreparedQuery(src *generation.Source, ctx context.Context, client
 	cursor := resp.GetCursor()
 	_, cursorResult := resp.GetResult().(*servicepb.ExecutePreparedQueryResponse_Cursor)
 	call.wrongResult = err == nil && !cursorResult
-	c.validateExecuteList(maxTicket, call, nil, cursor)
+	if !c.validateExecuteList(maxTicket, call, nil, cursor) {
+		return
+	}
+	if call.errKind == pqErrNone && !preparedLinksLegal("", false, cursor) {
+		return
+	}
 
 	// One follow-on page, driven by the server's own cursor: the model's
 	// after-key is the last row of the page just validated, so the opaque
@@ -358,7 +365,10 @@ func (c *Checker) runExecuteNextPage(src *generation.Source,
 	_, cursorResult := resp.GetResult().(*servicepb.ExecutePreparedQueryResponse_Cursor)
 	call.wrongResult = err == nil && !cursorResult
 
-	if c.validateExecuteList(maxTicket, call, after, resp.GetCursor()) && flipped && call.errKind == pqErrNone {
+	if !c.validateExecuteList(maxTicket, call, after, resp.GetCursor()) || call.errKind != pqErrNone {
+		return
+	}
+	if flipped {
 		// Coverage: a cursor from one direction resumed the other way, and the
 		// window back from its row matched the model.
 		assert.Reachable("singleton_driver_model: prepared query page resumed in the opposite direction", internal.Details{
@@ -366,6 +376,114 @@ func (c *Checker) runExecuteNextPage(src *generation.Source,
 			"reverse": call.reverse,
 		})
 	}
+
+	requestKey, _ := pagecursor.Decode(prev.GetNext())
+	if !preparedLinksLegal(requestKey.Key, false, resp.GetCursor()) || resp.GetCursor().GetPrevious() == "" || !oneIn(src, 2) {
+		return
+	}
+
+	c.runExecuteBackPage(ctx, client, call, resp.GetCursor())
+}
+
+// runExecuteBackPage follows a page's previous link. The back page is the
+// window after the linking page's first row read the other way, served in
+// query order, so it is validated as that window with its rows reversed and
+// its previous link standing in for the next one.
+func (c *Checker) runExecuteBackPage(ctx context.Context, client servicepb.BucketServiceClient, call preparedCall, from *commonpb.PreparedQueryCursor) {
+	firstKey, first, _ := preparedPageEdges(from)
+
+	c.mu.Lock()
+	readID := c.registerRead()
+	c.mu.Unlock()
+
+	defer c.finishRead(readID)
+
+	readCtx := metadata.AppendToOutgoingContext(ctx, "x-consistency", "linearizable")
+
+	responseFrontier := c.beginResponseFrontier()
+	resp, err := client.ExecutePreparedQuery(readCtx, &servicepb.ExecutePreparedQueryRequest{
+		Ledger:     call.ledger,
+		QueryName:  call.name,
+		Parameters: call.params,
+		PageSize:   modelWireSize(call.pageSize),
+		Cursor:     from.GetPrevious(),
+		Mode:       commonpb.QueryMode_QUERY_MODE_LIST,
+		Reverse:    call.reverse,
+	})
+
+	maxTicket := responseFrontier()
+
+	if err != nil && (internal.IsTransient(err) && !isIndexNotReady(err) || isShutdownError(err)) {
+		return
+	}
+
+	call.errKind = classifyPreparedExecError(err)
+	call.err = err
+	_, cursorResult := resp.GetResult().(*servicepb.ExecutePreparedQueryResponse_Cursor)
+	call.wrongResult = err == nil && !cursorResult
+
+	cur := resp.GetCursor()
+	if call.errKind == pqErrNone && !preparedLinksLegal(first, true, cur) {
+		return
+	}
+
+	call.reverse = !call.reverse
+	if c.validateExecuteList(maxTicket, call, firstKey, reversedPreparedPage(cur)) && call.errKind == pqErrNone {
+		emitCoverage(true, coverageBackPageMessage, internal.Details{"ledger": call.ledger})
+	}
+}
+
+// preparedPageEdges returns a page's first row as an entity key and the
+// cursor keys of its first and last rows.
+func preparedPageEdges(cur *commonpb.PreparedQueryCursor) (firstEntity []byte, first, last string) {
+	if accts := cur.GetAccountData(); len(accts) > 0 {
+		return []byte(accts[0].GetAddress()), accts[0].GetAddress(), accts[len(accts)-1].GetAddress()
+	}
+
+	if txs := cur.GetTransactionData(); len(txs) > 0 {
+		return uint64EntityKey(txs[0].GetId()), strconv.FormatUint(txs[0].GetId(), 10), strconv.FormatUint(txs[len(txs)-1].GetId(), 10)
+	}
+
+	if ids := serverLogIDs(cur.GetLogData()); len(ids) > 0 {
+		return uint64EntityKey(ids[0]), strconv.FormatUint(ids[0], 10), strconv.FormatUint(ids[len(ids)-1], 10)
+	}
+
+	return nil, "", ""
+}
+
+// reversedPreparedPage is a back page as the reversed-direction window it
+// is: rows reversed, and its previous link as the resume link.
+func reversedPreparedPage(cur *commonpb.PreparedQueryCursor) *commonpb.PreparedQueryCursor {
+	out := &commonpb.PreparedQueryCursor{
+		PageSize:        cur.GetPageSize(),
+		HasMore:         cur.GetPrevious() != "",
+		Next:            cur.GetPrevious(),
+		AccountData:     slices.Clone(cur.GetAccountData()),
+		TransactionData: slices.Clone(cur.GetTransactionData()),
+		LogData:         slices.Clone(cur.GetLogData()),
+	}
+	slices.Reverse(out.GetAccountData())
+	slices.Reverse(out.GetTransactionData())
+	slices.Reverse(out.GetLogData())
+
+	return out
+}
+
+// preparedLinksLegal holds a prepared page's links to the cursor contract,
+// asserting when they break it.
+func preparedLinksLegal(requestKey string, back bool, cur *commonpb.PreparedQueryCursor) bool {
+	_, first, last := preparedPageEdges(cur)
+	rows := len(cur.GetAccountData()) + len(cur.GetTransactionData()) + len(cur.GetLogData())
+	if cursorLinksLegal(requestKey, back, first, last, rows, cur.GetNext(), cur.GetPrevious()) &&
+		(!back || cur.GetHasMore() == (cur.GetNext() != "")) {
+		return true
+	}
+
+	assert.Unreachable("singleton_driver_model: prepared query page links break the cursor contract", internal.Details{
+		"cursor": requestKey, "back": back, "rows": rows, "next": cur.GetNext(), "previous": cur.GetPrevious(),
+	})
+
+	return false
 }
 
 // preparedQuerySnapshot returns the committed stored definition for (ledger,

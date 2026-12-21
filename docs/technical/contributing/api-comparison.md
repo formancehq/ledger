@@ -244,6 +244,41 @@ This correction changes neither contract. See
 [the replay contract](../architecture/subsystems/admission/idempotency.md#replay-after-metadata-limits-tighten)
 and [client upgrade behavior](../../ops/upgrades.md#metadata-limit-replay-recovery).
 
+## Idempotency after Numscript library removal
+
+A v3 transaction referencing a library script reaches the FSM even when admission
+cannot resolve the reference. A same-key retry replays its retained outcome
+after a ledger deletion purged the library. A fresh missing reference still
+returns HTTP 404 / gRPC `NotFound` with reason `NUMSCRIPT_NOT_FOUND` and the same
+`name` and `version` context, and is now audited. A fresh request on a deleted
+ledger returns `LEDGER_DELETED` instead. A reference racing a concurrent save of
+its script can return the retryable `STALE_INPUTS_RESOLUTION` or
+`STALE_PROPOSAL`. Routes, fields, envelopes and protocol
+revision 40 are unchanged; v2 has no Numscript library, so there is no v2 mapping.
+See [the replay contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
+
+## Idempotency after a skipped scripted transaction
+
+A v3 bulk entry can list `TRANSACTION_REFERENCE_CONFLICT` in
+`skippableReasons`, so a create whose `reference` exists is skipped. The
+reference decides before the script does: such an entry is skipped even when
+its Numscript cannot be planned, and a same-key retry replays that outcome
+after a ledger deletion purged the references. When the reference is absent,
+the script's failure keeps its HTTP status, gRPC code, reason and context. For
+a keyed request it is now decided at apply; a definitive failure is audited
+and frozen under the key, while one the ledger cannot commit (such as an
+unclassified compile error) leaves the key free, so a same-key retry runs
+again. A completed balance or metadata read can produce a VM business failure.
+Admission proposes the covered order for execution on current inputs. A storage
+read error that leaves preparation incomplete can return retryable
+`PRELOAD_UNAVAILABLE` after the reference check, unless an earlier order fails
+or the reference permits a skip. Unkeyed inline parse, compile, and
+argument-binding failures stay at admission. A request whose script
+inputs change between admission and apply can return the retryable
+`STALE_INPUTS_RESOLUTION`. Routes, fields, envelopes and protocol revision 40
+are unchanged; v2 has no `skippableReasons`, so there is no v2 mapping.
+See [the replay contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction).
+
 ## Ledger integrity checking
 
 The v3 gRPC `CheckStore` stream verifies canonical and global ledger policy rows

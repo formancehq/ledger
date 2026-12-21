@@ -67,7 +67,8 @@ func checkpointOrdersMatch(bulk oracle.Bulk, orders []oracle.OrderResult, logs [
 		switch {
 		case req.GetCreateQueryCheckpoint() != nil:
 			cp := payload.GetCreatedQueryCheckpoint()
-			if cp == nil || cp.GetCheckpointId() != orders[i].CheckpointID || cp.GetMaxSequence() != logs[i].GetSequence()-1 {
+			if cp == nil || cp.GetCheckpointId() != orders[i].CheckpointID || cp.GetMaxSequence() != logs[i].GetSequence()-1 ||
+				cp.GetAppliedIndex() == 0 || cp.GetCreatedAt() == nil {
 				return false
 			}
 		case req.GetDeleteQueryCheckpoint() != nil:

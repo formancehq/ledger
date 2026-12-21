@@ -665,6 +665,14 @@ only `INTERNAL` with the generic `internal error` message.
 | Numscript execution error | `FAILED_PRECONDITION` | `NUMSCRIPT_EXECUTION_ERROR` | Variant-specific structured facts, when available; no diagnostic `detail` field |
 | Validation error | `INVALID_ARGUMENT` | `VALIDATION` | *(none)* |
 
+In RC.7 a missing `meta()` value uses `NUMSCRIPT_METADATA_NOT_FOUND`
+instead of `NUMSCRIPT_SCOPED_METADATA_NOT_FOUND`. A metadata value that
+cannot initialize the declared variable type uses `NUMSCRIPT_BAD_META_VALUE`
+instead of a literal parse code such as `NUMSCRIPT_INVALID_MONETARY_LITERAL`.
+Both details expose `account` and `key`. Clients should read those fields
+in place of the former `scope` or `source` fact. The public reason stays
+`NUMSCRIPT_EXECUTION_ERROR`. HTTP responses expose the same failure facts.
+
 ### Error Handling Example (with ErrorInfo)
 
 ```go
@@ -737,7 +745,11 @@ Processor (returns typed error)
 
 ## Store Check
 
-Verify store integrity (hash chain and derived data consistency). A successful
+Verify store integrity (hash chain and derived data consistency). The endpoint
+uses `OPS_READ`. It returns `FailedPrecondition` before sending any events when
+the target node has not
+[enabled the experimental checker](../../../../ops/correctness.md#enable-the-experimental-store-checker).
+A successful
 stream EOF is not by itself a healthy verdict: any error event is an integrity
 failure even if the RPC completes without a transport error. Preserve both the
 reported findings and the terminal RPC result:

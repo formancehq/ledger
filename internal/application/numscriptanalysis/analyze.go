@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	numscript "github.com/formancehq/numscript"
+
+	ledgernumscript "github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 )
 
 type Input struct {
@@ -65,7 +67,7 @@ func Analyze(source, version string) (result Result, internalErr error) {
 	if len(result.Diagnostics) != 0 {
 		return result, nil
 	}
-	_, _, err := parsed.Compile()
+	_, _, err := ledgernumscript.CompileForLedger(parsed)
 	if err != nil {
 		var ranged numscript.CompilerError
 		if !errors.As(err, &ranged) {
@@ -80,7 +82,8 @@ func Analyze(source, version string) (result Result, internalErr error) {
 		kind := "compile"
 		var invalidFeature numscript.CompilerInvalidFeature
 		var experimentalFeature numscript.CompilerExperimentalFeature
-		if errors.As(err, &invalidFeature) || errors.As(err, &experimentalFeature) {
+		var deniedFeature numscript.CompilerDeniedFeature
+		if errors.As(err, &invalidFeature) || errors.As(err, &experimentalFeature) || errors.As(err, &deniedFeature) {
 			kind = "feature"
 		}
 		d := Diagnostic{Kind: kind, Code: code, Message: err.Error()}
@@ -141,6 +144,7 @@ func compilerCode(err error) string {
 		var e5 numscript.CompilerCannotStoreScopedAccountInMeta
 		var e6 numscript.CompilerExperimentalFeature
 		var e7 numscript.CompilerInvalidFeature
+		var e8 numscript.CompilerDeniedFeature
 		switch {
 		case errors.As(err, &e):
 			switch e.Kind.(type) {
@@ -173,6 +177,8 @@ func compilerCode(err error) string {
 			return "EXPERIMENTAL_FEATURE"
 		case errors.As(err, &e7):
 			return "INVALID_FEATURE"
+		case errors.As(err, &e8):
+			return "UNSUPPORTED_FEATURE"
 		default:
 			return ""
 		}

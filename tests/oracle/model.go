@@ -3,6 +3,7 @@ package oracle
 import (
 	"fmt"
 	"maps"
+	"math/big"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,8 +21,39 @@ import (
 
 // TypeState is the model's view of one account type.
 type TypeState struct {
-	Name        string
-	Pattern     string
+	Name         string
+	Pattern      string
+	Persistence  commonpb.AccountTypePersistence
+	SegmentTypes map[string]*commonpb.SegmentType
+}
+
+func typeStateOf(name string, at *commonpb.AccountType) TypeState {
+	var segmentTypes map[string]*commonpb.SegmentType
+	for variable, st := range at.GetSegmentTypes() {
+		if segmentTypes == nil {
+			segmentTypes = map[string]*commonpb.SegmentType{}
+		}
+		segmentTypes[variable] = st.CloneVT()
+	}
+
+	return TypeState{Name: name, Pattern: at.GetPattern(), Persistence: at.GetPersistence(), SegmentTypes: segmentTypes}
+}
+
+// Incarnation is the model's view of an account's lifetime, from which the
+// served insertionDate and updatedAt derive. Dates are proposal timestamps the
+// model cannot predict; Epoch and Writes identify them instead. Every bulk is
+// one proposal with a strictly later date, so within an epoch insertionDate is
+// the date of write 1 and updatedAt the date of write Writes.
+type Incarnation struct {
+	// Epoch counts the lifetimes opened for the address, from 1.
+	Epoch uint64
+	// Writes counts the committed bulks that wrote a volume or metadata of
+	// the account in the current lifetime.
+	Writes uint64
+	// Open is false once an EPHEMERAL lifetime closed; the account then
+	// serves no dates until a write opens epoch Epoch+1.
+	Open bool
+	// Persistence is the account's type persistence as of its last write.
 	Persistence commonpb.AccountTypePersistence
 }
 
@@ -75,10 +107,16 @@ func CompareVolumeKey(a, b VolumeKey) int {
 // hypothesized serializations by plain struct copy — forks never alias.
 type LedgerState struct {
 	defaultEnforcementMode commonpb.ChartEnforcementMode
-	types                  Map[string, TypeState]
-	volumes                Map[VolumeKey, VolumePair]
-	metadata               Map[MetaKey, *commonpb.MetadataValue]
-	ledgerMeta             Map[string, *commonpb.MetadataValue]
+
+	// ephemeralEvicted and transientUsed are the usage counters of the same
+	// name: cells purged or created-and-zeroed per bulk plus the cells a closing
+	// account still held, and the steady-state TRANSIENT cells per bulk.
+	ephemeralEvicted uint64
+	transientUsed    uint64
+	types            Map[string, TypeState]
+	volumes          Map[VolumeKey, VolumePair]
+	metadata         Map[MetaKey, *commonpb.MetadataValue]
+	ledgerMeta       Map[string, *commonpb.MetadataValue]
 	// Declared metadata field types per key, driving value coercion. Keyed by
 	// metadata key (the schema is per (target, key), not per address).
 	accountFieldTypes Map[string, commonpb.MetadataType]
@@ -104,6 +142,9 @@ type LedgerState struct {
 	// poller flips it to active; DropIndex removes it (instantaneous: a
 	// linearizable read issued after the drop's response observes it gone).
 	indexes Map[string, bool]
+	// indexVersions is each index's forward_encoding_version: 1 at creation,
+	// bumped by every declaration of its field's type.
+	indexVersions Map[string, uint32]
 
 	// preparedQueries is the ledger's prepared-query registry, keyed by name.
 	// The value is the stored definition (name, target, filter) — the exact
@@ -115,6 +156,8 @@ type LedgerState struct {
 	// numscripts is the ledger's numscript library: immutable content per
 	// (name, version). "latest" is derived (NumscriptLatest), never stored.
 	numscripts Map[NumscriptKey, string]
+	// numscriptDescriptions holds the description saved with each version.
+	numscriptDescriptions Map[NumscriptKey, string]
 
 	// logs is the ledger's log stream: index i holds the log with ledger-local
 	// id i+1, dense from 1, mirroring the server's LedgerBoundaries.NextLogId
@@ -138,6 +181,14 @@ type LedgerState struct {
 	// rewrite pending; dies with the index on removal.
 	retypeWindows Map[string, uint32]
 
+	// incarnations holds every address that ever had a lifetime, closed ones
+	// included so a reopen takes the next epoch.
+	incarnations Map[string, Incarnation]
+	// bulkMetaWritten collects the addresses whose metadata the current bulk
+	// wrote; settleIncarnations consumes and empties it at end of bulk. Empty
+	// between bulks, so it is no part of the state's identity.
+	bulkMetaWritten Map[string, bool]
+
 	// compiledChart memoizes compiled() for the current types value — nil means
 	// not yet compiled (an empty chart compiles to a non-nil empty slice). Every
 	// types rebind must reset it to nil. Derived state: never mutated in place
@@ -159,11 +210,15 @@ func NewLedgerState() LedgerState {
 		txByRef:               NewMap[string, int](stringComparer{}, txRefTerm),
 		transactionFieldTypes: NewMap[string, commonpb.MetadataType](stringComparer{}, fieldTypeTerm("TF")),
 
-		indexes:         NewMap[string, bool](stringComparer{}, indexTerm),
-		preparedQueries: NewMap[string, *commonpb.PreparedQuery](stringComparer{}, preparedQueryTerm),
-		numscripts:      NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptTerm),
-		retypeWindows:   NewMap[string, uint32](stringComparer{}, retypeWindowTerm),
-		logs:            NewList[*logRecord](logTerm),
+		indexes:               NewMap[string, bool](stringComparer{}, indexTerm),
+		indexVersions:         NewMap[string, uint32](stringComparer{}, indexVersionTerm),
+		preparedQueries:       NewMap[string, *commonpb.PreparedQuery](stringComparer{}, preparedQueryTerm),
+		numscripts:            NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptTerm),
+		numscriptDescriptions: NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptDescriptionTerm),
+		retypeWindows:         NewMap[string, uint32](stringComparer{}, retypeWindowTerm),
+		logs:                  NewList[*logRecord](logTerm),
+		incarnations:          NewMap[string, Incarnation](stringComparer{}, incarnationTerm),
+		bulkMetaWritten:       NewMap[string, bool](stringComparer{}, bulkWrittenTerm),
 	}
 }
 
@@ -187,6 +242,7 @@ func (s *LedgerState) collections() []interface {
 		s.types, s.volumes, s.metadata, s.ledgerMeta,
 		s.accountFieldTypes, s.ledgerFieldTypes, s.transactionFieldTypes,
 		s.txs, s.indexes, s.preparedQueries, s.numscripts, s.logs, s.retypeWindows,
+		s.incarnations, s.numscriptDescriptions, s.indexVersions,
 	}
 }
 
@@ -194,7 +250,7 @@ func (s *LedgerState) collections() []interface {
 // enforcement mode and collections' fingerprints in fixed field order.
 func (s LedgerState) Fingerprint() Digest {
 	t := newTerm("ledger-state")
-	t.u64(uint64(s.defaultEnforcementMode))
+	t.u64(uint64(s.defaultEnforcementMode), s.ephemeralEvicted, s.transientUsed)
 	for _, c := range s.collections() {
 		t.digest(c.Fingerprint())
 	}
@@ -205,7 +261,8 @@ func (s LedgerState) Fingerprint() Digest {
 // IsEmpty reports whether the state holds nothing — the identity of a
 // fresh NewLedgerState.
 func (s LedgerState) IsEmpty() bool {
-	if s.defaultEnforcementMode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
+	if s.defaultEnforcementMode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT ||
+		s.ephemeralEvicted != 0 || s.transientUsed != 0 {
 		return false
 	}
 	for _, c := range s.collections() {
@@ -228,6 +285,7 @@ func (s *LedgerState) compiled() []accounttype.CompiledType {
 		}
 
 		s.compiledChart = accounttype.CompileTypes(pb)
+		s.constrainChart(s.compiledChart)
 	}
 
 	return s.compiledChart
@@ -254,7 +312,7 @@ func (s *LedgerState) match(addr string, compiled []accounttype.CompiledType) *T
 
 func typeTerm(name string, ts TypeState) Digest {
 	t := newTerm("T")
-	t.str(name, ts.Name, ts.Pattern)
+	t.str(name, ts.Name, ts.Pattern, RenderSegmentTypes(ts.SegmentTypes))
 	t.u64(uint64(ts.Persistence))
 
 	return t.sum()
@@ -272,6 +330,22 @@ func volumeTerm(k VolumeKey, v VolumePair) Digest {
 func accountMetaTerm(k MetaKey, v *commonpb.MetadataValue) Digest {
 	t := newTerm("M")
 	t.str(k.Address, k.Key, MetaValueString(v))
+
+	return t.sum()
+}
+
+func incarnationTerm(addr string, inc Incarnation) Digest {
+	t := newTerm("IN")
+	t.str(addr)
+	t.u64(inc.Epoch, inc.Writes, uint64(inc.Persistence))
+	t.boolean(inc.Open)
+
+	return t.sum()
+}
+
+func bulkWrittenTerm(addr string, _ bool) Digest {
+	t := newTerm("BW")
+	t.str(addr)
 
 	return t.sum()
 }
@@ -298,6 +372,14 @@ func fieldTypeTerm(tag string) func(string, commonpb.MetadataType) Digest {
 // indexTerm fingerprints one index-registry entry. Readiness is part of the
 // identity: two bases differing only in whether an index exists or is active
 // predict different query outcomes, so they must not dedup.
+func indexVersionTerm(canonical string, version uint32) Digest {
+	t := newTerm("IV")
+	t.str(canonical)
+	t.u64(uint64(version))
+
+	return t.sum()
+}
+
 func indexTerm(canonical string, active bool) Digest {
 	t := newTerm("IX")
 	t.str(canonical)
@@ -364,19 +446,29 @@ type logRecord struct {
 	purged    string
 	newKept   string
 	ephemeral string
-	date      *commonpb.Timestamp
-	sequence  uint64
+	// purgedAccounts names the EPHEMERAL accounts whose lifetime closed in
+	// this log's bulk; the FSM hangs them on the ledger's last log of the bulk.
+	purgedAccounts string
+	date           *commonpb.Timestamp
+	sequence       uint64
 	// txID links a created_transaction / reverted_transaction log to the
 	// transaction it announces, so the transaction embedded in the served log
 	// can be held to the same record ListTransactions is held to. Zero for
 	// every other kind.
 	txID uint64
+	// template and timestamp are a metadata-only execution's library name
+	// (empty for an inline script) and client timestamp, which feed template
+	// usage the way a transaction's do.
+	template  string
+	timestamp *commonpb.Timestamp
 }
 
 func logTerm(idx int, l *logRecord) Digest {
 	t := newTerm("LOG")
 	t.u64(uint64(idx), l.id, l.sequence, l.txID)
-	t.str(l.kind, l.payload, l.purged, l.newKept, l.ephemeral)
+	t.str(l.kind, l.payload, l.purged, l.newKept, l.ephemeral, l.purgedAccounts, l.template)
+	t.boolean(l.timestamp != nil)
+	t.u64(l.timestamp.GetData())
 
 	// A nil date (not yet learned) must not collide with any concrete value.
 	t.boolean(l.date != nil)
@@ -660,8 +752,10 @@ func (g GlobalState) Fingerprint() Digest {
 type OrderResult struct {
 	OK     bool
 	Reason string
-	PCV    map[VolumeKey]VolumePair
-	Meta   *metaEffect
+	// Details are the typed failure details of a business rejection.
+	Details *commonpb.FailureDetails
+	PCV     map[VolumeKey]VolumePair
+	Meta    *metaEffect
 	// TxID is the id the server assigns to a committed CreateTransaction or the
 	// new revert transaction (0 for any other order), checked against the log.
 	TxID uint64
@@ -686,6 +780,9 @@ type OrderResult struct {
 	// create, the script's product under the caller's for a scripted one.
 	Postings        []*commonpb.Posting
 	AccountMetadata map[string]*commonpb.MetadataMap
+	// MetadataOnly marks an ExecuteNumscript that committed account metadata
+	// alone: its log is account_metadata_updated and no transaction exists.
+	MetadataOnly bool
 }
 
 // metaEffect is a metadata write's predicted effect, for asserting the server's
@@ -774,8 +871,11 @@ type revertEffect struct {
 type ApplyResult struct {
 	OK     bool
 	Reason string
-	State  GlobalState
-	Orders []OrderResult
+	// Details are the typed failure details a business rejection carries,
+	// nil for a technical rejection (maintenance, preload, stale inputs).
+	Details *commonpb.FailureDetails
+	State   GlobalState
+	Orders  []OrderResult
 }
 
 // LedgerOf returns the request ledger, or empty for cluster-scoped orders.
@@ -881,27 +981,33 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	// reports VALIDATION, matching validateOrderContent rather than the FSM reason
 	// the sequential pass below would reach first.
 	for _, req := range bulk.Requests {
-		if !validSkippableReasons(req.GetApply()) {
-			return ApplyResult{Reason: domain.ErrReasonValidation, State: g}
+		if r := skippableRejection(req.GetApply()); r != nil {
+			return r.bulk(g, nil)
 		}
 		if ct := req.GetApply().GetAction().GetCreateTransaction(); ct.GetScriptReference() != nil && ct.GetScript().GetPlain() != "" {
-			return ApplyResult{Reason: domain.ErrScriptAndReferenceConflict.Reason(), State: g}
+			return refuse("SCRIPT_AND_REFERENCE_CONFLICT", nil).bulk(g, nil)
+		}
+		if executeConflict(req) {
+			return refuse("SCRIPT_AND_REFERENCE_CONFLICT", nil).bulk(g, nil)
 		}
 	}
 	for _, req := range bulk.Requests {
-		if reason := createContentReason(req.GetApply().GetAction().GetCreateTransaction()); reason != "" {
-			return ApplyResult{OK: false, Reason: reason, State: g}
+		if r := createContentRejection(req.GetApply().GetAction().GetCreateTransaction()); r != nil {
+			return r.bulk(g, nil)
 		}
-		if reason := preparedQueryAdmissionReason(req); reason != "" {
-			return ApplyResult{OK: false, Reason: reason, State: g}
+		if r := executeContentRejection(req); r != nil {
+			return r.bulk(g, nil)
 		}
-		if reason := mirrorCreateReason(req); reason != "" {
-			return ApplyResult{OK: false, Reason: reason, State: g}
+		if r := preparedQueryAdmissionRejection(req); r != nil {
+			return r.bulk(g, nil)
+		}
+		if r := mirrorCreateRejection(req); r != nil {
+			return r.bulk(g, nil)
 		}
 	}
 
-	if admission.reason != "" {
-		return ApplyResult{OK: false, Reason: admission.reason, State: g}
+	if admission.rejection != nil {
+		return admission.rejection.bulk(g, nil)
 	}
 
 	// Per-batch idempotency, checked after admission's structural and maintenance
@@ -913,7 +1019,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	if bulk.IdempotencyKey != "" {
 		if fo, ok := g.idempotency.Get(bulk.IdempotencyKey); ok {
 			if !RequestsEqual(fo.requests, bulk.Requests) {
-				return ApplyResult{OK: false, Reason: domain.ErrReasonIdempotencyKeyConflict, State: g}
+				return refuse("IDEMPOTENCY_KEY_CONFLICT", map[string]string{"key": bulk.IdempotencyKey}).bulk(g, nil)
 			}
 
 			return ApplyResult{OK: true, State: g, Orders: fo.orders}
@@ -946,15 +1052,18 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 	for i, req := range bulk.Requests {
 		// A forwarded order was never prepared: reaching it fails the batch,
-		// after any earlier order's rejection and before its own skip matching.
-		if admission.forwarded[i] {
+		// after any earlier order's rejection. One that can skip on its
+		// transaction reference first goes through the ledger checks and the
+		// reference check below.
+		forwardedCreate := admission.forwarded[i] && skipsOnReference(req)
+		if admission.forwarded[i] && !forwardedCreate {
 			return ApplyResult{Reason: domain.ErrReasonPreloadUnavailable, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonPreloadUnavailable})}
 		}
 
 		if oc, handled := next.applyCheckpoint(req); handled {
 			orders = append(orders, oc)
 			if !oc.OK {
-				return ApplyResult{OK: false, Reason: oc.Reason, State: g, Orders: orders}
+				return ApplyResult{OK: false, Reason: oc.Reason, Details: oc.Details, State: g, Orders: orders}
 			}
 
 			continue
@@ -963,7 +1072,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		if oc, handled := next.applyLifecycle(req); handled {
 			orders = append(orders, oc)
 			if !oc.OK {
-				return ApplyResult{Reason: oc.Reason, State: g, Orders: orders}
+				return ApplyResult{Reason: oc.Reason, Details: oc.Details, State: g, Orders: orders}
 			}
 			if req.GetDeleteLedger() != nil {
 				retired[name] = struct{}{}
@@ -972,17 +1081,21 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			continue
 		}
 		if lc, exists := next.lifecycle.Get(name); exists && lc.Deleted {
-			reason := domain.ErrReasonLedgerDeleted
-			if save := req.GetSaveNumscript(); save != nil && savePayloadReason(save) != "" {
+			r := refuse("LEDGER_DELETED", map[string]string{"name": name})
+			if save := req.GetSaveNumscript(); save != nil {
 				// A save validates its payload before it loads the ledger.
-				reason = savePayloadReason(save)
+				if payload := savePayloadRejection(save); payload != nil {
+					r = payload
+				}
 			}
 
-			return ApplyResult{Reason: reason, State: g, Orders: append(orders, OrderResult{Reason: reason})}
+			return r.bulk(g, append(orders, r.order()))
 		}
 
 		if lc, exists := next.lifecycle.Get(name); exists && lc.Mode == commonpb.LedgerMode_LEDGER_MODE_MIRROR && mirrorRefuses(req) {
-			return ApplyResult{Reason: domain.ErrReasonLedgerInMirrorMode, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonLedgerInMirrorMode})}
+			r := refuse("LEDGER_IN_MIRROR_MODE", map[string]string{"name": name})
+
+			return r.bulk(g, append(orders, r.order()))
 		}
 		ls, ok := next.ledgers[name]
 		if !ok {
@@ -1003,11 +1116,38 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		orderCells := map[VolumeKey]bool{}
 
 		beforeOrder := ls
-		oc := ls.applyOne(req, orderCells, batchInitialTxCount[name])
+
+		var oc OrderResult
+		ct := CreateOf(req)
+		referenceFree := !ls.txByRef.Has(ct.GetReference())
+		if plan, replanned := admission.replanned[i]; replanned && referenceFree {
+			// Admission forwarded this order's planning failure. Its reference
+			// is free, so the FSM re-plans the script in place of running it.
+			oc = ls.replan(ct, plan).order()
+		} else if forwardedCreate && referenceFree {
+			return ApplyResult{Reason: domain.ErrReasonPreloadUnavailable, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonPreloadUnavailable})}
+		} else if _, _, _, missing, _ := ls.scriptOf(ct, nil); admission.absent[i] && referenceFree && missing == nil {
+			// The reference admission found missing was saved since: the FSM
+			// rejects the order as stale and never runs the unplanned script.
+			stale := domain.ErrStaleInputsResolution.Reason()
+
+			return ApplyResult{Reason: stale, State: g, Orders: append(orders, OrderResult{Reason: stale})}
+		} else if version := admission.latestVersions[i]; version != "" && referenceFree && ls.NumscriptLatest(ct.GetScriptReference().GetName()) != version {
+			stale := domain.ErrStaleInputsResolution.Reason()
+
+			return ApplyResult{Reason: stale, State: g, Orders: append(orders, OrderResult{Reason: stale})}
+		} else {
+			// A forwarded create whose reference is taken fails on it here,
+			// before its script, and is skipped below.
+			oc = ls.applyOne(req, orderCells, batchInitialTxCount[name])
+		}
 		if !oc.OK && slices.Contains(req.GetApply().GetSkippableReasons(), domain.ReasonCode(oc.Reason)) {
 			ls = beforeOrder
 			orderCells = map[VolumeKey]bool{}
-			oc = OrderResult{OK: true, Skipped: predictSkippedLog(ls, req, oc.Reason)}
+			if oc.Details == nil {
+				panic("oracle: skipped " + oc.Reason + " without failure details")
+			}
+			oc = OrderResult{OK: true, Skipped: &commonpb.OrderSkippedLog{Details: oc.Details}}
 		}
 
 		for key := range orderCells {
@@ -1052,7 +1192,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 					payload: canonicalSkippedLog(oc.Skipped),
 				})
 			} else {
-				ls.appendLog(req, oc.TxID)
+				ls.appendLog(req, oc)
 			}
 		}
 
@@ -1068,31 +1208,49 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 		if !oc.OK {
 			// Atomic bulk: discard the working copy, nothing commits.
-			return ApplyResult{OK: false, Reason: oc.Reason, State: g, Orders: orders}
+			return ApplyResult{OK: false, Reason: oc.Reason, Details: oc.Details, State: g, Orders: orders}
 		}
 	}
 
-	// End-of-bulk write-set semantics, per touched ledger: a TRANSIENT cell left
-	// non-zero rejects the whole bulk; otherwise zero-balance EPHEMERAL/TRANSIENT
-	// cells are purged.
+	// End-of-bulk write-set semantics: a TRANSIENT cell left non-zero in any
+	// ledger rejects the whole bulk, naming every offender; otherwise
+	// zero-balance EPHEMERAL/TRANSIENT cells are purged.
+	var offenders []VolumeKey
+	for name, cells := range touched {
+		base := g.Ledger(name)
+		ls := next.ledgers[name]
+		offenders = append(offenders, ls.transientOffenders(&base, cells)...)
+	}
+	if len(offenders) > 0 {
+		return refuse("TRANSIENT_ACCOUNT_NON_ZERO", map[string]string{"accounts": renderTransientOffenders(offenders)}).bulk(g, orders)
+	}
+
 	for name, cells := range touched {
 		ls := next.ledgers[name]
 		base := g.Ledger(name)
 
-		if reason, violated := ls.transientViolation(&base, cells); violated {
-			return ApplyResult{OK: false, Reason: reason, State: g, Orders: orders}
-		}
-
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
 		purged := ls.purgeZeroBalance(cells)
-		ls.closeEphemeralAccounts(accountTouches[name])
+		closedCells := ls.closeEphemeralAccounts(accountTouches[name])
 
 		ann := ls.classifyVolumes(&base, cells, purged)
+		ls.ephemeralEvicted += uint64(len(ann.purged) + len(ann.ephemeral) + closedCells)
+		ls.transientUsed += uint64(len(ann.transient))
 		for _, ot := range orderTouches {
 			if ot.ledger == name {
 				ls.annotateLog(ot.logIdx, ot.cells, ann)
 			}
+		}
+
+		if closed := ls.settleIncarnations(cells); len(closed) > 0 {
+			last := -1
+			for _, ot := range orderTouches {
+				if ot.ledger == name {
+					last = ot.logIdx
+				}
+			}
+			ls.annotatePurgedAccounts(name, last, closed)
 		}
 
 		next.ledgers[name] = ls
@@ -1213,7 +1371,7 @@ func logKindFor(req *servicepb.Request) string {
 		switch r.Apply.GetAction().GetData().(type) {
 		case *servicepb.LedgerAction_SetDefaultEnforcementMode:
 			return "updated_default_enforcement_mode"
-		case *servicepb.LedgerAction_CreateTransaction:
+		case *servicepb.LedgerAction_CreateTransaction, *servicepb.LedgerAction_ExecuteNumscript:
 			return "created_transaction"
 		case *servicepb.LedgerAction_AddMetadata:
 			return "saved_metadata"
@@ -1296,7 +1454,9 @@ func CanonicalServedLogPayload(data *commonpb.LedgerLogPayload) string {
 
 		return "target=" + strconv.Itoa(int(f.GetTargetType())) + "|key=" + f.GetKey()
 	case data.GetCreateIndex() != nil:
-		return "index=" + indexes.Canonical(data.GetCreateIndex().GetId())
+		created := data.GetCreateIndex()
+
+		return "index=" + indexes.Canonical(created.GetId()) + renderIndexBinding(created.GetBoundType(), created.GetBoundTypeDeclared())
 	case data.GetDropIndex() != nil:
 		return "index=" + indexes.Canonical(data.GetDropIndex().GetId())
 	case data.GetSavedMetadata() != nil:
@@ -1307,9 +1467,28 @@ func CanonicalServedLogPayload(data *commonpb.LedgerLogPayload) string {
 		m := data.GetDeletedMetadata()
 
 		return "target=" + canonicalTarget(m.GetTarget()) + "|key=" + m.GetKey()
+	case data.GetAccountMetadataUpdated() != nil:
+		return canonicalAccountMetadata(data.GetAccountMetadataUpdated().GetAccountMetadata())
 	default:
 		return ""
 	}
+}
+
+// indexBinding renders the type a created index's first version binds to: the
+// field's declared type for a metadata index, none for a builtin one.
+func (s *LedgerState) indexBinding(id *commonpb.IndexID) string {
+	meta := id.GetMetadata()
+	if meta == nil {
+		return renderIndexBinding(0, false)
+	}
+
+	t, declared := s.FieldTypeFor(meta.GetTarget(), meta.GetKey())
+
+	return renderIndexBinding(t, declared)
+}
+
+func renderIndexBinding(t commonpb.MetadataType, declared bool) string {
+	return "|bound=" + strconv.Itoa(int(t)) + "|declared=" + strconv.FormatBool(declared)
 }
 
 // canonicalTarget names a metadata target: an account by address, a
@@ -1342,18 +1521,26 @@ func canonicalMetadata(m map[string]*commonpb.MetadataValue) string {
 
 // appendLog records the log a committed request produced, if it produced one.
 // The id is the stream's position, dense from 1.
-func (s *LedgerState) appendLog(req *servicepb.Request, txID uint64) {
-	kind := logKindFor(req)
-	if kind == "" {
+func (s *LedgerState) appendLog(req *servicepb.Request, oc OrderResult) {
+	rec := &logRecord{
+		id:      uint64(s.logs.Len()) + 1,
+		kind:    logKindFor(req),
+		payload: logPayloadFor(req),
+		txID:    oc.TxID,
+	}
+	if id := req.GetCreateIndex().GetId(); id != nil {
+		rec.payload += s.indexBinding(id)
+	}
+	if oc.MetadataOnly {
+		ct := CreateOf(req)
+		rec.kind, rec.payload = "account_metadata_updated", canonicalAccountMetadata(oc.AccountMetadata)
+		rec.template, rec.timestamp = ct.GetScriptReference().GetName(), ct.GetTimestamp()
+	}
+	if rec.kind == "" {
 		return
 	}
 
-	s.logs = s.logs.Append(&logRecord{
-		id:      uint64(s.logs.Len()) + 1,
-		kind:    kind,
-		payload: logPayloadFor(req),
-		txID:    txID,
-	})
+	s.logs = s.logs.Append(rec)
 }
 
 // volumeAnnotations are the three per-log volume lists the FSM derives at end
@@ -1362,10 +1549,13 @@ func (s *LedgerState) appendLog(req *servicepb.Request, txID uint64) {
 // bulk is ephemeral, and a surviving cell that did not exist before is newly
 // kept. Existence comes from map membership rather than the numeric value: a
 // persisted {0, 0} cell already exists, while a purged cell is absent.
+//
+// transient holds the steady-state TRANSIENT cells, which carry no annotation.
 type volumeAnnotations struct {
 	purged    map[VolumeKey]bool
 	newKept   map[VolumeKey]bool
 	ephemeral map[VolumeKey]bool
+	transient map[VolumeKey]bool
 }
 
 // classifyVolumes runs the model's copy of that partition over the cells this
@@ -1382,6 +1572,7 @@ func (s *LedgerState) classifyVolumes(base *LedgerState, touched, purged map[Vol
 		purged:    map[VolumeKey]bool{},
 		newKept:   map[VolumeKey]bool{},
 		ephemeral: map[VolumeKey]bool{},
+		transient: map[VolumeKey]bool{},
 	}
 
 	compiled := s.compiled()
@@ -1393,6 +1584,8 @@ func (s *LedgerState) classifyVolumes(base *LedgerState, touched, purged map[Vol
 		if newCell {
 			if t := s.match(key.Address, compiled); t != nil &&
 				t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+				out.transient[key] = true
+
 				continue
 			}
 		}
@@ -1474,11 +1667,26 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 	case *servicepb.Request_AddAccountType:
 		at := r.AddAccountType.GetAccountType()
 		name := at.GetName()
+		invalid := refuse("INVALID_PATTERN", map[string]string{"pattern": at.GetPattern()})
+		segments, err := accounttype.ParsePattern(at.GetPattern())
+		if err != nil {
+			return invalid.order()
+		}
+		if err := accounttype.ValidateSegmentTypes(segments, at.GetSegmentTypes()); err != nil {
+			return invalid.order()
+		}
 		if s.types.Has(name) {
-			return OrderResult{Reason: domain.ErrReasonAccountTypeAlreadyExists}
+			return refuse("ACCOUNT_TYPE_ALREADY_EXISTS", map[string]string{"name": name}).order()
 		}
 
-		s.types = s.types.Set(name, TypeState{Name: name, Pattern: at.GetPattern(), Persistence: at.GetPersistence()})
+		for _, existing := range s.types.All() {
+			existingSegments, err := accounttype.ParsePattern(existing.Pattern)
+			if err == nil && accounttype.PatternsConflict(segments, existingSegments) {
+				return accountTypeConflict(at.GetPattern(), existing).order()
+			}
+		}
+
+		s.types = s.types.Set(name, typeStateOf(name, at))
 		s.compiledChart = nil
 
 		return OrderResult{OK: true}
@@ -1486,7 +1694,7 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 	case *servicepb.Request_RemoveAccountType:
 		name := r.RemoveAccountType.GetName()
 		if !s.types.Has(name) {
-			return OrderResult{Reason: domain.ErrReasonAccountTypeNotFound}
+			return refuse("ACCOUNT_TYPE_NOT_FOUND", map[string]string{"name": name}).order()
 		}
 
 		s.types = s.types.Delete(name)
@@ -1531,7 +1739,9 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 
 			return OrderResult{OK: true}
 		case *servicepb.LedgerAction_CreateTransaction:
-			return s.applyTransaction(a.CreateTransaction, touched)
+			return s.applyTransaction(r.Apply.GetLedger(), a.CreateTransaction, touched, false)
+		case *servicepb.LedgerAction_ExecuteNumscript:
+			return s.applyTransaction(r.Apply.GetLedger(), CreateOf(req), touched, true)
 		case *servicepb.LedgerAction_AddMetadata:
 			return s.applyAddMetadata(a.AddMetadata)
 		case *servicepb.LedgerAction_DeleteMetadata:
@@ -1560,13 +1770,18 @@ func (s *LedgerState) applyOne(req *servicepb.Request, touched map[VolumeKey]boo
 // types (produce() then validatePostingsAgainstAccountTypes). So an underfunded
 // transaction reports INSUFFICIENT_FUNDS even when an address also fails the
 // chart; match that order — floor first, then STRICT chart enforcement.
-func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool) OrderResult {
+//
+// execute marks an ExecuteNumscript, whose posting-less script may commit
+// account metadata alone (applyMetadataOnly).
+func (s *LedgerState) applyTransaction(ledger string, ct *servicepb.CreateTransactionPayload, touched map[VolumeKey]bool, execute bool) OrderResult {
 	// A reference must be unique; the FSM checks this first, before producing
 	// postings or enforcing the chart, so a duplicate wins over any floor/chart
 	// issue the same transaction might also have.
 	ref := ct.GetReference()
-	if ref != "" && s.txByRef.Has(ref) {
-		return OrderResult{Reason: domain.ErrReasonTransactionReferenceConflict}
+	if existing, taken := s.txByRef.Get(ref); ref != "" && taken {
+		return refuse("TRANSACTION_REFERENCE_CONFLICT", map[string]string{
+			"ledger": ledger, "reference": ref, "existingTransactionId": strconv.Itoa(existing),
+		}).order()
 	}
 
 	scripted := IsScripted(ct)
@@ -1576,47 +1791,43 @@ func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, t
 
 	var pcv map[VolumeKey]VolumePair
 	if scripted {
-		product, produced, reason := s.produceScript(ct, touched)
-		if reason != "" {
-			return OrderResult{Reason: reason}
+		product, produced, r := s.produceScript(ct, touched)
+		if r != nil {
+			return r.order()
 		}
 
 		if len(product.postings) == 0 {
-			return OrderResult{Reason: domain.ErrEmptyTransaction.Reason()}
+			if execute {
+				return s.applyMetadataOnly(ct, product)
+			}
+
+			return refuse("EMPTY_TRANSACTION", nil).order()
 		}
 
-		if reason := validatePostingFields(product.postings); reason != "" {
-			return OrderResult{Reason: reason}
+		if r := validatePostingFields(product.postings); r != nil {
+			return r.order()
 		}
 
 		postings, pcv = product.postings, produced
 		metadata, accountMetadata = mergeScriptMetadata(ct, product)
 	} else {
-		var reason string
-		pcv, reason = s.applyPostings(postings, ct.GetForce(), touched)
-		if reason != "" {
-			return OrderResult{Reason: reason}
+		var r *rejection
+		pcv, r = s.applyPostings(postings, ct.GetForce(), touched)
+		if r != nil {
+			return r.order()
 		}
 	}
 
-	if s.chartRejects(postings) {
-		return OrderResult{Reason: domain.ErrReasonAccountNotMatchingType}
+	if r := s.chartRejection(postings); r != nil {
+		return r.order()
 	}
 
-	// Match the processor's stable address-then-chart validation order.
-	compiled := s.compiled()
-	for _, account := range slices.Sorted(maps.Keys(accountMetadata)) {
-		if err := domain.ValidateAccountAddress(account); err != nil {
-			return OrderResult{Reason: err.Reason()}
-		}
-		if s.defaultEnforcementMode == commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT &&
-			len(compiled) > 0 && account != "world" && s.match(account, compiled) == nil {
-			return OrderResult{Reason: domain.ErrReasonAccountNotMatchingType}
-		}
+	if r := s.accountMetadataAddressRejection(accountMetadata); r != nil {
+		return r.order()
 	}
 	for account, mm := range accountMetadata {
 		for key, val := range mm.GetValues() {
-			s.metadata = s.metadata.Set(MetaKey{Address: account, Key: key}, val)
+			s.setAccountMeta(MetaKey{Address: account, Key: key}, val)
 		}
 	}
 
@@ -1651,6 +1862,23 @@ func (s *LedgerState) applyTransaction(ct *servicepb.CreateTransactionPayload, t
 	return OrderResult{OK: true, PCV: pcv, Meta: meta, TxID: id, Postings: postings, AccountMetadata: accountMetadata}
 }
 
+// accountMetadataAddressReason matches the processor's stable
+// address-then-chart validation order over account metadata targets.
+func (s *LedgerState) accountMetadataAddressRejection(accountMetadata map[string]*commonpb.MetadataMap) *rejection {
+	compiled := s.compiled()
+	for _, account := range slices.Sorted(maps.Keys(accountMetadata)) {
+		if err := domain.ValidateAccountAddress(account); err != nil {
+			return refuseValidator(err)
+		}
+		if s.defaultEnforcementMode == commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT &&
+			len(compiled) > 0 && account != "world" && s.match(account, compiled) == nil {
+			return refuse("ACCOUNT_NOT_MATCHING_TYPE", map[string]string{"address": account})
+		}
+	}
+
+	return nil
+}
+
 // applyRevert predicts a RevertTransaction: it reverses the original postings
 // (swap source/destination), enforces the chart on them, applies the balance
 // floor unless force is set (see applyPostings), moves the volumes, marks the
@@ -1666,7 +1894,7 @@ func (s *LedgerState) applyRevert(
 		// TRANSACTION_NOT_FOUND. The generator targets committed transactions, so
 		// in commit order this is unreachable, but a candidate-base ordering may
 		// not have applied the create yet.
-		return OrderResult{Reason: domain.ErrReasonTransactionNotFound}
+		return refuse("TRANSACTION_NOT_FOUND", map[string]string{"transactionId": strconv.FormatUint(id, 10)}).order()
 	}
 
 	orig := s.txs.Get(int(id - 1))
@@ -1678,7 +1906,7 @@ func (s *LedgerState) applyRevert(
 	// the whole batch — but keeping the model's order aligned means a future
 	// fixture cannot make them disagree.
 	if orig.reverted {
-		return OrderResult{Reason: domain.ErrReasonTransactionAlreadyReverted}
+		return refuse("TRANSACTION_ALREADY_REVERTED", map[string]string{"transactionId": strconv.FormatUint(id, 10)}).order()
 	}
 
 	if id > batchInitialTxCount {
@@ -1689,7 +1917,7 @@ func (s *LedgerState) applyRevert(
 		// rejects the whole batch permanently rather than retryably: rejecting it
 		// un-creates the target, so an identical retry reproduces the same
 		// observation.
-		return OrderResult{Reason: domain.ErrReasonRevertTargetCreatedInBatch}
+		return refuse("REVERT_TARGET_CREATED_IN_BATCH", map[string]string{"transactionId": strconv.FormatUint(id, 10)}).order()
 	}
 
 	reversed := make([]*commonpb.Posting, len(orig.postings))
@@ -1703,13 +1931,13 @@ func (s *LedgerState) applyRevert(
 		}
 	}
 
-	if s.chartRejects(reversed) {
-		return OrderResult{Reason: domain.ErrReasonAccountNotMatchingType}
+	if r := s.chartRejection(reversed); r != nil {
+		return r.order()
 	}
 
-	pcv, reason := s.applyPostings(reversed, rt.GetForce(), touched)
-	if reason != "" {
-		return OrderResult{Reason: reason}
+	pcv, r := s.applyPostings(reversed, rt.GetForce(), touched)
+	if r != nil {
+		return r.order()
 	}
 
 	// A plain revert stamps the server's current date (nil here — unpredictable,
@@ -1755,13 +1983,13 @@ func (s *LedgerState) applyRevert(
 // the chart. Enforcement only applies once the chart is non-empty (the server's
 // validateAccountAgainstAccountTypes short-circuits on an empty chart); the
 // current ledger default controls rejection of unmatched accounts.
-func (s *LedgerState) chartRejects(postings []*commonpb.Posting) bool {
+func (s *LedgerState) chartRejection(postings []*commonpb.Posting) *rejection {
 	if s.defaultEnforcementMode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
-		return false
+		return nil
 	}
 	compiled := s.compiled()
 	if len(compiled) == 0 {
-		return false
+		return nil
 	}
 
 	for _, p := range postings {
@@ -1770,12 +1998,12 @@ func (s *LedgerState) chartRejects(postings []*commonpb.Posting) bool {
 				continue
 			}
 			if s.match(addr, compiled) == nil {
-				return true
+				return refuse("ACCOUNT_NOT_MATCHING_TYPE", map[string]string{"address": addr})
 			}
 		}
 	}
 
-	return false
+	return nil
 }
 
 // applyPostings accumulates postings into volumes (source.output += amount,
@@ -1787,12 +2015,12 @@ func (s *LedgerState) chartRejects(postings []*commonpb.Posting) bool {
 // bulk is rejected with INSUFFICIENT_FUNDS (returned reason != ""). The floor is
 // evaluated against the running volumes, so an earlier posting in the same bulk
 // can fund a later source — mirroring applyPosting in processor_posting.go.
-func (s *LedgerState) applyPostings(postings []*commonpb.Posting, force bool, touched map[VolumeKey]bool) (map[VolumeKey]VolumePair, string) {
+func (s *LedgerState) applyPostings(postings []*commonpb.Posting, force bool, touched map[VolumeKey]bool) (map[VolumeKey]VolumePair, *rejection) {
 	return s.applyPostingsInto(map[VolumeKey]VolumePair{}, postings, force, touched)
 }
 
 // applyPostingsInto is applyPostings accumulating into an existing pcv map.
-func (s *LedgerState) applyPostingsInto(pcv map[VolumeKey]VolumePair, postings []*commonpb.Posting, force bool, touched map[VolumeKey]bool) (map[VolumeKey]VolumePair, string) {
+func (s *LedgerState) applyPostingsInto(pcv map[VolumeKey]VolumePair, postings []*commonpb.Posting, force bool, touched map[VolumeKey]bool) (map[VolumeKey]VolumePair, *rejection) {
 	bump := func(key VolumeKey, addIn, addOut *uint256.Int) {
 		cur := s.vol(key)
 		cur.Input.Add(&cur.Input, addIn)
@@ -1813,26 +2041,37 @@ func (s *LedgerState) applyPostingsInto(pcv map[VolumeKey]VolumePair, postings [
 		var sum uint256.Int
 		if !force && p.GetSource() != "world" {
 			if _, overflow := sum.AddOverflow(&src.Output, &amt); overflow || src.Input.Lt(&sum) {
-				return pcv, domain.ErrReasonInsufficientFunds
+				return pcv, refuse("INSUFFICIENT_FUNDS", map[string]string{
+					"account": p.GetSource(), "asset": asset, "color": color, "amount": amt.Dec(),
+					"balance": new(big.Int).Sub(src.Input.ToBig(), src.Output.ToBig()).String(),
+				})
 			}
 		} else if _, overflow := sum.AddOverflow(&src.Output, &amt); overflow {
 			// world / force skip the floor, but the source Output still cannot
 			// overflow — processor_posting.go rejects the order (#321).
-			return pcv, domain.ErrReasonVolumeOverflow
+			return pcv, volumeOverflow(srcKey, "output", &amt, &src.Output)
 		}
 
 		// The destination Input can never overflow either.
 		dstKey := VolumeKey{Address: p.GetDestination(), Asset: asset, Color: color}
 		dst := s.vol(dstKey)
 		if _, overflow := sum.AddOverflow(&dst.Input, &amt); overflow {
-			return pcv, domain.ErrReasonVolumeOverflow
+			return pcv, volumeOverflow(dstKey, "input", &amt, &dst.Input)
 		}
 
 		bump(srcKey, &zero, &amt)
 		bump(dstKey, &amt, &zero)
 	}
 
-	return pcv, ""
+	return pcv, nil
+}
+
+// volumeOverflow refuses a posting whose amount overflows one side of a cell.
+func volumeOverflow(key VolumeKey, side string, amount, current *uint256.Int) *rejection {
+	return refuse("VOLUME_OVERFLOW", map[string]string{
+		"account": key.Address, "asset": key.Asset, "color": key.Color,
+		"side": side, "amount": amount.Dec(), "current": current.Dec(),
+	})
 }
 
 // historicalCellExcluded models the transient partition rather than the wider
@@ -1893,13 +2132,13 @@ func (s *LedgerState) applyAddMetadata(cmd *commonpb.SaveMetadataCommand) OrderR
 func (s *LedgerState) applyAddAccountMetadata(addr string, md map[string]*commonpb.MetadataValue) OrderResult {
 	compiled := s.compiled()
 	if s.defaultEnforcementMode == commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT && len(compiled) > 0 && addr != "world" && s.match(addr, compiled) == nil {
-		return OrderResult{Reason: domain.ErrReasonAccountNotMatchingType}
+		return refuse("ACCOUNT_NOT_MATCHING_TYPE", map[string]string{"address": addr}).order()
 	}
 
 	saved := make(map[string]*commonpb.MetadataValue, len(md))
 
 	for key, val := range md {
-		s.metadata = s.metadata.Set(MetaKey{Address: addr, Key: key}, val)
+		s.setAccountMeta(MetaKey{Address: addr, Key: key}, val)
 		saved[key] = val
 	}
 
@@ -1910,7 +2149,7 @@ func (s *LedgerState) applyAddAccountMetadata(addr string, md map[string]*common
 // addressed by id. An unknown id rejects with TRANSACTION_NOT_FOUND.
 func (s *LedgerState) applyAddTxMetadata(id uint64, md map[string]*commonpb.MetadataValue) OrderResult {
 	if id == 0 || id > uint64(s.txs.Len()) {
-		return OrderResult{Reason: domain.ErrReasonTransactionNotFound}
+		return transactionNotFound(id).order()
 	}
 
 	old := s.txs.Get(int(id - 1))
@@ -1939,21 +2178,22 @@ func (s *LedgerState) applyDeleteMetadata(cmd *commonpb.DeleteMetadataCommand) O
 	case *commonpb.Target_Account:
 		mk := MetaKey{Address: t.Account.GetAddr(), Key: cmd.GetKey()}
 		if !s.metadata.Has(mk) {
-			return OrderResult{Reason: domain.ErrReasonMetadataNotFound}
+			return metadataNotFound(mk.Address, mk.Key).order()
 		}
 
 		s.metadata = s.metadata.Delete(mk)
+		s.bulkMetaWritten = s.bulkMetaWritten.Set(mk.Address, true)
 
 		return OrderResult{OK: true}
 	case *commonpb.Target_TransactionId:
 		id := t.TransactionId
 		if id == 0 || id > uint64(s.txs.Len()) {
-			return OrderResult{Reason: domain.ErrReasonTransactionNotFound}
+			return transactionNotFound(id).order()
 		}
 
 		old := s.txs.Get(int(id - 1))
 		if _, exists := old.metadata[cmd.GetKey()]; !exists {
-			return OrderResult{Reason: domain.ErrReasonMetadataNotFound}
+			return metadataNotFound(strconv.FormatUint(id, 10), cmd.GetKey()).order()
 		}
 
 		meta := make(map[string]*commonpb.MetadataValue, len(old.metadata))
@@ -1991,7 +2231,7 @@ func (s *LedgerState) applySaveLedgerMetadata(req *servicepb.SaveLedgerMetadataR
 func (s *LedgerState) applyDeleteLedgerMetadata(req *servicepb.DeleteLedgerMetadataRequest) OrderResult {
 	key := req.GetKey()
 	if !s.ledgerMeta.Has(key) {
-		return OrderResult{Reason: domain.ErrReasonMetadataNotFound}
+		return metadataNotFound(req.GetLedger(), key).order()
 	}
 
 	s.ledgerMeta = s.ledgerMeta.Delete(key)
@@ -2006,18 +2246,21 @@ func (s *LedgerState) applyDeleteLedgerMetadata(req *servicepb.DeleteLedgerMetad
 func (s *LedgerState) applyCreateIndex(req *servicepb.CreateIndexRequest) OrderResult {
 	canonical := indexes.Canonical(req.GetId())
 	if s.indexes.Has(canonical) {
-		return OrderResult{Reason: domain.ErrReasonIndexAlreadyExists}
+		return refuse("INDEX_ALREADY_EXISTS", map[string]string{"index": canonical}).order()
 	}
 
 	// A metadata index targets a declared schema field; creating one for an
 	// undeclared (target, key) is rejected (validateIndexTarget).
 	if meta, ok := req.GetId().GetKind().(*commonpb.IndexID_Metadata); ok {
 		if !s.fieldTypes(meta.Metadata.GetTarget()).Has(meta.Metadata.GetKey()) {
-			return OrderResult{Reason: domain.ErrReasonMetadataFieldNotInSchema}
+			return refuse("METADATA_FIELD_NOT_IN_SCHEMA", map[string]string{
+				"target": meta.Metadata.GetTarget().String(), "key": meta.Metadata.GetKey(),
+			}).order()
 		}
 	}
 
 	s.indexes = s.indexes.Set(canonical, false) // ambiguous: created, readiness not yet confirmed
+	s.indexVersions = s.indexVersions.Set(canonical, 1)
 
 	return OrderResult{OK: true}
 }
@@ -2038,70 +2281,70 @@ func (s *LedgerState) fieldTypes(target commonpb.TargetType) Map[string, commonp
 	}
 }
 
-// preparedQueryPayloadReason is the payload validation a prepared-query create
+// preparedQueryPayloadRejection is the payload validation a prepared-query create
 // gets at admission and again in the FSM: presence, name, executable target,
 // and the filter's write-time checks. Empty when the payload is valid.
-func preparedQueryPayloadReason(q *commonpb.PreparedQuery) string {
+func preparedQueryPayloadRejection(q *commonpb.PreparedQuery) *rejection {
 	if q == nil {
-		return domain.ErrPreparedQueryRequired.Reason()
+		return refuseValidator(domain.ErrPreparedQueryRequired)
 	}
 
 	if err := domain.ValidatePreparedQueryName(q.GetName()); err != nil {
-		return err.Reason()
+		return refuseValidator(err)
 	}
 
 	if !domain.IsPreparedQueryExecutableTarget(q.GetTarget()) {
-		return domain.ErrPreparedQueryTargetUnsupported.Reason()
+		return refuseValidator(domain.ErrPreparedQueryTargetUnsupported)
 	}
 
 	if err := domain.ValidateFilterForTarget(q.GetFilter(), q.GetTarget()); err != nil {
-		return err.Reason()
+		return refuseValidator(err)
 	}
 
-	return ""
+	return nil
 }
 
-// preparedQueryAdmissionReason mirrors admission's validateOrderPreparedQuery:
+// preparedQueryAdmissionRejection mirrors admission's validateOrderPreparedQuery:
 // a create's whole payload plus the admission-only filter shape gate, and the
 // name and admission-only filter shape gate of an update; only the name of a
 // delete. Empty when admission lets the request through.
 //
 // domain.ValidateFilterAdmissionShape is deliberately absent from
-// preparedQueryPayloadReason, which also mirrors the FSM: the FSM does not run it.
-func preparedQueryAdmissionReason(req *servicepb.Request) string {
+// preparedQueryPayloadRejection, which also mirrors the FSM: the FSM does not run it.
+func preparedQueryAdmissionRejection(req *servicepb.Request) *rejection {
 	switch r := req.GetType().(type) {
 	case *servicepb.Request_CreatePreparedQuery:
-		if reason := preparedQueryPayloadReason(r.CreatePreparedQuery.GetQuery()); reason != "" {
-			return reason
+		if r := preparedQueryPayloadRejection(r.CreatePreparedQuery.GetQuery()); r != nil {
+			return r
 		}
 
 		if err := domain.ValidateFilterAdmissionShape(r.CreatePreparedQuery.GetQuery().GetFilter()); err != nil {
-			return err.Reason()
+			return refuseValidator(err)
 		}
 	case *servicepb.Request_UpdatePreparedQuery:
 		if r.UpdatePreparedQuery == nil || r.UpdatePreparedQuery.Target == nil {
-			return domain.ErrPreparedQueryTargetRequired.Reason()
+			return refuseValidator(domain.ErrPreparedQueryTargetRequired)
 		}
 		if err := domain.ValidatePreparedQueryName(r.UpdatePreparedQuery.GetName()); err != nil {
-			return err.Reason()
+			return refuseValidator(err)
 		}
 		if !domain.IsPreparedQueryExecutableTarget(r.UpdatePreparedQuery.GetTarget()) {
-			return domain.ErrPreparedQueryTargetUnsupported.Reason()
+			return refuseValidator(domain.ErrPreparedQueryTargetUnsupported)
 		}
 		if err := domain.ValidateFilterForTarget(r.UpdatePreparedQuery.GetFilter(), r.UpdatePreparedQuery.GetTarget()); err != nil {
-			return err.Reason()
+			return refuseValidator(err)
 		}
 
 		if err := domain.ValidateFilterAdmissionShape(r.UpdatePreparedQuery.GetFilter()); err != nil {
-			return err.Reason()
+			return refuseValidator(err)
 		}
 	case *servicepb.Request_DeletePreparedQuery:
 		if err := domain.ValidatePreparedQueryName(r.DeletePreparedQuery.GetName()); err != nil {
-			return err.Reason()
+			return refuseValidator(err)
 		}
 	}
 
-	return ""
+	return nil
 }
 
 // applyCreatePreparedQuery registers a new prepared query, mirroring
@@ -2117,14 +2360,14 @@ func preparedQueryAdmissionReason(req *servicepb.Request) string {
 // message: a later mutation of the submitted proto must not reach committed
 // state.
 func (s *LedgerState) applyCreatePreparedQuery(req *servicepb.CreatePreparedQueryRequest) OrderResult {
-	if reason := preparedQueryPayloadReason(req.GetQuery()); reason != "" {
-		return OrderResult{Reason: reason}
+	if r := preparedQueryPayloadRejection(req.GetQuery()); r != nil {
+		return r.order()
 	}
 
 	q := req.GetQuery()
 
 	if s.preparedQueries.Has(q.GetName()) {
-		return OrderResult{Reason: domain.ErrReasonPreparedQueryAlreadyExists}
+		return refuse("PREPARED_QUERY_ALREADY_EXISTS", map[string]string{"ledger": req.GetLedger(), "name": q.GetName()}).order()
 	}
 
 	s.preparedQueries = s.preparedQueries.Set(q.GetName(), q.CloneVT())
@@ -2141,20 +2384,20 @@ func (s *LedgerState) applyCreatePreparedQuery(req *servicepb.CreatePreparedQuer
 // mirroring processUpdatePreparedQuery's name, existence, and filter gates.
 func (s *LedgerState) applyUpdatePreparedQuery(req *servicepb.UpdatePreparedQueryRequest) OrderResult {
 	if err := domain.ValidatePreparedQueryName(req.GetName()); err != nil {
-		return OrderResult{Reason: err.Reason()}
+		return refuseValidator(err).order()
 	}
 
 	existing, ok := s.preparedQueries.Get(req.GetName())
 	if !ok {
-		return OrderResult{Reason: domain.ErrReasonPreparedQueryNotFound}
+		return refuse("PREPARED_QUERY_NOT_FOUND", map[string]string{"ledger": req.GetLedger(), "name": req.GetName()}).order()
 	}
 
 	if !domain.IsPreparedQueryExecutableTarget(req.GetTarget()) {
-		return OrderResult{Reason: domain.ErrPreparedQueryTargetUnsupported.Reason()}
+		return refuseValidator(domain.ErrPreparedQueryTargetUnsupported).order()
 	}
 
 	if err := domain.ValidateFilterForTarget(req.GetFilter(), req.GetTarget()); err != nil {
-		return OrderResult{Reason: err.Reason()}
+		return refuseValidator(err).order()
 	}
 
 	updated := existing.CloneVT()
@@ -2179,11 +2422,11 @@ func (s *LedgerState) applyUpdatePreparedQuery(req *servicepb.UpdatePreparedQuer
 // a no-op: the FSM rejects it with PREPARED_QUERY_NOT_FOUND.
 func (s *LedgerState) applyDeletePreparedQuery(req *servicepb.DeletePreparedQueryRequest) OrderResult {
 	if err := domain.ValidatePreparedQueryName(req.GetName()); err != nil {
-		return OrderResult{Reason: err.Reason()}
+		return refuseValidator(err).order()
 	}
 
 	if !s.preparedQueries.Has(req.GetName()) {
-		return OrderResult{Reason: domain.ErrReasonPreparedQueryNotFound}
+		return refuse("PREPARED_QUERY_NOT_FOUND", map[string]string{"ledger": req.GetLedger(), "name": req.GetName()}).order()
 	}
 
 	s.preparedQueries = s.preparedQueries.Delete(req.GetName())
@@ -2202,6 +2445,7 @@ func (s *LedgerState) applyDeletePreparedQuery(req *servicepb.DeletePreparedQuer
 func (s *LedgerState) applyDropIndex(req *servicepb.DropIndexRequest) OrderResult {
 	canonical := indexes.Canonical(req.GetId())
 	s.indexes = s.indexes.Delete(canonical)
+	s.indexVersions = s.indexVersions.Delete(canonical)
 	s.retypeWindows = s.retypeWindows.Delete(canonical)
 
 	return OrderResult{OK: true}
@@ -2232,6 +2476,11 @@ func (s *LedgerState) applySetMetadataFieldType(req *servicepb.SetMetadataFieldT
 				s.retypeWindows = s.retypeWindows.Set(canonical, mask|1<<uint(oldType))
 			}
 		}
+	}
+
+	versionKey := indexes.Canonical(indexes.MetadataID(req.GetTargetType(), req.GetKey()))
+	if version, ok := s.indexVersions.Get(versionKey); ok {
+		s.indexVersions = s.indexVersions.Set(versionKey, version+1)
 	}
 
 	switch req.GetTargetType() {
@@ -2269,6 +2518,7 @@ func (s *LedgerState) applyRemoveMetadataFieldType(req *servicepb.RemoveMetadata
 
 	removedCanonical := indexes.Canonical(indexes.MetadataID(req.GetTargetType(), req.GetKey()))
 	s.indexes = s.indexes.Delete(removedCanonical)
+	s.indexVersions = s.indexVersions.Delete(removedCanonical)
 	s.retypeWindows = s.retypeWindows.Delete(removedCanonical)
 
 	return OrderResult{OK: true}
@@ -2280,7 +2530,9 @@ func (s *LedgerState) applyRemoveMetadataFieldType(req *servicepb.RemoveMetadata
 // account that already had a non-zero balance before this bulk is grandfathered
 // (it had volumes before being marked transient) and exempt — mirroring the
 // server's ValidateTransientVolumes.
-func (s *LedgerState) transientViolation(base *LedgerState, touched map[VolumeKey]bool) (string, bool) {
+func (s *LedgerState) transientOffenders(base *LedgerState, touched map[VolumeKey]bool) []VolumeKey {
+	var out []VolumeKey
+
 	compiled := s.compiled()
 	for key := range touched {
 		vp, ok := s.volumes.Get(key)
@@ -2300,16 +2552,39 @@ func (s *LedgerState) transientViolation(base *LedgerState, touched map[VolumeKe
 		}
 
 		if vp.Input.Cmp(&vp.Output) != 0 {
-			return domain.ErrReasonTransientAccountNonZero, true
+			out = append(out, key)
 		}
 	}
 
-	return "", false
+	return out
+}
+
+// renderTransientOffenders lists offending cells as "account/asset", with
+// "/color" for a colored cell, ascending and once per cell across ledgers.
+func renderTransientOffenders(keys []VolumeKey) string {
+	parts := make([]string, 0, len(keys))
+	for _, key := range sortedVolumeKeys(maps.Collect(func(yield func(VolumeKey, bool) bool) {
+		for _, k := range keys {
+			if !yield(k, true) {
+				return
+			}
+		}
+	})) {
+		part := key.Address + "/" + key.Asset
+		if key.Color != "" {
+			part += "/" + key.Color
+		}
+		parts = append(parts, part)
+	}
+
+	return strings.Join(parts, ", ")
 }
 
 // closeEphemeralAccounts removes current state only when no asset/color cell
 // keeps the lifetime alive. Metadata-only births close at this boundary too.
-func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
+// It returns how many volume cells the closures deleted.
+func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) int {
+	deleted := 0
 	compiled := s.compiled()
 	for address := range touched {
 		matched := s.match(address, compiled)
@@ -2335,6 +2610,7 @@ func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
 				break
 			}
 			s.volumes = s.volumes.Delete(key)
+			deleted++
 		}
 		for key := range s.metadata.From(MetaKey{Address: address}) {
 			if key.Address != address {
@@ -2343,6 +2619,8 @@ func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) {
 			s.metadata = s.metadata.Delete(key)
 		}
 	}
+
+	return deleted
 }
 
 // purgeZeroBalance drops touched EPHEMERAL/TRANSIENT cells that landed at a zero
@@ -2373,6 +2651,88 @@ func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool) map[VolumeKey
 	}
 
 	return purged
+}
+
+// setAccountMeta writes one account metadata entry and marks the account
+// written by the current bulk.
+func (s *LedgerState) setAccountMeta(key MetaKey, val *commonpb.MetadataValue) {
+	s.metadata = s.metadata.Set(key, val)
+	s.bulkMetaWritten = s.bulkMetaWritten.Set(key.Address, true)
+}
+
+// settleIncarnations applies a committed bulk's writes to account lifetimes,
+// after the purge and closeEphemeralAccounts so volumes hold what the bulk
+// left. volumeCells are the cells the bulk wrote. Per written account, under
+// the chart as of the end of the bulk:
+//   - an open lifetime records the write and takes the current persistence;
+//   - otherwise any type but TRANSIENT opens the next epoch;
+//   - an EPHEMERAL lifetime closes when no volume remains, so a metadata-only
+//     write opens and closes one in the same bulk.
+//
+// A write that changes nothing (a zero amount, an identical metadata value)
+// still counts.
+func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) []string {
+	written := map[string]bool{}
+	for key := range volumeCells {
+		written[key.Address] = true
+	}
+	for addr := range s.bulkMetaWritten.All() {
+		written[addr] = true
+	}
+
+	s.bulkMetaWritten = NewMap[string, bool](stringComparer{}, bulkWrittenTerm)
+
+	var closed []string
+
+	compiled := s.compiled()
+	for _, addr := range slices.Sorted(maps.Keys(written)) {
+		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+		if t := s.match(addr, compiled); t != nil {
+			persistence = t.Persistence
+		}
+
+		inc, _ := s.incarnations.Get(addr)
+		switch {
+		case inc.Open:
+			inc.Writes++
+		case persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
+			inc = Incarnation{Epoch: inc.Epoch + 1, Writes: 1, Open: true}
+		default:
+			continue
+		}
+		inc.Persistence = persistence
+
+		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !s.holdsVolume(addr) {
+			inc.Open = false
+			inc.Writes = 0
+			closed = append(closed, addr)
+		}
+
+		s.incarnations = s.incarnations.Set(addr, inc)
+	}
+
+	return closed
+}
+
+// annotatePurgedAccounts hangs a bulk's closed accounts, ascending, on idx: the
+// last log the bulk appended to ledger name.
+func (s *LedgerState) annotatePurgedAccounts(name string, idx int, closed []string) {
+	if idx < 0 {
+		panic(fmt.Sprintf("oracle: ledger %q closed accounts %v without a log in the bulk", name, closed))
+	}
+
+	rec := *s.logs.Get(idx)
+	rec.purgedAccounts = strings.Join(closed, ",")
+	s.logs = s.logs.Set(idx, &rec)
+}
+
+// holdsVolume reports whether addr has at least one volume cell.
+func (s *LedgerState) holdsVolume(addr string) bool {
+	for k := range s.volumes.From(VolumeKey{Address: addr}) {
+		return k.Address == addr
+	}
+
+	return false
 }
 
 func checkpointTerm(key string, id uint64) Digest {
@@ -2424,7 +2784,7 @@ func (g *GlobalState) applyCheckpoint(req *servicepb.Request) (OrderResult, bool
 	switch r := req.GetType().(type) {
 	case *servicepb.Request_CreateQueryCheckpoint:
 		if g.checkpointLimit != 0 && uint64(g.checkpoints.Len()) >= g.checkpointLimit {
-			return OrderResult{Reason: domain.ErrReasonCheckpointLimitReached}, true
+			return refuse("CHECKPOINT_LIMIT_REACHED", map[string]string{"limit": strconv.FormatUint(g.checkpointLimit, 10)}).order(), true
 		}
 		id := g.nextCheckpointID
 		g.nextCheckpointID++
@@ -2434,10 +2794,10 @@ func (g *GlobalState) applyCheckpoint(req *servicepb.Request) (OrderResult, bool
 	case *servicepb.Request_DeleteQueryCheckpoint:
 		id := r.DeleteQueryCheckpoint.GetCheckpointId()
 		if id == 0 {
-			return OrderResult{Reason: domain.ErrReasonCheckpointIDRequired}, true
+			return refuse("CHECKPOINT_ID_REQUIRED", nil).order(), true
 		}
 		if !g.QueryCheckpointExists(id) {
-			return OrderResult{Reason: domain.ErrReasonCheckpointNotFound}, true
+			return refuse("CHECKPOINT_NOT_FOUND", map[string]string{"checkpointId": strconv.FormatUint(id, 10)}).order(), true
 		}
 		g.checkpoints = g.checkpoints.Delete(strconv.FormatUint(id, 10))
 
@@ -2445,7 +2805,7 @@ func (g *GlobalState) applyCheckpoint(req *servicepb.Request) (OrderResult, bool
 	case *servicepb.Request_SetQueryCheckpointSchedule:
 		parser := cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 		if _, err := parser.Parse(r.SetQueryCheckpointSchedule.GetCron()); err != nil {
-			return OrderResult{Reason: domain.ErrReasonInvalidCronExpression}, true
+			return refuse("INVALID_CRON_EXPRESSION", map[string]string{"expression": r.SetQueryCheckpointSchedule.GetCron()}).order(), true
 		}
 		g.checkpointSchedule = r.SetQueryCheckpointSchedule.GetCron()
 
@@ -2506,13 +2866,13 @@ func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool)
 		name := r.CreateLedger.GetName()
 		if lc, exists := g.lifecycle.Get(name); exists {
 			if lc.Deleted {
-				return OrderResult{Reason: domain.ErrReasonLedgerDeleted}, true
+				return refuse("LEDGER_DELETED", map[string]string{"name": name}).order(), true
 			}
 
-			return OrderResult{Reason: domain.ErrReasonLedgerAlreadyExists}, true
+			return refuse("LEDGER_ALREADY_EXISTS", map[string]string{"name": name}).order(), true
 		}
 		if _, exists := g.ledgers[name]; exists {
-			return OrderResult{Reason: domain.ErrReasonLedgerAlreadyExists}, true
+			return refuse("LEDGER_ALREADY_EXISTS", map[string]string{"name": name}).order(), true
 		}
 		ls := NewLedgerState()
 		ls.defaultEnforcementMode = r.CreateLedger.GetDefaultEnforcementMode()
@@ -2520,20 +2880,23 @@ func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool)
 		parsedTypes := make(map[string][]accounttype.PatternSegment, len(names))
 		for i, key := range names {
 			at := r.CreateLedger.GetAccountTypes()[key]
+			invalid := refuse("INVALID_PATTERN", map[string]string{"pattern": at.GetPattern()})
 			segments, err := accounttype.ParsePattern(at.GetPattern())
 			if err != nil {
-				return OrderResult{Reason: domain.ErrReasonInvalidPattern}, true
+				return invalid.order(), true
 			}
 			if err := accounttype.ValidateSegmentTypes(segments, at.GetSegmentTypes()); err != nil {
-				return OrderResult{Reason: domain.ErrReasonInvalidPattern}, true
+				return invalid.order(), true
 			}
 			for _, existingKey := range names[:i] {
 				if accounttype.PatternsConflict(segments, parsedTypes[existingKey]) {
-					return OrderResult{Reason: domain.ErrReasonAccountTypeConflict}, true
+					existing := TypeState{Name: existingKey, Pattern: r.CreateLedger.GetAccountTypes()[existingKey].GetPattern()}
+
+					return accountTypeConflict(at.GetPattern(), existing).order(), true
 				}
 			}
 			parsedTypes[key] = segments
-			ls.types = ls.types.Set(key, TypeState{Name: key, Pattern: at.GetPattern(), Persistence: at.GetPersistence()})
+			ls.types = ls.types.Set(key, typeStateOf(key, at))
 		}
 		for _, field := range r.CreateLedger.GetInitialSchema() {
 			ls.applySetMetadataFieldType(&servicepb.SetMetadataFieldTypeRequest{Ledger: name, TargetType: field.GetTargetType(), Key: field.GetKey(), Type: field.GetType()})
@@ -2550,15 +2913,15 @@ func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool)
 		lc, exists := g.lifecycle.Get(name)
 		if !exists {
 			if _, implicit := g.ledgers[name]; !implicit {
-				return OrderResult{Reason: domain.ErrReasonLedgerNotFound}, true
+				return refuse("LEDGER_NOT_FOUND", map[string]string{"name": name}).order(), true
 			}
 			lc.Mode = commonpb.LedgerMode_LEDGER_MODE_NORMAL
 		}
 		if lc.Deleted {
-			return OrderResult{Reason: domain.ErrReasonLedgerDeleted}, true
+			return refuse("LEDGER_DELETED", map[string]string{"name": name}).order(), true
 		}
 		if lc.Mode != commonpb.LedgerMode_LEDGER_MODE_MIRROR {
-			return OrderResult{Reason: domain.ErrReasonLedgerNotInMirrorMode}, true
+			return refuse("LEDGER_NOT_IN_MIRROR_MODE", map[string]string{"name": name}).order(), true
 		}
 		lc.Mode = commonpb.LedgerMode_LEDGER_MODE_NORMAL
 		lc.MirrorSource = nil
@@ -2573,7 +2936,7 @@ func (g *GlobalState) applyLifecycle(req *servicepb.Request) (OrderResult, bool)
 		}
 		if !exists {
 			if _, implicit := g.ledgers[name]; !implicit {
-				return OrderResult{Reason: domain.ErrReasonLedgerNotFound}, true
+				return refuse("LEDGER_NOT_FOUND", map[string]string{"name": name}).order(), true
 			}
 			lc.Mode = commonpb.LedgerMode_LEDGER_MODE_NORMAL
 		}
@@ -2629,16 +2992,17 @@ func mirrorRefuses(req *servicepb.Request) bool {
 
 // mirrorCreateReason rejects a mirror ledger created with a TRANSIENT account
 // type before the batch reaches Raft, for the same reason as mirrorRefuses.
-func mirrorCreateReason(req *servicepb.Request) string {
+func mirrorCreateRejection(req *servicepb.Request) *rejection {
 	create := req.GetCreateLedger()
 	if create.GetMode() != commonpb.LedgerMode_LEDGER_MODE_MIRROR {
-		return ""
+		return nil
 	}
 	for _, at := range create.GetAccountTypes() {
 		if at.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			return domain.ErrReasonValidation
+			// An admission-only refusal with no audited variant.
+			return refuseTechnical(domain.ErrReasonValidation)
 		}
 	}
 
-	return ""
+	return nil
 }

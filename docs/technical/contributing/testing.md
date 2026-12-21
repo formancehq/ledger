@@ -595,6 +595,11 @@ the harness around it:
 | `prepared_queries.go` (driver) | Prepared-query registry lifecycle generation, and the parameterize/substitute pair: a concrete filter's leaves become parameter references at creation, and binding them back at execution reproduces it — so the query evaluators above are reused unchanged. |
 | `prepared_queries_read.go` (driver) | `ListPreparedQueries` and `ExecutePreparedQuery` (LIST and AGGREGATE_VOLUMES) validation. Each candidate base supplies its OWN stored definition, so a concurrent update or delete is a legal alternative rather than a finding. |
 
+The transaction oracle does not carry the keys covered by a successful
+Numscript preparation into apply. Use the
+[admission/FSM coverage test](../audits/fsm-determinism-cache-coverage.md#declaration-to-enforcement-proof)
+to verify whether a change of VM branch can continue or requires re-admission.
+
 The key primitive is **`candidateBases`**: a committed bulk drains in
 log-sequence order, so the committed model state is its exact predecessor and
 its outcome is checked deterministically. A *failure* or a *read* has no fixed
@@ -649,7 +654,7 @@ Common tunables (full list in the script header):
 | `MODEL_DEBUG` | Enable driver debug logging. |
 | `MODEL_FAIL_FAST` | Stop on first finding (default); `0` runs the full duration. |
 | `MODEL_DUMP_BATCHES` | Log every submitted bulk (`[batch-dump]` lines) for deterministic offline replay through `tests/oracle/cmd/replay`. |
-| `RESTART_INTERVAL` / `DEAD_TIME` | Cluster restart cadence and how long a killed node stays down. |
+| `RESTART_INTERVAL` / `DEAD_TIME` | Cluster restart cadence and the mean time a killed node stays down. |
 | `COMPACTION_MARGIN` | Raft entries between snapshots; low values force snapshot recovery. |
 | `RESTORE_INTERVAL` | Seconds between backup/restore cycles with `--restore`. |
 
@@ -704,6 +709,15 @@ teardown (CR + PVCs), restore-mode round-trip (`ledgerctl restore download` /
 `finalize`), and the flip back to a full cluster. The
 `singleton_driver_model: restore cycle completed` Sometimes assertion in the
 report is the proof the path actually ran.
+
+Both orchestrators take the checkpoint with `ledgerctl store backup --sync`;
+without `--sync` the command returns once the backup has started and reports no
+files. A cycle may fail under faults, and the driver then resumes against the
+untouched cluster. A response starting with `invariant:` is different: it
+reports a contract violation that no fault explains, such as a completed backup
+with no checkpoint files, and the driver records it as the
+`singleton_driver_model: restore orchestrator invariant violated` Unreachable
+finding.
 
 The sidecar does not infer finalization from a CLI error string. A lost
 `restore finalize` response is accepted only when the restore-mode pod still
