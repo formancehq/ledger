@@ -7,7 +7,6 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 // DiscoveryResult holds the Ledger keys observed while preparing a script
@@ -41,7 +40,7 @@ type DiscoveryResult struct {
 	WriteMetadata map[domain.MetadataKey]struct{}
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
-	AccountMetadata  map[string]*commonpb.MetadataMap
+	Output           domain.ExecutionOutput
 	ExecutionFailed  bool
 }
 
@@ -100,16 +99,22 @@ func (compiled *CompiledScript) PrepareDependencies(
 	// staged after all script metadata rows have been validated by the FSM.
 	if !collectPostingEffects(result, ledgerName, executed.Postings) {
 		result.NetBalanceDeltas = nil
+		result.ExecutionFailed = true
 
 		return result, nil
 	}
 	accountMetadata, failure := ProjectAccountMetadata(executed.AccountsMetadata, false)
 	if failure != nil {
 		result.NetBalanceDeltas = nil
+		result.ExecutionFailed = true
 
 		return result, nil
 	}
-	result.AccountMetadata = accountMetadata
+	result.Output = domain.ExecutionOutput{
+		HasPostings:            len(executed.Postings) > 0,
+		HasTransactionMetadata: len(executed.Metadata) > 0,
+		AccountMetadata:        accountMetadata,
+	}
 	for account, metadata := range accountMetadata {
 		for key := range metadata.GetValues() {
 			result.WriteMetadata[domain.MetadataKey{

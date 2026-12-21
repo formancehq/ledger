@@ -180,9 +180,12 @@ supplies the value its operation consumes, such as the net balance for
 
 Admission and apply read the same execution intent from
 `CreateTransaction` and `ExecuteNumscript`. The intent identifies explicit
-postings, inline Numscript or a library selector. The command still owns the
-result contract: `ExecuteNumscript` can apply account metadata without
-creating a transaction, and `CreateTransaction` requires postings.
+postings, inline Numscript or a library selector. They classify the producer
+output by the original command and whether it emitted postings.
+`ExecuteNumscript` can apply account metadata without creating a transaction,
+and `CreateTransaction` requires postings. Admission adds eligible predicted
+effects to its batch view. Apply classifies again after production on the
+current covered inputs and owns the verdict and writes.
 
 Admission and apply use the same library resolver. An exact selector reads
 its content directly. A latest selector reads the greatest version first and

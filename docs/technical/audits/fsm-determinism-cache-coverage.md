@@ -364,9 +364,12 @@ A completed `meta()` lookup can produce an audited VM refusal when the
 value is absent or invalid for the declared type. `READY` covers both
 selector-only observations of absence and executable scripts.
 Admission and apply share the execution intent for explicit postings, inline
-scripts and library selectors. Verify that it leaves the metadata-only result
-contract with `ExecuteNumscript` and the posting requirement with
-`CreateTransaction`.
+scripts and library selectors. Classify output using the original command and
+the presence of postings. Admission projects only eligible results into its
+batch view and reserves a reference only for a transaction. Apply owns the
+verdict. Use `TestMergedAccountMetadataFeedsLaterNumscript` to verify that
+metadata-only execution feeds the next order and that the same output under
+`CreateTransaction` is refused and contributes no predicted effects.
 Admission and apply share the exact/latest resolver with their own loaders.
 Verify that a lower version saved in the batch stays visible to an exact
 selector and leaves the greater committed version selected by latest. Journal

@@ -1954,6 +1954,10 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			if skip {
 				continue
 			}
+			_, failure := intent.ClassifyOutput(domain.ExecutionOutput{HasPostings: len(intent.Postings) > 0})
+			if failure != nil {
+				continue
+			}
 
 			// Postings-only — its preload keys are handled by extractPreloadNeeds,
 			// but its balance effects still feed later orders' resolution in this
@@ -2067,24 +2071,23 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			continue
 		}
 
+		kind, failure := intent.ClassifyOutput(discovered.Output)
+		if failure != nil {
+			// The FSM decides the verdict and journal consumption at apply.
+			continue
+		}
+
 		// Fold this script's effects into the batch accumulator so a later
 		// order in the same atomic batch resolves against them (EN-1406 P1-1).
 		for key, delta := range discovered.NetBalanceDeltas {
 			effects.addBalanceDelta(key, delta)
 		}
-		for account, metadata := range domain.MergeAccountMetadata(discovered.AccountMetadata, intent.AccountMetadata) {
+		for account, metadata := range domain.MergeAccountMetadata(discovered.Output.AccountMetadata, intent.AccountMetadata) {
 			effects.addAccountMetadata(ledgerName, account, metadata.GetValues())
 		}
 
-		// A script with discovered volume effects will create a transaction
-		// and persist its reference, so a later same-batch create carrying the
-		// same reference is predicted to skip (TRANSACTION_REFERENCE_CONFLICT).
-		// A script with metadata effects only must not claim the reference: the
-		// metadata-only FSM path rejects references and writes no reference row.
-		if len(discovered.NetBalanceDeltas) > 0 {
-			if txRef := intent.Reference; txRef != "" {
-				effects.recordReference(domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: txRef})
-			}
+		if kind == domain.ExecutionResultTransaction && intent.Reference != "" {
+			effects.recordReference(domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: intent.Reference})
 		}
 	}
 
