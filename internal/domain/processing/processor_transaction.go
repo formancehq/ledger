@@ -12,7 +12,8 @@ import (
 )
 
 func processCreateTransaction(ledger string, order *raftcmdpb.CreateTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	staged, err := stageLedgerExecution(ledger, order, order.GetPostings(), order.GetForce(), ctx)
+	intent := domain.NewExecutionIntent(order)
+	staged, err := stageLedgerExecution(ledger, intent, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -20,37 +21,27 @@ func processCreateTransaction(ledger string, order *raftcmdpb.CreateTransactionO
 		return nil, domain.ErrEmptyTransaction
 	}
 
-	return processProducedTransaction(ledger, order, ctx, staged)
+	return processProducedTransaction(ledger, intent, ctx, staged)
 }
 
 func processExecuteNumscript(ledger string, execution *raftcmdpb.ExecuteNumscriptOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	staged, err := stageLedgerExecution(ledger, execution, nil, false, ctx)
+	intent := domain.NewExecutionIntent(execution)
+	staged, err := stageLedgerExecution(ledger, intent, ctx)
 	if err != nil {
 		return nil, err
 	}
 	if len(staged.result.Postings) == 0 {
-		if (len(staged.result.TransactionMetadata) > 0 || len(execution.GetMetadata()) > 0) && (hasAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata())) {
+		if (len(staged.result.TransactionMetadata) > 0 || len(intent.Metadata) > 0) && (hasAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(intent.AccountMetadata)) {
 			return nil, domain.ErrMetadataOnlyTransactionMetadata
 		}
-		if hasAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata()) {
-			return processMetadataOnly(ledger, execution, staged.result, ctx)
+		if hasAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(intent.AccountMetadata) {
+			return processMetadataOnly(ledger, intent, staged.result, ctx)
 		}
 
 		return nil, domain.ErrEmptyTransaction
 	}
 
-	return processProducedTransaction(ledger, execution, ctx, staged)
-}
-
-// The two orders share script, metadata and reference semantics. Postings and
-// force belong only to CreateTransactionOrder and are passed separately.
-type ledgerExecutionOrder interface {
-	GetScript() *commonpb.Script
-	GetNumscriptReference() *raftcmdpb.NumscriptReference
-	GetTimestamp() *commonpb.Timestamp
-	GetReference() string
-	GetMetadata() map[string]*commonpb.MetadataValue
-	GetAccountMetadata() map[string]*commonpb.MetadataMap
+	return processProducedTransaction(ledger, intent, ctx, staged)
 }
 
 type stagedLedgerExecution struct {
@@ -60,19 +51,16 @@ type stagedLedgerExecution struct {
 	metadataOnlyCandidate bool
 }
 
-func usesScriptPreparation(order ledgerExecutionOrder, postings []*commonpb.Posting) bool {
-	return order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")
-}
-
-func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []*commonpb.Posting, force bool, ctx *Context) (*stagedLedgerExecution, domain.Describable) {
-	scripted := usesScriptPreparation(order, postings)
+func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Context) (*stagedLedgerExecution, domain.Describable) {
+	source := intent.Source()
+	scripted := source != domain.ExecutionPostings
 	if !scripted {
 		if failure := ctx.preparation.complete(); failure != nil {
 			return nil, failure
 		}
 	}
 
-	if len(order.GetReference()) > domain.MaxTransactionReferenceLength {
+	if len(intent.Reference) > domain.MaxTransactionReferenceLength {
 		return nil, ctx.preparation.handledFailure(domain.ErrTransactionReferenceTooLong)
 	}
 	boundaries := ctx.Boundaries
@@ -84,8 +72,8 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	// ProcessOrders to convert ErrTransactionReferenceConflict into an
 	// OrderSkippedLog when the caller opted in via Order.skippable_reasons
 	// (see processor_skippable.go for the per-reason audit log).
-	if order.GetReference() != "" {
-		refKey := domain.TransactionReferenceKey{LedgerName: ledger, Reference: order.GetReference()}
+	if intent.Reference != "" {
+		refKey := domain.TransactionReferenceKey{LedgerName: ledger, Reference: intent.Reference}
 
 		existingRef, _, err := domain.ReadOptionalAttribute(refKey, s.TransactionReferences().Get)
 		if err != nil {
@@ -95,7 +83,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		if existingRef != nil {
 			return nil, ctx.preparation.handledFailure(&domain.ErrTransactionReferenceConflict{
 				Ledger:                ledger,
-				Reference:             order.GetReference(),
+				Reference:             intent.Reference,
 				ExistingTransactionID: existingRef.GetTransactionId(),
 			})
 		}
@@ -114,8 +102,9 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	}
 
 	// The audited order keeps its selector. Resolve it through the apply scope.
-	script := order.GetScript()
-	if ref := order.GetNumscriptReference(); ref != nil {
+	script := intent.Script
+	if source == domain.ExecutionLibraryScript {
+		ref := intent.NumscriptReference
 		info, failure, readErr := numscript.ResolveReference(ledger, ref.GetName(), ref.GetVersion(), ctx.preparation.reads,
 			func(key domain.NumscriptVersionKey) (string, error) {
 				return s.GetNumscriptLatestVersion(key.LedgerName, key.Name)
@@ -143,7 +132,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	// check until the producer confirms whether the script is metadata-only;
 	// the proposal scope rolls back staged mutations if it turns out to be a
 	// transaction and the sequence is exhausted.
-	metadataOnlyCandidate := isNumscript && len(postings) == 0
+	metadataOnlyCandidate := isNumscript && len(intent.Postings) == 0
 	var nextTransactionID, advancedTransactionID uint64
 	if !metadataOnlyCandidate {
 		nextTransactionID = boundaries.GetNextTransactionId()
@@ -155,7 +144,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	}
 
 	if ctx.preparation.outcome == raftcmdpb.PreparationReadJournal_REPLAN {
-		failure := replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.preparation.reads)
+		failure := replanFailedScript(s, ctx.NumscriptCache, ledger, intent.Force, script, ctx.preparation.reads)
 
 		return nil, ctx.preparation.handledFailure(failure)
 	}
@@ -169,10 +158,10 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			ledgerName:  ledger,
 			preparation: ctx.preparation,
 		}
-		result, err = producer.produceExecution(s, ledger, force, script)
+		result, err = producer.produceExecution(s, ledger, intent.Force, script)
 	} else {
 		producer := &stdPostingProducer{assetCache: ctx.AssetCache}
-		result, err = producer.producePostings(s, ledger, postings, force)
+		result, err = producer.producePostings(s, ledger, intent.Postings, intent.Force)
 	}
 	if err != nil {
 		return nil, err
@@ -181,7 +170,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	return &stagedLedgerExecution{result: result, nextTransactionID: nextTransactionID, advancedTransactionID: advancedTransactionID, metadataOnlyCandidate: metadataOnlyCandidate}, nil
 }
 
-func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *Context, staged *stagedLedgerExecution) (*commonpb.LedgerLogPayload, domain.Describable) {
+func processProducedTransaction(ledger string, intent domain.ExecutionIntent, ctx *Context, staged *stagedLedgerExecution) (*commonpb.LedgerLogPayload, domain.Describable) {
 	result := staged.result
 	boundaries := ctx.Boundaries
 	s := ctx.Scope
@@ -207,7 +196,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	// Use the user-provided timestamp, or fall back to the command date.
 	// The effective timestamp is recorded on TransactionState so reverts can
 	// honor at_effective_date without re-reading the original log from Pebble.
-	timestamp := order.GetTimestamp()
+	timestamp := intent.Timestamp
 	if timestamp == nil {
 		timestamp = s.GetDate().Mutate()
 	}
@@ -235,7 +224,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	// into a map independent of order.Metadata: the audit chain captures the
 	// accepted order bytes, so Numscript output must never be written back
 	// into the caller-owned order map.
-	finalMetadata := order.GetMetadata()
+	finalMetadata := intent.Metadata
 
 	if len(result.TransactionMetadata) > 0 {
 		merged := make(map[string]*commonpb.MetadataValue, len(finalMetadata)+len(result.TransactionMetadata))
@@ -266,7 +255,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 
 	// Merge account metadata from script output and order.
 	// Order metadata takes precedence over script metadata (same key → order wins).
-	accountMetadata := domain.MergeAccountMetadata(result.AccountsMetadata, order.GetAccountMetadata())
+	accountMetadata := domain.MergeAccountMetadata(result.AccountsMetadata, intent.AccountMetadata)
 
 	// Same reasoning as the transaction map above, per account. Checked in its
 	// own pass — and reporting the lexicographically smallest offending account
@@ -280,7 +269,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	// Admission can only count caller input. Replace this transaction's input
 	// contribution with its merged output in the proposal-wide budget, retaining
 	// every other order's input and the output of earlier scripts.
-	inputBytes := transactionMetadataSize(order.GetMetadata(), order.GetAccountMetadata())
+	inputBytes := transactionMetadataSize(intent.Metadata, intent.AccountMetadata)
 	if ctx.metadataBudget == nil {
 		// Direct handler callers execute a single transaction.
 		ctx.metadataBudget = &commandMetadataBudget{bytes: inputBytes}
@@ -302,9 +291,9 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	}
 
 	// Store transaction reference if provided
-	if order.GetReference() != "" {
+	if intent.Reference != "" {
 		s.TransactionReferences().Put(
-			domain.TransactionReferenceKey{LedgerName: ledger, Reference: order.GetReference()},
+			domain.TransactionReferenceKey{LedgerName: ledger, Reference: intent.Reference},
 			&commonpb.TransactionReferenceValue{TransactionId: nextTransactionID},
 		)
 	}
@@ -326,7 +315,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 					Postings:          result.Postings,
 					Metadata:          finalMetadata,
 					Timestamp:         timestamp,
-					Reference:         order.GetReference(),
+					Reference:         intent.Reference,
 					Id:                nextTransactionID,
 					InsertedAt:        s.GetDate().Mutate(),
 					UpdatedAt:         s.GetDate().Mutate(),
@@ -343,16 +332,16 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 // shares the producer and validation path with normal transaction creation, so
 // script execution, metadata limits, address validation, and proposal rollback
 // retain the same semantics.
-func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *produceResult, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
+func processMetadataOnly(ledger string, intent domain.ExecutionIntent, result *produceResult, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
 	if len(result.Postings) > 0 {
 		return nil, domain.ErrPostingsAndScriptConflict
 	}
 
-	accountMetadata := domain.MergeAccountMetadata(result.AccountsMetadata, order.GetAccountMetadata())
+	accountMetadata := domain.MergeAccountMetadata(result.AccountsMetadata, intent.AccountMetadata)
 	if !hasAccountMetadataUpdates(accountMetadata) {
 		return nil, domain.ErrEmptyTransaction
 	}
-	if order.GetReference() != "" {
+	if intent.Reference != "" {
 		return nil, domain.ErrMetadataOnlyReference
 	}
 
@@ -360,7 +349,7 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 	if metaErr := validateMergedAccountMetadata(accountMetadata, limits); metaErr != nil {
 		return nil, metaErr
 	}
-	inputBytes := transactionMetadataSize(order.GetMetadata(), order.GetAccountMetadata())
+	inputBytes := transactionMetadataSize(intent.Metadata, intent.AccountMetadata)
 	if ctx.metadataBudget == nil {
 		ctx.metadataBudget = &commandMetadataBudget{bytes: inputBytes}
 	}

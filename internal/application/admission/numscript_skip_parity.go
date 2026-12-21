@@ -65,14 +65,9 @@ func skipsOnReferenceConflict(apply *raftcmdpb.LedgerApplyOrder) bool {
 }
 
 func transactionReference(apply *raftcmdpb.LedgerApplyOrder) string {
-	switch data := apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		return data.CreateTransaction.GetReference()
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		return data.ExecuteNumscript.GetReference()
-	default:
-		return ""
-	}
+	intent, _ := domain.ExecutionIntentFor(apply)
+
+	return intent.Reference
 }
 
 // referenceExists reports whether a transaction reference is already registered,

@@ -26,15 +26,9 @@ func orderSkippableReasons(order *raftcmdpb.Order) []commonpb.ErrorReason {
 func skipsOnReferenceConflict(order *raftcmdpb.Order) bool {
 	apply := order.GetLedgerScoped().GetApply()
 
-	var reference string
-	switch data := apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		reference = data.CreateTransaction.GetReference()
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		reference = data.ExecuteNumscript.GetReference()
-	}
+	intent, _ := domain.ExecutionIntentFor(apply)
 
-	return reference != "" &&
+	return intent.Reference != "" &&
 		slices.Contains(apply.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
 }
 
