@@ -1,6 +1,7 @@
 package accounttype
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -37,4 +38,39 @@ func TestEphemeralCandidatesRetainAttemptedPatterns(t *testing.T) {
 	require.Equal(t, candidates, streamed, "decoded audit orders and in-memory proposals select the same patterns")
 	require.Len(t, create.GetLedgerScoped().GetCreateLedger().GetAccountTypes(), 2)
 	require.Nil(t, CollectEphemeralCandidates([]*raftcmdpb.Order{nil, removed, add("first", &commonpb.AccountType{Name: "normal", Pattern: "normal:{id}"})}))
+}
+
+func TestEphemeralCandidateSelectionIgnoresEffectiveOverrides(t *testing.T) {
+	t.Parallel()
+	chart := CompileTypes(map[string]*commonpb.AccountType{
+		"fallback":  {Name: "fallback", Pattern: "accounts:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+		"normal":    {Name: "normal", Pattern: "accounts:normal"},
+		"transient": {Name: "transient", Pattern: "accounts:transient", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
+		"ordinary":  {Name: "ordinary", Pattern: "ordinary:{id}"},
+	})
+	proposed := CompileTypes(map[string]*commonpb.AccountType{
+		"future": {Name: "future", Pattern: "future:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+	})
+	candidates := AppendEphemeralTypes(slices.Clip(proposed), chart)
+	require.Len(t, candidates, 2)
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, FindMatchingType("accounts:normal", chart).GetPersistence())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, FindMatchingType("accounts:transient", chart).GetPersistence())
+	for _, address := range []string{"accounts:normal", "accounts:transient", "accounts:other", "future:one", "ordinary:one", "unrelated:one"} {
+		want := address != "ordinary:one" && address != "unrelated:one"
+		require.Equal(t, want, IsEphemeralCandidate(address, chart, proposed), address)
+		require.Equal(t, want, FindMatchingType(address, candidates) != nil, address)
+	}
+	require.Len(t, proposed, 1, "selection must not change the proposed pattern list")
+}
+
+func TestOrdinaryChartNeedsNoCandidateAllocation(t *testing.T) {
+	t.Parallel()
+	chart := CompileTypes(map[string]*commonpb.AccountType{
+		"normal":    {Name: "normal", Pattern: "normal:{id}"},
+		"transient": {Name: "transient", Pattern: "transient:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
+	})
+	require.Nil(t, AppendEphemeralTypes(nil, chart))
+	require.False(t, IsEphemeralCandidate("normal:one", chart, nil))
+	require.False(t, IsEphemeralCandidate("transient:one", chart, nil))
+	require.False(t, IsEphemeralCandidate("missing:one", nil, nil))
 }

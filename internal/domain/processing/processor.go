@@ -108,11 +108,7 @@ func (ctx *Context) prepareAccountEffects(ledger string, info commonpb.LedgerInf
 				return !hasEphemeral
 			})
 			if hasEphemeral {
-				for _, typ := range accounttype.CompileTypesReader(types) {
-					if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-						candidates = append(candidates, typ)
-					}
-				}
+				candidates = accounttype.AppendEphemeralTypes(candidates, accounttype.CompileTypesReader(types))
 			}
 		}
 		if ctx.accountEffectCandidates == nil {

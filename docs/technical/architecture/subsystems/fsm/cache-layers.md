@@ -45,6 +45,18 @@ annotations. Successful order completion passes explicit `AccountEffects` to
 this component through the original covered scope; skipped orders contribute
 no effects. Live apply and audit replay use the same component.
 
+Within the lifecycle component, `accountOrder` stages one selected account's
+successful order through its original covered scope. Pure cell and incarnation
+transition functions decide row disposition, counts, and closure without reading
+or mutating the overlay. The staging adapter retains coverage checks and cache
+identity resolution, applies cell removals, updates incarnation counts, records
+logical/persisted accounting effects, clears closed-lifetime metadata, and then
+annotates the closing log in that order. These transitions borrow immutable
+values and add no per-cell snapshots or retained-state scans. Ordinary accounts
+keep the proposal-boundary path. Admission prediction and independent
+verification retain their own state and arithmetic policies; only conservative
+pattern selection utilities are shared across processing, admission, and replay.
+
 At merge, the component resolves logical accounting transitions separately
 from final stored rows and supplies account range deletions and cache updates.
 This preserves accounting evidence from closed lifetimes even when only a later

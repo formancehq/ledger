@@ -38,3 +38,35 @@ func AppendEphemeralCandidates(candidates map[string][]CompiledType, order *raft
 
 	return candidates
 }
+
+// AppendEphemeralTypes selects every EPHEMERAL pattern from a compiled chart,
+// including patterns shadowed by a more-specific NORMAL or TRANSIENT type.
+// This selects tracking candidates; it does not resolve effective persistence.
+func AppendEphemeralTypes(candidates, chart []CompiledType) []CompiledType {
+	for _, typ := range chart {
+		if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			candidates = append(candidates, typ)
+		}
+	}
+
+	return candidates
+}
+
+// IsEphemeralCandidate considers both the current chart and conservative
+// proposed EPHEMERAL patterns. A matching override does not hide a fallback.
+// Callers own chart advancement and retention of already selected accounts.
+func IsEphemeralCandidate(address string, chart, proposed []CompiledType) bool {
+	if FindMatchingType(address, proposed) != nil {
+		return true
+	}
+	for _, typ := range chart {
+		if typ.Original.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			continue
+		}
+		if _, matches := MatchAddress(address, typ.Segments); matches {
+			return true
+		}
+	}
+
+	return false
+}

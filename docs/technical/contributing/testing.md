@@ -710,6 +710,15 @@ teardown (CR + PVCs), restore-mode round-trip (`ledgerctl restore download` /
 `singleton_driver_model: restore cycle completed` Sometimes assertion in the
 report is the proof the path actually ran.
 
+Both orchestrators take the checkpoint with `ledgerctl store backup --sync`;
+without `--sync` the command returns once the backup has started and reports no
+files. A cycle may fail under faults, and the driver then resumes against the
+untouched cluster. A response starting with `invariant:` is different: it
+reports a contract violation that no fault explains, such as a completed backup
+with no checkpoint files, and the driver records it as the
+`singleton_driver_model: restore orchestrator invariant violated` Unreachable
+finding.
+
 The sidecar does not infer finalization from a CLI error string. A lost
 `restore finalize` response is accepted only when the restore-mode pod still
 exposes both `checkpoints/0` and a valid `RESTORED` marker. The marker is the

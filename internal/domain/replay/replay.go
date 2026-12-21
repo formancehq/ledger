@@ -440,14 +440,7 @@ func (b *EphemeralPurgeBuffer) IsEphemeralCandidate(ledger, address string, type
 	if ordinary, known := pending.ordinary[address]; known {
 		return !ordinary
 	}
-	tracked := accounttype.FindMatchingType(address, future[ledger]) != nil
-	for _, typ := range types[ledger] {
-		if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-			if _, matches := accounttype.MatchAddress(address, typ.Segments); matches {
-				tracked = true
-			}
-		}
-	}
+	tracked := accounttype.IsEphemeralCandidate(address, types[ledger], future[ledger])
 	pending.ordinary[address] = !tracked
 
 	return tracked

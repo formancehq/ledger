@@ -12,7 +12,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -259,27 +258,17 @@ func (b *accountLifecycle) adjustAccountIncarnationCounts(key domain.AccountKey,
 	if err != nil {
 		return err
 	}
-	if delta.rows < 0 && uint64(-delta.rows) > row.GetVolumeCount() {
-		return errors.New("account incarnation volume count underflow")
+	var transientLive uint64
+	if b.ephemeral != nil {
+		if account := b.ephemeral.accounts[key]; account != nil {
+			transientLive = account.transientLive
+		}
 	}
-	count := row.GetVolumeCount()
-	if delta.rows < 0 {
-		count -= uint64(-delta.rows)
-	} else {
-		count += uint64(delta.rows)
-	}
-	live, closes, err := accounttype.ResolveOrderBoundary(row.GetLiveVolumeCount(), delta.live, row.GetPersistence())
+	transition, err := resolveIncarnationTransition(row, delta, transientLive)
 	if err != nil {
 		return err
 	}
-	// Non-persisted transient counters are still usable by later orders in
-	// this atomic batch. They must balance before commit, and keep metadata
-	// visible until their logical balance reaches zero.
-	if b.ephemeral != nil {
-		if account := b.ephemeral.accounts[key]; account != nil && account.transientLive > 0 {
-			closes = false
-		}
-	}
+	count, live, closes := transition.rows, transition.live, transition.closes
 	if closes {
 		b.derived.AccountIncarnations.Delete(key)
 		b.closedAccounts = append(b.closedAccounts, accountClosure{AccountKey: key})
@@ -343,12 +332,6 @@ type ephemeralAccount struct {
 	metadata      map[domain.MetadataKey]struct{}
 	created       bool
 	transientLive uint64 // Non-persisted cells with a pending nonzero balance.
-}
-
-type ephemeralVolume struct {
-	value                      *raftcmdpb.VolumePair
-	persistence                commonpb.AccountTypePersistence
-	persisted, transientExempt bool
 }
 
 // Include future EPHEMERAL patterns so earlier NORMAL writes to a conversion
@@ -422,173 +405,17 @@ func (b *accountLifecycle) completeOrder(scope processing.Scope, log *commonpb.L
 			chart = accounttype.CompileTypesReader(info.GetAccountTypes())
 			charts[key.LedgerName] = chart
 		}
-		candidate := b.tracksEphemeral(key) || accounttype.FindMatchingType(key.Account, b.futureEphemeralTypes[key.LedgerName]) != nil
-		for _, typ := range chart {
-			if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-				if _, matches := accounttype.MatchAddress(key.Account, typ.Segments); matches {
-					candidate = true
-
-					break
-				}
-			}
-		}
+		candidate := b.tracksEphemeral(key) || accounttype.IsEphemeralCandidate(key.Account, chart, b.futureEphemeralTypes[key.LedgerName])
 		if !candidate {
 			continue
 		}
-		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
-			return domain.StoreFailure("checking ephemeral owner coverage", err)
+		order := accountOrder{
+			lifecycle: b, scope: scope, log: log, effects: effects, date: date,
+			key: key, chart: chart, volumes: volumesByAccount[key],
+			writesMetadata: touched[key], sentinelMode: sentinelMode,
 		}
-		if b.ephemeral == nil {
-			b.ephemeral = &ephemeralIncarnations{accounts: make(map[domain.AccountKey]*ephemeralAccount), purged: make(map[domain.VolumeKey]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair])}
-		}
-		account := b.ephemeral.accounts[key]
-		if account == nil {
-			account = &ephemeralAccount{volumes: make(map[domain.VolumeKey]ephemeralVolume), metadata: make(map[domain.MetadataKey]struct{})}
-			b.ephemeral.accounts[key] = account
-		}
-		mode := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if matched := accounttype.FindMatchingType(key.Account, chart); matched != nil {
-			mode = matched.GetPersistence()
-		}
-		first := b.firstUsages[key]
-		if first == nil {
-			first = date
-		}
-		_, ownerErr := b.derived.AccountIncarnations.Get(key)
-		if ownerErr != nil && !errors.Is(ownerErr, domain.ErrNotFound) {
-			return domain.StoreFailure("reading ephemeral owner", ownerErr)
-		}
-		if err := b.ensureAccountIncarnation(scope, key, mode, log.GetSequence(), touched[key], first, date); err != nil {
+		if err := order.complete(); err != nil {
 			return err
-		}
-		account.created = account.created || errors.Is(ownerErr, domain.ErrNotFound)
-		part := volumePartitionResult{}
-		var updates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
-		keys := volumesByAccount[key]
-		slices.SortFunc(keys, compareVolumeKeys)
-		for _, volume := range keys {
-			if err := scope.CheckCoverage(dal.SubAttrVolume, volume); err != nil {
-				return domain.StoreFailure("checking ephemeral volume coverage", err)
-			}
-			before, known := account.volumes[volume]
-			write := effects.Volumes[volume]
-			if write.After == nil {
-				return domain.StoreFailure("finalizing volume effect", errors.New("invariant: successful volume effect has no final value"))
-			}
-			value := write.After
-			if !known {
-				before.value, before.persisted = write.Before, write.Before != nil
-			}
-			update := attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{Key: volume, CanonicalKey: volume.Bytes(), New: value}
-			if before.value != nil {
-				update.Old = kv.Some(before.value)
-			}
-			identity, _, err := b.derived.accountCacheIdentity(key, update.CanonicalKey)
-			if err != nil {
-				return domain.StoreFailure("resolving ephemeral cache identity", err)
-			}
-			update.ID, update.Tag = identity.ID, identity.Tag
-			// Logical counters can include earlier TRANSIENT activity without
-			// an existing persisted cell. Counts/annotations use row presence.
-			logical := update
-			if !before.persisted {
-				update.Old = kv.None[*raftcmdpb.VolumePair]()
-			}
-			after := ephemeralVolume{value: value, persistence: mode, persisted: true, transientExempt: before.transientExempt}
-			if mode == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && before.persistence != mode {
-				after.transientExempt = before.persisted && before.value != nil && !isVolumeZeroBalance(before.value)
-			}
-			switch {
-			case mode == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !before.persisted:
-				part.transient = append(part.transient, update)
-				after.persisted = false
-			case mode != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL && isVolumeZeroBalance(value):
-				part.purged = append(part.purged, update)
-				after.value, after.persisted, after.transientExempt = nil, false, false
-				b.derived.Volumes.Delete(volume)
-			default:
-				part.kept = append(part.kept, update)
-			}
-			wasPending := before.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !before.persisted && !isVolumeZeroBalance(before.value)
-			isPending := after.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !after.persisted && !isVolumeZeroBalance(after.value)
-			if wasPending && !isPending {
-				if account.transientLive == 0 {
-					return domain.StoreFailure("updating transient live cells", errors.New("invariant: transient live count underflow"))
-				}
-				account.transientLive--
-			} else if !wasPending && isPending {
-				account.transientLive++
-			}
-			// A transient overlay does not replace the durable row. Retain any
-			// earlier deletion until a kept write actually supersedes it.
-			if after.persisted {
-				delete(b.ephemeral.purged, volume)
-			}
-			account.volumes[volume] = after
-			updates = append(updates, logical)
-		}
-		for metadata := range effects.Metadata[key] {
-			account.metadata[metadata] = struct{}{}
-		}
-		deltas := make(map[domain.AccountKey]incarnationVolumeDelta)
-		accumulateIncarnationVolumeDeltas(deltas, part)
-		closedBefore := len(b.closedAccounts)
-		if err := b.adjustAccountIncarnationCounts(key, deltas[key]); err != nil {
-			return domain.StoreFailure("updating ephemeral live cells", err)
-		}
-		b.ephemeral.logical = append(b.ephemeral.logical, updates...)
-		if sentinelMode {
-			b.ephemeral.persisted = append(b.ephemeral.persisted, part.kept...)
-			b.ephemeral.persisted = append(b.ephemeral.persisted, part.purged...)
-		}
-		for _, update := range part.purged {
-			b.ephemeral.purged[update.Key] = update
-		}
-		if len(b.closedAccounts) != closedBefore {
-			for volume, cell := range account.volumes {
-				delete(b.derived.Volumes.DirtyValues(), volume)
-				delete(b.derived.Volumes.DirtyDeletions(), volume)
-				cell.value, cell.persisted, cell.transientExempt = nil, false, false
-				account.volumes[volume] = cell
-			}
-			for metadata := range account.metadata {
-				delete(b.derived.AccountMetadata.DirtyValues(), metadata)
-				delete(b.derived.AccountMetadata.DirtyDeletions(), metadata)
-			}
-			clear(account.metadata)
-			delete(b.firstUsages, key)
-		}
-		if row, ok := b.derived.AccountIncarnations.DirtyValues()[key]; ok && account.created && row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && row.GetInsertedAt() == nil {
-			hasMetadata := false
-			for metadata := range account.metadata {
-				if _, ok := b.derived.AccountMetadata.DirtyValues()[metadata]; ok {
-					hasMetadata = true
-
-					break
-				}
-			}
-			if !hasMetadata {
-				delete(b.derived.AccountIncarnations.DirtyValues(), key)
-			}
-		}
-		if apply := log.GetPayload().GetApply(); apply != nil {
-			ledgerLog := apply.GetLog()
-			for _, update := range part.purged {
-				v := &commonpb.TouchedVolume{Account: update.Key.Account, Asset: update.Key.Asset, Color: update.Key.Color}
-				if isNewVolumeUpdate(update) {
-					ledgerLog.EphemeralVolumes = append(ledgerLog.EphemeralVolumes, v)
-				} else {
-					ledgerLog.PurgedVolumes = append(ledgerLog.PurgedVolumes, v)
-				}
-			}
-			for _, update := range part.kept {
-				if isNewVolumeUpdate(update) {
-					ledgerLog.NewKeptVolumes = append(ledgerLog.NewKeptVolumes, &commonpb.TouchedVolume{Account: update.Key.Account, Asset: update.Key.Asset, Color: update.Key.Color})
-				}
-			}
-			if len(b.closedAccounts) != closedBefore {
-				ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, key.Account)
-			}
 		}
 	}
 

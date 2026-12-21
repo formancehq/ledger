@@ -113,11 +113,7 @@ func (p *ephemeralMetadata) compileChart(ledger string, chart *ephemeralMetadata
 		return
 	}
 	chart.compiled = accounttype.CompileTypes(chart.types)
-	for _, typ := range chart.compiled {
-		if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-			chart.candidates = append(chart.candidates, typ)
-		}
-	}
+	chart.candidates = accounttype.AppendEphemeralTypes(chart.candidates, chart.compiled)
 }
 
 func (p *ephemeralMetadata) tracks(key domain.AccountKey) bool {
