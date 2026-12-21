@@ -791,7 +791,8 @@ func TestMachineMemoryNotCorruptedOnError(t *testing.T) {
 		if !ok || incarnation.Deleted {
 			t.Fatalf("missing account incarnation for %s", account)
 		}
-		pair, _, err := machine.Registry.Volumes.KeyStore().GetForBirth(key.Bytes(), kv.Some(incarnation.Data.GetBirthSequence()))
+		value, _, err := machine.Registry.Volumes.KeyStore().GetMatching(key.Bytes(), accountBirthMatches[*raftcmdpb.VolumePair](kv.Some(incarnation.Data.GetBirthSequence())))
+		pair := value.Payload
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("unexpected error reading cache volumes for %s: %v", account, err)
 		}

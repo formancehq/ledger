@@ -250,8 +250,8 @@ type CacheOps interface {
 
 type Cache struct {
 	mu                  sync.RWMutex
-	Volumes             *AttributeCache[*raftcmdpb.VolumePair]
-	AccountMetadata     *AttributeCache[*commonpb.MetadataValue]
+	Volumes             *AttributeCache[attributes.AccountValue[*raftcmdpb.VolumePair]]
+	AccountMetadata     *AttributeCache[attributes.AccountValue[*commonpb.MetadataValue]]
 	References          *AttributeCache[*commonpb.TransactionReferenceValue]
 	Ledgers             *AttributeCache[*commonpb.LedgerInfo]
 	Boundaries          *AttributeCache[*raftcmdpb.LedgerBoundaries]
@@ -564,8 +564,8 @@ func New(generationThreshold uint64, m metric.Meter) (*Cache, error) {
 	// RecoverState.
 	ret.epoch.Store(1)
 	ret.generationThreshold.Store(generationThreshold)
-	ret.Volumes = newAttributeCache[*raftcmdpb.VolumePair](ret, "volumes")
-	ret.AccountMetadata = newAttributeCache[*commonpb.MetadataValue](ret, "account_metadata")
+	ret.Volumes = newAttributeCache[attributes.AccountValue[*raftcmdpb.VolumePair]](ret, "volumes")
+	ret.AccountMetadata = newAttributeCache[attributes.AccountValue[*commonpb.MetadataValue]](ret, "account_metadata")
 	ret.References = newAttributeCache[*commonpb.TransactionReferenceValue](ret, "references")
 	ret.Ledgers = newAttributeCache[*commonpb.LedgerInfo](ret, "ledgers")
 	ret.Boundaries = newAttributeCache[*raftcmdpb.LedgerBoundaries](ret, "boundaries")

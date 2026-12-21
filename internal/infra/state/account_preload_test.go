@@ -89,8 +89,8 @@ func TestAccountPreloadKeepsAnOldSeedUnreachableAfterReopening(t *testing.T) {
 	canonical := attributes.KeyIdentity(key.Bytes())
 	entry, found := fsm.Registry.Cache.AccountMetadata.Get(canonical.ID)
 	require.True(t, found)
-	require.Equal(t, commonpb.NewStringValue("old status"), entry.Data)
-	require.Equal(t, kv.Some(uint64(100)), entry.Birth())
+	require.Equal(t, commonpb.NewStringValue("old status"), entry.Data.Payload)
+	require.Equal(t, kv.Some(uint64(100)), entry.Data.Birth)
 	derived := NewDerivedRegistry(fsm.Registry)
 	_, err := derived.AccountMetadata.Get(key)
 	require.ErrorIs(t, err, domain.ErrNotFound)
@@ -108,15 +108,15 @@ func TestAccountPreloadKeepsAnOldSeedUnreachableAfterReopening(t *testing.T) {
 	derived.AccountMetadata.Put(key, fresh)
 	updates, deletions, err := derived.AccountMetadata.Merge()
 	require.NoError(t, err)
-	require.NoError(t, flushAttributeAndCache(fsm.Registry.AccountMetadata.Attr(), batch, 0,
-		dal.SubAttrMetadata, updates, deletions, nil, "metadata"))
+	require.NoError(t, flushAttributeRows(fsm.Registry.Attrs.Metadata, batch, 0,
+		updates, deletions, nil, "metadata", fsm.Registry.AccountMetadata.writeRow))
 	require.NoError(t, fsm.Preload(plan, batch, 0))
 	got, err := derived.AccountMetadata.GetBase(key)
 	require.NoError(t, err)
 	require.Equal(t, fresh, got, "a same-birth seed must preserve the newer Gen0 write")
 	prior, found := fsm.Registry.Cache.AccountMetadata.Gen1().Get(canonical.ID)
 	require.True(t, found)
-	require.Equal(t, current, prior.Data, "the newer Gen0 write must not backdate Gen1")
+	require.Equal(t, current, prior.Data.Payload, "the newer Gen0 write must not backdate Gen1")
 }
 
 func TestPrepareAccountPreloadUsesZeroBirthAfterDecode(t *testing.T) {

@@ -698,8 +698,12 @@ dispatch, coverage, or the existing proposal cutover boundary.
 
 Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
 for the incarnation boundary. The canonical volume and metadata keys identify
-primary rows, coverage and cache slots. Each dependent value or tombstone is
-bound to its birth. Coverage-only declarations use the owner at apply.
+primary rows, coverage and cache slots. The account value carries its birth
+even in a tombstone. Verify that only account attribute adapters and their
+codec interpret that field. A covered parent read unwraps the payload after
+matching the birth. The durable mirror encodes the birth from the current
+write set's Gen0 entry, including when the account closes in that proposal.
+Coverage-only declarations use the owner at apply.
 Disk-loaded seeds carry the birth read from the same snapshot as the value.
 Check that apply rejects incarnation and attribute seeds at or beyond the
 next log sequence before mutating the cache. Apply a delayed seed from the

@@ -15,6 +15,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/preload"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -293,10 +294,10 @@ func TestBuildPreloads_EmitsDeclareOnCacheHit(t *testing.T) {
 		Tag: incarnationTag, Data: &commonpb.AccountIncarnation{BirthSequence: 10},
 	})
 	cacheID := attributes.KeyIdentity(metaKey.Bytes())
-	c.AccountMetadata.Put(cacheID.ID, attributes.Entry[*commonpb.MetadataValue]{
-		Tag:           cacheID.Tag,
-		BirthSequence: 10, HasBirth: true,
-		Data: &commonpb.MetadataValue{},
+	c.AccountMetadata.Put(cacheID.ID, attributes.Entry[attributes.AccountValue[*commonpb.MetadataValue]]{
+		Tag: cacheID.Tag,
+
+		Data: attributes.AccountValue[*commonpb.MetadataValue]{Payload: &commonpb.MetadataValue{}, Birth: kv.Some(uint64(10))},
 	})
 
 	tracker := node.NewIndexTracker(1)

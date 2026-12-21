@@ -161,7 +161,7 @@ func resolveCoverage[T interface {
 }](
 	keys map[attributes.U128]CoverageEntry,
 	nextIndex, boundary, cacheEpoch uint64,
-	attrCache *cache.AttributeCache[T],
+	checkCache cacheLookup,
 	loader *preload.AttributeLoader[T],
 	getValue func(reader dal.PebbleGetter, canonicalKey []byte) (T, error),
 	source accountPreloadSource,
@@ -191,18 +191,7 @@ func resolveCoverage[T interface {
 		canonicalKey := entry.Canonical
 		tag := entry.Tag
 		identity, dependent := identities[id]
-		var status cache.CacheStatus
-		if dependent {
-			var cached attributes.Entry[T]
-			cached, status = attrCache.CheckCacheEntry(nextIndex, id, func(candidate attributes.Entry[T]) bool {
-				return identity.present && (candidate.Tag != tag || candidate.MatchesBirth(identity.birth))
-			})
-			if status == cache.CacheHit && cached.Tag != tag {
-				status = cache.CacheMiss
-			}
-		} else {
-			status = attrCache.CheckCache(nextIndex, id)
-		}
+		status := checkCache(nextIndex, id, tag, identity)
 		switch status {
 		case cache.CacheUnreachable:
 			// Admission predicts ≥2 rotations between propose and apply.

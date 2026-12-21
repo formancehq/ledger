@@ -131,7 +131,7 @@ func TestEnsureAccountIncarnationsCreatesOnePerPersistentAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, deletions)
 	batch := store.OpenWriteSession()
-	require.NoError(t, mergeSimpleWithCache(attrs.AccountIncarnation, batch, 0, dal.SubAttrAccountIncarnation, updates))
+	require.NoError(t, mergeAttributeRows(attrs.AccountIncarnation, batch, 0, updates, ordinaryCacheRow(dal.SubAttrAccountIncarnation)))
 	require.NoError(t, batch.Commit())
 
 	b.Reset(&commonpb.Timestamp{Data: 200})
@@ -152,7 +152,7 @@ func TestEnsureAccountIncarnationsCreatesOnePerPersistentAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, deletions)
 	batch = store.OpenWriteSession()
-	require.NoError(t, mergeSimpleWithCache(attrs.AccountIncarnation, batch, 0, dal.SubAttrAccountIncarnation, updates))
+	require.NoError(t, mergeAttributeRows(attrs.AccountIncarnation, batch, 0, updates, ordinaryCacheRow(dal.SubAttrAccountIncarnation)))
 	require.NoError(t, batch.Commit())
 
 	machine.Registry.Cache.AccountIncarnations.Rotate()

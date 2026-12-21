@@ -421,16 +421,16 @@ func TestTombstoneVolumeCache_MarksKeyStoreAbsent(t *testing.T) {
 		Output: commonpb.NewUint256FromUint64(50),
 	}
 
-	_, _, err := machine.Registry.Volumes.KeyStore().Put(keyA.Bytes(), cumulativeA)
+	_, _, err := machine.Registry.Volumes.KeyStore().Put(keyA.Bytes(), attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: cumulativeA})
 	require.NoError(t, err)
-	_, _, err = machine.Registry.Volumes.KeyStore().Put(keyB.Bytes(), cumulativeB)
+	_, _, err = machine.Registry.Volumes.KeyStore().Put(keyB.Bytes(), attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: cumulativeB})
 	require.NoError(t, err)
 
 	// Sanity-check the precondition: the cumulative value is what GetKey returns.
-	got, _, err := machine.Registry.Volumes.GetKey(keyA)
+	got, _, err := machine.Registry.Volumes.KeyStore().GetKey(keyA)
 	require.NoError(t, err)
-	require.Equal(t, uint64(100), got.GetInput().GetV0())
-	require.Equal(t, uint64(100), got.GetOutput().GetV0())
+	require.Equal(t, uint64(100), got.Payload.GetInput().GetV0())
+	require.Equal(t, uint64(100), got.Payload.GetOutput().GetV0())
 
 	updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{
 		{
@@ -455,7 +455,7 @@ func TestTombstoneVolumeCache_MarksKeyStoreAbsent(t *testing.T) {
 	// After the call, both keys remain cache-resident tombstones and read as
 	// absent; readVolumeOrZero is the layer that synthesizes {0, 0}.
 	for _, key := range []domain.VolumeKey{keyA, keyB} {
-		_, _, err := machine.Registry.Volumes.GetKey(key)
+		_, _, err := machine.Registry.Volumes.KeyStore().GetKey(key)
 		require.ErrorIs(t, err, domain.ErrNotFound)
 
 		entry, ok := machine.Registry.Volumes.KeyStore().GetEntry(key.Bytes())

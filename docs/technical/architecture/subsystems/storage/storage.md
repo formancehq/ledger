@@ -268,6 +268,8 @@ Tombstones end at the header.
 
 Apply mutates the selected in-memory cache slot before staging its matching
 Pebble row in the write batch. Business writes and tombstones affect Gen0.
+For account attributes, that row encodes the birth carried in the Gen0 value
+that the write set just installed.
 Seed mirroring stages exactly the Gen0 and Gen1 slots it filled. The batch
 commits the primary changes, cache rows and applied index together. A failed
 preparation or commit is fatal to the applier. The in-memory cache may be

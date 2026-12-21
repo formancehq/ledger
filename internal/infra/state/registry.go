@@ -15,16 +15,14 @@ import (
 // Extracting them into a single struct reduces Machine's field count and gives
 // a clear boundary around the "what data lives in memory" concern.
 //
-// Each attribute type is wrapped in a CacheAwareEntry that bundles the
-// in-memory KeyStore, its Pebble Attribute (0xF1), and the 0xFF cache type
-// byte. This makes it structurally impossible to write to the in-memory cache
-// without also writing to the 0xFF cache zone — preventing cache divergence
-// bugs after node restart.
+// CacheAwareEntry pairs an ordinary KeyStore with its durable attribute and
+// cache mirroring. AccountCacheEntry adapts the typed account cache values
+// and mirrors the Gen0 rows installed by the write set.
 type StateRegistry struct {
 	Cache               *cache.Cache
 	Attrs               *attributes.Attributes
-	Volumes             *CacheAwareEntry[domain.VolumeKey, *raftcmdpb.VolumePair]
-	AccountMetadata     *CacheAwareEntry[domain.MetadataKey, *commonpb.MetadataValue]
+	Volumes             *AccountCacheEntry[domain.VolumeKey, *raftcmdpb.VolumePair]
+	AccountMetadata     *AccountCacheEntry[domain.MetadataKey, *commonpb.MetadataValue]
 	Idempotency         *IdempotencyStore
 	References          *CacheAwareEntry[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue]
 	Ledgers             *CacheAwareEntry[domain.LedgerKey, *commonpb.LedgerInfo]
@@ -57,19 +55,11 @@ type StateRegistry struct {
 // by the given cache.
 func NewStateRegistry(c *cache.Cache, attrs *attributes.Attributes) *StateRegistry {
 	return &StateRegistry{
-		Cache: c,
-		Attrs: attrs,
-		Volumes: NewCacheAwareEntry(
-			attributes.NewKeyStore[domain.VolumeKey, *raftcmdpb.VolumePair](c.Volumes),
-			attrs.Volume,
-			dal.SubAttrVolume,
-		),
-		AccountMetadata: NewCacheAwareEntry(
-			attributes.NewKeyStore[domain.MetadataKey, *commonpb.MetadataValue](c.AccountMetadata),
-			attrs.Metadata,
-			dal.SubAttrMetadata,
-		),
-		Idempotency: NewIdempotencyStore(),
+		Cache:           c,
+		Attrs:           attrs,
+		Volumes:         newAccountCacheEntry[domain.VolumeKey](c.Volumes, dal.SubAttrVolume),
+		AccountMetadata: newAccountCacheEntry[domain.MetadataKey](c.AccountMetadata, dal.SubAttrMetadata),
+		Idempotency:     NewIdempotencyStore(),
 		References: NewCacheAwareEntry(
 			attributes.NewKeyStore[domain.TransactionReferenceKey, *commonpb.TransactionReferenceValue](c.References),
 			attrs.References,

@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"testing"
@@ -250,7 +251,12 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 
 	firstBatch := store.OpenWriteSession()
 	id := attributes.KeyIdentity(mirroredKey.Bytes())
-	require.NoError(t, writeCacheRaw(firstBatch, 1, dal.SubAttrMetadata, id.ID, id.Tag, false, raw, kv.Some(uint64(0))))
+	// Fixture for the existing on-disk account value format, including birth zero.
+	priorRow := make([]byte, 17)
+	binary.LittleEndian.PutUint64(priorRow, id.Tag)
+	priorRow[8] = 0x02
+	priorKey := fillCacheKey(1, dal.SubAttrMetadata, id.ID)
+	require.NoError(t, firstBatch.SetBytes(priorKey[:], append(priorRow, raw...)))
 	require.NoError(t, SetAppliedIndex(firstBatch, 1))
 	require.NoError(t, firstBatch.Commit())
 	firstCheckpoint, err := store.CreateSnapshot()
@@ -262,29 +268,39 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 		metadataPreloadSeed(t, mirroredKey, 0), metadataPreloadSeed(t, deletedKey, 0),
 	}}
 	require.NoError(t, donor.Preload(plan, newBatch, 0))
-	require.NoError(t, donor.Registry.AccountMetadata.TombstoneCacheOnly(newBatch, 0, deletedKey.Bytes(), kv.Some(uint64(0))))
+	deleted := attributes.KeyIdentity(deletedKey.Bytes())
+	require.NoError(t, donor.Registry.AccountMetadata.tombstoneCacheOnly(newBatch, 0, deleted.ID, deleted.Tag))
 	unbound := attributes.KeyIdentity((domain.MetadataKey{AccountKey: account, Key: "transient"}).Bytes())
 	require.NoError(t, writeCacheTombstone(newBatch, 0, dal.SubAttrMetadata, unbound.ID, unbound.Tag, kv.None[uint64]()))
 	require.NoError(t, donor.Preload(plan, newBatch, 0))
 	require.NoError(t, SetAppliedIndex(newBatch, 2))
 	require.NoError(t, newBatch.Commit())
 
+	tombstoneKey := fillCacheKey(0, dal.SubAttrMetadata, deleted.ID)
+	persisted, closeRow, err := store.Get(tombstoneKey[:])
+	require.NoError(t, err)
+	expectedRow := make([]byte, 17)
+	binary.LittleEndian.PutUint64(expectedRow, deleted.Tag)
+	expectedRow[8] = 0x03
+	require.Equal(t, expectedRow, persisted)
+	require.NoError(t, closeRow.Close())
+
 	assertCache := func(t *testing.T, fsm *Machine) {
 		t.Helper()
 		cache := fsm.Registry.Cache.AccountMetadata
 		entry, found := cache.Gen0().Get(id.ID)
 		require.True(t, found)
-		require.Equal(t, kv.Some(uint64(0)), entry.Birth())
-		require.Equal(t, previous, entry.Data, "stored Gen1 beats the stale seed")
+		require.Equal(t, kv.Some(uint64(0)), entry.Data.Birth)
+		require.Equal(t, previous, entry.Data.Payload, "stored Gen1 beats the stale seed")
 		deleted := attributes.KeyIdentity(deletedKey.Bytes())
 		entry, found = cache.Get(deleted.ID)
 		require.True(t, found)
 		require.True(t, entry.Deleted)
-		require.Equal(t, kv.Some(uint64(0)), entry.Birth())
+		require.Equal(t, kv.Some(uint64(0)), entry.Data.Birth)
 		entry, found = cache.Get(unbound.ID)
 		require.True(t, found)
 		require.True(t, entry.Deleted)
-		require.False(t, entry.HasBirth)
+		require.False(t, entry.Data.Birth.IsDefined())
 	}
 	restarted := recoverMachineOnStore(t, store)
 	require.NoError(t, NewRecovery(restarted, store).RestoreCacheFromStore())

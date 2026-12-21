@@ -79,24 +79,28 @@ type cacheSnapshotSlot interface {
 	IterKeys(genIndex int) iter.Seq[attributes.U128]
 }
 
-// protoSnapshotSlot implements cacheSnapshotSlot for a proto-backed AttributeCache.
-type protoSnapshotSlot[V interface {
+type snapshotProto interface {
 	MarshalVT() ([]byte, error)
 	UnmarshalVT([]byte) error
 	SizeVT() int
 	MarshalToVT([]byte) (int, error)
-}] struct {
+}
+
+// protoSnapshotSlot pairs a protobuf payload with its cached representation.
+type protoSnapshotSlot[V snapshotProto, C any] struct {
 	cacheType     byte
-	ac            *cache.AttributeCache[V]
+	ac            *cache.AttributeCache[C]
 	newValue      func() V
+	pack          func(V, kv.Optional[uint64]) C
+	unpack        func(C) (V, kv.Optional[uint64])
 	marshalBuffer []byte // reusable buffer for MarshalToVT to avoid per-key allocations
 }
 
-func (s *protoSnapshotSlot[V]) CacheType() byte { return s.cacheType }
+func (s *protoSnapshotSlot[V, C]) CacheType() byte { return s.cacheType }
 
 // marshalValue marshals v into s.marshalBuffer, growing it if needed.
 // The returned slice is valid until the next marshalValue call.
-func (s *protoSnapshotSlot[V]) marshalValue(v V) ([]byte, error) {
+func (s *protoSnapshotSlot[V, C]) marshalValue(v V) ([]byte, error) {
 	size := v.SizeVT()
 	if cap(s.marshalBuffer) >= size {
 		s.marshalBuffer = s.marshalBuffer[:size]
@@ -109,7 +113,7 @@ func (s *protoSnapshotSlot[V]) marshalValue(v V) ([]byte, error) {
 	return s.marshalBuffer[:n], err
 }
 
-func (s *protoSnapshotSlot[V]) selectGen(genIndex int) kv.KV[attributes.U128, attributes.Entry[V]] {
+func (s *protoSnapshotSlot[V, C]) selectGen(genIndex int) kv.KV[attributes.U128, attributes.Entry[C]] {
 	if genIndex == 0 {
 		return s.ac.Gen0()
 	}
@@ -117,11 +121,26 @@ func (s *protoSnapshotSlot[V]) selectGen(genIndex int) kv.KV[attributes.U128, at
 	return s.ac.Gen1()
 }
 
-func (s *protoSnapshotSlot[V]) Persist(batch *dal.WriteSession, genByte byte, genIndex int) error {
-	return persistLeanProtoEntries(batch, genByte, s.cacheType, s.selectGen(genIndex))
+func (s *protoSnapshotSlot[V, C]) Persist(batch *dal.WriteSession, genByte byte, genIndex int) error {
+	for id, entry := range s.selectGen(genIndex).Iter() {
+		value, birth := s.unpack(entry.Data)
+		var raw []byte
+		if !entry.Deleted {
+			var err error
+			raw, err = value.MarshalVT()
+			if err != nil {
+				return fmt.Errorf("marshaling cache value: %w", err)
+			}
+		}
+		if err := writeCacheRaw(batch, genByte, s.cacheType, id, entry.Tag, entry.Deleted, raw, birth); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
-func (s *protoSnapshotSlot[V]) MirrorPreload(
+func (s *protoSnapshotSlot[V, C]) MirrorPreload(
 	batch *dal.WriteSession,
 	gen0Byte, gen1Byte byte,
 	attrID *raftcmdpb.AttributeID,
@@ -141,22 +160,22 @@ func (s *protoSnapshotSlot[V]) MirrorPreload(
 	}
 
 	key := attributes.IDWithTag{ID: attributes.U128FromBytes(attrID.GetId()), Tag: attrID.GetTag()}
-	entry := attributes.Entry[V]{Tag: key.Tag, Data: typed}
+	birth := kv.None[uint64]()
 	gen0, gen1 := s.ac.Gen0(), s.ac.Gen1()
 	existing0, found0 := gen0.Get(key.ID)
 	existing1, found1 := gen1.Get(key.ID)
 	if accountCacheType(s.cacheType) {
-		birth := value.GetBirthSequence()
-		entry.BirthSequence = birth
-		entry.HasBirth = true
-		// An older seed may occupy an empty slot. The birth filter hides it
-		// from current reads. It cannot displace a newer birth.
-		if found0 && existing0.HasBirth && existing0.BirthSequence > birth ||
-			found1 && existing1.HasBirth && existing1.BirthSequence > birth {
+		birth = kv.Some(value.GetBirthSequence())
+		_, birth0 := s.unpack(existing0.Data)
+		_, birth1 := s.unpack(existing1.Data)
+		// The birth filter hides an older seed from current reads. The
+		// seed can occupy an empty slot but cannot replace a newer birth.
+		if found0 && birth0.IsDefined() && birth0.Value() > birth.Value() ||
+			found1 && birth1.IsDefined() && birth1.Value() > birth.Value() {
 			return nil
 		}
-		found0 = found0 && existing0.MatchesBirth(birth)
-		found1 = found1 && existing1.MatchesBirth(birth)
+		found0 = found0 && birth0 == birth
+		found1 = found1 && birth1 == birth
 	}
 
 	// A matching tombstone beats a seed. Existing live values stay where
@@ -168,11 +187,13 @@ func (s *protoSnapshotSlot[V]) MirrorPreload(
 		return nil
 	}
 
+	entry := attributes.Entry[C]{Tag: key.Tag, Data: s.pack(typed, birth)}
 	valueBytes := rawValue
 	if found1 {
 		entry.Data = existing1.Data
+		effective, _ := s.unpack(entry.Data)
 		var err error
-		valueBytes, err = s.marshalValue(entry.Data)
+		valueBytes, err = s.marshalValue(effective)
 		if err != nil {
 			return fmt.Errorf("marshaling preloaded value: %w", err)
 		}
@@ -180,13 +201,13 @@ func (s *protoSnapshotSlot[V]) MirrorPreload(
 
 	if !found0 {
 		gen0.Put(key.ID, entry)
-		if err := writeCacheRaw(batch, gen0Byte, s.cacheType, key.ID, key.Tag, false, valueBytes, entry.Birth()); err != nil {
+		if err := writeCacheRaw(batch, gen0Byte, s.cacheType, key.ID, key.Tag, false, valueBytes, birth); err != nil {
 			return fmt.Errorf("persisting preloaded gen0 value: %w", err)
 		}
 	}
 	if !found1 {
 		gen1.Put(key.ID, entry)
-		if err := writeCacheRaw(batch, gen1Byte, s.cacheType, key.ID, key.Tag, false, valueBytes, entry.Birth()); err != nil {
+		if err := writeCacheRaw(batch, gen1Byte, s.cacheType, key.ID, key.Tag, false, valueBytes, birth); err != nil {
 			return fmt.Errorf("persisting preloaded gen1 value: %w", err)
 		}
 	}
@@ -194,13 +215,13 @@ func (s *protoSnapshotSlot[V]) MirrorPreload(
 	return nil
 }
 
-func (s *protoSnapshotSlot[V]) ValidatePreload(attrID *raftcmdpb.AttributeID, value *raftcmdpb.AttributeValue) error {
+func (s *protoSnapshotSlot[V, C]) ValidatePreload(attrID *raftcmdpb.AttributeID, value *raftcmdpb.AttributeValue) error {
 	typed := s.newValue()
 	if err := typed.UnmarshalVT(value.GetRawValue()); err != nil {
 		return fmt.Errorf("unmarshal cacheType=0x%x: %w", s.cacheType, err)
 	}
 	key := attributes.IDWithTag{ID: attributes.U128FromBytes(attrID.GetId()), Tag: attrID.GetTag()}
-	for _, generation := range [...]*kv.ShardedMap[attributes.U128, attributes.Entry[V]]{s.ac.Gen0(), s.ac.Gen1()} {
+	for _, generation := range [...]*kv.ShardedMap[attributes.U128, attributes.Entry[C]]{s.ac.Gen0(), s.ac.Gen1()} {
 		if existing, ok := generation.Get(key.ID); ok && existing.Tag != key.Tag {
 			return fmt.Errorf("cacheType=0x%x: U128 collision with different tag", s.cacheType)
 		}
@@ -209,7 +230,7 @@ func (s *protoSnapshotSlot[V]) ValidatePreload(attrID *raftcmdpb.AttributeID, va
 	return nil
 }
 
-func (s *protoSnapshotSlot[V]) IterKeys(genIndex int) iter.Seq[attributes.U128] {
+func (s *protoSnapshotSlot[V, C]) IterKeys(genIndex int) iter.Seq[attributes.U128] {
 	store := s.selectGen(genIndex)
 
 	return func(yield func(attributes.U128) bool) {
@@ -221,7 +242,7 @@ func (s *protoSnapshotSlot[V]) IterKeys(genIndex int) iter.Seq[attributes.U128] 
 	}
 }
 
-func (s *protoSnapshotSlot[V]) RestoreEntry(genIndex int) func(u128 attributes.U128, rawValue []byte) error {
+func (s *protoSnapshotSlot[V, C]) RestoreEntry(genIndex int) func(u128 attributes.U128, rawValue []byte) error {
 	store := s.selectGen(genIndex)
 
 	return func(u128 attributes.U128, rawValue []byte) error {
@@ -231,28 +252,38 @@ func (s *protoSnapshotSlot[V]) RestoreEntry(genIndex int) func(u128 attributes.U
 		}
 
 		// Even an empty live payload decodes as a value (EN-1377).
-		entry := attributes.Entry[V]{Tag: tag, BirthSequence: birth.Value(), HasBirth: birth.IsDefined(), Deleted: deleted}
+		var payload V
 		if !deleted {
-			entry.Data = s.newValue()
-			if err := entry.Data.UnmarshalVT(valueBytes); err != nil {
+			payload = s.newValue()
+			if err := payload.UnmarshalVT(valueBytes); err != nil {
 				return err
 			}
 		}
 
-		store.Put(u128, entry)
+		store.Put(u128, attributes.Entry[C]{Tag: tag, Data: s.pack(payload, birth), Deleted: deleted})
 
 		return nil
 	}
 }
 
-// newProtoSnapshotSlot creates a cacheSnapshotSlot for a proto-backed AttributeCache.
-func newProtoSnapshotSlot[V interface {
-	MarshalVT() ([]byte, error)
-	UnmarshalVT([]byte) error
-	SizeVT() int
-	MarshalToVT([]byte) (int, error)
-}](cacheType byte, ac *cache.AttributeCache[V], newValue func() V) cacheSnapshotSlot {
-	return &protoSnapshotSlot[V]{cacheType: cacheType, ac: ac, newValue: newValue}
+func newProtoSnapshotSlot[V snapshotProto](cacheType byte, ac *cache.AttributeCache[V], newValue func() V) cacheSnapshotSlot {
+	return &protoSnapshotSlot[V, V]{
+		cacheType: cacheType, ac: ac, newValue: newValue,
+		pack:   func(payload V, _ kv.Optional[uint64]) V { return payload },
+		unpack: func(payload V) (V, kv.Optional[uint64]) { return payload, kv.None[uint64]() },
+	}
+}
+
+func newAccountSnapshotSlot[V snapshotProto](cacheType byte, ac *cache.AttributeCache[attributes.AccountValue[V]], newValue func() V) cacheSnapshotSlot {
+	return &protoSnapshotSlot[V, attributes.AccountValue[V]]{
+		cacheType: cacheType, ac: ac, newValue: newValue,
+		pack: func(payload V, birth kv.Optional[uint64]) attributes.AccountValue[V] {
+			return attributes.AccountValue[V]{Payload: payload, Birth: birth}
+		},
+		unpack: func(value attributes.AccountValue[V]) (V, kv.Optional[uint64]) {
+			return value.Payload, value.Birth
+		},
+	}
 }
 
 // CacheSnapshotter handles persisting and restoring the in-memory cache
@@ -290,8 +321,8 @@ type CacheSnapshotter struct {
 func NewCacheSnapshotter(logger logging.Logger, registry *StateRegistry, bloomFilters *bloom.FilterSet) *CacheSnapshotter {
 	c := registry.Cache
 
-	volumes := newProtoSnapshotSlot(dal.SubAttrVolume, c.Volumes, func() *raftcmdpb.VolumePair { return &raftcmdpb.VolumePair{} })
-	metadata := newProtoSnapshotSlot(dal.SubAttrMetadata, c.AccountMetadata, func() *commonpb.MetadataValue { return &commonpb.MetadataValue{} })
+	volumes := newAccountSnapshotSlot(dal.SubAttrVolume, c.Volumes, func() *raftcmdpb.VolumePair { return &raftcmdpb.VolumePair{} })
+	metadata := newAccountSnapshotSlot(dal.SubAttrMetadata, c.AccountMetadata, func() *commonpb.MetadataValue { return &commonpb.MetadataValue{} })
 	ledgers := newProtoSnapshotSlot(dal.SubAttrLedger, c.Ledgers, func() *commonpb.LedgerInfo { return &commonpb.LedgerInfo{} })
 	boundaries := newProtoSnapshotSlot(dal.SubAttrBoundary, c.Boundaries, func() *raftcmdpb.LedgerBoundaries { return &raftcmdpb.LedgerBoundaries{} })
 	references := newProtoSnapshotSlot(dal.SubAttrReference, c.References, func() *commonpb.TransactionReferenceValue { return &commonpb.TransactionReferenceValue{} })
@@ -358,40 +389,12 @@ func (s *CacheSnapshotter) ValidatePreload(attrID *raftcmdpb.AttributeID, attrCo
 	return slot.ValidatePreload(attrID, value)
 }
 
-// persistLeanProtoEntries writes all entries from a KV store to 0xFF in lean format.
-// Tombstones have no proto payload. entry.Data is never marshaled, so a tombstone cannot
-// resurrect a value on restore.
-func persistLeanProtoEntries[V interface {
-	MarshalVT() ([]byte, error)
-}](batch *dal.WriteSession, genByte, cacheType byte, store kv.KV[attributes.U128, attributes.Entry[V]]) error {
-	for u128, entry := range store.Iter() {
-		if entry.Deleted {
-			if err := writeCacheRaw(batch, genByte, cacheType, u128, entry.Tag, true, nil, entry.Birth()); err != nil {
-				return err
-			}
-
-			continue
-		}
-
-		valueBytes, err := entry.Data.MarshalVT()
-		if err != nil {
-			return fmt.Errorf("marshaling cache value: %w", err)
-		}
-
-		if err := writeCacheRaw(batch, genByte, cacheType, u128, entry.Tag, false, valueBytes, entry.Birth()); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
 // RestoreFromStore rebuilds the in-memory cache from Pebble (0xFF prefix).
 // Called on restart (when store is up to date) and after follower sync.
 //
 // The cache-level meta key ([0xFF][CacheMetaKey]) and per-generation meta keys
 // ([0xFF][gen][CacheGenMeta]) are written only on rotation, but per-entry rows
-// ([0xFF][gen][cacheType][U128]) are written every batch by mergeSimpleWithCache.
+// ([0xFF][gen][cacheType][U128]) are written every batch by mergeAttributeRows.
 // Recovery therefore must iterate the entry rows directly and treat any missing
 // meta as "no rotation has happened yet" (currentGeneration=0, BaseIndex=0)
 // rather than gating restoration on the meta sentinel.
@@ -536,7 +539,7 @@ func (s *CacheSnapshotter) RestoreFromStore(store dal.RecoveryReader) error {
 //
 // The per-generation meta key ([0xFF][gen][CacheGenMeta]) is only written on
 // rotation. When absent, BaseIndex defaults to 0 (the pre-rotation value) and
-// we still iterate the per-entry rows that mergeSimpleWithCache emits every
+// we still iterate the per-entry rows that mergeAttributeRows emits every
 // batch.
 func (s *CacheSnapshotter) restoreGeneration(reader dal.PebbleReader, genByte byte, genIndex int) error {
 	// Read generation metadata if present.

@@ -120,7 +120,7 @@ type Scope interface {
 	// CheckCoverage exposes the gate for paths that read state directly
 	// (bypassing the engine overlay) and still want the coverage
 	// invariant enforced. Used by ValidateTransientVolumes which reads
-	// Derived.Volumes.Parent() directly to fetch the pre-batch base
+	// the parent volume cache directly to fetch the pre-batch base
 	// volume. No-op on the bare *WriteSet implementation.
 	//
 	// The key is passed as a CoverageKey (something that knows how to

@@ -12,6 +12,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -129,7 +130,7 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 					}
 				}
 				id, tag := attributes.MakeKey(domain.VolumeKey{AccountKey: account, Asset: "USD/2"}.Bytes())
-				c.Volumes.Put(id, attributes.Entry[*raftcmdpb.VolumePair]{Tag: tag, BirthSequence: incarnation.GetBirthSequence(), HasBirth: true, Data: &raftcmdpb.VolumePair{}})
+				c.Volumes.Put(id, attributes.Entry[attributes.AccountValue[*raftcmdpb.VolumePair]]{Tag: tag, Data: attributes.AccountValue[*raftcmdpb.VolumePair]{Payload: &raftcmdpb.VolumePair{}, Birth: kv.Some(incarnation.GetBirthSequence())}})
 			}
 		}
 	}

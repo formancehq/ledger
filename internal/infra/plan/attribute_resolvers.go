@@ -7,6 +7,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/preload"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -39,6 +40,8 @@ type attrResolver interface {
 	Loader() preload.LoaderOps
 }
 
+type cacheLookup func(at uint64, id attributes.U128, tag uint64, owner accountCacheIdentity) cache.CacheStatus
+
 // protoAttrResolver binds one attribute cache/loader/store triple for
 // the resolve pipeline. One instance per dal.SubAttrX code lives in
 // Builder.resolvers, populated at NewBuilder.
@@ -51,12 +54,12 @@ type attrResolver interface {
 type protoAttrResolver[T interface {
 	MarshalVT() ([]byte, error)
 }] struct {
-	attrCode byte
-	typeName string
-	cache    *cache.AttributeCache[T]
-	loader   *preload.AttributeLoader[T]
-	getValue func(reader dal.PebbleGetter, canonicalKey []byte) (T, error)
-	bloom    func() *bloom.Filter
+	attrCode   byte
+	typeName   string
+	checkCache cacheLookup
+	loader     *preload.AttributeLoader[T]
+	getValue   func(reader dal.PebbleGetter, canonicalKey []byte) (T, error)
+	bloom      func() *bloom.Filter
 }
 
 func (r *protoAttrResolver[T]) Resolve(
@@ -69,12 +72,31 @@ func (r *protoAttrResolver[T]) Resolve(
 ) (*resolveResult, error) {
 	return resolveCoverage[T](
 		keys, nextIndex, boundary, cacheEpoch,
-		r.cache, r.loader, r.getValue, source,
+		r.checkCache, r.loader, r.getValue, source,
 		r.attrCode, nil, r.bloom(), logger, r.typeName, identities, getOwner,
 	)
 }
 
 func (r *protoAttrResolver[T]) Loader() preload.LoaderOps { return r.loader }
+
+func checkAttributeCache[V any](ac *cache.AttributeCache[V]) cacheLookup {
+	return func(at uint64, id attributes.U128, _ uint64, _ accountCacheIdentity) cache.CacheStatus {
+		return ac.CheckCache(at, id)
+	}
+}
+
+func checkAccountCache[V any](ac *cache.AttributeCache[attributes.AccountValue[V]]) cacheLookup {
+	return func(at uint64, id attributes.U128, tag uint64, owner accountCacheIdentity) cache.CacheStatus {
+		entry, status := ac.CheckCacheEntry(at, id, func(candidate attributes.Entry[attributes.AccountValue[V]]) bool {
+			return owner.present && (candidate.Tag != tag || candidate.Data.Birth == kv.Some(owner.birth))
+		})
+		if status == cache.CacheHit && entry.Tag != tag {
+			return cache.CacheMiss
+		}
+
+		return status
+	}
+}
 
 // buildAttrResolvers returns the full registration set keyed by
 // dal.SubAttrX for every attribute cache. Adding a new attribute
@@ -95,108 +117,108 @@ func buildAttrResolvers(
 
 	return map[byte]attrResolver{
 		dal.SubAttrLedger: &protoAttrResolver[*commonpb.LedgerInfo]{
-			attrCode: dal.SubAttrLedger,
-			typeName: "ledgers",
-			cache:    c.Ledgers,
-			loader:   loaders.Ledgers,
-			getValue: attrs.Ledger.Get,
-			bloom:    filter(dal.SubAttrLedger),
+			attrCode:   dal.SubAttrLedger,
+			typeName:   "ledgers",
+			checkCache: checkAttributeCache(c.Ledgers),
+			loader:     loaders.Ledgers,
+			getValue:   attrs.Ledger.Get,
+			bloom:      filter(dal.SubAttrLedger),
 		},
 		dal.SubAttrBoundary: &protoAttrResolver[*raftcmdpb.LedgerBoundaries]{
-			attrCode: dal.SubAttrBoundary,
-			typeName: "boundaries",
-			cache:    c.Boundaries,
-			loader:   loaders.Boundaries,
-			getValue: attrs.Boundary.Get,
-			bloom:    filter(dal.SubAttrBoundary),
+			attrCode:   dal.SubAttrBoundary,
+			typeName:   "boundaries",
+			checkCache: checkAttributeCache(c.Boundaries),
+			loader:     loaders.Boundaries,
+			getValue:   attrs.Boundary.Get,
+			bloom:      filter(dal.SubAttrBoundary),
 		},
 		dal.SubAttrVolume: &protoAttrResolver[*raftcmdpb.VolumePair]{
-			attrCode: dal.SubAttrVolume,
-			typeName: "volumes",
-			cache:    c.Volumes,
-			loader:   loaders.Volumes,
-			getValue: attrs.Volume.Get,
-			bloom:    filter(dal.SubAttrVolume),
+			attrCode:   dal.SubAttrVolume,
+			typeName:   "volumes",
+			checkCache: checkAccountCache(c.Volumes),
+			loader:     loaders.Volumes,
+			getValue:   attrs.Volume.Get,
+			bloom:      filter(dal.SubAttrVolume),
 		},
 		dal.SubAttrReference: &protoAttrResolver[*commonpb.TransactionReferenceValue]{
-			attrCode: dal.SubAttrReference,
-			typeName: "references",
-			cache:    c.References,
-			loader:   loaders.References,
-			getValue: attrs.References.Get,
-			bloom:    filter(dal.SubAttrReference),
+			attrCode:   dal.SubAttrReference,
+			typeName:   "references",
+			checkCache: checkAttributeCache(c.References),
+			loader:     loaders.References,
+			getValue:   attrs.References.Get,
+			bloom:      filter(dal.SubAttrReference),
 		},
 		dal.SubAttrSinkConfig: &protoAttrResolver[*commonpb.SinkConfig]{
-			attrCode: dal.SubAttrSinkConfig,
-			typeName: "sink_configs",
-			cache:    c.SinkConfigs,
-			loader:   loaders.SinkConfigs,
-			getValue: attrs.SinkConfig.Get,
-			bloom:    filter(dal.SubAttrSinkConfig),
+			attrCode:   dal.SubAttrSinkConfig,
+			typeName:   "sink_configs",
+			checkCache: checkAttributeCache(c.SinkConfigs),
+			loader:     loaders.SinkConfigs,
+			getValue:   attrs.SinkConfig.Get,
+			bloom:      filter(dal.SubAttrSinkConfig),
 		},
 		dal.SubAttrNumscriptVersion: &protoAttrResolver[*commonpb.NumscriptVersionValue]{
-			attrCode: dal.SubAttrNumscriptVersion,
-			typeName: "numscript_versions",
-			cache:    c.NumscriptVersions,
-			loader:   loaders.NumscriptVersions,
-			getValue: attrs.NumscriptVersion.Get,
-			bloom:    filter(dal.SubAttrNumscriptVersion),
+			attrCode:   dal.SubAttrNumscriptVersion,
+			typeName:   "numscript_versions",
+			checkCache: checkAttributeCache(c.NumscriptVersions),
+			loader:     loaders.NumscriptVersions,
+			getValue:   attrs.NumscriptVersion.Get,
+			bloom:      filter(dal.SubAttrNumscriptVersion),
 		},
 		dal.SubAttrNumscriptContent: &protoAttrResolver[*commonpb.NumscriptInfo]{
-			attrCode: dal.SubAttrNumscriptContent,
-			typeName: "numscript_contents",
-			cache:    c.NumscriptContents,
-			loader:   loaders.NumscriptContents,
-			getValue: attrs.NumscriptContent.Get,
-			bloom:    filter(dal.SubAttrNumscriptContent),
+			attrCode:   dal.SubAttrNumscriptContent,
+			typeName:   "numscript_contents",
+			checkCache: checkAttributeCache(c.NumscriptContents),
+			loader:     loaders.NumscriptContents,
+			getValue:   attrs.NumscriptContent.Get,
+			bloom:      filter(dal.SubAttrNumscriptContent),
 		},
 		dal.SubAttrTransaction: &protoAttrResolver[*commonpb.TransactionState]{
-			attrCode: dal.SubAttrTransaction,
-			typeName: "transactions",
-			cache:    c.Transactions,
-			loader:   loaders.Transactions,
-			getValue: attrs.Transaction.Get,
-			bloom:    filter(dal.SubAttrTransaction),
+			attrCode:   dal.SubAttrTransaction,
+			typeName:   "transactions",
+			checkCache: checkAttributeCache(c.Transactions),
+			loader:     loaders.Transactions,
+			getValue:   attrs.Transaction.Get,
+			bloom:      filter(dal.SubAttrTransaction),
 		},
 		dal.SubAttrMetadata: &protoAttrResolver[*commonpb.MetadataValue]{
-			attrCode: dal.SubAttrMetadata,
-			typeName: "metadata",
-			cache:    c.AccountMetadata,
-			loader:   loaders.AccountMetadata,
-			getValue: attrs.Metadata.Get,
-			bloom:    filter(dal.SubAttrMetadata),
+			attrCode:   dal.SubAttrMetadata,
+			typeName:   "metadata",
+			checkCache: checkAccountCache(c.AccountMetadata),
+			loader:     loaders.AccountMetadata,
+			getValue:   attrs.Metadata.Get,
+			bloom:      filter(dal.SubAttrMetadata),
 		},
 		dal.SubAttrPreparedQuery: &protoAttrResolver[*commonpb.PreparedQuery]{
-			attrCode: dal.SubAttrPreparedQuery,
-			typeName: "prepared_queries",
-			cache:    c.PreparedQueries,
-			loader:   loaders.PreparedQueries,
-			getValue: attrs.PreparedQuery.Get,
-			bloom:    filter(dal.SubAttrPreparedQuery),
+			attrCode:   dal.SubAttrPreparedQuery,
+			typeName:   "prepared_queries",
+			checkCache: checkAttributeCache(c.PreparedQueries),
+			loader:     loaders.PreparedQueries,
+			getValue:   attrs.PreparedQuery.Get,
+			bloom:      filter(dal.SubAttrPreparedQuery),
 		},
 		dal.SubAttrLedgerMetadata: &protoAttrResolver[*commonpb.MetadataValue]{
-			attrCode: dal.SubAttrLedgerMetadata,
-			typeName: "ledger_metadata",
-			cache:    c.LedgerMetadata,
-			loader:   loaders.LedgerMetadata,
-			getValue: attrs.LedgerMetadata.Get,
-			bloom:    filter(dal.SubAttrLedgerMetadata),
+			attrCode:   dal.SubAttrLedgerMetadata,
+			typeName:   "ledger_metadata",
+			checkCache: checkAttributeCache(c.LedgerMetadata),
+			loader:     loaders.LedgerMetadata,
+			getValue:   attrs.LedgerMetadata.Get,
+			bloom:      filter(dal.SubAttrLedgerMetadata),
 		},
 		dal.SubAttrIndex: &protoAttrResolver[*commonpb.Index]{
-			attrCode: dal.SubAttrIndex,
-			typeName: "indexes",
-			cache:    c.Indexes,
-			loader:   loaders.Indexes,
-			getValue: attrs.Index.Get,
-			bloom:    filter(dal.SubAttrIndex),
+			attrCode:   dal.SubAttrIndex,
+			typeName:   "indexes",
+			checkCache: checkAttributeCache(c.Indexes),
+			loader:     loaders.Indexes,
+			getValue:   attrs.Index.Get,
+			bloom:      filter(dal.SubAttrIndex),
 		},
 		dal.SubAttrAccountIncarnation: &protoAttrResolver[*commonpb.AccountIncarnation]{
-			attrCode: dal.SubAttrAccountIncarnation,
-			typeName: "account_incarnations",
-			cache:    c.AccountIncarnations,
-			loader:   loaders.AccountIncarnations,
-			getValue: attrs.AccountIncarnation.Get,
-			bloom:    filter(dal.SubAttrAccountIncarnation),
+			attrCode:   dal.SubAttrAccountIncarnation,
+			typeName:   "account_incarnations",
+			checkCache: checkAttributeCache(c.AccountIncarnations),
+			loader:     loaders.AccountIncarnations,
+			getValue:   attrs.AccountIncarnation.Get,
+			bloom:      filter(dal.SubAttrAccountIncarnation),
 		},
 	}
 }

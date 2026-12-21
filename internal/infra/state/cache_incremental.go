@@ -89,15 +89,22 @@ func writeCacheTombstone(batch *dal.WriteSession, genByte, cacheType byte, id at
 	return nil
 }
 
-// mergeSimpleWithCache writes attribute updates to the 0xF1 zone via attr.Set,
-// then immediately writes the lean [tag][flag][valueBytes] to the 0xFF cache
-// zone. This avoids marshaling the value proto twice.
-func mergeSimpleWithCache[K attributes.Key, V proto.Message](
+type cacheRowWriter func(batch *dal.WriteSession, genByte byte, id attributes.U128, tag uint64, deleted bool, raw []byte) error
+
+func ordinaryCacheRow(cacheType byte) cacheRowWriter {
+	return func(batch *dal.WriteSession, genByte byte, id attributes.U128, tag uint64, deleted bool, raw []byte) error {
+		return writeCacheRaw(batch, genByte, cacheType, id, tag, deleted, raw, kv.None[uint64]())
+	}
+}
+
+// mergeAttributeRows writes primary attributes and their cache mirrors,
+// reusing the marshaled payload returned by attr.Set.
+func mergeAttributeRows[K attributes.Key, V proto.Message](
 	attr *attributes.Attribute[V],
 	batch *dal.WriteSession,
 	genByte byte,
-	cacheType byte,
 	updates []attributes.Update[K, V],
+	writeRow cacheRowWriter,
 ) error {
 	for _, u := range updates {
 		valueBytes, err := attr.Set(batch, u.CanonicalKey, u.New)
@@ -105,7 +112,7 @@ func mergeSimpleWithCache[K attributes.Key, V proto.Message](
 			return err
 		}
 
-		if err := writeCacheRaw(batch, genByte, cacheType, u.ID, u.Tag, false, valueBytes, u.Birth); err != nil {
+		if err := writeRow(batch, genByte, u.ID, u.Tag, false, valueBytes); err != nil {
 			return err
 		}
 	}
@@ -131,7 +138,20 @@ func flushAttributeAndCache[K attributes.Key, V proto.Message](
 	bloomSlice *[]attributes.U128,
 	label string,
 ) error {
-	if err := mergeSimpleWithCache(attr, batch, genByte, cacheType, updates); err != nil {
+	return flushAttributeRows(attr, batch, genByte, updates, deletions, bloomSlice, label, ordinaryCacheRow(cacheType))
+}
+
+func flushAttributeRows[K attributes.Key, V proto.Message](
+	attr *attributes.Attribute[V],
+	batch *dal.WriteSession,
+	genByte byte,
+	updates []attributes.Update[K, V],
+	deletions []attributes.Deletion[K],
+	bloomSlice *[]attributes.U128,
+	label string,
+	writeRow cacheRowWriter,
+) error {
+	if err := mergeAttributeRows(attr, batch, genByte, updates, writeRow); err != nil {
 		return fmt.Errorf("failed merging %s attributes: %w", label, err)
 	}
 
@@ -146,7 +166,7 @@ func flushAttributeAndCache[K attributes.Key, V proto.Message](
 			return fmt.Errorf("failed deleting %s attribute: %w", label, err)
 		}
 
-		if err := writeCacheTombstone(batch, genByte, cacheType, deletion.ID, deletion.Tag, deletion.Birth); err != nil {
+		if err := writeRow(batch, genByte, deletion.ID, deletion.Tag, true, nil); err != nil {
 			return fmt.Errorf("failed writing %s cache tombstone: %w", label, err)
 		}
 	}

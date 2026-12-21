@@ -263,7 +263,7 @@ type mergeDrained struct {
 //     → Boundary (05) → Reference (06) → LedgerMetadata (07) → SinkConfig
 //     (08) → NumscriptVersion (09) → NumscriptContent (0A) → PreparedQuery
 //     (0B) → Index (0C). Cache writes are emitted paired with the attribute writes via
-//     mergeSimpleWithCache so the marshaled value bytes are shared.
+//     mergeAttributeRows so the marshaled value bytes are shared.
 //     ZonePerLedger (0x03): SubPLReversions (01) → MirrorSourceHead (04) →
 //     MirrorStatus (06). Sub-prefix 05 is reserved and unused (EN-1513).
 //     ZoneHistory (0x04): SubHistoryLog (01) via AppendLogs. SubHistoryAudit (02),
@@ -628,7 +628,7 @@ func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d merg
 	}
 
 	// SubAttrMetadata (0x02)
-	if err := flushAttributeAndCache(b.attrs.Metadata, batch, genByte, dal.SubAttrMetadata, d.metadataUpdates, d.metadataDeletions, &b.bloomUpdates.Metadata, "account metadata"); err != nil {
+	if err := flushAttributeRows(b.attrs.Metadata, batch, genByte, d.metadataUpdates, d.metadataDeletions, &b.bloomUpdates.Metadata, "account metadata", b.fsm.Registry.AccountMetadata.writeRow); err != nil {
 		return err
 	}
 
@@ -690,11 +690,11 @@ func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d merg
 
 // flushVolumes applies kept, purged, and transient cells in their original order.
 func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, partResult volumePartitionResult) error {
-	// SubAttrVolume (0x01): kept go through mergeSimpleWithCache + bloom;
+	// SubAttrVolume (0x01): kept go through mergeAttributeRows + bloom;
 	// purged go through applyEphemeralPurge (attribute Delete + cache tombstone);
 	// transient go through tombstoneVolumeCache (cache absence, no Pebble attribute
 	// write).
-	if err := mergeSimpleWithCache(b.attrs.Volume, batch, genByte, dal.SubAttrVolume, partResult.kept); err != nil {
+	if err := mergeAttributeRows(b.attrs.Volume, batch, genByte, partResult.kept, b.fsm.Registry.Volumes.writeRow); err != nil {
 		return fmt.Errorf("failed merging volume attributes: %w", err)
 	}
 

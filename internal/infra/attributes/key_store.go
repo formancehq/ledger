@@ -76,19 +76,18 @@ func (s *KeyStore[K, T]) GetKey(key K) (value T, id U128, err error) {
 // ErrCollisionDetected is returned and the store is left unchanged.
 // Returns the old value (if any) and the new ID+tag.
 func (s *KeyStore[K, T]) Put(canonical []byte, value T) (kv.Optional[T], IDWithTag, error) {
-	return s.PutForBirth(canonical, value, kv.None[uint64]())
+	return s.PutMatching(canonical, value, nil)
 }
 
-// PutForBirth updates the canonical slot and returns the previous live value
-// of the same account birth. Volume counting sees a reopened cell as new.
-func (s *KeyStore[K, T]) PutForBirth(canonical []byte, value T, birth kv.Optional[uint64]) (kv.Optional[T], IDWithTag, error) {
+// PutMatching writes value and returns the previous live value accepted by match.
+func (s *KeyStore[K, T]) PutMatching(canonical []byte, value T, match func(T) bool) (kv.Optional[T], IDWithTag, error) {
 	key := KeyIdentity(canonical)
-	existing, found, err := s.lookup(canonical, key, birth)
+	existing, found, err := s.lookup(canonical, key, match)
 	if err != nil {
 		return kv.None[T](), IDWithTag{}, err
 	}
 
-	s.M.Put(key.ID, Entry[T]{Tag: key.Tag, Data: value, BirthSequence: birth.Value(), HasBirth: birth.IsDefined()})
+	s.M.Put(key.ID, Entry[T]{Tag: key.Tag, Data: value})
 	if found && !existing.Deleted {
 		return kv.Some(existing.Data), key, nil
 	}
@@ -98,13 +97,13 @@ func (s *KeyStore[K, T]) PutForBirth(canonical []byte, value T, birth kv.Optiona
 
 // Get retrieves a value by canonical key. Tombstones are treated as absent.
 func (s *KeyStore[K, T]) Get(canonical []byte) (value T, id U128, err error) {
-	return s.GetForBirth(canonical, kv.None[uint64]())
+	return s.GetMatching(canonical, nil)
 }
 
-// GetForBirth returns only the account birth selected by the covered owner read.
-func (s *KeyStore[K, T]) GetForBirth(canonical []byte, birth kv.Optional[uint64]) (value T, id U128, err error) {
+// GetMatching retrieves a live value accepted by match.
+func (s *KeyStore[K, T]) GetMatching(canonical []byte, match func(T) bool) (value T, id U128, err error) {
 	key := KeyIdentity(canonical)
-	entry, found, err := s.lookup(canonical, key, birth)
+	entry, found, err := s.lookup(canonical, key, match)
 	if err != nil {
 		return value, key.ID, err
 	}
@@ -115,22 +114,22 @@ func (s *KeyStore[K, T]) GetForBirth(canonical []byte, birth kv.Optional[uint64]
 	return entry.Data, key.ID, nil
 }
 
-func (s *KeyStore[K, T]) lookup(canonical []byte, key IDWithTag, birth kv.Optional[uint64]) (Entry[T], bool, error) {
+func (s *KeyStore[K, T]) lookup(canonical []byte, key IDWithTag, match func(T) bool) (Entry[T], bool, error) {
 	var entry Entry[T]
 	var found bool
-	if birth.IsDefined() {
-		// Keep collisions visible to the caller even when the colliding
-		// entry belongs to a different birth.
-		match := func(entry Entry[T]) bool {
-			return entry.Tag != key.Tag || entry.MatchesBirth(birth.Value())
+	if match != nil {
+		// A mismatched tag must reach the collision check even when the
+		// associated value would be rejected by the predicate.
+		accept := func(entry Entry[T]) bool {
+			return entry.Tag != key.Tag || match(entry.Data)
 		}
 		if source, ok := s.M.(interface {
 			GetMatching(U128, func(Entry[T]) bool) (Entry[T], bool)
 		}); ok {
-			entry, found = source.GetMatching(key.ID, match)
+			entry, found = source.GetMatching(key.ID, accept)
 		} else {
 			entry, found = s.M.Get(key.ID)
-			found = found && match(entry)
+			found = found && accept(entry)
 		}
 	} else {
 		entry, found = s.M.Get(key.ID)
@@ -139,7 +138,7 @@ func (s *KeyStore[K, T]) lookup(canonical []byte, key IDWithTag, birth kv.Option
 		return Entry[T]{}, false, newErrCollisionDetected(canonical, entry.Tag, key.Tag)
 	}
 
-	return entry, found && (birth.IsDefined() || !entry.HasBirth), nil
+	return entry, found, nil
 }
 
 // GetEntry returns the raw Entry for canonical key, including the
@@ -185,13 +184,15 @@ func (s *KeyStore[K, T]) GetEntry(canonical []byte) (Entry[T], bool) {
 // Tombstones age out naturally via rotation. They remain cache-resident until
 // then, so an admission-side CacheHit remains valid for in-flight proposals.
 func (s *KeyStore[K, T]) Tombstone(canonical []byte) (id U128, tag uint64, err error) {
-	return s.TombstoneForBirth(canonical, kv.None[uint64]())
+	var zero T
+
+	return s.TombstoneMatching(canonical, zero, nil)
 }
 
-// TombstoneForBirth records absence at the canonical key for the selected birth.
-func (s *KeyStore[K, T]) TombstoneForBirth(canonical []byte, birth kv.Optional[uint64]) (id U128, tag uint64, err error) {
+// TombstoneMatching replaces a matching entry with a tombstone carrying data.
+func (s *KeyStore[K, T]) TombstoneMatching(canonical []byte, data T, match func(T) bool) (id U128, tag uint64, err error) {
 	key := KeyIdentity(canonical)
-	_, found, err := s.lookup(canonical, key, birth)
+	_, found, err := s.lookup(canonical, key, match)
 	if err != nil {
 		return key.ID, key.Tag, err
 	}
@@ -199,53 +200,28 @@ func (s *KeyStore[K, T]) TombstoneForBirth(canonical []byte, birth kv.Optional[u
 		return key.ID, key.Tag, domain.ErrNotFound
 	}
 
-	s.M.Put(key.ID, Entry[T]{Tag: key.Tag, BirthSequence: birth.Value(), HasBirth: birth.IsDefined(), Deleted: true})
+	s.M.Put(key.ID, Entry[T]{Tag: key.Tag, Data: data, Deleted: true})
 
 	return key.ID, key.Tag, nil
 }
 
 type Entry[T any] struct {
-	Tag           uint64
-	Data          T
-	BirthSequence uint64
-	HasBirth      bool
-	Deleted       bool
+	Tag     uint64
+	Data    T
+	Deleted bool
 }
 
-func (e Entry[T]) MatchesBirth(birth uint64) bool {
-	return e.HasBirth && e.BirthSequence == birth
-}
-
-func (e Entry[T]) Birth() kv.Optional[uint64] {
-	if e.HasBirth {
-		return kv.Some(e.BirthSequence)
-	}
-
-	return kv.None[uint64]()
-}
-
-// DerivedKeyStore overlays a local map of writes/deletions on top of a
-// ParentReader for reads and a *KeyStore for the eventual Merge writes.
-//
-// The two roles are split so the read side can be wrapped by the
-// coverage gate (state.gatedScope) without touching the writer path.
-// Writes always go through the concrete *KeyStore: Merge mutates the
-// parent registry directly, not via the interface.
+// DerivedKeyStore stages writes and deletions before merging them into the
+// parent cache. The parent functions can adapt the cached representation to
+// the payload exposed to order processing.
 type DerivedKeyStore[K Key, T any] struct {
-	parent ParentReader[K, T]
-	writer *KeyStore[K, T]
+	read      func(K, []byte) (T, U128, error)
+	write     func(K, []byte, T) (kv.Optional[T], IDWithTag, error)
+	tombstone func(K, []byte) (U128, uint64, error)
 
 	values    map[K]T
 	deletions map[K]struct{}
-	scratch   []byte // reusable buffer for Get — single-goroutine use only
-	// accountBirth selects the covered lifetime. An absent owner bypasses
-	// the parent on reads. Transient absence markers are unbound.
-	accountBirth func(K) (kv.Optional[uint64], error)
-}
-
-// SetAccountBirthResolver configures lifetime checks for account attributes.
-func (s *DerivedKeyStore[K, T]) SetAccountBirthResolver(resolve func(K) (kv.Optional[uint64], error)) {
-	s.accountBirth = resolve
+	scratch   []byte
 }
 
 func (s *DerivedKeyStore[K, T]) Put(canonical K, value T) {
@@ -261,8 +237,7 @@ func (s *DerivedKeyStore[K, T]) Put(canonical K, value T) {
 //
 // The coverage gate is enforced one layer up (state.gatedScope wrapping
 // the WriteSet that owns this DerivedKeyStore), so the read here does
-// not double-check coverage. parent is the underlying KeyStore — a
-// fallthrough miss returns the bare ErrNotFound, not *ErrCoverageMiss.
+// not double-check coverage. A fallthrough miss returns ErrNotFound.
 func (s *DerivedKeyStore[K, T]) Get(canonical K) (value T, err error) {
 	if _, ok := s.deletions[canonical]; ok {
 		var zero T
@@ -277,28 +252,10 @@ func (s *DerivedKeyStore[K, T]) Get(canonical K) (value T, err error) {
 	return s.GetBase(canonical)
 }
 
-// GetBase reads the parent cache for the covered account birth while ignoring
-// this proposal's local overlay. Callers must check coverage before using it.
+// GetBase reads the parent cache directly. Callers must check coverage first.
 func (s *DerivedKeyStore[K, T]) GetBase(canonical K) (value T, err error) {
 	s.scratch = canonical.AppendBytes(s.scratch[:0])
-	if s.accountBirth != nil {
-		birth, birthErr := s.accountBirth(canonical)
-		if birthErr != nil {
-			var zero T
-
-			return zero, birthErr
-		}
-		if !birth.IsDefined() {
-			var zero T
-
-			return zero, domain.ErrNotFound
-		}
-		v, _, err := s.writer.GetForBirth(s.scratch, birth)
-
-		return v, err
-	}
-
-	v, _, err := s.parent.Get(s.scratch)
+	v, _, err := s.read(canonical, s.scratch)
 
 	return v, err
 }
@@ -306,14 +263,6 @@ func (s *DerivedKeyStore[K, T]) GetBase(canonical K) (value T, err error) {
 func (s *DerivedKeyStore[K, T]) Delete(canonical K) {
 	delete(s.values, canonical)
 	s.deletions[canonical] = struct{}{}
-}
-
-func (s *DerivedKeyStore[K, T]) writeBirth(key K) (kv.Optional[uint64], error) {
-	if s.accountBirth != nil {
-		return s.accountBirth(key)
-	}
-
-	return kv.None[uint64](), nil
 }
 
 func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
@@ -327,11 +276,7 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 		s.scratch = k.AppendBytes(s.scratch[:0])
 		canonical := append([]byte(nil), s.scratch...)
 
-		birth, err := s.writeBirth(k)
-		if err != nil {
-			return nil, nil, err
-		}
-		overwrite, idWithTag, err := s.writer.PutForBirth(canonical, v, birth)
+		overwrite, idWithTag, err := s.write(k, canonical, v)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -341,7 +286,6 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 			ID:           idWithTag.ID,
 			Tag:          idWithTag.Tag,
 			CanonicalKey: canonical,
-			Birth:        birth,
 			Old:          overwrite,
 			New:          v,
 		})
@@ -352,11 +296,7 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 		s.scratch = k.AppendBytes(s.scratch[:0])
 		canonical := append([]byte(nil), s.scratch...)
 
-		birth, err := s.writeBirth(k)
-		if err != nil {
-			return nil, nil, err
-		}
-		id, tag, err := s.writer.TombstoneForBirth(canonical, birth)
+		id, tag, err := s.tombstone(k, canonical)
 		if err != nil {
 			// Genuinely absent: writer.Tombstone returns ErrNotFound when the
 			// underlying AttributeCache misses on the key in BOTH generations
@@ -379,7 +319,6 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 			ID:           id,
 			Tag:          tag,
 			CanonicalKey: canonical,
-			Birth:        birth,
 		})
 	}
 
@@ -397,21 +336,29 @@ func (s *DerivedKeyStore[K, T]) DirtyDeletions() map[K]struct{} {
 	return s.deletions
 }
 
-// Parent returns the read-side parent of this overlay. May be a *KeyStore
-// (recovery/sync) or a preload.View sub-reader (FSM hot path).
-func (s *DerivedKeyStore[K, T]) Parent() ParentReader[K, T] {
-	return s.parent
+// NewDerivedKeyStore uses a KeyStore whose cached value is the payload.
+func NewDerivedKeyStore[K Key, T any](store *KeyStore[K, T]) *DerivedKeyStore[K, T] {
+	return NewDerivedKeyStoreWithAccess(
+		func(_ K, canonical []byte) (T, U128, error) { return store.Get(canonical) },
+		func(_ K, canonical []byte, value T) (kv.Optional[T], IDWithTag, error) {
+			return store.Put(canonical, value)
+		},
+		func(_ K, canonical []byte) (U128, uint64, error) { return store.Tombstone(canonical) },
+	)
 }
 
-// NewDerivedKeyStore builds a DerivedKeyStore whose read-side parent is the
-// underlying KeyStore directly. The coverage gate is enforced one layer up
-// (state.gatedScope) rather than threaded through the parent, so the
-// DerivedKeyStore stays a pure in-batch overlay that falls through to the
-// underlying store on miss.
-func NewDerivedKeyStore[K Key, T any](store *KeyStore[K, T]) *DerivedKeyStore[K, T] {
+// NewDerivedKeyStoreWithAccess uses caller-provided cache operations. Callers
+// remain responsible for checking coverage before reads and writes that depend
+// on other keys.
+func NewDerivedKeyStoreWithAccess[K Key, T any](
+	read func(K, []byte) (T, U128, error),
+	write func(K, []byte, T) (kv.Optional[T], IDWithTag, error),
+	tombstone func(K, []byte) (U128, uint64, error),
+) *DerivedKeyStore[K, T] {
 	return &DerivedKeyStore[K, T]{
-		parent:    store,
-		writer:    store,
+		read:      read,
+		write:     write,
+		tombstone: tombstone,
 		values:    make(map[K]T),
 		deletions: make(map[K]struct{}),
 	}
@@ -428,7 +375,6 @@ type Update[K Key, T any] struct {
 	ID           U128
 	Tag          uint64
 	CanonicalKey []byte
-	Birth        kv.Optional[uint64]
 	Old          kv.Optional[T]
 	New          T
 }
@@ -438,5 +384,4 @@ type Deletion[K Key] struct {
 	ID           U128
 	Tag          uint64
 	CanonicalKey []byte
-	Birth        kv.Optional[uint64]
 }

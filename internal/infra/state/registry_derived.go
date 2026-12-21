@@ -43,13 +43,10 @@ type DerivedRegistry struct {
 }
 
 // NewDerivedRegistry creates a DerivedRegistry from a parent StateRegistry.
-// Each DerivedKeyStore reads from the parent KeyStore (extracted via .KeyStore())
-// and buffers writes locally.
+// Overlays buffer writes locally and use the cache adapter for parent access.
 func NewDerivedRegistry(reg *StateRegistry) *DerivedRegistry {
 	d := &DerivedRegistry{
-		Volumes:             attributes.NewDerivedKeyStore(reg.Volumes.KeyStore()),
 		Boundaries:          attributes.NewDerivedKeyStore(reg.Boundaries.KeyStore()),
-		AccountMetadata:     attributes.NewDerivedKeyStore(reg.AccountMetadata.KeyStore()),
 		Idempotency:         NewDerivedIdempotencyStore(reg.Idempotency),
 		References:          attributes.NewDerivedKeyStore(reg.References.KeyStore()),
 		Ledgers:             attributes.NewDerivedKeyStore(reg.Ledgers.KeyStore()),
@@ -63,10 +60,10 @@ func NewDerivedRegistry(reg *StateRegistry) *DerivedRegistry {
 		AccountIncarnations: attributes.NewDerivedKeyStore(reg.AccountIncarnations.KeyStore()),
 		parent:              reg,
 	}
-	d.Volumes.SetAccountBirthResolver(func(key domain.VolumeKey) (kv.Optional[uint64], error) {
+	d.Volumes = reg.Volumes.derive(func(key domain.VolumeKey) (kv.Optional[uint64], error) {
 		return d.accountBirth(key.AccountKey)
 	})
-	d.AccountMetadata.SetAccountBirthResolver(func(key domain.MetadataKey) (kv.Optional[uint64], error) {
+	d.AccountMetadata = reg.AccountMetadata.derive(func(key domain.MetadataKey) (kv.Optional[uint64], error) {
 		return d.accountBirth(key.AccountKey)
 	})
 

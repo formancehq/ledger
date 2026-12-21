@@ -13,6 +13,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -31,7 +32,7 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "ephemeral:a"}, Key: "status"}
 	canonicalID, _ := attributes.MakeKey(key.Bytes())
 	oldID := attributes.KeyIdentity(key.Bytes())
-	c.AccountMetadata.Gen1().Put(oldID.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: oldID.Tag, BirthSequence: 7, HasBirth: true, Data: commonpb.NewStringValue("stale")})
+	c.AccountMetadata.Gen1().Put(oldID.ID, attributes.Entry[attributes.AccountValue[*commonpb.MetadataValue]]{Tag: oldID.Tag, Data: attributes.AccountValue[*commonpb.MetadataValue]{Payload: commonpb.NewStringValue("stale"), Birth: kv.Some(uint64(7))}})
 
 	needs := NewCoverage()
 	needs.Add(dal.SubAttrMetadata, key.Bytes())
