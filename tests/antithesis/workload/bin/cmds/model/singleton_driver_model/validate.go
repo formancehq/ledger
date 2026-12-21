@@ -540,14 +540,17 @@ func learnTxStamps(gs *oracle.GlobalState, bulk oracle.Bulk, logs []*commonpb.Lo
 // Because failedBulk is applied fresh on each base, its own requests can never
 // "explain" its own rejection. Caller holds c.mu.
 func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqErr error) {
-	var reason string
+	var (
+		reason  string
+		details *commonpb.FailureDetails
+	)
 
 	matched := false
 	c.admittedBases(maxTicket, failedBulk, func(base oracle.GlobalState, verdicts []oracle.Admission) bool {
 		for _, verdict := range verdicts {
 			res := base.ApplyAdmitted(failedBulk, verdict)
-			if !res.OK && internal.HasErrorReason(reqErr, res.Reason) {
-				reason = res.Reason
+			if !res.OK && internal.HasErrorReason(reqErr, res.Reason) && failureFactsMatch(reqErr, res.Details) {
+				reason, details = res.Reason, res.Details
 				matched = true
 
 				return true
@@ -572,7 +575,8 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 		}
 		invalidOptIn := reason == domain.ErrReasonValidation && bulkHasInvalidSkippableReason(failedBulk)
 		emitCoverage(invalidOptIn, invalidSkipCoverageMessage, nil)
-		c.recordRejection(failedBulk, reason)
+		c.recordRejection(failedBulk, reason, details)
+		emitCoverage(details != nil, coverageFailureFactsMessage, internal.Details{"reason": reason})
 		// Coverage: each deliberately-triggered rejection branch must actually be
 		// exercised — if one stops firing, the generator has stopped emitting that
 		// shape and the branch is no longer tested.
@@ -631,6 +635,20 @@ func (c *Checker) validateFailure(maxTicket uint64, failedBulk oracle.Bulk, reqE
 		"modelTypes":  modelTypes,
 		"buffered":    buffered,
 	})
+}
+
+// failureFactsMatch reports whether a rejection's ErrorInfo metadata is the
+// facts of the predicted details. Without predicted details only the reason is
+// judged.
+func failureFactsMatch(err error, details *commonpb.FailureDetails) bool {
+	if details == nil {
+		return true
+	}
+
+	served, ok := internal.ErrorFacts(err)
+	want := commonpb.FailureDetailsFacts(details)
+
+	return ok && len(served) == len(want) && maps.Equal(served, want)
 }
 
 // validateEmptyCommit handles a successful Apply that returned no committed log

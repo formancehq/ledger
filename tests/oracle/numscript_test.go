@@ -314,7 +314,7 @@ func TestScript_ReferenceSeesRefusedSameBulkSave(t *testing.T) {
 			referenceReq("L", "ns", selector, nil),
 		)
 		verdict := NewGlobalState().Admit(garbled)
-		require.Empty(t, verdict.reason, selector)
+		require.Nil(t, verdict.rejection, selector)
 		require.Contains(t, verdict.replanned, 1, selector)
 
 		res := NewGlobalState().Apply(garbled)
@@ -411,7 +411,7 @@ send $m (
 		observedBalance, err = store.GetBalance(t.Context(), "a:1", "", "USD", "")
 		require.NoError(t, err)
 	})
-	require.Empty(t, verdict.reason)
+	require.Nil(t, verdict.rejection)
 	require.Equal(t, big.NewInt(-10), observedBalance)
 	require.Equal(t, domain.ErrReasonInsufficientFunds, NewGlobalState().Apply(bulk).Reason)
 
@@ -436,7 +436,7 @@ send [USD 1] (
 		require.NoError(t, err)
 		require.True(t, present)
 	})
-	require.Empty(t, verdict.reason)
+	require.Nil(t, verdict.rejection)
 	require.Equal(t, "b:1", observedDestination)
 	require.Equal(t, domain.ErrReasonAccountNotMatchingType, strict.State.Apply(bulk).Reason)
 }
@@ -479,7 +479,7 @@ send $m (
 		observedBalance, err = store.GetBalance(t.Context(), "a:1", "", "USD", "")
 		require.NoError(t, err)
 	})
-	require.Empty(t, verdict.reason)
+	require.Nil(t, verdict.rejection)
 	require.Equal(t, new(big.Int).Sub(big.NewInt(8), maxAmount.ToBig()), observedBalance)
 	require.Equal(t, domain.ErrReasonVolumeOverflow, seeded.State.Apply(bulk).Reason)
 }
@@ -610,12 +610,12 @@ func TestScript_SkippableReferenceLeavesPlanningFailureToFSM(t *testing.T) {
 	}
 
 	refused := live.Admit(bulkOf(unplannable("fresh", false)))
-	require.Equal(t, domain.ErrReasonNumscriptCompileError, refused.reason)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, refused.rejection.Reason())
 
 	// The reference exists: admission still plans the script, and the FSM skips.
 	skipped := Bulk{Requests: []*servicepb.Request{unplannable("R", true)}, IdempotencyKey: "k"}
 	verdict := live.Admit(skipped)
-	require.Empty(t, verdict.reason)
+	require.Nil(t, verdict.rejection)
 	require.Contains(t, verdict.replanned, 0)
 
 	committed := live.ApplyAdmitted(skipped, verdict)
@@ -635,9 +635,9 @@ func TestScript_SkippableReferenceLeavesPlanningFailureToFSM(t *testing.T) {
 	// The reference is free: the FSM refuses with admission's reason.
 	fresh := Bulk{Requests: []*servicepb.Request{unplannable("fresh", true)}, IdempotencyKey: "fresh"}
 	verdict = live.Admit(fresh)
-	require.Empty(t, verdict.reason)
+	require.Nil(t, verdict.rejection)
 	require.Contains(t, verdict.replanned, 0)
-	require.Equal(t, refused.reason, live.ApplyAdmitted(fresh, verdict).Reason)
+	require.Equal(t, refused.rejection.Reason(), live.ApplyAdmitted(fresh, verdict).Reason)
 }
 
 func TestScript_EphemeralIdempotencyKeyLeavesPlanningFailureToFSM(t *testing.T) {
@@ -651,7 +651,7 @@ func TestScript_EphemeralIdempotencyKeyLeavesPlanningFailureToFSM(t *testing.T) 
 
 	bulk.HasEphemeralIdempotencyKey = true
 	verdict := live.Admit(bulk)
-	require.Empty(t, verdict.reason)
+	require.Nil(t, verdict.rejection)
 	require.Contains(t, verdict.replanned, 1)
 	require.Equal(t, domain.ErrReasonInsufficientFunds, live.ApplyAdmitted(bulk, verdict).Reason)
 }
@@ -667,7 +667,7 @@ func TestScript_ReferencePlanningFailureIsLeftToFSM(t *testing.T) {
 	vars := map[string]string{"m": "@world"}
 
 	inline := live.Admit(bulkOf(scriptReq("L", unplannableScript, vars, false)))
-	require.Equal(t, domain.ErrReasonNumscriptCompileError, inline.reason)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, inline.rejection.Reason())
 
 	saved := live.Apply(bulkOf(saveReq("L", "bad", "1.0.0", unplannableScript)))
 	require.True(t, saved.OK, saved.Reason)
@@ -679,10 +679,10 @@ func TestScript_ReferencePlanningFailureIsLeftToFSM(t *testing.T) {
 		require.Equal(t, domain.ErrReasonNumscriptNotFound, live.Apply(bulk).Reason, selector)
 
 		verdict := saved.State.Admit(bulk)
-		require.Empty(t, verdict.reason, selector)
+		require.Nil(t, verdict.rejection, selector)
 		require.Empty(t, verdict.forwarded, selector)
 		require.Contains(t, verdict.replanned, 0, selector)
-		require.Equal(t, inline.reason, saved.State.ApplyAdmitted(bulk, verdict).Reason, selector)
+		require.Equal(t, inline.rejection.Reason(), saved.State.ApplyAdmitted(bulk, verdict).Reason, selector)
 	}
 }
 
@@ -800,7 +800,7 @@ func TestScript_ReplannedCompileFailureIsIndependentOfBalanceChange(t *testing.T
 
 	bulk := Bulk{Requests: []*servicepb.Request{withReference(scriptReq("L", unplannableAfterReadScript, nil, false), "fresh", true)}, IdempotencyKey: "scaling"}
 	verdict := live.Admit(bulk)
-	require.Empty(t, verdict.reason)
+	require.Nil(t, verdict.rejection)
 	require.Contains(t, verdict.replanned, 0)
 	require.Equal(t, domain.ErrNumscriptScalingUnsupported.Reason(), live.ApplyAdmitted(bulk, verdict).Reason)
 
@@ -815,9 +815,12 @@ func TestScript_InlineScalingRejectedBeforeStateRead(t *testing.T) {
 	t.Parallel()
 
 	live, _ := scriptFixtures(t)
-	want := Admission{reason: domain.ErrNumscriptScalingUnsupported.Reason()}
-	require.Equal(t, want, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, false))))
-	require.Equal(t, want, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, true))))
+	want := refuse("NUMSCRIPT_SCALING_UNSUPPORTED", nil)
+	for _, force := range []bool{false, true} {
+		got := live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, force)))
+		require.True(t, want.equal(got.rejection), "force=%v: %+v", force, got.rejection)
+		require.Empty(t, got.forwarded)
+	}
 }
 
 func TestDescriptionReason(t *testing.T) {
@@ -834,6 +837,6 @@ func TestDescriptionReason(t *testing.T) {
 		"bad\u0085description":    domain.ErrNumscriptDescriptionInvalidChar.Reason(),
 		"bad\rdescription":        domain.ErrNumscriptDescriptionInvalidChar.Reason(),
 	} {
-		require.Equal(t, want, descriptionReason(description), "%q", description)
+		require.Equal(t, want, descriptionRejection(description).Reason(), "%q", description)
 	}
 }

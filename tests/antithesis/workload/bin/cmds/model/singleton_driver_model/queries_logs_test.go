@@ -89,6 +89,20 @@ func reasonErr(t *testing.T, code codes.Code, reason string) error {
 	return st.Err()
 }
 
+// failureErr is a business rejection carrying details' facts as its ErrorInfo
+// metadata, the way the server renders them.
+func failureErr(t *testing.T, code codes.Code, details *commonpb.FailureDetails) error {
+	t.Helper()
+
+	reason := strings.TrimPrefix(commonpb.FailureDetailsReason(details).String(), "ERROR_REASON_")
+	st, err := status.New(code, reason).WithDetails(&errdetails.ErrorInfo{
+		Domain: "ledger", Reason: reason, Metadata: commonpb.FailureDetailsFacts(details),
+	})
+	require.NoError(t, err)
+
+	return st.Err()
+}
+
 // LOGS agrees with the other targets on zero-operand combinators: And is
 // vacuously true, Or vacuously false, and an empty And nested in a conjunction
 // is the identity operand. Every verdict here is decided, so `known` holds.

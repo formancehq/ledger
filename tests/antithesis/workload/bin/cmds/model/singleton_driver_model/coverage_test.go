@@ -26,8 +26,8 @@ func TestCoverageMessages_OneProbePerWorkloadIndex(t *testing.T) {
 			"index %s is churned but has no coverage probe", wi.canonical)
 	}
 
-	require.Len(t, msgs, len(workloadIndexes())+21+len(applyCoverageMessages()),
-		"index, metadata, retype, Apply, checkpoint, lifecycle, account-date, closed-account, numscript-description, metadata-only, back-page, and bloom-policy probes")
+	require.Len(t, msgs, len(workloadIndexes())+23+len(applyCoverageMessages()),
+		"index, metadata, retype, Apply, checkpoint, lifecycle, account-date, closed-account, numscript-description, metadata-only, back-page, failure-facts, audit-details, and bloom-policy probes")
 }
 
 // Antithesis keys properties by message, so two probes sharing a name collapse
