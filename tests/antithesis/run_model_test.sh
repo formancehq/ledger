@@ -12,9 +12,10 @@
 #                and retries transients forever. This exercises leadership
 #                changes / recovery -- a lost-committed-state or double-apply
 #                bug surfaces as a model finding. Each killed node stays down
-#                DEAD_TIME seconds with a low snapshot threshold, so it rejoins
-#                via a snapshot install (not log replay) -- exercising snapshot
-#                transfer + follower restore.
+#                DEAD_TIME seconds on average with a low snapshot threshold, so
+#                a long outage rejoins via a snapshot install -- exercising
+#                snapshot transfer + follower restore -- and a short one via
+#                log replay.
 #
 # A "finding" is a failed antithesis assertion (a hit Unreachable, or an
 # Always/Sometimes whose condition was false), no verified model outcome, a
@@ -33,7 +34,8 @@
 #   RESTART_INTERVAL  seconds to soak between restarts, N>1 only; 0 disables restarts (default: 15)
 #   RECOVER_TIMEOUT   seconds to wait for N-voter recovery after a restart, N>1 only (default: 90)
 #   RESTORE_INTERVAL  seconds between backup/restore cycles, --restore only (default: 45)
-#   DEAD_TIME             seconds a killed node stays down, N>1 only (default: 30)
+#   DEAD_TIME             mean seconds a killed node stays down, drawn uniformly from
+#                         [DEAD_TIME/3, 2*DEAD_TIME-DEAD_TIME/3], N>1 only (default: 15)
 #   COMPACTION_MARGIN     raft log entries between snapshots; low forces snapshot recovery (default: 200)
 #   MAINTENANCE_INTERVAL  background WAL snapshot + checkpoint cadence (default: 10s)
 #   MODEL_LEDGERS     logical ledgers (default: driver default)
@@ -95,13 +97,13 @@ fi
 
 RESTART_INTERVAL="${RESTART_INTERVAL:-15}"
 RECOVER_TIMEOUT="${RECOVER_TIMEOUT:-90}"
-# A killed node stays down DEAD_TIME seconds (N>1). Combined with a low
-# COMPACTION_MARGIN and a short MAINTENANCE_INTERVAL, the leader snapshots and
-# compacts its Raft log past the dead node's last index during the outage, so
-# the node must rejoin via a snapshot install -- exercising the snapshot fetcher
-# / follower restore path -- instead of plain log replay. COMPACTION_MARGIN 200
-# matches the Antithesis runs.
-DEAD_TIME="${DEAD_TIME:-30}"
+# A killed node stays down DEAD_TIME seconds on average (N>1). Combined with a
+# low COMPACTION_MARGIN and a short MAINTENANCE_INTERVAL, the leader snapshots
+# and compacts its Raft log past the dead node's last index during a long
+# outage, so the node must rejoin via a snapshot install -- exercising the
+# snapshot fetcher / follower restore path; a short outage rejoins by log
+# replay. COMPACTION_MARGIN 200 matches the Antithesis runs.
+DEAD_TIME="${DEAD_TIME:-15}"
 COMPACTION_MARGIN="${COMPACTION_MARGIN:-200}"
 MAINTENANCE_INTERVAL="${MAINTENANCE_INTERVAL:-10s}"
 # WAL/data disk-usage guard (fraction). A blocked write is retried forever, so a
@@ -603,11 +605,13 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 		kill -9 "${SERVER_PIDS[$i]}" 2>/dev/null
 		wait "${SERVER_PIDS[$i]}" 2>/dev/null
 		SERVER_PIDS[$i]=""
-		# Stay down long enough for the leader to compact its log past this
-		# node's last index (the driver keeps writing on the surviving quorum),
-		# forcing a snapshot install on rejoin rather than log replay.
-		log "cycle $cycle: node $(( i + 1 )) down for ${DEAD_TIME}s"
-		sleep "$DEAD_TIME"
+		# A long outage lets the leader compact its log past this node's last
+		# index (the driver keeps writing on the surviving quorum), forcing a
+		# snapshot install on rejoin; a short one rejoins by log replay.
+		dead_min=$(( DEAD_TIME / 3 ))
+		dead_for=$(( dead_min + RANDOM % (2 * (DEAD_TIME - dead_min) + 1) ))
+		log "cycle $cycle: node $(( i + 1 )) down for ${dead_for}s"
+		sleep "$dead_for"
 		log "cycle $cycle: restarting node $(( i + 1 ))"
 		start_node "$i" rejoin
 		if wait_healthy "$RECOVER_TIMEOUT"; then

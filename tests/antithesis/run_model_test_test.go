@@ -117,8 +117,9 @@ printf '%s\n' "$now"
 	restartRelease := filepath.Join(tempDir, "restart-release")
 	require.NoError(t, exec.Command("mkfifo", restartBarrier).Run())
 	require.NoError(t, exec.Command("mkfifo", restartRelease).Run())
+	// DEAD_TIME=30 draws outages in [10, 50]s; every other sleep is shorter.
 	writeExecutable(t, fakeSleep, `#!/bin/sh
-if [ "$1" = "8" ]; then
+if [ "$1" -ge 10 ] 2>/dev/null; then
 	printf 'restarting\n' > "$FAKE_RESTART_BARRIER"
 	read -r _ < "$FAKE_RESTART_RELEASE"
 	exit 0
@@ -248,7 +249,7 @@ esac
 		"FAKE_DRIVER_BIN="+fakeDriver,
 		"FAKE_LEDGERCTL_BIN="+fakeLedgerctl,
 		"RESTART_INTERVAL=1",
-		"DEAD_TIME=8",
+		"DEAD_TIME=30",
 		"FAKE_RESTART_BARRIER="+restartBarrier,
 		"FAKE_RESTART_RELEASE="+restartRelease,
 		"FAKE_MODEL_SCENARIO="+scenario,
