@@ -146,17 +146,6 @@ func applyTombstoneFSMProposal(
 			Id:       &raftcmdpb.AttributeID{Id: id[:], Tag: tag},
 			AttrCode: uint32(item.code),
 		}
-		var birthSequence uint64
-		if item.code == dal.SubAttrVolume {
-			var volume domain.VolumeKey
-			require.NoError(t, volume.Unmarshal(item.key))
-			incarnation, getErr := attrs.AccountIncarnation.Get(handle, volume.AccountKey.Bytes())
-			require.NoError(t, getErr)
-			if incarnation != nil {
-				birthSequence = incarnation.GetBirthSequence()
-			}
-		}
-
 		var raw []byte
 
 		switch item.code {
@@ -189,7 +178,7 @@ func applyTombstoneFSMProposal(
 		require.NoError(t, err)
 
 		if raw != nil {
-			plan.Value = &raftcmdpb.AttributeValue{RawValue: raw, BirthSequence: birthSequence}
+			plan.Value = &raftcmdpb.AttributeValue{RawValue: raw}
 		}
 
 		plans = append(plans, plan)

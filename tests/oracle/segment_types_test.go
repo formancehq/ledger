@@ -55,7 +55,7 @@ func TestSegmentTypes_ConstraintSelectsTheType(t *testing.T) {
 	digits := map[string]*commonpb.SegmentType{"id": {Constraint: &commonpb.SegmentType_Uint64{Uint64: &commonpb.Uint64Constraint{}}}}
 
 	g := mustApply(t, NewGlobalState(),
-		add("num", "u:{id}", ephemeral, digits),
+		add("num", "u:{id}", normal, digits),
 		add("any", "{a}:{b}", normal, nil),
 	)
 	ls := g.Ledger("L")

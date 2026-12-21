@@ -73,7 +73,6 @@ func TestAdmitTransientMetadataSurvivesColdPreload(t *testing.T) {
 	account := domain.AccountKey{LedgerName: ledger, Account: addr}
 	incarnation, err := h.admission.attrs.AccountIncarnation.Get(h.admission.store, account.Bytes())
 	require.NoError(t, err)
-	require.Positive(t, incarnation.GetBirthSequence())
 	require.Nil(t, incarnation.GetInsertedAt())
 	require.Nil(t, incarnation.GetUpdatedAt())
 
@@ -89,7 +88,6 @@ func TestAdmitTransientMetadataSurvivesColdPreload(t *testing.T) {
 	for _, coverage := range proposal.GetExecutionPlan().GetAttributes() {
 		if coverage.GetAttrCode() == uint32(dal.SubAttrMetadata) {
 			require.NotNil(t, coverage.GetValue())
-			require.Equal(t, incarnation.GetBirthSequence(), coverage.GetValue().GetBirthSequence())
 			seeded = true
 		}
 	}

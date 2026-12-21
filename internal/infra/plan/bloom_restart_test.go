@@ -127,7 +127,7 @@ func TestBloomRestartAfterAccountWritePreservesColdCreditAndMetadata(t *testing.
 	credit(2, 10, true)
 	require.Equal(t, uint64(0), machine.Registry.Cache.CurrentGeneration(), "the new rows must precede the next rotation flush")
 
-	// Restart from persisted blocks and salted cache rows, then retire both
+	// Restart from persisted blocks and canonical cache rows, then retire both
 	// restored generations through ordinary apply rotations before the next write.
 	machine, snapshotter, restarted := newMachine()
 	filters = restarted
@@ -154,4 +154,16 @@ func TestBloomRestartAfterAccountWritePreservesColdCreditAndMetadata(t *testing.
 	value := &commonpb.MetadataValue{}
 	require.NoError(t, value.UnmarshalVT(seed.GetValue().GetRawValue()))
 	require.Equal(t, commonpb.NewStringValue("alice"), value)
+}
+
+func metadataPlan(t *testing.T, execution *raftcmdpb.ExecutionPlan) *raftcmdpb.AttributeCoverage {
+	t.Helper()
+	for _, plan := range execution.GetAttributes() {
+		if plan.GetAttrCode() == uint32(dal.SubAttrMetadata) {
+			return plan
+		}
+	}
+	t.Fatal("metadata coverage missing")
+
+	return nil
 }

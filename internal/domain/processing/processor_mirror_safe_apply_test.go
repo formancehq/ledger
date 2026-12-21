@@ -13,7 +13,6 @@ func TestIsMirrorSafeApplyAccountTypePersistence(t *testing.T) {
 	t.Parallel()
 	for persistence, want := range map[commonpb.AccountTypePersistence]bool{
 		commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT: false,
-		commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL: true,
 		commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL:    true,
 	} {
 		apply := &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddAccountType{AddAccountType: &raftcmdpb.AddAccountTypeOrder{

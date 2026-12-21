@@ -77,7 +77,7 @@ func TestHandleCreateLedger_InitialSchemaAndAccountTypes(t *testing.T) {
 			"user-checking": {
 				"name": "user-checking",
 				"pattern": "users:{id}:checking",
-				"persistence": "EPHEMERAL",
+				"persistence": "NORMAL",
 				"segmentTypes": {"id": {"type": "uint64"}}
 			}
 		}
@@ -102,7 +102,7 @@ func TestHandleCreateLedger_InitialSchemaAndAccountTypes(t *testing.T) {
 	at, ok := captured.GetAccountTypes()["user-checking"]
 	require.True(t, ok)
 	require.Equal(t, "users:{id}:checking", at.GetPattern())
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, at.GetPersistence())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, at.GetPersistence())
 	require.IsType(t, &commonpb.SegmentType_Uint64{}, at.GetSegmentTypes()["id"].GetConstraint())
 }
 

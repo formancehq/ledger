@@ -141,13 +141,7 @@ func flushAttributeAndCache[K attributes.Key, V proto.Message](
 
 	if bloomSlice != nil {
 		for _, update := range updates {
-			primaryID := update.ID
-			if cacheType == dal.SubAttrVolume || cacheType == dal.SubAttrMetadata {
-				// These cache slots include the account birth, while the
-				// primary attribute and its Bloom key remain canonical.
-				primaryID, _ = attributes.MakeKey(update.CanonicalKey)
-			}
-			*bloomSlice = append(*bloomSlice, primaryID)
+			*bloomSlice = append(*bloomSlice, update.ID)
 		}
 	}
 

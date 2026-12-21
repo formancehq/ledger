@@ -209,8 +209,6 @@ type logWindowRow struct {
 	sequence  uint64
 	purged    string
 	newKept   string
-	ephemeral string
-	accounts  string
 	required  bool
 }
 
@@ -230,8 +228,6 @@ type serverLogRow struct {
 	sequence  uint64
 	purged    string
 	newKept   string
-	ephemeral string
-	accounts  string
 	signed    bool
 }
 
@@ -256,8 +252,6 @@ func serverLogRows(logs []*commonpb.Log) []serverLogRow {
 			sequence:  l.GetSequence(),
 			purged:    renderServedVolumes(entry.GetPurgedVolumes()),
 			newKept:   renderServedVolumes(entry.GetNewKeptVolumes()),
-			ephemeral: renderServedVolumes(entry.GetEphemeralVolumes()),
-			accounts:  strings.Join(entry.GetPurgedAccounts(), ","),
 			signed:    l.GetResponseSignature() != nil,
 		})
 	}
@@ -370,8 +364,8 @@ func logWindowRowOf(ls oracle.LedgerState, row oracle.LogRow, required bool) log
 		id: row.ID, kind: row.Kind, payload: row.Payload,
 		tx: modelTxForLog(ls, row.TxID), revertsID: revertedIDForLog(ls, row),
 		date: row.Date, sequence: row.Sequence,
-		purged: row.PurgedVolumes, newKept: row.NewKeptVolumes, ephemeral: row.EphemeralVolumes,
-		accounts: row.PurgedAccounts, required: required,
+		purged: row.PurgedVolumes, newKept: row.NewKeptVolumes,
+		required: required,
 	}
 }
 
@@ -511,10 +505,10 @@ func logRowMatches(ledger string, row logWindowRow, got serverLogRow) bool {
 		return false
 	}
 
-	// The volume and closed-account annotations are derived, never learned: the
+	// The volume annotations are derived, never learned: the
 	// model runs the same end-of-bulk partition, so all are pinned exactly — an
 	// empty list included.
-	if got.purged != row.purged || got.newKept != row.newKept || got.ephemeral != row.ephemeral || got.accounts != row.accounts {
+	if got.purged != row.purged || got.newKept != row.newKept {
 		return false
 	}
 
@@ -839,8 +833,6 @@ func (c *Checker) validateLogQuery(ctx context.Context, client servicepb.BucketS
 				// Coverage: a descending page matched the model.
 				assert.Reachable("singleton_driver_model: reverse log query served results", internal.Details{"ledger": ledger})
 			}
-			emitCoverage(slices.ContainsFunc(page, func(row serverLogRow) bool { return row.accounts != "" }),
-				coveragePurgedAccountsMessage, internal.Details{"ledger": ledger})
 		}
 
 		return
@@ -885,7 +877,7 @@ func describeServerLogRows(page []serverLogRow) string {
 
 		parts = append(parts, strconv.FormatUint(row.id, 10)+":"+row.kind+"@"+date+
 			"/seq"+strconv.FormatUint(row.sequence, 10)+"["+row.payload+"]"+
-			"{purged="+row.purged+";newKept="+row.newKept+";ephemeral="+row.ephemeral+";accounts="+row.accounts+"}")
+			"{purged="+row.purged+";newKept="+row.newKept+"}")
 	}
 
 	return strings.Join(parts, ",")

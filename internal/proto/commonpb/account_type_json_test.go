@@ -13,8 +13,6 @@ func TestParsePersistence(t *testing.T) {
 		"":          AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
 		"normal":    AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
 		"NORMAL":    AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
-		"ephemeral": AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-		"EPHEMERAL": AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
 		"transient": AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
 		"TRANSIENT": AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
 	}
@@ -25,7 +23,7 @@ func TestParsePersistence(t *testing.T) {
 		require.Equal(t, want, got, "input %q", in)
 	}
 
-	_, err := ParsePersistence("bogus")
+	_, err := ParsePersistence("ephemeral")
 	require.Error(t, err)
 }
 
@@ -34,7 +32,6 @@ func TestPersistenceToStringRoundTrip(t *testing.T) {
 
 	for _, p := range []AccountTypePersistence{
 		AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
-		AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
 		AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
 	} {
 		got, err := ParsePersistence(PersistenceToString(p))

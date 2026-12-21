@@ -24,7 +24,6 @@ type statsUsage struct {
 	references uint64
 	reverts    uint64
 	numscripts uint64
-	evicted    uint64
 	transient  uint64
 }
 
@@ -35,7 +34,6 @@ type statsUsage struct {
 func modelUsage(ls oracle.LedgerState) statsUsage {
 	u := statsUsage{
 		numscripts: ls.MetadataOnlyExecutions(),
-		evicted:    ls.EphemeralEvicted(),
 		transient:  ls.TransientUsed(),
 	}
 
@@ -162,7 +160,6 @@ func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *co
 		references: stats.GetReferenceCount(),
 		reverts:    stats.GetRevertCount(),
 		numscripts: stats.GetNumscriptExecutionCount(),
-		evicted:    stats.GetEphemeralEvictedCount(),
 		transient:  stats.GetTransientUsedCount(),
 	}
 
@@ -179,7 +176,6 @@ func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *co
 			served.references <= m.references &&
 			served.reverts <= m.reverts &&
 			served.numscripts <= m.numscripts &&
-			served.evicted <= m.evicted &&
 			served.transient <= m.transient
 	}) {
 		modelMax := c.modelUsageCommitted(ledger)
@@ -190,13 +186,11 @@ func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *co
 			"serverReferences": served.references,
 			"serverReverts":    served.reverts,
 			"serverNumscripts": served.numscripts,
-			"serverEvicted":    served.evicted,
 			"serverTransient":  served.transient,
 			"modelPostings":    modelMax.postings,
 			"modelReferences":  modelMax.references,
 			"modelReverts":     modelMax.reverts,
 			"modelNumscripts":  modelMax.numscripts,
-			"modelEvicted":     modelMax.evicted,
 			"modelTransient":   modelMax.transient,
 			"foldDiag":         c.foldDiag(maxTicket),
 		})

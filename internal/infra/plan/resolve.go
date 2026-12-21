@@ -7,12 +7,10 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
-	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/preload"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -43,26 +41,6 @@ type resolveResult struct {
 	attributes      []*raftcmdpb.AttributeCoverage
 	idempotencyKeys []*raftcmdpb.ReloadIdempotencyKey
 	tracker         []attributes.U128
-}
-
-// accountCacheIdentity separates the canonical coverage/primary identity from
-// the incarnation-scoped cache identity for volume and account metadata.
-type accountCacheIdentity struct {
-	owner   domain.AccountKey
-	cacheID attributes.IDWithTag
-	birth   uint64
-	present bool
-}
-
-// ErrOrphanAccountAttribute reports a primary attribute without its account
-// incarnation. The producer cannot assign a source birth to that row.
-type ErrOrphanAccountAttribute struct {
-	AttrCode  byte
-	Canonical []byte
-}
-
-func (e *ErrOrphanAccountAttribute) Error() string {
-	return fmt.Sprintf("account attribute 0x%x has no incarnation: canonical=%x", e.AttrCode, e.Canonical)
 }
 
 // entrySlab holds three pre-sized backing arrays used to fabricate the
@@ -166,14 +144,12 @@ func resolveCoverage[T interface {
 	attrCache *cache.AttributeCache[T],
 	loader *preload.AttributeLoader[T],
 	getValue func(reader dal.PebbleGetter, canonicalKey []byte) (T, error),
-	source accountPreloadSource,
+	source preloadSource,
 	attrCode byte,
 	tracker []attributes.U128,
 	bloomFilter *bloom.Filter,
 	logger logging.Logger,
 	typeName string,
-	identities map[attributes.U128]accountCacheIdentity,
-	getOwner func(dal.PebbleGetter, []byte) (*commonpb.AccountIncarnation, error),
 ) (*resolveResult, error) {
 	var (
 		mu       sync.Mutex
@@ -193,18 +169,8 @@ func resolveCoverage[T interface {
 		canonicalKey := entry.Canonical
 		tag := entry.Tag
 		cacheID := id
-		identity, dependent := identities[id]
-		if dependent && identity.present {
-			cacheID = identity.cacheID.ID
-		}
-		// An absent incarnation must not consult old cache generations. The
-		// primary row must also be absent on a migrated/fresh store.
-		absentAccount := dependent && !identity.present
-
 		status := attrCache.CheckCache(nextIndex, cacheID)
-		if absentAccount && status != cache.CacheUnreachable {
-			status = cache.CacheMiss
-		}
+
 		switch status {
 		case cache.CacheUnreachable:
 			// Admission predicts ≥2 rotations between propose and apply.
@@ -278,35 +244,13 @@ func resolveCoverage[T interface {
 				defer func() { <-sem }()
 
 				seedID := cacheID
-				var sourceBirth uint64
-				var hasSourceOwner bool
-				var result *preload.LoadResult[T]
-				// Open before registering a shared load. No loader may wait
-				// for a new store lock while another plan holds this snapshot.
+				// Open before registering a shared load to preserve lock ordering.
 				store, err := source.open()
-				if err == nil && dependent {
-					var owner *commonpb.AccountIncarnation
-					owner, err = getOwner(store, identity.owner.Bytes())
-					if owner != nil {
-						hasSourceOwner = true
-						sourceBirth = owner.GetBirthSequence()
-						seedID = attributes.MakeIncarnationCacheKey(attributes.IDWithTag{ID: id, Tag: tag}, sourceBirth).ID
-					}
-				}
+				var result *preload.LoadResult[T]
 				if err == nil {
-					var reader dal.PebbleGetter = store
-					if !dependent && attrCode != dal.SubAttrAccountIncarnation {
-						reader = store.Live()
-					}
-					if dependent && !hasSourceOwner {
-						var value T
-						value, err = getValue(reader, canonicalKey)
-						result = &preload.LoadResult[T]{Value: value}
-					} else {
-						result, err = loader.LoadOrWait(seedID, boundary, cacheEpoch, func() (T, error) {
-							return getValue(reader, canonicalKey)
-						})
-					}
+					result, err = loader.LoadOrWait(seedID, boundary, cacheEpoch, func() (T, error) {
+						return getValue(store.Live(), canonicalKey)
+					})
 				}
 
 				mu.Lock()
@@ -326,13 +270,6 @@ func resolveCoverage[T interface {
 
 				var zero T
 				hasValue := any(result.Value) != any(zero)
-				if dependent && !hasSourceOwner && hasValue {
-					if firstErr == nil {
-						firstErr = &ErrOrphanAccountAttribute{AttrCode: attrCode, Canonical: append([]byte(nil), canonicalKey...)}
-					}
-
-					return
-				}
 
 				// Track bloom false positives: MayContain said "maybe" but Pebble
 				// had nothing. Only counts loads we actually performed (FromLoad).
@@ -351,9 +288,6 @@ func resolveCoverage[T interface {
 					}
 
 					coverage := slab.appendSeed(id, tag, attrCode, attrValue)
-					if dependent {
-						coverage.Value.BirthSequence = sourceBirth
-					}
 					plans = append(plans, coverage)
 
 					return

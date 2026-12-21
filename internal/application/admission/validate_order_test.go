@@ -1647,7 +1647,6 @@ func TestValidateOrder_MirrorRejectsTransientAccountType(t *testing.T) {
 		wantErr     error
 	}{
 		{"mirror with transient type", commonpb.LedgerMode_LEDGER_MODE_MIRROR, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, ErrMirrorTransientAccountType},
-		{"mirror with ephemeral type", commonpb.LedgerMode_LEDGER_MODE_MIRROR, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, nil},
 		{"mirror with normal type", commonpb.LedgerMode_LEDGER_MODE_MIRROR, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, nil},
 		{"normal ledger with transient type", commonpb.LedgerMode_LEDGER_MODE_NORMAL, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, nil},
 	} {

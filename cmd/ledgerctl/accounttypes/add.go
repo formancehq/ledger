@@ -31,8 +31,8 @@ Examples:
 	}
 
 	cmdutil.AddLedgerFlag(cmd)
-	cmd.Flags().String("persistence", "normal", "Volume persistence mode: normal, ephemeral (purge on zero), transient (never persisted, must be zero at batch end)")
-	cmdutil.RegisterEnumCompletion(cmd, "persistence", "normal", "ephemeral", "transient")
+	cmd.Flags().String("persistence", "normal", "Volume persistence mode: normal, transient (never persisted, must be zero at batch end)")
+	cmdutil.RegisterEnumCompletion(cmd, "persistence", "normal", "transient")
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
 	return cmd

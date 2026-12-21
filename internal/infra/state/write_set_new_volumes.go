@@ -51,30 +51,14 @@ func makeNewKeptKeySet(kept []attributes.Update[domain.VolumeKey, *raftcmdpb.Vol
 	return set
 }
 
-// splitPurged partitions partResult.purged into pure-ephemeral (was zero,
-// briefly touched, is zero at commit) and draining (was non-zero, back to
-// zero). The two sets are disjoint by definition — a purged update either
-// had a prior balance or did not.
-func splitPurged(purged []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) (ephemeral, draining map[volumeSetKey]struct{}) {
-	ephemeral = make(map[volumeSetKey]struct{})
-	draining = make(map[volumeSetKey]struct{})
-
-	for i := range purged {
-		key := volumeSetKey{
-			Ledger:  purged[i].Key.LedgerName,
-			Account: purged[i].Key.Account,
-			Asset:   purged[i].Key.Asset,
-			Color:   purged[i].Key.Color,
-		}
-
-		if isNewVolumeUpdate(purged[i]) {
-			ephemeral[key] = struct{}{}
-		} else {
-			draining[key] = struct{}{}
-		}
+// makePurgedKeySet identifies persisted cells drained after conversion to TRANSIENT.
+func makePurgedKeySet(purged []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) map[volumeSetKey]struct{} {
+	set := make(map[volumeSetKey]struct{}, len(purged))
+	for _, update := range purged {
+		set[volumeSetKey{Ledger: update.Key.LedgerName, Account: update.Key.Account, Asset: update.Key.Asset, Color: update.Key.Color}] = struct{}{}
 	}
 
-	return ephemeral, draining
+	return set
 }
 
 // buildTouchedByLog produces, for each order index, the deduplicated list of
@@ -84,8 +68,7 @@ func splitPurged(purged []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumeP
 // payload is deterministic across nodes and runs.
 //
 // This is the generalisation of buildPurgedByLog / buildNewByLog into one
-// helper — the caller supplies the intersection set (draining, ephemeral,
-// or new-kept). The color dimension is preserved so multi-bucket accounts are
+// helper — the caller supplies the intersection set (draining or new-kept). The color dimension is preserved so multi-bucket accounts are
 // attributed per (asset, color) bucket rather than collapsed onto the asset.
 func buildTouchedByLog(perOrderVolumeKeys [][]domain.VolumeKey, set map[volumeSetKey]struct{}) [][]*commonpb.TouchedVolume {
 	if len(perOrderVolumeKeys) == 0 || len(set) == 0 {

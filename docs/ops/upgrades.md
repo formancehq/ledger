@@ -275,12 +275,10 @@ outcome covers unresolved library selectors and revert targets. See the
 
 ### Account-by-asset index in RC.7
 
-`has asset` lists accounts with a volume cell for the asset, in any color.
-EPHEMERAL accounts stop matching after their cells are purged; TRANSIENT
-accounts match only while a cell persisted before the type change remains;
-NORMAL accounts retain a zero-balance cell. RC.7 writes one read-index event
-per volume cell in its fresh storage epoch. RC.6 index rows cannot be read or
-converted by RC.7, and no RC.6-to-RC.7 index rebuild is offered. See the
+`has asset` lists accounts with a persisted volume cell in any color. NORMAL
+accounts retain zero-balance cells; TRANSIENT accounts match only while a cell
+persisted before the type change remains. RC.7 uses per-cell read-index events
+on fresh volumes; RC.6 read stores remain with their matching binary. See the
 [read-index format](../technical/architecture/subsystems/read-path/readstore-event-keys.md).
 
 **Maintainer-approved backup artifact exception (PR #2600):** the
@@ -1423,12 +1421,9 @@ cutover, use an unprefixed or `UTC` expression. See
 
 ## Repairing historical transaction address indexes
 
-A builder fix can preserve transaction-address history for purged EPHEMERAL
-volume cells without changing primary business data, audit records, Raft entries,
-or the protocol revision. Existing READY address indexes may still omit rows
-written by an older builder. Restarting a server resumes its committed cursor;
-it does not revisit those rows. Repeating `CreateIndex` for an existing index
-returns a conflict and does not repair it.
+An existing READY address index is not rebuilt when a server restarts or when
+`CreateIndex` is repeated. If a builder fix requires replaying retained history,
+use the explicit rebuild procedure below.
 
 After upgrading **every replica** to the fixed binary, explicitly rebuild each
 configured transaction address index affected by the omission. An older replica

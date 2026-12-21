@@ -1721,8 +1721,6 @@ func (x *AccountType) MarshalJSON() ([]byte, error) {
 			switch x.Persistence {
 			case AccountTypePersistence_ACCOUNT_TYPE_NORMAL:
 				return "ACCOUNT_TYPE_NORMAL"
-			case AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL:
-				return "ACCOUNT_TYPE_EPHEMERAL"
 			case AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
 				return "ACCOUNT_TYPE_TRANSIENT"
 			default:
@@ -1777,7 +1775,6 @@ func (x *LedgerStats) MarshalJSON() ([]byte, error) {
 		VolumeCount             uint64 `json:"volumeCount"`
 		ReferenceCount          uint64 `json:"referenceCount"`
 		PostingCount            uint64 `json:"postingCount"`
-		EphemeralEvictedCount   uint64 `json:"ephemeralEvictedCount"`
 		TransientUsedCount      uint64 `json:"transientUsedCount"`
 		RevertCount             uint64 `json:"revertCount"`
 		NumscriptExecutionCount uint64 `json:"numscriptExecutionCount"`
@@ -1787,7 +1784,6 @@ func (x *LedgerStats) MarshalJSON() ([]byte, error) {
 		VolumeCount:             x.VolumeCount,
 		ReferenceCount:          x.ReferenceCount,
 		PostingCount:            x.PostingCount,
-		EphemeralEvictedCount:   x.EphemeralEvictedCount,
 		TransientUsedCount:      x.TransientUsedCount,
 		RevertCount:             x.RevertCount,
 		NumscriptExecutionCount: x.NumscriptExecutionCount,

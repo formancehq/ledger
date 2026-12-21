@@ -100,105 +100,6 @@ func TestIsVolumeZeroBalance(t *testing.T) {
 	})
 }
 
-func TestPartitionEphemeralVolumes(t *testing.T) {
-	t.Parallel()
-
-	machine, _, _ := newTestMachine(t)
-
-	// Register a ledger with an ephemeral account type.
-	ledgerInfo := &commonpb.LedgerInfo{
-		Name: "test",
-		Id:   1,
-		AccountTypes: map[string]*commonpb.AccountType{
-			"clearing": {
-				Name:        "clearing",
-				Pattern:     "clearing:{id}",
-				Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-			},
-			"user": {
-				Name:    "user",
-				Pattern: "users:{id}",
-			},
-		},
-	}
-
-	// Put ledger into the parent KeyStore so partitionEphemeralVolumes can find it.
-	_, _, err := machine.Registry.Ledgers.KeyStore().Put(
-		(&domain.LedgerKey{Name: "test"}).Bytes(),
-		ledgerInfo,
-	)
-	require.NoError(t, err)
-
-	derived := NewDerivedRegistry(machine.Registry)
-	derived.Ledgers.Put(domain.LedgerKey{Name: "test"}, ledgerInfo)
-
-	buf := &WriteSet{
-		fsm:              machine,
-		Derived:          derived,
-		gatedLedgerTypes: gatedTypesFor(ledgerInfo),
-	}
-
-	updates := []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{
-		{
-			// Ephemeral + zero balance → should be purged
-			Key:          domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "clearing:tx1"}, Asset: "USD"},
-			CanonicalKey: (&domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "clearing:tx1"}, Asset: "USD"}).Bytes(),
-			New: &raftcmdpb.VolumePair{
-				Input:  commonpb.NewUint256FromUint64(100),
-				Output: commonpb.NewUint256FromUint64(100),
-			},
-		},
-		{
-			// Ephemeral + non-zero balance → should be kept
-			Key:          domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "clearing:tx2"}, Asset: "EUR"},
-			CanonicalKey: (&domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "clearing:tx2"}, Asset: "EUR"}).Bytes(),
-			New: &raftcmdpb.VolumePair{
-				Input:  commonpb.NewUint256FromUint64(200),
-				Output: commonpb.NewUint256FromUint64(50),
-			},
-		},
-		{
-			// A persisted normal zero row must be kept but not classified as
-			// newly created again on a later commit (EN-2051).
-			Key:          domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "users:alice"}, Asset: "USD"},
-			CanonicalKey: (&domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "users:alice"}, Asset: "USD"}).Bytes(),
-			Old: kv.Some(&raftcmdpb.VolumePair{
-				Input:  commonpb.NewUint256FromUint64(0),
-				Output: commonpb.NewUint256FromUint64(0),
-			}),
-			New: &raftcmdpb.VolumePair{
-				Input:  commonpb.NewUint256FromUint64(0),
-				Output: commonpb.NewUint256FromUint64(0),
-			},
-		},
-		{
-			// No matching type + zero balance → should be kept
-			Key:          domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "unknown:addr"}, Asset: "USD"},
-			CanonicalKey: (&domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "unknown:addr"}, Asset: "USD"}).Bytes(),
-			New: &raftcmdpb.VolumePair{
-				Input:  commonpb.NewUint256FromUint64(50),
-				Output: commonpb.NewUint256FromUint64(50),
-			},
-		},
-	}
-
-	result, err := buf.partitionVolumes(updates)
-	require.NoError(t, err)
-
-	require.Len(t, result.purged, 1)
-	require.Equal(t, "clearing:tx1", result.purged[0].Key.Account)
-
-	require.Len(t, result.kept, 3)
-	newKeptAccounts := make([]string, 0, len(result.kept))
-	for _, update := range result.kept {
-		if isNewVolumeUpdate(update) {
-			newKeptAccounts = append(newKeptAccounts, update.Key.Account)
-		}
-	}
-	require.ElementsMatch(t, []string{"clearing:tx2", "unknown:addr"}, newKeptAccounts)
-	require.Empty(t, result.transient)
-}
-
 func TestPartitionVolumesTransient(t *testing.T) {
 	t.Parallel()
 
@@ -274,7 +175,7 @@ func TestPartitionVolumesTransient(t *testing.T) {
 	require.Empty(t, result.purged)
 }
 
-// TestPartitionVolumesTransient_PreExistingBalance covers the ephemeral-mirror
+// TestPartitionVolumesTransient_PreExistingBalance covers the persisted-cell drain
 // lifecycle for an account that gained a non-zero balance under a default-normal
 // policy before its pattern was matched by a TRANSIENT type. As long as the
 // running cumulative stays unbalanced, the update is kept (0xF1 reflects the
@@ -509,7 +410,7 @@ func TestBuildPurgedByLog_KeepsAssetDimension(t *testing.T) {
 	t.Parallel()
 
 	const ledger = "ledger-a"
-	account := "ephemeral:multi"
+	account := "transient:multi"
 
 	// purged set contains only (account, USD) — the EUR cell is kept.
 	purged := map[volumeSetKey]struct{}{

@@ -6402,8 +6402,6 @@ type LedgerLogReader interface {
 	GetId() uint64
 	GetPurgedVolumes() TouchedVolumeListReader
 	GetNewKeptVolumes() TouchedVolumeListReader
-	GetEphemeralVolumes() TouchedVolumeListReader
-	GetPurgedAccounts() []string
 	Mutate() *LedgerLog
 }
 
@@ -6435,14 +6433,6 @@ func (r *ledgerLogReadonly) GetPurgedVolumes() TouchedVolumeListReader {
 
 func (r *ledgerLogReadonly) GetNewKeptVolumes() TouchedVolumeListReader {
 	return NewTouchedVolumeListReader((*LedgerLog)(r).GetNewKeptVolumes())
-}
-
-func (r *ledgerLogReadonly) GetEphemeralVolumes() TouchedVolumeListReader {
-	return NewTouchedVolumeListReader((*LedgerLog)(r).GetEphemeralVolumes())
-}
-
-func (r *ledgerLogReadonly) GetPurgedAccounts() []string {
-	return slices.Clone((*LedgerLog)(r).GetPurgedAccounts())
 }
 
 func (r *ledgerLogReadonly) Mutate() *LedgerLog {
@@ -26041,7 +26031,6 @@ type LedgerStatsReader interface {
 	GetVolumeCount() uint64
 	GetReferenceCount() uint64
 	GetPostingCount() uint64
-	GetEphemeralEvictedCount() uint64
 	GetTransientUsedCount() uint64
 	GetRevertCount() uint64
 	GetNumscriptExecutionCount() uint64
@@ -26065,10 +26054,6 @@ func (r *ledgerStatsReadonly) GetReferenceCount() uint64 {
 
 func (r *ledgerStatsReadonly) GetPostingCount() uint64 {
 	return (*LedgerStats)(r).GetPostingCount()
-}
-
-func (r *ledgerStatsReadonly) GetEphemeralEvictedCount() uint64 {
-	return (*LedgerStats)(r).GetEphemeralEvictedCount()
 }
 
 func (r *ledgerStatsReadonly) GetTransientUsedCount() uint64 {

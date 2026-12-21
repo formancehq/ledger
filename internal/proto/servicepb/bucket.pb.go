@@ -102,7 +102,7 @@ const (
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH           CheckStoreErrorType = 7
 	// Emitted when the (ledger, account, asset) tuples persisted in
 	// AppliedProposal.TransientVolumes or LedgerLog.PurgedVolumes do not
-	// match the set the replay-time SimulateEphemeralPurge derived for the
+	// match the set the replay-time SimulateTransientPurge derived for the
 	// same proposal. Surfaces corruption on the unhashed projection caches
 	// the index builder consumes — the audit hash chain itself is
 	// verified separately by HASH_MISMATCH.
@@ -177,7 +177,7 @@ const (
 	// decoded from the chain-bound AuditItem orders), and VolumeCount / MetadataCount / ReferenceCount against a
 	// recount of the stored attribute rows those counters summarize — the rows
 	// themselves are verified entry-by-entry by their own passes.
-	// EphemeralEvictedCount / TransientUsedCount are informational and excluded.
+	// TransientUsedCount is informational and excluded.
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH CheckStoreErrorType = 18
 	// Emitted when the numscript library projections (SubAttrNumscriptContent
 	// immutable version entries and SubAttrNumscriptVersion latest pointers)

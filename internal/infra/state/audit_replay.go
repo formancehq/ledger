@@ -188,7 +188,7 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	// Audited orders have no execution-plan coverage bits. The live FSM opens
 	// touched account lifetimes after transient validation and before Merge;
 	// replay must do the same so subsequent orders resolve the same volume base.
-	if incarnationErr := buffer.ensureAccountIncarnations(scope, result.MinLogSequence); incarnationErr != nil {
+	if incarnationErr := buffer.ensureAccountIncarnations(scope); incarnationErr != nil {
 		return nil, fmt.Errorf("opening audited account incarnations: %w", incarnationErr)
 	}
 

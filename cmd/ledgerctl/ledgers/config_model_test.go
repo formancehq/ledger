@@ -56,10 +56,10 @@ func TestConfigStructuredRoundTrip(t *testing.T) {
 			"blockchain": {Name: "blockchain", Pattern: "btc:{address}"},
 			"burn":       {Name: "burn", Pattern: "burn"},
 			// Non-default persistence values must round-trip — otherwise
-			// `apply` silently re-creates ephemeral/transient types as
+			// `apply` silently re-creates transient types as
 			// `normal`, flipping volume storage behavior (see #493).
 			"fees":    {Name: "fees", Pattern: "fees:{height}:{txhash}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
-			"mempool": {Name: "mempool", Pattern: "mempool:{txhash}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+			"mempool": {Name: "mempool", Pattern: "mempool:{txhash}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL},
 		},
 		MetadataSchema: &commonpb.MetadataSchema{
 			AccountFields: map[string]*commonpb.MetadataFieldSchema{
@@ -159,7 +159,7 @@ func TestConfigPreparedQueryFilterExportReapplies(t *testing.T) {
 }
 
 // TestDiffAccountTypePersistenceChange asserts ComputeDiff catches a
-// persistence flip — without this, editing `persistence: ephemeral → transient`
+// persistence flip — without this, editing `persistence: normal → transient`
 // in a manifest would silently be a no-op at apply time (the previous diff
 // only inspected `pattern`).
 func TestDiffAccountTypePersistenceChange(t *testing.T) {
@@ -167,7 +167,7 @@ func TestDiffAccountTypePersistenceChange(t *testing.T) {
 
 	current := &EditableConfig{
 		AccountTypes: map[string]EditableAccountType{
-			"fees": {Pattern: "fees:{height}:{txhash}", Persistence: "ephemeral"},
+			"fees": {Pattern: "fees:{height}:{txhash}", Persistence: "normal"},
 		},
 	}
 	desired := &EditableConfig{
@@ -187,7 +187,7 @@ func TestDiffAccountTypePersistenceChange(t *testing.T) {
 
 // TestDiffAccountTypePersistenceSpellingEquivalence asserts ComputeDiff
 // normalizes through ParsePersistence so equivalent spellings ("", "normal",
-// "NORMAL", "Normal" — same for ephemeral/transient) don't trigger spurious
+// "NORMAL", "Normal" — same for transient) don't trigger spurious
 // remove+add cycles when a user hand-edits the exported manifest.
 func TestDiffAccountTypePersistenceSpellingEquivalence(t *testing.T) {
 	t.Parallel()
@@ -199,7 +199,7 @@ func TestDiffAccountTypePersistenceSpellingEquivalence(t *testing.T) {
 	}{
 		{"normal default vs explicit", "", "normal"},
 		{"normal uppercase", "", "NORMAL"},
-		{"ephemeral case-insensitive", "ephemeral", "EPHEMERAL"},
+		{"normal case-insensitive", "normal", "NORMAL"},
 		{"transient title-case", "transient", "Transient"},
 	}
 

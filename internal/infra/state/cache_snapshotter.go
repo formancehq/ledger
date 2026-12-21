@@ -385,13 +385,6 @@ func (s *CacheSnapshotter) MirrorPreload(batch *dal.WriteSession, gen0Byte, gen1
 	return slot.MirrorPreload(batch, gen0Byte, gen1Byte, attrID, value.GetRawValue())
 }
 
-// MirrorPreloadWithID seeds an incarnation-scoped cache slot. The caller has
-// already validated the plan's canonical coverage ID and birth observation;
-// only this cache identity is used for the in-memory and 0xFF mirrors.
-func (s *CacheSnapshotter) MirrorPreloadWithID(batch *dal.WriteSession, gen0Byte, gen1Byte byte, identity attributes.IDWithTag, attrCode byte, value *raftcmdpb.AttributeValue) error {
-	return s.MirrorPreload(batch, gen0Byte, gen1Byte, &raftcmdpb.AttributeID{Id: identity.ID.Bytes(), Tag: identity.Tag}, attrCode, value)
-}
-
 func (s *CacheSnapshotter) ValidatePreload(attrID *raftcmdpb.AttributeID, attrCode byte, value *raftcmdpb.AttributeValue) error {
 	slot, ok := s.slotByAttrCode[attrCode]
 	if !ok {
@@ -401,16 +394,6 @@ func (s *CacheSnapshotter) ValidatePreload(attrID *raftcmdpb.AttributeID, attrCo
 	return slot.ValidatePreload(attrID, value.GetRawValue())
 }
 
-// ValidatePreloadWithID checks the cache slot the apply path will actually
-// populate, rather than the canonical coverage slot used by the scope gate.
-func (s *CacheSnapshotter) ValidatePreloadWithID(identity attributes.IDWithTag, attrCode byte, value *raftcmdpb.AttributeValue) error {
-	return s.ValidatePreload(&raftcmdpb.AttributeID{Id: identity.ID.Bytes(), Tag: identity.Tag}, attrCode, value)
-}
-
-// persistLeanProtoEntries writes all entries from a KV store to 0xFF in lean format.
-// Tombstones (entry.Deleted) are written as a 9-byte row with the flag byte
-// set and no payload: entry.Data is never marshaled, so a tombstone cannot
-// resurrect a value on restore.
 func persistLeanProtoEntries[V interface {
 	MarshalVT() ([]byte, error)
 }](batch *dal.WriteSession, genByte, cacheType byte, store kv.KV[attributes.U128, attributes.Entry[V]]) error {
@@ -990,9 +973,7 @@ func (s *CacheSnapshotter) hasPersistedBloomBlocks(store dal.RecoveryReader) (bo
 }
 
 // replayBloomFromCache adds canonical-keyed cache slots from gen0 and gen1
-// to the Bloom filters, filling gaps since the last rotation flush. Volume
-// and account-metadata slots use birth-scoped IDs and are excluded: their
-// canonical blocks are persisted with each successful proposal.
+// to the Bloom filters, filling gaps since the last rotation flush.
 // Adding duplicates is harmless for a bloom filter.
 //
 // The filter snapshot is captured once so that all attribute types are resolved
@@ -1006,12 +987,6 @@ func (s *CacheSnapshotter) replayBloomFromCache(ctx context.Context) error {
 	snap := s.bloomFilters.Snapshot()
 
 	for _, slot := range s.slots {
-		if slot.CacheType() == dal.SubAttrVolume || slot.CacheType() == dal.SubAttrMetadata {
-			// These keys include the incarnation birth, whereas Bloom uses
-			// canonical address-based hashes. Their complete canonical Bloom
-			// blocks commit with each successful proposal, before the seal advances.
-			continue
-		}
 		f := snap.FilterForAttrType(slot.CacheType())
 		if f == nil {
 			continue

@@ -42,7 +42,7 @@ func TestMirrorWritesAgainstServer(t *testing.T) {
 		}}}
 	}
 	transient := commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
-	ephemeral := commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
+	normal := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 
 	inMirror, validation := domain.ErrReasonLedgerInMirrorMode, domain.ErrReasonValidation
 	for _, tc := range []struct {
@@ -50,9 +50,9 @@ func TestMirrorWritesAgainstServer(t *testing.T) {
 		want string
 	}{
 		{mirror("refused", map[string]*commonpb.AccountType{"t-1": {Pattern: "t-1:{id}", Persistence: transient}}), validation},
-		{mirror("M", map[string]*commonpb.AccountType{"t-1": {Pattern: "t-1:{id}", Persistence: ephemeral}}), ""},
+		{mirror("M", map[string]*commonpb.AccountType{"t-1": {Pattern: "t-1:{id}", Persistence: normal}}), ""},
 		{actions.AddAccountTypeWithPersistenceAction("M", "t-2", "t-2:{id}", transient), inMirror},
-		{actions.AddAccountTypeWithPersistenceAction("M", "t-3", "t-3:{id}", ephemeral), ""},
+		{actions.AddAccountTypeWithPersistenceAction("M", "t-3", "t-3:{id}", normal), ""},
 		{actions.RemoveAccountTypeAction("M", "t-3"), ""},
 		{actions.SaveLedgerMetadataAction("M", map[string]string{"region": "eu"}), ""},
 		{actions.DeleteLedgerMetadataAction("M", "region"), ""},

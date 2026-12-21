@@ -21,8 +21,6 @@ import (
 // without importing newer audit metadata from the main-store registry.
 type ledgerIndexConfig struct {
 	byCanonical map[string]*commonpb.Index
-	// initialBackfill identifies the ordered owner of reverse bookkeeping during an initial build.
-	initialBackfill bool
 }
 
 // newLedgerIndexConfig creates a new ledgerIndexConfig with the map initialized.
@@ -433,7 +431,6 @@ func (c *ledgerIndexConfig) indexesPostingAddressMappings() bool {
 
 // indexesPostingDerived reports whether any enabled index is derived from
 // transaction postings and therefore needs the per-log excluded-volume set
-// (transient/purged volumes) to skip ephemeral accounts. Covers the tx address
 // mappings and the account has-asset index — the account-asset index alone is
 // enough to require exclusion, otherwise asset-presence rows would be written
 // for transient/purged volumes on ledgers that enable only that index.

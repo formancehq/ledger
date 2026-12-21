@@ -98,21 +98,6 @@ entities were selected, wrong counter arithmetic, volume annotation or amount
 belongs here. Always record the source audit horizon and projection cursor so a
 timing race cannot masquerade as a financial discrepancy.
 
-Zero-volume lifecycle needs explicit classification. Persistent, draining,
-new-kept, ephemeral and transient cells have different storage and annotation
-paths. The independent oracle retains the arithmetic value and separately models
-whether the row should exist. Missing a deliberately purged zero row is not lost
-money; keeping a wrong non-zero value or computing the wrong derived count is.
-For NORMAL-to-EPHEMERAL conversion, exercise a metadata-only closing write and
-an earlier write followed by a final chart change. Retained zero-balance cells
-in untouched assets/colors must decrement volume cardinality and increment
-evictions through the persisted per-account usage count remaining after
-proposal-wide deduplicated per-cell purges. Compare closure logs, per-account
-projection rows and current usage at its exact audit cursor, then refund and
-rebuild to detect double counts or stale lifetime cardinality. Include closure
-and refund both within one usage batch and across batch/restart boundaries;
-closed rows must disappear and ledger deletion/recreation must reset baselines.
-
 ## Ownership and exclusions
 
 Assign one root cause by the violated contract and required correction. Shared
@@ -153,7 +138,7 @@ Useful scenario families are:
 - pinned-horizon comparison of independent fold, primary projections, checker
   replay and authoritative reads, followed by current secondary projection
   comparison after an exact progress barrier;
-- zero-volume persistent/draining/ephemeral/transient transitions and ledger
+- zero-volume persistent/draining/transient transitions and ledger
   deletion, with row existence separated from arithmetic value.
 
 Reject or re-route a candidate when the alleged imbalance comes from comparing

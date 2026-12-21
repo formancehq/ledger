@@ -15,7 +15,7 @@ import (
 // transactionUpdatedAt is the updated_at the log's order stamped on the
 // existing transaction it changed, or nil when it stamped none.
 // rawLedgerTypes tracks the raw account type map for add/remove mutations.
-// ledgerAccountTypes tracks pre-compiled account types for ephemeral purge simulation.
+// ledgerAccountTypes tracks pre-compiled account types for transient cleanup simulation.
 //
 // Extracted from internal/application/check/checker.go for reuse across
 // the integrity checker and the backup restore pipeline.
@@ -28,7 +28,7 @@ func ReplayLedgerLog(
 	w Writer,
 	rawLedgerTypes map[string]map[string]*commonpb.AccountType,
 	ledgerAccountTypes map[string][]accounttype.CompiledType,
-	ephemeralPurgeBuffer *EphemeralPurgeBuffer,
+	transientPurgeBuffer *TransientPurgeBuffer,
 ) error {
 	switch p := payload.GetPayload().(type) {
 	case *commonpb.LedgerLogPayload_AddedAccountType:
@@ -70,7 +70,7 @@ func ReplayLedgerLog(
 			return err
 		}
 
-		if err := replayEphemeralPurge(ledger, tx.GetPostings(), w, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+		if err := replayTransientPurge(ledger, tx.GetPostings(), w, ledgerAccountTypes, transientPurgeBuffer); err != nil {
 			return err
 		}
 
@@ -135,7 +135,7 @@ func ReplayLedgerLog(
 			return err
 		}
 
-		if err := replayEphemeralPurge(ledger, revertTx.GetPostings(), w, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+		if err := replayTransientPurge(ledger, revertTx.GetPostings(), w, ledgerAccountTypes, transientPurgeBuffer); err != nil {
 			return err
 		}
 
@@ -274,7 +274,7 @@ func ReplayLedgerLog(
 	return nil
 }
 
-type pendingEphemeralPurge struct {
+type pendingTransientPurge struct {
 	postings []*commonpb.Posting
 }
 
@@ -290,30 +290,30 @@ type pendingEphemeralPurge struct {
 // replay consumers (backup rebuild) pass nil to discard.
 type ExclusionCollector func(ledger, account, asset, color string)
 
-// EphemeralPurgeBuffer accumulates transaction postings until the caller reaches
+// TransientPurgeBuffer accumulates transaction postings until the caller reaches
 // the same proposal boundary used by the FSM's WriteSet.Merge().
-type EphemeralPurgeBuffer struct {
-	byLedger map[string]*pendingEphemeralPurge
+type TransientPurgeBuffer struct {
+	byLedger map[string]*pendingTransientPurge
 	ledgers  []string
 }
 
-// NewEphemeralPurgeBuffer creates a buffer for replay callers that know batch
+// NewTransientPurgeBuffer creates a buffer for replay callers that know batch
 // boundaries, such as the integrity checker via audit entries.
-func NewEphemeralPurgeBuffer() *EphemeralPurgeBuffer {
-	return &EphemeralPurgeBuffer{
-		byLedger: make(map[string]*pendingEphemeralPurge),
+func NewTransientPurgeBuffer() *TransientPurgeBuffer {
+	return &TransientPurgeBuffer{
+		byLedger: make(map[string]*pendingTransientPurge),
 	}
 }
 
 // Add records postings for a ledger in the current replay batch.
-func (b *EphemeralPurgeBuffer) Add(ledger string, postings []*commonpb.Posting) {
+func (b *TransientPurgeBuffer) Add(ledger string, postings []*commonpb.Posting) {
 	if b == nil || len(postings) == 0 {
 		return
 	}
 
 	pending := b.byLedger[ledger]
 	if pending == nil {
-		pending = &pendingEphemeralPurge{}
+		pending = &pendingTransientPurge{}
 		b.byLedger[ledger] = pending
 		b.ledgers = append(b.ledgers, ledger)
 	}
@@ -325,7 +325,7 @@ func (b *EphemeralPurgeBuffer) Add(ledger string, postings []*commonpb.Posting) 
 // collector — when non-nil — is invoked once per purged (ledger, account,
 // asset) so the integrity checker can derive its exclusion set from the
 // hash-bound audit trail rather than the unhashed proto records.
-func (b *EphemeralPurgeBuffer) Flush(
+func (b *TransientPurgeBuffer) Flush(
 	w Writer,
 	ledgerAccountTypes map[string][]accounttype.CompiledType,
 	collector ExclusionCollector,
@@ -336,7 +336,7 @@ func (b *EphemeralPurgeBuffer) Flush(
 
 	for _, ledger := range b.ledgers {
 		pending := b.byLedger[ledger]
-		if err := SimulateEphemeralPurge(ledger, pending.postings, w, ledgerAccountTypes, collector); err != nil {
+		if err := SimulateTransientPurge(ledger, pending.postings, w, ledgerAccountTypes, collector); err != nil {
 			return err
 		}
 	}
@@ -347,15 +347,15 @@ func (b *EphemeralPurgeBuffer) Flush(
 	return nil
 }
 
-func replayEphemeralPurge(
+func replayTransientPurge(
 	ledger string,
 	postings []*commonpb.Posting,
 	w Writer,
 	ledgerAccountTypes map[string][]accounttype.CompiledType,
-	ephemeralPurgeBuffer *EphemeralPurgeBuffer,
+	transientPurgeBuffer *TransientPurgeBuffer,
 ) error {
-	if ephemeralPurgeBuffer != nil {
-		ephemeralPurgeBuffer.Add(ledger, postings)
+	if transientPurgeBuffer != nil {
+		transientPurgeBuffer.Add(ledger, postings)
 
 		return nil
 	}
@@ -363,7 +363,7 @@ func replayEphemeralPurge(
 	// Single-log replay path (no buffer): no exclusion collection — callers
 	// that need derived exclusions go through the buffered path which flushes
 	// at proposal boundaries.
-	return SimulateEphemeralPurge(ledger, postings, w, ledgerAccountTypes, nil)
+	return SimulateTransientPurge(ledger, postings, w, ledgerAccountTypes, nil)
 }
 
 // ProposalBoundaryTracker closes a replayed proposal when an audit success
@@ -429,14 +429,14 @@ func ApplyPostings(
 	return nil
 }
 
-// SimulateEphemeralPurge checks if any account volumes affected by the postings
-// have reached zero balance (input == output) on an ephemeral or transient
+// SimulateTransientPurge checks if any account volumes affected by the postings
+// have reached zero balance (input == output) on a transient
 // account type. If so, it deletes the volume, mirroring the real purge in
 // WriteSet.Merge(). When collector is non-nil, every purged
 // (ledger, account, asset) tuple is reported to it — the integrity checker
 // uses this to build its exclusion set independently of the unhashed
 // AppliedProposal / LedgerLog proto records.
-func SimulateEphemeralPurge(
+func SimulateTransientPurge(
 	ledger string,
 	postings []*commonpb.Posting,
 	w Writer,
@@ -482,7 +482,7 @@ func SimulateEphemeralPurge(
 
 				pair, err := w.GetVolume(keyBytes)
 				if err != nil {
-					return fmt.Errorf("reading volume for ephemeral check: %w", err)
+					return fmt.Errorf("reading volume for transient check: %w", err)
 				}
 
 				if pair == nil {
@@ -495,7 +495,7 @@ func SimulateEphemeralPurge(
 
 				if inBig.Cmp(outBig) == 0 {
 					if err := w.DeleteVolume(keyBytes); err != nil {
-						return fmt.Errorf("deleting ephemeral volume: %w", err)
+						return fmt.Errorf("deleting transient volume: %w", err)
 					}
 					if collector != nil {
 						collector(ledger, addr, p.GetAsset(), p.GetColor())

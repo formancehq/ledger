@@ -12,7 +12,7 @@ import (
 )
 
 // Exercise both log dispatchers and the fast backfill's wire decoder/writer.
-// Historical membership outlives an individual EPHEMERAL volume cell, while
+// Historical membership outlives an individual TRANSIENT volume cell, while
 // current has-asset membership must still exclude that cell.
 func TestHistoricalAddressMappingsSurvivePurgedCells(t *testing.T) {
 	t.Parallel()
@@ -43,11 +43,7 @@ func TestHistoricalAddressMappingsSurvivePurgedCells(t *testing.T) {
 				}
 				ll := log.GetPayload().GetApply().GetLog()
 				cell := &commonpb.TouchedVolume{Account: "hold", Asset: "USD", Color: "red"}
-				if eviction == "same-log-net-zero" {
-					ll.EphemeralVolumes = []*commonpb.TouchedVolume{cell}
-				} else {
-					ll.PurgedVolumes = []*commonpb.TouchedVolume{cell}
-				}
+				ll.PurgedVolumes = []*commonpb.TouchedVolume{cell}
 				proposals := newTestAppliedProposalSync(testAppliedProposal(1, 10, 10, "test", "transient", "transient-only-source", "transient-only-destination"))
 				b.initBatch(b.readStore.NewBatch())
 				b.wb.SetEventSequence(10)

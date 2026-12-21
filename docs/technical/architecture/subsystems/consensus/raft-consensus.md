@@ -561,7 +561,7 @@ sequenceDiagram
     participant F1 as Follower 1
     participant F2 as Follower 2
     participant F3 as Follower 3
-    
+
     Note over F1,F3: Leader crash
     F1->>F1: Election Timeout
     F1->>F2: RequestVote (term 2)
@@ -1010,10 +1010,10 @@ When a follower is too far behind for log replay, the leader sends a **MsgSnap**
 sequenceDiagram
     participant Leader
     participant Follower as Follower (behind)
-    
+
     Leader->>Leader: Check: follower.Next < compactIndex?
     Note over Leader: Yes → WAL entries no longer available
-    
+
     Leader->>Follower: MsgSnap (latest WAL snapshot metadata, no payload)
     Note over Leader: Progress[follower] → StateSnapshot (replication paused)
     Leader->>Leader: finishReady: ReportSnapshot(follower, SnapshotFinish)
@@ -1215,34 +1215,6 @@ protocol revision are unchanged; no persisted-state migration is required.
 - **No gRPC forwarding in the normal local path** (lower latency than routing to the leader)
 - **No stale FSM-backed results in linearizable mode** for reads whose serving
   data and indexes are aligned with the applied-state horizon
-
-**Consistency and routing exceptions**:
-- `x-consistency: stale` bypasses `ReadIndex` and reads the local store directly;
-  it may return an older view, but any projection it uses is still aligned to
-  the fixed applied index of that local main-store snapshot.
-- If a non-leader node is syncing or cannot complete its local barrier,
-  `RoutedController` can transparently retry the read against the leader. The
-  forwarded attempt can still fail when the leader is unavailable. If
-  leadership moves local between the failed barrier and leader resolution, the
-  router returns the barrier failure rather than serving the newly local
-  controller without a successful `ReadIndex`.
-- A `ListAuditEntries` filter that contains any field other than `seq` resolves
-  through the independently asynchronous audit index. It waits for the audit
-  projection's Raft certificate to cover the fixed main-store horizon and
-  compiles the filter from that verified audit snapshot. Unfiltered listings
-  and conjunctions made only of `seq` bounds scan the authoritative audit zone
-  directly and do not wait for the projection. Checkpoint creation waits for
-  both read and audit certificates before publishing readiness.
-- `GetLedgerStats` has mixed provenance. `transactionCount` and `logCount` are
-  FSM-backed, while `postingCount`, `revertCount`,
-  `numscriptExecutionCount`, `referenceCount`, `ephemeralEvictedCount`,
-  `transientUsedCount`, and `volumeCount` come from the per-replica asynchronous
-  usagestore. `GetTemplateUsage` is entirely usagestore-backed. A completed
-  ReadIndex does not advance either usage projection, so those values may lag;
-  see the [usagebuilder pipeline](../usage/usagebuilder.md).
-- `Apply` is a write rather than a read and is always routed to the node
-  currently considered leader; successful completion still requires Raft
-  consensus.
 
 **Fallback during sync**:
 - If the node is still syncing (restoring a snapshot or replaying spool), `ReadIndexAndWait` returns `ErrNodeSyncing`.

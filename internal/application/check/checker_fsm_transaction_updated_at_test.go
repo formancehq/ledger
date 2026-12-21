@@ -39,26 +39,8 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 	declare := func(code byte, key []byte, raw []byte) {
 		id, tag := attributes.MakeKey(key)
 		plan := &raftcmdpb.AttributeCoverage{Id: &raftcmdpb.AttributeID{Id: id[:], Tag: tag}, AttrCode: uint32(code)}
-		var birthSequence uint64
-		if code == dal.SubAttrVolume || code == dal.SubAttrMetadata {
-			var account domain.AccountKey
-			if code == dal.SubAttrVolume {
-				var volume domain.VolumeKey
-				require.NoError(t, volume.Unmarshal(key))
-				account = volume.AccountKey
-			} else {
-				var metadata domain.MetadataKey
-				require.NoError(t, metadata.Unmarshal(key))
-				account = metadata.AccountKey
-			}
-			incarnation, getErr := attrs.AccountIncarnation.Get(handle, account.Bytes())
-			require.NoError(t, getErr)
-			if incarnation != nil {
-				birthSequence = incarnation.GetBirthSequence()
-			}
-		}
 		if raw != nil {
-			plan.Value = &raftcmdpb.AttributeValue{RawValue: raw, BirthSequence: birthSequence}
+			plan.Value = &raftcmdpb.AttributeValue{RawValue: raw}
 		}
 		plans = append(plans, plan)
 	}

@@ -1872,18 +1872,6 @@ func (m *LedgerLog) CloneVT() *LedgerLog {
 		}
 		r.NewKeptVolumes = tmpContainer
 	}
-	if rhs := m.EphemeralVolumes; rhs != nil {
-		tmpContainer := make([]*TouchedVolume, len(rhs))
-		for k, v := range rhs {
-			tmpContainer[k] = v.CloneVT()
-		}
-		r.EphemeralVolumes = tmpContainer
-	}
-	if rhs := m.PurgedAccounts; rhs != nil {
-		tmpContainer := make([]string, len(rhs))
-		copy(tmpContainer, rhs)
-		r.PurgedAccounts = tmpContainer
-	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -8773,7 +8761,6 @@ func (m *LedgerStats) CloneVT() *LedgerStats {
 	r.VolumeCount = m.VolumeCount
 	r.ReferenceCount = m.ReferenceCount
 	r.PostingCount = m.PostingCount
-	r.EphemeralEvictedCount = m.EphemeralEvictedCount
 	r.TransientUsedCount = m.TransientUsedCount
 	r.RevertCount = m.RevertCount
 	r.NumscriptExecutionCount = m.NumscriptExecutionCount
@@ -12224,32 +12211,6 @@ func (this *LedgerLog) EqualVT(that *LedgerLog) bool {
 			if !p.EqualVT(q) {
 				return false
 			}
-		}
-	}
-	if len(this.EphemeralVolumes) != len(that.EphemeralVolumes) {
-		return false
-	}
-	for i, vx := range this.EphemeralVolumes {
-		vy := that.EphemeralVolumes[i]
-		if p, q := vx, vy; p != q {
-			if p == nil {
-				p = &TouchedVolume{}
-			}
-			if q == nil {
-				q = &TouchedVolume{}
-			}
-			if !p.EqualVT(q) {
-				return false
-			}
-		}
-	}
-	if len(this.PurgedAccounts) != len(that.PurgedAccounts) {
-		return false
-	}
-	for i, vx := range this.PurgedAccounts {
-		vy := that.PurgedAccounts[i]
-		if vx != vy {
-			return false
 		}
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -23230,9 +23191,6 @@ func (this *LedgerStats) EqualVT(that *LedgerStats) bool {
 	if this.PostingCount != that.PostingCount {
 		return false
 	}
-	if this.EphemeralEvictedCount != that.EphemeralEvictedCount {
-		return false
-	}
 	if this.TransientUsedCount != that.TransientUsedCount {
 		return false
 	}
@@ -28691,27 +28649,6 @@ func (m *LedgerLog) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
-	}
-	if len(m.PurgedAccounts) > 0 {
-		for iNdEx := len(m.PurgedAccounts) - 1; iNdEx >= 0; iNdEx-- {
-			i -= len(m.PurgedAccounts[iNdEx])
-			copy(dAtA[i:], m.PurgedAccounts[iNdEx])
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PurgedAccounts[iNdEx])))
-			i--
-			dAtA[i] = 0x3a
-		}
-	}
-	if len(m.EphemeralVolumes) > 0 {
-		for iNdEx := len(m.EphemeralVolumes) - 1; iNdEx >= 0; iNdEx-- {
-			size, err := m.EphemeralVolumes[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
-			if err != nil {
-				return 0, err
-			}
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
-			dAtA[i] = 0x32
-		}
 	}
 	if len(m.NewKeptVolumes) > 0 {
 		for iNdEx := len(m.NewKeptVolumes) - 1; iNdEx >= 0; iNdEx-- {
@@ -43757,29 +43694,23 @@ func (m *LedgerStats) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.LogCount))
 		i--
-		dAtA[i] = 0x49
+		dAtA[i] = 0x41
 	}
 	if m.NumscriptExecutionCount != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.NumscriptExecutionCount))
 		i--
-		dAtA[i] = 0x41
+		dAtA[i] = 0x39
 	}
 	if m.RevertCount != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.RevertCount))
 		i--
-		dAtA[i] = 0x39
+		dAtA[i] = 0x31
 	}
 	if m.TransientUsedCount != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.TransientUsedCount))
-		i--
-		dAtA[i] = 0x31
-	}
-	if m.EphemeralEvictedCount != 0 {
-		i -= 8
-		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.EphemeralEvictedCount))
 		i--
 		dAtA[i] = 0x29
 	}
@@ -46782,18 +46713,6 @@ func (m *LedgerLog) SizeVT() (n int) {
 	if len(m.NewKeptVolumes) > 0 {
 		for _, e := range m.NewKeptVolumes {
 			l = e.SizeVT()
-			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-		}
-	}
-	if len(m.EphemeralVolumes) > 0 {
-		for _, e := range m.EphemeralVolumes {
-			l = e.SizeVT()
-			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-		}
-	}
-	if len(m.PurgedAccounts) > 0 {
-		for _, s := range m.PurgedAccounts {
-			l = len(s)
 			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 		}
 	}
@@ -53263,9 +53182,6 @@ func (m *LedgerStats) SizeVT() (n int) {
 		n += 9
 	}
 	if m.PostingCount != 0 {
-		n += 9
-	}
-	if m.EphemeralEvictedCount != 0 {
 		n += 9
 	}
 	if m.TransientUsedCount != 0 {
@@ -65647,72 +65563,6 @@ func (m *LedgerLog) UnmarshalVT(dAtA []byte) error {
 			if err := m.NewKeptVolumes[len(m.NewKeptVolumes)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
-			iNdEx = postIndex
-		case 6:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field EphemeralVolumes", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.EphemeralVolumes = append(m.EphemeralVolumes, &TouchedVolume{})
-			if err := m.EphemeralVolumes[len(m.EphemeralVolumes)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
-			}
-			iNdEx = postIndex
-		case 7:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field PurgedAccounts", wireType)
-			}
-			var stringLen uint64
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.PurgedAccounts = append(m.PurgedAccounts, string(dAtA[iNdEx:postIndex]))
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
@@ -97304,16 +97154,6 @@ func (m *LedgerStats) UnmarshalVT(dAtA []byte) error {
 			iNdEx += 8
 		case 5:
 			if wireType != 1 {
-				return fmt.Errorf("proto: wrong wireType = %d for field EphemeralEvictedCount", wireType)
-			}
-			m.EphemeralEvictedCount = 0
-			if (iNdEx + 8) > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.EphemeralEvictedCount = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
-			iNdEx += 8
-		case 6:
-			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field TransientUsedCount", wireType)
 			}
 			m.TransientUsedCount = 0
@@ -97322,7 +97162,7 @@ func (m *LedgerStats) UnmarshalVT(dAtA []byte) error {
 			}
 			m.TransientUsedCount = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 7:
+		case 6:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field RevertCount", wireType)
 			}
@@ -97332,7 +97172,7 @@ func (m *LedgerStats) UnmarshalVT(dAtA []byte) error {
 			}
 			m.RevertCount = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 8:
+		case 7:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptExecutionCount", wireType)
 			}
@@ -97342,7 +97182,7 @@ func (m *LedgerStats) UnmarshalVT(dAtA []byte) error {
 			}
 			m.NumscriptExecutionCount = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 9:
+		case 8:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field LogCount", wireType)
 			}

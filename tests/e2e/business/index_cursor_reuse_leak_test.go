@@ -6,22 +6,23 @@ import (
 	"math/big"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 )
 
 // The index builder's live log cursor reuses one proto message per scan
 // (dal.WithReuse + resetLogForReuse). A log whose wire bytes carry no volume
-// annotations must not inherit the PREVIOUS log's purged/ephemeral lists:
+// annotations must not inherit the PREVIOUS log's purged lists:
 // those feed excludedForLog, whose (account, asset, color) exclusion keys
 // carry no ledger dimension, so a stale entry silently skips the posting-index
 // writes of whatever log the cursor reads next.
 //
 // The trigger here is deterministic: one cross-ledger bulk commits an
-// ephemeral wash on ledger A (its log carries purged=[e:1 USD]) and a plain
+// transient drain on ledger A (its log carries purged=[e:1 USD]) and a plain
 // funding of the same-named account on ledger B (its log carries no purged
 // list). The two logs are adjacent in the same proposal, hence always read
 // back-to-back through one reused cursor message; with a leaky reset, B's
@@ -39,9 +40,16 @@ var _ = Describe("Address index across a cross-ledger purge bulk", Ordered, func
 		_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("",
 			actions.CreateLedgerAction(ledgerA, nil),
 			actions.CreateLedgerAction(ledgerB, nil),
-			actions.AddEphemeralAccountTypeAction(ledgerA, "e", "e:{id}"),
 			actions.CreateAddressIndexAction(ledgerB, commonpb.AddressRole_ADDRESS_ROLE_DESTINATION),
 			actions.CreateAddressIndexAction(ledgerB, commonpb.AddressRole_ADDRESS_ROLE_ANY),
+		))
+		Expect(err).To(Succeed())
+		_, err = sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("",
+			actions.CreateTransactionAction(ledgerA, []*commonpb.Posting{actions.NewPosting("world", "e:1", big.NewInt(5), "USD")}, nil, nil),
+		))
+		Expect(err).To(Succeed())
+		_, err = sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("",
+			actions.AddAccountTypeWithPersistenceAction(ledgerA, "e", "e:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
 		))
 		Expect(err).To(Succeed())
 
@@ -55,13 +63,12 @@ var _ = Describe("Address index across a cross-ledger purge bulk", Ordered, func
 			g.Expect(hasTxBuiltinIndex(indexes, commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS)).To(BeTrue())
 		}).Within(5 * time.Second).ProbeEvery(200 * time.Millisecond).Should(Succeed())
 
-		// One bulk, two orders, two adjacent logs: the ledger-A wash ends its
+		// One bulk, two orders, two adjacent logs: the ledger-A drain ends its
 		// (e:1, USD) cell at zero — purged, so its log carries the annotation —
 		// while the ledger-B funding leaves its own (e:1, USD) cell non-zero
 		// and must be indexed.
 		_, err = sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("",
 			actions.CreateTransactionAction(ledgerA, []*commonpb.Posting{
-				actions.NewPosting("world", "e:1", big.NewInt(5), "USD"),
 				actions.NewPosting("e:1", "world", big.NewInt(5), "USD"),
 			}, nil, nil),
 			actions.CreateTransactionAction(ledgerB, []*commonpb.Posting{

@@ -32,8 +32,8 @@ func isVolumeZeroBalance(v *raftcmdpb.VolumePair) bool {
 
 // volumePartitionResult holds the result of partitioning volume updates by persistence mode.
 type volumePartitionResult struct {
-	kept      []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] // NORMAL + non-zero ephemeral + draining-transient
-	purged    []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] // EPHEMERAL or draining-TRANSIENT once back to zero balance
+	kept      []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] // NORMAL + draining-transient
+	purged    []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] // draining-TRANSIENT once back to zero balance
 	transient []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] // steady-state TRANSIENT — never written to Pebble
 }
 
@@ -47,10 +47,8 @@ type volumePartitionResult struct {
 // map is an invariant violation, not an expected miss — see the hard fail below.
 //
 //   - NORMAL accounts: always kept
-//   - EPHEMERAL accounts with zero balance: purged (deleted from Pebble)
-//   - EPHEMERAL accounts with non-zero balance: kept
 //   - TRANSIENT accounts with a persisted row (defined Old, from before the
-//     transient pattern started matching them): mirror EPHEMERAL — kept while
+//     transient pattern started matching them): are kept while
 //     the running cumulative is still unbalanced, purged once it is at zero
 //     balance. Steady-state TRANSIENT (undefined Old: never persisted, or
 //     already purged): never written to Pebble.
@@ -113,7 +111,7 @@ func (b *WriteSet) partitionVolumes(
 			// transient pattern started matching the account (funded under a
 			// default-normal policy — its balance may already sit at zero,
 			// e.g. after a revert, or it may be a {0, 0} row from a
-			// zero-amount posting). Mirror the ephemeral lifecycle: keep the
+			// zero-amount posting). Keep the
 			// running cumulative in 0xF1 while it's still unbalanced; purge
 			// once it is at zero balance, deleting the row. Absent and
 			// previously purged cells are tombstoned, so Old is undefined
@@ -128,13 +126,6 @@ func (b *WriteSet) partitionVolumes(
 				result.transient = append(result.transient, update)
 			}
 
-		case commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL:
-			if isVolumeZeroBalance(update.New) {
-				result.purged = append(result.purged, update)
-			} else {
-				result.kept = append(result.kept, update)
-			}
-
 		default:
 			result.kept = append(result.kept, update)
 		}
@@ -143,10 +134,10 @@ func (b *WriteSet) partitionVolumes(
 	return result, nil
 }
 
-// applyEphemeralPurge deletes purged volumes from 0xF1 then tombstones the
+// applyTransientPurge deletes purged volumes from 0xF1 then tombstones the
 // cache. The tombstone remains a cache hit for co-batched proposals while
 // preserving absence for later new-row classification.
-func (b *WriteSet) applyEphemeralPurge(
+func (b *WriteSet) applyTransientPurge(
 	batch *dal.WriteSession,
 	genByte byte,
 	purged []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
@@ -169,7 +160,7 @@ func (b *WriteSet) applyEphemeralPurge(
 // must do it themselves before invoking this.
 //
 // Used by:
-//   - applyEphemeralPurge after deleting the persistent entry.
+//   - applyTransientPurge after deleting the persistent entry.
 //   - the transient flow, which never writes the persistent entry but still
 //     needs a populated absence marker so that the next batch's GetVolume
 //     synthesizes {0, 0} rather than reading the prior cumulative value.

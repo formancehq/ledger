@@ -887,28 +887,6 @@ func updateDefaultEnforcementModeOrder(ledger string, mode commonpb.ChartEnforce
 	}
 }
 
-func addAccountTypeOrder(ledger, name, pattern string, persistence commonpb.AccountTypePersistence) *raftcmdpb.Order {
-	return &raftcmdpb.Order{
-		Type: &raftcmdpb.Order_LedgerScoped{
-			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-				Ledger: ledger,
-				Payload: &raftcmdpb.LedgerScopedOrder_Apply{
-					Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddAccountType{
-						AddAccountType: &raftcmdpb.AddAccountTypeOrder{
-							AccountType: &commonpb.AccountType{
-								Name:        name,
-								Pattern:     pattern,
-								Persistence: persistence,
-							},
-						},
-					},
-					},
-				},
-			},
-		},
-	}
-}
-
 func deleteLedgerOrder(name string) *raftcmdpb.Order {
 	return &raftcmdpb.Order{
 		Type: &raftcmdpb.Order_LedgerScoped{
@@ -1290,36 +1268,6 @@ func TestCheckerComprehensive(t *testing.T) {
 	require.Empty(t, errors, "store built from valid operations should have no integrity errors")
 }
 
-func TestCheckerReplaysEphemeralPurgeAtProposalBoundary(t *testing.T) {
-	t.Parallel()
-
-	engine := newTestEngine(t)
-
-	engine.processAndCommit(createLedgerOrder("ledger"))
-	engine.processAndCommit(addAccountTypeOrder(
-		"ledger",
-		"orders",
-		"orders:{id}",
-		commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-	))
-
-	fund := createTransactionOrder("ledger", true,
-		newPosting("world", "orders:1", "USD", 5),
-	)
-	drain := createTransactionOrder("ledger", true,
-		newPosting("orders:1", "world", "USD", 5),
-	)
-	refund := createTransactionOrder("ledger", true,
-		newPosting("world", "orders:1", "USD", 3),
-	)
-
-	engine.processAndCommit(fund, drain, refund)
-
-	errors := collectCheckErrors(t, engine.store, engine.attrs)
-	require.Empty(t, errors, "ephemeral purge must use the proposal boundary, not each transaction log")
-}
-
-// TestCheckerDetectsSequenceGap verifies the checker detects missing log entries.
 func TestCheckerDetectsSequenceGap(t *testing.T) {
 	t.Parallel()
 
@@ -1987,7 +1935,7 @@ func TestCompareExclusionProjections_Identical(t *testing.T) {
 
 	set := excludedVolumesSet{
 		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
+			{Account: "transient:a", Asset: "USD"}: {},
 			{Account: "transient:b", Asset: "EUR"}: {},
 		},
 		"L2": map[domain.AccountAssetKey]struct{}{
@@ -1996,7 +1944,7 @@ func TestCompareExclusionProjections_Identical(t *testing.T) {
 	}
 	other := excludedVolumesSet{
 		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
+			{Account: "transient:a", Asset: "USD"}: {},
 			{Account: "transient:b", Asset: "EUR"}: {},
 		},
 		"L2": map[domain.AccountAssetKey]struct{}{
@@ -2021,13 +1969,13 @@ func TestCompareExclusionProjections_ExtraInStored(t *testing.T) {
 
 	stored := excludedVolumesSet{
 		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}:      {},
+			{Account: "transient:a", Asset: "USD"}:      {},
 			{Account: "tampered:phantom", Asset: "USD"}: {}, // not in derived
 		},
 	}
 	derived := excludedVolumesSet{
 		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
+			{Account: "transient:a", Asset: "USD"}: {},
 		},
 	}
 
@@ -2056,13 +2004,13 @@ func TestCompareExclusionProjections_MissingFromStored(t *testing.T) {
 
 	stored := excludedVolumesSet{
 		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
+			{Account: "transient:a", Asset: "USD"}: {},
 		},
 	}
 	derived := excludedVolumesSet{
 		"L1": map[domain.AccountAssetKey]struct{}{
-			{Account: "ephemeral:a", Asset: "USD"}: {},
-			{Account: "ephemeral:b", Asset: "EUR"}: {}, // missing from stored
+			{Account: "transient:a", Asset: "USD"}: {},
+			{Account: "transient:b", Asset: "EUR"}: {}, // missing from stored
 		},
 	}
 
@@ -2078,7 +2026,7 @@ func TestCompareExclusionProjections_MissingFromStored(t *testing.T) {
 		servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH,
 		err.GetErrorType())
 	require.Equal(t, "L1", err.GetLedger())
-	require.Equal(t, "ephemeral:b", err.GetAccount())
+	require.Equal(t, "transient:b", err.GetAccount())
 	require.Equal(t, "EUR", err.GetAsset())
 }
 

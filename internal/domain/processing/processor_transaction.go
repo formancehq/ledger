@@ -342,7 +342,7 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 
 	// Post-commit volumes are part of every persisted transaction: compute
 	// them unconditionally from the volume state after this transaction's
-	// postings applied (before any proposal-level ephemeral purge).
+	// postings applied (before proposal-level persistence handling).
 	postCommitVolumes, pcvErr := buildPostCommitVolumes(s, ledger, result.Postings)
 	if pcvErr != nil {
 		return nil, pcvErr

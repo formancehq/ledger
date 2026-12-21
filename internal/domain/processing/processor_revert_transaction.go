@@ -185,7 +185,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 
 	// Post-commit volumes are part of every persisted transaction: compute
 	// them unconditionally from the volume state after the compensating
-	// postings applied (before any proposal-level ephemeral purge). The
+	// postings applied (before proposal-level persistence handling). The
 	// compensating transaction carries its own post-revert snapshot; the
 	// original keeps its creation-time snapshot untouched.
 	postCommitVolumes, pcvErr := buildPostCommitVolumes(s, ledger, revertPostings)

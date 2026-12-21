@@ -10,7 +10,6 @@ import (
 // because they name an enum value, not a JSON property.
 const (
 	PersistenceNormal    = "NORMAL"
-	PersistenceEphemeral = "EPHEMERAL"
 	PersistenceTransient = "TRANSIENT"
 )
 
@@ -30,12 +29,10 @@ func ParsePersistence(s string) (AccountTypePersistence, error) {
 	switch strings.ToLower(s) {
 	case "", "normal":
 		return AccountTypePersistence_ACCOUNT_TYPE_NORMAL, nil
-	case "ephemeral":
-		return AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, nil
 	case "transient":
 		return AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, nil
 	default:
-		return 0, fmt.Errorf("unknown persistence mode %q (valid: NORMAL, EPHEMERAL, TRANSIENT)", s)
+		return 0, fmt.Errorf("unknown persistence mode %q (valid: NORMAL, TRANSIENT)", s)
 	}
 }
 
@@ -43,8 +40,6 @@ func ParsePersistence(s string) (AccountTypePersistence, error) {
 // enum. Unknown values fall back to NORMAL, matching the proto zero value.
 func PersistenceToString(p AccountTypePersistence) string {
 	switch p {
-	case AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL:
-		return PersistenceEphemeral
 	case AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
 		return PersistenceTransient
 	default:

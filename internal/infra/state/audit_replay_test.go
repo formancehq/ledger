@@ -265,7 +265,6 @@ func TestAuditReplayerCompilesScriptsItself(t *testing.T) {
 	incarnation, err := replayer.machine.Registry.Attrs.AccountIncarnation.Get(replayer.store, (domain.AccountKey{LedgerName: ledger, Account: "users:alice"}).Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, incarnation, "audit replay must open the account lifetime before the next proposal reads its volume")
-	require.Positive(t, incarnation.GetBirthSequence())
 
 	_, err = replayer.Replay(at, []*raftcmdpb.Order{ledgerOrder(func(o *raftcmdpb.LedgerScopedOrder) {
 		o.Payload = &raftcmdpb.LedgerScopedOrder_SaveNumscript{SaveNumscript: &raftcmdpb.SaveNumscriptOrder{

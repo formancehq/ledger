@@ -525,7 +525,7 @@ cluster metadata limits. Promotion lifts these restrictions.
 |---------|--------------------|-----|
 | CreateTransaction, ExecuteNumscript, RevertTransaction, SaveMetadata, DeleteMetadata (account or transaction) | Refused with `LEDGER_IN_MIRROR_MODE` | Business data would diverge from the source. |
 | AddAccountType with TRANSIENT persistence | Refused with `LEDGER_IN_MIRROR_MODE` | Ingestion would stall (below). |
-| AddAccountType with NORMAL or EPHEMERAL persistence, RemoveAccountType | Accepted | Ingestion skips chart validation. The end-of-batch persistence handling reads the types: EPHEMERAL changes only local persistence. |
+| AddAccountType with NORMAL persistence, RemoveAccountType | Accepted | Ingestion bypasses chart validation. |
 | SetDefaultEnforcementMode | Accepted | Ingestion bypasses chart enforcement. |
 | SetMetadataFieldType, RemoveMetadataFieldType, CreateIndex, DropIndex | Accepted | They affect local reads and indexes only. |
 | SaveLedgerMetadata, DeleteLedgerMetadata | Accepted | Ingestion never reads ledger metadata. |
@@ -536,14 +536,6 @@ cluster metadata limits. Promotion lifts these restrictions.
 rejected at admission with a `VALIDATION` error. This applies to fresh
 submissions and to retries of a formerly accepted creation; already committed
 entries still replay.
-
-Ingestion applies source postings with force, so chart validation never runs:
-an unmatched account, a pattern mismatch or a STRICT enforcement mode cannot
-reject a batch. Account types are still read at the end of each proposal, for
-persistence. EPHEMERAL purges zero volumes, and the TRANSIENT zero-balance
-check runs on every proposal, including mirror ingestion. A TRANSIENT type on a
-mirror would therefore reject every ingest batch that leaves a matching account
-non-zero, and the worker would retry that batch from the same position forever.
 
 ## Declaring indexes on a mirror ledger (operator)
 

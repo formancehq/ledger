@@ -82,8 +82,8 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 	tracker := node.NewIndexTracker(1)
 	p := NewBuilder(tracker, c, attrs, store, nil, logger, 0)
 
-	// Existing owners have hot birth-scoped children. Their incarnation is
-	// either hot or cold; absent owners instead force durable absence checks
+	// Existing accounts have hot volume entries. Their date row is
+	// either hot or cold; absent accounts use a cached absence marker
 	// for dependent rows. Build resolves coverage without applying the seeds.
 	specs := make([]benchOrder, orders)
 	for i := range specs {
@@ -110,13 +110,12 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 				account := domain.AccountKey{LedgerName: spec.ledger, Account: acct}
 				accountID, accountTag := attributes.MakeKey(account.Bytes())
 				if !incarnations {
-					// The baseline models a known-absent owner; dependent reads
-					// cannot use child entries from any previous lifetime.
+					// The baseline models a known-absent account date row.
 					c.AccountIncarnations.Put(accountID, attributes.Entry[*commonpb.AccountIncarnation]{Tag: accountTag, Deleted: true})
 
 					continue
 				}
-				incarnation := &commonpb.AccountIncarnation{BirthSequence: 1}
+				incarnation := &commonpb.AccountIncarnation{}
 				if !coldIncarnations {
 					c.AccountIncarnations.Put(accountID, attributes.Entry[*commonpb.AccountIncarnation]{Tag: accountTag, Data: incarnation})
 				} else {
@@ -129,7 +128,7 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 					}
 				}
 				id, tag := attributes.MakeKey(domain.VolumeKey{AccountKey: account, Asset: "USD/2"}.Bytes())
-				child := attributes.MakeIncarnationCacheKey(attributes.IDWithTag{ID: id, Tag: tag}, incarnation.GetBirthSequence())
+				child := attributes.IDWithTag{ID: id, Tag: tag}
 				c.Volumes.Put(child.ID, attributes.Entry[*raftcmdpb.VolumePair]{Tag: child.Tag, Data: &raftcmdpb.VolumePair{}})
 			}
 		}

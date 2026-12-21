@@ -1,6 +1,7 @@
 # Usage
 
-The background worker (`internal/application/usagebuilder`) that turns committed audit entries into per-ledger housekeeping counters — postings, reverts, numscript executions, references, ephemeral evictions, transient uses, live volume cardinality — plus per-Numscript-template invocation records. Runs on every node — leader and followers — independently, mirroring the indexer's decoupling from the FSM hot path: the FSM commits and signals; the usagebuilder reads its own Pebble read handle and writes to a dedicated secondary store (`internal/storage/usagestore`).
+The background usage builder folds audited orders and produced logs into
+rebuildable counters and template invocation records on each replica.
 
 The projections it maintains are exposed by the API — `GET /v3/{ledger}/stats` for the aggregate counters, `GET /v3/{ledger}/numscripts/{name}/usage` for per-template invocation counts.
 
@@ -9,11 +10,10 @@ The projections it maintains are exposed by the API — `GET /v3/{ledger}/stats`
 | Document | Description |
 |----------|-------------|
 | [usagebuilder.md](usagebuilder.md) | Pipeline mechanics: builder loop, audit-chain tailing, per-batch commit, log-payload consumption. |
-| [counters.md](counters.md) | Counter definitions, storage keys, `LedgerLog.{purged,new_kept,ephemeral}_volumes` split, formula for each counter. |
+| [counters.md](counters.md) | Counter definitions, storage keys, `LedgerLog.{purged,new_kept}_volumes` split, formula for each counter. |
 
 ## Related
 
-- [FSM](../fsm/) — emits the `LedgerLog.new_kept_volumes` / `ephemeral_volumes` / `purged_volumes` annotations the usagebuilder consumes. Depends on the volume preload contract (see AGENTS.md invariant #6).
 - [Indexer](../indexer/) — sibling subsystem with the same audit-tailing shape, but writes to a different secondary store (`readstore`).
 - [Checker](../checker/) — verifies primary-store projections against the audit chain (`compareExclusionProjections` for exclusion tuples); it does not verify usagestore counters.
 - [Storage](../storage/) — the usage store is a peer Pebble instance to the readstore, with its WAL disabled and durability established by explicit flush watermarks.

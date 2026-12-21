@@ -305,12 +305,6 @@ The reverse map (`0x03`) is maintained in the per-replica readstore. Field remov
 
 ## Historical address projection repair
 
-Transaction ANY, SOURCE and DESTINATION mappings describe retained transaction
-postings, so purged EPHEMERAL volume cells remain discoverable after their current
-account state disappears. TRANSIENT volume cells remain excluded. These buckets
-are additive peer secondary state; the builder reconstructs them from permanent
-transaction logs and the applied-proposal exclusion history.
-
 An upgrade does not automatically revisit a READY index's historical rows.
 Explicit drop/recreate schedules normal backfill on each replica. Unlike a
 metadata-index drop, an address-index drop retains its role bucket, while

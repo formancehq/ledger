@@ -85,14 +85,14 @@ type WriteSet struct {
 
 	// allVolumeUpdates holds the pre-purge logical updates — kept + purged +
 	// transient — for the delta/posting cross-check, which needs the purged
-	// ephemeral entries and the transient ones too. Keep in step with
+	// persisted drains and steady-state transient entries. Keep in step with
 	// AllVolumeUpdates and the sentinel section of deterministic-fsm.md.
 	allVolumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
 
-	// keptVolumeUpdates excludes ephemeral purged entries (for post-commit Pebble verification).
+	// keptVolumeUpdates excludes transient purged entries (for post-commit Pebble verification).
 	keptVolumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
 
-	// purgedVolumeKeys holds keys of volumes removed by ephemeral purge.
+	// purgedVolumeKeys holds keys of volumes removed by transient purge.
 	// Used to exclude these from cross-entry post-commit verification.
 	purgedVolumeKeys []domain.VolumeKey
 
@@ -115,9 +115,7 @@ type WriteSet struct {
 	// (machine.go:1539 before machine.go:1568). A technical-only proposal has
 	// no orders, hence no volume updates, so the absence of an entry at Merge
 	// time is impossible by design rather than an expected miss.
-	gatedLedgerTypes    map[string]gatedLedgerType
-	incarnationsEnabled bool
-	closedAccounts      []accountClosure
+	gatedLedgerTypes map[string]gatedLedgerType
 
 	// firstUsages holds, per account written by this proposal's logs, the
 	// earliest effective date of those writes (domain.VisitAccountWrites).
@@ -126,24 +124,16 @@ type WriteSet struct {
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
 	// from Pebble) by the log produced by order i. DISJOINT from
-	// newKeptByLog and ephemeralByLog. Injected into each
+	// newKeptByLog. Injected into each
 	// LedgerLog.purged_volumes before AppendLogs.
 	purgedByLog [][]*commonpb.TouchedVolume
 
 	// newKeptByLog[i] is the deduplicated list of (account, asset) volumes
 	// whose persistent entry was newly created by order i AND survived
-	// past commit. DISJOINT from purgedByLog and ephemeralByLog. Injected
+	// past commit. DISJOINT from purgedByLog. Injected
 	// into each LedgerLog.new_kept_volumes before AppendLogs. Feeds the
 	// usagebuilder's VolumeCount projection.
 	newKeptByLog [][]*commonpb.TouchedVolume
-
-	// ephemeralByLog[i] is the deduplicated list of (account, asset)
-	// volumes that were both newly created AND purged by order i — pure
-	// ephemeral. DISJOINT from purgedByLog and newKeptByLog. Injected
-	// into each LedgerLog.ephemeral_volumes before AppendLogs. Consumed
-	// by the index builder (skip acct->tx mappings) alongside
-	// purgedByLog; contributes 0 to VolumeCount.
-	ephemeralByLog [][]*commonpb.TouchedVolume
 
 	// bloomUpdates collects canonical keys per attribute type during Merge
 	// for bloom filter updates before batch.Commit().
@@ -168,7 +158,7 @@ type WriteSet struct {
 	// proposals but the accessor pointers stay valid. Volumes wraps the
 	// raw store in a recorderAccessor: every Put records the touched key
 	// under the current slot (set via BeginOrder) so Merge can compute
-	// the per-log subset of purged ephemeral accounts (purgedByLog).
+	// the per-log subset of drained persisted TRANSIENT cells (purgedByLog).
 	ledgers               *rawAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader]
 	boundaries            *rawAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader]
 	volumes               *recorderAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]
@@ -296,11 +286,7 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 	if err := b.flushAttributes(batch, genByte, d); err != nil {
 		return err
 	}
-	for _, account := range b.closedAccounts {
-		if err := deleteAccountCurrentAttributes(batch, account.AccountKey); err != nil {
-			return fmt.Errorf("purging ephemeral account %q: %w", account.Account, err)
-		}
-	}
+
 	if err := b.flushPerLedger(batch, dirtyWords); err != nil {
 		return err
 	}
@@ -329,35 +315,10 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 	if err != nil {
 		return d, fmt.Errorf("failed to merge volumes: %w", err)
 	}
-	// Partition volumes by persistence mode: normal (kept), ephemeral (purged), transient (skipped).
+	// Partition volumes by persistence mode: kept, drained persisted TRANSIENT, and steady-state TRANSIENT.
 	d.partResult, err = b.partitionVolumes(d.volumeUpdates)
 	if err != nil {
 		return d, fmt.Errorf("partitioning volumes: %w", err)
-	}
-	if b.incarnationsEnabled {
-		if err := b.adjustIncarnationVolumeCounts(d.partResult); err != nil {
-			return d, fmt.Errorf("adjusting account incarnation volume counts: %w", err)
-		}
-	}
-	if len(b.closedAccounts) > 0 {
-		closed := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
-		for _, account := range b.closedAccounts {
-			closed[account.AccountKey] = struct{}{}
-		}
-		// The account range tombstone below removes both old and newly staged
-		// primary metadata. Do not merge new metadata under the absent
-		// incarnation's canonical cache identity: that would revive it on a
-		// later re-fund.
-		for key := range b.Derived.AccountMetadata.DirtyValues() {
-			if _, ok := closed[key.AccountKey]; ok {
-				delete(b.Derived.AccountMetadata.DirtyValues(), key)
-			}
-		}
-		for key := range b.Derived.AccountMetadata.DirtyDeletions() {
-			if _, ok := closed[key.AccountKey]; ok {
-				delete(b.Derived.AccountMetadata.DirtyDeletions(), key)
-			}
-		}
 	}
 	d.incarnationUpdates, d.incarnationDeletions, err = b.Derived.AccountIncarnations.Merge()
 	if err != nil {
@@ -473,7 +434,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	}
 
 	// Defensive check: persisted volume deltas must be balanced.
-	// This includes kept volumes (written to Pebble) and ephemeral purged volumes
+	// This includes kept volumes (written to Pebble) and transient purged volumes
 	// (deleted from Pebble, but their deltas must still balance).
 	// Transient volumes are excluded: they are never written to Pebble and their
 	// individual zero-balance is verified separately by ValidateTransientVolumes.
@@ -529,7 +490,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 
 	// Store both sets: all updates for delta/posting cross-check (needs purged
 	// entries too), and kept-only for post-commit Pebble verification (purged
-	// entries are intentionally deleted from Pebble by applyEphemeralPurge).
+	// entries are intentionally deleted from Pebble by applyTransientPurge).
 	b.allVolumeUpdates = d.volumeUpdates
 	b.keptVolumeUpdates = d.partResult.kept
 
@@ -545,24 +506,14 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 
 // annotateLogs maps per-order volume changes onto fresh logs, skipping replays.
 func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*raftcmdpb.CreatedLogOrReference) ([]*commonpb.Log, error) {
-	// Build createdLogs (skipping idempotency replays) and inject the
-	// per-log volume annotation lists before persisting. Three disjoint
-	// sets — draining-purged, new-kept, and pure-ephemeral — are
-	// intersected with each order's touched volume slots to produce the
-	// per-log subsets. Order-indexed so the mapping uses the loop's i,
-	// not the createdLogs append index.
-	//
-	// The three-way split (vs. the earlier two-list encoding that
-	// duplicated ephemeral tuples across new_volumes and purged_volumes)
-	// keeps ephemeral-heavy workloads from paying 2× bytes on the log
-	// payload — see EN-1422.
-	ephemeralSet, drainingSet := splitPurged(partResult.purged)
+	// Intersect each order's touched cells with persisted TRANSIENT drains
+	// and new kept cells. Order indexes include idempotency replays.
+	drainingSet := makePurgedKeySet(partResult.purged)
 	newKeptSet := makeNewKeptKeySet(partResult.kept)
 
 	slots := b.volumes.Slots()
 	b.purgedByLog = buildTouchedByLog(slots, drainingSet)
 	b.newKeptByLog = buildTouchedByLog(slots, newKeptSet)
-	b.ephemeralByLog = buildTouchedByLog(slots, ephemeralSet)
 
 	createdLogs := make([]*commonpb.Log, 0, len(logsOrRefs))
 	for i, lr := range logsOrRefs {
@@ -576,9 +527,8 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 
 		hasPurged := i < len(b.purgedByLog) && len(b.purgedByLog[i]) > 0
 		hasNewKept := i < len(b.newKeptByLog) && len(b.newKeptByLog[i]) > 0
-		hasEphemeral := i < len(b.ephemeralByLog) && len(b.ephemeralByLog[i]) > 0
 
-		if hasPurged || hasNewKept || hasEphemeral {
+		if hasPurged || hasNewKept {
 			apply := log.GetPayload().GetApply()
 			if apply == nil {
 				return nil, fmt.Errorf("invariant: order %d produced volume annotations but its log payload is not an ApplyLedgerLog (payload=%T)",
@@ -594,27 +544,9 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 			if hasNewKept {
 				ledgerLog.NewKeptVolumes = b.newKeptByLog[i]
 			}
-			if hasEphemeral {
-				ledgerLog.EphemeralVolumes = b.ephemeralByLog[i]
-			}
 		}
 
 		createdLogs = append(createdLogs, log)
-	}
-	if len(b.closedAccounts) > 0 {
-		lastApply := make(map[string]*commonpb.LedgerLog)
-		for _, log := range createdLogs {
-			if apply := log.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
-				lastApply[apply.GetLedgerName()] = apply.GetLog()
-			}
-		}
-		for _, account := range b.closedAccounts {
-			ledgerLog := lastApply[account.LedgerName]
-			if ledgerLog == nil {
-				return nil, fmt.Errorf("invariant: purged account %q has no ledger log in its proposal", account.Account)
-			}
-			ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, account.Account)
-		}
 	}
 
 	return createdLogs, nil
@@ -691,7 +623,7 @@ func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d merg
 // flushVolumes applies kept, purged, and transient cells in their original order.
 func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, partResult volumePartitionResult) error {
 	// SubAttrVolume (0x01): kept go through mergeSimpleWithCache + bloom;
-	// purged go through applyEphemeralPurge (attribute Delete + cache tombstone);
+	// purged go through applyTransientPurge (attribute Delete + cache tombstone);
 	// transient go through tombstoneVolumeCache (cache absence, no Pebble attribute
 	// write).
 	if err := mergeSimpleWithCache(b.attrs.Volume, batch, genByte, dal.SubAttrVolume, partResult.kept); err != nil {
@@ -703,8 +635,8 @@ func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, partResul
 		b.bloomUpdates.Volumes = append(b.bloomUpdates.Volumes, primaryID)
 	}
 
-	if err := b.applyEphemeralPurge(batch, genByte, partResult.purged); err != nil {
-		return fmt.Errorf("failed purging ephemeral volumes: %w", err)
+	if err := b.applyTransientPurge(batch, genByte, partResult.purged); err != nil {
+		return fmt.Errorf("failed purging transient volumes: %w", err)
 	}
 
 	// Transient volumes are NOT written to 0xF1 (attributes). The in-memory
@@ -986,9 +918,7 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.keptVolumeUpdates = b.keptVolumeUpdates[:0]
 	b.transientVolumes = nil
 	b.gatedLedgerTypes = nil
-	b.incarnationsEnabled = false
 	clear(b.firstUsages)
-	b.closedAccounts = b.closedAccounts[:0]
 	b.volumes.Reset()
 	for i := range b.purgedByLog {
 		b.purgedByLog[i] = nil
@@ -1152,7 +1082,7 @@ func (b *WriteSet) Indexes() processing.Accessor[domain.IndexKey, *commonpb.Inde
 
 // getLedgerData is the internal accessor that returns the underlying
 // *LedgerInfo pointer. It exists so paths inside the state package
-// (Merge, ephemeral purge) can avoid the AsReader/Mutate clone round-trip
+// (Merge, transient purge) can avoid the AsReader/Mutate clone round-trip
 // the Scope-facing accessor would otherwise impose. External callers MUST
 // go through Ledgers().Get — only state-package code is trusted not to
 // mutate the cache pointer in place.
@@ -1238,8 +1168,7 @@ type gatedLedgerType struct {
 // The end-of-batch zero-balance check only applies when the base volume (before
 // this batch) is itself zero-balance or absent — the steady-state transient case.
 // Pre-existing non-zero volumes (from before the transient pattern started matching
-// the account) are exempt: partitionVolumes routes those batches to the ephemeral-
-// mirror lifecycle (kept while unbalanced, purged once the running cumulative
+// the account) are exempt: partitionVolumes routes those batches to the persisted-cell drain lifecycle (kept while unbalanced, purged once the running cumulative
 // returns to zero), so a balance check here would double-up with that flow.
 //
 // The scope parameter is the gated processing.Scope the rest of the proposal
@@ -1323,7 +1252,7 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 
 		if baseErr == nil && !isVolumeZeroBalance(baseVol) {
 			// Pre-existing non-zero base — exempt from the end-of-batch
-			// zero-balance assertion (handled by the ephemeral-mirror flow).
+			// zero-balance assertion (handled by the persisted-cell drain flow).
 			continue
 		}
 
@@ -1563,12 +1492,12 @@ func (b *WriteSet) SinkConfigChanged() bool {
 }
 
 // AllVolumeUpdates returns pre-purge logical updates (kept + purged + transient) captured during Merge.
-// Used for delta/posting cross-check which needs purged ephemeral entries too.
+// Used for delta/posting cross-check which needs purged transient entries too.
 func (b *WriteSet) AllVolumeUpdates() []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] {
 	return b.allVolumeUpdates
 }
 
-// KeptVolumeUpdates returns only kept volume updates (excluding ephemeral purges).
+// KeptVolumeUpdates returns only kept volume updates (excluding transient purges).
 // Used for post-commit Pebble verification where purged entries are intentionally absent.
 func (b *WriteSet) KeptVolumeUpdates() []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] {
 	return b.keptVolumeUpdates
@@ -1798,7 +1727,7 @@ func (b *WriteSet) BloomUpdates() *bloom.BloomUpdates {
 	return &b.bloomUpdates
 }
 
-// PurgedVolumeKeys returns the keys of volumes that were purged by ephemeral purge.
+// PurgedVolumeKeys returns the keys of volumes that were purged by transient purge.
 // Used to exclude these keys from post-commit Pebble verification when a later entry
 // in the same ApplyEntries batch purges a volume that was written by an earlier entry.
 func (b *WriteSet) PurgedVolumeKeys() []domain.VolumeKey {

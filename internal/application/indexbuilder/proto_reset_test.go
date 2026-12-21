@@ -137,77 +137,6 @@ func TestResetLogForReuse_NilPayload(t *testing.T) {
 	assert.Nil(t, log.GetPayload())
 }
 
-func TestResetLogForReuse_RoundTrip(t *testing.T) {
-	t.Parallel()
-
-	// Serialize two different logs.
-	log1 := buildTestLog()
-	log1.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"bank"}
-	data1, err := log1.MarshalVT()
-	require.NoError(t, err)
-
-	log2 := &commonpb.Log{
-		Sequence: 99999,
-		Payload: &commonpb.LogPayload{
-			Type: &commonpb.LogPayload_Apply{
-				Apply: &commonpb.ApplyLedgerLog{
-					LedgerName: "other-ledger",
-					Log: &commonpb.LedgerLog{
-						Id:   77,
-						Date: &commonpb.Timestamp{},
-						Data: &commonpb.LedgerLogPayload{
-							Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
-								CreatedTransaction: &commonpb.CreatedTransaction{
-									Transaction: &commonpb.Transaction{
-										Id: 500,
-										Postings: []*commonpb.Posting{
-											{Source: "bank", Destination: "treasury", Amount: &commonpb.Uint256{V0: 9999}, Asset: "GBP"},
-										},
-										Timestamp:  &commonpb.Timestamp{},
-										InsertedAt: &commonpb.Timestamp{},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		},
-	}
-	data2, err := log2.MarshalVT()
-	require.NoError(t, err)
-
-	// Unmarshal log1 into reusable message.
-	m := &commonpb.Log{}
-	require.NoError(t, m.UnmarshalVT(data1))
-	assert.Equal(t, uint64(12345), m.GetSequence())
-	assert.Equal(t, "default", m.GetPayload().GetApply().GetLedgerName())
-
-	// Reset for reuse and unmarshal log2.
-	resetLogForReuse(m)
-	require.NoError(t, m.UnmarshalVT(data2))
-
-	// Verify log2 values — no stale data from log1.
-	assert.Equal(t, uint64(99999), m.GetSequence())
-
-	apply := m.GetPayload().GetApply()
-	assert.Equal(t, "other-ledger", apply.GetLedgerName())
-	assert.Equal(t, uint64(77), apply.GetLog().GetId())
-	assert.Empty(t, apply.GetLog().GetPurgedAccounts(), "the next lifetime must not inherit the previous closure")
-
-	ct := apply.GetLog().GetData().GetCreatedTransaction()
-	require.NotNil(t, ct)
-	assert.Equal(t, uint64(500), ct.GetTransaction().GetId())
-	assert.Empty(t, ct.GetTransaction().GetReference(), "Reference should be empty (not stale)")
-	assert.False(t, ct.GetTransaction().GetReverted(), "Reverted should be false (not stale)")
-	assert.Nil(t, ct.GetTransaction().GetMetadata(), "Metadata should be nil (not stale)")
-	assert.Nil(t, ct.GetTransaction().GetUpdatedAt(), "UpdatedAt should be nil (not stale)")
-	assert.Nil(t, ct.GetTransaction().GetRevertedAt(), "RevertedAt should be nil (not stale)")
-	assert.Empty(t, ct.GetAccountMetadata(), "AccountMetadata should be empty (not stale)")
-	assert.Len(t, ct.GetTransaction().GetPostings(), 1)
-	assert.Equal(t, "bank", ct.GetTransaction().GetPostings()[0].GetSource())
-}
-
 func BenchmarkResetLog(b *testing.B) {
 	// Serialize a test log once.
 	log := buildTestLog()
@@ -288,7 +217,7 @@ func buildTestLog() *commonpb.Log {
 // posting-index writes consult (excludedForLog). Proto3 unmarshal leaves a
 // repeated field untouched when the wire carries no entries for it, so a
 // reused message whose lists survive the reset makes the NEXT log inherit the
-// PREVIOUS log's purged/ephemeral tuples — the index builder then silently
+// PREVIOUS log's purged/transient tuples — the index builder then silently
 // skips that log's posting-index writes for the stale-excluded cells,
 // permanently losing account→tx, role, and has-asset rows (EN-1625 finding:
 // a drain purging (t-20:99, EUR/2) at log N excluded the same account's
@@ -299,12 +228,10 @@ func TestResetLogForReuse_ClearsVolumeAnnotationLists(t *testing.T) {
 	log := buildTestLog()
 	ll := log.GetPayload().GetType().(*commonpb.LogPayload_Apply).Apply.GetLog()
 	ll.PurgedVolumes = []*commonpb.TouchedVolume{{Account: "t-20:99", Asset: "EUR/2"}}
-	ll.EphemeralVolumes = []*commonpb.TouchedVolume{{Account: "e:1", Asset: "USD"}}
 	ll.NewKeptVolumes = []*commonpb.TouchedVolume{{Account: "a:1", Asset: "USD"}}
 
 	resetLogForReuse(log)
 
 	assert.Empty(t, ll.GetPurgedVolumes())
-	assert.Empty(t, ll.GetEphemeralVolumes())
 	assert.Empty(t, ll.GetNewKeptVolumes())
 }

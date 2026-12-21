@@ -7,13 +7,14 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/pkg/actions"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 )
 
 var _ = Describe("TransientAccounts", Ordered, func() {
@@ -95,91 +96,8 @@ var _ = Describe("TransientAccounts", Ordered, func() {
 	// e2e Context exercising that recording once such an endpoint exists.
 	// Until then, the "volumes never persisted" check above covers the
 	// user-visible side of transient accounts, and the unit tests in
-	// internal/infra/state/write_set_ephemeral_purge_test.go cover the
+	// internal/infra/state/write_set_transient_purge_test.go cover the
 	// (account, asset) tracking inside the WriteSet.
-
-	Context("When the audit entry records purged ephemeral accounts", Ordered, func() {
-		const ledgerName = "ephemeral-audit"
-
-		BeforeAll(func() {
-			_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction(ledgerName, nil)))
-			Expect(err).To(Succeed())
-
-			_, err = sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", &servicepb.Request{
-				Type: &servicepb.Request_AddAccountType{
-					AddAccountType: &servicepb.AddAccountTypeLedgerRequest{
-						Ledger: ledgerName,
-						AccountType: &commonpb.AccountType{
-							Name:        "clearing",
-							Pattern:     "clearing:{id}",
-							Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-						},
-					},
-				},
-			},
-				&servicepb.Request{
-					Type: &servicepb.Request_SetDefaultEnforcementMode{
-						SetDefaultEnforcementMode: &servicepb.SetDefaultEnforcementModeLedgerRequest{
-							Ledger:          ledgerName,
-							EnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT,
-						},
-					},
-				}))
-			Expect(err).To(Succeed())
-		})
-
-		It("Should record purged accounts on the logs that touched them", func() {
-			// Batch: world → clearing:ep1 75 USD, clearing:ep1 → dest 75 USD
-			// clearing:ep1 ends at zero → purged
-			_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", actions.CreateForceTransactionAction(ledgerName, []*commonpb.Posting{
-				actions.NewPosting("world", "clearing:ep1", big.NewInt(75), "USD"),
-			}, nil),
-				actions.CreateForceTransactionAction(ledgerName, []*commonpb.Posting{
-					actions.NewPosting("clearing:ep1", "dest", big.NewInt(75), "USD"),
-				}, nil)))
-			Expect(err).To(Succeed())
-
-			// ListLogs is served from the eventually-consistent read-side, so
-			// retry until the batch's logs have been indexed (mirrors every
-			// other read-after-write assertion in this file).
-			type touched struct{ Account, Asset string }
-			Eventually(func(g Gomega) {
-				stream, err := sharedClient.ListLogs(sharedCtx, &servicepb.ListLogsRequest{
-					Ledger: ledgerName,
-				})
-				g.Expect(err).To(Succeed())
-
-				logs := collectLogs(stream)
-				g.Expect(logs).NotTo(BeEmpty())
-
-				// At least one of the two logs in the batch must carry
-				// {Account: clearing:ep1, Asset: USD} in its eviction lists.
-				// Pure ephemeral tuples (was zero, briefly touched, is zero)
-				// live in LedgerLog.EphemeralVolumes; draining evictions
-				// (was non-zero, back to zero) live in LedgerLog.PurgedVolumes.
-				// The index builder unions both to skip the matching
-				// account->transaction mapping while preserving any other
-				// asset's mappings on the same account.
-				var purged []touched
-				for _, log := range logs {
-					apply := log.GetPayload().GetApply()
-					if apply == nil || apply.GetLedgerName() != ledgerName {
-						continue
-					}
-					if ll := apply.GetLog(); ll != nil {
-						for _, v := range ll.GetPurgedVolumes() {
-							purged = append(purged, touched{Account: v.GetAccount(), Asset: v.GetAsset()})
-						}
-						for _, v := range ll.GetEphemeralVolumes() {
-							purged = append(purged, touched{Account: v.GetAccount(), Asset: v.GetAsset()})
-						}
-					}
-				}
-				g.Expect(purged).To(ContainElement(touched{Account: "clearing:ep1", Asset: "USD"}),
-					"at least one log in the batch should list (clearing:ep1, USD) as evicted")
-			}).Within(5 * time.Second).ProbeEvery(200 * time.Millisecond).Should(Succeed())
-		})
-	})
 
 	Context("When a transient account has non-zero balance at end of batch", Ordered, func() {
 		const ledgerName = "transient-non-zero"
@@ -276,7 +194,7 @@ var _ = Describe("TransientAccounts", Ordered, func() {
 
 		It("Should purge staging:a once the pre-existing balance is fully drained", func() {
 			// The rebalancing batch (staging:a → wallet:b 100) brings the running
-			// cumulative back to zero balance. Mirroring ephemeral, the 0xF1 entry
+			// cumulative back to zero balance. On drain, the 0xF1 entry
 			// is purged at that point — staging:a returns to "fresh transient"
 			// state and GetAccount returns empty.
 			Eventually(func(g Gomega) {
@@ -378,7 +296,7 @@ var _ = Describe("TransientAccounts", Ordered, func() {
 			// The rebalancing transfer (staging:x → wallet:y 200) rebuilds Old
 			// from Pebble (since staging:x was evicted from cache), sees
 			// {200, 0}, computes New = {200, 200}, and the partition mirrors
-			// ephemeral: 0xF1 purged, KS.M zeroed. GetAccount must return empty.
+			// draining: 0xF1 purged, KS.M zeroed. GetAccount must return empty.
 			Eventually(func(g Gomega) {
 				account, err := sharedClient.GetAccount(sharedCtx, &servicepb.GetAccountRequest{
 					Ledger:  ledgerName,
@@ -408,7 +326,7 @@ var _ = Describe("TransientAccounts", Ordered, func() {
 	// An account funded and then reverted to zero balance while NORMAL keeps its
 	// persisted volume row (input == output != 0). When a transient pattern later
 	// starts matching the account, the next batch that touches it must purge that
-	// row: the checker replay (SimulateEphemeralPurge) and the backup rebuild both
+	// row: the checker replay (SimulateTransientPurge) and the backup rebuild both
 	// delete it at zero balance, so a row left behind diverges from every
 	// re-derivation of the store — and resurfaces as a ghost account in listings.
 	Context("When a zero-balance row persisted before the transient pattern matched", Ordered, func() {

@@ -3,7 +3,6 @@ package usagebuilder
 import (
 	"context"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"testing"
@@ -108,7 +107,7 @@ func usagePosting(source, destination, asset string, amount uint64) *commonpb.Po
 	}
 }
 
-// createdTxLog builds an Apply log carrying a CreatedTransaction plus the three
+// createdTxLog builds an Apply log carrying a CreatedTransaction plus the two
 // disjoint volume-annotation lists that live on LedgerLog directly (what
 // readLog / applyVolumeAnnotations consume).
 func createdTxLog(
@@ -116,7 +115,7 @@ func createdTxLog(
 	ledger string,
 	ts *commonpb.Timestamp,
 	postings []*commonpb.Posting,
-	newKept, purged, ephemeral []*commonpb.TouchedVolume,
+	newKept, purged []*commonpb.TouchedVolume,
 ) *commonpb.Log {
 	return &commonpb.Log{
 		Sequence: seq,
@@ -125,10 +124,9 @@ func createdTxLog(
 				Apply: &commonpb.ApplyLedgerLog{
 					LedgerName: ledger,
 					Log: &commonpb.LedgerLog{
-						Id:               seq,
-						NewKeptVolumes:   newKept,
-						PurgedVolumes:    purged,
-						EphemeralVolumes: ephemeral,
+						Id:             seq,
+						NewKeptVolumes: newKept,
+						PurgedVolumes:  purged,
 						Data: &commonpb.LedgerLogPayload{
 							Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
 								CreatedTransaction: &commonpb.CreatedTransaction{
@@ -154,7 +152,7 @@ func revertedTxLog(
 	ledger string,
 	ts *commonpb.Timestamp,
 	postings []*commonpb.Posting,
-	newKept, purged, ephemeral []*commonpb.TouchedVolume,
+	newKept, purged []*commonpb.TouchedVolume,
 ) *commonpb.Log {
 	return &commonpb.Log{
 		Sequence: seq,
@@ -163,10 +161,9 @@ func revertedTxLog(
 				Apply: &commonpb.ApplyLedgerLog{
 					LedgerName: ledger,
 					Log: &commonpb.LedgerLog{
-						Id:               seq,
-						NewKeptVolumes:   newKept,
-						PurgedVolumes:    purged,
-						EphemeralVolumes: ephemeral,
+						Id:             seq,
+						NewKeptVolumes: newKept,
+						PurgedVolumes:  purged,
 						Data: &commonpb.LedgerLogPayload{
 							Payload: &commonpb.LedgerLogPayload_RevertedTransaction{
 								RevertedTransaction: &commonpb.RevertedTransaction{
@@ -553,7 +550,7 @@ func TestBuilderRestartAtHeadThenProcessesOnlyTail(t *testing.T) {
 				logSeq: logSeq,
 				log: createdTxLog(logSeq, ledger, nil,
 					[]*commonpb.Posting{usagePosting("world", "acc", "USD", seq)},
-					nil, nil, nil),
+					nil, nil),
 			}},
 		}
 	}
@@ -627,7 +624,7 @@ func TestUsageStoreAbruptStopReplaysOnlyUnflushedTail(t *testing.T) {
 				order:  createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}),
 				logSeq: 101,
 				log: createdTxLog(101, ledger, nil,
-					[]*commonpb.Posting{usagePosting("world", "acc", "USD", 1)}, nil, nil, nil),
+					[]*commonpb.Posting{usagePosting("world", "acc", "USD", 1)}, nil, nil),
 			}},
 		},
 		{
@@ -640,7 +637,7 @@ func TestUsageStoreAbruptStopReplaysOnlyUnflushedTail(t *testing.T) {
 					usagePosting("world", "acc:1", "USD", 1),
 					usagePosting("world", "acc:2", "USD", 1),
 					usagePosting("world", "acc:3", "USD", 1),
-				}, nil, nil, nil),
+				}, nil, nil),
 			}},
 		},
 	})
@@ -727,7 +724,7 @@ func BenchmarkUsageBuilderCatchUp30SecondWindow(b *testing.B) {
 			items: []seedAuditItem{{
 				order:  createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}),
 				logSeq: logSequence,
-				log:    createdTxLog(logSequence, ledger, nil, postings, nil, nil, nil),
+				log:    createdTxLog(logSequence, ledger, nil, postings, nil, nil),
 			}},
 		})
 	}
@@ -796,7 +793,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					log: createdTxLog(10, ledger, ts,
 						[]*commonpb.Posting{usagePosting("world", "alice", "USD", 100)},
 						[]*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")},
-						nil, nil),
+						nil),
 				}},
 			}},
 			wantCursor: 1,
@@ -806,7 +803,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 				{usagestore.CounterNumscriptExecution, 1},
 				{usagestore.CounterVolume, 1},
 			},
-			zeroCounters:  []byte{usagestore.CounterRevert, usagestore.CounterEphemeralEvicted},
+			zeroCounters:  []byte{usagestore.CounterRevert},
 			wantTemplates: []wantTemplate{{"payout", 1, 1234}},
 		},
 		{
@@ -824,7 +821,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					log: createdTxLog(10, ledger, nil,
 						[]*commonpb.Posting{usagePosting("world", "bob", "USD", 5)},
 						[]*commonpb.TouchedVolume{touchedVolume("bob", "USD", "")},
-						nil, nil),
+						nil),
 				}},
 			}},
 			wantCursor: 1,
@@ -836,12 +833,12 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 		},
 		{
 			// Case 2: RevertTransaction — revert counter + posting + the
-			// reversal's purged volume (volume -1, ephemeral-evicted +1).
+			// reversal's purged volume (volume -1, transient-evicted +1).
 			name: "revert_transaction",
 			entries: []seedAuditEntry{{
 				seq: 1, success: true, items: []seedAuditItem{{
 					order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 5,
-					log: createdTxLog(5, ledger, nil, nil, []*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}, nil, nil),
+					log: createdTxLog(5, ledger, nil, nil, []*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}, nil),
 				}},
 			}, {
 				seq:     2,
@@ -852,15 +849,13 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					log: revertedTxLog(10, ledger, ts,
 						[]*commonpb.Posting{usagePosting("alice", "world", "USD", 100)},
 						nil,
-						[]*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")},
-						nil),
+						[]*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}),
 				}},
 			}},
 			wantCursor: 2,
 			wantCounters: []wantCounter{
 				{usagestore.CounterRevert, 1},
 				{usagestore.CounterPosting, 1},
-				{usagestore.CounterEphemeralEvicted, 1},
 			},
 			// The previously persisted volume was removed by the revert.
 			zeroCounters: []byte{usagestore.CounterVolume, usagestore.CounterReference},
@@ -879,7 +874,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					log: createdTxLog(10, ledger, ts,
 						[]*commonpb.Posting{usagePosting("world", "carol", "USD", 3)},
 						[]*commonpb.TouchedVolume{touchedVolume("carol", "USD", "")},
-						nil, nil),
+						nil),
 				}},
 			}},
 			wantCursor: 1,
@@ -907,7 +902,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						log: createdTxLog(10, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 1)},
 							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
-							nil, nil),
+							nil),
 					},
 					{
 						order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{
@@ -917,7 +912,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						log: createdTxLog(11, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 2)},
 							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
-							nil, nil),
+							nil),
 					},
 					{
 						order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{
@@ -927,7 +922,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						log: createdTxLog(12, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 3)},
 							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
-							nil, nil),
+							nil),
 					},
 				},
 			}},
@@ -943,7 +938,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 			// Case 5: color dedup within one audit entry (regression guard) —
 			// two DISTINCT colors of the same (account, asset) each count
 			// independently. Two new-kept color buckets → CounterVolume == 2;
-			// two purged color buckets → CounterEphemeralEvicted == 2.
+			// two purged color buckets → CounterTransientEvicted == 2.
 			name: "distinct_colors_same_account_count_independently",
 			entries: []seedAuditEntry{{
 				seq:     1,
@@ -962,8 +957,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						[]*commonpb.TouchedVolume{
 							touchedVolume("vault", "EUR", "red"),
 							touchedVolume("vault", "EUR", "blue"),
-						},
-						nil),
+						}),
 				}},
 			}},
 			wantCursor: 1,
@@ -972,7 +966,6 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 				// 2 new-kept color buckets (+2), 2 purged color buckets (-2) → 0.
 				{usagestore.CounterVolume, 0},
 				// Both purged color buckets are evictions → 2.
-				{usagestore.CounterEphemeralEvicted, 2},
 			},
 		},
 		{
@@ -992,7 +985,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 10,
 						log: createdTxLog(10, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "dave", "USD", 9)},
-							nil, nil, nil),
+							nil, nil),
 					}},
 				},
 			},
@@ -1142,7 +1135,7 @@ func TestProcessAuditEntries_ExecuteNumscriptReferenceCount(t *testing.T) {
 			}),
 			logSeq: 10,
 			log: createdTxLog(10, ledger, nil,
-				[]*commonpb.Posting{usagePosting("world", "alice", "USD", 100)}, nil, nil, nil),
+				[]*commonpb.Posting{usagePosting("world", "alice", "USD", 100)}, nil, nil),
 		}},
 	}})
 	b := newTestBuilder(primary, usage, 200)
@@ -1237,7 +1230,7 @@ func TestProcessAuditEntries_BatchBoundaryAndCursorAdvance(t *testing.T) {
 				logSeq: logSeq,
 				log: createdTxLog(logSeq, ledger, nil,
 					[]*commonpb.Posting{usagePosting("world", "acc", "USD", seq)},
-					nil, nil, nil),
+					nil, nil),
 			}},
 		})
 	}
@@ -1293,7 +1286,7 @@ func TestProcessAuditEntries_ResumeFromCursorSkipsProcessed(t *testing.T) {
 				logSeq: logSeq,
 				log: createdTxLog(logSeq, ledger, nil,
 					[]*commonpb.Posting{usagePosting("world", "acc", "USD", seq)},
-					nil, nil, nil),
+					nil, nil),
 			}},
 		})
 	}
@@ -1310,114 +1303,4 @@ func TestProcessAuditEntries_ResumeFromCursorSkipsProcessed(t *testing.T) {
 	got, err := usage.GetCounter(ledger, usagestore.CounterPosting)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), got, "only the single post-cursor entry must be folded")
-}
-
-func TestProcessAuditEntries_RangeClosureAndRefund(t *testing.T) {
-	t.Parallel()
-	const ledger = "closure"
-	for _, batchSize := range []int{1, 200} {
-		for _, kind := range []string{"metadata", "chart", "transaction", "mirror-metadata", "skipped-revert"} {
-			t.Run(fmt.Sprintf("%s/batch=%d", kind, batchSize), func(t *testing.T) {
-				t.Parallel()
-				primary, usage := newUsageTestStores(t)
-				order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-					Ledger: ledger, Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-						Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{AddMetadata: &raftcmdpb.SaveMetadataOrder{}},
-					}},
-				}}}
-				payload := &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_SavedMetadata{SavedMetadata: &commonpb.SavedMetadata{}}}
-				switch kind {
-				case "chart":
-					order.GetLedgerScoped().GetApply().Data = &raftcmdpb.LedgerApplyOrder_AddAccountType{AddAccountType: &raftcmdpb.AddAccountTypeOrder{}}
-					payload = &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AddedAccountType{AddedAccountType: &commonpb.AddedAccountTypeLog{}}}
-				case "transaction":
-					order = createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{})
-					payload = &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{Transaction: &commonpb.Transaction{}}}}
-				case "skipped-revert":
-					order = revertTxOrder(ledger, &raftcmdpb.RevertTransactionOrder{})
-					payload = &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_OrderSkipped{OrderSkipped: &commonpb.OrderSkippedLog{}}}
-				case "mirror-metadata":
-					order.GetLedgerScoped().Payload = &raftcmdpb.LedgerScopedOrder_MirrorIngest{MirrorIngest: &raftcmdpb.MirrorIngestOrder{Entry: &raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{}}}}}
-				}
-				closing := createdTxLog(20, ledger, nil, nil, nil, nil, nil)
-				closing.GetPayload().GetApply().Log = &commonpb.LedgerLog{Data: payload, PurgedAccounts: []string{"alice"}}
-				if kind == "transaction" {
-					// The drained cell is already counted per-cell; only the two untouched
-					// residual cells are derived from the account count at closure.
-					closing.GetPayload().GetApply().GetLog().PurgedVolumes = []*commonpb.TouchedVolume{touchedVolume("alice", "GBP", "")}
-				}
-				initial := []*commonpb.TouchedVolume{touchedVolume("alice", "USD", ""), touchedVolume("alice", "EUR", "RED")}
-				if kind == "transaction" {
-					initial = append(initial, touchedVolume("alice", "GBP", ""))
-				}
-				seedAuditData(t, primary, []seedAuditEntry{
-					{seq: 1, success: true, items: []seedAuditItem{{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 10, log: createdTxLog(10, ledger, nil, nil, initial, nil, nil)}}},
-					{seq: 2, success: true, items: []seedAuditItem{{order: order, logSeq: 20, log: closing}}},
-				})
-				builder := newTestBuilder(primary, usage, batchSize)
-				cursor, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
-				require.NoError(t, err)
-				require.Equal(t, uint64(2), cursor)
-				volumes, err := usage.GetCounter(ledger, usagestore.CounterVolume)
-				require.NoError(t, err)
-				require.Zero(t, volumes)
-				evictions, err := usage.GetCounter(ledger, usagestore.CounterEphemeralEvicted)
-				require.NoError(t, err)
-				require.Equal(t, uint64(len(initial)), evictions)
-				seedAuditData(t, primary, []seedAuditEntry{{seq: 3, success: true, items: []seedAuditItem{{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 30, log: createdTxLog(30, ledger, nil, nil, initial[:1], nil, nil)}}}})
-				cursor, err = builder.processAuditEntries(t.Context(), cursor, time.Time{})
-				require.NoError(t, err)
-				require.Equal(t, uint64(3), cursor)
-				volumes, err = usage.GetCounter(ledger, usagestore.CounterVolume)
-				require.NoError(t, err)
-				require.Equal(t, uint64(1), volumes)
-				// Rebuilding from the same permanent stream preserves closure and refund.
-				require.NoError(t, usage.Reset())
-				_, err = builder.processAuditEntries(t.Context(), 0, time.Time{})
-				require.NoError(t, err)
-				volumes, err = usage.GetCounter(ledger, usagestore.CounterVolume)
-				require.NoError(t, err)
-				require.Equal(t, uint64(1), volumes)
-				evictions, err = usage.GetCounter(ledger, usagestore.CounterEphemeralEvicted)
-				require.NoError(t, err)
-				require.Equal(t, uint64(len(initial)), evictions)
-			})
-		}
-	}
-}
-
-func TestProcessAuditEntries_RejectsAccountClosureCountOverflow(t *testing.T) {
-	t.Parallel()
-	for _, count := range []uint64{math.MaxInt64 + 1, math.MaxUint64} {
-		t.Run(fmt.Sprintf("count=%d", count), func(t *testing.T) {
-			t.Parallel()
-			primary, usage := newUsageTestStores(t)
-			const ledger = "overflow"
-			valid := createdTxLog(10, ledger, nil, nil, []*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}, nil, nil)
-			invalid := createdTxLog(20, ledger, nil, nil, nil, nil, nil)
-			invalid.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"bob"}
-			batch := usage.NewBatch()
-			require.NoError(t, usage.PutAccountVolumeCount(batch, ledger, "bob", count))
-			require.NoError(t, batch.Commit())
-			seedAuditData(t, primary, []seedAuditEntry{
-				{seq: 1, success: true, items: []seedAuditItem{{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 10, log: valid}}},
-				{seq: 2, success: true, items: []seedAuditItem{{order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 20, log: invalid}}},
-			})
-			builder := newTestBuilder(primary, usage, 200)
-			cursor, err := builder.processAuditEntries(t.Context(), 0, time.Time{})
-			require.ErrorContains(t, err, "account volume count")
-			require.ErrorContains(t, err, "exceeds signed counter limit")
-			require.Zero(t, cursor)
-			require.Zero(t, builder.LastProcessedAuditSequence())
-			progress, err := usage.ReadProgress()
-			require.NoError(t, err)
-			require.Zero(t, progress)
-			// Even the valid prefix in this uncommitted batch must remain unpublished.
-			for _, counter := range []byte{usagestore.CounterVolume, usagestore.CounterEphemeralEvicted} {
-				value, err := usage.GetCounter(ledger, counter)
-				require.NoError(t, err)
-				require.Zero(t, value)
-			}
-		})
-	}
 }

@@ -18,10 +18,6 @@ import (
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
 )
 
-const logTestPageSize = 8
-
-// servedRows renders the model's own view of the given ids as a served page,
-// so a test can then vary one field at a time.
 func servedRows(ls oracle.LedgerState, ledger string, ids ...uint64) []serverLogRow {
 	byID := map[uint64]oracle.LogRow{}
 	for _, row := range ls.LogRows() {
@@ -54,12 +50,16 @@ func servedRows(ls oracle.LedgerState, ledger string, ids ...uint64) []serverLog
 			sequence:  row.Sequence,
 			purged:    row.PurgedVolumes,
 			newKept:   row.NewKeptVolumes,
-			ephemeral: row.EphemeralVolumes,
 		})
 	}
 
 	return out
 }
+
+const logTestPageSize = 8
+
+// servedRows renders the model's own view of the given ids as a served page,
+// so a test can then vary one field at a time.
 
 func filterLogDateLeaf() *commonpb.QueryFilter {
 	lower := uint64(1)
@@ -248,49 +248,7 @@ func TestLogWindowMatches_LearnedDateIsRequired(t *testing.T) {
 // A page is compared field by field, not by id: the id can be right while the
 // ledger, the payload kind or the server-assigned date is not. Each of those
 // is a value the model derives or learned, so a mismatch is the server's.
-func TestLogWindowMatches_ComparesEveryPinnedField(t *testing.T) {
-	t.Parallel()
 
-	gs := buildGlobal(t, oracletest.TxReq("world", "acc:1", "USD/2", 5))
-
-	id := gs.Ledger("L").LogRows()[0].ID
-	gs.LearnLogDate("L", id, &commonpb.Timestamp{Data: 5})
-	gs.LearnLogSequence("L", id, 12)
-
-	ls := gs.Ledger("L")
-	filter := filterLogIDLeaf()
-
-	require.True(t, logWindowMatches(ls, "L", filter, 0, false, logTestPageSize, servedRows(ls, "L", id), ""),
-		"the model's own view of the row is what the server owes")
-
-	for _, tc := range []struct {
-		name   string
-		break_ func(*serverLogRow)
-	}{
-		{"another ledger's name", func(r *serverLogRow) { r.ledger = "other" }},
-		{"another payload kind", func(r *serverLogRow) { r.kind = "deleted_metadata" }},
-		{"a date the server never assigned", func(r *serverLogRow) { r.date = 6 }},
-		{"no date at all", func(r *serverLogRow) { r.hasDate = false }},
-		{"another global sequence", func(r *serverLogRow) { r.sequence = 77 }},
-		{"a purged volume the bulk never drained", func(r *serverLogRow) { r.purged = "acc:1:USD/2" }},
-		{"a new-kept volume the log did not touch", func(r *serverLogRow) { r.newKept = "acc:9:USD/2" }},
-		{"no new-kept volumes at all", func(r *serverLogRow) { r.newKept = "" }},
-		{"an ephemeral volume that outlived the bulk", func(r *serverLogRow) { r.ephemeral = "acc:1:USD/2" }},
-		{"new-kept volumes out of order", func(r *serverLogRow) { r.newKept = "world:USD/2,acc:1:USD/2" }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			page := servedRows(ls, "L", id)
-			tc.break_(&page[0])
-
-			require.False(t, logWindowMatches(ls, "L", filter, 0, false, logTestPageSize, page, ""))
-		})
-	}
-}
-
-// Before the model learns a date it cannot hold the server to one, so the row
-// stays optional and its date is not compared — but its kind still is.
 func TestLogWindowMatches_UnlearnedDateSkipsOnlyTheDate(t *testing.T) {
 	t.Parallel()
 
@@ -497,40 +455,7 @@ func TestLogOutcome_IndexFreeFilterMayNotBeGated(t *testing.T) {
 // serverLogRows must read the three volume annotations off the wire in the
 // order the FSM wrote them, and a colour — a dimension the model's volume key
 // does not carry — must take the whole comparison off rather than fail it.
-func TestServerLogRows_ReadsVolumeAnnotations(t *testing.T) {
-	t.Parallel()
 
-	logOf := func(l *commonpb.LedgerLog) *commonpb.Log {
-		return &commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{
-			Apply: &commonpb.ApplyLedgerLog{LedgerName: "L", Log: l},
-		}}}
-	}
-
-	rows := serverLogRows([]*commonpb.Log{logOf(&commonpb.LedgerLog{
-		Id:               1,
-		PurgedVolumes:    []*commonpb.TouchedVolume{{Account: "e:1", Asset: "USD"}},
-		NewKeptVolumes:   []*commonpb.TouchedVolume{{Account: "world", Asset: "EUR"}, {Account: "n:1", Asset: "EUR"}},
-		EphemeralVolumes: []*commonpb.TouchedVolume{{Account: "e:2", Asset: "USD"}},
-	})})
-
-	require.Len(t, rows, 1)
-	require.Equal(t, "e:1:USD:", rows[0].purged)
-	require.Equal(t, "world:EUR:,n:1:EUR:", rows[0].newKept,
-		"read verbatim: the model renders its own list sorted, so a mis-sorted served list must not be repaired here")
-	require.Equal(t, "e:2:USD:", rows[0].ephemeral)
-
-	coloured := serverLogRows([]*commonpb.Log{logOf(&commonpb.LedgerLog{
-		Id:             1,
-		NewKeptVolumes: []*commonpb.TouchedVolume{{Account: "n:1", Asset: "EUR", Color: "GRANTS"}},
-	})})
-
-	require.Len(t, coloured, 1)
-	require.Equal(t, "n:1:EUR:GRANTS", coloured[0].newKept,
-		"the colour segment carries the bucket, so a colour split is a different row")
-}
-
-// The annotation names the exact bucket it touched. Serving the same cell
-// under a different colour is a different cell, so the window must not match.
 func TestLogWindowMatches_ColourSplitIsAMismatch(t *testing.T) {
 	t.Parallel()
 

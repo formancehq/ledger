@@ -71,10 +71,9 @@ flowchart TB
     G -->|non-zero| H[Unmarshal SerializedOrder → raftcmdpb.Order]
     H --> I[dispatchOrder — switch on Apply payload]
     I --> J[Fetch log via ReadLogBySequence for posting / volume counts]
-    J --> K[Accumulate ledger/account/template changes in batchState]
+    J --> K[Accumulate ledger/template changes in batchState]
     K --> G
-    G -->|EOF for entry| P[Derive remaining counts and clear purged accounts]
-    P --> C
+    G -->|EOF for entry| C
     C -->|batchCount reached OR EOF| L[commitBatch: apply deltas + advance cursor]
 ```
 
@@ -84,18 +83,8 @@ flowchart TB
 
 - Opens a direct Pebble read handle on the FSM main store (`b.pebbleStore.NewDirectReadHandle()`).
 - Opens an audit-entry cursor at `cursor + 1` (`query.ReadAuditEntries(ctx, handle, &cursor)`).
-- For each entry:
-  - Failure outcomes are skipped — no state change to project.
-  - For successful entries, fetches the matching `AppliedProposal` (`query.ReadAppliedProposal(ctx, handle, entry.GetSequence())`) once. Its `TransientVolumes` map (per-ledger) feeds `CounterTransientUsed` — a single per-entry Get that avoids re-reading it per item.
-  - Reads all `AuditItem` rows for the entry (`query.ReadAuditItems`).
-  - For each item with `LogSequence != 0` (skipping idempotent replays and non-log-producing orders), unmarshals `SerializedOrder` and dispatches on the order variant. Every fresh ledger apply log, including metadata, account-type changes, skipped orders and mirrored metadata, is read via `ReadLogBySequence` to fold per-cell and complete-account closure annotations. Transaction dispatch also extracts the resolved posting count — see [counters.md](counters.md) for the fields.
-  - After every item has been folded, processes `purged_accounts` using the
-    persisted per-account baseline and accumulated per-cell deltas. Closure
-    clears the baseline for later lifetimes in the same usage batch.
-- All changes accumulate into a per-batch `batchState` (ledger counters,
-  per-account volume counts and per-template usage). See
-  [complete account closure](counters.md#complete-account-closure) for arithmetic
-  and cost bounds.
+- All changes accumulate into a per-batch `batchState` (ledger counters and
+  per-template usage). See [usage counters](counters.md) for volume arithmetic.
 
 ### Pass 2 — commit
 
@@ -140,7 +129,7 @@ Default is 200 audit entries per commit (`DefaultBatchSize` in `builder.go`). Hi
 
 ## Snapshot on the reader side
 
-`GetLedgerStats` reads seven counters (posting, revert, numscript-exec, reference, ephemeral, transient, volume) plus optional template-usage records. If each `GetCounter` opened its own Pebble read, a concurrent usagebuilder commit could land between two `Get`s and produce a partial view (e.g. VolumeCount reflects a commit that PostingCount does not). To avoid this the API opens a single `usagestore.Snapshot` and routes all reads through it:
+`GetLedgerStats` reads six counters (posting, revert, numscript-exec, reference, transient, volume) plus optional template-usage records. If each `GetCounter` opened its own Pebble read, a concurrent usagebuilder commit could land between two `Get`s and produce a partial view (e.g. VolumeCount reflects a commit that PostingCount does not). To avoid this the API opens a single `usagestore.Snapshot` and routes all reads through it:
 
 ```go
 snap := ctrl.usageStore.NewSnapshot()

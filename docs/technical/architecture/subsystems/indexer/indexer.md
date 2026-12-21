@@ -27,7 +27,7 @@ The ticker is intentional: an indexer that wakes only on signal would stall on s
 projection lag or query latency when folding, I/O, backfill, or retries take longer.
 
 Event-history GC uses the same wakes but is edge-triggered rather than periodic.
-Each metadata (`0x01`), entity-exists (`0x02`), account-asset (`0x0C`), and asset-account (`0x0E`) zone records the stable
+Each metadata (`0x01`), entity-exists (`0x02`), account-asset (`0x0C`) zone records the stable
 `(lease-bounded watermark, committed write epoch)` tuple covered by its last
 complete traversal. Once all zones complete, idle ticks perform no event-zone
 iteration until the watermark advances or a successfully committed batch adds
@@ -138,96 +138,18 @@ At `CreateIndex`, `EMPTY` promotes a fresh version directly (`current > 0`, `pen
 
 ### Current account cells and historical transaction addresses
 
-Users must be able to discover a transaction by the exact posting address after
-an EPHEMERAL cell disappears from current account storage, while `has asset`
-lists only accounts that still hold a cell. Each log therefore classifies the
-cells its postings touch into two sets, keyed by account, asset and color: the
-proposal's TRANSIENT cells and the log's evicted (purged or ephemeral) cells.
-TRANSIENT cells produce no has-asset event and no address mapping; a cell
-persisted before its account type became TRANSIENT is kept or purged like an
-EPHEMERAL cell instead. Evicted cells keep their ANY, SOURCE and DESTINATION
-mappings and record a has-asset `DEL`;
-every other cell records a has-asset `ADD`. The shared posting writer applies
-this in live folding and both backfill engines. Cached proposal TRANSIENT sets
-remain immutable.
-
 The FSM decides eviction once a proposal commits and stamps it on every log of
 the proposal that touched the cell, so a cell funded and drained inside one
 proposal records only `DEL` events, exactly as when the drain comes in a later
 proposal: membership does not depend on how orders were grouped.
 
 The account-by-asset index (`0x0C`) stores append-only cell events keyed by
-ledger, asset base, precision, account, color, and fold sequence (see
-[read-store event keys](../read-path/readstore-event-keys.md)). The writer
-mirrors each event under account, asset, precision, and color in `0x0E`.
-That account-first range lets a terminal account purge enumerate its held
-cells at the preceding native sequence without scanning other accounts. The
-lookup combines committed events with the current uncommitted fold batch so
-funding and purge in one batch resolve identically to separate batches.
-The committed lookup visits each retained cell once and uses at most two
-seeks per cell to resolve the pin and skip the remaining history. Its iterator
-operation count is independent of the number of retained touches; Pebble seek
-cost still depends on the table layout. The uncommitted overlay groups events
-by cell and binary-searches each cell's ordered history, so a lookup costs one
-logarithmic search per distinct buffered cell instead of scanning every
-preceding event. Buffer writes insert older backfill events into that ordered
-history; ordinary live events append. Each posting-derived event writes two
-event keys. Neither lookup nor mirror
-write touches the FSM hot path. Both zones use the same lease-bounded GC.
-At a terminal purge, the builder also removes reverse events through that log's
-sequence in the same batch as the forward DELs. Reverse rows are bookkeeping,
-so earlier query pins continue to use retained forward events. Buffered closed
-cells are discarded, and the batch masks deleted committed rows. Repeated
-closures therefore visit cells from the current lifetime rather than all prior
-lifetimes, even during startup catch-up without GC. Each visited cell adds one
-range tombstone; cumulative cell visits and range tombstones are linear in the
-distinct cells touched across completed lifetimes. Buffered histories add
-logarithmic searches per cell, and Pebble seeks depend on table layout. The
-first closure may reclaim accumulated reverse groups.
-Newer events are preserved when pruning an earlier sequence.
-
-While an account-asset index has only a pending version, live folding still
-appends forward posting events but leaves reverse bookkeeping and terminal
-membership reconstruction to its ordered backfill. Otherwise a live purge could
-erase an earlier backfill batch's funding before replay reaches its closure.
-Both backfill engines own that context until they catch up to the live cursor;
-only then can promotion make the index ready and return ownership to live
-folding. Failed or canceled batches discard their tombstones and masks, leaving
-the previously committed context available to retry.
-RC.7 creates both zones within its fresh-storage epoch. The writer
-deduplicates identical events within a batch and never probes committed
-membership. A late historical backfill can append an earlier sequence after a
-live fold; readers resolve the latest event of each cell at or below their pin.
-`LedgerLog.purged_accounts` names terminally removed account addresses. After
-folding that log's payload, the indexer resolves each address's cells at the
-preceding sequence and writes DELs at the log sequence. It also deletes that
-address's account metadata memberships in each active and pending encoding
-version, retaining prior event history for pinned reads while removing the
-reverse-map bookkeeping rows. For an initial metadata build with only a pending
-version, live terminal cleanup defers to the ordered backfill: the backfill must
-retain its reverse value until it reaches the matching historical closure and
-replay every later purge before promotion. Same-log metadata writes and deletes
-for a purged address defer to that terminal handler, so they cannot consume its
-reverse context early or let ADD win a same-sequence tie. Generic historical replay and fast posting backfill also fold this signal,
-including on metadata-only logs and CONTROL logs such as account-type additions.
-Generic backfill folds the annotation without rerunning CONTROL handlers.
-Exact account existence and address-prefix
-reads use current main-store attributes; historical account-to-transaction
-address and role mappings remain unchanged.
-The event GC uses the same lease watermark and committed-write epoch as metadata
-events and reclaims evicted cells whole. Dropping the account-asset index or
-deleting the ledger range-deletes both zones for that ledger. Reads aligned
-against a snapshot that has folded the index drop fail with index-not-found.
-RC.7 creates these keyspaces in per-cell form and does not migrate older
-read-store formats.
-
-The work stays linear in posting count, with constant-time membership probes and
-at most four historical puts per posting (two ANY, one SOURCE, one DESTINATION)
-before duplicate-key coalescing. Purged EPHEMERAL postings now incur their
-legitimate historical puts. Exclusion construction uses space proportional to
-the proposal's transient cells plus the log's evicted cells; no account scan or
-FSM-path read is added. Exact address lookup retains the existing materialized
-union cost, proportional to matching transaction IDs, rather than page size.
+ledger, asset base, precision, account, color and fold sequence. Each posting
+derives current cell membership; NORMAL zero-balance cells remain present.
+Previously persisted TRANSIENT cells remain until drained; newly created
+TRANSIENT cells never gain persisted membership. Historical transaction address
+roles remain independent of current cell membership. See
+[read-store event keys](../read-path/readstore-event-keys.md).
 
 Index writes and cursor/progress publication retain the existing batch order
 and rollback contract. Previously omitted rows require explicit repair; see

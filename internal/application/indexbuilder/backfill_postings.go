@@ -79,8 +79,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 		return fmt.Errorf("invariant: processBackfillPostings reached with non-posting index %v", task.index.GetKind())
 	}
 
-	cfg.initialBackfill = true
-
 	var parsed parsedLog
 
 	// Position the iterator at the first entry.
@@ -160,8 +158,7 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 				continue
 			}
 
-			// Metadata-only logs can still carry a terminal account purge.
-			if parsed.LogType == 0 && len(parsed.PurgedAccounts) == 0 {
+			if parsed.LogType == 0 {
 				continue
 			}
 
@@ -184,11 +181,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 
 					return err
 				}
-			}
-			if err := b.indexPurgedAccounts(cfg, parsed.Ledger, parsed.PurgedAccounts); err != nil {
-				_ = batch.Cancel()
-
-				return err
 			}
 		}
 

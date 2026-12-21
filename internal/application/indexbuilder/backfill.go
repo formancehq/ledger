@@ -1500,18 +1500,6 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 				return fmt.Errorf("invariant: unclassified ledger log payload %T at global sequence %d", ledgerLog.GetData().GetPayload(), log.GetSequence())
 			}
 			if !isHistoryLog(log) {
-				// A CONTROL log can carry a terminal account purge (for
-				// example, AddAccountType). Fold the annotation without
-				// replaying the control handler during index backfill.
-				if len(ledgerLog.GetPurgedAccounts()) > 0 {
-					b.wb.SetEventSequence(log.GetSequence())
-					if err := b.indexPurgedAccounts(cfg, task.ledger, ledgerLog.GetPurgedAccounts()); err != nil {
-						_ = batch.Cancel()
-
-						return err
-					}
-				}
-
 				continue
 			}
 
@@ -1577,7 +1565,6 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 // the backfilling index enabled.
 func (b *Builder) buildBackfillConfig(task *backfillTask) *ledgerIndexConfig {
 	cfg := newLedgerIndexConfig()
-	cfg.initialBackfill = true
 	if task.index == nil {
 		return cfg
 	}

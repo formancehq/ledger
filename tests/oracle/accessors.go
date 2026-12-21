@@ -156,10 +156,6 @@ func (g *GlobalState) setIndexReadiness(ledger, canonical string, active bool) {
 	}
 }
 
-// HoldsAsset reports whether the account holds a volume cell of (base,
-// precision) in any color — its membership in the account-by-asset index the
-// has-asset filter reads. The volume table holds exactly the persisted cells:
-// purged EPHEMERAL cells are gone and steady-state TRANSIENT cells never enter.
 func (s LedgerState) HoldsAsset(address, base string, precision uint32) bool {
 	for k := range s.volumes.From(VolumeKey{Address: address}) {
 		if k.Address != address {
@@ -333,29 +329,18 @@ func (s LedgerState) LogKinds() []string {
 // TxID names the transaction a created_transaction / reverted_transaction log
 // announces, zero for every other kind.
 //
-// PurgedVolumes, NewKeptVolumes and EphemeralVolumes are the end-of-bulk volume
 // annotations, rendered as a comma-separated "account:asset" list ascending by
 // account then asset. Empty means the log carries none of that class.
-//
-// PurgedAccounts lists, ascending and comma-separated, the EPHEMERAL accounts
-// whose lifetime closed in the log's bulk; only the ledger's last log of the
-// bulk carries them.
 type LogRow struct {
-	ID               uint64
-	Kind             string
-	Payload          string
-	TxID             uint64
-	Date             *commonpb.Timestamp
-	Sequence         uint64
-	PurgedVolumes    string
-	NewKeptVolumes   string
-	EphemeralVolumes string
-	PurgedAccounts   string
+	ID             uint64
+	Kind           string
+	Payload        string
+	TxID           uint64
+	Date           *commonpb.Timestamp
+	Sequence       uint64
+	PurgedVolumes  string
+	NewKeptVolumes string
 }
-
-// EphemeralEvicted is the ledger's ephemeral_evicted_count once the usage
-// projection has folded every committed bulk.
-func (s LedgerState) EphemeralEvicted() uint64 { return s.ephemeralEvicted }
 
 // TransientUsed is the ledger's transient_used_count once the usage projection
 // has folded every committed bulk.
@@ -373,16 +358,14 @@ func (s LedgerState) LogRows() []LogRow {
 
 func logRowOf(rec *logRecord) LogRow {
 	return LogRow{
-		ID:               rec.id,
-		Kind:             rec.kind,
-		Payload:          rec.payload,
-		TxID:             rec.txID,
-		Date:             rec.date,
-		Sequence:         rec.sequence,
-		PurgedVolumes:    rec.purged,
-		NewKeptVolumes:   rec.newKept,
-		EphemeralVolumes: rec.ephemeral,
-		PurgedAccounts:   rec.purgedAccounts,
+		ID:             rec.id,
+		Kind:           rec.kind,
+		Payload:        rec.payload,
+		TxID:           rec.txID,
+		Date:           rec.date,
+		Sequence:       rec.sequence,
+		PurgedVolumes:  rec.purged,
+		NewKeptVolumes: rec.newKept,
 	}
 }
 

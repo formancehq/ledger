@@ -23,7 +23,7 @@ func TestCompileHistoricalAddressIndependentOfCurrentAccount(t *testing.T) {
 		t.Run(residency, func(t *testing.T) {
 			t.Parallel()
 			store := parityStore(t)
-			const address = "accounts:ephemeral"
+			const address = "accounts:historical"
 			batch := store.NewBatch()
 			kb := dal.NewKeyBuilder()
 			for _, row := range []struct {

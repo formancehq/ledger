@@ -12,8 +12,18 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
+
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -23,14 +33,6 @@ import (
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 )
 
 // This suite pins the dropped-index loss the model test surfaced
@@ -70,7 +72,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		ownedCheckpointKey = "owned-before"
 		ownedDeltaKey      = "owned-after"
 		creationPrefix     = "ledger-operator/index/restore-cr/"
-		purgedAddress      = "purge:account"
+		drainedAddress     = "drained:account"
 	)
 
 	// One logical node stops and returns across the three phases, so every
@@ -246,17 +248,17 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 				actions.CreateAccountAssetIndexAction(ledgerName),
 				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
-					actions.NewPosting("world", purgedAddress, big.NewInt(100), "USD"),
+					actions.NewPosting("world", drainedAddress, big.NewInt(100), "USD"),
 				}, nil, nil),
 				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
-					actions.NewPosting(purgedAddress, "world", big.NewInt(100), "USD"),
+					actions.NewPosting(drainedAddress, "world", big.NewInt(100), "USD"),
 				}, nil, nil),
-				actions.SaveAccountMetadataAction(ledgerName, purgedAddress, map[string]string{historyKey: "purge-me"}),
+				actions.SaveAccountMetadataAction(ledgerName, drainedAddress, map[string]string{historyKey: "retained"}),
 			))
 			Expect(err).To(Succeed())
-			account, err := actions.GetAccount(ctx, client, ledgerName, purgedAddress)
+			account, err := actions.GetAccount(ctx, client, ledgerName, drainedAddress)
 			Expect(err).To(Succeed())
-			Expect(account.GetMetadata()[historyKey].GetStringValue()).To(Equal("purge-me"))
+			Expect(account.GetMetadata()[historyKey].GetStringValue()).To(Equal("retained"))
 			Expect(account.FindVolume("USD", "").GetInput().DecimalString()).To(Equal("100"))
 			Expect(account.FindVolume("USD", "").GetBalance().DecimalString()).To(Equal("0"))
 
@@ -285,21 +287,6 @@ var _ = Describe("Restore index registry", Ordered, func() {
 				},
 			))
 			Expect(err).To(Succeed())
-
-			// Registering a type leaves existing accounts untouched. A later
-			// metadata-only CONTROL log purges the zero-balance account whose
-			// prior metadata write will be replayed by the history backfill.
-			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
-				actions.AddEphemeralAccountTypeAction(ledgerName, "purge", "purge:{id}")))
-			Expect(err).To(Succeed())
-			account, err := actions.GetAccount(ctx, client, ledgerName, purgedAddress)
-			Expect(err).To(Succeed())
-			Expect(account.GetMetadata()[historyKey].GetStringValue()).To(Equal("purge-me"))
-			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
-				actions.SaveAccountMetadataAction(ledgerName, purgedAddress, map[string]string{historyKey: "purge-me"})))
-			Expect(err).To(Succeed())
-			_, err = actions.GetAccount(ctx, client, ledgerName, purgedAddress)
-			Expect(status.Code(err)).To(Equal(codes.NotFound))
 
 			// Both indexes are created after the first checkpoint. ledgerName already
 			// contains the pre-checkpoint metadata write, so historyKey must
@@ -526,22 +513,22 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(live[0].GetAddress()).To(Equal("first-live"), "the restored EMPTY fast-path index must contain later live writes")
 		})
 
-		It("restores a terminal purge and rebuilds account membership before re-funding", func() {
-			_, err := actions.GetAccount(ctx, client, ledgerName, purgedAddress)
-			Expect(status.Code(err)).To(Equal(codes.NotFound))
+		It("restores drained account state and rebuilds account membership", func() {
+			_, err := actions.GetAccount(ctx, client, ledgerName, drainedAddress)
+			Expect(err).To(Succeed())
 			Expect(actions.WaitForMetadataIndexReady(ctx, client, ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, historyKey)).To(Succeed())
 			Expect(actions.WaitForAccountAssetIndexReady(ctx, client, ledgerName)).To(Succeed())
 			hasUSD := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_AccountHasAsset{
 				AccountHasAsset: &commonpb.AccountHasAssetCondition{AssetBase: "USD"},
 			}}
 			for _, filter := range []*commonpb.QueryFilter{
-				actions.AddressExactFilter(purgedAddress),
-				actions.StringMetadataFilter(historyKey, "purge-me"),
-				actions.AndFilter(actions.AddressExactFilter(purgedAddress), hasUSD),
+				actions.AddressExactFilter(drainedAddress),
+				actions.StringMetadataFilter(historyKey, "retained"),
+				actions.AndFilter(actions.AddressExactFilter(drainedAddress), hasUSD),
 			} {
 				accounts, err := actions.ListAccountsFiltered(ctx, client, ledgerName, 10, "", filter)
 				Expect(err).To(Succeed())
-				Expect(accounts).To(BeEmpty())
+				Expect(accounts).To(HaveLen(1))
 			}
 			for _, id := range []uint64{1, 2} {
 				tx, err := actions.GetTransaction(ctx, client, ledgerName, id)
@@ -554,14 +541,14 @@ var _ = Describe("Restore index registry", Ordered, func() {
 
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
-					actions.NewPosting("world", purgedAddress, big.NewInt(25), "USD"),
+					actions.NewPosting("world", drainedAddress, big.NewInt(25), "USD"),
 				}, nil, nil)))
 			Expect(err).To(Succeed())
-			account, err := actions.GetAccount(ctx, client, ledgerName, purgedAddress)
+			account, err := actions.GetAccount(ctx, client, ledgerName, drainedAddress)
 			Expect(err).To(Succeed())
-			Expect(account.GetMetadata()).To(BeEmpty())
-			Expect(account.FindVolume("USD", "").GetInput().DecimalString()).To(Equal("25"))
-			Expect(account.FindVolume("USD", "").GetOutput().DecimalString()).To(Equal("0"))
+			Expect(account.GetMetadata()[historyKey].GetStringValue()).To(Equal("retained"))
+			Expect(account.FindVolume("USD", "").GetInput().DecimalString()).To(Equal("125"))
+			Expect(account.FindVolume("USD", "").GetOutput().DecimalString()).To(Equal("100"))
 		})
 
 		It("passes CheckStore on the restored store", func() {

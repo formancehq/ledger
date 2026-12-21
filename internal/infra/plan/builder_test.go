@@ -290,9 +290,9 @@ func TestBuildPreloads_EmitsDeclareOnCacheHit(t *testing.T) {
 	id, _ := attributes.MakeKey(metaKey.Bytes())
 	incarnationID, incarnationTag := attributes.MakeKey(metaKey.AccountKey.Bytes())
 	c.AccountIncarnations.Put(incarnationID, attributes.Entry[*commonpb.AccountIncarnation]{
-		Tag: incarnationTag, Data: &commonpb.AccountIncarnation{BirthSequence: 10},
+		Tag: incarnationTag, Data: &commonpb.AccountIncarnation{},
 	})
-	cacheID := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(metaKey.Bytes()), 10)
+	cacheID := attributes.KeyIdentity(metaKey.Bytes())
 	c.AccountMetadata.Put(cacheID.ID, attributes.Entry[*commonpb.MetadataValue]{
 		Tag:  cacheID.Tag,
 		Data: &commonpb.MetadataValue{},

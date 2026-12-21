@@ -86,33 +86,6 @@ func TestCandidateBases_FoldsInflight(t *testing.T) {
 	require.Len(t, collectBases(c), 2)
 }
 
-// Pending bulks may only appear as an ordered prefix, never reordered. P1
-// declares type a as EPHEMERAL; P2 funds then drains a:1 (net zero). In commit
-// order P1→P2 the cell is EPHEMERAL with a zero balance, so it's purged and a:1
-// is absent in every legal state. The reversed P2→P1 would commit a:1 while
-// untyped (no purge) and leave it present — a state the server is never in.
-// The pinned prefix must never produce it.
-func TestCandidateBases_PinsPendingOrder(t *testing.T) {
-	t.Parallel()
-
-	c := NewChecker([]string{"L"}, nil)
-	p1 := bulkOf(oracletest.AddTypeReqP("a", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))
-	p2 := bulkOf(oracletest.TxReq("world", "a:1", "USD", 5), oracletest.TxReq("a:1", "world", "USD", 5))
-	c.pending = []*pendingObservation{
-		{minSeq: 1, obs: observation{bulk: p1}},
-		{minSeq: 3, obs: observation{bulk: p2}},
-	}
-
-	for _, b := range collectBases(c) {
-		_, present := b.Ledger("L").Volumes().Get(oracle.VolumeKey{Address: "a:1", Asset: "USD"})
-		require.False(t, present, "a:1 must be absent in every candidate base (reordered prefix is illegal)")
-	}
-}
-
-// The general search makes self-explanation structurally impossible: a
-// lone AddAccountType(T) returning AlreadyExists is "explained" only when a
-// concurrent in-flight bulk actually adds T. With no such bulk, the model
-// predicts success on the only candidate base, so the failure is a finding.
 func TestModelFailure_NoSelfExplanation(t *testing.T) {
 	t.Parallel()
 

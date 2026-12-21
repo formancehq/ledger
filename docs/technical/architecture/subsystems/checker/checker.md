@@ -1,10 +1,13 @@
 # Checker
 
+The checker verifies audit-bound business truth and primary-store projections.
+Account incarnation dates are independently derived from
+verified audited postings and metadata writes. NORMAL accounts retain current
+state at zero balance; TRANSIENT volume exclusions are checked by replay.
+
 ## Overview
 
 The checker (`internal/application/check`) verifies that the data persisted in Pebble matches what the [audit hash chain](audit-chain.md) says it should hold. It is invoked **on demand** through the `BucketService.CheckStore` gRPC streaming RPC — there is no built-in cron — and emits a stream of `CheckStoreEvent`s, one per finding, plus periodic `progress` events.
-
-Its job is to verify audit-bound business truth and the persisted projections derived from it. Operational consensus state such as native cluster policy is not compared with business audit history; its durability and restore behavior have separate contracts. Account incarnations are verified for stores using storage schema 4. The incarnation pass derives volume row presence and live nonzero cells from audited postings at proposal boundaries. An account-type-only proposal does not reclassify existing incarnations. Later account writes use the final proposal chart, including conversion of an existing NORMAL incarnation to EPHEMERAL and closure when its live cell count reaches zero. Newly opened incarnations use the same chart. TRANSIENT persistence retains its established behavior. It does not trust stored new/purged-volume annotations when deciding whether an ephemeral account closed. It also compares each stored `purged_accounts` execution signal with those independently derived closures. The main replay removes current account volume and metadata projections on closure while retaining transaction history. A business projection the checker does not verify is an integrity gap unless it is rebuilt or explicitly exempted by its lifecycle contract.
 
 `Checker.Check` runs five ordered phases: `pinCheckSnapshot` pins the primary-store snapshot and reads the log head from the primary Log key; `verifyCheckAudit` verifies the audit chain and builds the business oracle even when there are no logs; `replayLogs` scans logs once, emits replay findings and progress, and derives expected state; `compareProjections` checks stored rows against that state; `incarnationprojection.Verify` compares schema-4 incarnations with the verified audit history. The replay store and primary snapshot stay open through both projection phases. This ordering is part of the streamed event contract: audit findings precede replay progress, and projection findings follow it.
 
@@ -73,7 +76,6 @@ Each pass takes a persisted projection, re-derives the expected value by replayi
 | 3 | `verifySavedMetadataAgainstAuditedOrder` + `compareMetadata` | `SavedMetadata` log payloads, then account/transaction metadata attribute rows | Exact payload from hash-bound `SaveMetadata` / mirror orders, then replay of the verified log stream | `METADATA_MISMATCH` |
 | 4 | `compareTransactions` | Per-transaction state (postings, timestamp, metadata, reverted flag, fabricated/system) | Replay of `CreatedTransaction` / `RevertedTransaction` / metadata orders | `TRANSACTION_UPDATE_MISMATCH` |
 | 5 | `checkReversionInvariants` | Log-stream consistency: each transaction is reverted at most once, and reverts target transactions that exist | Replay-derived revert flags | `REVERTED_MISMATCH` |
-| 6 | `compareExclusionProjections` | `AppliedProposal.TransientVolumes` and `LedgerLog.PurgedVolumes` agree with what `SimulateEphemeralPurge` would have produced | Replay + `SimulateEphemeralPurge` | `EXCLUSION_RECORD_MISMATCH` |
 | 7 | `compareIdempotencyOutcomes` | Frozen idempotency outcomes in `SubIdempKeys` match the outcome of the chain-bound `AuditSuccess` / `AuditFailure` that wrote them | Outcome map built during `verifyAuditHashChain` | `IDEMPOTENCY_MISMATCH` |
 | 8 | `compareIndexes` | `SubAttrIndex` registry matches the set derived from `CreateIndex` / `DropIndex` / `RemovedMetadataFieldType` / `DeleteLedger` logs (presence + identity only) | Replay of the index-affecting log types | `INDEX_MISMATCH` |
 | 9 | `compareMirrorV2LogID` | Stored `LedgerBoundaries.last_mirror_v2_log_id` **equals** the max audited `MirrorIngest.v2_log_id` per ledger (full equality) | Audit chain (`recordMirrorIngestMutations`) | `MIRROR_V2LOGID_MISMATCH` (any divergence) |
@@ -219,7 +221,6 @@ Three building blocks under `internal/domain/replay/`:
 | Function | Purpose |
 |----------|---------|
 | `ReplayLedgerLog` | Forward iteration over `LedgerLog` rows for a single ledger; dispatches each payload to a `Writer` interface that the caller implements per-pass (volumes, metadata, transactions, etc.). |
-| `SimulateEphemeralPurge` | Re-runs the ephemeral-purge calculation the FSM applied at proposal time: which volumes that were touched by transient accounts must be purged from the live state and accumulated as exclusions. Used by `compareExclusionProjections`. |
 | `partitionVolumes` | Helper used during replay to split per-transaction volume contributions between "persistent" (kept) and "transient" (purged) — mirroring exactly the apply-time split. |
 
 Replay accumulates into a Pebble-backed `replayStore` with merge operators.
@@ -439,19 +440,9 @@ Single-pass forward iteration over the audit chain and the per-ledger log rows. 
 
 Cost is dominated by Pebble I/O over the audit and ledger-log ranges; expect it to scale linearly with the number of audit entries plus the number of replayed log payloads.
 
-The incarnation fold updates persisted and live cell counts from each touched
-cell's first state and final state within a proposal. It does not scan all
-retained cells when an account receives a posting or metadata write. Cell work
-is proportional to the proposal's distinct touched cells, including repeated
-postings to one cell; metadata-only writes preserve counts without volume
-reads. Account closure discards the scratch account range before any later
-re-funding starts a new lifetime. The separate log-replay fold maintains a
-scratch live-cell membership range, refreshed once per proposal from distinct
-touched volume keys after per-cell purges. It tests that range's first key for
-account closure rather than scanning retained zero cells. Account and ledger
-range deletion remove membership alongside current volumes; later writes rebuild
-it from the new scratch state. No stored incarnation or purge signal seeds
-this independent oracle.
+The incarnation fold derives persistence and account dates from verified
+audited writes. It does not trust stored incarnation fields as its expectation.
+Volume and metadata projection comparisons remain independent of that fold.
 
 ## Adding a new projection
 

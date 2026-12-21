@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -37,22 +36,8 @@ type templateDelta struct {
 // are load-bearing (see applyDelta's underflow clamp).
 type counterDelta int64
 
-type accountKey struct {
-	ledger  string
-	account string
-}
-
-// accountVolumeDelta forgets the persisted baseline after a closure or ledger
-// deletion, so a later incarnation starts at zero even within the same batch.
-type accountVolumeDelta struct {
-	delta counterDelta
-	reset bool
-}
-
-// batchState aggregates ledger counters, account counts and template usage,
-// including ledger deletions, until they commit with the replay cursor.
+// batchState aggregates ledger counters, template usage and ledger deletions.
 type batchState struct {
-	accountVolumes map[accountKey]accountVolumeDelta
 	counters       map[string]map[byte]counterDelta
 	templates      map[templateKey]templateDelta
 	deletedLedgers map[string]struct{}
@@ -61,7 +46,6 @@ type batchState struct {
 func newBatchState() *batchState {
 	return &batchState{
 		counters:       make(map[string]map[byte]counterDelta),
-		accountVolumes: make(map[accountKey]accountVolumeDelta),
 		templates:      make(map[templateKey]templateDelta),
 		deletedLedgers: make(map[string]struct{}),
 	}
@@ -82,11 +66,6 @@ func newBatchState() *batchState {
 func (s *batchState) markLedgerDeleted(ledger string) {
 	s.deletedLedgers[ledger] = struct{}{}
 	delete(s.counters, ledger)
-	for k := range s.accountVolumes {
-		if k.ledger == ledger {
-			delete(s.accountVolumes, k)
-		}
-	}
 
 	for k := range s.templates {
 		if k.ledger == ledger {
@@ -96,11 +75,6 @@ func (s *batchState) markLedgerDeleted(ledger string) {
 }
 
 // addAccountVolumes uses the same deduplicated transitions as CounterVolume.
-func (s *batchState) addAccountVolumes(key accountKey, delta counterDelta) {
-	change := s.accountVolumes[key]
-	change.delta += delta
-	s.accountVolumes[key] = change
-}
 
 // addCounter accumulates a delta on the (ledger, counterID) slot.
 func (s *batchState) addCounter(ledger string, counterID byte, delta counterDelta) {
@@ -137,7 +111,7 @@ func timestampGreater(a, b *commonpb.Timestamp) bool {
 
 // empty reports whether the batch has no writes queued.
 func (s *batchState) empty() bool {
-	return len(s.counters) == 0 && len(s.templates) == 0 && len(s.deletedLedgers) == 0 && len(s.accountVolumes) == 0
+	return len(s.counters) == 0 && len(s.templates) == 0 && len(s.deletedLedgers) == 0
 }
 
 // processAuditEntries iterates audit entries after cursor, dispatches each
@@ -253,9 +227,6 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 					return cursor, err
 				}
 			}
-			if err := b.closeAccounts(state, entryState); err != nil {
-				return cursor, err
-			}
 		}
 
 		if batchCount == 0 {
@@ -328,7 +299,6 @@ func (b *Builder) dispatchOrder(
 
 	// Mirror ingests produce Created/Reverted transaction logs the same
 	// shape as the direct write path, so posting / revert / volume /
-	// ephemeral counters all apply. References ARE carried across the
 	// mirror wire (MirrorCreatedTransaction.reference) and counted the
 	// same as native creates. Numscript templates are not — v2 sources
 	// do not carry per-template invocation metadata, so we skip
@@ -353,22 +323,12 @@ func (b *Builder) dispatchOrder(
 		return b.dispatchRevertTransaction(ctx, handle, ledger, logSeq, state, entry)
 	}
 
-	// Closure annotations belong to the proposal's final fresh apply log,
-	// which can be a metadata or account-type change rather than a transaction.
-	ann, err := b.readLog(ctx, handle, logSeq)
-	if err != nil {
-		return err
-	}
-	applyVolumeAnnotations(ledger, ann, state, entry)
-
 	return nil
 }
 
 // dispatchMirrorIngest projects a single MirrorLogEntry — the mirror worker
 // replays these on the destination ledger, producing the same CreatedTx /
-// RevertedTx logs the direct write path emits. We contribute the
-// downstream-observable counters (postings, reverts, volumes, ephemeral) but
-// skip client-driven metadata (reference / numscript) since it doesn't
+// RevertedTx logs the direct write path emits. We skip client-driven metadata (reference / numscript) since it doesn't
 // travel across the mirror wire.
 func (b *Builder) dispatchMirrorIngest(
 	ctx context.Context,
@@ -417,27 +377,13 @@ func (b *Builder) dispatchMirrorIngest(
 	return nil
 }
 
-// entryVolumeState is the per-audit-entry deduplication scratchpad. Each set
-// records the (account, asset, color) tuples already applied to their
-// respective counter for the current audit entry. VolumeCount, CounterEphemeralEvicted
-// and CounterTransientUsed are per-batch cardinality deltas: a tuple that
-// appears in multiple orders of the same batch (e.g. a shared "bank:main"
-// account touched by three transactions) must contribute at most once to
-// each counter. Postings / references / reverts / numscript executions are
-// per-event and don't need this dedup.
+// entryVolumeState deduplicates volume transitions within one audit entry.
 type entryVolumeState struct {
-	closedAccounts map[accountKey]struct{}
-	seenNewKept    map[volumeSetKey]struct{}
-	seenPurged     map[volumeSetKey]struct{}
-	seenEphemeral  map[volumeSetKey]struct{}
+	seenNewKept map[volumeSetKey]struct{}
+	seenPurged  map[volumeSetKey]struct{}
 }
 
-// volumeSetKey mirrors state.volumeSetKey — kept local to avoid crossing
-// package boundaries just for a tuple of strings. Color is part of the volume
-// identity (volumes are keyed by (account, asset, color) in both the FSM and the
-// proto model), so it MUST be in the dedup key: two color buckets of the same
-// (account, asset) within one audit entry are distinct volumes and each must
-// count once, else VolumeCount / EphemeralEvictedCount undercount colored rows.
+// volumeSetKey identifies a persisted volume cell, including its color.
 type volumeSetKey struct {
 	ledger  string
 	account string
@@ -447,23 +393,13 @@ type volumeSetKey struct {
 
 func newEntryVolumeState() *entryVolumeState {
 	return &entryVolumeState{
-		closedAccounts: make(map[accountKey]struct{}),
-		seenNewKept:    make(map[volumeSetKey]struct{}),
-		seenPurged:     make(map[volumeSetKey]struct{}),
-		seenEphemeral:  make(map[volumeSetKey]struct{}),
+		seenNewKept: make(map[volumeSetKey]struct{}),
+		seenPurged:  make(map[volumeSetKey]struct{}),
 	}
 }
 
-// applyVolumeAnnotations folds the three disjoint per-log volume lists into
-// the batch counter state, deduplicating each tuple within the current audit
-// entry. The audit entry maps 1:1 to an FSM apply batch, so a tuple can only
-// change persistence class (new → kept, draining → evicted, ephemeral in-out)
-// at most once inside it. Without this dedup, an account touched by N orders
-// of the same batch would be counted N times.
+// applyVolumeAnnotations counts each kept or purged cell once per audit entry.
 func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
-	for _, account := range ann.purgedAccounts {
-		entry.closedAccounts[accountKey{ledger: ledger, account: account}] = struct{}{}
-	}
 	for _, v := range ann.newKept {
 		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
 		if _, ok := entry.seenNewKept[k]; ok {
@@ -471,14 +407,9 @@ func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batc
 		}
 		entry.seenNewKept[k] = struct{}{}
 		state.addCounter(ledger, usagestore.CounterVolume, 1)
-		state.addAccountVolumes(accountKey{ledger: ledger, account: v.GetAccount()}, 1)
 	}
 
-	// Draining evictions: a volume that persisted with a non-zero balance
-	// and now goes back to zero. Both the volume counter (–1, it was
-	// counted before) and the eviction counter (+1, this is an eviction
-	// event) contribute. The pre-EN-1420 EphemeralEvictedCount tallied
-	// every log-level eviction, not just pure ephemeral tuples.
+	// Purged cells no longer contribute to the persisted volume count.
 	for _, v := range ann.purged {
 		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
 		if _, ok := entry.seenPurged[k]; ok {
@@ -486,56 +417,7 @@ func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batc
 		}
 		entry.seenPurged[k] = struct{}{}
 		state.addCounter(ledger, usagestore.CounterVolume, -1)
-		state.addAccountVolumes(accountKey{ledger: ledger, account: v.GetAccount()}, -1)
-		state.addCounter(ledger, usagestore.CounterEphemeralEvicted, 1)
 	}
-
-	for _, v := range ann.ephemeral {
-		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
-		if _, ok := entry.seenEphemeral[k]; ok {
-			continue
-		}
-		entry.seenEphemeral[k] = struct{}{}
-		state.addCounter(ledger, usagestore.CounterEphemeralEvicted, 1)
-	}
-}
-
-// accountVolumeCount resolves a batch-local count against the usage projection,
-// never against primary state, which may be ahead of the replay cursor.
-func (b *Builder) accountVolumeCount(state *batchState, key accountKey) (uint64, error) {
-	change := state.accountVolumes[key]
-	var current uint64
-	if _, deleted := state.deletedLedgers[key.ledger]; !deleted && !change.reset {
-		var err error
-		current, err = b.usageStore.GetAccountVolumeCount(key.ledger, key.account)
-		if err != nil {
-			return 0, fmt.Errorf("reading account volume count %q/%q: %w", key.ledger, key.account, err)
-		}
-	}
-	if (change.delta < 0 && uint64(-change.delta) > current) || (change.delta > 0 && uint64(change.delta) > math.MaxUint64-current) {
-		return 0, fmt.Errorf("invariant: account volume count overflow or underflow for %q/%q", key.ledger, key.account)
-	}
-
-	return applyDelta(current, change.delta), nil
-}
-
-// closeAccounts runs after all per-cell transitions in one proposal. This
-// excludes individually purged cells, including duplicates on earlier logs.
-func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) error {
-	for key := range entry.closedAccounts {
-		count, err := b.accountVolumeCount(state, key)
-		if err != nil {
-			return err
-		}
-		if count > math.MaxInt64 {
-			return fmt.Errorf("invariant: account volume count %q/%q exceeds signed counter limit", key.ledger, key.account)
-		}
-		state.addCounter(key.ledger, usagestore.CounterVolume, -counterDelta(count))
-		state.addCounter(key.ledger, usagestore.CounterEphemeralEvicted, counterDelta(count))
-		state.accountVolumes[key] = accountVolumeDelta{reset: true}
-	}
-
-	return nil
 }
 
 // dispatchCreateTransaction projects the effects of a transaction creation.
@@ -627,7 +509,6 @@ func (b *Builder) dispatchTransactionUsage(
 	return nil
 }
 
-// dispatchRevertTransaction increments revert, posting, ephemeral-evicted
 // and volume counters for a revert-tx order. The resolved reverse-postings,
 // purged volumes and newly-created volumes live on the produced log.
 func (b *Builder) dispatchRevertTransaction(
@@ -660,20 +541,12 @@ func (b *Builder) dispatchRevertTransaction(
 	return nil
 }
 
-// logVolumeAnnotations bundles the three disjoint TouchedVolume lists that
-// LedgerLog carries plus the resolved posting count and the transaction
-// timestamp. The lists are kept as slices (not lengths) because the counter
-// dispatch needs per-tuple identity for batch-scoped deduplication — see
-// applyVolumeAnnotations. txTimestamp is the effective timestamp the FSM
-// stamped on the transaction (client-provided or falling back to the
-// proposal date). Nil for non-transaction logs.
+// logVolumeAnnotations carries per-log volume transitions and transaction timing.
 type logVolumeAnnotations struct {
-	purgedAccounts []string
-	postings       int
-	purged         []*commonpb.TouchedVolume // len — draining only
-	newKept        []*commonpb.TouchedVolume // new + kept
-	ephemeral      []*commonpb.TouchedVolume // new + purged (pure ephemeral)
-	txTimestamp    *commonpb.Timestamp       // Transaction.Timestamp on Created/Reverted logs
+	postings    int
+	purged      []*commonpb.TouchedVolume // len — draining only
+	newKept     []*commonpb.TouchedVolume // new + kept
+	txTimestamp *commonpb.Timestamp       // Transaction.Timestamp on Created/Reverted logs
 
 	// Kind of the produced log. All false when the order was skipped.
 	isCreatedTx    bool
@@ -681,9 +554,7 @@ type logVolumeAnnotations struct {
 	isMetadataOnly bool
 }
 
-// readLog fetches the log at logSeq and returns its posting count plus the
-// three disjoint volume-annotation lists. Empty when the log does not exist
-// or carries no transaction / annotation.
+// readLog fetches posting counts and volume annotations for one ledger log.
 func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq uint64) (logVolumeAnnotations, error) {
 	log, err := query.ReadLogBySequence(ctx, handle, logSeq)
 	if err != nil {
@@ -704,17 +575,10 @@ func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq u
 		return logVolumeAnnotations{}, nil
 	}
 
-	// PurgedVolumes / NewKeptVolumes / EphemeralVolumes live on LedgerLog
-	// directly (not on the payload variant). The three lists are DISJOINT
-	// at the FSM emission site, but a single (account, asset) key can
-	// still appear in multiple orders' lists within the SAME batch because
-	// each order tracks the volumes IT touched. The counter side of the
-	// pipeline deduplicates per audit entry — see applyVolumeDelta.
+	// Lists live on LedgerLog and are deduplicated across the audit entry.
 	result := logVolumeAnnotations{
-		purged:         ledgerLog.GetPurgedVolumes(),
-		purgedAccounts: ledgerLog.GetPurgedAccounts(),
-		newKept:        ledgerLog.GetNewKeptVolumes(),
-		ephemeral:      ledgerLog.GetEphemeralVolumes(),
+		purged:  ledgerLog.GetPurgedVolumes(),
+		newKept: ledgerLog.GetNewKeptVolumes(),
 	}
 
 	if ledgerLog.GetData() == nil {
@@ -794,21 +658,6 @@ func (b *Builder) commitBatch(state *batchState, cursor uint64) error {
 
 				return fmt.Errorf("writing counter %#x for ledger %q: %w", counterID, ledger, err)
 			}
-		}
-	}
-
-	// Account counts share the ledger counters' commit and progress boundary.
-	for key := range state.accountVolumes {
-		count, err := b.accountVolumeCount(state, key)
-		if err != nil {
-			_ = batch.Cancel()
-
-			return err
-		}
-		if err := b.usageStore.PutAccountVolumeCount(batch, key.ledger, key.account, count); err != nil {
-			_ = batch.Cancel()
-
-			return fmt.Errorf("writing account volume count %q/%q: %w", key.ledger, key.account, err)
 		}
 	}
 

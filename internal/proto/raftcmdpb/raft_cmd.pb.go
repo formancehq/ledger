@@ -5735,7 +5735,7 @@ type LedgerBoundaries struct {
 	NextTransactionId uint64                 `protobuf:"fixed64,1,opt,name=next_transaction_id,json=nextTransactionId,proto3" json:"next_transaction_id,omitempty"`
 	NextLogId         uint64                 `protobuf:"fixed64,2,opt,name=next_log_id,json=nextLogId,proto3" json:"next_log_id,omitempty"`
 	// Per-ledger usage counters (volume_count, metadata_count, reference_count,
-	// posting_count, ephemeral_evicted_count, transient_used_count, revert_count,
+	// posting_count, transient_used_count, revert_count,
 	// numscript_execution_count) live in the usagestore projection, not here
 	// (EN-1420 / EN-1422).
 	// Highest source (v2) log ID already applied to this mirror ledger. Gates
@@ -6012,11 +6012,8 @@ func (x *AttributeCoverage) GetValue() *AttributeValue {
 // the parent AttributeCoverage.attr_code (dal.SubAttrXxx) — kept off
 // this message to avoid carrying the kind in two places.
 type AttributeValue struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	RawValue []byte                 `protobuf:"bytes,1,opt,name=raw_value,json=rawValue,proto3" json:"raw_value,omitempty"`
-	// Birth of the account incarnation from the same snapshot as the seed.
-	// Only used by disk-loaded volume and account metadata seeds, including zero.
-	BirthSequence uint64 `protobuf:"varint,2,opt,name=birth_sequence,json=birthSequence,proto3" json:"birth_sequence,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RawValue      []byte                 `protobuf:"bytes,1,opt,name=raw_value,json=rawValue,proto3" json:"raw_value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6056,13 +6053,6 @@ func (x *AttributeValue) GetRawValue() []byte {
 		return x.RawValue
 	}
 	return nil
-}
-
-func (x *AttributeValue) GetBirthSequence() uint64 {
-	if x != nil {
-		return x.BirthSequence
-	}
-	return 0
 }
 
 // ReloadIdempotencyKey rides on ExecutionPlan.idempotency_keys, not on the
@@ -6878,10 +6868,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x11AttributeCoverage\x12!\n" +
 	"\x02id\x18\x01 \x01(\v2\x11.raft.AttributeIDR\x02id\x12\x1b\n" +
 	"\tattr_code\x18\x02 \x01(\rR\battrCode\x12*\n" +
-	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\"T\n" +
+	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\"-\n" +
 	"\x0eAttributeValue\x12\x1b\n" +
-	"\traw_value\x18\x01 \x01(\fR\brawValue\x12%\n" +
-	"\x0ebirth_sequence\x18\x02 \x01(\x04R\rbirthSequence\"[\n" +
+	"\traw_value\x18\x01 \x01(\fR\brawValue\"[\n" +
 	"\x14ReloadIdempotencyKey\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
 	"\x05value\x18\x02 \x01(\v2\x1b.common.IdempotencyKeyValueR\x05value\"4\n" +

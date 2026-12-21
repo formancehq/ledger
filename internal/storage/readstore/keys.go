@@ -27,7 +27,6 @@ const (
 	PrefixTransactionInsertedAt byte = 0x0B // txiat — transaction inserted_at
 	PrefixAccountByAsset        byte = 0x0C // abya — account-by-asset inverted index (asset→account)
 	PrefixTransactionRevertedAt byte = 0x0D // rvat — transaction reverted_at
-	PrefixAssetByAccount        byte = 0x0E // abac — account→asset cell events for bounded purge lookup
 
 	// PrefixInternal groups all non-ledger-scoped keys under a single prefix
 	// so that Comparer.Split can treat them uniformly (full key = prefix).

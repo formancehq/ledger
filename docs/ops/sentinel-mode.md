@@ -37,16 +37,13 @@ When a check fails it names one offender — the lowest-sorting `(ledger, accoun
 
 After the Pebble batch commits, `CommitPreparedBatch()` reads a snapshot pinned
 to that commit and compares the surviving volume rows with values captured by
-`Merge()`. Repeated updates use the last value for each canonical key. Ephemeral
-cell purges invalidate that key's earlier updates. Account closure invalidates
-all earlier and same-proposal volume updates for the address; re-funding in a
-later proposal remains checked with its new totals. A successful ledger deletion
-invalidates every update for that ledger at or before the deletion, including
-updates in the same proposal. A later update would still be checked: recreating
-a deleted ledger name is rejected. Other ledgers remain checked, and unexpected
-missing rows or different values still fail.
+`Merge()`. Repeated updates use the last value for each canonical key. Drained
+TRANSIENT cells invalidate that key's earlier updates. A successful ledger deletion
+invalidates every update for that ledger at or before deletion, including updates
+in the same proposal. Other ledgers remain checked; unexpected missing rows or
+different values fail verification.
 
-The ledger-deletion and account-closure lists are captured from the successful
+The ledger-deletion lists are captured from the successful
 `WriteSet`, with independent slice ownership before the next proposal resets it. Rejected deletion orders do
 not invalidate expectations. Same-name ledger recreation remains rejected by
 the ledger tombstone contract.

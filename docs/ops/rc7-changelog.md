@@ -10,18 +10,17 @@
   incarnation. This change adds response fields. Existing gRPC clients can
   still call the account RPCs and decode their responses.
 - The service gRPC protocol revision stays at 40 for this change.
-- Ephemeral accounts close when their balances reach zero across all assets
-  and colors. Their current volumes, metadata, incarnation, and indexed account
-  membership are removed together; transaction and audit history remain.
-  Funding the same address later opens a fresh incarnation. Adding a matching
-  EPHEMERAL type or removing a more-specific type does not scan or immediately
-  convert older accounts. Later writes use the final account-type chart and
-  can convert an existing NORMAL incarnation to EPHEMERAL, closing it at zero
-  live cells. Newly opened incarnations use the same final chart.
-- `GetAccount` now returns 404 for an EPHEMERAL address without a current
-  incarnation, including after purge. Normal zero-balance accounts retain
-  their prior point-read behavior. This is a breaking response-status change;
-  the RC.7 service protocol revision remains 40.
+- Ephemeral account persistence is removed. HTTP and CLI persistence inputs now
+  accept only NORMAL or TRANSIENT; EPHEMERAL inputs are rejected. Zero-balance
+  NORMAL accounts retain their volumes, metadata and dates.
+- Protobuf account persistence now uses NORMAL=0 and TRANSIENT=1. The ephemeral
+  volume/closed-account log annotations and eviction statistic are removed;
+  LedgerStats tags are compacted. AccountIncarnation removes its volume counts
+  and birth sequence, compacts first-usage to tag 4, and removes seed birth provenance. Existing gRPC clients must regenerate their
+  bindings to avoid misinterpreting TRANSIENT or statistics. HTTP stats omit
+  `ephemeralEvictedCount`. Service methods remain callable and protocol revision
+  stays at 40. Use the existing RC.7 fresh-storage cutover; do not reuse earlier
+  development-build storage with this layout.
 
 ## Backup and restore compatibility
 

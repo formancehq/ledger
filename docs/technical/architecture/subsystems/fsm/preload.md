@@ -311,7 +311,7 @@ The discriminator between them: **only the `CacheSnapshotter` method takes `attr
 - **`value` set ⇒ seed.** The key was a cache miss at admission and the Pebble load hit, so the entry carries the value and the FSM seeds the cache through `MirrorPreload`.
 - **`value` nil ⇒ coverage-only.** The entry authorises the read but writes nothing. No preemptive promote pass is needed: `AttributeCache.Get`'s gen0→gen1 fallback handles the read, and `KeyStore.Tombstone`'s lazy Gen0-tombstone fabrication handles the delete.
 
-`AttributeValue` holds `bytes raw_value = 1` and `uint64 birth_sequence = 2`. The value is type-erased on the wire, and the FSM dispatches the typed unmarshal via the parent entry's `attr_code`. Only volume and account metadata seeds use the birth sequence to select an incarnation-scoped cache slot, including birth zero; other attribute types ignore it. Coverage-only entries carry no value or birth sequence.
+`AttributeValue` holds `bytes raw_value = 1`. The value is type-erased on the wire, and the FSM dispatches typed unmarshal through the parent entry’s `attr_code`. Coverage-only entries carry no value.
 
 ### `coverage_bits`, computed per operation at marshal time
 

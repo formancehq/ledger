@@ -52,22 +52,16 @@ func (e *ErrVolumeCachePebbleDivergence) Error() string {
 // DeleteAt). Results are iterated in order so later entries naturally overwrite
 // earlier ones.
 //
-// Volumes purged by ephemeral purge in a later entry are excluded: the purge
+// Volumes purged by transient purge in a later entry are excluded: the purge
 // deletes the Pebble entry written by the earlier entry, so verifying the
 // earlier entry's expected value would fail with "volume missing from pebble".
-// Account closure removes every cell at or before its result, including
-// untouched cells; a later funding belongs to a fresh lifetime and is checked.
 // Ledger deletion likewise removes all volume writes at or before its result,
 // including writes in the same proposal: Merge stages its deletion cascade last.
 // The result index matters: same-name recreation is rejected, so a later write
 // for a deleted ledger is an error that post-commit checks must still detect.
 func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] {
 	lastDeletion := make(map[string]int)
-	lastClosure := make(map[domain.AccountKey]int)
 	for i, r := range results {
-		for _, account := range r.closedAccounts {
-			lastClosure[account.AccountKey] = i
-		}
 		for _, ledger := range r.deletedLedgerNames {
 			lastDeletion[ledger] = i
 		}
@@ -78,9 +72,6 @@ func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.
 
 	for i, r := range results {
 		for _, update := range r.volumeUpdates {
-			if closedAt, ok := lastClosure[update.Key.AccountKey]; ok && i <= closedAt {
-				continue // Account-wide closure is staged after this result's writes.
-			}
 			if deletedAt, ok := lastDeletion[update.Key.LedgerName]; ok && i <= deletedAt {
 				continue // This expected write is intentionally removed by the cascade.
 			}
@@ -92,7 +83,7 @@ func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.
 			}
 		}
 
-		// Remove volumes that were purged by this entry's ephemeral purge.
+		// Remove volumes that were purged by this entry's transient purge.
 		// A purge deletes the Pebble entry, which may have been written by
 		// an earlier entry in this same batch.
 		for _, key := range r.purgedVolumeKeys {

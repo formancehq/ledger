@@ -1050,21 +1050,18 @@ type AccountTypePersistence int32
 
 const (
 	AccountTypePersistence_ACCOUNT_TYPE_NORMAL    AccountTypePersistence = 0 // Default: fully persisted
-	AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL AccountTypePersistence = 1 // Persisted, purged when zero balance after commit
-	AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT AccountTypePersistence = 2 // Never persisted, must be zero at end of batch
+	AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT AccountTypePersistence = 1 // Never persisted, must be zero at end of batch
 )
 
 // Enum value maps for AccountTypePersistence.
 var (
 	AccountTypePersistence_name = map[int32]string{
 		0: "ACCOUNT_TYPE_NORMAL",
-		1: "ACCOUNT_TYPE_EPHEMERAL",
-		2: "ACCOUNT_TYPE_TRANSIENT",
+		1: "ACCOUNT_TYPE_TRANSIENT",
 	}
 	AccountTypePersistence_value = map[string]int32{
 		"ACCOUNT_TYPE_NORMAL":    0,
-		"ACCOUNT_TYPE_EPHEMERAL": 1,
-		"ACCOUNT_TYPE_TRANSIENT": 2,
+		"ACCOUNT_TYPE_TRANSIENT": 1,
 	}
 )
 
@@ -6324,8 +6321,8 @@ type LedgerLog struct {
 	// Volumes (account+asset) DRAINED to zero by THIS log — the entry had a
 	// pre-existing non-zero balance in Pebble and this log brought it back to
 	// zero, causing the volume to be evicted from the attribute store at
-	// commit. Purged is DISJOINT from ephemeral_volumes and new_kept_volumes.
-	// The index builder records purged and ephemeral cells as no longer held
+	// commit. Purged is DISJOINT from new_kept_volumes.
+	// The index builder records purged cells as no longer held
 	// for has-asset, but preserves their historical transaction address
 	// mappings. Only TRANSIENT cells are excluded from history. The usagebuilder
 	// subtracts len(purged_volumes) from VolumeCount — a draining eviction
@@ -6333,24 +6330,10 @@ type LedgerLog struct {
 	PurgedVolumes []*TouchedVolume `protobuf:"bytes,4,rep,name=purged_volumes,json=purgedVolumes,proto3" json:"purged_volumes,omitempty"`
 	// Volumes (account+asset) whose PERSISTENT entry was newly created by
 	// THIS log AND SURVIVED past commit. New + kept — disjoint from
-	// purged_volumes and ephemeral_volumes. The usagebuilder increments
+	// purged_volumes. The usagebuilder increments
 	// VolumeCount by len(new_kept_volumes) — a newly-persisted key raises
 	// the live cardinality by one.
 	NewKeptVolumes []*TouchedVolume `protobuf:"bytes,5,rep,name=new_kept_volumes,json=newKeptVolumes,proto3" json:"new_kept_volumes,omitempty"`
-	// Volumes (account+asset) that were both newly created AND purged by
-	// THIS log — pure ephemeral. Written to Pebble briefly then evicted at
-	// commit. Contributes +0 to VolumeCount (was zero, is zero after commit)
-	// and is tracked separately so:
-	//   - the index builder can record them as no longer held for has-asset
-	//     (via purged_volumes ∪ ephemeral_volumes), while retaining history;
-	//   - the log payload does not duplicate ephemeral tuples in two lists
-	//     (previous encoding carried them in both purged_volumes AND
-	//     new_volumes, doubling bytes on ephemeral-heavy workloads).
-	EphemeralVolumes []*TouchedVolume `protobuf:"bytes,6,rep,name=ephemeral_volumes,json=ephemeralVolumes,proto3" json:"ephemeral_volumes,omitempty"`
-	// Accounts whose complete EPHEMERAL current state closed at this log's
-	// proposal boundary. Secondary stores fold this signal before publishing
-	// progress; transaction history remains indexed separately.
-	PurgedAccounts []string `protobuf:"bytes,7,rep,name=purged_accounts,json=purgedAccounts,proto3" json:"purged_accounts,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -6416,20 +6399,6 @@ func (x *LedgerLog) GetPurgedVolumes() []*TouchedVolume {
 func (x *LedgerLog) GetNewKeptVolumes() []*TouchedVolume {
 	if x != nil {
 		return x.NewKeptVolumes
-	}
-	return nil
-}
-
-func (x *LedgerLog) GetEphemeralVolumes() []*TouchedVolume {
-	if x != nil {
-		return x.EphemeralVolumes
-	}
-	return nil
-}
-
-func (x *LedgerLog) GetPurgedAccounts() []string {
-	if x != nil {
-		return x.PurgedAccounts
 	}
 	return nil
 }
@@ -19487,7 +19456,7 @@ type AccountType struct {
 	state         protoimpl.MessageState  `protogen:"open.v1"`
 	Name          string                  `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                                                                                                               // Unique identifier: "user-checking"
 	Pattern       string                  `protobuf:"bytes,2,opt,name=pattern,proto3" json:"pattern,omitempty"`                                                                                                         // Address pattern: "users:{id}:checking"
-	Persistence   AccountTypePersistence  `protobuf:"varint,3,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`                                                             // How volumes are stored (replaces bool ephemeral)
+	Persistence   AccountTypePersistence  `protobuf:"varint,3,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`                                                             // How volumes are stored
 	SegmentTypes  map[string]*SegmentType `protobuf:"bytes,4,rep,name=segment_types,json=segmentTypes,proto3" json:"segment_types,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // variable_name -> type constraint
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -20396,8 +20365,7 @@ func (x *LogBuiltinUintCondition) GetCond() *UintCondition {
 
 // AccountHasAssetCondition matches accounts that hold a volume cell for the
 // given asset (base + precision) in any color. Volume-cell presence semantics,
-// not balance: a NORMAL account drained to zero keeps its cell, an EPHEMERAL
-// account stops matching once its cells are purged, and a TRANSIENT account
+// not balance: a NORMAL account drained to zero keeps its cell, and a TRANSIENT account
 // holds one only if it was persisted before the account type became TRANSIENT,
 // until it is drained. Resolved exclusively via the ACCT_BUILTIN_INDEX_ASSET
 // readstore index; there is no on-scan fallback.
@@ -21615,11 +21583,10 @@ type LedgerStats struct {
 	VolumeCount             uint64                 `protobuf:"fixed64,2,opt,name=volume_count,json=volumeCount,proto3" json:"volume_count,omitempty"`
 	ReferenceCount          uint64                 `protobuf:"fixed64,3,opt,name=reference_count,json=referenceCount,proto3" json:"reference_count,omitempty"`
 	PostingCount            uint64                 `protobuf:"fixed64,4,opt,name=posting_count,json=postingCount,proto3" json:"posting_count,omitempty"`
-	EphemeralEvictedCount   uint64                 `protobuf:"fixed64,5,opt,name=ephemeral_evicted_count,json=ephemeralEvictedCount,proto3" json:"ephemeral_evicted_count,omitempty"`
-	TransientUsedCount      uint64                 `protobuf:"fixed64,6,opt,name=transient_used_count,json=transientUsedCount,proto3" json:"transient_used_count,omitempty"`
-	RevertCount             uint64                 `protobuf:"fixed64,7,opt,name=revert_count,json=revertCount,proto3" json:"revert_count,omitempty"`
-	NumscriptExecutionCount uint64                 `protobuf:"fixed64,8,opt,name=numscript_execution_count,json=numscriptExecutionCount,proto3" json:"numscript_execution_count,omitempty"`
-	LogCount                uint64                 `protobuf:"fixed64,9,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`
+	TransientUsedCount      uint64                 `protobuf:"fixed64,5,opt,name=transient_used_count,json=transientUsedCount,proto3" json:"transient_used_count,omitempty"`
+	RevertCount             uint64                 `protobuf:"fixed64,6,opt,name=revert_count,json=revertCount,proto3" json:"revert_count,omitempty"`
+	NumscriptExecutionCount uint64                 `protobuf:"fixed64,7,opt,name=numscript_execution_count,json=numscriptExecutionCount,proto3" json:"numscript_execution_count,omitempty"`
+	LogCount                uint64                 `protobuf:"fixed64,8,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
@@ -21678,13 +21645,6 @@ func (x *LedgerStats) GetReferenceCount() uint64 {
 func (x *LedgerStats) GetPostingCount() uint64 {
 	if x != nil {
 		return x.PostingCount
-	}
-	return 0
-}
-
-func (x *LedgerStats) GetEphemeralEvictedCount() uint64 {
-	if x != nil {
-		return x.EphemeralEvictedCount
 	}
 	return 0
 }
@@ -23256,15 +23216,13 @@ const file_common_proto_rawDesc = "" +
 	"\x0eApplyLedgerLog\x12\x1f\n" +
 	"\vledger_name\x18\x01 \x01(\tR\n" +
 	"ledgerName\x12#\n" +
-	"\x03log\x18\x02 \x01(\v2\x11.common.LedgerLogR\x03log\"\xdc\x02\n" +
+	"\x03log\x18\x02 \x01(\v2\x11.common.LedgerLogR\x03log\"\xef\x01\n" +
 	"\tLedgerLog\x12,\n" +
 	"\x04data\x18\x01 \x01(\v2\x18.common.LedgerLogPayloadR\x04data\x12%\n" +
 	"\x04date\x18\x02 \x01(\v2\x11.common.TimestampR\x04date\x12\x0e\n" +
 	"\x02id\x18\x03 \x01(\x06R\x02id\x12<\n" +
 	"\x0epurged_volumes\x18\x04 \x03(\v2\x15.common.TouchedVolumeR\rpurgedVolumes\x12?\n" +
-	"\x10new_kept_volumes\x18\x05 \x03(\v2\x15.common.TouchedVolumeR\x0enewKeptVolumes\x12B\n" +
-	"\x11ephemeral_volumes\x18\x06 \x03(\v2\x15.common.TouchedVolumeR\x10ephemeralVolumes\x12'\n" +
-	"\x0fpurged_accounts\x18\a \x03(\tR\x0epurgedAccounts\"U\n" +
+	"\x10new_kept_volumes\x18\x05 \x03(\v2\x15.common.TouchedVolumeR\x0enewKeptVolumes\"U\n" +
 	"\rTouchedVolume\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12\x14\n" +
 	"\x05asset\x18\x02 \x01(\tR\x05asset\x12\x14\n" +
@@ -24319,17 +24277,16 @@ const file_common_proto_rawDesc = "" +
 	"\bprevious\x18\x04 \x01(\tR\bprevious\x122\n" +
 	"\faccount_data\x18\x05 \x03(\v2\x0f.common.AccountR\vaccountData\x12>\n" +
 	"\x10transaction_data\x18\x06 \x03(\v2\x13.common.TransactionR\x0ftransactionData\x12&\n" +
-	"\blog_data\x18\a \x03(\v2\v.common.LogR\alogData\"\x97\x03\n" +
+	"\blog_data\x18\a \x03(\v2\v.common.LogR\alogData\"\xdf\x02\n" +
 	"\vLedgerStats\x12+\n" +
 	"\x11transaction_count\x18\x01 \x01(\x06R\x10transactionCount\x12!\n" +
 	"\fvolume_count\x18\x02 \x01(\x06R\vvolumeCount\x12'\n" +
 	"\x0freference_count\x18\x03 \x01(\x06R\x0ereferenceCount\x12#\n" +
-	"\rposting_count\x18\x04 \x01(\x06R\fpostingCount\x126\n" +
-	"\x17ephemeral_evicted_count\x18\x05 \x01(\x06R\x15ephemeralEvictedCount\x120\n" +
-	"\x14transient_used_count\x18\x06 \x01(\x06R\x12transientUsedCount\x12!\n" +
-	"\frevert_count\x18\a \x01(\x06R\vrevertCount\x12:\n" +
-	"\x19numscript_execution_count\x18\b \x01(\x06R\x17numscriptExecutionCount\x12\x1b\n" +
-	"\tlog_count\x18\t \x01(\x06R\blogCount:\x04\xd8\xd5\"\x01\"\x7f\n" +
+	"\rposting_count\x18\x04 \x01(\x06R\fpostingCount\x120\n" +
+	"\x14transient_used_count\x18\x05 \x01(\x06R\x12transientUsedCount\x12!\n" +
+	"\frevert_count\x18\x06 \x01(\x06R\vrevertCount\x12:\n" +
+	"\x19numscript_execution_count\x18\a \x01(\x06R\x17numscriptExecutionCount\x12\x1b\n" +
+	"\tlog_count\x18\b \x01(\x06R\blogCount:\x04\xd8\xd5\"\x01\"\x7f\n" +
 	"\x0fPersistedConfig\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -24544,11 +24501,10 @@ const file_common_proto_rawDesc = "" +
 	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10I*Q\n" +
 	"\x14ChartEnforcementMode\x12\x1c\n" +
 	"\x18CHART_ENFORCEMENT_STRICT\x10\x00\x12\x1b\n" +
-	"\x17CHART_ENFORCEMENT_AUDIT\x10\x01*i\n" +
+	"\x17CHART_ENFORCEMENT_AUDIT\x10\x01*M\n" +
 	"\x16AccountTypePersistence\x12\x17\n" +
 	"\x13ACCOUNT_TYPE_NORMAL\x10\x00\x12\x1a\n" +
-	"\x16ACCOUNT_TYPE_EPHEMERAL\x10\x01\x12\x1a\n" +
-	"\x16ACCOUNT_TYPE_TRANSIENT\x10\x02*\xa7\x02\n" +
+	"\x16ACCOUNT_TYPE_TRANSIENT\x10\x01*\xa7\x02\n" +
 	"\n" +
 	"AuditField\x12\x1b\n" +
 	"\x17AUDIT_FIELD_UNSPECIFIED\x10\x00\x12\x18\n" +
@@ -25092,344 +25048,343 @@ var file_common_proto_depIdxs = []int32{
 	19,  // 124: common.LedgerLog.date:type_name -> common.Timestamp
 	86,  // 125: common.LedgerLog.purged_volumes:type_name -> common.TouchedVolume
 	86,  // 126: common.LedgerLog.new_kept_volumes:type_name -> common.TouchedVolume
-	86,  // 127: common.LedgerLog.ephemeral_volumes:type_name -> common.TouchedVolume
-	247, // 128: common.LedgerLogPayload.created_transaction:type_name -> common.CreatedTransaction
-	248, // 129: common.LedgerLogPayload.reverted_transaction:type_name -> common.RevertedTransaction
-	249, // 130: common.LedgerLogPayload.saved_metadata:type_name -> common.SavedMetadata
-	250, // 131: common.LedgerLogPayload.deleted_metadata:type_name -> common.DeletedMetadata
-	251, // 132: common.LedgerLogPayload.set_metadata_field_type:type_name -> common.SetMetadataFieldTypeLog
-	252, // 133: common.LedgerLogPayload.removed_metadata_field_type:type_name -> common.RemovedMetadataFieldTypeLog
-	246, // 134: common.LedgerLogPayload.fill_gap:type_name -> common.FilledGapLog
-	244, // 135: common.LedgerLogPayload.create_index:type_name -> common.CreatedIndexLog
-	245, // 136: common.LedgerLogPayload.drop_index:type_name -> common.DroppedIndexLog
-	293, // 137: common.LedgerLogPayload.added_account_type:type_name -> common.AddedAccountTypeLog
-	294, // 138: common.LedgerLogPayload.removed_account_type:type_name -> common.RemovedAccountTypeLog
-	295, // 139: common.LedgerLogPayload.updated_default_enforcement_mode:type_name -> common.UpdatedDefaultEnforcementModeLog
-	243, // 140: common.LedgerLogPayload.order_skipped:type_name -> common.OrderSkippedLog
-	336, // 141: common.LedgerLogPayload.account_metadata_updated:type_name -> common.AccountMetadataUpdated
-	89,  // 142: common.FailureDetails.account_address_empty:type_name -> common.AccountAddressEmptyDetails
-	90,  // 143: common.FailureDetails.account_address_empty_segment:type_name -> common.AccountAddressEmptySegmentDetails
-	91,  // 144: common.FailureDetails.account_address_invalid_char:type_name -> common.AccountAddressInvalidCharDetails
-	92,  // 145: common.FailureDetails.account_address_too_long:type_name -> common.AccountAddressTooLongDetails
-	93,  // 146: common.FailureDetails.account_not_matching_type:type_name -> common.AccountNotMatchingTypeDetails
-	94,  // 147: common.FailureDetails.account_type_already_exists:type_name -> common.AccountTypeAlreadyExistsDetails
-	95,  // 148: common.FailureDetails.account_type_conflict:type_name -> common.AccountTypeConflictDetails
-	96,  // 149: common.FailureDetails.account_type_has_accounts:type_name -> common.AccountTypeHasAccountsDetails
-	97,  // 150: common.FailureDetails.account_type_name_too_long:type_name -> common.AccountTypeNameTooLongDetails
-	98,  // 151: common.FailureDetails.account_type_not_found:type_name -> common.AccountTypeNotFoundDetails
-	99,  // 152: common.FailureDetails.account_type_pattern_too_long:type_name -> common.AccountTypePatternTooLongDetails
-	100, // 153: common.FailureDetails.asset_invalid:type_name -> common.AssetInvalidDetails
-	101, // 154: common.FailureDetails.balance_not_found:type_name -> common.BalanceNotFoundDetails
-	102, // 155: common.FailureDetails.checkpoint_id_required:type_name -> common.CheckpointIdRequiredDetails
-	103, // 156: common.FailureDetails.checkpoint_limit_reached:type_name -> common.CheckpointLimitReachedDetails
-	104, // 157: common.FailureDetails.checkpoint_not_found:type_name -> common.CheckpointNotFoundDetails
-	105, // 158: common.FailureDetails.color_invalid:type_name -> common.ColorInvalidDetails
-	106, // 159: common.FailureDetails.color_too_long:type_name -> common.ColorTooLongDetails
-	107, // 160: common.FailureDetails.empty_transaction:type_name -> common.EmptyTransactionDetails
-	110, // 161: common.FailureDetails.idempotency_key_conflict:type_name -> common.IdempotencyKeyConflictDetails
-	111, // 162: common.FailureDetails.id_required:type_name -> common.IdRequiredDetails
-	112, // 163: common.FailureDetails.index_already_exists:type_name -> common.IndexAlreadyExistsDetails
-	114, // 164: common.FailureDetails.index_not_found:type_name -> common.IndexNotFoundDetails
-	115, // 165: common.FailureDetails.index_target_unsupported:type_name -> common.IndexTargetUnsupportedDetails
-	116, // 166: common.FailureDetails.insufficient_funds:type_name -> common.InsufficientFundsDetails
-	118, // 167: common.FailureDetails.invalid_cron_expression:type_name -> common.InvalidCronExpressionDetails
-	119, // 168: common.FailureDetails.invalid_pattern:type_name -> common.InvalidPatternDetails
-	120, // 169: common.FailureDetails.invalid_skippable_reason:type_name -> common.InvalidSkippableReasonDetails
-	121, // 170: common.FailureDetails.ledger_already_exists:type_name -> common.LedgerAlreadyExistsDetails
-	122, // 171: common.FailureDetails.ledger_deleted:type_name -> common.LedgerDeletedDetails
-	123, // 172: common.FailureDetails.ledger_in_mirror_mode:type_name -> common.LedgerInMirrorModeDetails
-	124, // 173: common.FailureDetails.ledger_name_invalid_char:type_name -> common.LedgerNameInvalidCharDetails
-	125, // 174: common.FailureDetails.ledger_name_required:type_name -> common.LedgerNameRequiredDetails
-	126, // 175: common.FailureDetails.ledger_name_reserved_prefix:type_name -> common.LedgerNameReservedPrefixDetails
-	127, // 176: common.FailureDetails.ledger_name_too_long:type_name -> common.LedgerNameTooLongDetails
-	128, // 177: common.FailureDetails.ledger_not_found:type_name -> common.LedgerNotFoundDetails
-	129, // 178: common.FailureDetails.ledger_not_in_mirror_mode:type_name -> common.LedgerNotInMirrorModeDetails
-	130, // 179: common.FailureDetails.metadata_field_not_in_schema:type_name -> common.MetadataFieldNotInSchemaDetails
-	131, // 180: common.FailureDetails.metadata_key_empty:type_name -> common.MetadataKeyEmptyDetails
-	133, // 181: common.FailureDetails.metadata_key_invalid_char:type_name -> common.MetadataKeyInvalidCharDetails
-	135, // 182: common.FailureDetails.metadata_key_required:type_name -> common.MetadataKeyRequiredDetails
-	136, // 183: common.FailureDetails.metadata_limit_exceeded:type_name -> common.MetadataLimitExceededDetails
-	140, // 184: common.FailureDetails.metadata_not_found:type_name -> common.MetadataNotFoundDetails
-	141, // 185: common.FailureDetails.metadata_value_contains_null_byte:type_name -> common.MetadataValueContainsNullByteDetails
-	143, // 186: common.FailureDetails.mirror_http_url_invalid:type_name -> common.MirrorHttpUrlInvalidDetails
-	144, // 187: common.FailureDetails.mirror_iam_region_required:type_name -> common.MirrorIamRegionRequiredDetails
-	145, // 188: common.FailureDetails.mirror_iam_requires_tls:type_name -> common.MirrorIamRequiresTlsDetails
-	146, // 189: common.FailureDetails.mirror_rewrite_rule_invalid:type_name -> common.MirrorRewriteRuleInvalidDetails
-	148, // 190: common.FailureDetails.numscript_asset_mismatch:type_name -> common.NumscriptAssetMismatchDetails
-	149, // 191: common.FailureDetails.numscript_bad_arity:type_name -> common.NumscriptBadArityDetails
-	150, // 192: common.FailureDetails.numscript_bad_meta_value:type_name -> common.NumscriptBadMetaValueDetails
-	151, // 193: common.FailureDetails.numscript_bad_portion:type_name -> common.NumscriptBadPortionDetails
-	152, // 194: common.FailureDetails.numscript_cannot_cast_scoped_account:type_name -> common.NumscriptCannotCastScopedAccountDetails
-	153, // 195: common.FailureDetails.numscript_cannot_cast_to_string:type_name -> common.NumscriptCannotCastToStringDetails
-	154, // 196: common.FailureDetails.numscript_cannot_store_scoped_account:type_name -> common.NumscriptCannotStoreScopedAccountDetails
-	155, // 197: common.FailureDetails.numscript_compile_bad_arity:type_name -> common.NumscriptCompileBadArityDetails
-	156, // 198: common.FailureDetails.numscript_compile_cannot_cast_to_string:type_name -> common.NumscriptCompileCannotCastToStringDetails
-	157, // 199: common.FailureDetails.numscript_compile_cannot_store_scoped_account:type_name -> common.NumscriptCompileCannotStoreScopedAccountDetails
-	158, // 200: common.FailureDetails.numscript_compile_duplicate_remaining:type_name -> common.NumscriptCompileDuplicateRemainingDetails
-	159, // 201: common.FailureDetails.numscript_compile_duplicate_variable:type_name -> common.NumscriptCompileDuplicateVariableDetails
-	160, // 202: common.FailureDetails.numscript_compile_experimental_feature:type_name -> common.NumscriptCompileExperimentalFeatureDetails
-	161, // 203: common.FailureDetails.numscript_compile_invalid_feature:type_name -> common.NumscriptCompileInvalidFeatureDetails
-	162, // 204: common.FailureDetails.numscript_compile_invalid_meta_position:type_name -> common.NumscriptCompileInvalidMetaPositionDetails
-	163, // 205: common.FailureDetails.numscript_compile_invalid_type:type_name -> common.NumscriptCompileInvalidTypeDetails
-	164, // 206: common.FailureDetails.numscript_compile_invalid_uncapped_source:type_name -> common.NumscriptCompileInvalidUncappedSourceDetails
-	165, // 207: common.FailureDetails.numscript_compile_invalid_variable_value:type_name -> common.NumscriptCompileInvalidVariableValueDetails
-	166, // 208: common.FailureDetails.numscript_compile_missing_variable:type_name -> common.NumscriptCompileMissingVariableDetails
-	167, // 209: common.FailureDetails.numscript_compile_type_mismatch:type_name -> common.NumscriptCompileTypeMismatchDetails
-	168, // 210: common.FailureDetails.numscript_compile_unbound_variable:type_name -> common.NumscriptCompileUnboundVariableDetails
-	169, // 211: common.FailureDetails.numscript_compile_unknown_function:type_name -> common.NumscriptCompileUnknownFunctionDetails
-	170, // 212: common.FailureDetails.numscript_content_required:type_name -> common.NumscriptContentRequiredDetails
-	171, // 213: common.FailureDetails.numscript_currency_mismatch:type_name -> common.NumscriptCurrencyMismatchDetails
-	174, // 214: common.FailureDetails.numscript_divide_by_zero:type_name -> common.NumscriptDivideByZeroDetails
-	176, // 215: common.FailureDetails.numscript_experimental_feature:type_name -> common.NumscriptExperimentalFeatureDetails
-	177, // 216: common.FailureDetails.numscript_invalid_account_name:type_name -> common.NumscriptInvalidAccountNameDetails
-	178, // 217: common.FailureDetails.numscript_invalid_allotment_in_send_all:type_name -> common.NumscriptInvalidAllotmentInSendAllDetails
-	179, // 218: common.FailureDetails.numscript_invalid_allotment_sum:type_name -> common.NumscriptInvalidAllotmentSumDetails
-	180, // 219: common.FailureDetails.numscript_invalid_asset:type_name -> common.NumscriptInvalidAssetDetails
-	181, // 220: common.FailureDetails.numscript_invalid_color:type_name -> common.NumscriptInvalidColorDetails
-	182, // 221: common.FailureDetails.numscript_invalid_feature:type_name -> common.NumscriptInvalidFeatureDetails
-	183, // 222: common.FailureDetails.numscript_invalid_monetary_literal:type_name -> common.NumscriptInvalidMonetaryLiteralDetails
-	184, // 223: common.FailureDetails.numscript_invalid_nested_meta:type_name -> common.NumscriptInvalidNestedMetaDetails
-	185, // 224: common.FailureDetails.numscript_invalid_number_literal:type_name -> common.NumscriptInvalidNumberLiteralDetails
-	186, // 225: common.FailureDetails.numscript_invalid_remaining_allotment:type_name -> common.NumscriptInvalidRemainingAllotmentDetails
-	187, // 226: common.FailureDetails.numscript_invalid_scope:type_name -> common.NumscriptInvalidScopeDetails
-	188, // 227: common.FailureDetails.numscript_invalid_type:type_name -> common.NumscriptInvalidTypeDetails
-	189, // 228: common.FailureDetails.numscript_invalid_unbounded_scaling_address:type_name -> common.NumscriptInvalidUnboundedScalingAddressDetails
-	190, // 229: common.FailureDetails.numscript_invalid_unbounded_send_all:type_name -> common.NumscriptInvalidUnboundedSendAllDetails
-	191, // 230: common.FailureDetails.numscript_invalid_uncapped_source:type_name -> common.NumscriptInvalidUncappedSourceDetails
-	192, // 231: common.FailureDetails.numscript_invalid_version:type_name -> common.NumscriptInvalidVersionDetails
-	193, // 232: common.FailureDetails.numscript_metadata_not_found:type_name -> common.NumscriptMetadataNotFoundDetails
-	195, // 233: common.FailureDetails.numscript_missing_funds:type_name -> common.NumscriptMissingFundsDetails
-	196, // 234: common.FailureDetails.numscript_missing_variable:type_name -> common.NumscriptMissingVariableDetails
-	197, // 235: common.FailureDetails.numscript_name_invalid_char:type_name -> common.NumscriptNameInvalidCharDetails
-	198, // 236: common.FailureDetails.numscript_name_required:type_name -> common.NumscriptNameRequiredDetails
-	199, // 237: common.FailureDetails.numscript_name_too_long:type_name -> common.NumscriptNameTooLongDetails
-	200, // 238: common.FailureDetails.numscript_negative_amount:type_name -> common.NumscriptNegativeAmountDetails
-	201, // 239: common.FailureDetails.numscript_negative_balance:type_name -> common.NumscriptNegativeBalanceDetails
-	203, // 240: common.FailureDetails.numscript_negative_portion:type_name -> common.NumscriptNegativePortionDetails
-	204, // 241: common.FailureDetails.numscript_not_found:type_name -> common.NumscriptNotFoundDetails
-	206, // 242: common.FailureDetails.numscript_parse_error:type_name -> common.NumscriptParseErrorDetails
-	207, // 243: common.FailureDetails.numscript_posting_amount_overflow:type_name -> common.NumscriptPostingAmountOverflowDetails
-	208, // 244: common.FailureDetails.numscript_posting_negative_amount:type_name -> common.NumscriptPostingNegativeAmountDetails
-	209, // 245: common.FailureDetails.numscript_scaling_unsupported:type_name -> common.NumscriptScalingUnsupportedDetails
-	210, // 246: common.FailureDetails.numscript_type_error:type_name -> common.NumscriptTypeErrorDetails
-	211, // 247: common.FailureDetails.numscript_unbound_function:type_name -> common.NumscriptUnboundFunctionDetails
-	212, // 248: common.FailureDetails.numscript_unbound_variable:type_name -> common.NumscriptUnboundVariableDetails
-	213, // 249: common.FailureDetails.numscript_version_already_exists:type_name -> common.NumscriptVersionAlreadyExistsDetails
-	214, // 250: common.FailureDetails.postings_and_script_conflict:type_name -> common.PostingsAndScriptConflictDetails
-	215, // 251: common.FailureDetails.prepared_query_already_exists:type_name -> common.PreparedQueryAlreadyExistsDetails
-	216, // 252: common.FailureDetails.prepared_query_name_invalid_char:type_name -> common.PreparedQueryNameInvalidCharDetails
-	217, // 253: common.FailureDetails.prepared_query_name_required:type_name -> common.PreparedQueryNameRequiredDetails
-	218, // 254: common.FailureDetails.prepared_query_name_too_long:type_name -> common.PreparedQueryNameTooLongDetails
-	219, // 255: common.FailureDetails.prepared_query_not_found:type_name -> common.PreparedQueryNotFoundDetails
-	220, // 256: common.FailureDetails.prepared_query_required:type_name -> common.PreparedQueryRequiredDetails
-	221, // 257: common.FailureDetails.prepared_query_target_unsupported:type_name -> common.PreparedQueryTargetUnsupportedDetails
-	222, // 258: common.FailureDetails.revert_target_created_in_batch:type_name -> common.RevertTargetCreatedInBatchDetails
-	223, // 259: common.FailureDetails.scoped_balance_unsupported:type_name -> common.ScopedBalanceUnsupportedDetails
-	224, // 260: common.FailureDetails.script_and_reference_conflict:type_name -> common.ScriptAndReferenceConflictDetails
-	225, // 261: common.FailureDetails.script_required:type_name -> common.ScriptRequiredDetails
-	226, // 262: common.FailureDetails.signing_key_id_invalid_char:type_name -> common.SigningKeyIdInvalidCharDetails
-	227, // 263: common.FailureDetails.signing_key_id_required:type_name -> common.SigningKeyIdRequiredDetails
-	228, // 264: common.FailureDetails.signing_key_id_too_long:type_name -> common.SigningKeyIdTooLongDetails
-	229, // 265: common.FailureDetails.signing_key_invalid_length:type_name -> common.SigningKeyInvalidLengthDetails
-	230, // 266: common.FailureDetails.sink_already_exists:type_name -> common.SinkAlreadyExistsDetails
-	231, // 267: common.FailureDetails.sink_batch_size_too_large:type_name -> common.SinkBatchSizeTooLargeDetails
-	232, // 268: common.FailureDetails.sink_controller_mismatch:type_name -> common.SinkControllerMismatchDetails
-	233, // 269: common.FailureDetails.sink_not_found:type_name -> common.SinkNotFoundDetails
-	234, // 270: common.FailureDetails.target_required:type_name -> common.TargetRequiredDetails
-	235, // 271: common.FailureDetails.transaction_already_reverted:type_name -> common.TransactionAlreadyRevertedDetails
-	236, // 272: common.FailureDetails.transaction_not_found:type_name -> common.TransactionNotFoundDetails
-	237, // 273: common.FailureDetails.transaction_reference_conflict:type_name -> common.TransactionReferenceConflictDetails
-	238, // 274: common.FailureDetails.transaction_reference_not_found:type_name -> common.TransactionReferenceNotFoundDetails
-	239, // 275: common.FailureDetails.transaction_reference_too_long:type_name -> common.TransactionReferenceTooLongDetails
-	240, // 276: common.FailureDetails.transaction_target_missing:type_name -> common.TransactionTargetMissingDetails
-	241, // 277: common.FailureDetails.transient_account_non_zero:type_name -> common.TransientAccountNonZeroDetails
-	242, // 278: common.FailureDetails.volume_overflow:type_name -> common.VolumeOverflowDetails
-	132, // 279: common.FailureDetails.account_metadata_key_empty:type_name -> common.AccountMetadataKeyEmptyDetails
-	134, // 280: common.FailureDetails.account_metadata_key_invalid_char:type_name -> common.AccountMetadataKeyInvalidCharDetails
-	142, // 281: common.FailureDetails.account_metadata_value_contains_null_byte:type_name -> common.AccountMetadataValueContainsNullByteDetails
-	137, // 282: common.FailureDetails.account_metadata_limit_exceeded:type_name -> common.AccountMetadataLimitExceededDetails
-	138, // 283: common.FailureDetails.metadata_key_limit_exceeded:type_name -> common.MetadataKeyLimitExceededDetails
-	139, // 284: common.FailureDetails.account_metadata_key_limit_exceeded:type_name -> common.AccountMetadataKeyLimitExceededDetails
-	117, // 285: common.FailureDetails.numscript_insufficient_funds:type_name -> common.NumscriptInsufficientFundsDetails
-	175, // 286: common.FailureDetails.numscript_divide_by_zero_with_numerator:type_name -> common.NumscriptDivideByZeroWithNumeratorDetails
-	194, // 287: common.FailureDetails.numscript_scoped_metadata_not_found:type_name -> common.NumscriptScopedMetadataNotFoundDetails
-	202, // 288: common.FailureDetails.numscript_scoped_negative_balance:type_name -> common.NumscriptScopedNegativeBalanceDetails
-	205, // 289: common.FailureDetails.numscript_version_not_found:type_name -> common.NumscriptVersionNotFoundDetails
-	147, // 290: common.FailureDetails.mirror_asset_mapping_invalid:type_name -> common.MirrorAssetMappingInvalidDetails
-	108, // 291: common.FailureDetails.metadata_only_transaction_metadata:type_name -> common.MetadataOnlyTransactionMetadataDetails
-	109, // 292: common.FailureDetails.metadata_only_reference:type_name -> common.MetadataOnlyReferenceDetails
-	113, // 293: common.FailureDetails.signing_key_already_exists:type_name -> common.SigningKeyAlreadyExistsDetails
-	173, // 294: common.FailureDetails.numscript_description_too_long:type_name -> common.NumscriptDescriptionTooLongDetails
-	172, // 295: common.FailureDetails.numscript_description_invalid_char:type_name -> common.NumscriptDescriptionInvalidCharDetails
-	88,  // 296: common.OrderSkippedLog.details:type_name -> common.FailureDetails
-	43,  // 297: common.CreatedIndexLog.id:type_name -> common.IndexID
-	3,   // 298: common.CreatedIndexLog.bound_type:type_name -> common.MetadataType
-	43,  // 299: common.DroppedIndexLog.id:type_name -> common.IndexID
-	26,  // 300: common.CreatedTransaction.transaction:type_name -> common.Transaction
-	348, // 301: common.CreatedTransaction.account_metadata:type_name -> common.CreatedTransaction.AccountMetadataEntry
-	26,  // 302: common.RevertedTransaction.revert_transaction:type_name -> common.Transaction
-	38,  // 303: common.SavedMetadata.target:type_name -> common.Target
-	349, // 304: common.SavedMetadata.metadata:type_name -> common.SavedMetadata.MetadataEntry
-	38,  // 305: common.DeletedMetadata.target:type_name -> common.Target
-	2,   // 306: common.SetMetadataFieldTypeLog.target_type:type_name -> common.TargetType
-	3,   // 307: common.SetMetadataFieldTypeLog.type:type_name -> common.MetadataType
-	2,   // 308: common.RemovedMetadataFieldTypeLog.target_type:type_name -> common.TargetType
-	43,  // 309: common.RemovedMetadataFieldTypeLog.dropped_index:type_name -> common.IndexID
-	274, // 310: common.MirrorSourceConfig.http:type_name -> common.HttpMirrorSourceConfig
-	276, // 311: common.MirrorSourceConfig.postgres:type_name -> common.PostgresMirrorSourceConfig
-	255, // 312: common.MirrorSourceConfig.rewrite_rules:type_name -> common.MirrorRewriteRule
-	254, // 313: common.MirrorSourceConfig.asset_mappings:type_name -> common.MirrorAssetMapping
-	256, // 314: common.MirrorRewriteRule.created_transaction:type_name -> common.CreatedTransactionRule
-	257, // 315: common.MirrorRewriteRule.reverted_transaction:type_name -> common.RevertedTransactionRule
-	258, // 316: common.MirrorRewriteRule.saved_metadata:type_name -> common.SavedMetadataRule
-	259, // 317: common.MirrorRewriteRule.deleted_metadata:type_name -> common.DeletedMetadataRule
-	260, // 318: common.MirrorRewriteRule.any_variant:type_name -> common.AnyVariantRule
-	261, // 319: common.CreatedTransactionRule.actions:type_name -> common.CreatedTransactionAction
-	262, // 320: common.RevertedTransactionRule.actions:type_name -> common.RevertedTransactionAction
-	263, // 321: common.SavedMetadataRule.actions:type_name -> common.SavedMetadataAction
-	264, // 322: common.DeletedMetadataRule.actions:type_name -> common.DeletedMetadataAction
-	265, // 323: common.AnyVariantRule.actions:type_name -> common.AnyVariantAction
-	266, // 324: common.CreatedTransactionAction.rewrite_address:type_name -> common.RewriteAddressAction
-	267, // 325: common.CreatedTransactionAction.set_metadata:type_name -> common.SetMetadataAction
-	268, // 326: common.CreatedTransactionAction.delete_metadata:type_name -> common.DeleteMetadataAction
-	269, // 327: common.CreatedTransactionAction.set_account_metadata:type_name -> common.SetAccountMetadataAction
-	270, // 328: common.CreatedTransactionAction.delete_account_metadata:type_name -> common.DeleteAccountMetadataAction
-	271, // 329: common.CreatedTransactionAction.set_account_metadata_from_address:type_name -> common.SetAccountMetadataFromAddressAction
-	273, // 330: common.CreatedTransactionAction.drop:type_name -> common.DropAction
-	266, // 331: common.RevertedTransactionAction.rewrite_address:type_name -> common.RewriteAddressAction
-	267, // 332: common.RevertedTransactionAction.set_metadata:type_name -> common.SetMetadataAction
-	268, // 333: common.RevertedTransactionAction.delete_metadata:type_name -> common.DeleteMetadataAction
-	273, // 334: common.RevertedTransactionAction.drop:type_name -> common.DropAction
-	266, // 335: common.SavedMetadataAction.rewrite_address:type_name -> common.RewriteAddressAction
-	267, // 336: common.SavedMetadataAction.set_metadata:type_name -> common.SetMetadataAction
-	268, // 337: common.SavedMetadataAction.delete_metadata:type_name -> common.DeleteMetadataAction
-	273, // 338: common.SavedMetadataAction.drop:type_name -> common.DropAction
-	266, // 339: common.DeletedMetadataAction.rewrite_address:type_name -> common.RewriteAddressAction
-	273, // 340: common.DeletedMetadataAction.drop:type_name -> common.DropAction
-	266, // 341: common.AnyVariantAction.rewrite_address:type_name -> common.RewriteAddressAction
-	273, // 342: common.AnyVariantAction.drop:type_name -> common.DropAction
-	272, // 343: common.SetAccountMetadataFromAddressAction.replacements:type_name -> common.SetAccountMetadataFromAddressReplacement
-	275, // 344: common.HttpMirrorSourceConfig.oauth2_client_credentials:type_name -> common.OAuth2ClientCredentials
-	277, // 345: common.PostgresMirrorSourceConfig.aws_iam_auth:type_name -> common.PostgresAwsIamAuth
-	19,  // 346: common.MirrorSyncError.occurred_at:type_name -> common.Timestamp
-	10,  // 347: common.MirrorSyncProgress.state:type_name -> common.MirrorSyncState
-	278, // 348: common.MirrorSyncProgress.error:type_name -> common.MirrorSyncError
-	19,  // 349: common.LedgerInfo.created_at:type_name -> common.Timestamp
-	19,  // 350: common.LedgerInfo.deleted_at:type_name -> common.Timestamp
-	40,  // 351: common.LedgerInfo.metadata_schema:type_name -> common.MetadataSchema
-	9,   // 352: common.LedgerInfo.mode:type_name -> common.LedgerMode
-	253, // 353: common.LedgerInfo.mirror_source:type_name -> common.MirrorSourceConfig
-	279, // 354: common.LedgerInfo.mirror_sync_progress:type_name -> common.MirrorSyncProgress
-	350, // 355: common.LedgerInfo.account_types:type_name -> common.LedgerInfo.AccountTypesEntry
-	12,  // 356: common.LedgerInfo.default_enforcement_mode:type_name -> common.ChartEnforcementMode
-	351, // 357: common.LedgerInfo.metadata:type_name -> common.LedgerInfo.MetadataEntry
-	38,  // 358: common.SaveMetadataCommand.target:type_name -> common.Target
-	352, // 359: common.SaveMetadataCommand.metadata:type_name -> common.SaveMetadataCommand.MetadataEntry
-	38,  // 360: common.DeleteMetadataCommand.target:type_name -> common.Target
-	353, // 361: common.TransactionState.metadata:type_name -> common.TransactionState.MetadataEntry
-	19,  // 362: common.TransactionState.timestamp:type_name -> common.Timestamp
-	25,  // 363: common.TransactionState.postings:type_name -> common.Posting
-	19,  // 364: common.TransactionState.reverted_at:type_name -> common.Timestamp
-	19,  // 365: common.TransactionState.updated_at:type_name -> common.Timestamp
-	285, // 366: common.IdempotencyKeyValue.failure:type_name -> common.IdempotencyFailure
-	88,  // 367: common.IdempotencyFailure.details:type_name -> common.FailureDetails
-	289, // 368: common.SegmentType.uuid:type_name -> common.UUIDConstraint
-	290, // 369: common.SegmentType.uint64:type_name -> common.Uint64Constraint
-	291, // 370: common.SegmentType.bytes:type_name -> common.BytesConstraint
-	13,  // 371: common.AccountType.persistence:type_name -> common.AccountTypePersistence
-	354, // 372: common.AccountType.segment_types:type_name -> common.AccountType.SegmentTypesEntry
-	292, // 373: common.AddedAccountTypeLog.account_type:type_name -> common.AccountType
-	12,  // 374: common.UpdatedDefaultEnforcementModeLog.enforcement_mode:type_name -> common.ChartEnforcementMode
-	309, // 375: common.QueryFilter.field:type_name -> common.FieldCondition
-	315, // 376: common.QueryFilter.address:type_name -> common.AddressMatch
-	305, // 377: common.QueryFilter.and:type_name -> common.AndFilter
-	306, // 378: common.QueryFilter.or:type_name -> common.OrFilter
-	307, // 379: common.QueryFilter.not:type_name -> common.NotFilter
-	297, // 380: common.QueryFilter.reference:type_name -> common.ReferenceCondition
-	302, // 381: common.QueryFilter.builtin_uint:type_name -> common.BuiltinUintCondition
-	300, // 382: common.QueryFilter.ledger:type_name -> common.LedgerCondition
-	301, // 383: common.QueryFilter.log_id:type_name -> common.LogIdCondition
-	303, // 384: common.QueryFilter.log_builtin_uint:type_name -> common.LogBuiltinUintCondition
-	304, // 385: common.QueryFilter.account_has_asset:type_name -> common.AccountHasAssetCondition
-	298, // 386: common.QueryFilter.reverted:type_name -> common.RevertedCondition
-	299, // 387: common.QueryFilter.audit:type_name -> common.AuditCondition
-	310, // 388: common.ReferenceCondition.cond:type_name -> common.StringCondition
-	14,  // 389: common.AuditCondition.field:type_name -> common.AuditField
-	310, // 390: common.AuditCondition.string_cond:type_name -> common.StringCondition
-	312, // 391: common.AuditCondition.uint_cond:type_name -> common.UintCondition
-	310, // 392: common.LedgerCondition.cond:type_name -> common.StringCondition
-	312, // 393: common.LogIdCondition.cond:type_name -> common.UintCondition
-	4,   // 394: common.BuiltinUintCondition.field:type_name -> common.TransactionBuiltinIndex
-	312, // 395: common.BuiltinUintCondition.cond:type_name -> common.UintCondition
-	6,   // 396: common.LogBuiltinUintCondition.field:type_name -> common.LogBuiltinIndex
-	312, // 397: common.LogBuiltinUintCondition.cond:type_name -> common.UintCondition
-	296, // 398: common.AndFilter.filters:type_name -> common.QueryFilter
-	296, // 399: common.OrFilter.filters:type_name -> common.QueryFilter
-	296, // 400: common.NotFilter.filter:type_name -> common.QueryFilter
-	308, // 401: common.FieldCondition.field:type_name -> common.FieldRef
-	310, // 402: common.FieldCondition.string_cond:type_name -> common.StringCondition
-	311, // 403: common.FieldCondition.int_cond:type_name -> common.IntCondition
-	312, // 404: common.FieldCondition.uint_cond:type_name -> common.UintCondition
-	313, // 405: common.FieldCondition.bool_cond:type_name -> common.BoolCondition
-	314, // 406: common.FieldCondition.exists_cond:type_name -> common.ExistsCondition
-	15,  // 407: common.AddressMatch.role:type_name -> common.AddressRole
-	296, // 408: common.PreparedQuery.filter:type_name -> common.QueryFilter
-	16,  // 409: common.PreparedQuery.target:type_name -> common.QueryTarget
-	28,  // 410: common.AggregatedVolume.input:type_name -> common.BigUint
-	28,  // 411: common.AggregatedVolume.output:type_name -> common.BigUint
-	317, // 412: common.AggregateResult.volumes:type_name -> common.AggregatedVolume
-	319, // 413: common.AggregateResult.groups:type_name -> common.GroupedAggregateResult
-	317, // 414: common.GroupedAggregateResult.volumes:type_name -> common.AggregatedVolume
-	36,  // 415: common.PreparedQueryCursor.account_data:type_name -> common.Account
-	26,  // 416: common.PreparedQueryCursor.transaction_data:type_name -> common.Transaction
-	46,  // 417: common.PreparedQueryCursor.log_data:type_name -> common.Log
-	323, // 418: common.AuthenticatedCaller.identity:type_name -> common.CallerIdentity
-	324, // 419: common.CallerSnapshot.authenticated:type_name -> common.AuthenticatedCaller
-	325, // 420: common.CallerSnapshot.anonymous:type_name -> common.AnonymousCaller
-	326, // 421: common.CallerSnapshot.system:type_name -> common.SystemCaller
-	327, // 422: common.CallerSnapshot.auth_disabled:type_name -> common.AuthDisabledCaller
-	329, // 423: common.BackupStorage.s3:type_name -> common.S3StorageConfig
-	330, // 424: common.BackupStorage.azure:type_name -> common.AzureStorageConfig
-	332, // 425: common.ListOptions.read:type_name -> common.ReadOptions
-	296, // 426: common.ListOptions.filter:type_name -> common.QueryFilter
-	335, // 427: common.CapabilityState.activations:type_name -> common.CapabilityActivation
-	355, // 428: common.AccountMetadataUpdated.account_metadata:type_name -> common.AccountMetadataUpdated.AccountMetadataEntry
-	21,  // 429: common.MetadataMap.ValuesEntry.value:type_name -> common.MetadataValue
-	21,  // 430: common.Transaction.MetadataEntry.value:type_name -> common.MetadataValue
-	32,  // 431: common.PostCommitVolumes.VolumesByAccountEntry.value:type_name -> common.VolumesByAssets
-	21,  // 432: common.Account.MetadataEntry.value:type_name -> common.MetadataValue
-	39,  // 433: common.MetadataSchema.AccountFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	39,  // 434: common.MetadataSchema.TransactionFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	39,  // 435: common.MetadataSchema.LedgerFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	21,  // 436: common.SavedLedgerMetadataLog.MetadataEntry.value:type_name -> common.MetadataValue
-	292, // 437: common.CreatedLedgerLog.AccountTypesEntry.value:type_name -> common.AccountType
-	21,  // 438: common.CreatedLedgerLog.MetadataEntry.value:type_name -> common.MetadataValue
-	22,  // 439: common.CreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	21,  // 440: common.SavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
-	292, // 441: common.LedgerInfo.AccountTypesEntry.value:type_name -> common.AccountType
-	21,  // 442: common.LedgerInfo.MetadataEntry.value:type_name -> common.MetadataValue
-	21,  // 443: common.SaveMetadataCommand.MetadataEntry.value:type_name -> common.MetadataValue
-	21,  // 444: common.TransactionState.MetadataEntry.value:type_name -> common.MetadataValue
-	288, // 445: common.AccountType.SegmentTypesEntry.value:type_name -> common.SegmentType
-	22,  // 446: common.AccountMetadataUpdated.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	358, // 447: common.auth_policy:extendee -> google.protobuf.MethodOptions
-	359, // 448: common.ledger_json:extendee -> google.protobuf.MessageOptions
-	360, // 449: common.ledger_json_default:extendee -> google.protobuf.FileOptions
-	359, // 450: common.ledger_json_manual:extendee -> google.protobuf.MessageOptions
-	361, // 451: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
-	361, // 452: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
-	361, // 453: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
-	361, // 454: common.sensitive:extendee -> google.protobuf.FieldOptions
-	361, // 455: common.sensitive_url:extendee -> google.protobuf.FieldOptions
-	361, // 456: common.failure_reason:extendee -> google.protobuf.FieldOptions
-	18,  // 457: common.auth_policy:type_name -> common.MethodAuthPolicy
-	16,  // 458: common.allowed_query_targets:type_name -> common.QueryTarget
-	11,  // 459: common.failure_reason:type_name -> common.ErrorReason
-	460, // [460:460] is the sub-list for method output_type
-	460, // [460:460] is the sub-list for method input_type
-	457, // [457:460] is the sub-list for extension type_name
-	447, // [447:457] is the sub-list for extension extendee
-	0,   // [0:447] is the sub-list for field type_name
+	247, // 127: common.LedgerLogPayload.created_transaction:type_name -> common.CreatedTransaction
+	248, // 128: common.LedgerLogPayload.reverted_transaction:type_name -> common.RevertedTransaction
+	249, // 129: common.LedgerLogPayload.saved_metadata:type_name -> common.SavedMetadata
+	250, // 130: common.LedgerLogPayload.deleted_metadata:type_name -> common.DeletedMetadata
+	251, // 131: common.LedgerLogPayload.set_metadata_field_type:type_name -> common.SetMetadataFieldTypeLog
+	252, // 132: common.LedgerLogPayload.removed_metadata_field_type:type_name -> common.RemovedMetadataFieldTypeLog
+	246, // 133: common.LedgerLogPayload.fill_gap:type_name -> common.FilledGapLog
+	244, // 134: common.LedgerLogPayload.create_index:type_name -> common.CreatedIndexLog
+	245, // 135: common.LedgerLogPayload.drop_index:type_name -> common.DroppedIndexLog
+	293, // 136: common.LedgerLogPayload.added_account_type:type_name -> common.AddedAccountTypeLog
+	294, // 137: common.LedgerLogPayload.removed_account_type:type_name -> common.RemovedAccountTypeLog
+	295, // 138: common.LedgerLogPayload.updated_default_enforcement_mode:type_name -> common.UpdatedDefaultEnforcementModeLog
+	243, // 139: common.LedgerLogPayload.order_skipped:type_name -> common.OrderSkippedLog
+	336, // 140: common.LedgerLogPayload.account_metadata_updated:type_name -> common.AccountMetadataUpdated
+	89,  // 141: common.FailureDetails.account_address_empty:type_name -> common.AccountAddressEmptyDetails
+	90,  // 142: common.FailureDetails.account_address_empty_segment:type_name -> common.AccountAddressEmptySegmentDetails
+	91,  // 143: common.FailureDetails.account_address_invalid_char:type_name -> common.AccountAddressInvalidCharDetails
+	92,  // 144: common.FailureDetails.account_address_too_long:type_name -> common.AccountAddressTooLongDetails
+	93,  // 145: common.FailureDetails.account_not_matching_type:type_name -> common.AccountNotMatchingTypeDetails
+	94,  // 146: common.FailureDetails.account_type_already_exists:type_name -> common.AccountTypeAlreadyExistsDetails
+	95,  // 147: common.FailureDetails.account_type_conflict:type_name -> common.AccountTypeConflictDetails
+	96,  // 148: common.FailureDetails.account_type_has_accounts:type_name -> common.AccountTypeHasAccountsDetails
+	97,  // 149: common.FailureDetails.account_type_name_too_long:type_name -> common.AccountTypeNameTooLongDetails
+	98,  // 150: common.FailureDetails.account_type_not_found:type_name -> common.AccountTypeNotFoundDetails
+	99,  // 151: common.FailureDetails.account_type_pattern_too_long:type_name -> common.AccountTypePatternTooLongDetails
+	100, // 152: common.FailureDetails.asset_invalid:type_name -> common.AssetInvalidDetails
+	101, // 153: common.FailureDetails.balance_not_found:type_name -> common.BalanceNotFoundDetails
+	102, // 154: common.FailureDetails.checkpoint_id_required:type_name -> common.CheckpointIdRequiredDetails
+	103, // 155: common.FailureDetails.checkpoint_limit_reached:type_name -> common.CheckpointLimitReachedDetails
+	104, // 156: common.FailureDetails.checkpoint_not_found:type_name -> common.CheckpointNotFoundDetails
+	105, // 157: common.FailureDetails.color_invalid:type_name -> common.ColorInvalidDetails
+	106, // 158: common.FailureDetails.color_too_long:type_name -> common.ColorTooLongDetails
+	107, // 159: common.FailureDetails.empty_transaction:type_name -> common.EmptyTransactionDetails
+	110, // 160: common.FailureDetails.idempotency_key_conflict:type_name -> common.IdempotencyKeyConflictDetails
+	111, // 161: common.FailureDetails.id_required:type_name -> common.IdRequiredDetails
+	112, // 162: common.FailureDetails.index_already_exists:type_name -> common.IndexAlreadyExistsDetails
+	114, // 163: common.FailureDetails.index_not_found:type_name -> common.IndexNotFoundDetails
+	115, // 164: common.FailureDetails.index_target_unsupported:type_name -> common.IndexTargetUnsupportedDetails
+	116, // 165: common.FailureDetails.insufficient_funds:type_name -> common.InsufficientFundsDetails
+	118, // 166: common.FailureDetails.invalid_cron_expression:type_name -> common.InvalidCronExpressionDetails
+	119, // 167: common.FailureDetails.invalid_pattern:type_name -> common.InvalidPatternDetails
+	120, // 168: common.FailureDetails.invalid_skippable_reason:type_name -> common.InvalidSkippableReasonDetails
+	121, // 169: common.FailureDetails.ledger_already_exists:type_name -> common.LedgerAlreadyExistsDetails
+	122, // 170: common.FailureDetails.ledger_deleted:type_name -> common.LedgerDeletedDetails
+	123, // 171: common.FailureDetails.ledger_in_mirror_mode:type_name -> common.LedgerInMirrorModeDetails
+	124, // 172: common.FailureDetails.ledger_name_invalid_char:type_name -> common.LedgerNameInvalidCharDetails
+	125, // 173: common.FailureDetails.ledger_name_required:type_name -> common.LedgerNameRequiredDetails
+	126, // 174: common.FailureDetails.ledger_name_reserved_prefix:type_name -> common.LedgerNameReservedPrefixDetails
+	127, // 175: common.FailureDetails.ledger_name_too_long:type_name -> common.LedgerNameTooLongDetails
+	128, // 176: common.FailureDetails.ledger_not_found:type_name -> common.LedgerNotFoundDetails
+	129, // 177: common.FailureDetails.ledger_not_in_mirror_mode:type_name -> common.LedgerNotInMirrorModeDetails
+	130, // 178: common.FailureDetails.metadata_field_not_in_schema:type_name -> common.MetadataFieldNotInSchemaDetails
+	131, // 179: common.FailureDetails.metadata_key_empty:type_name -> common.MetadataKeyEmptyDetails
+	133, // 180: common.FailureDetails.metadata_key_invalid_char:type_name -> common.MetadataKeyInvalidCharDetails
+	135, // 181: common.FailureDetails.metadata_key_required:type_name -> common.MetadataKeyRequiredDetails
+	136, // 182: common.FailureDetails.metadata_limit_exceeded:type_name -> common.MetadataLimitExceededDetails
+	140, // 183: common.FailureDetails.metadata_not_found:type_name -> common.MetadataNotFoundDetails
+	141, // 184: common.FailureDetails.metadata_value_contains_null_byte:type_name -> common.MetadataValueContainsNullByteDetails
+	143, // 185: common.FailureDetails.mirror_http_url_invalid:type_name -> common.MirrorHttpUrlInvalidDetails
+	144, // 186: common.FailureDetails.mirror_iam_region_required:type_name -> common.MirrorIamRegionRequiredDetails
+	145, // 187: common.FailureDetails.mirror_iam_requires_tls:type_name -> common.MirrorIamRequiresTlsDetails
+	146, // 188: common.FailureDetails.mirror_rewrite_rule_invalid:type_name -> common.MirrorRewriteRuleInvalidDetails
+	148, // 189: common.FailureDetails.numscript_asset_mismatch:type_name -> common.NumscriptAssetMismatchDetails
+	149, // 190: common.FailureDetails.numscript_bad_arity:type_name -> common.NumscriptBadArityDetails
+	150, // 191: common.FailureDetails.numscript_bad_meta_value:type_name -> common.NumscriptBadMetaValueDetails
+	151, // 192: common.FailureDetails.numscript_bad_portion:type_name -> common.NumscriptBadPortionDetails
+	152, // 193: common.FailureDetails.numscript_cannot_cast_scoped_account:type_name -> common.NumscriptCannotCastScopedAccountDetails
+	153, // 194: common.FailureDetails.numscript_cannot_cast_to_string:type_name -> common.NumscriptCannotCastToStringDetails
+	154, // 195: common.FailureDetails.numscript_cannot_store_scoped_account:type_name -> common.NumscriptCannotStoreScopedAccountDetails
+	155, // 196: common.FailureDetails.numscript_compile_bad_arity:type_name -> common.NumscriptCompileBadArityDetails
+	156, // 197: common.FailureDetails.numscript_compile_cannot_cast_to_string:type_name -> common.NumscriptCompileCannotCastToStringDetails
+	157, // 198: common.FailureDetails.numscript_compile_cannot_store_scoped_account:type_name -> common.NumscriptCompileCannotStoreScopedAccountDetails
+	158, // 199: common.FailureDetails.numscript_compile_duplicate_remaining:type_name -> common.NumscriptCompileDuplicateRemainingDetails
+	159, // 200: common.FailureDetails.numscript_compile_duplicate_variable:type_name -> common.NumscriptCompileDuplicateVariableDetails
+	160, // 201: common.FailureDetails.numscript_compile_experimental_feature:type_name -> common.NumscriptCompileExperimentalFeatureDetails
+	161, // 202: common.FailureDetails.numscript_compile_invalid_feature:type_name -> common.NumscriptCompileInvalidFeatureDetails
+	162, // 203: common.FailureDetails.numscript_compile_invalid_meta_position:type_name -> common.NumscriptCompileInvalidMetaPositionDetails
+	163, // 204: common.FailureDetails.numscript_compile_invalid_type:type_name -> common.NumscriptCompileInvalidTypeDetails
+	164, // 205: common.FailureDetails.numscript_compile_invalid_uncapped_source:type_name -> common.NumscriptCompileInvalidUncappedSourceDetails
+	165, // 206: common.FailureDetails.numscript_compile_invalid_variable_value:type_name -> common.NumscriptCompileInvalidVariableValueDetails
+	166, // 207: common.FailureDetails.numscript_compile_missing_variable:type_name -> common.NumscriptCompileMissingVariableDetails
+	167, // 208: common.FailureDetails.numscript_compile_type_mismatch:type_name -> common.NumscriptCompileTypeMismatchDetails
+	168, // 209: common.FailureDetails.numscript_compile_unbound_variable:type_name -> common.NumscriptCompileUnboundVariableDetails
+	169, // 210: common.FailureDetails.numscript_compile_unknown_function:type_name -> common.NumscriptCompileUnknownFunctionDetails
+	170, // 211: common.FailureDetails.numscript_content_required:type_name -> common.NumscriptContentRequiredDetails
+	171, // 212: common.FailureDetails.numscript_currency_mismatch:type_name -> common.NumscriptCurrencyMismatchDetails
+	174, // 213: common.FailureDetails.numscript_divide_by_zero:type_name -> common.NumscriptDivideByZeroDetails
+	176, // 214: common.FailureDetails.numscript_experimental_feature:type_name -> common.NumscriptExperimentalFeatureDetails
+	177, // 215: common.FailureDetails.numscript_invalid_account_name:type_name -> common.NumscriptInvalidAccountNameDetails
+	178, // 216: common.FailureDetails.numscript_invalid_allotment_in_send_all:type_name -> common.NumscriptInvalidAllotmentInSendAllDetails
+	179, // 217: common.FailureDetails.numscript_invalid_allotment_sum:type_name -> common.NumscriptInvalidAllotmentSumDetails
+	180, // 218: common.FailureDetails.numscript_invalid_asset:type_name -> common.NumscriptInvalidAssetDetails
+	181, // 219: common.FailureDetails.numscript_invalid_color:type_name -> common.NumscriptInvalidColorDetails
+	182, // 220: common.FailureDetails.numscript_invalid_feature:type_name -> common.NumscriptInvalidFeatureDetails
+	183, // 221: common.FailureDetails.numscript_invalid_monetary_literal:type_name -> common.NumscriptInvalidMonetaryLiteralDetails
+	184, // 222: common.FailureDetails.numscript_invalid_nested_meta:type_name -> common.NumscriptInvalidNestedMetaDetails
+	185, // 223: common.FailureDetails.numscript_invalid_number_literal:type_name -> common.NumscriptInvalidNumberLiteralDetails
+	186, // 224: common.FailureDetails.numscript_invalid_remaining_allotment:type_name -> common.NumscriptInvalidRemainingAllotmentDetails
+	187, // 225: common.FailureDetails.numscript_invalid_scope:type_name -> common.NumscriptInvalidScopeDetails
+	188, // 226: common.FailureDetails.numscript_invalid_type:type_name -> common.NumscriptInvalidTypeDetails
+	189, // 227: common.FailureDetails.numscript_invalid_unbounded_scaling_address:type_name -> common.NumscriptInvalidUnboundedScalingAddressDetails
+	190, // 228: common.FailureDetails.numscript_invalid_unbounded_send_all:type_name -> common.NumscriptInvalidUnboundedSendAllDetails
+	191, // 229: common.FailureDetails.numscript_invalid_uncapped_source:type_name -> common.NumscriptInvalidUncappedSourceDetails
+	192, // 230: common.FailureDetails.numscript_invalid_version:type_name -> common.NumscriptInvalidVersionDetails
+	193, // 231: common.FailureDetails.numscript_metadata_not_found:type_name -> common.NumscriptMetadataNotFoundDetails
+	195, // 232: common.FailureDetails.numscript_missing_funds:type_name -> common.NumscriptMissingFundsDetails
+	196, // 233: common.FailureDetails.numscript_missing_variable:type_name -> common.NumscriptMissingVariableDetails
+	197, // 234: common.FailureDetails.numscript_name_invalid_char:type_name -> common.NumscriptNameInvalidCharDetails
+	198, // 235: common.FailureDetails.numscript_name_required:type_name -> common.NumscriptNameRequiredDetails
+	199, // 236: common.FailureDetails.numscript_name_too_long:type_name -> common.NumscriptNameTooLongDetails
+	200, // 237: common.FailureDetails.numscript_negative_amount:type_name -> common.NumscriptNegativeAmountDetails
+	201, // 238: common.FailureDetails.numscript_negative_balance:type_name -> common.NumscriptNegativeBalanceDetails
+	203, // 239: common.FailureDetails.numscript_negative_portion:type_name -> common.NumscriptNegativePortionDetails
+	204, // 240: common.FailureDetails.numscript_not_found:type_name -> common.NumscriptNotFoundDetails
+	206, // 241: common.FailureDetails.numscript_parse_error:type_name -> common.NumscriptParseErrorDetails
+	207, // 242: common.FailureDetails.numscript_posting_amount_overflow:type_name -> common.NumscriptPostingAmountOverflowDetails
+	208, // 243: common.FailureDetails.numscript_posting_negative_amount:type_name -> common.NumscriptPostingNegativeAmountDetails
+	209, // 244: common.FailureDetails.numscript_scaling_unsupported:type_name -> common.NumscriptScalingUnsupportedDetails
+	210, // 245: common.FailureDetails.numscript_type_error:type_name -> common.NumscriptTypeErrorDetails
+	211, // 246: common.FailureDetails.numscript_unbound_function:type_name -> common.NumscriptUnboundFunctionDetails
+	212, // 247: common.FailureDetails.numscript_unbound_variable:type_name -> common.NumscriptUnboundVariableDetails
+	213, // 248: common.FailureDetails.numscript_version_already_exists:type_name -> common.NumscriptVersionAlreadyExistsDetails
+	214, // 249: common.FailureDetails.postings_and_script_conflict:type_name -> common.PostingsAndScriptConflictDetails
+	215, // 250: common.FailureDetails.prepared_query_already_exists:type_name -> common.PreparedQueryAlreadyExistsDetails
+	216, // 251: common.FailureDetails.prepared_query_name_invalid_char:type_name -> common.PreparedQueryNameInvalidCharDetails
+	217, // 252: common.FailureDetails.prepared_query_name_required:type_name -> common.PreparedQueryNameRequiredDetails
+	218, // 253: common.FailureDetails.prepared_query_name_too_long:type_name -> common.PreparedQueryNameTooLongDetails
+	219, // 254: common.FailureDetails.prepared_query_not_found:type_name -> common.PreparedQueryNotFoundDetails
+	220, // 255: common.FailureDetails.prepared_query_required:type_name -> common.PreparedQueryRequiredDetails
+	221, // 256: common.FailureDetails.prepared_query_target_unsupported:type_name -> common.PreparedQueryTargetUnsupportedDetails
+	222, // 257: common.FailureDetails.revert_target_created_in_batch:type_name -> common.RevertTargetCreatedInBatchDetails
+	223, // 258: common.FailureDetails.scoped_balance_unsupported:type_name -> common.ScopedBalanceUnsupportedDetails
+	224, // 259: common.FailureDetails.script_and_reference_conflict:type_name -> common.ScriptAndReferenceConflictDetails
+	225, // 260: common.FailureDetails.script_required:type_name -> common.ScriptRequiredDetails
+	226, // 261: common.FailureDetails.signing_key_id_invalid_char:type_name -> common.SigningKeyIdInvalidCharDetails
+	227, // 262: common.FailureDetails.signing_key_id_required:type_name -> common.SigningKeyIdRequiredDetails
+	228, // 263: common.FailureDetails.signing_key_id_too_long:type_name -> common.SigningKeyIdTooLongDetails
+	229, // 264: common.FailureDetails.signing_key_invalid_length:type_name -> common.SigningKeyInvalidLengthDetails
+	230, // 265: common.FailureDetails.sink_already_exists:type_name -> common.SinkAlreadyExistsDetails
+	231, // 266: common.FailureDetails.sink_batch_size_too_large:type_name -> common.SinkBatchSizeTooLargeDetails
+	232, // 267: common.FailureDetails.sink_controller_mismatch:type_name -> common.SinkControllerMismatchDetails
+	233, // 268: common.FailureDetails.sink_not_found:type_name -> common.SinkNotFoundDetails
+	234, // 269: common.FailureDetails.target_required:type_name -> common.TargetRequiredDetails
+	235, // 270: common.FailureDetails.transaction_already_reverted:type_name -> common.TransactionAlreadyRevertedDetails
+	236, // 271: common.FailureDetails.transaction_not_found:type_name -> common.TransactionNotFoundDetails
+	237, // 272: common.FailureDetails.transaction_reference_conflict:type_name -> common.TransactionReferenceConflictDetails
+	238, // 273: common.FailureDetails.transaction_reference_not_found:type_name -> common.TransactionReferenceNotFoundDetails
+	239, // 274: common.FailureDetails.transaction_reference_too_long:type_name -> common.TransactionReferenceTooLongDetails
+	240, // 275: common.FailureDetails.transaction_target_missing:type_name -> common.TransactionTargetMissingDetails
+	241, // 276: common.FailureDetails.transient_account_non_zero:type_name -> common.TransientAccountNonZeroDetails
+	242, // 277: common.FailureDetails.volume_overflow:type_name -> common.VolumeOverflowDetails
+	132, // 278: common.FailureDetails.account_metadata_key_empty:type_name -> common.AccountMetadataKeyEmptyDetails
+	134, // 279: common.FailureDetails.account_metadata_key_invalid_char:type_name -> common.AccountMetadataKeyInvalidCharDetails
+	142, // 280: common.FailureDetails.account_metadata_value_contains_null_byte:type_name -> common.AccountMetadataValueContainsNullByteDetails
+	137, // 281: common.FailureDetails.account_metadata_limit_exceeded:type_name -> common.AccountMetadataLimitExceededDetails
+	138, // 282: common.FailureDetails.metadata_key_limit_exceeded:type_name -> common.MetadataKeyLimitExceededDetails
+	139, // 283: common.FailureDetails.account_metadata_key_limit_exceeded:type_name -> common.AccountMetadataKeyLimitExceededDetails
+	117, // 284: common.FailureDetails.numscript_insufficient_funds:type_name -> common.NumscriptInsufficientFundsDetails
+	175, // 285: common.FailureDetails.numscript_divide_by_zero_with_numerator:type_name -> common.NumscriptDivideByZeroWithNumeratorDetails
+	194, // 286: common.FailureDetails.numscript_scoped_metadata_not_found:type_name -> common.NumscriptScopedMetadataNotFoundDetails
+	202, // 287: common.FailureDetails.numscript_scoped_negative_balance:type_name -> common.NumscriptScopedNegativeBalanceDetails
+	205, // 288: common.FailureDetails.numscript_version_not_found:type_name -> common.NumscriptVersionNotFoundDetails
+	147, // 289: common.FailureDetails.mirror_asset_mapping_invalid:type_name -> common.MirrorAssetMappingInvalidDetails
+	108, // 290: common.FailureDetails.metadata_only_transaction_metadata:type_name -> common.MetadataOnlyTransactionMetadataDetails
+	109, // 291: common.FailureDetails.metadata_only_reference:type_name -> common.MetadataOnlyReferenceDetails
+	113, // 292: common.FailureDetails.signing_key_already_exists:type_name -> common.SigningKeyAlreadyExistsDetails
+	173, // 293: common.FailureDetails.numscript_description_too_long:type_name -> common.NumscriptDescriptionTooLongDetails
+	172, // 294: common.FailureDetails.numscript_description_invalid_char:type_name -> common.NumscriptDescriptionInvalidCharDetails
+	88,  // 295: common.OrderSkippedLog.details:type_name -> common.FailureDetails
+	43,  // 296: common.CreatedIndexLog.id:type_name -> common.IndexID
+	3,   // 297: common.CreatedIndexLog.bound_type:type_name -> common.MetadataType
+	43,  // 298: common.DroppedIndexLog.id:type_name -> common.IndexID
+	26,  // 299: common.CreatedTransaction.transaction:type_name -> common.Transaction
+	348, // 300: common.CreatedTransaction.account_metadata:type_name -> common.CreatedTransaction.AccountMetadataEntry
+	26,  // 301: common.RevertedTransaction.revert_transaction:type_name -> common.Transaction
+	38,  // 302: common.SavedMetadata.target:type_name -> common.Target
+	349, // 303: common.SavedMetadata.metadata:type_name -> common.SavedMetadata.MetadataEntry
+	38,  // 304: common.DeletedMetadata.target:type_name -> common.Target
+	2,   // 305: common.SetMetadataFieldTypeLog.target_type:type_name -> common.TargetType
+	3,   // 306: common.SetMetadataFieldTypeLog.type:type_name -> common.MetadataType
+	2,   // 307: common.RemovedMetadataFieldTypeLog.target_type:type_name -> common.TargetType
+	43,  // 308: common.RemovedMetadataFieldTypeLog.dropped_index:type_name -> common.IndexID
+	274, // 309: common.MirrorSourceConfig.http:type_name -> common.HttpMirrorSourceConfig
+	276, // 310: common.MirrorSourceConfig.postgres:type_name -> common.PostgresMirrorSourceConfig
+	255, // 311: common.MirrorSourceConfig.rewrite_rules:type_name -> common.MirrorRewriteRule
+	254, // 312: common.MirrorSourceConfig.asset_mappings:type_name -> common.MirrorAssetMapping
+	256, // 313: common.MirrorRewriteRule.created_transaction:type_name -> common.CreatedTransactionRule
+	257, // 314: common.MirrorRewriteRule.reverted_transaction:type_name -> common.RevertedTransactionRule
+	258, // 315: common.MirrorRewriteRule.saved_metadata:type_name -> common.SavedMetadataRule
+	259, // 316: common.MirrorRewriteRule.deleted_metadata:type_name -> common.DeletedMetadataRule
+	260, // 317: common.MirrorRewriteRule.any_variant:type_name -> common.AnyVariantRule
+	261, // 318: common.CreatedTransactionRule.actions:type_name -> common.CreatedTransactionAction
+	262, // 319: common.RevertedTransactionRule.actions:type_name -> common.RevertedTransactionAction
+	263, // 320: common.SavedMetadataRule.actions:type_name -> common.SavedMetadataAction
+	264, // 321: common.DeletedMetadataRule.actions:type_name -> common.DeletedMetadataAction
+	265, // 322: common.AnyVariantRule.actions:type_name -> common.AnyVariantAction
+	266, // 323: common.CreatedTransactionAction.rewrite_address:type_name -> common.RewriteAddressAction
+	267, // 324: common.CreatedTransactionAction.set_metadata:type_name -> common.SetMetadataAction
+	268, // 325: common.CreatedTransactionAction.delete_metadata:type_name -> common.DeleteMetadataAction
+	269, // 326: common.CreatedTransactionAction.set_account_metadata:type_name -> common.SetAccountMetadataAction
+	270, // 327: common.CreatedTransactionAction.delete_account_metadata:type_name -> common.DeleteAccountMetadataAction
+	271, // 328: common.CreatedTransactionAction.set_account_metadata_from_address:type_name -> common.SetAccountMetadataFromAddressAction
+	273, // 329: common.CreatedTransactionAction.drop:type_name -> common.DropAction
+	266, // 330: common.RevertedTransactionAction.rewrite_address:type_name -> common.RewriteAddressAction
+	267, // 331: common.RevertedTransactionAction.set_metadata:type_name -> common.SetMetadataAction
+	268, // 332: common.RevertedTransactionAction.delete_metadata:type_name -> common.DeleteMetadataAction
+	273, // 333: common.RevertedTransactionAction.drop:type_name -> common.DropAction
+	266, // 334: common.SavedMetadataAction.rewrite_address:type_name -> common.RewriteAddressAction
+	267, // 335: common.SavedMetadataAction.set_metadata:type_name -> common.SetMetadataAction
+	268, // 336: common.SavedMetadataAction.delete_metadata:type_name -> common.DeleteMetadataAction
+	273, // 337: common.SavedMetadataAction.drop:type_name -> common.DropAction
+	266, // 338: common.DeletedMetadataAction.rewrite_address:type_name -> common.RewriteAddressAction
+	273, // 339: common.DeletedMetadataAction.drop:type_name -> common.DropAction
+	266, // 340: common.AnyVariantAction.rewrite_address:type_name -> common.RewriteAddressAction
+	273, // 341: common.AnyVariantAction.drop:type_name -> common.DropAction
+	272, // 342: common.SetAccountMetadataFromAddressAction.replacements:type_name -> common.SetAccountMetadataFromAddressReplacement
+	275, // 343: common.HttpMirrorSourceConfig.oauth2_client_credentials:type_name -> common.OAuth2ClientCredentials
+	277, // 344: common.PostgresMirrorSourceConfig.aws_iam_auth:type_name -> common.PostgresAwsIamAuth
+	19,  // 345: common.MirrorSyncError.occurred_at:type_name -> common.Timestamp
+	10,  // 346: common.MirrorSyncProgress.state:type_name -> common.MirrorSyncState
+	278, // 347: common.MirrorSyncProgress.error:type_name -> common.MirrorSyncError
+	19,  // 348: common.LedgerInfo.created_at:type_name -> common.Timestamp
+	19,  // 349: common.LedgerInfo.deleted_at:type_name -> common.Timestamp
+	40,  // 350: common.LedgerInfo.metadata_schema:type_name -> common.MetadataSchema
+	9,   // 351: common.LedgerInfo.mode:type_name -> common.LedgerMode
+	253, // 352: common.LedgerInfo.mirror_source:type_name -> common.MirrorSourceConfig
+	279, // 353: common.LedgerInfo.mirror_sync_progress:type_name -> common.MirrorSyncProgress
+	350, // 354: common.LedgerInfo.account_types:type_name -> common.LedgerInfo.AccountTypesEntry
+	12,  // 355: common.LedgerInfo.default_enforcement_mode:type_name -> common.ChartEnforcementMode
+	351, // 356: common.LedgerInfo.metadata:type_name -> common.LedgerInfo.MetadataEntry
+	38,  // 357: common.SaveMetadataCommand.target:type_name -> common.Target
+	352, // 358: common.SaveMetadataCommand.metadata:type_name -> common.SaveMetadataCommand.MetadataEntry
+	38,  // 359: common.DeleteMetadataCommand.target:type_name -> common.Target
+	353, // 360: common.TransactionState.metadata:type_name -> common.TransactionState.MetadataEntry
+	19,  // 361: common.TransactionState.timestamp:type_name -> common.Timestamp
+	25,  // 362: common.TransactionState.postings:type_name -> common.Posting
+	19,  // 363: common.TransactionState.reverted_at:type_name -> common.Timestamp
+	19,  // 364: common.TransactionState.updated_at:type_name -> common.Timestamp
+	285, // 365: common.IdempotencyKeyValue.failure:type_name -> common.IdempotencyFailure
+	88,  // 366: common.IdempotencyFailure.details:type_name -> common.FailureDetails
+	289, // 367: common.SegmentType.uuid:type_name -> common.UUIDConstraint
+	290, // 368: common.SegmentType.uint64:type_name -> common.Uint64Constraint
+	291, // 369: common.SegmentType.bytes:type_name -> common.BytesConstraint
+	13,  // 370: common.AccountType.persistence:type_name -> common.AccountTypePersistence
+	354, // 371: common.AccountType.segment_types:type_name -> common.AccountType.SegmentTypesEntry
+	292, // 372: common.AddedAccountTypeLog.account_type:type_name -> common.AccountType
+	12,  // 373: common.UpdatedDefaultEnforcementModeLog.enforcement_mode:type_name -> common.ChartEnforcementMode
+	309, // 374: common.QueryFilter.field:type_name -> common.FieldCondition
+	315, // 375: common.QueryFilter.address:type_name -> common.AddressMatch
+	305, // 376: common.QueryFilter.and:type_name -> common.AndFilter
+	306, // 377: common.QueryFilter.or:type_name -> common.OrFilter
+	307, // 378: common.QueryFilter.not:type_name -> common.NotFilter
+	297, // 379: common.QueryFilter.reference:type_name -> common.ReferenceCondition
+	302, // 380: common.QueryFilter.builtin_uint:type_name -> common.BuiltinUintCondition
+	300, // 381: common.QueryFilter.ledger:type_name -> common.LedgerCondition
+	301, // 382: common.QueryFilter.log_id:type_name -> common.LogIdCondition
+	303, // 383: common.QueryFilter.log_builtin_uint:type_name -> common.LogBuiltinUintCondition
+	304, // 384: common.QueryFilter.account_has_asset:type_name -> common.AccountHasAssetCondition
+	298, // 385: common.QueryFilter.reverted:type_name -> common.RevertedCondition
+	299, // 386: common.QueryFilter.audit:type_name -> common.AuditCondition
+	310, // 387: common.ReferenceCondition.cond:type_name -> common.StringCondition
+	14,  // 388: common.AuditCondition.field:type_name -> common.AuditField
+	310, // 389: common.AuditCondition.string_cond:type_name -> common.StringCondition
+	312, // 390: common.AuditCondition.uint_cond:type_name -> common.UintCondition
+	310, // 391: common.LedgerCondition.cond:type_name -> common.StringCondition
+	312, // 392: common.LogIdCondition.cond:type_name -> common.UintCondition
+	4,   // 393: common.BuiltinUintCondition.field:type_name -> common.TransactionBuiltinIndex
+	312, // 394: common.BuiltinUintCondition.cond:type_name -> common.UintCondition
+	6,   // 395: common.LogBuiltinUintCondition.field:type_name -> common.LogBuiltinIndex
+	312, // 396: common.LogBuiltinUintCondition.cond:type_name -> common.UintCondition
+	296, // 397: common.AndFilter.filters:type_name -> common.QueryFilter
+	296, // 398: common.OrFilter.filters:type_name -> common.QueryFilter
+	296, // 399: common.NotFilter.filter:type_name -> common.QueryFilter
+	308, // 400: common.FieldCondition.field:type_name -> common.FieldRef
+	310, // 401: common.FieldCondition.string_cond:type_name -> common.StringCondition
+	311, // 402: common.FieldCondition.int_cond:type_name -> common.IntCondition
+	312, // 403: common.FieldCondition.uint_cond:type_name -> common.UintCondition
+	313, // 404: common.FieldCondition.bool_cond:type_name -> common.BoolCondition
+	314, // 405: common.FieldCondition.exists_cond:type_name -> common.ExistsCondition
+	15,  // 406: common.AddressMatch.role:type_name -> common.AddressRole
+	296, // 407: common.PreparedQuery.filter:type_name -> common.QueryFilter
+	16,  // 408: common.PreparedQuery.target:type_name -> common.QueryTarget
+	28,  // 409: common.AggregatedVolume.input:type_name -> common.BigUint
+	28,  // 410: common.AggregatedVolume.output:type_name -> common.BigUint
+	317, // 411: common.AggregateResult.volumes:type_name -> common.AggregatedVolume
+	319, // 412: common.AggregateResult.groups:type_name -> common.GroupedAggregateResult
+	317, // 413: common.GroupedAggregateResult.volumes:type_name -> common.AggregatedVolume
+	36,  // 414: common.PreparedQueryCursor.account_data:type_name -> common.Account
+	26,  // 415: common.PreparedQueryCursor.transaction_data:type_name -> common.Transaction
+	46,  // 416: common.PreparedQueryCursor.log_data:type_name -> common.Log
+	323, // 417: common.AuthenticatedCaller.identity:type_name -> common.CallerIdentity
+	324, // 418: common.CallerSnapshot.authenticated:type_name -> common.AuthenticatedCaller
+	325, // 419: common.CallerSnapshot.anonymous:type_name -> common.AnonymousCaller
+	326, // 420: common.CallerSnapshot.system:type_name -> common.SystemCaller
+	327, // 421: common.CallerSnapshot.auth_disabled:type_name -> common.AuthDisabledCaller
+	329, // 422: common.BackupStorage.s3:type_name -> common.S3StorageConfig
+	330, // 423: common.BackupStorage.azure:type_name -> common.AzureStorageConfig
+	332, // 424: common.ListOptions.read:type_name -> common.ReadOptions
+	296, // 425: common.ListOptions.filter:type_name -> common.QueryFilter
+	335, // 426: common.CapabilityState.activations:type_name -> common.CapabilityActivation
+	355, // 427: common.AccountMetadataUpdated.account_metadata:type_name -> common.AccountMetadataUpdated.AccountMetadataEntry
+	21,  // 428: common.MetadataMap.ValuesEntry.value:type_name -> common.MetadataValue
+	21,  // 429: common.Transaction.MetadataEntry.value:type_name -> common.MetadataValue
+	32,  // 430: common.PostCommitVolumes.VolumesByAccountEntry.value:type_name -> common.VolumesByAssets
+	21,  // 431: common.Account.MetadataEntry.value:type_name -> common.MetadataValue
+	39,  // 432: common.MetadataSchema.AccountFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	39,  // 433: common.MetadataSchema.TransactionFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	39,  // 434: common.MetadataSchema.LedgerFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	21,  // 435: common.SavedLedgerMetadataLog.MetadataEntry.value:type_name -> common.MetadataValue
+	292, // 436: common.CreatedLedgerLog.AccountTypesEntry.value:type_name -> common.AccountType
+	21,  // 437: common.CreatedLedgerLog.MetadataEntry.value:type_name -> common.MetadataValue
+	22,  // 438: common.CreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	21,  // 439: common.SavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
+	292, // 440: common.LedgerInfo.AccountTypesEntry.value:type_name -> common.AccountType
+	21,  // 441: common.LedgerInfo.MetadataEntry.value:type_name -> common.MetadataValue
+	21,  // 442: common.SaveMetadataCommand.MetadataEntry.value:type_name -> common.MetadataValue
+	21,  // 443: common.TransactionState.MetadataEntry.value:type_name -> common.MetadataValue
+	288, // 444: common.AccountType.SegmentTypesEntry.value:type_name -> common.SegmentType
+	22,  // 445: common.AccountMetadataUpdated.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	358, // 446: common.auth_policy:extendee -> google.protobuf.MethodOptions
+	359, // 447: common.ledger_json:extendee -> google.protobuf.MessageOptions
+	360, // 448: common.ledger_json_default:extendee -> google.protobuf.FileOptions
+	359, // 449: common.ledger_json_manual:extendee -> google.protobuf.MessageOptions
+	361, // 450: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
+	361, // 451: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
+	361, // 452: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
+	361, // 453: common.sensitive:extendee -> google.protobuf.FieldOptions
+	361, // 454: common.sensitive_url:extendee -> google.protobuf.FieldOptions
+	361, // 455: common.failure_reason:extendee -> google.protobuf.FieldOptions
+	18,  // 456: common.auth_policy:type_name -> common.MethodAuthPolicy
+	16,  // 457: common.allowed_query_targets:type_name -> common.QueryTarget
+	11,  // 458: common.failure_reason:type_name -> common.ErrorReason
+	459, // [459:459] is the sub-list for method output_type
+	459, // [459:459] is the sub-list for method input_type
+	456, // [456:459] is the sub-list for extension type_name
+	446, // [446:456] is the sub-list for extension extendee
+	0,   // [0:446] is the sub-list for field type_name
 }
 
 func init() { file_common_proto_init() }

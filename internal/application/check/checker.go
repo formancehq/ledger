@@ -106,8 +106,6 @@ func auditComparableLog(log *commonpb.Log, sequence uint64) *commonpb.Log {
 	if apply := ret.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
 		apply.Log.PurgedVolumes = nil
 		apply.Log.NewKeptVolumes = nil
-		apply.Log.EphemeralVolumes = nil
-		apply.Log.PurgedAccounts = nil
 	}
 	if cp := ret.GetPayload().GetCreatedQueryCheckpoint(); cp != nil {
 		cp.AppliedIndex = 0
@@ -129,47 +127,6 @@ func auditReplayLogWithExecutionMetadata(expected, stored *commonpb.Log) *common
 	}
 
 	return ret
-}
-
-func recordPurgeTouchedAccounts(ledger string, data *commonpb.LedgerLogPayload, touched map[domain.AccountKey]struct{}) {
-	if data == nil {
-		return
-	}
-	add := func(account string) { touched[domain.AccountKey{LedgerName: ledger, Account: account}] = struct{}{} }
-	if created := data.GetCreatedTransaction(); created != nil {
-		for _, posting := range created.GetTransaction().GetPostings() {
-			add(posting.GetSource())
-			add(posting.GetDestination())
-		}
-		for account, metadata := range created.GetAccountMetadata() {
-			if len(metadata.GetValues()) > 0 {
-				add(account)
-			}
-		}
-	}
-	if reverted := data.GetRevertedTransaction(); reverted != nil {
-		for _, posting := range reverted.GetRevertTransaction().GetPostings() {
-			add(posting.GetSource())
-			add(posting.GetDestination())
-		}
-	}
-	if updated := data.GetAccountMetadataUpdated(); updated != nil {
-		for account, metadata := range updated.GetAccountMetadata() {
-			if len(metadata.GetValues()) > 0 {
-				add(account)
-			}
-		}
-	}
-	if saved := data.GetSavedMetadata(); saved != nil && len(saved.GetMetadata()) > 0 {
-		if account := saved.GetTarget().GetAccount(); account != nil {
-			add(account.GetAddr())
-		}
-	}
-	if deleted := data.GetDeletedMetadata(); deleted != nil {
-		if account := deleted.GetTarget().GetAccount(); account != nil {
-			add(account.GetAddr())
-		}
-	}
 }
 
 // emitSequenceGapRun reports one contiguous run of missing log sequences as a
@@ -235,11 +192,6 @@ func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStore
 	err = incarnationprojection.Verify(ctx, snap, c.logger)
 	if mismatch, ok := errors.AsType[*incarnationprojection.ProjectionMismatch](err); ok {
 		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, mismatch.Error(), 0, "", "", ""))
-
-		return nil
-	}
-	if mismatch, ok := errors.AsType[*incarnationprojection.PurgeSignalMismatch](err); ok {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, mismatch.Error(), mismatch.Sequence, "", "", ""))
 
 		return nil
 	}
@@ -360,7 +312,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		ledgerRevertedTxIDs = make(map[string]*bitset.Bitset)
 		// Per-ledger account types, updated as AddAccountType/RemoveAccountType
 		// logs replay. Drives the
-		// ephemeral-purge simulation and is verified against the stored
+		// transient-cleanup simulation and is verified against the stored
 		// LedgerInfo.AccountTypes in compareAccountTypes.
 		rawLedgerTypes     = make(map[string]map[string]*commonpb.AccountType)
 		ledgerAccountTypes = make(map[string][]accounttype.CompiledType)
@@ -386,7 +338,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		queryCheckpointSchedule string
 	)
 
-	// excluded is built incrementally as SimulateEphemeralPurge decides to
+	// excluded is built incrementally as SimulateTransientPurge decides to
 	// delete a (ledger, account, asset) volume during replay. Deriving the
 	// set this way binds it to the audit hash chain via the orders the
 	// replay consumes — a tampered AppliedProposal.TransientVolumes or
@@ -424,37 +376,17 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		return nil, fmt.Errorf("reading first proposal log boundary: %w", err)
 	}
 
-	var ephemeralPurgeBuffer *domainreplay.EphemeralPurgeBuffer
-	proposalTouched := make(map[domain.AccountKey]struct{})
+	var transientPurgeBuffer *domainreplay.TransientPurgeBuffer
 	if hasProposalEnd {
-		ephemeralPurgeBuffer = domainreplay.NewEphemeralPurgeBuffer()
+		transientPurgeBuffer = domainreplay.NewTransientPurgeBuffer()
 	}
 	flushPurge := func() error {
-		if ephemeralPurgeBuffer == nil {
+		if transientPurgeBuffer == nil {
 			return nil
 		}
-		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+		if err := transientPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
 			return err
 		}
-		if err := replay.updateLiveVolumes(); err != nil {
-			return err
-		}
-		for key := range proposalTouched {
-			matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName])
-			if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-				continue
-			}
-			live, err := replay.hasLiveAccountVolume(key)
-			if err != nil {
-				return err
-			}
-			if !live {
-				if err := replay.purgeAccount(key); err != nil {
-					return err
-				}
-			}
-		}
-		clear(proposalTouched)
 
 		return nil
 	}
@@ -541,9 +473,9 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				seq, "", "", ""))
 		}
 
-		for ephemeralPurgeBuffer != nil && hasProposalEnd && seq > nextProposalEnd {
+		for transientPurgeBuffer != nil && hasProposalEnd && seq > nextProposalEnd {
 			if err := flushPurge(); err != nil {
-				return nil, fmt.Errorf("flushing replay ephemeral purge at missing log boundary %d: %w", nextProposalEnd, err)
+				return nil, fmt.Errorf("flushing replay transient cleanup at missing log boundary %d: %w", nextProposalEnd, err)
 			}
 
 			nextProposalEnd, hasProposalEnd, err = proposalBoundaries.Next()
@@ -647,9 +579,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			for _, v := range apply.GetLog().GetPurgedVolumes() {
 				addStored(ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor())
 			}
-			for _, v := range apply.GetLog().GetEphemeralVolumes() {
-				addStored(ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor())
-			}
 		}
 
 		// Hash chain verification is now done via audit entries (see audit hash pass below).
@@ -722,27 +651,20 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						verifySavedMetadataAgainstAuditedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), chainBound, callback)
 
 						data := payload.Apply.GetLog().GetData()
-						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, data, payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, data, payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, transientPurgeBuffer); err != nil {
 							return nil, fmt.Errorf("replaying log %d: %w", seq, err)
 						}
-						if ephemeralPurgeBuffer == nil {
-							// Without audit proposal boundaries, keep scratch work log-sized.
-							if err := replay.updateLiveVolumes(); err != nil {
-								return nil, fmt.Errorf("reducing replay live volumes at log %d: %w", seq, err)
-							}
-						}
-						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched)
 
 						// Verify the transaction's post-commit volume snapshot
 						// against the replay state NOW: ReplayLedgerLog has applied
-						// this entry's postings but the buffered ephemeral purge only
+						// this entry's postings but the buffered transient cleanup only
 						// flushes at the proposal boundary below, so the replay holds
 						// the exact pre-purge state the FSM captured. The buffered
 						// path is active whenever any transaction exists (every apply
 						// has a successful audit entry → a proposal boundary → a
 						// non-nil buffer); the guard keeps the single-log inline-purge
 						// fallback (post-purge state) from producing false mismatches.
-						if ephemeralPurgeBuffer != nil {
+						if transientPurgeBuffer != nil {
 							if err := compareTransactionPostCommitVolumes(ledgerName, seq, payload.Apply.GetLog().GetData(), replay, callback); err != nil {
 								return nil, fmt.Errorf("verifying post-commit volumes for log %d: %w", seq, err)
 							}
@@ -795,15 +717,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						checkReversionInvariants(ledgerName, seq, payload.Apply.GetLog().GetData(), ledgerKnownTxIDs, ledgerRevertedTxIDs, callback)
 
 						verifySkippedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), expectedSkippable, chainBound, callback)
-
-						// Accumulate the LedgerLog eviction lists (draining
-						// = PurgedVolumes, pure ephemeral = EphemeralVolumes)
-						// into the stored projection while we have the log
-						// in hand; AppliedProposal.TransientVolumes is added
-						// in a single pass below. Both eviction lists share
-						// the same "excluded from normal state" semantics
-						// — the split exists to compact log payloads on
-						// ephemeral-heavy workloads (EN-1422).
 					}
 				}
 			}
@@ -815,9 +728,9 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		// Apply.Log, or nil Data — where verifySkippedOrder is unreachable.
 		dispatchElisionCheck(seq, log, expectedSkippable, chainBound, callback)
 
-		if ephemeralPurgeBuffer != nil && hasProposalEnd && seq == nextProposalEnd {
+		if transientPurgeBuffer != nil && hasProposalEnd && seq == nextProposalEnd {
 			if err := flushPurge(); err != nil {
-				return nil, fmt.Errorf("flushing replay ephemeral purge at log %d: %w", seq, err)
+				return nil, fmt.Errorf("flushing replay transient cleanup at log %d: %w", seq, err)
 			}
 
 			nextProposalEnd, hasProposalEnd, err = proposalBoundaries.Next()
@@ -866,9 +779,9 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		})
 	}
 
-	if ephemeralPurgeBuffer != nil {
+	if transientPurgeBuffer != nil {
 		if err := flushPurge(); err != nil {
-			return nil, fmt.Errorf("flushing final replay ephemeral purge: %w", err)
+			return nil, fmt.Errorf("flushing final replay transient cleanup: %w", err)
 		}
 	}
 
@@ -885,7 +798,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	//   - a corrupted AppliedProposal / LedgerLog record (tampering or
 	//     hardware fault on the projection caches), or
 	//   - an FSM bug emitting projections that disagree with what
-	//     SimulateEphemeralPurge / partitionVolumes would produce for
+	//     SimulateTransientPurge / partitionVolumes would produce for
 	//     the same orders.
 	// Both turn into spurious index entries downstream, so we surface
 	// them via EXCLUSION_RECORD_MISMATCH for human review.
@@ -917,7 +830,7 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 	derivedLiveCheckpoints := state.derivedLiveCheckpoints
 	signing, bounds := folds.signing, folds.bounds
 
-	// Comparison passes: expected = replayed state. A cell SimulateEphemeralPurge
+	// Comparison passes: expected = replayed state. A cell SimulateTransientPurge
 	// deleted from the replay store must be absent from the live store too.
 	c.compareVolumes(ctx, snap, replay, excluded, callback)
 	c.compareMetadata(ctx, snap, replay, callback)
@@ -1062,7 +975,7 @@ func (c *Checker) collectStoredTransientVolumes(
 // PurgedVolumes) or between two proposals (for TransientVolumes) of the
 // same ledger cancels out in the union and is not detected here. Per-log
 // / per-proposal scoping would require threading log_seq through the
-// replay-time ephemeralPurgeBuffer collector — a substantial refactor
+// replay-time transientPurgeBuffer collector — a substantial refactor
 // of internal/domain/replay/replay.go that is deferred for now.
 func compareExclusionProjections(stored, derived excludedVolumesSet, callback func(*servicepb.CheckStoreEvent)) {
 	for ledger, set := range stored {
@@ -1474,7 +1387,7 @@ func (c *Checker) compareNumscripts(
 }
 
 // excludedVolumesSet maps ledger name to the (account, asset, color) cells
-// SimulateEphemeralPurge deleted from the replay store. It is populated
+// SimulateTransientPurge deleted from the replay store. It is populated
 // incrementally by the replay-time exclusionCollector in Check() — i.e.
 // derived from the audit log (the only hash-chain-bound source) — and is
 // compared against the AppliedProposal.TransientVolumes and
@@ -2019,7 +1932,7 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 // volume snapshot stored on a created or reverted Transaction (invariant #8:
 // the Transaction is a projection of the audited order, so the checker must
 // re-derive it). The FSM captures the snapshot right after the transaction's
-// postings apply and BEFORE the proposal's ephemeral purge, which is exactly
+// postings apply and BEFORE the proposal's transient cleanup, which is exactly
 // the replay state at this call site (the buffered purge has not yet flushed).
 //
 // The snapshot must hold exactly one row per unique (account, asset, color)
@@ -4626,7 +4539,7 @@ func (c *Checker) compareSchema(ctx context.Context, reader dal.PebbleReader, ex
 
 // seedAccountTypes installs a ledger's initial account types into both the raw
 // map (verified against the stored LedgerInfo in compareAccountTypes) and the
-// compiled map (drives the ephemeral-purge simulation). The raw map is copied
+// compiled map (drives the transient-cleanup simulation). The raw map is copied
 // so the replay's add/remove mutations don't touch the source. Serves the types
 // carried by CreateLedger.
 func seedAccountTypes(raw map[string]map[string]*commonpb.AccountType, compiled map[string][]accounttype.CompiledType, ledger string, types map[string]*commonpb.AccountType) {

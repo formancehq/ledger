@@ -73,7 +73,6 @@ func runStats(cmd *cobra.Command, _ []string) error {
 	pterm.Printf("References:         %d\n", stats.GetReferenceCount())
 	pterm.Printf("Reverts:            %d\n", stats.GetRevertCount())
 	pterm.Printf("Numscript execs:    %d\n", stats.GetNumscriptExecutionCount())
-	pterm.Printf("Ephemeral evicted:  %d\n", stats.GetEphemeralEvictedCount())
 	pterm.Printf("Transient used:     %d\n", stats.GetTransientUsedCount())
 
 	return nil

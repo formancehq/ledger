@@ -31,7 +31,7 @@ type EditableConfig struct {
 // EditableAccountType is the editable subset of an account type. Persistence
 // is omitted when it is the proto default ("normal") so simple configs stay
 // terse; non-default values must round-trip to avoid silently downgrading
-// ephemeral/transient types to normal at apply time.
+// transient types to normal at apply time.
 type EditableAccountType struct {
 	Pattern     string `json:"pattern"               yaml:"pattern"`
 	Persistence string `json:"persistence,omitempty" yaml:"persistence,omitempty"`
@@ -360,7 +360,7 @@ func diffAccountTypes(ledgerName string, current, desired *EditableConfig) ([]Di
 
 		// Compare persistence on the parsed enum, not the raw string —
 		// ParsePersistence accepts "", "normal", "NORMAL", "Normal" as
-		// equivalent (same for ephemeral/transient). A raw string compare
+		// equivalent (same for transient). A raw string compare
 		// would plan a spurious remove+add when a hand-edited manifest
 		// uses a different-but-equivalent spelling than the canonical
 		// export form.
@@ -436,8 +436,6 @@ func diffAccountTypes(ledgerName string, current, desired *EditableConfig) ([]Di
 // `omitempty` keeps it out of exported manifests.
 func persistenceToString(p commonpb.AccountTypePersistence) string {
 	switch p {
-	case commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL:
-		return "ephemeral"
 	case commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
 		return "transient"
 	default:

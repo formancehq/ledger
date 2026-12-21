@@ -76,24 +76,6 @@ store already saw deleted into an obligation no later log can resolve. See
 `TestWorkerBootsAfterLeaderSyncRestoresMainStoreBehindReadStore` in
 `internal/application/indexbuilder/resync_boot_test.go`.
 
-For account-asset membership, test the overlap between live folding and
-historical backfill. Seed a touch at sequence 5, create the index on a
-non-empty ledger, and fold a later live touch at sequence 10 before backfill
-reaches 5. The writer must retain both ADD event keys; direct read-store
-resolution at pin 5 must find the earlier event. A query pinned before
-`CreateIndex` cannot use that index even if the touch predates its creation.
-Membership is per held cell: an evicted cell resolves to DEL without hiding
-another color of the same account, and an EPHEMERAL cell funded and drained in
-one proposal resolves exactly as when the drain comes in a later proposal. A
-read store is built within a boot-validated RC.7 cluster. The main-store
-schema gate rejects old volumes before serving reads; RC.6 index rows and
-frozen checkpoints are not imported into the fresh epoch. See
-`TestAccountAssetBackfillRepairsLaterLiveFirstTouch`,
-`TestAccountAssetMembershipFollowsHeldCells`,
-`TestAccountAssetBackfillRestoresEvictionsReclaimedByGC`,
-`TestAccountAssetBackfillLifecycle` and the storage version boot tests for
-regression seams.
-
 ### Generated history classification and readiness
 
 Include `tools/protoc-gen-ledger-log-category/**`, its descriptor inputs in
@@ -269,25 +251,6 @@ See [LedgerInfo](../architecture/subsystems/api/ledger-info.md).
 
 ## Historical transaction address projection
 
-Current account memberships and immutable transaction mappings have different
-lifetimes. Live folding, generic replay and fast postings backfill exclude
-from both every TRANSIENT cell that has no persisted row when the proposal
-touches it: one never persisted, or one already drained and purged. A cell
-persisted before its account type became TRANSIENT follows the EPHEMERAL rule
-only while that row exists: it is indexed in both and stays a has-asset member
-until drained, and later proposals touching the purged cell are excluded
-again. Purged/ephemeral cells end current has-asset membership (a DEL event)
-but keep the transaction mappings already written.
-Exercise draining, same-log net-zero and compensating transactions, including
-partial asset/color purges and an account funded before it was retyped to
-TRANSIENT, then drained and touched again, with independent expected role
-mappings.
-TRANSIENT negative controls must use source and destination addresses with no
-persisted cell at that point and no valid postings sharing their
-historical or has-asset keys. Keep a valid colored
-posting on an otherwise excluded address as a positive control in each mode.
-Terminal account purge now requires complete current-account metadata and has-asset cleanup; immutable historical transaction mappings remain retained.
-
 For previously omitted mappings, seed non-empty READY indexes and drive supported
 drop/recreate/backfill. Require all configured affected role buckets, retained
 valid rows, failure without cursor advancement, successful retry and readiness
@@ -296,72 +259,3 @@ Existing frozen query-checkpoint read stores remain unchanged by live repair;
 query-semantic-equivalence owns exact-versus-prefix predicate selection once
 index population and the query horizon are established. See the operational
 repair procedure in `docs/ops/upgrades.md`.
-
-The nonempty second-checkpoint-after-purge fixture in
-`internal/infra/backup/historical_address_restore_test.go` also checks fresh
-read-store reconstruction against independently expected historical role IDs.
-Persistence-restore-replay owns the primary restore and retained-history evidence.
-
-## Terminal account membership
-
-Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
-and [read-store event keys](../architecture/subsystems/read-path/readstore-event-keys.md).
-A `purged_accounts` log closes current metadata membership and every held
-account-asset cell at that log sequence, while immutable transaction-address
-and role mappings remain. The account-first event mirror is the bounded
-enumerator for cells needed by its owning ordered stream at each purge.
-Terminal pruning may discard closed reverse history immediately; forward events
-must retain membership at earlier admissible query pins. During a pending-only
-build, backfill exclusively owns reverse writes and pruning until it catches up
-to the live cursor before promotion. Compare the resulting forward memberships
-after live folding, historical backfill, restart and GC. Same-log metadata
-adds for a closed address must not win a sequence tie. A later incarnation
-may add new current membership without reviving the earlier one.
-
-Test two held colors, a partial drain, terminal drain, and re-fund at distinct
-pins, including same-batch funding, metadata writes and purge. RC.7 creates
-both event zones within its fresh-storage epoch rather than rebuilding an
-older read-store format in place. Record main pin, read-store certificate and
-exact event keys. Primary-store purge and
-checkpoint retention belong to the FSM and persistence domains; this domain
-owns peer projection certification and served membership.
-
-Adding an EPHEMERAL type or removing a more-specific type must not emit a purge
-for an untouched older incarnation. Current metadata and has-asset membership
-survive that type-only proposal. Later writes use the final chart and can
-convert an older NORMAL account to EPHEMERAL. At terminal closure, require
-current membership to disappear while historical transaction mappings remain.
-Use a newly opened matching ephemeral account as the closure control.
-
-Terminal pruning evidence must increase distinct colors across closed lifetimes
-without GC, in both committed and unflushed batches. Require no retained reverse
-groups or buffered closed cells, including after a first purge masks committed
-history. Split backfill funding and a metadata-only closure across batches,
-interleave a later live purge, and require correct historical forward pins and
-post-promotion live closure. Newer committed and buffered events must survive an
-earlier prune; canceled batches must discard their masks and preserve durable
-context. Performance evidence distinguishes per-lifetime cell work from retained
-historical touch counts and Pebble seek costs.
-
-Consecutive same-kind logs must also exercise production VT decoding with reuse.
-A terminal-purge log followed by a non-purge refund must reset omitted
-`purged_accounts` annotations. Require the new
-lifetime's metadata membership at its pin, rather than only testing the reset
-helper in isolation; stale annotations must not suppress or close the refund.
-
-
-## Usage account-count replay
-
-Per-account volume counts and ledger counters must represent the same usage
-cursor and flush watermark. Closure is folded after every per-cell transition
-in its proposal; it reads the usage projection at that cursor rather than
-newer primary state. Exercise closure, same-address refund and ledger
-recreation within one usage batch and across commit/restart boundaries, with
-duplicate per-cell annotations. Require account-row changes and cursor writes
-to commit and flush together; zero counts leave no row. A writable legacy
-usage store without the projection marker and with an advanced cursor must
-reset and flush before initializing the marker and rebuilding from zero.
-Interrupted reset/marker initialization must never retain an advanced cursor
-without its account counts. Unknown versions fail open. This domain owns lost
-progress or incoherent replay; arithmetic at an established cursor belongs to
-`accounting-invariants`.

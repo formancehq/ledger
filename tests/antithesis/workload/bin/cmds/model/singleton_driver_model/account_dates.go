@@ -44,20 +44,10 @@ type lifetimeDates struct {
 	updated map[uint64]uint64
 }
 
-func (d *lifetimeDates) latest() uint64 {
-	var latest uint64
-	for _, u := range d.updated {
-		latest = max(latest, u)
-	}
-
-	return latest
-}
-
 // observeAccountDates compares a matched account's dates with every earlier
 // observation of the same address, then records them. Dates are not
-// predictable, but they are functions of the lifetime's identity: within an
-// epoch, insertionDate never changes and updatedAt moves forward with each
-// writing bulk; a later epoch starts after every date of an earlier one. The
+// predictable: insertionDate never changes and updatedAt moves forward with
+// each writing bulk. The
 // identity is only exact when the committed model state holds the lifetime
 // the read saw, so a read racing a candidate bulk that may write the account
 // is skipped.
@@ -93,61 +83,39 @@ func (c *Checker) observeAccountDatesLocked(maxTicket uint64, ledger string, acc
 
 	inserted, updated := acct.GetInsertionDate().GetData(), acct.GetUpdatedAt().GetData()
 	ref := accountRef{ledger: ledger, addr: addr}
-	finding := func(rule string, epoch uint64, seen *lifetimeDates) internal.Details {
+	finding := func(rule string, seen *lifetimeDates) internal.Details {
 		return internal.Details{
 			"ledger":       ledger,
 			"address":      addr,
 			"rule":         rule,
-			"epoch":        inc.Epoch,
 			"writes":       inc.Writes,
 			"insertedAt":   inserted,
 			"updatedAt":    updated,
-			"seenEpoch":    epoch,
 			"seenInserted": seen.inserted,
 			"seenUpdated":  fmt.Sprint(seen.updated),
 		}
 	}
 
-	for epoch, seen := range c.accountDates[ref] {
-		switch {
-		case epoch < inc.Epoch:
-			if seen.latest() >= inserted {
-				return finding("a reopened lifetime starts after every date of an earlier one", epoch, seen), nil
-			}
-		case epoch > inc.Epoch:
-			if seen.inserted <= updated {
-				return finding("an earlier lifetime ends before a later one starts", epoch, seen), nil
-			}
-		default:
-			if seen.inserted != inserted {
-				return finding("insertionDate is fixed for a lifetime", epoch, seen), nil
-			}
-			for writes, u := range seen.updated {
-				if cmp.Compare(writes, inc.Writes) != cmp.Compare(u, updated) {
-					return finding("updatedAt moves forward with each writing bulk", epoch, seen), nil
-				}
+	seen := c.accountDates[ref]
+	if seen != nil {
+		if seen.inserted != inserted {
+			return finding("insertionDate is fixed for an account", seen), nil
+		}
+		for writes, u := range seen.updated {
+			if cmp.Compare(writes, inc.Writes) != cmp.Compare(u, updated) {
+				return finding("updatedAt moves forward with each writing bulk", seen), nil
 			}
 		}
+	} else {
+		seen = &lifetimeDates{inserted: inserted, updated: map[uint64]uint64{}}
+		c.accountDates[ref] = seen
 	}
 
-	lifetimes := c.accountDates[ref]
-	if lifetimes == nil {
-		lifetimes = map[uint64]*lifetimeDates{}
-		c.accountDates[ref] = lifetimes
-	}
-	seen := lifetimes[inc.Epoch]
-	if seen == nil {
-		seen = &lifetimeDates{inserted: inserted, updated: map[uint64]uint64{}}
-		lifetimes[inc.Epoch] = seen
-	}
 	seen.updated[inc.Writes] = updated
 
 	var probes []string
 	if len(seen.updated) > 1 {
 		probes = append(probes, coverageDatesMovedMessage)
-	}
-	if len(lifetimes) > 1 {
-		probes = append(probes, coverageDatesReopenedMessage)
 	}
 
 	return nil, probes
@@ -248,5 +216,5 @@ func (c *Checker) modelIncarnationDump(ledger, addr string) string {
 
 	inc := c.modelState.Ledger(ledger).Incarnation(addr)
 
-	return fmt.Sprintf("epoch=%d writes=%d open=%t persistence=%s", inc.Epoch, inc.Writes, inc.Open, inc.Persistence)
+	return fmt.Sprintf("writes=%d open=%t persistence=%s", inc.Writes, inc.Open, inc.Persistence)
 }

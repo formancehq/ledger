@@ -36,7 +36,7 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 			t.Run(tc.name+"/"+route, func(t *testing.T) {
 				t.Parallel()
 				b := newTestBuilderWithStore(t)
-				const ledger, address = "repair", "payments:ephemeral"
+				const ledger, address = "repair", "payments:transient"
 				id := indexes.TxBuiltinID(tc.index)
 				canonical := indexes.Canonical(id)
 				seedCachedLedgerHistory(b, ledger, ledgerHistoryNonEmpty)
@@ -52,7 +52,7 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 					{Source: "world", Destination: address, Asset: "USD/2"},
 					{Source: address, Destination: "merchant", Asset: "USD/2"},
 				})
-				netZero.GetPayload().GetApply().GetLog().EphemeralVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
+				netZero.GetPayload().GetApply().GetLog().PurgedVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
 				for _, log := range []*commonpb.Log{fund, drain, netZero} {
 					writeLogToFSM(t, b, log)
 					if log.GetSequence() < 3 {
@@ -61,7 +61,7 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				}
 
 				// Simulate the deployed READY projection, retaining a valid row while
-				// omitting the pure-ephemeral transaction in every role bucket.
+				// omitting the pure-transient transaction in every role bucket.
 				cfg := b.getOrCreateLedgerConfig(ledger)
 				cfg.byCanonical[canonical] = &commonpb.Index{Id: id, Ledger: ledger}
 				ready := readstore.IndexVersionState{CurrentVersion: 1, HighWater: 1}
@@ -153,7 +153,7 @@ func TestHistoricalAddressLiveFoldPreservesPurgedHistory(t *testing.T) {
 	b := newTestBuilderWithStore(t)
 	b.notifications = signal.NewNotifications()
 	b.batchSize = DefaultBatchSize
-	const ledger, address = "live", "payments:ephemeral"
+	const ledger, address = "live", "payments:transient"
 	persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
 	for _, index := range []commonpb.TransactionBuiltinIndex{
 		commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS,

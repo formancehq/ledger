@@ -143,7 +143,7 @@ func (a *gatedAccessor[K, V, R]) checkAccountIncarnationCoverage(key K) error {
 // Put-touched key under a caller-controlled slot index. The slots
 // themselves are an opaque [][]K vector; the caller decides what the
 // indices mean (today: per-order indices set by WriteSet.BeginOrder so
-// Merge can compute the per-log subset of purged ephemeral accounts).
+// Merge can compute the per-log subset of drained transient cells).
 //
 // Get and Delete inherit from the embedded Accessor unchanged. Only Put
 // is overridden to fan out into the slots table. BeginSlot(-1) — the

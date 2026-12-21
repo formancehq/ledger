@@ -21,22 +21,15 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Current lifetime of an account address. Ephemeral lifetimes close when their
-// last persisted volume is purged. The birth sequence distinguishes reused
-// addresses across account lifetimes and survives cross-cluster restore.
+// Dates and persistence of a persisted account address.
 type AccountIncarnation struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Persistence   AccountTypePersistence `protobuf:"varint,1,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`
-	InsertedAt    *Timestamp             `protobuf:"bytes,2,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
-	UpdatedAt     *Timestamp             `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	VolumeCount   uint64                 `protobuf:"varint,4,opt,name=volume_count,json=volumeCount,proto3" json:"volume_count,omitempty"`
-	BirthSequence uint64                 `protobuf:"varint,5,opt,name=birth_sequence,json=birthSequence,proto3" json:"birth_sequence,omitempty"`
-	// Number of distinct (asset, color) cells with non-zero balance. Normal
-	// accounts retain this even when their zero-balance rows remain stored.
-	LiveVolumeCount uint64 `protobuf:"varint,6,opt,name=live_volume_count,json=liveVolumeCount,proto3" json:"live_volume_count,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Persistence AccountTypePersistence `protobuf:"varint,1,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`
+	InsertedAt  *Timestamp             `protobuf:"bytes,2,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
+	UpdatedAt   *Timestamp             `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	// Earliest effective date of a write in this lifetime. See
 	// domain.VisitAccountWrites for the date each write contributes.
-	FirstUsage    *Timestamp `protobuf:"bytes,7,opt,name=first_usage,json=firstUsage,proto3" json:"first_usage,omitempty"`
+	FirstUsage    *Timestamp `protobuf:"bytes,4,opt,name=first_usage,json=firstUsage,proto3" json:"first_usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -92,27 +85,6 @@ func (x *AccountIncarnation) GetUpdatedAt() *Timestamp {
 	return nil
 }
 
-func (x *AccountIncarnation) GetVolumeCount() uint64 {
-	if x != nil {
-		return x.VolumeCount
-	}
-	return 0
-}
-
-func (x *AccountIncarnation) GetBirthSequence() uint64 {
-	if x != nil {
-		return x.BirthSequence
-	}
-	return 0
-}
-
-func (x *AccountIncarnation) GetLiveVolumeCount() uint64 {
-	if x != nil {
-		return x.LiveVolumeCount
-	}
-	return 0
-}
-
 func (x *AccountIncarnation) GetFirstUsage() *Timestamp {
 	if x != nil {
 		return x.FirstUsage
@@ -124,17 +96,14 @@ var File_account_incarnation_proto protoreflect.FileDescriptor
 
 const file_account_incarnation_proto_rawDesc = "" +
 	"\n" +
-	"\x19account_incarnation.proto\x12\x06common\x1a\fcommon.proto\"\xe6\x02\n" +
+	"\x19account_incarnation.proto\x12\x06common\x1a\fcommon.proto\"\xf0\x01\n" +
 	"\x12AccountIncarnation\x12@\n" +
 	"\vpersistence\x18\x01 \x01(\x0e2\x1e.common.AccountTypePersistenceR\vpersistence\x122\n" +
 	"\vinserted_at\x18\x02 \x01(\v2\x11.common.TimestampR\n" +
 	"insertedAt\x120\n" +
 	"\n" +
-	"updated_at\x18\x03 \x01(\v2\x11.common.TimestampR\tupdatedAt\x12!\n" +
-	"\fvolume_count\x18\x04 \x01(\x04R\vvolumeCount\x12%\n" +
-	"\x0ebirth_sequence\x18\x05 \x01(\x04R\rbirthSequence\x12*\n" +
-	"\x11live_volume_count\x18\x06 \x01(\x04R\x0fliveVolumeCount\x122\n" +
-	"\vfirst_usage\x18\a \x01(\v2\x11.common.TimestampR\n" +
+	"updated_at\x18\x03 \x01(\v2\x11.common.TimestampR\tupdatedAt\x122\n" +
+	"\vfirst_usage\x18\x04 \x01(\v2\x11.common.TimestampR\n" +
 	"firstUsageB9Z7github.com/formancehq/ledger/v3/internal/proto/commonpbb\x06proto3"
 
 var (
