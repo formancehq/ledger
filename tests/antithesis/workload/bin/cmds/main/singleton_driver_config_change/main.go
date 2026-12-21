@@ -1,5 +1,6 @@
-// singleton_driver_config_change mutates the cluster-wide cache and bloom
-// configuration at runtime, then asserts deterministic convergence:
+// singleton_driver_config_change mutates the replicated cache and Bloom
+// configuration at runtime, then asserts deterministic convergence and that
+// account state written across the resulting Bloom rebuild survives:
 //
 //   - rotationThreshold ∈ {25, 50, 100, 200}
 //   - bloom.<category>.expectedKeys ∈ {500_000, 1_000_000, 2_000_000}
@@ -7,23 +8,30 @@
 //
 // For each cycle, the driver:
 //  1. Pre-commits a sentinel transaction.
-//  2. Patches one config field on the Cluster CR (the operator rolls the
-//     StatefulSet pod template, which carries the new env vars).
-//  3. Waits for the StatefulSet to become Ready again.
-//  4. Polls the leader's ClusterConfig until the new value is observed —
-//     server-side proposeClusterConfigIfNeeded fires on leader acquisition.
-//  5. Cross-checks a follower's ClusterConfig and asserts equality
-//     (Cache-is-the-source-of-authority: FSM must not diverge across nodes).
-//  6. Re-reads the sentinel transaction.
+//  2. Picks a value that differs from the leader's applied ClusterConfig and
+//     patches it on the Cluster CR together with a raised
+//     clusterPolicyRevision (the operator rolls the StatefulSet; the first
+//     leader on the new revision proposes the policy).
+//  3. While the policy lands, credits fresh accounts and sets their metadata
+//     (bloomProbe), so writes are in flight when the Bloom filters rebuild.
+//  4. Polls the leader's ClusterConfig until the new value is observed, then
+//     waits for the StatefulSet to become Ready again.
+//  5. Cross-checks a follower's ClusterConfig against the same predicate.
+//  6. Advances the Raft log until the probe accounts left the cache, credits
+//     each again through a Numscript that reads its metadata, and asserts the
+//     cumulative volume and the metadata.
+//  7. Re-reads the sentinel transaction.
 package main
 
 import (
 	"context"
 	"log"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
@@ -35,10 +43,12 @@ import (
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/generation"
 )
 
-var ccSentinelLedger = internal.PrefixSentinel.WithSuffix("config-change")
+var (
+	ccSentinelLedger = internal.PrefixSentinel.WithSuffix("config-change")
+	ccProbeLedger    = internal.PrefixSentinel.WithSuffix("config-change-bloom")
+)
 
 const (
-	ccPatchSleep           = 30 * time.Second
 	ccConvergeWait         = 8 * time.Minute
 	ccStsReadyWait         = 8 * time.Minute
 	ccFollowerConvergeWait = 30 * time.Second
@@ -56,7 +66,7 @@ type configChange struct {
 	kind      string
 	category  string
 	value     any
-	apply     func(ctx context.Context, lsClient dynamic.ResourceInterface) error
+	spec      map[string]any
 	predicate func(cfg *commonpb.ClusterConfig) bool
 }
 
@@ -89,8 +99,10 @@ func main() {
 	clusterClient := clusterpb.NewClusterServiceClient(conn)
 	lsClient := dynClient.Resource(internal.ClusterGVR).Namespace(internal.ClusterNamespace())
 
-	if err := internal.CreateLedger(ctx, client, ccSentinelLedger); err != nil && !internal.IsTransient(err) {
-		log.Printf("cannot create sentinel ledger: %s", err)
+	for _, ledger := range []string{ccSentinelLedger, ccProbeLedger} {
+		if err := internal.CreateLedger(ctx, client, ledger); err != nil && !internal.IsTransient(err) {
+			log.Printf("cannot create ledger %s: %s", ledger, err)
+		}
 	}
 
 	for {
@@ -105,9 +117,16 @@ func main() {
 }
 
 func runRound(ctx context.Context, lsClient dynamic.ResourceInterface, clientset kubernetes.Interface, clusterClient clusterpb.ClusterServiceClient, client servicepb.BucketServiceClient) {
+	current, err := internal.GetClusterConfig(ctx, clusterClient, 0)
+	if err != nil || current == nil {
+		log.Printf("config-change: cannot read the applied ClusterConfig: %v", err)
+
+		return
+	}
+
 	var change configChange
 	if err := internal.RunOperationalGeneration("config-change", func(src *generation.Source) {
-		change = pickChange(src)
+		change = pickChange(src, current)
 	}); err != nil {
 		log.Printf("config-change: generation failed: %s", err)
 
@@ -130,19 +149,30 @@ func runRound(ctx context.Context, lsClient dynamic.ResourceInterface, clientset
 		"sentinel":   sentinel.TxID,
 	}
 
+	probe := startBloomProbe(ctx, client, ccProbeLedger)
+	defer probe.stop()
+
 	log.Printf("config-change: patching %s (%s=%v)", change.kind, change.category, change.value)
-	err = change.apply(ctx, lsClient)
+	revision, err := internal.PatchClusterPolicy(ctx, lsClient, internal.ClusterName, change.spec)
+	if apierrors.IsConflict(err) {
+		// Another singleton updated the CR between our read and patch.
+		log.Printf("config-change: CR changed concurrently, skipping round: %s", err)
+
+		return
+	}
 	assert.Sometimes(err == nil, "config patch should succeed", details.With(internal.Details{"error": err}))
 	if err != nil {
 		return
 	}
+	details = details.With(internal.Details{"clusterPolicyRevision": revision})
 	assert.Reachable("config patch applied", details)
 
-	select {
-	case <-ctx.Done():
+	converged := internal.WaitForClusterConfig(ctx, clusterClient, change.predicate, ccConvergeWait)
+	assert.Sometimes(converged, "ClusterConfig should converge to the patched value", details)
+	if !converged {
 		return
-	case <-time.After(ccPatchSleep):
 	}
+	probe.stopAfterTail(ctx)
 
 	currentReplicas, err := internal.GetCurrentReplicas(ctx, lsClient, internal.ClusterName)
 	if err != nil {
@@ -162,12 +192,6 @@ func runRound(ctx context.Context, lsClient dynamic.ResourceInterface, clientset
 	}
 	assert.Reachable("STS ready after config patch", details)
 
-	converged := internal.WaitForClusterConfig(ctx, clusterClient, change.predicate, ccConvergeWait)
-	assert.Sometimes(converged, "ClusterConfig should converge to the patched value", details)
-	if !converged {
-		return
-	}
-
 	// Best-effort follower convergence check. A real FSM divergence is
 	// structurally impossible (deterministic Raft apply); the strong
 	// correctness guarantee lives in sentinel.Verify (Always). Under fault
@@ -182,72 +206,84 @@ func runRound(ctx context.Context, lsClient dynamic.ResourceInterface, clientset
 		}
 	}
 
+	if applied, err := internal.GetClusterConfig(ctx, clusterClient, 0); err == nil && applied != nil {
+		probe.verify(ctx, client, applied.GetRotationThreshold(), details)
+	}
+
 	sentinel.Verify(ctx, client, "after_"+change.kind)
 }
 
-func pickChange(src *generation.Source) configChange {
+// pickChange draws a change whose value differs from the applied config, so
+// every round commits a new policy and a Bloom change always rebuilds.
+func pickChange(src *generation.Source, current *commonpb.ClusterConfig) configChange {
 	switch src.Intn(3) {
 	case 0:
-		v := generation.Choice(src, rotationOptions)
+		v := pickDifferent(src, rotationOptions, func(v int32) bool {
+			return uint64(v) == current.GetRotationThreshold() // #nosec G115 -- rotationOptions lists positive thresholds.
+		})
 
 		return configChange{
 			kind:     "rotationThreshold",
 			category: "cache",
 			value:    v,
-			apply: func(ctx context.Context, lsClient dynamic.ResourceInterface) error {
-				return internal.PatchCacheRotationThreshold(ctx, lsClient, internal.ClusterName, v)
-			},
+			spec:     map[string]any{"cache": map[string]any{"rotationThreshold": v}},
 			predicate: func(cfg *commonpb.ClusterConfig) bool {
 				return cfg.GetRotationThreshold() == uint64(v) // #nosec G115 -- rotationOptions lists positive thresholds.
 			},
 		}
 	case 1:
 		cat := generation.Choice(src, bloomCategories)
-		v := generation.Choice(src, keysOptions)
+		v := pickDifferent(src, keysOptions, func(v int64) bool {
+			return uint64(v) == bloomForCategory(current, cat).GetExpectedKeys() // #nosec G115 -- keysOptions lists positive counts.
+		})
 
 		return configChange{
 			kind:     "bloomExpectedKeys",
 			category: cat,
 			value:    v,
-			apply: func(ctx context.Context, lsClient dynamic.ResourceInterface) error {
-				return internal.PatchBloomExpectedKeys(ctx, lsClient, internal.ClusterName, cat, v)
+			spec:     map[string]any{"bloom": map[string]any{cat: map[string]any{"expectedKeys": v}}},
+			predicate: func(cfg *commonpb.ClusterConfig) bool {
+				return bloomForCategory(cfg, cat).GetExpectedKeys() == uint64(v) // #nosec G115 -- keysOptions lists positive counts.
 			},
-			predicate: bloomKeysPredicate(cat, uint64(v)), // #nosec G115 -- keysOptions lists positive counts.
 		}
 	default:
 		cat := generation.Choice(src, bloomCategories)
-		v := generation.Choice(src, fpRateOptions)
+		v := pickDifferent(src, fpRateOptions, func(v string) bool {
+			return sameFPRate(bloomForCategory(current, cat).GetFpRate(), v)
+		})
 
 		return configChange{
 			kind:     "bloomFPRate",
 			category: cat,
 			value:    v,
-			apply: func(ctx context.Context, lsClient dynamic.ResourceInterface) error {
-				return internal.PatchBloomFPRate(ctx, lsClient, internal.ClusterName, cat, v)
+			spec:     map[string]any{"bloom": map[string]any{cat: map[string]any{"fpRate": v}}},
+			predicate: func(cfg *commonpb.ClusterConfig) bool {
+				return sameFPRate(bloomForCategory(cfg, cat).GetFpRate(), v)
 			},
-			predicate: bloomFPRatePredicate(cat, v),
 		}
 	}
 }
 
-func bloomKeysPredicate(category string, want uint64) func(cfg *commonpb.ClusterConfig) bool {
-	return func(cfg *commonpb.ClusterConfig) bool {
-		bt := bloomForCategory(cfg, category)
-
-		return bt != nil && bt.GetExpectedKeys() == want
+// pickDifferent draws from options, moving to the next option when the draw
+// matches the applied value.
+func pickDifferent[T any](src *generation.Source, options []T, applied func(T) bool) T {
+	i := src.Intn(len(options))
+	if applied(options[i]) {
+		i = (i + 1) % len(options)
 	}
+
+	return options[i]
 }
 
-func bloomFPRatePredicate(category, want string) func(cfg *commonpb.ClusterConfig) bool {
-	// We only assert the persisted FP rate exists and parses to a non-zero
-	// value: comparing the raw float bit-for-bit would be brittle.
-	_ = want
-
-	return func(cfg *commonpb.ClusterConfig) bool {
-		bt := bloomForCategory(cfg, category)
-
-		return bt != nil && bt.GetFpRate() > 0
+// sameFPRate compares the applied rate with the CR's decimal string, which the
+// operator and server parse independently.
+func sameFPRate(applied float64, want string) bool {
+	w, err := strconv.ParseFloat(want, 64)
+	if err != nil {
+		return false
 	}
+
+	return math.Abs(applied-w) <= w*1e-9
 }
 
 func bloomForCategory(cfg *commonpb.ClusterConfig, category string) *commonpb.BloomTypeConfig {
