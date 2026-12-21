@@ -1461,6 +1461,7 @@ func (b *Builder) backfillLog(task *backfillTask, cfg *ledgerIndexConfig, log *c
 // the backfilling index enabled.
 func (b *Builder) buildBackfillConfig(task *backfillTask) *ledgerIndexConfig {
 	cfg := newLedgerIndexConfig()
+	cfg.balanceReplay = true
 	if task.index == nil {
 		return cfg
 	}
@@ -1526,6 +1527,9 @@ func (b *Builder) purgeBackfillTaskGeneration(task *backfillTask) error {
 			return fmt.Errorf("invariant: unsupported transaction backfill index %v", kind.TxBuiltin)
 		}
 	case *commonpb.IndexID_AccountBuiltin:
+		if kind.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE {
+			return b.deleteBalanceIndexes(task.ledger)
+		}
 		if kind.AccountBuiltin != commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET {
 			return fmt.Errorf("invariant: unsupported account backfill index %v", kind.AccountBuiltin)
 		}

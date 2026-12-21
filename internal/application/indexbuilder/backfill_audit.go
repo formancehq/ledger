@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -24,13 +25,23 @@ func (b *Builder) replayBackfillAudit(
 	deadline time.Time,
 	indexLog func([]byte, auditpb.LogCoordinates) error,
 ) error {
+	// Balance replay cannot pass the committed live fold or later live writes
+	// could replay older transitions over the backfilled balance state.
+	auditTarget := uint64(math.MaxUint64)
+	if task.index.GetAccountBuiltin() == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE {
+		var err error
+		auditTarget, err = b.readStore.LastIndexedAuditSequence()
+		if err != nil {
+			return err
+		}
+	}
 	records, err := query.ReadAuditReplayRecords(handle, task.auditSequence)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = records.Close() }()
 
-	for time.Now().Before(deadline) {
+	for task.auditSequence < auditTarget && time.Now().Before(deadline) {
 		select {
 		case <-stop:
 			return nil
@@ -41,7 +52,7 @@ func (b *Builder) replayBackfillAudit(
 		b.initBatch(batch)
 		auditSequence, logSequence := task.auditSequence, task.cursor
 
-		for auditSequence-task.auditSequence < backfillBatchSize && logSequence-task.cursor < backfillBatchSize {
+		for auditSequence < auditTarget && auditSequence-task.auditSequence < backfillBatchSize && logSequence-task.cursor < backfillBatchSize {
 			record, err := records.Next(ctx)
 			if errors.Is(err, io.EOF) {
 				break

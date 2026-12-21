@@ -44,6 +44,8 @@ func formatFilter(f *commonpb.QueryFilter) (string, int) {
 		return formatBinaryOp(v.Or.GetFilters(), "or", precOr), precOr
 	case *commonpb.QueryFilter_Not:
 		return formatNot(v.Not)
+	case *commonpb.QueryFilter_AccountBalance:
+		return formatBalance(v.AccountBalance)
 	case *commonpb.QueryFilter_AccountHasAsset:
 		return formatAccountHasAsset(v.AccountHasAsset), precLeaf
 	case *commonpb.QueryFilter_Ledger:

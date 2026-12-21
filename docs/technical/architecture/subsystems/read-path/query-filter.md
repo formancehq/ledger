@@ -87,6 +87,7 @@ back to that proto. A new filter field must be added to both decoders, to
 | `metadata[<key>]` | accounts, transactions | `metadata[k] == v`, `>`, `between`, `exists`, `in` | `$match`, `$gt`…, `$exists` |
 | `address` / `source` / `destination` | accounts, transactions | `==`, `^=`, `in` | `$match` (trailing `:` = prefix) |
 | `has asset` | accounts | `has asset USD/2` | `{"$exists":{"asset":"USD/2"}}` |
+| `balance[<asset>]`, `balance[<asset>,<color>]` | accounts | `==`, `!=`, `>`, `>=`, `<`, `<=`, `between` | `$match`, `$gt`, `$gte`, `$lt`, `$lte`; nonzero uses `$or` |
 | `reference` | transactions | `reference == "ref-1"`, `in (…)`, `$param` | `{"$match":{"reference":"ref-1"}}` |
 | `reverted` | transactions | `reverted == true` | `{"$match":{"reverted":true}}` |
 | `id` | transactions | `id == 3`, `>`, `between` | `{"$match":{"id":3}}`, `$gt`… |
@@ -215,3 +216,29 @@ prepared queries are never audit queries.
 **Source of truth.** The per-target validity table is
 `internal/proto/commonpb/common_queryfilter_validity.pb.go`; the parse entry point
 is `internal/pkg/filterexpr/decode.go`.
+
+## Account balance predicates
+
+Account selection supports metadata predicates alone, balance predicates alone,
+and boolean combinations of both. Balance leaves use the separately declared
+`balance` account index; metadata-only filters do not require it. For example:
+
+```text
+metadata[category] == customer and balance[USD/2] != 0
+balance[USD/2,"BLUE"] >= 100
+```
+
+`balance[ASSET]` selects the default (empty) color. An explicit color selects
+only that color; predicates never sum colors. Colors follow posting validation
+(uppercase ASCII letters, at most 32 bytes). Operands are exact signed decimal
+integers or prepared-query parameters bound to decimal strings. Equality,
+inequality, ordered comparisons and `between` are supported. The structured
+forms use the same field names, for example
+`{"$gt":{"balance[USD/2,BLUE]":"100"}}`; use decimal strings to preserve large
+values. `!=` is an OR of the lower and upper ranges.
+
+A balance leaf matches only accounts with a persisted cell for the selected
+asset and color. An absent cell does not match `== 0` or `!= 0`. A zero-valued
+retained cell matches `== 0`. Boolean NOT complements the result against the
+account universe, so `not (balance[USD/2] == 0)` includes accounts without that
+cell. Bounds and membership resolve at the request's pinned index horizon.

@@ -79,8 +79,8 @@ func SupportsMetadataTarget(target commonpb.TargetType) bool {
 //   - tx builtin: all named TransactionBuiltinIndex values have a backfill
 //     path (reference/timestamp/id/address/source/destination/inserted_at/
 //     reverted_at); an out-of-range enum is rejected.
-//   - account builtin: only ACCT_BUILTIN_INDEX_ASSET is backfilled
-//     (indexbuilder.backfill_postings); UNSPECIFIED and any other value are
+//   - account builtin: ASSET uses posting replay and BALANCE uses full-log
+//     replay; UNSPECIFIED and any other value are
 //     rejected.
 //   - log builtin: only LOG_BUILTIN_INDEX_DATE is backfilled; UNSPECIFIED and
 //     any other value are rejected.
@@ -96,7 +96,7 @@ func Supported(id *commonpb.IndexID) bool {
 
 		return named
 	case *commonpb.IndexID_AccountBuiltin:
-		return k.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET
+		return k.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET || k.AccountBuiltin == commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE
 	case *commonpb.IndexID_LogBuiltin:
 		return k.LogBuiltin == commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE
 	case *commonpb.IndexID_Metadata:

@@ -67,6 +67,8 @@ func FilterLeafParamNames(f *QueryFilter) []string {
 		addString(v.Reference.GetCond())
 	case *QueryFilter_Ledger:
 		addString(v.Ledger.GetCond())
+	case *QueryFilter_AccountBalance:
+		addRange(v.AccountBalance.GetCond().GetParamMin(), v.AccountBalance.GetCond().GetParamMax())
 	case *QueryFilter_BuiltinUint:
 		addRange(v.BuiltinUint.GetCond().GetParamMin(), v.BuiltinUint.GetCond().GetParamMax())
 	case *QueryFilter_LogBuiltinUint:

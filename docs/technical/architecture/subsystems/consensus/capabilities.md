@@ -82,6 +82,33 @@ is backward-compatible with existing Raft entries and needs no capability ID.
 An older binary does not perform this repair; operators must upgrade the node
 before restarting it after a failed force-removal batch.
 
+## Account balance query index
+
+The account balance filter adds an account builtin enum value and predicate
+messages to `common.proto`. Existing field numbers, wire types and historical
+filters retain their interpretation. `CreateIndex` admission accepts the new
+builtin; committed creation uses the existing generic index-registry write and
+`CreatedIndexLog` path. Balance arithmetic, proposal coverage and transaction
+post-commit volume capture are unchanged.
+
+Balance membership is a node-local, rebuildable read-store projection derived
+from post-commit volumes already present in transaction logs. Direct list
+conditions are interpreted outside apply. Prepared-query create and update
+orders can also persist the new condition. Their existing FSM validator now
+accepts that condition on accounts; an older binary cannot validate or replay
+those new filters with equivalent results. This is not a mixed-version apply
+compatibility claim.
+
+RC.7 already excludes mixed-version voters and does not use capability
+activation for business proposals. No capability ID is added. Deploy the new
+binary to every replica using the supported RC.7 procedure before creating
+balance indexes or storing balance-filtered prepared queries. Once a prepared
+query containing a balance predicate commits, downgrade to a binary without
+that predicate is unsupported, even after deleting the query: its audited
+history still contains the condition. Existing state needs no reset or primary
+migration when upgrading forward. Follow the [balance-index upgrade procedure](../../../../ops/upgrades.md#account-balance-filtering)
+for projection rebuild and checkpoint limitations.
+
 ## Query-checkpoint admission
 
 Query-checkpoint admission accepts the existing proposal independently of the

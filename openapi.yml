@@ -4609,8 +4609,19 @@ components:
         `filter=reference == "..."` or `filter={"$match":{"reference":"..."}}`
         (URL-encoded).
 
+        Account balance predicates accept `balance[USD/2] != 0` or an explicit
+        color such as `balance[USD/2,BLUE] >= 100`. Omitted color means the
+        default color. They require a ready account balance index and compose
+        independently with metadata predicates. Missing cells do not match
+        comparisons; a retained zero cell matches equality to zero. Structured
+        JSON uses fields such as `{"$gt":{"balance[USD/2]":"100"}}`; express
+        nonzero as an `$or` of `$lt` and `$gt` zero. Decimal-string bounds and
+        prepared parameter strings preserve exact integers. These predicates
+        select candidates from the read index; response enrichment still reads
+        primary account data.
+
         Both representations cover the same fields under the same names:
-        `metadata[<key>]`, `address`, `source`, `destination`, `reference`,
+        `metadata[<key>]`, `balance[<asset>]` (accounts), `address`, `source`, `destination`, `reference`,
         `reverted`, `ledger`, `id`, `timestamp`, `insertedAt`, `revertedAt`,
         `logId`, `date` (e.g. textual `id > 100 and reverted == false` or
         structured `{"$and":[{"$gt":{"id":100}},{"$match":{"reverted":false}}]}`).
@@ -4827,6 +4838,42 @@ components:
               items:
                 $ref: '#/components/schemas/SystemLog'
 
+    AtomicApplyAccountBalanceCondition:
+      additionalProperties: false
+      properties:
+        assetBase:
+          type: string
+        precision:
+          format: uint32
+          maximum: 255
+          minimum: 0
+          type: integer
+        color:
+          description: Empty selects the default color; colors are never summed.
+          maxLength: 32
+          pattern: '^[A-Z]*$'
+          type: string
+        cond:
+          $ref: '#/components/schemas/AtomicApplyBigIntCondition'
+      type: object
+    AtomicApplyBigIntCondition:
+      additionalProperties: false
+      properties:
+        min:
+          pattern: '^-?[0-9]+$'
+          type: string
+        max:
+          pattern: '^-?[0-9]+$'
+          type: string
+        minExclusive:
+          type: boolean
+        maxExclusive:
+          type: boolean
+        paramMin:
+          type: string
+        paramMax:
+          type: string
+      type: object
     AtomicApplyAccountHasAssetCondition:
       additionalProperties: false
       properties:
@@ -5465,6 +5512,7 @@ components:
             - enum:
                 - ACCT_BUILTIN_INDEX_UNSPECIFIED
                 - ACCT_BUILTIN_INDEX_ASSET
+                - ACCT_BUILTIN_INDEX_BALANCE
               type: string
             - format: int32
               type: integer
@@ -5928,10 +5976,14 @@ components:
                 - reverted
             - required:
                 - audit
+            - required:
+                - accountBalance
             - additionalProperties: false
               properties: {}
               type: object
       properties:
+        accountBalance:
+          $ref: '#/components/schemas/AtomicApplyAccountBalanceCondition'
         accountHasAsset:
           $ref: '#/components/schemas/AtomicApplyAccountHasAssetCondition'
         address:
@@ -9860,7 +9912,11 @@ components:
           `account-asset` index.
 
 
-        Supported fields: `metadata[<key>]`, `address`, `source`, `destination`,
+        Account-only balance fields `balance[USD/2]` and `balance[USD/2,BLUE]`
+        support equality and ordered comparisons with exact decimal-string bounds.
+        They require a ready account balance index; omitted color means default.
+
+        Supported fields: `metadata[<key>]`, `balance[<asset>]` (accounts), `address`, `source`, `destination`,
         `reference`, `reverted` (bool), `ledger`, `id`, `timestamp`, `insertedAt`,
         `revertedAt`, `logId`, `date`. Not every field applies to every query target;
         a field that does not apply is rejected. On the numeric built-ins

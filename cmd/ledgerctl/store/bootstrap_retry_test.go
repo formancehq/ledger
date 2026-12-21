@@ -186,6 +186,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 				require.NoError(t, applyErr)
 			}
 			apply(actions.CreateLedgerAction("retry", nil))
+			apply(&servicepb.Request{Type: &servicepb.Request_CreateIndex{CreateIndex: &servicepb.CreateIndexRequest{Ledger: "retry", Id: &commonpb.IndexID{Kind: &commonpb.IndexID_AccountBuiltin{AccountBuiltin: commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_BALANCE}}}}})
 			payment := func(amount uint64) *servicepb.Request {
 				return actions.CreateTransactionAction("retry", []*commonpb.Posting{{Source: "world", Destination: "alice", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(amount)}}, nil, nil)
 			}
@@ -329,6 +330,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, restored.Close()) }()
 			requireBootstrapRetryVolumes(t, restored, uint64(100+deltaCount))
+			requireRestoredBalanceIndex(t, restored, int64(100+deltaCount))
 			var findings []*servicepb.CheckStoreError
 			checker := check.NewChecker(restored, attributes.New(), logger)
 			require.NoError(t, checker.Check(t.Context(), func(event *servicepb.CheckStoreEvent) {

@@ -113,7 +113,8 @@ func filterUsesReadIndex(filter *commonpb.QueryFilter, target commonpb.QueryTarg
 		*commonpb.QueryFilter_Reference,
 		*commonpb.QueryFilter_LogId,
 		*commonpb.QueryFilter_LogBuiltinUint,
-		*commonpb.QueryFilter_AccountHasAsset:
+		*commonpb.QueryFilter_AccountHasAsset,
+		*commonpb.QueryFilter_AccountBalance:
 		return true
 	case *commonpb.QueryFilter_Ledger:
 		return target == commonpb.QueryTarget_QUERY_TARGET_LOGS

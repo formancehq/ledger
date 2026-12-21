@@ -28,6 +28,9 @@ func TestDualFormatFieldParity(t *testing.T) {
 		textual string
 		json    string
 	}{
+		// Accounts: exact signed balances, with independent color selection.
+		{commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, `balance[USD/2] != 0`, `{"$or":[{"$lt":{"balance[USD/2]":"0"}},{"$gt":{"balance[USD/2]":"0"}}]}`},
+		{commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, `balance[USD/2,BLUE] >= $minimum`, `{"$gte":{"balance[USD/2,BLUE]":{"$param":"minimum"}}}`},
 		// Transactions: reference / reverted.
 		{tx, `reference == "ref-1"`, `{"$match":{"reference":"ref-1"}}`},
 		{tx, `reference == $ref`, `{"$match":{"reference":{"$param":"ref"}}}`},

@@ -26,6 +26,24 @@
   remain callable and protocol revision stays 40. Use the existing fresh-storage
   RC.7 cutover and never reuse earlier development-build storage.
 
+## Indexed account balance filters
+
+- Account queries accept balance comparisons independently of metadata filters
+  or combined with them. Create the `account_builtin:ACCT_BUILTIN_INDEX_BALANCE`
+  index and wait for its local build before using balance predicates. Existing
+  metadata-only queries require no new index or configuration.
+- `balance[USD/2]` selects the default color; `balance[USD/2,BLUE]` selects BLUE.
+  Missing cells do not match a balance comparison; retained zero cells do.
+  See the [filter contract](../technical/architecture/subsystems/read-path/query-filter.md).
+- The protobuf additions preserve existing field numbers and wire types.
+  Existing clients retain their prior behavior; regenerate bindings to construct
+  the new condition. The service protocol revision remains 40. No storage reset
+  is needed for this additive index: existing ledgers build it by replaying logs.
+- Upgrade every replica before storing balance-filtered prepared queries. Once
+  such an order commits, returning to a binary without the predicate is
+  unsupported because audited history retains it. See the
+  [upgrade requirements](upgrades.md#account-balance-filtering).
+
 ## Backup and restore compatibility
 
 - RC.7 backup writes checkpoint manifests with `formatVersion: 2`. Restore
