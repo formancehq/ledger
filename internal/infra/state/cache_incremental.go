@@ -12,18 +12,12 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// Cache values start with an 8-byte LE collision tag and a flag. The
-// account flag identifies protobuf envelopes used by volumes and metadata.
+// Cache values start with an 8-byte LE collision tag and a live/tombstone flag.
 const (
 	cacheValueFlagLive      byte = 0x00
 	cacheValueFlagTombstone byte = 0x01
-	cacheValueFlagAccount   byte = 0x08
 	cacheValueHeaderLen          = 9
 )
-
-func accountCacheType(cacheType byte) bool {
-	return cacheType == dal.SubAttrVolume || cacheType == dal.SubAttrMetadata
-}
 
 // fillCacheKey builds a 0xFF cache key on the stack and returns it.
 // Format: [0xFF][genByte][cacheType][16-byte U128] = 19 bytes.
@@ -39,7 +33,7 @@ func fillCacheKey(genByte, cacheType byte, id attributes.U128) [3 + 16]byte {
 
 // cacheRowBuffer sets the shared cache header and reserves space for the
 // encoded value. Pebble copies the bytes when the row is staged.
-func cacheRowBuffer(batch *dal.WriteSession, cacheType byte, tag uint64, deleted bool, payloadSize int) []byte {
+func cacheRowBuffer(batch *dal.WriteSession, tag uint64, deleted bool, payloadSize int) []byte {
 	needed := cacheValueHeaderLen + payloadSize
 	if cap(batch.CacheBuffer) >= needed {
 		batch.CacheBuffer = batch.CacheBuffer[:needed]
@@ -48,9 +42,6 @@ func cacheRowBuffer(batch *dal.WriteSession, cacheType byte, tag uint64, deleted
 	}
 
 	flag := cacheValueFlagLive
-	if accountCacheType(cacheType) {
-		flag |= cacheValueFlagAccount
-	}
 	if deleted {
 		flag |= cacheValueFlagTombstone
 	}
@@ -61,7 +52,7 @@ func cacheRowBuffer(batch *dal.WriteSession, cacheType byte, tag uint64, deleted
 }
 
 func writeCacheRaw(batch *dal.WriteSession, genByte, cacheType byte, id attributes.U128, tag uint64, deleted bool, valueBytes []byte) error {
-	copy(cacheRowBuffer(batch, cacheType, tag, deleted, len(valueBytes)), valueBytes)
+	copy(cacheRowBuffer(batch, tag, deleted, len(valueBytes)), valueBytes)
 	key := fillCacheKey(genByte, cacheType, id)
 
 	return batch.Set(key[:], batch.CacheBuffer, pebble.NoSync)
@@ -75,7 +66,7 @@ type cacheStoredValue interface {
 // writeCacheProto marshals a typed cache value into the batch buffer. Account
 // tombstones serialize their envelope, which can retain an optional birth.
 func writeCacheProto(batch *dal.WriteSession, genByte, cacheType byte, id attributes.U128, tag uint64, deleted bool, value cacheStoredValue) error {
-	buf := cacheRowBuffer(batch, cacheType, tag, deleted, value.SizeVT())
+	buf := cacheRowBuffer(batch, tag, deleted, value.SizeVT())
 	if _, err := value.MarshalToVT(buf); err != nil {
 		return fmt.Errorf("marshaling cache value: %w", err)
 	}

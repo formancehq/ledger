@@ -277,10 +277,10 @@ outcome covers unresolved library selectors and revert targets. See the
 
 The RC.7 account cache uses canonical volume and metadata keys with
 `VolumePairValue` and `AccountMetadataValue` protobuf values carrying the
-optional birth sequence. Earlier development builds used birth-scoped keys
-or encoded the birth in a fixed cache header.
-Recovery stops if an existing store or a follower checkpoint contains an
-account cache row in that format. It leaves the persisted rows intact.
+optional birth sequence. The RC.7 fresh-storage procedure is also the
+transition from earlier development builds with a different account cache
+layout. Use checkpoints produced by the target format for in-cluster
+synchronization.
 
 Stop every voter on the earlier development build and start the target on
 separate fresh WAL and data volumes. Retain the original volumes and use their

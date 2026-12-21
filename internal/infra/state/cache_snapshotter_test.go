@@ -380,7 +380,7 @@ func TestCacheSnapshotter_PersistAndRestoreVolumes(t *testing.T) {
 	require.NoError(t, err)
 	payload, err := proto.Marshal(value)
 	require.NoError(t, err)
-	require.Equal(t, append([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0x08}, payload...), row)
+	require.Equal(t, append([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0x00}, payload...), row)
 	require.NoError(t, closer.Close())
 
 	// Save generation for comparison

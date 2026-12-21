@@ -49,8 +49,8 @@ Canonical account cache keys reuse the existing coverage ID and the seed's
 existing `birth_sequence` field. Both versions decode the same Raft entries
 and gate reads against the same account incarnation. The account value
 messages are used by the local cache only. The cache uses their protobuf
-encoding at the RC.7 fresh-storage boundary, and recovery rejects earlier
-account-cache formats. This change requires no capability ID. See the
+encoding and the shared live/tombstone header at the RC.7 fresh-storage
+boundary. This change requires no capability ID. See the
 [account cache upgrade procedure](../../../../ops/upgrades.md#account-cache-format-in-rc7).
 
 The force-removal recovery intent is a dedicated local Pebble key in the

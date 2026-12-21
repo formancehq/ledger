@@ -253,7 +253,7 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 	// Fixture using the standard protobuf codec and a present birth of zero.
 	priorRow := make([]byte, 9)
 	binary.LittleEndian.PutUint64(priorRow, id.Tag)
-	priorRow[8] = 0x08
+	priorRow[8] = 0x00
 	priorKey := fillCacheKey(1, dal.SubAttrMetadata, id.ID)
 	require.NoError(t, firstBatch.SetBytes(priorKey[:], append(priorRow, raw...)))
 	require.NoError(t, SetAppliedIndex(firstBatch, 1))
@@ -280,7 +280,7 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	expectedRow := make([]byte, 9)
 	binary.LittleEndian.PutUint64(expectedRow, deleted.Tag)
-	expectedRow[8] = 0x09
+	expectedRow[8] = 0x01
 	expectedValue, err := proto.Marshal(&raftcmdpb.AccountMetadataValue{BirthSequence: proto.Uint64(0)})
 	require.NoError(t, err)
 	require.Equal(t, append(expectedRow, expectedValue...), persisted)
@@ -321,33 +321,19 @@ func TestAccountCacheRecoversAndInstallsCheckpoint(t *testing.T) {
 	assertCache(t, follower)
 }
 
-func TestOldAccountCacheFormatStopsRecoveryAndFollowerSync(t *testing.T) {
+func TestMalformedAccountCacheStopsRecoveryAndFollowerSync(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []struct {
-		name string
-		row  []byte
-	}{
-		{name: "birth-scoped-key", row: []byte{0, 0, 0, 0, 0, 0, 0, 0, 1}},
-		{name: "fixed-birth-header", row: []byte{0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0}},
-	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			t.Parallel()
-			checkOldAccountCacheRecovery(t, fixture.row)
-		})
-	}
-}
-
-func checkOldAccountCacheRecovery(t *testing.T, raw []byte) {
-	t.Helper()
 	donor, store, _ := newTestMachine(t)
 	batch := store.OpenWriteSession()
-	key := fillCacheKey(1, dal.SubAttrVolume, attributes.HashU128([]byte("old cache slot")))
+	key := fillCacheKey(1, dal.SubAttrVolume, attributes.HashU128([]byte("malformed cache slot")))
+	// Live header followed by a truncated protobuf payload.
+	raw := []byte{0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x0a}
 	require.NoError(t, batch.SetBytes(key[:], raw))
 	require.NoError(t, SetAppliedIndex(batch, 1))
 	require.NoError(t, batch.Commit())
 
 	err := NewRecovery(donor, store).RestoreCacheFromStore()
-	require.ErrorContains(t, err, "incompatible account cache format")
+	require.ErrorContains(t, err, "unexpected EOF")
 
 	seq, err := store.CreateSnapshot()
 	require.NoError(t, err)
@@ -358,5 +344,5 @@ func checkOldAccountCacheRecovery(t *testing.T, raw []byte) {
 	require.NoError(t, syncer.InstallSnapshot(t.Context(), &raftpb.Snapshot{Metadata: &raftpb.SnapshotMetadata{Index: proto.Uint64(1)}}))
 	_, err = syncer.SynchronizeWithLeader(t.Context(), &copyDirFetcher{srcDir: dir}, nil)
 	require.ErrorContains(t, err, "restoring cache after sync")
-	require.ErrorContains(t, err, "incompatible account cache format")
+	require.ErrorContains(t, err, "unexpected EOF")
 }

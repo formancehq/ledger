@@ -257,15 +257,14 @@ Each row is keyed by generation and cache type:
 [ZoneCache][gen][cacheType][U128]  ->  [8-byte tag LE][1-byte flag][value bytes]
 ```
 
-The nine-byte header contains the tag and flag for every row. Flags `0x00`
-and `0x01` encode ordinary live entries and header-only tombstones. Flags
-`0x08` and `0x09` encode account volume and metadata entries whose payload
-after the header is a `VolumePairValue` or `AccountMetadataValue` protobuf.
-Both messages carry an optional `birth_sequence` and the attribute payload.
-A live entry carries the payload field, including an empty inner message when
-the value has default fields. An account tombstone omits the payload field
-and retains its birth when bound. The optional field distinguishes birth zero
-from an unbound value.
+The nine-byte header contains the tag and the same flag for every attribute.
+Flag `0x00` marks a live entry, and `0x01` marks a tombstone. The
+attribute type in the key selects the protobuf codec. Account volumes use
+`VolumePairValue` and account metadata uses `AccountMetadataValue`. A live
+account entry carries the payload field, including an empty inner message
+when the value has default fields. An account tombstone omits the payload and
+retains its birth when bound. The optional `birth_sequence` distinguishes
+birth zero from an unbound value. Ordinary tombstones end at the header.
 
 Apply mutates the selected in-memory cache slot before staging its matching
 Pebble row in the write batch. Business writes and tombstones affect Gen0.
@@ -276,11 +275,10 @@ commits the primary changes, cache rows and applied index together. A failed
 preparation or commit is fatal to the applier. The in-memory cache may be
 ahead of the durable index and recovery rebuilds it from the committed rows.
 
-Recovery rejects account volume or metadata rows with earlier flags and
-rejects malformed headers and tombstones carrying an attribute payload. Follower sync
-reports this error during cache recovery after checkpoint installation, before
-the follower proceeds to spool replay. The cache format check leaves the
-persisted rows intact. See the [RC.7 upgrade procedure](../../../../ops/upgrades.md#account-cache-format-in-rc7).
+Recovery validates the common header and the payload for the attribute type.
+Follower sync surfaces decode errors during cache recovery after checkpoint
+installation, before spool replay. The supported transition from earlier cache
+layouts uses fresh volumes. See the [RC.7 upgrade procedure](../../../../ops/upgrades.md#account-cache-format-in-rc7).
 
 Reversions are **not** part of the cache snapshot. They are stored per-word in Pebble zone `0x03` (`ZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble via `ReadReversions` on startup or snapshot restore.
 

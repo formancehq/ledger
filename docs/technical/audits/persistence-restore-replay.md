@@ -144,11 +144,11 @@ restore. Do not treat discarded cache entries as the proof of primary deletion.
 Restart and install a checkpoint with canonical account cache rows. A matching
 Gen1 value supplies a missing Gen0 slot. Birth-tagged tombstones shadow
 same-birth live rows and unbound tombstones carry no birth. Compare the
-serialized values to independent protobuf encoding, including tombstones
-with birth zero. Separately, feed both birth-scoped and fixed-birth-header
-account cache rows to local recovery and follower synchronization.
-Both must surface the incompatible cache format error before application
-resumes. Cross-cluster restore discards the source cache.
+serialized values to independent protobuf encoding behind the shared live or
+tombstone header, including tombstones with birth zero. Feed a malformed
+account protobuf to local recovery and follower synchronization. Both must
+surface the decode error before application resumes. Cross-cluster restore
+discards the source cache.
 
 Capture a funded account with two asset/color cells and metadata in a first
 checkpoint. Drain its last live cell, verify the closure and current-row

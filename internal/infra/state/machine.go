@@ -1100,7 +1100,7 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 	}
 	for i, seed := range seeds {
 		attrCode := byte(seed.GetAttrCode()) // #nosec G115 -- validatePlan bounded attr_code.
-		if accountCacheType(attrCode) {
+		if attrCode == dal.SubAttrVolume || attrCode == dal.SubAttrMetadata {
 			if err := fsm.cacheSnapshotter.ValidatePreload(seed.GetId(), attrCode, seed.GetValue()); err != nil {
 				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("account seeds[%d]: invalid preload: %v", i, err)}
 			}

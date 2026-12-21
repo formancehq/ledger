@@ -25,27 +25,19 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// parseLeanValue validates the header for the slot's attribute type.
-func parseLeanValue(value []byte, cacheType byte) (tag uint64, deleted bool, valueBytes []byte, err error) {
+// parseLeanValue decodes the common header and leaves payload validation to
+// the codec selected by the attribute type in the Pebble key.
+func parseLeanValue(value []byte) (tag uint64, deleted bool, valueBytes []byte, err error) {
 	if len(value) < cacheValueHeaderLen {
 		return 0, false, nil, fmt.Errorf("cache 0xFF value of %d bytes is shorter than the %d-byte lean header — store corrupted",
 			len(value), cacheValueHeaderLen)
 	}
 	flag := value[8]
-	flagKind := flag &^ cacheValueFlagTombstone
-	switch {
-	case accountCacheType(cacheType) && flagKind != cacheValueFlagAccount:
-		return 0, false, nil, fmt.Errorf("incompatible account cache format for cache type 0x%02x", cacheType)
-	case !accountCacheType(cacheType) && flagKind != cacheValueFlagLive:
+	if flag != cacheValueFlagLive && flag != cacheValueFlagTombstone {
 		return 0, false, nil, fmt.Errorf("cache 0xFF value has unknown tombstone flag 0x%02x at offset 8", flag)
 	}
-	deleted = flag&cacheValueFlagTombstone != 0
-	if deleted && flagKind == cacheValueFlagLive && len(value) != cacheValueHeaderLen {
-		return 0, false, nil, fmt.Errorf("cache 0xFF tombstone row has %d trailing bytes after the %d-byte lean header — store corrupted or written by an incompatible binary",
-			len(value)-cacheValueHeaderLen, cacheValueHeaderLen)
-	}
 
-	return binary.LittleEndian.Uint64(value[:8]), deleted, value[cacheValueHeaderLen:], nil
+	return binary.LittleEndian.Uint64(value[:8]), flag == cacheValueFlagTombstone, value[cacheValueHeaderLen:], nil
 }
 
 // cacheSnapshotSlot captures the persist/restore logic for a single cache type.
@@ -94,7 +86,7 @@ func (s *protoSnapshotSlot[V, C]) selectGen(genIndex int) kv.KV[attributes.U128,
 func (s *protoSnapshotSlot[V, C]) Persist(batch *dal.WriteSession, genByte byte, genIndex int) error {
 	for id, entry := range s.selectGen(genIndex).Iter() {
 		var err error
-		if entry.Deleted && s.birth == nil {
+		if entry.Deleted && s.hasPayload == nil {
 			err = writeCacheRaw(batch, genByte, s.cacheType, id, entry.Tag, true, nil)
 		} else {
 			err = writeCacheProto(batch, genByte, s.cacheType, id, entry.Tag, entry.Deleted, entry.Data)
@@ -212,13 +204,18 @@ func (s *protoSnapshotSlot[V, C]) RestoreEntry(genIndex int) func(u128 attribute
 	store := s.selectGen(genIndex)
 
 	return func(u128 attributes.U128, rawValue []byte) error {
-		tag, deleted, valueBytes, err := parseLeanValue(rawValue, s.cacheType)
+		tag, deleted, valueBytes, err := parseLeanValue(rawValue)
 		if err != nil {
 			return err
 		}
 
+		if deleted && s.hasPayload == nil && len(valueBytes) != 0 {
+			return fmt.Errorf("cache 0xFF tombstone row has %d trailing bytes after the %d-byte lean header — store corrupted",
+				len(valueBytes), cacheValueHeaderLen)
+		}
+
 		var cached C
-		if !deleted || s.birth != nil {
+		if !deleted || s.hasPayload != nil {
 			cached = s.newCached()
 			if err := cached.UnmarshalVT(valueBytes); err != nil {
 				return err
