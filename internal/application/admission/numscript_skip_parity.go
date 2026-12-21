@@ -9,35 +9,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/query"
 )
 
-// predictOrderSkip mirrors the FSM's matchOrderSkip decision at admission fold
-// time so admission's batch overlay contains exactly the effects the FSM will
-// actually apply. ProcessOrders drops a skip-tolerant order's overlay when the
-// sub-processor returns a whitelisted skippable error (matchOrderSkip), leaving
-// no balance / metadata / reference / reverted trace for later orders. If
-// admission folded that skipped order's effects into batchEffects anyway, a
-// later Numscript would bind phantom predecessor
-// effects and be rejected STALE_INPUTS_RESOLUTION forever.
-//
-// The prediction is a PURE function of the order plus the resolved batch state
-// (predecessors' effects layered over the pre-batch Pebble snapshot) — the same
-// horizon the FSM's mutated WriteSet exposes when it reaches the order. It
-// reproduces only the skip predicates that leave a fold-relevant trace:
-//
-//   - CreateTransaction or ExecuteNumscript / TRANSACTION_REFERENCE_CONFLICT — the FSM rejects when
-//     the reference already exists (processCreateTransaction's dry prologue).
-//     Admission checks the intra-batch createdReferences set first, then Pebble.
-//   - RevertTransaction / TRANSACTION_ALREADY_REVERTED — the FSM rejects when the
-//     transaction is already reverted (processRevertTransaction's bitset probe).
-//     Admission checks the intra-batch revertedTxs set first, then the Pebble
-//     reversion bitset.
-//   - DeleteMetadata / METADATA_NOT_FOUND — the FSM rejects when the targeted
-//     account-metadata key is absent. DeleteMetadata's only fold-relevant effect
-//     is a tombstone; predicting the skip prevents folding a phantom tombstone.
-//
-// A predecessor whose skippable_reasons whitelist does not cover the reason it
-// would hit is NOT skipped by the FSM (matchOrderSkip returns false), so it is
-// applied and its effects DO count — this function returns false for that case,
-// letting the caller fold as usual.
+// predictOrderSkip estimates whether an order contributes effects to later
+// preparation. It checks only the predicates whose outcomes can change this
+// view: reference existence, reversion status and account metadata presence.
 func (a *Admission) predictOrderSkip(order *raftcmdpb.Order, ledgerName string, effects *batchEffects) (bool, error) {
 	allowed := order.GetLedgerScoped().GetApply().GetSkippableReasons()
 	if len(allowed) == 0 {
@@ -112,7 +86,9 @@ func (a *Admission) referenceExists(ledgerName, reference string, effects *batch
 		return true, nil
 	}
 
-	existing, err := a.attrs.References.Get(a.store, key.Bytes())
+	existing, _, err := domain.ReadOptionalAttribute(key, func(key domain.TransactionReferenceKey) (*commonpb.TransactionReferenceValue, error) {
+		return a.attrs.References.Get(a.store, key.Bytes())
+	})
 	if err != nil {
 		return false, err
 	}
@@ -147,7 +123,7 @@ func (a *Admission) transactionReverted(ledgerName string, txID uint64, effects 
 		return false, err
 	}
 
-	return bs.Test(txID), nil
+	return domain.IsTransactionReverted(key, bs), nil
 }
 
 // accountMetadataAbsent reports whether an account-metadata key resolves absent,
@@ -166,7 +142,7 @@ func (a *Admission) accountMetadataAbsent(ledgerName, account, metaKey string, e
 		}
 	}
 
-	value, err := a.attrs.Metadata.Get(a.store, key.Bytes())
+	value, err := a.readAccountMetadata(key)
 	if err != nil {
 		return false, err
 	}

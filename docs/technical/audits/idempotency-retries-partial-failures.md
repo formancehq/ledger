@@ -69,6 +69,10 @@ would fail or skip. A clean retry with the same key must evaluate the
 order and audit the new outcome.
 A confirmed `REVERT_TARGET_CREATED_IN_BATCH` is a definitive failure
 and must replay under the same key without writing a second audit entry.
+For a reference conflict that appears after admission, the FSM can commit
+the skip and its dependent order when the actual path is covered. An
+uncovered fallback leaves the key free for a new preparation. In either
+case the eventual skip and the dependent order replay as one outcome.
 
 Static Numscript validation runs over the whole batch before state-dependent
 script preparation. Test an earlier order that exceeds the read limit when

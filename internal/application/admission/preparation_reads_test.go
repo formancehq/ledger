@@ -507,3 +507,97 @@ func TestPreparationReadJournalRejectsChangedDeferredSelector(t *testing.T) {
 	require.False(t, result.Replayed)
 	require.Len(t, result.Logs, 1)
 }
+
+func TestSkipPredictionChangeUsesActualCoverage(t *testing.T) {
+	t.Parallel()
+
+	const oneofScript = `send [USD/2 50] (
+		source = oneof {
+			@alice
+			@reserve
+		}
+		destination = @merchant
+	)`
+
+	for _, tc := range []struct {
+		name        string
+		reserveRead string
+	}{
+		{name: "covered fallback", reserveRead: "vars { monetary $covered = balance(@reserve, USD/2) }\n"},
+		{name: "uncovered fallback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			_, err := h.admission.Admit(ctx, numscriptReplayBatch("",
+				skipReplayCreate("", false, skipReplayPosting("world", "reserve")),
+			))
+			require.NoError(t, err)
+
+			type admissionResult struct {
+				result *domain.ApplyResult
+				err    error
+			}
+			h.pendingApplies = make(chan func(), 2)
+			queue := func(req *servicepb.ApplyRequest) (<-chan admissionResult, func()) {
+				done := make(chan admissionResult, 1)
+				go func() {
+					result, err := h.admission.Admit(ctx, req)
+					done <- admissionResult{result: result, err: err}
+				}()
+
+				return done, nextPendingApply(t, h, done)
+			}
+
+			// While the reference is still absent in storage, admission folds
+			// the candidate credit to Alice into the follow-up script's view.
+			const reference = "claimed-before-apply"
+			claim, applyClaim := queue(numscriptReplayBatch("",
+				skipReplayCreate(reference, false, skipReplayPosting("world", "other")),
+			))
+			request := numscriptReplayBatch("skip-prediction",
+				skipReplayCreate(reference, true, skipReplayPosting("world", "alice")),
+				stateReadInline("#![feature(\"experimental-oneof\")]\n"+tc.reserveRead+oneofScript),
+			)
+			done, apply := queue(request)
+			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+			require.Len(t, orders, 2)
+			require.Nil(t, orders[0].GetTechnical().GetPreparationReadJournal())
+			require.NotEmpty(t, orders[1].GetTechnical().GetPreparationReadJournal().GetReads())
+
+			applyClaim()
+			require.NoError(t, (<-claim).err)
+			audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
+			apply()
+			first := <-done
+			h.pendingApplies = nil
+
+			if tc.reserveRead == "" {
+				require.ErrorIs(t, first.err, domain.ErrStaleInputsResolution)
+				require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+				require.Equal(t, sequence, h.machine.State.NextSequenceID)
+				first.result, first.err = h.admission.Admit(ctx, request)
+			}
+			require.NoError(t, first.err)
+			require.False(t, first.result.Replayed)
+			require.Len(t, first.result.Logs, 2)
+			skip := first.result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
+			require.NotNil(t, skip.GetDetails().GetTransactionReferenceConflict())
+			postings := first.result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
+			require.Len(t, postings, 1)
+			require.Equal(t, "reserve", postings[0].GetSource())
+			require.Equal(t, "merchant", postings[0].GetDestination())
+			require.Equal(t, uint64(50), postings[0].GetAmount().ToBigInt().Uint64())
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+			require.Equal(t, sequence+2, h.machine.State.NextSequenceID)
+
+			replay, err := h.admission.Admit(ctx, request)
+			require.NoError(t, err)
+			require.True(t, replay.Replayed)
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+			require.Equal(t, sequence+2, h.machine.State.NextSequenceID)
+		})
+	}
+}

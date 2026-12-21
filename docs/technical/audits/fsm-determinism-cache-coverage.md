@@ -344,6 +344,10 @@ revert target checks still take precedence over their own preparation.
 Exercise `TestFSMApplyAuditsRevertTargetCreatedInBatch` and
 `TestRevertOfSameBatchTargetAgainstServer`: a verified mismatch on a
 target created in the proposal keeps its permanent audited verdict.
+Use `TestSkipPredictionChangeUsesActualCoverage` to commit a conflicting
+reference after preparation. The predicted effect must disappear at apply.
+Compare a covered fallback that commits with an uncovered fallback that
+requests re-admission before the read.
 Verify that
 confirmed absence does not reach the VM, a newly present selector requests
 re-admission, and a matching script executes even with an empty VM trace.

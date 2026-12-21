@@ -188,6 +188,15 @@ lookup does not produce an observation. Revert verifies the projection
 of its already loaded transaction after its target and metadata checks,
 so those checks keep their verdict precedence.
 
+Admission also predicts reference conflicts, repeat reverts and account
+metadata misses to build the view used to prepare later orders. Admission
+and apply share the optional attribute read and the interpretation of a
+transaction's reversion bit. Admission layers its predicted writes over
+the store, and apply reads its current scope. These predictions add no
+journal entries. If a changed skip changes a later Numscript observation,
+the VM can use the current covered inputs and requests re-admission
+before reading a newly reached uncovered key.
+
 The journal verifier starts in strict mode. A handler can switch to covered
 verification after consuming its strict prefix. For a live `READY` Numscript,
 the FSM switches when the script is available after verifying any library

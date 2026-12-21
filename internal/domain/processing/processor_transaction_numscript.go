@@ -341,8 +341,8 @@ func (s *scopeValueSource) Metadata(account, key string) (string, bool, error) {
 		Key: key,
 	}
 
-	valueReader, err := s.store.AccountMetadata().Get(metaKey)
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+	valueReader, _, err := domain.ReadOptionalAttribute(metaKey, s.store.AccountMetadata().Get)
+	if err != nil {
 		return "", false, err
 	}
 
