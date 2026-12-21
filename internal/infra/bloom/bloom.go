@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"math/bits"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -395,6 +396,10 @@ type FilterSet struct {
 	readyMu sync.Mutex
 	epoch   uint64
 
+	// pendingAccounts retains canonical hashes that a store scan cannot yet see.
+	// Protected by readyMu; entries follow the FSM's increasing Raft indexes.
+	pendingAccounts []pendingAccountKeys
+
 	meter metric.Meter
 
 	readyGauge metric.Int64Gauge
@@ -552,6 +557,52 @@ func (u *BloomUpdates) Reset() {
 	u.PreparedQueries = u.PreparedQueries[:0]
 	u.LedgerMetadata = u.LedgerMetadata[:0]
 	u.Indexes = u.Indexes[:0]
+}
+
+// pendingAccountKeys owns the hashes from one successful proposal until its
+// Pebble batch commits. Birth-scoped cache keys cannot recover these hashes.
+type pendingAccountKeys struct {
+	index    uint64
+	volumes  []attributes.U128
+	metadata []attributes.U128
+}
+
+// AddPendingCanonicalKeys adds a successful proposal's membership and retains
+// its canonical account hashes across rebuilds until CommitCanonicalKeys. The
+// FSM calls it in increasing Raft-index order, even while filters are disabled:
+// a configuration in the same or a pipelined batch may enable those types.
+func (fs *FilterSet) AddPendingCanonicalKeys(index uint64, updates *BloomUpdates) {
+	if len(updates.Volumes) == 0 && len(updates.Metadata) == 0 {
+		fs.AddCanonicalKeys(updates)
+
+		return
+	}
+	fs.readyMu.Lock()
+	defer fs.readyMu.Unlock()
+	fs.pendingAccounts = append(fs.pendingAccounts, pendingAccountKeys{
+		index:    index,
+		volumes:  slices.Clone(updates.Volumes),
+		metadata: slices.Clone(updates.Metadata),
+	})
+	fs.AddCanonicalKeys(updates)
+}
+
+// CommitCanonicalKeys retires hashes only after their attribute rows are
+// visible in Pebble. Sharing readyMu with Rebuild ensures either the replacement
+// inherits the hashes or its subsequent scan can see their committed rows.
+// A failed/cancelled batch must not call this method; apply failures are fatal.
+func (fs *FilterSet) CommitCanonicalKeys(appliedIndex uint64) {
+	fs.readyMu.Lock()
+	defer fs.readyMu.Unlock()
+	n := 0
+	for n < len(fs.pendingAccounts) && fs.pendingAccounts[n].index <= appliedIndex {
+		n++
+	}
+	clear(fs.pendingAccounts[:n])
+	fs.pendingAccounts = fs.pendingAccounts[n:]
+	if len(fs.pendingAccounts) == 0 {
+		fs.pendingAccounts = nil
+	}
 }
 
 // AddCanonicalKeys inserts pre-hashed U128 IDs into the corresponding bloom filters.
@@ -768,7 +819,7 @@ func (fs *FilterSet) ClassifyPersistedNamespace(ctx context.Context, store dal.P
 		key := it.Key()
 		// Key format: [ZoneClusterPersistent][SubGlobBloom][attrCode][blockIndex BE 8].
 		// The attrCode lives at offset 2; a shorter row cannot belong to any
-		// filter's sub-range and is unparseable — treat as corruption.
+		// filter's sub-range and is unparsable — treat as corruption.
 		if len(key) < 3 {
 			return false, fmt.Errorf("persisted bloom row %x is too short to carry an attribute-type byte — store corrupted", key)
 		}
@@ -854,9 +905,21 @@ func (fs *FilterSet) Rebuild(cfg *commonpb.ClusterConfig) {
 
 	fs.readyMu.Lock()
 	// Bump epoch under the lock so a background SetReadyIfEpoch using the
-	// previous epoch cannot promote this fresh, still-empty snapshot.
+	// previous epoch cannot promote this replacement before its store scan.
 	fs.epoch++
 	fs.replacePersisted.Store(true)
+	// The scan started after this publication can see committed rows only.
+	// Carry forward all outstanding account writes before exposing the new
+	// snapshot: they may precede this configuration in the same prepared batch
+	// or belong to an earlier batch whose commit is still in flight.
+	for _, pending := range fs.pendingAccounts {
+		if snap.Volume != nil {
+			snap.Volume.addBatch(pending.volumes)
+		}
+		if snap.Metadata != nil {
+			snap.Metadata.addBatch(pending.metadata)
+		}
+	}
 	fs.filters.Store(snap)
 	fs.readyMu.Unlock()
 

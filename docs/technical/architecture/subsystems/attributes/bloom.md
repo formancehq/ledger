@@ -141,6 +141,33 @@ keys, deduplicating their selected blocks (64 bytes each) per proposal. It
 neither scans nor clears the capacity-sized dirty bitmap, which remains owned
 by rotation persistence. No storage read enters apply.
 
+### Rebuilds while writes await commit
+
+An attribute scan cannot see writes still staged in a prepared batch. Replacing
+filters must therefore preserve canonical volume and account-metadata membership
+from every uncommitted proposal, including preceding pipelined batches. Cache
+replay cannot recover those canonical hashes from birth-scoped cache IDs.
+
+The FSM retains owned copies of those two kinds of hashes, indexed by proposal
+Raft index, before adding membership. Rebuild replays the retained hashes into
+the replacement filters under the readiness mutex before publishing their
+not-ready snapshot. The subsequent store scan covers committed rows. Only after
+a successful Pebble commit does the committer retire hashes through that batch's
+last applied index. Retirement and rebuild use the same mutex: either the
+replacement receives a pending key, or the key is already visible to its scan.
+Hashes are retained even for disabled types so a later enable can include pending
+writes. Preparation and commit failures remain fatal; retained memory is not a
+rollback mechanism, and no new projection seal is acknowledged on failure.
+
+Retention and copying are proportional to canonical account keys in outstanding
+proposals, independent of stored account count and filter capacity. Commit
+retirement visits only completed proposals; rebuild replays outstanding keys
+once per configuration change. Ordinary adds retain their existing key-sized
+work, with one short mutex acquisition per proposal carrying account keys.
+No extra Pebble reads, writes, proposal bytes, or WAL fields are introduced.
+The existing complete replacement and seal persist the rebuilt filter at a
+subsequent rotation; recovery uses the existing sealed restore or full scan.
+
 ## Metrics
 
 All four counters are OTel `Int64Counter`s registered in `bloom.go:641-659`, each labelled with `type=<attribute kind>` via `withAttr()` (`bloom.go:716`):

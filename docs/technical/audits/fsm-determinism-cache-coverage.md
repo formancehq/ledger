@@ -227,6 +227,15 @@ the original totals and metadata, not just readiness or salted cache hits.
 The added persistence work is bounded by proposal keys and their distinct
 blocks, without scanning filter capacity or all attributes on a sealed restart.
 
+Rebuild a filter after an account write is prepared but before its batch commits,
+and complete population before commit. Include a preceding pipelined batch and
+a disabled-to-enabled transition. Canonical membership must survive replacement
+regardless of commit/population ordering; pending-key retirement must not remove
+keys belonging to later batches. After eviction, compare actual preload seeds,
+cumulative credits and metadata with a postcommit-population control, then seal,
+reopen and repeat. The in-memory retention budget is the account keys in
+outstanding proposals, never all persisted accounts.
+
 Treat persisted Bloom blocks as a complete projection only when the projection
 seal matches the durable applied index and the committed filter shape. A missing
 or stale seal, including after an older binary writes during rollback, requires

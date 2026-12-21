@@ -843,6 +843,11 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	if err != nil {
 		return fmt.Errorf("committing batch: %w", err)
 	}
+	// A rebuild can now recover this batch's canonical account keys from
+	// Pebble. Retire only this committed prefix, preserving pipelined writes.
+	if fsm.BloomFilters != nil {
+		fsm.BloomFilters.CommitCanonicalKeys(pb.lastAppliedIndex)
+	}
 	// Terminal backup history is durable now. Until this point status readers
 	// use the in-memory precommit projection left by BackupJobsState.terminate.
 	fsm.Registry.BackupJobs.ClearCommittedTerminalJobs(pb.lastAppliedIndex)
@@ -1760,7 +1765,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Update bloom filters with newly written keys (before batch.Commit).
 	if fsm.BloomFilters != nil {
-		fsm.BloomFilters.AddCanonicalKeys(buffer.BloomUpdates())
+		fsm.BloomFilters.AddPendingCanonicalKeys(raftIndex, buffer.BloomUpdates())
 		if err := fsm.BloomFilters.PersistAccountBlocks(batch, buffer.BloomUpdates()); err != nil {
 			return nil, fmt.Errorf("persisting canonical account Bloom blocks: %w", err)
 		}
