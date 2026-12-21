@@ -289,7 +289,7 @@ func (fsm *Machine) applyMirrorSyncUpdate(scope processing.Scope, buffer *WriteS
 	// deleted ledgers. Deletion retains LedgerInfo as a tombstone.
 	ledger, err := scope.Ledgers().Get(domain.LedgerKey{Name: update.GetLedgerName()})
 	if errors.Is(err, domain.ErrNotFound) {
-		return nil // ledger may have been deleted — stale update, skip
+		return nil // ledger never existed; skip the update
 	}
 
 	if err != nil {
@@ -304,8 +304,8 @@ func (fsm *Machine) applyMirrorSyncUpdate(scope processing.Scope, buffer *WriteS
 		// Key the write off the command envelope, not the loaded
 		// projection: a divergent LedgerInfo.name must never redirect the
 		// mirror status write to another ledger's keys. The load above
-		// still gates on the envelope key and preserves the ErrNotFound
-		// stale-update skip.
+		// still gates on the envelope key and skips missing or deleted
+		// ledgers.
 		LedgerName:     update.GetLedgerName(),
 		SourceLogCount: update.GetSourceLogCount(),
 		ClearError:     update.GetClearError(),
