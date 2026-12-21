@@ -30,8 +30,8 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	require.NoError(t, err)
 	key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "ephemeral:a"}, Key: "status"}
 	canonicalID, _ := attributes.MakeKey(key.Bytes())
-	oldID := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), 7)
-	c.AccountMetadata.Gen1().Put(oldID.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: oldID.Tag, Data: commonpb.NewStringValue("stale")})
+	oldID := attributes.KeyIdentity(key.Bytes())
+	c.AccountMetadata.Gen1().Put(oldID.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: oldID.Tag, BirthSequence: 7, HasBirth: true, Data: commonpb.NewStringValue("stale")})
 
 	needs := NewCoverage()
 	needs.Add(dal.SubAttrMetadata, key.Bytes())
@@ -45,16 +45,29 @@ func TestBuildAccountMetadataBypassesOldBirthCache(t *testing.T) {
 	require.Zero(t, plan.GetValue().GetBirthSequence())
 	require.Nil(t, plan.GetValue(), "absent incarnation must bypass the stale old cache")
 
+	incarnation := &commonpb.AccountIncarnation{BirthSequence: 8}
+	current := commonpb.NewStringValue("after reopening")
+	batch := store.OpenWriteSession()
+	_, err = attrs.AccountIncarnation.Set(batch, key.AccountKey.Bytes(), incarnation)
+	require.NoError(t, err)
+	_, err = attrs.Metadata.Set(batch, key.Bytes(), current)
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+
 	incarnationID, incarnationTag := attributes.MakeKey(key.AccountKey.Bytes())
 	c.AccountIncarnations.Put(incarnationID, attributes.Entry[*commonpb.AccountIncarnation]{
-		Tag: incarnationTag, Data: &commonpb.AccountIncarnation{BirthSequence: 8},
+		Tag: incarnationTag, Data: incarnation,
 	})
 	build, err = builder.Build(needs, []WriteOperation{{Coverage: needs}})
 	require.NoError(t, err)
 	defer build.ReleaseLoaders()
 	plan = metadataPlan(t, build.ExecutionPlan)
-	require.Zero(t, plan.GetValue().GetBirthSequence())
-	require.Nil(t, plan.GetValue(), "birth 7 cache slot cannot satisfy birth 8")
+	require.Equal(t, canonicalID[:], plan.GetId().GetId())
+	require.NotNil(t, plan.GetValue(), "a stale slot must cause a real reload")
+	require.Equal(t, incarnation.GetBirthSequence(), plan.GetValue().GetBirthSequence())
+	got := &commonpb.MetadataValue{}
+	require.NoError(t, got.UnmarshalVT(plan.GetValue().GetRawValue()))
+	require.Equal(t, current, got)
 }
 
 func TestBuildAccountSeedUsesDurableBirth(t *testing.T) {

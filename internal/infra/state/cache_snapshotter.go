@@ -25,62 +25,34 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// parseLeanValue decodes a persisted cache lean value from the ZoneCache
-// namespace. Lean format: [8-byte tag LE][1-byte flag][raw value bytes]. It
-// returns a contextual error — never panics or silently accepts — on any
-// malformed row (short buffer, unknown flag byte, or a tombstone carrying
-// trailing payload), so recovery fails closed rather than restoring partial or
-// attacker-forged cache state (EN-1527). Every row is produced by
-// writeCacheRaw, so any other shape means a corrupted store or a
-// forward-incompatible binary, and silently accepting it would let a one-byte
-// flip resurrect deleted keys. It is only reached from RestoreEntry on the
-// recovery path.
-func parseLeanValue(value []byte) (tag uint64, deleted bool, valueBytes []byte, err error) {
+// parseLeanValue accepts legacy unbound values and birth-tagged account
+// values. A malformed header or tombstone is a recovery error.
+func parseLeanValue(value []byte, cacheType byte) (tag uint64, deleted bool, birth kv.Optional[uint64], valueBytes []byte, err error) {
 	if len(value) < cacheValueHeaderLen {
-		return 0, false, nil, fmt.Errorf("cache 0xFF value of %d bytes is shorter than the %d-byte lean header — store corrupted",
+		return 0, false, birth, nil, fmt.Errorf("cache 0xFF value of %d bytes is shorter than the %d-byte lean header — store corrupted",
 			len(value), cacheValueHeaderLen)
 	}
 
 	tag = binary.LittleEndian.Uint64(value[:8])
-
-	switch value[8] {
-	case cacheValueFlagLive:
-		deleted = false
-	case cacheValueFlagTombstone:
-		deleted = true
-		// Tombstones are always exactly the header length on the wire:
-		// writeCacheRaw ignores valueBytes when deleted=true. Trailing payload
-		// after the flag means the row was written by a corrupt or
-		// forward-incompatible producer — silently dropping it would let a
-		// one-byte flip mask a live row as a tombstone.
-		if len(value) != cacheValueHeaderLen {
-			return 0, false, nil, fmt.Errorf("cache 0xFF tombstone row has %d trailing bytes after the %d-byte lean header — store corrupted or written by an incompatible binary",
-				len(value)-cacheValueHeaderLen, cacheValueHeaderLen)
+	headerLen := cacheValueHeaderLen
+	flag := value[8]
+	if flag & ^(cacheValueFlagTombstone|cacheValueFlagBirth) != 0 {
+		return 0, false, birth, nil, fmt.Errorf("cache 0xFF value has unknown tombstone flag 0x%02x at offset 8", flag)
+	}
+	if flag&cacheValueFlagBirth != 0 {
+		if !accountCacheType(cacheType) || len(value) < cacheValueBirthHeaderLen {
+			return 0, false, birth, nil, fmt.Errorf("cache 0xFF value has invalid birth header for cache type 0x%02x", cacheType)
 		}
-	default:
-		return 0, false, nil, fmt.Errorf("cache 0xFF value has unknown tombstone flag 0x%02x at offset 8 (expected 0x%02x or 0x%02x) — store corrupted or written by an incompatible binary",
-			value[8], cacheValueFlagLive, cacheValueFlagTombstone)
+		headerLen = cacheValueBirthHeaderLen
+		birth = kv.Some(binary.LittleEndian.Uint64(value[cacheValueHeaderLen:headerLen]))
+	}
+	deleted = flag&cacheValueFlagTombstone != 0
+	if deleted && len(value) != headerLen {
+		return 0, false, birth, nil, fmt.Errorf("cache 0xFF tombstone row has %d trailing bytes after the %d-byte lean header — store corrupted or written by an incompatible binary",
+			len(value)-headerLen, headerLen)
 	}
 
-	return tag, deleted, value[cacheValueHeaderLen:], nil
-}
-
-// putAttributeIfAbsent puts value at id only if store doesn't already have
-// an entry. Returns the resulting in-store value (existing data on a no-op,
-// or value when the put happened) and whether the put occurred.
-func putAttributeIfAbsent[V any](
-	store kv.KV[attributes.U128, attributes.Entry[V]],
-	id attributes.U128,
-	tag uint64,
-	value V,
-) (V, bool) {
-	if existing, ok := store.Get(id); ok && !existing.Deleted {
-		return existing.Data, false
-	}
-
-	store.Put(id, attributes.Entry[V]{Tag: tag, Data: value})
-
-	return value, true
+	return tag, deleted, birth, value[headerLen:], nil
 }
 
 // cacheSnapshotSlot captures the persist/restore logic for a single cache type.
@@ -92,15 +64,12 @@ type cacheSnapshotSlot interface {
 	Persist(batch *dal.WriteSession, genByte byte, genIndex int) error
 	// RestoreEntry returns a function that restores a single entry into the given generation.
 	RestoreEntry(genIndex int) func(u128 attributes.U128, rawValue []byte) error
-	// MirrorPreload puts value into both in-memory generations and mirrors
-	// to 0xFF at both byte positions. rawValue is the vtproto-marshaled
-	// blob carried by Preload.raw_value; the concrete implementation
-	// unmarshals it into its V before applying the tombstone/Gen1-wins
-	// rules.
-	MirrorPreload(batch *dal.WriteSession, gen0Byte, gen1Byte byte, attrID *raftcmdpb.AttributeID, rawValue []byte) error
-	ValidatePreload(attrID *raftcmdpb.AttributeID, rawValue []byte) error
-	// IterKeys iterates all U128 keys in the given generation.
-	IterKeys(genIndex int) iter.Seq[attributes.U128]
+	// MirrorPreload applies the seed to the eligible in-memory generations
+	// and mirrors exactly those changes to 0xFF.
+	MirrorPreload(batch *dal.WriteSession, gen0Byte, gen1Byte byte, attrID *raftcmdpb.AttributeID, value *raftcmdpb.AttributeValue) error
+	ValidatePreload(attrID *raftcmdpb.AttributeID, value *raftcmdpb.AttributeValue) error
+	// IterKeys reports each hash and whether it is canonical for Bloom replay.
+	IterKeys(genIndex int) iter.Seq2[attributes.U128, bool]
 }
 
 // protoSnapshotSlot implements cacheSnapshotSlot for a proto-backed AttributeCache.
@@ -149,7 +118,7 @@ func (s *protoSnapshotSlot[V]) MirrorPreload(
 	batch *dal.WriteSession,
 	gen0Byte, gen1Byte byte,
 	attrID *raftcmdpb.AttributeID,
-	rawValue []byte,
+	value *raftcmdpb.AttributeValue,
 ) error {
 	// rawValue is the vtproto-marshaled blob of the (live) attribute value.
 	// It can legitimately be empty — a presence-only marker or an all-default
@@ -158,62 +127,64 @@ func (s *protoSnapshotSlot[V]) MirrorPreload(
 	// emits a Declare plan for absent keys (EN-1378) and never reaches this
 	// code path for tombstones. Unmarshal unconditionally: vtproto produces
 	// a valid zero-value proto from an empty buffer.
+	rawValue := value.GetRawValue()
 	typed := s.newValue()
 	if err := typed.UnmarshalVT(rawValue); err != nil {
 		return fmt.Errorf("MirrorPreload: unmarshal cacheType=0x%x (%d bytes): %w", s.cacheType, len(rawValue), err)
 	}
 
-	id := attributes.U128FromBytes(attrID.GetId())
-	tag := attrID.GetTag()
+	key := attributes.IDWithTag{ID: attributes.U128FromBytes(attrID.GetId()), Tag: attrID.GetTag()}
+	entry := attributes.Entry[V]{Tag: key.Tag, Data: typed}
+	gen0, gen1 := s.ac.Gen0(), s.ac.Gen1()
+	var existing0, existing1 attributes.Entry[V]
+	var found0, found1 bool
+	if accountCacheType(s.cacheType) {
+		birth := value.GetBirthSequence()
+		entry.BirthSequence = birth
+		entry.HasBirth = true
+		// A seed carries the source birth but no owner address. A stale
+		// seed can occupy an empty slot, where it stays invisible to reads
+		// of the current owner. It must never displace a newer birth.
+		for _, generation := range [...]*kv.ShardedMap[attributes.U128, attributes.Entry[V]]{gen0, gen1} {
+			if existing, ok := generation.Get(key.ID); ok && existing.HasBirth && existing.BirthSequence > birth {
+				return nil
+			}
+		}
+		existing0, _, found0 = attributes.LookupAccountEntry(gen0, key, birth)
+		existing1, _, found1 = attributes.LookupAccountEntry(gen1, key, birth)
+	} else {
+		existing0, found0 = gen0.Get(key.ID)
+		existing1, found1 = gen1.Get(key.ID)
+	}
 
-	// Preserve tombstones. A delete that landed in Raft order after the
-	// preload was scanned writes a tombstone here; overwriting it with
-	// the stale scanned value would silently resurrect metadata the
-	// user deleted. This was surfaced by a former background-update race
-	// on #359; the tombstone rule remains general to every preload mirror.
-	//
-	// The tag check matters in the (improbable but non-zero) case of a
-	// U128 collision: a tombstone for canonical-key A would otherwise
-	// suppress the preload for canonical-key B that hashes to the same
-	// U128 id. With the tag check, only a tombstone for THIS key
-	// short-circuits.
-	if existing, ok := s.ac.Gen1().Get(id); ok && existing.Deleted && existing.Tag == tag {
+	// A matching tombstone beats a seed. Existing live values stay where
+	// they are. When filling Gen0, prefer Gen1 to an older disk observation.
+	if found0 && existing0.Deleted || found1 && existing1.Deleted {
+		return nil
+	}
+	if found0 && found1 {
 		return nil
 	}
 
-	if existing, ok := s.ac.Gen0().Get(id); ok && existing.Deleted && existing.Tag == tag {
-		return nil
-	}
-
-	// gen1 wins if it already has a (post-rotation, possibly fresher)
-	// value; otherwise the preload value populates both gens.
-	effective, gen1Set := putAttributeIfAbsent(s.ac.Gen1(), id, tag, typed)
-	_, gen0Set := putAttributeIfAbsent(s.ac.Gen0(), id, tag, effective)
-
-	if !gen0Set && !gen1Set {
-		return nil
-	}
-
-	// Common path (Gen1 was empty, effective == typed): reuse the rawValue
-	// bytes that arrived on the wire instead of re-marshaling. The cold
-	// path (Gen1 won, effective is its older entry) re-serializes.
 	valueBytes := rawValue
-	if !gen1Set {
+	if found1 {
+		entry.Data = existing1.Data
 		var err error
-		valueBytes, err = s.marshalValue(effective)
+		valueBytes, err = s.marshalValue(entry.Data)
 		if err != nil {
 			return fmt.Errorf("marshaling preloaded value: %w", err)
 		}
 	}
 
-	if gen0Set {
-		if err := writeCacheRaw(batch, gen0Byte, s.cacheType, id, tag, false, valueBytes); err != nil {
+	if !found0 {
+		gen0.Put(key.ID, entry)
+		if err := writeCacheRaw(batch, gen0Byte, s.cacheType, key.ID, key.Tag, false, valueBytes, entry.Birth()); err != nil {
 			return fmt.Errorf("persisting preloaded gen0 value: %w", err)
 		}
 	}
-
-	if gen1Set {
-		if err := writeCacheRaw(batch, gen1Byte, s.cacheType, id, tag, false, valueBytes); err != nil {
+	if !found1 {
+		gen1.Put(key.ID, entry)
+		if err := writeCacheRaw(batch, gen1Byte, s.cacheType, key.ID, key.Tag, false, valueBytes, entry.Birth()); err != nil {
 			return fmt.Errorf("persisting preloaded gen1 value: %w", err)
 		}
 	}
@@ -221,27 +192,34 @@ func (s *protoSnapshotSlot[V]) MirrorPreload(
 	return nil
 }
 
-func (s *protoSnapshotSlot[V]) ValidatePreload(attrID *raftcmdpb.AttributeID, rawValue []byte) error {
+func (s *protoSnapshotSlot[V]) ValidatePreload(attrID *raftcmdpb.AttributeID, value *raftcmdpb.AttributeValue) error {
 	typed := s.newValue()
-	if err := typed.UnmarshalVT(rawValue); err != nil {
+	if err := typed.UnmarshalVT(value.GetRawValue()); err != nil {
 		return fmt.Errorf("unmarshal cacheType=0x%x: %w", s.cacheType, err)
 	}
-	id := attributes.U128FromBytes(attrID.GetId())
-	for _, generation := range []kv.KV[attributes.U128, attributes.Entry[V]]{s.ac.Gen0(), s.ac.Gen1()} {
-		if existing, ok := generation.Get(id); ok && existing.Tag != attrID.GetTag() {
+	key := attributes.IDWithTag{ID: attributes.U128FromBytes(attrID.GetId()), Tag: attrID.GetTag()}
+	for _, generation := range [...]*kv.ShardedMap[attributes.U128, attributes.Entry[V]]{s.ac.Gen0(), s.ac.Gen1()} {
+		if existing, ok := generation.Get(key.ID); ok && existing.Tag != key.Tag {
 			return fmt.Errorf("cacheType=0x%x: U128 collision with different tag", s.cacheType)
+		}
+		if accountCacheType(s.cacheType) {
+			legacy := attributes.LegacyIncarnationCacheKey(key, value.GetBirthSequence())
+			if existing, ok := generation.Get(legacy.ID); ok && !existing.HasBirth && existing.Tag != legacy.Tag {
+				return fmt.Errorf("cacheType=0x%x: legacy U128 collision with different tag", s.cacheType)
+			}
 		}
 	}
 
 	return nil
 }
 
-func (s *protoSnapshotSlot[V]) IterKeys(genIndex int) iter.Seq[attributes.U128] {
+func (s *protoSnapshotSlot[V]) IterKeys(genIndex int) iter.Seq2[attributes.U128, bool] {
 	store := s.selectGen(genIndex)
+	account := accountCacheType(s.cacheType)
 
-	return func(yield func(attributes.U128) bool) {
-		for u128 := range store.Iter() {
-			if !yield(u128) {
+	return func(yield func(attributes.U128, bool) bool) {
+		for u128, entry := range store.Iter() {
+			if !yield(u128, !account || entry.HasBirth) {
 				return
 			}
 		}
@@ -252,30 +230,21 @@ func (s *protoSnapshotSlot[V]) RestoreEntry(genIndex int) func(u128 attributes.U
 	store := s.selectGen(genIndex)
 
 	return func(u128 attributes.U128, rawValue []byte) error {
-		tag, deleted, valueBytes, err := parseLeanValue(rawValue)
+		tag, deleted, birth, valueBytes, err := parseLeanValue(rawValue, s.cacheType)
 		if err != nil {
 			return err
 		}
 
-		// The flag byte at offset 8 distinguishes tombstones from live entries.
-		// Tombstones are kept in cache to shadow any live row in gen1 (see
-		// KeyStore.Tombstone). A live entry whose proto
-		// marshals to zero bytes is valid and must round-trip as live
-		// (EN-1377).
-		if deleted {
-			var zero V
-			store.Put(u128, attributes.Entry[V]{Tag: tag, Data: zero, Deleted: true})
-
-			return nil
+		// Even an empty live payload decodes as a value (EN-1377).
+		entry := attributes.Entry[V]{Tag: tag, BirthSequence: birth.Value(), HasBirth: birth.IsDefined(), Deleted: deleted}
+		if !deleted {
+			entry.Data = s.newValue()
+			if err := entry.Data.UnmarshalVT(valueBytes); err != nil {
+				return err
+			}
 		}
 
-		v := s.newValue()
-
-		if err := v.UnmarshalVT(valueBytes); err != nil {
-			return err
-		}
-
-		store.Put(u128, attributes.Entry[V]{Tag: tag, Data: v})
+		store.Put(u128, entry)
 
 		return nil
 	}
@@ -382,14 +351,7 @@ func (s *CacheSnapshotter) MirrorPreload(batch *dal.WriteSession, gen0Byte, gen1
 		return nil
 	}
 
-	return slot.MirrorPreload(batch, gen0Byte, gen1Byte, attrID, value.GetRawValue())
-}
-
-// MirrorPreloadWithID seeds an incarnation-scoped cache slot. The caller has
-// already validated the plan's canonical coverage ID and birth observation;
-// only this cache identity is used for the in-memory and 0xFF mirrors.
-func (s *CacheSnapshotter) MirrorPreloadWithID(batch *dal.WriteSession, gen0Byte, gen1Byte byte, identity attributes.IDWithTag, attrCode byte, value *raftcmdpb.AttributeValue) error {
-	return s.MirrorPreload(batch, gen0Byte, gen1Byte, &raftcmdpb.AttributeID{Id: identity.ID.Bytes(), Tag: identity.Tag}, attrCode, value)
+	return slot.MirrorPreload(batch, gen0Byte, gen1Byte, attrID, value)
 }
 
 func (s *CacheSnapshotter) ValidatePreload(attrID *raftcmdpb.AttributeID, attrCode byte, value *raftcmdpb.AttributeValue) error {
@@ -398,25 +360,18 @@ func (s *CacheSnapshotter) ValidatePreload(attrID *raftcmdpb.AttributeID, attrCo
 		return fmt.Errorf("unknown preload attr_code 0x%x", attrCode)
 	}
 
-	return slot.ValidatePreload(attrID, value.GetRawValue())
-}
-
-// ValidatePreloadWithID checks the cache slot the apply path will actually
-// populate, rather than the canonical coverage slot used by the scope gate.
-func (s *CacheSnapshotter) ValidatePreloadWithID(identity attributes.IDWithTag, attrCode byte, value *raftcmdpb.AttributeValue) error {
-	return s.ValidatePreload(&raftcmdpb.AttributeID{Id: identity.ID.Bytes(), Tag: identity.Tag}, attrCode, value)
+	return slot.ValidatePreload(attrID, value)
 }
 
 // persistLeanProtoEntries writes all entries from a KV store to 0xFF in lean format.
-// Tombstones (entry.Deleted) are written as a 9-byte row with the flag byte
-// set and no payload: entry.Data is never marshaled, so a tombstone cannot
+// Tombstones have no proto payload. entry.Data is never marshaled, so a tombstone cannot
 // resurrect a value on restore.
 func persistLeanProtoEntries[V interface {
 	MarshalVT() ([]byte, error)
 }](batch *dal.WriteSession, genByte, cacheType byte, store kv.KV[attributes.U128, attributes.Entry[V]]) error {
 	for u128, entry := range store.Iter() {
 		if entry.Deleted {
-			if err := writeCacheRaw(batch, genByte, cacheType, u128, entry.Tag, true, nil); err != nil {
+			if err := writeCacheRaw(batch, genByte, cacheType, u128, entry.Tag, true, nil, entry.Birth()); err != nil {
 				return err
 			}
 
@@ -428,7 +383,7 @@ func persistLeanProtoEntries[V interface {
 			return fmt.Errorf("marshaling cache value: %w", err)
 		}
 
-		if err := writeCacheRaw(batch, genByte, cacheType, u128, entry.Tag, false, valueBytes); err != nil {
+		if err := writeCacheRaw(batch, genByte, cacheType, u128, entry.Tag, false, valueBytes, entry.Birth()); err != nil {
 			return err
 		}
 	}
@@ -989,11 +944,9 @@ func (s *CacheSnapshotter) hasPersistedBloomBlocks(store dal.RecoveryReader) (bo
 	return present, nil
 }
 
-// replayBloomFromCache adds canonical-keyed cache slots from gen0 and gen1
-// to the Bloom filters, filling gaps since the last rotation flush. Volume
-// and account-metadata slots use birth-scoped IDs and are excluded: their
-// canonical blocks are persisted with each successful proposal.
-// Adding duplicates is harmless for a bloom filter.
+// replayBloomFromCache adds canonical keys from Gen0 and Gen1. Legacy account
+// slots are excluded because their hashes encode the account birth. Sealed
+// Bloom blocks already cover the durable primary rows behind those slots.
 //
 // The filter snapshot is captured once so that all attribute types are resolved
 // from the same snapshot. Without this, a concurrent Rebuild could swap the
@@ -1006,24 +959,20 @@ func (s *CacheSnapshotter) replayBloomFromCache(ctx context.Context) error {
 	snap := s.bloomFilters.Snapshot()
 
 	for _, slot := range s.slots {
-		if slot.CacheType() == dal.SubAttrVolume || slot.CacheType() == dal.SubAttrMetadata {
-			// These keys include the incarnation birth, whereas Bloom uses
-			// canonical address-based hashes. Their complete canonical Bloom
-			// blocks commit with each successful proposal, before the seal advances.
-			continue
-		}
 		f := snap.FilterForAttrType(slot.CacheType())
 		if f == nil {
 			continue
 		}
 
 		for _, genIndex := range []int{0, 1} {
-			for u128 := range slot.IterKeys(genIndex) {
+			for u128, canonical := range slot.IterKeys(genIndex) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
 
-				f.Add(u128)
+				if canonical {
+					f.Add(u128)
+				}
 			}
 		}
 	}

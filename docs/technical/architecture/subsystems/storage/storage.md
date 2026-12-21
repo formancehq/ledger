@@ -257,9 +257,25 @@ Each row is keyed by generation and cache type:
 [ZoneCache][gen][cacheType][U128]  ->  [8-byte tag LE][1-byte flag][value bytes]
 ```
 
-The value uses the "lean" format (`internal/infra/state/cache_incremental.go`, `cacheValueHeaderLen = 9`): an 8-byte little-endian tag, a one-byte live/tombstone flag, then the attribute value marshalled with vtproto. `protoSnapshotSlot[V]` (`internal/infra/state/cache_snapshotter.go`) supplies the per-type marshalling, so each cache type (volumes, metadata, ledger info, boundaries, references, transaction state) persists its own proto value rather than a field in a shared message.
+Flags `0x00` and `0x01` encode live entries and tombstones with the
+original nine-byte header. Flags `0x02` and `0x03` encode canonical
+account volume and metadata entries and add an eight-byte little-endian birth
+sequence immediately after the flag. Live rows carry the attribute's vtproto
+bytes after the header, including an empty payload for an all-default message.
+Tombstones end at the header.
 
-Tombstones are exactly the 9-byte header with no payload -- the pre-delete value is deliberately not marshalled. `KeyStore.Tombstone` writes `Entry{Tag: tag, Data: zero, Deleted: true}`, clearing the payload before the tombstone reaches disk, which prevents a stale value from being resurrected on restore. On the read path `parseLeanValue` fails closed on any malformed row (short buffer, unknown flag byte, or a tombstone carrying trailing bytes) rather than restoring partial or forged cache state (EN-1527).
+Apply mutates the selected in-memory cache slot before staging its matching
+Pebble row in the write batch. Business writes and tombstones affect Gen0.
+Seed mirroring stages exactly the Gen0 and Gen1 slots it filled. The batch
+commits the primary changes, cache rows and applied index together. A failed
+preparation or commit is fatal to the applier. The in-memory cache may be
+ahead of the durable index and recovery rebuilds it from the committed rows.
+
+Recovery and in-cluster checkpoint installation accept both header layouts
+and reject malformed headers or tombstones carrying a payload. Legacy
+birth-scoped account keys remain readable through the
+[account lifetime lookup](../attributes/account-lifecycle.md) until ordinary
+rotation retires them.
 
 Reversions are **not** part of the cache snapshot. They are stored per-word in Pebble zone `0x03` (`ZonePerLedger` + `SubPLReversions`) and reconstructed from Pebble via `ReadReversions` on startup or snapshot restore.
 

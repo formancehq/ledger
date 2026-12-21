@@ -129,8 +129,7 @@ func benchmarkPipeline(b *testing.B, orders int, postingsPerOrder int, incarnati
 					}
 				}
 				id, tag := attributes.MakeKey(domain.VolumeKey{AccountKey: account, Asset: "USD/2"}.Bytes())
-				child := attributes.MakeIncarnationCacheKey(attributes.IDWithTag{ID: id, Tag: tag}, incarnation.GetBirthSequence())
-				c.Volumes.Put(child.ID, attributes.Entry[*raftcmdpb.VolumePair]{Tag: child.Tag, Data: &raftcmdpb.VolumePair{}})
+				c.Volumes.Put(id, attributes.Entry[*raftcmdpb.VolumePair]{Tag: tag, BirthSequence: incarnation.GetBirthSequence(), HasBirth: true, Data: &raftcmdpb.VolumePair{}})
 			}
 		}
 	}

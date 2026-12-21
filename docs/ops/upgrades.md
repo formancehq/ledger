@@ -273,6 +273,20 @@ accesses. Live scripts now require `EXECUTION_READY`. The current `READY`
 outcome covers unresolved library selectors and revert targets. See the
 [ordered preparation reads contract](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
 
+### Account cache format in RC.7
+
+The RC.7 account cache uses canonical volume and metadata keys with the
+birth sequence in the value. In the RC.7 development line, stop all voters
+before switching from a build that still writes birth-scoped cache keys.
+Keep the WAL and data volumes. The updated binary reads existing cache rows
+on restart and in-cluster checkpoint installation. Legacy rows retire through
+ordinary rotation. Client requests and responses keep the same format.
+
+Use a checkpoint and its matching binary to return to an earlier development
+build. Once the new binary writes a birth-tagged cache row, the earlier
+reader rejects that row. The [RC.6 to RC.7 cutover](#one-time-compatibility-break-in-rc7)
+still uses fresh volumes.
+
 ### Account-by-asset index in RC.7
 
 `has asset` lists accounts with a volume cell for the asset, in any color.

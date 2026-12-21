@@ -3,24 +3,16 @@ package state
 import (
 	"fmt"
 
-	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-type accountPreloadSeed struct {
-	plan    *raftcmdpb.AttributeCoverage
-	cacheID attributes.IDWithTag
-	account bool
-}
-
-// prepareAccountPreload validates seed births before any cache mutation.
-// Incarnation seeds precede other seeds. Canonical coverage IDs remain
-// unchanged; cacheID selects the cache slot for an account attribute.
-func (fsm *Machine) prepareAccountPreload(plans []*raftcmdpb.AttributeCoverage) ([]accountPreloadSeed, error) {
+// prepareAccountPreload validates seed births and orders incarnation seeds
+// before their dependents. Seeds keep their canonical coverage IDs.
+func (fsm *Machine) prepareAccountPreload(plans []*raftcmdpb.AttributeCoverage) ([]*raftcmdpb.AttributeCoverage, error) {
 	nextSequence := fsm.State.NextSequenceID
-	seeds := make([]accountPreloadSeed, 0, len(plans))
+	seeds := make([]*raftcmdpb.AttributeCoverage, 0, len(plans))
 	for _, plan := range plans {
 		if plan.GetAttrCode() != uint32(dal.SubAttrAccountIncarnation) || plan.GetValue() == nil {
 			continue
@@ -32,7 +24,7 @@ func (fsm *Machine) prepareAccountPreload(plans []*raftcmdpb.AttributeCoverage) 
 		if birth := row.GetBirthSequence(); birth >= nextSequence {
 			return nil, fmt.Errorf("account preload: incarnation birth %d has not been issued (next log sequence %d)", birth, nextSequence)
 		}
-		seeds = append(seeds, accountPreloadSeed{plan: plan})
+		seeds = append(seeds, plan)
 	}
 
 	for _, plan := range plans {
@@ -41,7 +33,7 @@ func (fsm *Machine) prepareAccountPreload(plans []*raftcmdpb.AttributeCoverage) 
 			continue
 		}
 		if kind != uint32(dal.SubAttrVolume) && kind != uint32(dal.SubAttrMetadata) {
-			seeds = append(seeds, accountPreloadSeed{plan: plan})
+			seeds = append(seeds, plan)
 
 			continue
 		}
@@ -49,15 +41,7 @@ func (fsm *Machine) prepareAccountPreload(plans []*raftcmdpb.AttributeCoverage) 
 		if birth >= nextSequence {
 			return nil, fmt.Errorf("account preload: attribute birth %d has not been issued (next log sequence %d)", birth, nextSequence)
 		}
-		// Old seeds can populate their original slots. Reads use the current
-		// incarnation, and the log sequence prevents a closed birth being reused.
-		identity := attributes.IDWithTag{
-			ID:  attributes.U128FromBytes(plan.GetId().GetId()),
-			Tag: plan.GetId().GetTag(),
-		}
-		seeds = append(seeds, accountPreloadSeed{
-			plan: plan, account: true, cacheID: attributes.MakeIncarnationCacheKey(identity, birth),
-		})
+		seeds = append(seeds, plan)
 	}
 
 	return seeds, nil

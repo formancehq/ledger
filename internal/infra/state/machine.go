@@ -1011,8 +1011,8 @@ func (fsm *Machine) deleteQueryCheckpointFiles(checkpointID uint64) {
 	}
 }
 
-// Preload applies preloaded data to the Machine's volatile state.
-// batch and genByte are used for incremental 0xFF persistence of NumscriptParsed entries.
+// Preload validates the execution plan, installs its seeds and stages the
+// corresponding cache rows in batch.
 func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.WriteSession, genByte byte) error {
 	if executionPlan == nil {
 		return nil
@@ -1099,11 +1099,11 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 		return &domain.ErrInvalidExecutionPlan{Reason_: err.Error()}
 	}
 	for i, seed := range seeds {
-		if !seed.account {
-			continue
-		}
-		if err := fsm.cacheSnapshotter.ValidatePreloadWithID(seed.cacheID, byte(seed.plan.GetAttrCode()), seed.plan.GetValue()); err != nil { // #nosec G115 -- validatePlan bounded attr_code.
-			return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("account seeds[%d]: invalid preload: %v", i, err)}
+		attrCode := byte(seed.GetAttrCode()) // #nosec G115 -- validatePlan bounded attr_code.
+		if accountCacheType(attrCode) {
+			if err := fsm.cacheSnapshotter.ValidatePreload(seed.GetId(), attrCode, seed.GetValue()); err != nil {
+				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("account seeds[%d]: invalid preload: %v", i, err)}
+			}
 		}
 	}
 
@@ -1111,32 +1111,8 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 
 	gen1Byte := genByte ^ 1
 	for _, seed := range seeds {
-		plan := seed.plan
-		value := plan.GetValue()
-		if value == nil {
-			// Coverage-only entry: nothing to seed. The gen0→gen1 fallback
-			// in AttributeCache.Get and the lazy gen1→gen0 promote in
-			// KeyStore.Tombstone cover the handler's reads and deletes
-			// respectively; coverage_bits (invariant #9) bounds the read
-			// horizon to admission's declared preload set. Keeps Preload
-			// O(seeds) instead of O(coverage entries).
-			continue
-		}
-
-		attrCode := byte(plan.GetAttrCode()) // #nosec G115 -- The attribute code was checked by validatePlan before use.
-
-		// Seed: MirrorPreload writes gen0+gen1 with the Pebble-loaded
-		// payload. Gen1-wins semantics preserve any fresher value a
-		// concurrent write may have already populated between admission's
-		// Pebble scan and apply.
-		if seed.account {
-			if err := fsm.cacheSnapshotter.MirrorPreloadWithID(batch, genByte, gen1Byte, seed.cacheID, attrCode, value); err != nil {
-				return err
-			}
-
-			continue
-		}
-		if err := fsm.cacheSnapshotter.MirrorPreload(batch, genByte, gen1Byte, plan.GetId(), attrCode, value); err != nil {
+		attrCode := byte(seed.GetAttrCode()) // #nosec G115 -- validatePlan bounded attr_code.
+		if err := fsm.cacheSnapshotter.MirrorPreload(batch, genByte, gen1Byte, seed.GetId(), attrCode, seed.GetValue()); err != nil {
 			return err
 		}
 	}

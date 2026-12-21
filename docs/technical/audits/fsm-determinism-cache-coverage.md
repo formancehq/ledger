@@ -218,12 +218,13 @@ normalize or safely tolerate an otherwise valid local history.
 
 ### Bloom projection provenance and commit boundary
 
-Volume and account-metadata Bloom identities stay canonical while cache IDs
-include incarnation births. Canonical account blocks selected by successful proposal writes must commit
-before the ready batch seal advances; salted cache IDs cannot reconstruct
-canonical membership. Write after a rotation, restart before the next rotation,
-evict both cache generations and admit a later credit/metadata read. Compare
-the original totals and metadata, not just readiness or salted cache hits.
+Bloom replay uses the canonical IDs of birth-tagged volume and account
+metadata slots, and skips legacy birth-scoped slots. Persisted canonical
+blocks must still cover writes beyond what the retained cache can replay.
+Write after a rotation, restart before the next rotation, evict both cache
+generations and admit a later credit or metadata read. Compare the original
+totals and metadata. Check that replay adds canonical account IDs without
+adding salted legacy IDs.
 The added persistence work is bounded by proposal keys and their distinct
 blocks, without scanning filter capacity or all attributes on a sealed restart.
 
@@ -696,14 +697,17 @@ dispatch, coverage, or the existing proposal cutover boundary.
 ## Account lifetime and purge evidence
 
 Use [the account lifecycle contract](../architecture/subsystems/attributes/account-lifecycle.md)
-for the incarnation boundary. The canonical volume and metadata keys still
-identify coverage and primary rows. The cache slot combines the attribute ID
-and tag with the incarnation birth. Coverage-only declarations use the owner
-at apply. Disk-loaded seeds carry the birth read from the same snapshot as the
-value. Check that apply rejects incarnation and attribute seeds at or beyond
-the next log sequence before mutating the cache. Withhold the purge commit
-while a re-fund is prepared and verify that an old seed can fill its original
-slot without becoming visible to the new birth. Concurrent NORMAL first
+for the incarnation boundary. The canonical volume and metadata keys identify
+primary rows, coverage and cache slots. Each dependent value or tombstone is
+bound to its birth. Coverage-only declarations use the owner at apply.
+Disk-loaded seeds carry the birth read from the same snapshot as the value.
+Check that apply rejects incarnation and attribute seeds at or beyond the
+next log sequence before mutating the cache. Apply a delayed seed from the
+closed birth after re-funding with an empty child slot. Verify that a covered
+read misses, a current seed replaces the old slot in both generations, and
+a second late seed preserves the current value. Exercise same-birth live
+values and tombstones in each generation, including legacy rows.
+Concurrent NORMAL first
 funding must succeed. A steady TRANSIENT account can store metadata under an
 undated owner.
 

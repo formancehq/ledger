@@ -75,84 +75,68 @@ func (s *KeyStore[K, T]) GetKey(key K) (value T, id U128, err error) {
 // If an entry already exists under the same U128 but with a different tag,
 // ErrCollisionDetected is returned and the store is left unchanged.
 // Returns the old value (if any) and the new ID+tag.
-func (s *KeyStore[K, T]) Put(canonical []byte, value T) (oldValue kv.Optional[T], idWithTag IDWithTag, err error) {
-	id, tag := s.hasher.MakeKey(canonical)
-
-	return s.PutWithID(canonical, IDWithTag{ID: id, Tag: tag}, value)
+func (s *KeyStore[K, T]) Put(canonical []byte, value T) (kv.Optional[T], IDWithTag, error) {
+	return s.PutForBirth(canonical, value, kv.None[uint64]())
 }
 
-// PutWithID writes to an explicitly selected cache slot. Account attributes
-// use this with an incarnation-scoped ID while their primary Pebble key stays
-// canonical. The caller must derive the ID from the same canonical key and
-// birth token used by admission's plan resolver.
-func (s *KeyStore[K, T]) PutWithID(canonical []byte, identity IDWithTag, value T) (oldValue kv.Optional[T], idWithTag IDWithTag, err error) {
-	id, tag := identity.ID, identity.Tag
-
-	newEntry := Entry[T]{Tag: tag, Data: value}
-
-	// The FSM is the sole writer; admission may read concurrently. Check the
-	// visible entry before publishing, so a rejected collision is never seen
-	// by admission between a write and a rollback.
-	existing, existed := s.M.Get(id)
-	if existed && existing.Tag != tag {
-		return kv.None[T](), IDWithTag{}, newErrCollisionDetected(canonical, existing.Tag, tag)
+// PutForBirth updates the canonical slot and returns the previous live value
+// of the same account birth. Volume counting sees a reopened cell as new.
+func (s *KeyStore[K, T]) PutForBirth(canonical []byte, value T, birth kv.Optional[uint64]) (kv.Optional[T], IDWithTag, error) {
+	key := KeyIdentity(canonical)
+	existing, found, err := s.lookup(canonical, key, birth)
+	if err != nil {
+		return kv.None[T](), IDWithTag{}, err
 	}
 
-	s.M.Put(id, newEntry)
-	if existed {
-		if existing.Deleted {
-			// Matching tombstone: revive without an old value.
-			return kv.None[T](), IDWithTag{
-				ID:  id,
-				Tag: tag,
-			}, nil
-		}
-
-		return kv.Some(existing.Data), IDWithTag{
-			ID:  id,
-			Tag: tag,
-		}, nil
+	s.M.Put(key.ID, Entry[T]{Tag: key.Tag, Data: value, BirthSequence: birth.Value(), HasBirth: birth.IsDefined()})
+	if found && !existing.Deleted {
+		return kv.Some(existing.Data), key, nil
 	}
 
-	return kv.None[T](), IDWithTag{
-		ID:  id,
-		Tag: tag,
-	}, nil
+	return kv.None[T](), key, nil
 }
 
-// Get retrieves a value by canonical key.
-// Tombstoned entries (Deleted=true) are treated as not found.
-// If U128 exists but tag mismatches, collision is detected locally.
+// Get retrieves a value by canonical key. Tombstones are treated as absent.
 func (s *KeyStore[K, T]) Get(canonical []byte) (value T, id U128, err error) {
-	id, tag := s.hasher.MakeKey(canonical)
-
-	return s.GetWithID(canonical, IDWithTag{ID: id, Tag: tag})
+	return s.GetForBirth(canonical, kv.None[uint64]())
 }
 
-// GetWithID reads the incarnation-scoped cache slot. It does not consult the
-// canonical slot, so an old account lifetime cannot satisfy a new one's read.
-func (s *KeyStore[K, T]) GetWithID(canonical []byte, identity IDWithTag) (value T, id U128, err error) {
-	id, tag := identity.ID, identity.Tag
-
-	entry, ok := s.M.Get(id)
-	if !ok {
-		var zero T
-
-		return zero, id, domain.ErrNotFound
+// GetForBirth returns only the account birth selected by the covered owner read.
+func (s *KeyStore[K, T]) GetForBirth(canonical []byte, birth kv.Optional[uint64]) (value T, id U128, err error) {
+	key := KeyIdentity(canonical)
+	entry, found, err := s.lookup(canonical, key, birth)
+	if err != nil {
+		return value, key.ID, err
+	}
+	if !found || entry.Deleted {
+		return value, key.ID, domain.ErrNotFound
 	}
 
-	if entry.Tag != tag {
-		var zero T
+	return entry.Data, key.ID, nil
+}
 
-		return zero, id, newErrCollisionDetected(canonical, entry.Tag, tag)
+func (s *KeyStore[K, T]) lookup(canonical []byte, key IDWithTag, birth kv.Optional[uint64]) (Entry[T], bool, error) {
+	var entry Entry[T]
+	var found bool
+	tag := key.Tag
+	if birth.IsDefined() {
+		// AttributeCache resolves each Raft generation in order. A plain KV
+		// (used by standalone stores) has only one generation to inspect.
+		if cache, ok := s.M.(interface {
+			GetAccountEntry(IDWithTag, uint64) (Entry[T], uint64, bool)
+		}); ok {
+			entry, tag, found = cache.GetAccountEntry(key, birth.Value())
+		} else {
+			entry, tag, found = LookupAccountEntry(s.M, key, birth.Value())
+		}
+	} else {
+		entry, found = s.M.Get(key.ID)
 	}
-	if entry.Deleted {
-		var zero T
-
-		return zero, id, domain.ErrNotFound
+	if found && entry.Tag != tag {
+		return Entry[T]{}, false, newErrCollisionDetected(canonical, entry.Tag, tag)
 	}
 
-	return entry.Data, id, nil
+	return entry, found && (birth.IsDefined() || !entry.HasBirth), nil
 }
 
 // GetEntry returns the raw Entry for canonical key, including the
@@ -198,35 +182,39 @@ func (s *KeyStore[K, T]) GetEntry(canonical []byte) (Entry[T], bool) {
 // Tombstones age out naturally via rotation. They remain cache-resident until
 // then, so an admission-side CacheHit remains valid for in-flight proposals.
 func (s *KeyStore[K, T]) Tombstone(canonical []byte) (id U128, tag uint64, err error) {
-	id, tag = s.hasher.MakeKey(canonical)
-
-	return s.TombstoneWithID(canonical, IDWithTag{ID: id, Tag: tag})
+	return s.TombstoneForBirth(canonical, kv.None[uint64]())
 }
 
-// TombstoneWithID marks one incarnation's cache slot absent without touching
-// any older lifetime's slot. The old slot ages out through cache rotation.
-func (s *KeyStore[K, T]) TombstoneWithID(canonical []byte, identity IDWithTag) (id U128, tag uint64, err error) {
-	id, tag = identity.ID, identity.Tag
-
-	entry, ok := s.M.Get(id)
-	if !ok {
-		return id, tag, domain.ErrNotFound
+// TombstoneForBirth records absence at the canonical key for the selected birth.
+func (s *KeyStore[K, T]) TombstoneForBirth(canonical []byte, birth kv.Optional[uint64]) (id U128, tag uint64, err error) {
+	key := KeyIdentity(canonical)
+	_, found, err := s.lookup(canonical, key, birth)
+	if err != nil {
+		return key.ID, key.Tag, err
+	}
+	if !found {
+		return key.ID, key.Tag, domain.ErrNotFound
 	}
 
-	if entry.Tag != tag {
-		return id, tag, newErrCollisionDetected(canonical, entry.Tag, tag)
-	}
+	s.M.Put(key.ID, Entry[T]{Tag: key.Tag, BirthSequence: birth.Value(), HasBirth: birth.IsDefined(), Deleted: true})
 
-	var zero T
-	s.M.Put(id, Entry[T]{Tag: tag, Data: zero, Deleted: true})
-
-	return id, tag, nil
+	return key.ID, key.Tag, nil
 }
 
 type Entry[T any] struct {
-	Tag     uint64
-	Data    T
-	Deleted bool
+	Tag           uint64
+	Data          T
+	BirthSequence uint64
+	HasBirth      bool
+	Deleted       bool
+}
+
+func (e Entry[T]) Birth() kv.Optional[uint64] {
+	if e.HasBirth {
+		return kv.Some(e.BirthSequence)
+	}
+
+	return kv.None[uint64]()
 }
 
 // DerivedKeyStore overlays a local map of writes/deletions on top of a
@@ -243,16 +231,14 @@ type DerivedKeyStore[K Key, T any] struct {
 	values    map[K]T
 	deletions map[K]struct{}
 	scratch   []byte // reusable buffer for Get — single-goroutine use only
-	// cacheIdentity selects an incarnation-scoped cache slot. A false result
-	// means no incarnation exists: reads bypass the parent cache, while a
-	// write can still use the canonical slot for transient absence markers.
-	cacheIdentity func(K) (IDWithTag, bool, error)
+	// accountBirth selects the covered lifetime. An absent owner bypasses
+	// the parent on reads. Transient absence markers are unbound.
+	accountBirth func(K) (kv.Optional[uint64], error)
 }
 
-// SetCacheIdentityResolver configures account-lifetime cache addressing.
-// Install it only on account-scoped attribute stores, before proposal use.
-func (s *DerivedKeyStore[K, T]) SetCacheIdentityResolver(resolve func(K) (IDWithTag, bool, error)) {
-	s.cacheIdentity = resolve
+// SetAccountBirthResolver configures lifetime checks for account attributes.
+func (s *DerivedKeyStore[K, T]) SetAccountBirthResolver(resolve func(K) (kv.Optional[uint64], error)) {
+	s.accountBirth = resolve
 }
 
 func (s *DerivedKeyStore[K, T]) Put(canonical K, value T) {
@@ -284,23 +270,23 @@ func (s *DerivedKeyStore[K, T]) Get(canonical K) (value T, err error) {
 	return s.GetBase(canonical)
 }
 
-// GetBase reads the parent cache with incarnation addressing while ignoring
+// GetBase reads the parent cache for the covered account birth while ignoring
 // this proposal's local overlay. Callers must check coverage before using it.
 func (s *DerivedKeyStore[K, T]) GetBase(canonical K) (value T, err error) {
 	s.scratch = canonical.AppendBytes(s.scratch[:0])
-	if s.cacheIdentity != nil {
-		identity, present, identityErr := s.cacheIdentity(canonical)
-		if identityErr != nil {
+	if s.accountBirth != nil {
+		birth, birthErr := s.accountBirth(canonical)
+		if birthErr != nil {
 			var zero T
 
-			return zero, identityErr
+			return zero, birthErr
 		}
-		if !present {
+		if !birth.IsDefined() {
 			var zero T
 
 			return zero, domain.ErrNotFound
 		}
-		v, _, err := s.writer.GetWithID(s.scratch, identity)
+		v, _, err := s.writer.GetForBirth(s.scratch, birth)
 
 		return v, err
 	}
@@ -315,17 +301,12 @@ func (s *DerivedKeyStore[K, T]) Delete(canonical K) {
 	s.deletions[canonical] = struct{}{}
 }
 
-// writeIdentity retains the canonical fallback for transient absence markers.
-// Reads must instead treat an absent incarnation as not found.
-func (s *DerivedKeyStore[K, T]) writeIdentity(key K, canonical []byte) (IDWithTag, error) {
-	if s.cacheIdentity != nil {
-		identity, present, err := s.cacheIdentity(key)
-		if err != nil || present {
-			return identity, err
-		}
+func (s *DerivedKeyStore[K, T]) writeBirth(key K) (kv.Optional[uint64], error) {
+	if s.accountBirth != nil {
+		return s.accountBirth(key)
 	}
 
-	return KeyIdentity(canonical), nil
+	return kv.None[uint64](), nil
 }
 
 func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
@@ -339,11 +320,11 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 		s.scratch = k.AppendBytes(s.scratch[:0])
 		canonical := append([]byte(nil), s.scratch...)
 
-		identity, err := s.writeIdentity(k, canonical)
+		birth, err := s.writeBirth(k)
 		if err != nil {
 			return nil, nil, err
 		}
-		overwrite, idWithTag, err := s.writer.PutWithID(canonical, identity, v)
+		overwrite, idWithTag, err := s.writer.PutForBirth(canonical, v, birth)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -353,6 +334,7 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 			ID:           idWithTag.ID,
 			Tag:          idWithTag.Tag,
 			CanonicalKey: canonical,
+			Birth:        birth,
 			Old:          overwrite,
 			New:          v,
 		})
@@ -363,11 +345,11 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 		s.scratch = k.AppendBytes(s.scratch[:0])
 		canonical := append([]byte(nil), s.scratch...)
 
-		identity, err := s.writeIdentity(k, canonical)
+		birth, err := s.writeBirth(k)
 		if err != nil {
 			return nil, nil, err
 		}
-		id, tag, err := s.writer.TombstoneWithID(canonical, identity)
+		id, tag, err := s.writer.TombstoneForBirth(canonical, birth)
 		if err != nil {
 			// Genuinely absent: writer.Tombstone returns ErrNotFound when the
 			// underlying AttributeCache misses on the key in BOTH generations
@@ -390,6 +372,7 @@ func (s *DerivedKeyStore[K, T]) Merge() ([]Update[K, T], []Deletion[K], error) {
 			ID:           id,
 			Tag:          tag,
 			CanonicalKey: canonical,
+			Birth:        birth,
 		})
 	}
 
@@ -438,6 +421,7 @@ type Update[K Key, T any] struct {
 	ID           U128
 	Tag          uint64
 	CanonicalKey []byte
+	Birth        kv.Optional[uint64]
 	Old          kv.Optional[T]
 	New          T
 }
@@ -447,4 +431,5 @@ type Deletion[K Key] struct {
 	ID           U128
 	Tag          uint64
 	CanonicalKey []byte
+	Birth        kv.Optional[uint64]
 }

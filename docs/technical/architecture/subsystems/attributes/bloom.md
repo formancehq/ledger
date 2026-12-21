@@ -114,7 +114,7 @@ Follower synchronization pauses Bloom background work before replacing Pebble so
 
 `RestoreFromStore()` then chooses one of two paths while the snapshotter is paused:
 
-- persisted compatible, sealed blocks are restored synchronously and canonical cache slots are replayed before readiness is republished; volume and account-metadata slots use birth-scoped IDs and are excluded from this replay;
+- persisted compatible, sealed blocks are restored synchronously and canonical cache slots are replayed before readiness is republished; legacy volume and account-metadata slots use birth-scoped IDs and are excluded from this replay;
 - missing blocks, unsealed or stale legacy blocks, or configuration drift request a full population. The request is recorded without retaining a Pebble reader on `CacheSnapshotter`.
 
 `Synchronizer` always resumes through `Recovery`, including on error paths. On success, `Recovery` supplies its reader and starts any deferred full population. Until that scan completes, readiness stays false and admission falls back to Pebble, preventing a ready-but-stale follower filter from producing false negatives.
@@ -126,7 +126,7 @@ The attribute cache rotates Gen0 → Gen1 → discard at every `--cache-rotation
 The mechanism:
 
 1. **Before commit**: `PersistDirtyBlocks()` runs at rotations in the same batch as the FSM writes. Each successful proposal additionally calls `PersistAccountBlocks()` for its canonical volume and account-metadata keys while ready. Each volume or account-metadata addition is persisted before its batch commits; other cache slots retain canonical replay coverage. After a legacy scan, the first rotation writes all nonzero blocks and the seal together. Later rotations within that batch write only newly dirty blocks; a second prepared batch still writes the full projection until the first commits. While the sealed filter stays ready, each applied batch advances the seal with its durable Raft index.
-2. **Before publishing readiness**: `replayBloomFromCache()` walks Gen0 + Gen1 for cache slots whose IDs remain canonical. It excludes volumes and account metadata: their cache IDs bind the incarnation birth and cannot reconstruct canonical Bloom hashes. Their canonical blocks commit with their proposal, so a sealed restart needs no full attribute scan.
+2. **Before publishing readiness**: `replayBloomFromCache()` walks Gen0 + Gen1 for cache slots whose IDs remain canonical. New volume and account-metadata entries share their canonical IDs with Bloom. Replay skips legacy birth-scoped account entries. Canonical blocks committed by the legacy writer still cover their primary rows after a sealed restart. Replay is bounded by the two retained cache generations. A live rebuild that overlaps prepared writes needs membership for outstanding writes even if rotation has already dropped their slots.
 
 The "bloom must follow rotations strictly" rule appears in [CLAUDE.md invariant #5](../../../../../AGENTS.md): never delete cache entries outside of rotations. Adding a one-off `Remove` operation to the bloom would break the prediction primitive (false negatives are not recoverable in a standard bloom).
 

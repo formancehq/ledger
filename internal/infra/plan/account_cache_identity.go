@@ -12,8 +12,7 @@ import (
 )
 
 // resolveAccountCacheIdentities observes each dependent account once before
-// volume and metadata cache resolution. Coverage IDs stay canonical; only the
-// cache/loader lookup uses the account's current birth token.
+// volume and metadata cache resolution. Hits require the account's current birth.
 func (p *Builder) resolveAccountCacheIdentities(nextIndex uint64, needs *Coverage, source dal.PebbleGetter) (map[byte]map[attributes.U128]accountCacheIdentity, error) {
 	identities := make(map[byte]map[attributes.U128]accountCacheIdentity, 2)
 	accounts := make(map[domain.AccountKey]accountCacheIdentity)
@@ -39,9 +38,6 @@ func (p *Builder) resolveAccountCacheIdentities(nextIndex uint64, needs *Coverag
 					return nil, err
 				}
 				accounts[account] = identity
-			}
-			if identity.present {
-				identity.cacheID = attributes.MakeIncarnationCacheKey(attributes.IDWithTag{ID: id, Tag: entry.Tag}, identity.birth)
 			}
 			identity.owner = account
 			out[id] = identity

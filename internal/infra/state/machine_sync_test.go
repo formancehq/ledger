@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"testing"
@@ -16,7 +17,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -234,4 +237,91 @@ func TestSynchronizeWithLeaderDrainsBackgroundChannels(t *testing.T) {
 
 	// The channel must now be empty. Non-blocking receive should hit default.
 	require.Len(t, followerMachine.bloomRebuildCh, 0, "bloomRebuildCh leaked stale reason")
+}
+
+func TestAccountCacheRecoversMixedFormatsAndInstallsCheckpoint(t *testing.T) {
+	t.Parallel()
+	donor, store, _ := newTestMachine(t)
+	account := domain.AccountKey{LedgerName: "ledger", Account: "alice"}
+	legacyKey := domain.MetadataKey{AccountKey: account, Key: "legacy"}
+	mirroredKey := domain.MetadataKey{AccountKey: account, Key: "mirrored"}
+	deletedKey := domain.MetadataKey{AccountKey: account, Key: "deleted"}
+	canonicalDeletedKey := domain.MetadataKey{AccountKey: account, Key: "canonical-delete"}
+	legacyValue := commonpb.NewStringValue("from legacy Gen1")
+	raw, err := legacyValue.MarshalVT()
+	require.NoError(t, err)
+
+	oldBatch := store.OpenWriteSession()
+	// Use the original on-disk encoding directly, including an old birth-zero
+	// slot and tombstone. No new writer is involved in producing the fixture.
+	for _, key := range []domain.MetadataKey{legacyKey, mirroredKey, deletedKey} {
+		id := attributes.LegacyIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), 0)
+		diskKey := fillCacheKey(1, dal.SubAttrMetadata, id.ID)
+		header := make([]byte, 9)
+		binary.LittleEndian.PutUint64(header, id.Tag)
+		require.NoError(t, oldBatch.SetBytes(diskKey[:], append(header, raw...)))
+		if key == deletedKey {
+			diskKey = fillCacheKey(0, dal.SubAttrMetadata, id.ID)
+			tombstone := append(append([]byte(nil), header[:8]...), byte(1))
+			require.NoError(t, oldBatch.SetBytes(diskKey[:], tombstone))
+		}
+	}
+	require.NoError(t, SetAppliedIndex(oldBatch, 1))
+	require.NoError(t, oldBatch.Commit())
+	firstCheckpoint, err := store.CreateSnapshot()
+	require.NoError(t, err)
+	require.NoError(t, NewRecovery(donor, store).RestoreCacheFromStore())
+
+	newBatch := store.OpenWriteSession()
+	plan := &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{
+		metadataPreloadSeed(t, mirroredKey, 0), metadataPreloadSeed(t, deletedKey, 0),
+		metadataPreloadSeed(t, canonicalDeletedKey, 0),
+	}}
+	require.NoError(t, donor.Preload(plan, newBatch, 0))
+	require.NoError(t, donor.Registry.AccountMetadata.TombstoneCacheOnly(newBatch, 0, canonicalDeletedKey.Bytes(), kv.Some(uint64(0))))
+	require.NoError(t, donor.Preload(plan, newBatch, 0))
+	require.NoError(t, SetAppliedIndex(newBatch, 2))
+	require.NoError(t, newBatch.Commit())
+
+	assertMixed := func(t *testing.T, fsm *Machine) {
+		t.Helper()
+		cache := fsm.Registry.Cache.AccountMetadata
+		key := attributes.KeyIdentity(mirroredKey.Bytes())
+		entry, found := cache.Gen0().Get(key.ID)
+		require.True(t, found, "the mirror fills the canonical Gen0 slot")
+		require.Equal(t, kv.Some(uint64(0)), entry.Birth())
+		require.Equal(t, legacyValue, entry.Data, "legacy Gen1 beats the stale seed")
+		key = attributes.KeyIdentity(legacyKey.Bytes())
+		entry, tag, found := cache.GetAccountEntry(key, 0)
+		require.True(t, found)
+		require.Equal(t, tag, entry.Tag)
+		require.Equal(t, legacyValue, entry.Data)
+		key = attributes.KeyIdentity(deletedKey.Bytes())
+		entry, _, found = cache.GetAccountEntry(key, 0)
+		require.True(t, found)
+		require.True(t, entry.Deleted, "the legacy tombstone must shadow both the live row and the seed")
+		_, found = cache.Gen0().Get(key.ID)
+		require.False(t, found, "the stale seed must leave the canonical slot empty")
+		key = attributes.KeyIdentity(canonicalDeletedKey.Bytes())
+		entry, _, found = cache.GetAccountEntry(key, 0)
+		require.True(t, found)
+		require.True(t, entry.Deleted)
+		require.Equal(t, kv.Some(uint64(0)), entry.Birth())
+	}
+	restarted := recoverMachineOnStore(t, store)
+	require.NoError(t, NewRecovery(restarted, store).RestoreCacheFromStore())
+	assertMixed(t, restarted)
+
+	seq, err := store.CreateSnapshot()
+	require.NoError(t, err)
+	require.Greater(t, seq, firstCheckpoint)
+	dir, err := store.GetCheckpointPath(seq)
+	require.NoError(t, err)
+	follower, followerStore, _ := newTestMachine(t)
+	syncer := NewSynchronizer(follower, NewRecovery(follower, followerStore), dal.NewIncomingRestoreFactory(followerStore))
+	require.NoError(t, syncer.InstallSnapshot(t.Context(), &raftpb.Snapshot{Metadata: &raftpb.SnapshotMetadata{Index: proto.Uint64(2)}}))
+	index, err := syncer.SynchronizeWithLeader(t.Context(), &copyDirFetcher{srcDir: dir}, nil)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), index)
+	assertMixed(t, follower)
 }

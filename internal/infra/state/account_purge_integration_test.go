@@ -52,7 +52,10 @@ func TestEphemeralAccountPurgeRemovesCurrentStateAcrossAssets(t *testing.T) {
 
 		return entries
 	}
-	require.Len(t, readMetadata(), 1)
+	beforeClose := readMetadata()
+	require.Len(t, beforeClose, 1)
+	closedRaw, err := beforeClose[0].Value.MarshalVT()
+	require.NoError(t, err)
 	first, err := attrs.AccountIncarnation.Get(store, key.Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, first)
@@ -82,6 +85,49 @@ func TestEphemeralAccountPurgeRemovesCurrentStateAcrossAssets(t *testing.T) {
 	require.NotNil(t, reopened)
 	require.NotEqual(t, first.GetBirthSequence(), reopened.GetBirthSequence())
 	require.Equal(t, uint64(1), reopened.GetLiveVolumeCount())
+
+	// Exercise a late seed carrying the closed birth when neither cache
+	// generation has the child's canonical slot. The live owner stays covered.
+	machine.Registry.Cache.AccountMetadata.Rotate()
+	machine.Registry.Cache.AccountMetadata.Rotate()
+	meta := domain.MetadataKey{AccountKey: key, Key: "owner"}
+	id := attributes.KeyIdentity(meta.Bytes())
+	_, found := machine.Registry.Cache.AccountMetadata.Get(id.ID)
+	require.False(t, found)
+	seed, owner := declareAccountTestPlan(key, meta.Bytes(), dal.SubAttrMetadata)
+	seed.Value = &raftcmdpb.AttributeValue{RawValue: closedRaw, BirthSequence: first.GetBirthSequence()}
+	plan := &raftcmdpb.ExecutionPlan{
+		LastPersistedIndex: machine.Registry.Cache.BaseIndex.Gen0,
+		Attributes:         []*raftcmdpb.AttributeCoverage{seed, owner},
+	}
+	batch := store.OpenWriteSession()
+	defer func() { require.NoError(t, batch.Cancel()) }()
+	require.NoError(t, machine.Preload(plan, batch, 0))
+
+	scope, err := NewScopeFactory(NewWriteSet(machine), plan, machine.logger, machine.preloadMissCounter, 6).NewProposalScope()
+	require.NoError(t, err)
+	_, err = scope.AccountMetadata().Get(meta)
+	require.ErrorIs(t, err, domain.ErrNotFound)
+
+	current := commonpb.NewStringValue("new owner")
+	currentRaw, err := current.MarshalVT()
+	require.NoError(t, err)
+	late := seed.GetValue()
+	seed.Value = &raftcmdpb.AttributeValue{RawValue: currentRaw, BirthSequence: reopened.GetBirthSequence()}
+	require.NoError(t, machine.Preload(plan, batch, 0))
+	seed.Value = late
+	require.NoError(t, machine.Preload(plan, batch, 0))
+	value, err := scope.AccountMetadata().Get(meta)
+	require.NoError(t, err)
+	require.Equal(t, current, value.Mutate())
+	cache := machine.Registry.Cache.AccountMetadata
+	for _, entryAt := range []func(attributes.U128) (attributes.Entry[*commonpb.MetadataValue], bool){cache.Gen0().Get, cache.Gen1().Get} {
+		entry, found := entryAt(id.ID)
+		require.True(t, found)
+		require.True(t, entry.HasBirth)
+		require.Equal(t, reopened.GetBirthSequence(), entry.BirthSequence)
+		require.Equal(t, current, entry.Data)
+	}
 }
 
 func TestAccountTypeAdditionDefersConversionUntilNextWrite(t *testing.T) {

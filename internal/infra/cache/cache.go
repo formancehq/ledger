@@ -70,6 +70,15 @@ func (a *AttributeCache[T]) Get(k attributes.U128) (attributes.Entry[T], bool) {
 	return a.gen1.Load().Get(k)
 }
 
+// GetAccountEntry looks for the selected birth in Gen0, then Gen1.
+func (a *AttributeCache[T]) GetAccountEntry(key attributes.IDWithTag, birth uint64) (attributes.Entry[T], uint64, bool) {
+	if entry, tag, ok := attributes.LookupAccountEntry(a.Gen0(), key, birth); ok {
+		return entry, tag, true
+	}
+
+	return attributes.LookupAccountEntry(a.Gen1(), key, birth)
+}
+
 func (a *AttributeCache[T]) Put(k attributes.U128, v attributes.Entry[T]) {
 	a.gen0.Load().Put(k, v)
 }
@@ -152,6 +161,27 @@ const (
 // raft index `at`. Takes a read lock on the cache to ensure a consistent view
 // of currentGeneration and the gen0/gen1 data during the check.
 func (a *AttributeCache[T]) CheckCache(at uint64, k attributes.U128) CacheStatus {
+	return a.checkCache(at, func(gen *kv.ShardedMap[attributes.U128, attributes.Entry[T]]) (bool, bool) {
+		_, found := gen.Get(k)
+
+		return found, found
+	})
+}
+
+// CheckAccountCache reports a hit only for a matching birth and collision tag.
+// Without an owner, only the cache horizon is relevant.
+func (a *AttributeCache[T]) CheckAccountCache(at uint64, key attributes.IDWithTag, birth uint64, ownerPresent bool) CacheStatus {
+	return a.checkCache(at, func(gen *kv.ShardedMap[attributes.U128, attributes.Entry[T]]) (bool, bool) {
+		if !ownerPresent {
+			return false, false
+		}
+		entry, tag, found := attributes.LookupAccountEntry(gen, key, birth)
+
+		return found, found && entry.Tag == tag
+	})
+}
+
+func (a *AttributeCache[T]) checkCache(at uint64, match func(*kv.ShardedMap[attributes.U128, attributes.Entry[T]]) (found, hit bool)) CacheStatus {
 	a.Cache.mu.RLock()
 	defer a.Cache.mu.RUnlock()
 
@@ -185,11 +215,11 @@ func (a *AttributeCache[T]) CheckCache(at uint64, k attributes.U128) CacheStatus
 		// gen holds the key: the FSM apply path reads via Get which
 		// falls back to Gen1, so the caller only needs to know "in
 		// cache anywhere".
-		if _, ok := a.gen0.Load().Get(k); ok {
-			return CacheHit
+		found, hit := match(a.Gen0())
+		if !found {
+			_, hit = match(a.Gen1())
 		}
-
-		if _, ok := a.gen1.Load().Get(k); ok {
+		if hit {
 			return CacheHit
 		}
 
@@ -202,7 +232,7 @@ func (a *AttributeCache[T]) CheckCache(at uint64, k attributes.U128) CacheStatus
 		// If Gen0 has the key now, post-rotation it sits in new Gen1 only.
 		// Get's gen0→gen1 fallback still surfaces it (and lazy Del promotes
 		// on tombstone if the handler deletes).
-		if _, ok := a.gen0.Load().Get(k); ok {
+		if _, hit := match(a.Gen0()); hit {
 			return CacheHit
 		}
 

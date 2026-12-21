@@ -42,14 +42,12 @@ const resolveParallelism = 16
 type resolveResult struct {
 	attributes      []*raftcmdpb.AttributeCoverage
 	idempotencyKeys []*raftcmdpb.ReloadIdempotencyKey
-	tracker         []attributes.U128
+	tracker         []preload.LoadKey
 }
 
-// accountCacheIdentity separates the canonical coverage/primary identity from
-// the incarnation-scoped cache identity for volume and account metadata.
+// accountCacheIdentity records the owner and birth observed for a dependent key.
 type accountCacheIdentity struct {
 	owner   domain.AccountKey
-	cacheID attributes.IDWithTag
 	birth   uint64
 	present bool
 }
@@ -168,7 +166,7 @@ func resolveCoverage[T interface {
 	getValue func(reader dal.PebbleGetter, canonicalKey []byte) (T, error),
 	source accountPreloadSource,
 	attrCode byte,
-	tracker []attributes.U128,
+	tracker []preload.LoadKey,
 	bloomFilter *bloom.Filter,
 	logger logging.Logger,
 	typeName string,
@@ -192,18 +190,12 @@ func resolveCoverage[T interface {
 		// second XXH3 pass here.
 		canonicalKey := entry.Canonical
 		tag := entry.Tag
-		cacheID := id
 		identity, dependent := identities[id]
-		if dependent && identity.present {
-			cacheID = identity.cacheID.ID
-		}
-		// An absent incarnation must not consult old cache generations. The
-		// primary row must also be absent on a migrated/fresh store.
-		absentAccount := dependent && !identity.present
-
-		status := attrCache.CheckCache(nextIndex, cacheID)
-		if absentAccount && status != cache.CacheUnreachable {
-			status = cache.CacheMiss
+		var status cache.CacheStatus
+		if dependent {
+			status = attrCache.CheckAccountCache(nextIndex, attributes.IDWithTag{ID: id, Tag: tag}, identity.birth, identity.present)
+		} else {
+			status = attrCache.CheckCache(nextIndex, id)
 		}
 		switch status {
 		case cache.CacheUnreachable:
@@ -277,8 +269,7 @@ func resolveCoverage[T interface {
 			wg.Go(func() {
 				defer func() { <-sem }()
 
-				seedID := cacheID
-				var sourceBirth uint64
+				loadKey := preload.LoadKey{ID: id}
 				var hasSourceOwner bool
 				var result *preload.LoadResult[T]
 				// Open before registering a shared load. No loader may wait
@@ -289,8 +280,8 @@ func resolveCoverage[T interface {
 					owner, err = getOwner(store, identity.owner.Bytes())
 					if owner != nil {
 						hasSourceOwner = true
-						sourceBirth = owner.GetBirthSequence()
-						seedID = attributes.MakeIncarnationCacheKey(attributes.IDWithTag{ID: id, Tag: tag}, sourceBirth).ID
+						loadKey.Birth = owner.GetBirthSequence()
+						loadKey.Tag = tag
 					}
 				}
 				if err == nil {
@@ -303,7 +294,7 @@ func resolveCoverage[T interface {
 						value, err = getValue(reader, canonicalKey)
 						result = &preload.LoadResult[T]{Value: value}
 					} else {
-						result, err = loader.LoadOrWait(seedID, boundary, cacheEpoch, func() (T, error) {
+						result, err = loader.LoadOrWait(loadKey, boundary, cacheEpoch, func() (T, error) {
 							return getValue(reader, canonicalKey)
 						})
 					}
@@ -321,7 +312,7 @@ func resolveCoverage[T interface {
 				}
 
 				if result.FromLoad {
-					tracker = append(tracker, seedID)
+					tracker = append(tracker, loadKey)
 				}
 
 				var zero T
@@ -352,7 +343,7 @@ func resolveCoverage[T interface {
 
 					coverage := slab.appendSeed(id, tag, attrCode, attrValue)
 					if dependent {
-						coverage.Value.BirthSequence = sourceBirth
+						coverage.Value.BirthSequence = loadKey.Birth
 					}
 					plans = append(plans, coverage)
 

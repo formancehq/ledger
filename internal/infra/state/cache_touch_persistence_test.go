@@ -8,6 +8,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -239,7 +240,7 @@ func TestPreload_FullPreloadSkipsWhenGen0HasFreshValue(t *testing.T) {
 	freshBytes, err := freshInfo.MarshalVT()
 	require.NoError(t, err)
 	require.NoError(t,
-		writeCacheRaw(seedBatch, gen0Byte, dal.SubAttrNumscriptContent, hash, tag, false, freshBytes))
+		writeCacheRaw(seedBatch, gen0Byte, dal.SubAttrNumscriptContent, hash, tag, false, freshBytes, kv.None[uint64]()))
 	require.NoError(t, seedBatch.Commit())
 
 	// Entry N+1's preload arrives with the leader's admission-time value

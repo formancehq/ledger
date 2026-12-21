@@ -9,29 +9,25 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
-func TestIncarnationCacheKeyDoesNotExposePreviousBirth(t *testing.T) {
+func TestAccountCacheMatchesBirthWithinPredictedHorizon(t *testing.T) {
 	t.Parallel()
 	c, err := New(100, nil)
 	require.NoError(t, err)
-	canonical := []byte("ledger/account\x01status")
-
-	oldBirth := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(canonical), 41)
-	newBirth := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(canonical), 42)
+	key := attributes.KeyIdentity([]byte("ledger/account\x01status"))
 	oldValue := commonpb.NewStringValue("old")
-	c.AccountMetadata.Gen0().Put(oldBirth.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: oldBirth.Tag, Data: oldValue})
-
-	// The same U128 slots are the ones persisted under 0xFF and restored into
-	// a generation. Rotating the old entry to Gen1 must not expose it under
-	// the new incarnation's cache identity.
+	c.AccountMetadata.Put(key.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: key.Tag, Data: oldValue, BirthSequence: 41, HasBirth: true})
 	c.AccountMetadata.Rotate()
-	_, oldFound := c.AccountMetadata.Get(oldBirth.ID)
-	_, newFound := c.AccountMetadata.Get(newBirth.ID)
-	require.True(t, oldFound)
-	require.False(t, newFound)
+
+	require.Equal(t, CacheHit, c.AccountMetadata.CheckAccountCache(1, key, 41, true))
+	require.Equal(t, CacheMiss, c.AccountMetadata.CheckAccountCache(101, key, 41, true))
+	require.Equal(t, CacheMiss, c.AccountMetadata.CheckAccountCache(1, key, 42, true))
+	require.Equal(t, CacheMiss, c.AccountMetadata.CheckAccountCache(1, key, 41, false))
+	require.Equal(t, CacheUnreachable, c.AccountMetadata.CheckAccountCache(201, key, 41, false))
 
 	newValue := commonpb.NewStringValue("new")
-	c.AccountMetadata.Put(newBirth.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: newBirth.Tag, Data: newValue})
-	got, found := c.AccountMetadata.Get(newBirth.ID)
+	c.AccountMetadata.Put(key.ID, attributes.Entry[*commonpb.MetadataValue]{Tag: key.Tag, Data: newValue, BirthSequence: 42, HasBirth: true})
+	got, _, found := c.AccountMetadata.GetAccountEntry(key, 42)
 	require.True(t, found)
 	require.Same(t, newValue, got.Data)
+	require.Equal(t, CacheHit, c.AccountMetadata.CheckAccountCache(101, key, 42, true))
 }

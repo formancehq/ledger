@@ -8,32 +8,25 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// 0xFF cache value format (lean):
-//
-//	[8-byte tag LE][1-byte tombstone flag][raw value proto bytes]
-//
-// The tag is the U128-collision fingerprint from the attribute system.
-// The flag byte at offset 8 is 0x00 for a live entry and 0x01 for a
-// tombstone (no trailing bytes for tombstones — uniform 9-byte rows).
-// The raw value bytes are the same proto bytes written to the 0xF1 attributes
-// zone; attr.Set returns the marshaled bytes, avoiding a second marshal.
-//
-// An explicit flag byte is required because some attribute protos legitimately
-// marshal to zero bytes (presence-only markers, all-default scalars, unset
-// oneofs). Using len(value) == 0 as the tombstone signal would silently
-// resurrect such live entries as tombstones on restore (EN-1377).
-
+// Cache values start with an 8-byte LE collision tag and a flag. Flags 0
+// and 1 retain the unbound live/tombstone layout. Flags 2 and 3 mark canonical
+// account entries and add an 8-byte LE birth before the live protobuf payload.
 const (
-	cacheValueFlagLive      byte = 0x00
-	cacheValueFlagTombstone byte = 0x01
-	// cacheValueHeaderLen is the size of [tag 8][flag 1].
-	// Every 0xFF value row is at least this size.
-	cacheValueHeaderLen = 9
+	cacheValueFlagLive       byte = 0x00
+	cacheValueFlagTombstone  byte = 0x01
+	cacheValueFlagBirth      byte = 0x02
+	cacheValueHeaderLen           = 9
+	cacheValueBirthHeaderLen      = cacheValueHeaderLen + 8
 )
+
+func accountCacheType(cacheType byte) bool {
+	return cacheType == dal.SubAttrVolume || cacheType == dal.SubAttrMetadata
+}
 
 // fillCacheKey builds a 0xFF cache key on the stack and returns it.
 // Format: [0xFF][genByte][cacheType][16-byte U128] = 19 bytes.
@@ -47,13 +40,19 @@ func fillCacheKey(genByte, cacheType byte, id attributes.U128) [3 + 16]byte {
 	return buf
 }
 
-// writeCacheRaw writes a [tag][flag][valueBytes] entry to the 0xFF zone.
-// When deleted is true, valueBytes is ignored and a 9-byte tombstone row is
-// written. Uses batch.CacheBuffer to avoid allocating per call — Pebble
-// copies the value into its repr buffer, so reuse is safe.
-func writeCacheRaw(batch *dal.WriteSession, genByte, cacheType byte, id attributes.U128, tag uint64, deleted bool, valueBytes []byte) error {
-	needed := cacheValueHeaderLen
-	if !deleted {
+// writeCacheRaw reuses batch.CacheBuffer. Pebble copies the value into its
+// repr buffer. Tombstones carry only the header, including the birth if bound.
+func writeCacheRaw(batch *dal.WriteSession, genByte, cacheType byte, id attributes.U128, tag uint64, deleted bool, valueBytes []byte, birth kv.Optional[uint64]) error {
+	headerLen := cacheValueHeaderLen
+	flag := cacheValueFlagLive
+	if birth.IsDefined() {
+		headerLen = cacheValueBirthHeaderLen
+		flag |= cacheValueFlagBirth
+	}
+	needed := headerLen
+	if deleted {
+		flag |= cacheValueFlagTombstone
+	} else {
 		needed += len(valueBytes)
 	}
 
@@ -64,12 +63,12 @@ func writeCacheRaw(batch *dal.WriteSession, genByte, cacheType byte, id attribut
 	}
 
 	binary.LittleEndian.PutUint64(batch.CacheBuffer, tag)
-
-	if deleted {
-		batch.CacheBuffer[8] = cacheValueFlagTombstone
-	} else {
-		batch.CacheBuffer[8] = cacheValueFlagLive
-		copy(batch.CacheBuffer[cacheValueHeaderLen:], valueBytes)
+	batch.CacheBuffer[8] = flag
+	if birth.IsDefined() {
+		binary.LittleEndian.PutUint64(batch.CacheBuffer[cacheValueHeaderLen:], birth.Value())
+	}
+	if !deleted {
+		copy(batch.CacheBuffer[headerLen:], valueBytes)
 	}
 
 	key := fillCacheKey(genByte, cacheType, id)
@@ -77,16 +76,9 @@ func writeCacheRaw(batch *dal.WriteSession, genByte, cacheType byte, id attribut
 	return batch.Set(key[:], batch.CacheBuffer, pebble.NoSync)
 }
 
-// writeCacheTombstone writes a tombstone row to the current gen0 byte in 0xFF,
-// matching KeyStore.Tombstone's gen0-only tombstone semantic. The on-disk form
-// is [tag 8][0x01] (no trailing bytes).
-//
-// The gen1 byte is intentionally NOT touched: any pre-existing live entry sits
-// there as harmless stale data (gen0 wins on every read) and is purged on the
-// next rotation alongside the rest of gen1. Writing only gen0 keeps the
-// in-memory cache equal to disk for the same applied index (invariant #1).
-func writeCacheTombstone(batch *dal.WriteSession, genByte, cacheType byte, id attributes.U128, tag uint64) error {
-	if err := writeCacheRaw(batch, genByte, cacheType, id, tag, true, nil); err != nil {
+// writeCacheTombstone writes to Gen0, shadowing any matching Gen1 value.
+func writeCacheTombstone(batch *dal.WriteSession, genByte, cacheType byte, id attributes.U128, tag uint64, birth kv.Optional[uint64]) error {
+	if err := writeCacheRaw(batch, genByte, cacheType, id, tag, true, nil, birth); err != nil {
 		return fmt.Errorf("writing cache tombstone: %w", err)
 	}
 
@@ -109,7 +101,7 @@ func mergeSimpleWithCache[K attributes.Key, V proto.Message](
 			return err
 		}
 
-		if err := writeCacheRaw(batch, genByte, cacheType, u.ID, u.Tag, false, valueBytes); err != nil {
+		if err := writeCacheRaw(batch, genByte, cacheType, u.ID, u.Tag, false, valueBytes, u.Birth); err != nil {
 			return err
 		}
 	}
@@ -141,13 +133,7 @@ func flushAttributeAndCache[K attributes.Key, V proto.Message](
 
 	if bloomSlice != nil {
 		for _, update := range updates {
-			primaryID := update.ID
-			if cacheType == dal.SubAttrVolume || cacheType == dal.SubAttrMetadata {
-				// These cache slots include the account birth, while the
-				// primary attribute and its Bloom key remain canonical.
-				primaryID, _ = attributes.MakeKey(update.CanonicalKey)
-			}
-			*bloomSlice = append(*bloomSlice, primaryID)
+			*bloomSlice = append(*bloomSlice, update.ID)
 		}
 	}
 
@@ -156,7 +142,7 @@ func flushAttributeAndCache[K attributes.Key, V proto.Message](
 			return fmt.Errorf("failed deleting %s attribute: %w", label, err)
 		}
 
-		if err := writeCacheTombstone(batch, genByte, cacheType, deletion.ID, deletion.Tag); err != nil {
+		if err := writeCacheTombstone(batch, genByte, cacheType, deletion.ID, deletion.Tag, deletion.Birth); err != nil {
 			return fmt.Errorf("failed writing %s cache tombstone: %w", label, err)
 		}
 	}

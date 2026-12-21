@@ -30,7 +30,7 @@ func TestProposalGuard_ReleaseLoaders(t *testing.T) {
 	// Load a value so we can verify it gets cleaned up
 	key := attributes.NewU128(10, 20)
 
-	_, err := loaders.Volumes.LoadOrWait(key, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
+	_, err := loaders.Volumes.LoadOrWait(preload.LoadKey{ID: key}, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
 		return &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1)}, nil
 	})
 	require.NoError(t, err)
@@ -42,7 +42,7 @@ func TestProposalGuard_ReleaseLoaders(t *testing.T) {
 
 	guard := &ProposalGuard{
 		p:     p,
-		token: &preload.CleanupToken{Tracked: []preload.TrackedLoader{{Loader: loaders.Volumes, Keys: []attributes.U128{key}}}},
+		token: &preload.CleanupToken{Tracked: []preload.TrackedLoader{{Loader: loaders.Volumes, Keys: []preload.LoadKey{{ID: key}}}}},
 	}
 
 	// Release loaders
@@ -53,7 +53,7 @@ func TestProposalGuard_ReleaseLoaders(t *testing.T) {
 
 	// The key should have been released from the loader
 	loadCount := 0
-	_, err = loaders.Volumes.LoadOrWait(key, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
+	_, err = loaders.Volumes.LoadOrWait(preload.LoadKey{ID: key}, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
 		loadCount++
 
 		return &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(2)}, nil
@@ -75,7 +75,7 @@ func TestProposalGuard_ReleaseAll(t *testing.T) {
 
 	key := attributes.NewU128(30, 40)
 
-	_, err := loaders.References.LoadOrWait(key, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
+	_, err := loaders.References.LoadOrWait(preload.LoadKey{ID: key}, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
 		return &commonpb.TransactionReferenceValue{TransactionId: 1}, nil
 	})
 	require.NoError(t, err)
@@ -86,7 +86,7 @@ func TestProposalGuard_ReleaseAll(t *testing.T) {
 
 	guard := &ProposalGuard{
 		p:     p,
-		token: &preload.CleanupToken{Tracked: []preload.TrackedLoader{{Loader: loaders.References, Keys: []attributes.U128{key}}}},
+		token: &preload.CleanupToken{Tracked: []preload.TrackedLoader{{Loader: loaders.References, Keys: []preload.LoadKey{{ID: key}}}}},
 	}
 
 	// ReleaseAll should release both the lock and the loaders
@@ -96,7 +96,7 @@ func TestProposalGuard_ReleaseAll(t *testing.T) {
 	assert.Nil(t, guard.token)
 
 	loadCount := 0
-	_, err = loaders.References.LoadOrWait(key, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
+	_, err = loaders.References.LoadOrWait(preload.LoadKey{ID: key}, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
 		loadCount++
 
 		return &commonpb.TransactionReferenceValue{TransactionId: 2}, nil
@@ -112,13 +112,13 @@ func TestPreloadBuild_ReleaseLoaders(t *testing.T) {
 
 	key := attributes.NewU128(50, 60)
 
-	_, err := loaders.References.LoadOrWait(key, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
+	_, err := loaders.References.LoadOrWait(preload.LoadKey{ID: key}, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
 		return &commonpb.TransactionReferenceValue{TransactionId: 1}, nil
 	})
 	require.NoError(t, err)
 
 	build := &BuildResult{
-		token: &preload.CleanupToken{Tracked: []preload.TrackedLoader{{Loader: loaders.References, Keys: []attributes.U128{key}}}},
+		token: &preload.CleanupToken{Tracked: []preload.TrackedLoader{{Loader: loaders.References, Keys: []preload.LoadKey{{ID: key}}}}},
 	}
 
 	build.ReleaseLoaders()
@@ -131,7 +131,7 @@ func TestPreloadBuild_ReleaseLoaders(t *testing.T) {
 
 	// Key should have been released
 	loadCount := 0
-	_, err = loaders.References.LoadOrWait(key, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
+	_, err = loaders.References.LoadOrWait(preload.LoadKey{ID: key}, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
 		loadCount++
 
 		return &commonpb.TransactionReferenceValue{TransactionId: 2}, nil
@@ -292,9 +292,10 @@ func TestBuildPreloads_EmitsDeclareOnCacheHit(t *testing.T) {
 	c.AccountIncarnations.Put(incarnationID, attributes.Entry[*commonpb.AccountIncarnation]{
 		Tag: incarnationTag, Data: &commonpb.AccountIncarnation{BirthSequence: 10},
 	})
-	cacheID := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(metaKey.Bytes()), 10)
+	cacheID := attributes.KeyIdentity(metaKey.Bytes())
 	c.AccountMetadata.Put(cacheID.ID, attributes.Entry[*commonpb.MetadataValue]{
-		Tag:  cacheID.Tag,
+		Tag:           cacheID.Tag,
+		BirthSequence: 10, HasBirth: true,
 		Data: &commonpb.MetadataValue{},
 	})
 
@@ -456,7 +457,7 @@ func TestBuildPreloads_DeclaresAbsentIndex(t *testing.T) {
 	require.Equal(t, id[:], entry.GetId().GetId())
 	require.Nil(t, entry.GetValue(), "confirmed absence must authorize the key without seeding an index")
 
-	loaded, err := p.Loaders().Indexes.LoadOrWait(id, 0, testCacheEpoch, func() (*commonpb.Index, error) {
+	loaded, err := p.Loaders().Indexes.LoadOrWait(preload.LoadKey{ID: id}, 0, testCacheEpoch, func() (*commonpb.Index, error) {
 		t.Fatal("confirmed absence should be served by the loader")
 
 		return nil, nil

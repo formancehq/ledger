@@ -699,8 +699,7 @@ func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, partResul
 	}
 
 	for _, update := range partResult.kept {
-		primaryID, _ := attributes.MakeKey(update.CanonicalKey)
-		b.bloomUpdates.Volumes = append(b.bloomUpdates.Volumes, primaryID)
+		b.bloomUpdates.Volumes = append(b.bloomUpdates.Volumes, update.ID)
 	}
 
 	if err := b.applyEphemeralPurge(batch, genByte, partResult.purged); err != nil {

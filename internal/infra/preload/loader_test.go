@@ -25,7 +25,7 @@ func TestAttributeLoader_LoadOrWait_FirstLoad(t *testing.T) {
 	key := attributes.NewU128(1, 2)
 
 	loadCount := 0
-	result, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+	result, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 		loadCount++
 
 		return 42, nil
@@ -44,14 +44,14 @@ func TestAttributeLoader_LoadOrWait_CachedResult(t *testing.T) {
 	key := attributes.NewU128(1, 2)
 
 	// First load
-	_, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+	_, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 		return 42, nil
 	})
 	require.NoError(t, err)
 
 	// Second load with same boundary - should use cached value
 	loadCount := 0
-	result, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+	result, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 		loadCount++
 
 		return 999, nil
@@ -70,14 +70,14 @@ func TestAttributeLoader_LoadOrWait_CachedResultWithLowerBoundary(t *testing.T) 
 	key := attributes.NewU128(1, 2)
 
 	// First load at boundary 200
-	_, err := loader.LoadOrWait(key, 200, testCacheEpoch, func() (int, error) {
+	_, err := loader.LoadOrWait(LoadKey{ID: key}, 200, testCacheEpoch, func() (int, error) {
 		return 42, nil
 	})
 	require.NoError(t, err)
 
 	// Second load with lower boundary - should use cached value
 	loadCount := 0
-	result, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+	result, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 		loadCount++
 
 		return 999, nil
@@ -95,7 +95,7 @@ func TestAttributeLoader_LoadOrWait_EpochMismatchReloadsEvenWithLowerBoundary(t 
 	loader := NewAttributeLoader[int]()
 	key := attributes.NewU128(1, 2)
 
-	_, err := loader.LoadOrWait(key, 200, testCacheEpoch, func() (int, error) {
+	_, err := loader.LoadOrWait(LoadKey{ID: key}, 200, testCacheEpoch, func() (int, error) {
 		return 42, nil
 	})
 	require.NoError(t, err)
@@ -103,7 +103,7 @@ func TestAttributeLoader_LoadOrWait_EpochMismatchReloadsEvenWithLowerBoundary(t 
 	const resetCacheEpoch = testCacheEpoch + 1
 
 	loadCount := 0
-	result, err := loader.LoadOrWait(key, 100, resetCacheEpoch, func() (int, error) {
+	result, err := loader.LoadOrWait(LoadKey{ID: key}, 100, resetCacheEpoch, func() (int, error) {
 		loadCount++
 
 		return 999, nil
@@ -114,7 +114,7 @@ func TestAttributeLoader_LoadOrWait_EpochMismatchReloadsEvenWithLowerBoundary(t 
 	assert.True(t, result.FromLoad, "Epoch mismatch should force a fresh load")
 	assert.Equal(t, 1, loadCount, "Load function should be called once after epoch reset")
 
-	result, err = loader.LoadOrWait(key, 100, resetCacheEpoch, func() (int, error) {
+	result, err = loader.LoadOrWait(LoadKey{ID: key}, 100, resetCacheEpoch, func() (int, error) {
 		loadCount++
 
 		return 123, nil
@@ -142,7 +142,7 @@ func TestAttributeLoader_LoadOrWait_ConcurrentLoads(t *testing.T) {
 		var wg sync.WaitGroup
 
 		wg.Go(func() {
-			result, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+			result, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 				loadCount.Add(1)
 				close(loadStarted)
 				<-loadContinue // Wait for signal to continue
@@ -166,7 +166,7 @@ func TestAttributeLoader_LoadOrWait_ConcurrentLoads(t *testing.T) {
 			go func() {
 				defer wg.Done()
 
-				result, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+				result, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 					loadCount.Add(1)
 
 					return 999, nil // Should never be called
@@ -206,7 +206,7 @@ func TestAttributeLoader_LoadOrWait_Error(t *testing.T) {
 	key := attributes.NewU128(1, 2)
 
 	expectedErr := errors.New("load failed")
-	result, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+	result, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 		return 0, expectedErr
 	})
 
@@ -216,7 +216,7 @@ func TestAttributeLoader_LoadOrWait_Error(t *testing.T) {
 
 	// Verify the key is not in the loaded map (error should not cache)
 	loadCount := 0
-	result, err = loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+	result, err = loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 		loadCount++
 
 		return 42, nil
@@ -242,7 +242,7 @@ func TestAttributeLoader_LoadOrWait_ErrorReleasesWaiters(t *testing.T) {
 		var wg sync.WaitGroup
 
 		wg.Go(func() {
-			_, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+			_, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 				close(loadStarted)
 				<-loadContinue
 
@@ -262,7 +262,7 @@ func TestAttributeLoader_LoadOrWait_ErrorReleasesWaiters(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			// This should wait, then try to load again since the first one failed
-			result, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+			result, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 				return 42, nil
 			})
 			require.NoError(t, err)
@@ -302,14 +302,14 @@ func TestAttributeLoader_Release(t *testing.T) {
 	key := attributes.NewU128(1, 2)
 
 	// Load a value
-	_, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+	_, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 		return 42, nil
 	})
 	require.NoError(t, err)
 
 	// Verify it's cached
 	loadCount := 0
-	result, err := loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+	result, err := loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 		loadCount++
 
 		return 999, nil
@@ -320,10 +320,10 @@ func TestAttributeLoader_Release(t *testing.T) {
 	assert.Equal(t, 0, loadCount)
 
 	// Release the key
-	loader.Release(key)
+	loader.Release(LoadKey{ID: key})
 
 	// Should load again
-	result, err = loader.LoadOrWait(key, 100, testCacheEpoch, func() (int, error) {
+	result, err = loader.LoadOrWait(LoadKey{ID: key}, 100, testCacheEpoch, func() (int, error) {
 		loadCount++
 
 		return 123, nil
@@ -342,7 +342,7 @@ func TestAttributeLoader_DifferentKeys(t *testing.T) {
 	key2 := attributes.NewU128(2, 2)
 
 	// Load key1
-	result1, err := loader.LoadOrWait(key1, 100, testCacheEpoch, func() (int, error) {
+	result1, err := loader.LoadOrWait(LoadKey{ID: key1}, 100, testCacheEpoch, func() (int, error) {
 		return 42, nil
 	})
 	require.NoError(t, err)
@@ -350,7 +350,7 @@ func TestAttributeLoader_DifferentKeys(t *testing.T) {
 	assert.True(t, result1.FromLoad)
 
 	// Load key2 - should not use key1's cached value
-	result2, err := loader.LoadOrWait(key2, 100, testCacheEpoch, func() (int, error) {
+	result2, err := loader.LoadOrWait(LoadKey{ID: key2}, 100, testCacheEpoch, func() (int, error) {
 		return 99, nil
 	})
 	require.NoError(t, err)
@@ -377,17 +377,17 @@ func TestCleanupToken_Release(t *testing.T) {
 	key2 := attributes.NewU128(2, 2)
 	key4 := attributes.NewU128(4, 4)
 
-	_, err := loaders.Volumes.LoadOrWait(key1, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
+	_, err := loaders.Volumes.LoadOrWait(LoadKey{ID: key1}, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
 		return &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(42)}, nil
 	})
 	require.NoError(t, err)
 
-	_, err = loaders.Volumes.LoadOrWait(key2, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
+	_, err = loaders.Volumes.LoadOrWait(LoadKey{ID: key2}, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
 		return &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(43)}, nil
 	})
 	require.NoError(t, err)
 
-	_, err = loaders.References.LoadOrWait(key4, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
+	_, err = loaders.References.LoadOrWait(LoadKey{ID: key4}, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
 		return &commonpb.TransactionReferenceValue{TransactionId: 1}, nil
 	})
 	require.NoError(t, err)
@@ -395,8 +395,8 @@ func TestCleanupToken_Release(t *testing.T) {
 	// Create tracker with the loaded keys
 	token := &CleanupToken{
 		Tracked: []TrackedLoader{
-			{Loader: loaders.Volumes, Keys: []attributes.U128{key1, key2}},
-			{Loader: loaders.References, Keys: []attributes.U128{key4}},
+			{Loader: loaders.Volumes, Keys: []LoadKey{{ID: key1}, {ID: key2}}},
+			{Loader: loaders.References, Keys: []LoadKey{{ID: key4}}},
 		},
 	}
 
@@ -405,7 +405,7 @@ func TestCleanupToken_Release(t *testing.T) {
 
 	// Verify all keys were removed - next load should actually load
 	volumeLoadCount := 0
-	_, err = loaders.Volumes.LoadOrWait(key1, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
+	_, err = loaders.Volumes.LoadOrWait(LoadKey{ID: key1}, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
 		volumeLoadCount++
 
 		return &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(100)}, nil
@@ -414,7 +414,7 @@ func TestCleanupToken_Release(t *testing.T) {
 	assert.Equal(t, 1, volumeLoadCount, "Volumes key1 should reload after Release")
 
 	volumeLoadCount2 := 0
-	_, err = loaders.Volumes.LoadOrWait(key2, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
+	_, err = loaders.Volumes.LoadOrWait(LoadKey{ID: key2}, 100, testCacheEpoch, func() (*raftcmdpb.VolumePair, error) {
 		volumeLoadCount2++
 
 		return &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(100)}, nil
@@ -423,11 +423,41 @@ func TestCleanupToken_Release(t *testing.T) {
 	assert.Equal(t, 1, volumeLoadCount2, "Volumes key2 should reload after Release")
 
 	refLoadCount := 0
-	_, err = loaders.References.LoadOrWait(key4, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
+	_, err = loaders.References.LoadOrWait(LoadKey{ID: key4}, 100, testCacheEpoch, func() (*commonpb.TransactionReferenceValue, error) {
 		refLoadCount++
 
 		return &commonpb.TransactionReferenceValue{TransactionId: 2}, nil
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, refLoadCount, "References should reload after Release")
+}
+
+func TestAttributeLoaderSharesOnlyTheSameAccountBirth(t *testing.T) {
+	t.Parallel()
+	loader := NewAttributeLoader[string]()
+	id := attributes.HashU128([]byte("ledger/account/attribute"))
+	old := LoadKey{ID: id, Tag: 7, Birth: 10}
+	current := LoadKey{ID: id, Tag: 7, Birth: 20}
+	result, err := loader.LoadOrWait(old, 100, testCacheEpoch, func() (string, error) {
+		return "before closure", nil
+	})
+	require.NoError(t, err)
+	require.True(t, result.FromLoad)
+
+	result, err = loader.LoadOrWait(current, 100, testCacheEpoch, func() (string, error) {
+		return "after reopening", nil
+	})
+	require.NoError(t, err)
+	require.True(t, result.FromLoad)
+	require.Equal(t, "after reopening", result.Value)
+
+	loader.Release(old)
+	result, err = loader.LoadOrWait(current, 100, testCacheEpoch, func() (string, error) {
+		t.Fatal("current birth should still be shared")
+
+		return "", nil
+	})
+	require.NoError(t, err)
+	require.False(t, result.FromLoad)
+	require.Equal(t, "after reopening", result.Value)
 }

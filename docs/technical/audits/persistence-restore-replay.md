@@ -141,6 +141,12 @@ transaction/audit history remain in the checkpoint. Birth sequence identifies
 a later incarnation of the same address and must not be reset by cross-cluster
 restore. Do not treat discarded cache entries as the proof of primary deletion.
 
+Restart and install a checkpoint that mixes legacy birth-scoped account cache
+rows with canonical rows carrying a birth. A matching legacy Gen1 value can
+supply a missing Gen0 slot. Legacy and canonical tombstones must each shadow
+the appropriate live row. Validate the installed cache separately from
+cross-cluster restore, which discards the source cache.
+
 Capture a funded account with two asset/color cells and metadata in a first
 checkpoint. Drain its last live cell, verify the closure and current-row
 absence, and capture a second checkpoint. In a separate path, re-fund the

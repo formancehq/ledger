@@ -16,6 +16,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/pkg/worker"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -729,8 +730,8 @@ func TestCacheSnapshotter_RestorePreRotation(t *testing.T) {
 	require.NoError(t, err)
 
 	batch := dataStore.OpenWriteSession()
-	require.NoError(t, writeCacheRaw(batch, genByte, dal.SubAttrBoundary, boundaryU128, 11, false, boundaryBytes))
-	require.NoError(t, writeCacheRaw(batch, genByte, dal.SubAttrVolume, volU128, 22, false, volBytes))
+	require.NoError(t, writeCacheRaw(batch, genByte, dal.SubAttrBoundary, boundaryU128, 11, false, boundaryBytes, kv.None[uint64]()))
+	require.NoError(t, writeCacheRaw(batch, genByte, dal.SubAttrVolume, volU128, 22, false, volBytes, kv.None[uint64]()))
 	require.NoError(t, batch.Commit())
 
 	// Sanity: no meta keys written.
@@ -825,7 +826,7 @@ func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	gen0ByteAtPut := byte(registry.Cache.CurrentGeneration() % 2)
 
 	batch := dataStore.OpenWriteSession()
-	require.NoError(t, writeCacheRaw(batch, gen0ByteAtPut, dal.SubAttrLedgerMetadata, id, tag, false, liveBytes))
+	require.NoError(t, writeCacheRaw(batch, gen0ByteAtPut, dal.SubAttrLedgerMetadata, id, tag, false, liveBytes, kv.None[uint64]()))
 	require.NoError(t, batch.Commit())
 
 	// Step 2: Rotate — memory rotation, then writeCacheRotation on disk.
@@ -853,7 +854,7 @@ func TestCacheSnapshotter_EN1242_DeleteAfterRotationCrashRestart(t *testing.T) {
 	_, _, err = ks.Tombstone(canonical)
 	require.NoError(t, err, "Tombstone must succeed via the gen1→gen0 write")
 
-	require.NoError(t, writeCacheTombstone(batch, gen0Byte, dal.SubAttrLedgerMetadata, id, tag))
+	require.NoError(t, writeCacheTombstone(batch, gen0Byte, dal.SubAttrLedgerMetadata, id, tag, kv.None[uint64]()))
 	require.NoError(t, batch.Commit())
 
 	// Pre-restart sanity: Gen0 mem = fabricated tombstone (borrowed tag),
@@ -1220,4 +1221,35 @@ func TestCacheSnapshotter_EN1527_RestoreRejectsUnknownGenerationByte(t *testing.
 	err := snapshotter.RestoreFromStore(dataStore)
 	require.Error(t, err, "restore must fail on a cache row with an out-of-range generation byte")
 	require.Contains(t, err.Error(), "generation byte")
+}
+
+func TestReplayBloomIncludesCanonicalAccountSlots(t *testing.T) {
+	t.Parallel()
+	fsm, _, _ := newTestMachine(t)
+	config := &commonpb.ClusterConfig{
+		BloomVolumes:  &commonpb.BloomTypeConfig{ExpectedKeys: 1000, FpRate: 0.001},
+		BloomMetadata: &commonpb.BloomTypeConfig{ExpectedKeys: 1000, FpRate: 0.001},
+	}
+	filters := bloom.NewFilterSet(config, noop.NewMeterProvider().Meter("test"))
+	fsm.cacheSnapshotter.bloomFilters = filters
+
+	account := domain.AccountKey{LedgerName: "ledger", Account: "alice"}
+	volume := attributes.KeyIdentity(domain.NewVolumeKey(account.LedgerName, account.Account, "USD", "").Bytes())
+	metadata := attributes.KeyIdentity((domain.MetadataKey{AccountKey: account, Key: "status"}).Bytes())
+	legacy := attributes.LegacyIncarnationCacheKey(metadata, 12)
+	fsm.Registry.Cache.Volumes.Gen0().Put(volume.ID, attributes.Entry[*raftcmdpb.VolumePair]{
+		Tag: volume.Tag, Data: &raftcmdpb.VolumePair{}, BirthSequence: 13, HasBirth: true,
+	})
+	fsm.Registry.Cache.AccountMetadata.Gen1().Put(metadata.ID, attributes.Entry[*commonpb.MetadataValue]{
+		Tag: metadata.Tag, Data: commonpb.NewStringValue("current"), BirthSequence: 13, HasBirth: true,
+	})
+	fsm.Registry.Cache.AccountMetadata.Gen0().Put(legacy.ID, attributes.Entry[*commonpb.MetadataValue]{
+		Tag: legacy.Tag, Data: commonpb.NewStringValue("old"),
+	})
+
+	require.NoError(t, fsm.cacheSnapshotter.replayBloomFromCache(t.Context()))
+	snap := filters.Snapshot()
+	require.True(t, snap.FilterForAttrType(dal.SubAttrVolume).MayContain(volume.ID))
+	require.True(t, snap.FilterForAttrType(dal.SubAttrMetadata).MayContain(metadata.ID))
+	require.False(t, snap.FilterForAttrType(dal.SubAttrMetadata).MayContain(legacy.ID))
 }

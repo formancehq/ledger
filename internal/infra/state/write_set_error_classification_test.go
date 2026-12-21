@@ -319,9 +319,9 @@ func TestValidateTransientVolumes_BaseReadFaultSurfaces(t *testing.T) {
 		Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
 	})
 	require.NoError(t, err)
-	cacheID := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(volKey.Bytes()), 0)
+	cacheID := attributes.KeyIdentity(volKey.Bytes())
 	machine.Registry.Cache.Volumes.Put(cacheID.ID, attributes.Entry[*raftcmdpb.VolumePair]{
-		Tag: cacheID.Tag ^ 1, Data: &raftcmdpb.VolumePair{},
+		Tag: cacheID.Tag ^ 1, BirthSequence: 0, HasBirth: true, Data: &raftcmdpb.VolumePair{},
 	})
 
 	// Build a proposal-wide gated scope that admits the ledger and the volume key.

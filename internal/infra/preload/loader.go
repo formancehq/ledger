@@ -10,16 +10,30 @@ import (
 
 const loaderShards = 256
 
+// LoadKey identifies a preload by its canonical hash and the birth read from
+// the same snapshot as the value. Non-account loads use birth zero.
+type LoadKey struct {
+	ID    attributes.U128
+	Tag   uint64
+	Birth uint64
+}
+
 // loadedEntry stores a loaded attribute value with the cache state that made
 // the value safe to reuse.
 type loadedEntry[T any] struct {
 	boundary   uint64
 	cacheEpoch uint64
+	tag        uint64
+	birth      uint64
 	value      T
 }
 
-func (e *loadedEntry[T]) validFor(boundary, cacheEpoch uint64) bool {
-	return e.cacheEpoch == cacheEpoch && e.boundary >= boundary
+func (e *loadedEntry[T]) validFor(key LoadKey, boundary, cacheEpoch uint64) bool {
+	return e.matches(key) && e.cacheEpoch == cacheEpoch && e.boundary >= boundary
+}
+
+func (e *loadedEntry[T]) matches(key LoadKey) bool {
+	return e.tag == key.Tag && e.birth == key.Birth
 }
 
 // loaderShard is one of loaderShards independent partitions, each with its own
@@ -58,7 +72,7 @@ func NewAttributeLoader[T any]() *AttributeLoader[T] {
 	return al
 }
 
-// shard returns the shard for the given key. U128 keys are BLAKE3 hashes,
+// shard returns the shard for the given key. U128 keys are XXH3 hashes,
 // so Lo() is uniformly distributed and a simple bit-mask suffices.
 func (al *AttributeLoader[T]) shard(key attributes.U128) *loaderShard[T] {
 	return &al.shards[key.Lo()&(loaderShards-1)]
@@ -67,19 +81,19 @@ func (al *AttributeLoader[T]) shard(key attributes.U128) *loaderShard[T] {
 // LoadOrWait loads an attribute value or waits for an ongoing load.
 // It returns the value and whether we actually performed a load (vs using cached).
 // The loadFn is called only if the value needs to be loaded from store.
-func (al *AttributeLoader[T]) LoadOrWait(key attributes.U128, boundary, cacheEpoch uint64, loadFn func() (T, error)) (*LoadResult[T], error) {
-	s := al.shard(key)
+func (al *AttributeLoader[T]) LoadOrWait(key LoadKey, boundary, cacheEpoch uint64, loadFn func() (T, error)) (*LoadResult[T], error) {
+	s := al.shard(key.ID)
 
 	// Fast path: check if already loaded using read lock
 	s.mu.RLock()
 
-	if cached, ok := s.loaded[key]; ok && cached.validFor(boundary, cacheEpoch) {
+	if cached, ok := s.loaded[key.ID]; ok && cached.validFor(key, boundary, cacheEpoch) {
 		s.mu.RUnlock()
 
 		return &LoadResult[T]{Value: cached.value, FromLoad: false}, nil
 	}
 	// Check if someone is already loading this key
-	waitCh, isLoading := s.loading[key]
+	waitCh, isLoading := s.loading[key.ID]
 	s.mu.RUnlock()
 
 	if isLoading {
@@ -88,7 +102,7 @@ func (al *AttributeLoader[T]) LoadOrWait(key attributes.U128, boundary, cacheEpo
 		// Re-check with read lock
 		s.mu.RLock()
 
-		if cached, ok := s.loaded[key]; ok && cached.validFor(boundary, cacheEpoch) {
+		if cached, ok := s.loaded[key.ID]; ok && cached.validFor(key, boundary, cacheEpoch) {
 			s.mu.RUnlock()
 
 			return &LoadResult[T]{Value: cached.value, FromLoad: false}, nil
@@ -103,14 +117,14 @@ func (al *AttributeLoader[T]) LoadOrWait(key attributes.U128, boundary, cacheEpo
 	s.mu.Lock()
 
 	// Double-check after acquiring write lock (another goroutine might have loaded it)
-	if cached, ok := s.loaded[key]; ok && cached.validFor(boundary, cacheEpoch) {
+	if cached, ok := s.loaded[key.ID]; ok && cached.validFor(key, boundary, cacheEpoch) {
 		s.mu.Unlock()
 
 		return &LoadResult[T]{Value: cached.value, FromLoad: false}, nil
 	}
 
 	// Check again if someone started loading while we were waiting for the lock
-	if waitCh, ok := s.loading[key]; ok {
+	if waitCh, ok := s.loading[key.ID]; ok {
 		s.mu.Unlock()
 		// Wait and retry from the beginning
 		<-waitCh
@@ -120,7 +134,7 @@ func (al *AttributeLoader[T]) LoadOrWait(key attributes.U128, boundary, cacheEpo
 
 	// We're the one who will load - mark as loading
 	waitCh = make(chan struct{})
-	s.loading[key] = waitCh
+	s.loading[key.ID] = waitCh
 	s.mu.Unlock()
 
 	// Perform the actual load (outside of lock)
@@ -128,10 +142,10 @@ func (al *AttributeLoader[T]) LoadOrWait(key attributes.U128, boundary, cacheEpo
 
 	// Update state with write lock
 	s.mu.Lock()
-	delete(s.loading, key)
+	delete(s.loading, key.ID)
 
 	if err == nil {
-		s.loaded[key] = &loadedEntry[T]{boundary: boundary, cacheEpoch: cacheEpoch, value: value}
+		s.loaded[key.ID] = &loadedEntry[T]{boundary: boundary, cacheEpoch: cacheEpoch, tag: key.Tag, birth: key.Birth, value: value}
 	}
 
 	close(waitCh)
@@ -148,13 +162,15 @@ func (al *AttributeLoader[T]) LoadOrWait(key attributes.U128, boundary, cacheEpo
 
 // Release removes the loaded entry for the given key.
 // This should be called after the command has been applied and the cache updated.
-func (al *AttributeLoader[T]) Release(key attributes.U128) {
-	s := al.shard(key)
+func (al *AttributeLoader[T]) Release(key LoadKey) {
+	s := al.shard(key.ID)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	delete(s.loaded, key)
+	if entry, ok := s.loaded[key.ID]; ok && entry.matches(key) {
+		delete(s.loaded, key.ID)
+	}
 }
 
 // Loaders groups all attribute loaders by type.
@@ -196,13 +212,13 @@ func NewLoaders() *Loaders {
 // LoaderOps is the non-generic interface satisfied by every AttributeLoader[T].
 // It captures the Release operation needed by CleanupToken.
 type LoaderOps interface {
-	Release(attributes.U128)
+	Release(LoadKey)
 }
 
 // TrackedLoader pairs a loader with the keys that were loaded through it.
 type TrackedLoader struct {
 	Loader LoaderOps
-	Keys   []attributes.U128
+	Keys   []LoadKey
 }
 
 // CleanupToken tracks which keys were loaded for each attribute type.

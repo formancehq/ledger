@@ -23,15 +23,27 @@ covered incarnation count and requires no enumeration of residual assets or
 colors; see [usage counters](../usage/counters.md#complete-account-closure).
 
 Admission declares each dependent volume or metadata key and its account
-incarnation. Coverage-only declarations use the incarnation visible at apply.
-When a dependent value needs to be loaded from disk, admission reads it and
-its owner from the same Pebble snapshot. The seed includes the source birth.
+incarnation. Primary keys, coverage IDs, cache keys, and Bloom hashes use the
+same address-based identity. Cache values and tombstones carry the owner's
+`BirthSequence`, including birth zero. This lets recovery replay canonical
+hashes into Bloom and bounds new cache state to one slot per key in each Raft
+cache generation, even when the account closes and reopens within that span.
+
+A hit requires the currently observed owner and a matching birth within the
+predicted cache horizon. Coverage-only declarations use the owner visible at
+apply. Admission reads disk-loaded children and their owner from the same
+Pebble snapshot and shares a load only with a caller that observed that birth.
 Apply rejects an incarnation or attribute seed whose birth is at or beyond
-the next log sequence. Older seeds can fill their original cache slot until
-rotation. Reads resolve the current incarnation and use its birth, so those
-old slots stay unreachable after closure or re-funding. Cache keys combine
-the birth and the address-based attribute ID and tag, including for birth
-zero. Primary keys, coverage IDs, and Bloom hashes stay address based.
+the next log sequence. Older seeds can fill empty canonical slots. The
+covered owner read makes those values invisible after closure or re-funding,
+and the current birth can replace them. Seeds preserve newer births and
+same-birth writes and tombstones in both cache generations. Gen0 wins reads,
+and a matching Gen1 value supplies the bytes when a seed needs to fill Gen0.
+
+The cache lookup adds no coverage keys, Pebble reads or Raft bytes. New bound
+cache rows add eight bytes for the birth. During forward recovery, lookups
+can fall back to the legacy salted slot for the requested birth within each
+generation. Legacy rows age out through ordinary rotation.
 A TRANSIENT account can have a
 dated incarnation from an earlier persistence mode. A steady TRANSIENT
 account that stores metadata gets an owner for seed provenance without

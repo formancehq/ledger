@@ -7,6 +7,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -85,10 +86,11 @@ func TestAccountPreloadKeepsAnOldSeedUnreachableAfterReopening(t *testing.T) {
 	defer func() { require.NoError(t, batch.Cancel()) }()
 	require.NoError(t, fsm.Preload(plan, batch, 0))
 
-	oldID := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), 100)
-	entry, found := fsm.Registry.Cache.AccountMetadata.Get(oldID.ID)
+	canonical := attributes.KeyIdentity(key.Bytes())
+	entry, found := fsm.Registry.Cache.AccountMetadata.Get(canonical.ID)
 	require.True(t, found)
 	require.Equal(t, commonpb.NewStringValue("old status"), entry.Data)
+	require.Equal(t, kv.Some(uint64(100)), entry.Birth())
 	derived := NewDerivedRegistry(fsm.Registry)
 	_, err := derived.AccountMetadata.Get(key)
 	require.ErrorIs(t, err, domain.ErrNotFound)
@@ -101,6 +103,20 @@ func TestAccountPreloadKeepsAnOldSeedUnreachableAfterReopening(t *testing.T) {
 	current, err := derived.AccountMetadata.Get(key)
 	require.NoError(t, err)
 	require.Equal(t, commonpb.NewStringValue("current status"), current)
+
+	fresh := commonpb.NewStringValue("written after the scan")
+	derived.AccountMetadata.Put(key, fresh)
+	updates, deletions, err := derived.AccountMetadata.Merge()
+	require.NoError(t, err)
+	require.NoError(t, flushAttributeAndCache(fsm.Registry.AccountMetadata.Attr(), batch, 0,
+		dal.SubAttrMetadata, updates, deletions, nil, "metadata"))
+	require.NoError(t, fsm.Preload(plan, batch, 0))
+	got, err := derived.AccountMetadata.GetBase(key)
+	require.NoError(t, err)
+	require.Equal(t, fresh, got, "a same-birth seed must preserve the newer Gen0 write")
+	prior, found := fsm.Registry.Cache.AccountMetadata.Gen1().Get(canonical.ID)
+	require.True(t, found)
+	require.Equal(t, current, prior.Data, "the newer Gen0 write must not backdate Gen1")
 }
 
 func TestPrepareAccountPreloadUsesZeroBirthAfterDecode(t *testing.T) {
@@ -115,7 +131,8 @@ func TestPrepareAccountPreloadUsesZeroBirthAfterDecode(t *testing.T) {
 	seeds, err := fsm.prepareAccountPreload(decoded.GetAttributes())
 	require.NoError(t, err)
 	require.Len(t, seeds, 1)
-	require.Equal(t, attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), 0), seeds[0].cacheID)
+	require.Equal(t, attributes.KeyIdentity(key.Bytes()).ID.Bytes(), seeds[0].GetId().GetId())
+	require.Zero(t, seeds[0].GetValue().GetBirthSequence())
 
 	decoded.Attributes[0].Value = nil
 	seeds, err = fsm.prepareAccountPreload(decoded.GetAttributes())

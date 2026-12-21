@@ -18,8 +18,8 @@ The FSM checks incarnation coverage after each proposal that passes transient-vo
 
 The fixtures follow the [account lifetime contract](account-lifecycle.md).
 Both baseline and existing-account cases declare incarnation coverage. Cache
-entries carry their canonical collision tags; dependent volume entries use the
-owner's birth-scoped identity.
+entries carry their canonical collision tags. Dependent volume entries carry
+the owner's birth sequence as part of the value.
 
 ## Local benchmark
 

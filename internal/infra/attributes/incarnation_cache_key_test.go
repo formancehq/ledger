@@ -6,23 +6,24 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 )
 
-func TestIncarnationCacheKeySeparatesBirthsFromPrimaryIdentity(t *testing.T) {
+func TestLegacyIncarnationCacheKeySeparatesBirthsFromPrimaryIdentity(t *testing.T) {
 	t.Parallel()
 	canonical := []byte("ledger/account\x01status")
 
 	primary := append([]byte(nil), canonical...)
-	first := MakeIncarnationCacheKey(KeyIdentity(canonical), 41)
-	second := MakeIncarnationCacheKey(KeyIdentity(canonical), 42)
+	first := LegacyIncarnationCacheKey(KeyIdentity(canonical), 41)
+	second := LegacyIncarnationCacheKey(KeyIdentity(canonical), 42)
 	primaryID, _ := MakeKey(canonical)
 
 	require.NotEqual(t, first.ID, second.ID)
 	require.NotEqual(t, first.ID, primaryID)
 	require.NotEqual(t, second.ID, primaryID)
-	require.Equal(t, first, MakeIncarnationCacheKey(KeyIdentity(canonical), 41))
+	require.Equal(t, first, LegacyIncarnationCacheKey(KeyIdentity(canonical), 41))
 	require.Equal(t, primary, canonical, "cache identity must not modify the primary or Bloom key")
-	require.NotEqual(t, primaryID, MakeIncarnationCacheKey(KeyIdentity(canonical), 0).ID)
+	require.NotEqual(t, primaryID, LegacyIncarnationCacheKey(KeyIdentity(canonical), 0).ID)
 }
 
 func TestAbsentIncarnationUsesProposalOverlayButNotOldCache(t *testing.T) {
@@ -32,8 +33,8 @@ func TestAbsentIncarnationUsesProposalOverlayButNotOldCache(t *testing.T) {
 	_, _, err := store.Put([]byte(key.name), "old-canonical-slot")
 	require.NoError(t, err)
 	derived := NewDerivedKeyStore(store)
-	derived.SetCacheIdentityResolver(func(testKey) (IDWithTag, bool, error) {
-		return IDWithTag{}, false, nil
+	derived.SetAccountBirthResolver(func(testKey) (kv.Optional[uint64], error) {
+		return kv.None[uint64](), nil
 	})
 	_, err = derived.Get(key)
 	require.ErrorIs(t, err, domain.ErrNotFound)
@@ -60,28 +61,33 @@ func TestAbsentIncarnationUsesProposalOverlayButNotOldCache(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrNotFound)
 }
 
-func TestKeyStoreExplicitIncarnationSlots(t *testing.T) {
+func TestKeyStoreReplacesAccountBirthInCanonicalSlot(t *testing.T) {
 	t.Parallel()
 	store := newTestKeyStore()
 	canonical := []byte("ledger/account\x01status")
+	key := KeyIdentity(canonical)
+	oldBirth, newBirth := kv.Some(uint64(41)), kv.Some(uint64(42))
 
-	oldBirth := MakeIncarnationCacheKey(KeyIdentity(canonical), 41)
-	newBirth := MakeIncarnationCacheKey(KeyIdentity(canonical), 42)
-	_, written, err := store.PutWithID(canonical, oldBirth, "old")
+	_, written, err := store.PutForBirth(canonical, "old", oldBirth)
 	require.NoError(t, err)
-	require.Equal(t, oldBirth, written)
-	_, _, err = store.GetWithID(canonical, newBirth)
-	require.Error(t, err)
-	_, _, err = store.PutWithID(canonical, newBirth, "new")
+	require.Equal(t, key, written)
+	_, _, err = store.GetForBirth(canonical, newBirth)
+	require.ErrorIs(t, err, domain.ErrNotFound)
+
+	prior, written, err := store.PutForBirth(canonical, "new", newBirth)
 	require.NoError(t, err)
-	value, _, err := store.GetWithID(canonical, newBirth)
+	require.Equal(t, key, written)
+	require.False(t, prior.IsDefined())
+	value, _, err := store.GetForBirth(canonical, newBirth)
 	require.NoError(t, err)
 	require.Equal(t, "new", value)
-	_, _, err = store.TombstoneWithID(canonical, newBirth)
+	_, _, err = store.GetForBirth(canonical, oldBirth)
+	require.ErrorIs(t, err, domain.ErrNotFound)
+
+	_, _, err = store.TombstoneForBirth(canonical, newBirth)
 	require.NoError(t, err)
-	_, _, err = store.GetWithID(canonical, newBirth)
-	require.Error(t, err)
-	value, _, err = store.GetWithID(canonical, oldBirth)
-	require.NoError(t, err)
-	require.Equal(t, "old", value)
+	entry, ok := store.GetEntry(canonical)
+	require.True(t, ok)
+	require.True(t, entry.Deleted)
+	require.Equal(t, newBirth, entry.Birth())
 }

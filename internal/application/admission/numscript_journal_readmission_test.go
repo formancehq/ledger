@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -88,11 +88,10 @@ func moveJournalTestPayoutAccount(t *testing.T, h *metadataReplayHarness) {
 	incarnation, getErr := h.admission.attrs.AccountIncarnation.Get(h.admission.store, account.Bytes())
 	require.NoError(t, getErr)
 	require.NotNil(t, incarnation)
-	identity := attributes.MakeIncarnationCacheKey(attributes.KeyIdentity(key.Bytes()), incarnation.GetBirthSequence())
 	batch := h.admission.store.OpenWriteSession()
 	_, putErr := h.admission.attrs.Metadata.Set(batch, key.Bytes(), commonpb.NewStringValue("reserve"))
 	require.NoError(t, putErr)
-	_, _, putErr = h.machine.Registry.AccountMetadata.KeyStore().PutWithID(key.Bytes(), identity, commonpb.NewStringValue("reserve"))
+	_, _, putErr = h.machine.Registry.AccountMetadata.KeyStore().PutForBirth(key.Bytes(), commonpb.NewStringValue("reserve"), kv.Some(incarnation.GetBirthSequence()))
 	require.NoError(t, putErr)
 	require.NoError(t, batch.Commit())
 }
