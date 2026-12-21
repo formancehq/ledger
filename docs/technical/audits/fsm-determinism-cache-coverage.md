@@ -675,10 +675,11 @@ selected nil constraints, empty regex versus unset, and sorted error selection.
 These facade changes must not alter wire encoding, persisted state, raw FSM
 dispatch, coverage, or the existing proposal cutover boundary.
 
-## Account lifetime and purge evidence
+## Account retention evidence
 
 The model oracle in `tests/oracle/` applies the final chart only to accounts
 written by the successful proposal. Its state forks must preserve untouched
-current state while later writes can convert and close older accounts. The
-deterministic account-lifetime tests cover type-only preservation, final-chart
-selection and terminal metadata cleanup independently of a stochastic run.
+current state while later writes apply the current account type without deleting
+volumes or unrelated metadata. Deterministic account-retention tests cover
+type-only preservation, final-chart selection and metadata retention independently
+of a stochastic run.

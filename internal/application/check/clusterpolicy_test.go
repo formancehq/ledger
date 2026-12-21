@@ -22,7 +22,7 @@ func writeClusterPolicyRow(t *testing.T, store *dal.Store, policy *commonpb.Clus
 // Operational policy is deliberately outside the business integrity contract.
 func TestCheckClusterPolicyIsOperationalState(t *testing.T) {
 	t.Parallel()
-	machine, store, attrs := newFSMPurgeMachine(t)
+	machine, store, attrs := newFSMMachine(t)
 	policy := machine.State.ClusterPolicy.CloneVT()
 	policy.Revision = 2
 	policy.MetadataMaxValueBytes = domain.DefaultMetadataMaxValueBytes * 2
@@ -31,24 +31,24 @@ func TestCheckClusterPolicyIsOperationalState(t *testing.T) {
 	// No audit predecessor carries the live policy for native business replay.
 	machine.State.UpdateClusterPolicy(policy)
 	writeClusterPolicyRow(t, store, policy)
-	applyFSMPurgeProposal(t, machine, store, attrs, machine.State.LastAppliedIndex+1, fsmPurgeCreateLedgerOrder())
-	applyFSMPurgeProposal(t, machine, store, attrs, machine.State.LastAppliedIndex+1,
-		fsmPurgeSaveMetadataOrder("t-13:001", "large", strings.Repeat("x", int(domain.DefaultMetadataMaxValueBytes)+1)))
+	applyFSMProposal(t, machine, store, attrs, machine.State.LastAppliedIndex+1, fsmCreateLedgerOrder())
+	applyFSMProposal(t, machine, store, attrs, machine.State.LastAppliedIndex+1,
+		fsmSaveMetadataOrder("t-13:001", "large", strings.Repeat("x", int(domain.DefaultMetadataMaxValueBytes)+1)))
 	require.NoError(t, store.Flush())
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+	require.Empty(t, runFSMCheck(t, store, attrs))
 	// Even a malformed or absent operational row is not business corruption.
 	writeClusterPolicyRow(t, store, &commonpb.ClusterPolicy{Revision: 99, MetadataMaxValueBytes: 1})
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+	require.Empty(t, runFSMCheck(t, store, attrs))
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.DeleteKey([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}))
 	require.NoError(t, batch.Commit())
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+	require.Empty(t, runFSMCheck(t, store, attrs))
 }
 
 func TestCheckClusterPolicyWithoutBusinessHistory(t *testing.T) {
 	t.Parallel()
 	store := createTestStore(t)
 	writeClusterPolicyRow(t, store, &commonpb.ClusterPolicy{Revision: 3, QueryCheckpointLimit: 5})
-	_, _, attrs := newFSMPurgeMachine(t)
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+	_, _, attrs := newFSMMachine(t)
+	require.Empty(t, runFSMCheck(t, store, attrs))
 }

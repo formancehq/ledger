@@ -35,30 +35,30 @@ func TestCheckAuditBoundaryMirrorLifecycle(t *testing.T) {
 	for _, scenario := range []string{"fill_gap", "no_op", "rejected_gap", "rejected_overflow", "deleted", "incomplete_chain"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			machine, store, attrs := newFSMPurgeMachine(t)
-			applyFSMPurgeProposal(t, machine, store, attrs, 1, createMirrorLedgerOrder("mirror"))
-			applyFSMPurgeProposal(t, machine, store, attrs, 2, auditBoundaryFillGap("mirror", 1, 10))
-			require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+			machine, store, attrs := newFSMMachine(t)
+			applyFSMProposal(t, machine, store, attrs, 1, createMirrorLedgerOrder("mirror"))
+			applyFSMProposal(t, machine, store, attrs, 2, auditBoundaryFillGap("mirror", 1, 10))
+			require.Empty(t, runFSMCheck(t, store, attrs))
 			switch scenario {
 			case "no_op":
 				// Rejected duplicate effects in the same successful proposal must
 				// not become authoritative simply because another order is fresh.
-				applyFSMPurgeProposal(t, machine, store, attrs, 3,
+				applyFSMProposal(t, machine, store, attrs, 3,
 					auditBoundaryFillGap("mirror", 1, 99), auditBoundaryFillGap("mirror", 2, 10))
 			case "rejected_gap":
-				result := applyFSMPurgeProposalResult(t, machine, store, attrs, 3, auditBoundaryFillGap("mirror", 3, 99))
+				result := applyFSMProposalResult(t, machine, store, attrs, 3, auditBoundaryFillGap("mirror", 3, 99))
 				require.Len(t, result.Results, 1)
 				var gap *domain.ErrMirrorV2LogIDGap
 				require.ErrorAs(t, result.Results[0].Error, &gap)
 				require.Equal(t, uint64(2), gap.Expected)
 			case "rejected_overflow":
-				result := applyFSMPurgeProposalResult(t, machine, store, attrs, 3, auditBoundaryFillGap("mirror", 2, math.MaxUint64))
+				result := applyFSMProposalResult(t, machine, store, attrs, 3, auditBoundaryFillGap("mirror", 2, math.MaxUint64))
 				require.Len(t, result.Results, 1)
 				var exhausted *domain.ErrSequenceExhausted
 				require.ErrorAs(t, result.Results[0].Error, &exhausted)
 				require.Equal(t, domain.SequenceCounterTransactionID, exhausted.Counter)
 			case "deleted":
-				applyFSMPurgeProposal(t, machine, store, attrs, 3, &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
+				applyFSMProposal(t, machine, store, attrs, 3, &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
 					LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "mirror", Payload: &raftcmdpb.LedgerScopedOrder_DeleteLedger{DeleteLedger: &raftcmdpb.DeleteLedgerOrder{}}},
 				}})
 			case "incomplete_chain":
@@ -73,7 +73,7 @@ func TestCheckAuditBoundaryMirrorLifecycle(t *testing.T) {
 				require.NoError(t, batch.SetProto(key, entry))
 				require.NoError(t, batch.Commit())
 			}
-			findings := runFSMPurgeCheck(t, store, attrs)
+			findings := runFSMCheck(t, store, attrs)
 			if scenario == "incomplete_chain" {
 				require.NotEmpty(t, errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH))
 				require.Empty(t, errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH), "a verified prefix is not final state")
@@ -113,9 +113,9 @@ func TestCheckAuditBoundaryCorruption(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			machine, store, attrs := newFSMPurgeMachine(t)
-			applyFSMPurgeProposal(t, machine, store, attrs, 1, createMirrorLedgerOrder("mirror"))
-			require.Empty(t, runFSMPurgeCheck(t, store, attrs), "healthy full-Check control")
+			machine, store, attrs := newFSMMachine(t)
+			applyFSMProposal(t, machine, store, attrs, 1, createMirrorLedgerOrder("mirror"))
+			require.Empty(t, runFSMCheck(t, store, attrs), "healthy full-Check control")
 
 			reader, err := store.NewReadHandle()
 			require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestCheckAuditBoundaryCorruption(t *testing.T) {
 				writeBoundaries(t, store, attrs, "mirror", boundary)
 			}
 
-			findings := runFSMPurgeCheck(t, store, attrs)
+			findings := runFSMCheck(t, store, attrs)
 			hash := errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH)
 			boundaries := errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH)
 			require.Len(t, hash, tc.wantHash, "all findings: %v", findings)
@@ -158,9 +158,9 @@ func TestCheckAuditBoundaryCorruption(t *testing.T) {
 
 func TestCheckAuditItemSurplusUnderParent(t *testing.T) {
 	t.Parallel()
-	machine, store, attrs := newFSMPurgeMachine(t)
-	applyFSMPurgeProposal(t, machine, store, attrs, 1, createMirrorLedgerOrder("mirror"))
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+	machine, store, attrs := newFSMMachine(t)
+	applyFSMProposal(t, machine, store, attrs, 1, createMirrorLedgerOrder("mirror"))
+	require.Empty(t, runFSMCheck(t, store, attrs))
 
 	serialized, err := auditBoundaryFillGap("mirror", 1, 99).MarshalVT()
 	require.NoError(t, err)
@@ -170,7 +170,7 @@ func TestCheckAuditItemSurplusUnderParent(t *testing.T) {
 	require.NoError(t, batch.SetProto(key, &auditpb.AuditItem{OrderIndex: 1, LogSequence: 1, SerializedOrder: serialized}))
 	require.NoError(t, batch.Commit())
 
-	findings := runFSMPurgeCheck(t, store, attrs)
+	findings := runFSMCheck(t, store, attrs)
 	hashes := errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH)
 	require.Len(t, hashes, 1, "a structurally valid item still needs hash verification: %v", findings)
 	require.NotContains(t, hashes[0].GetMessage(), "physical identity or parent membership")
@@ -189,9 +189,9 @@ func TestCheckAuditBoundaryIncompleteOrderReportsFinding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			machine, store, attrs := newFSMPurgeMachine(t)
-			applyFSMPurgeProposal(t, machine, store, attrs, 1, createMirrorLedgerOrder("mirror"))
-			require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+			machine, store, attrs := newFSMMachine(t)
+			applyFSMProposal(t, machine, store, attrs, 1, createMirrorLedgerOrder("mirror"))
+			require.Empty(t, runFSMCheck(t, store, attrs))
 
 			reader, err := store.NewReadHandle()
 			require.NoError(t, err)
@@ -212,7 +212,7 @@ func TestCheckAuditBoundaryIncompleteOrderReportsFinding(t *testing.T) {
 			boundary.NextTransactionId = 100
 			writeBoundaries(t, store, attrs, "mirror", boundary)
 
-			findings := runFSMPurgeCheck(t, store, attrs)
+			findings := runFSMCheck(t, store, attrs)
 			hashes := errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH)
 			require.Len(t, hashes, 1, "all findings: %v", findings)
 			require.Equal(t, "audit entry 2 item 0 has no decodable order type; final ledger policy and boundary verification is incomplete", hashes[0].GetMessage())

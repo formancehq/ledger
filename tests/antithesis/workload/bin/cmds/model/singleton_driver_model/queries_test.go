@@ -791,7 +791,7 @@ func TestAccountDatesMatch(t *testing.T) {
 	t.Parallel()
 
 	written := func(writes uint64) oracle.Incarnation {
-		return oracle.Incarnation{Writes: writes, Open: true}
+		return oracle.Incarnation{Writes: writes}
 	}
 	dates := func(inserted, updated uint64) *commonpb.Account {
 		return &commonpb.Account{InsertionDate: stamp(inserted), UpdatedAt: stamp(updated), FirstUsage: stamp(1)}

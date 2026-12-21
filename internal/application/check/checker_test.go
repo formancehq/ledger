@@ -46,13 +46,13 @@ func TestCheckerBoundaryRebuildRejectsExhaustedCounters(t *testing.T) {
 			logs := engine.processAndCommit(createTransactionOrder("ledger", true, &commonpb.Posting{
 				Source: "world", Destination: "alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1),
 			}))
-			require.Empty(t, runFSMPurgeCheck(t, engine.store, engine.attrs))
+			require.Empty(t, runFSMCheck(t, engine.store, engine.attrs))
 			log := logs[0]
 			tc.tamper(log.GetPayload().GetApply().GetLog())
 			batch := engine.store.OpenWriteSession()
 			require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{log}))
 			require.NoError(t, batch.Commit())
-			findings := runFSMPurgeCheck(t, engine.store, engine.attrs)
+			findings := runFSMCheck(t, engine.store, engine.attrs)
 			require.NotEmpty(t, errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH))
 			require.Empty(t, errorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH),
 				"a forged terminal ID must not seed or wrap the boundary expectation")

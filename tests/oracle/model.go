@@ -47,7 +47,6 @@ type Incarnation struct {
 	// Writes counts the committed bulks that wrote a volume or metadata of
 	// the account in the current lifetime.
 	Writes uint64
-	Open   bool
 }
 
 // VolumeKey is one (address, asset, color) cell of the volume table. Color ""
@@ -317,7 +316,6 @@ func incarnationTerm(addr string, inc Incarnation) Digest {
 	t := newTerm("IN")
 	t.str(addr)
 	t.u64(inc.Writes)
-	t.boolean(inc.Open)
 
 	return t.sum()
 }
@@ -621,11 +619,11 @@ type frozenOutcome struct {
 // replay can no longer resolve to the id the server actually returned. Only the
 // outcome identity a replay reveals (per-order id) needs fingerprinting, not
 // the whole result.
-func frozenOutcomeTerm(key string, fo *frozenOutcome) Digest {
+func frozenOutcomeTerm(key string, outcome *frozenOutcome) Digest {
 	t := newTerm("IK")
 	t.str(key)
-	t.u64(uint64(len(fo.orders)))
-	for i, o := range fo.orders {
+	t.u64(uint64(len(outcome.orders)))
+	for i, o := range outcome.orders {
 		revertedID := uint64(0)
 		if o.Revert != nil {
 			revertedID = o.Revert.revertedID
@@ -944,12 +942,12 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	// committed outcome: same body replays it verbatim with no new state; a
 	// different body under the same key is a conflict.
 	if bulk.IdempotencyKey != "" {
-		if fo, ok := g.idempotency.Get(bulk.IdempotencyKey); ok {
-			if !RequestsEqual(fo.requests, bulk.Requests) {
+		if outcome, ok := g.idempotency.Get(bulk.IdempotencyKey); ok {
+			if !RequestsEqual(outcome.requests, bulk.Requests) {
 				return refuse("IDEMPOTENCY_KEY_CONFLICT", map[string]string{"key": bulk.IdempotencyKey}).bulk(g, nil)
 			}
 
-			return ApplyResult{OK: true, State: g, Orders: fo.orders}
+			return ApplyResult{OK: true, State: g, Orders: outcome.orders}
 		}
 	}
 
@@ -1778,9 +1776,9 @@ func (s *LedgerState) applyPostings(postings []*commonpb.Posting, force bool, to
 
 // applyPostingsInto is applyPostings accumulating into an existing pcv map.
 func (s *LedgerState) applyPostingsInto(pcv map[VolumeKey]VolumePair, postings []*commonpb.Posting, force bool, touched map[VolumeKey]bool) (map[VolumeKey]VolumePair, *rejection) {
-	bump := func(key VolumeKey, addIn, addOut *uint256.Int) {
+	bump := func(key VolumeKey, inputDelta, addOut *uint256.Int) {
 		cur := s.vol(key)
-		cur.Input.Add(&cur.Input, addIn)
+		cur.Input.Add(&cur.Input, inputDelta)
 		cur.Output.Add(&cur.Output, addOut)
 		s.volumes = s.volumes.Set(key, cur)
 		touched[key] = true
@@ -2180,7 +2178,7 @@ func (s *LedgerState) applyDropIndex(req *servicepb.DropIndexRequest) OrderResul
 	return OrderResult{OK: true}
 }
 
-// applySetMetadataFieldType declares (or re-declares) a metadata field's type.
+// applySetMetadataFieldType declares (or redeclares) a metadata field's type.
 //
 // Stored values are immutable: declaring a type only records the declared type
 // and never rewrites stored values. The declared type is applied at read time, so
@@ -2273,11 +2271,7 @@ func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) {
 
 	for _, addr := range slices.Sorted(maps.Keys(written)) {
 		inc, _ := s.incarnations.Get(addr)
-		if inc.Open {
-			inc.Writes++
-		} else {
-			inc = Incarnation{Writes: 1, Open: true}
-		}
+		inc.Writes++
 		s.incarnations = s.incarnations.Set(addr, inc)
 	}
 }

@@ -170,7 +170,6 @@ const (
 	// decoded from the chain-bound AuditItem orders), and VolumeCount / MetadataCount / ReferenceCount against a
 	// recount of the stored attribute rows those counters summarize — the rows
 	// themselves are verified entry-by-entry by their own passes.
-	// TransientUsedCount is informational and excluded.
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH CheckStoreErrorType = 17
 	// Emitted when the numscript library projections (SubAttrNumscriptContent
 	// immutable version entries and SubAttrNumscriptVersion latest pointers)

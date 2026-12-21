@@ -65,7 +65,8 @@ when target-specific gates project it back to the main pin:
 
 - transaction and log membership use `query.MainHorizonKeep`;
 - account metadata and has-asset membership resolve events at the pin;
-- folded account membership retains the documented purged-address exception;
+- account-asset cells retain membership after draining; reclamation preserves
+  their latest `ADD` while respecting admissible pins;
 - schema and `IndexVersionState` come from their owning pinned views.
 
 The read store may be ahead of the main store after a crash: both commit

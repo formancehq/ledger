@@ -13,15 +13,15 @@ import (
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
 )
 
-// accountDatesMatch reports whether an account's served dates fit its lifetime
-// inc (openapi.yml Account): all three present exactly while the lifetime is
-// open; insertionDate and updatedAt equal while a single bulk wrote it, and
+// accountDatesMatch reports whether an account's served dates fit its write
+// count inc (openapi.yml Account): all three present exactly after a write;
+// insertionDate and updatedAt equal while a single bulk wrote it, and
 // insertion strictly first once a later bulk did — every bulk is a proposal
 // with a strictly later date. firstUsage follows client transaction
 // timestamps, so it is unordered with the other two.
 func accountDatesMatch(inc oracle.Incarnation, acct *commonpb.Account) bool {
 	inserted, updated, firstUsage := acct.GetInsertionDate(), acct.GetUpdatedAt(), acct.GetFirstUsage()
-	if !inc.Open {
+	if inc.Writes == 0 {
 		return inserted == nil && updated == nil && firstUsage == nil
 	}
 	if inserted == nil || updated == nil || firstUsage == nil {
@@ -77,7 +77,7 @@ func (c *Checker) observeAccountDatesLocked(maxTicket uint64, ledger string, acc
 	}
 
 	inc := ls.Incarnation(addr)
-	if !inc.Open || acct.GetInsertionDate() == nil || acct.GetUpdatedAt() == nil {
+	if inc.Writes == 0 || acct.GetInsertionDate() == nil || acct.GetUpdatedAt() == nil {
 		return nil, nil
 	}
 
@@ -216,5 +216,5 @@ func (c *Checker) modelIncarnationDump(ledger, addr string) string {
 
 	inc := c.modelState.Ledger(ledger).Incarnation(addr)
 
-	return fmt.Sprintf("writes=%d open=%t", inc.Writes, inc.Open)
+	return fmt.Sprintf("writes=%d", inc.Writes)
 }

@@ -14,7 +14,7 @@ import (
 )
 
 func fsmDatedTransactionOrder(source, destination, reference string, timestamp uint64) *raftcmdpb.Order {
-	order := fsmPurgeTransactionOrder(source, destination, reference)
+	order := fsmTransactionOrder(source, destination, reference)
 	order.GetLedgerScoped().GetApply().GetCreateTransaction().Timestamp = &commonpb.Timestamp{Data: timestamp}
 
 	return order
@@ -35,17 +35,17 @@ func readIncarnation(t *testing.T, store *dal.Store, attrs *attributes.Attribute
 // setupFirstUsageLedger applies proposals 1..5, dated 1700000001..1700000005.
 func setupFirstUsageLedger(t *testing.T) (*dal.Store, *attributes.Attributes) {
 	t.Helper()
-	machine, store, attrs := newFSMPurgeMachine(t)
-	applyFSMPurgeProposal(t, machine, store, attrs, 1,
-		fsmPurgeCreateLedgerOrder())
-	applyFSMPurgeProposal(t, machine, store, attrs, 2,
+	machine, store, attrs := newFSMMachine(t)
+	applyFSMProposal(t, machine, store, attrs, 1,
+		fsmCreateLedgerOrder())
+	applyFSMProposal(t, machine, store, attrs, 2,
 		fsmDatedTransactionOrder("world", "t-13:a", "backdated", 1000))
-	applyFSMPurgeProposal(t, machine, store, attrs, 3,
-		fsmPurgeSaveMetadataOrder("t-13:a", "owner", "alice"),
-		fsmPurgeSaveMetadataOrder("t-13:c", "owner", "carol"))
-	applyFSMPurgeProposal(t, machine, store, attrs, 4,
+	applyFSMProposal(t, machine, store, attrs, 3,
+		fsmSaveMetadataOrder("t-13:a", "owner", "alice"),
+		fsmSaveMetadataOrder("t-13:c", "owner", "carol"))
+	applyFSMProposal(t, machine, store, attrs, 4,
 		fsmDatedTransactionOrder("t-13:a", "world", "earlier", 500))
-	applyFSMPurgeProposal(t, machine, store, attrs, 5,
+	applyFSMProposal(t, machine, store, attrs, 5,
 		fsmDatedTransactionOrder("world", "t-13:a", "future-a", 2000000000),
 		fsmDatedTransactionOrder("world", "t-13:b", "future-b", 2000000000))
 	require.NoError(t, store.Flush())
@@ -69,7 +69,7 @@ func TestCheckerFSMAccountFirstUsage(t *testing.T) {
 	c := readIncarnation(t, store, attrs, "t-13:c")
 	require.Equal(t, uint64(1700000003), c.GetFirstUsage().GetData(), "a metadata write takes effect at the proposal date")
 
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+	require.Empty(t, runFSMCheck(t, store, attrs))
 }
 
 func TestCheckerFSMRejectsTamperedFirstUsage(t *testing.T) {
@@ -83,7 +83,7 @@ func TestCheckerFSMRejectsTamperedFirstUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())
 
-	findings := runFSMPurgeCheck(t, store, attrs)
+	findings := runFSMCheck(t, store, attrs)
 	require.Len(t, findings, 1)
 	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, findings[0].GetErrorType())
 }

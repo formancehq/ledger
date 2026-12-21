@@ -146,7 +146,7 @@ func TestCompile_AccountHasAsset_PrefixScan(t *testing.T) {
 
 // TestCompile_AccountHasAsset_PinExcludesLaterFirstTouch pins event resolution.
 // A snapshot may hold ADD events beyond the main handle's sequence; those
-// events are invisible at the earlier pin, including for purged accounts.
+// events are invisible at the earlier pin, including for accounts absent at that pin.
 func TestCompile_AccountHasAsset_PinExcludesLaterFirstTouch(t *testing.T) {
 	t.Parallel()
 

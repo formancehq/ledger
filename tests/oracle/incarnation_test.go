@@ -39,22 +39,22 @@ func mustApply(t *testing.T, g GlobalState, reqs ...*servicepb.Request) GlobalSt
 	return res.State
 }
 
-func open(writes uint64) Incarnation {
-	return Incarnation{Writes: writes, Open: true}
+func writtenIncarnation(writes uint64) Incarnation {
+	return Incarnation{Writes: writes}
 }
 
 func TestIncarnation_NormalCountsWritingBulks(t *testing.T) {
 	t.Parallel()
 
 	g := mustApply(t, NewGlobalState(), oracletest.TxReq("world", "a:1", "USD", 5), oracletest.TxReq("world", "a:1", "USD", 5))
-	require.Equal(t, open(1), g.Ledger("L").Incarnation("a:1"), "two writes in one bulk share a date")
+	require.Equal(t, writtenIncarnation(1), g.Ledger("L").Incarnation("a:1"), "two writes in one bulk share a date")
 
 	g = mustApply(t, g, oracletest.AddAccountMetaReq("a:1", "k", commonpb.NewStringValue("v")))
 	g = mustApply(t, g, oracletest.AddAccountMetaReq("a:1", "k", commonpb.NewStringValue("v")))
-	require.Equal(t, open(3), g.Ledger("L").Incarnation("a:1"), "an identical metadata value is still a write")
+	require.Equal(t, writtenIncarnation(3), g.Ledger("L").Incarnation("a:1"), "an identical metadata value is still a write")
 
 	g = mustApply(t, g, deleteAccountMetaReq("a:1", "k"))
-	require.Equal(t, open(4), g.Ledger("L").Incarnation("a:1"))
+	require.Equal(t, writtenIncarnation(4), g.Ledger("L").Incarnation("a:1"))
 
 	require.Equal(t, Incarnation{}, g.Ledger("L").Incarnation("a:2"))
 }
@@ -66,7 +66,7 @@ func TestIncarnation_SkippedAndRejectedOrdersDoNotWrite(t *testing.T) {
 
 	res := g.Apply(bulkOf(oracletest.AddAccountMetaReq("a:1", "k", commonpb.NewStringValue("v")), oracletest.TxReq("a:1", "world", "USD", 50)))
 	require.False(t, res.OK)
-	require.Equal(t, open(1), res.State.Ledger("L").Incarnation("a:1"))
+	require.Equal(t, writtenIncarnation(1), res.State.Ledger("L").Incarnation("a:1"))
 }
 
 func TestIncarnation_FingerprintDistinguishesWrites(t *testing.T) {

@@ -81,7 +81,8 @@ if it is an `ADD` (a `DEL` decides the same verdict as absence, so the whole
 dead group goes). Verdicts at every admissible pin are unchanged by a pass —
 that is a test, not a claim.
 
-In `0x0C`, a group is one cell, so an evicted cell is reclaimed whole.
+In `0x0C`, a group is one retained account/asset/color cell. Its latest `ADD`
+survives reclamation; draining the balance does not delete membership.
 
 The budget applies inside a group. Each slice compares adjacent events below
 the watermark and commits deletion of superseded predecessors. If a slice

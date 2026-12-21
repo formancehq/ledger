@@ -83,7 +83,7 @@ const (
 	coverageBackPageMessage     = coveragePrefix + "a back page was served"
 	coverageFailureFactsMessage = coveragePrefix + "a rejection's failure facts matched the model"
 	coverageAuditDetailsMessage = coveragePrefix + "an audit failure entry's details matched the model"
-	coverageBloomPolicyMessage = coveragePrefix + "a bloom policy change was committed"
+	coverageBloomPolicyMessage  = coveragePrefix + "a bloom policy change was committed"
 )
 
 // Query probes are evaluated by served pages; lifecycle probes are evaluated

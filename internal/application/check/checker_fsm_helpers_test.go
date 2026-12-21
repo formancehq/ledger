@@ -24,14 +24,14 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-const fsmPurgeAuditKey = "0123456789abcdef0123456789abcdef"
+const fsmAuditKey = "0123456789abcdef0123456789abcdef"
 
-type fsmPurgeNotifier struct{}
+type fsmNotifier struct{}
 
-func (fsmPurgeNotifier) NotifyLogsCommitted(uint64) {}
-func (fsmPurgeNotifier) NotifyConfigChanged()       {}
+func (fsmNotifier) NotifyLogsCommitted(uint64) {}
+func (fsmNotifier) NotifyConfigChanged()       {}
 
-func newFSMPurgeMachine(t *testing.T) (*state.Machine, *dal.Store, *attributes.Attributes) {
+func newFSMMachine(t *testing.T) (*state.Machine, *dal.Store, *attributes.Attributes) {
 	t.Helper()
 
 	ctx := logging.TestingContext()
@@ -43,7 +43,7 @@ func newFSMPurgeMachine(t *testing.T) (*state.Machine, *dal.Store, *attributes.A
 	t.Cleanup(func() { _ = store.Close() })
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(fsmPurgeAuditKey)))
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(fsmAuditKey)))
 	require.NoError(t, batch.Commit())
 
 	attrs := attributes.New()
@@ -62,9 +62,9 @@ func newFSMPurgeMachine(t *testing.T) (*state.Machine, *dal.Store, *attributes.A
 		meterProvider,
 		keystore.NewKeyStore(),
 		state.NewSharedState(),
-		fsmPurgeNotifier{},
+		fsmNotifier{},
 		nil,
-		fsmPurgeAuditKey,
+		fsmAuditKey,
 		0,
 		func(*raftpb.Entry, *dal.WriteSession) error { return nil },
 	)
@@ -87,17 +87,17 @@ type fsmCoverageItem struct {
 	key  []byte
 }
 
-// applyFSMPurgeProposal drives one proposal through the real apply path,
+// applyFSMProposal drives one proposal through the real apply path,
 // resolving the execution plan the gated attribute reads need.
-func applyFSMPurgeProposal(t *testing.T, machine *state.Machine, store *dal.Store, attrs *attributes.Attributes, index uint64, orders ...*raftcmdpb.Order) {
+func applyFSMProposal(t *testing.T, machine *state.Machine, store *dal.Store, attrs *attributes.Attributes, index uint64, orders ...*raftcmdpb.Order) {
 	t.Helper()
-	result := applyFSMPurgeProposalResult(t, machine, store, attrs, index, orders...)
+	result := applyFSMProposalResult(t, machine, store, attrs, index, orders...)
 	for _, r := range result.Results {
 		require.NoError(t, r.Error)
 	}
 }
 
-func applyFSMPurgeProposalResult(
+func applyFSMProposalResult(
 	t *testing.T,
 	machine *state.Machine,
 	store *dal.Store,
@@ -287,7 +287,7 @@ func applyFSMPurgeProposalResult(
 	return result
 }
 
-func fsmPurgeCreateLedgerOrder() *raftcmdpb.Order {
+func fsmCreateLedgerOrder() *raftcmdpb.Order {
 	return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
 		LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "ledger",
@@ -300,7 +300,7 @@ func fsmPurgeCreateLedgerOrder() *raftcmdpb.Order {
 	}}
 }
 
-func fsmPurgeTransactionOrder(source, destination, reference string) *raftcmdpb.Order {
+func fsmTransactionOrder(source, destination, reference string) *raftcmdpb.Order {
 	return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
 		LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "ledger",
@@ -317,7 +317,7 @@ func fsmPurgeTransactionOrder(source, destination, reference string) *raftcmdpb.
 	}}
 }
 
-func runFSMPurgeCheck(t *testing.T, store *dal.Store, attrs *attributes.Attributes) []*servicepb.CheckStoreError {
+func runFSMCheck(t *testing.T, store *dal.Store, attrs *attributes.Attributes) []*servicepb.CheckStoreError {
 	t.Helper()
 
 	var findings []*servicepb.CheckStoreError
@@ -332,7 +332,7 @@ func runFSMPurgeCheck(t *testing.T, store *dal.Store, attrs *attributes.Attribut
 	return findings
 }
 
-func fsmPurgeSaveMetadataOrder(account, key, value string) *raftcmdpb.Order {
+func fsmSaveMetadataOrder(account, key, value string) *raftcmdpb.Order {
 	return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
 		LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "ledger",
@@ -346,4 +346,22 @@ func fsmPurgeSaveMetadataOrder(account, key, value string) *raftcmdpb.Order {
 			}},
 		},
 	}}
+}
+
+func fsmApplyOrder(apply *raftcmdpb.LedgerApplyOrder) *raftcmdpb.Order {
+	return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger:  "ledger",
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: apply},
+	}}}
+}
+
+func fsmAmountTransactionOrder(source, destination string, amount uint64) *raftcmdpb.Order {
+	return fsmApplyOrder(&raftcmdpb.LedgerApplyOrder{
+		Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+			Postings: []*commonpb.Posting{{
+				Source: source, Destination: destination,
+				Asset: "USD", Amount: commonpb.NewUint256FromUint64(amount),
+			}},
+		}},
+	})
 }

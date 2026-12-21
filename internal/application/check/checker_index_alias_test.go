@@ -35,12 +35,12 @@ func TestCheckerFSMRejectsNoncanonicalIndexKeyAlias(t *testing.T) {
 	id := indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE)
 	canonical := domain.IndexKey{LedgerName: "ledger", Canonical: indexes.Canonical(id)}.Bytes()
 
-	machine, store, attrs := newFSMPurgeMachine(t)
-	applyFSMPurgeProposal(t, machine, store, attrs, 1,
-		fsmPurgeCreateLedgerOrder())
-	applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmCreateIndexOrder(id))
+	machine, store, attrs := newFSMMachine(t)
+	applyFSMProposal(t, machine, store, attrs, 1,
+		fsmCreateLedgerOrder())
+	applyFSMProposal(t, machine, store, attrs, 2, fsmCreateIndexOrder(id))
 	require.NoError(t, store.Flush())
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "the FSM-produced registry must pass")
+	require.Empty(t, runFSMCheck(t, store, attrs), "the FSM-produced registry must pass")
 
 	alias := bytes.Clone(canonical)
 	alias[len("ledger")+1] = 'x'
@@ -70,7 +70,7 @@ func TestCheckerFSMRejectsNoncanonicalIndexKeyAlias(t *testing.T) {
 	require.Nil(t, missing, "the canonical point lookup must miss the moved registration")
 	require.NoError(t, handle.Close())
 
-	mismatches := errorsOfType(runFSMPurgeCheck(t, store, attrs),
+	mismatches := errorsOfType(runFSMCheck(t, store, attrs),
 		servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH)
 	require.NotEmpty(t, mismatches, "a noncanonical alias must not satisfy the audited registration")
 

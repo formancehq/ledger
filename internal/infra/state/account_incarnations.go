@@ -41,16 +41,11 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope) domain.Desc
 	for volume := range b.Derived.Volumes.DirtyValues() {
 		seen[volume.AccountKey] = struct{}{}
 	}
-	for volume := range b.Derived.Volumes.DirtyDeletions() {
-		seen[volume.AccountKey] = struct{}{}
-	}
 	for metadata := range b.Derived.AccountMetadata.DirtyValues() {
 		seen[metadata.AccountKey] = struct{}{}
 	}
 	for metadata := range b.Derived.AccountMetadata.DirtyDeletions() {
-		if _, touched := seen[metadata.AccountKey]; !touched {
-			seen[metadata.AccountKey] = struct{}{}
-		}
+		seen[metadata.AccountKey] = struct{}{}
 	}
 	accounts := make([]domain.AccountKey, 0, len(seen))
 	for key := range seen {
