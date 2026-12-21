@@ -154,6 +154,8 @@ func compile[D readstore.Direction](ctx *compileCtx, filter *commonpb.QueryFilte
 		return compileRevertedCondition[D](ctx, f.Reverted)
 	case *commonpb.QueryFilter_AccountHasAsset:
 		return compileAccountHasAssetCondition[D](ctx, f.AccountHasAsset)
+	case *commonpb.QueryFilter_AccountBalance:
+		return compileAccountBalanceCondition[D](ctx, f.AccountBalance)
 	case *commonpb.QueryFilter_BuiltinUint:
 		return compileBuiltinUintCondition[D](ctx, f.BuiltinUint)
 	case *commonpb.QueryFilter_LogBuiltinUint:

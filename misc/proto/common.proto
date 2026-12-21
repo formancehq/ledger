@@ -318,6 +318,7 @@ enum TransactionBuiltinIndex {
 enum AccountBuiltinIndex {
   ACCT_BUILTIN_INDEX_UNSPECIFIED = 0;
   ACCT_BUILTIN_INDEX_ASSET = 1;
+  ACCT_BUILTIN_INDEX_BALANCE = 2;
 }
 
 // LogBuiltinIndex identifies a built-in log field that can be indexed.
@@ -2462,6 +2463,7 @@ message QueryFilter {
     AuditCondition audit = 13 [
       (allowed_query_targets) = QUERY_TARGET_AUDIT
     ];
+    AccountBalanceCondition account_balance = 14 [(allowed_query_targets) = QUERY_TARGET_ACCOUNTS];
   }
 }
 
@@ -2553,6 +2555,25 @@ message LogBuiltinUintCondition {
 message AccountHasAssetCondition {
   string asset_base = 1;
   uint32 precision = 2;
+}
+
+// AccountBalanceCondition compares exact signed balances for one asset/color.
+// An empty color selects the default color. Absent cells never match a range.
+message AccountBalanceCondition {
+  string asset_base = 1;
+  uint32 precision = 2;
+  BigIntCondition cond = 3;
+  string color = 4;
+}
+
+// BigIntCondition uses decimal strings to preserve arbitrary integer precision.
+message BigIntCondition {
+  optional string min = 1;
+  optional string max = 2;
+  bool min_exclusive = 3;
+  bool max_exclusive = 4;
+  string param_min = 5;
+  string param_max = 6;
 }
 
 message AndFilter {

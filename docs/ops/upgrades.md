@@ -288,6 +288,28 @@ accesses. Live scripts now require `EXECUTION_READY`. The current `READY`
 outcome covers unresolved library selectors and revert targets. See the
 [ordered preparation reads contract](../technical/architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
 
+### Account balance filtering
+
+The optional balance index is additive. Existing metadata queries keep their
+behavior. To enable balance predicates, deploy the new binary to every replica and
+finish the rollout before creating
+`account_builtin:ACCT_BUILTIN_INDEX_BALANCE` in each selected ledger. Wait
+for local readiness. Existing history is replayed; no primary-state migration
+or data reset is required for this feature. Older clients need regenerated
+bindings only to construct the new protobuf condition. Query checkpoints
+created before index creation retain their original indexes and cannot serve
+the new predicate. This feature does not authorize mixed-version RC.7 voters.
+Older binaries do not maintain the balance projection. For state that has never
+committed a balance-filtered prepared query, drop balance indexes before any
+otherwise supported binary downgrade. If an older binary has folded logs while
+a balance index was declared, drop and recreate that index after returning to
+the new binary; an existing READY marker does not repair skipped updates.
+
+After a prepared-query create or update containing a balance predicate commits,
+downgrade to a binary without that predicate is unsupported. Deleting the
+prepared query does not remove its audited history. Upgrade every replica before
+storing these filters; see the [capability rationale](../technical/architecture/subsystems/consensus/capabilities.md#account-balance-query-index). See the [balance index contract](../technical/architecture/subsystems/indexer/indexes.md#account-balance-index).
+
 ### Account-by-asset index in RC.7
 
 **Maintainer-approved backup artifact exception (PR #2600):** the

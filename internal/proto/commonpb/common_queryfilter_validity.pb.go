@@ -33,6 +33,7 @@ const (
 	ConditionKindAccountHasAsset
 	ConditionKindReverted
 	ConditionKindAudit
+	ConditionKindAccountBalance
 )
 
 // conditionKindNames gives each kind a human-readable label used in
@@ -52,6 +53,7 @@ var conditionKindNames = map[ConditionKind]string{
 	ConditionKindAccountHasAsset: "accountHasAsset",
 	ConditionKindReverted:        "reverted",
 	ConditionKindAudit:           "audit",
+	ConditionKindAccountBalance:  "accountbalance",
 }
 
 // allConditionKinds lists every real ConditionKind (excluding Unknown), in
@@ -70,6 +72,7 @@ var allConditionKinds = []ConditionKind{
 	ConditionKindAccountHasAsset,
 	ConditionKindReverted,
 	ConditionKindAudit,
+	ConditionKindAccountBalance,
 }
 
 // String returns the human-readable label for the kind.
@@ -115,6 +118,8 @@ func ConditionKindOf(f *QueryFilter) ConditionKind {
 		return ConditionKindReverted
 	case *QueryFilter_Audit:
 		return ConditionKindAudit
+	case *QueryFilter_AccountBalance:
+		return ConditionKindAccountBalance
 	default:
 		return ConditionKindUnknown
 	}
@@ -148,6 +153,7 @@ var targetConditionValidity = map[QueryTarget]map[ConditionKind]bool{
 		ConditionKindAccountHasAsset: true,
 		ConditionKindReverted:        false,
 		ConditionKindAudit:           false,
+		ConditionKindAccountBalance:  true,
 	},
 	QueryTarget_QUERY_TARGET_TRANSACTIONS: {
 		ConditionKindField:           true,
@@ -163,6 +169,7 @@ var targetConditionValidity = map[QueryTarget]map[ConditionKind]bool{
 		ConditionKindAccountHasAsset: false,
 		ConditionKindReverted:        true,
 		ConditionKindAudit:           false,
+		ConditionKindAccountBalance:  false,
 	},
 	QueryTarget_QUERY_TARGET_LOGS: {
 		ConditionKindField:           false,
@@ -178,6 +185,7 @@ var targetConditionValidity = map[QueryTarget]map[ConditionKind]bool{
 		ConditionKindAccountHasAsset: false,
 		ConditionKindReverted:        false,
 		ConditionKindAudit:           false,
+		ConditionKindAccountBalance:  false,
 	},
 	QueryTarget_QUERY_TARGET_AUDIT: {
 		ConditionKindField:           false,
@@ -193,6 +201,7 @@ var targetConditionValidity = map[QueryTarget]map[ConditionKind]bool{
 		ConditionKindAccountHasAsset: false,
 		ConditionKindReverted:        false,
 		ConditionKindAudit:           true,
+		ConditionKindAccountBalance:  false,
 	},
 }
 

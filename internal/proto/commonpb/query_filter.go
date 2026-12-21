@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // QueryFilter has a hand-written JSON codec (this file) that mirrors the shared
@@ -292,6 +293,8 @@ func marshalLeaf(x *QueryFilter) (map[string]any, error) {
 		}
 
 		return kv(opMatch, "reverted", v), nil
+	case *QueryFilter_AccountBalance:
+		return marshalBalance(f.AccountBalance)
 	case *QueryFilter_AccountHasAsset:
 		v, err := literalValue(assetRefString(f.AccountHasAsset))
 		if err != nil {
@@ -702,6 +705,10 @@ func (d filterDecoder) decodeCombinator(op string, raw json.RawMessage) (*QueryF
 	}
 
 	if op == opAnd {
+		if folded, ok := FoldBalanceRangeAnd(filters); ok {
+			return folded, nil
+		}
+
 		return &QueryFilter{Filter: &QueryFilter_And{And: &AndFilter{Filters: filters}}}, nil
 	}
 
@@ -732,6 +739,9 @@ func (d filterDecoder) foldRangeAnd(items []json.RawMessage) (*QueryFilter, bool
 		field, value, err := leafKV(op, body)
 		if err != nil {
 			return nil, false, err
+		}
+		if strings.HasPrefix(field, "balance[") {
+			return nil, false, nil
 		}
 		bounds = append(bounds, bound{op: op, field: field, value: value})
 	}
@@ -783,6 +793,10 @@ func (d filterDecoder) decodeLeaf(op string, raw json.RawMessage) (*QueryFilter,
 	field, value, err := leafKV(op, raw)
 	if err != nil {
 		return nil, err
+	}
+
+	if strings.HasPrefix(field, "balance[") && strings.HasSuffix(field, "]") {
+		return decodeBalance(op, field, value)
 	}
 
 	switch op {

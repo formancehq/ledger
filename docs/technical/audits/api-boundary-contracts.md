@@ -607,3 +607,7 @@ Older nodes reject the new name; rollout must finish on HTTP-serving nodes
 before clients opt in. Savings are limited to final HTTP bytes/serialization;
 full internal logs, forwarded gRPC signing and Raft/audit work remain. No
 persisted migration or protocol revision change follows from this projection.
+
+## Account balance filters
+
+Balance field parity covers `balance[USD/2]` and `balance[USD/2,BLUE]`, exact signed bounds outside int64, parameter discovery, complementary-bound formatting roundtrips and rejection on non-account targets. A missing cell does not match a range; inequality desugars to two ranges rather than logical complement. Preserve the distinction from NOT equality. Evidence starts in `internal/pkg/filterexpr/balance_test.go`, `parity_test.go` and `internal/proto/commonpb/query_filter_balance_test.go`.

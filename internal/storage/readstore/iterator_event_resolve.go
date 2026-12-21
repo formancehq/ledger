@@ -38,12 +38,13 @@ import (
 // TODO(EN-1748): add a seekFloor exhaustion cache before this leaf serves
 // hot query paths.
 type EventResolveIterator struct {
-	iter       *pebble.Iterator
-	seekPrefix []byte // point form: the scan prefix, prepended to seek targets
-	prefixLen  int    // key bytes before the group identity
-	emitOffset int    // group bytes to strip when emitting the entity
-	pin        uint64
-	rangeMode  bool
+	iter          *pebble.Iterator
+	seekPrefix    []byte // point form: the scan prefix, prepended to seek targets
+	prefixLen     int    // key bytes before the group identity
+	emitOffset    int    // group bytes to strip when emitting the entity
+	pin           uint64
+	rangeMode     bool
+	variableValue bool // range values are self-delimiting metadata encodings
 	// collapseCells yields the account of a live account\x00color group
 	// once, however many of its cells are live.
 	collapseCells bool
@@ -101,6 +102,19 @@ func NewEventResolveRangeIterator(reader dal.PebbleReader, lower, upper []byte, 
 	return &EventResolveIterator{iter: iter, prefixLen: prefixLen, emitOffset: emitOffset, pin: pin, rangeMode: true}, nil
 }
 
+// NewVariableValueEventResolveRangeIterator resolves a range of self-delimiting
+// encoded values. Like the fixed-width range form, callers must materialize
+// and sort the emitted entities before composing or seeking the iterator.
+func NewVariableValueEventResolveRangeIterator(reader dal.PebbleReader, lower, upper []byte, prefixLen int, pin uint64) (*EventResolveIterator, error) {
+	it, err := NewEventResolveRangeIterator(reader, lower, upper, prefixLen, 0, pin)
+	if err != nil {
+		return nil, err
+	}
+	it.variableValue = true
+
+	return it, nil
+}
+
 // settle resolves consecutive groups from the raw iterator's current position
 // until one is live at the pin. seekTarget is the target of the seek that led
 // here, or nil when advancing through Next: a scan that runs out while seeking
@@ -154,13 +168,23 @@ func (it *EventResolveIterator) settle() bool {
 		}
 
 		if live {
-			if it.emitOffset > len(group) {
+			offset := it.emitOffset
+			if it.variableValue {
+				_, n, err := DecodeValue(group)
+				if err != nil {
+					it.err = fmt.Errorf("decoding range event value: %w", err)
+
+					return false
+				}
+				offset = n
+			}
+			if offset >= len(group) {
 				it.err = fmt.Errorf("malformed metadata event group %x: shorter than its encoded value", group)
 
 				return false
 			}
 
-			it.current = group[it.emitOffset:]
+			it.current = group[offset:]
 
 			return true
 		}

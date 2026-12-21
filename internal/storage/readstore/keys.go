@@ -216,7 +216,7 @@ func TransactionReverseMapKeyV(kb *dal.KeyBuilder, ledgerName string, txID uint6
 // ParsedReverseMapKey is the decoded form of a reverse-map (0x03) key.
 type ParsedReverseMapKey struct {
 	Ledger      string
-	Namespace   string // NamespaceAccount or NamespaceTransaction
+	Namespace   string // NamespaceAccount, NamespaceTransaction, or NamespaceBalance
 	EntityID    []byte // account address, or 8-byte BE transaction ID — a private copy, independent of the source key
 	Version     uint32
 	MetadataKey string
@@ -252,7 +252,7 @@ var (
 //   - ErrReverseMapKeyPrefix — wrong or missing discriminator byte
 //   - ErrReverseMapKeyTruncated — too short to contain the fixed header or the
 //     4-byte version block
-//   - ErrReverseMapKeyNamespace — neither NamespaceAccount nor NamespaceTransaction
+//   - ErrReverseMapKeyNamespace — not an account, transaction, or balance namespace
 //   - ErrReverseMapKeyLedgerName — an embedded NUL surviving the fixed-width
 //     block's zero-padding trim, or an empty ledger name
 //   - ErrReverseMapKeyEntityID — an invalid account address or malformed transaction id
@@ -293,7 +293,7 @@ func ParseReverseMapKey(key []byte) (ParsedReverseMapKey, error) {
 	}
 
 	rest := key[header:]
-	if parsed.Namespace != NamespaceAccount && parsed.Namespace != NamespaceTransaction {
+	if parsed.Namespace != NamespaceAccount && parsed.Namespace != NamespaceTransaction && parsed.Namespace != NamespaceBalance {
 		return ParsedReverseMapKey{}, fmt.Errorf("%w: %q", ErrReverseMapKeyNamespace, parsed.Namespace)
 	}
 
@@ -322,7 +322,7 @@ func ParseReverseMapKey(key []byte) (ParsedReverseMapKey, error) {
 	rest = rest[4:]
 
 	switch parsed.Namespace {
-	case NamespaceAccount:
+	case NamespaceAccount, NamespaceBalance:
 		if err := invariants.ValidateLedgerAccountAddress(string(rest)); err != nil {
 			return ParsedReverseMapKey{}, fmt.Errorf("%w: %w", ErrReverseMapKeyEntityID, err)
 		}

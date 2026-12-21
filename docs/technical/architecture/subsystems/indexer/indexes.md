@@ -317,3 +317,79 @@ omitted mappings and promotion gates availability until catch-up. This repairs
 missing rows, not extra rows. Old frozen query checkpoints retain their original
 copies. The operational sequence, ownership coordination and availability limits
 are documented in [server upgrades](../../../../ops/upgrades.md#repairing-historical-transaction-address-indexes).
+
+## Account balance index
+
+Account discovery must support metadata and balance predicates independently
+or together without a primary volume lookup for every candidate. Before this
+index, balance values were available from primary volume cells but were not an
+indexed account-selection field. A separate numeric projection fits the existing
+query iterator and snapshot contracts; a value-only projection would still
+require scanning cells for every balance range, while a complete memory index
+would add replica memory and recovery requirements.
+
+Create `account_builtin:ACCT_BUILTIN_INDEX_BALANCE` to enable account balance
+predicates for every asset and color in a ledger. Metadata indexes remain
+independent: metadata-only queries require no balance index, balance-only
+queries require no metadata index, and combined queries require their respective
+indexes. Missing or locally unfinished indexes return the existing not-found
+or building errors; balance predicates never fall back to primary volume reads.
+Enable it only after every replica runs a binary supporting it. Older binaries
+do not populate these rows; the [upgrade procedure](../../../../ops/upgrades.md#account-balance-filtering)
+describes rollout and downgrade constraints.
+
+The index is a rebuildable peer projection in the read store, outside the
+primary-store checker scope. Its source is the immutable post-commit volumes
+on created and revert transactions. It changes no primary volume arithmetic or
+existing transaction encoding. The new predicate can also be stored in a
+prepared-query order; every replica must understand it before that order commits,
+and older binaries cannot replay that new filter equivalently. See the
+[capability rationale](../consensus/capabilities.md#account-balance-query-index).
+Cross-cluster restore rebuilds the index from retained history using the restored
+index declarations; it is not a new primary-store backup dataset. Query
+checkpoints freeze its rows with the existing read store.
+
+For each exact asset and color, the index stores numeric value/account membership
+in the existing metadata-event keyspace under the private `b:` namespace.
+The field encodes asset, precision and color. Values use a string envelope
+containing a sign, a fixed-width hexadecimal magnitude length and hexadecimal
+magnitude; negative lengths and magnitudes are complemented. Byte ordering
+therefore preserves signed integer ordering without an int64 restriction.
+The reverse map tracks the last encoded value for each account/cell/version.
+A changed value appends `DEL(old)` and `ADD(new)` at the transaction's native
+sequence, with reverse bookkeeping and fold progress in the same commit.
+Zero remains an indexed value. An unchanged value needs no membership change.
+
+The builder resolves previous values from its batch overlay before reading the
+committed read store. It never fetches primary balance cells. Failed batches
+cancel durable writes and discard their overlays; the cursor stays at the
+previous committed boundary. Existing event leases and GC protect pinned
+membership and reclaim obsolete events.
+
+A late creation builds its pending version by ordered audit-entry replay. Live
+folding does not write that pending version: a newer value arriving before an
+older replayed value would create incorrect historical transitions. Replay is
+bounded by the committed live-fold audit cursor before promotion. Complete
+audit entries, projection writes and replay progress commit together; restart resumes that cursor. Promotion uses the
+existing commit/flush readiness gate. Dropping the index clears its private
+namespace and reverse bookkeeping; recreation uses the version high-water mark.
+
+### Query cost
+
+Equality streams the selected value's account-ordered events. A numeric range
+scans only its bounded value interval, resolves membership at the query pin,
+then materializes and sorts matching account addresses before boolean
+composition and account-address pagination. It does not order results by
+balance. Metadata and balance predicates compose through the existing iterator
+algebra, without a cost-based planner.
+
+With E event rows in the selected interval and M matching accounts, a range
+costs O(E + M log M) time and O(M) result memory; equality avoids the range
+materialization. An update performs a previous-value lookup per touched cell
+and a bounded number of projection writes. This work runs only when the balance
+index is declared. Broad predicates can still be expensive, especially before
+history GC. The existing range engine has no hard match-cardinality cap or
+balance-specific backpressure; page size does not bound this materialization.
+Review measured peak memory against the deployment query-concurrency budget
+before enabling broad predicates on large ledgers. This is not a constant-cost
+nonzero bitmap or automatic predicate pushdown into a selective metadata branch.

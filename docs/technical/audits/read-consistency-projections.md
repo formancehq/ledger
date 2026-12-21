@@ -318,3 +318,7 @@ Persistence-restore-replay owns the primary restore and retained-history evidenc
 Usage volume counts fold AuditSuccess.new_volume_counts exactly once per successful audit sequence, after order dispatch, with ledger deletion resetting the counters. Count new merged account/asset/color keys using Old.IsDefined at FSM commit; existing zero-balance cells do not count again. No public log tuple list or per-order deduplication supplies this projection. Preserve replay from an empty usage store and rollback-to-checkpoint cursor reset.
 
 Pair initial creation with repeated writes to one cell, distinct colors, a drain and refund, and ledger deletion. Read the committed audit source and the rebuilt usage counter; mutate the audit count with its hash unchanged and require a hash mismatch. Checkpoint restore preserves the count source with the complete audit history.
+
+## Account balance filters
+
+Balance backfill must not receive newer live pending-version writes before older replay. Challenge replay resumption, a primary log ahead of the live-fold cursor, zero crossings, and a read pinned before a later drain. Check `internal/application/indexbuilder/balance_test.go` and `internal/application/ctrl/account_balance_filter_test.go`; distinguish pending-version readiness from projection certification.

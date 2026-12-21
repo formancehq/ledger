@@ -69,6 +69,8 @@ func TestOpenAPIAtomicApplyCommandCoverage(t *testing.T) {
 		{`{"requests":[{"createLedger":{}}],"idempotencyKey":""}`, false},
 		{`{"requests":[{"apply":{"action":{"createTransaction":{},"revertTransaction":{}}}}]}`, false},
 		{`{"requests":[{"saveLedgerMetadata":{"metadata":{"key":"untyped"}}}]}`, false},
+		{`{"requests":[{"createPreparedQuery":{"ledger":"main","query":{"name":"funded","target":"QUERY_TARGET_ACCOUNTS","filter":{"accountBalance":{"assetBase":"USD","precision":2,"color":"BLUE","cond":{"min":"184467440737095516160","minExclusive":true}}}}}}]}`, true},
+		{`{"requests":[{"createPreparedQuery":{"ledger":"main","query":{"filter":{"accountBalance":{"assetBase":"USD","cond":{"min":100}}}}}}]}`, false},
 	} {
 		t.Run(fixture.body, func(t *testing.T) {
 			var value any
