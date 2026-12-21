@@ -256,10 +256,10 @@ Numscript's posting projection uses those same key rules. Use
 `TestNumscriptPostingEffectsFeedLaterColoredRead` for the late read of an
 earlier colored write, and retain the covered and uncovered fallback checks
 when the VM takes a different path.
-For reverts, trace the journaled original postings separately from the
-shared projection of compensating postings. Check that the coverage
-and balance view reflect the compensation, while the journal still
-identifies the observed target in its stored order.
+For reverts, trace the original postings from the journal to the volume keys
+and predicted balance deltas. Admission uses the original keys for coverage
+and swaps debit and credit for the deltas. Apply executes the reversed
+sequence. The journal identifies the target in its stored order.
 Use `TestMergedAccountMetadataFeedsLaterNumscript` to check the later
 read observes the caller's winning value after either kind of script
 execution. Audit the script-origin keys separately when checking coverage.

@@ -249,11 +249,10 @@ an input change requests re-admission before accessing its key. These
 fingerprints do not grant coverage or count toward the read budget. The
 serialized proposal size limit includes their bytes.
 
-Admission and apply project script-generated account metadata and merge
-it with caller metadata using the same functions. Caller values take
-precedence on the same account and key. Admission uses that merged
-view for subsequent `meta()` calls. Apply validates script metadata
-before merging and checks the merged metadata against its limits.
+Caller values take precedence on the same account and key.
+Admission records the script's string values, then overlays caller metadata
+for subsequent `meta()` calls. Apply validates script metadata before merging
+and checks the merged metadata against its limits.
 Executions with covered reads also check destination coverage before
 staging metadata writes.
 

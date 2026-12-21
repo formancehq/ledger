@@ -44,8 +44,11 @@ func decodeOrderPreparation(journal *raftcmdpb.PreparationReadJournal) (orderPre
 	case raftcmdpb.PreparationReadJournal_REPLAN:
 		preparation.reads = domain.VerifyPreparationPrefix(journal.GetReads())
 	case raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE:
-		if failure := validatePreparationGap(journal); failure != nil {
-			return orderPreparation{}, failure
+		if len(journal.GetReads()) != 0 {
+			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries preparation reads"}
+		}
+		if len(journal.GetExpectedOutputs()) != 0 {
+			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries expected outputs"}
 		}
 	case raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED:
 		if len(journal.GetReads()) != 0 || journal.GetLimitExceeded() == nil {
@@ -113,26 +116,20 @@ func (p orderPreparation) isNewUncoveredOutput(s Scope, kind byte, key domain.At
 	return (!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account)) && !p.expectedOutputs.Contains(kind, key)
 }
 
-// preparationGapVerdict rejects a gap before any scoped reads. An order
-// eligible to skip on its reference reaches that check first.
-func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.PreparationReadJournal) domain.Describable {
-	if failure := validatePreparationGap(journal); failure != nil {
-		return failure
-	}
-	if !domain.SkipsOnReferenceConflict(order) {
-		return domain.ErrPreloadUnavailable
+// prepareOrder decodes the evidence once and rejects gaps whose reference
+// cannot produce a skip before the handler reaches the gap.
+func prepareOrder(order *raftcmdpb.Order, auditReplay bool) (orderPreparation, domain.Describable) {
+	if auditReplay {
+		return orderPreparation{}, nil
 	}
 
-	return nil
-}
-
-func validatePreparationGap(journal *raftcmdpb.PreparationReadJournal) domain.Describable {
-	if len(journal.GetReads()) != 0 {
-		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries preparation reads"}
+	preparation, failure := decodeOrderPreparation(order.GetTechnical().GetPreparationReadJournal())
+	if failure != nil {
+		return orderPreparation{}, failure
 	}
-	if len(journal.GetExpectedOutputs()) != 0 {
-		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries expected outputs"}
+	if preparation.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE && !domain.SkipsOnReferenceConflict(order) {
+		return orderPreparation{}, domain.ErrPreloadUnavailable
 	}
 
-	return nil
+	return preparation, nil
 }

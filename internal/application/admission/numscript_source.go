@@ -114,9 +114,12 @@ func (b *batchEffects) addBalanceDelta(key domain.VolumeKey, delta *big.Int) {
 }
 
 // addPostings accumulates the net balance effects visible to later orders.
-func (b *batchEffects) addPostings(ledger string, postings []*commonpb.Posting) {
+func (b *batchEffects) addPostings(ledger string, postings []*commonpb.Posting, revert bool) {
 	for _, posting := range postings {
 		effect := domain.ProjectPosting(ledger, posting, nil)
+		if revert {
+			effect.Debit, effect.Credit = effect.Credit, effect.Debit
+		}
 		amount := effect.Amount.ToBig()
 		b.addBalanceDelta(effect.Debit, new(big.Int).Neg(amount))
 		b.addBalanceDelta(effect.Credit, amount)
@@ -177,11 +180,7 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 // readAccountMetadata reads the persisted side of the admission view. The
 // attribute store represents an absent row as a nil value.
 func (a *Admission) readAccountMetadata(key domain.MetadataKey) (*commonpb.MetadataValue, error) {
-	value, _, err := domain.ReadOptionalAttribute(key, func(key domain.MetadataKey) (*commonpb.MetadataValue, error) {
-		return a.attrs.Metadata.Get(a.store, key.Bytes())
-	})
-
-	return value, err
+	return a.attrs.Metadata.Get(a.store, key.Bytes())
 }
 
 func (s *admissionValueSource) Metadata(account, key string) (string, bool, error) {

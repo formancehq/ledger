@@ -17,7 +17,6 @@ import (
 
 type numscriptPostingProducer struct {
 	cache       *numscript.NumscriptCache
-	ledgerName  string
 	preparation orderPreparation
 }
 
@@ -148,7 +147,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	}
 
 	// Validate script writes before the caller merges metadata and stages it.
-	accountsMeta, metadataErr := numscript.ProjectAccountMetadata(result.AccountsMetadata, true)
+	accountsMeta, metadataErr := numscript.ProjectAccountMetadata(result.AccountsMetadata)
 	if metadataErr != nil {
 		return nil, metadataErr
 	}

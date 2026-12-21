@@ -697,7 +697,7 @@ func discoverNumscriptDependencies(
 		return result, err
 	}
 	result.WriteVolumes = make(map[domain.VolumeKey]struct{}, len(resolved.AccountsWrites))
-	result.WriteMetadata = make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites))
+	result.WriteMetadata = make(map[domain.MetadataKey]string, len(resolved.MetaWrites))
 
 	// Ledger volumes are keyed by (ledger, account, asset, color): color IS a
 	// volume dimension, so a colored read dependency preloads its own segregated
@@ -741,7 +741,7 @@ func discoverNumscriptDependencies(
 		result.WriteMetadata[domain.MetadataKey{
 			AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: dep.Account},
 			Key:        dep.Key,
-		}] = struct{}{}
+		}] = ""
 	}
 
 	// Compile after resolution, so a script resolution rejects (e.g. asset

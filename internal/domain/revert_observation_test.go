@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -18,14 +19,18 @@ func posting(source, destination, asset, color string, amount uint64) *commonpb.
 	}
 }
 
-func TestRevertTargetDigest_AbsentNeverCollidesWithPresent(t *testing.T) {
+func TestRevertObservationsDistinguishAbsentAndPresent(t *testing.T) {
 	t.Parallel()
 
-	absent := RevertTargetDigest(nil, false)
-
-	require.NotEqual(t, absent, RevertTargetDigest(nil, true),
-		"an absent target and a present one with no postings are different observations")
-	require.NotEqual(t, absent, RevertTargetDigest([]*commonpb.Posting{posting("world", "a", "USD", "", 1)}, true))
+	key := TransactionKey{LedgerName: "ledger", ID: 1}
+	var absent, present PreparationReadJournal
+	absentRead, err := absent.Begin(attrcode.Transaction, key)
+	require.NoError(t, err)
+	require.NoError(t, absentRead.Observe("", false))
+	presentRead, err := present.Begin(attrcode.Transaction, key)
+	require.NoError(t, err)
+	require.NoError(t, presentRead.Observe(string(RevertTargetDigest(nil)), true))
+	require.NotEqual(t, absent.Reads(), present.Reads())
 }
 
 func TestRevertTargetDigest_IsDeterministic(t *testing.T) {
@@ -36,8 +41,7 @@ func TestRevertTargetDigest_IsDeterministic(t *testing.T) {
 		posting("users:001", "users:002", "USD/2", "GREEN", 10),
 	}
 
-	require.Equal(t, RevertTargetDigest(postings, true), RevertTargetDigest(postings, true))
-	require.Equal(t, RevertTargetDigest(nil, false), RevertTargetDigest(nil, false))
+	require.Equal(t, RevertTargetDigest(postings), RevertTargetDigest(postings))
 }
 
 // TestRevertTargetDigest_DistinguishesEveryField is the property the apply-time
@@ -47,7 +51,7 @@ func TestRevertTargetDigest_DistinguishesEveryField(t *testing.T) {
 	t.Parallel()
 
 	base := []*commonpb.Posting{posting("world", "users:001", "USD/2", "", 646)}
-	baseDigest := RevertTargetDigest(base, true)
+	baseDigest := RevertTargetDigest(base)
 
 	for _, tc := range []struct {
 		name     string
@@ -63,7 +67,7 @@ func TestRevertTargetDigest_DistinguishesEveryField(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			require.NotEqual(t, baseDigest, RevertTargetDigest(tc.postings, true))
+			require.NotEqual(t, baseDigest, RevertTargetDigest(tc.postings))
 		})
 	}
 }
@@ -78,8 +82,8 @@ func TestRevertTargetDigest_OrderIsSignificant(t *testing.T) {
 	second := posting("users:001", "users:002", "USD/2", "", 2)
 
 	require.NotEqual(t,
-		RevertTargetDigest([]*commonpb.Posting{first, second}, true),
-		RevertTargetDigest([]*commonpb.Posting{second, first}, true),
+		RevertTargetDigest([]*commonpb.Posting{first, second}),
+		RevertTargetDigest([]*commonpb.Posting{second, first}),
 	)
 }
 
@@ -94,7 +98,7 @@ func TestRevertTargetDigest_EncodingIsInjective(t *testing.T) {
 	left := []*commonpb.Posting{posting("ab", "c", "USD", "", 1)}
 	right := []*commonpb.Posting{posting("a", "bc", "USD", "", 1)}
 
-	require.NotEqual(t, RevertTargetDigest(left, true), RevertTargetDigest(right, true))
+	require.NotEqual(t, RevertTargetDigest(left), RevertTargetDigest(right))
 }
 
 // TestRevertTargetDigest_EveryAmountLimbIsSignificant pins that the fixed-width
@@ -109,7 +113,7 @@ func TestRevertTargetDigest_EveryAmountLimbIsSignificant(t *testing.T) {
 		return []*commonpb.Posting{p}
 	}
 
-	zeroDigest := RevertTargetDigest(withAmount(&commonpb.Uint256{}), true)
+	zeroDigest := RevertTargetDigest(withAmount(&commonpb.Uint256{}))
 
 	for _, tc := range []struct {
 		name   string
@@ -123,13 +127,13 @@ func TestRevertTargetDigest_EveryAmountLimbIsSignificant(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			require.NotEqual(t, zeroDigest, RevertTargetDigest(withAmount(tc.amount), true))
+			require.NotEqual(t, zeroDigest, RevertTargetDigest(withAmount(tc.amount)))
 		})
 	}
 
 	require.NotEqual(t,
-		RevertTargetDigest(withAmount(&commonpb.Uint256{V0: 1}), true),
-		RevertTargetDigest(withAmount(&commonpb.Uint256{V1: 1}), true),
+		RevertTargetDigest(withAmount(&commonpb.Uint256{V0: 1})),
+		RevertTargetDigest(withAmount(&commonpb.Uint256{V1: 1})),
 		"the same limb value in a different position is a different amount",
 	)
 }
@@ -148,7 +152,7 @@ func TestRevertTargetDigest_NilAmountDigestsAsZero(t *testing.T) {
 	withZero.Amount = &commonpb.Uint256{}
 
 	require.Equal(t,
-		RevertTargetDigest([]*commonpb.Posting{withNil}, true),
-		RevertTargetDigest([]*commonpb.Posting{withZero}, true),
+		RevertTargetDigest([]*commonpb.Posting{withNil}),
+		RevertTargetDigest([]*commonpb.Posting{withZero}),
 	)
 }

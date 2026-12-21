@@ -161,17 +161,6 @@ func ReadPreparationAttribute[T any](
 	return value, observation.Observe(encoded, present), nil
 }
 
-// ObserveAttribute records or verifies an already loaded attribute. This lets
-// the caller give independent business checks precedence over verification.
-func (j *PreparationReadJournal) ObserveAttribute(code byte, key AttributeKey, value string, present bool) Describable {
-	read, failure := j.Begin(code, key)
-	if failure != nil {
-		return failure
-	}
-
-	return read.Observe(value, present)
-}
-
 func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (PreparationRead, Describable) {
 	if j == nil {
 		return PreparationRead{}, nil

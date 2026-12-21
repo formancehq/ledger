@@ -419,9 +419,9 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 		sidecar := overlay.revertTarget(testLedgerName, &raftcmdpb.RevertTransactionOrder{TransactionId: 1})
 		require.True(t, sidecar.observed())
 		require.True(t, sidecar.found(), "the target was present in the store")
-		require.Len(t, sidecar.compensatingPostings, 1)
-		require.Equal(t, "user:alice", sidecar.compensatingPostings[0].GetSource())
-		require.Equal(t, "world", sidecar.compensatingPostings[0].GetDestination())
+		require.Len(t, sidecar.postings, 1)
+		require.Equal(t, "world", sidecar.postings[0].GetSource())
+		require.Equal(t, "user:alice", sidecar.postings[0].GetDestination())
 		key := domain.TransactionKey{LedgerName: testLedgerName, ID: 1}
 		require.Equal(t, domaintest.RevertPreparationReads(key, expectedPostings, true), sidecar.reads)
 	})
@@ -463,7 +463,7 @@ func TestConvertApplyRequest_RevertTransaction(t *testing.T) {
 			"admission must record that it looked, so the absence can be bound into the order")
 		require.False(t, sidecar.found(),
 			"the source tx is absent from the local store")
-		require.Empty(t, sidecar.compensatingPostings,
+		require.Empty(t, sidecar.postings,
 			"admission must pass through with nil postings when the source tx is absent")
 	})
 

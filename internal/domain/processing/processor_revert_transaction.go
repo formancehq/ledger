@@ -245,7 +245,11 @@ func checkRevertTargetObservation(
 	}
 
 	// The guarded state read and metadata validation already succeeded.
-	observed := journal.ObserveAttribute(attrcode.Transaction, key, string(domain.RevertTargetDigest(originalPostings, true)), true)
+	read, failure := journal.Begin(attrcode.Transaction, key)
+	if failure != nil {
+		return failure
+	}
+	observed := read.Observe(string(domain.RevertTargetDigest(originalPostings)), true)
 	if observed == nil {
 		return journal.Complete()
 	}

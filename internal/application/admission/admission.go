@@ -1480,7 +1480,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 			// A missing target contributes no volume needs. Its journal
 			// lets apply detect a newly present target before reading volumes.
 			observation := overlay.revertTarget(ledgerName, applyData.RevertTransaction)
-			coverage.AddPostingNeeds(p, ledgerName, observation.compensatingPostings)
+			coverage.AddPostingNeeds(p, ledgerName, observation.postings)
 
 		case *raftcmdpb.LedgerApplyOrder_AddMetadata:
 			if target, ok := applyData.AddMetadata.GetTarget().GetTarget().(*commonpb.Target_Account); ok {
@@ -1730,7 +1730,7 @@ func (a *Admission) validateBatchNumscriptCompilation(orders []*raftcmdpb.Order,
 		}
 
 		intent, ok := domain.ExecutionIntentFor(apply)
-		if !ok || intent.PlanningSource() != domain.ExecutionInlineScript {
+		if !ok || intent.Source() != domain.ExecutionInlineScript {
 			continue
 		}
 
@@ -1829,7 +1829,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 				continue
 			}
 
-			effects.addPostings(ledgerName, observation.compensatingPostings)
+			effects.addPostings(ledgerName, observation.postings, true)
 
 			// Record the reverted tx so a later same-batch revert of it is
 			// predicted to skip (TRANSACTION_ALREADY_REVERTED), matching the
@@ -1878,22 +1878,17 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 
 		var scriptText string
 		var scriptVars map[string]string
-		isReference := false
+		ref := intent.NumscriptReference
+		var resolvedVersion string
 		journal := readBudget.NewJournal()
 		outcome := raftcmdpb.PreparationReadJournal_READY
 
 		// Resolve ScriptReference for planning only (parse, dependency discovery,
 		// preload). The accepted order is NOT mutated — its selector ("latest" or
 		// an exact semver) is audited as-is and re-resolved by the FSM at apply.
-		var (
-			resolvedVersion string
-			refName         string
-			refIsLatest     bool
-		)
 
-		switch intent.PlanningSource() {
+		switch intent.Source() {
 		case domain.ExecutionLibraryScript:
-			ref := intent.NumscriptReference
 			// The selector is already gated structurally (validateOrderContent),
 			// so it is either "latest" or a full semver here.
 			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), &journal)
@@ -1924,9 +1919,6 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 			scriptText = content
 			scriptVars = ref.GetVars()
 			resolvedVersion = rv
-			refName = ref.GetName()
-			refIsLatest = ref.GetVersion() == "latest"
-			isReference = true
 		case domain.ExecutionInlineScript:
 			scriptText = intent.Script.GetPlain()
 			scriptVars = intent.Script.GetVars()
@@ -1934,16 +1926,12 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 			if skip {
 				continue
 			}
-			_, failure := intent.ClassifyOutput(domain.ExecutionOutput{HasPostings: len(intent.Postings) > 0})
-			if failure != nil {
-				continue
-			}
 
 			// Postings-only — its preload keys are handled by extractPreloadNeeds,
 			// but its balance effects still feed later orders' resolution in this
 			// batch (EN-1406 P1-1), so fold them into the accumulator before moving
 			// on. balance = input − output: source −amount, destination +amount.
-			effects.addPostings(ledgerName, intent.Postings)
+			effects.addPostings(ledgerName, intent.Postings, false)
 
 			// Caller-supplied account metadata on a postings-only order is also a
 			// write a later meta() could read.
@@ -2020,7 +2008,7 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 					continue
 				}
 
-				fsmReplans := isReference || intent.ReferenceConflictIsSkippable(applyPayload.Apply.GetSkippableReasons())
+				fsmReplans := ref != nil || intent.ReferenceConflictIsSkippable(applyPayload.Apply.GetSkippableReasons())
 				if !hasIdempotencyKey || !fsmReplans || terminal {
 					return ferr
 				}
@@ -2041,8 +2029,8 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 		// (the discovered greatest for "latest", or the exact semver). The FSM
 		// verifies the selector against the dual-gen cache. If "latest"
 		// advanced since planning, apply retries before reading its content.
-		if isReference {
-			declareNumscriptReferenceCoverage(orderNeeds, ledgerName, refName, resolvedVersion, refIsLatest)
+		if ref != nil {
+			declareNumscriptReferenceCoverage(orderNeeds, ledgerName, ref.GetName(), resolvedVersion, ref.GetVersion() == "latest")
 		}
 
 		// Skip parity: an order the FSM drops, or one that can only fail, leaves
@@ -2062,7 +2050,10 @@ func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulk
 		for key, delta := range discovered.NetBalanceDeltas {
 			effects.addBalanceDelta(key, delta)
 		}
-		for account, metadata := range domain.MergeAccountMetadata(discovered.Output.AccountMetadata, intent.AccountMetadata) {
+		for key, value := range discovered.WriteMetadata {
+			effects.setMetadata(key, value)
+		}
+		for account, metadata := range intent.AccountMetadata {
 			effects.addAccountMetadata(ledgerName, account, metadata.GetValues())
 		}
 
@@ -2713,20 +2704,20 @@ func (a *Admission) resolveRevertTarget(_ context.Context, _ string, payload *se
 // ErrTransactionNotFound.
 //
 // The journal binds the original postings and their presence. The sidecar
-// carries the compensating postings used for coverage and the batch balance view.
+// carries the original postings for coverage and the batch balance view.
 func (a *Admission) observeRevertTarget(ledgerName string, transactionID uint64) (revertTargetObservation, error) {
 	key := domain.TransactionKey{LedgerName: ledgerName, ID: transactionID}
 	var journal domain.PreparationReadJournal
 	state, journalErr, readErr := domain.ReadPreparationAttribute(&journal, dal.SubAttrTransaction, key,
 		func() (*commonpb.TransactionState, error) {
-			state, _, err := domain.ReadOptionalAttribute(key, func(key domain.TransactionKey) (*commonpb.TransactionState, error) {
-				return a.attrs.Transaction.Get(a.store, key.Bytes())
-			})
-
-			return state, err
+			return a.attrs.Transaction.Get(a.store, key.Bytes())
 		},
 		func(state *commonpb.TransactionState) (string, bool) {
-			return string(domain.RevertTargetDigest(state.GetPostings(), state != nil)), state != nil
+			if state == nil {
+				return "", false
+			}
+
+			return string(domain.RevertTargetDigest(state.GetPostings())), true
 		})
 	if readErr != nil {
 		return revertTargetObservation{}, fmt.Errorf("reading transaction state: %w", readErr)

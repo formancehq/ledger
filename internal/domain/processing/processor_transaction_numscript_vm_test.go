@@ -45,8 +45,7 @@ func vmTestScope(t *testing.T) *MockScope {
 func produceTextScript(t *testing.T, cache *numscript.NumscriptCache, vars map[string]string) (*produceResult, domain.Describable) {
 	t.Helper()
 	producer := &numscriptPostingProducer{
-		cache:      cache,
-		ledgerName: "test",
+		cache: cache,
 	}
 
 	return producer.produceExecution(vmTestScope(t), "test", false, &commonpb.Script{Plain: vmScript, Vars: vars})
@@ -103,8 +102,7 @@ send $all (
 )`
 
 	producer := &numscriptPostingProducer{
-		cache:      numscript.NewNumscriptCache(16),
-		ledgerName: "test",
+		cache: numscript.NewNumscriptCache(16),
 	}
 
 	_, err := producer.produceExecution(vmTestScope(t), "test",
@@ -132,7 +130,7 @@ send $too_large (source = @world destination = @second)`
 		Output: maximum,
 	}).AsReader(), nil)
 
-	producer := &numscriptPostingProducer{cache: numscript.NewNumscriptCache(16), ledgerName: "test"}
+	producer := &numscriptPostingProducer{cache: numscript.NewNumscriptCache(16)}
 	_, err := producer.produceExecution(store, "test", true, &commonpb.Script{Plain: script})
 
 	var overflow *domain.ErrVolumeOverflow

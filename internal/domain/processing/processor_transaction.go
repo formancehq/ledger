@@ -28,7 +28,7 @@ func processLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *C
 	kind, failure := intent.ClassifyOutput(domain.ExecutionOutput{
 		HasPostings:            len(staged.result.Postings) > 0,
 		HasTransactionMetadata: len(staged.result.TransactionMetadata) > 0,
-		AccountMetadata:        staged.result.AccountsMetadata,
+		HasAccountMetadata:     len(staged.result.AccountsMetadata) > 0,
 	})
 	if failure != nil {
 		return nil, failure
@@ -154,7 +154,6 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 	if isNumscript {
 		producer := &numscriptPostingProducer{
 			cache:       ctx.NumscriptCache,
-			ledgerName:  ledger,
 			preparation: ctx.preparation,
 		}
 		result, err = producer.produceExecution(s, ledger, intent.Force, script)

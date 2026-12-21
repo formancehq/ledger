@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/domaintest"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -624,7 +625,7 @@ send $available (source = @alice destination = @merchant)`)
 	require.Len(t, orders, 2)
 	reads := orders[1].GetTechnical().GetPreparationReadJournal().GetReads()
 	journal := domain.VerifyPreparationReadsStrictly(reads)
-	require.NoError(t, journal.ObserveAttribute(dal.SubAttrVolume, domain.NewVolumeKey(ledger, "alice", "USD/2", ""), "100", true))
+	require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrVolume, domain.NewVolumeKey(ledger, "alice", "USD/2", ""), "100", true))
 
 	created := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
 	require.Len(t, created.GetPostings(), 1)
@@ -693,7 +694,7 @@ send $available (source = @bob destination = @merchant)`)
 	require.Len(t, batch, 2)
 	targetReads := domain.VerifyPreparationReadsStrictly(batch[0].GetTechnical().GetPreparationReadJournal().GetReads())
 	targetKey := domain.TransactionKey{LedgerName: ledger, ID: target.GetId()}
-	require.NoError(t, targetReads.ObserveAttribute(dal.SubAttrTransaction, targetKey, string(domain.RevertTargetDigest(original, true)), true))
+	require.NoError(t, domaintest.ObservePreparationAttribute(targetReads, dal.SubAttrTransaction, targetKey, string(domain.RevertTargetDigest(original)), true))
 	require.NoError(t, targetReads.Complete())
 
 	reverted := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction()
@@ -710,7 +711,7 @@ send $available (source = @bob destination = @merchant)`)
 
 	scriptReads := domain.VerifyPreparationReadsStrictly(batch[1].GetTechnical().GetPreparationReadJournal().GetReads())
 	bobKey := domain.NewVolumeKey(ledger, "bob", "USD/2", "")
-	require.NoError(t, scriptReads.ObserveAttribute(dal.SubAttrVolume, bobKey, "30", true))
+	require.NoError(t, domaintest.ObservePreparationAttribute(scriptReads, dal.SubAttrVolume, bobKey, "30", true))
 	later := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
 	require.Len(t, later.GetPostings(), 1)
 	require.True(t, posting("bob", "merchant", "", 30).EqualVT(later.GetPostings()[0]))
@@ -741,7 +742,7 @@ send [USD/2 60] (source = @wallet \ "RED" destination = @merchant)`
 	require.Len(t, batch, 2)
 	journal := domain.VerifyPreparationReadsStrictly(batch[1].GetTechnical().GetPreparationReadJournal().GetReads())
 	redWallet := domain.NewVolumeKey("metadata-replay", "wallet", "USD/2", "RED")
-	require.NoError(t, journal.ObserveAttribute(dal.SubAttrVolume, redWallet, "100", true))
+	require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrVolume, redWallet, "100", true))
 
 	tx := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
 	require.Len(t, tx.GetPostings(), 1)
@@ -836,7 +837,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 			referenceKey := domain.TransactionReferenceKey{LedgerName: account.LedgerName, Reference: reference}
 			if tc.wantError != nil {
 				require.ErrorIs(t, err, tc.wantError)
-				require.NoError(t, journal.ObserveAttribute(dal.SubAttrMetadata, destKey, "users:script", true))
+				require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrMetadata, destKey, "users:script", true))
 				stored, err := h.admission.attrs.Metadata.Get(h.admission.store, destKey.Bytes())
 				require.NoError(t, err)
 				require.True(t, commonpb.NewStringValue("users:script").EqualVT(stored))
@@ -846,7 +847,7 @@ send [USD/2 50] (source = @world destination = $dest)`
 
 			require.NoError(t, err)
 			require.Len(t, result.Logs, 2)
-			require.NoError(t, journal.ObserveAttribute(dal.SubAttrMetadata, destKey, "users:caller", true))
+			require.NoError(t, domaintest.ObservePreparationAttribute(journal, dal.SubAttrMetadata, destKey, "users:caller", true))
 			tx := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
 			require.Len(t, tx.GetPostings(), 1)
 			require.Equal(t, "users:caller", tx.GetPostings()[0].GetDestination())

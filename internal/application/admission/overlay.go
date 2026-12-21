@@ -106,9 +106,9 @@ const (
 // target in the local store. Its zero value is the unobserved state, so a miss
 // on the overlay map reads correctly without a second return value.
 type revertTargetObservation struct {
-	state                revertTargetState
-	compensatingPostings []*commonpb.Posting
-	reads                [][]byte
+	state    revertTargetState
+	postings []*commonpb.Posting
+	reads    [][]byte
 }
 
 // absentRevertTarget records that admission looked and the transaction was not
@@ -117,9 +117,9 @@ func absentRevertTarget() revertTargetObservation {
 	return revertTargetObservation{state: revertTargetAbsent}
 }
 
-// presentRevertTarget stores the compensating postings for an observed target.
+// presentRevertTarget stores the original postings for an observed target.
 func presentRevertTarget(postings []*commonpb.Posting) revertTargetObservation {
-	return revertTargetObservation{state: revertTargetPresent, compensatingPostings: domain.ReversePostings(postings)}
+	return revertTargetObservation{state: revertTargetPresent, postings: postings}
 }
 
 // observed reports whether a lookup happened at all, as opposed to finding
