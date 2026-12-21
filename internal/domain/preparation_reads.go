@@ -2,6 +2,7 @@ package domain
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 )
@@ -123,6 +124,19 @@ func (j *PreparationReadJournal) HasCoveredReads() bool {
 type PreparationRead struct {
 	journal     *PreparationReadJournal
 	fingerprint []byte
+}
+
+// ReadOptionalAttribute separates a loader-reported miss from a successful
+// read. The loader can return a nil value for a present attribute.
+func ReadOptionalAttribute[K AttributeKey, V any](key K, load func(K) (V, error)) (value V, found bool, err error) {
+	value, err = load(key)
+	if errors.Is(err, ErrNotFound) {
+		var absent V
+
+		return absent, false, nil
+	}
+
+	return value, err == nil, err
 }
 
 // ReadPreparationAttribute records or verifies an attribute read. The loader

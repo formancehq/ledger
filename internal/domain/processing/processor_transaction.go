@@ -1,7 +1,6 @@
 package processing
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -88,8 +87,8 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	if order.GetReference() != "" {
 		refKey := domain.TransactionReferenceKey{LedgerName: ledger, Reference: order.GetReference()}
 
-		existingRef, err := s.TransactionReferences().Get(refKey)
-		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		existingRef, _, err := domain.ReadOptionalAttribute(refKey, s.TransactionReferences().Get)
+		if err != nil {
 			return nil, domain.StoreFailure("checking transaction reference", err)
 		}
 

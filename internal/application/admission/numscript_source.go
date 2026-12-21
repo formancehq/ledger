@@ -192,6 +192,16 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 	return balance, nil
 }
 
+// readAccountMetadata reads the persisted side of the admission view. The
+// attribute store represents an absent row as a nil value.
+func (a *Admission) readAccountMetadata(key domain.MetadataKey) (*commonpb.MetadataValue, error) {
+	value, _, err := domain.ReadOptionalAttribute(key, func(key domain.MetadataKey) (*commonpb.MetadataValue, error) {
+		return a.attrs.Metadata.Get(a.store, key.Bytes())
+	})
+
+	return value, err
+}
+
 func (s *admissionValueSource) Metadata(account, key string) (string, bool, error) {
 	metaKey := domain.MetadataKey{
 		AccountKey: domain.AccountKey{LedgerName: s.ledgerName, Account: account},
@@ -211,7 +221,7 @@ func (s *admissionValueSource) Metadata(account, key string) (string, bool, erro
 		}
 	}
 
-	value, err := s.admission.attrs.Metadata.Get(s.admission.store, metaKey.Bytes())
+	value, err := s.admission.readAccountMetadata(metaKey)
 	if err != nil {
 		return "", false, err
 	}
