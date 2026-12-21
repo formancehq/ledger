@@ -61,19 +61,20 @@ type stagedLedgerExecution struct {
 	metadataOnlyCandidate bool
 }
 
+func usesScriptPreparation(order ledgerExecutionOrder, postings []*commonpb.Posting) bool {
+	return order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")
+}
+
 func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []*commonpb.Posting, force bool, ctx *Context) (*stagedLedgerExecution, domain.Describable) {
-	scripted := order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")
+	scripted := usesScriptPreparation(order, postings)
 	if !scripted {
-		if failure := ctx.preparation.checkUnconsumedExecutionEvidence(); failure != nil {
-			return nil, failure
-		}
-		if failure := ctx.preparation.reads.Complete(); failure != nil {
+		if failure := ctx.preparation.complete(); failure != nil {
 			return nil, failure
 		}
 	}
 
 	if len(order.GetReference()) > domain.MaxTransactionReferenceLength {
-		return nil, domain.ErrTransactionReferenceTooLong
+		return nil, ctx.preparation.handledFailure(domain.ErrTransactionReferenceTooLong)
 	}
 	boundaries := ctx.Boundaries
 	s := ctx.Scope
@@ -93,11 +94,11 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		}
 
 		if existingRef != nil {
-			return nil, &domain.ErrTransactionReferenceConflict{
+			return nil, ctx.preparation.handledFailure(&domain.ErrTransactionReferenceConflict{
 				Ledger:                ledger,
 				Reference:             order.GetReference(),
 				ExistingTransactionID: existingRef.GetTransactionId(),
-			}
+			})
 		}
 	}
 
@@ -192,7 +193,9 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	}
 
 	if ctx.preparation.replans() {
-		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.preparation.reads)
+		failure := replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.preparation.reads)
+
+		return nil, ctx.preparation.handledFailure(failure)
 	}
 
 	// Produce postings (handles balance checks and buffer updates)

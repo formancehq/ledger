@@ -17,6 +17,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
+	"github.com/formancehq/ledger/v3/internal/domain/domaintest"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
@@ -924,7 +925,7 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, order.GetLedgerScoped().GetApply().GetRevertTransaction())
 
-		require.Equal(t, domain.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, nil, false), order.GetTechnical().GetPreparationReadJournal().GetReads(),
+		require.Equal(t, domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, nil, false), order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an absent target must be bound as absent, not left empty")
 		require.NotEmpty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an empty digest disables the apply-time check entirely")

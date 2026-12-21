@@ -8,6 +8,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/domaintest"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -35,7 +36,7 @@ func TestProcessRevertTransactionRejectsExhaustedIDBeforeWrites(t *testing.T) {
 			Scope:       mockStore,
 			Boundaries:  boundaries,
 			LedgerInfo:  (&commonpb.LedgerInfo{}).AsReader(),
-			preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(txKey, targetPostings, true))},
+			preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domaintest.RevertPreparationReads(txKey, targetPostings, true))},
 		},
 	)
 	require.Nil(t, payload)
@@ -205,7 +206,7 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 			payload, err := processRevertTransaction("L", decoded, &Context{
 				Scope: store, Boundaries: &raftcmdpb.LedgerBoundaries{NextTransactionId: 2},
 				LedgerInfo:  (&commonpb.LedgerInfo{}).AsReader(),
-				preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domain.RevertPreparationReads(key, postings, true))},
+				preparation: orderPreparation{reads: domain.VerifyPreparationReadsStrictly(domaintest.RevertPreparationReads(key, postings, true))},
 			})
 			if tc.wantFailure {
 				var insufficient *domain.ErrInsufficientFunds
@@ -587,6 +588,6 @@ func revertTestTargetPostings() []*commonpb.Posting {
 
 func revertOrderTechnical() *raftcmdpb.OrderTechnical {
 	return &raftcmdpb.OrderTechnical{
-		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: "test-ledger", ID: 3}, revertTestTargetPostings(), true)},
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: "test-ledger", ID: 3}, revertTestTargetPostings(), true)},
 	}
 }

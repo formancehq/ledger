@@ -19,6 +19,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
+	"github.com/formancehq/ledger/v3/internal/domain/domaintest"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
@@ -584,7 +585,7 @@ func revertObservedTransactionOrder(ledger string, txID uint64, postings []*comm
 
 func revertOrderWithObservation(ledger string, txID uint64, postings []*commonpb.Posting, found bool) *raftcmdpb.Order {
 	return &raftcmdpb.Order{
-		Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domain.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, postings, found)}},
+		Technical: &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: domaintest.RevertPreparationReads(domain.TransactionKey{LedgerName: ledger, ID: txID}, postings, found)}},
 		Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger: ledger,

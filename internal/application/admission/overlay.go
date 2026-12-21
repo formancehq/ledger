@@ -149,13 +149,12 @@ func (o revertTargetObservation) found() bool { return o.state == revertTargetPr
 // bindRevertTargetRead stamps a revert order's technical sub-message with a
 // journal of its target read.
 //
-// It is a no-op for every other order type, so a non-revert order keeps an empty
-// digest and the FSM skips the check. OrderTechnical is excluded wholesale from
-// the idempotency and business-intent hashes, so writing here cannot change the
-// order's logical identity.
+// This only binds revert observations. OrderTechnical is excluded from the
+// idempotency and business-intent hashes, so binding the journal preserves
+// the order's logical identity.
 //
 // A revert with no recorded observation is rejected here rather than shipped
-// with an empty digest. The FSM refuses that order anyway, but only after a Raft
+// with no target observation. The FSM refuses that order anyway, but only after a Raft
 // round-trip, and assert.Unreachable is a no-op outside Antithesis — so the
 // assertion alone would let a future producer that skips recordRevertTarget
 // reach consensus before failing. Returning a plain invariant error here keeps
@@ -174,9 +173,9 @@ func bindRevertTargetRead(
 	observation := overlay.revertTarget(ledgerName, revert.RevertTransaction)
 	if !observation.observed() || len(observation.reads) == 0 {
 		// Unreachable by construction: convertApplyRequest records an
-		// observation for every revert it builds. Leaving the digest empty here
+		// observation for every revert it builds. Omitting the journal here
 		// would silently disable the apply-time check, so say so loudly rather
-		// than binding a digest for a lookup that never happened.
+		// than binding a journal for a lookup that never happened.
 		assert.Unreachable("revert order reached journal binding without a recorded target observation", map[string]any{
 			"ledger":        ledgerName,
 			"transactionId": revert.RevertTransaction.GetTransactionId(),

@@ -167,11 +167,15 @@ in the batch. A changed pointer or content observation yields
 
 The journal decoder validates the preparation envelope without inspecting
 the order payload. The component that consumes an observation selects its
-verification rule. Before accepting a successful order, the FSM checks
-that the trace was consumed under its verification rules, any predicted
-outputs accompany covered execution reads, and no preparation failure
-marker went unhandled. A refusal at this point
-discards the proposal's staged effects.
+verification rule. Before accepting a success or an auditable failure,
+including a failure that produces a skip, the FSM checks that the trace
+was consumed under its verification rules, any predicted outputs accompany
+covered execution reads, and any preparation failure marker was handled.
+An applicable independent check can decide a prepared order before its
+observations are needed, such as a ledger prerequisite, a transaction
+reference conflict or an already-reverted target. An unhandled journal
+rejects the proposal and discards its staged effects without writing
+audit or retaining an idempotency outcome.
 
 The shared preparation attribute reader takes a local loader and a
 projection of the observed value and its presence. Admission supplies its
