@@ -363,6 +363,10 @@ failure branch.
 A completed `meta()` lookup can produce an audited VM refusal when the
 value is absent or invalid for the declared type. `READY` covers both
 selector-only observations of absence and executable scripts.
+Admission and apply share the execution intent for explicit postings, inline
+scripts and library selectors. Verify that it leaves the metadata-only result
+contract with `ExecuteNumscript` and the posting requirement with
+`CreateTransaction`.
 Admission and apply share the exact/latest resolver with their own loaders.
 Verify that a lower version saved in the batch stays visible to an exact
 selector and leaves the greater committed version selected by latest. Journal

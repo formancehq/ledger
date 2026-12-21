@@ -136,19 +136,12 @@ func ledgerApplyPrerequisiteFailure(apply *raftcmdpb.LedgerApplyOrder, preparati
 		return preparation.handledFailure(failure)
 	}
 
-	switch data := apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		if usesScriptPreparation(data.CreateTransaction, data.CreateTransaction.GetPostings()) {
-			return preparation.handledFailure(failure)
-		}
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		if usesScriptPreparation(data.ExecuteNumscript, nil) {
-			return preparation.handledFailure(failure)
-		}
-	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
-		if preparation.checkUnconsumedExecutionEvidence() == nil {
-			return preparation.handledFailure(failure)
-		}
+	if intent, ok := domain.ExecutionIntentFor(apply); ok && intent.Source() != domain.ExecutionPostings {
+		return preparation.handledFailure(failure)
+	}
+	if _, ok := apply.GetData().(*raftcmdpb.LedgerApplyOrder_RevertTransaction); ok &&
+		preparation.checkUnconsumedExecutionEvidence() == nil {
+		return preparation.handledFailure(failure)
 	}
 
 	return failure

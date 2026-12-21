@@ -178,6 +178,12 @@ observation, including the zero length for a present empty value. Each reader
 supplies the value its operation consumes, such as the net balance for
 `balance()` or the ordered postings for a revert.
 
+Admission and apply read the same execution intent from
+`CreateTransaction` and `ExecuteNumscript`. The intent identifies explicit
+postings, inline Numscript or a library selector. The command still owns the
+result contract: `ExecuteNumscript` can apply account metadata without
+creating a transaction, and `CreateTransaction` requires postings.
+
 Admission and apply use the same library resolver. An exact selector reads
 its content directly. A latest selector reads the greatest version first and
 then its content. Admission reads Pebble and overlays earlier saves. Apply

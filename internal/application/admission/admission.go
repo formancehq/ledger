@@ -1474,45 +1474,20 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 		p.Add(dal.SubAttrLedger, ledgerBytes)
 
 		switch applyData := payload.Apply.GetData().(type) {
-		case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-			if ref := applyData.ExecuteNumscript.GetReference(); ref != "" {
-				p.Add(dal.SubAttrReference, domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: ref}.Bytes())
+		case *raftcmdpb.LedgerApplyOrder_CreateTransaction, *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+			intent, _ := domain.ExecutionIntentFor(payload.Apply)
+			if intent.Reference != "" {
+				p.Add(dal.SubAttrReference, domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: intent.Reference}.Bytes())
 			}
-			for account, mm := range applyData.ExecuteNumscript.GetAccountMetadata() {
-				for key := range mm.GetValues() {
+			// Caller-supplied metadata needs previous values for index replay.
+			for account, metadata := range intent.AccountMetadata {
+				for key := range metadata.GetValues() {
 					addAccountMetadataNeed(p, ledgerName, account, key)
 				}
 			}
-		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-			if applyData.CreateTransaction.GetReference() != "" {
-				p.Add(dal.SubAttrReference, domain.TransactionReferenceKey{
-					LedgerName: ledgerName,
-					Reference:  applyData.CreateTransaction.GetReference(),
-				}.Bytes())
-			}
-
-			// Caller-supplied account metadata always preloads here,
-			// regardless of whether the transaction is posting-based or
-			// script-based. processCreateTransaction reads previous values
-			// to compute previousAccountMetadata for index replay, so the
-			// keys must be in the preload set even when the postings
-			// themselves are discovered later by the script pass.
-			for account, mm := range applyData.CreateTransaction.GetAccountMetadata() {
-				for key := range mm.GetValues() {
-					addAccountMetadataNeed(p, ledgerName, account, key)
-				}
-			}
-
-			// Volumes for script-based orders are discovered in a separate
-			// pass (resolveScriptsAndEnrichNeeds) after extractPreloadNeeds
-			// returns. Skip the posting-driven volume preload for those.
-			scriptBacked := applyData.CreateTransaction.GetNumscriptReference() != nil ||
-				(applyData.CreateTransaction.GetScript() != nil &&
-					applyData.CreateTransaction.GetScript().GetPlain() != "" &&
-					len(applyData.CreateTransaction.GetPostings()) == 0)
-
-			if !scriptBacked {
-				coverage.AddPostingNeeds(p, ledgerName, applyData.CreateTransaction.GetPostings())
+			// Script-driven volume needs are discovered during preparation.
+			if intent.Source() == domain.ExecutionPostings {
+				coverage.AddPostingNeeds(p, ledgerName, intent.Postings)
 			}
 
 		case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
@@ -1768,22 +1743,12 @@ func (a *Admission) validateBatchNumscriptCompilation(orders []*raftcmdpb.Order,
 			continue
 		}
 
-		var script *commonpb.Script
-		switch data := apply.GetData().(type) {
-		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-			if len(data.CreateTransaction.GetPostings()) == 0 && data.CreateTransaction.GetNumscriptReference().GetName() == "" {
-				script = data.CreateTransaction.GetScript()
-			}
-		case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-			if data.ExecuteNumscript.GetNumscriptReference().GetName() == "" {
-				script = data.ExecuteNumscript.GetScript()
-			}
-		}
-
-		if script.GetPlain() == "" {
+		intent, ok := domain.ExecutionIntentFor(apply)
+		if !ok || intent.PlanningSource() != domain.ExecutionInlineScript {
 			continue
 		}
 
+		script := intent.Script
 		program, err := numscript.CompileFromText(a.numscriptCache, script.GetPlain(), script.GetVars())
 		if err != nil {
 			return nil, &domain.BusinessError{Err: err}
@@ -1799,7 +1764,7 @@ func (a *Admission) validateBatchNumscriptCompilation(orders []*raftcmdpb.Order,
 }
 
 // resolveScriptsAndEnrichNeeds resolves ScriptReferences and discovers volume/metadata
-// dependencies from all script-based CreateTransaction orders. It enriches the given
+// dependencies from all scripted transaction and execution orders. It enriches the given
 // Coverage with the discovered dependencies so that a single Build call covers everything.
 //
 // This runs after extractPreloadNeeds (which preloads caller-supplied accountMetadata
@@ -1924,18 +1889,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			continue
 		}
 
-		var createTx *raftcmdpb.LedgerApplyOrder_CreateTransaction
-		switch data := applyPayload.Apply.GetData().(type) {
-		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-			createTx = data
-		case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-			execution := data.ExecuteNumscript
-			createTx = &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-				Script: execution.GetScript(), NumscriptReference: execution.GetNumscriptReference(),
-				Timestamp: execution.GetTimestamp(), Metadata: execution.GetMetadata(),
-				AccountMetadata: execution.GetAccountMetadata(), Reference: execution.GetReference(),
-			}}
-		}
+		intent, _ := domain.ExecutionIntentFor(applyPayload.Apply)
 
 		// Script-discovered keys belong to this order's coverage. perOrder
 		// is initialized by extractPreloadNeeds with one entry per input
@@ -1957,7 +1911,9 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			refIsLatest     bool
 		)
 
-		if ref := createTx.CreateTransaction.GetNumscriptReference(); ref != nil && ref.GetName() != "" {
+		switch intent.PlanningSource() {
+		case domain.ExecutionLibraryScript:
+			ref := intent.NumscriptReference
 			// The selector is already gated structurally (validateOrderContent),
 			// so it is either "latest" or a full semver here.
 			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), &journal)
@@ -1991,14 +1947,10 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			refName = ref.GetName()
 			refIsLatest = ref.GetVersion() == "latest"
 			isReference = true
-		} else if createTx.CreateTransaction.GetScript() != nil &&
-			createTx.CreateTransaction.GetScript().GetPlain() != "" &&
-			len(createTx.CreateTransaction.GetPostings()) == 0 {
-			// Inline script
-			script := createTx.CreateTransaction.GetScript()
-			scriptText = script.GetPlain()
-			scriptVars = script.GetVars()
-		} else {
+		case domain.ExecutionInlineScript:
+			scriptText = intent.Script.GetPlain()
+			scriptVars = intent.Script.GetVars()
+		case domain.ExecutionPostings:
 			if skip {
 				continue
 			}
@@ -2007,11 +1959,11 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// but its balance effects still feed later orders' resolution in this
 			// batch (EN-1406 P1-1), so fold them into the accumulator before moving
 			// on. balance = input − output: source −amount, destination +amount.
-			effects.addPostings(ledgerName, createTx.CreateTransaction.GetPostings())
+			effects.addPostings(ledgerName, intent.Postings)
 
 			// Caller-supplied account metadata on a postings-only order is also a
 			// write a later meta() could read.
-			for account, metadata := range createTx.CreateTransaction.GetAccountMetadata() {
+			for account, metadata := range intent.AccountMetadata {
 				effects.addAccountMetadata(ledgerName, account, metadata.GetValues())
 			}
 
@@ -2022,7 +1974,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// stores it in TransactionReferences), identically to the scripted
 			// path below — otherwise the later duplicate would be folded as if it
 			// applied, poisoning the input checkpoints with phantom state.
-			if txRef := createTx.CreateTransaction.GetReference(); txRef != "" {
+			if txRef := intent.Reference; txRef != "" {
 				effects.recordReference(domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: txRef})
 			}
 
@@ -2033,7 +1985,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		var discovered *numscript.DiscoveryResult
 		if program := compiled[orderIdx]; program != nil {
-			discovered, err = program.PrepareDependencies(ledgerName, valueSource, createTx.CreateTransaction.GetForce(), &journal)
+			discovered, err = program.PrepareDependencies(ledgerName, valueSource, intent.Force, &journal)
 		} else {
 			discovered, err = numscript.PrepareNumscriptDependencies(
 				a.numscriptCache,
@@ -2041,7 +1993,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 				scriptVars,
 				ledgerName,
 				valueSource,
-				createTx.CreateTransaction.GetForce(),
+				intent.Force,
 				&journal,
 			)
 		}
@@ -2097,7 +2049,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		preparation := &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
 		if outcome == raftcmdpb.PreparationReadJournal_READY && (len(discovered.ReadVolumes) != 0 || len(discovered.ReadMetadata) != 0) {
-			preparation.ExpectedOutputs = fingerprintScriptOutputs(ledgerName, discovered, createTx.CreateTransaction.GetAccountMetadata())
+			preparation.ExpectedOutputs = fingerprintScriptOutputs(ledgerName, discovered, intent.AccountMetadata)
 		}
 		orderTechnical(order).PreparationReadJournal = preparation
 
@@ -2120,7 +2072,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		for key, delta := range discovered.NetBalanceDeltas {
 			effects.addBalanceDelta(key, delta)
 		}
-		for account, metadata := range domain.MergeAccountMetadata(discovered.AccountMetadata, createTx.CreateTransaction.GetAccountMetadata()) {
+		for account, metadata := range domain.MergeAccountMetadata(discovered.AccountMetadata, intent.AccountMetadata) {
 			effects.addAccountMetadata(ledgerName, account, metadata.GetValues())
 		}
 
@@ -2130,7 +2082,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// A script with metadata effects only must not claim the reference: the
 		// metadata-only FSM path rejects references and writes no reference row.
 		if len(discovered.NetBalanceDeltas) > 0 {
-			if txRef := createTx.CreateTransaction.GetReference(); txRef != "" {
+			if txRef := intent.Reference; txRef != "" {
 				effects.recordReference(domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: txRef})
 			}
 		}
