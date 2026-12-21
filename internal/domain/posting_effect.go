@@ -26,7 +26,15 @@ type AssetPrecisionCache map[string]assetPrecision
 
 // ProjectPosting derives both volume keys and copies the posting amount.
 func ProjectPosting(ledger string, posting *commonpb.Posting, cache AssetPrecisionCache) PostingEffect {
-	asset := posting.GetAsset()
+	debit, credit := ProjectPostingKeys(ledger, posting.GetSource(), posting.GetDestination(), posting.GetAsset(), posting.GetColor(), cache)
+	effect := PostingEffect{Debit: debit, Credit: credit}
+	posting.GetAmount().IntoUint256(&effect.Amount)
+
+	return effect
+}
+
+// ProjectPostingKeys derives the canonical volume keys for both legs.
+func ProjectPostingKeys(ledger, source, destination, asset, color string, cache AssetPrecisionCache) (debit, credit VolumeKey) {
 	parsed, ok := cache[asset]
 	if !ok {
 		parsed.base, parsed.precision = ParseAssetPrecision(asset)
@@ -35,19 +43,17 @@ func ProjectPosting(ledger string, posting *commonpb.Posting, cache AssetPrecisi
 		}
 	}
 
-	debit := VolumeKey{
-		AccountKey:     AccountKey{LedgerName: ledger, Account: posting.GetSource()},
+	debit = VolumeKey{
+		AccountKey:     AccountKey{LedgerName: ledger, Account: source},
 		Asset:          asset,
 		AssetBase:      parsed.base,
 		AssetPrecision: parsed.precision,
-		Color:          posting.GetColor(),
+		Color:          color,
 	}
-	credit := debit
-	credit.Account = posting.GetDestination()
-	effect := PostingEffect{Debit: debit, Credit: credit}
-	posting.GetAmount().IntoUint256(&effect.Amount)
+	credit = debit
+	credit.Account = destination
 
-	return effect
+	return debit, credit
 }
 
 // ReversePostings builds compensating postings in reverse execution order.

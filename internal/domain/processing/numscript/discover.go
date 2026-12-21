@@ -97,15 +97,7 @@ func (compiled *CompiledScript) PrepareDependencies(
 
 	// Only the valid posting prefix can reach the volume gate. Metadata is
 	// staged after all script metadata rows have been validated by the FSM.
-	validEffects := true
-	for i, posting := range executed.Postings {
-		if posting.SourceScope != "" || posting.DestinationScope != "" {
-			executed.Postings = executed.Postings[:i]
-			validEffects = false
-
-			break
-		}
-	}
+	validEffects := collectPostingEffects(result, ledgerName, executed.Postings)
 	for _, row := range executed.AccountsMetadata {
 		if row.Scope != "" {
 			validEffects = false
@@ -114,35 +106,37 @@ func (compiled *CompiledScript) PrepareDependencies(
 		}
 	}
 	if !validEffects {
-		executed.AccountsMetadata = nil
-	}
-	collectExecutionEffects(result, ledgerName, executed)
-	if !validEffects {
 		result.NetBalanceDeltas = nil
-		result.MetadataWrites = nil
+
+		return result, nil
 	}
+
+	collectMetadataEffects(result, ledgerName, executed)
 
 	return result, nil
 }
 
-func collectExecutionEffects(result *DiscoveryResult, ledgerName string, execResult numscriptlib.ExecutionResult) {
+func collectPostingEffects(result *DiscoveryResult, ledgerName string, postings []numscriptlib.Posting) bool {
 	result.NetBalanceDeltas = make(map[domain.VolumeKey]*big.Int)
-	for _, posting := range execResult.Postings {
-		if posting.Amount == nil {
+	for _, posting := range postings {
+		effect, failure := ProjectPosting(ledgerName, posting)
+		if failure != nil {
+			return false
+		}
+		if effect.Amount == nil {
 			continue
 		}
-		// balance = input − output. Source is debited (balance −amount), the
-		// destination is credited (balance +amount). Color IS modelled, so the
-		// delta lands on the posting's segregated (account, asset, color) bucket.
-		srcKey := domain.NewVolumeKey(ledgerName, posting.Source, posting.Asset, posting.Color)
-		addBalanceDelta(result.NetBalanceDeltas, srcKey, new(big.Int).Neg(posting.Amount))
 
-		dstKey := domain.NewVolumeKey(ledgerName, posting.Destination, posting.Asset, posting.Color)
-		addBalanceDelta(result.NetBalanceDeltas, dstKey, posting.Amount)
-		result.WriteVolumes[srcKey] = struct{}{}
-		result.WriteVolumes[dstKey] = struct{}{}
+		addBalanceDelta(result.NetBalanceDeltas, effect.Debit, new(big.Int).Neg(effect.Amount))
+		addBalanceDelta(result.NetBalanceDeltas, effect.Credit, effect.Amount)
+		result.WriteVolumes[effect.Debit] = struct{}{}
+		result.WriteVolumes[effect.Credit] = struct{}{}
 	}
 
+	return true
+}
+
+func collectMetadataEffects(result *DiscoveryResult, ledgerName string, execResult numscriptlib.ExecutionResult) {
 	if len(execResult.AccountsMetadata) > 0 {
 		result.MetadataWrites = make(map[domain.MetadataKey]string, len(execResult.AccountsMetadata))
 		for _, row := range execResult.AccountsMetadata {

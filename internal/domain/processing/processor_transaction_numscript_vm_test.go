@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -114,4 +115,27 @@ send $all (
 	require.ErrorAs(t, err, &execErr)
 	require.Contains(t, execErr.Detail, "exceeds 256 bits")
 	require.Equal(t, domain.KindPrecondition, err.Kind())
+}
+
+func TestProduce_NumscriptPostingAppliesBeforeConvertingNext(t *testing.T) {
+	t.Parallel()
+
+	const script = `vars { monetary $too_large = balance(@wallet, USD/2) }
+send [USD/2 1] (source = @world destination = @first)
+send $too_large (source = @world destination = @second)`
+
+	store := NewMockScope(gomock.NewController(t))
+	maximum := &commonpb.Uint256{V0: math.MaxUint64, V1: math.MaxUint64, V2: math.MaxUint64, V3: math.MaxUint64}
+	setupVolumesStub(store).expectGet(domain.NewVolumeKey("test", "world", "USD/2", ""), (&raftcmdpb.VolumePair{
+		Input:  commonpb.NewUint256FromUint64(0),
+		Output: maximum,
+	}).AsReader(), nil)
+
+	producer := &numscriptPostingProducer{cache: numscript.NewNumscriptCache(16), ledgerName: "test"}
+	_, err := producer.produceExecution(store, "test", true, &commonpb.Script{Plain: script})
+
+	var overflow *domain.ErrVolumeOverflow
+	require.ErrorAs(t, err, &overflow)
+	require.Equal(t, "world", overflow.Account)
+	require.Equal(t, "output", overflow.Side)
 }
