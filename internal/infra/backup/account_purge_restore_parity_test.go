@@ -216,3 +216,57 @@ func TestBackup_WriteTimeAccountConversionSecondCheckpointParity(t *testing.T) {
 	verifyClosed(restored)
 	auditKeyCheckerClean(t, restored)
 }
+
+func TestBackup_AccountReopenedWithinProposalSecondCheckpointParity(t *testing.T) {
+	t.Parallel()
+	const ledger, account, bucket = "reopen-restore", "clearing:1", "reopen-restore-bucket"
+	ctx := t.Context()
+	storage := newInMemoryBackupStorage()
+	sourceStore := newBackupTestStore(t)
+	seedBackupTestAuditKey(t, sourceStore)
+	source := newScriptedNode(t, sourceStore)
+	source.applyInitialPolicy()
+	source.apply(actions.CreateLedgerAction(ledger, nil), actions.AddEphemeralAccountTypeAction(ledger, "clearing", "clearing:{id}"))
+
+	tx := func(from, to string, amount int64) *servicepb.Request {
+		return actions.CreateTransactionAction(ledger, []*commonpb.Posting{actions.NewPosting(from, to, big.NewInt(amount), "USD")}, nil, nil)
+	}
+	source.apply(tx("world", account, 100), actions.SaveAccountMetadataAction(ledger, account, map[string]string{"old": "before"}))
+	key := domain.AccountKey{LedgerName: ledger, Account: account}
+	attrs := attributes.New()
+	first, err := attrs.AccountIncarnation.Get(sourceStore, key.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	require.NoError(t, sourceStore.Flush())
+	_, err = RunBackup(ctx, logging.Testing(), sourceStore, storage, bucket, "first")
+	require.NoError(t, err)
+
+	source.apply(tx(account, "world", 100), tx("world", account, 25), actions.SaveAccountMetadataAction(ledger, account, map[string]string{"new": "after"}))
+	require.NoError(t, sourceStore.Flush())
+	_, err = RunBackup(ctx, logging.Testing(), sourceStore, storage, bucket, "second")
+	require.NoError(t, err)
+	manifest, err := ReadManifest(ctx, storage, ManifestKey(bucket))
+	require.NoError(t, err)
+	require.NotNil(t, manifest.Checkpoint)
+	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
+
+	for _, store := range []*dal.Store{sourceStore, restored} {
+		auditKeyCheckerClean(t, store)
+		row, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+		require.NoError(t, err)
+		require.NotNil(t, row)
+		require.Greater(t, row.GetBirthSequence(), first.GetBirthSequence())
+		require.Equal(t, uint64(1), row.GetLiveVolumeCount())
+		pair, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, account, "USD", "").Bytes())
+		require.NoError(t, err)
+		require.NotNil(t, pair)
+		require.Equal(t, "25", pair.GetInput().ToBigInt().String())
+		require.Zero(t, pair.GetOutput().ToBigInt().Sign())
+		oldMeta, err := attrs.Metadata.Get(store, (domain.MetadataKey{AccountKey: key, Key: "old"}).Bytes())
+		require.NoError(t, err)
+		require.Nil(t, oldMeta)
+		newMeta, err := attrs.Metadata.Get(store, (domain.MetadataKey{AccountKey: key, Key: "new"}).Bytes())
+		require.NoError(t, err)
+		require.Equal(t, "after", newMeta.GetStringValue())
+	}
+}

@@ -252,9 +252,9 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				if err := b.dispatchOrder(ctx, handle, order, item.GetLogSequence(), state, entryState); err != nil {
 					return cursor, err
 				}
-			}
-			if err := b.closeAccounts(state, entryState); err != nil {
-				return cursor, err
+				if err := b.closeAccounts(state, entryState); err != nil {
+					return cursor, err
+				}
 			}
 		}
 
@@ -353,8 +353,7 @@ func (b *Builder) dispatchOrder(
 		return b.dispatchRevertTransaction(ctx, handle, ledger, logSeq, state, entry)
 	}
 
-	// Closure annotations belong to the proposal's final fresh apply log,
-	// which can be a metadata or account-type change rather than a transaction.
+	// A metadata or account-type change can close an account.
 	ann, err := b.readLog(ctx, handle, logSeq)
 	if err != nil {
 		return err
@@ -519,8 +518,8 @@ func (b *Builder) accountVolumeCount(state *batchState, key accountKey) (uint64,
 	return applyDelta(current, change.delta), nil
 }
 
-// closeAccounts runs after all per-cell transitions in one proposal. This
-// excludes individually purged cells, including duplicates on earlier logs.
+// closeAccounts runs after the volume transitions of the closing order.
+// A later order can open the same address with zero usage counts.
 func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) error {
 	for key := range entry.closedAccounts {
 		count, err := b.accountVolumeCount(state, key)
@@ -533,7 +532,15 @@ func (b *Builder) closeAccounts(state *batchState, entry *entryVolumeState) erro
 		state.addCounter(key.ledger, usagestore.CounterVolume, -counterDelta(count))
 		state.addCounter(key.ledger, usagestore.CounterEphemeralEvicted, counterDelta(count))
 		state.accountVolumes[key] = accountVolumeDelta{reset: true}
+		for _, seen := range []map[volumeSetKey]struct{}{entry.seenNewKept, entry.seenPurged, entry.seenEphemeral} {
+			for volume := range seen {
+				if volume.ledger == key.ledger && volume.account == key.account {
+					delete(seen, volume)
+				}
+			}
+		}
 	}
+	clear(entry.closedAccounts)
 
 	return nil
 }

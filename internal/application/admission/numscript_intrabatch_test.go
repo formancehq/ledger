@@ -583,3 +583,47 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 		}
 	}
 }
+
+func TestResolveScriptsForgetsMetadataAfterPriorOrderClosesAccount(t *testing.T) {
+	t.Parallel()
+	store := createTestStore(t)
+	admission, _ := createTestAdmission(t, store)
+	const account = "ephemeral:cfg"
+	key := domain.AccountKey{LedgerName: testLedgerName, Account: account}
+
+	batch := store.OpenWriteSession()
+	_, err := admission.attrs.Ledger.Set(batch, (domain.LedgerKey{Name: testLedgerName}).Bytes(), &commonpb.LedgerInfo{
+		AccountTypes: map[string]*commonpb.AccountType{
+			"ephemeral": {Name: "ephemeral", Pattern: "ephemeral:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+		},
+	})
+	require.NoError(t, err)
+	_, err = admission.attrs.AccountIncarnation.Set(batch, key.Bytes(), &commonpb.AccountIncarnation{
+		BirthSequence: 1, VolumeCount: 1, LiveVolumeCount: 1, Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
+	})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+	writeVolume(t, admission, testLedgerName, account, "USD/2", 5, 0)
+	writeAccountMetadata(t, admission, testLedgerName, account, "dest", commonpb.NewStringValue("old-destination"))
+	drain := applyOrder(testLedgerName, &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
+		CreateTransaction: &raftcmdpb.CreateTransactionOrder{Postings: []*commonpb.Posting{posting(account, "world", "USD/2", 5)}},
+	}})
+	script := scriptOrder(testLedgerName, `
+vars {
+  account $dst = meta(@ephemeral:cfg, "dest")
+}
+send [USD/2 1] (source = @world destination = $dst)
+`)
+	orders := []*raftcmdpb.Order{drain, script}
+	overlay := newBulkOverlay()
+	needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), orders, overlay)
+	require.NoError(t, err)
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
+
+	journal := domain.VerifyPreparationReadsStrictly(script.GetTechnical().GetPreparationReadJournal().GetReads())
+	read, err := journal.Begin(dal.SubAttrMetadata, domain.MetadataKey{AccountKey: key, Key: "dest"})
+	require.NoError(t, err)
+	require.NoError(t, read.Observe("", false))
+	require.NoError(t, journal.Complete())
+	require.False(t, perOrder[1].Has(dal.SubAttrVolume, domain.NewVolumeKey(testLedgerName, "old-destination", "USD/2", "").Bytes()))
+}

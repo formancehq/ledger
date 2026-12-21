@@ -4,7 +4,10 @@ This branch measures the cost of a cache-backed `AccountIncarnation` attribute b
 
 ## Write path
 
-Admission declares an `AccountIncarnation` key for every account whose volume a posting or whose metadata an account operation can touch, including `world`. The key is `(ledger, address)`. It adds incarnation keys at the volume and account-metadata need sources, including Numscript-discovered needs. After the orders and transient-volume validation, the FSM collects accounts with volume or metadata writes, including metadata deletions, and checks their declared keys through the proposal-wide coverage gate. For a persistent account without an incarnation, it writes `{persistence, inserted_at, updated_at, volume_count}` in the same batch. Later accepted writes update `updated_at` once per account and proposal while preserving `inserted_at`. Both timestamps use the FSM's effective proposal HLC date; they describe writes in this ledger rather than a caller-supplied transaction date. Query reads do not update them.
+Admission declares each owner and dependent attribute through the covered
+account lifecycle. The isolated apply benchmark measures what happens after
+a successful order: it stages volume writes and calls lifecycle finalization
+with hot incarnation entries. See the [account lifetime contract](account-lifecycle.md).
 
 Account reads hydrate the existing `Account.insertion_date` and `Account.updated_at` fields from the incarnation in the same Pebble snapshot as volumes and metadata. Get, list, and prepared account-query enrichment share this path. Accounts without an incarnation return neither date. Each returned account incurs one additional point read. The `world_to_bank` and `any_unbounded_to_any` write workloads do not exercise account hydration.
 
@@ -12,7 +15,6 @@ The attribute uses the standard two-generation cache. Rotation can evict the in-
 
 This prototype has no dedicated Bloom filter for incarnation keys. A cache miss checks Pebble, including when the account has no incarnation yet.
 
-The FSM checks incarnation coverage after each proposal that passes transient-volume validation. A missing key rejects the proposal before audit and commit, including when the plan declares zero incarnation keys. Production admission adds the keys through `addVolumeNeed` and account-metadata coverage. Concurrent proposals that first touch the same account apply in Raft order. The first opens the incarnation, and later accepted writes update its timestamp.
 
 ## Current lifecycle contract
 
@@ -27,7 +29,7 @@ Run the paired admission benchmarks on the same checkout and host:
 
 ```bash
 bash scripts/agent-validation-env --ephemeral nix develop --command go test ./internal/infra/plan -run '^$' -bench 'BenchmarkAdmissionCoverage' -benchtime=1s -count=3 -benchmem
-bash scripts/agent-validation-env --ephemeral nix develop --command go test ./internal/infra/state -run '^$' -bench '^BenchmarkEnsureAccountIncarnationsHot$' -benchtime=100x -count=3 -benchmem
+bash scripts/agent-validation-env --ephemeral nix develop --command go test ./internal/infra/state -run '^$' -bench '^BenchmarkFinalizeAccountOrderHot$' -benchtime=100x -count=3 -benchmem
 ```
 
 `BenchmarkAdmissionCoverage` models known-absent accounts with hot incarnation tombstones. `WithIncarnations` models existing accounts with hot incarnation and volume entries. `WithColdIncarnations` persists those keys in Pebble but leaves them outside the cache, modeling the first admission after rotation. The benchmark builds coverage, resolves preloads, and assigns coverage bits. It excludes Raft apply, Pebble commit, and network latency; its ratios must not be interpreted as end-to-end transaction latency.
@@ -45,7 +47,7 @@ of three 100-iteration runs was:
 
 The hot 50-order case rises from 1,226 to 1,755 allocations per operation. These synthetic orders use a new source and destination address for every posting, so they represent a high-cardinality case. A follow-up benchmark should measure repeated addresses and the full FSM commit path before deciding whether every normal account needs this attribute.
 
-The isolated FSM step with hot incarnation entries measured 0.5 µs for 2 accounts, 5.8 µs for 20 accounts, and 31.3 µs for 100 accounts (medians of three runs). It includes volume-key collection, account deduplication, coverage checks, and cache reads. It excludes posting arithmetic and persistence.
+The historical proposal-boundary prototype with hot incarnation entries measured 0.5 µs for 2 accounts, 5.8 µs for 20 accounts, and 31.3 µs for 100 accounts (medians of three runs). It includes volume-key collection, account deduplication, coverage checks, and cache reads. It excludes posting arithmetic and persistence.
 
 ## ACME cluster benchmark (2026-11-11)
 

@@ -712,6 +712,15 @@ for its replacement. Check that the old value counts only for a matching birth. 
 write set's Gen0 entry, including when the account closes in that proposal.
 Coverage-only declarations use the owner at apply.
 Disk-loaded seeds carry the birth read from the same snapshot as the value.
+Compare a terminal debit followed by a credit in the same proposal with the
+credit applied after a proposal boundary. The credit sees a fresh lifetime
+in both cases. Verify the closing log, birth sequence, cumulative volumes,
+range deletion before surviving writes, and signed audit replay. Keep a
+sibling asset live in the control and verify that the zero cell retains its
+cumulative values between orders. Apply a chart change after an earlier
+write and verify that only accounts already written in the proposal are
+reclassified.
+
 Check that apply rejects incarnation and attribute seeds at or beyond the
 next log sequence before mutating the cache. Apply a delayed seed from the
 closed birth after re-funding with an empty child slot. Verify that a covered
@@ -729,14 +738,14 @@ be one deterministic transition; FSM apply may not scan Pebble to discover
 metadata or volume keys. Add an EPHEMERAL type or remove a more-specific NORMAL
 type to expose an EPHEMERAL fallback. Require existing incarnations to remain
 unchanged until an account write touches them. Later funding, draining or
-metadata writes use the final chart, including conversion to EPHEMERAL and
+metadata writes use the chart visible to their order, including conversion to EPHEMERAL and
 closure at zero live cells. A newly opened matching account must still close
 at zero live cells. Account-type admission must not enumerate
 stored incarnations or grow its plan with matching account cardinality.
 Checker detection and checkpoint retention belong to their own audit domains.
 
-The model oracle in `tests/oracle/` applies the final chart only to accounts
-written by the successful proposal. Its state forks must preserve untouched
+The model oracle in `tests/oracle/` applies a chart change to accounts
+already written by the successful proposal. Its state forks must preserve untouched
 current state while later writes can convert and close older accounts. The
-deterministic account-lifetime tests cover type-only preservation, final-chart
+deterministic account-lifetime tests cover type-only preservation, order-boundary chart
 selection and terminal metadata cleanup independently of a stochastic run.

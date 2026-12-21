@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"sync/atomic"
@@ -1816,9 +1817,13 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 	// depends on an earlier order in the same batch would hash stale at admission
 	// and be rejected as STALE_INPUTS_RESOLUTION on every retry.
 	effects := newBatchEffects()
+	effects.accounts = newAccountOrderEffects(orders)
 	var readBudget domain.PreparationReadBudget
 
 	for orderIdx, order := range orders {
+		if err := effects.advanceAccountOrders(a); err != nil {
+			return err
+		}
 		ls := order.GetLedgerScoped()
 		if ls == nil {
 			continue
@@ -1830,6 +1835,13 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			overlay.recordNumscriptSave(ls.GetLedger(), save.GetName(), save.GetVersion(), save.GetContent())
 
 			continue
+		}
+
+		if create := ls.GetCreateLedger(); effects.accounts != nil && create != nil {
+			effects.accounts.charts[ls.GetLedger()] = maps.Clone(create.GetAccountTypes())
+			if effects.accounts.charts[ls.GetLedger()] == nil {
+				effects.accounts.charts[ls.GetLedger()] = make(map[string]*commonpb.AccountType)
+			}
 		}
 
 		applyPayload, ok := ls.GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
@@ -1938,6 +1950,14 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 					AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: acct.Account.GetAddr()},
 					Key:        applyData.DeleteMetadata.GetKey(),
 				})
+			}
+
+			continue
+		case *raftcmdpb.LedgerApplyOrder_AddAccountType, *raftcmdpb.LedgerApplyOrder_RemoveAccountType:
+			if effects.accounts != nil && !skip {
+				if err := effects.reclassifyAccounts(a, ledgerName, applyPayload.Apply); err != nil {
+					return err
+				}
 			}
 
 			continue
@@ -2150,6 +2170,11 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// Fold this script's effects into the batch accumulator so a later
 		// order in the same atomic batch resolves against them (EN-1406 P1-1).
 		effects.mergeDiscovery(discovered.NetBalanceDeltas, discovered.MetadataWrites)
+		if effects.accounts != nil {
+			for key := range discovered.WriteVolumes {
+				effects.accounts.touchVolume(key)
+			}
+		}
 
 		// Caller-supplied account metadata is folded AFTER the script's writes
 		// because the FSM merges it with precedence over set_account_meta

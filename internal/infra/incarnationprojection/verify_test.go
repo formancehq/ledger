@@ -57,15 +57,15 @@ func TestAccountTouchDoesNotReadUntouchedVolumeCells(t *testing.T) {
 			f := &folder{volumes: volumes, seen: newAccountSeen(), attrs: attributes.New(), rows: map[domain.AccountKey]*commonpb.AccountIncarnation{
 				key: {Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, BirthSequence: 1, VolumeCount: uint64(cells), LiveVolumeCount: uint64(cells)},
 			}}
-			require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: 2}, &commonpb.Timestamp{Data: 2}, 2, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, 0, 0, false))
+			require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: 2}, &commonpb.Timestamp{Data: 2}, 2, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, 0, 0))
 			require.Equal(t, uint64(cells), f.rows[key].GetLiveVolumeCount())
 			touched := make(map[domain.AccountKey]struct{})
-			volumeTouched := make(map[domain.AccountKey]struct{})
+			volumeTouched := make(map[domain.VolumeKey]struct{})
 			before := make(map[domain.VolumeKey]volumePresence)
 			require.NoError(t, f.applyPostings("ledger", postingPayload("world", key.Account, "new-color", 1), touched, volumeTouched, before))
-			deltas, liveDeltas, err := f.finalizeVolumes(before)
+			deltas, liveDeltas, err := f.volumeDeltas(before)
 			require.NoError(t, err)
-			require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: 3}, &commonpb.Timestamp{Data: 3}, 3, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, deltas[key], liveDeltas[key], true))
+			require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: 3}, &commonpb.Timestamp{Data: 3}, 3, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, deltas[key], liveDeltas[key]))
 			require.Equal(t, uint64(cells+1), f.rows[key].GetVolumeCount())
 			require.Equal(t, uint64(cells+1), f.rows[key].GetLiveVolumeCount())
 		})
@@ -96,14 +96,14 @@ func TestTouchedCellLiveDeltasPreserveAccountLifecycle(t *testing.T) {
 			"users": {Name: "users", Pattern: "users:{id}", Persistence: persistence},
 		})
 		touched := make(map[domain.AccountKey]struct{})
-		volumeTouched := make(map[domain.AccountKey]struct{})
+		volumeTouched := make(map[domain.VolumeKey]struct{})
 		before := make(map[domain.VolumeKey]volumePresence)
 		for _, payload := range postings {
 			require.NoError(t, f.applyPostings("ledger", payload, touched, volumeTouched, before))
 		}
-		deltas, liveDeltas, err := f.finalizeVolumes(before)
+		deltas, liveDeltas, err := f.volumeDeltas(before)
 		require.NoError(t, err)
-		require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: sequence}, &commonpb.Timestamp{Data: sequence}, sequence, persistence, deltas[key], liveDeltas[key], len(postings) > 0))
+		require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: sequence}, &commonpb.Timestamp{Data: sequence}, sequence, persistence, deltas[key], liveDeltas[key]))
 	}
 	normal := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 	ephemeral := commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL

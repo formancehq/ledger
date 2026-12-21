@@ -327,11 +327,11 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// skipSafeScope does not embed Scope, so a future method added to
 		// the interface fails to compile until it is explicitly
 		// classified there.
-		processScope := orderScope
+		processScope := withAccountReads(orderScope)
 
 		var overlay *orderOverlayScope
 		if len(orderSkippableReasons(order)) > 0 {
-			overlay = newOrderOverlayScope(orderScope)
+			overlay = newOrderOverlayScope(processScope)
 			processScope = newSkipSafeScope(overlay)
 		}
 
@@ -418,6 +418,12 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		log := &commonpb.Log{
 			Sequence: nextSequenceID,
 			Payload:  payload,
+		}
+
+		if accounts, ok := sink.(accountOrderFinalizer); ok {
+			if err := accounts.FinalizeAccountOrder(orderScope, i, log); err != nil {
+				return nil, err
+			}
 		}
 
 		logs[i] = &raftcmdpb.CreatedLogOrReference{

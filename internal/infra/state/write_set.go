@@ -115,13 +115,11 @@ type WriteSet struct {
 	// (machine.go:1539 before machine.go:1568). A technical-only proposal has
 	// no orders, hence no volume updates, so the absence of an entry at Merge
 	// time is impossible by design rather than an expected miss.
-	gatedLedgerTypes    map[string]gatedLedgerType
-	incarnationsEnabled bool
-	closedAccounts      []accountClosure
-
-	// firstUsages holds, per account written by this proposal's logs, the
-	// earliest effective date of those writes (domain.VisitAccountWrites).
-	firstUsages map[domain.AccountKey]*commonpb.Timestamp
+	gatedLedgerTypes     map[string]gatedLedgerType
+	closedAccounts       []accountClosure
+	orderAccounts        map[domain.AccountKey]*orderAccountState
+	orderAccountCharts   map[string][]accounttype.CompiledType
+	retiredVolumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
 
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
@@ -293,13 +291,15 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 	if err != nil {
 		return err
 	}
-	if err := b.flushAttributes(batch, genByte, d); err != nil {
-		return err
-	}
+	// A terminal purge precedes the final point writes. A later order may
+	// have recreated the same account within the proposal.
 	for _, account := range b.closedAccounts {
 		if err := deleteAccountCurrentAttributes(batch, account.AccountKey); err != nil {
 			return fmt.Errorf("purging ephemeral account %q: %w", account.Account, err)
 		}
+	}
+	if err := b.flushAttributes(batch, genByte, d); err != nil {
+		return err
 	}
 	if err := b.flushPerLedger(batch, dirtyWords); err != nil {
 		return err
@@ -333,31 +333,6 @@ func (b *WriteSet) drainDerived() (d mergeDrained, err error) {
 	d.partResult, err = b.partitionVolumes(d.volumeUpdates)
 	if err != nil {
 		return d, fmt.Errorf("partitioning volumes: %w", err)
-	}
-	if b.incarnationsEnabled {
-		if err := b.adjustIncarnationVolumeCounts(d.partResult); err != nil {
-			return d, fmt.Errorf("adjusting account incarnation volume counts: %w", err)
-		}
-	}
-	if len(b.closedAccounts) > 0 {
-		closed := make(map[domain.AccountKey]struct{}, len(b.closedAccounts))
-		for _, account := range b.closedAccounts {
-			closed[account.AccountKey] = struct{}{}
-		}
-		// The account range tombstone below removes both old and newly staged
-		// primary metadata. Do not merge new metadata under the absent
-		// incarnation's canonical cache identity: that would revive it on a
-		// later re-fund.
-		for key := range b.Derived.AccountMetadata.DirtyValues() {
-			if _, ok := closed[key.AccountKey]; ok {
-				delete(b.Derived.AccountMetadata.DirtyValues(), key)
-			}
-		}
-		for key := range b.Derived.AccountMetadata.DirtyDeletions() {
-			if _, ok := closed[key.AccountKey]; ok {
-				delete(b.Derived.AccountMetadata.DirtyDeletions(), key)
-			}
-		}
 	}
 	d.incarnationUpdates, d.incarnationDeletions, err = b.Derived.AccountIncarnations.Merge()
 	if err != nil {
@@ -463,8 +438,13 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 		b.transientVolumes = collectUniqueVolumes(d.partResult.transient)
 	}
 
+	// Include writes to an incarnation superseded before the proposal commits.
+	logicalUpdates := d.volumeUpdates
+	if len(b.retiredVolumeUpdates) != 0 {
+		logicalUpdates = slices.Concat(logicalUpdates, b.retiredVolumeUpdates)
+	}
 	// Defensive check: double-entry invariant (on all updates, including purged).
-	if err := checkDoubleEntryInvariant(d.volumeUpdates); err != nil {
+	if err := checkDoubleEntryInvariant(logicalUpdates); err != nil {
 		assert.Unreachable("all volume updates conserve double entry", map[string]any{
 			"updates": len(d.volumeUpdates), "error": err.Error(),
 		})
@@ -481,6 +461,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 		persistedUpdates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(d.partResult.kept)+len(d.partResult.purged))
 		persistedUpdates = append(persistedUpdates, d.partResult.kept...)
 		persistedUpdates = append(persistedUpdates, d.partResult.purged...)
+		persistedUpdates = append(persistedUpdates, b.retiredVolumeUpdates...)
 		if err := checkDoubleEntryInvariant(persistedUpdates); err != nil {
 			assert.Unreachable("persisted volume updates conserve double entry", map[string]any{
 				"updates": len(persistedUpdates), "error": err.Error(),
@@ -522,7 +503,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 
 	// Defensive check: volumes must never decrease (stale base detection).
 	if b.fsm.sentinelMode {
-		if err := verifyVolumeUpdateMonotonicity(d.volumeUpdates); err != nil {
+		if err := verifyVolumeUpdateMonotonicity(logicalUpdates); err != nil {
 			return err
 		}
 	}
@@ -530,7 +511,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	// Store both sets: all updates for delta/posting cross-check (needs purged
 	// entries too), and kept-only for post-commit Pebble verification (purged
 	// entries are intentionally deleted from Pebble by applyEphemeralPurge).
-	b.allVolumeUpdates = d.volumeUpdates
+	b.allVolumeUpdates = logicalUpdates
 	b.keptVolumeUpdates = d.partResult.kept
 
 	// Fresh slice each Merge: exposed via ApplyResult and read later by
@@ -560,6 +541,19 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 	newKeptSet := makeNewKeptKeySet(partResult.kept)
 
 	slots := b.volumes.Slots()
+	if len(b.closedAccounts) != 0 {
+		lastClosure := make(map[domain.AccountKey]int, len(b.closedAccounts))
+		for _, closed := range b.closedAccounts {
+			lastClosure[closed.AccountKey] = closed.orderIndex
+		}
+		for i, volumes := range slots {
+			slots[i] = slices.DeleteFunc(volumes, func(volume domain.VolumeKey) bool {
+				order, closed := lastClosure[volume.AccountKey]
+
+				return closed && i <= order
+			})
+		}
+	}
 	b.purgedByLog = buildTouchedByLog(slots, drainingSet)
 	b.newKeptByLog = buildTouchedByLog(slots, newKeptSet)
 	b.ephemeralByLog = buildTouchedByLog(slots, ephemeralSet)
@@ -589,32 +583,17 @@ func (b *WriteSet) annotateLogs(partResult volumePartitionResult, logsOrRefs []*
 				return nil, fmt.Errorf("invariant: order %d produced volume annotations but its ApplyLedgerLog carries no LedgerLog", i)
 			}
 			if hasPurged {
-				ledgerLog.PurgedVolumes = b.purgedByLog[i]
+				ledgerLog.PurgedVolumes = mergeTouchedVolumes(ledgerLog.GetPurgedVolumes(), b.purgedByLog[i])
 			}
 			if hasNewKept {
 				ledgerLog.NewKeptVolumes = b.newKeptByLog[i]
 			}
 			if hasEphemeral {
-				ledgerLog.EphemeralVolumes = b.ephemeralByLog[i]
+				ledgerLog.EphemeralVolumes = mergeTouchedVolumes(ledgerLog.GetEphemeralVolumes(), b.ephemeralByLog[i])
 			}
 		}
 
 		createdLogs = append(createdLogs, log)
-	}
-	if len(b.closedAccounts) > 0 {
-		lastApply := make(map[string]*commonpb.LedgerLog)
-		for _, log := range createdLogs {
-			if apply := log.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
-				lastApply[apply.GetLedgerName()] = apply.GetLog()
-			}
-		}
-		for _, account := range b.closedAccounts {
-			ledgerLog := lastApply[account.LedgerName]
-			if ledgerLog == nil {
-				return nil, fmt.Errorf("invariant: purged account %q has no ledger log in its proposal", account.Account)
-			}
-			ledgerLog.PurgedAccounts = append(ledgerLog.PurgedAccounts, account.Account)
-		}
 	}
 
 	return createdLogs, nil
@@ -985,9 +964,10 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.keptVolumeUpdates = b.keptVolumeUpdates[:0]
 	b.transientVolumes = nil
 	b.gatedLedgerTypes = nil
-	b.incarnationsEnabled = false
-	clear(b.firstUsages)
 	b.closedAccounts = b.closedAccounts[:0]
+	clear(b.orderAccounts)
+	clear(b.orderAccountCharts)
+	b.retiredVolumeUpdates = b.retiredVolumeUpdates[:0]
 	b.volumes.Reset()
 	for i := range b.purgedByLog {
 		b.purgedByLog[i] = nil
@@ -1014,8 +994,6 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 // already exist and the dispatch is a single type switch.
 func (b *WriteSet) Absorb(order *raftcmdpb.Order, log *commonpb.Log) {
 	switch p := log.GetPayload().GetType().(type) {
-	case *commonpb.LogPayload_Apply:
-		b.absorbFirstUsages(p.Apply)
 	case *commonpb.LogPayload_AddedEventsSink:
 		cfg := p.AddedEventsSink.GetConfig()
 		b.Derived.SinkConfigs.Put(domain.SinkConfigKey{Name: cfg.GetName()}, cfg)

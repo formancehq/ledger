@@ -50,6 +50,7 @@ func foldCallerAccountMetadata(effects *batchEffects, ledgerName string, ct *raf
 // resolveScriptsAndEnrichNeeds), exactly as the FSM's dropped overlay leaves no
 // reference/reverted marker behind.
 type batchEffects struct {
+	accounts          *accountOrderEffects
 	balanceDeltas     map[domain.VolumeKey]*big.Int
 	metadataWrites    map[domain.MetadataKey]metadataWrite
 	createdReferences map[domain.TransactionReferenceKey]struct{}
@@ -108,16 +109,25 @@ func (b *batchEffects) hasReverted(key domain.TransactionKey) bool {
 // key (last write within the batch wins).
 func (b *batchEffects) setMetadata(key domain.MetadataKey, value string) {
 	b.metadataWrites[key] = metadataWrite{value: value}
+	if b.accounts != nil {
+		b.accounts.touchMetadata(key)
+	}
 }
 
 // deleteMetadata records that a preceding order deleted an account-metadata key,
 // so a later meta() resolves absent even if the pre-batch snapshot holds a value.
 func (b *batchEffects) deleteMetadata(key domain.MetadataKey) {
 	b.metadataWrites[key] = metadataWrite{deleted: true}
+	if b.accounts != nil {
+		b.accounts.touchMetadata(key)
+	}
 }
 
 // addBalanceDelta accumulates a (input−output) delta for a volume key.
 func (b *batchEffects) addBalanceDelta(key domain.VolumeKey, delta *big.Int) {
+	if b.accounts != nil {
+		b.accounts.touchVolume(key)
+	}
 	if delta == nil || delta.Sign() == 0 {
 		return
 	}
@@ -167,9 +177,13 @@ func (s *admissionValueSource) Balance(account, asset, color string) (*big.Int, 
 	// batch-effects lookup below is keyed by the same colored VolumeKey.
 	key := domain.NewVolumeKey(s.ledgerName, account, asset, color)
 
-	vol, err := s.admission.attrs.Volume.Get(s.admission.store, key.Bytes())
-	if err != nil {
-		return nil, err
+	var vol *raftcmdpb.VolumePair
+	if !s.effects.accountClosed(key.AccountKey) {
+		var err error
+		vol, err = s.admission.attrs.Volume.Get(s.admission.store, key.Bytes())
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	balance := new(big.Int)
@@ -209,6 +223,10 @@ func (s *admissionValueSource) Metadata(account, key string) (string, bool, erro
 
 			return write.value, true, nil
 		}
+	}
+
+	if s.effects.accountClosed(metaKey.AccountKey) {
+		return "", false, nil
 	}
 
 	value, err := s.admission.attrs.Metadata.Get(s.admission.store, metaKey.Bytes())

@@ -800,3 +800,21 @@ func TestCheckerFSMMetadataClosureWithResidualVolumeCount(t *testing.T) {
 	require.NoError(t, store.Flush())
 	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "usage-only closure annotations must not change the business-log comparison")
 }
+
+func TestCheckerFSMReplaysClosureBeforeRefundInOneProposal(t *testing.T) {
+	t.Parallel()
+	machine, store, attrs := newFSMPurgeMachine(t)
+	const address = "t-13:98"
+	applyFSMPurgeProposal(t, machine, store, attrs, 1,
+		fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))
+	applyFSMPurgeProposal(t, machine, store, attrs, 2,
+		fsmPurgeTransactionOrder("world", address, "fund"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 3,
+		fsmPurgeSaveMetadataOrder(address, "owner", "old"))
+	applyFSMPurgeProposal(t, machine, store, attrs, 4,
+		fsmPurgeTransactionOrder(address, "world", "drain"),
+		fsmPurgeTransactionOrder("world", address, "refund"))
+	require.NoError(t, store.Flush())
+
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+}

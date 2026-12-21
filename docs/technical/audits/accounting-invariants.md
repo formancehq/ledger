@@ -107,7 +107,7 @@ For NORMAL-to-EPHEMERAL conversion, exercise a metadata-only closing write and
 an earlier write followed by a final chart change. Retained zero-balance cells
 in untouched assets/colors must decrement volume cardinality and increment
 evictions through the persisted per-account usage count remaining after
-proposal-wide deduplicated per-cell purges. Compare closure logs, per-account
+deduplicated per-cell purges of the closing lifetime. Verify closure followed by a fresh birth in the same proposal, including when a chart change triggers the closure. Compare closure logs, per-account
 projection rows and current usage at its exact audit cursor, then refund and
 rebuild to detect double counts or stale lifetime cardinality. Include closure
 and refund both within one usage batch and across batch/restart boundaries;

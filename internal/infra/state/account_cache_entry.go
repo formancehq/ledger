@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/pkg/kv"
@@ -165,12 +166,7 @@ func optionalCacheBirth(birth kv.Optional[uint64]) *uint64 {
 }
 
 func matchesAccountBirth(value interface{ CacheBirth() *uint64 }, birth kv.Optional[uint64]) bool {
-	stored := value.CacheBirth()
-	if stored == nil {
-		return !birth.IsDefined()
-	}
-
-	return birth.IsDefined() && *stored == birth.Value()
+	return processing.EqualAccountBirth(value.CacheBirth(), optionalCacheBirth(birth))
 }
 
 // writeRow mirrors the Gen0 entry installed by the current WriteSet. It reads

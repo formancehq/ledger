@@ -1290,7 +1290,7 @@ func TestCheckerComprehensive(t *testing.T) {
 	require.Empty(t, errors, "store built from valid operations should have no integrity errors")
 }
 
-func TestCheckerReplaysEphemeralPurgeAtProposalBoundary(t *testing.T) {
+func TestCheckerRejectsEphemeralPurgeDeferredPastClosingOrder(t *testing.T) {
 	t.Parallel()
 
 	engine := newTestEngine(t)
@@ -1316,7 +1316,9 @@ func TestCheckerReplaysEphemeralPurgeAtProposalBoundary(t *testing.T) {
 	engine.processAndCommit(fund, drain, refund)
 
 	errors := collectCheckErrors(t, engine.store, engine.attrs)
-	require.Empty(t, errors, "ephemeral purge must use the proposal boundary, not each transaction log")
+	require.True(t, slices.ContainsFunc(errors, func(finding *servicepb.CheckStoreError) bool {
+		return finding.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH
+	}), "the former batch-boundary lifetime must fail canonical replay")
 }
 
 // TestCheckerDetectsSequenceGap verifies the checker detects missing log entries.

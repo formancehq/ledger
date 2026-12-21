@@ -783,7 +783,7 @@ func TestGlobalState_Apply_VolumeAnnotations(t *testing.T) {
 		4:  {newKept: "e:1:USD:,world:USD:"},        // both cells born here, both survive
 		5:  {purged: "e:1:USD:"},                    // drained a cell that held 7
 		6:  {newKept: "n:1:USD:,n:2:USD:,n:3:USD:"}, // sorted, and world was already recorded
-		7:  {ephemeral: "e:2:USD:"},                 // born and zeroed inside the bulk,
+		7:  {},                                      // born and zeroed inside the bulk,
 		8:  {ephemeral: "e:2:USD:"},                 // so both its orders carry it
 		9:  {},                                      // transient, absent before the bulk
 		10: {},                                      //

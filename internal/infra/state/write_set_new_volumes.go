@@ -1,6 +1,8 @@
 package state
 
 import (
+	"cmp"
+	"slices"
 	"sort"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -135,4 +137,16 @@ func buildTouchedByLog(perOrderVolumeKeys [][]domain.VolumeKey, set map[volumeSe
 	}
 
 	return out
+}
+
+func mergeTouchedVolumes(first, second []*commonpb.TouchedVolume) []*commonpb.TouchedVolume {
+	if len(first) == 0 {
+		return second
+	}
+	first = append(first, second...)
+	slices.SortFunc(first, func(a, b *commonpb.TouchedVolume) int {
+		return cmp.Or(cmp.Compare(a.GetAccount(), b.GetAccount()), cmp.Compare(a.GetAsset(), b.GetAsset()), cmp.Compare(a.GetColor(), b.GetColor()))
+	})
+
+	return first
 }

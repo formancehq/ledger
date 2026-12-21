@@ -435,7 +435,7 @@ and live cell counts, closure and later re-funding without taking expected
 values from the primary incarnation row under test. Compare expected and stored
 rows in both directions. An account-type-only proposal must not convert an
 older incarnation or emit a purge for it. Later account writes use the final
-chart and can convert that incarnation to EPHEMERAL. Compare untouched current
+chart and can convert that incarnation to EPHEMERAL. Verify closure followed by a fresh birth in the same proposal, including when a chart change triggers the closure. Compare untouched current
 state with terminal cleanup after a later drain or metadata-only write. A
 forged purge signal for an untouched older account must fail.
 The audit log's purge addresses are evidence to verify, not authority to assume

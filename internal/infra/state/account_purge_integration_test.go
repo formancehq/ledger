@@ -275,3 +275,88 @@ func TestAccountClosureAnnotatesUntouchedRetainedCells(t *testing.T) {
 		})
 	}
 }
+
+func TestEphemeralAccountClosesAndReopensBetweenOrders(t *testing.T) {
+	t.Parallel()
+	machine, store, attrs := newTestMachine(t)
+	const ledger, address = "order-lifetime", "ephemeral:a"
+	types := map[string]*commonpb.AccountType{
+		"ephemeral": {Name: "ephemeral", Pattern: "ephemeral:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+	}
+	apply := func(index uint64, orders ...*raftcmdpb.Order) []*raftcmdpb.CreatedLogOrReference {
+		t.Helper()
+		result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, makeProposal(index, orders...)))
+		require.NoError(t, err)
+		require.NoError(t, result.Results[0].Error)
+
+		return result.Results[0].Logs
+	}
+
+	apply(1, createLedgerOrderWithAccountTypes(ledger, types))
+	apply(2, createTransactionOrder(ledger, true, newPosting("world", address, "USD", 10)))
+	key := domain.AccountKey{LedgerName: ledger, Account: address}
+	first, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, first)
+
+	logs := apply(3,
+		createTransactionOrder(ledger, true, newPosting(address, "world", "USD", 10)),
+		createTransactionOrder(ledger, true, newPosting("world", address, "USD", 3)),
+	)
+	reopened, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, reopened)
+
+	closing := logs[0].GetCreatedLog()
+	refunding := logs[1].GetCreatedLog()
+	require.Equal(t, []string{address}, closing.GetPayload().GetApply().GetLog().GetPurgedAccounts())
+	require.Empty(t, refunding.GetPayload().GetApply().GetLog().GetPurgedAccounts())
+	require.Greater(t, reopened.GetBirthSequence(), first.GetBirthSequence())
+	require.Equal(t, refunding.GetSequence(), reopened.GetBirthSequence())
+
+	volume, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, address, "USD", "").Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, volume)
+	require.Equal(t, "3", volume.GetInput().ToBigInt().String())
+	require.Zero(t, volume.GetOutput().ToBigInt().Sign())
+}
+
+func TestEphemeralCellKeepsOrderCumulativeWhileAnotherCellIsLive(t *testing.T) {
+	t.Parallel()
+	machine, store, attrs := newTestMachine(t)
+	const ledger, address = "held-lifetime", "ephemeral:a"
+	types := map[string]*commonpb.AccountType{
+		"ephemeral": {Name: "ephemeral", Pattern: "ephemeral:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+	}
+	apply := func(index uint64, orders ...*raftcmdpb.Order) []*raftcmdpb.CreatedLogOrReference {
+		t.Helper()
+		result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, makeProposal(index, orders...)))
+		require.NoError(t, err)
+		require.NoError(t, result.Results[0].Error)
+
+		return result.Results[0].Logs
+	}
+	apply(1, createLedgerOrderWithAccountTypes(ledger, types))
+	apply(2, createTransactionOrder(ledger, true,
+		newPosting("world", address, "USD", 10), newPosting("world", address, "EUR", 1)))
+	key := domain.AccountKey{LedgerName: ledger, Account: address}
+	first, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	logs := apply(3,
+		createTransactionOrder(ledger, true, newPosting(address, "world", "USD", 10)),
+		createTransactionOrder(ledger, true, newPosting("world", address, "USD", 3)),
+	)
+	for _, log := range logs {
+		require.Empty(t, log.GetCreatedLog().GetPayload().GetApply().GetLog().GetPurgedAccounts())
+	}
+	current, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, current)
+	require.Equal(t, first.GetBirthSequence(), current.GetBirthSequence())
+	pair, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, address, "USD", "").Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, pair)
+	require.Equal(t, "13", pair.GetInput().ToBigInt().String())
+	require.Equal(t, "10", pair.GetOutput().ToBigInt().String())
+}

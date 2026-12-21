@@ -214,7 +214,10 @@ PVCs and does not delete PVCs or remote backup objects. Retain the previous
 binary and volumes if historical data must remain accessible. There is no
 binary rollback on volumes written by RC.7; recovery uses a backup created by
 RC.7 and its matching binary. This exception does not waive crash recovery,
-same-version Raft replay, audit verification, or current-format backup restore.
+same-version Raft replay, audit verification, or current-format backup restore. RC.7
+applies [account lifetime transitions per order](../technical/architecture/subsystems/attributes/account-lifecycle.md).
+Development histories using proposal-boundary account lifetimes need fresh
+volumes before deploying this RC.7 implementation.
 The RC.1–RC.6 migration and rolling-upgrade procedures later in this guide
 describe those released transitions only. They are not an RC.6→RC.7 procedure.
 

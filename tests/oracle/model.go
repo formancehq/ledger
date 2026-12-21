@@ -1030,12 +1030,17 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	// log's volume annotations on the cells THAT order touched, so the union
 	// alone cannot reproduce them.
 	type orderTouch struct {
-		ledger string
-		logIdx int
-		cells  map[VolumeKey]bool
+		ledger  string
+		logIdx  int
+		cells   map[VolumeKey]bool
+		closure volumeAnnotations
 	}
 
 	var orderTouches []orderTouch
+	// Writes are counted once per proposal for date tracking, with a new
+	// interval if an address closes and reopens within the proposal.
+	countedLifetimes := map[string]map[string]bool{}
+	closedEarlier := map[string]map[string]bool{}
 
 	// Transaction count per ledger as it stood before this bulk, captured on
 	// first touch. The server records the same horizon (processApply stores the
@@ -1141,6 +1146,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			cells[key] = true
 		}
 
+		orderAccounts := map[string]struct{}{}
 		if oc.OK && oc.Skipped == nil {
 			accounts := accountTouches[name]
 			if accounts == nil {
@@ -1148,21 +1154,28 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 				accountTouches[name] = accounts
 			}
 			for key := range orderCells {
-				accounts[key.Address] = struct{}{}
+				orderAccounts[key.Address] = struct{}{}
 			}
 			for address, metadata := range oc.AccountMetadata {
 				if len(metadata.GetValues()) != 0 {
-					accounts[address] = struct{}{}
+					orderAccounts[address] = struct{}{}
 				}
 			}
 			action := req.GetApply().GetAction()
+			for address := range ls.bulkMetaWritten.All() {
+				orderAccounts[address] = struct{}{}
+			}
 			if add := action.GetAddMetadata(); add.GetTarget().GetAccount() != nil && len(add.GetMetadata()) != 0 {
-				accounts[add.GetTarget().GetAccount().GetAddr()] = struct{}{}
+				orderAccounts[add.GetTarget().GetAccount().GetAddr()] = struct{}{}
 			}
 			if del := action.GetDeleteMetadata(); del.GetTarget().GetAccount() != nil {
-				address := del.GetTarget().GetAccount().GetAddr()
-				accounts[address] = struct{}{}
+				orderAccounts[del.GetTarget().GetAccount().GetAddr()] = struct{}{}
 			}
+			chart := chartRequest(req)
+			if chart.GetAddAccountType() != nil || chart.GetRemoveAccountType() != nil {
+				maps.Copy(orderAccounts, accounts)
+			}
+			maps.Copy(accounts, orderAccounts)
 		}
 
 		logsBefore := ls.logs.Len()
@@ -1184,8 +1197,50 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		}
 
 		if ls.logs.Len() > logsBefore {
+			var closure volumeAnnotations
+			if len(orderAccounts) != 0 {
+				if countedLifetimes[name] == nil {
+					countedLifetimes[name] = map[string]bool{}
+					closedEarlier[name] = map[string]bool{}
+				}
+				closed := ls.closeEphemeralAccounts(orderAccounts)
+				ls.settleIncarnations(orderAccounts, countedLifetimes[name], closed)
+				if len(closed) != 0 {
+					addresses := slices.Sorted(maps.Keys(closed))
+					ls.annotatePurgedAccounts(name, ls.logs.Len()-1, addresses)
+					base := g.Ledger(name)
+					closure = volumeAnnotations{purged: map[VolumeKey]bool{}, ephemeral: map[VolumeKey]bool{}}
+					for _, address := range addresses {
+						seen := map[VolumeKey]bool{}
+						for key := range cells {
+							if key.Address == address {
+								seen[key] = true
+								delete(cells, key)
+								delete(orderCells, key)
+								if !closedEarlier[name][address] && base.volumes.Has(key) {
+									closure.purged[key] = true
+								} else {
+									closure.ephemeral[key] = true
+								}
+							}
+						}
+						for i := range orderTouches {
+							if orderTouches[i].ledger != name {
+								continue
+							}
+							for key := range seen {
+								delete(orderTouches[i].cells, key)
+							}
+						}
+						delete(accountTouches[name], address)
+						delete(countedLifetimes[name], address)
+						closedEarlier[name][address] = true
+						ls.ephemeralEvicted += uint64(closed[address])
+					}
+				}
+			}
 			oc.LogID = uint64(ls.logs.Len())
-			orderTouches = append(orderTouches, orderTouch{ledger: name, logIdx: ls.logs.Len() - 1, cells: orderCells})
+			orderTouches = append(orderTouches, orderTouch{ledger: name, logIdx: ls.logs.Len() - 1, cells: orderCells, closure: closure})
 		}
 
 		// applyOne rebinds ls's persistent collections; write the updated value
@@ -1212,26 +1267,23 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
-		purged := ls.purgeZeroBalance(cells)
-		closedCells := ls.closeEphemeralAccounts(accountTouches[name])
-
-		ann := ls.classifyVolumes(&base, cells, purged)
-		ls.ephemeralEvicted += uint64(len(ann.purged) + len(ann.ephemeral) + closedCells)
-		ls.transientUsed += uint64(len(ann.transient))
-		for _, ot := range orderTouches {
-			if ot.ledger == name {
-				ls.annotateLog(ot.logIdx, ot.cells, ann)
+		for address := range closedEarlier[name] {
+			for key := range base.volumes.From(VolumeKey{Address: address}) {
+				if key.Address != address {
+					break
+				}
+				base.volumes = base.volumes.Delete(key)
 			}
 		}
 
-		if closed := ls.settleIncarnations(cells); len(closed) > 0 {
-			last := -1
-			for _, ot := range orderTouches {
-				if ot.ledger == name {
-					last = ot.logIdx
-				}
+		purged := ls.purgeZeroBalance(cells)
+		ann := ls.classifyVolumes(&base, cells, purged)
+		ls.ephemeralEvicted += uint64(len(ann.purged) + len(ann.ephemeral))
+		ls.transientUsed += uint64(len(ann.transient))
+		for _, ot := range orderTouches {
+			if ot.ledger == name {
+				ls.annotateLog(ot.logIdx, ot.cells, ann, ot.closure)
 			}
-			ls.annotatePurgedAccounts(name, last, closed)
 		}
 
 		next.ledgers[name] = ls
@@ -1617,7 +1669,7 @@ func renderTouchedVolumes(cells map[VolumeKey]bool) string {
 
 // annotateLog hangs one order's share of the bulk's volume classification on
 // the log it produced: the cells IT touched, intersected with each class.
-func (s *LedgerState) annotateLog(idx int, cells map[VolumeKey]bool, ann volumeAnnotations) {
+func (s *LedgerState) annotateLog(idx int, cells map[VolumeKey]bool, ann, closure volumeAnnotations) {
 	intersect := func(set map[VolumeKey]bool) map[VolumeKey]bool {
 		out := map[VolumeKey]bool{}
 		for key := range cells {
@@ -1630,9 +1682,12 @@ func (s *LedgerState) annotateLog(idx int, cells map[VolumeKey]bool, ann volumeA
 	}
 
 	rec := *s.logs.Get(idx)
-	rec.purged = renderTouchedVolumes(intersect(ann.purged))
+	purged, ephemeral := intersect(ann.purged), intersect(ann.ephemeral)
+	maps.Copy(purged, closure.purged)
+	maps.Copy(ephemeral, closure.ephemeral)
+	rec.purged = renderTouchedVolumes(purged)
 	rec.newKept = renderTouchedVolumes(intersect(ann.newKept))
-	rec.ephemeral = renderTouchedVolumes(intersect(ann.ephemeral))
+	rec.ephemeral = renderTouchedVolumes(ephemeral)
 	s.logs = s.logs.Set(idx, &rec)
 }
 
@@ -2524,9 +2579,9 @@ func (s *LedgerState) transientViolation(base *LedgerState, touched map[VolumeKe
 
 // closeEphemeralAccounts removes current state only when no asset/color cell
 // keeps the lifetime alive. Metadata-only births close at this boundary too.
-// It returns how many volume cells the closures deleted.
-func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) int {
-	deleted := 0
+// Each result records how many cells the deleted lifetime had.
+func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) map[string]int {
+	deleted := map[string]int{}
 	compiled := s.compiled()
 	for address := range touched {
 		matched := s.match(address, compiled)
@@ -2547,12 +2602,13 @@ func (s *LedgerState) closeEphemeralAccounts(touched map[string]struct{}) int {
 		if live {
 			continue
 		}
+		deleted[address] = 0
 		for key := range s.volumes.From(VolumeKey{Address: address}) {
 			if key.Address != address {
 				break
 			}
 			s.volumes = s.volumes.Delete(key)
-			deleted++
+			deleted[address]++
 		}
 		for key := range s.metadata.From(MetaKey{Address: address}) {
 			if key.Address != address {
@@ -2602,30 +2658,10 @@ func (s *LedgerState) setAccountMeta(key MetaKey, val *commonpb.MetadataValue) {
 	s.bulkMetaWritten = s.bulkMetaWritten.Set(key.Address, true)
 }
 
-// settleIncarnations applies a committed bulk's writes to account lifetimes,
-// after the purge and closeEphemeralAccounts so volumes hold what the bulk
-// left. volumeCells are the cells the bulk wrote. Per written account, under
-// the chart as of the end of the bulk:
-//   - an open lifetime records the write and takes the current persistence;
-//   - otherwise any type but TRANSIENT opens the next epoch;
-//   - an EPHEMERAL lifetime closes when no volume remains, so a metadata-only
-//     write opens and closes one in the same bulk.
-//
-// A write that changes nothing (a zero amount, an identical metadata value)
-// still counts.
-func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) []string {
-	written := map[string]bool{}
-	for key := range volumeCells {
-		written[key.Address] = true
-	}
-	for addr := range s.bulkMetaWritten.All() {
-		written[addr] = true
-	}
-
+// settleIncarnations advances the lifetimes written by this order and
+// marks lifetimes removed by the order's account purge.
+func (s *LedgerState) settleIncarnations(written map[string]struct{}, counted map[string]bool, closed map[string]int) {
 	s.bulkMetaWritten = NewMap[string, bool](stringComparer{}, bulkWrittenTerm)
-
-	var closed []string
-
 	compiled := s.compiled()
 	for _, addr := range slices.Sorted(maps.Keys(written)) {
 		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
@@ -2635,29 +2671,25 @@ func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) []strin
 
 		inc, _ := s.incarnations.Get(addr)
 		switch {
-		case inc.Open:
+		case inc.Open && !counted[addr]:
 			inc.Writes++
+		case inc.Open:
 		case persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
 			inc = Incarnation{Epoch: inc.Epoch + 1, Writes: 1, Open: true}
 		default:
 			continue
 		}
 		inc.Persistence = persistence
-
-		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && !s.holdsVolume(addr) {
+		counted[addr] = true
+		if _, ok := closed[addr]; ok {
 			inc.Open = false
 			inc.Writes = 0
-			closed = append(closed, addr)
 		}
-
 		s.incarnations = s.incarnations.Set(addr, inc)
 	}
-
-	return closed
 }
 
-// annotatePurgedAccounts hangs a bulk's closed accounts, ascending, on idx: the
-// last log the bulk appended to ledger name.
+// annotatePurgedAccounts attaches closed accounts to the order log.
 func (s *LedgerState) annotatePurgedAccounts(name string, idx int, closed []string) {
 	if idx < 0 {
 		panic(fmt.Sprintf("oracle: ledger %q closed accounts %v without a log in the bulk", name, closed))
@@ -2666,15 +2698,6 @@ func (s *LedgerState) annotatePurgedAccounts(name string, idx int, closed []stri
 	rec := *s.logs.Get(idx)
 	rec.purgedAccounts = strings.Join(closed, ",")
 	s.logs = s.logs.Set(idx, &rec)
-}
-
-// holdsVolume reports whether addr has at least one volume cell.
-func (s *LedgerState) holdsVolume(addr string) bool {
-	for k := range s.volumes.From(VolumeKey{Address: addr}) {
-		return k.Address == addr
-	}
-
-	return false
 }
 
 func checkpointTerm(key string, id uint64) Digest {

@@ -17,7 +17,7 @@ import (
 // Measures the extra FSM work after posting processing, with all incarnation
 // values already in the cache. It deliberately excludes the existing posting
 // processor and Pebble commit so the new cost is visible on its own.
-func BenchmarkEnsureAccountIncarnationsHot(b *testing.B) {
+func BenchmarkFinalizeAccountOrderHot(b *testing.B) {
 	for _, accounts := range []int{2, 20, 100} {
 		b.Run(fmt.Sprintf("accounts=%d", accounts), func(b *testing.B) {
 			c, err := cache.New(1000, nil)
@@ -26,15 +26,20 @@ func BenchmarkEnsureAccountIncarnationsHot(b *testing.B) {
 			}
 			registry := NewStateRegistry(c, attributes.New())
 			ws := NewWriteSet(&Machine{Registry: registry, State: &FSMState{}})
-			ws.Reset(&commonpb.Timestamp{Data: 1})
-			ws.gatedLedgerTypes = map[string]gatedLedgerType{"ledger": {found: true}}
-			plan := &raftcmdpb.ExecutionPlan{}
+			date := &commonpb.Timestamp{Data: 1}
+			ledger := domain.LedgerKey{Name: "ledger"}
+			ledgerID, ledgerTag := attributes.MakeKey(ledger.Bytes())
+			c.Ledgers.Put(ledgerID, attributes.Entry[*commonpb.LedgerInfo]{Tag: ledgerTag, Data: &commonpb.LedgerInfo{Name: ledger.Name}})
+			plan := &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{declareTestPlan(ledgerID, dal.SubAttrLedger)}}
 			keys := make([]domain.VolumeKey, accounts)
+			postings := make([]*commonpb.Posting, accounts)
 			for i := range keys {
 				account := domain.AccountKey{LedgerName: "ledger", Account: fmt.Sprintf("account:%d", i)}
 				keys[i] = domain.NewVolumeKey(account.LedgerName, account.Account, "USD/2", "")
 				id, tag := attributes.MakeKey(account.Bytes())
-				plan.Attributes = append(plan.Attributes, declareTestPlan(id, dal.SubAttrAccountIncarnation))
+				volumeID, _ := attributes.MakeKey(keys[i].Bytes())
+				plan.Attributes = append(plan.Attributes, declareTestPlan(id, dal.SubAttrAccountIncarnation), declareTestPlan(volumeID, dal.SubAttrVolume))
+				postings[i] = &commonpb.Posting{Source: account.Account, Destination: account.Account, Asset: "USD/2"}
 				c.AccountIncarnations.Put(id, attributes.Entry[*commonpb.AccountIncarnation]{Tag: tag, Data: &commonpb.AccountIncarnation{}})
 			}
 			factory := NewScopeFactory(ws, plan, logging.FromContext(logging.TestingContext()), nil, 42)
@@ -42,14 +47,21 @@ func BenchmarkEnsureAccountIncarnationsHot(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
+			log := &commonpb.Log{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{
+				LedgerName: ledger.Name,
+				Log: &commonpb.LedgerLog{Data: &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{
+					Transaction: &commonpb.Transaction{Timestamp: date, Postings: postings},
+				}}}},
+			}}}}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				ws.Derived.Reset()
+				ws.Reset(date)
+				ws.BeginOrder(0)
 				for _, key := range keys {
-					ws.Derived.Volumes.Put(key, &raftcmdpb.VolumePair{})
+					ws.Volumes().Put(key, &raftcmdpb.VolumePair{})
 				}
-				if err := ws.ensureAccountIncarnations(scope, 1); err != nil {
+				if err := ws.FinalizeAccountOrder(scope, 0, log); err != nil {
 					b.Fatal(err)
 				}
 			}

@@ -194,7 +194,7 @@ type folder struct {
 	volumes  *volumeTracker
 }
 
-func (f *folder) applyPostings(ledger string, data *commonpb.LedgerLogPayload, touched, volumeTouched map[domain.AccountKey]struct{}, before map[domain.VolumeKey]volumePresence) error {
+func (f *folder) applyPostings(ledger string, data *commonpb.LedgerLogPayload, touched map[domain.AccountKey]struct{}, volumeTouched map[domain.VolumeKey]struct{}, before map[domain.VolumeKey]volumePresence) error {
 	if data == nil {
 		return nil
 	}
@@ -234,7 +234,7 @@ func (f *folder) applyPostings(ledger string, data *commonpb.LedgerLogPayload, t
 				return err
 			}
 			touched[key.AccountKey] = struct{}{}
-			volumeTouched[key.AccountKey] = struct{}{}
+			volumeTouched[key] = struct{}{}
 		}
 	}
 
@@ -253,14 +253,13 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 	if len(items) != int(entry.GetOrderCount()) {
 		return errors.New("audit item count mismatch")
 	}
-	touched := make(map[domain.AccountKey]struct{})
 	firstUsages := make(map[domain.AccountKey]*commonpb.Timestamp)
-	volumeTouched := make(map[domain.AccountKey]struct{})
 	metadataWritten := make(map[domain.AccountKey]map[string]struct{})
 	before := make(map[domain.VolumeKey]volumePresence)
 	deletedHere := make(map[string]struct{})
-	lastByLedger := make(map[string]uint64)
-	storedPurge := make(map[uint64][]string)
+	type counts struct{ rows, live int64 }
+	applied := make(map[domain.VolumeKey]volumePresence)
+	active := make(map[domain.AccountKey]map[domain.VolumeKey]struct{})
 	for _, item := range items {
 		sequence := item.GetLogSequence()
 		if sequence == 0 || sequence < success.GetMinLogSequence() || sequence > success.GetMaxLogSequence() {
@@ -270,79 +269,126 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		if err != nil || log == nil {
 			return fmt.Errorf("reading audit-linked log %d: %w", sequence, err)
 		}
+		touched := make(map[domain.AccountKey]struct{})
 		if err := f.processLog(log, entry.GetTimestamp(), proposalAccountWrites{
 			touched: touched, firstUsages: firstUsages, metadata: metadataWritten, deletedLedgers: deletedHere,
 		}); err != nil {
 			return err
 		}
-		if apply := log.GetPayload().GetApply(); apply != nil {
-			lastByLedger[apply.GetLedgerName()] = sequence
-			storedPurge[sequence] = apply.GetLog().GetPurgedAccounts()
-			if err := f.applyPostings(apply.GetLedgerName(), apply.GetLog().GetData(), touched, volumeTouched, before); err != nil {
-				return err
-			}
-		}
-	}
-	volumeDeltas, liveDeltas, err := f.finalizeVolumes(before)
-	if err != nil {
-		return err
-	}
-	expectedPurge := make(map[string][]string)
-	for key := range touched {
-		if _, deleted := deletedHere[key.LedgerName]; deleted {
+		apply := log.GetPayload().GetApply()
+		if apply == nil {
 			continue
 		}
-		_, exists := f.types[key.LedgerName]
-		if !exists {
-			return fmt.Errorf("account write without live ledger %q", key.LedgerName)
-		}
-		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
-			persistence = matched.GetPersistence()
-		}
-		firstUsage := firstUsages[key]
-		if firstUsage == nil {
-			firstUsage = entry.GetTimestamp()
-		}
-		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			hasMetadata := len(metadataWritten[key]) > 0
-			if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), firstUsage, success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], false, hasMetadata); err != nil {
-				return err
-			}
 
-			continue
-		}
-		_, volumeWrite := volumeTouched[key]
-		if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), firstUsage, success.GetMinLogSequence(), persistence, volumeDeltas[key], liveDeltas[key], volumeWrite); err != nil {
+		ledger := apply.GetLedgerName()
+		data := apply.GetLog().GetData()
+		volumeTouched := make(map[domain.VolumeKey]struct{})
+		if err := f.applyPostings(ledger, data, touched, volumeTouched, before); err != nil {
 			return err
 		}
-		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-			if _, closed := f.closed[key]; closed {
-				if _, present := f.rows[key]; !present {
-					expectedPurge[key.LedgerName] = append(expectedPurge[key.LedgerName], key.Account)
+		if data.GetAddedAccountType() != nil || data.GetRemovedAccountType() != nil {
+			for key, volumes := range active {
+				if key.LedgerName == ledger {
+					touched[key] = struct{}{}
+					maps.Copy(volumeTouched, volumes)
 				}
 			}
 		}
-	}
-	for ledger, accounts := range expectedPurge {
-		slices.Sort(accounts)
-		expectedPurge[ledger] = accounts
-	}
-	for sequence, actual := range storedPurge {
-		var expected []string
-		for ledger, last := range lastByLedger {
-			if last == sequence {
-				expected = expectedPurge[ledger]
 
-				break
+		deltas := make(map[domain.AccountKey]counts)
+		for volume := range volumeTouched {
+			base := before[volume]
+			prior, ok := applied[volume]
+			if !ok {
+				prior = base
+			}
+			after, err := f.effectiveVolumePresence(volume, base, false)
+			if err != nil {
+				return err
+			}
+			delta := deltas[volume.AccountKey]
+			switch {
+			case after.present && !prior.present:
+				delta.rows++
+			case prior.present && !after.present:
+				delta.rows--
+			}
+			switch {
+			case after.live && !prior.live:
+				delta.live++
+			case prior.live && !after.live:
+				delta.live--
+			}
+			deltas[volume.AccountKey] = delta
+			applied[volume] = after
+			if active[volume.AccountKey] == nil {
+				active[volume.AccountKey] = make(map[domain.VolumeKey]struct{})
+			}
+			active[volume.AccountKey][volume] = struct{}{}
+		}
+
+		var expected []string
+		for key := range touched {
+			if _, exists := f.types[key.LedgerName]; !exists {
+				return fmt.Errorf("account write without live ledger %q", key.LedgerName)
+			}
+			persistence := f.accountPersistence(key)
+			firstUsage := firstUsages[key]
+			if firstUsage == nil {
+				firstUsage = entry.GetTimestamp()
+			}
+			delta := deltas[key]
+			create := persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT || len(metadataWritten[key]) > 0
+			err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), firstUsage, sequence, persistence,
+				delta.rows, delta.live, create)
+			if err != nil {
+				return err
+			}
+			if active[key] == nil {
+				active[key] = make(map[domain.VolumeKey]struct{})
+			}
+			if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && f.rows[key] == nil {
+				expected = append(expected, key.Account)
+				for volume := range active[key] {
+					delete(applied, volume)
+					delete(before, volume)
+				}
+				delete(active, key)
+				delete(firstUsages, key)
+				delete(metadataWritten, key)
 			}
 		}
-		if !slices.Equal(actual, expected) {
-			return &PurgeSignalMismatch{Sequence: sequence, Stored: slices.Clone(actual), Expected: slices.Clone(expected)}
+		slices.Sort(expected)
+		if actual := apply.GetLog().GetPurgedAccounts(); !slices.Equal(actual, expected) {
+			return &PurgeSignalMismatch{Sequence: sequence, Stored: slices.Clone(actual), Expected: expected}
+		}
+	}
+	for key := range before {
+		if _, deleted := deletedHere[key.LedgerName]; deleted {
+			delete(before, key)
 		}
 	}
 
-	return nil
+	for key := range active {
+		row := f.rows[key]
+		if row != nil && row.GetBirthSequence() >= success.GetMinLogSequence() &&
+			row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT &&
+			row.GetInsertedAt() == nil && len(metadataWritten[key]) == 0 {
+			delete(f.rows, key)
+		}
+	}
+
+	_, _, err = f.volumeDeltas(before)
+
+	return err
+}
+
+func (f *folder) accountPersistence(key domain.AccountKey) commonpb.AccountTypePersistence {
+	if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
+		return matched.GetPersistence()
+	}
+
+	return commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 }
 
 // volumePresence captures the first state of a cell in a proposal. Keeping
@@ -356,28 +402,17 @@ func presenceOf(value *volumeTotals) volumePresence {
 	return volumePresence{present: value != nil, live: value != nil && value.input.Cmp(value.output) != 0}
 }
 
-// finalizeVolumes applies the final proposal chart and derives count changes
-// only from touched cells. No account-wide scan is needed for either postings
-// or metadata-only writes, even when an account retains many colors.
-func (f *folder) finalizeVolumes(before map[domain.VolumeKey]volumePresence) (map[domain.AccountKey]int64, map[domain.AccountKey]int64, error) {
+// volumeDeltas computes counts for the touched accounts against the current
+// chart. A zero cell keeps its cumulative values until proposal commit unless
+// its entire account closes at an order boundary.
+func (f *folder) volumeDeltas(before map[domain.VolumeKey]volumePresence) (map[domain.AccountKey]int64, map[domain.AccountKey]int64, error) {
 	volumeDeltas := make(map[domain.AccountKey]int64)
 	liveDeltas := make(map[domain.AccountKey]int64)
 	for key, initial := range before {
-		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
-			persistence = matched.GetPersistence()
-		}
-		value, err := f.volumes.get(key)
+		after, err := f.effectiveVolumePresence(key, initial, true)
 		if err != nil {
 			return nil, nil, err
 		}
-		if value != nil && ((value.input.Cmp(value.output) == 0 && persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL) || (persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !initial.present)) {
-			if err := f.volumes.delete(key); err != nil {
-				return nil, nil, err
-			}
-			value = nil
-		}
-		after := presenceOf(value)
 		if initial.present != after.present {
 			if after.present {
 				volumeDeltas[key.AccountKey]++
@@ -395,6 +430,27 @@ func (f *folder) finalizeVolumes(before map[domain.VolumeKey]volumePresence) (ma
 	}
 
 	return volumeDeltas, liveDeltas, nil
+}
+
+func (f *folder) effectiveVolumePresence(key domain.VolumeKey, initial volumePresence, purge bool) (volumePresence, error) {
+	persistence := f.accountPersistence(key.AccountKey)
+	value, err := f.volumes.get(key)
+	if err != nil {
+		return volumePresence{}, err
+	}
+	after := presenceOf(value)
+	if after.present && (!after.live && persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL ||
+		persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !initial.present) {
+		if purge {
+			if err := f.volumes.delete(key); err != nil {
+				return volumePresence{}, err
+			}
+		}
+
+		return volumePresence{}, nil
+	}
+
+	return after, nil
 }
 
 type proposalAccountWrites struct {
@@ -519,11 +575,11 @@ func (f *folder) processLog(log *commonpb.Log, date *commonpb.Timestamp, writes 
 	return nil
 }
 
-func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date, firstUsage *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64, volumeWrite bool) error {
-	return f.touchWithVolumeDeltaMode(key, date, firstUsage, birthSequence, persistence, delta, liveDelta, volumeWrite, true)
+func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date, firstUsage *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64) error {
+	return f.touchWithVolumeDeltaMode(key, date, firstUsage, birthSequence, persistence, delta, liveDelta, true)
 }
 
-func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date, firstUsage *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64, volumeWrite, createIfMissing bool) error {
+func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date, firstUsage *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta, liveDelta int64, createIfMissing bool) error {
 	if date == nil {
 		return errors.New("accepted audit entry has no timestamp")
 	}

@@ -274,9 +274,7 @@ func ReplayLedgerLog(
 	return nil
 }
 
-type pendingEphemeralPurge struct {
-	postings []*commonpb.Posting
-}
+type pendingEphemeralPurge map[string]map[domain.AccountAssetKey]struct{}
 
 // ExclusionCollector is called once per (ledger, account, asset, color) that
 // the replay-time purge logic decides to delete from the replay store. Color
@@ -293,7 +291,7 @@ type ExclusionCollector func(ledger, account, asset, color string)
 // EphemeralPurgeBuffer accumulates transaction postings until the caller reaches
 // the same proposal boundary used by the FSM's WriteSet.Merge().
 type EphemeralPurgeBuffer struct {
-	byLedger map[string]*pendingEphemeralPurge
+	byLedger map[string]pendingEphemeralPurge
 	ledgers  []string
 }
 
@@ -301,7 +299,7 @@ type EphemeralPurgeBuffer struct {
 // boundaries, such as the integrity checker via audit entries.
 func NewEphemeralPurgeBuffer() *EphemeralPurgeBuffer {
 	return &EphemeralPurgeBuffer{
-		byLedger: make(map[string]*pendingEphemeralPurge),
+		byLedger: make(map[string]pendingEphemeralPurge),
 	}
 }
 
@@ -313,12 +311,30 @@ func (b *EphemeralPurgeBuffer) Add(ledger string, postings []*commonpb.Posting) 
 
 	pending := b.byLedger[ledger]
 	if pending == nil {
-		pending = &pendingEphemeralPurge{}
+		pending = make(pendingEphemeralPurge)
 		b.byLedger[ledger] = pending
 		b.ledgers = append(b.ledgers, ledger)
 	}
 
-	pending.postings = append(pending.postings, postings...)
+	for _, posting := range postings {
+		for _, address := range []string{posting.GetSource(), posting.GetDestination()} {
+			if pending[address] == nil {
+				pending[address] = make(map[domain.AccountAssetKey]struct{})
+			}
+			pending[address][domain.AccountAssetKey{Account: address, Asset: posting.GetAsset(), Color: posting.GetColor()}] = struct{}{}
+		}
+	}
+}
+
+// CloseAccount resets the touched volume set for a closed incarnation.
+func (b *EphemeralPurgeBuffer) CloseAccount(key domain.AccountKey, collector ExclusionCollector) {
+	pending := b.byLedger[key.LedgerName]
+	if collector != nil {
+		for volume := range pending[key.Account] {
+			collector(key.LedgerName, key.Account, volume.Asset, volume.Color)
+		}
+	}
+	delete(pending, key.Account)
 }
 
 // Flush applies the accumulated purge decisions once per replay batch.
@@ -336,8 +352,19 @@ func (b *EphemeralPurgeBuffer) Flush(
 
 	for _, ledger := range b.ledgers {
 		pending := b.byLedger[ledger]
-		if err := SimulateEphemeralPurge(ledger, pending.postings, w, ledgerAccountTypes, collector); err != nil {
-			return err
+		for address, volumes := range pending {
+			if address == "world" {
+				continue
+			}
+			matched := accounttype.FindMatchingType(address, ledgerAccountTypes[ledger])
+			if matched == nil || matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
+				continue
+			}
+			for volume := range volumes {
+				if err := purgeZeroVolume(ledger, volume, w, collector); err != nil {
+					return err
+				}
+			}
 		}
 	}
 
@@ -472,37 +499,31 @@ func SimulateEphemeralPurge(
 					continue
 				}
 
-				vk := domain.VolumeKey{
-					AccountKey: domain.AccountKey{LedgerName: ledger, Account: addr},
-					Asset:      p.GetAsset(),
-					Color:      p.GetColor(),
-				}
-
-				keyBytes := vk.Bytes()
-
-				pair, err := w.GetVolume(keyBytes)
-				if err != nil {
-					return fmt.Errorf("reading volume for ephemeral check: %w", err)
-				}
-
-				if pair == nil {
-					continue
-				}
-
-				// Test the cumulative balance the Writer holds.
-				inBig := pair.GetInput().ToBigInt()
-				outBig := pair.GetOutput().ToBigInt()
-
-				if inBig.Cmp(outBig) == 0 {
-					if err := w.DeleteVolume(keyBytes); err != nil {
-						return fmt.Errorf("deleting ephemeral volume: %w", err)
-					}
-					if collector != nil {
-						collector(ledger, addr, p.GetAsset(), p.GetColor())
-					}
+				volume := domain.AccountAssetKey{Account: addr, Asset: p.GetAsset(), Color: p.GetColor()}
+				if err := purgeZeroVolume(ledger, volume, w, collector); err != nil {
+					return err
 				}
 			}
 		}
+	}
+
+	return nil
+}
+
+func purgeZeroVolume(ledger string, volume domain.AccountAssetKey, w Writer, collector ExclusionCollector) error {
+	key := domain.NewVolumeKey(ledger, volume.Account, volume.Asset, volume.Color).Bytes()
+	pair, err := w.GetVolume(key)
+	if err != nil {
+		return fmt.Errorf("reading volume for ephemeral check: %w", err)
+	}
+	if pair == nil || pair.GetInput().ToBigInt().Cmp(pair.GetOutput().ToBigInt()) != 0 {
+		return nil
+	}
+	if err := w.DeleteVolume(key); err != nil {
+		return fmt.Errorf("deleting ephemeral volume: %w", err)
+	}
+	if collector != nil {
+		collector(ledger, volume.Account, volume.Asset, volume.Color)
 	}
 
 	return nil

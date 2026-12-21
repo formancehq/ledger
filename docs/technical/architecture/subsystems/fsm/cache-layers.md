@@ -69,20 +69,15 @@ Coverage bits for technical updates are computed by the runner's per-`WriteOpera
 
 A read at the handler level therefore travels: `Scope` (gate) → overlay → underlying KeyStore → cache, with **no Pebble Get** anywhere on the path.
 
-Volume and account-metadata overlays expose their protobuf payloads. On a
-parent read, their account adapter first checks the canonical slot. An empty
-slot or a tombstone without a live fallback needs no owner read. With a live
-candidate, the adapter resolves the covered incarnation and compares its
-birth against the cached `VolumePairValue` or `AccountMetadataValue`. The
-adapter checks Gen1 when the first entry has a different birth. KeyStore
-looks up the canonical slot and checks its collision tag.
-The adapter checks the prior slot before preparing a write, stamps the
-new value, and counts a previous value only for the same birth. Tombstones
-retain the birth. Generic cache
-entries and overlay updates carry no account-specific fields. The durable
-account cache mirror reads the Gen0 row just written by the current write
-set, so it has the correct birth even when the owner closed during that
-proposal.
+Account order processors receive covered volume and metadata candidates from
+the canonical cache slot. They resolve the account owner only for a live
+candidate, compare the birth, and unwrap the protobuf payload. A candidate
+from a different birth allows a lookup in Gen1. A current-birth tombstone
+shadows Gen1. Values staged by the current order are visible through its
+overlay. The write set stamps the new value and counts a previous volume row
+only when it belongs to that lifetime. The durable mirror encodes the exact
+Gen0 value installed by the write set. See the
+[account lifecycle contract](../attributes/account-lifecycle.md).
 
 ## Ledger configuration ownership
 

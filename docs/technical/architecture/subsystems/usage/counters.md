@@ -16,9 +16,9 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
 | `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
-| `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with per-cell deduplication per proposal |
+| `0x05` | `CounterEphemeralEvicted` | Per-cell purges plus complete-account range purges | `+len(EphemeralVolumes) + len(PurgedVolumes) + remaining cells of closed accounts`, with per-cell deduplication within an incarnation in a proposal |
 | `0x06` | `CounterTransientUsed` | `len(AppliedProposal.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
-| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` minus `PurgedVolumes` per proposal, minus remaining cells of closed accounts | net change in live volume-key cardinality |
+| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` minus `PurgedVolumes` by incarnation within each proposal, minus remaining cells of closed accounts | net change in live volume-key cardinality |
 
 Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
 
@@ -77,23 +77,19 @@ an account-type change, a later metadata-only write can convert and close it as
 EPHEMERAL without touching those cells. Per-cell annotations cannot enumerate
 this range deletion without expanding proposal coverage or scanning storage.
 
-The FSM emits `purged_accounts` once per ledger proposal on its final fresh
-apply log. That log may represent metadata, an account-type change, a skipped
-order or mirrored metadata. The usagebuilder maintains a persisted cell count
-per `(ledger, account)` from the same deduplicated `new_kept_volumes` (+1) and
-`purged_volumes` (−1) transitions used for the ledger volume counter. Pure
-ephemeral cells contribute no persisted count.
-
-After folding every log in a successful proposal, the builder resolves each
-closed account's remaining count from its usage-store baseline plus batch-local
+The FSM emits `purged_accounts` on the closing order's log. That may be
+a transaction, a metadata write or an account-type change. The usagebuilder
+applies the order's individual cell transitions before resolving the closed
+account's remaining cell count from its usage-store baseline and batch-local
 changes. It subtracts that count from VolumeCount, adds it to
-EphemeralEvictedCount, and clears the account count. Individually purged cells
-have already been deducted, so closure cannot count them twice. Later proposals
-may recreate the same address; the new lifetime starts at zero, including when
-closure and recreation share one usage-builder batch. Ledger deletion clears
-its account counts and accumulated changes before any same-name recreation.
-The builder never consults current primary account state to derive this count:
-that state may be ahead of the replay cursor, deleted, or from a newer lifetime.
+EphemeralEvictedCount, and clears the account counter and deduplication
+state. Pure ephemeral cells contribute no persisted count.
+
+A later order can reopen the same account, even in the same proposal, and
+its counters start at zero. Ledger deletion clears the ledger's counts and
+queued changes. The builder derives counts from logs and its own projection
+so it can process historical closures while primary state is already at a
+newer incarnation.
 
 Per-account counts are rebuildable peer-store state. They commit atomically with
 ledger counters, templates and the progress cursor; the existing WAL-less flush

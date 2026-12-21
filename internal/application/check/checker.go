@@ -439,21 +439,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		if err := replay.updateLiveVolumes(); err != nil {
 			return err
 		}
-		for key := range proposalTouched {
-			matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName])
-			if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-				continue
-			}
-			live, err := replay.hasLiveAccountVolume(key)
-			if err != nil {
-				return err
-			}
-			if !live {
-				if err := replay.purgeAccount(key); err != nil {
-					return err
-				}
-			}
-		}
+
 		clear(proposalTouched)
 
 		return nil
@@ -731,7 +717,15 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 								return nil, fmt.Errorf("reducing replay live volumes at log %d: %w", seq, err)
 							}
 						}
-						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched)
+						orderTouched := make(map[domain.AccountKey]struct{})
+						recordPurgeTouchedAccounts(ledgerName, data, orderTouched)
+						if data.GetAddedAccountType() != nil || data.GetRemovedAccountType() != nil {
+							for key := range proposalTouched {
+								if key.LedgerName == ledgerName {
+									orderTouched[key] = struct{}{}
+								}
+							}
+						}
 
 						// Verify the transaction's post-commit volume snapshot
 						// against the replay state NOW: ReplayLedgerLog has applied
@@ -745,6 +739,28 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						if ephemeralPurgeBuffer != nil {
 							if err := compareTransactionPostCommitVolumes(ledgerName, seq, payload.Apply.GetLog().GetData(), replay, callback); err != nil {
 								return nil, fmt.Errorf("verifying post-commit volumes for log %d: %w", seq, err)
+							}
+						}
+
+						for key := range orderTouched {
+							proposalTouched[key] = struct{}{}
+							matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName])
+							if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+								continue
+							}
+							live, err := replay.hasLiveAccountVolume(key)
+							if err != nil {
+								return nil, err
+							}
+							if live {
+								continue
+							}
+							if err := replay.purgeAccount(key); err != nil {
+								return nil, err
+							}
+							delete(proposalTouched, key)
+							if ephemeralPurgeBuffer != nil {
+								ephemeralPurgeBuffer.CloseAccount(key, exclusionCollector)
 							}
 						}
 
