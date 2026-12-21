@@ -268,6 +268,8 @@ type pollTestServer struct {
 	delay     time.Duration
 	sampleAge atomic.Int64
 	answered  atomic.Int32
+	// nodeTimeAnswered counts clock queries answered successfully.
+	nodeTimeAnswered atomic.Int32
 }
 
 func (s *pollTestServer) GetDiskUsage(ctx context.Context, _ *clusterpb.GetDiskUsageRequest) (*clusterpb.DiskUsage, error) {
@@ -288,6 +290,12 @@ func (s *pollTestServer) GetDiskUsage(ctx context.Context, _ *clusterpb.GetDiskU
 	}
 
 	return &clusterpb.DiskUsage{WalVolume: volume, DataVolume: volume}, nil
+}
+
+func (s *pollTestServer) GetNodeTime(context.Context, *clusterpb.GetNodeTimeRequest) (*clusterpb.NodeTime, error) {
+	s.nodeTimeAnswered.Add(1)
+
+	return &clusterpb.NodeTime{TimestampUs: uint64(time.Now().UnixMicro())}, nil // #nosec G115 -- The current time is positive.
 }
 
 func pollTestConn(t *testing.T, impl clusterpb.ClusterServiceServer) *grpc.ClientConn {
@@ -555,6 +563,37 @@ func TestHealthChecker_RestartsStuckPeerConnection(t *testing.T) {
 		hc.check(make(chan struct{}))
 		require.Equal(t, 1, restarts)
 		require.Equal(t, int32(2), replacementServer.answered.Load(), "the polls after the restart succeed on the replacement")
+	})
+}
+
+// The clock check of the poll that triggers a restart still runs on the
+// connection that was polled: the restart waits until it is done, so the check
+// is a real measurement and not a failure caused by the connection being closed.
+func TestHealthChecker_ClockCheckFinishesBeforeRestart(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		server := &pollTestServer{delay: 2 * healthCheckCallTimeout}
+		stuck := pollTestConn(t, server)
+
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).Return(stuck).AnyTimes()
+		answeredAtRestart := int32(-1)
+		pool.EXPECT().RestartConnectionIfCurrent(uint64(8), stuck).DoAndReturn(func(uint64, *grpc.ClientConn) (bool, error) {
+			answeredAtRestart = server.nodeTimeAnswered.Load()
+
+			return true, nil
+		}).Times(1)
+
+		hc := newRestartTestChecker(t, ctrl, pool, "clock")
+		hc.clockSkewThreshold = time.Second
+
+		for range peerRestartAfterFailures {
+			hc.check(make(chan struct{}))
+		}
+
+		require.Equal(t, int32(peerRestartAfterFailures), answeredAtRestart, "the clock check of the restarting poll was answered before the restart")
 	})
 }
 

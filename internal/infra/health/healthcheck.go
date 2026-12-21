@@ -333,6 +333,7 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 		}
 
 		client := clusterpb.NewClusterServiceClient(conn)
+		pollFailed := false
 
 		// Check disk usage
 		callCtx, callCancel := context.WithTimeout(baseCtx, healthCheckCallTimeout)
@@ -348,7 +349,7 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 			}).Errorf("Failed to get disk usage from peer")
 
 			hc.pollFailures.Add(context.Background(), 1, metric.WithAttributes(attribute.String("peer", strconv.FormatUint(peerID, 10))))
-			hc.restartStuckPeer(peerID, conn)
+			pollFailed = true
 
 			reports = append(reports, nodeUsageReport{
 				nodeID:   peerID,
@@ -402,6 +403,13 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 			if hc.exceedsClockSkew(baseCtx, client, peerID) {
 				skewExceeded = true
 			}
+		}
+
+		// Only now may the connection be re-dialed: the clock check above ran on
+		// the connection that was polled, and a connection closed under it would
+		// turn into a failed clock check that can clear a skew block.
+		if pollFailed {
+			hc.restartStuckPeer(peerID, conn)
 		}
 	}
 
