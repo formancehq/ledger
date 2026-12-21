@@ -44,10 +44,8 @@ spec:
               metadata:
                 name: analytics
               status:
-                conditions:
-                  - type: Synced
-                    status: "False"
-                    reason: CredentialsUnavailable
+                (conditions[?type == 'Synced'].status): ['False']
+                (conditions[?type == 'Synced'].reason): ['CredentialsUnavailable']
     - name: Register credentials and observe the broker failure separately
       try:
         - apply:
@@ -68,12 +66,9 @@ spec:
               metadata:
                 name: analytics
               status:
-                conditions:
-                  - type: Synced
-                    status: "True"
-                  - type: Delivering
-                    status: "False"
-                    reason: RuntimeError
+                (conditions[?type == 'Synced'].status): ['True']
+                (conditions[?type == 'Delivering'].status): ['False']
+                (conditions[?type == 'Delivering'].reason): ['RuntimeError']
     - name: Rotate the Secret and confirm the new producer in Ledger
       try:
         - script:
