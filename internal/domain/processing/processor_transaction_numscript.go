@@ -153,47 +153,10 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		s.Volumes().Put(destKey, destVol)
 	}
 
-	// Collect account metadata from script execution for return. The caller
-	// (processCreateTransaction) is responsible for capturing previous values
-	// and writing the new ones — writing here would clobber the previous
-	// value before the caller's GetAccountMetadata sees it, so the log's
-	// PreviousAccountMetadata would equal the new metadata and the
-	// indexbuilder could not remove stale index entries (#186).
-	// Validate Numscript-produced metadata keys before they reach the
-	// canonical Pebble key layout. set_account_meta / set_tx_meta keys
-	// never pass through admission's ValidateMetadataKey, so an empty or
-	// NUL-bearing key from a Numscript program would otherwise corrupt
-	// read-index entries (#322).
-	var accountsMeta map[string]map[string]*commonpb.MetadataValue
-	if len(result.AccountsMetadata) > 0 {
-		accountsMeta = make(map[string]map[string]*commonpb.MetadataValue, len(result.AccountsMetadata))
-		for _, row := range result.AccountsMetadata {
-			// Ledger account metadata has no scope dimension; a scoped write would
-			// silently collapse onto the unscoped key. Reject deterministically,
-			// mirroring the posting and discover-side scope rejections.
-			if row.Scope != "" {
-				return nil, domain.ErrScopedBalanceUnsupported
-			}
-
-			if err := domain.ValidateMetadataKey(row.Key); err != nil {
-				return nil, &domain.ErrAccountValidation{Account: row.Account, Cause: err}
-			}
-
-			// The library renders metadata values to their stored string form.
-			value := row.Value
-
-			if err := domain.ValidateMetadataString(row.Key, value); err != nil {
-				return nil, &domain.ErrAccountValidation{Account: row.Account, Cause: err}
-			}
-
-			mdMap := accountsMeta[row.Account]
-			if mdMap == nil {
-				mdMap = make(map[string]*commonpb.MetadataValue)
-				accountsMeta[row.Account] = mdMap
-			}
-
-			mdMap[row.Key] = commonpb.NewStringValue(value)
-		}
+	// Validate script writes before the caller merges metadata and stages it.
+	accountsMeta, metadataErr := numscript.ProjectAccountMetadata(result.AccountsMetadata, true)
+	if metadataErr != nil {
+		return nil, metadataErr
 	}
 
 	// Transaction metadata arrives already rendered to strings by the library.

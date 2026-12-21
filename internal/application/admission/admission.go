@@ -1878,12 +1878,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// Only account-targeted metadata is observable by a later meta();
 			// transaction-targeted metadata is not.
 			if acct, isAcct := applyData.AddMetadata.GetTarget().GetTarget().(*commonpb.Target_Account); isAcct {
-				for k, v := range applyData.AddMetadata.GetMetadata() {
-					effects.setMetadata(domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: acct.Account.GetAddr()},
-						Key:        k,
-					}, commonpb.MetadataValueToString(v))
-				}
+				effects.addAccountMetadata(ledgerName, acct.Account.GetAddr(), applyData.AddMetadata.GetMetadata())
 			}
 
 			continue
@@ -1996,7 +1991,9 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 			// Caller-supplied account metadata on a postings-only order is also a
 			// write a later meta() could read.
-			foldCallerAccountMetadata(effects, ledgerName, createTx.CreateTransaction)
+			for account, metadata := range createTx.CreateTransaction.GetAccountMetadata() {
+				effects.addAccountMetadata(ledgerName, account, metadata.GetValues())
+			}
 
 			// Record this create's transaction reference (if any) so a later
 			// same-batch create carrying the same reference is predicted to skip
@@ -2100,14 +2097,12 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		// Fold this script's effects into the batch accumulator so a later
 		// order in the same atomic batch resolves against them (EN-1406 P1-1).
-		effects.mergeDiscovery(discovered.NetBalanceDeltas, discovered.MetadataWrites)
-
-		// Caller-supplied account metadata is folded AFTER the script's writes
-		// because the FSM merges it with precedence over set_account_meta
-		// (processCreateTransaction: "order metadata takes precedence over
-		// script metadata"). A later meta() must therefore see the caller value,
-		// not the script value, for the same key.
-		foldCallerAccountMetadata(effects, ledgerName, createTx.CreateTransaction)
+		for key, delta := range discovered.NetBalanceDeltas {
+			effects.addBalanceDelta(key, delta)
+		}
+		for account, metadata := range domain.MergeAccountMetadata(discovered.AccountMetadata, createTx.CreateTransaction.GetAccountMetadata()) {
+			effects.addAccountMetadata(ledgerName, account, metadata.GetValues())
+		}
 
 		// A script with discovered volume effects will create a transaction
 		// and persist its reference, so a later same-batch create carrying the

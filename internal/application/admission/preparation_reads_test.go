@@ -764,3 +764,82 @@ send [USD/2 60] (source = @wallet \ "RED" destination = @merchant)`
 		require.Equal(t, tc.output, volume.GetOutput().GetV0())
 	}
 }
+
+func TestMergedAccountMetadataFeedsLaterNumscript(t *testing.T) {
+	t.Parallel()
+
+	const metadataScript = `vars { string $generated = meta(@cfg, "dest") }
+set_account_meta(@cfg, "dest", $generated)
+set_account_meta(@cfg, "script_only", "generated")
+set_account_meta(@cfg, "count", "script value")`
+	const readScript = `vars { account $dest = meta(@cfg, "dest") }
+send [USD/2 50] (source = @world destination = $dest)`
+
+	for _, tc := range []struct {
+		name      string
+		withPosts bool
+	}{
+		{name: "metadata-only execution"},
+		{name: "transaction", withPosts: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			_, err := h.admission.Admit(ctx, stateReadSetMetadata("users:script"))
+			require.NoError(t, err)
+
+			caller := &commonpb.MetadataMap{Values: map[string]*commonpb.MetadataValue{
+				"dest":        commonpb.NewStringValue("users:caller"),
+				"count":       commonpb.NewUintValue(7),
+				"caller_only": commonpb.NewStringValue("caller"),
+			}}
+			original := caller.CloneVT()
+			metadata := map[string]*commonpb.MetadataMap{"cfg": caller}
+			write := skipReplayCreate("", false, &servicepb.CreateTransactionPayload{
+				Script:          &commonpb.Script{Plain: metadataScript + "\nsend [USD/2 1] (source = @world destination = @funded)"},
+				AccountMetadata: metadata,
+			})
+			if !tc.withPosts {
+				write.GetApply().Action = &servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{
+					ExecuteNumscript: &servicepb.ExecuteNumscriptPayload{
+						Script:          &commonpb.Script{Plain: metadataScript},
+						AccountMetadata: metadata,
+					},
+				}}
+			}
+
+			result, err := h.admission.Admit(ctx, numscriptReplayBatch("", write, stateReadInline(readScript)))
+			require.NoError(t, err)
+			require.Len(t, result.Logs, 2)
+			require.True(t, original.EqualVT(caller))
+
+			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+			require.Len(t, orders, 2)
+			account := domain.AccountKey{LedgerName: "metadata-replay", Account: "cfg"}
+			journal := domain.VerifyPreparationReadsStrictly(orders[1].GetTechnical().GetPreparationReadJournal().GetReads())
+			require.NoError(t, journal.ObserveAttribute(dal.SubAttrMetadata, domain.MetadataKey{AccountKey: account, Key: "dest"}, "users:caller", true))
+			tx := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+			require.Len(t, tx.GetPostings(), 1)
+			require.Equal(t, "users:caller", tx.GetPostings()[0].GetDestination())
+
+			log := result.Logs[0].GetPayload().GetApply().GetLog().GetData()
+			if tc.withPosts {
+				require.NotNil(t, log.GetCreatedTransaction())
+			} else {
+				require.NotNil(t, log.GetAccountMetadataUpdated())
+			}
+			for key, expected := range map[string]*commonpb.MetadataValue{
+				"dest":        commonpb.NewStringValue("users:caller"),
+				"count":       commonpb.NewUintValue(7),
+				"caller_only": commonpb.NewStringValue("caller"),
+				"script_only": commonpb.NewStringValue("generated"),
+			} {
+				stored, err := h.admission.attrs.Metadata.Get(h.admission.store, (domain.MetadataKey{AccountKey: account, Key: key}).Bytes())
+				require.NoError(t, err)
+				require.True(t, expected.EqualVT(stored), "metadata %s", key)
+			}
+		})
+	}
+}

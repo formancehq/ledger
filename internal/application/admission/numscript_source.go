@@ -7,24 +7,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
-
-// foldCallerAccountMetadata folds a CreateTransaction's caller-supplied account
-// metadata into the batch overlay. The FSM merges this metadata with precedence
-// over any script-produced set_account_meta for the same key
-// (processCreateTransaction), so callers must invoke this AFTER folding the
-// script's own metadata writes.
-func foldCallerAccountMetadata(effects *batchEffects, ledgerName string, ct *raftcmdpb.CreateTransactionOrder) {
-	for account, mm := range ct.GetAccountMetadata() {
-		for k, v := range mm.GetValues() {
-			effects.setMetadata(domain.MetadataKey{
-				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-				Key:        k,
-			}, commonpb.MetadataValueToString(v))
-		}
-	}
-}
 
 // batchEffects accumulates the state changes of the orders already resolved in
 // the current atomic batch, so a later order's Numscript resolution reads the
@@ -141,15 +124,10 @@ func (b *batchEffects) addPostings(ledger string, postings []*commonpb.Posting) 
 	}
 }
 
-// mergeDiscovery folds a resolved order's effects into the batch accumulator.
-func (b *batchEffects) mergeDiscovery(deltas map[domain.VolumeKey]*big.Int, metaWrites map[domain.MetadataKey]string) {
-	for key, delta := range deltas {
-		b.addBalanceDelta(key, delta)
-	}
-
-	// A later write for the same key wins (last-writer within the batch).
-	for key, value := range metaWrites {
-		b.setMetadata(key, value)
+func (b *batchEffects) addAccountMetadata(ledger, account string, values map[string]*commonpb.MetadataValue) {
+	accountKey := domain.AccountKey{LedgerName: ledger, Account: account}
+	for key, value := range values {
+		b.setMetadata(domain.MetadataKey{AccountKey: accountKey, Key: key}, commonpb.MetadataValueToString(value))
 	}
 }
 

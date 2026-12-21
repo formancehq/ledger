@@ -7,6 +7,7 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 // DiscoveryResult holds the Ledger keys observed while preparing a script
@@ -31,8 +32,8 @@ import (
 // ahead of it — otherwise a balance()/meta() that depends on an earlier order
 // hashes stale and is rejected forever. NetBalanceDeltas is keyed by
 // (ledger, account, asset, color) and holds (input−output) deltas — the same
-// quantity balance() returns for that color bucket. MetadataWrites holds the raw
-// values set_account_meta wrote.
+// quantity balance() returns for that color bucket. AccountMetadata holds the writes from
+// set_account_meta.
 type DiscoveryResult struct {
 	ReadVolumes   map[domain.VolumeKey]struct{}
 	WriteVolumes  map[domain.VolumeKey]struct{}
@@ -40,7 +41,7 @@ type DiscoveryResult struct {
 	WriteMetadata map[domain.MetadataKey]struct{}
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
-	MetadataWrites   map[domain.MetadataKey]string
+	AccountMetadata  map[string]*commonpb.MetadataMap
 	ExecutionFailed  bool
 }
 
@@ -97,21 +98,26 @@ func (compiled *CompiledScript) PrepareDependencies(
 
 	// Only the valid posting prefix can reach the volume gate. Metadata is
 	// staged after all script metadata rows have been validated by the FSM.
-	validEffects := collectPostingEffects(result, ledgerName, executed.Postings)
-	for _, row := range executed.AccountsMetadata {
-		if row.Scope != "" {
-			validEffects = false
-
-			break
-		}
-	}
-	if !validEffects {
+	if !collectPostingEffects(result, ledgerName, executed.Postings) {
 		result.NetBalanceDeltas = nil
 
 		return result, nil
 	}
+	accountMetadata, failure := ProjectAccountMetadata(executed.AccountsMetadata, false)
+	if failure != nil {
+		result.NetBalanceDeltas = nil
 
-	collectMetadataEffects(result, ledgerName, executed)
+		return result, nil
+	}
+	result.AccountMetadata = accountMetadata
+	for account, metadata := range accountMetadata {
+		for key := range metadata.GetValues() {
+			result.WriteMetadata[domain.MetadataKey{
+				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
+				Key:        key,
+			}] = struct{}{}
+		}
+	}
 
 	return result, nil
 }
@@ -134,21 +140,6 @@ func collectPostingEffects(result *DiscoveryResult, ledgerName string, postings 
 	}
 
 	return true
-}
-
-func collectMetadataEffects(result *DiscoveryResult, ledgerName string, execResult numscriptlib.ExecutionResult) {
-	if len(execResult.AccountsMetadata) > 0 {
-		result.MetadataWrites = make(map[domain.MetadataKey]string, len(execResult.AccountsMetadata))
-		for _, row := range execResult.AccountsMetadata {
-			// The library renders metadata values to their stored string form.
-			key := domain.MetadataKey{
-				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: row.Account},
-				Key:        row.Key,
-			}
-			result.MetadataWrites[key] = row.Value
-			result.WriteMetadata[key] = struct{}{}
-		}
-	}
 }
 
 // addBalanceDelta accumulates delta into m[key], allocating a fresh big.Int the
