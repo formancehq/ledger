@@ -6,6 +6,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	"github.com/formancehq/ledger/v3/internal/application/check"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -169,4 +172,42 @@ send [USD 1] (source = @clearing:one destination = $dest)`, nil, nil))
 			require.Equal(t, "1", volume.GetInput().ToBigInt().String(), "the later script must resolve the retained metadata in admission and apply")
 		})
 	}
+}
+
+func TestAdmitTransientConversionRetainsMetadataForLaterScript(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	const ledger, account = "metadata-replay", "clearing:one"
+	admit := func(requests ...*servicepb.Request) *domain.ApplyResult {
+		t.Helper()
+		result, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", requests...))
+		require.NoError(t, err)
+
+		return result
+	}
+	admit(actions.AddEphemeralAccountTypeAction(ledger, "fallback", "clearing:{id}"),
+		actions.AddAccountTypeWithPersistenceAction(ledger, "one", account, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
+		actions.AddAccountTypeAction(ledger, "destination", "destination"))
+	result := admit(normalLifecycleMove(ledger, "world", account, "USD", "", 5),
+		actions.RemoveAccountTypeAction(ledger, "one"),
+		actions.SaveAccountMetadataAction(ledger, account, map[string]string{"owner": "destination"}),
+		actions.CreateScriptTransactionAction(ledger, `vars { account $dest = meta(@clearing:one, "owner") }
+send [USD 1] (source = @clearing:one destination = $dest)`, nil, nil))
+	require.Len(t, result.Logs, 4)
+	require.Empty(t, result.Logs[2].GetPayload().GetApply().GetLog().GetPurgedAccounts(), "the pending transient balance must keep the converted metadata visible")
+	volume, err := h.admission.attrs.Volume.Get(h.admission.store, domain.NewVolumeKey(ledger, account, "USD", "").Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, volume)
+	require.Equal(t, "5", volume.GetInput().ToBigInt().String())
+	require.Equal(t, "1", volume.GetOutput().ToBigInt().String())
+	destination, err := h.admission.attrs.Volume.Get(h.admission.store, domain.NewVolumeKey(ledger, "destination", "USD", "").Bytes())
+	require.NoError(t, err)
+	require.Equal(t, "1", destination.GetInput().ToBigInt().String())
+	var findings []*servicepb.CheckStoreError
+	require.NoError(t, check.NewChecker(h.admission.store, h.admission.attrs, logging.Testing()).Check(t.Context(), func(event *servicepb.CheckStoreEvent) {
+		if event.GetError() != nil {
+			findings = append(findings, event.GetError())
+		}
+	}))
+	require.Empty(t, findings)
 }

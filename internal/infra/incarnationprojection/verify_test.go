@@ -59,7 +59,7 @@ func TestAccountTouchDoesNotReadUntouchedVolumeCells(t *testing.T) {
 			f := &folder{volumes: volumes, seen: newAccountSeen(), attrs: attributes.New(), rows: map[domain.AccountKey]*commonpb.AccountIncarnation{
 				key: {Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, BirthSequence: 1, VolumeCount: uint64(cells), LiveVolumeCount: uint64(cells)},
 			}}
-			require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: 2}, &commonpb.Timestamp{Data: 2}, 2, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, 0, 0, false))
+			require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: 2}, &commonpb.Timestamp{Data: 2}, 2, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, 0, 0, false, false))
 			require.Equal(t, uint64(cells), f.rows[key].GetLiveVolumeCount())
 			touched := make(map[domain.AccountKey]struct{})
 			volumeTouched := make(map[domain.AccountKey]struct{})
@@ -67,7 +67,7 @@ func TestAccountTouchDoesNotReadUntouchedVolumeCells(t *testing.T) {
 			require.NoError(t, f.applyPostings("ledger", postingPayload("world", key.Account, "new-color", 1), touched, volumeTouched, before))
 			deltas, liveDeltas, err := f.finalizeVolumes(before)
 			require.NoError(t, err)
-			require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: 3}, &commonpb.Timestamp{Data: 3}, 3, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, deltas[key], liveDeltas[key], true))
+			require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: 3}, &commonpb.Timestamp{Data: 3}, 3, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, deltas[key], liveDeltas[key], true, false))
 			require.Equal(t, uint64(cells+1), f.rows[key].GetVolumeCount())
 			require.Equal(t, uint64(cells+1), f.rows[key].GetLiveVolumeCount())
 		})
@@ -105,7 +105,7 @@ func TestTouchedCellLiveDeltasPreserveAccountLifecycle(t *testing.T) {
 		}
 		deltas, liveDeltas, err := f.finalizeVolumes(before)
 		require.NoError(t, err)
-		require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: sequence}, &commonpb.Timestamp{Data: sequence}, sequence, persistence, deltas[key], liveDeltas[key], len(postings) > 0))
+		require.NoError(t, f.touchWithVolumeDelta(key, &commonpb.Timestamp{Data: sequence}, &commonpb.Timestamp{Data: sequence}, sequence, persistence, deltas[key], liveDeltas[key], len(postings) > 0, false))
 	}
 	normal := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 	ephemeral := commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
@@ -268,4 +268,62 @@ func TestRemovedEphemeralBeforeFirstTouchKeepsProposalBirth(t *testing.T) {
 	require.Equal(t, uint64(10), f.rows[key].GetBirthSequence(), "selection uses the chart at the address's first touch")
 	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, f.rows[key].GetPersistence())
 	require.Equal(t, uint64(1), f.rows[key].GetVolumeCount())
+}
+
+func TestCandidateFirstUsageSurvivesTransientOrdersUntilClosure(t *testing.T) {
+	t.Parallel()
+	for _, closeAndRefund := range []bool{false, true} {
+		t.Run(strconv.FormatBool(closeAndRefund), func(t *testing.T) {
+			t.Parallel()
+			f := newProjectionFoldFixture(t, map[string]*commonpb.AccountType{"e": {Name: "e", Pattern: "e:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT}})
+			transaction := func(sequence uint64, source, destination string, timestamp uint64) *commonpb.Log {
+				log := projectionFoldLog(sequence, postingPayload(source, destination, "", 5))
+				log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().Timestamp = &commonpb.Timestamp{Data: timestamp}
+
+				return log
+			}
+			logs := []*commonpb.Log{
+				transaction(10, "world", "e:one", 50),
+				transaction(11, "e:one", "world", 50),
+				projectionFoldLog(12, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_RemovedAccountType{RemovedAccountType: &commonpb.RemovedAccountTypeLog{Name: "e"}}}),
+				projectionFoldLog(13, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AddedAccountType{AddedAccountType: &commonpb.AddedAccountTypeLog{AccountType: &commonpb.AccountType{Name: "e", Pattern: "e:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}}}}),
+				transaction(14, "world", "e:one", 100),
+			}
+			birth, firstUsage := uint64(14), uint64(50)
+			if closeAndRefund {
+				closeLog := transaction(15, "e:one", "world", 120)
+				closeLog.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"e:one"}
+				logs = append(logs, closeLog, transaction(16, "world", "e:one", 150))
+				birth, firstUsage = 16, 150
+			}
+			require.NoError(t, f.processLogs(projectionFoldEntry(10), logs, nil))
+			key := domain.AccountKey{LedgerName: "ledger", Account: "e:one"}
+			require.Equal(t, birth, f.rows[key].GetBirthSequence())
+			require.Equal(t, firstUsage, f.rows[key].GetFirstUsage().GetData())
+		})
+	}
+}
+
+func TestCandidateClosureRetainsTransientNumericObligation(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFoldFixture(t, map[string]*commonpb.AccountType{
+		"fallback": {Name: "fallback", Pattern: "e:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+		"one":      {Name: "one", Pattern: "e:one", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
+	})
+	metadata := projectionFoldLog(12, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: map[string]*commonpb.MetadataMap{"e:one": {Values: map[string]*commonpb.MetadataValue{"owner": commonpb.NewStringValue("destination")}}}}}})
+	// Pending nonzero transient cells keep metadata visible until they drain.
+	drain := projectionFoldLog(13, postingPayload("e:one", "world", "", 5))
+	drain.GetPayload().GetApply().GetLog().PurgedAccounts = []string{"e:one"}
+	logs := []*commonpb.Log{
+		projectionFoldLog(10, postingPayload("world", "e:one", "", 5)),
+		projectionFoldLog(11, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_RemovedAccountType{RemovedAccountType: &commonpb.RemovedAccountTypeLog{Name: "one"}}}),
+		metadata, drain, projectionFoldLog(14, postingPayload("world", "e:one", "", 3)),
+	}
+	require.NoError(t, f.processLogs(projectionFoldEntry(10), logs, nil))
+	key := domain.AccountKey{LedgerName: "ledger", Account: "e:one"}
+	require.Equal(t, uint64(14), f.rows[key].GetBirthSequence())
+	require.Equal(t, uint64(1), f.rows[key].GetLiveVolumeCount())
+	volume := mustGetVolume(t, f.volumes, domain.NewVolumeKey("ledger", "e:one", "USD", ""))
+	require.Equal(t, "3", volume.input.String())
+	require.Equal(t, "0", volume.output.String())
 }

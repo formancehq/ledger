@@ -272,6 +272,14 @@ func (b *accountLifecycle) adjustAccountIncarnationCounts(key domain.AccountKey,
 	if err != nil {
 		return err
 	}
+	// Non-persisted transient counters are still usable by later orders in
+	// this atomic batch. They must balance before commit, and keep metadata
+	// visible until their logical balance reaches zero.
+	if b.ephemeral != nil {
+		if account := b.ephemeral.accounts[key]; account != nil && account.transientLive > 0 {
+			closes = false
+		}
+	}
 	if closes {
 		b.derived.AccountIncarnations.Delete(key)
 		b.closedAccounts = append(b.closedAccounts, accountClosure{AccountKey: key})
@@ -331,9 +339,10 @@ type ephemeralIncarnations struct {
 }
 
 type ephemeralAccount struct {
-	volumes  map[domain.VolumeKey]ephemeralVolume
-	metadata map[domain.MetadataKey]struct{}
-	created  bool
+	volumes       map[domain.VolumeKey]ephemeralVolume
+	metadata      map[domain.MetadataKey]struct{}
+	created       bool
+	transientLive uint64 // Non-persisted cells with a pending nonzero balance.
 }
 
 type ephemeralVolume struct {
@@ -500,7 +509,21 @@ func (b *accountLifecycle) completeOrder(scope processing.Scope, log *commonpb.L
 			default:
 				part.kept = append(part.kept, update)
 			}
-			delete(b.ephemeral.purged, volume)
+			wasPending := before.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !before.persisted && !isVolumeZeroBalance(before.value)
+			isPending := after.persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !after.persisted && !isVolumeZeroBalance(after.value)
+			if wasPending && !isPending {
+				if account.transientLive == 0 {
+					return domain.StoreFailure("updating transient live cells", errors.New("invariant: transient live count underflow"))
+				}
+				account.transientLive--
+			} else if !wasPending && isPending {
+				account.transientLive++
+			}
+			// A transient overlay does not replace the durable row. Retain any
+			// earlier deletion until a kept write actually supersedes it.
+			if after.persisted {
+				delete(b.ephemeral.purged, volume)
+			}
 			account.volumes[volume] = after
 			updates = append(updates, logical)
 		}

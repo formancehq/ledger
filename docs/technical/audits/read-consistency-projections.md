@@ -361,9 +361,9 @@ helper in isolation; stale annotations must not suppress or close the refund.
 ## Usage account-count replay
 
 Per-account volume counts and ledger counters must represent the same usage
-cursor and flush watermark. Closure is folded after every per-cell transition
-in its proposal; it reads the usage projection at that cursor rather than
-newer primary state. Exercise closure, same-address refund and ledger
+cursor and flush watermark. Closure is folded after the closing order's per-cell transitions and before
+the next order. It reads the usage projection at that cursor rather than
+newer primary state; proposal cursor publication and flush remain atomic. Exercise closure, same-address refund and ledger
 recreation within one usage batch and across commit/restart boundaries, with
 duplicate per-cell annotations. Require account-row changes and cursor writes
 to commit and flush together; zero counts leave no row. A writable legacy

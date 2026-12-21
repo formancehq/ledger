@@ -59,6 +59,10 @@ persistence still requires new cells to balance to zero at the end of the
 atomic batch. A cell entering TRANSIENT with a held nonzero balance retains
 its existing draining exemption. A later chart-only or metadata-only order
 does not retroactively change the persistence of an earlier volume write.
+A non-persisted transient cell with a nonzero proposal-local balance delays
+EPHEMERAL closure and keeps metadata visible to later orders. A later volume
+write can balance or persist it; otherwise transient validation rejects the
+whole batch. Persisted incarnation counters continue to exclude that cell.
 
 Account-type admission does not enumerate existing incarnations or attach a
 scan horizon or candidate list. Its coverage and proposal size do not grow
