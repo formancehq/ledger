@@ -114,3 +114,22 @@ func TestSkippedLogPayloadPinsReasonAndCorrelators(t *testing.T) {
 	served.GetOrderSkipped().Details = commonpb.MustFailureDetails("TRANSACTION_ALREADY_REVERTED", map[string]string{"transactionId": "1"})
 	require.NotEqual(t, expected.Payload, CanonicalServedLogPayload(served))
 }
+
+func TestApplyAdmissionRejectsFirstMalformedRequest(t *testing.T) {
+	t.Parallel()
+	empty := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: "L",
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{
+			CreateTransaction: &servicepb.CreateTransactionPayload{},
+		}},
+	}}}
+	badSkip := skipRequest(oracletest.TxReq("world", "a", "USD", 1), commonpb.ErrorReason_ERROR_REASON_UNSPECIFIED)
+
+	got := NewGlobalState().Apply(bulkOf(empty, badSkip))
+	require.False(t, got.OK)
+	require.Equal(t, "EMPTY_TRANSACTION", commonpb.FailureDetailsCode(got.Details))
+
+	got = NewGlobalState().Apply(bulkOf(badSkip, empty))
+	require.False(t, got.OK)
+	require.Equal(t, "INVALID_SKIPPABLE_REASON", commonpb.FailureDetailsCode(got.Details))
+}

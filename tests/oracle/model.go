@@ -973,35 +973,13 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		return ApplyResult{OK: false, Reason: domain.ErrReasonMaintenanceMode, State: g}
 	}
 
-	// Admission validates every order's structure and converts the whole batch
-	// before it reaches the FSM, so a single malformed order rejects the entire
-	// bulk ahead of any per-order FSM outcome. Structural rejections include invalid skippable reasons and
-	// an empty create (no postings, no script → VALIDATION);
-	// model it here so a bulk mixing an empty create with an FSM-rejecting order
-	// reports VALIDATION, matching validateOrderContent rather than the FSM reason
-	// the sequential pass below would reach first.
+	// Admission converts and validates the batch one request at a time, before
+	// it reaches the FSM: the first malformed request rejects the whole bulk,
+	// ahead of any later request's structural failure and of every per-order
+	// FSM outcome. Within a request, skippable reasons come first, then the
+	// script/reference conflict, then the content checks.
 	for _, req := range bulk.Requests {
-		if r := skippableRejection(req.GetApply()); r != nil {
-			return r.bulk(g, nil)
-		}
-		if ct := req.GetApply().GetAction().GetCreateTransaction(); ct.GetScriptReference() != nil && ct.GetScript().GetPlain() != "" {
-			return refuse("SCRIPT_AND_REFERENCE_CONFLICT", nil).bulk(g, nil)
-		}
-		if executeConflict(req) {
-			return refuse("SCRIPT_AND_REFERENCE_CONFLICT", nil).bulk(g, nil)
-		}
-	}
-	for _, req := range bulk.Requests {
-		if r := createContentRejection(req.GetApply().GetAction().GetCreateTransaction()); r != nil {
-			return r.bulk(g, nil)
-		}
-		if r := executeContentRejection(req); r != nil {
-			return r.bulk(g, nil)
-		}
-		if r := preparedQueryAdmissionRejection(req); r != nil {
-			return r.bulk(g, nil)
-		}
-		if r := mirrorCreateRejection(req); r != nil {
+		if r := admissionRejection(req); r != nil {
 			return r.bulk(g, nil)
 		}
 	}
@@ -2302,6 +2280,31 @@ func preparedQueryPayloadRejection(q *commonpb.PreparedQuery) *rejection {
 	}
 
 	return nil
+}
+
+// admissionRejection is the structural rejection admission reports for req,
+// or nil.
+func admissionRejection(req *servicepb.Request) *rejection {
+	if r := skippableRejection(req.GetApply()); r != nil {
+		return r
+	}
+	if ct := req.GetApply().GetAction().GetCreateTransaction(); ct.GetScriptReference() != nil && ct.GetScript().GetPlain() != "" {
+		return refuse("SCRIPT_AND_REFERENCE_CONFLICT", nil)
+	}
+	if executeConflict(req) {
+		return refuse("SCRIPT_AND_REFERENCE_CONFLICT", nil)
+	}
+	if r := createContentRejection(req.GetApply().GetAction().GetCreateTransaction()); r != nil {
+		return r
+	}
+	if r := executeContentRejection(req); r != nil {
+		return r
+	}
+	if r := preparedQueryAdmissionRejection(req); r != nil {
+		return r
+	}
+
+	return mirrorCreateRejection(req)
 }
 
 // preparedQueryAdmissionRejection mirrors admission's validateOrderPreparedQuery:
