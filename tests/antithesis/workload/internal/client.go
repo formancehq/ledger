@@ -406,6 +406,23 @@ func HasErrorReason(err error, reason string) bool {
 	return false
 }
 
+// ErrorFacts returns the ErrorInfo metadata a gRPC status error carries — the
+// failure facts of a business rejection — and whether it carries ErrorInfo.
+func ErrorFacts(err error) (map[string]string, bool) {
+	st, ok := status.FromError(err)
+	if !ok || err == nil {
+		return nil, false
+	}
+
+	for _, detail := range st.Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok {
+			return info.GetMetadata(), true
+		}
+	}
+
+	return nil, false
+}
+
 // ErrorReason returns the ErrorInfo reason carried by a gRPC status error, or
 // "" if the error is nil or carries no ErrorInfo detail.
 func ErrorReason(err error) string {

@@ -482,12 +482,12 @@ func TestAuditHistoryIsNeverPruned(t *testing.T) {
 
 	c := &Checker{rejections: map[rejectedBulk]struct{}{}, ledgerLogSeqs: map[uint64]ledgerLogRecord{}}
 	first := oracle.Bulk{Requests: []*servicepb.Request{saveLedgerMetaReqL("L")}}
-	c.recordRejection(first, "VALIDATION")
+	c.recordRejection(first, "VALIDATION", nil)
 	c.learnLedgerLogSequences(first, []*commonpb.Log{{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SavedLedgerMetadata{}}}})
 
 	for i := uint64(2); i <= 20_000; i++ {
 		later := oracle.Bulk{Requests: []*servicepb.Request{saveLedgerMetaReqL("L"), saveLedgerMetaReqL("L")}}
-		c.recordRejection(later, "INSUFFICIENT_FUNDS")
+		c.recordRejection(later, "INSUFFICIENT_FUNDS", nil)
 		c.learnLedgerLogSequences(first, []*commonpb.Log{{Sequence: i, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SavedLedgerMetadata{}}}})
 	}
 

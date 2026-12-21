@@ -207,8 +207,9 @@ send [USD 1] (
 	require.Equal(t, domain.ErrReasonLedgerDeleted, deletedBase.ApplyAdmitted(failed, admitted).Reason)
 	require.Equal(t, domain.ErrReasonLedgerDeleted, deletedBase.Apply(failed).Reason)
 
-	c.validateFailure(1, failed, reasonErr(t, codes.FailedPrecondition, domain.ErrReasonLedgerDeleted))
-	require.Contains(t, c.rejections, rejectedBulk{ledgers: "L", orders: 1, reason: domain.ErrReasonLedgerDeleted})
+	deleted := commonpb.MustFailureDetails("LEDGER_DELETED", map[string]string{"name": "L"})
+	c.validateFailure(1, failed, failureErr(t, codes.FailedPrecondition, deleted))
+	require.Contains(t, c.rejections, rejectedBulk{ledgers: "L", orders: 1, reason: domain.ErrReasonLedgerDeleted, details: canonicalFailureDetails(deleted)})
 }
 
 func TestValidateFailure_UsesEarlierLatestSelectorVerdict(t *testing.T) {
