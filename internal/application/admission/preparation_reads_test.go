@@ -722,3 +722,45 @@ send $available (source = @bob destination = @merchant)`)
 	require.EqualValues(t, 75, volume.GetInput().GetV0())
 	require.EqualValues(t, 75, volume.GetOutput().GetV0())
 }
+
+func TestNumscriptPostingEffectsFeedLaterColoredRead(t *testing.T) {
+	t.Parallel()
+
+	const first = `#![feature("experimental-asset-colors")]
+send [USD/2 25] (source = @world destination = @wallet)
+send [USD/2 100] (source = @world \ "RED" destination = @wallet)`
+	const second = `#![feature("experimental-asset-colors")]
+send [USD/2 60] (source = @wallet \ "RED" destination = @merchant)`
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("", stateReadInline(first), stateReadInline(second)))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 2)
+
+	batch := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	require.Len(t, batch, 2)
+	journal := domain.VerifyPreparationReadsStrictly(batch[1].GetTechnical().GetPreparationReadJournal().GetReads())
+	redWallet := domain.NewVolumeKey("metadata-replay", "wallet", "USD/2", "RED")
+	require.NoError(t, journal.ObserveAttribute(dal.SubAttrVolume, redWallet, "100", true))
+
+	tx := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, tx.GetPostings(), 1)
+	require.Equal(t, "RED", tx.GetPostings()[0].GetColor())
+	require.EqualValues(t, 60, tx.GetPostings()[0].GetAmount().GetV0())
+
+	for _, tc := range []struct {
+		account, color string
+		input, output  uint64
+	}{
+		{account: "wallet", color: "RED", input: 100, output: 60},
+		{account: "wallet", input: 25},
+		{account: "merchant", color: "RED", input: 60},
+	} {
+		key := domain.NewVolumeKey("metadata-replay", tc.account, "USD/2", tc.color)
+		volume, err := h.admission.attrs.Volume.Get(h.admission.store, key.Bytes())
+		require.NoError(t, err)
+		require.NotNil(t, volume, "volume for %s/%s", tc.account, tc.color)
+		require.Equal(t, tc.input, volume.GetInput().GetV0())
+		require.Equal(t, tc.output, volume.GetOutput().GetV0())
+	}
+}

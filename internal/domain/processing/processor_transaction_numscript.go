@@ -61,60 +61,21 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	// Convert numscript postings to commonpb postings and update buffer
 	postings := make([]*commonpb.Posting, len(result.Postings))
 
-	var (
-		scratch    uint256.Int // reused across all postings
-		sum        uint256.Int
-		u256Amount uint256.Int
-	)
+	var scratch, sum uint256.Int
 
 	for i, posting := range result.Postings {
-		// Authoritative rejection of scope-qualified postings. Color IS modelled —
-		// posting.Color flows into the commonpb.Posting and NewVolumeKey below, so
-		// a colored posting materialises its own segregated volume bucket. Scope is
-		// NOT modelled: building a commonpb.Posting would silently drop the scope
-		// qualifier and collapse onto the unscoped volume — a silent semantic loss.
-		// Reject deterministically so every node produces the same definitive
-		// failure. Mirrors admission's discover-side rejection.
-		if posting.SourceScope != "" || posting.DestinationScope != "" {
-			return nil, domain.ErrScopedBalanceUnsupported
+		effect, failure := numscript.ProjectPosting(ledgerName, posting)
+		if failure != nil {
+			return nil, failure
 		}
-
-		if posting.Amount.Sign() < 0 {
-			index, amount := uint64(i), posting.Amount.String()
-
-			return nil, domain.NewNumscriptExecution(
-				fmt.Sprintf("posting %d has negative amount %s", i, posting.Amount),
-				&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptPostingNegativeAmount{
-					NumscriptPostingNegativeAmount: &commonpb.NumscriptPostingNegativeAmountDetails{
-						PostingIndex: &index, Amount: &amount,
-					},
-				}},
-			)
+		ledgerPosting, u256Amount, failure := effect.LedgerPosting(uint64(i))
+		if failure != nil {
+			return nil, failure
 		}
+		postings[i] = ledgerPosting
 
-		if overflow := u256Amount.SetFromBig(posting.Amount); overflow {
-			index, amount := uint64(i), posting.Amount.String()
-
-			return nil, domain.NewNumscriptExecution(
-				fmt.Sprintf("posting %d amount %s exceeds 256 bits", i, posting.Amount),
-				&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptPostingAmountOverflow{
-					NumscriptPostingAmountOverflow: &commonpb.NumscriptPostingAmountOverflowDetails{
-						PostingIndex: &index, Amount: &amount,
-					},
-				}},
-			)
-		}
-
-		postings[i] = &commonpb.Posting{
-			Source:      posting.Source,
-			Destination: posting.Destination,
-			Amount:      commonpb.NewUint256(&u256Amount),
-			Asset:       posting.Asset,
-			Color:       posting.Color,
-		}
-
-		// Update source output (money going out)
-		sourceKey := domain.NewVolumeKey(ledgerName, posting.Source, posting.Asset, posting.Color)
+		// Update source output (money going out).
+		sourceKey := effect.Debit
 
 		if inputChanged && p.preparation.isNewUncoveredOutput(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey) {
 			return nil, domain.ErrStaleInputsResolution
@@ -123,13 +84,13 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		sourceReader, err := readVolumeOrZero(s, sourceKey)
 		if err != nil {
 			return nil, domain.StoreFailure(
-				fmt.Sprintf("source volume %s/%s color=%q", posting.Source, posting.Asset, posting.Color), err)
+				fmt.Sprintf("source volume %s/%s color=%q", sourceKey.Account, sourceKey.Asset, sourceKey.Color), err)
 		}
 		if sourceReader == nil || sourceReader.GetInput() == nil || sourceReader.GetOutput() == nil {
 			return nil, &domain.ErrVolumeNotMaterialized{
-				Account: posting.Source,
-				Asset:   posting.Asset,
-				Color:   posting.Color,
+				Account: sourceKey.Account,
+				Asset:   sourceKey.Asset,
+				Color:   sourceKey.Color,
 				Side:    "source",
 			}
 		}
@@ -141,9 +102,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Numscript-driven postings silently destroy funds. See #321.
 		if _, overflow := sum.AddOverflow(&scratch, &u256Amount); overflow {
 			return nil, &domain.ErrVolumeOverflow{
-				Account: posting.Source,
-				Asset:   posting.Asset,
-				Color:   posting.Color,
+				Account: sourceKey.Account,
+				Asset:   sourceKey.Asset,
+				Color:   sourceKey.Color,
 				Side:    "output",
 				Amount:  u256Amount.Dec(),
 				Current: scratch.Dec(),
@@ -154,7 +115,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		s.Volumes().Put(sourceKey, sourceVol)
 
 		// Update destination input (money coming in)
-		destKey := domain.NewVolumeKey(ledgerName, posting.Destination, posting.Asset, posting.Color)
+		destKey := effect.Credit
 
 		if inputChanged && p.preparation.isNewUncoveredOutput(s, dal.SubAttrVolume, destKey, destKey.AccountKey) {
 			return nil, domain.ErrStaleInputsResolution
@@ -163,13 +124,13 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		destReader, err := readVolumeOrZero(s, destKey)
 		if err != nil {
 			return nil, domain.StoreFailure(
-				fmt.Sprintf("destination volume %s/%s color=%q", posting.Destination, posting.Asset, posting.Color), err)
+				fmt.Sprintf("destination volume %s/%s color=%q", destKey.Account, destKey.Asset, destKey.Color), err)
 		}
 		if destReader == nil || destReader.GetInput() == nil || destReader.GetOutput() == nil {
 			return nil, &domain.ErrVolumeNotMaterialized{
-				Account: posting.Destination,
-				Asset:   posting.Asset,
-				Color:   posting.Color,
+				Account: destKey.Account,
+				Asset:   destKey.Asset,
+				Color:   destKey.Color,
 				Side:    "destination",
 			}
 		}
@@ -179,9 +140,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 
 		if _, overflow := sum.AddOverflow(&scratch, &u256Amount); overflow {
 			return nil, &domain.ErrVolumeOverflow{
-				Account: posting.Destination,
-				Asset:   posting.Asset,
-				Color:   posting.Color,
+				Account: destKey.Account,
+				Asset:   destKey.Asset,
+				Color:   destKey.Color,
 				Side:    "input",
 				Amount:  u256Amount.Dec(),
 				Current: scratch.Dec(),

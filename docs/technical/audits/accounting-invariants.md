@@ -83,6 +83,11 @@ Use `TestExplicitPostingEffectsFeedLaterNumscript` to check a later
 Numscript observes earlier explicit postings. Include colored and
 uncolored volumes and a self-posting. Assert the resulting cumulative
 input and output independently of the shared posting projection.
+For VM-generated postings, `TestNumscriptPostingEffectsFeedLaterColoredRead`
+checks that discovery and apply agree on colored keys and that a later script
+observes the resulting balance. `TestProduce_NumscriptPostingAppliesBeforeConvertingNext`
+checks that overflow applying an earlier posting wins over an invalid amount
+in the following posting.
 Use `TestRevertPostingEffectsFeedLaterNumscript` to check a chained,
 multi-color revert. Compare the journal's original postings, the
 compensating posting order and the actual balance observed by the next order.

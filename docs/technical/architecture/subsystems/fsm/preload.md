@@ -224,7 +224,11 @@ reached key outside both the trace and coverage yields
 `STALE_INPUTS_RESOLUTION` before it is read. An expected key missing from
 coverage reaches the gate and yields `COVERAGE_MISS`. Applying a posting
 reads the existing source and destination volumes, so both reads require
-coverage. When the VM read mutable state during preparation, the journal
+coverage. Admission and apply project Numscript postings to the same
+debit and credit volume keys, including color. Admission predicts signed
+balance deltas at VM precision. Apply converts each amount to the Ledger
+representation immediately before applying that posting's volume writes,
+so an earlier posting's failure takes precedence over a later conversion. When the VM read mutable state during preparation, the journal
 also carries `expected_outputs`, a sorted set of 16-byte fingerprints of
 the distinct typed output keys. An uncovered output in that set still reaches
 the gate after a VM input changes. An uncovered output outside the set after

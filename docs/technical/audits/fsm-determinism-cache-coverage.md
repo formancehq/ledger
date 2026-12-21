@@ -252,6 +252,10 @@ For explicit postings, trace `ProjectPosting` through admission coverage,
 its batch balance view and the FSM debit and credit reads. Check that the
 canonical asset and color select the same volumes in all three paths,
 including two legs on the same volume key.
+Numscript's posting projection uses those same key rules. Use
+`TestNumscriptPostingEffectsFeedLaterColoredRead` for the late read of an
+earlier colored write, and retain the covered and uncovered fallback checks
+when the VM takes a different path.
 For reverts, trace the journaled original postings separately from the
 shared projection of compensating postings. Check that the coverage
 and balance view reflect the compensation, while the journal still
