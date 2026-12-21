@@ -17,53 +17,45 @@ func TestExecutionIntentSources(t *testing.T) {
 	postings := []*commonpb.Posting{{Source: "@world", Destination: "alice"}}
 
 	for _, test := range []struct {
-		name     string
-		create   *raftcmdpb.CreateTransactionOrder
-		execute  *raftcmdpb.ExecuteNumscriptOrder
-		source   ExecutionSource
-		planning ExecutionSource
+		name    string
+		create  *raftcmdpb.CreateTransactionOrder
+		execute *raftcmdpb.ExecuteNumscriptOrder
+		source  ExecutionSource
 	}{
 		{
 			name: "explicit postings",
 			create: &raftcmdpb.CreateTransactionOrder{
 				Postings: postings, Force: true, Reference: "explicit",
 			},
-			source: ExecutionPostings, planning: ExecutionPostings,
+			source: ExecutionPostings,
 		},
 		{
 			name: "inline transaction",
 			create: &raftcmdpb.CreateTransactionOrder{
 				Script: inline, Force: true, Reference: "inline",
 			},
-			source: ExecutionInlineScript, planning: ExecutionInlineScript,
+			source: ExecutionInlineScript,
 		},
 		{
 			name: "library transaction",
 			create: &raftcmdpb.CreateTransactionOrder{
 				NumscriptReference: ref,
 			},
-			source: ExecutionLibraryScript, planning: ExecutionLibraryScript,
+			source: ExecutionLibraryScript,
 		},
 		{
 			name: "inline execution",
 			execute: &raftcmdpb.ExecuteNumscriptOrder{
 				Script: inline,
 			},
-			source: ExecutionInlineScript, planning: ExecutionInlineScript,
+			source: ExecutionInlineScript,
 		},
 		{
 			name: "library execution",
 			execute: &raftcmdpb.ExecuteNumscriptOrder{
-				Script: inline, NumscriptReference: ref, Reference: "run",
+				NumscriptReference: ref, Reference: "run",
 			},
-			source: ExecutionLibraryScript, planning: ExecutionLibraryScript,
-		},
-		{
-			name: "nameless selector with inline text",
-			execute: &raftcmdpb.ExecuteNumscriptOrder{
-				Script: inline, NumscriptReference: &raftcmdpb.NumscriptReference{},
-			},
-			source: ExecutionLibraryScript, planning: ExecutionInlineScript,
+			source: ExecutionLibraryScript,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -81,7 +73,6 @@ func TestExecutionIntentSources(t *testing.T) {
 			intent, ok := ExecutionIntentFor(apply)
 			require.True(t, ok)
 			require.Equal(t, test.source, intent.Source())
-			require.Equal(t, test.planning, intent.PlanningSource())
 			require.Equal(t, order.GetReference(), intent.Reference)
 			require.Equal(t, test.create.GetForce(), intent.Force)
 			require.Equal(t, test.create.GetPostings(), intent.Postings)

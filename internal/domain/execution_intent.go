@@ -79,16 +79,6 @@ func (intent ExecutionIntent) Source() ExecutionSource {
 	}
 }
 
-// PlanningSource preserves admission's handling of a nameless selector.
-// The FSM still treats the presence of the selector as a library lookup.
-func (intent ExecutionIntent) PlanningSource() ExecutionSource {
-	if intent.NumscriptReference != nil && intent.NumscriptReference.GetName() == "" {
-		intent.NumscriptReference = nil
-	}
-
-	return intent.Source()
-}
-
 // ValidateReference bounds the reference captured in any conflict failure.
 func (intent ExecutionIntent) ValidateReference() SerializableError {
 	if len(intent.Reference) > MaxTransactionReferenceLength {
@@ -117,7 +107,7 @@ func SkipsOnReferenceConflict(order *raftcmdpb.Order) bool {
 type ExecutionOutput struct {
 	HasPostings            bool
 	HasTransactionMetadata bool
-	AccountMetadata        map[string]*commonpb.MetadataMap
+	HasAccountMetadata     bool
 }
 
 type ExecutionResultKind uint8
@@ -134,7 +124,7 @@ func (intent ExecutionIntent) ClassifyOutput(output ExecutionOutput) (ExecutionR
 	switch {
 	case output.HasPostings:
 		return ExecutionResultTransaction, nil
-	case !intent.allowsMetadataOnly || (!hasAccountMetadataUpdates(output.AccountMetadata) && !hasAccountMetadataUpdates(intent.AccountMetadata)):
+	case !intent.allowsMetadataOnly || (!output.HasAccountMetadata && !hasAccountMetadataUpdates(intent.AccountMetadata)):
 		return ExecutionResultInvalid, ErrEmptyTransaction
 	case output.HasTransactionMetadata || len(intent.Metadata) > 0:
 		return ExecutionResultInvalid, ErrMetadataOnlyTransactionMetadata

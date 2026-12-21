@@ -36,8 +36,7 @@ const staleScript = `
 
 func newNumscriptProducer() *numscriptPostingProducer {
 	return &numscriptPostingProducer{
-		cache:      numscript.NewNumscriptCache(16),
-		ledgerName: "test",
+		cache: numscript.NewNumscriptCache(16),
 	}
 }
 

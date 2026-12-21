@@ -24,9 +24,9 @@ func AddVolumeKey(p *plan.Coverage, key domain.VolumeKey) {
 // AddPostingNeeds declares both volume cells and account incarnations.
 func AddPostingNeeds(p *plan.Coverage, ledger string, postings []*commonpb.Posting) {
 	for _, posting := range postings {
-		effect := domain.ProjectPosting(ledger, posting, nil)
-		AddVolumeKey(p, effect.Debit)
-		AddVolumeKey(p, effect.Credit)
+		debit, credit := domain.ProjectPostingKeys(ledger, posting.GetSource(), posting.GetDestination(), posting.GetAsset(), posting.GetColor(), nil)
+		AddVolumeKey(p, debit)
+		AddVolumeKey(p, credit)
 	}
 }
 

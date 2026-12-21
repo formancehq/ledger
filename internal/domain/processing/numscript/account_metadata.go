@@ -7,10 +7,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
-// ProjectAccountMetadata maps the VM's ordered account writes to Ledger
-// metadata. Apply checks each key and value in VM order before merging caller
-// values. Admission projects the same writes without deciding that verdict.
-func ProjectAccountMetadata(rows numscriptlib.SetAccountsMetadata, validateValues bool) (map[string]*commonpb.MetadataMap, domain.Describable) {
+// ProjectAccountMetadata validates the VM's ordered account writes and
+// builds the Ledger metadata applied by the FSM.
+func ProjectAccountMetadata(rows numscriptlib.SetAccountsMetadata) (map[string]*commonpb.MetadataMap, domain.Describable) {
 	if len(rows) == 0 {
 		return nil, nil
 	}
@@ -20,13 +19,11 @@ func ProjectAccountMetadata(rows numscriptlib.SetAccountsMetadata, validateValue
 		if row.Scope != "" {
 			return nil, domain.ErrScopedBalanceUnsupported
 		}
-		if validateValues {
-			if err := domain.ValidateMetadataKey(row.Key); err != nil {
-				return nil, &domain.ErrAccountValidation{Account: row.Account, Cause: err}
-			}
-			if err := domain.ValidateMetadataString(row.Key, row.Value); err != nil {
-				return nil, &domain.ErrAccountValidation{Account: row.Account, Cause: err}
-			}
+		if err := domain.ValidateMetadataKey(row.Key); err != nil {
+			return nil, &domain.ErrAccountValidation{Account: row.Account, Cause: err}
+		}
+		if err := domain.ValidateMetadataString(row.Key, row.Value); err != nil {
+			return nil, &domain.ErrAccountValidation{Account: row.Account, Cause: err}
 		}
 
 		account := metadata[row.Account]

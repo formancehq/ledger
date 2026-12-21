@@ -23,7 +23,7 @@ import (
 // touched volume from cache.
 //
 // ReadMetadata are (account, key) metadata entries meta() consulted;
-// WriteMetadata are entries set_account_meta will write.
+// WriteMetadata holds the string values set_account_meta predicts.
 //
 // Effects capture what this script WOULD do to state, evaluated against the same
 // source. They let a later order in the SAME atomic batch resolve against the
@@ -33,13 +33,12 @@ import (
 // ahead of it — otherwise a balance()/meta() that depends on an earlier order
 // hashes stale and is rejected forever. NetBalanceDeltas is keyed by
 // (ledger, account, asset, color) and holds (input−output) deltas — the same
-// quantity balance() returns for that color bucket. AccountMetadata holds the writes from
-// set_account_meta.
+// quantity balance() returns for that color bucket.
 type DiscoveryResult struct {
 	ReadVolumes   map[domain.VolumeKey]struct{}
 	WriteVolumes  map[domain.VolumeKey]struct{}
 	ReadMetadata  map[domain.MetadataKey]struct{}
-	WriteMetadata map[domain.MetadataKey]struct{}
+	WriteMetadata map[domain.MetadataKey]string
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
 	Output           domain.ExecutionOutput
@@ -73,10 +72,9 @@ func (compiled *CompiledScript) PrepareDependencies(
 	journal *domain.PreparationReadJournal,
 ) (*DiscoveryResult, error) {
 	result := &DiscoveryResult{
-		ReadVolumes:   make(map[domain.VolumeKey]struct{}),
-		WriteVolumes:  make(map[domain.VolumeKey]struct{}),
-		ReadMetadata:  make(map[domain.MetadataKey]struct{}),
-		WriteMetadata: make(map[domain.MetadataKey]struct{}),
+		ReadVolumes:  make(map[domain.VolumeKey]struct{}),
+		WriteVolumes: make(map[domain.VolumeKey]struct{}),
+		ReadMetadata: make(map[domain.MetadataKey]struct{}),
 	}
 
 	reads := &preparationValueSource{source: source, ledger: ledgerName, journal: journal, discovery: result}
@@ -105,25 +103,26 @@ func (compiled *CompiledScript) PrepareDependencies(
 
 		return result, nil
 	}
-	accountMetadata, failure := ProjectAccountMetadata(executed.AccountsMetadata, false)
-	if failure != nil {
-		result.NetBalanceDeltas = nil
-		result.ExecutionFailed = true
+	if len(executed.AccountsMetadata) > 0 {
+		writes := make(map[domain.MetadataKey]string, len(executed.AccountsMetadata))
+		for _, row := range executed.AccountsMetadata {
+			if row.Scope != "" {
+				result.NetBalanceDeltas = nil
+				result.ExecutionFailed = true
 
-		return result, nil
+				return result, nil
+			}
+			writes[domain.MetadataKey{
+				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: row.Account},
+				Key:        row.Key,
+			}] = row.Value
+		}
+		result.WriteMetadata = writes
 	}
 	result.Output = domain.ExecutionOutput{
 		HasPostings:            len(executed.Postings) > 0,
 		HasTransactionMetadata: len(executed.Metadata) > 0,
-		AccountMetadata:        accountMetadata,
-	}
-	for account, metadata := range accountMetadata {
-		for key := range metadata.GetValues() {
-			result.WriteMetadata[domain.MetadataKey{
-				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account},
-				Key:        key,
-			}] = struct{}{}
-		}
+		HasAccountMetadata:     len(result.WriteMetadata) > 0,
 	}
 
 	return result, nil

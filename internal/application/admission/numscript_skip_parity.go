@@ -66,9 +66,7 @@ func (a *Admission) referenceExists(ledgerName, reference string, effects *batch
 		return true, nil
 	}
 
-	existing, _, err := domain.ReadOptionalAttribute(key, func(key domain.TransactionReferenceKey) (*commonpb.TransactionReferenceValue, error) {
-		return a.attrs.References.Get(a.store, key.Bytes())
-	})
+	existing, err := a.attrs.References.Get(a.store, key.Bytes())
 	if err != nil {
 		return false, err
 	}

@@ -18,9 +18,8 @@ import (
 // the order before the gate fires, so a coverage miss keeps meaning what it is
 // documented to mean: an admission bug.
 //
-// found distinguishes "looked and saw no transaction" from "saw these postings",
-// and is part of the digest: an absent observation must not collide with a
-// present one, whatever the postings are.
+// The preparation journal encodes absence separately. This projection
+// represents the original postings of a present transaction.
 //
 // The encoding is length-delimited and count-prefixed, so it is injective over
 // the field *values* it is given. Account names, assets and colors are arbitrary
@@ -38,15 +37,8 @@ import (
 // versus zero is a representation detail of one amount — it changes neither the
 // reversed posting nor the volume coverage. Adding a presence byte would turn
 // that representation difference into a spurious stale-observation rejection.
-func RevertTargetDigest(postings []*commonpb.Posting, found bool) []byte {
+func RevertTargetDigest(postings []*commonpb.Posting) []byte {
 	h := NewObservationHasher()
-
-	if !found {
-		h.WriteField([]byte("absent"))
-
-		return h.Sum()
-	}
-
 	h.WriteField([]byte("present"))
 	h.WriteCount(len(postings))
 

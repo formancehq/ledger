@@ -643,6 +643,31 @@ func TestProcessOrder_RejectsInvalidPreparationJournalOutcome(t *testing.T) {
 	}
 }
 
+func TestMalformedPreparationGapRejectedBeforeScope(t *testing.T) {
+	t.Parallel()
+
+	processor, err := NewRequestProcessor(nil, 0)
+	require.NoError(t, err)
+	order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+			Outcome:       raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE,
+			LimitExceeded: &raftcmdpb.ExecutionPlanLimit{},
+		},
+	}}
+
+	scope := NewMockScope(gomock.NewController(t))
+	_, directFailure := processor.ProcessOrder(order, scope)
+	var directInvalid *domain.ErrInvalidExecutionPlan
+	require.ErrorAs(t, directFailure, &directInvalid)
+	require.Equal(t, "preparation journal carries an unexpected read limit", directInvalid.Reason_)
+
+	factory := NewMockScopeFactory(gomock.NewController(t))
+	_, batchFailure := processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, noopSink{})
+	var batchInvalid *domain.ErrInvalidExecutionPlan
+	require.ErrorAs(t, batchFailure, &batchInvalid)
+	require.Equal(t, directInvalid.Reason_, batchInvalid.Reason_)
+}
+
 // TestProcessOrders_PreloadUnavailableFailsInSequence pins that a forwarded
 // (preload_unavailable) order fails the batch at its own position: the orders
 // before it execute, so their definitive rejection would win, and the forwarded

@@ -277,9 +277,13 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// reference and then fails the same way: that check reads only keys
 		// the request itself declares.
 		journal := order.GetTechnical().GetPreparationReadJournal()
-		if !auditReplay && journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
-			if failure := preparationGapVerdict(order, journal); failure != nil {
-				return nil, failure
+		gapBeforeScope := !auditReplay && journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE
+		var preparation orderPreparation
+		var preparationErr domain.Describable
+		if gapBeforeScope {
+			preparation, preparationErr = prepareOrder(order, auditReplay)
+			if preparationErr != nil {
+				return nil, preparationErr
 			}
 		}
 
@@ -296,6 +300,13 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			}
 
 			return nil, invalid
+		}
+
+		if !gapBeforeScope {
+			preparation, preparationErr = prepareOrder(order, auditReplay)
+			if preparationErr != nil {
+				return nil, preparationErr
+			}
 		}
 
 		// Per-order rollback for orders that opt in via skippable_reasons:
@@ -325,7 +336,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			processScope = newSkipSafeScope(overlay)
 		}
 
-		payload, err := p.processOrder(order, processScope, ctx)
+		payload, err := p.processOrder(order, processScope, ctx, preparation)
 		if err != nil {
 			if skippedPayload, matched := matchOrderSkip(order, err); matched {
 				// Drop the overlay (no Commit) → all writes the sub-
@@ -524,6 +535,10 @@ func hashOrder(order *raftcmdpb.Order, buf []byte) (hash []byte, grownBuf []byte
 // (tests, recovery flows). It allocates a transient Context wrapping the
 // processor's per-batch caches and forwards to processOrder.
 func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commonpb.LogPayload, domain.Describable) {
+	preparation, failure := prepareOrder(order, false)
+	if failure != nil {
+		return nil, failure
+	}
 	ctx := &Context{
 		metadataBudget:       &commandMetadataBudget{bytes: domain.OrderMetadataSize(order)},
 		NumscriptCache:       p.numscriptCache,
@@ -532,26 +547,16 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 		batchInitialNextTxID: make(map[string]uint64),
 	}
 
-	return p.processOrder(order, s, ctx)
+	return p.processOrder(order, s, ctx, preparation)
 }
 
 // processOrder is the internal dispatcher: it stages per-order ctx.Scope
 // (and clears per-apply fields) before delegating to a wrapper-level
 // dispatcher. The ledger name is passed explicitly to ledger-scoped
 // handlers; system-scoped handlers don't receive it.
-func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
+func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context, preparation orderPreparation) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
-	ctx.preparation = orderPreparation{}
-	if journal := order.GetTechnical().GetPreparationReadJournal(); journal != nil && !ctx.auditReplay {
-		preparation, preparationErr := decodeOrderPreparation(journal)
-		if preparationErr != nil {
-			return nil, preparationErr
-		}
-		if preparation.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE && !domain.SkipsOnReferenceConflict(order) {
-			return nil, domain.ErrPreloadUnavailable
-		}
-		ctx.preparation = preparation
-	}
+	ctx.preparation = preparation
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil
 	ctx.LedgerInfo = nil
