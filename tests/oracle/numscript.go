@@ -21,11 +21,10 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
-// The model runs scripts on numscript's tree-walking interpreter while the
-// server runs the compiled VM, so every committed script is a differential
-// check of the two engines. Everything around the run — reference resolution,
-// admission's classification of failures, the FSM's conversion of the result —
-// mirrors the server step for step.
+// The model runs scripts on the numscript library's compiled VM, the engine the
+// server runs. Everything around the run — reference resolution, admission's
+// classification of failures, the FSM's conversion of the result — is derived
+// from the API contract rather than taken from the server's wrapper.
 
 // NumscriptKey identifies one stored library version.
 type NumscriptKey struct {
@@ -251,7 +250,7 @@ func compileFailureReason(err error) string {
 }
 
 // scriptStore serves the ledger's balances and account metadata to the
-// interpreter through the same logical reads as the server, including preceding balance changes in the batch.
+// VM through the same logical reads as the server, including preceding balance changes in the batch.
 type scriptStore struct {
 	s      *LedgerState
 	deltas admissionDeltas
@@ -336,7 +335,7 @@ func (st *scriptStore) GetAccountsMetadata(_ context.Context, q numscript.Metada
 	return out, nil
 }
 
-// GetBalance and GetMetadata expose the same model data to the preparation VM.
+// GetBalance and GetMetadata serve the VM.
 func (st *scriptStore) GetBalance(ctx context.Context, account, scope, asset, color string) (*big.Int, error) {
 	rows, err := st.GetBalances(ctx, numscript.BalanceQuery{{Account: account, Scope: scope, Asset: asset, Color: color}})
 	if err != nil {
@@ -524,21 +523,19 @@ func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, 
 		inspect(store)
 	}
 
-	result, runErr := parseScript(text).result.Run(context.Background(), vars, store)
+	parsed := parseScript(text)
+	if parsed.parseErr {
+		return scriptProduct{}, nil, domain.ErrReasonNumscriptParseError
+	}
+
+	encoded, program, compileErr := parsed.compile(vars)
+	if compileErr != nil {
+		return scriptProduct{}, nil, compileFailureReason(compileErr)
+	}
+
+	result, runErr := numscript.ExecVm(context.Background(), numscript.NewVm(program), &encoded, store)
 	if runErr != nil {
-		if _, ok := errors.AsType[numscript.MissingFundsErr](runErr); ok {
-			return scriptProduct{}, nil, domain.ErrReasonInsufficientFunds
-		}
-
-		if isScriptError(runErr) {
-			return scriptProduct{}, nil, domain.ErrReasonNumscriptExecutionError
-		}
-
-		if described, ok := errors.AsType[domain.SerializableError](runErr); ok {
-			return scriptProduct{}, nil, described.Reason()
-		}
-
-		return scriptProduct{}, nil, domain.ErrReasonNumscriptRuntime
+		return scriptProduct{}, nil, vmFailureReason(runErr)
 	}
 
 	pcv := map[VolumeKey]VolumePair{}
@@ -567,7 +564,7 @@ func (s *LedgerState) produceScriptWith(ct *servicepb.CreateTransactionPayload, 
 		}
 		postings[i] = posting
 
-		// The interpreter decided funding; the FSM only guards the counters.
+		// The VM decided funding; the FSM only guards the counters.
 		if deltas != nil {
 			continue
 		}
@@ -977,41 +974,40 @@ func (s *LedgerState) foldScriptEffects(ct *servicepb.CreateTransactionPayload, 
 	return true
 }
 
-// isScriptError reports whether an interpreter error is a failure the script
-// caused — its text, its vars, or the balances and metadata it read — which the
-// server reports as NUMSCRIPT_EXECUTION_ERROR (convertNumscriptError,
-// convertVMError). Library defects stay NUMSCRIPT_RUNTIME.
-func isScriptError(err error) bool {
-	return isErrorType[numscript.NegativeAmountErr](err) ||
-		isErrorType[numscript.MissingVariableErr](err) ||
-		isErrorType[numscript.InvalidAccountName](err) ||
-		isErrorType[numscript.InvalidAsset](err) ||
-		isErrorType[numscript.InvalidColor](err) ||
-		isErrorType[numscript.InvalidScope](err) ||
-		isErrorType[numscript.InvalidMonetaryLiteral](err) ||
-		isErrorType[numscript.InvalidNumberLiteral](err) ||
-		isErrorType[numscript.BadPortionParsingErr](err) ||
-		isErrorType[numscript.MismatchedCurrencyError](err) ||
-		isErrorType[numscript.DivideByZero](err) ||
-		isErrorType[numscript.TypeError](err) ||
-		isErrorType[numscript.MetadataNotFound](err) ||
-		isErrorType[numscript.NegativeBalanceError](err) ||
-		isErrorType[numscript.InvalidAllotmentSum](err) ||
-		isErrorType[numscript.NegativePortion](err) ||
-		isErrorType[numscript.InvalidRemainingAllotment](err) ||
-		isErrorType[numscript.InvalidAllotmentInSendAll](err) ||
-		isErrorType[numscript.InvalidUnboundedInSendAll](err) ||
-		isErrorType[numscript.InvalidUnboundedAddressInScalingAddress](err) ||
-		isErrorType[numscript.InvalidNestedMeta](err) ||
-		isErrorType[numscript.CannotCastToString](err) ||
-		isErrorType[numscript.CannotCastScopedAccountToString](err) ||
-		isErrorType[numscript.CannotStoreScopedAccountInMeta](err) ||
-		isErrorType[numscript.UnboundVariableErr](err) ||
-		isErrorType[numscript.UnboundFunctionErr](err) ||
-		isErrorType[numscript.BadArityErr](err) ||
-		isErrorType[numscript.InvalidTypeErr](err) ||
-		isErrorType[numscript.ExperimentalFeature](err) ||
-		isErrorType[numscript.InvalidFeature](err)
+// vmFailureReason classifies a failed VM run: missing funds, a failure the
+// script itself caused, a typed rejection a store read raised, or a runtime
+// fault (malformed bytecode, an untyped store error).
+func vmFailureReason(err error) string {
+	switch {
+	case isErrorType[numscript.VmMissingFundsError](err):
+		return domain.ErrReasonInsufficientFunds
+	case isVMScriptError(err):
+		return domain.ErrReasonNumscriptExecutionError
+	}
+
+	if described, ok := errors.AsType[domain.SerializableError](err); ok {
+		return described.Reason()
+	}
+
+	return domain.ErrReasonNumscriptRuntime
+}
+
+// isVMScriptError reports whether a VM error is a failure the script itself
+// caused.
+func isVMScriptError(err error) bool {
+	return isErrorType[numscript.VmNegativeAmountError](err) ||
+		isErrorType[numscript.VmNegativeBalanceError](err) ||
+		isErrorType[numscript.VmAssetMismatchError](err) ||
+		isErrorType[numscript.VmInvalidAllotmentSum](err) ||
+		isErrorType[numscript.VmNegativePortionError](err) ||
+		isErrorType[numscript.VmDivideByZeroError](err) ||
+		isErrorType[numscript.VmInvalidAccountName](err) ||
+		isErrorType[numscript.VmInvalidColor](err) ||
+		isErrorType[numscript.VmInvalidScope](err) ||
+		isErrorType[numscript.VmCannotCastScopedAccountToString](err) ||
+		isErrorType[numscript.VmInvalidUncappedSource](err) ||
+		isErrorType[numscript.VmMetadataNotFoundError](err) ||
+		isErrorType[numscript.VmBadMetaValueError](err)
 }
 
 func isErrorType[T error](err error) bool {
