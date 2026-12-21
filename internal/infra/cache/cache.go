@@ -63,12 +63,12 @@ func (a *AttributeCache[T]) Gen1() *kv.ShardedMap[attributes.U128, attributes.En
 // MirrorPreload's gen1-wins seed decision, snapshot persistence) use the
 // Gen0() / Gen1() accessors.
 func (a *AttributeCache[T]) Get(k attributes.U128) (attributes.Entry[T], bool) {
-	return a.GetMatching(k, nil)
+	return a.findEntry(k, nil)
 }
 
-// GetMatching searches Gen0 then Gen1 for an entry accepted by match.
+// findEntry searches Gen0 then Gen1 for an entry accepted by match.
 // A nil predicate accepts any entry.
-func (a *AttributeCache[T]) GetMatching(k attributes.U128, match func(attributes.Entry[T]) bool) (attributes.Entry[T], bool) {
+func (a *AttributeCache[T]) findEntry(k attributes.U128, match func(attributes.Entry[T]) bool) (attributes.Entry[T], bool) {
 	if entry, ok := getMatching(a.Gen0(), k, match); ok {
 		return entry, true
 	}
@@ -205,7 +205,7 @@ func (a *AttributeCache[T]) CheckCacheEntry(at uint64, k attributes.U128, match 
 		// gen holds the key: the FSM apply path reads via Get which
 		// falls back to Gen1, so the caller only needs to know "in
 		// cache anywhere".
-		if entry, ok := a.GetMatching(k, match); ok {
+		if entry, ok := a.findEntry(k, match); ok {
 			return entry, CacheHit
 		}
 

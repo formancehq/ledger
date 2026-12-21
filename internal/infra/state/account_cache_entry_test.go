@@ -184,6 +184,38 @@ func TestAccountCacheEntryKeepsMatchingGen1Fallback(t *testing.T) {
 			require.Len(t, updates, 1)
 			require.Equal(t, kv.Some(prior), updates[0].Old)
 			require.Equal(t, 2, reads)
+
+			// Restore the stale Gen0 entry so deletion must find the current Gen1 value.
+			cache.Gen0().Put(id.ID, attributes.Entry[*raftcmdpb.AccountMetadataValue]{
+				Tag: id.Tag, Data: accountMetadataValue(old, new(uint64(41))), Deleted: test.deleted,
+			})
+			derived.Reset()
+			derived.Delete(key)
+			_, deletions, err := derived.Merge()
+			require.NoError(t, err)
+			require.Len(t, deletions, 1)
+			require.Equal(t, id.ID, deletions[0].ID)
+			require.Equal(t, id.Tag, deletions[0].Tag)
+
+			derived.Reset()
+			_, err = derived.Get(key)
+			require.ErrorIs(t, err, domain.ErrNotFound, "the current Gen0 tombstone shadows Gen1")
+			gen1, found := cache.Gen1().Get(id.ID)
+			require.True(t, found)
+			require.Equal(t, prior, gen1.Data.GetPayload())
+
+			// An unrelated Gen1 entry remains a collision even when its birth differs.
+			cache.Gen0().Put(id.ID, attributes.Entry[*raftcmdpb.AccountMetadataValue]{
+				Tag: id.Tag, Data: accountMetadataValue(old, new(uint64(41))), Deleted: test.deleted,
+			})
+			gen1.Tag ^= 1
+			gen1.Data = accountMetadataValue(prior, new(uint64(43)))
+			cache.Gen1().Put(id.ID, gen1)
+			_, err = derived.Get(key)
+			var collision *attributes.ErrCollisionDetected
+			require.ErrorAs(t, err, &collision)
+			require.Equal(t, gen1.Tag, collision.OriginalTag)
+			require.Equal(t, id.Tag, collision.NewTag)
 		})
 	}
 }

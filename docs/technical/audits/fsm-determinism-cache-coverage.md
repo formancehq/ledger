@@ -704,7 +704,9 @@ presence on disk. Verify that only account attribute adapters and their
 codec interpret that field. A covered parent read checks the canonical slot
 before resolving the birth, skips owner resolution when no live value is
 available, and unwraps the payload after matching. Exercise both live and
-tombstoned stale Gen0 slots with a current Gen1 fallback. A cache write
+tombstoned stale Gen0 slots with a current Gen1 fallback. The account adapter
+selects that fallback and checks its tag. Verify deletion through the fallback
+and that the resulting current Gen0 tombstone shadows Gen1. A cache write
 first checks the canonical slot for a collision and then resolves the birth
 for its replacement. Check that the old value counts only for a matching birth. The durable mirror encodes the birth from the current
 write set's Gen0 entry, including when the account closes in that proposal.

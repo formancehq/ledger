@@ -73,7 +73,9 @@ Volume and account-metadata overlays expose their protobuf payloads. On a
 parent read, their account adapter first checks the canonical slot. An empty
 slot or a tombstone without a live fallback needs no owner read. With a live
 candidate, the adapter resolves the covered incarnation and compares its
-birth against the cached `VolumePairValue` or `AccountMetadataValue`.
+birth against the cached `VolumePairValue` or `AccountMetadataValue`. The
+adapter checks Gen1 when the first entry has a different birth. KeyStore
+looks up the canonical slot and checks its collision tag.
 The adapter checks the prior slot before preparing a write, stamps the
 new value, and counts a previous value only for the same birth. Tombstones
 retain the birth. Generic cache

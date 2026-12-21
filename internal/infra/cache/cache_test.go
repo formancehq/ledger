@@ -597,7 +597,7 @@ func TestAttributeCacheSelectsEntriesWithinPredictedHorizon(t *testing.T) {
 	ac.Put(key, attributes.Entry[string]{Data: "latest"})
 
 	match := func(entry attributes.Entry[string]) bool { return entry.Data == "previous" }
-	got, found := ac.GetMatching(key, match)
+	got, found := ac.findEntry(key, match)
 	require.True(t, found)
 	require.Equal(t, "previous", got.Data)
 	got, status := ac.CheckCacheEntry(1, key, match)

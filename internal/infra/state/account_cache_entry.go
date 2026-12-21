@@ -1,7 +1,6 @@
 package state
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -75,38 +74,30 @@ func (c *AccountCacheEntry[K, V, C]) derive(resolveBirth func(K) (kv.Optional[ui
 			if !birth.IsDefined() {
 				return payload, id, domain.ErrNotFound
 			}
-			if matchesAccountBirth(entry.Data, birth) {
-				if entry.Deleted {
-					return payload, id, domain.ErrNotFound
-				}
-
-				return entry.Data.GetPayload(), id, nil
+			entry, found, err = c.entryForBirth(canonical, id, entry, birth)
+			if err != nil {
+				return payload, id, err
+			}
+			if !found || entry.Deleted {
+				return payload, id, domain.ErrNotFound
 			}
 
-			value, id, err := c.store.GetMatching(canonical, accountBirthMatches[V, C](birth))
-
-			return value.GetPayload(), id, err
+			return entry.Data.GetPayload(), id, nil
 		},
 		func(key K, canonical []byte, payload V) (kv.Optional[V], attributes.IDWithTag, error) {
 			old := kv.None[V]()
-			id, err := c.store.PutPrepared(canonical, func(previous attributes.Entry[C], found bool) (value C, err error) {
+			id, err := c.store.PutPrepared(canonical, func(id attributes.U128, previous attributes.Entry[C], found bool) (value C, err error) {
 				birth, err := resolveBirth(key)
 				if err != nil {
 					return value, err
 				}
 				if found {
-					if matchesAccountBirth(previous.Data, birth) {
-						if !previous.Deleted {
-							old = kv.Some(previous.Data.GetPayload())
-						}
-					} else {
-						prior, _, err := c.store.GetMatching(canonical, accountBirthMatches[V, C](birth))
-						switch {
-						case err == nil:
-							old = kv.Some(prior.GetPayload())
-						case !errors.Is(err, domain.ErrNotFound):
-							return value, err
-						}
+					previous, found, err = c.entryForBirth(canonical, id, previous, birth)
+					if err != nil {
+						return value, err
+					}
+					if found && !previous.Deleted {
+						old = kv.Some(previous.Data.GetPayload())
 					}
 				}
 
@@ -116,16 +107,53 @@ func (c *AccountCacheEntry[K, V, C]) derive(resolveBirth func(K) (kv.Optional[ui
 			return old, id, err
 		},
 		func(key K, canonical []byte) (attributes.U128, uint64, error) {
+			entry, id, found, err := c.store.Lookup(canonical)
+			if err != nil {
+				return id, 0, err
+			}
+			if !found {
+				return id, 0, domain.ErrNotFound
+			}
 			birth, err := resolveBirth(key)
 			if err != nil {
-				return attributes.U128{}, 0, err
+				return id, entry.Tag, err
+			}
+			entry, found, err = c.entryForBirth(canonical, id, entry, birth)
+			if err != nil {
+				return id, 0, err
+			}
+			if !found {
+				return id, 0, domain.ErrNotFound
 			}
 
 			var zero V
+			c.cache.Put(id, attributes.Entry[C]{
+				Tag: entry.Tag, Data: c.wrap(zero, optionalCacheBirth(birth)), Deleted: true,
+			})
 
-			return c.store.TombstoneMatching(canonical, c.wrap(zero, optionalCacheBirth(birth)), accountBirthMatches[V, C](birth))
+			return id, entry.Tag, nil
 		},
 	)
+}
+
+// entryForBirth keeps the first canonical entry when its birth matches,
+// including tombstones. Only a different birth can fall through to Gen1.
+func (c *AccountCacheEntry[K, V, C]) entryForBirth(canonical []byte, id attributes.U128, first attributes.Entry[C], birth kv.Optional[uint64]) (attributes.Entry[C], bool, error) {
+	if matchesAccountBirth(first.Data, birth) {
+		return first, true, nil
+	}
+
+	fallback, found := c.cache.Gen1().Get(id)
+	if !found {
+		return fallback, false, nil
+	}
+	if fallback.Tag != first.Tag {
+		return attributes.Entry[C]{}, false, &attributes.ErrCollisionDetected{
+			Bytes: canonical, OriginalTag: fallback.Tag, NewTag: first.Tag,
+		}
+	}
+
+	return fallback, matchesAccountBirth(fallback.Data, birth), nil
 }
 
 func optionalCacheBirth(birth kv.Optional[uint64]) *uint64 {
@@ -143,12 +171,6 @@ func matchesAccountBirth(value interface{ CacheBirth() *uint64 }, birth kv.Optio
 	}
 
 	return birth.IsDefined() && *stored == birth.Value()
-}
-
-func accountBirthMatches[V any, C accountCacheValue[V]](birth kv.Optional[uint64]) func(C) bool {
-	return func(value C) bool {
-		return matchesAccountBirth(value, birth)
-	}
 }
 
 // writeRow mirrors the Gen0 entry installed by the current WriteSet. It reads

@@ -77,7 +77,7 @@ func (s *KeyStore[K, T]) GetKey(key K) (value T, id U128, err error) {
 // Returns the old value (if any) and the new ID+tag.
 func (s *KeyStore[K, T]) Put(canonical []byte, value T) (kv.Optional[T], IDWithTag, error) {
 	old := kv.None[T]()
-	key, err := s.PutPrepared(canonical, func(previous Entry[T], found bool) (T, error) {
+	key, err := s.PutPrepared(canonical, func(_ U128, previous Entry[T], found bool) (T, error) {
 		if found && !previous.Deleted {
 			old = kv.Some(previous.Data)
 		}
@@ -90,13 +90,13 @@ func (s *KeyStore[K, T]) Put(canonical []byte, value T) (kv.Optional[T], IDWithT
 
 // PutPrepared reads the canonical slot before preparing a replacement.
 // A failure in prepare leaves the original slot untouched.
-func (s *KeyStore[K, T]) PutPrepared(canonical []byte, prepare func(Entry[T], bool) (T, error)) (IDWithTag, error) {
+func (s *KeyStore[K, T]) PutPrepared(canonical []byte, prepare func(U128, Entry[T], bool) (T, error)) (IDWithTag, error) {
 	key := KeyIdentity(canonical)
-	existing, found, err := s.lookup(canonical, key, nil)
+	existing, found, err := s.lookup(canonical, key)
 	if err != nil {
 		return IDWithTag{}, err
 	}
-	value, err := prepare(existing, found)
+	value, err := prepare(key.ID, existing, found)
 	if err != nil {
 		return IDWithTag{}, err
 	}
@@ -110,50 +110,26 @@ func (s *KeyStore[K, T]) PutPrepared(canonical []byte, prepare func(Entry[T], bo
 // distinction between a tombstone and an empty slot.
 func (s *KeyStore[K, T]) Lookup(canonical []byte) (Entry[T], U128, bool, error) {
 	key := KeyIdentity(canonical)
-	entry, found, err := s.lookup(canonical, key, nil)
+	entry, found, err := s.lookup(canonical, key)
 
 	return entry, key.ID, found, err
 }
 
 // Get retrieves a value by canonical key. Tombstones are treated as absent.
 func (s *KeyStore[K, T]) Get(canonical []byte) (value T, id U128, err error) {
-	return s.GetMatching(canonical, nil)
-}
-
-// GetMatching retrieves a live value accepted by match.
-func (s *KeyStore[K, T]) GetMatching(canonical []byte, match func(T) bool) (value T, id U128, err error) {
-	key := KeyIdentity(canonical)
-	entry, found, err := s.lookup(canonical, key, match)
+	entry, id, found, err := s.Lookup(canonical)
 	if err != nil {
-		return value, key.ID, err
+		return value, id, err
 	}
 	if !found || entry.Deleted {
-		return value, key.ID, domain.ErrNotFound
+		return value, id, domain.ErrNotFound
 	}
 
-	return entry.Data, key.ID, nil
+	return entry.Data, id, nil
 }
 
-func (s *KeyStore[K, T]) lookup(canonical []byte, key IDWithTag, match func(T) bool) (Entry[T], bool, error) {
-	var entry Entry[T]
-	var found bool
-	if match != nil {
-		// A mismatched tag must reach the collision check even when the
-		// associated value would be rejected by the predicate.
-		accept := func(entry Entry[T]) bool {
-			return entry.Tag != key.Tag || match(entry.Data)
-		}
-		if source, ok := s.M.(interface {
-			GetMatching(U128, func(Entry[T]) bool) (Entry[T], bool)
-		}); ok {
-			entry, found = source.GetMatching(key.ID, accept)
-		} else {
-			entry, found = s.M.Get(key.ID)
-			found = found && accept(entry)
-		}
-	} else {
-		entry, found = s.M.Get(key.ID)
-	}
+func (s *KeyStore[K, T]) lookup(canonical []byte, key IDWithTag) (Entry[T], bool, error) {
+	entry, found := s.M.Get(key.ID)
 	if found && entry.Tag != key.Tag {
 		return Entry[T]{}, false, newErrCollisionDetected(canonical, entry.Tag, key.Tag)
 	}
@@ -205,13 +181,8 @@ func (s *KeyStore[K, T]) GetEntry(canonical []byte) (Entry[T], bool) {
 func (s *KeyStore[K, T]) Tombstone(canonical []byte) (id U128, tag uint64, err error) {
 	var zero T
 
-	return s.TombstoneMatching(canonical, zero, nil)
-}
-
-// TombstoneMatching replaces a matching entry with a tombstone carrying data.
-func (s *KeyStore[K, T]) TombstoneMatching(canonical []byte, data T, match func(T) bool) (id U128, tag uint64, err error) {
 	key := KeyIdentity(canonical)
-	_, found, err := s.lookup(canonical, key, match)
+	_, found, err := s.lookup(canonical, key)
 	if err != nil {
 		return key.ID, key.Tag, err
 	}
@@ -219,7 +190,7 @@ func (s *KeyStore[K, T]) TombstoneMatching(canonical []byte, data T, match func(
 		return key.ID, key.Tag, domain.ErrNotFound
 	}
 
-	s.M.Put(key.ID, Entry[T]{Tag: key.Tag, Data: data, Deleted: true})
+	s.M.Put(key.ID, Entry[T]{Tag: key.Tag, Data: zero, Deleted: true})
 
 	return key.ID, key.Tag, nil
 }
