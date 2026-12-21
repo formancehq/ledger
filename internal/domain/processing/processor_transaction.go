@@ -118,17 +118,15 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		version := ref.GetVersion()
 
 		if version == "latest" {
-			read, readErr := ctx.preparation.reads.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
+			key := domain.NumscriptVersionKey{LedgerName: ledger, Name: name}
+			greatest, journalErr, readErr := domain.ReadPreparationAttribute(ctx.preparation.reads, dal.SubAttrNumscriptVersion, key,
+				func() (string, error) { return s.GetNumscriptLatestVersion(ledger, name) },
+				func(version string) (string, bool) { return version, version != "" })
+			if journalErr != nil {
+				return nil, journalErr
+			}
 			if readErr != nil {
-				return nil, readErr
-			}
-			greatest, gErr := s.GetNumscriptLatestVersion(ledger, name)
-			if gErr != nil {
-				return nil, domain.StoreFailure(fmt.Sprintf("resolving latest numscript %q", name), gErr)
-			}
-
-			if err := read.Observe(greatest, greatest != ""); err != nil {
-				return nil, err
+				return nil, domain.StoreFailure(fmt.Sprintf("resolving latest numscript %q", name), readErr)
 			}
 			if greatest == "" {
 				if err := ctx.preparation.reads.Complete(); err != nil {
@@ -141,27 +139,28 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			version = greatest
 		}
 
-		read, readErr := ctx.preparation.reads.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
-		if readErr != nil {
-			return nil, readErr
-		}
-		info, err := s.ResolveNumscriptContent(ledger, name, version)
-		if err != nil {
-			return nil, domain.StoreFailure(fmt.Sprintf("resolving numscript %q v%s", name, version), err)
-		}
+		key := domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version}
+		info, journalErr, readErr := domain.ReadPreparationAttribute(ctx.preparation.reads, dal.SubAttrNumscriptContent, key,
+			func() (commonpb.NumscriptInfoReader, error) { return s.ResolveNumscriptContent(ledger, name, version) },
+			func(info commonpb.NumscriptInfoReader) (string, bool) {
+				if info == nil {
+					return "", false
+				}
 
+				return info.GetContent(), true
+			})
+		if journalErr != nil {
+			return nil, journalErr
+		}
+		if readErr != nil {
+			return nil, domain.StoreFailure(fmt.Sprintf("resolving numscript %q v%s", name, version), readErr)
+		}
 		if info == nil {
-			if err := read.Observe("", false); err != nil {
-				return nil, err
-			}
 			if err := ctx.preparation.reads.Complete(); err != nil {
 				return nil, err
 			}
 
 			return nil, &domain.ErrNumscriptNotFound{Name: name, Version: version}
-		}
-		if err := read.Observe(info.GetContent(), true); err != nil {
-			return nil, err
 		}
 		script = &commonpb.Script{
 			Plain: info.GetContent(),

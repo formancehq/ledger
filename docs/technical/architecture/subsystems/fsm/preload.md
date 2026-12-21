@@ -173,6 +173,13 @@ outputs accompany covered execution reads, and no preparation failure
 marker went unhandled. A refusal at this point
 discards the proposal's staged effects.
 
+The shared preparation attribute reader takes a local loader and a
+projection of the observed value and its presence. Admission supplies its
+preparation view. The FSM supplies a coverage-gated loader. A failed
+lookup does not produce an observation. Revert verifies the projection
+of its already loaded transaction after its target and metadata checks,
+so those checks keep their verdict precedence.
+
 The journal verifier starts in strict mode. A handler can switch to covered
 verification after consuming its strict prefix. For a live `READY` Numscript,
 the FSM switches when the script is available after verifying any library

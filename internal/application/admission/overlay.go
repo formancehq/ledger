@@ -125,6 +125,7 @@ const (
 type revertTargetObservation struct {
 	state    revertTargetState
 	postings []*commonpb.Posting
+	reads    [][]byte
 }
 
 // absentRevertTarget records that admission looked and the transaction was not
@@ -171,7 +172,7 @@ func bindRevertTargetRead(
 	}
 
 	observation := overlay.revertTarget(ledgerName, revert.RevertTransaction)
-	if !observation.observed() {
+	if !observation.observed() || len(observation.reads) == 0 {
 		// Unreachable by construction: convertApplyRequest records an
 		// observation for every revert it builds. Leaving the digest empty here
 		// would silently disable the apply-time check, so say so loudly rather
@@ -184,10 +185,7 @@ func bindRevertTargetRead(
 		return fmt.Errorf("invariant: revert order reached journal binding without a recorded target observation (ledger=%s, transactionId=%d)", ledgerName, revert.RevertTransaction.GetTransactionId())
 	}
 
-	key := domain.TransactionKey{LedgerName: ledgerName, ID: revert.RevertTransaction.GetTransactionId()}
-	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
-		Reads: domain.RevertPreparationReads(key, observation.postings, observation.found()),
-	}
+	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: observation.reads}
 
 	return nil
 }

@@ -2750,27 +2750,27 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 	defer func() { _ = nsHandle.Close() }()
 
 	if version == "latest" {
-		read, readErr := journal.Begin(dal.SubAttrNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name})
+		key := domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name}
+		greatest, journalErr, readErr := domain.ReadPreparationAttribute(journal, dal.SubAttrNumscriptVersion, key,
+			func() (string, error) {
+				// Greatest = max(in-bulk greatest, persisted greatest).
+				overlayVersion, _ := overlay.numscriptLatest.Get(numscriptNameKey{Ledger: ledgerName, Name: name})
+				persisted, err := query.ReadNumscriptLatestVersion(a.attrs.NumscriptVersion, nsHandle, ledgerName, name)
+				if err != nil {
+					return "", err
+				}
+				if greaterSemver(persisted, overlayVersion) {
+					return persisted, nil
+				}
+
+				return overlayVersion, nil
+			},
+			func(version string) (string, bool) { return version, version != "" })
+		if journalErr != nil {
+			return "", "", journalErr
+		}
 		if readErr != nil {
-			return "", "", readErr
-		}
-		// Greatest = max(in-bulk greatest, persisted greatest).
-		greatest := ""
-		if ov, ok := overlay.numscriptLatest.Get(numscriptNameKey{Ledger: ledgerName, Name: name}); ok {
-			greatest = ov
-		}
-
-		persisted, perr := query.ReadNumscriptLatestVersion(a.attrs.NumscriptVersion, nsHandle, ledgerName, name)
-		if perr != nil {
-			return "", "", fmt.Errorf("reading numscript latest %q: %w", name, perr)
-		}
-
-		if greaterSemver(persisted, greatest) {
-			greatest = persisted
-		}
-
-		if err := read.Observe(greatest, greatest != ""); err != nil {
-			return "", "", err
+			return "", "", fmt.Errorf("reading numscript latest %q: %w", name, readErr)
 		}
 		if greatest == "" {
 			return "", "", &domain.BusinessError{Err: &domain.ErrNumscriptNotFound{Name: name}}
@@ -2779,27 +2779,27 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 		version = greatest
 	}
 
-	read, readErr := journal.Begin(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version})
+	key := domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}
+	info, journalErr, readErr := domain.ReadPreparationAttribute(journal, dal.SubAttrNumscriptContent, key,
+		func() (*commonpb.NumscriptInfo, error) {
+			if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: ledgerName, Name: name, Version: version}); ok {
+				return &commonpb.NumscriptInfo{Content: content, Version: version}, nil
+			}
+
+			return query.ReadNumscript(a.attrs.NumscriptVersion, a.attrs.NumscriptContent, nsHandle, ledgerName, name, version)
+		},
+		func(info *commonpb.NumscriptInfo) (string, bool) { return info.GetContent(), info != nil })
+	if journalErr != nil {
+		return "", "", journalErr
+	}
 	if readErr != nil {
-		return "", "", readErr
+		return "", "", fmt.Errorf("reading numscript %q: %w", name, readErr)
 	}
-	if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: ledgerName, Name: name, Version: version}); ok {
-		return content, version, read.Observe(content, true)
-	}
-	info, err := query.ReadNumscript(a.attrs.NumscriptVersion, a.attrs.NumscriptContent, nsHandle, ledgerName, name, version)
-	if err != nil {
-		return "", "", fmt.Errorf("reading numscript %q: %w", name, err)
-	}
-
 	if info == nil {
-		if err := read.Observe("", false); err != nil {
-			return "", "", err
-		}
-
 		return "", "", &domain.BusinessError{Err: &domain.ErrNumscriptNotFound{Name: name, Version: version}}
 	}
 
-	return info.GetContent(), info.GetVersion(), read.Observe(info.GetContent(), true)
+	return info.GetContent(), info.GetVersion(), nil
 }
 
 func (a *Admission) requestsToOrders(ctx context.Context, reqs []*servicepb.Request, batchSig *signaturepb.SignedApplyBatch) ([]*raftcmdpb.Order, *bulkOverlay, error) {
@@ -2849,20 +2849,32 @@ func (a *Admission) resolveRevertTarget(_ context.Context, _ string, payload *se
 // absent target must stay distinguishable from a present one for the digest
 // bound into the order (see domain.RevertTargetDigest).
 func (a *Admission) observeRevertTarget(ledgerName string, transactionID uint64) (revertTargetObservation, error) {
-	canonical := domain.TransactionKey{LedgerName: ledgerName, ID: transactionID}.Bytes()
+	key := domain.TransactionKey{LedgerName: ledgerName, ID: transactionID}
+	var journal domain.PreparationReadJournal
+	observation, journalErr, readErr := domain.ReadPreparationAttribute(&journal, dal.SubAttrTransaction, key,
+		func() (revertTargetObservation, error) {
+			state, err := a.attrs.Transaction.Get(a.store, key.Bytes())
+			if errors.Is(err, domain.ErrNotFound) || (err == nil && state == nil) {
+				return absentRevertTarget(), nil
+			}
+			if err != nil {
+				return revertTargetObservation{}, err
+			}
 
-	state, err := a.attrs.Transaction.Get(a.store, canonical)
-	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return absentRevertTarget(), nil
-		}
+			return presentRevertTarget(state.GetPostings()), nil
+		},
+		func(observation revertTargetObservation) (string, bool) {
+			found := observation.found()
 
-		return revertTargetObservation{}, fmt.Errorf("reading transaction state: %w", err)
+			return string(domain.RevertTargetDigest(observation.postings, found)), found
+		})
+	if readErr != nil {
+		return revertTargetObservation{}, fmt.Errorf("reading transaction state: %w", readErr)
 	}
-
-	if state == nil {
-		return absentRevertTarget(), nil
+	if journalErr != nil {
+		return revertTargetObservation{}, journalErr
 	}
+	observation.reads = journal.Reads()
 
-	return presentRevertTarget(state.GetPostings()), nil
+	return observation, nil
 }

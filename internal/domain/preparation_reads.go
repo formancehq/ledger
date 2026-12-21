@@ -125,6 +125,39 @@ type PreparationRead struct {
 	fingerprint []byte
 }
 
+// ReadPreparationAttribute records or verifies an attribute read. The loader
+// supplies the local read path, and the projection selects the observed value
+// and its presence. Read failures stay distinct from journal disagreements.
+func ReadPreparationAttribute[T any](
+	journal *PreparationReadJournal, code byte, key AttributeKey,
+	load func() (T, error), project func(T) (value string, present bool),
+) (value T, journalErr Describable, readErr error) {
+	observation, failure := journal.Begin(code, key)
+	if failure != nil {
+		return value, failure, nil
+	}
+
+	value, readErr = load()
+	if readErr != nil || observation.journal == nil {
+		return value, nil, readErr
+	}
+
+	encoded, present := project(value)
+
+	return value, observation.Observe(encoded, present), nil
+}
+
+// ObserveAttribute records or verifies an already loaded attribute. This lets
+// the caller give independent business checks precedence over verification.
+func (j *PreparationReadJournal) ObserveAttribute(code byte, key AttributeKey, value string, present bool) Describable {
+	read, failure := j.Begin(code, key)
+	if failure != nil {
+		return failure
+	}
+
+	return read.Observe(value, present)
+}
+
 func (j *PreparationReadJournal) Begin(code byte, key AttributeKey) (PreparationRead, Describable) {
 	if j == nil {
 		return PreparationRead{}, nil
