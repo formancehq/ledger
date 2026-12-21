@@ -707,15 +707,52 @@ func TestHealthChecker_SuccessClearsPeerFailureCount(t *testing.T) {
 	})
 }
 
-// Failures counted while this node was leader do not add up with failures of a
-// later leadership term.
+// Failures counted in one leadership term do not add up with failures of a
+// later term, also when the node lost and regained leadership between two polls
+// and so never ran as a follower in between.
+func TestHealthChecker_LeadershipChangeClearsPeerFailureCount(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		stuck := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
+		pool := NewMockpeerConnections(ctrl)
+		pool.EXPECT().GetConnection(uint64(8)).Return(stuck).AnyTimes()
+		restarts := 0
+		pool.EXPECT().RestartConnectionIfCurrent(uint64(8), stuck).DoAndReturn(func(uint64, *grpc.ClientConn) (bool, error) {
+			restarts++
+
+			return true, nil
+		}).Times(1)
+
+		hc := newRestartTestChecker(t, ctrl, pool, "term")
+
+		hc.check(make(chan struct{}))
+		hc.check(make(chan struct{}))
+
+		// A new term starts without any follower poll in between.
+		hc.OnLeadershipChange(true)
+
+		hc.check(make(chan struct{}))
+		hc.check(make(chan struct{}))
+		require.Zero(t, restarts, "two failures in each of two terms are not three in a row")
+
+		// Counting continues inside the new term.
+		hc.check(make(chan struct{}))
+		require.Equal(t, 1, restarts)
+	})
+}
+
+// Losing leadership clears the counts too, when the node polls as a follower in
+// between.
 func TestHealthChecker_LeadershipLossClearsPeerFailureCount(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
 		ctrl := gomock.NewController(t)
+		stuck := pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})
 		pool := NewMockpeerConnections(ctrl)
-		pool.EXPECT().GetConnection(uint64(8)).Return(pollTestConn(t, &pollTestServer{delay: 2 * healthCheckCallTimeout})).AnyTimes()
+		pool.EXPECT().GetConnection(uint64(8)).Return(stuck).AnyTimes()
 		pool.EXPECT().RestartConnectionIfCurrent(gomock.Any(), gomock.Any()).Times(0)
 
 		leader := true
@@ -723,7 +760,7 @@ func TestHealthChecker_LeadershipLossClearsPeerFailureCount(t *testing.T) {
 		ns.EXPECT().IsLeader().DoAndReturn(func() bool { return leader }).AnyTimes()
 		ns.EXPECT().GetNodeID().Return(uint64(7)).AnyTimes()
 		ns.EXPECT().MemberIDs().Return([]uint64{7, 8}).AnyTimes()
-		pollFailures, err := sdkmetric.NewMeterProvider().Meter("health-check-test").Int64Counter("test.term.poll.failures")
+		pollFailures, err := sdkmetric.NewMeterProvider().Meter("health-check-test").Int64Counter("test.loss.poll.failures")
 		require.NoError(t, err)
 
 		hc := &HealthChecker{
@@ -737,9 +774,11 @@ func TestHealthChecker_LeadershipLossClearsPeerFailureCount(t *testing.T) {
 		hc.check(make(chan struct{}))
 		hc.check(make(chan struct{}))
 
+		hc.OnLeadershipChange(false)
 		leader = false
 		hc.check(make(chan struct{}))
 
+		hc.OnLeadershipChange(true)
 		leader = true
 		hc.check(make(chan struct{}))
 		hc.check(make(chan struct{}))

@@ -109,6 +109,8 @@ type HealthChecker struct {
 	// peerFailures counts consecutive failed polls per peer connection. Only
 	// the check goroutine touches it.
 	peerFailures map[uint64]peerFailureCount
+	// peerFailuresEpoch is the leadership epoch peerFailures was counted in.
+	peerFailuresEpoch uint64
 
 	w worker.Worker
 }
@@ -240,13 +242,18 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 	if !hc.node.IsLeader() {
 		// OnLeadershipChange invalidates the verdict synchronously. Keep the
 		// follower path side-effect free so a slow old-term poll cannot establish
-		// a current-term verdict. Failure counts from an earlier term are dropped
-		// so they cannot add up with failures of a later one.
-		hc.peerFailures = nil
-
+		// a current-term verdict.
 		return
 	}
 	leadershipEpoch := hc.leadershipEpoch.Load()
+
+	// Failure counts belong to one leadership term: a node that lost and regained
+	// leadership between two polls never ran the follower path above, so the
+	// epoch is what tells the old counts apart from the current ones.
+	if hc.peerFailuresEpoch != leadershipEpoch {
+		hc.peerFailures = nil
+		hc.peerFailuresEpoch = leadershipEpoch
+	}
 
 	// Create a base context that cancels on shutdown. Each gRPC call gets
 	// its own child context with a per-call timeout (healthCheckCallTimeout).
