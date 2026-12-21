@@ -574,12 +574,6 @@ func (c *Checker) rejectionExplains(e auditEntry) bool {
 		return true
 	}
 
-	// A rejection the model judged by reason alone explains any details.
-	shape.details = ""
-	if _, ok := c.rejections[shape]; ok {
-		return true
-	}
-
 	// A reason the wire enum does not name reaches the trail as UNSPECIFIED.
 	if e.reason != "UNSPECIFIED" {
 		return false
