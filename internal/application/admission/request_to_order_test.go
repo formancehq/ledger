@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -509,7 +510,7 @@ func TestRequestToOrder_FamilyConversionSideEffects(t *testing.T) {
 		},
 	}, nil, overlay)
 	require.NoError(t, err)
-	_, recorded := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: "ledger", Name: "pay", Version: "1.0.0"})
+	_, recorded := overlay.numscriptEntries.Get(domain.NumscriptEntryKey{LedgerName: "ledger", Name: "pay", Version: "1.0.0"})
 	require.False(t, recorded, "a save is visible only to the references after it, so script resolution records it in batch order")
 
 	config := &commonpb.SinkConfig{

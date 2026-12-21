@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math/big"
 
+	"github.com/holiman/uint256"
+
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -129,22 +131,16 @@ func (compiled *CompiledScript) PrepareDependencies(
 
 func collectPostingEffects(result *DiscoveryResult, ledgerName string, postings []numscriptlib.Posting) bool {
 	result.NetBalanceDeltas = make(map[domain.VolumeKey]*big.Int)
-	for _, posting := range postings {
-		effect, failure := ProjectPosting(ledgerName, posting)
-		if failure != nil {
-			return false
-		}
-		if effect.Amount == nil {
-			continue
-		}
-
+	failure := WalkPostings(ledgerName, postings, func(effect PostingProjection, _ uint256.Int) domain.Describable {
 		addBalanceDelta(result.NetBalanceDeltas, effect.Debit, new(big.Int).Neg(effect.Amount))
 		addBalanceDelta(result.NetBalanceDeltas, effect.Credit, effect.Amount)
 		result.WriteVolumes[effect.Debit] = struct{}{}
 		result.WriteVolumes[effect.Credit] = struct{}{}
-	}
 
-	return true
+		return nil
+	})
+
+	return failure == nil
 }
 
 // addBalanceDelta accumulates delta into m[key], allocating a fresh big.Int the

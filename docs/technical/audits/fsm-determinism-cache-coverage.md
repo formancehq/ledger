@@ -355,6 +355,10 @@ batch view and reserves a reference only for a transaction. Apply owns the
 verdict. Use `TestMergedAccountMetadataFeedsLaterNumscript` to verify that
 metadata-only execution feeds the next order and that the same output under
 `CreateTransaction` is refused and contributes no predicted effects.
+Both walk VM postings in order, converting one amount immediately before
+visiting its volume keys. Verify that a later conversion failure keeps
+admission coverage for the valid prefix and contributes no predicted effects.
+Apply must surface missing prefix coverage before reaching that conversion.
 Admission and apply share the exact/latest resolver with their own loaders.
 Verify that a lower version saved in the batch stays visible to an exact
 selector and leaves the greater committed version selected by latest. Journal

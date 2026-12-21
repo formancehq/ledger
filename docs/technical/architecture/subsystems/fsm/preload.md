@@ -84,7 +84,7 @@ Every component that emits a proposal declares its own `Coverage`, next to the c
 
 | Producer | Where it builds `Coverage` |
 |----------|----------------------------|
-| Admission | `extractPreloadNeeds`, `extractLedgerScopedNeeds`, `extractSystemScopedNeeds`, `addTransactionTargetNeeds`, `resolveScriptsAndEnrichNeeds` — `internal/application/admission/admission.go`; `MirrorIngest` payload needs use `internal/application/coverage/mirror_ingest.go` |
+| Admission | `collectPreloadNeeds`, `extractLedgerScopedNeeds`, `extractSystemScopedNeeds`, `addTransactionTargetNeeds`, `prepareOrderEffects` — `internal/application/admission/admission.go`; `MirrorIngest` payload needs use `internal/application/coverage/mirror_ingest.go` |
 | Mirror worker | `extractMirrorNeeds` — `internal/application/mirror/worker.go`; the same `MirrorIngest` payload helper is used, while the worker declares its own `MirrorSync` technical-update needs |
 | Events emitter | `internal/application/events/emitter.go` — empty `Coverage` |
 | Backup proposer | `internal/bootstrap/backup_proposer.go` |
@@ -234,10 +234,14 @@ reached key outside both the trace and coverage yields
 coverage reaches the gate and yields `COVERAGE_MISS`. Applying a posting
 reads the existing source and destination volumes, so both reads require
 coverage. Admission and apply project Numscript postings to the same
-debit and credit volume keys, including color. Admission predicts signed
-balance deltas at VM precision. Apply converts each amount to the Ledger
-representation immediately before applying that posting's volume writes,
-so an earlier posting's failure takes precedence over a later conversion. When the VM read mutable state during preparation, the journal
+debit and credit volume keys, including color. Both walk postings in VM
+order and validate each amount against the Ledger representation before
+visiting that posting. Admission keeps coverage for the valid prefix and
+discards the predicted effects on a conversion failure. Apply checks and
+stages each posting's volumes before the next conversion, so an earlier
+posting's failure takes precedence. Both project volume pairs to signed
+balances and preserve the distinction between absent and empty metadata.
+When the VM read mutable state during preparation, the journal
 also carries `expected_outputs`, a sorted set of 16-byte fingerprints of
 the distinct typed output keys. An uncovered output in that set still reaches
 the gate after a VM input changes. An uncovered output outside the set after

@@ -58,36 +58,24 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	}
 	inputChanged := journal.CoveredInputChanged()
 
-	// Convert numscript postings to commonpb postings and update buffer
-	postings := make([]*commonpb.Posting, len(result.Postings))
-
+	// Convert each posting just before applying its volumes.
+	postings := make([]*commonpb.Posting, 0, len(result.Postings))
 	var scratch, sum uint256.Int
-
-	for i, posting := range result.Postings {
-		effect, failure := numscript.ProjectPosting(ledgerName, posting)
-		if failure != nil {
-			return nil, failure
-		}
-		ledgerPosting, u256Amount, failure := effect.LedgerPosting(uint64(i))
-		if failure != nil {
-			return nil, failure
-		}
-		postings[i] = ledgerPosting
-
+	failure := numscript.WalkPostings(ledgerName, result.Postings, func(effect numscript.PostingProjection, u256Amount uint256.Int) domain.Describable {
 		// Update source output (money going out).
 		sourceKey := effect.Debit
 
 		if inputChanged && p.preparation.isNewUncoveredOutput(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey) {
-			return nil, domain.ErrStaleInputsResolution
+			return domain.ErrStaleInputsResolution
 		}
 
 		sourceReader, err := readVolumeOrZero(s, sourceKey)
 		if err != nil {
-			return nil, domain.StoreFailure(
+			return domain.StoreFailure(
 				fmt.Sprintf("source volume %s/%s color=%q", sourceKey.Account, sourceKey.Asset, sourceKey.Color), err)
 		}
 		if sourceReader == nil || sourceReader.GetInput() == nil || sourceReader.GetOutput() == nil {
-			return nil, &domain.ErrVolumeNotMaterialized{
+			return &domain.ErrVolumeNotMaterialized{
 				Account: sourceKey.Account,
 				Asset:   sourceKey.Asset,
 				Color:   sourceKey.Color,
@@ -101,7 +89,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// AddOverflow: plain Add would wrap silently and let extreme
 		// Numscript-driven postings silently destroy funds. See #321.
 		if _, overflow := sum.AddOverflow(&scratch, &u256Amount); overflow {
-			return nil, &domain.ErrVolumeOverflow{
+			return &domain.ErrVolumeOverflow{
 				Account: sourceKey.Account,
 				Asset:   sourceKey.Asset,
 				Color:   sourceKey.Color,
@@ -118,16 +106,16 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		destKey := effect.Credit
 
 		if inputChanged && p.preparation.isNewUncoveredOutput(s, dal.SubAttrVolume, destKey, destKey.AccountKey) {
-			return nil, domain.ErrStaleInputsResolution
+			return domain.ErrStaleInputsResolution
 		}
 
 		destReader, err := readVolumeOrZero(s, destKey)
 		if err != nil {
-			return nil, domain.StoreFailure(
+			return domain.StoreFailure(
 				fmt.Sprintf("destination volume %s/%s color=%q", destKey.Account, destKey.Asset, destKey.Color), err)
 		}
 		if destReader == nil || destReader.GetInput() == nil || destReader.GetOutput() == nil {
-			return nil, &domain.ErrVolumeNotMaterialized{
+			return &domain.ErrVolumeNotMaterialized{
 				Account: destKey.Account,
 				Asset:   destKey.Asset,
 				Color:   destKey.Color,
@@ -139,7 +127,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		destVol.GetInput().IntoUint256(&scratch)
 
 		if _, overflow := sum.AddOverflow(&scratch, &u256Amount); overflow {
-			return nil, &domain.ErrVolumeOverflow{
+			return &domain.ErrVolumeOverflow{
 				Account: destKey.Account,
 				Asset:   destKey.Asset,
 				Color:   destKey.Color,
@@ -151,6 +139,12 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 
 		destVol.GetInput().SetFromUint256(&sum)
 		s.Volumes().Put(destKey, destVol)
+		postings = append(postings, effect.LedgerPosting(&u256Amount))
+
+		return nil
+	})
+	if failure != nil {
+		return nil, failure
 	}
 
 	// Validate script writes before the caller merges metadata and stages it.
@@ -243,16 +237,12 @@ func (s *scopeValueSource) Balance(account, asset, color string) (*big.Int, erro
 		return nil, err
 	}
 
-	if vol == nil || vol.GetInput() == nil || vol.GetOutput() == nil {
+	balance := numscript.BalanceFromVolume(vol)
+	if balance == nil {
 		return nil, &domain.ErrBalanceNotPreloaded{Account: account, Asset: asset}
 	}
 
-	var inputVal, outputVal uint256.Int
-	vol.GetInput().IntoUint256(&inputVal)
-	vol.GetOutput().IntoUint256(&outputVal)
-
-	// Convert to *big.Int at the numscript boundary (numscript uses *big.Int).
-	return new(big.Int).Sub(inputVal.ToBig(), outputVal.ToBig()), nil
+	return balance, nil
 }
 
 func (s *scopeValueSource) Metadata(account, key string) (string, bool, error) {
@@ -269,21 +259,11 @@ func (s *scopeValueSource) Metadata(account, key string) (string, bool, error) {
 		return "", false, err
 	}
 
-	if valueReader == nil {
-		// Absent key: Scope returns ErrNotFound → nil reader above.
-		return "", false, nil
+	var value *commonpb.MetadataValue
+	if valueReader != nil {
+		value = valueReader.Mutate()
 	}
+	observed, present := numscript.MetadataObservation(value)
 
-	// Present key. Numscript sees the verbatim client write — declared_type is an
-	// index hint only and MUST NOT influence script behaviour. A previous version
-	// coerced "030" under a UINT64 declaration to "30" here, which broke the
-	// lossless contract and let a retype silently change transaction outcomes.
-	//
-	// Presence is driven ONLY by nil-ness: an empty string is a valid stored
-	// metadata value, and MetadataValueToString returns "" for both a real
-	// StringValue("") and an untyped/nil value. Returning present=false on
-	// str=="" would make a valid meta() read of an empty string resolve as
-	// absent, diverging from the admission-side admissionValueSource and
-	// poisoning the input checkpoints with the absent sentinel.
-	return commonpb.MetadataValueToString(valueReader.Mutate()), true, nil
+	return observed, present, nil
 }

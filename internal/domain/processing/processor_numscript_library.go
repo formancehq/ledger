@@ -2,6 +2,7 @@ package processing
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/pkg/semver"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -32,8 +33,7 @@ func processSaveNumscript(ledger string, order *raftcmdpb.SaveNumscriptOrder, ct
 	}
 
 	// Save requires an explicit full semver — no "latest", no partial selectors.
-	version, err := semver.Parse(order.GetVersion())
-	if err != nil {
+	if _, err := semver.Parse(order.GetVersion()); err != nil {
 		return nil, &domain.ErrNumscriptInvalidVersion{Version: order.GetVersion()}
 	}
 
@@ -74,10 +74,8 @@ func processSaveNumscript(ledger string, order *raftcmdpb.SaveNumscriptOrder, ct
 	// restore a greater pre-existing pointer if one existed.
 	s.PutNumscript(ledger, info)
 
-	if current != "" {
-		if cur, parseErr := semver.Parse(current); parseErr == nil && cur.Compare(version) > 0 {
-			s.SetNumscriptLatestVersion(ledger, order.GetName(), current)
-		}
+	if current != "" && numscript.GreaterVersion(current, order.GetVersion()) {
+		s.SetNumscriptLatestVersion(ledger, order.GetName(), current)
 	}
 
 	return &commonpb.LogPayload{

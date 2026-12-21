@@ -5,6 +5,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
+	"github.com/formancehq/ledger/v3/internal/pkg/semver"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -65,4 +66,16 @@ func missingReference(journal *domain.PreparationReadJournal, name, version stri
 	}
 
 	return &domain.ErrNumscriptNotFound{Name: name, Version: version}
+}
+
+// GreaterVersion compares two library versions. An absent or invalid version
+// never takes precedence over a canonical version.
+func GreaterVersion(candidate, current string) bool {
+	version, err := semver.Parse(candidate)
+	if err != nil {
+		return false
+	}
+	previous, err := semver.Parse(current)
+
+	return err != nil || version.Compare(previous) > 0
 }

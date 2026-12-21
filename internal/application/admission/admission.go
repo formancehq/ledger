@@ -747,7 +747,6 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	// (machine.Preload installs them unconditionally), so any order carries it
 	// and the FSM's per-proposal dedup check finds it. Empty key = no idempotency.
 	if batch.key != "" && len(orders) > 0 {
-		prepared.needs.AddIdempotencyKey(batch.key)
 		prepared.perOrder[0].AddIdempotencyKey(batch.key)
 	}
 
@@ -760,15 +759,16 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	// This enriches needs with volumes/metadata discovered from scripts.
 	//
 	// stopScripts, like stopOrdersPrep, records on every exit so a command that
-	// fails in resolveScriptsAndEnrichNeeds is still counted by the scripts
+	// fails in prepareOrderEffects is still counted by the scripts
 	// histogram.
 	stopScripts := a.recordPhaseOnExit(ctx, a.scriptsDurationHistogram)
 	defer stopScripts()
 
-	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != ""); err != nil {
+	if err := a.prepareOrderEffects(orders, overlay, prepared.perOrder, batch.key != ""); err != nil {
 		return prepared, err
 	}
 	stopScripts()
+	prepared.needs = aggregateOrderCoverage(prepared.perOrder)
 
 	return prepared, nil
 }
@@ -1610,10 +1610,9 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 	}
 }
 
-// collectPreloadNeeds records aggregate and per-order coverage.
+// collectPreloadNeeds records the coverage known from each order and its bound targets.
 func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay) {
 	orders := prepared.orders
-	aggregate := plan.NewCoverage()
 	perOrder := make([]*plan.Coverage, len(orders))
 
 	for orderIdx, order := range orders {
@@ -1627,11 +1626,18 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 		}
 
 		perOrder[orderIdx] = p
-		aggregate.Merge(p)
 	}
 
-	prepared.needs = aggregate
 	prepared.perOrder = perOrder
+}
+
+func aggregateOrderCoverage(perOrder []*plan.Coverage) *plan.Coverage {
+	aggregate := plan.NewCoverage()
+	for _, coverage := range perOrder {
+		aggregate.Merge(coverage)
+	}
+
+	return aggregate
 }
 
 // orderTechnical returns the order's OrderTechnical sub-message, creating it on
@@ -1719,7 +1725,7 @@ func (a *Admission) validateBatchNumscriptCompilation(orders []*raftcmdpb.Order,
 		}
 
 		apply := ls.GetApply()
-		if hasIdempotencyKey && skipsOnReferenceConflict(apply) {
+		if hasIdempotencyKey && domain.SkipsOnReferenceConflict(order) {
 			continue
 		}
 
@@ -1743,13 +1749,9 @@ func (a *Admission) validateBatchNumscriptCompilation(orders []*raftcmdpb.Order,
 	return compiled, nil
 }
 
-// resolveScriptsAndEnrichNeeds resolves ScriptReferences and discovers volume/metadata
-// dependencies from all scripted transaction and execution orders. It enriches the given
-// Coverage with the discovered dependencies so that a single Build call covers everything.
-//
-// This runs after extractPreloadNeeds (which preloads caller-supplied accountMetadata
-// keys but skips posting-driven volumes for script-based orders) and before Build.
-func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay, p *plan.Coverage, perOrder []*plan.Coverage, hasIdempotencyKey bool) error {
+// prepareOrderEffects discovers script dependencies and projects earlier
+// order effects for the preparation of later orders in the batch.
+func (a *Admission) prepareOrderEffects(orders []*raftcmdpb.Order, overlay *bulkOverlay, perOrder []*plan.Coverage, hasIdempotencyKey bool) error {
 	compiled, err := a.validateBatchNumscriptCompilation(orders, hasIdempotencyKey)
 	if err != nil {
 		return err
@@ -1871,9 +1873,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		intent, _ := domain.ExecutionIntentFor(applyPayload.Apply)
 
-		// Script-discovered keys belong to this order's coverage. perOrder
-		// is initialized by extractPreloadNeeds with one entry per input
-		// order, so the index lookup is safe.
+		// The collector initializes one coverage set per input order.
 		orderNeeds := perOrder[orderIdx]
 
 		var scriptText string
@@ -1903,7 +1903,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 				// idempotency lookup: a fresh refusal is audited, a retry replays.
 				// Declare only its selector reads and bind their observations. A
 				// save before apply makes this journal stale before execution.
-				declareNumscriptReferenceCoverage(p, orderNeeds, ledgerName, ref.GetName(), notFound.Version, ref.GetVersion() == "latest")
+				declareNumscriptReferenceCoverage(orderNeeds, ledgerName, ref.GetName(), notFound.Version, ref.GetVersion() == "latest")
 				orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
 
 				continue
@@ -2020,7 +2020,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 					continue
 				}
 
-				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply)
+				fsmReplans := isReference || intent.ReferenceConflictIsSkippable(applyPayload.Apply.GetSkippableReasons())
 				if !hasIdempotencyKey || !fsmReplans || terminal {
 					return ferr
 				}
@@ -2029,7 +2029,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			outcome = raftcmdpb.PreparationReadJournal_REPLAN
 		}
 
-		declareScriptCoverage(p, orderNeeds, discovered)
+		declareScriptCoverage(orderNeeds, discovered)
 
 		preparation := &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
 		if outcome == raftcmdpb.PreparationReadJournal_READY && (len(discovered.ReadVolumes) != 0 || len(discovered.ReadMetadata) != 0) {
@@ -2042,7 +2042,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// verifies the selector against the dual-gen cache. If "latest"
 		// advanced since planning, apply retries before reading its content.
 		if isReference {
-			declareNumscriptReferenceCoverage(p, orderNeeds, ledgerName, refName, resolvedVersion, refIsLatest)
+			declareNumscriptReferenceCoverage(orderNeeds, ledgerName, refName, resolvedVersion, refIsLatest)
 		}
 
 		// Skip parity: an order the FSM drops, or one that can only fail, leaves
@@ -2095,9 +2095,8 @@ func fingerprintScriptOutputs(ledger string, discovered *numscript.DiscoveryResu
 	return slices.CompactFunc(outputs, bytes.Equal)
 }
 
-// declareScriptCoverage declares every key a script's planning read or will
-// write, proposal-wide and for its own order.
-func declareScriptCoverage(p, orderNeeds *plan.Coverage, discovered *numscript.DiscoveryResult) {
+// declareScriptCoverage declares every key a script read or may write.
+func declareScriptCoverage(orderNeeds *plan.Coverage, discovered *numscript.DiscoveryResult) {
 	// Volume reads and writes both need preloading: the FSM apply path
 	// reads every touched source balance and mutates both source and
 	// destination volumes. The union is preloaded so every read/mutate
@@ -2106,12 +2105,10 @@ func declareScriptCoverage(p, orderNeeds *plan.Coverage, discovered *numscript.D
 	// the segregated (account, asset, color) bucket. Scope-qualified
 	// balances are still rejected upstream.
 	for key := range discovered.ReadVolumes {
-		addVolumeNeed(p, key.LedgerName, key.Account, key.Asset, key.Color)
 		addVolumeNeed(orderNeeds, key.LedgerName, key.Account, key.Asset, key.Color)
 	}
 
 	for key := range discovered.WriteVolumes {
-		addVolumeNeed(p, key.LedgerName, key.Account, key.Asset, key.Color)
 		addVolumeNeed(orderNeeds, key.LedgerName, key.Account, key.Asset, key.Color)
 	}
 
@@ -2120,12 +2117,10 @@ func declareScriptCoverage(p, orderNeeds *plan.Coverage, discovered *numscript.D
 	// The FSM stages metadata assignments directly; the indexer resolves
 	// the previous value from its reverse map.
 	for key := range discovered.ReadMetadata {
-		addAccountMetadataNeed(p, key.LedgerName, key.Account, key.Key)
 		addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
 	}
 
 	for key := range discovered.WriteMetadata {
-		addAccountMetadataNeed(p, key.LedgerName, key.Account, key.Key)
 		addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
 	}
 }
@@ -2134,16 +2129,14 @@ func declareScriptCoverage(p, orderNeeds *plan.Coverage, discovered *numscript.D
 // resolve a reference: the content of the version admission observed and, for a
 // "latest" selector, the per-name pointer. An empty version means admission
 // observed no version at all, so the FSM stops at the pointer.
-func declareNumscriptReferenceCoverage(p, orderNeeds *plan.Coverage, ledgerName, name, version string, isLatest bool) {
+func declareNumscriptReferenceCoverage(orderNeeds *plan.Coverage, ledgerName, name, version string, isLatest bool) {
 	if version != "" {
 		contentKey := domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}.Bytes()
-		p.Add(dal.SubAttrNumscriptContent, contentKey)
 		orderNeeds.Add(dal.SubAttrNumscriptContent, contentKey)
 	}
 
 	if isLatest {
 		pointerKey := domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name}.Bytes()
-		p.Add(dal.SubAttrNumscriptVersion, pointerKey)
 		orderNeeds.Add(dal.SubAttrNumscriptVersion, pointerKey)
 	}
 }
@@ -2514,7 +2507,7 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 		var numscriptRef *raftcmdpb.NumscriptReference
 
 		// ScriptReference validation: reject if both script content and reference are set.
-		// Content resolution is deferred to extractPreloadNeeds.
+		// Content resolution is deferred to prepareOrderEffects.
 		if ct.GetScriptReference() != nil {
 			if script != nil && script.GetPlain() != "" {
 				return nil, &domain.BusinessError{
@@ -2522,7 +2515,7 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 				}
 			}
 
-			// Pass vars through; content will be resolved in resolveScriptsAndEnrichNeeds
+			// Preserve the variables on the accepted order.
 			script = &commonpb.Script{
 				Vars: ct.GetScriptReference().GetVars(),
 			}
@@ -2647,19 +2640,19 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 
 	info, failure, readErr := numscript.ResolveReference(ledgerName, name, version, journal,
 		func(key domain.NumscriptVersionKey) (string, error) {
-			version, _ := overlay.numscriptLatest.Get(numscriptNameKey{Ledger: key.LedgerName, Name: key.Name})
+			version, _ := overlay.numscriptLatest.Get(key)
 			persisted, err := query.ReadNumscriptLatestVersion(a.attrs.NumscriptVersion, nsHandle, key.LedgerName, key.Name)
 			if err != nil {
 				return "", err
 			}
-			if greaterSemver(persisted, version) {
+			if numscript.GreaterVersion(persisted, version) {
 				return persisted, nil
 			}
 
 			return version, nil
 		},
 		func(key domain.NumscriptEntryKey) (commonpb.NumscriptInfoReader, error) {
-			if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: key.LedgerName, Name: key.Name, Version: key.Version}); ok {
+			if content, ok := overlay.numscriptEntries.Get(key); ok {
 				return (&commonpb.NumscriptInfo{Content: content, Version: key.Version}).AsReader(), nil
 			}
 

@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -138,4 +139,44 @@ send $too_large (source = @world destination = @second)`
 	require.ErrorAs(t, err, &overflow)
 	require.Equal(t, "world", overflow.Account)
 	require.Equal(t, "output", overflow.Side)
+}
+
+func TestProduce_NumscriptPostingCoverageBeforeLaterConversion(t *testing.T) {
+	t.Parallel()
+
+	const script = `vars { monetary $too_large = balance(@wallet, USD/2) }
+send [USD/2 1] (source = @world destination = @first)
+send $too_large (source = @world destination = @second)`
+
+	for _, covered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("covered=%t", covered), func(t *testing.T) {
+			t.Parallel()
+
+			store := NewMockScope(gomock.NewController(t))
+			volumes := setupVolumesStub(store)
+			if covered {
+				zero := (&raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(0), Output: commonpb.NewUint256FromUint64(0)}).AsReader()
+				debit := domain.NewVolumeKey("test", "world", "USD/2", "")
+				credit := domain.NewVolumeKey("test", "first", "USD/2", "")
+				volumes.expectGet(debit, zero, nil)
+				volumes.expectGet(credit, zero, nil)
+				volumes.expectPut(t, debit, nil)
+				volumes.expectPut(t, credit, nil)
+			} else {
+				volumes.expectGet(domain.NewVolumeKey("test", "world", "USD/2", ""), nil, coverageMissDescribable{})
+			}
+
+			producer := newNumscriptProducer()
+			_, err := producer.produceExecution(store, "test", true, &commonpb.Script{Plain: script})
+			if covered {
+				var conversion *domain.ErrNumscriptExecution
+				require.ErrorAs(t, err, &conversion)
+				require.Contains(t, conversion.Detail, "posting 1")
+			} else {
+				var failure domain.UncommittedFailure
+				require.ErrorAs(t, err, &failure)
+				require.Equal(t, domain.ErrReasonCoverageMiss, failure.Reason())
+			}
+		})
+	}
 }

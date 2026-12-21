@@ -760,3 +760,21 @@ func discoverNumscriptDependencies(
 
 	return result, nil
 }
+
+func TestPrepareNumscriptDependencies_KeepsCoverageForValidPostingPrefix(t *testing.T) {
+	t.Parallel()
+
+	const script = `vars { monetary $too_large = balance(@wallet, USD/2) }
+send [USD/2 1] (source = @world destination = @first)
+send $too_large (source = @world destination = @second)`
+
+	var journal domain.PreparationReadJournal
+	result, err := PrepareNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", newFakeSource().build(t), true, &journal)
+	require.NoError(t, err)
+	require.True(t, result.ExecutionFailed)
+	require.Empty(t, result.NetBalanceDeltas)
+	require.Equal(t, map[domain.VolumeKey]struct{}{
+		domain.NewVolumeKey("ledger", "world", "USD/2", ""): {},
+		domain.NewVolumeKey("ledger", "first", "USD/2", ""): {},
+	}, result.WriteVolumes)
+}

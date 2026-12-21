@@ -20,9 +20,29 @@ type PostingProjection struct {
 	Amount *big.Int
 }
 
-// ProjectPosting selects the Ledger volume cells touched by a VM posting.
+// WalkPostings projects and validates a posting immediately before visiting it.
+// A visitor failure takes precedence over conversion failures in later postings.
+func WalkPostings(ledger string, postings []numscriptlib.Posting, visit func(PostingProjection, uint256.Int) domain.Describable) domain.Describable {
+	for index, posting := range postings {
+		effect, failure := projectPosting(ledger, posting)
+		if failure != nil {
+			return failure
+		}
+		amount, failure := effect.ledgerAmount(uint64(index))
+		if failure != nil {
+			return failure
+		}
+		if failure := visit(effect, amount); failure != nil {
+			return failure
+		}
+	}
+
+	return nil
+}
+
+// projectPosting selects the Ledger volume cells touched by a VM posting.
 // Ledger supports asset colors, but has no volume key for a scoped posting.
-func ProjectPosting(ledger string, posting numscriptlib.Posting) (PostingProjection, domain.Describable) {
+func projectPosting(ledger string, posting numscriptlib.Posting) (PostingProjection, domain.Describable) {
 	if posting.SourceScope != "" || posting.DestinationScope != "" {
 		return PostingProjection{}, domain.ErrScopedBalanceUnsupported
 	}
@@ -32,14 +52,15 @@ func ProjectPosting(ledger string, posting numscriptlib.Posting) (PostingProject
 	return PostingProjection{Debit: debit, Credit: credit, Amount: posting.Amount}, nil
 }
 
-// LedgerPosting checks that the projected VM amount fits Ledger's posting
-// representation. Apply calls it in posting order before reading the debit.
-func (p PostingProjection) LedgerPosting(index uint64) (*commonpb.Posting, uint256.Int, domain.Describable) {
+func (p PostingProjection) ledgerAmount(index uint64) (uint256.Int, domain.Describable) {
 	var amount uint256.Int
+	if p.Amount == nil {
+		return amount, &domain.ErrInvalidExecutionPlan{Reason_: "Numscript posting has no amount"}
+	}
 	if p.Amount.Sign() < 0 {
 		text := p.Amount.String()
 
-		return nil, amount, domain.NewNumscriptExecution(
+		return amount, domain.NewNumscriptExecution(
 			fmt.Sprintf("posting %d has negative amount %s", index, text),
 			&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptPostingNegativeAmount{
 				NumscriptPostingNegativeAmount: &commonpb.NumscriptPostingNegativeAmountDetails{
@@ -51,7 +72,7 @@ func (p PostingProjection) LedgerPosting(index uint64) (*commonpb.Posting, uint2
 	if amount.SetFromBig(p.Amount) {
 		text := p.Amount.String()
 
-		return nil, amount, domain.NewNumscriptExecution(
+		return amount, domain.NewNumscriptExecution(
 			fmt.Sprintf("posting %d amount %s exceeds 256 bits", index, text),
 			&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptPostingAmountOverflow{
 				NumscriptPostingAmountOverflow: &commonpb.NumscriptPostingAmountOverflowDetails{
@@ -61,11 +82,15 @@ func (p PostingProjection) LedgerPosting(index uint64) (*commonpb.Posting, uint2
 		)
 	}
 
+	return amount, nil
+}
+
+func (p PostingProjection) LedgerPosting(amount *uint256.Int) *commonpb.Posting {
 	return &commonpb.Posting{
 		Source:      p.Debit.Account,
 		Destination: p.Credit.Account,
-		Amount:      commonpb.NewUint256(&amount),
+		Amount:      commonpb.NewUint256(amount),
 		Asset:       p.Debit.Asset,
 		Color:       p.Debit.Color,
-	}, amount, nil
+	}
 }

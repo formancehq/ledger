@@ -59,8 +59,8 @@ func stageLedgerExecution(ledger string, intent domain.ExecutionIntent, ctx *Con
 		}
 	}
 
-	if len(intent.Reference) > domain.MaxTransactionReferenceLength {
-		return nil, ctx.preparation.handledFailure(domain.ErrTransactionReferenceTooLong)
+	if err := intent.ValidateReference(); err != nil {
+		return nil, ctx.preparation.handledFailure(err)
 	}
 	boundaries := ctx.Boundaries
 	s := ctx.Scope

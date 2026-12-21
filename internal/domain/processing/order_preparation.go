@@ -119,7 +119,7 @@ func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.Preparatio
 	if failure := validatePreparationGap(journal); failure != nil {
 		return failure
 	}
-	if !skipsOnReferenceConflict(order) {
+	if !domain.SkipsOnReferenceConflict(order) {
 		return domain.ErrPreloadUnavailable
 	}
 
