@@ -1,0 +1,19 @@
+# The kafka-credentials Secret must be in the same namespace and have
+# ledger.formance.com/event-sink: analytics in its annotations.
+apiVersion: ledger.formance.com/v1alpha1
+kind: EventSink
+metadata:
+  name: analytics
+spec:
+  clusterRef:
+    name: my-ledger
+  kafka:
+    brokers:
+      - kafka-1.example.com:9093
+      - kafka-2.example.com:9093
+    topic: ledger-events
+    tls: true
+    saslMechanism: SCRAM-SHA-512
+    credentialsSecretRef:
+      name: kafka-credentials
+  format: json

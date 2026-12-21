@@ -16,6 +16,13 @@ An empty error by itself does not establish successful delivery.
 Filtered or internal logs can advance the cursor without external delivery;
 `Delivering=True` therefore does not establish a successful publish by itself.
 
+Kafka EventSink reconciliation must check the same-namespace Secret annotation
+and both keys before replacing an owned sink. Verify that deletion works
+without the Secret, that a lost add response or status write cannot certify
+stale credentials, and that UID or resource version changes reapply
+credentials. Compare observed delivery status separately from configuration
+sync.
+
 ## Reachability and proof
 
 For Credentials Secret identity, require the Secret UID recorded in prior

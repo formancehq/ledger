@@ -137,12 +137,31 @@ func (r *EventSinkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if exists && observed.controllerID == string(sink.UID) {
 		sink.Status.Cursor = observed.cursor
 		sink.Status.Error = observed.deliveryError
+		meta.SetStatusCondition(&sink.Status.Conditions, sinkDeliveryCondition(observed, sink.Generation))
 	} else {
 		sink.Status.Cursor = 0
 		sink.Status.Error = ""
+		meta.SetStatusCondition(&sink.Status.Conditions, sinkDeliveryCondition(actualEventSink{}, sink.Generation))
 	}
 
-	action, err := reconcileSinkRuntime(&sink, observed, exists, exec)
+	var credentials sinkCredentials
+	if sink.DeletionTimestamp.IsZero() && (!exists || observed.controllerID == string(sink.UID)) {
+		credentials, err = r.kafkaCredentials(ctx, &sink)
+		if err != nil {
+			return r.sinkFailure(ctx, &sink, "CredentialsUnavailable", err, sinkRequeueInterval)
+		}
+	}
+
+	// Invalidate the previous receipt before a new add. Otherwise an ambiguous
+	// add followed by a switch back to the old Secret could look synchronized.
+	if !exists && sink.DeletionTimestamp.IsZero() && sink.Status.CredentialsSecretUID != "" {
+		sink.Status.CredentialsSecretUID = ""
+		sink.Status.CredentialsSecretResourceVersion = ""
+
+		return r.sinkFailure(ctx, &sink, "Creating", errors.New("waiting to apply Kafka credentials"), sinkRequeueInterval)
+	}
+
+	action, err := reconcileSinkRuntime(&sink, credentials, observed, exists, exec)
 	if err != nil {
 		interval := sinkRequeueInterval
 		if action == sinkActionConflict {
@@ -168,7 +187,6 @@ func (r *EventSinkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		Type: "Synced", Status: metav1.ConditionTrue, Reason: "Configured",
 		Message: "runtime sink configuration matches this EventSink", ObservedGeneration: sink.Generation,
 	})
-	meta.SetStatusCondition(&sink.Status.Conditions, sinkDeliveryCondition(observed, sink.Generation))
 	if err := r.persistSinkStatus(ctx, &sink); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -214,7 +232,7 @@ const (
 // reconcileSinkRuntime never infers ownership from a matching name or config.
 // A failed command is retried from a fresh list because its Raft commit may
 // already have succeeded while the response was lost.
-func reconcileSinkRuntime(sink *ledgerv1alpha1.EventSink, actual actualEventSink, exists bool, exec ledgerctlSinkExec) (sinkRuntimeAction, error) {
+func reconcileSinkRuntime(sink *ledgerv1alpha1.EventSink, credentials sinkCredentials, actual actualEventSink, exists bool, exec ledgerctlSinkExec) (sinkRuntimeAction, error) {
 	owner := string(sink.UID)
 	if exists && actual.controllerID != owner {
 		if !sink.DeletionTimestamp.IsZero() {
@@ -239,7 +257,7 @@ func reconcileSinkRuntime(sink *ledgerv1alpha1.EventSink, actual actualEventSink
 		return sinkActionRemoved, nil
 	}
 	if exists {
-		if eventSinksEqual(desiredEventSink(sink), actual) {
+		if eventSinksEqual(desiredEventSink(sink), actual) && credentials.matches(sink.Status) {
 			return sinkActionSynced, nil
 		}
 		_, err := exec(ledgerctlInvocation{
@@ -252,13 +270,17 @@ func reconcileSinkRuntime(sink *ledgerv1alpha1.EventSink, actual actualEventSink
 
 		return sinkActionRemoved, nil
 	}
-	args := append(addNATSSinkArgs(desiredEventSink(sink)), "--controller-id", owner)
+	args := append(addEventSinkArgs(desiredEventSink(sink)), "--controller-id", owner)
 	if _, err := exec(ledgerctlInvocation{
 		Args:   args,
+		Stdin:  credentials.stdin,
 		Scopes: []string{"ledger:WriteOps"},
 	}); err != nil {
 		return sinkActionFailed, err
 	}
+
+	sink.Status.CredentialsSecretUID = credentials.uid
+	sink.Status.CredentialsSecretResourceVersion = credentials.version
 
 	return sinkActionAdded, nil
 }
@@ -285,7 +307,10 @@ func (r *EventSinkReconciler) persistSinkStatus(ctx context.Context, sink *ledge
 	if reflect.DeepEqual(live.Status, sink.Status) {
 		return nil
 	}
-	sink.ResourceVersion = live.ResourceVersion
+	// Do not attach an old credential revision to a newer reconciliation or a recreated CR.
+	if live.UID != sink.UID || live.ResourceVersion != sink.ResourceVersion {
+		return errors.New("EventSink changed during reconciliation")
+	}
 
 	return r.Status().Update(ctx, sink)
 }

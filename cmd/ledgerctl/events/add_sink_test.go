@@ -173,3 +173,39 @@ func TestAddSinkDefaultsToAuditTables(t *testing.T) {
 		require.False(t, flags.Changed(name), name)
 	}
 }
+
+func TestAddSinkKafkaCredentialsStdinValidation(t *testing.T) {
+	t.Parallel()
+
+	const invalid = "expected a single JSON object with nonempty username and password strings on stdin"
+	for _, tc := range []struct {
+		name  string
+		input string
+		extra string
+		want  string
+	}{
+		{"missing password", `{"username":"producer"}`, "", invalid},
+		{"empty username", `{"username":"","password":"canary"}`, "", invalid},
+		{"unknown key", `{"username":"producer","password":"secret","canary":true}`, "", invalid},
+		{"trailing data", `{"username":"producer","password":"secret"} canary`, "", invalid},
+		{"missing mechanism", "", "--kafka-sasl-mechanism=", "--kafka-sasl-credentials-stdin requires --kafka-sasl-mechanism"},
+		{"username flag", "", "--kafka-sasl-username=", "--kafka-sasl-credentials-stdin cannot be combined with --kafka-sasl-username or --kafka-sasl-password"},
+		{"password flag", "", "--kafka-sasl-password=canary", "--kafka-sasl-credentials-stdin cannot be combined with --kafka-sasl-username or --kafka-sasl-password"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			args := []string{"--name", "stream", "--kafka-brokers", "broker:9093", "--kafka-topic", "events",
+				"--kafka-sasl-mechanism", "PLAIN", "--kafka-sasl-credentials-stdin"}
+			if tc.extra != "" {
+				args = append(args, tc.extra)
+			}
+			cmd := NewAddSinkCommand()
+			cmd.SetArgs(args)
+			cmd.SetIn(strings.NewReader(tc.input))
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			require.EqualError(t, cmd.Execute(), tc.want)
+		})
+	}
+}

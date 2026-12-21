@@ -1,0 +1,100 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: event-sinks-kafka
+spec:
+  steps:
+    - name: Deploy a single voter and a Kafka sink without its Secret
+      try:
+        - apply:
+            resource:
+              apiVersion: ledger.formance.com/v1alpha1
+              kind: Cluster
+              metadata:
+                name: kafka-e2e
+              spec:
+                replicas: 1
+                image:
+                  repository: ledger
+                  tag: e2e
+                  pullPolicy: Never
+                persistence:
+                  deletionProtection: false
+        - apply:
+            resource:
+              apiVersion: ledger.formance.com/v1alpha1
+              kind: EventSink
+              metadata:
+                name: analytics
+              spec:
+                clusterRef:
+                  name: kafka-e2e
+                kafka:
+                  # Deliberately unreachable to distinguish registration from delivery.
+                  brokers: ["127.0.0.1:19093"]
+                  topic: ledger-events
+                  tls: true
+                  saslMechanism: SCRAM-SHA-512
+                  credentialsSecretRef:
+                    name: kafka-credentials
+        - assert:
+            resource:
+              apiVersion: ledger.formance.com/v1alpha1
+              kind: EventSink
+              metadata:
+                name: analytics
+              status:
+                conditions:
+                  - type: Synced
+                    status: "False"
+                    reason: CredentialsUnavailable
+    - name: Register credentials and observe the broker failure separately
+      try:
+        - apply:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: kafka-credentials
+                annotations:
+                  ledger.formance.com/event-sink: analytics
+              stringData:
+                username: producer
+                password: synthetic-original
+        - assert:
+            resource:
+              apiVersion: ledger.formance.com/v1alpha1
+              kind: EventSink
+              metadata:
+                name: analytics
+              status:
+                conditions:
+                  - type: Synced
+                    status: "True"
+                  - type: Delivering
+                    status: "False"
+                    reason: RuntimeError
+    - name: Rotate the Secret and confirm the new producer in Ledger
+      try:
+        - script:
+            timeout: 3m
+            content: |
+              set -eu
+              kubectl -n "$NAMESPACE" patch secret kafka-credentials --type merge \
+                -p '{"stringData":{"username":"rotated","password":"synthetic-replacement"}}'
+              VERSION=$(kubectl -n "$NAMESPACE" get secret kafka-credentials -o jsonpath='{.metadata.resourceVersion}')
+              kubectl -n "$NAMESPACE" wait eventsink/analytics \
+                --for="jsonpath={.status.credentialsSecretResourceVersion}=$VERSION" --timeout=140s
+              kubectl -n "$NAMESPACE" wait eventsink/analytics --for=condition=Synced --timeout=30s
+              kubectl -n "$NAMESPACE" exec ledger-kafka-e2e-0 -c ledger -- \
+                /bin/sh -c './ledgerctl events list --json --server 127.0.0.1:8888 --insecure --auth-token "$CLUSTER_SECRET"' \
+                | jq -e 'any(.sinks[]; .name == "analytics" and .kafka.saslUsername == "rotated" and .kafka.saslPassword == "(set)")'
+              kubectl -n "$NAMESPACE" get eventsink analytics -o json | jq -e 'tostring | contains("synthetic-") | not'
+    - name: Finalize the sink even after losing its Secret
+      try:
+        - script:
+            timeout: 90s
+            content: |
+              set -eu
+              kubectl -n "$NAMESPACE" delete secret kafka-credentials
+              kubectl -n "$NAMESPACE" delete eventsink analytics --timeout=75s

@@ -5270,6 +5270,11 @@ omits the Secret row when no HMAC secret is set.
 
 Currently supported sink types: **NATS JetStream**, **ClickHouse**, **Kafka**, **HTTP**, **Databricks**.
 
+Use `--kafka-sasl-credentials-stdin` to keep credentials out of process arguments.
+Supply one JSON object such as `{"username":"producer","password":"example"}` and close stdin.
+Ledger still replicates the credentials in the sink configuration. Upgrade
+`ledgerctl` before using this flag. Existing flag-based commands remain valid.
+
 RC.7 NATS sinks publish audit envelopes to `{topic}.audit`. Configure stream
 filters, consumer filters and permissions for that subject. The payload retains
 the original ledger names and can carry logs for several ledgers in one entry.
@@ -5294,7 +5299,7 @@ ledgerctl events add-sink --name streaming --kafka-brokers localhost:9092 --kafk
 
 # Add a Kafka sink with SASL authentication
 ledgerctl events add-sink --name streaming --kafka-brokers broker1:9092,broker2:9092 --kafka-topic ledger-events \
-  --kafka-tls --kafka-sasl-mechanism SCRAM-SHA-256 --kafka-sasl-username user --kafka-sasl-password pass
+  --kafka-tls --kafka-sasl-mechanism SCRAM-SHA-256 --kafka-sasl-credentials-stdin < credentials.json
 
 # Add an HTTP webhook sink
 ledgerctl events add-sink --name webhook --http-endpoint https://example.com/webhooks/ledger
@@ -5320,6 +5325,7 @@ ledgerctl events add-sink --name webhook --http-endpoint https://example.com/web
 | `--kafka-sasl-mechanism` | | Kafka SASL mechanism (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`) |
 | `--kafka-sasl-username` | | Kafka SASL username |
 | `--kafka-sasl-password` | | Kafka SASL password |
+| `--kafka-sasl-credentials-stdin` | `false` | Read one JSON object with nonempty `username` and `password` strings. Requires `--kafka-sasl-mechanism` and excludes the SASL username and password flags. |
 | `--http-endpoint` | | HTTP webhook endpoint URL (required for HTTP sinks) |
 | `--http-secret` | | HMAC-SHA256 secret for `X-Webhook-Signature` header |
 | `--databricks-host` | | Databricks SQL warehouse host (required for Databricks sinks) |

@@ -165,6 +165,7 @@ func TestEventsCommandsRedactURLCredentialsInOutput(t *testing.T) {
 	}
 
 	type addSinkCase struct {
+		stdin        string
 		name         string
 		flags        []string
 		credentials  []string
@@ -173,6 +174,16 @@ func TestEventsCommandsRedactURLCredentialsInOutput(t *testing.T) {
 		httpSecret   string
 	}
 	addCases := []addSinkCase{
+		{
+			name: "Kafka SASL via stdin",
+			flags: []string{
+				"--kafka-brokers", "broker:9093", "--kafka-topic", "events", "--kafka-tls",
+				"--kafka-sasl-mechanism", "SCRAM-SHA-256", "--kafka-sasl-credentials-stdin",
+			},
+			stdin:       `{"username":"producer","password":"kafka-output-canary\n "}`,
+			credentials: []string{"kafka-output-canary"},
+			controls:    []string{"stream", "broker:9093", "events"},
+		},
 		{
 			name: "NATS password",
 			flags: []string{
@@ -277,7 +288,7 @@ func TestEventsCommandsRedactURLCredentialsInOutput(t *testing.T) {
 					args = append(args, "--result-file="+resultPath)
 				}
 
-				output := executeEventsCommand(t, args)
+				output := executeEventsCommandWithInput(t, args, addCase.stdin)
 				for _, credential := range addCase.credentials {
 					assert.NotContains(t, output, credential)
 				}
@@ -307,13 +318,20 @@ func TestEventsCommandsRedactURLCredentialsInOutput(t *testing.T) {
 
 				select {
 				case request := <-fixture.applyRequests:
-					if addCase.httpEndpoint != "" {
+					switch {
+					case addCase.stdin != "":
+						require.Len(t, request.GetUnsigned().GetRequests(), 1)
+						kafka := request.GetUnsigned().GetRequests()[0].GetAddEventsSink().GetConfig().GetKafka()
+						require.NotNil(t, kafka)
+						assert.Equal(t, "producer", kafka.GetSaslUsername())
+						assert.Equal(t, "kafka-output-canary\n ", kafka.GetSaslPassword())
+					case addCase.httpEndpoint != "":
 						require.Len(t, request.GetUnsigned().GetRequests(), 1)
 						httpConfig := request.GetUnsigned().GetRequests()[0].GetAddEventsSink().GetConfig().GetHttp()
 						require.NotNil(t, httpConfig)
 						assert.Equal(t, addCase.httpEndpoint, httpConfig.GetEndpoint(), "Apply must receive the exact original endpoint")
 						assert.Equal(t, addCase.httpSecret, httpConfig.GetSecret(), "Apply must receive the exact original HMAC secret")
-					} else {
+					default:
 						for _, credential := range addCase.credentials {
 							assert.Contains(t, request.String(), credential, "Apply must receive the original credential")
 						}
@@ -329,6 +347,12 @@ func TestEventsCommandsRedactURLCredentialsInOutput(t *testing.T) {
 func executeEventsCommand(t *testing.T, args []string) string {
 	t.Helper()
 
+	return executeEventsCommandWithInput(t, args, "")
+}
+
+func executeEventsCommandWithInput(t *testing.T, args []string, input string) string {
+	t.Helper()
+
 	stdout, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
 	require.NoError(t, err)
 	originalStdout := os.Stdout
@@ -340,6 +364,7 @@ func executeEventsCommand(t *testing.T, args []string) string {
 	}()
 
 	root := newRootCommand()
+	root.SetIn(strings.NewReader(input))
 	root.SetArgs(args)
 	require.NoError(t, root.ExecuteContext(t.Context()))
 	require.NoError(t, stdout.Close())

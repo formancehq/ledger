@@ -555,11 +555,28 @@ On an existing Cluster, increase `spec.clusterPolicyRevision` when changing
 the opt-in or sizing. Follow the
 [sizing and policy revision procedure](../../docs/ops/deployment-profiles.md#enable-application-bloom-filters-only-with-a-cardinality-plan).
 
-### Configure a NATS Event Sink
+### Configure an Event Sink
 
 Create an `EventSink` in the same namespace as its referenced `Cluster`. The
-resource name is the Ledger sink name. Create the NATS JetStream stream first;
-its subjects must include the topics derived from the configured prefix
+resource name is the Ledger sink name. Set exactly one of `spec.nats` and
+`spec.kafka`. Existing NATS manifests need no changes.
+
+The operator applies creation and edits through Ledger's replicated runtime
+API without restarting the StatefulSet. `status.conditions` reports
+reconciliation state. `status.cursor` and `status.error` expose delivery
+progress and the current delivery error. `Delivering=Unknown` means Ledger has
+not yet reported a sink status or the cursor remains zero, even
+when its configuration is synced. Startup and delivery errors set
+`Delivering=False`. Cursor progress without a recorded error sets
+`Delivering=True`. Filtered or internal logs can advance the cursor without
+external delivery, so this condition alone does not prove a publish. The
+operator adds a finalizer and removes the runtime sink before the `EventSink`
+can be deleted. A same-name sink that this resource does not own is left
+untouched.
+
+#### Configure a NATS Event Sink
+
+Create the NATS JetStream stream first. Its subjects must include the topics derived from the configured prefix
 (`<topic>.<ledger>.<event-type-lowercase>`). For this example, the stream should
 capture `ledger.events.>`:
 
@@ -580,24 +597,56 @@ spec:
 A ready to apply example is in
 [`config/samples/ledger_v1alpha1_eventsink.yaml`](config/samples/ledger_v1alpha1_eventsink.yaml).
 
-The operator applies creation and edits through Ledger's replicated runtime
-API without restarting the StatefulSet. `status.conditions` reports
-reconciliation state; `status.cursor` and `status.error` expose delivery
-progress and the current delivery error. `Delivering=Unknown` means Ledger has
-not yet reported a sink status or the cursor remains zero, even
-when its configuration is synced. Startup and delivery errors set
-`Delivering=False`; cursor progress without a recorded error sets
-`Delivering=True`. Filtered or internal logs can advance the cursor without
-external delivery, so this condition alone does not prove a publish. The
-operator adds a finalizer and removes the runtime sink before the `EventSink`
-can be deleted. A same-name sink that this resource does not own is left
-untouched.
-
 The published Ledger image includes NATS sink support. When
 `Cluster.spec.networkPolicy.enabled` restricts egress, allow TCP access to the
 NATS service with `Cluster.spec.networkPolicy.additionalEgress`. Do not embed
-credentials in the NATS URL: Kubernetes custom resource specs are not secret
-storage.
+credentials in the NATS URL. Kubernetes stores the resource spec outside
+Secret storage.
+
+#### Configure a Kafka Event Sink
+
+Install the updated CRD and operator before creating a Kafka sink. Use a
+Ledger image built with the `kafka` tag. For SASL, finish rolling out an image
+that includes `ledgerctl events add-sink --kafka-sasl-credentials-stdin`
+to all Ledger pods before enabling authentication. Allow broker egress
+through `Cluster.spec.networkPolicy.additionalEgress` if needed.
+
+Use the [Kafka sample](config/samples/ledger_v1alpha1_eventsink_kafka.yaml)
+and set the cluster name, broker addresses and topic. To use SASL, set
+`tls: true`, choose `PLAIN`, `SCRAM-SHA-256` or `SCRAM-SHA-512` for
+`saslMechanism`, and set `credentialsSecretRef.name`. For unauthenticated
+connections, omit both `saslMechanism` and `credentialsSecretRef`.
+
+Provision the Secret in the EventSink namespace with nonempty `username` and
+`password` keys. Its owner must explicitly authorize the EventSink by name.
+For the sample, set the following metadata on the Secret through your secret
+manager.
+
+```yaml
+metadata:
+  name: kafka-credentials
+  annotations:
+    ledger.formance.com/event-sink: analytics
+```
+
+Restrict EventSink writes to trusted users. They can choose the destination
+that receives events and authenticates the producer with the authorized
+Secret. The operator reads the credentials and sends them to `ledgerctl`
+through standard input. Ledger persists the values in its replicated sink
+configuration and audit history. Protect access to Ledger storage and backups.
+
+Ledger masks the password in `ledgerctl events list` and exposes the username.
+Deleting the Secret or removing its annotation blocks reconciliation and
+leaves an existing sink running. To revoke access, revoke the credentials at
+the broker. Deleting the EventSink still removes the managed sink.
+
+The operator checks for Secret changes by UID and resource version at each
+reconciliation, normally once per minute for a synced sink. Even a
+metadata-only edit can trigger replacement. During replacement the operator
+removes the sink and adds it again on a later reconciliation. Publication
+pauses between those operations. Ledger resumes from the cursor retained for
+that name, with possible duplicate deliveries. Use a new sink name for a new
+destination that needs its own cursor.
 
 ## Helm Values
 

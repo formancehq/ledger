@@ -1,6 +1,7 @@
 package events
 
 import (
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"sort"
@@ -44,7 +45,7 @@ Examples:
 
   # Add a Kafka sink with SASL authentication
   ledgerctl events add-sink --name streaming --kafka-brokers broker1:9092,broker2:9092 --kafka-topic ledger-events \
-    --kafka-tls --kafka-sasl-mechanism SCRAM-SHA-256 --kafka-sasl-username user --kafka-sasl-password pass
+    --kafka-tls --kafka-sasl-mechanism SCRAM-SHA-256 --kafka-sasl-credentials-stdin < credentials.json
 
   # Add an HTTP webhook sink
   ledgerctl events add-sink --name webhook --http-endpoint https://example.com/webhooks/ledger
@@ -85,6 +86,7 @@ Examples:
 	cmdutil.RegisterEnumCompletion(cmd, "kafka-sasl-mechanism", "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512")
 	cmd.Flags().String("kafka-sasl-username", "", "Kafka SASL username")
 	cmd.Flags().String("kafka-sasl-password", "", "Kafka SASL password")
+	cmd.Flags().Bool("kafka-sasl-credentials-stdin", false, "Read Kafka SASL username and password as one JSON object from stdin (requires --kafka-sasl-mechanism, replaces username and password flags)")
 	cmd.Flags().String("http-endpoint", "", "HTTP webhook endpoint URL")
 	cmd.Flags().String("http-secret", "", "HMAC-SHA256 secret for X-Webhook-Signature header")
 	cmd.Flags().String("databricks-host", "", "Databricks server hostname (e.g. adb-123456.azuredatabricks.net)")
@@ -126,6 +128,7 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 		kafkaTLS, _        = cmd.Flags().GetBool("kafka-tls")
 		kafkaSASL, _       = cmd.Flags().GetString("kafka-sasl-mechanism")
 		kafkaUser, _       = cmd.Flags().GetString("kafka-sasl-username")
+		kafkaStdin, _      = cmd.Flags().GetBool("kafka-sasl-credentials-stdin")
 		kafkaPass, _       = cmd.Flags().GetString("kafka-sasl-password")
 		httpEndpoint, _    = cmd.Flags().GetString("http-endpoint")
 		httpSecret, _      = cmd.Flags().GetString("http-secret")
@@ -148,7 +151,7 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 
 	hasNATS := natsURL != "" || natsTopic != ""
 	hasCH := chDSN != ""
-	hasKafka := kafkaBrokersStr != "" || kafkaTopic != "" || flagChanged("kafka-max-message-bytes")
+	hasKafka := kafkaBrokersStr != "" || kafkaTopic != "" || flagChanged("kafka-max-message-bytes") || kafkaStdin
 	hasHTTP := httpEndpoint != ""
 	// Detect Databricks intent from any --databricks-* flag the user actually
 	// set. Keying on dbHost alone silently swallows OAuth-only invocations
@@ -248,6 +251,25 @@ func runAddSink(cmd *cobra.Command, _ []string) error {
 	case hasKafka:
 		if kafkaBrokersStr == "" || kafkaTopic == "" {
 			return errors.New("--kafka-brokers and --kafka-topic are both required for Kafka sinks")
+		}
+
+		if kafkaStdin {
+			if flagChanged("kafka-sasl-username") || flagChanged("kafka-sasl-password") {
+				return errors.New("--kafka-sasl-credentials-stdin cannot be combined with --kafka-sasl-username or --kafka-sasl-password")
+			}
+			if kafkaSASL == "" {
+				return errors.New("--kafka-sasl-credentials-stdin requires --kafka-sasl-mechanism")
+			}
+			var credentials struct {
+				Username string `json:"username"`
+				Password string `json:"password"`
+			}
+			// Decoder diagnostics can include input bytes and must stay private.
+			if err := jsonv2.UnmarshalRead(cmd.InOrStdin(), &credentials, jsonv2.RejectUnknownMembers(true)); err != nil ||
+				credentials.Username == "" || credentials.Password == "" {
+				return errors.New("expected a single JSON object with nonempty username and password strings on stdin")
+			}
+			kafkaUser, kafkaPass = credentials.Username, credentials.Password
 		}
 
 		brokers := strings.Split(kafkaBrokersStr, ",")

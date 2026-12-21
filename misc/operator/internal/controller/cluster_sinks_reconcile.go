@@ -16,5 +16,5 @@ const (
 // Like LedgerReconciler.ledgerctlExecOutput, it execs only into a pod-0
 // controlled by the Cluster's own StatefulSet.
 func (r *ClusterReconciler) ledgerctlExecOutput(ctx context.Context, cluster *ledgerv1alpha1.Cluster, grpcPort int32, invocation ledgerctlInvocation) (string, error) {
-	return execLedgerctlOutput(ctx, r.Client, r.Config, r.Clientset, podExec, cluster, grpcPort, invocation)
+	return execLedgerctlOutput(ctx, r.Client, r.Config, r.Clientset, podExecWithStdin(invocation.Stdin), cluster, grpcPort, invocation)
 }

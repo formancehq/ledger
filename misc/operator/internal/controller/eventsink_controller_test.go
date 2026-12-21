@@ -22,7 +22,7 @@ func testEventSink() *ledgerv1alpha1.EventSink {
 		ObjectMeta: metav1.ObjectMeta{Name: "primary", UID: types.UID("sink-uid")},
 		Spec: ledgerv1alpha1.EventSinkSpec{
 			ClusterRef: ledgerv1alpha1.EventSinkClusterRef{Name: "cluster"},
-			NATS:       ledgerv1alpha1.EventSinkNATSSpec{URL: "nats://nats:4222", Topic: "ledger.events"},
+			NATS:       &ledgerv1alpha1.EventSinkNATSSpec{URL: "nats://nats:4222", Topic: "ledger.events"},
 		},
 	}
 }
@@ -98,8 +98,8 @@ func TestEventSinkDeliveryConditionRequiresObservedStatus(t *testing.T) {
 func TestEventSinkNeverMutatesAnExternalName(t *testing.T) {
 	t.Parallel()
 	sink := testEventSink()
-	actual := actualEventSink{kind: "nats", nats: desiredEventSink(sink)}
-	action, err := reconcileSinkRuntime(sink, actual, true, func(ledgerctlInvocation) (string, error) {
+	actual := actualEventSink{kind: "nats", config: desiredEventSink(sink)}
+	action, err := reconcileSinkRuntime(sink, sinkCredentials{}, actual, true, func(ledgerctlInvocation) (string, error) {
 		t.Fatal("external sink was mutated")
 
 		return "", nil
@@ -109,7 +109,7 @@ func TestEventSinkNeverMutatesAnExternalName(t *testing.T) {
 
 	now := metav1.Now()
 	sink.DeletionTimestamp = &now
-	action, err = reconcileSinkRuntime(sink, actual, true, func(ledgerctlInvocation) (string, error) {
+	action, err = reconcileSinkRuntime(sink, sinkCredentials{}, actual, true, func(ledgerctlInvocation) (string, error) {
 		t.Fatal("external sink was deleted")
 
 		return "", nil
@@ -129,14 +129,14 @@ func TestEventSinkRecoversAnAmbiguousAddByReadingOwner(t *testing.T) {
 
 		return "", errors.New("response lost")
 	}
-	action, err := reconcileSinkRuntime(sink, actualEventSink{}, false, exec)
+	action, err := reconcileSinkRuntime(sink, sinkCredentials{}, actualEventSink{}, false, exec)
 	require.Error(t, err)
 	require.Equal(t, sinkActionFailed, action)
 	require.Equal(t, "--controller-id", calls[0][len(calls[0])-2])
 	require.Equal(t, "sink-uid", calls[0][len(calls[0])-1])
 
-	actual := actualEventSink{kind: "nats", controllerID: "sink-uid", nats: desiredEventSink(sink)}
-	action, err = reconcileSinkRuntime(sink, actual, true, func(ledgerctlInvocation) (string, error) {
+	actual := actualEventSink{kind: "nats", controllerID: "sink-uid", config: desiredEventSink(sink)}
+	action, err = reconcileSinkRuntime(sink, sinkCredentials{}, actual, true, func(ledgerctlInvocation) (string, error) {
 		t.Fatal("confirmed sink was added again")
 
 		return "", nil
@@ -148,8 +148,8 @@ func TestEventSinkRecoversAnAmbiguousAddByReadingOwner(t *testing.T) {
 func TestEventSinkUpdateAndDeletionUseGuardedRemove(t *testing.T) {
 	t.Parallel()
 	sink := testEventSink()
-	actual := actualEventSink{kind: "nats", controllerID: "sink-uid", nats: desiredEventSink(sink)}
-	actual.nats.topic = "old.topic"
+	actual := actualEventSink{kind: "nats", controllerID: "sink-uid", config: desiredEventSink(sink)}
+	actual.config.topic = "old.topic"
 	var calls [][]string
 	exec := func(invocation ledgerctlInvocation) (string, error) {
 		require.Equal(t, []string{"ledger:WriteOps"}, invocation.Scopes)
@@ -158,19 +158,19 @@ func TestEventSinkUpdateAndDeletionUseGuardedRemove(t *testing.T) {
 
 		return "", nil
 	}
-	action, err := reconcileSinkRuntime(sink, actual, true, exec)
+	action, err := reconcileSinkRuntime(sink, sinkCredentials{}, actual, true, exec)
 	require.NoError(t, err)
 	require.Equal(t, sinkActionRemoved, action)
 	require.Equal(t, []string{"events", "remove-sink", "--name", "primary", "--controller-id", "sink-uid"}, calls[0])
 
 	now := metav1.Now()
 	sink.DeletionTimestamp = &now
-	actual.nats.topic = sink.Spec.NATS.Topic
-	action, err = reconcileSinkRuntime(sink, actual, true, exec)
+	actual.config.topic = sink.Spec.NATS.Topic
+	action, err = reconcileSinkRuntime(sink, sinkCredentials{}, actual, true, exec)
 	require.NoError(t, err)
 	require.Equal(t, sinkActionRemoved, action)
 	require.Equal(t, calls[0], calls[1])
-	action, err = reconcileSinkRuntime(sink, actualEventSink{}, false, exec)
+	action, err = reconcileSinkRuntime(sink, sinkCredentials{}, actualEventSink{}, false, exec)
 	require.NoError(t, err)
 	require.Equal(t, sinkActionAbsent, action)
 	require.Len(t, calls, 2)
