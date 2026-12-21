@@ -142,7 +142,7 @@ func processDeleteMetadata(ledger string, order *raftcmdpb.DeleteMetadataOrder, 
 		// Existence check (METADATA_NOT_FOUND on miss) — the stored value
 		// itself is no longer captured into the log; the indexer resolves
 		// the old encoded value via the reverse map on apply.
-		if _, err := s.AccountMetadata().Get(metaKey); err != nil {
+		if _, err := readCurrentAccountMetadata(s, metaKey); err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
 				return nil, &domain.ErrMetadataNotFound{
 					Target: target.Account.GetAddr(),

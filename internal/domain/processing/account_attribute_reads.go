@@ -19,21 +19,56 @@ type AccountCandidate[R any] struct {
 // accountAttributeView supplies covered raw reads to the processors. The
 // processor decides which birth, if any, can supply a domain payload.
 type accountAttributeView interface {
-	Scope
 	AccountIncarnation(domain.AccountKey) (commonpb.AccountIncarnationReader, error)
 	VolumeCandidate(domain.VolumeKey, bool) (AccountCandidate[raftcmdpb.VolumePairReader], error)
 	AccountMetadataCandidate(domain.MetadataKey, bool) (AccountCandidate[commonpb.MetadataValueReader], error)
 }
 
-type accountReadAccessor[K AccessorKey, V, R any] struct {
-	Accessor[K, V, R]
+// readCurrentVolume is called by the posting and Numscript processors.
+// Orders with skip handling see their buffered writes before covered candidates.
+func readCurrentVolume(scope Scope, key domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
+	view, overlay := accountReadSource(scope)
+	if view == nil {
+		return scope.Volumes().Get(key)
+	}
+	if overlay != nil {
+		if value, staged, err := overlay.volumes.getStaged(key); staged {
+			return value, err
+		}
+	}
 
-	read  func(K, bool) (AccountCandidate[R], error)
-	owner func(K) (commonpb.AccountIncarnationReader, error)
+	return readAccountAttribute(key, view.VolumeCandidate, func(key domain.VolumeKey) (commonpb.AccountIncarnationReader, error) {
+		return view.AccountIncarnation(key.AccountKey)
+	})
 }
 
-func (a *accountReadAccessor[K, V, R]) Get(key K) (R, error) {
-	return readAccountAttribute(key, a.read, a.owner)
+func readCurrentAccountMetadata(scope Scope, key domain.MetadataKey) (commonpb.MetadataValueReader, error) {
+	view, overlay := accountReadSource(scope)
+	if view == nil {
+		return scope.AccountMetadata().Get(key)
+	}
+	if overlay != nil {
+		if value, staged, err := overlay.accountMetadata.getStaged(key); staged {
+			return value, err
+		}
+	}
+
+	return readAccountAttribute(key, view.AccountMetadataCandidate, func(key domain.MetadataKey) (commonpb.AccountIncarnationReader, error) {
+		return view.AccountIncarnation(key.AccountKey)
+	})
+}
+
+func accountReadSource(scope Scope) (accountAttributeView, *orderOverlayScope) {
+	if safe, ok := scope.(*skipSafeScope); ok {
+		scope = safe.inner
+	}
+	overlay, ok := scope.(*orderOverlayScope)
+	if ok {
+		scope = overlay.Scope
+	}
+	view, _ := scope.(accountAttributeView)
+
+	return view, overlay
 }
 
 func readAccountAttribute[K, R any](
@@ -95,44 +130,4 @@ func EqualAccountBirth(left, right *uint64) bool {
 	}
 
 	return *left == *right
-}
-
-type accountReadingScope struct {
-	Scope
-
-	volumes  accountReadAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]
-	metadata accountReadAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]
-}
-
-func (s *accountReadingScope) Volumes() Accessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader] {
-	return &s.volumes
-}
-
-func (s *accountReadingScope) AccountMetadata() Accessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader] {
-	return &s.metadata
-}
-
-func withAccountReads(scope Scope) Scope {
-	raw, ok := scope.(accountAttributeView)
-	if !ok {
-		return scope
-	}
-
-	return &accountReadingScope{
-		Scope: scope,
-		volumes: accountReadAccessor[domain.VolumeKey, *raftcmdpb.VolumePair, raftcmdpb.VolumePairReader]{
-			Accessor: scope.Volumes(),
-			read:     raw.VolumeCandidate,
-			owner: func(key domain.VolumeKey) (commonpb.AccountIncarnationReader, error) {
-				return raw.AccountIncarnation(key.AccountKey)
-			},
-		},
-		metadata: accountReadAccessor[domain.MetadataKey, *commonpb.MetadataValue, commonpb.MetadataValueReader]{
-			Accessor: scope.AccountMetadata(),
-			read:     raw.AccountMetadataCandidate,
-			owner: func(key domain.MetadataKey) (commonpb.AccountIncarnationReader, error) {
-				return raw.AccountIncarnation(key.AccountKey)
-			},
-		},
-	}
 }

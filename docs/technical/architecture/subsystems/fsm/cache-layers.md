@@ -69,12 +69,12 @@ Coverage bits for technical updates are computed by the runner's per-`WriteOpera
 
 A read at the handler level therefore travels: `Scope` (gate) → overlay → underlying KeyStore → cache, with **no Pebble Get** anywhere on the path.
 
-Account order processors receive covered volume and metadata candidates from
-the canonical cache slot. They resolve the account owner only for a live
+Account order processors explicitly read covered volume and metadata candidates
+from the canonical cache slot. They resolve the account owner only for a live
 candidate, compare the birth, and unwrap the protobuf payload. A candidate
 from a different birth allows a lookup in Gen1. A current-birth tombstone
-shadows Gen1. Values staged by the current order are visible through its
-overlay. The write set stamps the new value and counts a previous volume row
+shadows Gen1. Processors check the rollback overlay first to see values staged by the
+current order. The write set stamps the new value and counts a previous volume row
 only when it belongs to that lifetime. The durable mirror encodes the exact
 Gen0 value installed by the write set. See the
 [account lifecycle contract](../attributes/account-lifecycle.md).

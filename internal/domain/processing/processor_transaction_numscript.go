@@ -337,7 +337,7 @@ func (s *scopeValueSource) Metadata(account, key string) (string, bool, error) {
 		Key: key,
 	}
 
-	valueReader, err := s.store.AccountMetadata().Get(metaKey)
+	valueReader, err := readCurrentAccountMetadata(s.store, metaKey)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return "", false, err
 	}

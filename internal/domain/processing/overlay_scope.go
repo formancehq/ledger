@@ -282,17 +282,22 @@ func newStagedAccessor[K AccessorKey, V any, R any](
 }
 
 func (a *stagedAccessor[K, V, R]) Get(key K) (R, error) {
-	if _, deleted := a.deletes[key]; deleted {
-		var zero R
-
-		return zero, domain.ErrNotFound
-	}
-
-	if v, ok := a.staged[key]; ok {
-		return a.asReader(v), nil
+	if value, staged, err := a.getStaged(key); staged {
+		return value, err
 	}
 
 	return a.parent.Get(key)
+}
+
+func (a *stagedAccessor[K, V, R]) getStaged(key K) (value R, staged bool, err error) {
+	if _, deleted := a.deletes[key]; deleted {
+		return value, true, domain.ErrNotFound
+	}
+	if v, ok := a.staged[key]; ok {
+		return a.asReader(v), true, nil
+	}
+
+	return value, false, nil
 }
 
 func (a *stagedAccessor[K, V, R]) Put(key K, value V) {

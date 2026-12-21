@@ -23,7 +23,7 @@ var zeroVolumePair = &raftcmdpb.VolumePair{
 // readVolumeOrZero is the canonical helper for the FSM apply path's volume
 // reads (EN-1378). Admission emits a Declare plan for volume keys it
 // resolved as absent in Pebble — the FSM-side cache stays empty and
-// Scope.Volumes().Get returns domain.ErrNotFound. By convention that is a
+// the canonical volume read returns domain.ErrNotFound. By convention that is a
 // fresh (account, asset) with zero balance, synthesised here so callers
 // never special-case the absent path.
 //
@@ -31,7 +31,7 @@ var zeroVolumePair = &raftcmdpb.VolumePair{
 // never declared) is NOT domain.ErrNotFound and propagates unchanged so
 // the coverage gate keeps catching admission bugs.
 func readVolumeOrZero(s Scope, key domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
-	reader, err := s.Volumes().Get(key)
+	reader, err := readCurrentVolume(s, key)
 	if err == nil {
 		return reader, nil
 	}

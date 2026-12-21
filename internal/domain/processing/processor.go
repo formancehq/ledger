@@ -327,7 +327,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// skipSafeScope does not embed Scope, so a future method added to
 		// the interface fails to compile until it is explicitly
 		// classified there.
-		processScope := withAccountReads(orderScope)
+		processScope := orderScope
 
 		var overlay *orderOverlayScope
 		if len(orderSkippableReasons(order)) > 0 {
