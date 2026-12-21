@@ -54,6 +54,10 @@ through a later persistence-mode change. Pending writes still undergo final-char
 classification; a chart-only proposal never scans or reclassifies stored accounts.
 
 Per-order changes stay in the proposal overlay. A later rejection discards them.
+The processing lifecycle component decides births, live-cell counts, closures
+and closing-log annotations after each successful account-writing order. Its
+two-operation state interface reads covered touched state and stages the
+resulting effects; `WriteSet` owns cache identities and final publication.
 After successful validation, Merge first stages surviving-lifetime zero cells
 back into the overlay and merges its values into the parent cache. This creates
 any new cell's slot before purge can tombstone it. Closed lifetimes need no

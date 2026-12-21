@@ -240,13 +240,6 @@ func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scope
 	return p.processOrders(orders, scopeFactory, sink, true)
 }
 
-// EphemeralOrderFinalizer stages lifetime changes after a successful order,
-// before the next order can read its accounts. It must not publish parent-cache
-// or durable mutations: proposal-wide validation can still reject the batch.
-type EphemeralOrderFinalizer interface {
-	FinalizeEphemeralOrder(Scope, *commonpb.Log, []accounttype.CompiledType) domain.Describable
-}
-
 func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
@@ -264,6 +257,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	}
 
 	var ephemeralLedgers map[string]bool
+	var lifecycle *ephemeralLifecycle
 	ctx.metadataBudget = &commandMetadataBudget{}
 	for _, order := range orders {
 		ctx.metadataBudget.bytes += domain.OrderMetadataSize(order)
@@ -456,8 +450,13 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 				}
 			}
 			if ephemeralLedgers[apply.GetLedgerName()] {
-				if finalizer, ok := sink.(EphemeralOrderFinalizer); ok {
-					if err := finalizer.FinalizeEphemeralOrder(orderScope, log, compiled); err != nil {
+				if lifecycle == nil {
+					if state, ok := sink.(EphemeralState); ok {
+						lifecycle = &ephemeralLifecycle{store: state}
+					}
+				}
+				if lifecycle != nil {
+					if err := lifecycle.finalize(orderScope, log, compiled); err != nil {
 						return nil, err
 					}
 				}

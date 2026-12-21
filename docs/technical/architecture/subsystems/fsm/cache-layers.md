@@ -69,6 +69,15 @@ Coverage bits for technical updates are computed by the runner's per-`WriteOpera
 
 A read at the handler level therefore travels: `Scope` (gate) → overlay → underlying KeyStore → cache, with **no Pebble Get** anywhere on the path.
 
+## Account lifecycle
+
+EPHEMERAL account lifetime decisions belong to the proposal-local processing
+component, after a successful order and before the next order runs. Its
+`EphemeralState` adapter on `WriteSet` reads only covered touched state and
+stages the resulting effects. It publishes no parent-cache or durable changes;
+those remain in `WriteSet.Merge`. NORMAL and TRANSIENT keep their existing
+proposal-final paths. See [account lifecycle](../attributes/account-lifecycle.md).
+
 ## Ledger configuration ownership
 
 `Context.LedgerInfo` is an immutable `LedgerInfoReader`. Read-only apply

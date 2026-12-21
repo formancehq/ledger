@@ -118,7 +118,7 @@ type WriteSet struct {
 	gatedLedgerTypes       map[string]gatedLedgerType
 	incarnationsEnabled    bool
 	closedAccounts         []accountClosure
-	ephemeralAccounts      map[domain.AccountKey]*ephemeralOrderState
+	ephemeralAccounts      map[domain.AccountKey]*ephemeralAccountWrites
 	ephemeralChartChanges  map[string]bool
 	ephemeralVolumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
 
