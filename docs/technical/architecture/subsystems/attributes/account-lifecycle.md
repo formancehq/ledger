@@ -108,8 +108,13 @@ other arithmetic errors fail prediction. The independent incarnation verifier
 keeps its own lifetime rule rather than sharing this calculation.
 
 Processors describe account changes with an explicit order-local `AccountEffects`
-collection. Shared helpers retain each touched volume cell's actual first prior
-row and final value, plus touched account metadata keys and whether their latest
+collection restricted to conservative EPHEMERAL candidates. Before dispatch,
+the processor selects patterns from the already covered ledger reader and
+immutable proposed additions. Initial patterns, including hidden fallbacks, stay
+selected across chart removals and overrides for the rest of the proposal.
+Ordinary account writes reach the same scoped accessors without effect maps,
+prior/final snapshots, or extra capture reads. Shared helpers retain each
+candidate volume cell's actual first prior row and final value, plus touched account metadata keys and whether their latest
 mutation deletes them. Direct postings, Numscript, reverts, metadata-only orders
 and mirror orders use the same helpers. Posting capture reuses the existing covered read;
 repeated writes retain the first prior row and replace only the final value.
@@ -130,11 +135,11 @@ optional writer or finalizer capability. Raw-store fixtures construct effects
 with test-only adapters; production finalization never discovers mutations by
 walking accessor slots or rereading the parent write set.
 
-The collection costs O(V + M) memory for distinct volume and metadata keys in
-one order, including ordinary accounts, and is discarded after completion.
-Prior/final volume snapshots detach mutable values. Capturing final snapshots adds
-O(P) allocations across P posting-side writes, including ordinary accounts;
-retained memory is bounded by the distinct keys in the current order. No additional preload keys,
+The collection costs O(V + M) memory for distinct candidate volume and metadata
+keys in one order and is discarded after completion. Prior/final volume snapshots
+detach mutable values. Capturing final snapshots adds O(P) allocations across P
+candidate posting-side writes. Ordinary posting-side writes allocate no snapshots.
+Retained memory is bounded by the distinct keys in the current order. No additional preload keys,
 Pebble reads, WAL fields or proposal fields are introduced. Only candidate
 accounts enter the proposal-wide lifetime/accounting journal. Volume keys are
 grouped per account for finalization and sorted within each group; no account
@@ -167,7 +172,9 @@ Pending metadata writes are grouped by account so closure drops that account's
 map directly, without an auxiliary candidate-key index or unrelated scans. State is bounded
 by candidate accounts and touched keys in the request, independent of retained
 assets/colors. Successfully read base balances and charts are memoized for that
-admission attempt; no lifecycle locks cross proposal submission. Posting-only
+admission attempt. NORMAL-only charts need no pattern compilation; mixed charts
+reuse an ephemeral-only candidate list until the chart changes. Chart loading
+still performs one ledger read per ledger in a scripted batch; no lifecycle locks cross proposal submission. Posting-only
 batches skip this additional admission work. Audit replay, the independent
 incarnation verifier, and the log-replay checker apply the same order boundaries;
 checkpoint restore retains the final committed lifetime. Admission and apply
@@ -182,3 +189,11 @@ for one touched cell and incarnation counts representing 0 or 10,000 retained
 zero cells, without declaring or loading those retained cells. `BenchmarkEphemeralOrderFinalization` compares the same retained-cell counts
 using the pinned development toolchain. This isolates
 lifecycle staging; it excludes posting execution and storage commit.
+
+`TestProcessOrdersNormalAccountsSkipLifecycleCapture` exercises a 50-order
+Numscript batch with an ordinary chart and a mixed chart, verifies absent
+lifecycle maps, and checks that metadata writes still reach the scope.
+`BenchmarkNormalAccountPostingEffects` includes 50 hot-account posting
+executions per iteration and compares unconditional capture with selective
+capture. It isolates posting/capture work; it does not measure Numscript,
+admission, cache publication, or durable commit.

@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -12,6 +13,11 @@ import (
 // capture; completion consumes successful effects only. A skipped order drops
 // these effects together with its staged writes.
 type AccountEffects struct {
+	// Selective capture is configured from the covered ledger chart before dispatch.
+	// An unconfigured collection remains useful to raw writers and recovery fixtures.
+	selective  bool
+	candidates []accounttype.CompiledType
+
 	Volumes  map[domain.VolumeKey]VolumeEffect
 	Metadata map[domain.AccountKey]map[domain.MetadataKey]MetadataEffect
 }
@@ -28,7 +34,7 @@ type MetadataEffect struct {
 }
 
 func (e *AccountEffects) captureBefore(key domain.VolumeKey, value raftcmdpb.VolumePairReader) {
-	if e == nil {
+	if !e.tracks(key.AccountKey) {
 		return
 	}
 	if _, found := e.Volumes[key]; found {
@@ -48,7 +54,7 @@ func (e *AccountEffects) captureBefore(key domain.VolumeKey, value raftcmdpb.Vol
 // Posting processors capture through their existing covered read so this helper
 // does not add another read on that path. Generic attribute Put stays read-free.
 func (e *AccountEffects) PutVolume(scope Scope, key domain.VolumeKey, value *raftcmdpb.VolumePair) error {
-	if e != nil {
+	if e.tracks(key.AccountKey) {
 		if _, known := e.Volumes[key]; !known {
 			prior, err := scope.Volumes().Get(key)
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -96,7 +102,7 @@ func (e *AccountEffects) DeleteMetadata(scope Scope, key domain.MetadataKey) err
 }
 
 func (e *AccountEffects) recordMetadata(key domain.MetadataKey, effect MetadataEffect) {
-	if e == nil {
+	if !e.tracks(key.AccountKey) {
 		return
 	}
 	if e.Metadata == nil {
@@ -106,4 +112,14 @@ func (e *AccountEffects) recordMetadata(key domain.MetadataKey, effect MetadataE
 		e.Metadata[key.AccountKey] = make(map[domain.MetadataKey]MetadataEffect)
 	}
 	e.Metadata[key.AccountKey][key] = effect
+}
+
+// tracks selects conservative lifetime candidates, including hidden fallbacks
+// and types introduced later in the proposal. Ordinary writes still reach Scope.
+func (e *AccountEffects) tracks(key domain.AccountKey) bool {
+	if e == nil {
+		return false
+	}
+
+	return !e.selective || accounttype.FindMatchingType(key.Account, e.candidates) != nil
 }

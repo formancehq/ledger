@@ -98,6 +98,7 @@ func TestProcessOrdersAccountEffectsResetBetweenOrders(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
 	scope := metadataCommandScope(t, ctrl)
+	configureEffectTestLedger(scope)
 	sink := NewMockSignalSink(ctrl)
 	first := metadataScriptOrder(t, `set_account_meta(@users:alice,"k","v")`)
 	second := metadataScriptOrder(t, `set_tx_meta("k","v")`)
@@ -162,6 +163,7 @@ func TestAccountEffectsTransactionMetadataUsesEffectiveTimestamp(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			scope := metadataCommandScope(t, ctrl)
+			configureEffectTestLedger(scope)
 			effective := &commonpb.Timestamp{Data: 12}
 			key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test-ledger", Account: "users:alice"}, Key: "k"}
 			assertEffects := func(effects *AccountEffects, data *commonpb.LedgerLogPayload) {
@@ -198,6 +200,110 @@ func TestAccountEffectsTransactionMetadataUsesEffectiveTimestamp(t *testing.T) {
 				require.NoError(t, err)
 				_, procErr := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(scope), sink)
 				require.NoError(t, procErr)
+			}
+		})
+	}
+}
+
+// Keep effect-capture regressions on candidate accounts; ordinary accounts are
+// covered separately by TestProcessOrdersNormalAccountsSkipLifecycleCapture.
+func configureEffectTestLedger(scope *MockScope) {
+	info := &commonpb.LedgerInfo{Name: "test-ledger", Id: 1, AccountTypes: map[string]*commonpb.AccountType{
+		"world": {Name: "world", Pattern: "world", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+		"users": {Name: "users", Pattern: "users:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+	}}
+	stub, _ := stubsFor(scope).ledgersStubFor(scope)
+	stub.expectGet(domain.LedgerKey{Name: "test-ledger"}, info.AsReader(), nil)
+}
+
+func TestProcessOrdersNormalAccountsSkipLifecycleCapture(t *testing.T) {
+	t.Parallel()
+	for _, withEphemeralType := range []bool{false, true} {
+		t.Run(map[bool]string{false: "normal_ledger", true: "mixed_chart"}[withEphemeralType], func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			scope := metadataCommandScope(t, ctrl)
+			if withEphemeralType {
+				stub, _ := stubsFor(scope).ledgersStubFor(scope)
+				stub.expectGet(domain.LedgerKey{Name: "test-ledger"}, (&commonpb.LedgerInfo{Name: "test-ledger", Id: 1, AccountTypes: map[string]*commonpb.AccountType{
+					"ephemeral": {Name: "ephemeral", Pattern: "temporary:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+					"users":     {Name: "users", Pattern: "users:{id}"},
+				}}).AsReader(), nil)
+			}
+			orders := make([]*raftcmdpb.Order, 50)
+			for i := range orders {
+				orders[i] = metadataScriptOrder(t, "")
+			}
+			sink := NewMockSignalSink(ctrl)
+			sink.EXPECT().CompleteOrder(scope, gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ Scope, _ *raftcmdpb.Order, _ *commonpb.Log, effects *AccountEffects) domain.Describable {
+				require.Nil(t, effects.Volumes, "ordinary posting writes allocate no lifecycle map or snapshots")
+				require.Nil(t, effects.Metadata, "ordinary metadata writes allocate no lifecycle map")
+
+				return nil
+			}).Times(len(orders))
+			metadata, _ := stubsFor(scope).accountMetadataStubFor(scope)
+			writes := 0
+			metadata.onPut(func(_ domain.MetadataKey, value *commonpb.MetadataValue) {
+				writes++
+				require.Equal(t, "v", value.GetStringValue())
+			})
+			orders[0] = metadataScriptOrder(t, `set_account_meta(@users:alice,"k","v")`)
+			processor, err := NewRequestProcessor(nil, 0)
+			require.NoError(t, err)
+			result, failure := processor.ProcessOrders(orders, mockFactory(scope), sink)
+			require.NoError(t, failure)
+			require.Len(t, result.CreatedLogs, 50)
+			require.Equal(t, 1, writes, "disabling capture must preserve actual writes")
+		})
+	}
+}
+
+func TestAccountEffectsSelectiveCapturePreservesOrdinaryWrites(t *testing.T) {
+	t.Parallel()
+	stubs := wireOverlayParent(gomock.NewController(t))
+	effects := &AccountEffects{selective: true}
+	key := domain.NewVolumeKey("ledger", "normal", "USD", "")
+	value := &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(5)}
+	stubs.volumes.getHook = func(domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
+		t.Fatal("ordinary Put must remain read-free")
+
+		return nil, nil
+	}
+	writes := 0
+	stubs.volumes.onPut(func(k domain.VolumeKey, v *raftcmdpb.VolumePair) {
+		writes++
+		require.Equal(t, key, k)
+		require.Same(t, value, v)
+	})
+	require.NoError(t, effects.PutVolume(stubs.parent, key, value))
+	require.Equal(t, 1, writes)
+	require.Nil(t, effects.Volumes)
+}
+
+// Includes both posting execution and capture, unlike the finalization benchmark.
+// capture_all reproduces the former unconditional lifecycle collection cost.
+func BenchmarkNormalAccountPostingEffects(b *testing.B) {
+	for _, captureAll := range []bool{true, false} {
+		b.Run(map[bool]string{true: "capture_all", false: "candidate_only"}[captureAll], func(b *testing.B) {
+			scope := NewMockScope(gomock.NewController(b))
+			volumes := setupVolumesStub(scope)
+			world := domain.NewVolumeKey("ledger", "world", "USD", "")
+			bank := domain.NewVolumeKey("ledger", "bank", "USD", "")
+			values := map[domain.VolumeKey]*raftcmdpb.VolumePair{
+				world: {Input: commonpb.NewUint256FromUint64(0), Output: commonpb.NewUint256FromUint64(0)},
+				bank:  {Input: commonpb.NewUint256FromUint64(0), Output: commonpb.NewUint256FromUint64(0)},
+			}
+			volumes.onGet(func(k domain.VolumeKey) (raftcmdpb.VolumePairReader, error) { return values[k].AsReader(), nil })
+			volumes.onPut(func(k domain.VolumeKey, v *raftcmdpb.VolumePair) { values[k] = v })
+			posting := &commonpb.Posting{Source: "world", Destination: "bank", Asset: "USD", Amount: commonpb.NewUint256FromUint64(100)}
+			b.ReportAllocs()
+			for b.Loop() {
+				for range 50 {
+					effects := &AccountEffects{selective: !captureAll}
+					if err := applyPosting(scope, "ledger", posting, true, nil, effects); err != nil {
+						b.Fatal(err)
+					}
+				}
 			}
 		})
 	}

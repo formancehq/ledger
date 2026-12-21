@@ -49,6 +49,7 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 	// handlers call Mutate() to acquire an owned clone. No CloneVT runs here,
 	// so a read-only order performs zero ledger clones.
 	ctx.LedgerInfo = ledgerInfoReader
+	ctx.prepareAccountEffects(ledger, ledgerInfoReader)
 
 	// Stage per-apply context fields for child handlers.
 	ctx.Boundaries = boundaries

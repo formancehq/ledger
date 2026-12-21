@@ -93,7 +93,7 @@ func TestProcessOrdersMirrorMetadataExactCommandBoundary(t *testing.T) {
 	stub := setupBoundariesStub(scope)
 	stub.onGet(func(domain.LedgerKey) (raftcmdpb.LedgerBoundariesReader, error) { return boundaries.AsReader(), nil })
 	stub.onPut(func(_ domain.LedgerKey, b *raftcmdpb.LedgerBoundaries) { boundaries = b })
-	expectGetLedger(scope, domain.LedgerKey{Name: "mirrored"}, (&commonpb.LedgerInfo{Name: "mirrored", Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR}).AsReader(), nil).AnyTimes()
+	expectGetLedger(scope, domain.LedgerKey{Name: "mirrored"}, (&commonpb.LedgerInfo{Name: "mirrored", Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, AccountTypes: map[string]*commonpb.AccountType{"a": {Name: "a", Pattern: "a", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}}}).AsReader(), nil).AnyTimes()
 	metadataStub, _ := stubsFor(scope).accountMetadataStubFor(scope)
 	writes := 0
 	metadataStub.onPut(func(_ domain.MetadataKey, v *commonpb.MetadataValue) {

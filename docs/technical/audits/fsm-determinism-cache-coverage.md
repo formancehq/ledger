@@ -772,7 +772,10 @@ controls for live/replay parity.
 ## Explicit account effects
 
 Processors own order-local first/final volume snapshots and touched metadata
-keys with their latest deletion flag. First-usage dates come from audited logs,
+only for conservative EPHEMERAL candidates. Select from the covered initial
+chart and immutable proposed additions, retaining hidden fallbacks and removed
+patterns. Ordinary writes allocate no capture maps or snapshots. Candidate metadata
+effects retain each key's latest deletion flag. First-usage dates come from audited logs,
 not duplicated metadata effects. Completion consumes successful effects after historical snapshots
 and first-usage absorption. Check direct postings, Numscript, reverts,
 metadata-only and mirror source dates; skipped effects must be discarded with
@@ -780,5 +783,8 @@ staged writes. Finalization uses the covered scope and order-visible chart,
 without optional writer capabilities or parent-write-set discovery. Raw-store
 controls construct effects only in test adapters. Retain temporary-zero,
 rollback, grouped/split usage, independent checker and second-checkpoint
-restore evidence. Capture costs scale with distinct order keys; ordinary
+restore evidence. Capture costs scale with distinct candidate order keys. Exercise 50 ordinary
+Numscript orders in normal-only and mixed charts, requiring nil effect maps
+and preserved scoped writes. Retain future conversion, hidden fallback removal,
+skipped additions and type-name reuse controls. Ordinary
 accounts retain proposal-boundary lifecycle semantics.

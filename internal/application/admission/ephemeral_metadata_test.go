@@ -219,3 +219,35 @@ func TestEphemeralMetadataPreservesSpeculativeUnderflowClamp(t *testing.T) {
 	require.True(t, effects.ephemeral.metadataCleared(volume.AccountKey))
 	require.NotContains(t, effects.metadataWrites[metadata.AccountKey], metadata.Key)
 }
+
+func TestEphemeralMetadataNormalChartSkipsCompilationAndTracking(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	effects := ephemeralMetadataEffects(t, h)
+	chart := effects.ephemeral.charts["metadata-replay"]
+	require.Nil(t, chart.compiled)
+	require.Empty(t, chart.candidates)
+	for range 50 {
+		effects.addBalanceDelta(domain.NewVolumeKey("metadata-replay", "world", "USD", ""), big.NewInt(-1))
+		effects.addBalanceDelta(domain.NewVolumeKey("metadata-replay", "bank", "USD", ""), big.NewInt(1))
+		require.NoError(t, effects.ephemeral.invalidateMetadata(h.admission, effects))
+	}
+	require.Nil(t, effects.ephemeral.pending)
+	require.Nil(t, effects.ephemeral.accounts)
+	require.Nil(t, effects.baseBalances)
+}
+
+func TestEphemeralMetadataRemovedPatternRetainsTrackedAccountPolicy(t *testing.T) {
+	t.Parallel()
+	key := domain.AccountKey{LedgerName: "ledger", Account: "pool:one"}
+	predictor := newEphemeralMetadata(nil)
+	predictor.accounts = map[domain.AccountKey]*ephemeralMetadataAccount{key: {}}
+	chart := &ephemeralMetadataChart{types: map[string]*commonpb.AccountType{
+		"transient": {Name: "transient", Pattern: "pool:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
+	}}
+	predictor.charts = map[string]*ephemeralMetadataChart{key.LedgerName: chart}
+	predictor.compileChart(key.LedgerName, chart)
+	require.Empty(t, chart.candidates)
+	require.True(t, predictor.tracks(key), "removing EPHEMERAL must retain an already tracked account")
+	require.Len(t, chart.compiled, 1, "tracked accounts still need the active TRANSIENT policy")
+}

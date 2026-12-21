@@ -21,8 +21,9 @@ type ephemeralMetadata struct {
 }
 
 type ephemeralMetadataChart struct {
-	types    map[string]*commonpb.AccountType
-	compiled []accounttype.CompiledType
+	types      map[string]*commonpb.AccountType
+	compiled   []accounttype.CompiledType
+	candidates []accounttype.CompiledType
 }
 
 type ephemeralMetadataAccount struct {
@@ -62,7 +63,7 @@ func (p *ephemeralMetadata) observeAccountTypes(a *Admission, order *raftcmdpb.O
 		changed = true
 	}
 	if changed {
-		chart.compiled = accounttype.CompileTypes(chart.types)
+		p.compileChart(ls.GetLedger(), chart)
 	}
 
 	return nil
@@ -91,35 +92,51 @@ func (p *ephemeralMetadata) chart(a *Admission, order *raftcmdpb.Order) (*epheme
 			maps.Copy(chart.types, info.GetAccountTypes())
 		}
 		p.charts[ls.GetLedger()] = chart
-		chart.compiled = accounttype.CompileTypes(chart.types)
+		p.compileChart(ls.GetLedger(), chart)
 	}
 
 	return chart, nil
 }
 
+// compileChart retains only candidate patterns on the ordinary-account path.
+// A NORMAL-only chart needs no parsed types for lifecycle prediction. Future
+// candidates still require the complete chart to resolve NORMAL overrides.
+func (p *ephemeralMetadata) compileChart(ledger string, chart *ephemeralMetadataChart) {
+	chart.candidates = p.future[ledger]
+	hasEphemeral := len(chart.candidates) != 0 || len(p.accounts) != 0 || len(p.pending) != 0
+	for _, typ := range chart.types {
+		hasEphemeral = hasEphemeral || typ.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
+	}
+	if !hasEphemeral {
+		chart.compiled = nil
+
+		return
+	}
+	chart.compiled = accounttype.CompileTypes(chart.types)
+	for _, typ := range chart.compiled {
+		if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			chart.candidates = append(chart.candidates, typ)
+		}
+	}
+}
+
 func (p *ephemeralMetadata) tracks(key domain.AccountKey) bool {
-	if p.accounts[key] != nil {
-		return true
-	}
-	if _, pending := p.pending[key]; pending {
-		return true
-	}
 	chart := p.charts[key.LedgerName]
 	if chart == nil {
 		panic("invariant: admission metadata prediction has no prepared account chart")
 	}
-	if accounttype.FindMatchingType(key.Account, p.future[key.LedgerName]) != nil {
+	// Ordinary addresses never acquire liveness state, even in a chart
+	// containing unrelated ephemeral patterns.
+	if accounttype.FindMatchingType(key.Account, chart.candidates) != nil {
 		return true
 	}
-	for _, typ := range chart.compiled {
-		if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-			if _, matches := accounttype.MatchAddress(key.Account, typ.Segments); matches {
-				return true
-			}
-		}
+	// A removed pattern must not discard an earlier candidate's state.
+	if len(p.accounts) == 0 && len(p.pending) == 0 {
+		return false
 	}
+	_, pending := p.pending[key]
 
-	return false
+	return p.accounts[key] != nil || pending
 }
 
 func (p *ephemeralMetadata) trackAccount(key domain.AccountKey) {
@@ -138,7 +155,9 @@ func (p *ephemeralMetadata) trackVolume(key domain.VolumeKey) {
 	if p == nil || !p.tracks(key.AccountKey) {
 		return
 	}
-	p.trackAccount(key.AccountKey)
+	if p.pending == nil {
+		p.pending = make(map[domain.AccountKey]map[domain.VolumeKey]struct{})
+	}
 	if p.pending[key.AccountKey] == nil {
 		p.pending[key.AccountKey] = make(map[domain.VolumeKey]struct{})
 	}

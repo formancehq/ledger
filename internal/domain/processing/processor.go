@@ -52,6 +52,10 @@ type Context struct {
 	preparation    orderPreparation
 	AccountEffects AccountEffects
 
+	// Proposal-local conservative patterns are stable across chart edits and skips.
+	futureEphemeralTypes    map[string][]accounttype.CompiledType
+	accountEffectCandidates map[string][]accounttype.CompiledType
+
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
 	// this batch mutated it, captured by processApply on the first *apply* order
 	// for that ledger. A revert whose target id is at or above this value targets
@@ -86,6 +90,38 @@ type Context struct {
 	NumscriptCache *numscript.NumscriptCache
 	CompiledTypes  map[string][]accounttype.CompiledType
 	AssetCache     map[string]cachedAssetPrecision
+}
+
+// prepareAccountEffects uses the ledger reader already loaded by the handler.
+// Cache the initial EPHEMERAL patterns once per ledger, retaining hidden
+// fallbacks and future additions even after a later chart removal or override.
+func (ctx *Context) prepareAccountEffects(ledger string, info commonpb.LedgerInfoReader) {
+	candidates, known := ctx.accountEffectCandidates[ledger]
+	if !known {
+		candidates = ctx.futureEphemeralTypes[ledger]
+		if info != nil {
+			types := info.GetAccountTypes()
+			hasEphemeral := false
+			types.Range(func(_ string, typ commonpb.AccountTypeReader) bool {
+				hasEphemeral = typ.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
+
+				return !hasEphemeral
+			})
+			if hasEphemeral {
+				for _, typ := range accounttype.CompileTypesReader(types) {
+					if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+						candidates = append(candidates, typ)
+					}
+				}
+			}
+		}
+		if ctx.accountEffectCandidates == nil {
+			ctx.accountEffectCandidates = make(map[string][]accounttype.CompiledType)
+		}
+		ctx.accountEffectCandidates[ledger] = candidates
+	}
+	ctx.AccountEffects.selective = true
+	ctx.AccountEffects.candidates = candidates
 }
 
 // stampTransactionUpdate records the scope date as the last update of an
@@ -251,6 +287,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	// orchestrators.
 	ctx := &Context{
 		auditReplay:          auditReplay,
+		futureEphemeralTypes: accounttype.CollectEphemeralCandidates(orders),
 		NumscriptCache:       p.numscriptCache,
 		CompiledTypes:        p.compiledTypesCache,
 		AssetCache:           p.assetCache,
@@ -537,6 +574,7 @@ func hashOrder(order *raftcmdpb.Order, buf []byte) (hash []byte, grownBuf []byte
 func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commonpb.LogPayload, domain.Describable) {
 	ctx := &Context{
 		metadataBudget:       &commandMetadataBudget{bytes: domain.OrderMetadataSize(order)},
+		futureEphemeralTypes: accounttype.CollectEphemeralCandidates([]*raftcmdpb.Order{order}),
 		NumscriptCache:       p.numscriptCache,
 		CompiledTypes:        p.compiledTypesCache,
 		AssetCache:           p.assetCache,
