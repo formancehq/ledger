@@ -251,6 +251,14 @@ for bounded batch growth and pipelined replacement. These are focused entry
 points; compare the actual projection bytes and restore behavior when claiming
 a broader cache convergence result.
 
+The model test's Bloom policy cycle is the end-to-end check for rebuilds under
+live writes: it commits a new Bloom setting and policy revision while the driver
+keeps writing, so a rebuilt filter that misses an account write still awaiting
+commit surfaces as a volume or metadata read the oracle refutes. Its coverage
+probe proves the committed policy changed; it does not prove the race window
+between a write and the rebuild was hit, which stays an Antithesis
+exploration result.
+
 ## Post-commit lifecycle expectations
 
 The volume sentinel must reduce successful effects in commit order. A ledger
