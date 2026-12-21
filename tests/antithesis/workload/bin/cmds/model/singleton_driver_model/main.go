@@ -260,7 +260,7 @@ func runWorker(
 		}
 
 		runGeneration(func(src *generation.Source) {
-			// Nominal weight 1/5: a read this iteration, split across the whole-ledger read
+			// Nominal weight 2/5: a read this iteration, split across the whole-ledger read
 			// (chart + ledger metadata), a single-account read, a transaction read
 			// (id + postings + reverted + metadata), a metadata-schema read (declared
 			// field types), the list queries (filtered, paginated, ordered windows
@@ -271,7 +271,7 @@ func runWorker(
 			// transaction queries receive extra slots because together they must
 			// exercise every builtin and declared metadata index; the secondary
 			// read slots carry nine surfaces between them.
-			if generation.Choice(src, []uint8{0, 1, 2, 3, 4}) == 0 {
+			if generation.Choice(src, []uint8{0, 1, 2, 3, 4}) < 2 {
 				switch generation.Choice(src, indexPool(20)) {
 				case 0:
 					runLedgerRead(src, ctx, client, c)
