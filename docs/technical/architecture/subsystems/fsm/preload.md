@@ -164,9 +164,11 @@ observation, including the zero length for a present empty value. Each reader
 supplies the value its operation consumes, such as the net balance for
 `balance()` or the ordered postings for a revert.
 
-After idempotency lookup and the ledger and transaction-reference checks, the
-FSM verifies library selectors exactly. Library resolution sees saves earlier
-in the batch. A changed pointer or content observation yields
+Admission and apply use the same library resolver. An exact selector reads
+its content directly. A latest selector reads the greatest version first and
+then its content. Admission reads Pebble and overlays earlier saves. Apply
+reads its covered scope after idempotency, ledger and transaction-reference
+checks. A changed pointer or content observation yields
 `STALE_INPUTS_RESOLUTION` before following it.
 
 The journal decoder validates the preparation envelope without inspecting
