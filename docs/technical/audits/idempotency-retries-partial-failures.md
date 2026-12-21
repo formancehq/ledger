@@ -59,6 +59,9 @@ a gap after successful orders discards their effects, leaves no audit or
 idempotency row and lets a re-admitted retry under the same key execute.
 
 Check the same replay precedence with a Numscript preparation journal.
+Admission and apply share the reference resolver. Its loader failures remain
+distinct from a journaled absence before the batch can retain
+`NUMSCRIPT_NOT_FOUND`.
 A journaled retry must replay a live result from an
 unmarked proposal. A malformed journal presented under that key must be
 irrelevant. Under a free key it must reject the order without audit or a

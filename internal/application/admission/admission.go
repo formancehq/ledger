@@ -2736,67 +2736,41 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 	return order, nil
 }
 
-// resolveNumscriptReference resolves a numscript reference for planning (parse,
-// dependency discovery, preload). It resolves against both the intra-bulk
-// overlay and Pebble, always preferring the greater persisted version so an
-// overlay save at a lower version can never hide a greater committed one.
-// ErrNumscriptNotFound carries the version observed as missing, empty when a
-// "latest" selector found no version.
+// resolveNumscriptReference supplies the admission view to the shared resolver.
 func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName string, name, version string, journal *domain.PreparationReadJournal) (string, string, error) {
-	nsHandle, handleErr := a.store.NewDirectReadHandle()
-	if handleErr != nil {
-		return "", "", fmt.Errorf("creating read handle: %w", handleErr)
+	nsHandle, err := a.store.NewDirectReadHandle()
+	if err != nil {
+		return "", "", fmt.Errorf("creating read handle: %w", err)
 	}
 	defer func() { _ = nsHandle.Close() }()
 
-	if version == "latest" {
-		key := domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name}
-		greatest, journalErr, readErr := domain.ReadPreparationAttribute(journal, dal.SubAttrNumscriptVersion, key,
-			func() (string, error) {
-				// Greatest = max(in-bulk greatest, persisted greatest).
-				overlayVersion, _ := overlay.numscriptLatest.Get(numscriptNameKey{Ledger: ledgerName, Name: name})
-				persisted, err := query.ReadNumscriptLatestVersion(a.attrs.NumscriptVersion, nsHandle, ledgerName, name)
-				if err != nil {
-					return "", err
-				}
-				if greaterSemver(persisted, overlayVersion) {
-					return persisted, nil
-				}
-
-				return overlayVersion, nil
-			},
-			func(version string) (string, bool) { return version, version != "" })
-		if journalErr != nil {
-			return "", "", journalErr
-		}
-		if readErr != nil {
-			return "", "", fmt.Errorf("reading numscript latest %q: %w", name, readErr)
-		}
-		if greatest == "" {
-			return "", "", &domain.BusinessError{Err: &domain.ErrNumscriptNotFound{Name: name}}
-		}
-
-		version = greatest
-	}
-
-	key := domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version}
-	info, journalErr, readErr := domain.ReadPreparationAttribute(journal, dal.SubAttrNumscriptContent, key,
-		func() (*commonpb.NumscriptInfo, error) {
-			if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: ledgerName, Name: name, Version: version}); ok {
-				return &commonpb.NumscriptInfo{Content: content, Version: version}, nil
+	info, failure, readErr := numscript.ResolveReference(ledgerName, name, version, journal,
+		func(key domain.NumscriptVersionKey) (string, error) {
+			version, _ := overlay.numscriptLatest.Get(numscriptNameKey{Ledger: key.LedgerName, Name: key.Name})
+			persisted, err := query.ReadNumscriptLatestVersion(a.attrs.NumscriptVersion, nsHandle, key.LedgerName, key.Name)
+			if err != nil {
+				return "", err
+			}
+			if greaterSemver(persisted, version) {
+				return persisted, nil
 			}
 
-			return query.ReadNumscript(a.attrs.NumscriptVersion, a.attrs.NumscriptContent, nsHandle, ledgerName, name, version)
+			return version, nil
 		},
-		func(info *commonpb.NumscriptInfo) (string, bool) { return info.GetContent(), info != nil })
-	if journalErr != nil {
-		return "", "", journalErr
+		func(key domain.NumscriptEntryKey) (commonpb.NumscriptInfoReader, error) {
+			if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: key.LedgerName, Name: key.Name, Version: key.Version}); ok {
+				return (&commonpb.NumscriptInfo{Content: content, Version: key.Version}).AsReader(), nil
+			}
+
+			info, err := query.ReadNumscript(a.attrs.NumscriptVersion, a.attrs.NumscriptContent, nsHandle, key.LedgerName, key.Name, key.Version)
+
+			return info.AsReader(), err
+		})
+	if failure != nil {
+		return "", "", failure
 	}
 	if readErr != nil {
-		return "", "", fmt.Errorf("reading numscript %q: %w", name, readErr)
-	}
-	if info == nil {
-		return "", "", &domain.BusinessError{Err: &domain.ErrNumscriptNotFound{Name: name, Version: version}}
+		return "", "", readErr
 	}
 
 	return info.GetContent(), info.GetVersion(), nil

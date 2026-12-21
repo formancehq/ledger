@@ -331,7 +331,10 @@ failure branch.
 
 A completed `meta()` lookup can produce an audited VM refusal when the
 value is absent or invalid for the declared type. `READY` covers both
-selector-only observations of absence and executable scripts. Journal
+selector-only observations of absence and executable scripts.
+Admission and apply share the exact/latest resolver with their own loaders.
+Verify that a lower version saved in the batch stays visible to an exact
+selector and leaves the greater committed version selected by latest. Journal
 decoding depends on its envelope, and observation consumers select their
 verification rules. The reader trips a journal key mismatch before calling
 its loader and preserves the distinction between an absent value and a

@@ -1,11 +1,11 @@
 package processing
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -113,65 +113,24 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "scripted order carries no preparation journal"}
 	}
 
-	// Resolve script reference: load content from the preloaded cache. The
-	// audited order keeps its selector ("latest" or an exact semver); "latest"
-	// is resolved here, at apply time, to the greatest stored semver.
-	var script *commonpb.Script
+	// The audited order keeps its selector. Resolve it through the apply scope.
+	script := order.GetScript()
 	if ref := order.GetNumscriptReference(); ref != nil {
-		name := ref.GetName()
-		version := ref.GetVersion()
-
-		if version == "latest" {
-			key := domain.NumscriptVersionKey{LedgerName: ledger, Name: name}
-			greatest, journalErr, readErr := domain.ReadPreparationAttribute(ctx.preparation.reads, dal.SubAttrNumscriptVersion, key,
-				func() (string, error) { return s.GetNumscriptLatestVersion(ledger, name) },
-				func(version string) (string, bool) { return version, version != "" })
-			if journalErr != nil {
-				return nil, journalErr
-			}
-			if readErr != nil {
-				return nil, domain.StoreFailure(fmt.Sprintf("resolving latest numscript %q", name), readErr)
-			}
-			if greatest == "" {
-				if err := ctx.preparation.reads.Complete(); err != nil {
-					return nil, err
-				}
-
-				return nil, &domain.ErrNumscriptNotFound{Name: name}
-			}
-
-			version = greatest
-		}
-
-		key := domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version}
-		info, journalErr, readErr := domain.ReadPreparationAttribute(ctx.preparation.reads, dal.SubAttrNumscriptContent, key,
-			func() (commonpb.NumscriptInfoReader, error) { return s.ResolveNumscriptContent(ledger, name, version) },
-			func(info commonpb.NumscriptInfoReader) (string, bool) {
-				if info == nil {
-					return "", false
-				}
-
-				return info.GetContent(), true
+		info, failure, readErr := numscript.ResolveReference(ledger, ref.GetName(), ref.GetVersion(), ctx.preparation.reads,
+			func(key domain.NumscriptVersionKey) (string, error) {
+				return s.GetNumscriptLatestVersion(key.LedgerName, key.Name)
+			},
+			func(key domain.NumscriptEntryKey) (commonpb.NumscriptInfoReader, error) {
+				return s.ResolveNumscriptContent(key.LedgerName, key.Name, key.Version)
 			})
-		if journalErr != nil {
-			return nil, journalErr
+		if failure != nil {
+			return nil, failure
 		}
 		if readErr != nil {
-			return nil, domain.StoreFailure(fmt.Sprintf("resolving numscript %q v%s", name, version), readErr)
+			return nil, domain.StoreFailure("resolving numscript reference", readErr)
 		}
-		if info == nil {
-			if err := ctx.preparation.reads.Complete(); err != nil {
-				return nil, err
-			}
 
-			return nil, &domain.ErrNumscriptNotFound{Name: name, Version: version}
-		}
-		script = &commonpb.Script{
-			Plain: info.GetContent(),
-			Vars:  ref.GetVars(),
-		}
-	} else {
-		script = order.GetScript()
+		script = &commonpb.Script{Plain: info.GetContent(), Vars: ref.GetVars()}
 	}
 
 	isNumscript := script != nil && script.GetPlain() != ""

@@ -313,3 +313,33 @@ func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestAdmitLatestNumscriptKeepsGreaterCommittedVersion(t *testing.T) {
+	t.Parallel()
+
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	const lowerScript = "send [USD/2 1] (source = @world destination = @from_overlay)"
+	const higherScript = "send [USD/2 1] (source = @world destination = @from_store)"
+	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("ns", "2.0.0", higherScript)))
+	require.NoError(t, err)
+
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("",
+		numscriptReplaySaveContent("ns", "1.0.0", lowerScript),
+		numscriptReplayReference("ns", "latest"),
+		numscriptReplayReference("ns", "1.0.0"),
+	))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 3)
+
+	for i, destination := range []string{"from_store", "from_overlay"} {
+		postings := result.Logs[i+1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
+		require.Len(t, postings, 1)
+		require.Equal(t, destination, postings[0].GetDestination())
+	}
+
+	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	require.Len(t, orders, 3)
+	require.Len(t, orders[1].GetTechnical().GetPreparationReadJournal().GetReads(), 2)
+	require.Len(t, orders[2].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+}
