@@ -263,6 +263,11 @@ probe proves the committed policy changed; it does not prove the race window
 between a write and the rebuild was hit, which stays an Antithesis
 exploration result.
 
+For explicit postings, trace `ProjectPosting` through admission coverage,
+its batch balance view and the FSM debit and credit reads. Check that the
+canonical asset and color select the same volumes in all three paths,
+including two legs on the same volume key.
+
 ## Post-commit lifecycle expectations
 
 Use `TestDeleteLedgerSentinel*` in state and node as focused entry points:

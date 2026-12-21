@@ -21,7 +21,7 @@ type RequestProcessor struct {
 	numscriptCache     *numscript.NumscriptCache
 	hashBuf            []byte // reusable buffer for idempotency hash serialization
 	compiledTypesCache map[string][]accounttype.CompiledType
-	assetCache         map[string]cachedAssetPrecision // per-batch cache for ParseAssetPrecision
+	assetCache         domain.AssetPrecisionCache // per-batch cache for ParseAssetPrecision
 
 }
 
@@ -84,7 +84,7 @@ type Context struct {
 	// are cleared at each ProcessOrders call.
 	NumscriptCache *numscript.NumscriptCache
 	CompiledTypes  map[string][]accounttype.CompiledType
-	AssetCache     map[string]cachedAssetPrecision
+	AssetCache     domain.AssetPrecisionCache
 }
 
 // stampTransactionUpdate records the scope date as the last update of an
@@ -118,7 +118,7 @@ func NewRequestProcessor(m metric.Meter, numscriptCacheSize int) (*RequestProces
 		numscriptCache:     cache,
 		hashBuf:            make([]byte, 0, 1024),
 		compiledTypesCache: make(map[string][]accounttype.CompiledType),
-		assetCache:         make(map[string]cachedAssetPrecision),
+		assetCache:         make(domain.AssetPrecisionCache),
 	}, nil
 }
 

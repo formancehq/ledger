@@ -45,7 +45,6 @@ func produceTextScript(t *testing.T, cache *numscript.NumscriptCache, vars map[s
 	producer := &numscriptPostingProducer{
 		cache:      cache,
 		ledgerName: "test",
-		assetCache: map[string]cachedAssetPrecision{},
 	}
 
 	return producer.produceExecution(vmTestScope(t), "test", false, &commonpb.Script{Plain: vmScript, Vars: vars})
@@ -104,7 +103,6 @@ send $all (
 	producer := &numscriptPostingProducer{
 		cache:      numscript.NewNumscriptCache(16),
 		ledgerName: "test",
-		assetCache: map[string]cachedAssetPrecision{},
 	}
 
 	_, err := producer.produceExecution(vmTestScope(t), "test",

@@ -167,7 +167,6 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		producer := &numscriptPostingProducer{
 			cache:       ctx.NumscriptCache,
 			ledgerName:  ledger,
-			assetCache:  ctx.AssetCache,
 			preparation: ctx.preparation,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
@@ -550,7 +549,7 @@ type produceResult struct {
 }
 
 type stdPostingProducer struct {
-	assetCache map[string]cachedAssetPrecision
+	assetCache domain.AssetPrecisionCache
 }
 
 func (p *stdPostingProducer) producePostings(s Scope, ledger string, postings []*commonpb.Posting, force bool) (*produceResult, domain.Describable) {
