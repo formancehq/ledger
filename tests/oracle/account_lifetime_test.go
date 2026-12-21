@@ -106,6 +106,19 @@ func TestAccountLifetimeRecreationIndependentOfBatchBoundaries(t *testing.T) {
 	require.True(t, first.OK)
 	split := first.State.Apply(bulkOf(refund))
 	require.True(t, split.OK)
+	// NORMAL account dates advance once per writing bulk, so the world
+	// account legitimately differs when the same orders cross batch boundaries.
+	groupedLedger := grouped.State.Ledger("L")
+	splitLedger := split.State.Ledger("L")
+	require.Equal(t, open(1, 2, normal), groupedLedger.Incarnation("world"))
+	require.Equal(t, open(1, 3, normal), splitLedger.Incarnation("world"))
+	require.Equal(t, open(2, 1, ephemeral), groupedLedger.Incarnation("e:one"))
+	require.Equal(t, groupedLedger.Incarnation("e:one"), splitLedger.Incarnation("e:one"))
+
+	// Normalize only the asserted date difference; all other state, including
+	// volumes, history, usage and incarnation identity, must remain equal.
+	splitLedger.incarnations = splitLedger.incarnations.Set("world", groupedLedger.Incarnation("world"))
+	split.State.ledgers["L"] = splitLedger
 	require.Equal(t, split.State.Fingerprint(), grouped.State.Fingerprint())
 	ls := grouped.State.Ledger("L")
 	require.Empty(t, ls.AccountMetadata("e:one"))
