@@ -62,7 +62,11 @@ Check the same replay precedence with a Numscript preparation journal.
 A journaled retry must replay a live result from an
 unmarked proposal. A malformed journal presented under that key must be
 irrelevant. Under a free key it must reject the order without audit or a
-retained failure when processing reaches the mismatched read.
+retained failure when processing reaches a mismatched read or would
+otherwise audit a verdict with unhandled evidence. Exercise a committed
+proposal carrying unrelated preparation evidence on a direct order that
+would fail or skip. A clean retry with the same key must evaluate the
+order and audit the new outcome.
 
 Static Numscript validation runs over the whole batch before state-dependent
 script preparation. Test an earlier order that exceeds the read limit when

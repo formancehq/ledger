@@ -26,19 +26,19 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 
 	infoOk := infoErr == nil
 	if infoOk && ledgerInfoReader.GetDeletedAt() != nil {
-		return nil, &domain.ErrLedgerDeleted{Name: ledger}
+		return nil, ledgerApplyPrerequisiteFailure(apply, &ctx.preparation, &domain.ErrLedgerDeleted{Name: ledger})
 	}
 
 	boundariesReader, loadErr := loadBoundaries(s, ledger)
 	if loadErr != nil {
-		return nil, loadErr
+		return nil, ledgerApplyPrerequisiteFailure(apply, &ctx.preparation, loadErr)
 	}
 
 	boundaries := boundariesReader.Mutate()
 
 	// Block writes on mirror-mode ledgers.
 	if infoOk && ledgerInfoReader.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR && !isMirrorSafeApply(apply) {
-		return nil, &domain.ErrLedgerInMirrorMode{Name: ledger}
+		return nil, ledgerApplyPrerequisiteFailure(apply, &ctx.preparation, &domain.ErrLedgerInMirrorMode{Name: ledger})
 	}
 
 	// Stage the ledger reader on the per-apply context unconditionally: a
@@ -127,6 +127,31 @@ func processApply(ledger string, apply *raftcmdpb.LedgerApplyOrder, ctx *Context
 			},
 		},
 	}, nil
+}
+
+// A ledger prerequisite can fail before the handler that owns the preparation
+// journal is reached. Only those orders may leave observations unread here.
+func ledgerApplyPrerequisiteFailure(apply *raftcmdpb.LedgerApplyOrder, preparation *orderPreparation, failure domain.Describable) domain.Describable {
+	if preparation.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+		return preparation.handledFailure(failure)
+	}
+
+	switch data := apply.GetData().(type) {
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+		if usesScriptPreparation(data.CreateTransaction, data.CreateTransaction.GetPostings()) {
+			return preparation.handledFailure(failure)
+		}
+	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		if usesScriptPreparation(data.ExecuteNumscript, nil) {
+			return preparation.handledFailure(failure)
+		}
+	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
+		if preparation.checkUnconsumedExecutionEvidence() == nil {
+			return preparation.handledFailure(failure)
+		}
+	}
+
+	return failure
 }
 
 func isMirrorSafeApply(apply *raftcmdpb.LedgerApplyOrder) bool {

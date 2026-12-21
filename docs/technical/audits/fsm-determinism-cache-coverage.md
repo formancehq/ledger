@@ -350,8 +350,13 @@ selector-only observations of absence and executable scripts. Journal
 decoding depends on its envelope, and observation consumers select their
 verification rules. The reader trips a journal key mismatch before calling
 its loader and preserves the distinction between an absent value and a
-failed read. Check that unconsumed evidence refuses a successful
-order before its staged effects can be committed. Verify that
+failed read. Check that unconsumed evidence refuses a successful or
+auditable outcome, including a skip, before staged effects or a retained
+outcome can be committed. Exercise an unrelated journal on a direct
+order with a failing business check, a would-be skip, and a missing
+ledger. Check that ledger prerequisites, transaction references and
+revert target checks still take precedence over their own preparation.
+Verify that
 confirmed absence does not reach the VM, a newly present selector requests
 re-admission, and a matching script executes even with an empty VM trace.
 

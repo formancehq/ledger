@@ -566,10 +566,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", order.GetType())}
 	}
-	if failure != nil {
-		return nil, failure
-	}
-	if failure := ctx.preparation.complete(); failure != nil {
+	if failure := ctx.preparation.finish(failure); failure != nil {
 		return nil, failure
 	}
 

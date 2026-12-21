@@ -1,6 +1,8 @@
 package processing
 
 import (
+	"errors"
+
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -13,6 +15,7 @@ type orderPreparation struct {
 	reads           *domain.PreparationReadJournal
 	readLimit       *raftcmdpb.ExecutionPlanLimit
 	expectedOutputs domain.PreparedExecutionOutputs
+	failureHandled  bool
 }
 
 // decodeOrderPreparation validates the journal envelope. Consumers choose
@@ -73,14 +76,32 @@ func (p orderPreparation) deferredFailure() domain.Describable {
 	return nil
 }
 
-// complete checks the evidence before the dispatcher accepts an order's
-// success. The proposal still owns all staged effects at this point.
+// finish checks evidence before an order can succeed or yield an audited
+// failure, including a failure the batch converts into a skip.
+func (p orderPreparation) finish(failure domain.Describable) domain.Describable {
+	if failure != nil {
+		if _, audited := errors.AsType[domain.SerializableError](failure); !audited || p.failureHandled {
+			return failure
+		}
+	}
+	if invalid := p.complete(); invalid != nil {
+		return invalid
+	}
+
+	return failure
+}
+
+// handledFailure records that the consumer reproduced a deferred failure or
+// rejected the order at a check that takes precedence over its observations.
+func (p *orderPreparation) handledFailure(failure domain.Describable) domain.Describable {
+	p.failureHandled = true
+
+	return failure
+}
+
 func (p orderPreparation) complete() domain.Describable {
 	if failure := p.checkUnconsumedExecutionEvidence(); failure != nil {
 		return failure
-	}
-	if p.outcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
-		return domain.ErrPreloadUnavailable
 	}
 
 	return p.reads.Complete()

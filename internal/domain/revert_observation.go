@@ -3,7 +3,6 @@ package domain
 import (
 	"encoding/binary"
 
-	"github.com/formancehq/ledger/v3/internal/domain/attrcode"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -67,13 +66,4 @@ func RevertTargetDigest(postings []*commonpb.Posting, found bool) []byte {
 	}
 
 	return h.Sum()
-}
-
-// RevertPreparationReads records the lookup that supplies a revert's volume coverage.
-func RevertPreparationReads(key TransactionKey, postings []*commonpb.Posting, found bool) [][]byte {
-	var journal PreparationReadJournal
-	// A zero-value journal records a single observation without a read budget.
-	_ = journal.ObserveAttribute(attrcode.Transaction, key, string(RevertTargetDigest(postings, found)), found)
-
-	return journal.Reads()
 }
