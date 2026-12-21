@@ -31,7 +31,7 @@ import (
 
 // numscriptNames is the library's name pool: small, so saves pile versions onto
 // the same names and collide on existing ones.
-var numscriptNames = []string{"ns0", "ns1", "ns2", "ns3", "ns4"}
+var numscriptNames = []string{"ns0", "ns1", "ns2", "ns3"}
 
 // scriptCatalog remembers, per script text, what the generator produced it
 // from — its runtime vars and the accounts it was drawn over — so a later
@@ -431,26 +431,21 @@ func saveNumscript(src *generation.Source, ledger string, ls oracle.LedgerState)
 }
 
 // numscriptDescription is usually empty or a short line, sometimes multi-line
-// (newline and tab are allowed), at the 1024-byte limit, or one of the invalid
-// forms: one byte over the limit, a C0 control, DEL, or a C1 control.
+// (newline and tab are allowed), at the 1024-byte limit, or, 2 times in 16, one
+// of the invalid forms: one byte over the limit, a C0 control, DEL, or a C1
+// control.
 func numscriptDescription(src *generation.Source) string {
 	switch src.Intn(16) {
-	case 0, 1, 2, 3, 4, 5, 6:
+	case 0, 1, 2, 3, 4, 5, 6, 7, 8:
 		return ""
-	case 7, 8, 9:
+	case 9, 10, 11:
 		return generation.Choice(src, []string{"fee split", "payout", "Répartition"})
-	case 10:
-		return "line one\n\tline two"
-	case 11:
-		return strings.Repeat("d", 1024)
 	case 12:
-		return strings.Repeat("d", 1025)
+		return "line one\n\tline two"
 	case 13:
-		return "bad\x01description"
-	case 14:
-		return "bad\x7fdescription"
+		return strings.Repeat("d", 1024)
 	default:
-		return "bad\u0085description"
+		return generation.Choice(src, []string{strings.Repeat("d", 1025), "bad\x01description", "bad\x7fdescription", "bad\u0085description"})
 	}
 }
 
