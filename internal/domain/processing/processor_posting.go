@@ -43,53 +43,19 @@ func readVolumeOrZero(s Scope, key domain.VolumeKey) (raftcmdpb.VolumePairReader
 	return nil, err
 }
 
-// cachedAssetPrecision holds pre-parsed asset base and precision to avoid
-// redundant ParseAssetPrecision calls when the same asset appears across
-// multiple postings in a batch.
-type cachedAssetPrecision struct {
-	base      string
-	precision uint8
-}
-
-// cachedVolumeKey builds a VolumeKey, using the assetCache to avoid
-// re-parsing the asset precision when the same asset string recurs.
-// If assetCache is nil, falls back to domain.NewVolumeKey.
-func cachedVolumeKey(ledgerName, account, asset, color string, assetCache map[string]cachedAssetPrecision) domain.VolumeKey {
-	if assetCache == nil {
-		return domain.NewVolumeKey(ledgerName, account, asset, color)
-	}
-
-	cached, ok := assetCache[asset]
-	if !ok {
-		cached.base, cached.precision = domain.ParseAssetPrecision(asset)
-		assetCache[asset] = cached
-	}
-
-	return domain.VolumeKey{
-		AccountKey:     domain.AccountKey{LedgerName: ledgerName, Account: account},
-		Asset:          asset,
-		AssetBase:      cached.base,
-		AssetPrecision: cached.precision,
-		Color:          color,
-	}
-}
-
 // applyPosting applies a single posting by updating volumes.
 // It checks the source balance (unless skipBalanceCheck is true or source is "world"),
 // increases Output for source and Input for destination.
-// All volumes must be preloaded by the admission layer — nil volumes return an error.
+// Both keys require coverage. A covered, absent volume starts at zero.
 // assetCache, if non-nil, avoids redundant ParseAssetPrecision calls across postings.
 //
 // Color is carried into both source and destination volume keys, so balances are
 // strictly segregated per (account, asset, color). The empty color is the
 // uncolored bucket and is itself one of these segregated buckets.
-func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBalanceCheck bool, assetCache map[string]cachedAssetPrecision) domain.Describable {
-	color := posting.GetColor()
-	sourceKey := cachedVolumeKey(ledgerName, posting.GetSource(), posting.GetAsset(), color, assetCache)
-
-	// Decode posting amount into stack variable to avoid heap allocation
-	var amount uint256.Int
-	posting.GetAmount().IntoUint256(&amount)
+func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBalanceCheck bool, assetCache domain.AssetPrecisionCache) domain.Describable {
+	effect := domain.ProjectPosting(ledgerName, posting, assetCache)
+	sourceKey, destKey := effect.Debit, effect.Credit
+	amount := &effect.Amount
 
 	// Get current volume pair for source as a mutable *VolumePair. Clone
 	// once up-front so the balance check reads from the mutable pointer
@@ -108,31 +74,31 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 		return domain.StoreFailure("loading source volume", err)
 	}
 	if sourceReader == nil {
-		return &domain.ErrBalanceNotPreloaded{Account: posting.GetSource(), Asset: posting.GetAsset(), Color: color}
+		return &domain.ErrBalanceNotPreloaded{Account: sourceKey.Account, Asset: sourceKey.Asset, Color: sourceKey.Color}
 	}
 
 	sourceVol := sourceReader.Mutate()
 	if sourceVol.GetInput() == nil || sourceVol.GetOutput() == nil {
-		return &domain.ErrBalanceNotPreloaded{Account: posting.GetSource(), Asset: posting.GetAsset(), Color: color}
+		return &domain.ErrBalanceNotPreloaded{Account: sourceKey.Account, Asset: sourceKey.Asset, Color: sourceKey.Color}
 	}
 
 	// Balance check (skip for "world" account and when skipBalanceCheck is true)
-	if !skipBalanceCheck && posting.GetSource() != "world" {
+	if !skipBalanceCheck && sourceKey.Account != "world" {
 		var inputValue uint256.Int
 		sourceVol.GetInput().IntoUint256(&inputValue)
 
 		var outputValue, outputPlusAmount uint256.Int
 		sourceVol.GetOutput().IntoUint256(&outputValue)
 
-		sum, overflow := outputPlusAmount.AddOverflow(&outputValue, &amount)
+		sum, overflow := outputPlusAmount.AddOverflow(&outputValue, amount)
 		if overflow || inputValue.Lt(sum) {
 			// Only compute signed balance for the error message
 			balanceBig := new(big.Int).Sub(inputValue.ToBig(), outputValue.ToBig())
 
 			return &domain.ErrInsufficientFunds{
-				Account:    posting.GetSource(),
-				Asset:      posting.GetAsset(),
-				Color:      color,
+				Account:    sourceKey.Account,
+				Asset:      sourceKey.Asset,
+				Color:      sourceKey.Color,
 				ColorKnown: true, // direct posting resolves the exact bucket; "" is the uncolored bucket
 				Amount:     amount.Dec(),
 				Balance:    balanceBig.String(),
@@ -152,11 +118,11 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 	// Increase Output for source (money going out).
 	sourceVol.GetOutput().IntoUint256(&scratch)
 
-	if _, overflow := sum.AddOverflow(&scratch, &amount); overflow {
+	if _, overflow := sum.AddOverflow(&scratch, amount); overflow {
 		return &domain.ErrVolumeOverflow{
-			Account: posting.GetSource(),
-			Asset:   posting.GetAsset(),
-			Color:   color,
+			Account: sourceKey.Account,
+			Asset:   sourceKey.Asset,
+			Color:   sourceKey.Color,
 			Side:    "output",
 			Amount:  amount.Dec(),
 			Current: scratch.Dec(),
@@ -167,28 +133,26 @@ func applyPosting(s Scope, ledgerName string, posting *commonpb.Posting, skipBal
 	s.Volumes().Put(sourceKey, sourceVol)
 
 	// Destination receives credit - increase Input
-	destKey := cachedVolumeKey(ledgerName, posting.GetDestination(), posting.GetAsset(), color, assetCache)
-
 	destReader, err := readVolumeOrZero(s, destKey)
 	if err != nil {
 		return domain.StoreFailure("loading destination volume", err)
 	}
 	if destReader == nil {
-		return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
+		return &domain.ErrBalanceNotPreloaded{Account: destKey.Account, Asset: destKey.Asset, Color: destKey.Color}
 	}
 
 	destVol := destReader.Mutate()
 	if destVol.GetInput() == nil || destVol.GetOutput() == nil {
-		return &domain.ErrBalanceNotPreloaded{Account: posting.GetDestination(), Asset: posting.GetAsset(), Color: color}
+		return &domain.ErrBalanceNotPreloaded{Account: destKey.Account, Asset: destKey.Asset, Color: destKey.Color}
 	}
 
 	destVol.GetInput().IntoUint256(&scratch)
 
-	if _, overflow := sum.AddOverflow(&scratch, &amount); overflow {
+	if _, overflow := sum.AddOverflow(&scratch, amount); overflow {
 		return &domain.ErrVolumeOverflow{
-			Account: posting.GetDestination(),
-			Asset:   posting.GetAsset(),
-			Color:   color,
+			Account: destKey.Account,
+			Asset:   destKey.Asset,
+			Color:   destKey.Color,
 			Side:    "input",
 			Amount:  amount.Dec(),
 			Current: scratch.Dec(),

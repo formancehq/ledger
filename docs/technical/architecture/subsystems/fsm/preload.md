@@ -95,7 +95,17 @@ There is **no central proposal-type → `Coverage` registry**. Such a registry w
 
 ### Coverage derived from a read must bind that read
 
-Most declarations come from the request itself, so they are correct by construction: a posting-based create names its own accounts. Some do not. A revert's volume keys are only knowable from the *stored* target transaction, so the producer declares them from an **observation** of state rather than from request data.
+A posting-based create names its own accounts. Admission and apply use the
+same projection of each explicit posting to obtain its debit key, credit key
+and amount. Admission declares both volume keys and their account
+incarnations, and folds the signed balance changes into the view used to
+prepare later orders. Apply processes the postings in order, updating
+cumulative output on the debit and cumulative input on the credit through
+the covered scope. Both updates still occur when the keys are equal.
+
+A revert's volume keys are only knowable from the *stored* target
+transaction, so the producer declares them from an **observation** of state
+rather than from request data.
 
 An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, the revert target read in `OrderTechnical.preparation_read_journal` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
 

@@ -18,7 +18,6 @@ import (
 type numscriptPostingProducer struct {
 	cache       *numscript.NumscriptCache
 	ledgerName  string
-	assetCache  map[string]cachedAssetPrecision
 	preparation orderPreparation
 }
 

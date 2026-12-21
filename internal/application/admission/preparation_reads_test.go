@@ -601,3 +601,51 @@ func TestSkipPredictionChangeUsesActualCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestExplicitPostingEffectsFeedLaterNumscript(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "metadata-replay"
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	postings := []*commonpb.Posting{
+		{Source: "world", Destination: "alice", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(100)},
+		{Source: "world", Destination: "alice", Asset: "USD/2", Color: "RED", Amount: commonpb.NewUint256FromUint64(200)},
+		{Source: "alice", Destination: "alice", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(30)},
+	}
+	create := skipReplayCreate("", false, &servicepb.CreateTransactionPayload{Postings: postings})
+	script := stateReadInline(`vars { monetary $available = balance(@alice, USD/2) }
+send $available (source = @alice destination = @merchant)`)
+
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("", create, script))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 2)
+	orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	require.Len(t, orders, 2)
+	reads := orders[1].GetTechnical().GetPreparationReadJournal().GetReads()
+	journal := domain.VerifyPreparationReadsStrictly(reads)
+	require.NoError(t, journal.ObserveAttribute(dal.SubAttrVolume, domain.NewVolumeKey(ledger, "alice", "USD/2", ""), "100", true))
+
+	created := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, created.GetPostings(), 1)
+	require.Equal(t, "alice", created.GetPostings()[0].GetSource())
+	require.Equal(t, "merchant", created.GetPostings()[0].GetDestination())
+	require.EqualValues(t, 100, created.GetPostings()[0].GetAmount().GetV0())
+
+	for _, tc := range []struct {
+		account       string
+		color         string
+		input, output uint64
+	}{
+		{account: "alice", input: 130, output: 130},
+		{account: "alice", color: "RED", input: 200},
+		{account: "merchant", input: 100},
+	} {
+		key := domain.NewVolumeKey(ledger, tc.account, "USD/2", tc.color)
+		volume, err := h.admission.attrs.Volume.Get(h.admission.store, key.Bytes())
+		require.NoError(t, err)
+		require.NotNil(t, volume, "volume for %s/%s", tc.account, tc.color)
+		require.Equal(t, tc.input, volume.GetInput().GetV0())
+		require.Equal(t, tc.output, volume.GetOutput().GetV0())
+	}
+}

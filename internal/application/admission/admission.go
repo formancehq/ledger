@@ -1498,8 +1498,9 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 
 			if !scriptBacked {
 				for _, posting := range applyData.CreateTransaction.GetPostings() {
-					addVolumeNeed(p, ledgerName, posting.GetSource(), posting.GetAsset(), posting.GetColor())
-					addVolumeNeed(p, ledgerName, posting.GetDestination(), posting.GetAsset(), posting.GetColor())
+					effect := domain.ProjectPosting(ledgerName, posting, nil)
+					coverage.AddVolumeKey(p, effect.Debit)
+					coverage.AddVolumeKey(p, effect.Credit)
 				}
 			}
 
@@ -2032,15 +2033,10 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// batch (EN-1406 P1-1), so fold them into the accumulator before moving
 			// on. balance = input − output: source −amount, destination +amount.
 			for _, posting := range createTx.CreateTransaction.GetPostings() {
-				amount := posting.GetAmount().ToBigInt()
-				effects.addBalanceDelta(
-					domain.NewVolumeKey(ledgerName, posting.GetSource(), posting.GetAsset(), posting.GetColor()),
-					new(big.Int).Neg(amount),
-				)
-				effects.addBalanceDelta(
-					domain.NewVolumeKey(ledgerName, posting.GetDestination(), posting.GetAsset(), posting.GetColor()),
-					amount,
-				)
+				effect := domain.ProjectPosting(ledgerName, posting, nil)
+				amount := effect.Amount.ToBig()
+				effects.addBalanceDelta(effect.Debit, new(big.Int).Neg(amount))
+				effects.addBalanceDelta(effect.Credit, amount)
 			}
 
 			// Caller-supplied account metadata on a postings-only order is also a
