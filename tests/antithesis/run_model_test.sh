@@ -108,6 +108,8 @@ MAINTENANCE_INTERVAL="${MAINTENANCE_INTERVAL:-10s}"
 # host above the guard wedges the whole run; the guard is a production concern,
 # not this runner's.
 HEALTH_THRESHOLD="${HEALTH_THRESHOLD:-0.95}"
+# Every node must share it before a backup with explicit S3 credentials starts.
+BACKUP_CREDENTIALS_KEY="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 CLUSTER_ID="model-test-cluster"
 # Fail-fast (on by default): stop the run the moment a finding appears instead
 # of running out the clock. Set to 0/off to run the full duration, or to a
@@ -216,16 +218,20 @@ stop_minio() { docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1; }
 do_one_restore() {
 	local srv="127.0.0.1:${GRPC_PORTS[0]}" out
 	out="$("$LEDGERCTL_BIN" store backup --insecure --server "$srv" \
-		"${S3_FLAGS[@]}" --json --timeout 120s 2>&1)" \
+		"${S3_FLAGS[@]}" --sync --json --timeout 120s 2>&1)" \
 		|| { log "restore: backup failed: $(printf '%s' "$out" | tail -1)"; return 1; }
 
 	# A successful checkpoint can reuse every existing object. Require a
 	# nonempty manifest, not a nonzero upload count.
 	if command -v jq >/dev/null 2>&1; then
 		local files
-		files="$(printf '%s' "$out" | jq -r '.totalFiles // 0' 2>/dev/null)"
-		if [ "${files:-0}" = 0 ]; then
-			log "restore: backup manifest has no checkpoint files; skipping"
+		if ! files="$(printf '%s' "$out" | jq -r '.totalFiles // 0' 2>/dev/null)" || [ -z "$files" ]; then
+			log "restore: backup output is unreadable: $(printf '%s' "$out" | tail -1)"
+			return 1
+		fi
+		if [ "$files" = 0 ]; then
+			CYCLE_FAILURE="invariant: completed checkpoint backup reported no files: $(printf '%s' "$out" | head -c 300 | tr '\n' ' ')"
+			log "restore: $CYCLE_FAILURE"
 			return 1
 		fi
 	fi
@@ -262,12 +268,13 @@ service_restore_request() {
 	mv "$RESTORE_REQ" "$RESTORE_REQ.claimed" 2>/dev/null || return 0
 	rm -f "$RESTORE_REQ.claimed"
 	log "restore: cycle requested"
+	CYCLE_FAILURE=err
 	if do_one_restore; then
 		RESTORE_CYCLES=$(( RESTORE_CYCLES + 1 ))
 		printf 'ok\n' >"$RESTORE_RESP"
 	else
 		RESTORE_FAILED_CYCLES=$(( RESTORE_FAILED_CYCLES + 1 ))
-		printf 'err\n' >"$RESTORE_RESP"
+		printf '%s\n' "$CYCLE_FAILURE" >"$RESTORE_RESP"
 	fi
 }
 
@@ -306,6 +313,7 @@ start_node() {
 		--maintenance-interval "$MAINTENANCE_INTERVAL" \
 		--health-wal-threshold "$HEALTH_THRESHOLD" \
 		--health-data-threshold "$HEALTH_THRESHOLD" \
+		--backup-credentials-key "$BACKUP_CREDENTIALS_KEY" \
 		${flags[@]+"${flags[@]}"} \
 		>> "${SERVER_LOGS[$i]}" 2>&1 &
 	SERVER_PIDS[$i]=$!

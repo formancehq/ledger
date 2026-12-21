@@ -41,7 +41,7 @@ S3_ARGS=(
 	--s3-bucket backups --s3-endpoint "http://minio.$NS.svc:9000"
 	--s3-region us-east-1 --s3-access-key-id minioadmin --s3-secret-access-key minioadmin
 )
-BACKUP_ARGS=(--driver s3 "${S3_ARGS[@]}")
+BACKUP_ARGS=(--driver s3 "${S3_ARGS[@]}" --sync)
 
 log() { echo "[restore-orchestrator] $*"; }
 
@@ -224,15 +224,19 @@ do_one_restore() {
 	retry 3 backup_exec "store backup" || { log "checkpoint backup failed"; return 1; }
 
 	# Object deduplication can make filesUploaded zero. Require an actual
-	# checkpoint inventory before destroying the source cluster.
+	# checkpoint inventory before destroying the source cluster. Output that
+	# does not parse can be a cut exec stream; a parsed completed result
+	# without files breaks the CLI contract under any fault.
 	local files
-	files=$(jq -r '.totalFiles // 0' "$BACKUP_OUT" 2>/dev/null)
-	case "$files" in
-	""|0|null)
-		log "checkpoint backup contains no files; failing cycle"
+	if ! files=$(jq -r '.totalFiles // 0' "$BACKUP_OUT" 2>/dev/null) || [ -z "$files" ]; then
+		log "checkpoint backup output is unreadable; failing cycle: $(head -c 300 "$BACKUP_OUT" 2>/dev/null)"
 		return 1
-		;;
-	esac
+	fi
+	if [ "$files" = 0 ]; then
+		CYCLE_FAILURE="invariant: completed checkpoint backup reported no files: $(head -c 300 "$BACKUP_OUT" | tr '\n' ' ')"
+		log "$CYCLE_FAILURE"
+		return 1
+	fi
 
 	# Point of no return: the quiesce-point backup above is verified, so the
 	# data survives whatever happens to the cluster from here. The restore is
@@ -270,6 +274,7 @@ while true; do
 	if ! mv "$REQ" "$REQ.claimed" 2>/dev/null; then sleep 1; continue; fi
 	rm -f "$REQ.claimed" "$RESP"
 	log "restore cycle requested"
+	CYCLE_FAILURE=err
 	if do_one_restore; then
 		printf 'ok\n' > "$RESP"
 	else
@@ -277,7 +282,7 @@ while true; do
 		# those leave the running cluster untouched — the driver just logs
 		# the err and continues against it. Post-teardown failures never
 		# reach here: do_one_restore retries the restore until it lands.
-		printf 'err\n' > "$RESP"
+		printf '%s\n' "$CYCLE_FAILURE" > "$RESP"
 	fi
 	done
 }
