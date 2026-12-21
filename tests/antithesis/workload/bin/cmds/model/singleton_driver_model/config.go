@@ -143,7 +143,7 @@ const replayRegistryCap = 2048
 // Once the registry is non-empty, a generated bulk reuses a committed key with
 // its own (different) body — forcing an IDEMPOTENCY_KEY_CONFLICT — with
 // nominal weight 1/replayConflictOneIn; Hegel controls actual frequencies.
-const replayConflictOneIn = 6
+const replayConflictOneIn = 32
 
 // --- Worker pacing ------------------------------------------------------
 

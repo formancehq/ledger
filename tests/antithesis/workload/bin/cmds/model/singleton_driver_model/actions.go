@@ -379,7 +379,7 @@ func generateLifecycle(src *generation.Source, g oracle.GlobalState, ledgers []s
 		return actions.CreateLedgerAction(generation.Choice(src, deleted), nil)
 	}
 	if len(live) < liveTarget {
-		if generation.Choice(src, []uint8{0, 1, 2, 3}) == 0 {
+		if oneIn(src, 8) {
 			request := &servicepb.Request{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
 				Name: newLedger, Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR,
 				Metadata:     randomMetaMap(src),
@@ -407,7 +407,9 @@ func generateLifecycle(src *generation.Source, g oracle.GlobalState, ledgers []s
 
 	switch generation.Choice(src, []uint8{0, 1, 2, 3}) {
 	case 0:
-		if len(live) > 0 {
+		// Rare: a deletion wipes the history (libraries, built indexes, account
+		// lifetimes) that the slower coverage probes need a ledger to accumulate.
+		if len(live) > 0 && oneIn(src, 8) {
 			return actions.DeleteLedgerAction(generation.Choice(src, live))
 		}
 

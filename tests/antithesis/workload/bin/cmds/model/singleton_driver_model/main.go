@@ -260,7 +260,7 @@ func runWorker(
 		}
 
 		runGeneration(func(src *generation.Source) {
-			// Nominal weight 1/5: a read this iteration, split across the whole-ledger read
+			// Nominal weight 2/5: a read this iteration, split across the whole-ledger read
 			// (chart + ledger metadata), a single-account read, a transaction read
 			// (id + postings + reverted + metadata), a metadata-schema read (declared
 			// field types), the list queries (filtered, paginated, ordered windows
@@ -269,9 +269,10 @@ func runWorker(
 			// parameters bound). Reads validate against the in-flight bulk set,
 			// exercising cross-node freshness without needing quiescence. Account and
 			// transaction queries receive extra slots because together they must
-			// exercise every builtin and declared metadata index.
-			if generation.Choice(src, []uint8{0, 1, 2, 3, 4}) == 0 {
-				switch generation.Choice(src, []uint8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}) {
+			// exercise every builtin and declared metadata index; the secondary
+			// read slots carry nine surfaces between them.
+			if generation.Choice(src, []uint8{0, 1, 2, 3, 4}) < 2 {
+				switch generation.Choice(src, indexPool(20)) {
 				case 0:
 					runLedgerRead(src, ctx, client, c)
 				case 1:
@@ -293,9 +294,9 @@ func runWorker(
 				case 12:
 					node := generation.Choice(src, checkpointNodes)
 					runCheckpointRead(src, ctx, node, c)
-				case 13, 14:
+				case 13, 14, 15, 16, 17, 18:
 					runSecondaryRead(src, ctx, client, c)
-				case 15:
+				case 19:
 					runRead(src, ctx, client, c)
 				default:
 					// Every slot the roll can produce has an arm; a fall-through means
