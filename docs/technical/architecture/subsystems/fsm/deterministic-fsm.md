@@ -656,14 +656,11 @@ preparation because that change resets the cache. The next sub-batch then uses
 the new threshold. A configuration update that retains the threshold keeps
 the normal pipelined path.
 
-The sentinel's expected-volume reduction follows durable batch ordering.
-A successful ledger deletion invalidates earlier and same-result updates;
-per-cell TRANSIENT purges invalidate individual keys. Surviving keys retain
-their latest expected values. `ApplyResult` owns a copy of deleted ledger names
-because the next proposal reuses `WriteSet` backing arrays. Rejected proposals
-supply no successful deletion cascade. The post-commit aggregate scan requires
-a successfully deleted ledger to have no volume rows, detecting even balanced
-residual rows and deletion-only batches.
+The sentinel reduces expected volume updates in durable batch order, keeping the
+latest value per key. A successful ledger deletion invalidates earlier and
+same-result updates; `ApplyResult` owns its deleted-ledger list independently
+of reused WriteSet arrays. Rejected deletions invalidate nothing. After commit,
+a deleted ledger must have no residual rows, even balanced ones.
 
 `PrepareEntries` mutates the in-memory FSM, stages writes and captures these
 expectations. `CommitPreparedBatch` commits first, then verifies the pinned
@@ -685,10 +682,8 @@ touches and undefined `Old` values (zero baseline) remain valid. These checks
 impose no nonnegative balance requirement on forced transfers or world funding.
 
 `WriteSet.Merge` drains the overlay into the cache before conservation checks.
-It retains logical updates before transient cache resets and purges, so those
-effects cannot masquerade as negative posting deltas. The ordinary check covers
-all updates; the sentinel also checks the persisted partition, excluding
-transient updates. Merge failures remain fatal: the cache may already be
+It retains all logical volume updates for conservation checks and post-commit
+verification. Merge failures remain fatal: the cache may already be
 mutated while the uncommitted Pebble batch is discarded.
 
 After commit, the sentinel compares retained values against its pinned snapshot

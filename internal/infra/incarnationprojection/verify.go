@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -17,7 +16,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -78,7 +76,7 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 		return err
 	}
 	defer func() { _ = items.close() }()
-	fold := &folder{reader: source, logs: logs, items: items, current: expected, expected: expected, attrs: attributes.New(), types: make(map[string]map[string]*commonpb.AccountType), compiled: make(map[string][]accounttype.CompiledType), rows: make(map[domain.AccountKey]*commonpb.AccountIncarnation), deletes: make(map[string]struct{}), seen: newAccountSeen()}
+	fold := &folder{reader: source, logs: logs, items: items, current: expected, expected: expected, attrs: attributes.New(), ledgers: make(map[string]bool), rows: make(map[domain.AccountKey]*commonpb.AccountIncarnation), deletes: make(map[string]struct{}), seen: newAccountSeen()}
 	var sequence uint64
 	var pending int
 	for {
@@ -166,8 +164,7 @@ type folder struct {
 	current  dal.PebbleGetter
 	expected *dal.Store
 	attrs    *attributes.Attributes
-	types    map[string]map[string]*commonpb.AccountType
-	compiled map[string][]accounttype.CompiledType
+	ledgers  map[string]bool
 	rows     map[domain.AccountKey]*commonpb.AccountIncarnation
 	deletes  map[string]struct{}
 	seen     *accountSeen
@@ -209,26 +206,15 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		if _, deleted := deletedHere[key.LedgerName]; deleted {
 			continue
 		}
-		_, exists := f.types[key.LedgerName]
+		exists := f.ledgers[key.LedgerName]
 		if !exists {
 			return fmt.Errorf("account write without live ledger %q", key.LedgerName)
-		}
-		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
-			persistence = matched.GetPersistence()
 		}
 		firstUsage := firstUsages[key]
 		if firstUsage == nil {
 			firstUsage = entry.GetTimestamp()
 		}
-		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			if err := f.touch(key, entry.GetTimestamp(), firstUsage, persistence, false); err != nil {
-				return err
-			}
-
-			continue
-		}
-		if err := f.touch(key, entry.GetTimestamp(), firstUsage, persistence, true); err != nil {
+		if err := f.touch(key, entry.GetTimestamp(), firstUsage); err != nil {
 			return err
 		}
 	}
@@ -245,19 +231,13 @@ type proposalAccountWrites struct {
 func (f *folder) processLog(log *commonpb.Log, date *commonpb.Timestamp, writes proposalAccountWrites) error {
 	payload := log.GetPayload()
 	if create := payload.GetCreateLedger(); create != nil {
-		accountTypes := maps.Clone(create.GetAccountTypes())
-		if accountTypes == nil {
-			accountTypes = make(map[string]*commonpb.AccountType)
-		}
-		f.types[create.GetName()] = accountTypes
-		f.compiled[create.GetName()] = accounttype.CompileTypes(accountTypes)
+		f.ledgers[create.GetName()] = true
 
 		return nil
 	}
 	if deleted := payload.GetDeleteLedger(); deleted != nil {
 		name := deleted.GetName()
-		delete(f.types, name)
-		delete(f.compiled, name)
+		delete(f.ledgers, name)
 		writes.deletedLedgers[name] = struct{}{}
 		f.deletes[name] = struct{}{}
 		for key := range f.rows {
@@ -274,18 +254,6 @@ func (f *folder) processLog(log *commonpb.Log, date *commonpb.Timestamp, writes 
 	}
 	ledger := apply.GetLedgerName()
 	data := apply.GetLog().GetData()
-	if added := data.GetAddedAccountType(); added != nil {
-		if f.types[ledger] == nil {
-			return fmt.Errorf("account type added to unknown ledger %q", ledger)
-		}
-		typ := added.GetAccountType()
-		f.types[ledger][typ.GetName()] = typ
-		f.compiled[ledger] = accounttype.CompileTypes(f.types[ledger])
-	}
-	if removed := data.GetRemovedAccountType(); removed != nil {
-		delete(f.types[ledger], removed.GetName())
-		f.compiled[ledger] = accounttype.CompileTypes(f.types[ledger])
-	}
 	add := func(account string) {
 		writes.touched[domain.AccountKey{LedgerName: ledger, Account: account}] = struct{}{}
 	}
@@ -346,7 +314,7 @@ func (f *folder) processLog(log *commonpb.Log, date *commonpb.Timestamp, writes 
 	return nil
 }
 
-func (f *folder) touch(key domain.AccountKey, date, firstUsage *commonpb.Timestamp, persistence commonpb.AccountTypePersistence, createIfMissing bool) error {
+func (f *folder) touch(key domain.AccountKey, date, firstUsage *commonpb.Timestamp) error {
 	if date == nil {
 		return errors.New("accepted audit entry has no timestamp")
 	}
@@ -364,18 +332,12 @@ func (f *folder) touch(key domain.AccountKey, date, firstUsage *commonpb.Timesta
 			}
 		}
 		if row == nil {
-			if !createIfMissing {
-				return nil
-			}
-			row = &commonpb.AccountIncarnation{Persistence: persistence}
+			row = &commonpb.AccountIncarnation{}
 			f.newKeys = append(f.newKeys, canonicalKey)
 		}
 		f.rows[key] = row
 	}
-	row.Persistence = persistence
-	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && row.GetInsertedAt() == nil {
-		return nil
-	}
+
 	if row.GetInsertedAt() == nil || date.GetData() < row.GetInsertedAt().GetData() {
 		row.InsertedAt = date.CloneVT()
 	}

@@ -4,15 +4,11 @@ This branch measures the cost of a cache-backed `AccountIncarnation` attribute b
 
 ## Write path
 
-Admission declares an `AccountIncarnation` key for every account whose volume a posting or whose metadata an account operation can touch, including `world`. The key is `(ledger, address)`. It adds incarnation keys at the volume and account-metadata need sources, including Numscript-discovered needs. After the orders and transient-volume validation, the FSM collects accounts with volume or metadata writes, including metadata deletions, and checks their declared keys through the proposal-wide coverage gate. For a persistent account without an incarnation, it writes `{persistence, inserted_at, updated_at}` in the same batch. Later accepted writes update `updated_at` once per account and proposal while preserving `inserted_at`. Both timestamps use the FSM's effective proposal HLC date; they describe writes in this ledger rather than a caller-supplied transaction date. Query reads do not update them.
-
 Account reads hydrate the existing `Account.insertion_date` and `Account.updated_at` fields from the incarnation in the same Pebble snapshot as volumes and metadata. Get, list, and prepared account-query enrichment share this path. Accounts without an incarnation return neither date. Each returned account incurs one additional point read. The `world_to_bank` and `any_unbounded_to_any` write workloads do not exercise account hydration.
 
 The attribute uses the standard two-generation cache. Rotation can evict the in-memory entry; a subsequent admission loads it from the primary attribute zone. There is no always-resident map of accounts in the FSM.
 
 This prototype has no dedicated Bloom filter for incarnation keys. A cache miss checks Pebble, including when the account has no incarnation yet.
-
-The FSM checks incarnation coverage after each proposal that passes transient-volume validation. A missing key rejects the proposal before audit and commit, including when the plan declares zero incarnation keys. Production admission adds the keys through `addVolumeNeed` and account-metadata coverage. Concurrent proposals that first touch the same account apply in Raft order. The first opens the incarnation, and later accepted writes update its timestamp.
 
 ## Current lifecycle contract
 

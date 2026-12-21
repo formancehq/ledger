@@ -25,10 +25,8 @@ func TestAnnotateLogsKeepsOrderSlotsAcrossReplay(t *testing.T) {
 	buf.Volumes().Put(created, &raftcmdpb.VolumePair{})
 
 	fresh := sentinelLog(false)
-	logs, err := buf.annotateLogs(volumePartitionResult{
-		kept: []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{
-			{Key: replayed}, {Key: created},
-		},
+	logs, err := buf.annotateLogs([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{
+		{Key: replayed}, {Key: created},
 	}, []*raftcmdpb.CreatedLogOrReference{
 		{Type: &raftcmdpb.CreatedLogOrReference_ReferenceSequence{ReferenceSequence: 7}},
 		{Type: &raftcmdpb.CreatedLogOrReference_CreatedLog{CreatedLog: fresh}},
@@ -36,4 +34,30 @@ func TestAnnotateLogsKeepsOrderSlotsAcrossReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []*commonpb.Log{fresh}, logs)
 	require.Equal(t, []*commonpb.TouchedVolume{{Account: "created", Asset: "USD"}}, fresh.GetPayload().GetApply().GetLog().GetNewKeptVolumes())
+}
+
+func TestBuildNewVolumesByLogKeepsAssetDimension(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "ledger-a"
+	account := "accounts:multi"
+
+	// created set contains only (account, USD) — the EUR cell is kept.
+	created := map[volumeSetKey]struct{}{
+		{Ledger: ledger, Account: account, Asset: "USD"}: {},
+	}
+
+	// Order 0 touches (account, EUR) — must NOT appear in the output.
+	// Order 1 touches (account, USD) — must appear in out[1].
+	perOrderVolumeKeys := [][]domain.VolumeKey{
+		{{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Asset: "EUR"}},
+		{{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Asset: "USD"}},
+	}
+
+	out := buildTouchedByLog(perOrderVolumeKeys, created)
+	require.Len(t, out, 2)
+	require.Empty(t, out[0], "order touching only existing assets must not appear in the touched set")
+	require.Len(t, out[1], 1)
+	require.Equal(t, account, out[1][0].GetAccount())
+	require.Equal(t, "USD", out[1][0].GetAsset())
 }

@@ -1592,15 +1592,6 @@ func (m *LedgerLog) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, error
 			i -= size
 			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 			i--
-			dAtA[i] = 0x2a
-		}
-	}
-	if len(m.PurgedVolumes) > 0 {
-		for iNdEx := len(m.PurgedVolumes) - 1; iNdEx >= 0; iNdEx-- {
-			size, _ := m.PurgedVolumes[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
 			dAtA[i] = 0x22
 		}
 	}
@@ -3457,17 +3448,6 @@ func (m *TransactionTargetMissingDetails) MarshalDeterministicVT(dAtA []byte) []
 	return append(dAtA, b...)
 }
 
-func (m *TransientAccountNonZeroDetails) MarshalDeterministicVT(dAtA []byte) []byte {
-	if m == nil {
-		return dAtA
-	}
-	b, err := m.MarshalVT()
-	if err != nil {
-		panic("MarshalDeterministicVT: " + err.Error())
-	}
-	return append(dAtA, b...)
-}
-
 func (m *VolumeOverflowDetails) MarshalDeterministicVT(dAtA []byte) []byte {
 	if m == nil {
 		return dAtA
@@ -4432,16 +4412,11 @@ func (m *AccountType) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, err
 			dAtA[i] = 0xa
 			i = protohelpers.EncodeVarint(dAtA, i, uint64(baseI-i))
 			i--
-			dAtA[i] = 0x22
+			dAtA[i] = 0x1a
 		}
 		clear(keys)
 		*keysPtr = keys
 		_dethashKeyPoolGithubComFormancehqLedgerV3InternalProtoCommonpbCommonString.Put(keysPtr)
-	}
-	if m.Persistence != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Persistence))
-		i--
-		dAtA[i] = 0x18
 	}
 	if len(m.Pattern) > 0 {
 		i -= len(m.Pattern)

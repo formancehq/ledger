@@ -35,14 +35,6 @@ When a check fails it names one offender — the lowest-sorting `(ledger, accoun
 
 ### 3. Post-Commit Volume Verification
 
-After the Pebble batch commits, `CommitPreparedBatch()` reads a snapshot pinned
-to that commit and compares the surviving volume rows with values captured by
-`Merge()`. Repeated updates use the last value for each canonical key. Drained
-TRANSIENT cells invalidate that key's earlier updates. A successful ledger deletion
-invalidates every update for that ledger at or before deletion, including updates
-in the same proposal. Other ledgers remain checked; unexpected missing rows or
-different values fail verification.
-
 The ledger-deletion lists are captured from the successful
 `WriteSet`, with independent slice ownership before the next proposal resets it. Rejected deletion orders do
 not invalidate expectations. Same-name ledger recreation remains rejected by

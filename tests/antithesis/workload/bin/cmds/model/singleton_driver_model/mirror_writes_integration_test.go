@@ -41,18 +41,14 @@ func TestMirrorWritesAgainstServer(t *testing.T) {
 			AccountTypes: types,
 		}}}
 	}
-	transient := commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
-	normal := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 
-	inMirror, validation := domain.ErrReasonLedgerInMirrorMode, domain.ErrReasonValidation
+	inMirror := domain.ErrReasonLedgerInMirrorMode
 	for _, tc := range []struct {
 		req  *servicepb.Request
 		want string
 	}{
-		{mirror("refused", map[string]*commonpb.AccountType{"t-1": {Pattern: "t-1:{id}", Persistence: transient}}), validation},
-		{mirror("M", map[string]*commonpb.AccountType{"t-1": {Pattern: "t-1:{id}", Persistence: normal}}), ""},
-		{actions.AddAccountTypeWithPersistenceAction("M", "t-2", "t-2:{id}", transient), inMirror},
-		{actions.AddAccountTypeWithPersistenceAction("M", "t-3", "t-3:{id}", normal), ""},
+		{mirror("M", map[string]*commonpb.AccountType{"t-1": {Pattern: "t-1:{id}"}}), ""},
+		{actions.AddAccountTypeAction("M", "t-3", "t-3:{id}"), ""},
 		{actions.RemoveAccountTypeAction("M", "t-3"), ""},
 		{actions.SaveLedgerMetadataAction("M", map[string]string{"region": "eu"}), ""},
 		{actions.DeleteLedgerMetadataAction("M", "region"), ""},
@@ -64,11 +60,10 @@ func TestMirrorWritesAgainstServer(t *testing.T) {
 		{actions.SaveAccountMetadataAction("M", "a:1", map[string]string{"k": "v"}), inMirror},
 		{actions.RevertTransactionAction("M", 1, false, false, nil), inMirror},
 		{&servicepb.Request{Type: &servicepb.Request_PromoteLedger{PromoteLedger: &servicepb.PromoteLedgerRequest{Ledger: "M"}}}, ""},
-		{actions.AddAccountTypeWithPersistenceAction("M", "t-2", "t-2:{id}", transient), ""},
+		{actions.AddAccountTypeAction("M", "t-2", "t-2:{id}"), ""},
 	} {
 		apply(t, tc.req, tc.want)
 	}
-	types, ok := state.Ledger("M").Types().Get("t-2")
-	require.True(t, ok, "the TRANSIENT type is accepted once the ledger is promoted")
-	require.Equal(t, transient, types.Persistence)
+	_, ok := state.Ledger("M").Types().Get("t-2")
+	require.True(t, ok, "account types remain configurable after promotion")
 }

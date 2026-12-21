@@ -8,7 +8,6 @@ import (
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -35,9 +34,8 @@ func (b *WriteSet) absorbFirstUsages(apply *commonpb.ApplyLedgerLog) {
 }
 
 // ensureAccountIncarnations observes the final account write set for this
-// proposal. It opens an incarnation for each touched normal
-// account, and updates any existing incarnation when its account is touched.
-// A transient write updates existing account dates but does not open a new row.
+// proposal. It opens an incarnation for each touched account and updates
+// any existing incarnation when its account is touched.
 func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope) domain.Describable {
 	seen := make(map[domain.AccountKey]struct{})
 	for volume := range b.Derived.Volumes.DirtyValues() {
@@ -67,30 +65,6 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope) domain.Desc
 	date := scope.GetDate().Mutate()
 
 	for _, key := range accounts {
-		ledgerType, ok := b.gatedLedgerTypes[key.LedgerName]
-		if !ok {
-			info, err := scope.Ledgers().Get(domain.LedgerKey{Name: key.LedgerName})
-			if errors.Is(err, domain.ErrNotFound) {
-				b.gatedLedgerTypes[key.LedgerName] = gatedLedgerType{}
-
-				continue
-			}
-			if err != nil {
-				return domain.StoreFailure("loading ledger for account incarnation", err)
-			}
-			ledgerType = gatedLedgerType{
-				compiled: accounttype.CompileTypes(info.Mutate().GetAccountTypes()),
-				found:    true,
-			}
-			b.gatedLedgerTypes[key.LedgerName] = ledgerType
-		}
-		if !ledgerType.found {
-			continue
-		}
-		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if matched := accounttype.FindMatchingType(key.Account, ledgerType.compiled); matched != nil {
-			persistence = matched.GetPersistence()
-		}
 		if err := scope.CheckCoverage(dal.SubAttrAccountIncarnation, key); err != nil {
 			return domain.StoreFailure("checking account incarnation coverage", err)
 		}
@@ -99,17 +73,13 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope) domain.Desc
 			firstUsage = date
 		}
 		if incarnation, err := b.Derived.AccountIncarnations.Get(key); err == nil {
-			hasDates := incarnation.GetInsertedAt() != nil || persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
-			lowersFirstUsage := hasDates && (incarnation.GetFirstUsage() == nil || firstUsage.GetData() < incarnation.GetFirstUsage().GetData())
-			if incarnation.GetPersistence() != persistence || hasDates && (incarnation.GetInsertedAt() == nil || incarnation.GetUpdatedAt().GetData() != date.GetData()) || lowersFirstUsage {
+			lowersFirstUsage := incarnation.GetFirstUsage() == nil || firstUsage.GetData() < incarnation.GetFirstUsage().GetData()
+			if incarnation.GetInsertedAt() == nil || incarnation.GetUpdatedAt().GetData() != date.GetData() || lowersFirstUsage {
 				updated := incarnation.CloneVT()
-				updated.Persistence = persistence
-				if hasDates {
-					if updated.GetInsertedAt() == nil {
-						updated.InsertedAt = date.CloneVT()
-					}
-					updated.UpdatedAt = date.CloneVT()
+				if updated.GetInsertedAt() == nil {
+					updated.InsertedAt = date.CloneVT()
 				}
+				updated.UpdatedAt = date.CloneVT()
 				if lowersFirstUsage {
 					updated.FirstUsage = firstUsage.CloneVT()
 				}
@@ -120,15 +90,7 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope) domain.Desc
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return domain.StoreFailure("reading account incarnation", err)
 		}
-		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			continue
-		}
-		incarnation := &commonpb.AccountIncarnation{Persistence: persistence}
-		if persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			incarnation.InsertedAt = date.CloneVT()
-			incarnation.UpdatedAt = date.CloneVT()
-			incarnation.FirstUsage = firstUsage.CloneVT()
-		}
+		incarnation := &commonpb.AccountIncarnation{InsertedAt: date.CloneVT(), UpdatedAt: date.CloneVT(), FirstUsage: firstUsage.CloneVT()}
 		b.Derived.AccountIncarnations.Put(key, incarnation)
 	}
 

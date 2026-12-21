@@ -363,25 +363,6 @@ recovery path. Extending audit-derived verification to per-replica index content
 belongs to the indexbuilder's rebuild-health effort (`EN-1514` / `EN-1323`), not to
 invariant #8.
 
-A note on what cross-replica identity actually means for main-store projections,
-so the contrast is precise. Raft plus the deterministic FSM guarantee that every
-replica applies the **same logical proposal** and reaches the **same logical
-state** — they do **not** guarantee byte-identical Pebble serialization. Several
-projections are marshalled **non-deterministically** on purpose: any
-map-bearing message serializes in Go's randomized map-iteration order, so the
-same proposal can persist byte-divergent values on different replicas.
-`AppliedProposal.TransientVolumes` documents this explicitly (`appendAppliedProposal`
-in `internal/infra/state/batch.go`: "two nodes will persist byte-divergent
-Cold-zone entries for the same proposal"), as do `Log` metadata maps and
-`saveIdempotencyKey` ("marshal order need not match across replicas"). Only the
-hash carrier is locked down: `AuditEntry` is marshalled via
-`MarshalDeterministicVT` (sorted map keys) precisely because it feeds the audit
-hash chain, and the sealer re-marshals deterministically for the cross-node state
-hash. This is why the checker must compare projections **logically** (decode and
-compare, or replay from the audit) rather than byte-wise — byte-equality is not a
-valid cross-replica integrity assumption for map-bearing main-store values, only
-for the deterministic audit stream.
-
 ## Prepared Queries
 
 Prepared queries are persisted, business-visible state: they are named query

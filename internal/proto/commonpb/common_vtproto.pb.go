@@ -1858,13 +1858,6 @@ func (m *LedgerLog) CloneVT() *LedgerLog {
 	r.Data = m.Data.CloneVT()
 	r.Date = m.Date.CloneVT()
 	r.Id = m.Id
-	if rhs := m.PurgedVolumes; rhs != nil {
-		tmpContainer := make([]*TouchedVolume, len(rhs))
-		for k, v := range rhs {
-			tmpContainer[k] = v.CloneVT()
-		}
-		r.PurgedVolumes = tmpContainer
-	}
 	if rhs := m.NewKeptVolumes; rhs != nil {
 		tmpContainer := make([]*TouchedVolume, len(rhs))
 		for k, v := range rhs {
@@ -3280,15 +3273,6 @@ func (m *FailureDetails_TransactionTargetMissing) CloneVT() isFailureDetails_Kin
 	}
 	r := new(FailureDetails_TransactionTargetMissing)
 	r.TransactionTargetMissing = m.TransactionTargetMissing.CloneVT()
-	return r
-}
-
-func (m *FailureDetails_TransientAccountNonZero) CloneVT() isFailureDetails_Kind {
-	if m == nil {
-		return (*FailureDetails_TransientAccountNonZero)(nil)
-	}
-	r := new(FailureDetails_TransientAccountNonZero)
-	r.TransientAccountNonZero = m.TransientAccountNonZero.CloneVT()
 	return r
 }
 
@@ -6482,26 +6466,6 @@ func (m *TransactionTargetMissingDetails) CloneMessageVT() proto.Message {
 	return m.CloneVT()
 }
 
-func (m *TransientAccountNonZeroDetails) CloneVT() *TransientAccountNonZeroDetails {
-	if m == nil {
-		return (*TransientAccountNonZeroDetails)(nil)
-	}
-	r := new(TransientAccountNonZeroDetails)
-	if rhs := m.Accounts; rhs != nil {
-		tmpVal := *rhs
-		r.Accounts = &tmpVal
-	}
-	if len(m.unknownFields) > 0 {
-		r.unknownFields = make([]byte, len(m.unknownFields))
-		copy(r.unknownFields, m.unknownFields)
-	}
-	return r
-}
-
-func (m *TransientAccountNonZeroDetails) CloneMessageVT() proto.Message {
-	return m.CloneVT()
-}
-
 func (m *VolumeOverflowDetails) CloneVT() *VolumeOverflowDetails {
 	if m == nil {
 		return (*VolumeOverflowDetails)(nil)
@@ -7889,7 +7853,6 @@ func (m *AccountType) CloneVT() *AccountType {
 	r := new(AccountType)
 	r.Name = m.Name
 	r.Pattern = m.Pattern
-	r.Persistence = m.Persistence
 	if rhs := m.SegmentTypes; rhs != nil {
 		tmpContainer := make(map[string]*SegmentType, len(rhs))
 		for k, v := range rhs {
@@ -8761,7 +8724,6 @@ func (m *LedgerStats) CloneVT() *LedgerStats {
 	r.VolumeCount = m.VolumeCount
 	r.ReferenceCount = m.ReferenceCount
 	r.PostingCount = m.PostingCount
-	r.TransientUsedCount = m.TransientUsedCount
 	r.RevertCount = m.RevertCount
 	r.NumscriptExecutionCount = m.NumscriptExecutionCount
 	r.LogCount = m.LogCount
@@ -12178,23 +12140,6 @@ func (this *LedgerLog) EqualVT(that *LedgerLog) bool {
 	}
 	if this.Id != that.Id {
 		return false
-	}
-	if len(this.PurgedVolumes) != len(that.PurgedVolumes) {
-		return false
-	}
-	for i, vx := range this.PurgedVolumes {
-		vy := that.PurgedVolumes[i]
-		if p, q := vx, vy; p != q {
-			if p == nil {
-				p = &TouchedVolume{}
-			}
-			if q == nil {
-				q = &TouchedVolume{}
-			}
-			if !p.EqualVT(q) {
-				return false
-			}
-		}
 	}
 	if len(this.NewKeptVolumes) != len(that.NewKeptVolumes) {
 		return false
@@ -16029,31 +15974,6 @@ func (this *FailureDetails_TransactionTargetMissing) EqualVT(thatIface isFailure
 	return true
 }
 
-func (this *FailureDetails_TransientAccountNonZero) EqualVT(thatIface isFailureDetails_Kind) bool {
-	that, ok := thatIface.(*FailureDetails_TransientAccountNonZero)
-	if !ok {
-		return false
-	}
-	if this == that {
-		return true
-	}
-	if this == nil && that != nil || this != nil && that == nil {
-		return false
-	}
-	if p, q := this.TransientAccountNonZero, that.TransientAccountNonZero; p != q {
-		if p == nil {
-			p = &TransientAccountNonZeroDetails{}
-		}
-		if q == nil {
-			q = &TransientAccountNonZeroDetails{}
-		}
-		if !p.EqualVT(q) {
-			return false
-		}
-	}
-	return true
-}
-
 func (this *FailureDetails_VolumeOverflow) EqualVT(thatIface isFailureDetails_Kind) bool {
 	that, ok := thatIface.(*FailureDetails_VolumeOverflow)
 	if !ok {
@@ -19383,25 +19303,6 @@ func (this *TransactionTargetMissingDetails) EqualMessageVT(thatMsg proto.Messag
 	}
 	return this.EqualVT(that)
 }
-func (this *TransientAccountNonZeroDetails) EqualVT(that *TransientAccountNonZeroDetails) bool {
-	if this == that {
-		return true
-	} else if this == nil || that == nil {
-		return false
-	}
-	if p, q := this.Accounts, that.Accounts; (p == nil && q != nil) || (p != nil && (q == nil || *p != *q)) {
-		return false
-	}
-	return string(this.unknownFields) == string(that.unknownFields)
-}
-
-func (this *TransientAccountNonZeroDetails) EqualMessageVT(thatMsg proto.Message) bool {
-	that, ok := thatMsg.(*TransientAccountNonZeroDetails)
-	if !ok {
-		return false
-	}
-	return this.EqualVT(that)
-}
 func (this *VolumeOverflowDetails) EqualVT(that *VolumeOverflowDetails) bool {
 	if this == that {
 		return true
@@ -21702,9 +21603,6 @@ func (this *AccountType) EqualVT(that *AccountType) bool {
 	if this.Pattern != that.Pattern {
 		return false
 	}
-	if this.Persistence != that.Persistence {
-		return false
-	}
 	if len(this.SegmentTypes) != len(that.SegmentTypes) {
 		return false
 	}
@@ -23189,9 +23087,6 @@ func (this *LedgerStats) EqualVT(that *LedgerStats) bool {
 		return false
 	}
 	if this.PostingCount != that.PostingCount {
-		return false
-	}
-	if this.TransientUsedCount != that.TransientUsedCount {
 		return false
 	}
 	if this.RevertCount != that.RevertCount {
@@ -28659,18 +28554,6 @@ func (m *LedgerLog) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			i -= size
 			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 			i--
-			dAtA[i] = 0x2a
-		}
-	}
-	if len(m.PurgedVolumes) > 0 {
-		for iNdEx := len(m.PurgedVolumes) - 1; iNdEx >= 0; iNdEx-- {
-			size, err := m.PurgedVolumes[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
-			if err != nil {
-				return 0, err
-			}
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
 			dAtA[i] = 0x22
 		}
 	}
@@ -31912,27 +31795,6 @@ func (m *FailureDetails_TransactionTargetMissing) MarshalToSizedBufferVT(dAtA []
 	}
 	return len(dAtA) - i, nil
 }
-func (m *FailureDetails_TransientAccountNonZero) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *FailureDetails_TransientAccountNonZero) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	i := len(dAtA)
-	if m.TransientAccountNonZero != nil {
-		size, err := m.TransientAccountNonZero.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0x8
-		i--
-		dAtA[i] = 0xc2
-	}
-	return len(dAtA) - i, nil
-}
 func (m *FailureDetails_VolumeOverflow) MarshalToVT(dAtA []byte) (int, error) {
 	size := m.SizeVT()
 	return m.MarshalToSizedBufferVT(dAtA[:size])
@@ -31950,7 +31812,7 @@ func (m *FailureDetails_VolumeOverflow) MarshalToSizedBufferVT(dAtA []byte) (int
 		i--
 		dAtA[i] = 0x8
 		i--
-		dAtA[i] = 0xca
+		dAtA[i] = 0xc2
 	}
 	return len(dAtA) - i, nil
 }
@@ -31971,7 +31833,7 @@ func (m *FailureDetails_AccountMetadataKeyEmpty) MarshalToSizedBufferVT(dAtA []b
 		i--
 		dAtA[i] = 0x8
 		i--
-		dAtA[i] = 0xd2
+		dAtA[i] = 0xca
 	}
 	return len(dAtA) - i, nil
 }
@@ -31992,7 +31854,7 @@ func (m *FailureDetails_AccountMetadataKeyInvalidChar) MarshalToSizedBufferVT(dA
 		i--
 		dAtA[i] = 0x8
 		i--
-		dAtA[i] = 0xda
+		dAtA[i] = 0xd2
 	}
 	return len(dAtA) - i, nil
 }
@@ -32013,7 +31875,7 @@ func (m *FailureDetails_AccountMetadataValueContainsNullByte) MarshalToSizedBuff
 		i--
 		dAtA[i] = 0x8
 		i--
-		dAtA[i] = 0xe2
+		dAtA[i] = 0xda
 	}
 	return len(dAtA) - i, nil
 }
@@ -32034,7 +31896,7 @@ func (m *FailureDetails_AccountMetadataLimitExceeded) MarshalToSizedBufferVT(dAt
 		i--
 		dAtA[i] = 0x8
 		i--
-		dAtA[i] = 0xea
+		dAtA[i] = 0xe2
 	}
 	return len(dAtA) - i, nil
 }
@@ -32055,7 +31917,7 @@ func (m *FailureDetails_MetadataKeyLimitExceeded) MarshalToSizedBufferVT(dAtA []
 		i--
 		dAtA[i] = 0x8
 		i--
-		dAtA[i] = 0xf2
+		dAtA[i] = 0xea
 	}
 	return len(dAtA) - i, nil
 }
@@ -32076,7 +31938,7 @@ func (m *FailureDetails_AccountMetadataKeyLimitExceeded) MarshalToSizedBufferVT(
 		i--
 		dAtA[i] = 0x8
 		i--
-		dAtA[i] = 0xfa
+		dAtA[i] = 0xf2
 	}
 	return len(dAtA) - i, nil
 }
@@ -32095,9 +31957,9 @@ func (m *FailureDetails_NumscriptInsufficientFunds) MarshalToSizedBufferVT(dAtA 
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x9
+		dAtA[i] = 0x8
 		i--
-		dAtA[i] = 0x82
+		dAtA[i] = 0xfa
 	}
 	return len(dAtA) - i, nil
 }
@@ -32118,7 +31980,7 @@ func (m *FailureDetails_NumscriptDivideByZeroWithNumerator) MarshalToSizedBuffer
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0x8a
+		dAtA[i] = 0x82
 	}
 	return len(dAtA) - i, nil
 }
@@ -32139,7 +32001,7 @@ func (m *FailureDetails_NumscriptScopedMetadataNotFound) MarshalToSizedBufferVT(
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0x92
+		dAtA[i] = 0x8a
 	}
 	return len(dAtA) - i, nil
 }
@@ -32160,7 +32022,7 @@ func (m *FailureDetails_NumscriptScopedNegativeBalance) MarshalToSizedBufferVT(d
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0x9a
+		dAtA[i] = 0x92
 	}
 	return len(dAtA) - i, nil
 }
@@ -32181,7 +32043,7 @@ func (m *FailureDetails_NumscriptVersionNotFound) MarshalToSizedBufferVT(dAtA []
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0xa2
+		dAtA[i] = 0x9a
 	}
 	return len(dAtA) - i, nil
 }
@@ -32202,7 +32064,7 @@ func (m *FailureDetails_MirrorAssetMappingInvalid) MarshalToSizedBufferVT(dAtA [
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0xaa
+		dAtA[i] = 0xa2
 	}
 	return len(dAtA) - i, nil
 }
@@ -32223,7 +32085,7 @@ func (m *FailureDetails_MetadataOnlyTransactionMetadata) MarshalToSizedBufferVT(
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0xb2
+		dAtA[i] = 0xaa
 	}
 	return len(dAtA) - i, nil
 }
@@ -32244,7 +32106,7 @@ func (m *FailureDetails_MetadataOnlyReference) MarshalToSizedBufferVT(dAtA []byt
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0xba
+		dAtA[i] = 0xb2
 	}
 	return len(dAtA) - i, nil
 }
@@ -32265,7 +32127,7 @@ func (m *FailureDetails_NumscriptDescriptionTooLong) MarshalToSizedBufferVT(dAtA
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0xc2
+		dAtA[i] = 0xba
 	}
 	return len(dAtA) - i, nil
 }
@@ -32286,7 +32148,7 @@ func (m *FailureDetails_NumscriptDescriptionInvalidChar) MarshalToSizedBufferVT(
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0xca
+		dAtA[i] = 0xc2
 	}
 	return len(dAtA) - i, nil
 }
@@ -32307,7 +32169,7 @@ func (m *FailureDetails_SigningKeyAlreadyExists) MarshalToSizedBufferVT(dAtA []b
 		i--
 		dAtA[i] = 0x9
 		i--
-		dAtA[i] = 0xd2
+		dAtA[i] = 0xca
 	}
 	return len(dAtA) - i, nil
 }
@@ -38330,46 +38192,6 @@ func (m *TransactionTargetMissingDetails) MarshalToSizedBufferVT(dAtA []byte) (i
 	return len(dAtA) - i, nil
 }
 
-func (m *TransientAccountNonZeroDetails) MarshalVT() (dAtA []byte, err error) {
-	if m == nil {
-		return nil, nil
-	}
-	size := m.SizeVT()
-	dAtA = make([]byte, size)
-	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
-	if err != nil {
-		return nil, err
-	}
-	return dAtA[:n], nil
-}
-
-func (m *TransientAccountNonZeroDetails) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *TransientAccountNonZeroDetails) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	if m == nil {
-		return 0, nil
-	}
-	i := len(dAtA)
-	_ = i
-	var l int
-	_ = l
-	if m.unknownFields != nil {
-		i -= len(m.unknownFields)
-		copy(dAtA[i:], m.unknownFields)
-	}
-	if m.Accounts != nil {
-		i -= len(*m.Accounts)
-		copy(dAtA[i:], *m.Accounts)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(*m.Accounts)))
-		i--
-		dAtA[i] = 0xa
-	}
-	return len(dAtA) - i, nil
-}
-
 func (m *VolumeOverflowDetails) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -41719,13 +41541,8 @@ func (m *AccountType) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			dAtA[i] = 0xa
 			i = protohelpers.EncodeVarint(dAtA, i, uint64(baseI-i))
 			i--
-			dAtA[i] = 0x22
+			dAtA[i] = 0x1a
 		}
-	}
-	if m.Persistence != 0 {
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Persistence))
-		i--
-		dAtA[i] = 0x18
 	}
 	if len(m.Pattern) > 0 {
 		i -= len(m.Pattern)
@@ -43694,23 +43511,17 @@ func (m *LedgerStats) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.LogCount))
 		i--
-		dAtA[i] = 0x41
+		dAtA[i] = 0x39
 	}
 	if m.NumscriptExecutionCount != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.NumscriptExecutionCount))
 		i--
-		dAtA[i] = 0x39
+		dAtA[i] = 0x31
 	}
 	if m.RevertCount != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.RevertCount))
-		i--
-		dAtA[i] = 0x31
-	}
-	if m.TransientUsedCount != 0 {
-		i -= 8
-		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.TransientUsedCount))
 		i--
 		dAtA[i] = 0x29
 	}
@@ -46704,12 +46515,6 @@ func (m *LedgerLog) SizeVT() (n int) {
 	if m.Id != 0 {
 		n += 9
 	}
-	if len(m.PurgedVolumes) > 0 {
-		for _, e := range m.PurgedVolumes {
-			l = e.SizeVT()
-			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-		}
-	}
 	if len(m.NewKeptVolumes) > 0 {
 		for _, e := range m.NewKeptVolumes {
 			l = e.SizeVT()
@@ -48552,18 +48357,6 @@ func (m *FailureDetails_TransactionTargetMissing) SizeVT() (n int) {
 	_ = l
 	if m.TransactionTargetMissing != nil {
 		l = m.TransactionTargetMissing.SizeVT()
-		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	return n
-}
-func (m *FailureDetails_TransientAccountNonZero) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.TransientAccountNonZero != nil {
-		l = m.TransientAccountNonZero.SizeVT()
 		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	return n
@@ -50880,20 +50673,6 @@ func (m *TransactionTargetMissingDetails) SizeVT() (n int) {
 	return n
 }
 
-func (m *TransientAccountNonZeroDetails) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.Accounts != nil {
-		l = len(*m.Accounts)
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	n += len(m.unknownFields)
-	return n
-}
-
 func (m *VolumeOverflowDetails) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -52318,9 +52097,6 @@ func (m *AccountType) SizeVT() (n int) {
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	if m.Persistence != 0 {
-		n += 1 + protohelpers.SizeOfVarint(uint64(m.Persistence))
-	}
 	if len(m.SegmentTypes) > 0 {
 		for k, v := range m.SegmentTypes {
 			_ = k
@@ -53182,9 +52958,6 @@ func (m *LedgerStats) SizeVT() (n int) {
 		n += 9
 	}
 	if m.PostingCount != 0 {
-		n += 9
-	}
-	if m.TransientUsedCount != 0 {
 		n += 9
 	}
 	if m.RevertCount != 0 {
@@ -65498,40 +65271,6 @@ func (m *LedgerLog) UnmarshalVT(dAtA []byte) error {
 			iNdEx += 8
 		case 4:
 			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field PurgedVolumes", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.PurgedVolumes = append(m.PurgedVolumes, &TouchedVolume{})
-			if err := m.PurgedVolumes[len(m.PurgedVolumes)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
-			}
-			iNdEx = postIndex
-		case 5:
-			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NewKeptVolumes", wireType)
 			}
 			var msglen int
@@ -71924,47 +71663,6 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 			iNdEx = postIndex
 		case 136:
 			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field TransientAccountNonZero", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if oneof, ok := m.Kind.(*FailureDetails_TransientAccountNonZero); ok {
-				if err := oneof.TransientAccountNonZero.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-			} else {
-				v := &TransientAccountNonZeroDetails{}
-				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-				m.Kind = &FailureDetails_TransientAccountNonZero{TransientAccountNonZero: v}
-			}
-			iNdEx = postIndex
-		case 137:
-			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field VolumeOverflow", wireType)
 			}
 			var msglen int
@@ -72004,7 +71702,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_VolumeOverflow{VolumeOverflow: v}
 			}
 			iNdEx = postIndex
-		case 138:
+		case 137:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field AccountMetadataKeyEmpty", wireType)
 			}
@@ -72045,7 +71743,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_AccountMetadataKeyEmpty{AccountMetadataKeyEmpty: v}
 			}
 			iNdEx = postIndex
-		case 139:
+		case 138:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field AccountMetadataKeyInvalidChar", wireType)
 			}
@@ -72086,7 +71784,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_AccountMetadataKeyInvalidChar{AccountMetadataKeyInvalidChar: v}
 			}
 			iNdEx = postIndex
-		case 140:
+		case 139:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field AccountMetadataValueContainsNullByte", wireType)
 			}
@@ -72127,7 +71825,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_AccountMetadataValueContainsNullByte{AccountMetadataValueContainsNullByte: v}
 			}
 			iNdEx = postIndex
-		case 141:
+		case 140:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field AccountMetadataLimitExceeded", wireType)
 			}
@@ -72168,7 +71866,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_AccountMetadataLimitExceeded{AccountMetadataLimitExceeded: v}
 			}
 			iNdEx = postIndex
-		case 142:
+		case 141:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field MetadataKeyLimitExceeded", wireType)
 			}
@@ -72209,7 +71907,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_MetadataKeyLimitExceeded{MetadataKeyLimitExceeded: v}
 			}
 			iNdEx = postIndex
-		case 143:
+		case 142:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field AccountMetadataKeyLimitExceeded", wireType)
 			}
@@ -72250,7 +71948,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_AccountMetadataKeyLimitExceeded{AccountMetadataKeyLimitExceeded: v}
 			}
 			iNdEx = postIndex
-		case 144:
+		case 143:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptInsufficientFunds", wireType)
 			}
@@ -72291,7 +71989,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_NumscriptInsufficientFunds{NumscriptInsufficientFunds: v}
 			}
 			iNdEx = postIndex
-		case 145:
+		case 144:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptDivideByZeroWithNumerator", wireType)
 			}
@@ -72332,7 +72030,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_NumscriptDivideByZeroWithNumerator{NumscriptDivideByZeroWithNumerator: v}
 			}
 			iNdEx = postIndex
-		case 146:
+		case 145:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptScopedMetadataNotFound", wireType)
 			}
@@ -72373,7 +72071,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_NumscriptScopedMetadataNotFound{NumscriptScopedMetadataNotFound: v}
 			}
 			iNdEx = postIndex
-		case 147:
+		case 146:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptScopedNegativeBalance", wireType)
 			}
@@ -72414,7 +72112,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_NumscriptScopedNegativeBalance{NumscriptScopedNegativeBalance: v}
 			}
 			iNdEx = postIndex
-		case 148:
+		case 147:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptVersionNotFound", wireType)
 			}
@@ -72455,7 +72153,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_NumscriptVersionNotFound{NumscriptVersionNotFound: v}
 			}
 			iNdEx = postIndex
-		case 149:
+		case 148:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field MirrorAssetMappingInvalid", wireType)
 			}
@@ -72496,7 +72194,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_MirrorAssetMappingInvalid{MirrorAssetMappingInvalid: v}
 			}
 			iNdEx = postIndex
-		case 150:
+		case 149:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field MetadataOnlyTransactionMetadata", wireType)
 			}
@@ -72537,7 +72235,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_MetadataOnlyTransactionMetadata{MetadataOnlyTransactionMetadata: v}
 			}
 			iNdEx = postIndex
-		case 151:
+		case 150:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field MetadataOnlyReference", wireType)
 			}
@@ -72578,7 +72276,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_MetadataOnlyReference{MetadataOnlyReference: v}
 			}
 			iNdEx = postIndex
-		case 152:
+		case 151:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptDescriptionTooLong", wireType)
 			}
@@ -72619,7 +72317,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_NumscriptDescriptionTooLong{NumscriptDescriptionTooLong: v}
 			}
 			iNdEx = postIndex
-		case 153:
+		case 152:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptDescriptionInvalidChar", wireType)
 			}
@@ -72660,7 +72358,7 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_NumscriptDescriptionInvalidChar{NumscriptDescriptionInvalidChar: v}
 			}
 			iNdEx = postIndex
-		case 154:
+		case 153:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SigningKeyAlreadyExists", wireType)
 			}
@@ -85132,90 +84830,6 @@ func (m *TransactionTargetMissingDetails) UnmarshalVT(dAtA []byte) error {
 	}
 	return nil
 }
-func (m *TransientAccountNonZeroDetails) UnmarshalVT(dAtA []byte) error {
-	l := len(dAtA)
-	iNdEx := 0
-	for iNdEx < l {
-		preIndex := iNdEx
-		var wire uint64
-		for shift := uint(0); ; shift += 7 {
-			if shift >= 64 {
-				return protohelpers.ErrIntOverflow
-			}
-			if iNdEx >= l {
-				return io.ErrUnexpectedEOF
-			}
-			b := dAtA[iNdEx]
-			iNdEx++
-			wire |= uint64(b&0x7F) << shift
-			if b < 0x80 {
-				break
-			}
-		}
-		fieldNum := int32(wire >> 3)
-		wireType := int(wire & 0x7)
-		if wireType == 4 {
-			return fmt.Errorf("proto: TransientAccountNonZeroDetails: wiretype end group for non-group")
-		}
-		if fieldNum <= 0 {
-			return fmt.Errorf("proto: TransientAccountNonZeroDetails: illegal tag %d (wire type %d)", fieldNum, wire)
-		}
-		switch fieldNum {
-		case 1:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Accounts", wireType)
-			}
-			var stringLen uint64
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			s := string(dAtA[iNdEx:postIndex])
-			m.Accounts = &s
-			iNdEx = postIndex
-		default:
-			iNdEx = preIndex
-			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
-			if err != nil {
-				return err
-			}
-			if (skippy < 0) || (iNdEx+skippy) < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if (iNdEx + skippy) > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
-			iNdEx += skippy
-		}
-	}
-
-	if iNdEx > l {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
-}
 func (m *VolumeOverflowDetails) UnmarshalVT(dAtA []byte) error {
 	l := len(dAtA)
 	iNdEx := 0
@@ -92951,25 +92565,6 @@ func (m *AccountType) UnmarshalVT(dAtA []byte) error {
 			m.Pattern = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		case 3:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Persistence", wireType)
-			}
-			m.Persistence = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.Persistence |= AccountTypePersistence(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 4:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SegmentTypes", wireType)
 			}
@@ -97154,16 +96749,6 @@ func (m *LedgerStats) UnmarshalVT(dAtA []byte) error {
 			iNdEx += 8
 		case 5:
 			if wireType != 1 {
-				return fmt.Errorf("proto: wrong wireType = %d for field TransientUsedCount", wireType)
-			}
-			m.TransientUsedCount = 0
-			if (iNdEx + 8) > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.TransientUsedCount = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
-			iNdEx += 8
-		case 6:
-			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field RevertCount", wireType)
 			}
 			m.RevertCount = 0
@@ -97172,7 +96757,7 @@ func (m *LedgerStats) UnmarshalVT(dAtA []byte) error {
 			}
 			m.RevertCount = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 7:
+		case 6:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptExecutionCount", wireType)
 			}
@@ -97182,7 +96767,7 @@ func (m *LedgerStats) UnmarshalVT(dAtA []byte) error {
 			}
 			m.NumscriptExecutionCount = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 8:
+		case 7:
 			if wireType != 1 {
 				return fmt.Errorf("proto: wrong wireType = %d for field LogCount", wireType)
 			}

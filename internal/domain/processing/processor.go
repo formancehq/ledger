@@ -299,8 +299,8 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		}
 
 		// Tag subsequent volume touches with this order's index so the
-		// WriteSet can compute per-log purged volumes at Merge time
-		// (see Log.purged_volumes). Scopes that don't implement
+		// WriteSet can compute per-log newly persisted volumes at Merge time
+		// (see LedgerLog.new_kept_volumes). Scopes that don't implement
 		// OrderTagger (mocks, recovery, technical-only flows) skip the
 		// tagging silently — those code paths don't need the per-log
 		// accounting.

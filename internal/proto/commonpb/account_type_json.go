@@ -5,14 +5,6 @@ import (
 	"strings"
 )
 
-// Persistence string names. These are the canonical camelCase-context values
-// used across the HTTP API, the CLI, and the OpenAPI spec. They are uppercase
-// because they name an enum value, not a JSON property.
-const (
-	PersistenceNormal    = "NORMAL"
-	PersistenceTransient = "TRANSIENT"
-)
-
 // SegmentType constraint discriminator names, used as the "type" field of the
 // JSON SegmentType representation.
 const (
@@ -21,31 +13,6 @@ const (
 	SegmentTypeUint64 = "uint64"
 	SegmentTypeBytes  = "bytes"
 )
-
-// ParsePersistence converts a persistence string to an AccountTypePersistence
-// enum. It accepts the canonical uppercase names as well as their lowercase
-// variants; an empty string defaults to NORMAL.
-func ParsePersistence(s string) (AccountTypePersistence, error) {
-	switch strings.ToLower(s) {
-	case "", "normal":
-		return AccountTypePersistence_ACCOUNT_TYPE_NORMAL, nil
-	case "transient":
-		return AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, nil
-	default:
-		return 0, fmt.Errorf("unknown persistence mode %q (valid: NORMAL, TRANSIENT)", s)
-	}
-}
-
-// PersistenceToString returns the canonical uppercase name for a persistence
-// enum. Unknown values fall back to NORMAL, matching the proto zero value.
-func PersistenceToString(p AccountTypePersistence) string {
-	switch p {
-	case AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
-		return PersistenceTransient
-	default:
-		return PersistenceNormal
-	}
-}
 
 // SegmentTypeJSON is the camelCase JSON representation of a SegmentType. The
 // `type` field discriminates the constraint; only the `regex` type carries a

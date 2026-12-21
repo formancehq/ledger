@@ -77,14 +77,6 @@ func writeCacheRaw(batch *dal.WriteSession, genByte, cacheType byte, id attribut
 	return batch.Set(key[:], batch.CacheBuffer, pebble.NoSync)
 }
 
-// writeCacheTombstone writes a tombstone row to the current gen0 byte in 0xFF,
-// matching KeyStore.Tombstone's gen0-only tombstone semantic. The on-disk form
-// is [tag 8][0x01] (no trailing bytes).
-//
-// The gen1 byte is intentionally NOT touched: any pre-existing live entry sits
-// there as harmless stale data (gen0 wins on every read) and is purged on the
-// next rotation alongside the rest of gen1. Writing only gen0 keeps the
-// in-memory cache equal to disk for the same applied index (invariant #1).
 func writeCacheTombstone(batch *dal.WriteSession, genByte, cacheType byte, id attributes.U128, tag uint64) error {
 	if err := writeCacheRaw(batch, genByte, cacheType, id, tag, true, nil); err != nil {
 		return fmt.Errorf("writing cache tombstone: %w", err)
@@ -158,9 +150,6 @@ func flushAttributeAndCache[K attributes.Key, V proto.Message](
 	return nil
 }
 
-// writeCacheRotation writes the 0xFF metadata and purges old gen1 data on a cache generation rotation.
-// Must be called AFTER CheckRotationNeeded (which performs the in-memory rotation),
-// so CurrentGeneration() and BaseIndex reflect the post-rotation state.
 func writeCacheRotation(batch *dal.WriteSession, currentGeneration uint64, baseIndexGen0, baseIndexGen1 uint64) error {
 	newGenByte := byte(currentGeneration % 2)
 	gen1Byte := byte((currentGeneration + 1) % 2)

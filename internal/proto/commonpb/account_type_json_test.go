@@ -6,40 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestParsePersistence(t *testing.T) {
-	t.Parallel()
-
-	cases := map[string]AccountTypePersistence{
-		"":          AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
-		"normal":    AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
-		"NORMAL":    AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
-		"transient": AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
-		"TRANSIENT": AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
-	}
-
-	for in, want := range cases {
-		got, err := ParsePersistence(in)
-		require.NoError(t, err, "input %q", in)
-		require.Equal(t, want, got, "input %q", in)
-	}
-
-	_, err := ParsePersistence("ephemeral")
-	require.Error(t, err)
-}
-
-func TestPersistenceToStringRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	for _, p := range []AccountTypePersistence{
-		AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
-		AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
-	} {
-		got, err := ParsePersistence(PersistenceToString(p))
-		require.NoError(t, err)
-		require.Equal(t, p, got)
-	}
-}
-
 func TestSegmentTypeJSONRoundTrip(t *testing.T) {
 	t.Parallel()
 

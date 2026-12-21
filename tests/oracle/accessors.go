@@ -46,11 +46,6 @@ func (s LedgerState) TransactionFieldTypes() Map[string, commonpb.MetadataType] 
 func (s LedgerState) Txs() List[*txRecord]      { return s.txs }
 func (s LedgerState) TxByRef() Map[string, int] { return s.txByRef }
 
-// txRecord accessors expose one committed transaction from the log: its
-// server-assigned id, its reference ("" for drains/transients/reverts), its
-// postings, its metadata, whether it has been reverted, its user-supplied
-// timestamp (nil when the client sent none — see txRecord.timestamp), and its
-// revert relationships (see the txRecord fields for the nil/zero conventions).
 func (t *txRecord) Id() uint64                                   { return t.id }
 func (t *txRecord) Reference() string                            { return t.reference }
 func (t *txRecord) Postings() []*commonpb.Posting                { return t.postings }
@@ -77,8 +72,7 @@ func (t *txRecord) PostCommitVolumes() map[VolumeKey]VolumePair { return t.pcv }
 // HasAccount reports whether the account currently holds a volume cell or a
 // metadata entry — membership in the merged V+M attributes universe the
 // server's address matching scans (pebbleAccountExists / the account prefix
-// iterator). A purged account with no metadata is NOT in the universe even
-// when older index rows still reference it.
+// iterator). Zero-balance cells remain present.
 func (s LedgerState) HasAccount(addr string) bool {
 	// Each map is sorted with Address as the leading key field, so the first
 	// entry at or after {addr} decides membership in that map — but a miss in
@@ -338,13 +332,8 @@ type LogRow struct {
 	TxID           uint64
 	Date           *commonpb.Timestamp
 	Sequence       uint64
-	PurgedVolumes  string
 	NewKeptVolumes string
 }
-
-// TransientUsed is the ledger's transient_used_count once the usage projection
-// has folded every committed bulk.
-func (s LedgerState) TransientUsed() uint64 { return s.transientUsed }
 
 // LogRows returns every committed log, ascending by id.
 func (s LedgerState) LogRows() []LogRow {
@@ -364,7 +353,6 @@ func logRowOf(rec *logRecord) LogRow {
 		TxID:           rec.txID,
 		Date:           rec.date,
 		Sequence:       rec.sequence,
-		PurgedVolumes:  rec.purged,
 		NewKeptVolumes: rec.newKept,
 	}
 }

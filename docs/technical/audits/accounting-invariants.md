@@ -138,7 +138,7 @@ Useful scenario families are:
 - pinned-horizon comparison of independent fold, primary projections, checker
   replay and authoritative reads, followed by current secondary projection
   comparison after an exact progress barrier;
-- zero-volume persistent/draining/transient transitions and ledger
+- zero-balance volume retention, re-funding and ledger
   deletion, with row existence separated from arithmetic value.
 
 Reject or re-route a candidate when the alleged imbalance comes from comparing

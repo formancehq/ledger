@@ -45,20 +45,6 @@ func (e *ErrVolumeCachePebbleDivergence) Error() string {
 	)
 }
 
-// deduplicateVolumeUpdates collects volume updates from all ApplyResults and
-// keeps only the latest update per canonical key. When multiple raft entries in
-// the same ApplyEntries batch modify the same volume, only the last entry's
-// value is persisted in Pebble (earlier entries are deleted by mergeSimple's
-// DeleteAt). Results are iterated in order so later entries naturally overwrite
-// earlier ones.
-//
-// Volumes purged by transient purge in a later entry are excluded: the purge
-// deletes the Pebble entry written by the earlier entry, so verifying the
-// earlier entry's expected value would fail with "volume missing from pebble".
-// Ledger deletion likewise removes all volume writes at or before its result,
-// including writes in the same proposal: Merge stages its deletion cascade last.
-// The result index matters: same-name recreation is rejected, so a later write
-// for a deleted ledger is an error that post-commit checks must still detect.
 func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair] {
 	lastDeletion := make(map[string]int)
 	for i, r := range results {
@@ -82,28 +68,9 @@ func deduplicateVolumeUpdates(results []ApplyResult) []attributes.Update[domain.
 				deduped = append(deduped, update)
 			}
 		}
-
-		// Remove volumes that were purged by this entry's transient purge.
-		// A purge deletes the Pebble entry, which may have been written by
-		// an earlier entry in this same batch.
-		for _, key := range r.purgedVolumeKeys {
-			if idx, ok := seen[key]; ok {
-				// Mark as removed by setting to zero value; compact below.
-				deduped[idx] = attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]{}
-				delete(seen, key)
-			}
-		}
 	}
 
-	// Compact: remove zero-value entries left by purge removals.
-	compact := deduped[:0]
-	for _, u := range deduped {
-		if len(u.CanonicalKey) > 0 {
-			compact = append(compact, u)
-		}
-	}
-
-	return compact
+	return deduped
 }
 
 // verifyPostCommitVolumes reads back volumes from Pebble after batch commit
@@ -279,12 +246,6 @@ func verifyVolumeUpdateMonotonicity(
 	return nil
 }
 
-// verifyVolumeDeltasMatchPostings cross-checks that the volume deltas produced
-// by buffer processing match what the postings in the committed logs prescribe.
-// This catches bugs where volumes are updated incorrectly (wrong amount, wrong
-// account, or missed posting), including balanced writes not explained by any
-// posting. Call with pre-purge logical updates: cache resets and persisted
-// deletions are lifecycle effects, not posting deltas.
 func verifyVolumeDeltasMatchPostings(
 	volumeUpdates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair],
 	logs []*commonpb.Log,
@@ -885,4 +846,13 @@ func cacheZoneHasKey(store dal.PebbleReader, genByte, cacheType byte, id attribu
 	_ = closer.Close()
 
 	return true
+}
+
+func compareVolumeKeys(a, b domain.VolumeKey) int {
+	return cmp.Or(
+		cmp.Compare(a.Account, b.Account),
+		cmp.Compare(a.Asset, b.Asset),
+		cmp.Compare(a.Color, b.Color),
+		cmp.Compare(a.LedgerName, b.LedgerName),
+	)
 }

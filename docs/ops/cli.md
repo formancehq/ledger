@@ -634,7 +634,7 @@ ledger.
 
 On a default live read, `transactionCount` and `logCount` share the request's
 applied-state horizon. `postingCount`, `revertCount`, `numscriptExecutionCount`,
-`referenceCount`, `transientUsedCount` and `volumeCount` come from one per-node
+`referenceCount`, `volumeCount` come from one per-node
 asynchronous usage-store snapshot. They may lag even after a ReadIndex barrier.
 See the [usagebuilder pipeline](../technical/architecture/subsystems/usage/usagebuilder.md).
 
@@ -1302,7 +1302,7 @@ audit-only conditions are rejected on other list endpoints.
 | `source ^= value` | Source address prefix match (transactions only) |
 | `destination == value` | Exact destination address match (transactions only) |
 | `destination ^= value` | Destination address prefix match (transactions only) |
-| `has asset BASE` | Accounts holding a persisted volume cell of asset `BASE` with precision 0, in any color. NORMAL zero-balance cells remain; TRANSIENT cells persisted before a type change remain until drained (requires `account-asset` index) |
+| `has asset BASE` | Accounts holding a persisted volume cell of asset `BASE` with precision 0 in any color, including zero balances (requires `account-asset` index) |
 | `has asset BASE/PRECISION` | Accounts holding a volume cell of asset `BASE` with the given precision, under the same rules (requires `account-asset` index) |
 | `reference == value` / `reference in (v1, v2)` | Transaction reference exact match (transactions only; requires `reference` index). JSON: `{"$match":{"reference":"…"}}` |
 | `reverted == true` / `reverted == false` | Transaction revert status (transactions only). JSON: `{"$match":{"reverted":true}}` |
@@ -1888,7 +1888,7 @@ ledgerctl transactions analyze --ledger my-ledger --json
 
 Manage account types (pattern-based account validation).
 
-Account types define address structure and volume persistence. They do not
+Account types define address structure. They do not
 populate default metadata; set it explicitly with Numscript `set_account_meta`
 or the transaction's `accountMetadata`. Those writes are explicit business
 operations, not automatic first-use initialization.
@@ -1900,7 +1900,7 @@ operations, not automatic first-use initialization.
 Add a new account type to a ledger.
 
 ```bash
-ledgerctl account-types add <name> <pattern> --ledger <ledger> [--persistence <mode>]
+ledgerctl account-types add <name> <pattern> --ledger <ledger>
 ```
 
 **Arguments:**
@@ -1911,18 +1911,6 @@ ledgerctl account-types add <name> <pattern> --ledger <ledger> [--persistence <m
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
-| `--persistence` | `normal` | Volume persistence mode (see below) |
-
-**Persistence modes:**
-| Mode | Description |
-|------|-------------|
-| `normal` | Default. Volumes are fully persisted. |
-| `transient` | Volumes are never written to storage. The account must have zero balance at the end of each batch. Ideal for staging/intermediary accounts that are only used within a single batch. |
-
-A mirror ledger refuses a `transient` type with `LEDGER_IN_MIRROR_MODE`, because
-mirror ingestion cannot keep a matching account at zero. See
-[client writes on a mirror ledger](../technical/architecture/subsystems/events-mirror/mirror.md#client-writes-on-a-mirror-ledger).
-
 **Pattern syntax:**
 - Fixed segments: `users`, `bank`, `checking`
 - Variable segments: `{id}`, `{name}`
@@ -1932,8 +1920,6 @@ mirror ingestion cannot keep a matching account at zero. See
 ```bash
 ledgerctl at add user-checking "users:{id}:checking" --ledger my-ledger
 ledgerctl at add bank-main "banks:{iban:^[A-Z]{2}[0-9]{14}$}:main" --ledger my-ledger
-ledgerctl at add fx-clearing "fx:clearing" --ledger my-ledger --persistence normal
-ledgerctl at add staging "staging:{txhash}" --ledger my-ledger --persistence transient
 ```
 
 #### account-types list
@@ -1957,7 +1943,7 @@ Get details of a specific account type.
 ledgerctl account-types get <name> --ledger <ledger>
 ```
 
-Shows name, pattern, and persistence mode.
+Shows name and pattern.
 
 #### account-types remove
 

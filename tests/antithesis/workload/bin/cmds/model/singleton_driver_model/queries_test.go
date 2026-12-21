@@ -884,7 +884,6 @@ func TestObserveAccountDates(t *testing.T) {
 	served := func(addr string, inserted, updated uint64) *commonpb.Account {
 		return &commonpb.Account{Address: addr, InsertionDate: stamp(inserted), UpdatedAt: stamp(updated), FirstUsage: stamp(1)}
 	}
-	normal := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 	apply := func(c *Checker, reqs ...*servicepb.Request) {
 		res := c.modelState.Apply(oracle.Bulk{Requests: reqs})
 		require.True(t, res.OK, res.Reason)
@@ -895,7 +894,7 @@ func TestObserveAccountDates(t *testing.T) {
 	}
 
 	c := NewChecker([]string{"L"}, nil)
-	apply(c, oracletest.AddTypeReqP("e", normal), oracletest.TxReq("world", "e:1", "USD", 5))
+	apply(c, oracletest.AddTypeReq("e"), oracletest.TxReq("world", "e:1", "USD", 5))
 	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)))
 	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)))
 	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 11, 11)), "insertionDate is fixed for a lifetime")
@@ -905,7 +904,7 @@ func TestObserveAccountDates(t *testing.T) {
 	require.NotNil(t, datesFinding(c, 0, "L", served("e:1", 10, 10)), "a later writing bulk moves updatedAt")
 	require.Nil(t, datesFinding(c, 0, "L", served("e:1", 10, 20)))
 
-	c.inflight[1] = oracle.Bulk{Requests: []*servicepb.Request{oracletest.TxReq("world", "e:2", "USD", 1), oracletest.AddTypeReqP("x", normal)}}
+	c.inflight[1] = oracle.Bulk{Requests: []*servicepb.Request{oracletest.TxReq("world", "e:2", "USD", 1), oracletest.AddTypeReq("x")}}
 	require.NotNil(t, datesFinding(c, 1, "L", served("e:1", 1, 1)), "a bulk that cannot write the account leaves its lifetime known")
 	c.inflight[2] = oracle.Bulk{Requests: []*servicepb.Request{meta("c")}}
 	require.Nil(t, datesFinding(c, 2, "L", served("e:1", 1, 1)), "a bulk that may write the account leaves its lifetime unknown")

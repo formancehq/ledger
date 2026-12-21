@@ -1346,11 +1346,6 @@ func TestInitIndexConfig_PropagatesReadError(t *testing.T) {
 	require.Error(t, err, "a boot read failure must propagate, not be swallowed")
 }
 
-// TestInitIndexConfig_IdempotentAcrossRetries pins EN-1441: initIndexConfig
-// may run more than once (the loop retries it on a transient boot error), so
-// a second call must not double-schedule the backfillTasks / schemaRewriteTasks
-// slices. A registry entry with no persisted version state stays unresolved
-// until its CreatedIndexLog is replayed; retries must not duplicate it.
 func TestInitIndexConfig_IdempotentAcrossRetries(t *testing.T) {
 	t.Parallel()
 

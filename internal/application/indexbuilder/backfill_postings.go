@@ -163,7 +163,7 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 			}
 
 			kb := b.kb
-			excludedVolumes := proposals.excludedForLog(parsed.Sequence, parsed.Ledger, &parsed)
+			proposals.coverLog(parsed.Sequence)
 
 			// Stamp the account-by-asset rows with the source log's own
 			// sequence — the same value the live fold writes for this log,
@@ -175,8 +175,7 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 				p := &parsed.Postings[i]
 				if err := b.indexPostingAddressMappings(
 					kb, cfg, parsed.Ledger, parsed.TxID, p.Source, p.Destination, p.Asset, p.Color,
-					indexAny, indexSource, indexDestination, excludedVolumes,
-				); err != nil {
+					indexAny, indexSource, indexDestination); err != nil {
 					_ = batch.Cancel()
 
 					return err
@@ -184,13 +183,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 			}
 		}
 
-		// AppliedProposal cursor errors set during excludedForLog must be
-		// surfaced BEFORE the batch is flushed: any call in this batch
-		// could have stashed an iterErr (coverage mismatch or corrupt
-		// proto) and returned an empty exclusion set, in which case the
-		// posting mappings already written into b.wb are incomplete.
-		// Committing them would persist account->tx mappings for volumes
-		// that should have been excluded.
 		if err := proposals.err(); err != nil {
 			_ = batch.Cancel()
 

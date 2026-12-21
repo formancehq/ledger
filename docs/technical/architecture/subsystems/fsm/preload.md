@@ -406,4 +406,8 @@ Admission's coverage-bit construction also checks that every declared attribute 
 
 ## Where enforcement happens
 
-Preload only establishes the declaration; it does not police it. The contract that makes the whole mechanism sound — **what the producer declared is exactly what the FSM is allowed to read** — is enforced at apply time by `Scope.CheckCoverage(kind byte, key CoverageKey) error` (`internal/domain/processing/store.go`), backed by `gatedScope` (`internal/infra/state/scope.go`), whose dense `coverageSlots` array is indexed by the precomputed `coverageSlotIndex` lookup. `NewScope(coverage_bits)` yields the per-operation read horizon; `NewProposalScope()` yields the proposal-wide one that `ValidateTransientVolumes` needs. See the [coverage gate](coverage-gate.md) for the full rules.
+Preload establishes declarations. `Scope.CheckCoverage` enforces them at apply
+through `gatedScope`: `NewScope(bits)` supplies the per-order read horizon and
+`NewProposalScope()` admits every declared plan for proposal-wide account-date
+updates. Neither path authorizes undeclared keys. See the
+[coverage gate](coverage-gate.md) for validation and rejection rules.

@@ -71,7 +71,6 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 
 	defer func() { _ = logsCursor.Close() }()
 
-	// Open the AppliedProposal iterator for transient-account filtering.
 	proposals, err := newAppliedProposalSync(ctx, handle, b.lastAppliedProposalSeq)
 	if err != nil {
 		return cursor, fmt.Errorf("creating applied proposal sync: %w", err)
@@ -267,9 +266,9 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 			}
 
 			cfg := b.ledgerConfig(ledgerName)
-			var excludedVolumes *postingExclusions
+
 			if cfg.indexesPostingDerived() {
-				excludedVolumes = proposals.excludedForLog(lastSeq, ledgerName, ledgerLog)
+				proposals.coverLog(lastSeq)
 			}
 
 			b.wb.SetEventSequence(log.GetSequence())
@@ -306,7 +305,7 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 				}
 			}
 
-			if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload(), excludedVolumes); err != nil {
+			if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload()); err != nil {
 				_ = batch.Cancel()
 
 				return cursor, err
@@ -545,9 +544,6 @@ func (b *Builder) pinProjectionTarget(handle *dal.ReadHandle) error {
 	return nil
 }
 
-// persistAppliedProposalProgress includes only proposals wholly behind the
-// native log frontier. A cursor error aborts the batch before it can certify
-// an incomplete transient-volume exclusion set.
 func (b *Builder) persistAppliedProposalProgress(proposals *appliedProposalSync, batch *dal.WriteSession, lastProcessedSeq uint64) (uint64, error) {
 	proposals.advanceBefore(lastProcessedSeq + 1)
 	if err := proposals.err(); err != nil {

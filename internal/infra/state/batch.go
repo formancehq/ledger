@@ -93,20 +93,9 @@ func appendAuditEntries(b *dal.WriteSession, entries ...*auditpb.AuditEntry) err
 	return nil
 }
 
-// appendAppliedProposal writes a Proposal side-effect record to the batch.
-// Key format: [ZoneHistory][SubHistoryAppliedProposal][sequence BE 8]. Called only
-// on the success path; failed proposals do not emit one so the index builder
-// can rely on a 1:1 mapping with AuditEntry on the success path.
-//
-// AppliedProposal carries a map (TransientVolumes) so two nodes will
-// persist byte-divergent Cold-zone entries for the same proposal. This
-// matches the existing Cold-zone contract: Log payloads (metadata maps,
-// etc.) and AuditEntry (AuditFailure.context map) are also marshalled
-// non-deterministically via SetProto. Cross-node authenticity goes
-// through the audit hash chain, not byte equality of Cold-zone keys.
-// Locking AppliedProposal alone behind MarshalDeterministicVT would
-// create a two-speed standard without buying anything as long as the
-// other Cold-zone writes stay non-deterministic.
+// appendAppliedProposal records the successful proposal's side effects at
+// [ZoneHistory][SubHistoryAppliedProposal][sequence BE 8]. Failed proposals
+// emit no record, preserving the success-audit correspondence.
 func appendAppliedProposal(b *dal.WriteSession, applied *proposalpb.AppliedProposal) error {
 	b.KeyBuilder.
 		PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAppliedProposal).
@@ -469,7 +458,7 @@ func setLastIdempotencyEvictionCutoff(b *dal.WriteSession, cutoffMicros uint64) 
 // unreachable from a non-empty ledger name's range. processDeleteLedger also
 // clears the cache-resident entries up-front for immediate visibility; without
 // the Pebble-level range delete here, entries evicted from the cache before
-// deletion would survive the purge (PR #453 review).
+// deletion would survive the purge.
 var ledgerScopedAttrTypes = []byte{
 	dal.SubAttrVolume,
 	dal.SubAttrMetadata,

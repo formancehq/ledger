@@ -34,7 +34,7 @@ func TestCheckerFSMRejectsSurplusIndexRegistration(t *testing.T) {
 
 			machine, store, attrs := newFSMPurgeMachine(t)
 			applyFSMPurgeProposal(t, machine, store, attrs, 1,
-				fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL))
+				fsmPurgeCreateLedgerOrder())
 			applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmCreateIndexOrder(audited))
 			require.NoError(t, store.Flush())
 			require.Empty(t, runFSMPurgeCheck(t, store, attrs), "the FSM-produced registry must pass")
@@ -66,7 +66,7 @@ func TestCheckerFSMRejectsAuditedIndexRegistrationWithoutID(t *testing.T) {
 
 	machine, store, attrs := newFSMPurgeMachine(t)
 	applyFSMPurgeProposal(t, machine, store, attrs, 1,
-		fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL))
+		fsmPurgeCreateLedgerOrder())
 	applyFSMPurgeProposal(t, machine, store, attrs, 2, fsmCreateIndexOrder(id))
 	require.NoError(t, store.Flush())
 	require.Empty(t, runFSMPurgeCheck(t, store, attrs), "the FSM-produced registry must pass")

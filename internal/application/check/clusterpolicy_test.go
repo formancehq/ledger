@@ -31,7 +31,7 @@ func TestCheckClusterPolicyIsOperationalState(t *testing.T) {
 	// No audit predecessor carries the live policy for native business replay.
 	machine.State.UpdateClusterPolicy(policy)
 	writeClusterPolicyRow(t, store, policy)
-	applyFSMPurgeProposal(t, machine, store, attrs, machine.State.LastAppliedIndex+1, fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL))
+	applyFSMPurgeProposal(t, machine, store, attrs, machine.State.LastAppliedIndex+1, fsmPurgeCreateLedgerOrder())
 	applyFSMPurgeProposal(t, machine, store, attrs, machine.State.LastAppliedIndex+1,
 		fsmPurgeSaveMetadataOrder("t-13:001", "large", strings.Repeat("x", int(domain.DefaultMetadataMaxValueBytes)+1)))
 	require.NoError(t, store.Flush())

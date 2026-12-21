@@ -42,10 +42,11 @@ func TestAccountTypeCacheConcurrentReuseAndEviction(t *testing.T) {
 	require.Len(t, cache.entries, 2)
 	require.NotContains(t, cache.entries, "two")
 	require.Same(t, &results[0][0], &cache.get(proto.Clone(chart).(*commonpb.LedgerInfo))[0])
-	// A persistence-only change also replaces the cached chart.
+	// A pattern change also replaces the cached chart.
 	changed := proto.Clone(chart).(*commonpb.LedgerInfo)
-	changed.AccountTypes["holds"].Persistence = commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
+	changed.AccountTypes["holds"].Pattern = "other:{id}"
 	result := cache.get(changed)
 	require.NotSame(t, &results[0][0], &result[0])
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, accounttype.FindMatchingType("holds:abc", result).GetPersistence())
+	require.Nil(t, accounttype.FindMatchingType("holds:abc", result))
+	require.NotNil(t, accounttype.FindMatchingType("other:abc", result))
 }

@@ -116,8 +116,7 @@ var metaTargetPool = []commonpb.TargetType{
 // tapers with a ledger's committed-transaction count and stops past txEmitStop,
 // shifting the workload toward exercising existing transactions. The cap keeps
 // clone cost in the serialization search comparable to the volume table
-// (numPrefixes*numIDsPerPrefix*len(assets) cells per ledger). Drain/transient
-// transactions set no reference, so they are untracked and not gated here.
+// (numPrefixes*numIDsPerPrefix*len(assets) cells per ledger).
 const (
 	txEmitFull  = 500  // below this count: always create new transactions
 	txEmitTaper = 2000 // below this: nominally half the time

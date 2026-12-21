@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 // NewListCommand creates the account-types list command.
@@ -79,7 +78,7 @@ func runList(cmd *cobra.Command, _ []string) error {
 	sort.Strings(names)
 
 	tableData := pterm.TableData{
-		{"NAME", "PATTERN", "PERSISTENCE"},
+		{"NAME", "PATTERN"},
 	}
 
 	for _, n := range names {
@@ -87,24 +86,10 @@ func runList(cmd *cobra.Command, _ []string) error {
 		tableData = append(tableData, []string{
 			at.GetName(),
 			at.GetPattern(),
-			FormatPersistence(at.GetPersistence()),
 		})
 	}
 
 	pterm.Printf("Ledger: %s (%d account types)\n\n", pterm.Cyan(ledgerName), len(names))
 
 	return pterm.DefaultTable.WithHasHeader().WithData(tableData).Render()
-}
-
-// FormatPersistence returns the canonical uppercase name for a persistence
-// enum. It delegates to the shared commonpb helper so the CLI, HTTP API, and
-// OpenAPI spec stay in sync.
-func FormatPersistence(p commonpb.AccountTypePersistence) string {
-	return commonpb.PersistenceToString(p)
-}
-
-// ParsePersistence converts a persistence string to its enum. It delegates to
-// the shared commonpb helper (case-insensitive, empty defaults to NORMAL).
-func ParsePersistence(s string) (commonpb.AccountTypePersistence, error) {
-	return commonpb.ParsePersistence(s)
 }

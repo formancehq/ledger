@@ -22,7 +22,6 @@ func TestEnsureAccountIncarnationsOpensMetadataOnlyNormalAccount(t *testing.T) {
 	b.Reset(&commonpb.Timestamp{Data: 100})
 	account := domain.AccountKey{LedgerName: "ledger", Account: "normal:metadata-only"}
 	b.Derived.AccountMetadata.Put(domain.MetadataKey{AccountKey: account, Key: "owner"}, commonpb.NewStringValue("alice"))
-	b.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: account.LedgerName})
 	id, _ := attributes.MakeKey(account.Bytes())
 	factory := NewScopeFactory(b, &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{
 		declareTestPlan(id, dal.SubAttrAccountIncarnation),
@@ -32,7 +31,6 @@ func TestEnsureAccountIncarnationsOpensMetadataOnlyNormalAccount(t *testing.T) {
 	require.NoError(t, b.ensureAccountIncarnations(scope))
 	incarnation, err := b.Derived.AccountIncarnations.Get(account)
 	require.NoError(t, err)
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, incarnation.GetPersistence())
 	require.Equal(t, uint64(100), incarnation.GetInsertedAt().GetData())
 	require.Equal(t, uint64(100), incarnation.GetUpdatedAt().GetData())
 }
@@ -44,7 +42,6 @@ func TestEnsureAccountIncarnationsIncludesWorld(t *testing.T) {
 	b.Reset(&commonpb.Timestamp{Data: 100})
 	account := domain.AccountKey{LedgerName: "ledger", Account: "world"}
 	b.Derived.Volumes.Put(domain.NewVolumeKey(account.LedgerName, account.Account, "USD/2", ""), &raftcmdpb.VolumePair{})
-	b.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: account.LedgerName})
 	id, _ := attributes.MakeKey(account.Bytes())
 	factory := NewScopeFactory(b, &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{
 		declareTestPlan(id, dal.SubAttrAccountIncarnation),
@@ -66,14 +63,12 @@ func TestEnsureAccountIncarnationsUpdatesOnMetadataDeletion(t *testing.T) {
 	account := domain.AccountKey{LedgerName: "ledger", Account: "normal:one"}
 	key := domain.MetadataKey{AccountKey: account, Key: "owner"}
 	b.Derived.AccountMetadata.Delete(key)
-	b.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: account.LedgerName})
 	id, tag := attributes.MakeKey(account.Bytes())
 	machine.Registry.Cache.AccountIncarnations.Put(id, attributes.Entry[*commonpb.AccountIncarnation]{
 		Tag: tag,
 		Data: &commonpb.AccountIncarnation{
-			Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
-			InsertedAt:  &commonpb.Timestamp{Data: 100},
-			UpdatedAt:   &commonpb.Timestamp{Data: 100},
+			InsertedAt: &commonpb.Timestamp{Data: 100},
+			UpdatedAt:  &commonpb.Timestamp{Data: 100},
 		},
 	})
 	factory := NewScopeFactory(b, &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{
@@ -86,89 +81,6 @@ func TestEnsureAccountIncarnationsUpdatesOnMetadataDeletion(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(100), updated.GetInsertedAt().GetData())
 	require.Equal(t, uint64(200), updated.GetUpdatedAt().GetData())
-}
-
-func TestEnsureAccountIncarnationsRetainsReclassifiedTransientDates(t *testing.T) {
-	t.Parallel()
-	machine, _, _ := newTestMachine(t)
-	b := machine.writeSet
-	b.Reset(&commonpb.Timestamp{Data: 200})
-	account := domain.AccountKey{LedgerName: "ledger", Account: "transient:one"}
-	b.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: account.LedgerName, AccountTypes: map[string]*commonpb.AccountType{
-		"transient": {Name: "transient", Pattern: "transient:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
-	}})
-	id, tag := attributes.MakeKey(account.Bytes())
-	machine.Registry.Cache.AccountIncarnations.Put(id, attributes.Entry[*commonpb.AccountIncarnation]{
-		Tag: tag,
-		Data: &commonpb.AccountIncarnation{
-			Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
-			InsertedAt:  &commonpb.Timestamp{Data: 100},
-			UpdatedAt:   &commonpb.Timestamp{Data: 100},
-		},
-	})
-	volume := domain.NewVolumeKey(account.LedgerName, account.Account, "USD", "")
-	b.Derived.Volumes.Delete(volume)
-	factory := NewScopeFactory(b, &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{
-		declareTestPlan(id, dal.SubAttrAccountIncarnation),
-	}}, logging.FromContext(logging.TestingContext()), nil, 42)
-	scope, err := factory.NewProposalScope()
-	require.NoError(t, err)
-	require.NoError(t, b.ensureAccountIncarnations(scope))
-	row, err := b.Derived.AccountIncarnations.Get(account)
-	require.NoError(t, err)
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, row.GetPersistence())
-	require.Equal(t, uint64(100), row.GetInsertedAt().GetData())
-	require.Equal(t, uint64(200), row.GetUpdatedAt().GetData())
-}
-
-func TestEnsureAccountIncarnationsDoesNotOpenNativeTransient(t *testing.T) {
-	t.Parallel()
-	machine, _, _ := newTestMachine(t)
-	b := machine.writeSet
-	b.Reset(&commonpb.Timestamp{Data: 200})
-	account := domain.AccountKey{LedgerName: "ledger", Account: "transient:one"}
-	b.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: account.LedgerName, AccountTypes: map[string]*commonpb.AccountType{
-		"transient": {Name: "transient", Pattern: "transient:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
-	}})
-	volume := domain.NewVolumeKey(account.LedgerName, account.Account, "USD", "")
-	b.Derived.Volumes.Put(volume, &raftcmdpb.VolumePair{})
-	id, _ := attributes.MakeKey(account.Bytes())
-	factory := NewScopeFactory(b, &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{
-		declareTestPlan(id, dal.SubAttrAccountIncarnation),
-	}}, logging.FromContext(logging.TestingContext()), nil, 42)
-	scope, err := factory.NewProposalScope()
-	require.NoError(t, err)
-	require.NoError(t, b.ensureAccountIncarnations(scope))
-	_, err = b.Derived.AccountIncarnations.Get(account)
-	require.ErrorIs(t, err, domain.ErrNotFound)
-}
-
-func TestEnsureAccountIncarnationsRequiresCoverageForTransient(t *testing.T) {
-	t.Parallel()
-	machine, _, _ := newTestMachine(t)
-	b := machine.writeSet
-	b.Reset(&commonpb.Timestamp{Data: 200})
-	transient := domain.AccountKey{LedgerName: "ledger", Account: "transient:one"}
-	other := domain.AccountKey{LedgerName: "ledger", Account: "normal:other"}
-	b.gatedLedgerTypes = gatedTypesFor(&commonpb.LedgerInfo{Name: transient.LedgerName, AccountTypes: map[string]*commonpb.AccountType{
-		"transient": {Name: "transient", Pattern: "transient:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
-	}})
-	transientID, tag := attributes.MakeKey(transient.Bytes())
-	machine.Registry.Cache.AccountIncarnations.Put(transientID, attributes.Entry[*commonpb.AccountIncarnation]{
-		Tag: tag,
-		Data: &commonpb.AccountIncarnation{
-			Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL,
-		},
-	})
-	b.Derived.Volumes.Delete(domain.NewVolumeKey(transient.LedgerName, transient.Account, "USD", ""))
-	b.Derived.Volumes.Put(domain.NewVolumeKey(other.LedgerName, other.Account, "USD", ""), &raftcmdpb.VolumePair{})
-	otherID, _ := attributes.MakeKey(other.Bytes())
-	factory := NewScopeFactory(b, &raftcmdpb.ExecutionPlan{Attributes: []*raftcmdpb.AttributeCoverage{
-		declareTestPlan(otherID, dal.SubAttrAccountIncarnation),
-	}}, logging.FromContext(logging.TestingContext()), nil, 42)
-	scope, err := factory.NewProposalScope()
-	require.NoError(t, err)
-	require.ErrorContains(t, b.ensureAccountIncarnations(scope), "coverage")
 }
 
 func TestApplyProposalWorldIncarnationTracksMetadataWrites(t *testing.T) {

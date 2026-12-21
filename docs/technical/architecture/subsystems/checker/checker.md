@@ -1,10 +1,5 @@
 # Checker
 
-The checker verifies audit-bound business truth and primary-store projections.
-Account incarnation dates are independently derived from
-verified audited postings and metadata writes. NORMAL accounts retain current
-state at zero balance; TRANSIENT volume exclusions are checked by replay.
-
 ## Overview
 
 The checker (`internal/application/check`) verifies that the data persisted in Pebble matches what the [audit hash chain](audit-chain.md) says it should hold. It is invoked **on demand** through the `BucketService.CheckStore` gRPC streaming RPC — there is no built-in cron — and emits a stream of `CheckStoreEvent`s, one per finding, plus periodic `progress` events.
@@ -221,7 +216,6 @@ Three building blocks under `internal/domain/replay/`:
 | Function | Purpose |
 |----------|---------|
 | `ReplayLedgerLog` | Forward iteration over `LedgerLog` rows for a single ledger; dispatches each payload to a `Writer` interface that the caller implements per-pass (volumes, metadata, transactions, etc.). |
-| `partitionVolumes` | Helper used during replay to split per-transaction volume contributions between "persistent" (kept) and "transient" (purged) — mirroring exactly the apply-time split. |
 
 Replay accumulates into a Pebble-backed `replayStore` with merge operators.
 This bounds process memory compared with keeping every accumulated value in
@@ -303,7 +297,6 @@ flowchart TB
     B --> E[compareMetadata]
     B --> F[compareTransactions]
     B --> G[checkReversionInvariants]
-    B --> I[compareExclusionProjections]
     B --> J[compareIndexes]
     B --> L[compareMirrorV2LogID]
     B --> M[compareReversions]
@@ -382,32 +375,31 @@ enum CheckStoreErrorType {
   UNKNOWN_LEDGER              = 5;
   TRANSACTION_UPDATE_MISMATCH = 6;
   REVERTED_MISMATCH           = 7;
-  EXCLUSION_RECORD_MISMATCH   = 8;
-  IDEMPOTENCY_MISMATCH        = 9;
-  INDEX_MISMATCH              = 10;
-  INVALID_SKIP                = 11;
-  MIRROR_V2LOGID_MISMATCH     = 12;
-  SCHEMA_MISMATCH             = 13;
-  ACCOUNT_TYPE_MISMATCH       = 14;
-  MISSING_LEDGER              = 15;
-  UNAUDITED_LEDGER            = 16;
-  REFERENCE_MISMATCH          = 17;
-  BOUNDARY_MISMATCH           = 18;
-  NUMSCRIPT_MISMATCH          = 19;
-  REVERSE_MAP_ORPHAN          = 20;
-  SIGNING_KEY_MISMATCH        = 21;
-  SIGNING_CONFIG_MISMATCH     = 22;
-  SIGNING_VERIFICATION_INCOMPLETE = 23;
-  CLUSTER_POLICY_MISMATCH     = 24;
-  CLUSTER_POLICY_VERIFICATION_INCOMPLETE = 25;
-  QUERY_CHECKPOINT_MISMATCH   = 26;
-  DEFAULT_ENFORCEMENT_MODE_MISMATCH = 27;
-  LOG_SEQUENCE_MISMATCH       = 28;
-  LOG_VERIFICATION_INCOMPLETE = 29;
-  LOG_UNAUDITED               = 30;
-  LOG_PAYLOAD_MISMATCH        = 31;
-  LEDGER_INFO_MISMATCH        = 32;
-  ACCOUNT_INCARNATION_MISMATCH = 33;
+  IDEMPOTENCY_MISMATCH        = 8;
+  INDEX_MISMATCH              = 9;
+  INVALID_SKIP                = 10;
+  MIRROR_V2LOGID_MISMATCH     = 11;
+  SCHEMA_MISMATCH             = 12;
+  ACCOUNT_TYPE_MISMATCH       = 13;
+  MISSING_LEDGER              = 14;
+  UNAUDITED_LEDGER            = 15;
+  REFERENCE_MISMATCH          = 16;
+  BOUNDARY_MISMATCH           = 17;
+  NUMSCRIPT_MISMATCH          = 18;
+  REVERSE_MAP_ORPHAN          = 19;
+  SIGNING_KEY_MISMATCH        = 20;
+  SIGNING_CONFIG_MISMATCH     = 21;
+  SIGNING_VERIFICATION_INCOMPLETE = 22;
+  CLUSTER_POLICY_MISMATCH     = 23;
+  CLUSTER_POLICY_VERIFICATION_INCOMPLETE = 24;
+  QUERY_CHECKPOINT_MISMATCH   = 25;
+  DEFAULT_ENFORCEMENT_MODE_MISMATCH = 26;
+  LOG_SEQUENCE_MISMATCH       = 27;
+  LOG_VERIFICATION_INCOMPLETE = 28;
+  LOG_UNAUDITED               = 29;
+  LOG_PAYLOAD_MISMATCH        = 30;
+  LEDGER_INFO_MISMATCH        = 31;
+  ACCOUNT_INCARNATION_MISMATCH = 32;
 }
 ```
 
@@ -440,7 +432,7 @@ Single-pass forward iteration over the audit chain and the per-ledger log rows. 
 
 Cost is dominated by Pebble I/O over the audit and ledger-log ranges; expect it to scale linearly with the number of audit entries plus the number of replayed log payloads.
 
-The incarnation fold derives persistence and account dates from verified
+The incarnation fold derives account dates from verified
 audited writes. It does not trust stored incarnation fields as its expectation.
 Volume and metadata projection comparisons remain independent of that fold.
 

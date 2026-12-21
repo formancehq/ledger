@@ -67,11 +67,6 @@ func TestCacheCoherenceAfterRestart(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// At this point we've applied entries 1..11.
-	// With threshold=5: rotations at index 6 and 11.
-	// gen0 has entries from index 10+, gen1 has entries from index 5-9.
-	// Entries from index 1-4 have been purged from cache (but still in 0xF1).
-
 	// Log cache state before restart (some volumes may have been evicted — that's normal).
 	t.Log("Before restart: cache state")
 	logCacheState(t, machine, dataStore, attrs)
@@ -89,11 +84,6 @@ func TestCacheCoherenceAfterRestart(t *testing.T) {
 	t.Log("After restore: verifying cache matches 0xFF")
 	verifyCacheMatchesPebbleFF(t, machine, dataStore)
 
-	// ---------------------------------------------------------------
-	// Entries 12..20: more transactions (triggers more rotations)
-	// Rotations at index 16, 21. The rotation at 16 will purge
-	// old gen1 data from before the restart.
-	// ---------------------------------------------------------------
 	for i := range 9 {
 		index := uint64(12 + i)
 		proposalID := uint64(200 + i)

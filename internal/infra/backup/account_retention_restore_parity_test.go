@@ -59,6 +59,8 @@ func TestBackup_DrainedAccountSecondCheckpointParity(t *testing.T) {
 	incarnation, err := attrs.AccountIncarnation.Get(sourceStore, key.Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, incarnation)
+	require.Equal(t, first.GetInsertedAt(), incarnation.GetInsertedAt())
+	expectedDates := incarnation.CloneVT()
 	auditKeyCheckerClean(t, sourceStore)
 	require.NoError(t, sourceStore.Flush())
 	second, err := RunBackup(ctx, logging.Testing(), sourceStore, storage, bucket, "second")
@@ -81,6 +83,9 @@ func TestBackup_DrainedAccountSecondCheckpointParity(t *testing.T) {
 	incarnation, err = attrs.AccountIncarnation.Get(restored, key.Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, incarnation)
+	require.Equal(t, expectedDates.GetInsertedAt(), incarnation.GetInsertedAt())
+	require.Equal(t, expectedDates.GetUpdatedAt(), incarnation.GetUpdatedAt())
+	require.Equal(t, expectedDates.GetFirstUsage(), incarnation.GetFirstUsage())
 	for _, id := range []uint64{1, 2} {
 		tx, err := attrs.Transaction.Get(restored, (domain.TransactionKey{LedgerName: ledger, ID: id}).Bytes())
 		require.NoError(t, err)

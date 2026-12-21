@@ -7,7 +7,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -95,67 +94,6 @@ func TestAtomicProposal_StagedTransferDoesNotSurviveLaterRejection(t *testing.T)
 		require.NoError(t, err)
 		require.Equal(t, expected, [2]int64{effectiveVolumeInput(volume), effectiveVolumeOutput(volume)}, account)
 	}
-}
-
-func TestAtomicProposal_TransientRejectionIsAuditedAndReplayed(t *testing.T) {
-	t.Parallel()
-
-	machine, store, attrs := newTestMachine(t)
-	ctx := t.Context()
-	const ledger = "atomic-transient"
-	create := createLedgerOrderWithAccountTypes(ledger, map[string]*commonpb.AccountType{
-		"clearing": {
-			Name:        "clearing",
-			Pattern:     "clearing:{id}",
-			Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT,
-		},
-	})
-	result, err := machine.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, create)))
-	require.NoError(t, err)
-	require.NoError(t, result.Results[0].Error)
-	before := readBusinessProjections(t, store, attrs)
-	auditSequence := machine.State.NextAuditSequenceID
-
-	submit := func(index uint64) ApplyResult {
-		t.Helper()
-		order := createTransactionOrder(ledger, true, newPosting("world", "clearing:1", "EUR", 10))
-		proposal := makeProposal(index, order)
-		proposal.Idempotency = &commonpb.Idempotency{Key: "unbalanced-clearing"}
-		applied, err := machine.ApplyEntries(ctx, store, makeEntry(t, index, proposal))
-		require.NoError(t, err)
-		require.Len(t, applied.Results, 1)
-
-		return applied.Results[0]
-	}
-
-	failed := submit(2)
-	var unbalanced *domain.ErrTransientAccountNonZero
-	require.ErrorAs(t, failed.Error, &unbalanced)
-	require.Equal(t, []domain.AccountAssetKey{{Account: "clearing:1", Asset: "EUR"}}, unbalanced.Accounts)
-	require.True(t, failed.AuditEntryWritten)
-	require.False(t, failed.Replayed)
-	require.Empty(t, failed.Logs)
-	require.Equal(t, before, readBusinessProjections(t, store, attrs))
-
-	audited, err := query.ReadAuditEntry(ctx, store, auditSequence)
-	require.NoError(t, err)
-	require.NotNil(t, audited.GetFailure())
-	require.Equal(t, "unbalanced-clearing", audited.GetIdempotency().GetKey())
-	require.Equal(t, uint64(1700000002), audited.GetTimestamp().GetData())
-
-	retry := submit(3)
-	var replayed *domain.ReplayedFailure
-	require.ErrorAs(t, retry.Error, &replayed)
-	require.Equal(t, domain.ErrReasonTransientAccountNonZero, replayed.Reason())
-	require.True(t, retry.Replayed)
-	require.False(t, retry.AuditEntryWritten)
-	require.Empty(t, retry.Logs)
-	require.Equal(t, auditSequence+1, machine.State.NextAuditSequenceID)
-	require.Equal(t, audited.GetHash(), machine.State.LastAuditHash)
-	horizon, err := query.ReadLastAppliedTimestamp(store)
-	require.NoError(t, err)
-	require.Equal(t, audited.GetTimestamp().GetData(), horizon)
-	require.Equal(t, before, readBusinessProjections(t, store, attrs))
 }
 
 func TestAtomicProposal_StagedRevertDoesNotSurviveLaterRejection(t *testing.T) {

@@ -33,9 +33,16 @@ The parent `WriteSet` supplies the raw accessors. See
 
 ## WriteSet merge phases
 
-`WriteSet.Merge` coordinates one proposal through ordered, private phases. `drainDerived` first merges the derived stores into a local `mergeDrained` snapshot and partitions volumes using the ledger types resolved by the gated validation pass. The overlay merge may already mutate the in-memory cache; a later validation failure is fatal to the applier, which discards the uncommitted Pebble batch rather than retrying with that cache.
+`WriteSet.Merge` coordinates one proposal through ordered, private phases. `drainDerived` first merges the derived stores into a local `mergeDrained` snapshot and retains volume updates. The overlay merge may already mutate the in-memory cache; a later validation failure is fatal to the applier, which discards the uncommitted Pebble batch rather than retrying with that cache.
 
-`prepareMerge` checks the full double-entry invariant, checks the persisted partition in sentinel mode, records the logical updates for post-commit verification, updates the in-memory reversion bitset, and annotates newly created logs by their original order slot. A replay reference consumes its slot but produces no new log. `flushAttributes` writes kept, purged, and transient volume cache state before the other attribute sub-prefixes; `flushPerLedger` writes reversions and mirror state; `AppendLogs` writes history; then idempotency and `flushGlobal` write their zones. `finalizeMerge` performs deleted-ledger cleanup and updates FSM counters.
+`prepareMerge` checks double-entry conservation, records updates for post-commit
+verification, updates the in-memory reversion bitset and annotates fresh logs by
+original order slot. Replay references occupy slots without creating logs.
+`flushAttributes` writes volume and other attribute projections; `flushPerLedger`
+writes reversions and mirror state; `AppendLogs` writes history, followed by
+idempotency and global state. `finalizeMerge` applies deleted-ledger cleanup and
+FSM counter changes. Merge failures remain fatal after cache mutation while the
+uncommitted Pebble batch is discarded.
 
 The helper boundaries preserve the existing order of cache mutations and Pebble writes. The `mergeDrained` slices stay private to this call. The existing `WriteSet` accounting slices are populated before commit for the applier’s later checks, with the same fatal-error semantics as before. The exact zone and sub-prefix order is documented beside `WriteSet.Merge` in `internal/infra/state/write_set.go`.
 
@@ -61,7 +68,9 @@ Coverage bits for technical updates are computed by the runner's per-`WriteOpera
 
 - **`processing.Scope`** (`internal/domain/processing/store.go`). The handler-facing interface. Defined in the domain package so handlers (both order processors in `processing/` and technical-update handlers in `state/`) depend only on a domain contract — never on the concrete engine.
 - **`state.gatedScope`** (`internal/infra/state/scope.go`). The decorator that adds the coverage gate. One instance per proposal, reused across `NewScope` calls (the FSM apply path is strictly sequential). It embeds `*WriteSet` so non-accessor methods forward to the inner engine, while its typed accessors gate both `Get` and `Delete`. The gate uses `coverageSlotIndex[kind]` + a linear scan over the slot's `[]U128`; on a miss they log, increment the OTel counter and return `*ErrCoverageMiss`. The decorator owns *only* the gate concern — no overlay logic, no Merge.
-- **`processing.ScopeFactory`** is implemented directly by `gatedScope`: each `NewScope(bits)` truncates the slots and re-applies the selected plans, returning the same `*gatedScope` instance. `NewProposalScope()` is the separate entry point used by `ValidateTransientVolumes` to admit every declared plan. Both return `*domain.ErrInvalidExecutionPlan` when the bits flag positions past the plans slice, when a plan declares an unknown attr_code, or when an AttributeID is missing / not 16 bytes / has no intent — surfaced as a business rejection in `applyProposal` (`planInvariantDescribable`), no cache mutation lands.
+- **`processing.ScopeFactory`** uses per-order `NewScope(bits)` and proposal-wide
+  `NewProposalScope()`. Both validate declared plan identities and kinds before
+  exposing reads; invalid declarations reject the proposal.
 - **`state.WriteSet`** (`internal/infra/state/write_set.go`). The engine — the inner that `gatedScope` wraps. Raw overlay/merge: read methods read directly from `Derived` with no inline coverage check; write methods queue in `Derived` for the eventual `Merge()`.
 - **`DerivedKeyStore[K,T]`** (`internal/infra/attributes/key_store.go`). The in-batch overlay used by every handler. Reads check `deletions` first (`ErrNotFound` for an in-batch delete), then `values` (in-batch Put), then fall through to the parent `KeyStore`. This is what lets handler *N* read a value that handler *N-1* wrote within the same proposal. Coverage is gated upstream by `gatedScope`, so the overlay never serves a value the reader didn't declare.
 - **`KeyStore[K,T]`** (`internal/infra/attributes/key_store.go`). Wraps a `kv.KV[U128, Entry[T]]`. The `Entry.Tag` field carries the xxh3 collision tag; `Entry.Deleted` carries the tombstone bit. For the FSM hot path, the underlying KV *is* the AttributeCache's gen0+gen1, so a KeyStore read is a cache read.

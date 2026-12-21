@@ -320,7 +320,7 @@ func (x *AuditItem) GetLogSequence() uint64 {
 }
 
 // AuditSuccess records the log sequence range created by a successful proposal.
-// Batch-level side effects (transient accounts) live
+// Successful proposal log ranges live
 // in proposalpb.AppliedProposal and on each Log directly — the audit log keeps
 // only the integrity-relevant outcome data.
 type AuditSuccess struct {

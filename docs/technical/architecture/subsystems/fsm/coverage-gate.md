@@ -60,7 +60,7 @@ A proposal may carry several orders, each with its own coverage. The FSM applies
 | Constructor | Coverage |
 |-------------|----------|
 | `NewScope(bits)` (`scope.go:318-336`) | Narrowed to `bits` — used for per-order apply. |
-| `NewProposalScope()` (same file) | Admits every declared plan in the proposal — used for proposal-wide validations (e.g. transient-volume bookkeeping). |
+| `NewProposalScope()` | Admits all declared plans for proposal-wide account-date updates. |
 | `NewScope(nil)` | Admits **nothing** — useful for tests of the gate itself. |
 
 `applyPlans` (`scope.go:176-224`) and `applyAllPlans` (`scope.go:233-260`) translate the proposal's plans into the per-order vs proposal-wide coverage layouts. Both reuse the backing arrays to avoid allocations on the hot path.

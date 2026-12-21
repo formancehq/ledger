@@ -32,8 +32,7 @@ const (
 	CounterRevert             byte = 0x02 // revert_count             — count RevertTransactionOrder + MirrorRevertTransactionOrder
 	CounterNumscriptExecution byte = 0x03 // numscript_execution_count — count CreateTransactionOrder with Script or NumscriptReference
 	CounterReference          byte = 0x04 // reference_count          — count CreateTransactionOrder with non-empty Reference
-	CounterTransientUsed      byte = 0x06 // transient_used_count     — sum len(AppliedProposal.TransientVolumes[ledger].Volumes) per proposal
-	CounterVolume             byte = 0x07 // volume_count             — new kept cells minus per-cell purges (deduplicated)
+	CounterVolume             byte = 0x07 // volume_count             — newly persisted cells (deduplicated)
 )
 
 // ProgressKey returns the full key for the usagebuilder progress entry.

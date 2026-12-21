@@ -177,14 +177,6 @@ func TestErrorTypes(t *testing.T) {
 			err:      &ErrInvalidCronExpression{Expression: "bad", Details: "parse failed"},
 			expected: `invalid cron expression "bad": parse failed`,
 		},
-		{
-			name: "ErrTransientAccountNonZero",
-			err: &ErrTransientAccountNonZero{Accounts: []AccountAssetKey{
-				{Account: "staging:a", Asset: "USD"},
-				{Account: "staging:b", Asset: "EUR"},
-			}},
-			expected: "transient accounts with non-zero balance at end of batch (input != output): staging:a/USD, staging:b/EUR",
-		},
 	}
 
 	for _, tc := range tests {
@@ -193,33 +185,6 @@ func TestErrorTypes(t *testing.T) {
 			require.Equal(t, tc.expected, tc.err.Error())
 		})
 	}
-}
-
-// TestErrTransientAccountNonZeroMetadata pins the structured "accounts" context
-// (comma-separated account/asset) hashed into the AuditFailure, and that the
-// zero value renders without panicking.
-func TestErrTransientAccountNonZeroMetadata(t *testing.T) {
-	t.Parallel()
-
-	err := &ErrTransientAccountNonZero{Accounts: []AccountAssetKey{
-		{Account: "staging:a", Asset: "USD"},
-		{Account: "staging:b", Asset: "EUR"},
-	}}
-	require.Equal(t, map[string]string{"accounts": "staging:a/USD, staging:b/EUR"}, FailureFactsOf(err).Facts)
-
-	// Zero value (nil slice) must render an empty list, never panic.
-	empty := &ErrTransientAccountNonZero{}
-	require.Equal(t, map[string]string{"accounts": ""}, FailureFactsOf(empty).Facts)
-	require.Equal(t, "transient accounts with non-zero balance at end of batch (input != output): ", empty.Error())
-
-	// Colored offenders render as account/asset/color so two color buckets of
-	// the same (account, asset) stay distinct — the uncolored bucket keeps the
-	// bare account/asset form.
-	colored := &ErrTransientAccountNonZero{Accounts: []AccountAssetKey{
-		{Account: "staging:a", Asset: "USD"},
-		{Account: "staging:a", Asset: "USD", Color: "RED"},
-	}}
-	require.Equal(t, map[string]string{"accounts": "staging:a/USD, staging:a/USD/RED"}, FailureFactsOf(colored).Facts)
 }
 
 // TestErrInsufficientFundsColorMetadata pins the wire disambiguation of the
@@ -398,7 +363,6 @@ func TestEveryDomainErrorImplementsDescribable(t *testing.T) {
 		"ErrNumscriptExecution":            &ErrNumscriptExecution{},
 		"ErrDependencyDiscoveryFailed":     &ErrDependencyDiscoveryFailed{},
 		"ErrBalanceNotPreloaded":           &ErrBalanceNotPreloaded{},
-		"ErrTransientAccountNonZero":       &ErrTransientAccountNonZero{},
 		"ErrFilterCompilation":             &ErrFilterCompilation{},
 		"ErrInvalidOrderType":              &ErrInvalidOrderType{},
 		"ErrIdempotencyCheckFailed":        &ErrIdempotencyCheckFailed{},

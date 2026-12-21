@@ -3,17 +3,12 @@
 
 package proposalpb
 
-import (
-	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
-)
-
 // AppliedProposalReader provides read-only access to AppliedProposal.
 // Call Mutate() to obtain a mutable clone.
 type AppliedProposalReader interface {
 	GetSequence() uint64
 	GetMinLogSequence() uint64
 	GetMaxLogSequence() uint64
-	GetTransientVolumes() AppliedProposal_TransientVolumesMapReader
 	Mutate() *AppliedProposal
 }
 
@@ -29,10 +24,6 @@ func (r *appliedProposalReadonly) GetMinLogSequence() uint64 {
 
 func (r *appliedProposalReadonly) GetMaxLogSequence() uint64 {
 	return (*AppliedProposal)(r).GetMaxLogSequence()
-}
-
-func (r *appliedProposalReadonly) GetTransientVolumes() AppliedProposal_TransientVolumesMapReader {
-	return appliedProposal_transientVolumesMapReadonly((*AppliedProposal)(r).GetTransientVolumes())
 }
 
 func (r *appliedProposalReadonly) Mutate() *AppliedProposal {
@@ -87,102 +78,4 @@ func (l appliedProposalListReadonly) Range(yield func(int, AppliedProposalReader
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewAppliedProposalListReader(s []*AppliedProposal) AppliedProposalListReader {
 	return appliedProposalListReadonly(s)
-}
-
-// AppliedProposal_TransientVolumesMapReader provides read-only access to AppliedProposal.TransientVolumes.
-type AppliedProposal_TransientVolumesMapReader interface {
-	Len() int
-	Get(k string) (TouchedVolumeListReader, bool)
-	Range(yield func(string, TouchedVolumeListReader) bool)
-}
-
-type appliedProposal_transientVolumesMapReadonly map[string]*TouchedVolumeList
-
-func (m appliedProposal_transientVolumesMapReadonly) Len() int { return len(m) }
-
-func (m appliedProposal_transientVolumesMapReadonly) Get(k string) (TouchedVolumeListReader, bool) {
-	v, ok := m[k]
-	if !ok || v == nil {
-		return nil, ok
-	}
-	return v.AsReader(), true
-}
-
-func (m appliedProposal_transientVolumesMapReadonly) Range(yield func(string, TouchedVolumeListReader) bool) {
-	for k, v := range m {
-		var r TouchedVolumeListReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(k, r) {
-			return
-		}
-	}
-}
-
-// TouchedVolumeListReader provides read-only access to TouchedVolumeList.
-// Call Mutate() to obtain a mutable clone.
-type TouchedVolumeListReader interface {
-	GetVolumes() commonpb.TouchedVolumeListReader
-	Mutate() *TouchedVolumeList
-}
-
-type touchedVolumeListReadonly TouchedVolumeList
-
-func (r *touchedVolumeListReadonly) GetVolumes() commonpb.TouchedVolumeListReader {
-	return commonpb.NewTouchedVolumeListReader((*TouchedVolumeList)(r).GetVolumes())
-}
-
-func (r *touchedVolumeListReadonly) Mutate() *TouchedVolumeList {
-	return (*TouchedVolumeList)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this TouchedVolumeList.
-func (m *TouchedVolumeList) AsReader() TouchedVolumeListReader {
-	if m == nil {
-		return nil
-	}
-	return (*touchedVolumeListReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this TouchedVolumeList.
-func (m *TouchedVolumeList) Mutate() *TouchedVolumeList {
-	return m.CloneVT()
-}
-
-// TouchedVolumeListListReader provides read-only iteration over []*TouchedVolumeList.
-type TouchedVolumeListListReader interface {
-	Len() int
-	Get(i int) TouchedVolumeListReader
-	Range(yield func(int, TouchedVolumeListReader) bool)
-}
-
-type touchedVolumeListListReadonly []*TouchedVolumeList
-
-func (l touchedVolumeListListReadonly) Len() int { return len(l) }
-
-func (l touchedVolumeListListReadonly) Get(i int) TouchedVolumeListReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l touchedVolumeListListReadonly) Range(yield func(int, TouchedVolumeListReader) bool) {
-	for i, v := range l {
-		var r TouchedVolumeListReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewTouchedVolumeListListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewTouchedVolumeListListReader(s []*TouchedVolumeList) TouchedVolumeListListReader {
-	return touchedVolumeListListReadonly(s)
 }

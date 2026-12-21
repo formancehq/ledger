@@ -152,22 +152,6 @@ func AddAccountTypeAction(ledgerName, name, pattern string) *servicepb.Request {
 	}
 }
 
-// AddAccountTypeWithPersistenceAction creates an action for adding an account type with a specific persistence mode.
-func AddAccountTypeWithPersistenceAction(ledgerName, name, pattern string, persistence commonpb.AccountTypePersistence) *servicepb.Request {
-	return &servicepb.Request{
-		Type: &servicepb.Request_AddAccountType{
-			AddAccountType: &servicepb.AddAccountTypeLedgerRequest{
-				Ledger: ledgerName,
-				AccountType: &commonpb.AccountType{
-					Name:        name,
-					Pattern:     pattern,
-					Persistence: persistence,
-				},
-			},
-		},
-	}
-}
-
 // RemoveAccountTypeAction creates an action for removing an account type.
 func RemoveAccountTypeAction(ledgerName, name string) *servicepb.Request {
 	return &servicepb.Request{

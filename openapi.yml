@@ -365,7 +365,6 @@ paths:
         events and rejected. Other underscore-prefixed names remain valid.
         MIRROR requires mirrorSource. NORMAL, including when mode is omitted,
         must omit mirrorSource. A mismatch returns HTTP 400 without creating a ledger.
-        MIRROR also rejects a TRANSIENT entry in accountTypes with HTTP 400.
       operationId: v3CreateLedger
       x-speakeasy-name-override: CreateLedger
       tags:
@@ -490,16 +489,16 @@ paths:
       summary: Get ledger statistics
       description: >-
         Returns aggregate usage statistics (transaction, volume, reference, posting, log, revert
-        and Numscript-execution counts, plus transient-used volume tallies)
+        and Numscript-execution counts, plus volume tallies)
         for a ledger. Requires `ledger:read` scope.
         On live reads, `transactionCount` and `logCount` are FSM-backed. The seven
         usage-derived counters (`postingCount`, `revertCount`, `numscriptExecutionCount`,
-        `referenceCount`, `transientUsedCount`, `volumeCount`)
+        `referenceCount`, `volumeCount`)
         are materialised asynchronously in the serving replica's usagestore and may lag
         committed state even after the request's ReadIndex barrier.
         Note: for checkpoint-scoped (historical) reads, only `transactionCount` and `logCount` are
         checkpoint-consistent; the usage-derived counters (`postingCount`, `revertCount`,
-        `numscriptExecutionCount`, `referenceCount`, `transientUsedCount`,
+        `numscriptExecutionCount`, `referenceCount`,
         `volumeCount`) are sourced from the live usagestore projection, which is not checkpoint-aware,
         and are returned as `0` at a checkpoint rather than a live value — treat `0` on a checkpoint
         read as "not available at this checkpoint".
@@ -3040,7 +3039,6 @@ paths:
         Adds a new account type to a ledger's chart of accounts. Account types define
         address patterns for account validation. Requires `ledger:WriteMetadata` scope.
         This type-only change preserves existing accounts and their current state.
-        A mirror ledger refuses a TRANSIENT type with `409 LEDGER_IN_MIRROR_MODE`.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:
@@ -4744,15 +4742,6 @@ components:
           type: string
         pattern:
           type: string
-        persistence:
-          anyOf:
-            - enum:
-                - ACCOUNT_TYPE_NORMAL
-                - ACCOUNT_TYPE_TRANSIENT
-              type: string
-            - format: int32
-              type: integer
-          description: Protobuf enum name or numeric enum value; admission validates supported values.
         segmentTypes:
           additionalProperties:
             $ref: '#/components/schemas/AtomicApplySegmentType'
@@ -7066,7 +7055,6 @@ components:
             user-checking:
               name: user-checking
               pattern: 'users:{id}:checking'
-              persistence: NORMAL
               segmentTypes:
                 id:
                   type: uuid
@@ -7826,7 +7814,6 @@ components:
         - referenceCount
         - postingCount
         - logCount
-        - transientUsedCount
         - revertCount
         - numscriptExecutionCount
       properties:
@@ -7855,11 +7842,6 @@ components:
           format: uint64
           minimum: 0
           description: Number of log entries in the ledger
-        transientUsedCount:
-          type: integer
-          format: uint64
-          minimum: 0
-          description: Number of transient volumes used across proposals
         revertCount:
           type: integer
           format: uint64
@@ -9961,15 +9943,6 @@ components:
           type: string
           description: Account address pattern for validation. Variables use `{name}` segments.
           example: 'users:{id}:checking'
-        persistence:
-          type: string
-          enum: [NORMAL, TRANSIENT]
-          default: NORMAL
-          description: |
-            How account volumes are stored.
-            NORMAL: fully persisted (default).
-            TRANSIENT: never persisted, must be zero at end of batch.
-          example: NORMAL
         segmentTypes:
           type: object
           description: Maps a pattern variable name to a type constraint.
@@ -9984,7 +9957,6 @@ components:
       required:
         - name
         - pattern
-        - persistence
       properties:
         name:
           type: string
@@ -9992,10 +9964,6 @@ components:
         pattern:
           type: string
           description: Account address pattern
-        persistence:
-          type: string
-          enum: [NORMAL, TRANSIENT]
-          description: How account volumes are stored (NORMAL or TRANSIENT)
         segmentTypes:
           type: object
           description: Maps a pattern variable name to a type constraint.

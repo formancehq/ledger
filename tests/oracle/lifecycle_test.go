@@ -318,19 +318,6 @@ func TestGlobalState_TombstoneMetadataIsRejected(t *testing.T) {
 	}
 }
 
-func TestGlobalState_DeletionDoesNotBypassTransientValidation(t *testing.T) {
-	t.Parallel()
-	base := NewGlobalState().Apply(bulkOf(createLifecycleLedger(commonpb.LedgerMode_LEDGER_MODE_NORMAL))).State
-	result := base.Apply(bulkOf(
-		oracletest.AddTypeReqP("temp", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
-		oracletest.TxReq("world", "temp:1", "USD/2", 1),
-		&servicepb.Request{Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: "L"}}},
-	))
-	require.False(t, result.OK)
-	require.Equal(t, domain.ErrReasonTransientAccountNonZero, result.Reason)
-	require.Equal(t, base.Fingerprint(), result.State.Fingerprint())
-}
-
 func TestGlobalState_LifecycleCreationMetadata(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []commonpb.LedgerMode{commonpb.LedgerMode_LEDGER_MODE_NORMAL, commonpb.LedgerMode_LEDGER_MODE_MIRROR} {

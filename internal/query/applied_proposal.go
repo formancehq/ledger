@@ -41,8 +41,7 @@ func ReadLastAppliedProposal(reader dal.PebbleReader) (*proposalpb.AppliedPropos
 
 // ReadAppliedProposals returns a cursor over AppliedProposal entries with a
 // sequence strictly greater than afterSequence. Pass nil to iterate from the
-// beginning. The index builder uses this cursor to learn the per-batch
-// transient account exclusion set without touching the audit log.
+// beginning. The index builder uses this cursor to align proposal and log ranges.
 func ReadAppliedProposals(ctx context.Context, reader dal.PebbleReader, afterSequence *uint64) (cursor.Cursor[*proposalpb.AppliedProposal], error) {
 	_, span := queryTracer.Start(ctx, "query.list_applied_proposals")
 	defer span.End()

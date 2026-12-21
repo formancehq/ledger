@@ -36,7 +36,7 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 			t.Run(tc.name+"/"+route, func(t *testing.T) {
 				t.Parallel()
 				b := newTestBuilderWithStore(t)
-				const ledger, address = "repair", "payments:transient"
+				const ledger, address = "repair", "payments:account"
 				id := indexes.TxBuiltinID(tc.index)
 				canonical := indexes.Canonical(id)
 				seedCachedLedgerHistory(b, ledger, ledgerHistoryNonEmpty)
@@ -47,12 +47,10 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 				drain := makeCreatedTxLog(2, ledger, 11, []*commonpb.Posting{
 					{Source: address, Destination: "merchant", Asset: "USD/2"},
 				})
-				drain.GetPayload().GetApply().GetLog().PurgedVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
 				netZero := makeCreatedTxLog(3, ledger, 12, []*commonpb.Posting{
 					{Source: "world", Destination: address, Asset: "USD/2"},
 					{Source: address, Destination: "merchant", Asset: "USD/2"},
 				})
-				netZero.GetPayload().GetApply().GetLog().PurgedVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
 				for _, log := range []*commonpb.Log{fund, drain, netZero} {
 					writeLogToFSM(t, b, log)
 					if log.GetSequence() < 3 {
@@ -60,8 +58,6 @@ func TestHistoricalAddressRepairDropRecreate(t *testing.T) {
 					}
 				}
 
-				// Simulate the deployed READY projection, retaining a valid row while
-				// omitting the pure-transient transaction in every role bucket.
 				cfg := b.getOrCreateLedgerConfig(ledger)
 				cfg.byCanonical[canonical] = &commonpb.Index{Id: id, Ledger: ledger}
 				ready := readstore.IndexVersionState{CurrentVersion: 1, HighWater: 1}
@@ -147,13 +143,13 @@ func historicalRepairReaderIDs(t *testing.T, reader dal.PebbleReader, bucket byt
 }
 
 // The real live fold commits mappings and progress together even when one
-// applied proposal contains a funding/draining pair for a purged account.
-func TestHistoricalAddressLiveFoldPreservesPurgedHistory(t *testing.T) {
+// applied proposal contains a funding/draining pair for an account.
+func TestHistoricalAddressLiveFoldPreservesDrainedAccountHistory(t *testing.T) {
 	t.Parallel()
 	b := newTestBuilderWithStore(t)
 	b.notifications = signal.NewNotifications()
 	b.batchSize = DefaultBatchSize
-	const ledger, address = "live", "payments:transient"
+	const ledger, address = "live", "payments:account"
 	persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
 	for _, index := range []commonpb.TransactionBuiltinIndex{
 		commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS,
@@ -166,7 +162,6 @@ func TestHistoricalAddressLiveFoldPreservesPurgedHistory(t *testing.T) {
 	}
 	fund := makeCreatedTxLog(1, ledger, 10, []*commonpb.Posting{{Source: "world", Destination: address, Asset: "USD/2"}})
 	drain := makeCreatedTxLog(2, ledger, 11, []*commonpb.Posting{{Source: address, Destination: "merchant", Asset: "USD/2"}})
-	drain.GetPayload().GetApply().GetLog().PurgedVolumes = []*commonpb.TouchedVolume{{Account: address, Asset: "USD/2"}}
 	writeLogToFSM(t, b, fund)
 	writeLogToFSM(t, b, drain)
 	writeAppliedProposalToFSM(t, b, 1, 1, 2)

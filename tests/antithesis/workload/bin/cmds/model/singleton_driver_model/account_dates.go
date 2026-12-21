@@ -216,5 +216,5 @@ func (c *Checker) modelIncarnationDump(ledger, addr string) string {
 
 	inc := c.modelState.Ledger(ledger).Incarnation(addr)
 
-	return fmt.Sprintf("writes=%d open=%t persistence=%s", inc.Writes, inc.Open, inc.Persistence)
+	return fmt.Sprintf("writes=%d open=%t", inc.Writes, inc.Open)
 }

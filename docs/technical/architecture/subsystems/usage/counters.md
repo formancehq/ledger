@@ -16,8 +16,7 @@ Every counter is keyed by `(ledger, counter_id)` in the usagestore (`internal/st
 | `0x02` | `CounterRevert` | `RevertTransactionOrder` unmarshalled from `AuditItem.SerializedOrder` (covers both direct and mirror-ingested reverts) | `+1` per **successful** revert (gated on the produced log being a `RevertedTransaction`; a skipped order — `OrderSkipped` log — counts nothing) |
 | `0x03` | `CounterNumscriptExecution` | `CreateTransactionOrder` or `ExecuteNumscriptOrder` with a non-empty script or library reference | `+1` per successful transaction-producing or metadata-only script execution; skips count nothing |
 | `0x04` | `CounterReference` | `CreateTransactionOrder.Reference != ""` | `+1` per **successful** order (gated on a produced `CreatedTransaction`; skips count nothing) |
-| `0x06` | `CounterTransientUsed` | `len(AppliedProposal.TransientVolumes[ledger].Volumes)` — batch-level, keyed by audit sequence | `+len(TransientVolumes[ledger])` per proposal |
-| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` minus `PurgedVolumes` per proposal | net change in live volume-key cardinality |
+| `0x07` | `CounterVolume` | Deduplicated `NewKeptVolumes` per proposal | net change in live volume-key cardinality |
 
 Missing keys read as `0`. Every counter clamps at zero on underflow via `applyDelta` — a subsystem bug that emits a spurious `−1` cannot drive the counter into an out-of-band representation.
 
@@ -38,22 +37,21 @@ Read path: `GET /v3/{ledger}/numscripts/{name}/usage` (`internal/adapter/http/ha
 
 ## The Log-Payload Contract
 
-Five of the six counters plus template usage need FSM-side annotations on the log or the audit chain. Two categories:
+The counters plus template usage need FSM-side annotations on the log or the audit chain. Two categories:
 
 - **From orders and their produced logs** (posting, revert, numscript-exec, reference, template usage): the order supplies intent such as library references; the produced log supplies resolved postings, success/skip classification, and fallback dates. Scripted posting counts cannot be derived from raw orders alone.
-- **Volume annotations on the log** (volume count): the FSM computes two DISJOINT per-log lists during `WriteSet.Merge` and injects them into the `LedgerLog` message.
+- **Volume annotations on the log** (volume count): the FSM computes a per-log list during `WriteSet.Merge` and injects them into the `LedgerLog` message.
 
 ### `LedgerLog` volume annotations
 
-`misc/proto/common.proto` — two disjoint fields on `LedgerLog`:
+`misc/proto/common.proto` — one volume-annotation field on `LedgerLog`:
 
 ```protobuf
 message LedgerLog {
   LedgerLogPayload data       = 1;
   Timestamp        date       = 2;
   fixed64          id         = 3;
-  repeated TouchedVolume purged_volumes    = 4;  // DRAINING only
-  repeated TouchedVolume new_kept_volumes  = 5;  // new + survives
+  repeated TouchedVolume new_kept_volumes  = 4;  // new + survives
 }
 ```
 
@@ -61,26 +59,17 @@ The annotation sets classify every volume update the log touched into DISJOINT c
 
 | Category | Prior value | Post-commit state | Field |
 |----------|-------------|-------------------|-------|
-| Draining | defined in Pebble | evicted (zero balance) | `purged_volumes` |
 | New + kept | undefined/tombstoned | persisted | `new_kept_volumes` |
 | Normal update | defined, including `{0, 0}` | still persisted (updated value) | (none — no annotation needed) |
-| Transient | any | never persisted | (none — carried on `AppliedProposal.TransientVolumes` at batch level) |
 
-### FSM emission
+### FSM emission and preload
 
-`internal/infra/state/write_set.go` partitions touched cells into kept, purged
-and transient cells during `Merge`. Only previously persisted TRANSIENT cells
-can be drained and purged. Newly created TRANSIENT cells never persist.
-`makeNewKeptKeySet` selects kept cells whose prior state was undefined.
-Per-order touched-cell tracking assigns annotations to logs; deterministic
-sorting by account, asset and color keeps payloads identical across replicas.
-The audit hash binds audited orders rather than these derived annotations.
-
-### The preload contract this depends on
-
-The classification "new vs existing" is decided by the preloaded prior value at merge time. `Update.Old.IsDefined()` distinguishes a persisted row, including a legitimate `{0, 0}` row, from a fresh or deliberately purged cell. Purge/transient paths retain a cache tombstone rather than a live zero value: admission still sees a cache hit, while FSM reads normalize the tombstone to `ErrNotFound` and `readVolumeOrZero` synthesizes the zero balance. This distinction survives account-type changes and cache snapshot/restore without adding a parallel persistence signal. It is safe **because volume and ledger-type preloads are structurally required by the FSM**; the contract is documented as invariants #6 and #9 in AGENTS.md.
-
-The comparable metadata preload was removed opportunistically once the indexer no longer needed it — the corresponding `MetadataCount` counter had to be dropped (see the the historical change commit) because `Old.IsDefined()` no longer distinguished "new key" from "overwrite" on the metadata merge. The volume analog holds because the FSM cannot function without those old values.
+The FSM records new persisted cells by testing each touched cell's preloaded
+`Old.IsDefined()` value. Existing zero-balance cells remain defined and do not
+increment cardinality again. Per-order touched-cell tracking assigns annotations
+to produced logs; deterministic account/asset/color sorting gives identical
+payloads on all replicas. New cells are deduplicated per proposal by the usage
+builder. The volume preload contract remains mandatory for correct classification.
 
 ## Usagestore Layout
 
@@ -88,7 +77,6 @@ The comparable metadata preload was removed opportunistically once the indexer n
 [template_prefix][ledger 64B][template_name]   → TemplateUsage proto
 [counter_prefix][ledger 64B][counter_id 1B]    → uint64 BE
 [0xFE][0x01]                                    → progress cursor (uint64 BE, last consumed audit sequence)
-[0xFE][0x02]                                    → projection version (one byte, currently 1)
 ```
 
 Full keyspace conventions in `internal/storage/usagestore/keys.go`. The `[ledger 64B]` block is zero-padded fixed-width (`dal.LedgerNameFixedSize`) so the comparer can extract a per-ledger prefix for bloom-filter scoping — same technique as the readstore.
@@ -97,34 +85,19 @@ Full keyspace conventions in `internal/storage/usagestore/keys.go`. The `[ledger
 
 ### API — `GetLedgerStats` reader
 
-`internal/application/ctrl/controller_default.go` — opens a single `usagestore.Snapshot` and routes all six counter Gets through it. See [usagebuilder.md § Snapshot on the reader side](usagebuilder.md#snapshot-on-the-reader-side).
+`internal/application/ctrl/controller_default.go` — opens a single `usagestore.Snapshot` and routes all five counter Gets through it. See [usagebuilder.md § Snapshot on the reader side](usagebuilder.md#snapshot-on-the-reader-side).
 
 ### API — template usage endpoint
 
 `internal/adapter/http/handlers_get_numscript_usage.go` → `ctrl.Controller.GetTemplateUsage` → `usagestore.GetTemplateUsage`. Single point-read against the live store (no snapshot needed for a single-value query).
 
-### Indexer consumer
-
-`internal/application/indexbuilder/applied_proposal_sync.go` extracts
-`LedgerLog.PurgedVolumes` to update current asset membership while preserving
-historical transaction mappings. The protowire fast path parses field 4.
-
-### Checker consumer
-
-`compareExclusionProjections` accumulates `PurgedVolumes` from every log and
-compares the stored exclusions with those independently derived from audited
-orders, alongside `AppliedProposal.TransientVolumes`.
-
 ### Why the usagestore counters are not a checker target (design decision, not a gap)
 
-The checker (invariant #8) verifies projections persisted **in the primary Pebble store** — the store it operates on: `Volume`, `Metadata`, `Transaction`, `Reference`, `Boundary`, idempotency outcomes, the index registry, and the exclusion projection above. The usagestore is a **distinct, peer secondary Pebble instance** (`<data-dir>/usage/`) holding a *derived cache* of counters, rebuilt from the permanent audit chain by the boot/tick fold. The fold resumes from the last explicitly flushed cursor; an empty or wiped store replays from audit sequence 0. If a primary restore leaves the usage cursor ahead of the new audit head, the builder automatically performs a durably flushed `usagestore.Reset()` before replaying from zero. Its authoritativeness is explicitly bounded by "eventually consistent with the FSM".
+The checker (invariant #8) verifies projections persisted **in the primary Pebble store** — the store it operates on: `Volume`, `Metadata`, `Transaction`, `Reference`, `Boundary`, idempotency outcomes, the index registry,. The usagestore is a **distinct, peer secondary Pebble instance** (`<data-dir>/usage/`) holding a *derived cache* of counters, rebuilt from the permanent audit chain by the boot/tick fold. The fold resumes from the last explicitly flushed cursor; an empty or wiped store replays from audit sequence 0. If a primary restore leaves the usage cursor ahead of the new audit head, the builder automatically performs a durably flushed `usagestore.Reset()` before replaying from zero. Its authoritativeness is explicitly bounded by "eventually consistent with the FSM".
 
 Consequently, the volume annotations are deliberately **not** given a dedicated usagestore checker pass:
 
 - `NewKeptVolumes` has **no** primary-state consumer: it feeds the rebuildable usagestore and is explicitly excluded from main-store checker comparison as a usage-only, non-hash-bound log annotation.
-- `PurgedVolumes`, consumed by the indexbuilder, is independently verified by
-  `compareExclusionProjections`.
-
 Corruption of a usagestore counter is therefore a *rebuild*, not an integrity incident: the recovery contract is "drop and replay from the audit chain", and the audit chain itself **is** cryptographically verified (`verifyAuditHashChain`). Serving a derived, rebuildable value through `GetLedgerStats` / `GetTemplateUsage` does not make it authoritative primary-store state. Extending audit-derived tamper coverage to the usagestore counters (which would require threading a new-volume collector through the shared `internal/domain/replay` package, also used by backup restore) is a separately-scoped effort tracked under the historical change — not a prerequisite for this subsystem.
 
 ## Metrics

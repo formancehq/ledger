@@ -23,7 +23,6 @@ import (
 type TypeState struct {
 	Name         string
 	Pattern      string
-	Persistence  commonpb.AccountTypePersistence
 	SegmentTypes map[string]*commonpb.SegmentType
 }
 
@@ -36,7 +35,7 @@ func typeStateOf(name string, at *commonpb.AccountType) TypeState {
 		segmentTypes[variable] = st.CloneVT()
 	}
 
-	return TypeState{Name: name, Pattern: at.GetPattern(), Persistence: at.GetPersistence(), SegmentTypes: segmentTypes}
+	return TypeState{Name: name, Pattern: at.GetPattern(), SegmentTypes: segmentTypes}
 }
 
 // Incarnation is the model's view of an account's lifetime, from which the
@@ -49,8 +48,6 @@ type Incarnation struct {
 	// the account in the current lifetime.
 	Writes uint64
 	Open   bool
-	// Persistence is the account's type persistence as of its last write.
-	Persistence commonpb.AccountTypePersistence
 }
 
 // VolumeKey is one (address, asset, color) cell of the volume table. Color ""
@@ -104,22 +101,15 @@ func CompareVolumeKey(a, b VolumeKey) int {
 type LedgerState struct {
 	defaultEnforcementMode commonpb.ChartEnforcementMode
 
-	transientUsed uint64
-	types         Map[string, TypeState]
-	volumes       Map[VolumeKey, VolumePair]
-	metadata      Map[MetaKey, *commonpb.MetadataValue]
-	ledgerMeta    Map[string, *commonpb.MetadataValue]
+	types      Map[string, TypeState]
+	volumes    Map[VolumeKey, VolumePair]
+	metadata   Map[MetaKey, *commonpb.MetadataValue]
+	ledgerMeta Map[string, *commonpb.MetadataValue]
 	// Declared metadata field types per key, driving value coercion. Keyed by
 	// metadata key (the schema is per (target, key), not per address).
 	accountFieldTypes Map[string, commonpb.MetadataType]
 	ledgerFieldTypes  Map[string, commonpb.MetadataType]
 
-	// txs is the transaction log: index i holds the transaction with id i+1, so
-	// ids are dense and sequential, mirroring the server (first id is 1). Every
-	// committed create is appended — referenced and unreferenced alike (drains,
-	// transients, and reverts). The next id is txs.Len()+1. Records are replaced,
-	// never mutated in place, so forks share the pointers and the fingerprint
-	// terms stay valid.
 	txs List[*txRecord]
 	// txByRef indexes referenced transactions by reference -> id, for the
 	// generator (which targets by reference) and reference-keyed metadata writes.
@@ -173,7 +163,7 @@ type LedgerState struct {
 	// rewrite pending; dies with the index on removal.
 	retypeWindows Map[string, uint32]
 
-	// incarnations holds the write count and persistence of dated accounts.
+	// incarnations holds the write count and dates of persisted accounts.
 	incarnations Map[string, Incarnation]
 	// bulkMetaWritten collects the addresses whose metadata the current bulk
 	// wrote; settleIncarnations consumes and empties it at end of bulk. Empty
@@ -241,7 +231,7 @@ func (s *LedgerState) collections() []interface {
 // enforcement mode and collections' fingerprints in fixed field order.
 func (s LedgerState) Fingerprint() Digest {
 	t := newTerm("ledger-state")
-	t.u64(uint64(s.defaultEnforcementMode), s.transientUsed)
+	t.u64(uint64(s.defaultEnforcementMode))
 	for _, c := range s.collections() {
 		t.digest(c.Fingerprint())
 	}
@@ -252,8 +242,7 @@ func (s LedgerState) Fingerprint() Digest {
 // IsEmpty reports whether the state holds nothing — the identity of a
 // fresh NewLedgerState.
 func (s LedgerState) IsEmpty() bool {
-	if s.defaultEnforcementMode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT ||
-		s.transientUsed != 0 {
+	if s.defaultEnforcementMode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
 		return false
 	}
 	for _, c := range s.collections() {
@@ -304,7 +293,6 @@ func (s *LedgerState) match(addr string, compiled []accounttype.CompiledType) *T
 func typeTerm(name string, ts TypeState) Digest {
 	t := newTerm("T")
 	t.str(name, ts.Name, ts.Pattern, RenderSegmentTypes(ts.SegmentTypes))
-	t.u64(uint64(ts.Persistence))
 
 	return t.sum()
 }
@@ -328,7 +316,7 @@ func accountMetaTerm(k MetaKey, v *commonpb.MetadataValue) Digest {
 func incarnationTerm(addr string, inc Incarnation) Digest {
 	t := newTerm("IN")
 	t.str(addr)
-	t.u64(inc.Writes, uint64(inc.Persistence))
+	t.u64(inc.Writes)
 	t.boolean(inc.Open)
 
 	return t.sum()
@@ -430,7 +418,6 @@ type logRecord struct {
 	id       uint64
 	kind     string
 	payload  string
-	purged   string
 	newKept  string
 	date     *commonpb.Timestamp
 	sequence uint64
@@ -449,7 +436,7 @@ type logRecord struct {
 func logTerm(idx int, l *logRecord) Digest {
 	t := newTerm("LOG")
 	t.u64(uint64(idx), l.id, l.sequence, l.txID)
-	t.str(l.kind, l.payload, l.purged, l.newKept, l.template)
+	t.str(l.kind, l.payload, l.newKept, l.template)
 	t.boolean(l.timestamp != nil)
 	t.u64(l.timestamp.GetData())
 
@@ -488,10 +475,6 @@ func txTerm(idx int, tx *txRecord) Digest {
 		t.str(vp.Input.Dec(), vp.Output.Dec())
 	}
 
-	// indexedAddrs is derived at end of bulk, but two partial foldings can
-	// stamp the same postings differently (exclusion depends on the chart and
-	// balances at the stamping bulk's end), and the stamps drive address-query
-	// predictions — so they are part of the record's identity.
 	addrs := make([]string, 0, len(tx.indexedAddrs))
 	for a := range tx.indexedAddrs {
 		addrs = append(addrs, a)
@@ -775,11 +758,6 @@ type metaEffect struct {
 	saved map[string]*commonpb.MetadataValue
 }
 
-// txRecord is a committed transaction in the log: its server-assigned id, its
-// reference ("" for drains, transients, and reverts), its postings, its metadata
-// (set at creation and by later metadata writes), and whether it has been
-// reverted (a second revert is rejected). Records are replaced, never mutated in
-// place, so clones safely share the pointer.
 type txRecord struct {
 	id        uint64
 	reference string
@@ -838,9 +816,7 @@ type revertEffect struct {
 
 // ApplyResult is the predicted outcome of applying a whole bulk.
 //   - OK: the bulk committed.
-//   - Reason: the rejection reason (domain.ErrReason*) when !OK — either the
-//     first failing order's reason or an end-of-bulk reason
-//     (TRANSIENT_ACCOUNT_NON_ZERO) not attributable to a single order.
+//   - Reason: the first failing order's rejection reason (domain.ErrReason*) when !OK.
 //   - State: the resulting state (equals the input state when !OK).
 //   - Orders: per-request detail, index-aligned with bulk.Requests, truncated
 //     at the first failing order.
@@ -900,21 +876,6 @@ func LedgerOf(req *servicepb.Request) string {
 	}
 }
 
-// Apply folds bulk's requests into g in order, predicting each one. The server
-// applies a bulk atomically (one Raft entry): the first failing request — or an
-// end-of-bulk transient violation on any touched ledger — rejects the whole bulk
-// and leaves every ledger unchanged. A bulk may span ledgers; each request is
-// routed to its own ledger's sub-state and the end-of-bulk checks run per ledger.
-// SeedInitialSchema declares a ledger's metadata field types the way
-// CreateLedger's initial_schema does: state only, no log.
-//
-// The distinction is load-bearing. Replaying the declarations as
-// SetMetadataFieldType requests through Apply reaches the same schema state,
-// but on the server those types are recorded at creation and never processed
-// as apply orders — they consume no ledger-local log id and never appear in
-// ListLogs. Seeding through Apply would therefore put one phantom log at the
-// head of the stream per declared field and shift every real log's id by that
-// many.
 func (g GlobalState) SeedInitialSchema(reqs []*servicepb.Request) GlobalState {
 	next := g.clone()
 
@@ -949,13 +910,9 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		return ApplyResult{OK: false, Reason: domain.ErrReasonMaintenanceMode, State: g}
 	}
 
-	// Admission validates every order's structure and converts the whole batch
-	// before it reaches the FSM, so a single malformed order rejects the entire
-	// bulk ahead of any per-order FSM outcome. Structural rejections include invalid skippable reasons and
-	// an empty create (no postings, no script → VALIDATION);
-	// model it here so a bulk mixing an empty create with an FSM-rejecting order
-	// reports VALIDATION, matching validateOrderContent rather than the FSM reason
-	// the sequential pass below would reach first.
+	// Admission converts and validates each request before advancing to the next.
+	// Keep all structural checks in that order: a later invalid skip opt-in
+	// cannot take precedence over an earlier empty transaction.
 	for _, req := range bulk.Requests {
 		if r := skippableRejection(req.GetApply()); r != nil {
 			return r.bulk(g, nil)
@@ -966,8 +923,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		if executeConflict(req) {
 			return refuse("SCRIPT_AND_REFERENCE_CONFLICT", nil).bulk(g, nil)
 		}
-	}
-	for _, req := range bulk.Requests {
 		if r := createContentRejection(req.GetApply().GetAction().GetCreateTransaction()); r != nil {
 			return r.bulk(g, nil)
 		}
@@ -975,9 +930,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			return r.bulk(g, nil)
 		}
 		if r := preparedQueryAdmissionRejection(req); r != nil {
-			return r.bulk(g, nil)
-		}
-		if r := mirrorCreateRejection(req); r != nil {
 			return r.bulk(g, nil)
 		}
 	}
@@ -1163,27 +1115,14 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		}
 	}
 
-	var offenders []VolumeKey
-	for name, cells := range touched {
-		base := g.Ledger(name)
-		ls := next.ledgers[name]
-		offenders = append(offenders, ls.transientOffenders(&base, cells)...)
-	}
-	if len(offenders) > 0 {
-		return refuse("TRANSIENT_ACCOUNT_NON_ZERO", map[string]string{"accounts": renderTransientOffenders(offenders)}).bulk(g, orders)
-	}
-
 	for name, cells := range touched {
 		ls := next.ledgers[name]
 		base := g.Ledger(name)
 
-		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
+		ls.recordIndexedAddrs(uint64(base.Txs().Len()) + 1)
 
-		purged := ls.purgeZeroBalance(cells)
-
-		ann := ls.classifyVolumes(&base, cells, purged)
+		ann := ls.classifyVolumes(&base, cells)
 		ls.settleIncarnations(cells)
-		ls.transientUsed += uint64(len(ann.transient))
 		for _, ot := range orderTouches {
 			if ot.ledger == name {
 				ls.annotateLog(ot.logIdx, ot.cells, ann)
@@ -1481,48 +1420,13 @@ func (s *LedgerState) appendLog(req *servicepb.Request, oc OrderResult) {
 }
 
 type volumeAnnotations struct {
-	purged    map[VolumeKey]bool
-	newKept   map[VolumeKey]bool
-	transient map[VolumeKey]bool
+	newKept map[VolumeKey]bool
 }
 
-// classifyVolumes runs the model's copy of that partition over the cells this
-// bulk touched in one ledger. purged names the cells purgeZeroBalance dropped;
-// s is the post-purge state and base the pre-bulk one.
-//
-// A steady-state TRANSIENT cell — one matching a transient type whose pre-bulk
-// value is absent or zero — is carved out: partitionVolumes files it under
-// `transient`, which is neither `kept` nor `purged`, and only those two feed
-// the annotation sets. Such a cell therefore carries no annotation whatever its
-// closing balance.
-func (s *LedgerState) classifyVolumes(base *LedgerState, touched, purged map[VolumeKey]bool) volumeAnnotations {
-	out := volumeAnnotations{
-		purged:    map[VolumeKey]bool{},
-		newKept:   map[VolumeKey]bool{},
-		transient: map[VolumeKey]bool{},
-	}
-
-	compiled := s.compiled()
-
+func (s *LedgerState) classifyVolumes(base *LedgerState, touched map[VolumeKey]bool) volumeAnnotations {
+	out := volumeAnnotations{newKept: map[VolumeKey]bool{}}
 	for key := range touched {
-		_, existed := base.volumes.Get(key)
-		newCell := !existed
-
-		if newCell {
-			if t := s.match(key.Address, compiled); t != nil &&
-				t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-				out.transient[key] = true
-
-				continue
-			}
-		}
-
-		switch {
-		case purged[key]:
-			out.purged[key] = true
-		case newCell:
-			// Not purged and not transient, so the cell is in the FSM's `kept`
-			// partition — the only classification left for a first write.
+		if !base.volumes.Has(key) {
 			out.newKept[key] = true
 		}
 	}
@@ -1574,7 +1478,6 @@ func (s *LedgerState) annotateLog(idx int, cells map[VolumeKey]bool, ann volumeA
 	}
 
 	rec := *s.logs.Get(idx)
-	rec.purged = renderTouchedVolumes(intersect(ann.purged))
 	rec.newKept = renderTouchedVolumes(intersect(ann.newKept))
 	s.logs = s.logs.Set(idx, &rec)
 }
@@ -1998,29 +1901,14 @@ func volumeOverflow(key VolumeKey, side string, amount, current *uint256.Int) *r
 	})
 }
 
-func (s *LedgerState) historicalCellExcluded(base *LedgerState, key VolumeKey, compiled []accounttype.CompiledType) bool {
-	t := s.match(key.Address, compiled)
-
-	return t != nil && t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !base.volumes.Has(key)
-}
-
-func (s *LedgerState) recordIndexedAddrs(base *LedgerState, firstNew uint64) {
-	compiled := s.compiled()
-
+func (s *LedgerState) recordIndexedAddrs(firstNew uint64) {
 	for id := firstNew; id <= uint64(s.txs.Len()); id++ {
 		rec := *s.txs.Get(int(id - 1))
 		rec.indexedAddrs = map[string]uint8{}
-
 		for _, p := range rec.postings {
-			if !s.historicalCellExcluded(base, VolumeKey{Address: p.GetSource(), Asset: p.GetAsset(), Color: p.GetColor()}, compiled) {
-				rec.indexedAddrs[p.GetSource()] |= AddrIndexedSource
-			}
-
-			if !s.historicalCellExcluded(base, VolumeKey{Address: p.GetDestination(), Asset: p.GetAsset(), Color: p.GetColor()}, compiled) {
-				rec.indexedAddrs[p.GetDestination()] |= AddrIndexedDestination
-			}
+			rec.indexedAddrs[p.GetSource()] |= AddrIndexedSource
+			rec.indexedAddrs[p.GetDestination()] |= AddrIndexedDestination
 		}
-
 		s.txs = s.txs.Set(int(id-1), &rec)
 	}
 }
@@ -2435,88 +2323,6 @@ func (s *LedgerState) applyRemoveMetadataFieldType(req *servicepb.RemoveMetadata
 	return OrderResult{OK: true}
 }
 
-// transientViolation reports whether any touched cell matching a TRANSIENT type
-// is left non-zero — the server rejects the whole bulk with
-// TRANSIENT_ACCOUNT_NON_ZERO in that case. base is the pre-bulk state: an
-// account that already had a non-zero balance before this bulk is grandfathered
-// (it had volumes before being marked transient) and exempt — mirroring the
-// server's ValidateTransientVolumes.
-func (s *LedgerState) transientOffenders(base *LedgerState, touched map[VolumeKey]bool) []VolumeKey {
-	var out []VolumeKey
-
-	compiled := s.compiled()
-	for key := range touched {
-		vp, ok := s.volumes.Get(key)
-		if !ok {
-			continue
-		}
-
-		t := s.match(key.Address, compiled)
-		if t == nil || t.Persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			continue
-		}
-
-		// Grandfather clause: pre-existing non-zero balance is exempt.
-		bv := base.vol(key)
-		if bv.Input.Cmp(&bv.Output) != 0 {
-			continue
-		}
-
-		if vp.Input.Cmp(&vp.Output) != 0 {
-			out = append(out, key)
-		}
-	}
-
-	return out
-}
-
-// renderTransientOffenders lists offending cells as "account/asset", with
-// "/color" for a colored cell, ascending and once per cell across ledgers.
-func renderTransientOffenders(keys []VolumeKey) string {
-	parts := make([]string, 0, len(keys))
-	for _, key := range sortedVolumeKeys(maps.Collect(func(yield func(VolumeKey, bool) bool) {
-		for _, k := range keys {
-			if !yield(k, true) {
-				return
-			}
-		}
-	})) {
-		part := key.Address + "/" + key.Asset
-		if key.Color != "" {
-			part += "/" + key.Color
-		}
-		parts = append(parts, part)
-	}
-
-	return strings.Join(parts, ", ")
-}
-
-func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool) map[VolumeKey]bool {
-	purged := map[VolumeKey]bool{}
-	compiled := s.compiled()
-
-	for key := range touched {
-		vp, ok := s.volumes.Get(key)
-		if !ok {
-			continue
-		}
-
-		t := s.match(key.Address, compiled)
-		if t == nil {
-			continue
-		}
-
-		if t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			if vp.Input.Cmp(&vp.Output) == 0 {
-				s.volumes = s.volumes.Delete(key)
-				purged[key] = true
-			}
-		}
-	}
-
-	return purged
-}
-
 // setAccountMeta writes one account metadata entry and marks the account
 // written by the current bulk.
 func (s *LedgerState) setAccountMeta(key MetaKey, val *commonpb.MetadataValue) {
@@ -2535,24 +2341,13 @@ func (s *LedgerState) settleIncarnations(volumeCells map[VolumeKey]bool) {
 
 	s.bulkMetaWritten = NewMap[string, bool](stringComparer{}, bulkWrittenTerm)
 
-	compiled := s.compiled()
 	for _, addr := range slices.Sorted(maps.Keys(written)) {
-		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-		if t := s.match(addr, compiled); t != nil {
-			persistence = t.Persistence
-		}
-
 		inc, _ := s.incarnations.Get(addr)
-		switch {
-		case inc.Open:
+		if inc.Open {
 			inc.Writes++
-		case persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
+		} else {
 			inc = Incarnation{Writes: 1, Open: true}
-		default:
-			continue
 		}
-		inc.Persistence = persistence
-
 		s.incarnations = s.incarnations.Set(addr, inc)
 	}
 }
@@ -2794,12 +2589,9 @@ func (g GlobalState) SeedQueryCheckpoints(ids []uint64, nextID uint64) GlobalSta
 
 // mirrorRefuses is the documented client-write contract of a mirror ledger
 // (mirror.md, "Client writes on a mirror ledger"): business writes would
-// diverge from the source, and a TRANSIENT account type would stall ingestion.
+// diverge from the source.
 // Every other ledger-scoped request is local configuration and is accepted.
 func mirrorRefuses(req *servicepb.Request) bool {
-	if at := chartRequest(req).GetAddAccountType(); at != nil {
-		return at.GetAccountType().GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
-	}
 	switch req.GetApply().GetAction().GetData().(type) {
 	case *servicepb.LedgerAction_CreateTransaction,
 		*servicepb.LedgerAction_ExecuteNumscript,
@@ -2810,21 +2602,4 @@ func mirrorRefuses(req *servicepb.Request) bool {
 	default:
 		return false
 	}
-}
-
-// mirrorCreateReason rejects a mirror ledger created with a TRANSIENT account
-// type before the batch reaches Raft, for the same reason as mirrorRefuses.
-func mirrorCreateRejection(req *servicepb.Request) *rejection {
-	create := req.GetCreateLedger()
-	if create.GetMode() != commonpb.LedgerMode_LEDGER_MODE_MIRROR {
-		return nil
-	}
-	for _, at := range create.GetAccountTypes() {
-		if at.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			// An admission-only refusal with no audited variant.
-			return refuseTechnical(domain.ErrReasonValidation)
-		}
-	}
-
-	return nil
 }

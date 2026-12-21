@@ -24,7 +24,7 @@ type backfillTask struct {
 	ledger             string // ledger name (used for BB keys, readstore keys, logging)
 	index              *commonpb.IndexID
 	cursor             uint64 // current position (persisted in Pebble)
-	appliedProposalSeq uint64 // safe AppliedProposal resume sequence for transient-account filtering
+	appliedProposalSeq uint64 // safe AppliedProposal resume sequence
 	bbKey              []byte // precomputed key for progress persistence
 
 	// Progress logging state.
@@ -1510,13 +1510,6 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 			}
 		}
 
-		// AppliedProposal cursor errors set during indexLogEntry must be
-		// surfaced BEFORE the batch is flushed: every excludedForLog call
-		// in this batch could have stashed an iterErr (coverage mismatch
-		// or corrupt proto) and returned an empty exclusion set, in which
-		// case the per-log mappings already written into b.wb are
-		// incomplete. Committing them would persist account->tx mappings
-		// for volumes that should have been excluded.
 		if proposals != nil {
 			if err := proposals.err(); err != nil {
 				_ = batch.Cancel()

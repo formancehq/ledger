@@ -309,8 +309,8 @@ existing batch idempotency behavior of other v3 HTTP writes.
 
 ### LedgerInfo reads (EN-2780 / EN-1635)
 
-Get/list use camelCase LedgerInfo properties and typed metadata; mode, enforcement
-and account persistence use explicit short enum defaults. Mirror progress includes
+Get/list use camelCase LedgerInfo properties and typed metadata; mode and
+enforcement use explicit short enum defaults. Mirror progress includes
 zero values and unsigned numeric counters (`integer/uint64` in OpenAPI), covering
 the full `0..18446744073709551615` range; clients must use lossless integer
 parsing above JavaScript's safe-integer range. v2 stats/log IDs
@@ -480,14 +480,14 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Bulk atomic | ✅ | ✅ | HTTP bulk is ledger-scoped; cross-ledger batches use gRPC `Apply` or HTTP `POST /v3/_/apply` |
 | Bulk continueOnFailure | ✅ | ✅ | |
 | **Ledger** |
-| Create ledger | ✅ | ✅ | HTTP + gRPC accept the full model: `initialSchema`, `accountTypes` (name/pattern/persistence/segmentTypes), `defaultEnforcementMode` |
+| Create ledger | ✅ | ✅ | HTTP + gRPC accept the full model: `initialSchema`, `accountTypes` (name/pattern/segmentTypes), `defaultEnforcementMode` |
 | Create mirror ledger | ✅ | ❌ | HTTP or PostgreSQL source |
 | Promote mirror ledger | ✅ | ❌ | Mirror → Normal mode |
 | Delete ledger | ✅ | ✅ | |
 | Get ledger | ✅ | ✅ | |
 | List ledgers | ✅ | ✅ | |
 | **Account Types** |
-| Add account type | ✅ | ❌ | Full model over HTTP + gRPC: name, pattern, `persistence`, `segmentTypes` |
+| Add account type | ✅ | ❌ | Full model over HTTP + gRPC: name, pattern, `segmentTypes` |
 | List account types | ✅ | ❌ | List all types for a ledger (HTTP + gRPC; includes persistence + segmentTypes) |
 | Get account type | ✅ | ❌ | Get details of a specific type |
 | Remove account type | ✅ | ❌ | Remove a type from a ledger |
@@ -897,7 +897,7 @@ The v2 schemaVersion/parallel options are not added to v3 by this correction.
 ### 5. Ledger Management
 
 **Endpoints:**
-- `POST /v3/{ledgerName}` - Create a ledger. Optional body fields: `metadata`, `mode`, `mirrorSource`, `defaultEnforcementMode`, `initialSchema` (metadata field types), and `accountTypes` (full account-type model — name/pattern/persistence/segmentTypes). These mirror the gRPC `CreateLedgerRequest`. Initial typed metadata is atomic with creation in normal and mirror modes and requires only `ledger:WriteLedger`; later saves require `ledger:WriteMetadata`. JSON null entries are omitted. Schema declarations do not enforce write-time value types. See [the creation contract](../architecture/subsystems/api/atomic-ledger-creation.md).
+- `POST /v3/{ledgerName}` - Create a ledger. Optional body fields: `metadata`, `mode`, `mirrorSource`, `defaultEnforcementMode`, `initialSchema` (metadata field types), and `accountTypes` (full account-type model — name/pattern/segmentTypes). These mirror the gRPC `CreateLedgerRequest`. Initial typed metadata is atomic with creation in normal and mirror modes and requires only `ledger:WriteLedger`; later saves require `ledger:WriteMetadata`. JSON null entries are omitted. Schema declarations do not enforce write-time value types. See [the creation contract](../architecture/subsystems/api/atomic-ledger-creation.md).
 - `DELETE /v3/{ledgerName}` - Delete a ledger
 - `GET /v3/{ledgerName}` - Get ledger info (read)
 - `GET /v3/` - List all ledgers (read)
@@ -907,7 +907,7 @@ The v2 schemaVersion/parallel options are not added to v3 by this correction.
 **Endpoints:**
 - `GET /v3/{ledgerName}/account-types` - List all account types for a ledger
 - `GET /v3/{ledgerName}/account-types/{typeName}` - Get details of a specific account type
-- `POST /v3/{ledgerName}/account-types` - Add a new account type (body: name, pattern, optional `persistence` and `segmentTypes`)
+- `POST /v3/{ledgerName}/account-types` - Add a new account type (body: name, pattern, optional `segmentTypes`)
 - `DELETE /v3/{ledgerName}/account-types/{typeName}` - Remove an account type
 
 ### 6. Transaction Read
@@ -1567,7 +1567,7 @@ Read endpoints comparison with the original ledger:
 | `GET /v3/{ledgerName}/accounts/{address}/volumes` | ❌ | ✅ | Get account volumes |
 | `GET /v3/{ledgerName}/volumes` | ✅ | ✅ | Aggregate volumes (per-asset, generic account `filter`) |
 | `GET /v3/{ledgerName}/logs` | ✅ | ✅ | List per-ledger logs, ascending by ledger-local log id unless `reverse=true` ([pagination](#pagination)). Ledger-scoped read → requires `ledger:read` (granular `ledger:ReadLedger`) on both transports |
-| `GET /v3/{ledgerName}/stats` | ✅ | ✅ | Ledger usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution, transient-used counts). A missing or deleted ledger returns `404 LEDGER_NOT_FOUND` |
+| `GET /v3/{ledgerName}/stats` | ✅ | ✅ | Ledger usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution counts). A missing or deleted ledger returns `404 LEDGER_NOT_FOUND` |
 | `GET /v3/{ledgerName}` | ✅ | ✅ | Get ledger info |
 | `POST /v3/{ledgerName}/promote` | ✅ | ❌ | Promote mirror ledger to normal mode |
 | `GET /v3/` | ✅ | ✅ | List ledgers, paged by name ([pagination](#pagination)) |
@@ -1786,7 +1786,7 @@ Paged list RPCs follow the shared `ListOptions` contract and publish the
 | `Discovery` | Return server capabilities (response signing config), build info (`ServerInfo`: version, commit, build date, Go version), and committed `ClusterPolicy` | ✅ |
 | `AnalyzeAccounts` | Analyze accounts and suggest Chart of Accounts | ✅ |
 | `GetIndexStatus` | Read index builder progress (lag, file size) | ✅ |
-| `GetLedgerStats` | Get aggregate usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution, transient-used counts) | ✅ |
+| `GetLedgerStats` | Get aggregate usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution counts) | ✅ |
 | `AggregateVolumes` | Per-asset aggregated volumes for filtered accounts | ✅ |
 | `InspectIndex` | Inspect metadata index (distinct values, facets, summary) | ✅ |
 

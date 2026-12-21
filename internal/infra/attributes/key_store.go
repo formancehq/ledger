@@ -182,13 +182,6 @@ func (s *KeyStore[K, T]) GetEntry(canonical []byte) (Entry[T], bool) {
 func (s *KeyStore[K, T]) Tombstone(canonical []byte) (id U128, tag uint64, err error) {
 	id, tag = s.hasher.MakeKey(canonical)
 
-	return s.TombstoneWithID(canonical, IDWithTag{ID: id, Tag: tag})
-}
-
-// TombstoneWithID marks the precomputed canonical cache slot absent.
-func (s *KeyStore[K, T]) TombstoneWithID(canonical []byte, identity IDWithTag) (id U128, tag uint64, err error) {
-	id, tag = identity.ID, identity.Tag
-
 	entry, ok := s.M.Get(id)
 	if !ok {
 		return id, tag, domain.ErrNotFound
@@ -253,12 +246,6 @@ func (s *DerivedKeyStore[K, T]) Get(canonical K) (value T, err error) {
 		return localV, nil
 	}
 
-	return s.GetBase(canonical)
-}
-
-// GetBase reads the parent cache while ignoring
-// this proposal's local overlay. Callers must check coverage before using it.
-func (s *DerivedKeyStore[K, T]) GetBase(canonical K) (value T, err error) {
 	s.scratch = canonical.AppendBytes(s.scratch[:0])
 
 	v, _, err := s.parent.Get(s.scratch)

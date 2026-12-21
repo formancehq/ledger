@@ -182,12 +182,7 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	if processErr != nil {
 		return nil, fmt.Errorf("processing audited orders: %w", processErr)
 	}
-	if validateErr := buffer.ValidateTransientVolumes(scope); validateErr != nil {
-		return nil, fmt.Errorf("validating audited transient volumes: %w", validateErr)
-	}
-	// Audited orders have no execution-plan coverage bits. The live FSM opens
-	// touched account lifetimes after transient validation and before Merge;
-	// replay must do the same so subsequent orders resolve the same volume base.
+
 	if incarnationErr := buffer.ensureAccountIncarnations(scope); incarnationErr != nil {
 		return nil, fmt.Errorf("opening audited account incarnations: %w", incarnationErr)
 	}

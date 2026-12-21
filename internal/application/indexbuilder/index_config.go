@@ -429,11 +429,6 @@ func (c *ledgerIndexConfig) indexesPostingAddressMappings() bool {
 		c.isBuiltinIndexed(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_DESTINATION_ADDRESS)
 }
 
-// indexesPostingDerived reports whether any enabled index is derived from
-// transaction postings and therefore needs the per-log excluded-volume set
-// mappings and the account has-asset index — the account-asset index alone is
-// enough to require exclusion, otherwise asset-presence rows would be written
-// for transient/purged volumes on ledgers that enable only that index.
 func (c *ledgerIndexConfig) indexesPostingDerived() bool {
 	return c.indexesPostingAddressMappings() ||
 		c.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)

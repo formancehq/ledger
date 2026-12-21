@@ -143,12 +143,12 @@ func (a *gatedAccessor[K, V, R]) checkAccountIncarnationCoverage(key K) error {
 // Put-touched key under a caller-controlled slot index. The slots
 // themselves are an opaque [][]K vector; the caller decides what the
 // indices mean (today: per-order indices set by WriteSet.BeginOrder so
-// Merge can compute the per-log subset of drained transient cells).
+// Merge can compute the per-log subset of newly persisted volume cells).
 //
 // Get and Delete inherit from the embedded Accessor unchanged. Only Put
 // is overridden to fan out into the slots table. BeginSlot(-1) — the
 // zero value — disables recording; out-of-band Puts (recovery, technical
-// updates, ValidateTransientVolumes) flow through untracked.
+// updates, account-date maintenance) flow through untracked.
 type recorderAccessor[K accessorKey, V any, R any] struct {
 	processing.Accessor[K, V, R]
 

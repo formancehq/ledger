@@ -728,7 +728,7 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 			} else {
 				fsm.sentinelTracer.RecordApplied(
 					result.ledgerNames, len(result.createdLogs),
-					len(result.volumeUpdates), len(result.purgedVolumeKeys),
+					len(result.volumeUpdates),
 				)
 			}
 		}
@@ -1399,11 +1399,8 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	fsm.writeSet.Reset(proposal.GetDate())
 	buffer := fsm.writeSet
 
-	// scopeFactory is the Scope factory used by both ProcessOrders (one scope
-	// per order, narrowed by Order.coverage_bits) and applyTechnicalUpdates
-	// (one scope per TechnicalUpdate, narrowed by tu.coverage_bits). The
-	// post-orders ValidateTransientVolumes uses scopeFactory(nil, nil) — full
-	// proposal coverage — since the validation is cross-order by nature.
+	// Orders and technical updates use their declared coverage; account-date
+	// maintenance uses the union of the proposal's declared attributes.
 	scopeFactory := NewScopeFactory(buffer, proposal.GetExecutionPlan(), fsm.logger, fsm.preloadMissCounter, raftIndex)
 
 	// Native policy controls are operational consensus state: no business log,
@@ -1631,8 +1628,8 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	auditLabel := "failure"
 	if err == nil {
-		// Transient volumes and account incarnations depend on the complete
-		// proposal. Their reads use the proposal-wide coverage scope.
+		// Account dates depend on the complete proposal. Their reads use
+		// the proposal-wide coverage scope.
 		validateScope, scopeErr := scopeFactory.NewProposalScope()
 		if scopeErr != nil {
 			// Preload already validated this plan. A disagreement is fatal.
@@ -1646,11 +1643,8 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 				raftIndex, proposal.GetId(), scopeErr)
 		}
 
-		auditLabel = "transient validation failure"
-		err = buffer.ValidateTransientVolumes(validateScope)
-		if err == nil {
-			err = buffer.ensureAccountIncarnations(validateScope)
-		}
+		auditLabel = "account dates failure"
+		err = buffer.ensureAccountIncarnations(validateScope)
 	}
 
 	// An uncommitted rejection discards the staged WriteSet and restores the
@@ -1707,9 +1701,6 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	sinkConfigChanged := buffer.SinkConfigChanged()
 	mirrorConfigChanged := buffer.MirrorConfigChanged()
 
-	// Merge consumes the per-order log slice (CreatedLog or ReferenceSequence)
-	// so it can inject Log.purged_volumes using per-order tracking before
-	// AppendLogs runs.
 	if err := buffer.Merge(batch, logs); err != nil {
 		return nil, err
 	}
@@ -1744,7 +1735,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Cross-check: volume deltas must match postings in the committed logs.
 	if fsm.sentinelMode {
-		if err := verifyVolumeDeltasMatchPostings(buffer.AllVolumeUpdates(), createdLogs); err != nil {
+		if err := verifyVolumeDeltasMatchPostings(buffer.VolumeUpdates(), createdLogs); err != nil {
 			return nil, fmt.Errorf("volume delta/posting cross-check failed at raft index %d: %w", raftIndex, err)
 		}
 	}
@@ -1794,12 +1785,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	applied.Sequence = auditSequence
 	applied.MinLogSequence = minLogSeq
 	applied.MaxLogSequence = maxLogSeq
-	if tv := buffer.TransientVolumes(); len(tv) > 0 {
-		applied.TransientVolumes = make(map[string]*proposalpb.TouchedVolumeList, len(tv))
-		for ledgerName, volumes := range tv {
-			applied.TransientVolumes[ledgerName] = &proposalpb.TouchedVolumeList{Volumes: volumes}
-		}
-	}
+
 	appendErr = appendAppliedProposal(batch, applied)
 	applied.ReturnToVTPool()
 	if appendErr != nil {
@@ -1820,8 +1806,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		MirrorConfigChanged:    mirrorConfigChanged,
 		QueryCheckpointCreated: queryCheckpointCreated,
 		queryCheckpointDeletes: buffer.snapshotQueryCheckpointDeletes(),
-		volumeUpdates:          buffer.KeptVolumeUpdates(),
-		purgedVolumeKeys:       buffer.PurgedVolumeKeys(),
+		volumeUpdates:          buffer.VolumeUpdates(),
 		deletedLedgerNames:     buffer.DeletedLedgerNames(),
 		createdLogs:            createdLogs,
 		ledgerNames:            ledgerNames,
@@ -2123,8 +2108,7 @@ type ApplyResult struct {
 	// volumeUpdates and createdLogs are captured for post-commit verification.
 	// Not exported because they are only used internally by ApplyEntries.
 	volumeUpdates      []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]
-	purgedVolumeKeys   []domain.VolumeKey // keys removed by transient purge
-	deletedLedgerNames []string           // ledgers removed by successful deletion cascades
+	deletedLedgerNames []string // ledgers removed by successful deletion cascades
 	createdLogs        []*commonpb.Log
 	ledgerNames        []string // ledger names touched by this proposal (for post-commit balance check)
 

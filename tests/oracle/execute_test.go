@@ -56,7 +56,7 @@ set_account_meta(@b:1, "j", "script")`)
 	row := ls.LogRows()[0]
 	require.Equal(t, "account_metadata_updated", row.Kind)
 	require.Equal(t, "acct:a:1|x=s:caller;acct:b:1|j=s:script,k=s:caller", row.Payload)
-	require.Equal(t, open(1, normal), ls.Incarnation("b:1"))
+	require.Equal(t, open(1), ls.Incarnation("b:1"))
 }
 
 func TestExecute_MetadataOnlyRejections(t *testing.T) {

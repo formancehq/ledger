@@ -10,7 +10,6 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/formancehq/ledger/v3/cmd/ledgerctl/accounttypes"
 	"github.com/formancehq/ledger/v3/internal/pkg/filterexpr"
 	"github.com/formancehq/ledger/v3/internal/pkg/semver"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -28,13 +27,9 @@ type EditableConfig struct {
 	Numscripts             map[string]EditableNumscript            `json:"numscripts,omitempty"             yaml:"numscripts,omitempty"`
 }
 
-// EditableAccountType is the editable subset of an account type. Persistence
-// is omitted when it is the proto default ("normal") so simple configs stay
-// terse; non-default values must round-trip to avoid silently downgrading
-// transient types to normal at apply time.
+// EditableAccountType is the editable address pattern of an account type.
 type EditableAccountType struct {
-	Pattern     string `json:"pattern"               yaml:"pattern"`
-	Persistence string `json:"persistence,omitempty" yaml:"persistence,omitempty"`
+	Pattern string `json:"pattern" yaml:"pattern"`
 }
 
 // EditableMetaField is the editable subset of a metadata field declaration.
@@ -88,8 +83,7 @@ func ConfigFromProto(
 	// Account types
 	for name, at := range ledger.GetAccountTypes() {
 		cfg.AccountTypes[name] = EditableAccountType{
-			Pattern:     at.GetPattern(),
-			Persistence: persistenceToString(at.GetPersistence()),
+			Pattern: at.GetPattern(),
 		}
 	}
 
@@ -309,18 +303,9 @@ func diffAccountTypes(ledgerName string, current, desired *EditableConfig) ([]Di
 	var actions []DiffAction
 
 	addAction := func(name string, at EditableAccountType, reAdd bool) (DiffAction, error) {
-		persistence, err := accounttypes.ParsePersistence(at.Persistence)
-		if err != nil {
-			return DiffAction{}, fmt.Errorf("account type %q: %w", name, err)
-		}
-
 		desc := fmt.Sprintf("Add account type %q (pattern=%s", name, at.Pattern)
 		if reAdd {
 			desc = fmt.Sprintf("Re-add account type %q (pattern=%s", name, at.Pattern)
-		}
-
-		if at.Persistence != "" {
-			desc += ", persistence=" + at.Persistence
 		}
 
 		desc += ")"
@@ -334,9 +319,8 @@ func diffAccountTypes(ledgerName string, current, desired *EditableConfig) ([]Di
 					AddAccountType: &servicepb.AddAccountTypeLedgerRequest{
 						Ledger: ledgerName,
 						AccountType: &commonpb.AccountType{
-							Name:        name,
-							Pattern:     at.Pattern,
-							Persistence: persistence,
+							Name:    name,
+							Pattern: at.Pattern,
 						},
 					},
 				},
@@ -358,30 +342,8 @@ func diffAccountTypes(ledgerName string, current, desired *EditableConfig) ([]Di
 			continue
 		}
 
-		// Compare persistence on the parsed enum, not the raw string —
-		// ParsePersistence accepts "", "normal", "NORMAL", "Normal" as
-		// equivalent (same for transient). A raw string compare
-		// would plan a spurious remove+add when a hand-edited manifest
-		// uses a different-but-equivalent spelling than the canonical
-		// export form.
-		currentPersistence, err := accounttypes.ParsePersistence(currentAT.Persistence)
-		if err != nil {
-			return nil, fmt.Errorf("current account type %q: %w", name, err)
-		}
-
-		desiredPersistence, err := accounttypes.ParsePersistence(desiredAT.Persistence)
-		if err != nil {
-			return nil, fmt.Errorf("account type %q: %w", name, err)
-		}
-
-		// Pattern or persistence changed → remove + add. The server has no
-		// in-place updater for account types, and persistence drift would
-		// silently flip volume storage behavior if we ignored it here.
-		if currentAT.Pattern != desiredAT.Pattern || currentPersistence != desiredPersistence {
+		if currentAT.Pattern != desiredAT.Pattern {
 			reason := "pattern change"
-			if currentAT.Pattern == desiredAT.Pattern {
-				reason = "persistence change"
-			}
 
 			actions = append(actions, DiffAction{
 				Section:     "accountType",
@@ -429,18 +391,6 @@ func diffAccountTypes(ledgerName string, current, desired *EditableConfig) ([]Di
 	}
 
 	return actions, nil
-}
-
-// persistenceToString returns the lowercase string form of an account-type
-// persistence mode, or "" for the proto default (NORMAL) so that
-// `omitempty` keeps it out of exported manifests.
-func persistenceToString(p commonpb.AccountTypePersistence) string {
-	switch p {
-	case commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
-		return "transient"
-	default:
-		return ""
-	}
 }
 
 func diffMetadataSchema(ledgerName string, current, desired *EditableConfig) ([]DiffAction, error) {

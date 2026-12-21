@@ -4,7 +4,6 @@ package proposal;
 
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/proposalpb";
 
-import "common.proto";
 
 // ============================================================================
 // Applied Proposal
@@ -13,12 +12,7 @@ import "common.proto";
 // AppliedProposal records batch-level side effects produced by a successful
 // FSM proposal apply. Stored under [ZoneHistory][SubHistoryAppliedProposal][sequence BE 8].
 //
-// Carries only the information needed by the index builder to decide which
-// (account, asset) volumes to exclude from account->transaction mappings. The
-// audit log (see audit.proto) remains the source of truth for integrity
-// (hash chain, caller, outcome); this message is a pure side-effect
-// projection consumed by the index builder so it does not need to read the
-// audit zone.
+// Records the successful proposal log range.
 //
 // One AppliedProposal per successful proposal. Failed proposals do not emit
 // an entry — the sequence space has gaps on failures and readers must tolerate
@@ -34,16 +28,4 @@ message AppliedProposal {
   fixed64 min_log_sequence = 2;
   fixed64 max_log_sequence = 3;
 
-  // Volumes (account+asset) whose values were transient (never persisted)
-  // in this proposal, keyed by ledger. Batch-level because transientness
-  // depends on the WriteSet's final aggregate state and cannot be split per
-  // log. Carrying the asset dimension lets the indexer distinguish per-asset
-  // state inside a multi-asset account.
-  map<string, TouchedVolumeList> transient_volumes = 4;
-}
-
-// TouchedVolumeList wraps a list of common.TouchedVolume entries (proto3 does
-// not allow map<string, repeated common.TouchedVolume>).
-message TouchedVolumeList {
-  repeated common.TouchedVolume volumes = 1;
 }

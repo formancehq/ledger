@@ -93,7 +93,6 @@ and index handlers.
 - Iterates committed logs starting at `cursor + 1`.
 - For each log entry, calls `b.indexPayload(kb, cfg, ledger, payload, excludedVolumes)`, which switches on the payload type and dispatches to the matching handler.
 - Handlers buffer their key/value writes into a single `readstore.WriteBatch` (`b.wb`) that wraps an underlying `dal.WriteSession`; they never `Commit()` themselves.
-- An `AppliedProposal` cursor is advanced in lock-step so the next pass can filter transient-account postings deterministically.
 
 ### Pass 2 — commit (or skip)
 
@@ -142,14 +141,6 @@ The FSM decides eviction once a proposal commits and stamps it on every log of
 the proposal that touched the cell, so a cell funded and drained inside one
 proposal records only `DEL` events, exactly as when the drain comes in a later
 proposal: membership does not depend on how orders were grouped.
-
-The account-by-asset index (`0x0C`) stores append-only cell events keyed by
-ledger, asset base, precision, account, color and fold sequence. Each posting
-derives current cell membership; NORMAL zero-balance cells remain present.
-Previously persisted TRANSIENT cells remain until drained; newly created
-TRANSIENT cells never gain persisted membership. Historical transaction address
-roles remain independent of current cell membership. See
-[read-store event keys](../read-path/readstore-event-keys.md).
 
 Index writes and cursor/progress publication retain the existing batch order
 and rollback contract. Previously omitted rows require explicit repair; see
@@ -311,7 +302,6 @@ Native fold cursors and causal certificates live under the internal prefix:
 | Cursor | Key | Encoding |
 |--------|-----|----------|
 | Main log progress | `[0xFE][0x01]` | `uint64` big-endian — the highest log sequence whose effects are fully written to the read store. |
-| AppliedProposal progress | `[0xFE][0x02]` | `uint64` big-endian — paired cursor used for transient-account filtering. |
 | Audit native progress | `[0xFE][0x06]` | `uint64` big-endian — highest audit sequence folded. |
 | Read projection Raft progress | `[0xFE][0x07]` | `uint64` big-endian — fixed main-store applied index fully covered by the normal read projection. |
 | Audit projection Raft progress | `[0xFE][0x08]` | `uint64` big-endian — fixed main-store applied index fully covered by the audit projection. |

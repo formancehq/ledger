@@ -9,19 +9,10 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-// isNewVolumeUpdate reports whether a volume update represents a first-time
-// persistent write. Absent and deliberately purged cache cells are tombstones,
-// so a defined Old always represents a persisted row, even when it is {0, 0}.
 func isNewVolumeUpdate(u attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) bool {
 	return !u.Old.IsDefined()
 }
 
-// volumeSetKey is the (ledger, account, asset, color) tuple used by the per-log
-// intersection helpers below. Both asset and color dimensions are kept: a
-// multi-bucket account may split across categories per (asset, color) — one
-// (asset, color) bucket may be purged/new while another stays kept, so dropping
-// either dimension would over-attribute a category to orders touching a
-// still-kept bucket.
 type volumeSetKey struct {
 	Ledger  string
 	Account string
@@ -29,33 +20,23 @@ type volumeSetKey struct {
 	Color   string
 }
 
-// makeNewKeptKeySet builds the set of (ledger, account, asset, color) tuples
+// makeNewVolumeKeySet builds the set of (ledger, account, asset, color) tuples
 // that were newly created AND survived past commit — persistent-new volumes.
 // Consumed by buildTouchedByLog.
-func makeNewKeptKeySet(kept []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) map[volumeSetKey]struct{} {
+func makeNewVolumeKeySet(updates []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) map[volumeSetKey]struct{} {
 	set := make(map[volumeSetKey]struct{})
 
-	for i := range kept {
-		if !isNewVolumeUpdate(kept[i]) {
+	for i := range updates {
+		if !isNewVolumeUpdate(updates[i]) {
 			continue
 		}
 
 		set[volumeSetKey{
-			Ledger:  kept[i].Key.LedgerName,
-			Account: kept[i].Key.Account,
-			Asset:   kept[i].Key.Asset,
-			Color:   kept[i].Key.Color,
+			Ledger:  updates[i].Key.LedgerName,
+			Account: updates[i].Key.Account,
+			Asset:   updates[i].Key.Asset,
+			Color:   updates[i].Key.Color,
 		}] = struct{}{}
-	}
-
-	return set
-}
-
-// makePurgedKeySet identifies persisted cells drained after conversion to TRANSIENT.
-func makePurgedKeySet(purged []attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair]) map[volumeSetKey]struct{} {
-	set := make(map[volumeSetKey]struct{}, len(purged))
-	for _, update := range purged {
-		set[volumeSetKey{Ledger: update.Key.LedgerName, Account: update.Key.Account, Asset: update.Key.Asset, Color: update.Key.Color}] = struct{}{}
 	}
 
 	return set
@@ -67,9 +48,7 @@ func makePurgedKeySet(purged []attributes.Update[domain.VolumeKey, *raftcmdpb.Vo
 // Tuples within an entry are sorted (by account, asset, then color) so the log
 // payload is deterministic across nodes and runs.
 //
-// This is the generalisation of buildPurgedByLog / buildNewByLog into one
-// helper — the caller supplies the intersection set (draining or new-kept). The color dimension is preserved so multi-bucket accounts are
-// attributed per (asset, color) bucket rather than collapsed onto the asset.
+// The color dimension preserves separate cells within an account and asset.
 func buildTouchedByLog(perOrderVolumeKeys [][]domain.VolumeKey, set map[volumeSetKey]struct{}) [][]*commonpb.TouchedVolume {
 	if len(perOrderVolumeKeys) == 0 || len(set) == 0 {
 		return nil

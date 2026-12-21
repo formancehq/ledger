@@ -858,7 +858,7 @@ func (c *Checker) validateLedgerNotFound(maxTicket uint64, ledger, operation str
 }
 
 // chartMatches reports whether ls's chart equals the server's account types
-// exactly — same names, patterns, and persistence.
+// exactly — same names, patterns, and segment constraints.
 func chartMatches(ls oracle.LedgerState, serverTypes map[string]*commonpb.AccountType) bool {
 	if ls.Types().Len() != len(serverTypes) {
 		return false
@@ -866,7 +866,7 @@ func chartMatches(ls oracle.LedgerState, serverTypes map[string]*commonpb.Accoun
 
 	for name, t := range ls.Types().All() {
 		st, ok := serverTypes[name]
-		if !ok || st.GetPattern() != t.Pattern || st.GetPersistence() != t.Persistence ||
+		if !ok || st.GetPattern() != t.Pattern ||
 			!oracle.SegmentTypesEqual(st.GetSegmentTypes(), t.SegmentTypes) {
 			return false
 		}

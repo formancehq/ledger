@@ -524,18 +524,12 @@ cluster metadata limits. Promotion lifts these restrictions.
 | Request | On a mirror ledger | Why |
 |---------|--------------------|-----|
 | CreateTransaction, ExecuteNumscript, RevertTransaction, SaveMetadata, DeleteMetadata (account or transaction) | Refused with `LEDGER_IN_MIRROR_MODE` | Business data would diverge from the source. |
-| AddAccountType with TRANSIENT persistence | Refused with `LEDGER_IN_MIRROR_MODE` | Ingestion would stall (below). |
-| AddAccountType with NORMAL persistence, RemoveAccountType | Accepted | Ingestion bypasses chart validation. |
+| AddAccountType, RemoveAccountType | Accepted | Ingestion bypasses chart validation. |
 | SetDefaultEnforcementMode | Accepted | Ingestion bypasses chart enforcement. |
 | SetMetadataFieldType, RemoveMetadataFieldType, CreateIndex, DropIndex | Accepted | They affect local reads and indexes only. |
 | SaveLedgerMetadata, DeleteLedgerMetadata | Accepted | Ingestion never reads ledger metadata. |
 | SaveNumscript | Accepted | Ingestion never executes library scripts. Executing one is a refused business write. |
 | CreatePreparedQuery, UpdatePreparedQuery, DeletePreparedQuery | Accepted | Prepared queries are read definitions. |
-
-`CreateLedger` in `MIRROR` mode with a TRANSIENT initial account type is
-rejected at admission with a `VALIDATION` error. This applies to fresh
-submissions and to retries of a formerly accepted creation; already committed
-entries still replay.
 
 ## Declaring indexes on a mirror ledger (operator)
 

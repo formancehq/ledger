@@ -790,12 +790,6 @@ func (s *CacheSnapshotter) restoreBloomFilters(store dal.RecoveryReader) error {
 	}
 
 	if configDrift {
-		// The incoming checkpoint can contain blocks for an attribute disabled
-		// by its committed config. Those old-but-valid blocks belong to no
-		// enabled filter, so the persisted set is stale for that config.
-		// Take the full-rebuild path (async attribute scan) instead of trusting
-		// the persisted blocks; do NOT abort, or the node could never boot far
-		// enough to propose the config update that purges and rebuilds them.
 		s.StartAsyncBloomPopulate(store, "bloom config drift on boot: persisted blocks stale for current config")
 
 		return nil

@@ -318,67 +318,6 @@ func TestGlobalState_Apply_Volumes(t *testing.T) {
 	require.Equal(t, "5", dec(ls.vol(VolumeKey{"a:1", "USD", ""}).Input))
 }
 
-func TestGlobalState_Apply_TransientNonZero(t *testing.T) {
-	t.Parallel()
-
-	s := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReqP("t", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT))).State
-
-	// A single inflow leaves t:1 non-zero at end of bulk -> rejected.
-	bad := s.Apply(bulkOf(oracletest.TxReq("world", "t:1", "USD", 5)))
-	require.False(t, bad.OK)
-	require.Equal(t, domain.ErrReasonTransientAccountNonZero, bad.Reason)
-
-	// Balanced within the bulk (in then out) -> commits, and t:1 is purged.
-	good := s.Apply(bulkOf(oracletest.TxReq("world", "t:1", "USD", 5), oracletest.TxReq("t:1", "world", "USD", 5)))
-	require.True(t, good.OK)
-	require.False(t, good.State.Ledger("L").volumes.Has(VolumeKey{"t:1", "USD", ""}))
-}
-
-func TestGlobalState_Apply_TransientGrandfather(t *testing.T) {
-	t.Parallel()
-
-	// Empty chart: world->g:1 leaves g:1 with a persisted, non-zero balance
-	// (g:1 matches no type, so it isn't purged).
-	s := NewGlobalState().Apply(bulkOf(oracletest.TxReq("world", "g:1", "USD", 5))).State
-	sl := s.Ledger("L")
-	require.Equal(t, "5", dec(sl.vol(VolumeKey{"g:1", "USD", ""}).Input))
-
-	// A bulk now declares g as TRANSIENT and touches g:1 again, leaving it
-	// non-zero. The pre-existing balance grandfathers it, so the bulk commits
-	// rather than failing TRANSIENT_ACCOUNT_NON_ZERO.
-	res := s.Apply(bulkOf(
-		oracletest.AddTypeReqP("g", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
-		oracletest.TxReq("world", "g:1", "USD", 3),
-	))
-	require.True(t, res.OK)
-	rl := res.State.Ledger("L")
-	require.Equal(t, "8", dec(rl.vol(VolumeKey{"g:1", "USD", ""}).Input))
-}
-
-func TestGlobalState_Apply_TransientBalancedPersistedRowNotGrandfathered(t *testing.T) {
-	t.Parallel()
-
-	// g:1 holds a persisted row at zero balance ({5, 5}) when g becomes TRANSIENT.
-	s := NewGlobalState().Apply(bulkOf(oracletest.TxReq("world", "g:1", "USD", 5))).State
-	s = s.Apply(bulkOf(oracletest.TxReq("g:1", "world", "USD", 5))).State
-	s = s.Apply(bulkOf(oracletest.AddTypeReqP("g", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT))).State
-	require.True(t, s.Ledger("L").volumes.Has(VolumeKey{"g:1", "USD", ""}))
-
-	// Only a non-zero pre-bulk balance is grandfathered, so leaving the
-	// balanced row non-zero is rejected.
-	bad := s.Apply(bulkOf(oracletest.TxReq("world", "g:1", "USD", 5)))
-	require.False(t, bad.OK)
-	require.Equal(t, domain.ErrReasonTransientAccountNonZero, bad.Reason)
-
-	revert := s.Apply(bulkOf(oracletest.RevertReqL("L", 2, false)))
-	require.False(t, revert.OK)
-	require.Equal(t, domain.ErrReasonTransientAccountNonZero, revert.Reason)
-}
-
-// An account holds an asset while it has a persisted volume cell for it, as
-// decided at END of bulk (end-of-bulk chart, final merged volumes) — not per
-// order.
-
 func TestMetaValueString(t *testing.T) {
 	t.Parallel()
 
@@ -662,10 +601,6 @@ func TestHasAccount_MetadataOnlyMembership(t *testing.T) {
 	require.True(t, ls.HasAccount("m:1"))
 	require.False(t, ls.HasAccount("z:9"))
 }
-
-// The three end-of-bulk volume annotations must land on exactly the logs whose
-// order touched the cell, split into the same classes partitionVolumes and
-// splitPurged produce.
 
 func TestGlobalState_Apply_PersistedZeroVolumeIsNotNewAgain(t *testing.T) {
 	t.Parallel()
@@ -1035,6 +970,3 @@ func TestPreparedQueryAdmissionReasonMirrorsAdmissionShapeGate(t *testing.T) {
 			"the FSM mirror must not refuse %s", name)
 	}
 }
-
-// Historical mappings survive a cell purge; only steady TRANSIENT cells lack
-// mappings. Current asset membership deliberately keeps its separate exclusions.

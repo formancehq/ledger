@@ -31,10 +31,6 @@ type fsmPurgeNotifier struct{}
 func (fsmPurgeNotifier) NotifyLogsCommitted(uint64) {}
 func (fsmPurgeNotifier) NotifyConfigChanged()       {}
 
-// newFSMPurgeMachine builds a real FSM over its own store. The testEngine
-// mimic in checker_test.go reproduces WriteSet.Merge's attribute writes but
-// not its transient/transient purge phase, so purge assertions need the live
-// apply path.
 func newFSMPurgeMachine(t *testing.T) (*state.Machine, *dal.Store, *attributes.Attributes) {
 	t.Helper()
 
@@ -291,13 +287,13 @@ func applyFSMPurgeProposalResult(
 	return result
 }
 
-func fsmPurgeCreateLedgerOrder(persistence commonpb.AccountTypePersistence) *raftcmdpb.Order {
+func fsmPurgeCreateLedgerOrder() *raftcmdpb.Order {
 	return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
 		LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "ledger",
 			Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{
 				AccountTypes: map[string]*commonpb.AccountType{
-					"t13": {Name: "t13", Pattern: "t-13:{sub}", Persistence: persistence},
+					"t13": {Name: "t13", Pattern: "t-13:{sub}"},
 				},
 			}},
 		},
@@ -334,147 +330,6 @@ func runFSMPurgeCheck(t *testing.T, store *dal.Store, attrs *attributes.Attribut
 	}))
 
 	return findings
-}
-
-// setupPurgedTransientCell funds and drains t-13:98 inside one proposal, so the
-// transient cell exists mid-batch and the FSM purges it at the boundary.
-func setupPurgedTransientCell(t *testing.T) (*dal.Store, *attributes.Attributes) {
-	t.Helper()
-
-	machine, store, attrs := newFSMPurgeMachine(t)
-	applyFSMPurgeProposal(t, machine, store, attrs, 1,
-		fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT))
-	applyFSMPurgeProposal(t, machine, store, attrs, 2,
-		fsmPurgeTransactionOrder("world", "t-13:98", "fund"),
-		fsmPurgeTransactionOrder("t-13:98", "world", "drain"))
-	require.NoError(t, store.Flush())
-
-	handle, err := store.NewDirectReadHandle()
-	require.NoError(t, err)
-	volume, err := attrs.Volume.Get(handle, domain.NewVolumeKey("ledger", "t-13:98", "USD", "").Bytes())
-	require.NoError(t, err)
-	require.Nil(t, volume, "the transient cell must be purged by live apply")
-	require.NoError(t, handle.Close())
-
-	return store, attrs
-}
-
-func TestCheckerFSMTransientPurgeIsClean(t *testing.T) {
-	t.Parallel()
-
-	store, attrs := setupPurgedTransientCell(t)
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
-}
-
-// A drained transient cell the FSM failed to delete may sit at input == output
-// with non-zero limbs or at an explicit zero; the replay expects no row at all,
-// so either must be reported.
-func TestCheckerFSMRejectsStrandedTransientVolume(t *testing.T) {
-	t.Parallel()
-
-	for name, stranded := range map[string]*raftcmdpb.VolumePair{
-		"balanced": {Input: commonpb.NewUint256FromUint64(5), Output: commonpb.NewUint256FromUint64(5)},
-		"zero":     {Input: commonpb.NewUint256FromUint64(0), Output: commonpb.NewUint256FromUint64(0)},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			store, attrs := setupPurgedTransientCell(t)
-
-			batch := store.OpenWriteSession()
-			_, err := attrs.Volume.Set(batch, domain.NewVolumeKey("ledger", "t-13:98", "USD", "").Bytes(), stranded)
-			require.NoError(t, err)
-			require.NoError(t, batch.Commit())
-			require.NoError(t, store.Flush())
-
-			findings := runFSMPurgeCheck(t, store, attrs)
-
-			var found bool
-			for _, finding := range findings {
-				if finding.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH &&
-					finding.GetAccount() == "t-13:98" && finding.GetAsset() == "USD" {
-					found = true
-
-					break
-				}
-			}
-
-			require.True(t, found, "checker must reject a stranded transient volume row: %v", findings)
-		})
-	}
-}
-
-// A purged volume cell says nothing about the account's metadata: a row the
-// audit never wrote must be reported even on an otherwise-dormant account.
-func TestCheckerFSMRejectsForgedMetadataOnPurgedTransientAccount(t *testing.T) {
-	t.Parallel()
-
-	store, attrs := setupPurgedTransientCell(t)
-
-	batch := store.OpenWriteSession()
-	metadataKey := domain.MetadataKey{
-		AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "t-13:98"},
-		Key:        "injected",
-	}
-	_, err := attrs.Metadata.Set(batch, metadataKey.Bytes(), commonpb.NewStringValue("forged"))
-	require.NoError(t, err)
-	require.NoError(t, batch.Commit())
-	require.NoError(t, store.Flush())
-
-	findings := runFSMPurgeCheck(t, store, attrs)
-
-	var found bool
-	for _, finding := range findings {
-		if finding.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH &&
-			finding.GetAccount() == "t-13:98" {
-			found = true
-
-			break
-		}
-	}
-
-	require.True(t, found, "checker must reject metadata forged onto a purged transient account: %v", findings)
-}
-
-// Control: audited metadata on an transient account whose only cell was purged
-// is legitimate and must compare clean.
-func TestCheckerFSMTransientMetadataHasNoAccountDates(t *testing.T) {
-	t.Parallel()
-	machine, store, attrs := newFSMPurgeMachine(t)
-	applyFSMPurgeProposal(t, machine, store, attrs, 1,
-		fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT))
-	account := domain.AccountKey{LedgerName: "ledger", Account: "t-13:one"}
-	save := func() *raftcmdpb.Order { return fsmPurgeSaveMetadataOrder(account.Account, "status", "open") }
-	remove := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
-		LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: account.LedgerName,
-			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-				Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{
-					Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: account.Account}}},
-					Key:    "status",
-				}},
-			}},
-		},
-	}}
-	config := store.OpenWriteSession()
-	require.NoError(t, config.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{
-		StorageSchemaVersion: dal.CurrentStorageSchemaVersion,
-	}))
-	require.NoError(t, config.Commit())
-
-	applyFSMPurgeProposal(t, machine, store, attrs, 2, save(), remove)
-	owner, err := attrs.AccountIncarnation.Get(store, account.Bytes())
-	require.NoError(t, err)
-	require.Nil(t, owner)
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
-
-	applyFSMPurgeProposal(t, machine, store, attrs, 3, save())
-	owner, err = attrs.AccountIncarnation.Get(store, account.Bytes())
-	require.NoError(t, err)
-	require.Nil(t, owner)
-	metadata, err := attrs.Metadata.Get(store, (domain.MetadataKey{AccountKey: account, Key: "status"}).Bytes())
-	require.NoError(t, err)
-	require.True(t, commonpb.NewStringValue("open").EqualVT(metadata))
-	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
 }
 
 func fsmPurgeSaveMetadataOrder(account, key, value string) *raftcmdpb.Order {

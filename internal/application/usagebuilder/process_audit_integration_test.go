@@ -107,15 +107,15 @@ func usagePosting(source, destination, asset string, amount uint64) *commonpb.Po
 	}
 }
 
-// createdTxLog builds an Apply log carrying a CreatedTransaction plus the two
-// disjoint volume-annotation lists that live on LedgerLog directly (what
+// createdTxLog builds an Apply log carrying a CreatedTransaction plus the new
+// persisted-cell annotation list on LedgerLog (what
 // readLog / applyVolumeAnnotations consume).
 func createdTxLog(
 	seq uint64,
 	ledger string,
 	ts *commonpb.Timestamp,
 	postings []*commonpb.Posting,
-	newKept, purged []*commonpb.TouchedVolume,
+	newKept []*commonpb.TouchedVolume,
 ) *commonpb.Log {
 	return &commonpb.Log{
 		Sequence: seq,
@@ -126,7 +126,6 @@ func createdTxLog(
 					Log: &commonpb.LedgerLog{
 						Id:             seq,
 						NewKeptVolumes: newKept,
-						PurgedVolumes:  purged,
 						Data: &commonpb.LedgerLogPayload{
 							Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
 								CreatedTransaction: &commonpb.CreatedTransaction{
@@ -152,7 +151,7 @@ func revertedTxLog(
 	ledger string,
 	ts *commonpb.Timestamp,
 	postings []*commonpb.Posting,
-	newKept, purged []*commonpb.TouchedVolume,
+	newKept []*commonpb.TouchedVolume,
 ) *commonpb.Log {
 	return &commonpb.Log{
 		Sequence: seq,
@@ -163,7 +162,6 @@ func revertedTxLog(
 					Log: &commonpb.LedgerLog{
 						Id:             seq,
 						NewKeptVolumes: newKept,
-						PurgedVolumes:  purged,
 						Data: &commonpb.LedgerLogPayload{
 							Payload: &commonpb.LedgerLogPayload_RevertedTransaction{
 								RevertedTransaction: &commonpb.RevertedTransaction{
@@ -255,13 +253,11 @@ type seedAuditItem struct {
 
 // seedAuditEntry describes one synthetic audit entry to write into the primary
 // store. success=false stages a failed proposal (GetSuccess() == nil, no
-// AppliedProposal). transientVolumes stages an AppliedProposal.TransientVolumes
-// map keyed by ledger.
+// AppliedProposal). Successful proposals also stage their log-range projection.
 type seedAuditEntry struct {
-	seq              uint64
-	success          bool
-	items            []seedAuditItem
-	transientVolumes map[string][]*commonpb.TouchedVolume
+	seq     uint64
+	success bool
+	items   []seedAuditItem
 }
 
 // seedAuditData writes the full fixture (audit entries, items, applied
@@ -286,12 +282,6 @@ func seedAuditData(t testing.TB, store *dal.Store, entries []seedAuditEntry) {
 		// the branch processAuditEntries skips via GetSuccess() == nil.
 		if e.success {
 			proposal := &proposalpb.AppliedProposal{Sequence: e.seq}
-			if len(e.transientVolumes) > 0 {
-				proposal.TransientVolumes = make(map[string]*proposalpb.TouchedVolumeList, len(e.transientVolumes))
-				for ledger, vols := range e.transientVolumes {
-					proposal.TransientVolumes[ledger] = &proposalpb.TouchedVolumeList{Volumes: vols}
-				}
-			}
 
 			require.NoError(t, batch.SetProto(usageColdAppliedProposalKey(e.seq), proposal))
 		}
@@ -550,7 +540,7 @@ func TestBuilderRestartAtHeadThenProcessesOnlyTail(t *testing.T) {
 				logSeq: logSeq,
 				log: createdTxLog(logSeq, ledger, nil,
 					[]*commonpb.Posting{usagePosting("world", "acc", "USD", seq)},
-					nil, nil),
+					nil),
 			}},
 		}
 	}
@@ -624,7 +614,7 @@ func TestUsageStoreAbruptStopReplaysOnlyUnflushedTail(t *testing.T) {
 				order:  createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}),
 				logSeq: 101,
 				log: createdTxLog(101, ledger, nil,
-					[]*commonpb.Posting{usagePosting("world", "acc", "USD", 1)}, nil, nil),
+					[]*commonpb.Posting{usagePosting("world", "acc", "USD", 1)}, nil),
 			}},
 		},
 		{
@@ -637,7 +627,7 @@ func TestUsageStoreAbruptStopReplaysOnlyUnflushedTail(t *testing.T) {
 					usagePosting("world", "acc:1", "USD", 1),
 					usagePosting("world", "acc:2", "USD", 1),
 					usagePosting("world", "acc:3", "USD", 1),
-				}, nil, nil),
+				}, nil),
 			}},
 		},
 	})
@@ -724,7 +714,7 @@ func BenchmarkUsageBuilderCatchUp30SecondWindow(b *testing.B) {
 			items: []seedAuditItem{{
 				order:  createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}),
 				logSeq: logSequence,
-				log:    createdTxLog(logSequence, ledger, nil, postings, nil, nil),
+				log:    createdTxLog(logSequence, ledger, nil, postings, nil),
 			}},
 		})
 	}
@@ -792,8 +782,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					logSeq: 10,
 					log: createdTxLog(10, ledger, ts,
 						[]*commonpb.Posting{usagePosting("world", "alice", "USD", 100)},
-						[]*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")},
-						nil),
+						[]*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}),
 				}},
 			}},
 			wantCursor: 1,
@@ -820,8 +809,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					logSeq: 10,
 					log: createdTxLog(10, ledger, nil,
 						[]*commonpb.Posting{usagePosting("world", "bob", "USD", 5)},
-						[]*commonpb.TouchedVolume{touchedVolume("bob", "USD", "")},
-						nil),
+						[]*commonpb.TouchedVolume{touchedVolume("bob", "USD", "")}),
 				}},
 			}},
 			wantCursor: 1,
@@ -833,12 +821,12 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 		},
 		{
 			// Case 2: RevertTransaction — revert counter + posting + the
-			// reversal's purged volume (volume -1, transient-evicted +1).
+			// reversal's volume remains persisted even when its balance reaches zero.
 			name: "revert_transaction",
 			entries: []seedAuditEntry{{
 				seq: 1, success: true, items: []seedAuditItem{{
 					order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{}), logSeq: 5,
-					log: createdTxLog(5, ledger, nil, nil, []*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}, nil),
+					log: createdTxLog(5, ledger, nil, nil, []*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}),
 				}},
 			}, {
 				seq:     2,
@@ -848,17 +836,17 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					logSeq: 10,
 					log: revertedTxLog(10, ledger, ts,
 						[]*commonpb.Posting{usagePosting("alice", "world", "USD", 100)},
-						nil,
-						[]*commonpb.TouchedVolume{touchedVolume("alice", "USD", "")}),
+						nil),
 				}},
 			}},
 			wantCursor: 2,
 			wantCounters: []wantCounter{
 				{usagestore.CounterRevert, 1},
 				{usagestore.CounterPosting, 1},
+				{usagestore.CounterVolume, 1},
 			},
-			// The previously persisted volume was removed by the revert.
-			zeroCounters: []byte{usagestore.CounterVolume, usagestore.CounterReference},
+			// The previously persisted volume remains after the revert.
+			zeroCounters: []byte{usagestore.CounterReference},
 		},
 		{
 			// Case 3: MirrorIngest created-transaction — posting + reference +
@@ -873,8 +861,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 					logSeq: 10,
 					log: createdTxLog(10, ledger, ts,
 						[]*commonpb.Posting{usagePosting("world", "carol", "USD", 3)},
-						[]*commonpb.TouchedVolume{touchedVolume("carol", "USD", "")},
-						nil),
+						[]*commonpb.TouchedVolume{touchedVolume("carol", "USD", "")}),
 				}},
 			}},
 			wantCursor: 1,
@@ -901,8 +888,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 10,
 						log: createdTxLog(10, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 1)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
-							nil),
+							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")}),
 					},
 					{
 						order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{
@@ -911,8 +897,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 11,
 						log: createdTxLog(11, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 2)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
-							nil),
+							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")}),
 					},
 					{
 						order: createTxOrder(ledger, &raftcmdpb.CreateTransactionOrder{
@@ -921,8 +906,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 12,
 						log: createdTxLog(12, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "bank:main", "USD", 3)},
-							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")},
-							nil),
+							[]*commonpb.TouchedVolume{touchedVolume("bank:main", "USD", "")}),
 					},
 				},
 			}},
@@ -937,8 +921,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 		{
 			// Case 5: color dedup within one audit entry (regression guard) —
 			// two DISTINCT colors of the same (account, asset) each count
-			// independently. Two new-kept color buckets → CounterVolume == 2;
-			// two purged color buckets → CounterTransientEvicted == 2.
+			// independently. Two new-kept color buckets → CounterVolume == 2.
 			name: "distinct_colors_same_account_count_independently",
 			entries: []seedAuditEntry{{
 				seq:     1,
@@ -953,19 +936,14 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						[]*commonpb.TouchedVolume{
 							touchedVolume("vault", "USD", "red"),
 							touchedVolume("vault", "USD", "blue"),
-						},
-						[]*commonpb.TouchedVolume{
-							touchedVolume("vault", "EUR", "red"),
-							touchedVolume("vault", "EUR", "blue"),
 						}),
 				}},
 			}},
 			wantCursor: 1,
 			wantCounters: []wantCounter{
 				{usagestore.CounterPosting, 1},
-				// 2 new-kept color buckets (+2), 2 purged color buckets (-2) → 0.
-				{usagestore.CounterVolume, 0},
-				// Both purged color buckets are evictions → 2.
+				// Both color cells remain persisted, including at zero balance.
+				{usagestore.CounterVolume, 2},
 			},
 		},
 		{
@@ -985,7 +963,7 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 						logSeq: 10,
 						log: createdTxLog(10, ledger, nil,
 							[]*commonpb.Posting{usagePosting("world", "dave", "USD", 9)},
-							nil, nil),
+							nil),
 					}},
 				},
 			},
@@ -1009,22 +987,6 @@ func TestProcessAuditEntries_Dispatch(t *testing.T) {
 			}},
 			wantCursor:   1,
 			zeroCounters: []byte{usagestore.CounterPosting, usagestore.CounterVolume},
-		},
-		{
-			// TransientVolumes on the AppliedProposal → CounterTransientUsed.
-			name: "transient_volumes_from_applied_proposal",
-			entries: []seedAuditEntry{{
-				seq:     1,
-				success: true,
-				transientVolumes: map[string][]*commonpb.TouchedVolume{
-					ledger: {
-						touchedVolume("tmp:1", "USD", ""),
-						touchedVolume("tmp:2", "USD", ""),
-					},
-				},
-			}},
-			wantCursor:   1,
-			wantCounters: []wantCounter{{usagestore.CounterTransientUsed, 2}},
 		},
 	}
 
@@ -1135,7 +1097,7 @@ func TestProcessAuditEntries_ExecuteNumscriptReferenceCount(t *testing.T) {
 			}),
 			logSeq: 10,
 			log: createdTxLog(10, ledger, nil,
-				[]*commonpb.Posting{usagePosting("world", "alice", "USD", 100)}, nil, nil),
+				[]*commonpb.Posting{usagePosting("world", "alice", "USD", 100)}, nil),
 		}},
 	}})
 	b := newTestBuilder(primary, usage, 200)
@@ -1230,7 +1192,7 @@ func TestProcessAuditEntries_BatchBoundaryAndCursorAdvance(t *testing.T) {
 				logSeq: logSeq,
 				log: createdTxLog(logSeq, ledger, nil,
 					[]*commonpb.Posting{usagePosting("world", "acc", "USD", seq)},
-					nil, nil),
+					nil),
 			}},
 		})
 	}
@@ -1286,7 +1248,7 @@ func TestProcessAuditEntries_ResumeFromCursorSkipsProcessed(t *testing.T) {
 				logSeq: logSeq,
 				log: createdTxLog(logSeq, ledger, nil,
 					[]*commonpb.Posting{usagePosting("world", "acc", "USD", seq)},
-					nil, nil),
+					nil),
 			}},
 		})
 	}

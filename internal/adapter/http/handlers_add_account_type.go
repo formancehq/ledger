@@ -16,9 +16,6 @@ import (
 type accountTypeBody struct {
 	Name    string `json:"name"`
 	Pattern string `json:"pattern"`
-	// Persistence controls how account volumes are stored: NORMAL (default),
-	// or TRANSIENT. Empty defaults to NORMAL.
-	Persistence string `json:"persistence,omitempty"`
 	// SegmentTypes maps a pattern variable name to a type constraint
 	// (regex/uuid/uint64/bytes).
 	SegmentTypes map[string]*commonpb.SegmentTypeJSON `json:"segmentTypes,omitempty"`
@@ -27,15 +24,9 @@ type accountTypeBody struct {
 // toProto converts the HTTP request body to a proto AccountType, reusing the
 // shared commonpb conversion helpers.
 func (b accountTypeBody) toProto() (*commonpb.AccountType, error) {
-	persistence, err := commonpb.ParsePersistence(b.Persistence)
-	if err != nil {
-		return nil, err
-	}
-
 	at := &commonpb.AccountType{
-		Name:        b.Name,
-		Pattern:     b.Pattern,
-		Persistence: persistence,
+		Name:    b.Name,
+		Pattern: b.Pattern,
 	}
 
 	if len(b.SegmentTypes) > 0 {

@@ -28,12 +28,8 @@ type templateDelta struct {
 	lastUsed *commonpb.Timestamp // most recent timestamp seen this batch
 }
 
-// counterDelta is a signed delta for a per-ledger event counter. Deltas are
-// almost always non-negative (event counters are monotonically increasing) but
-// the volume counter can decrement (a draining eviction subtracts 1), so the
-// underlying type is signed. Defined as a distinct type — not a type alias,
-// which the repository conventions forbid — because the signed-delta semantics
-// are load-bearing (see applyDelta's underflow clamp).
+// counterDelta is a signed delta for per-ledger counter arithmetic.
+// applyDelta handles bounds when combining it with an unsigned stored count.
 type counterDelta int64
 
 // batchState aggregates ledger counters, template usage and ledger deletions.
@@ -73,8 +69,6 @@ func (s *batchState) markLedgerDeleted(ledger string) {
 		}
 	}
 }
-
-// addAccountVolumes uses the same deduplicated transitions as CounterVolume.
 
 // addCounter accumulates a delta on the (ledger, counterID) slot.
 func (s *batchState) addCounter(ledger string, counterID byte, delta counterDelta) {
@@ -183,31 +177,14 @@ func (b *Builder) processAuditEntries(ctx context.Context, cursor uint64, deadli
 				continue
 			}
 
-			// TransientVolumes live on the AppliedProposal projection (keyed by
-			// audit sequence — 1:1 with AuditEntry). Batch-scoped, not per-log:
-			// transientness depends on the WriteSet's final aggregate state,
-			// so it cannot be split per item.
-			proposal, err := query.ReadAppliedProposal(ctx, handle, entry.GetSequence())
-			if err != nil {
-				return cursor, fmt.Errorf("reading applied proposal for seq %d: %w", entry.GetSequence(), err)
-			}
-
-			if proposal != nil {
-				for ledger, tvList := range proposal.GetTransientVolumes() {
-					if n := len(tvList.GetVolumes()); n > 0 {
-						state.addCounter(ledger, usagestore.CounterTransientUsed, counterDelta(n))
-					}
-				}
-			}
-
 			items, err := query.ReadAuditItems(ctx, handle, entry.GetSequence())
 			if err != nil {
 				return cursor, fmt.Errorf("reading audit items for seq %d: %w", entry.GetSequence(), err)
 			}
 
 			// Fresh dedup sets per audit entry — the entry is the natural
-			// boundary at which a (ledger, account, asset) key can change
-			// persistence class at most once. See applyVolumeAnnotations.
+			// boundary for counting each newly persisted volume cell once.
+			// See applyVolumeAnnotations.
 			entryState := newEntryVolumeState()
 
 			for _, item := range items {
@@ -380,7 +357,6 @@ func (b *Builder) dispatchMirrorIngest(
 // entryVolumeState deduplicates volume transitions within one audit entry.
 type entryVolumeState struct {
 	seenNewKept map[volumeSetKey]struct{}
-	seenPurged  map[volumeSetKey]struct{}
 }
 
 // volumeSetKey identifies a persisted volume cell, including its color.
@@ -394,11 +370,10 @@ type volumeSetKey struct {
 func newEntryVolumeState() *entryVolumeState {
 	return &entryVolumeState{
 		seenNewKept: make(map[volumeSetKey]struct{}),
-		seenPurged:  make(map[volumeSetKey]struct{}),
 	}
 }
 
-// applyVolumeAnnotations counts each kept or purged cell once per audit entry.
+// applyVolumeAnnotations counts each newly persisted cell once per audit entry.
 func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batchState, entry *entryVolumeState) {
 	for _, v := range ann.newKept {
 		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
@@ -407,16 +382,6 @@ func applyVolumeAnnotations(ledger string, ann logVolumeAnnotations, state *batc
 		}
 		entry.seenNewKept[k] = struct{}{}
 		state.addCounter(ledger, usagestore.CounterVolume, 1)
-	}
-
-	// Purged cells no longer contribute to the persisted volume count.
-	for _, v := range ann.purged {
-		k := volumeSetKey{ledger: ledger, account: v.GetAccount(), asset: v.GetAsset(), color: v.GetColor()}
-		if _, ok := entry.seenPurged[k]; ok {
-			continue
-		}
-		entry.seenPurged[k] = struct{}{}
-		state.addCounter(ledger, usagestore.CounterVolume, -1)
 	}
 }
 
@@ -509,8 +474,8 @@ func (b *Builder) dispatchTransactionUsage(
 	return nil
 }
 
-// and volume counters for a revert-tx order. The resolved reverse-postings,
-// purged volumes and newly-created volumes live on the produced log.
+// dispatchRevertTransaction updates revert, posting and volume counters.
+// Resolved reverse-postings and new-volume annotations live on the produced log.
 func (b *Builder) dispatchRevertTransaction(
 	ctx context.Context,
 	handle dal.PebbleGetter,
@@ -544,7 +509,6 @@ func (b *Builder) dispatchRevertTransaction(
 // logVolumeAnnotations carries per-log volume transitions and transaction timing.
 type logVolumeAnnotations struct {
 	postings    int
-	purged      []*commonpb.TouchedVolume // len — draining only
 	newKept     []*commonpb.TouchedVolume // new + kept
 	txTimestamp *commonpb.Timestamp       // Transaction.Timestamp on Created/Reverted logs
 
@@ -577,7 +541,6 @@ func (b *Builder) readLog(ctx context.Context, handle dal.PebbleGetter, logSeq u
 
 	// Lists live on LedgerLog and are deduplicated across the audit entry.
 	result := logVolumeAnnotations{
-		purged:  ledgerLog.GetPurgedVolumes(),
 		newKept: ledgerLog.GetNewKeptVolumes(),
 	}
 

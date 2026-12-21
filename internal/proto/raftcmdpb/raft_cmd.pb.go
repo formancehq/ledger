@@ -267,7 +267,7 @@ type OrderTechnical struct {
 	// readable (closes the batch-level vs order-level coverage gap). Length =
 	// ceil(len(attributes)/8). Empty/absent admits NO plan — every read surfaces
 	// as *ErrCoverageMiss. Proposal-wide scopes (used by the FSM's
-	// ValidateTransientVolumes) go through state.ScopeFactory.NewProposalScope
+	// proposal validation) go through state.ScopeFactory.NewProposalScope
 	// instead, not through an "empty bits means admit all" convention.
 	CoverageBits []byte `protobuf:"bytes,1,opt,name=coverage_bits,json=coverageBits,proto3" json:"coverage_bits,omitempty"`
 	// Exact logical reads in call order. Successful preparation can have zero
@@ -5735,7 +5735,7 @@ type LedgerBoundaries struct {
 	NextTransactionId uint64                 `protobuf:"fixed64,1,opt,name=next_transaction_id,json=nextTransactionId,proto3" json:"next_transaction_id,omitempty"`
 	NextLogId         uint64                 `protobuf:"fixed64,2,opt,name=next_log_id,json=nextLogId,proto3" json:"next_log_id,omitempty"`
 	// Per-ledger usage counters (volume_count, metadata_count, reference_count,
-	// posting_count, transient_used_count, revert_count,
+	// posting_count, revert_count,
 	// numscript_execution_count) live in the usagestore projection, not here
 	// (EN-1420 / EN-1422).
 	// Highest source (v2) log ID already applied to this mirror ledger. Gates

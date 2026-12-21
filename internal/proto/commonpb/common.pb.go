@@ -715,32 +715,31 @@ const (
 	ErrorReason_ERROR_REASON_INVALID_PATTERN                  ErrorReason = 36
 	ErrorReason_ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS        ErrorReason = 37
 	ErrorReason_ERROR_REASON_ACCOUNT_TYPE_CONFLICT            ErrorReason = 38
-	ErrorReason_ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO       ErrorReason = 39
-	ErrorReason_ERROR_REASON_FILTER_COMPILATION_ERROR         ErrorReason = 40
-	ErrorReason_ERROR_REASON_INVALID_ORDER_TYPE               ErrorReason = 41
-	ErrorReason_ERROR_REASON_INVALID_APPLY_TYPE               ErrorReason = 42
-	ErrorReason_ERROR_REASON_INVALID_EXECUTION_PLAN           ErrorReason = 43
-	ErrorReason_ERROR_REASON_EXECUTION_PLAN_TOO_LARGE         ErrorReason = 44
-	ErrorReason_ERROR_REASON_COVERAGE_MISS                    ErrorReason = 45
-	ErrorReason_ERROR_REASON_IDEMPOTENCY_CHECK_FAILED         ErrorReason = 46
-	ErrorReason_ERROR_REASON_STORAGE_OPERATION_FAILED         ErrorReason = 47
-	ErrorReason_ERROR_REASON_TRANSACTION_STATE_INCONSISTENT   ErrorReason = 48
-	ErrorReason_ERROR_REASON_CHECKPOINT_ID_REQUIRED           ErrorReason = 49
-	ErrorReason_ERROR_REASON_NUMSCRIPT_RUNTIME                ErrorReason = 50
-	ErrorReason_ERROR_REASON_VOLUME_NOT_MATERIALIZED          ErrorReason = 51
-	ErrorReason_ERROR_REASON_CLUSTER_UNHEALTHY                ErrorReason = 52
-	ErrorReason_ERROR_REASON_WRITES_BLOCKED_DISK_FULL         ErrorReason = 53
-	ErrorReason_ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW        ErrorReason = 54
-	ErrorReason_ERROR_REASON_CHECKPOINT_NOT_READY             ErrorReason = 55
-	ErrorReason_ERROR_REASON_MIRROR_V2_LOG_ID_GAP             ErrorReason = 56
-	ErrorReason_ERROR_REASON_MIRROR_V2_LOG_ID_INVALID         ErrorReason = 57
+	ErrorReason_ERROR_REASON_FILTER_COMPILATION_ERROR         ErrorReason = 39
+	ErrorReason_ERROR_REASON_INVALID_ORDER_TYPE               ErrorReason = 40
+	ErrorReason_ERROR_REASON_INVALID_APPLY_TYPE               ErrorReason = 41
+	ErrorReason_ERROR_REASON_INVALID_EXECUTION_PLAN           ErrorReason = 42
+	ErrorReason_ERROR_REASON_EXECUTION_PLAN_TOO_LARGE         ErrorReason = 43
+	ErrorReason_ERROR_REASON_COVERAGE_MISS                    ErrorReason = 44
+	ErrorReason_ERROR_REASON_IDEMPOTENCY_CHECK_FAILED         ErrorReason = 45
+	ErrorReason_ERROR_REASON_STORAGE_OPERATION_FAILED         ErrorReason = 46
+	ErrorReason_ERROR_REASON_TRANSACTION_STATE_INCONSISTENT   ErrorReason = 47
+	ErrorReason_ERROR_REASON_CHECKPOINT_ID_REQUIRED           ErrorReason = 48
+	ErrorReason_ERROR_REASON_NUMSCRIPT_RUNTIME                ErrorReason = 49
+	ErrorReason_ERROR_REASON_VOLUME_NOT_MATERIALIZED          ErrorReason = 50
+	ErrorReason_ERROR_REASON_CLUSTER_UNHEALTHY                ErrorReason = 51
+	ErrorReason_ERROR_REASON_WRITES_BLOCKED_DISK_FULL         ErrorReason = 52
+	ErrorReason_ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW        ErrorReason = 53
+	ErrorReason_ERROR_REASON_CHECKPOINT_NOT_READY             ErrorReason = 54
+	ErrorReason_ERROR_REASON_MIRROR_V2_LOG_ID_GAP             ErrorReason = 55
+	ErrorReason_ERROR_REASON_MIRROR_V2_LOG_ID_INVALID         ErrorReason = 56
 	// ERROR_REASON_STALE_INPUTS_RESOLUTION: the state admission read to compute
 	// the order's preload set changed before the FSM applied it, so the preloaded
 	// key set may be wrong. Raised by Numscript dependency resolution when the
 	// balances or metadata it read changed (see EN-1406), and by a revert whose
 	// target read as absent at admission and is present at apply. Retryable
 	// (Kind=Unavailable) — a second admission resolves against the current state.
-	ErrorReason_ERROR_REASON_STALE_INPUTS_RESOLUTION ErrorReason = 58
+	ErrorReason_ERROR_REASON_STALE_INPUTS_RESOLUTION ErrorReason = 57
 	// ERROR_REASON_PRELOAD_UNAVAILABLE: admission could not build the preload set
 	// for an order (e.g. Numscript dependency discovery failed against current
 	// state). When the batch carries an idempotency key, admission forwards the
@@ -748,44 +747,44 @@ const (
 	// failing fast, so the FSM can replay a frozen outcome. If no frozen outcome
 	// exists the FSM emits THIS reason: retryable (Kind=Unavailable), NOT frozen —
 	// a preparation gap, never an authoritative business verdict. See EN-1406.
-	ErrorReason_ERROR_REASON_PRELOAD_UNAVAILABLE ErrorReason = 59
-	ErrorReason_ERROR_REASON_BALANCE_NOT_FOUND   ErrorReason = 60
+	ErrorReason_ERROR_REASON_PRELOAD_UNAVAILABLE ErrorReason = 58
+	ErrorReason_ERROR_REASON_BALANCE_NOT_FOUND   ErrorReason = 59
 	// ERROR_REASON_STALE_CLUSTER_POLICY: a cluster-policy update carried a
 	// revision lower than the applied one. Deterministic rejection — a newer
 	// policy already won; the leader-side reconciler re-evaluates on the next
 	// tick. See EN-1827.
-	ErrorReason_ERROR_REASON_STALE_CLUSTER_POLICY ErrorReason = 61
+	ErrorReason_ERROR_REASON_STALE_CLUSTER_POLICY ErrorReason = 60
 	// ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT: two cluster-policy updates
 	// carried the same revision with different payloads. The control plane must
 	// assign a fresh revision per distinct policy, so this is a contract
 	// violation surfaced deterministically on every node. See EN-1827.
-	ErrorReason_ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT ErrorReason = 62
+	ErrorReason_ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT ErrorReason = 61
 	// ERROR_REASON_CLUSTER_POLICY_INVALID: a cluster-policy update carried a
 	// structurally invalid payload (missing policy, or query_checkpoint_limit
 	// below 1). See EN-1827.
-	ErrorReason_ERROR_REASON_CLUSTER_POLICY_INVALID ErrorReason = 63
+	ErrorReason_ERROR_REASON_CLUSTER_POLICY_INVALID ErrorReason = 62
 	// ERROR_REASON_CHECKPOINT_LIMIT_REACHED: a CreateQueryCheckpoint was rejected
 	// because the live query-checkpoint count is at the replicated policy limit.
 	// Creation never evicts; an existing checkpoint must be deleted first. See
 	// EN-1501.
-	ErrorReason_ERROR_REASON_CHECKPOINT_LIMIT_REACHED ErrorReason = 64
+	ErrorReason_ERROR_REASON_CHECKPOINT_LIMIT_REACHED ErrorReason = 63
 	// ERROR_REASON_CHECKPOINT_NOT_FOUND: a DeleteQueryCheckpoint targeted an id
 	// that is not live (never created, or already deleted). See EN-1501.
-	ErrorReason_ERROR_REASON_CHECKPOINT_NOT_FOUND ErrorReason = 65
+	ErrorReason_ERROR_REASON_CHECKPOINT_NOT_FOUND ErrorReason = 64
 	// ERROR_REASON_SEQUENCE_EXHAUSTED: an authoritative transaction, ledger-log,
 	// global-log, or audit sequence reached its final allocatable value. The
 	// operation is rejected before uint64 wrap can publish a zero/reused key.
 	// Permanent (Kind=ResourceExhausted): retrying cannot create another ID.
 	// See EN-1860.
-	ErrorReason_ERROR_REASON_SEQUENCE_EXHAUSTED ErrorReason = 66
+	ErrorReason_ERROR_REASON_SEQUENCE_EXHAUSTED ErrorReason = 65
 	// A fresh CreateIndex targets an existing ledger/canonical IndexID.
-	ErrorReason_ERROR_REASON_INDEX_ALREADY_EXISTS ErrorReason = 67
+	ErrorReason_ERROR_REASON_INDEX_ALREADY_EXISTS ErrorReason = 66
 	// ERROR_REASON_METADATA_LIMIT_EXCEEDED: a command carried — or a Numscript
 	// program produced — metadata beyond a ceiling of the canonical metadata size
 	// contract (entry count, key bytes, value bytes, per-entity bytes, or
 	// per-command bytes). Permanent (Kind=Validation): the caller must send less
 	// metadata, so a retry of the same payload cannot succeed. See EN-1829.
-	ErrorReason_ERROR_REASON_METADATA_LIMIT_EXCEEDED ErrorReason = 68
+	ErrorReason_ERROR_REASON_METADATA_LIMIT_EXCEEDED ErrorReason = 67
 	// ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH: a revert targeted a
 	// transaction created by an earlier order in the same atomic batch. Admission
 	// resolves a revert's original postings from the local store only, and the
@@ -794,15 +793,15 @@ const (
 	// (Kind=Validation): the whole batch is rejected, so the create never lands
 	// and re-admitting the identical batch reproduces the same observation.
 	// Submit the revert in a later batch.
-	ErrorReason_ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH ErrorReason = 69
-	ErrorReason_ERROR_REASON_SINK_CONTROLLER_MISMATCH       ErrorReason = 70
+	ErrorReason_ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH ErrorReason = 68
+	ErrorReason_ERROR_REASON_SINK_CONTROLLER_MISMATCH       ErrorReason = 69
 	// ERROR_REASON_NUMSCRIPT_COMPILE_ERROR: a script that parsed and resolved
 	// cannot run on the Numscript VM — a static-semantics error the compiler's
 	// typechecker catches, a feature used without its flag, an unsupported
 	// construct, exceeded VM capacity, or a var value that does not bind.
 	// Deterministic for a given script and vars (Kind=Validation); rejected at
 	// admission, never proposed.
-	ErrorReason_ERROR_REASON_NUMSCRIPT_COMPILE_ERROR ErrorReason = 71
+	ErrorReason_ERROR_REASON_NUMSCRIPT_COMPILE_ERROR ErrorReason = 70
 	// ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR: the script failed on its own
 	// terms, during dependency resolution or execution — an invalid account
 	// name, a missing or mistyped var, a negative amount, an allotment that does
@@ -810,9 +809,9 @@ const (
 	// amount wider than 256 bits, and the like. Values can come from balance() or
 	// meta(), so the same script may succeed against other state
 	// (Kind=Precondition).
-	ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR ErrorReason = 72
+	ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR ErrorReason = 71
 	// A fresh signing-key registration targets an existing ID.
-	ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS ErrorReason = 73
+	ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS ErrorReason = 72
 )
 
 // Enum value maps for ErrorReason.
@@ -857,41 +856,40 @@ var (
 		36: "ERROR_REASON_INVALID_PATTERN",
 		37: "ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS",
 		38: "ERROR_REASON_ACCOUNT_TYPE_CONFLICT",
-		39: "ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO",
-		40: "ERROR_REASON_FILTER_COMPILATION_ERROR",
-		41: "ERROR_REASON_INVALID_ORDER_TYPE",
-		42: "ERROR_REASON_INVALID_APPLY_TYPE",
-		43: "ERROR_REASON_INVALID_EXECUTION_PLAN",
-		44: "ERROR_REASON_EXECUTION_PLAN_TOO_LARGE",
-		45: "ERROR_REASON_COVERAGE_MISS",
-		46: "ERROR_REASON_IDEMPOTENCY_CHECK_FAILED",
-		47: "ERROR_REASON_STORAGE_OPERATION_FAILED",
-		48: "ERROR_REASON_TRANSACTION_STATE_INCONSISTENT",
-		49: "ERROR_REASON_CHECKPOINT_ID_REQUIRED",
-		50: "ERROR_REASON_NUMSCRIPT_RUNTIME",
-		51: "ERROR_REASON_VOLUME_NOT_MATERIALIZED",
-		52: "ERROR_REASON_CLUSTER_UNHEALTHY",
-		53: "ERROR_REASON_WRITES_BLOCKED_DISK_FULL",
-		54: "ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW",
-		55: "ERROR_REASON_CHECKPOINT_NOT_READY",
-		56: "ERROR_REASON_MIRROR_V2_LOG_ID_GAP",
-		57: "ERROR_REASON_MIRROR_V2_LOG_ID_INVALID",
-		58: "ERROR_REASON_STALE_INPUTS_RESOLUTION",
-		59: "ERROR_REASON_PRELOAD_UNAVAILABLE",
-		60: "ERROR_REASON_BALANCE_NOT_FOUND",
-		61: "ERROR_REASON_STALE_CLUSTER_POLICY",
-		62: "ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT",
-		63: "ERROR_REASON_CLUSTER_POLICY_INVALID",
-		64: "ERROR_REASON_CHECKPOINT_LIMIT_REACHED",
-		65: "ERROR_REASON_CHECKPOINT_NOT_FOUND",
-		66: "ERROR_REASON_SEQUENCE_EXHAUSTED",
-		67: "ERROR_REASON_INDEX_ALREADY_EXISTS",
-		68: "ERROR_REASON_METADATA_LIMIT_EXCEEDED",
-		69: "ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH",
-		70: "ERROR_REASON_SINK_CONTROLLER_MISMATCH",
-		71: "ERROR_REASON_NUMSCRIPT_COMPILE_ERROR",
-		72: "ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR",
-		73: "ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS",
+		39: "ERROR_REASON_FILTER_COMPILATION_ERROR",
+		40: "ERROR_REASON_INVALID_ORDER_TYPE",
+		41: "ERROR_REASON_INVALID_APPLY_TYPE",
+		42: "ERROR_REASON_INVALID_EXECUTION_PLAN",
+		43: "ERROR_REASON_EXECUTION_PLAN_TOO_LARGE",
+		44: "ERROR_REASON_COVERAGE_MISS",
+		45: "ERROR_REASON_IDEMPOTENCY_CHECK_FAILED",
+		46: "ERROR_REASON_STORAGE_OPERATION_FAILED",
+		47: "ERROR_REASON_TRANSACTION_STATE_INCONSISTENT",
+		48: "ERROR_REASON_CHECKPOINT_ID_REQUIRED",
+		49: "ERROR_REASON_NUMSCRIPT_RUNTIME",
+		50: "ERROR_REASON_VOLUME_NOT_MATERIALIZED",
+		51: "ERROR_REASON_CLUSTER_UNHEALTHY",
+		52: "ERROR_REASON_WRITES_BLOCKED_DISK_FULL",
+		53: "ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW",
+		54: "ERROR_REASON_CHECKPOINT_NOT_READY",
+		55: "ERROR_REASON_MIRROR_V2_LOG_ID_GAP",
+		56: "ERROR_REASON_MIRROR_V2_LOG_ID_INVALID",
+		57: "ERROR_REASON_STALE_INPUTS_RESOLUTION",
+		58: "ERROR_REASON_PRELOAD_UNAVAILABLE",
+		59: "ERROR_REASON_BALANCE_NOT_FOUND",
+		60: "ERROR_REASON_STALE_CLUSTER_POLICY",
+		61: "ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT",
+		62: "ERROR_REASON_CLUSTER_POLICY_INVALID",
+		63: "ERROR_REASON_CHECKPOINT_LIMIT_REACHED",
+		64: "ERROR_REASON_CHECKPOINT_NOT_FOUND",
+		65: "ERROR_REASON_SEQUENCE_EXHAUSTED",
+		66: "ERROR_REASON_INDEX_ALREADY_EXISTS",
+		67: "ERROR_REASON_METADATA_LIMIT_EXCEEDED",
+		68: "ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH",
+		69: "ERROR_REASON_SINK_CONTROLLER_MISMATCH",
+		70: "ERROR_REASON_NUMSCRIPT_COMPILE_ERROR",
+		71: "ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR",
+		72: "ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":                      0,
@@ -933,41 +931,40 @@ var (
 		"ERROR_REASON_INVALID_PATTERN":                  36,
 		"ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS":        37,
 		"ERROR_REASON_ACCOUNT_TYPE_CONFLICT":            38,
-		"ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO":       39,
-		"ERROR_REASON_FILTER_COMPILATION_ERROR":         40,
-		"ERROR_REASON_INVALID_ORDER_TYPE":               41,
-		"ERROR_REASON_INVALID_APPLY_TYPE":               42,
-		"ERROR_REASON_INVALID_EXECUTION_PLAN":           43,
-		"ERROR_REASON_EXECUTION_PLAN_TOO_LARGE":         44,
-		"ERROR_REASON_COVERAGE_MISS":                    45,
-		"ERROR_REASON_IDEMPOTENCY_CHECK_FAILED":         46,
-		"ERROR_REASON_STORAGE_OPERATION_FAILED":         47,
-		"ERROR_REASON_TRANSACTION_STATE_INCONSISTENT":   48,
-		"ERROR_REASON_CHECKPOINT_ID_REQUIRED":           49,
-		"ERROR_REASON_NUMSCRIPT_RUNTIME":                50,
-		"ERROR_REASON_VOLUME_NOT_MATERIALIZED":          51,
-		"ERROR_REASON_CLUSTER_UNHEALTHY":                52,
-		"ERROR_REASON_WRITES_BLOCKED_DISK_FULL":         53,
-		"ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW":        54,
-		"ERROR_REASON_CHECKPOINT_NOT_READY":             55,
-		"ERROR_REASON_MIRROR_V2_LOG_ID_GAP":             56,
-		"ERROR_REASON_MIRROR_V2_LOG_ID_INVALID":         57,
-		"ERROR_REASON_STALE_INPUTS_RESOLUTION":          58,
-		"ERROR_REASON_PRELOAD_UNAVAILABLE":              59,
-		"ERROR_REASON_BALANCE_NOT_FOUND":                60,
-		"ERROR_REASON_STALE_CLUSTER_POLICY":             61,
-		"ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT": 62,
-		"ERROR_REASON_CLUSTER_POLICY_INVALID":           63,
-		"ERROR_REASON_CHECKPOINT_LIMIT_REACHED":         64,
-		"ERROR_REASON_CHECKPOINT_NOT_FOUND":             65,
-		"ERROR_REASON_SEQUENCE_EXHAUSTED":               66,
-		"ERROR_REASON_INDEX_ALREADY_EXISTS":             67,
-		"ERROR_REASON_METADATA_LIMIT_EXCEEDED":          68,
-		"ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH":   69,
-		"ERROR_REASON_SINK_CONTROLLER_MISMATCH":         70,
-		"ERROR_REASON_NUMSCRIPT_COMPILE_ERROR":          71,
-		"ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR":        72,
-		"ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS":       73,
+		"ERROR_REASON_FILTER_COMPILATION_ERROR":         39,
+		"ERROR_REASON_INVALID_ORDER_TYPE":               40,
+		"ERROR_REASON_INVALID_APPLY_TYPE":               41,
+		"ERROR_REASON_INVALID_EXECUTION_PLAN":           42,
+		"ERROR_REASON_EXECUTION_PLAN_TOO_LARGE":         43,
+		"ERROR_REASON_COVERAGE_MISS":                    44,
+		"ERROR_REASON_IDEMPOTENCY_CHECK_FAILED":         45,
+		"ERROR_REASON_STORAGE_OPERATION_FAILED":         46,
+		"ERROR_REASON_TRANSACTION_STATE_INCONSISTENT":   47,
+		"ERROR_REASON_CHECKPOINT_ID_REQUIRED":           48,
+		"ERROR_REASON_NUMSCRIPT_RUNTIME":                49,
+		"ERROR_REASON_VOLUME_NOT_MATERIALIZED":          50,
+		"ERROR_REASON_CLUSTER_UNHEALTHY":                51,
+		"ERROR_REASON_WRITES_BLOCKED_DISK_FULL":         52,
+		"ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW":        53,
+		"ERROR_REASON_CHECKPOINT_NOT_READY":             54,
+		"ERROR_REASON_MIRROR_V2_LOG_ID_GAP":             55,
+		"ERROR_REASON_MIRROR_V2_LOG_ID_INVALID":         56,
+		"ERROR_REASON_STALE_INPUTS_RESOLUTION":          57,
+		"ERROR_REASON_PRELOAD_UNAVAILABLE":              58,
+		"ERROR_REASON_BALANCE_NOT_FOUND":                59,
+		"ERROR_REASON_STALE_CLUSTER_POLICY":             60,
+		"ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT": 61,
+		"ERROR_REASON_CLUSTER_POLICY_INVALID":           62,
+		"ERROR_REASON_CHECKPOINT_LIMIT_REACHED":         63,
+		"ERROR_REASON_CHECKPOINT_NOT_FOUND":             64,
+		"ERROR_REASON_SEQUENCE_EXHAUSTED":               65,
+		"ERROR_REASON_INDEX_ALREADY_EXISTS":             66,
+		"ERROR_REASON_METADATA_LIMIT_EXCEEDED":          67,
+		"ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH":   68,
+		"ERROR_REASON_SINK_CONTROLLER_MISMATCH":         69,
+		"ERROR_REASON_NUMSCRIPT_COMPILE_ERROR":          70,
+		"ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR":        71,
+		"ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS":       72,
 	}
 )
 
@@ -1045,53 +1042,6 @@ func (ChartEnforcementMode) EnumDescriptor() ([]byte, []int) {
 	return file_common_proto_rawDescGZIP(), []int{12}
 }
 
-// AccountTypePersistence controls how account volumes are stored and managed.
-type AccountTypePersistence int32
-
-const (
-	AccountTypePersistence_ACCOUNT_TYPE_NORMAL    AccountTypePersistence = 0 // Default: fully persisted
-	AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT AccountTypePersistence = 1 // Never persisted, must be zero at end of batch
-)
-
-// Enum value maps for AccountTypePersistence.
-var (
-	AccountTypePersistence_name = map[int32]string{
-		0: "ACCOUNT_TYPE_NORMAL",
-		1: "ACCOUNT_TYPE_TRANSIENT",
-	}
-	AccountTypePersistence_value = map[string]int32{
-		"ACCOUNT_TYPE_NORMAL":    0,
-		"ACCOUNT_TYPE_TRANSIENT": 1,
-	}
-)
-
-func (x AccountTypePersistence) Enum() *AccountTypePersistence {
-	p := new(AccountTypePersistence)
-	*p = x
-	return p
-}
-
-func (x AccountTypePersistence) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (AccountTypePersistence) Descriptor() protoreflect.EnumDescriptor {
-	return file_common_proto_enumTypes[13].Descriptor()
-}
-
-func (AccountTypePersistence) Type() protoreflect.EnumType {
-	return &file_common_proto_enumTypes[13]
-}
-
-func (x AccountTypePersistence) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use AccountTypePersistence.Descriptor instead.
-func (AccountTypePersistence) EnumDescriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{13}
-}
-
 // AuditField enumerates the audit fields that can be filtered. The set is
 // intentionally limited to what the audit access path can resolve efficiently
 // (index lookup or key-range bound); NOT / non-indexed fields are rejected
@@ -1150,11 +1100,11 @@ func (x AuditField) String() string {
 }
 
 func (AuditField) Descriptor() protoreflect.EnumDescriptor {
-	return file_common_proto_enumTypes[14].Descriptor()
+	return file_common_proto_enumTypes[13].Descriptor()
 }
 
 func (AuditField) Type() protoreflect.EnumType {
-	return &file_common_proto_enumTypes[14]
+	return &file_common_proto_enumTypes[13]
 }
 
 func (x AuditField) Number() protoreflect.EnumNumber {
@@ -1163,7 +1113,7 @@ func (x AuditField) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuditField.Descriptor instead.
 func (AuditField) EnumDescriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{14}
+	return file_common_proto_rawDescGZIP(), []int{13}
 }
 
 type AddressRole int32
@@ -1199,11 +1149,11 @@ func (x AddressRole) String() string {
 }
 
 func (AddressRole) Descriptor() protoreflect.EnumDescriptor {
-	return file_common_proto_enumTypes[15].Descriptor()
+	return file_common_proto_enumTypes[14].Descriptor()
 }
 
 func (AddressRole) Type() protoreflect.EnumType {
-	return &file_common_proto_enumTypes[15]
+	return &file_common_proto_enumTypes[14]
 }
 
 func (x AddressRole) Number() protoreflect.EnumNumber {
@@ -1212,7 +1162,7 @@ func (x AddressRole) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AddressRole.Descriptor instead.
 func (AddressRole) EnumDescriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{15}
+	return file_common_proto_rawDescGZIP(), []int{14}
 }
 
 type QueryTarget int32
@@ -1260,11 +1210,11 @@ func (x QueryTarget) String() string {
 }
 
 func (QueryTarget) Descriptor() protoreflect.EnumDescriptor {
-	return file_common_proto_enumTypes[16].Descriptor()
+	return file_common_proto_enumTypes[15].Descriptor()
 }
 
 func (QueryTarget) Type() protoreflect.EnumType {
-	return &file_common_proto_enumTypes[16]
+	return &file_common_proto_enumTypes[15]
 }
 
 func (x QueryTarget) Number() protoreflect.EnumNumber {
@@ -1273,7 +1223,7 @@ func (x QueryTarget) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use QueryTarget.Descriptor instead.
 func (QueryTarget) EnumDescriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{16}
+	return file_common_proto_rawDescGZIP(), []int{15}
 }
 
 type QueryMode int32
@@ -1306,11 +1256,11 @@ func (x QueryMode) String() string {
 }
 
 func (QueryMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_common_proto_enumTypes[17].Descriptor()
+	return file_common_proto_enumTypes[16].Descriptor()
 }
 
 func (QueryMode) Type() protoreflect.EnumType {
-	return &file_common_proto_enumTypes[17]
+	return &file_common_proto_enumTypes[16]
 }
 
 func (x QueryMode) Number() protoreflect.EnumNumber {
@@ -1319,7 +1269,7 @@ func (x QueryMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use QueryMode.Descriptor instead.
 func (QueryMode) EnumDescriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{17}
+	return file_common_proto_rawDescGZIP(), []int{16}
 }
 
 // MethodAuthPolicy requires every public-service RPC to choose exactly one
@@ -6318,22 +6268,11 @@ type LedgerLog struct {
 	Data  *LedgerLogPayload      `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
 	Date  *Timestamp             `protobuf:"bytes,2,opt,name=date,proto3" json:"date,omitempty"`
 	Id    uint64                 `protobuf:"fixed64,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Volumes (account+asset) DRAINED to zero by THIS log — the entry had a
-	// pre-existing non-zero balance in Pebble and this log brought it back to
-	// zero, causing the volume to be evicted from the attribute store at
-	// commit. Purged is DISJOINT from new_kept_volumes.
-	// The index builder records purged cells as no longer held
-	// for has-asset, but preserves their historical transaction address
-	// mappings. Only TRANSIENT cells are excluded from history. The usagebuilder
-	// subtracts len(purged_volumes) from VolumeCount — a draining eviction
-	// decreases the live cardinality by one.
-	PurgedVolumes []*TouchedVolume `protobuf:"bytes,4,rep,name=purged_volumes,json=purgedVolumes,proto3" json:"purged_volumes,omitempty"`
 	// Volumes (account+asset) whose PERSISTENT entry was newly created by
-	// THIS log AND SURVIVED past commit. New + kept — disjoint from
-	// purged_volumes. The usagebuilder increments
+	// THIS log. The usagebuilder increments
 	// VolumeCount by len(new_kept_volumes) — a newly-persisted key raises
 	// the live cardinality by one.
-	NewKeptVolumes []*TouchedVolume `protobuf:"bytes,5,rep,name=new_kept_volumes,json=newKeptVolumes,proto3" json:"new_kept_volumes,omitempty"`
+	NewKeptVolumes []*TouchedVolume `protobuf:"bytes,4,rep,name=new_kept_volumes,json=newKeptVolumes,proto3" json:"new_kept_volumes,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -6389,13 +6328,6 @@ func (x *LedgerLog) GetId() uint64 {
 	return 0
 }
 
-func (x *LedgerLog) GetPurgedVolumes() []*TouchedVolume {
-	if x != nil {
-		return x.PurgedVolumes
-	}
-	return nil
-}
-
 func (x *LedgerLog) GetNewKeptVolumes() []*TouchedVolume {
 	if x != nil {
 		return x.NewKeptVolumes
@@ -6404,8 +6336,7 @@ func (x *LedgerLog) GetNewKeptVolumes() []*TouchedVolume {
 }
 
 // TouchedVolume identifies a (ledger-local) volume cell — an account paired
-// with an asset and a color. Used in transient/purged volume exclusion sets
-// where the indexer must distinguish per-(asset, color) state inside a
+// with an asset and a color. The indexer distinguishes per-(asset, color) state inside a
 // multi-bucket account. The empty color is the uncolored bucket and is itself
 // just another segregated cell.
 type TouchedVolume struct {
@@ -6887,7 +6818,6 @@ type FailureDetails struct {
 	//	*FailureDetails_TransactionReferenceNotFound
 	//	*FailureDetails_TransactionReferenceTooLong
 	//	*FailureDetails_TransactionTargetMissing
-	//	*FailureDetails_TransientAccountNonZero
 	//	*FailureDetails_VolumeOverflow
 	//	*FailureDetails_AccountMetadataKeyEmpty
 	//	*FailureDetails_AccountMetadataKeyInvalidChar
@@ -8163,15 +8093,6 @@ func (x *FailureDetails) GetTransactionTargetMissing() *TransactionTargetMissing
 	return nil
 }
 
-func (x *FailureDetails) GetTransientAccountNonZero() *TransientAccountNonZeroDetails {
-	if x != nil {
-		if x, ok := x.Kind.(*FailureDetails_TransientAccountNonZero); ok {
-			return x.TransientAccountNonZero
-		}
-	}
-	return nil
-}
-
 func (x *FailureDetails) GetVolumeOverflow() *VolumeOverflowDetails {
 	if x != nil {
 		if x, ok := x.Kind.(*FailureDetails_VolumeOverflow); ok {
@@ -8878,80 +8799,76 @@ type FailureDetails_TransactionTargetMissing struct {
 	TransactionTargetMissing *TransactionTargetMissingDetails `protobuf:"bytes,135,opt,name=transaction_target_missing,json=transactionTargetMissing,proto3,oneof"`
 }
 
-type FailureDetails_TransientAccountNonZero struct {
-	TransientAccountNonZero *TransientAccountNonZeroDetails `protobuf:"bytes,136,opt,name=transient_account_non_zero,json=transientAccountNonZero,proto3,oneof"`
-}
-
 type FailureDetails_VolumeOverflow struct {
-	VolumeOverflow *VolumeOverflowDetails `protobuf:"bytes,137,opt,name=volume_overflow,json=volumeOverflow,proto3,oneof"`
+	VolumeOverflow *VolumeOverflowDetails `protobuf:"bytes,136,opt,name=volume_overflow,json=volumeOverflow,proto3,oneof"`
 }
 
 type FailureDetails_AccountMetadataKeyEmpty struct {
-	AccountMetadataKeyEmpty *AccountMetadataKeyEmptyDetails `protobuf:"bytes,138,opt,name=account_metadata_key_empty,json=accountMetadataKeyEmpty,proto3,oneof"`
+	AccountMetadataKeyEmpty *AccountMetadataKeyEmptyDetails `protobuf:"bytes,137,opt,name=account_metadata_key_empty,json=accountMetadataKeyEmpty,proto3,oneof"`
 }
 
 type FailureDetails_AccountMetadataKeyInvalidChar struct {
-	AccountMetadataKeyInvalidChar *AccountMetadataKeyInvalidCharDetails `protobuf:"bytes,139,opt,name=account_metadata_key_invalid_char,json=accountMetadataKeyInvalidChar,proto3,oneof"`
+	AccountMetadataKeyInvalidChar *AccountMetadataKeyInvalidCharDetails `protobuf:"bytes,138,opt,name=account_metadata_key_invalid_char,json=accountMetadataKeyInvalidChar,proto3,oneof"`
 }
 
 type FailureDetails_AccountMetadataValueContainsNullByte struct {
-	AccountMetadataValueContainsNullByte *AccountMetadataValueContainsNullByteDetails `protobuf:"bytes,140,opt,name=account_metadata_value_contains_null_byte,json=accountMetadataValueContainsNullByte,proto3,oneof"`
+	AccountMetadataValueContainsNullByte *AccountMetadataValueContainsNullByteDetails `protobuf:"bytes,139,opt,name=account_metadata_value_contains_null_byte,json=accountMetadataValueContainsNullByte,proto3,oneof"`
 }
 
 type FailureDetails_AccountMetadataLimitExceeded struct {
-	AccountMetadataLimitExceeded *AccountMetadataLimitExceededDetails `protobuf:"bytes,141,opt,name=account_metadata_limit_exceeded,json=accountMetadataLimitExceeded,proto3,oneof"`
+	AccountMetadataLimitExceeded *AccountMetadataLimitExceededDetails `protobuf:"bytes,140,opt,name=account_metadata_limit_exceeded,json=accountMetadataLimitExceeded,proto3,oneof"`
 }
 
 type FailureDetails_MetadataKeyLimitExceeded struct {
-	MetadataKeyLimitExceeded *MetadataKeyLimitExceededDetails `protobuf:"bytes,142,opt,name=metadata_key_limit_exceeded,json=metadataKeyLimitExceeded,proto3,oneof"`
+	MetadataKeyLimitExceeded *MetadataKeyLimitExceededDetails `protobuf:"bytes,141,opt,name=metadata_key_limit_exceeded,json=metadataKeyLimitExceeded,proto3,oneof"`
 }
 
 type FailureDetails_AccountMetadataKeyLimitExceeded struct {
-	AccountMetadataKeyLimitExceeded *AccountMetadataKeyLimitExceededDetails `protobuf:"bytes,143,opt,name=account_metadata_key_limit_exceeded,json=accountMetadataKeyLimitExceeded,proto3,oneof"`
+	AccountMetadataKeyLimitExceeded *AccountMetadataKeyLimitExceededDetails `protobuf:"bytes,142,opt,name=account_metadata_key_limit_exceeded,json=accountMetadataKeyLimitExceeded,proto3,oneof"`
 }
 
 type FailureDetails_NumscriptInsufficientFunds struct {
-	NumscriptInsufficientFunds *NumscriptInsufficientFundsDetails `protobuf:"bytes,144,opt,name=numscript_insufficient_funds,json=numscriptInsufficientFunds,proto3,oneof"`
+	NumscriptInsufficientFunds *NumscriptInsufficientFundsDetails `protobuf:"bytes,143,opt,name=numscript_insufficient_funds,json=numscriptInsufficientFunds,proto3,oneof"`
 }
 
 type FailureDetails_NumscriptDivideByZeroWithNumerator struct {
-	NumscriptDivideByZeroWithNumerator *NumscriptDivideByZeroWithNumeratorDetails `protobuf:"bytes,145,opt,name=numscript_divide_by_zero_with_numerator,json=numscriptDivideByZeroWithNumerator,proto3,oneof"`
+	NumscriptDivideByZeroWithNumerator *NumscriptDivideByZeroWithNumeratorDetails `protobuf:"bytes,144,opt,name=numscript_divide_by_zero_with_numerator,json=numscriptDivideByZeroWithNumerator,proto3,oneof"`
 }
 
 type FailureDetails_NumscriptScopedMetadataNotFound struct {
-	NumscriptScopedMetadataNotFound *NumscriptScopedMetadataNotFoundDetails `protobuf:"bytes,146,opt,name=numscript_scoped_metadata_not_found,json=numscriptScopedMetadataNotFound,proto3,oneof"`
+	NumscriptScopedMetadataNotFound *NumscriptScopedMetadataNotFoundDetails `protobuf:"bytes,145,opt,name=numscript_scoped_metadata_not_found,json=numscriptScopedMetadataNotFound,proto3,oneof"`
 }
 
 type FailureDetails_NumscriptScopedNegativeBalance struct {
-	NumscriptScopedNegativeBalance *NumscriptScopedNegativeBalanceDetails `protobuf:"bytes,147,opt,name=numscript_scoped_negative_balance,json=numscriptScopedNegativeBalance,proto3,oneof"`
+	NumscriptScopedNegativeBalance *NumscriptScopedNegativeBalanceDetails `protobuf:"bytes,146,opt,name=numscript_scoped_negative_balance,json=numscriptScopedNegativeBalance,proto3,oneof"`
 }
 
 type FailureDetails_NumscriptVersionNotFound struct {
-	NumscriptVersionNotFound *NumscriptVersionNotFoundDetails `protobuf:"bytes,148,opt,name=numscript_version_not_found,json=numscriptVersionNotFound,proto3,oneof"`
+	NumscriptVersionNotFound *NumscriptVersionNotFoundDetails `protobuf:"bytes,147,opt,name=numscript_version_not_found,json=numscriptVersionNotFound,proto3,oneof"`
 }
 
 type FailureDetails_MirrorAssetMappingInvalid struct {
-	MirrorAssetMappingInvalid *MirrorAssetMappingInvalidDetails `protobuf:"bytes,149,opt,name=mirror_asset_mapping_invalid,json=mirrorAssetMappingInvalid,proto3,oneof"`
+	MirrorAssetMappingInvalid *MirrorAssetMappingInvalidDetails `protobuf:"bytes,148,opt,name=mirror_asset_mapping_invalid,json=mirrorAssetMappingInvalid,proto3,oneof"`
 }
 
 type FailureDetails_MetadataOnlyTransactionMetadata struct {
-	MetadataOnlyTransactionMetadata *MetadataOnlyTransactionMetadataDetails `protobuf:"bytes,150,opt,name=metadata_only_transaction_metadata,json=metadataOnlyTransactionMetadata,proto3,oneof"`
+	MetadataOnlyTransactionMetadata *MetadataOnlyTransactionMetadataDetails `protobuf:"bytes,149,opt,name=metadata_only_transaction_metadata,json=metadataOnlyTransactionMetadata,proto3,oneof"`
 }
 
 type FailureDetails_MetadataOnlyReference struct {
-	MetadataOnlyReference *MetadataOnlyReferenceDetails `protobuf:"bytes,151,opt,name=metadata_only_reference,json=metadataOnlyReference,proto3,oneof"`
+	MetadataOnlyReference *MetadataOnlyReferenceDetails `protobuf:"bytes,150,opt,name=metadata_only_reference,json=metadataOnlyReference,proto3,oneof"`
 }
 
 type FailureDetails_SigningKeyAlreadyExists struct {
-	SigningKeyAlreadyExists *SigningKeyAlreadyExistsDetails `protobuf:"bytes,154,opt,name=signing_key_already_exists,json=signingKeyAlreadyExists,proto3,oneof"`
+	SigningKeyAlreadyExists *SigningKeyAlreadyExistsDetails `protobuf:"bytes,153,opt,name=signing_key_already_exists,json=signingKeyAlreadyExists,proto3,oneof"`
 }
 
 type FailureDetails_NumscriptDescriptionTooLong struct {
-	NumscriptDescriptionTooLong *NumscriptDescriptionTooLongDetails `protobuf:"bytes,152,opt,name=numscript_description_too_long,json=numscriptDescriptionTooLong,proto3,oneof"`
+	NumscriptDescriptionTooLong *NumscriptDescriptionTooLongDetails `protobuf:"bytes,151,opt,name=numscript_description_too_long,json=numscriptDescriptionTooLong,proto3,oneof"`
 }
 
 type FailureDetails_NumscriptDescriptionInvalidChar struct {
-	NumscriptDescriptionInvalidChar *NumscriptDescriptionInvalidCharDetails `protobuf:"bytes,153,opt,name=numscript_description_invalid_char,json=numscriptDescriptionInvalidChar,proto3,oneof"`
+	NumscriptDescriptionInvalidChar *NumscriptDescriptionInvalidCharDetails `protobuf:"bytes,152,opt,name=numscript_description_invalid_char,json=numscriptDescriptionInvalidChar,proto3,oneof"`
 }
 
 func (*FailureDetails_AccountAddressEmpty) isFailureDetails_Kind() {}
@@ -9223,8 +9140,6 @@ func (*FailureDetails_TransactionReferenceNotFound) isFailureDetails_Kind() {}
 func (*FailureDetails_TransactionReferenceTooLong) isFailureDetails_Kind() {}
 
 func (*FailureDetails_TransactionTargetMissing) isFailureDetails_Kind() {}
-
-func (*FailureDetails_TransientAccountNonZero) isFailureDetails_Kind() {}
 
 func (*FailureDetails_VolumeOverflow) isFailureDetails_Kind() {}
 
@@ -15926,50 +15841,6 @@ func (*TransactionTargetMissingDetails) Descriptor() ([]byte, []int) {
 	return file_common_proto_rawDescGZIP(), []int{222}
 }
 
-type TransientAccountNonZeroDetails struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Accounts      *string                `protobuf:"bytes,1,opt,name=accounts,proto3,oneof" json:"accounts,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *TransientAccountNonZeroDetails) Reset() {
-	*x = TransientAccountNonZeroDetails{}
-	mi := &file_common_proto_msgTypes[223]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *TransientAccountNonZeroDetails) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*TransientAccountNonZeroDetails) ProtoMessage() {}
-
-func (x *TransientAccountNonZeroDetails) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[223]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use TransientAccountNonZeroDetails.ProtoReflect.Descriptor instead.
-func (*TransientAccountNonZeroDetails) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{223}
-}
-
-func (x *TransientAccountNonZeroDetails) GetAccounts() string {
-	if x != nil && x.Accounts != nil {
-		return *x.Accounts
-	}
-	return ""
-}
-
 type VolumeOverflowDetails struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Account       *string                `protobuf:"bytes,1,opt,name=account,proto3,oneof" json:"account,omitempty"`
@@ -15984,7 +15855,7 @@ type VolumeOverflowDetails struct {
 
 func (x *VolumeOverflowDetails) Reset() {
 	*x = VolumeOverflowDetails{}
-	mi := &file_common_proto_msgTypes[224]
+	mi := &file_common_proto_msgTypes[223]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15996,7 +15867,7 @@ func (x *VolumeOverflowDetails) String() string {
 func (*VolumeOverflowDetails) ProtoMessage() {}
 
 func (x *VolumeOverflowDetails) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[224]
+	mi := &file_common_proto_msgTypes[223]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16009,7 +15880,7 @@ func (x *VolumeOverflowDetails) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VolumeOverflowDetails.ProtoReflect.Descriptor instead.
 func (*VolumeOverflowDetails) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{224}
+	return file_common_proto_rawDescGZIP(), []int{223}
 }
 
 func (x *VolumeOverflowDetails) GetAccount() string {
@@ -16072,7 +15943,7 @@ type OrderSkippedLog struct {
 
 func (x *OrderSkippedLog) Reset() {
 	*x = OrderSkippedLog{}
-	mi := &file_common_proto_msgTypes[225]
+	mi := &file_common_proto_msgTypes[224]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16084,7 +15955,7 @@ func (x *OrderSkippedLog) String() string {
 func (*OrderSkippedLog) ProtoMessage() {}
 
 func (x *OrderSkippedLog) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[225]
+	mi := &file_common_proto_msgTypes[224]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16097,7 +15968,7 @@ func (x *OrderSkippedLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderSkippedLog.ProtoReflect.Descriptor instead.
 func (*OrderSkippedLog) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{225}
+	return file_common_proto_rawDescGZIP(), []int{224}
 }
 
 func (x *OrderSkippedLog) GetDetails() *FailureDetails {
@@ -16130,7 +16001,7 @@ type CreatedIndexLog struct {
 
 func (x *CreatedIndexLog) Reset() {
 	*x = CreatedIndexLog{}
-	mi := &file_common_proto_msgTypes[226]
+	mi := &file_common_proto_msgTypes[225]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16142,7 +16013,7 @@ func (x *CreatedIndexLog) String() string {
 func (*CreatedIndexLog) ProtoMessage() {}
 
 func (x *CreatedIndexLog) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[226]
+	mi := &file_common_proto_msgTypes[225]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16155,7 +16026,7 @@ func (x *CreatedIndexLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatedIndexLog.ProtoReflect.Descriptor instead.
 func (*CreatedIndexLog) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{226}
+	return file_common_proto_rawDescGZIP(), []int{225}
 }
 
 func (x *CreatedIndexLog) GetId() *IndexID {
@@ -16189,7 +16060,7 @@ type DroppedIndexLog struct {
 
 func (x *DroppedIndexLog) Reset() {
 	*x = DroppedIndexLog{}
-	mi := &file_common_proto_msgTypes[227]
+	mi := &file_common_proto_msgTypes[226]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16201,7 +16072,7 @@ func (x *DroppedIndexLog) String() string {
 func (*DroppedIndexLog) ProtoMessage() {}
 
 func (x *DroppedIndexLog) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[227]
+	mi := &file_common_proto_msgTypes[226]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16214,7 +16085,7 @@ func (x *DroppedIndexLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DroppedIndexLog.ProtoReflect.Descriptor instead.
 func (*DroppedIndexLog) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{227}
+	return file_common_proto_rawDescGZIP(), []int{226}
 }
 
 func (x *DroppedIndexLog) GetId() *IndexID {
@@ -16233,7 +16104,7 @@ type FilledGapLog struct {
 
 func (x *FilledGapLog) Reset() {
 	*x = FilledGapLog{}
-	mi := &file_common_proto_msgTypes[228]
+	mi := &file_common_proto_msgTypes[227]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16245,7 +16116,7 @@ func (x *FilledGapLog) String() string {
 func (*FilledGapLog) ProtoMessage() {}
 
 func (x *FilledGapLog) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[228]
+	mi := &file_common_proto_msgTypes[227]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16258,7 +16129,7 @@ func (x *FilledGapLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilledGapLog.ProtoReflect.Descriptor instead.
 func (*FilledGapLog) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{228}
+	return file_common_proto_rawDescGZIP(), []int{227}
 }
 
 func (x *FilledGapLog) GetOriginalId() uint64 {
@@ -16278,7 +16149,7 @@ type CreatedTransaction struct {
 
 func (x *CreatedTransaction) Reset() {
 	*x = CreatedTransaction{}
-	mi := &file_common_proto_msgTypes[229]
+	mi := &file_common_proto_msgTypes[228]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16290,7 +16161,7 @@ func (x *CreatedTransaction) String() string {
 func (*CreatedTransaction) ProtoMessage() {}
 
 func (x *CreatedTransaction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[229]
+	mi := &file_common_proto_msgTypes[228]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16303,7 +16174,7 @@ func (x *CreatedTransaction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatedTransaction.ProtoReflect.Descriptor instead.
 func (*CreatedTransaction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{229}
+	return file_common_proto_rawDescGZIP(), []int{228}
 }
 
 func (x *CreatedTransaction) GetTransaction() *Transaction {
@@ -16330,7 +16201,7 @@ type RevertedTransaction struct {
 
 func (x *RevertedTransaction) Reset() {
 	*x = RevertedTransaction{}
-	mi := &file_common_proto_msgTypes[230]
+	mi := &file_common_proto_msgTypes[229]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16342,7 +16213,7 @@ func (x *RevertedTransaction) String() string {
 func (*RevertedTransaction) ProtoMessage() {}
 
 func (x *RevertedTransaction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[230]
+	mi := &file_common_proto_msgTypes[229]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16355,7 +16226,7 @@ func (x *RevertedTransaction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevertedTransaction.ProtoReflect.Descriptor instead.
 func (*RevertedTransaction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{230}
+	return file_common_proto_rawDescGZIP(), []int{229}
 }
 
 func (x *RevertedTransaction) GetRevertedTransactionId() uint64 {
@@ -16382,7 +16253,7 @@ type SavedMetadata struct {
 
 func (x *SavedMetadata) Reset() {
 	*x = SavedMetadata{}
-	mi := &file_common_proto_msgTypes[231]
+	mi := &file_common_proto_msgTypes[230]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16394,7 +16265,7 @@ func (x *SavedMetadata) String() string {
 func (*SavedMetadata) ProtoMessage() {}
 
 func (x *SavedMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[231]
+	mi := &file_common_proto_msgTypes[230]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16407,7 +16278,7 @@ func (x *SavedMetadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SavedMetadata.ProtoReflect.Descriptor instead.
 func (*SavedMetadata) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{231}
+	return file_common_proto_rawDescGZIP(), []int{230}
 }
 
 func (x *SavedMetadata) GetTarget() *Target {
@@ -16434,7 +16305,7 @@ type DeletedMetadata struct {
 
 func (x *DeletedMetadata) Reset() {
 	*x = DeletedMetadata{}
-	mi := &file_common_proto_msgTypes[232]
+	mi := &file_common_proto_msgTypes[231]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16446,7 +16317,7 @@ func (x *DeletedMetadata) String() string {
 func (*DeletedMetadata) ProtoMessage() {}
 
 func (x *DeletedMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[232]
+	mi := &file_common_proto_msgTypes[231]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16459,7 +16330,7 @@ func (x *DeletedMetadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletedMetadata.ProtoReflect.Descriptor instead.
 func (*DeletedMetadata) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{232}
+	return file_common_proto_rawDescGZIP(), []int{231}
 }
 
 func (x *DeletedMetadata) GetTarget() *Target {
@@ -16488,7 +16359,7 @@ type SetMetadataFieldTypeLog struct {
 
 func (x *SetMetadataFieldTypeLog) Reset() {
 	*x = SetMetadataFieldTypeLog{}
-	mi := &file_common_proto_msgTypes[233]
+	mi := &file_common_proto_msgTypes[232]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16500,7 +16371,7 @@ func (x *SetMetadataFieldTypeLog) String() string {
 func (*SetMetadataFieldTypeLog) ProtoMessage() {}
 
 func (x *SetMetadataFieldTypeLog) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[233]
+	mi := &file_common_proto_msgTypes[232]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16513,7 +16384,7 @@ func (x *SetMetadataFieldTypeLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMetadataFieldTypeLog.ProtoReflect.Descriptor instead.
 func (*SetMetadataFieldTypeLog) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{233}
+	return file_common_proto_rawDescGZIP(), []int{232}
 }
 
 func (x *SetMetadataFieldTypeLog) GetTargetType() TargetType {
@@ -16551,7 +16422,7 @@ type RemovedMetadataFieldTypeLog struct {
 
 func (x *RemovedMetadataFieldTypeLog) Reset() {
 	*x = RemovedMetadataFieldTypeLog{}
-	mi := &file_common_proto_msgTypes[234]
+	mi := &file_common_proto_msgTypes[233]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16563,7 +16434,7 @@ func (x *RemovedMetadataFieldTypeLog) String() string {
 func (*RemovedMetadataFieldTypeLog) ProtoMessage() {}
 
 func (x *RemovedMetadataFieldTypeLog) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[234]
+	mi := &file_common_proto_msgTypes[233]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16576,7 +16447,7 @@ func (x *RemovedMetadataFieldTypeLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovedMetadataFieldTypeLog.ProtoReflect.Descriptor instead.
 func (*RemovedMetadataFieldTypeLog) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{234}
+	return file_common_proto_rawDescGZIP(), []int{233}
 }
 
 func (x *RemovedMetadataFieldTypeLog) GetTargetType() TargetType {
@@ -16625,7 +16496,7 @@ type MirrorSourceConfig struct {
 
 func (x *MirrorSourceConfig) Reset() {
 	*x = MirrorSourceConfig{}
-	mi := &file_common_proto_msgTypes[235]
+	mi := &file_common_proto_msgTypes[234]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16637,7 +16508,7 @@ func (x *MirrorSourceConfig) String() string {
 func (*MirrorSourceConfig) ProtoMessage() {}
 
 func (x *MirrorSourceConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[235]
+	mi := &file_common_proto_msgTypes[234]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16650,7 +16521,7 @@ func (x *MirrorSourceConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MirrorSourceConfig.ProtoReflect.Descriptor instead.
 func (*MirrorSourceConfig) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{235}
+	return file_common_proto_rawDescGZIP(), []int{234}
 }
 
 func (x *MirrorSourceConfig) GetLedgerName() string {
@@ -16741,7 +16612,7 @@ type MirrorAssetMapping struct {
 
 func (x *MirrorAssetMapping) Reset() {
 	*x = MirrorAssetMapping{}
-	mi := &file_common_proto_msgTypes[236]
+	mi := &file_common_proto_msgTypes[235]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16753,7 +16624,7 @@ func (x *MirrorAssetMapping) String() string {
 func (*MirrorAssetMapping) ProtoMessage() {}
 
 func (x *MirrorAssetMapping) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[236]
+	mi := &file_common_proto_msgTypes[235]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16766,7 +16637,7 @@ func (x *MirrorAssetMapping) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MirrorAssetMapping.ProtoReflect.Descriptor instead.
 func (*MirrorAssetMapping) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{236}
+	return file_common_proto_rawDescGZIP(), []int{235}
 }
 
 func (x *MirrorAssetMapping) GetSourceAsset() string {
@@ -16823,7 +16694,7 @@ type MirrorRewriteRule struct {
 
 func (x *MirrorRewriteRule) Reset() {
 	*x = MirrorRewriteRule{}
-	mi := &file_common_proto_msgTypes[237]
+	mi := &file_common_proto_msgTypes[236]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16835,7 +16706,7 @@ func (x *MirrorRewriteRule) String() string {
 func (*MirrorRewriteRule) ProtoMessage() {}
 
 func (x *MirrorRewriteRule) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[237]
+	mi := &file_common_proto_msgTypes[236]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16848,7 +16719,7 @@ func (x *MirrorRewriteRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MirrorRewriteRule.ProtoReflect.Descriptor instead.
 func (*MirrorRewriteRule) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{237}
+	return file_common_proto_rawDescGZIP(), []int{236}
 }
 
 func (x *MirrorRewriteRule) GetScope() isMirrorRewriteRule_Scope {
@@ -16954,7 +16825,7 @@ type CreatedTransactionRule struct {
 
 func (x *CreatedTransactionRule) Reset() {
 	*x = CreatedTransactionRule{}
-	mi := &file_common_proto_msgTypes[238]
+	mi := &file_common_proto_msgTypes[237]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16966,7 +16837,7 @@ func (x *CreatedTransactionRule) String() string {
 func (*CreatedTransactionRule) ProtoMessage() {}
 
 func (x *CreatedTransactionRule) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[238]
+	mi := &file_common_proto_msgTypes[237]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16979,7 +16850,7 @@ func (x *CreatedTransactionRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatedTransactionRule.ProtoReflect.Descriptor instead.
 func (*CreatedTransactionRule) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{238}
+	return file_common_proto_rawDescGZIP(), []int{237}
 }
 
 func (x *CreatedTransactionRule) GetMatch() string {
@@ -17006,7 +16877,7 @@ type RevertedTransactionRule struct {
 
 func (x *RevertedTransactionRule) Reset() {
 	*x = RevertedTransactionRule{}
-	mi := &file_common_proto_msgTypes[239]
+	mi := &file_common_proto_msgTypes[238]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17018,7 +16889,7 @@ func (x *RevertedTransactionRule) String() string {
 func (*RevertedTransactionRule) ProtoMessage() {}
 
 func (x *RevertedTransactionRule) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[239]
+	mi := &file_common_proto_msgTypes[238]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17031,7 +16902,7 @@ func (x *RevertedTransactionRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevertedTransactionRule.ProtoReflect.Descriptor instead.
 func (*RevertedTransactionRule) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{239}
+	return file_common_proto_rawDescGZIP(), []int{238}
 }
 
 func (x *RevertedTransactionRule) GetMatch() string {
@@ -17058,7 +16929,7 @@ type SavedMetadataRule struct {
 
 func (x *SavedMetadataRule) Reset() {
 	*x = SavedMetadataRule{}
-	mi := &file_common_proto_msgTypes[240]
+	mi := &file_common_proto_msgTypes[239]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17070,7 +16941,7 @@ func (x *SavedMetadataRule) String() string {
 func (*SavedMetadataRule) ProtoMessage() {}
 
 func (x *SavedMetadataRule) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[240]
+	mi := &file_common_proto_msgTypes[239]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17083,7 +16954,7 @@ func (x *SavedMetadataRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SavedMetadataRule.ProtoReflect.Descriptor instead.
 func (*SavedMetadataRule) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{240}
+	return file_common_proto_rawDescGZIP(), []int{239}
 }
 
 func (x *SavedMetadataRule) GetMatch() string {
@@ -17110,7 +16981,7 @@ type DeletedMetadataRule struct {
 
 func (x *DeletedMetadataRule) Reset() {
 	*x = DeletedMetadataRule{}
-	mi := &file_common_proto_msgTypes[241]
+	mi := &file_common_proto_msgTypes[240]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17122,7 +16993,7 @@ func (x *DeletedMetadataRule) String() string {
 func (*DeletedMetadataRule) ProtoMessage() {}
 
 func (x *DeletedMetadataRule) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[241]
+	mi := &file_common_proto_msgTypes[240]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17135,7 +17006,7 @@ func (x *DeletedMetadataRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletedMetadataRule.ProtoReflect.Descriptor instead.
 func (*DeletedMetadataRule) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{241}
+	return file_common_proto_rawDescGZIP(), []int{240}
 }
 
 func (x *DeletedMetadataRule) GetMatch() string {
@@ -17166,7 +17037,7 @@ type AnyVariantRule struct {
 
 func (x *AnyVariantRule) Reset() {
 	*x = AnyVariantRule{}
-	mi := &file_common_proto_msgTypes[242]
+	mi := &file_common_proto_msgTypes[241]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17178,7 +17049,7 @@ func (x *AnyVariantRule) String() string {
 func (*AnyVariantRule) ProtoMessage() {}
 
 func (x *AnyVariantRule) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[242]
+	mi := &file_common_proto_msgTypes[241]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17191,7 +17062,7 @@ func (x *AnyVariantRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnyVariantRule.ProtoReflect.Descriptor instead.
 func (*AnyVariantRule) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{242}
+	return file_common_proto_rawDescGZIP(), []int{241}
 }
 
 func (x *AnyVariantRule) GetMatch() string {
@@ -17226,7 +17097,7 @@ type CreatedTransactionAction struct {
 
 func (x *CreatedTransactionAction) Reset() {
 	*x = CreatedTransactionAction{}
-	mi := &file_common_proto_msgTypes[243]
+	mi := &file_common_proto_msgTypes[242]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17238,7 +17109,7 @@ func (x *CreatedTransactionAction) String() string {
 func (*CreatedTransactionAction) ProtoMessage() {}
 
 func (x *CreatedTransactionAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[243]
+	mi := &file_common_proto_msgTypes[242]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17251,7 +17122,7 @@ func (x *CreatedTransactionAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatedTransactionAction.ProtoReflect.Descriptor instead.
 func (*CreatedTransactionAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{243}
+	return file_common_proto_rawDescGZIP(), []int{242}
 }
 
 func (x *CreatedTransactionAction) GetAction() isCreatedTransactionAction_Action {
@@ -17385,7 +17256,7 @@ type RevertedTransactionAction struct {
 
 func (x *RevertedTransactionAction) Reset() {
 	*x = RevertedTransactionAction{}
-	mi := &file_common_proto_msgTypes[244]
+	mi := &file_common_proto_msgTypes[243]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17397,7 +17268,7 @@ func (x *RevertedTransactionAction) String() string {
 func (*RevertedTransactionAction) ProtoMessage() {}
 
 func (x *RevertedTransactionAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[244]
+	mi := &file_common_proto_msgTypes[243]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17410,7 +17281,7 @@ func (x *RevertedTransactionAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevertedTransactionAction.ProtoReflect.Descriptor instead.
 func (*RevertedTransactionAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{244}
+	return file_common_proto_rawDescGZIP(), []int{243}
 }
 
 func (x *RevertedTransactionAction) GetAction() isRevertedTransactionAction_Action {
@@ -17499,7 +17370,7 @@ type SavedMetadataAction struct {
 
 func (x *SavedMetadataAction) Reset() {
 	*x = SavedMetadataAction{}
-	mi := &file_common_proto_msgTypes[245]
+	mi := &file_common_proto_msgTypes[244]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17511,7 +17382,7 @@ func (x *SavedMetadataAction) String() string {
 func (*SavedMetadataAction) ProtoMessage() {}
 
 func (x *SavedMetadataAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[245]
+	mi := &file_common_proto_msgTypes[244]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17524,7 +17395,7 @@ func (x *SavedMetadataAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SavedMetadataAction.ProtoReflect.Descriptor instead.
 func (*SavedMetadataAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{245}
+	return file_common_proto_rawDescGZIP(), []int{244}
 }
 
 func (x *SavedMetadataAction) GetAction() isSavedMetadataAction_Action {
@@ -17611,7 +17482,7 @@ type DeletedMetadataAction struct {
 
 func (x *DeletedMetadataAction) Reset() {
 	*x = DeletedMetadataAction{}
-	mi := &file_common_proto_msgTypes[246]
+	mi := &file_common_proto_msgTypes[245]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17623,7 +17494,7 @@ func (x *DeletedMetadataAction) String() string {
 func (*DeletedMetadataAction) ProtoMessage() {}
 
 func (x *DeletedMetadataAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[246]
+	mi := &file_common_proto_msgTypes[245]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17636,7 +17507,7 @@ func (x *DeletedMetadataAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletedMetadataAction.ProtoReflect.Descriptor instead.
 func (*DeletedMetadataAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{246}
+	return file_common_proto_rawDescGZIP(), []int{245}
 }
 
 func (x *DeletedMetadataAction) GetAction() isDeletedMetadataAction_Action {
@@ -17693,7 +17564,7 @@ type AnyVariantAction struct {
 
 func (x *AnyVariantAction) Reset() {
 	*x = AnyVariantAction{}
-	mi := &file_common_proto_msgTypes[247]
+	mi := &file_common_proto_msgTypes[246]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17705,7 +17576,7 @@ func (x *AnyVariantAction) String() string {
 func (*AnyVariantAction) ProtoMessage() {}
 
 func (x *AnyVariantAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[247]
+	mi := &file_common_proto_msgTypes[246]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17718,7 +17589,7 @@ func (x *AnyVariantAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnyVariantAction.ProtoReflect.Descriptor instead.
 func (*AnyVariantAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{247}
+	return file_common_proto_rawDescGZIP(), []int{246}
 }
 
 func (x *AnyVariantAction) GetAction() isAnyVariantAction_Action {
@@ -17772,7 +17643,7 @@ type RewriteAddressAction struct {
 
 func (x *RewriteAddressAction) Reset() {
 	*x = RewriteAddressAction{}
-	mi := &file_common_proto_msgTypes[248]
+	mi := &file_common_proto_msgTypes[247]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17784,7 +17655,7 @@ func (x *RewriteAddressAction) String() string {
 func (*RewriteAddressAction) ProtoMessage() {}
 
 func (x *RewriteAddressAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[248]
+	mi := &file_common_proto_msgTypes[247]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17797,7 +17668,7 @@ func (x *RewriteAddressAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RewriteAddressAction.ProtoReflect.Descriptor instead.
 func (*RewriteAddressAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{248}
+	return file_common_proto_rawDescGZIP(), []int{247}
 }
 
 func (x *RewriteAddressAction) GetPattern() string {
@@ -17840,7 +17711,7 @@ type SetMetadataAction struct {
 
 func (x *SetMetadataAction) Reset() {
 	*x = SetMetadataAction{}
-	mi := &file_common_proto_msgTypes[249]
+	mi := &file_common_proto_msgTypes[248]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17852,7 +17723,7 @@ func (x *SetMetadataAction) String() string {
 func (*SetMetadataAction) ProtoMessage() {}
 
 func (x *SetMetadataAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[249]
+	mi := &file_common_proto_msgTypes[248]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17865,7 +17736,7 @@ func (x *SetMetadataAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMetadataAction.ProtoReflect.Descriptor instead.
 func (*SetMetadataAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{249}
+	return file_common_proto_rawDescGZIP(), []int{248}
 }
 
 func (x *SetMetadataAction) GetKey() string {
@@ -17932,7 +17803,7 @@ type DeleteMetadataAction struct {
 
 func (x *DeleteMetadataAction) Reset() {
 	*x = DeleteMetadataAction{}
-	mi := &file_common_proto_msgTypes[250]
+	mi := &file_common_proto_msgTypes[249]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17944,7 +17815,7 @@ func (x *DeleteMetadataAction) String() string {
 func (*DeleteMetadataAction) ProtoMessage() {}
 
 func (x *DeleteMetadataAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[250]
+	mi := &file_common_proto_msgTypes[249]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17957,7 +17828,7 @@ func (x *DeleteMetadataAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMetadataAction.ProtoReflect.Descriptor instead.
 func (*DeleteMetadataAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{250}
+	return file_common_proto_rawDescGZIP(), []int{249}
 }
 
 func (x *DeleteMetadataAction) GetKey() string {
@@ -17986,7 +17857,7 @@ type SetAccountMetadataAction struct {
 
 func (x *SetAccountMetadataAction) Reset() {
 	*x = SetAccountMetadataAction{}
-	mi := &file_common_proto_msgTypes[251]
+	mi := &file_common_proto_msgTypes[250]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17998,7 +17869,7 @@ func (x *SetAccountMetadataAction) String() string {
 func (*SetAccountMetadataAction) ProtoMessage() {}
 
 func (x *SetAccountMetadataAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[251]
+	mi := &file_common_proto_msgTypes[250]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18011,7 +17882,7 @@ func (x *SetAccountMetadataAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAccountMetadataAction.ProtoReflect.Descriptor instead.
 func (*SetAccountMetadataAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{251}
+	return file_common_proto_rawDescGZIP(), []int{250}
 }
 
 func (x *SetAccountMetadataAction) GetAccount() string {
@@ -18086,7 +17957,7 @@ type DeleteAccountMetadataAction struct {
 
 func (x *DeleteAccountMetadataAction) Reset() {
 	*x = DeleteAccountMetadataAction{}
-	mi := &file_common_proto_msgTypes[252]
+	mi := &file_common_proto_msgTypes[251]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18098,7 +17969,7 @@ func (x *DeleteAccountMetadataAction) String() string {
 func (*DeleteAccountMetadataAction) ProtoMessage() {}
 
 func (x *DeleteAccountMetadataAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[252]
+	mi := &file_common_proto_msgTypes[251]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18111,7 +17982,7 @@ func (x *DeleteAccountMetadataAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAccountMetadataAction.ProtoReflect.Descriptor instead.
 func (*DeleteAccountMetadataAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{252}
+	return file_common_proto_rawDescGZIP(), []int{251}
 }
 
 func (x *DeleteAccountMetadataAction) GetAccount() string {
@@ -18144,7 +18015,7 @@ type SetAccountMetadataFromAddressAction struct {
 
 func (x *SetAccountMetadataFromAddressAction) Reset() {
 	*x = SetAccountMetadataFromAddressAction{}
-	mi := &file_common_proto_msgTypes[253]
+	mi := &file_common_proto_msgTypes[252]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18156,7 +18027,7 @@ func (x *SetAccountMetadataFromAddressAction) String() string {
 func (*SetAccountMetadataFromAddressAction) ProtoMessage() {}
 
 func (x *SetAccountMetadataFromAddressAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[253]
+	mi := &file_common_proto_msgTypes[252]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18169,7 +18040,7 @@ func (x *SetAccountMetadataFromAddressAction) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use SetAccountMetadataFromAddressAction.ProtoReflect.Descriptor instead.
 func (*SetAccountMetadataFromAddressAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{253}
+	return file_common_proto_rawDescGZIP(), []int{252}
 }
 
 func (x *SetAccountMetadataFromAddressAction) GetPattern() string {
@@ -18197,7 +18068,7 @@ type SetAccountMetadataFromAddressReplacement struct {
 
 func (x *SetAccountMetadataFromAddressReplacement) Reset() {
 	*x = SetAccountMetadataFromAddressReplacement{}
-	mi := &file_common_proto_msgTypes[254]
+	mi := &file_common_proto_msgTypes[253]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18209,7 +18080,7 @@ func (x *SetAccountMetadataFromAddressReplacement) String() string {
 func (*SetAccountMetadataFromAddressReplacement) ProtoMessage() {}
 
 func (x *SetAccountMetadataFromAddressReplacement) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[254]
+	mi := &file_common_proto_msgTypes[253]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18222,7 +18093,7 @@ func (x *SetAccountMetadataFromAddressReplacement) ProtoReflect() protoreflect.M
 
 // Deprecated: Use SetAccountMetadataFromAddressReplacement.ProtoReflect.Descriptor instead.
 func (*SetAccountMetadataFromAddressReplacement) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{254}
+	return file_common_proto_rawDescGZIP(), []int{253}
 }
 
 func (x *SetAccountMetadataFromAddressReplacement) GetKey() string {
@@ -18254,7 +18125,7 @@ type DropAction struct {
 
 func (x *DropAction) Reset() {
 	*x = DropAction{}
-	mi := &file_common_proto_msgTypes[255]
+	mi := &file_common_proto_msgTypes[254]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18266,7 +18137,7 @@ func (x *DropAction) String() string {
 func (*DropAction) ProtoMessage() {}
 
 func (x *DropAction) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[255]
+	mi := &file_common_proto_msgTypes[254]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18279,7 +18150,7 @@ func (x *DropAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DropAction.ProtoReflect.Descriptor instead.
 func (*DropAction) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{255}
+	return file_common_proto_rawDescGZIP(), []int{254}
 }
 
 type HttpMirrorSourceConfig struct {
@@ -18292,7 +18163,7 @@ type HttpMirrorSourceConfig struct {
 
 func (x *HttpMirrorSourceConfig) Reset() {
 	*x = HttpMirrorSourceConfig{}
-	mi := &file_common_proto_msgTypes[256]
+	mi := &file_common_proto_msgTypes[255]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18304,7 +18175,7 @@ func (x *HttpMirrorSourceConfig) String() string {
 func (*HttpMirrorSourceConfig) ProtoMessage() {}
 
 func (x *HttpMirrorSourceConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[256]
+	mi := &file_common_proto_msgTypes[255]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18317,7 +18188,7 @@ func (x *HttpMirrorSourceConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HttpMirrorSourceConfig.ProtoReflect.Descriptor instead.
 func (*HttpMirrorSourceConfig) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{256}
+	return file_common_proto_rawDescGZIP(), []int{255}
 }
 
 func (x *HttpMirrorSourceConfig) GetBaseUrl() string {
@@ -18346,7 +18217,7 @@ type OAuth2ClientCredentials struct {
 
 func (x *OAuth2ClientCredentials) Reset() {
 	*x = OAuth2ClientCredentials{}
-	mi := &file_common_proto_msgTypes[257]
+	mi := &file_common_proto_msgTypes[256]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18358,7 +18229,7 @@ func (x *OAuth2ClientCredentials) String() string {
 func (*OAuth2ClientCredentials) ProtoMessage() {}
 
 func (x *OAuth2ClientCredentials) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[257]
+	mi := &file_common_proto_msgTypes[256]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18371,7 +18242,7 @@ func (x *OAuth2ClientCredentials) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuth2ClientCredentials.ProtoReflect.Descriptor instead.
 func (*OAuth2ClientCredentials) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{257}
+	return file_common_proto_rawDescGZIP(), []int{256}
 }
 
 func (x *OAuth2ClientCredentials) GetClientId() string {
@@ -18417,7 +18288,7 @@ type PostgresMirrorSourceConfig struct {
 
 func (x *PostgresMirrorSourceConfig) Reset() {
 	*x = PostgresMirrorSourceConfig{}
-	mi := &file_common_proto_msgTypes[258]
+	mi := &file_common_proto_msgTypes[257]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18429,7 +18300,7 @@ func (x *PostgresMirrorSourceConfig) String() string {
 func (*PostgresMirrorSourceConfig) ProtoMessage() {}
 
 func (x *PostgresMirrorSourceConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[258]
+	mi := &file_common_proto_msgTypes[257]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18442,7 +18313,7 @@ func (x *PostgresMirrorSourceConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostgresMirrorSourceConfig.ProtoReflect.Descriptor instead.
 func (*PostgresMirrorSourceConfig) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{258}
+	return file_common_proto_rawDescGZIP(), []int{257}
 }
 
 func (x *PostgresMirrorSourceConfig) GetDsn() string {
@@ -18475,7 +18346,7 @@ type PostgresAwsIamAuth struct {
 
 func (x *PostgresAwsIamAuth) Reset() {
 	*x = PostgresAwsIamAuth{}
-	mi := &file_common_proto_msgTypes[259]
+	mi := &file_common_proto_msgTypes[258]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18487,7 +18358,7 @@ func (x *PostgresAwsIamAuth) String() string {
 func (*PostgresAwsIamAuth) ProtoMessage() {}
 
 func (x *PostgresAwsIamAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[259]
+	mi := &file_common_proto_msgTypes[258]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18500,7 +18371,7 @@ func (x *PostgresAwsIamAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostgresAwsIamAuth.ProtoReflect.Descriptor instead.
 func (*PostgresAwsIamAuth) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{259}
+	return file_common_proto_rawDescGZIP(), []int{258}
 }
 
 func (x *PostgresAwsIamAuth) GetRegion() string {
@@ -18527,7 +18398,7 @@ type MirrorSyncError struct {
 
 func (x *MirrorSyncError) Reset() {
 	*x = MirrorSyncError{}
-	mi := &file_common_proto_msgTypes[260]
+	mi := &file_common_proto_msgTypes[259]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18539,7 +18410,7 @@ func (x *MirrorSyncError) String() string {
 func (*MirrorSyncError) ProtoMessage() {}
 
 func (x *MirrorSyncError) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[260]
+	mi := &file_common_proto_msgTypes[259]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18552,7 +18423,7 @@ func (x *MirrorSyncError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MirrorSyncError.ProtoReflect.Descriptor instead.
 func (*MirrorSyncError) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{260}
+	return file_common_proto_rawDescGZIP(), []int{259}
 }
 
 func (x *MirrorSyncError) GetMessage() string {
@@ -18586,7 +18457,7 @@ type MirrorSyncProgress struct {
 
 func (x *MirrorSyncProgress) Reset() {
 	*x = MirrorSyncProgress{}
-	mi := &file_common_proto_msgTypes[261]
+	mi := &file_common_proto_msgTypes[260]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18598,7 +18469,7 @@ func (x *MirrorSyncProgress) String() string {
 func (*MirrorSyncProgress) ProtoMessage() {}
 
 func (x *MirrorSyncProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[261]
+	mi := &file_common_proto_msgTypes[260]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18611,7 +18482,7 @@ func (x *MirrorSyncProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MirrorSyncProgress.ProtoReflect.Descriptor instead.
 func (*MirrorSyncProgress) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{261}
+	return file_common_proto_rawDescGZIP(), []int{260}
 }
 
 func (x *MirrorSyncProgress) GetState() MirrorSyncState {
@@ -18672,7 +18543,7 @@ type LedgerInfo struct {
 
 func (x *LedgerInfo) Reset() {
 	*x = LedgerInfo{}
-	mi := &file_common_proto_msgTypes[262]
+	mi := &file_common_proto_msgTypes[261]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18684,7 +18555,7 @@ func (x *LedgerInfo) String() string {
 func (*LedgerInfo) ProtoMessage() {}
 
 func (x *LedgerInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[262]
+	mi := &file_common_proto_msgTypes[261]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18697,7 +18568,7 @@ func (x *LedgerInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerInfo.ProtoReflect.Descriptor instead.
 func (*LedgerInfo) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{262}
+	return file_common_proto_rawDescGZIP(), []int{261}
 }
 
 func (x *LedgerInfo) GetName() string {
@@ -18788,7 +18659,7 @@ type SaveMetadataCommand struct {
 
 func (x *SaveMetadataCommand) Reset() {
 	*x = SaveMetadataCommand{}
-	mi := &file_common_proto_msgTypes[263]
+	mi := &file_common_proto_msgTypes[262]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18800,7 +18671,7 @@ func (x *SaveMetadataCommand) String() string {
 func (*SaveMetadataCommand) ProtoMessage() {}
 
 func (x *SaveMetadataCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[263]
+	mi := &file_common_proto_msgTypes[262]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18813,7 +18684,7 @@ func (x *SaveMetadataCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveMetadataCommand.ProtoReflect.Descriptor instead.
 func (*SaveMetadataCommand) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{263}
+	return file_common_proto_rawDescGZIP(), []int{262}
 }
 
 func (x *SaveMetadataCommand) GetTarget() *Target {
@@ -18841,7 +18712,7 @@ type DeleteMetadataCommand struct {
 
 func (x *DeleteMetadataCommand) Reset() {
 	*x = DeleteMetadataCommand{}
-	mi := &file_common_proto_msgTypes[264]
+	mi := &file_common_proto_msgTypes[263]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18853,7 +18724,7 @@ func (x *DeleteMetadataCommand) String() string {
 func (*DeleteMetadataCommand) ProtoMessage() {}
 
 func (x *DeleteMetadataCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[264]
+	mi := &file_common_proto_msgTypes[263]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18866,7 +18737,7 @@ func (x *DeleteMetadataCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMetadataCommand.ProtoReflect.Descriptor instead.
 func (*DeleteMetadataCommand) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{264}
+	return file_common_proto_rawDescGZIP(), []int{263}
 }
 
 func (x *DeleteMetadataCommand) GetTarget() *Target {
@@ -18916,7 +18787,7 @@ type TransactionState struct {
 
 func (x *TransactionState) Reset() {
 	*x = TransactionState{}
-	mi := &file_common_proto_msgTypes[265]
+	mi := &file_common_proto_msgTypes[264]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18928,7 +18799,7 @@ func (x *TransactionState) String() string {
 func (*TransactionState) ProtoMessage() {}
 
 func (x *TransactionState) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[265]
+	mi := &file_common_proto_msgTypes[264]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18941,7 +18812,7 @@ func (x *TransactionState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransactionState.ProtoReflect.Descriptor instead.
 func (*TransactionState) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{265}
+	return file_common_proto_rawDescGZIP(), []int{264}
 }
 
 func (x *TransactionState) GetCreatedByLog() uint64 {
@@ -19019,7 +18890,7 @@ type IdempotencyKeyValue struct {
 
 func (x *IdempotencyKeyValue) Reset() {
 	*x = IdempotencyKeyValue{}
-	mi := &file_common_proto_msgTypes[266]
+	mi := &file_common_proto_msgTypes[265]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19031,7 +18902,7 @@ func (x *IdempotencyKeyValue) String() string {
 func (*IdempotencyKeyValue) ProtoMessage() {}
 
 func (x *IdempotencyKeyValue) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[266]
+	mi := &file_common_proto_msgTypes[265]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19044,7 +18915,7 @@ func (x *IdempotencyKeyValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdempotencyKeyValue.ProtoReflect.Descriptor instead.
 func (*IdempotencyKeyValue) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{266}
+	return file_common_proto_rawDescGZIP(), []int{265}
 }
 
 func (x *IdempotencyKeyValue) GetFirstLogSequence() uint64 {
@@ -19102,7 +18973,7 @@ type IdempotencyFailure struct {
 
 func (x *IdempotencyFailure) Reset() {
 	*x = IdempotencyFailure{}
-	mi := &file_common_proto_msgTypes[267]
+	mi := &file_common_proto_msgTypes[266]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19114,7 +18985,7 @@ func (x *IdempotencyFailure) String() string {
 func (*IdempotencyFailure) ProtoMessage() {}
 
 func (x *IdempotencyFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[267]
+	mi := &file_common_proto_msgTypes[266]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19127,7 +18998,7 @@ func (x *IdempotencyFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdempotencyFailure.ProtoReflect.Descriptor instead.
 func (*IdempotencyFailure) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{267}
+	return file_common_proto_rawDescGZIP(), []int{266}
 }
 
 func (x *IdempotencyFailure) GetDetails() *FailureDetails {
@@ -19147,7 +19018,7 @@ type TransactionReferenceValue struct {
 
 func (x *TransactionReferenceValue) Reset() {
 	*x = TransactionReferenceValue{}
-	mi := &file_common_proto_msgTypes[268]
+	mi := &file_common_proto_msgTypes[267]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19159,7 +19030,7 @@ func (x *TransactionReferenceValue) String() string {
 func (*TransactionReferenceValue) ProtoMessage() {}
 
 func (x *TransactionReferenceValue) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[268]
+	mi := &file_common_proto_msgTypes[267]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19172,7 +19043,7 @@ func (x *TransactionReferenceValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransactionReferenceValue.ProtoReflect.Descriptor instead.
 func (*TransactionReferenceValue) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{268}
+	return file_common_proto_rawDescGZIP(), []int{267}
 }
 
 func (x *TransactionReferenceValue) GetTransactionId() uint64 {
@@ -19192,7 +19063,7 @@ type NumscriptVersionValue struct {
 
 func (x *NumscriptVersionValue) Reset() {
 	*x = NumscriptVersionValue{}
-	mi := &file_common_proto_msgTypes[269]
+	mi := &file_common_proto_msgTypes[268]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19204,7 +19075,7 @@ func (x *NumscriptVersionValue) String() string {
 func (*NumscriptVersionValue) ProtoMessage() {}
 
 func (x *NumscriptVersionValue) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[269]
+	mi := &file_common_proto_msgTypes[268]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19217,7 +19088,7 @@ func (x *NumscriptVersionValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NumscriptVersionValue.ProtoReflect.Descriptor instead.
 func (*NumscriptVersionValue) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{269}
+	return file_common_proto_rawDescGZIP(), []int{268}
 }
 
 func (x *NumscriptVersionValue) GetVersion() string {
@@ -19244,7 +19115,7 @@ type SegmentType struct {
 
 func (x *SegmentType) Reset() {
 	*x = SegmentType{}
-	mi := &file_common_proto_msgTypes[270]
+	mi := &file_common_proto_msgTypes[269]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19256,7 +19127,7 @@ func (x *SegmentType) String() string {
 func (*SegmentType) ProtoMessage() {}
 
 func (x *SegmentType) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[270]
+	mi := &file_common_proto_msgTypes[269]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19269,7 +19140,7 @@ func (x *SegmentType) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SegmentType.ProtoReflect.Descriptor instead.
 func (*SegmentType) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{270}
+	return file_common_proto_rawDescGZIP(), []int{269}
 }
 
 func (x *SegmentType) GetConstraint() isSegmentType_Constraint {
@@ -19351,7 +19222,7 @@ type UUIDConstraint struct {
 
 func (x *UUIDConstraint) Reset() {
 	*x = UUIDConstraint{}
-	mi := &file_common_proto_msgTypes[271]
+	mi := &file_common_proto_msgTypes[270]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19363,7 +19234,7 @@ func (x *UUIDConstraint) String() string {
 func (*UUIDConstraint) ProtoMessage() {}
 
 func (x *UUIDConstraint) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[271]
+	mi := &file_common_proto_msgTypes[270]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19376,7 +19247,7 @@ func (x *UUIDConstraint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UUIDConstraint.ProtoReflect.Descriptor instead.
 func (*UUIDConstraint) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{271}
+	return file_common_proto_rawDescGZIP(), []int{270}
 }
 
 type Uint64Constraint struct {
@@ -19387,7 +19258,7 @@ type Uint64Constraint struct {
 
 func (x *Uint64Constraint) Reset() {
 	*x = Uint64Constraint{}
-	mi := &file_common_proto_msgTypes[272]
+	mi := &file_common_proto_msgTypes[271]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19399,7 +19270,7 @@ func (x *Uint64Constraint) String() string {
 func (*Uint64Constraint) ProtoMessage() {}
 
 func (x *Uint64Constraint) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[272]
+	mi := &file_common_proto_msgTypes[271]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19412,7 +19283,7 @@ func (x *Uint64Constraint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Uint64Constraint.ProtoReflect.Descriptor instead.
 func (*Uint64Constraint) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{272}
+	return file_common_proto_rawDescGZIP(), []int{271}
 }
 
 type BytesConstraint struct {
@@ -19423,7 +19294,7 @@ type BytesConstraint struct {
 
 func (x *BytesConstraint) Reset() {
 	*x = BytesConstraint{}
-	mi := &file_common_proto_msgTypes[273]
+	mi := &file_common_proto_msgTypes[272]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19435,7 +19306,7 @@ func (x *BytesConstraint) String() string {
 func (*BytesConstraint) ProtoMessage() {}
 
 func (x *BytesConstraint) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[273]
+	mi := &file_common_proto_msgTypes[272]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19448,7 +19319,7 @@ func (x *BytesConstraint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BytesConstraint.ProtoReflect.Descriptor instead.
 func (*BytesConstraint) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{273}
+	return file_common_proto_rawDescGZIP(), []int{272}
 }
 
 // AccountType defines a single account address pattern for a ledger.
@@ -19456,15 +19327,14 @@ type AccountType struct {
 	state         protoimpl.MessageState  `protogen:"open.v1"`
 	Name          string                  `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                                                                                                               // Unique identifier: "user-checking"
 	Pattern       string                  `protobuf:"bytes,2,opt,name=pattern,proto3" json:"pattern,omitempty"`                                                                                                         // Address pattern: "users:{id}:checking"
-	Persistence   AccountTypePersistence  `protobuf:"varint,3,opt,name=persistence,proto3,enum=common.AccountTypePersistence" json:"persistence,omitempty"`                                                             // How volumes are stored
-	SegmentTypes  map[string]*SegmentType `protobuf:"bytes,4,rep,name=segment_types,json=segmentTypes,proto3" json:"segment_types,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // variable_name -> type constraint
+	SegmentTypes  map[string]*SegmentType `protobuf:"bytes,3,rep,name=segment_types,json=segmentTypes,proto3" json:"segment_types,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // variable_name -> type constraint
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AccountType) Reset() {
 	*x = AccountType{}
-	mi := &file_common_proto_msgTypes[274]
+	mi := &file_common_proto_msgTypes[273]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19476,7 +19346,7 @@ func (x *AccountType) String() string {
 func (*AccountType) ProtoMessage() {}
 
 func (x *AccountType) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[274]
+	mi := &file_common_proto_msgTypes[273]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19489,7 +19359,7 @@ func (x *AccountType) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountType.ProtoReflect.Descriptor instead.
 func (*AccountType) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{274}
+	return file_common_proto_rawDescGZIP(), []int{273}
 }
 
 func (x *AccountType) GetName() string {
@@ -19504,13 +19374,6 @@ func (x *AccountType) GetPattern() string {
 		return x.Pattern
 	}
 	return ""
-}
-
-func (x *AccountType) GetPersistence() AccountTypePersistence {
-	if x != nil {
-		return x.Persistence
-	}
-	return AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 }
 
 func (x *AccountType) GetSegmentTypes() map[string]*SegmentType {
@@ -19530,7 +19393,7 @@ type AddedAccountTypeLog struct {
 
 func (x *AddedAccountTypeLog) Reset() {
 	*x = AddedAccountTypeLog{}
-	mi := &file_common_proto_msgTypes[275]
+	mi := &file_common_proto_msgTypes[274]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19542,7 +19405,7 @@ func (x *AddedAccountTypeLog) String() string {
 func (*AddedAccountTypeLog) ProtoMessage() {}
 
 func (x *AddedAccountTypeLog) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[275]
+	mi := &file_common_proto_msgTypes[274]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19555,7 +19418,7 @@ func (x *AddedAccountTypeLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddedAccountTypeLog.ProtoReflect.Descriptor instead.
 func (*AddedAccountTypeLog) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{275}
+	return file_common_proto_rawDescGZIP(), []int{274}
 }
 
 func (x *AddedAccountTypeLog) GetAccountType() *AccountType {
@@ -19575,7 +19438,7 @@ type RemovedAccountTypeLog struct {
 
 func (x *RemovedAccountTypeLog) Reset() {
 	*x = RemovedAccountTypeLog{}
-	mi := &file_common_proto_msgTypes[276]
+	mi := &file_common_proto_msgTypes[275]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19587,7 +19450,7 @@ func (x *RemovedAccountTypeLog) String() string {
 func (*RemovedAccountTypeLog) ProtoMessage() {}
 
 func (x *RemovedAccountTypeLog) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[276]
+	mi := &file_common_proto_msgTypes[275]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19600,7 +19463,7 @@ func (x *RemovedAccountTypeLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovedAccountTypeLog.ProtoReflect.Descriptor instead.
 func (*RemovedAccountTypeLog) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{276}
+	return file_common_proto_rawDescGZIP(), []int{275}
 }
 
 func (x *RemovedAccountTypeLog) GetName() string {
@@ -19620,7 +19483,7 @@ type UpdatedDefaultEnforcementModeLog struct {
 
 func (x *UpdatedDefaultEnforcementModeLog) Reset() {
 	*x = UpdatedDefaultEnforcementModeLog{}
-	mi := &file_common_proto_msgTypes[277]
+	mi := &file_common_proto_msgTypes[276]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19632,7 +19495,7 @@ func (x *UpdatedDefaultEnforcementModeLog) String() string {
 func (*UpdatedDefaultEnforcementModeLog) ProtoMessage() {}
 
 func (x *UpdatedDefaultEnforcementModeLog) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[277]
+	mi := &file_common_proto_msgTypes[276]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19645,7 +19508,7 @@ func (x *UpdatedDefaultEnforcementModeLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatedDefaultEnforcementModeLog.ProtoReflect.Descriptor instead.
 func (*UpdatedDefaultEnforcementModeLog) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{277}
+	return file_common_proto_rawDescGZIP(), []int{276}
 }
 
 func (x *UpdatedDefaultEnforcementModeLog) GetEnforcementMode() ChartEnforcementMode {
@@ -19679,7 +19542,7 @@ type QueryFilter struct {
 
 func (x *QueryFilter) Reset() {
 	*x = QueryFilter{}
-	mi := &file_common_proto_msgTypes[278]
+	mi := &file_common_proto_msgTypes[277]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19691,7 +19554,7 @@ func (x *QueryFilter) String() string {
 func (*QueryFilter) ProtoMessage() {}
 
 func (x *QueryFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[278]
+	mi := &file_common_proto_msgTypes[277]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19704,7 +19567,7 @@ func (x *QueryFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryFilter.ProtoReflect.Descriptor instead.
 func (*QueryFilter) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{278}
+	return file_common_proto_rawDescGZIP(), []int{277}
 }
 
 func (x *QueryFilter) GetFilter() isQueryFilter_Filter {
@@ -19956,7 +19819,7 @@ type ReferenceCondition struct {
 
 func (x *ReferenceCondition) Reset() {
 	*x = ReferenceCondition{}
-	mi := &file_common_proto_msgTypes[279]
+	mi := &file_common_proto_msgTypes[278]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19968,7 +19831,7 @@ func (x *ReferenceCondition) String() string {
 func (*ReferenceCondition) ProtoMessage() {}
 
 func (x *ReferenceCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[279]
+	mi := &file_common_proto_msgTypes[278]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19981,7 +19844,7 @@ func (x *ReferenceCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReferenceCondition.ProtoReflect.Descriptor instead.
 func (*ReferenceCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{279}
+	return file_common_proto_rawDescGZIP(), []int{278}
 }
 
 func (x *ReferenceCondition) GetCond() *StringCondition {
@@ -20003,7 +19866,7 @@ type RevertedCondition struct {
 
 func (x *RevertedCondition) Reset() {
 	*x = RevertedCondition{}
-	mi := &file_common_proto_msgTypes[280]
+	mi := &file_common_proto_msgTypes[279]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20015,7 +19878,7 @@ func (x *RevertedCondition) String() string {
 func (*RevertedCondition) ProtoMessage() {}
 
 func (x *RevertedCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[280]
+	mi := &file_common_proto_msgTypes[279]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20028,7 +19891,7 @@ func (x *RevertedCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevertedCondition.ProtoReflect.Descriptor instead.
 func (*RevertedCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{280}
+	return file_common_proto_rawDescGZIP(), []int{279}
 }
 
 func (x *RevertedCondition) GetValue() bool {
@@ -20074,7 +19937,7 @@ type AuditCondition struct {
 
 func (x *AuditCondition) Reset() {
 	*x = AuditCondition{}
-	mi := &file_common_proto_msgTypes[281]
+	mi := &file_common_proto_msgTypes[280]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20086,7 +19949,7 @@ func (x *AuditCondition) String() string {
 func (*AuditCondition) ProtoMessage() {}
 
 func (x *AuditCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[281]
+	mi := &file_common_proto_msgTypes[280]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20099,7 +19962,7 @@ func (x *AuditCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditCondition.ProtoReflect.Descriptor instead.
 func (*AuditCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{281}
+	return file_common_proto_rawDescGZIP(), []int{280}
 }
 
 func (x *AuditCondition) GetField() AuditField {
@@ -20177,7 +20040,7 @@ type LedgerCondition struct {
 
 func (x *LedgerCondition) Reset() {
 	*x = LedgerCondition{}
-	mi := &file_common_proto_msgTypes[282]
+	mi := &file_common_proto_msgTypes[281]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20189,7 +20052,7 @@ func (x *LedgerCondition) String() string {
 func (*LedgerCondition) ProtoMessage() {}
 
 func (x *LedgerCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[282]
+	mi := &file_common_proto_msgTypes[281]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20202,7 +20065,7 @@ func (x *LedgerCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerCondition.ProtoReflect.Descriptor instead.
 func (*LedgerCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{282}
+	return file_common_proto_rawDescGZIP(), []int{281}
 }
 
 func (x *LedgerCondition) GetCond() *StringCondition {
@@ -20222,7 +20085,7 @@ type LogIdCondition struct {
 
 func (x *LogIdCondition) Reset() {
 	*x = LogIdCondition{}
-	mi := &file_common_proto_msgTypes[283]
+	mi := &file_common_proto_msgTypes[282]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20234,7 +20097,7 @@ func (x *LogIdCondition) String() string {
 func (*LogIdCondition) ProtoMessage() {}
 
 func (x *LogIdCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[283]
+	mi := &file_common_proto_msgTypes[282]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20247,7 +20110,7 @@ func (x *LogIdCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogIdCondition.ProtoReflect.Descriptor instead.
 func (*LogIdCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{283}
+	return file_common_proto_rawDescGZIP(), []int{282}
 }
 
 func (x *LogIdCondition) GetCond() *UintCondition {
@@ -20268,7 +20131,7 @@ type BuiltinUintCondition struct {
 
 func (x *BuiltinUintCondition) Reset() {
 	*x = BuiltinUintCondition{}
-	mi := &file_common_proto_msgTypes[284]
+	mi := &file_common_proto_msgTypes[283]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20280,7 +20143,7 @@ func (x *BuiltinUintCondition) String() string {
 func (*BuiltinUintCondition) ProtoMessage() {}
 
 func (x *BuiltinUintCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[284]
+	mi := &file_common_proto_msgTypes[283]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20293,7 +20156,7 @@ func (x *BuiltinUintCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuiltinUintCondition.ProtoReflect.Descriptor instead.
 func (*BuiltinUintCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{284}
+	return file_common_proto_rawDescGZIP(), []int{283}
 }
 
 func (x *BuiltinUintCondition) GetField() TransactionBuiltinIndex {
@@ -20321,7 +20184,7 @@ type LogBuiltinUintCondition struct {
 
 func (x *LogBuiltinUintCondition) Reset() {
 	*x = LogBuiltinUintCondition{}
-	mi := &file_common_proto_msgTypes[285]
+	mi := &file_common_proto_msgTypes[284]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20333,7 +20196,7 @@ func (x *LogBuiltinUintCondition) String() string {
 func (*LogBuiltinUintCondition) ProtoMessage() {}
 
 func (x *LogBuiltinUintCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[285]
+	mi := &file_common_proto_msgTypes[284]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20346,7 +20209,7 @@ func (x *LogBuiltinUintCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogBuiltinUintCondition.ProtoReflect.Descriptor instead.
 func (*LogBuiltinUintCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{285}
+	return file_common_proto_rawDescGZIP(), []int{284}
 }
 
 func (x *LogBuiltinUintCondition) GetField() LogBuiltinIndex {
@@ -20363,12 +20226,8 @@ func (x *LogBuiltinUintCondition) GetCond() *UintCondition {
 	return nil
 }
 
-// AccountHasAssetCondition matches accounts that hold a volume cell for the
-// given asset (base + precision) in any color. Volume-cell presence semantics,
-// not balance: a NORMAL account drained to zero keeps its cell, and a TRANSIENT account
-// holds one only if it was persisted before the account type became TRANSIENT,
-// until it is drained. Resolved exclusively via the ACCT_BUILTIN_INDEX_ASSET
-// readstore index; there is no on-scan fallback.
+// AccountHasAssetCondition matches accounts holding a persisted volume cell for
+// the given asset in any color, including zero-balance cells.
 type AccountHasAssetCondition struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AssetBase     string                 `protobuf:"bytes,1,opt,name=asset_base,json=assetBase,proto3" json:"asset_base,omitempty"`
@@ -20379,7 +20238,7 @@ type AccountHasAssetCondition struct {
 
 func (x *AccountHasAssetCondition) Reset() {
 	*x = AccountHasAssetCondition{}
-	mi := &file_common_proto_msgTypes[286]
+	mi := &file_common_proto_msgTypes[285]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20391,7 +20250,7 @@ func (x *AccountHasAssetCondition) String() string {
 func (*AccountHasAssetCondition) ProtoMessage() {}
 
 func (x *AccountHasAssetCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[286]
+	mi := &file_common_proto_msgTypes[285]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20404,7 +20263,7 @@ func (x *AccountHasAssetCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountHasAssetCondition.ProtoReflect.Descriptor instead.
 func (*AccountHasAssetCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{286}
+	return file_common_proto_rawDescGZIP(), []int{285}
 }
 
 func (x *AccountHasAssetCondition) GetAssetBase() string {
@@ -20430,7 +20289,7 @@ type AndFilter struct {
 
 func (x *AndFilter) Reset() {
 	*x = AndFilter{}
-	mi := &file_common_proto_msgTypes[287]
+	mi := &file_common_proto_msgTypes[286]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20442,7 +20301,7 @@ func (x *AndFilter) String() string {
 func (*AndFilter) ProtoMessage() {}
 
 func (x *AndFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[287]
+	mi := &file_common_proto_msgTypes[286]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20455,7 +20314,7 @@ func (x *AndFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndFilter.ProtoReflect.Descriptor instead.
 func (*AndFilter) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{287}
+	return file_common_proto_rawDescGZIP(), []int{286}
 }
 
 func (x *AndFilter) GetFilters() []*QueryFilter {
@@ -20474,7 +20333,7 @@ type OrFilter struct {
 
 func (x *OrFilter) Reset() {
 	*x = OrFilter{}
-	mi := &file_common_proto_msgTypes[288]
+	mi := &file_common_proto_msgTypes[287]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20486,7 +20345,7 @@ func (x *OrFilter) String() string {
 func (*OrFilter) ProtoMessage() {}
 
 func (x *OrFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[288]
+	mi := &file_common_proto_msgTypes[287]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20499,7 +20358,7 @@ func (x *OrFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrFilter.ProtoReflect.Descriptor instead.
 func (*OrFilter) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{288}
+	return file_common_proto_rawDescGZIP(), []int{287}
 }
 
 func (x *OrFilter) GetFilters() []*QueryFilter {
@@ -20518,7 +20377,7 @@ type NotFilter struct {
 
 func (x *NotFilter) Reset() {
 	*x = NotFilter{}
-	mi := &file_common_proto_msgTypes[289]
+	mi := &file_common_proto_msgTypes[288]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20530,7 +20389,7 @@ func (x *NotFilter) String() string {
 func (*NotFilter) ProtoMessage() {}
 
 func (x *NotFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[289]
+	mi := &file_common_proto_msgTypes[288]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20543,7 +20402,7 @@ func (x *NotFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotFilter.ProtoReflect.Descriptor instead.
 func (*NotFilter) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{289}
+	return file_common_proto_rawDescGZIP(), []int{288}
 }
 
 func (x *NotFilter) GetFilter() *QueryFilter {
@@ -20565,7 +20424,7 @@ type FieldRef struct {
 
 func (x *FieldRef) Reset() {
 	*x = FieldRef{}
-	mi := &file_common_proto_msgTypes[290]
+	mi := &file_common_proto_msgTypes[289]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20577,7 +20436,7 @@ func (x *FieldRef) String() string {
 func (*FieldRef) ProtoMessage() {}
 
 func (x *FieldRef) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[290]
+	mi := &file_common_proto_msgTypes[289]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20590,7 +20449,7 @@ func (x *FieldRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FieldRef.ProtoReflect.Descriptor instead.
 func (*FieldRef) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{290}
+	return file_common_proto_rawDescGZIP(), []int{289}
 }
 
 func (x *FieldRef) GetMetadata() string {
@@ -20618,7 +20477,7 @@ type FieldCondition struct {
 
 func (x *FieldCondition) Reset() {
 	*x = FieldCondition{}
-	mi := &file_common_proto_msgTypes[291]
+	mi := &file_common_proto_msgTypes[290]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20630,7 +20489,7 @@ func (x *FieldCondition) String() string {
 func (*FieldCondition) ProtoMessage() {}
 
 func (x *FieldCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[291]
+	mi := &file_common_proto_msgTypes[290]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20643,7 +20502,7 @@ func (x *FieldCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FieldCondition.ProtoReflect.Descriptor instead.
 func (*FieldCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{291}
+	return file_common_proto_rawDescGZIP(), []int{290}
 }
 
 func (x *FieldCondition) GetField() *FieldRef {
@@ -20752,7 +20611,7 @@ type StringCondition struct {
 
 func (x *StringCondition) Reset() {
 	*x = StringCondition{}
-	mi := &file_common_proto_msgTypes[292]
+	mi := &file_common_proto_msgTypes[291]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20764,7 +20623,7 @@ func (x *StringCondition) String() string {
 func (*StringCondition) ProtoMessage() {}
 
 func (x *StringCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[292]
+	mi := &file_common_proto_msgTypes[291]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20777,7 +20636,7 @@ func (x *StringCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StringCondition.ProtoReflect.Descriptor instead.
 func (*StringCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{292}
+	return file_common_proto_rawDescGZIP(), []int{291}
 }
 
 func (x *StringCondition) GetValue() isStringCondition_Value {
@@ -20835,7 +20694,7 @@ type IntCondition struct {
 
 func (x *IntCondition) Reset() {
 	*x = IntCondition{}
-	mi := &file_common_proto_msgTypes[293]
+	mi := &file_common_proto_msgTypes[292]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20847,7 +20706,7 @@ func (x *IntCondition) String() string {
 func (*IntCondition) ProtoMessage() {}
 
 func (x *IntCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[293]
+	mi := &file_common_proto_msgTypes[292]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20860,7 +20719,7 @@ func (x *IntCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntCondition.ProtoReflect.Descriptor instead.
 func (*IntCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{293}
+	return file_common_proto_rawDescGZIP(), []int{292}
 }
 
 func (x *IntCondition) GetMin() int64 {
@@ -20919,7 +20778,7 @@ type UintCondition struct {
 
 func (x *UintCondition) Reset() {
 	*x = UintCondition{}
-	mi := &file_common_proto_msgTypes[294]
+	mi := &file_common_proto_msgTypes[293]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20931,7 +20790,7 @@ func (x *UintCondition) String() string {
 func (*UintCondition) ProtoMessage() {}
 
 func (x *UintCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[294]
+	mi := &file_common_proto_msgTypes[293]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20944,7 +20803,7 @@ func (x *UintCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UintCondition.ProtoReflect.Descriptor instead.
 func (*UintCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{294}
+	return file_common_proto_rawDescGZIP(), []int{293}
 }
 
 func (x *UintCondition) GetMin() uint64 {
@@ -21002,7 +20861,7 @@ type BoolCondition struct {
 
 func (x *BoolCondition) Reset() {
 	*x = BoolCondition{}
-	mi := &file_common_proto_msgTypes[295]
+	mi := &file_common_proto_msgTypes[294]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21014,7 +20873,7 @@ func (x *BoolCondition) String() string {
 func (*BoolCondition) ProtoMessage() {}
 
 func (x *BoolCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[295]
+	mi := &file_common_proto_msgTypes[294]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21027,7 +20886,7 @@ func (x *BoolCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoolCondition.ProtoReflect.Descriptor instead.
 func (*BoolCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{295}
+	return file_common_proto_rawDescGZIP(), []int{294}
 }
 
 func (x *BoolCondition) GetValue() isBoolCondition_Value {
@@ -21080,7 +20939,7 @@ type ExistsCondition struct {
 
 func (x *ExistsCondition) Reset() {
 	*x = ExistsCondition{}
-	mi := &file_common_proto_msgTypes[296]
+	mi := &file_common_proto_msgTypes[295]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21092,7 +20951,7 @@ func (x *ExistsCondition) String() string {
 func (*ExistsCondition) ProtoMessage() {}
 
 func (x *ExistsCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[296]
+	mi := &file_common_proto_msgTypes[295]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21105,7 +20964,7 @@ func (x *ExistsCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExistsCondition.ProtoReflect.Descriptor instead.
 func (*ExistsCondition) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{296}
+	return file_common_proto_rawDescGZIP(), []int{295}
 }
 
 func (x *ExistsCondition) GetIncludeNull() bool {
@@ -21131,7 +20990,7 @@ type AddressMatch struct {
 
 func (x *AddressMatch) Reset() {
 	*x = AddressMatch{}
-	mi := &file_common_proto_msgTypes[297]
+	mi := &file_common_proto_msgTypes[296]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21143,7 +21002,7 @@ func (x *AddressMatch) String() string {
 func (*AddressMatch) ProtoMessage() {}
 
 func (x *AddressMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[297]
+	mi := &file_common_proto_msgTypes[296]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21156,7 +21015,7 @@ func (x *AddressMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddressMatch.ProtoReflect.Descriptor instead.
 func (*AddressMatch) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{297}
+	return file_common_proto_rawDescGZIP(), []int{296}
 }
 
 func (x *AddressMatch) GetMatch() isAddressMatch_Match {
@@ -21254,7 +21113,7 @@ type PreparedQuery struct {
 
 func (x *PreparedQuery) Reset() {
 	*x = PreparedQuery{}
-	mi := &file_common_proto_msgTypes[298]
+	mi := &file_common_proto_msgTypes[297]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21266,7 +21125,7 @@ func (x *PreparedQuery) String() string {
 func (*PreparedQuery) ProtoMessage() {}
 
 func (x *PreparedQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[298]
+	mi := &file_common_proto_msgTypes[297]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21279,7 +21138,7 @@ func (x *PreparedQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreparedQuery.ProtoReflect.Descriptor instead.
 func (*PreparedQuery) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{298}
+	return file_common_proto_rawDescGZIP(), []int{297}
 }
 
 func (x *PreparedQuery) GetName() string {
@@ -21319,7 +21178,7 @@ type AggregatedVolume struct {
 
 func (x *AggregatedVolume) Reset() {
 	*x = AggregatedVolume{}
-	mi := &file_common_proto_msgTypes[299]
+	mi := &file_common_proto_msgTypes[298]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21331,7 +21190,7 @@ func (x *AggregatedVolume) String() string {
 func (*AggregatedVolume) ProtoMessage() {}
 
 func (x *AggregatedVolume) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[299]
+	mi := &file_common_proto_msgTypes[298]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21344,7 +21203,7 @@ func (x *AggregatedVolume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AggregatedVolume.ProtoReflect.Descriptor instead.
 func (*AggregatedVolume) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{299}
+	return file_common_proto_rawDescGZIP(), []int{298}
 }
 
 func (x *AggregatedVolume) GetAsset() string {
@@ -21386,7 +21245,7 @@ type AggregateResult struct {
 
 func (x *AggregateResult) Reset() {
 	*x = AggregateResult{}
-	mi := &file_common_proto_msgTypes[300]
+	mi := &file_common_proto_msgTypes[299]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21398,7 +21257,7 @@ func (x *AggregateResult) String() string {
 func (*AggregateResult) ProtoMessage() {}
 
 func (x *AggregateResult) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[300]
+	mi := &file_common_proto_msgTypes[299]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21411,7 +21270,7 @@ func (x *AggregateResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AggregateResult.ProtoReflect.Descriptor instead.
 func (*AggregateResult) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{300}
+	return file_common_proto_rawDescGZIP(), []int{299}
 }
 
 func (x *AggregateResult) GetVolumes() []*AggregatedVolume {
@@ -21439,7 +21298,7 @@ type GroupedAggregateResult struct {
 
 func (x *GroupedAggregateResult) Reset() {
 	*x = GroupedAggregateResult{}
-	mi := &file_common_proto_msgTypes[301]
+	mi := &file_common_proto_msgTypes[300]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21451,7 +21310,7 @@ func (x *GroupedAggregateResult) String() string {
 func (*GroupedAggregateResult) ProtoMessage() {}
 
 func (x *GroupedAggregateResult) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[301]
+	mi := &file_common_proto_msgTypes[300]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21464,7 +21323,7 @@ func (x *GroupedAggregateResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupedAggregateResult.ProtoReflect.Descriptor instead.
 func (*GroupedAggregateResult) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{301}
+	return file_common_proto_rawDescGZIP(), []int{300}
 }
 
 func (x *GroupedAggregateResult) GetPrefix() string {
@@ -21499,7 +21358,7 @@ type PreparedQueryCursor struct {
 
 func (x *PreparedQueryCursor) Reset() {
 	*x = PreparedQueryCursor{}
-	mi := &file_common_proto_msgTypes[302]
+	mi := &file_common_proto_msgTypes[301]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21511,7 +21370,7 @@ func (x *PreparedQueryCursor) String() string {
 func (*PreparedQueryCursor) ProtoMessage() {}
 
 func (x *PreparedQueryCursor) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[302]
+	mi := &file_common_proto_msgTypes[301]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21524,7 +21383,7 @@ func (x *PreparedQueryCursor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreparedQueryCursor.ProtoReflect.Descriptor instead.
 func (*PreparedQueryCursor) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{302}
+	return file_common_proto_rawDescGZIP(), []int{301}
 }
 
 func (x *PreparedQueryCursor) GetPageSize() uint32 {
@@ -21583,17 +21442,16 @@ type LedgerStats struct {
 	VolumeCount             uint64                 `protobuf:"fixed64,2,opt,name=volume_count,json=volumeCount,proto3" json:"volume_count,omitempty"`
 	ReferenceCount          uint64                 `protobuf:"fixed64,3,opt,name=reference_count,json=referenceCount,proto3" json:"reference_count,omitempty"`
 	PostingCount            uint64                 `protobuf:"fixed64,4,opt,name=posting_count,json=postingCount,proto3" json:"posting_count,omitempty"`
-	TransientUsedCount      uint64                 `protobuf:"fixed64,5,opt,name=transient_used_count,json=transientUsedCount,proto3" json:"transient_used_count,omitempty"`
-	RevertCount             uint64                 `protobuf:"fixed64,6,opt,name=revert_count,json=revertCount,proto3" json:"revert_count,omitempty"`
-	NumscriptExecutionCount uint64                 `protobuf:"fixed64,7,opt,name=numscript_execution_count,json=numscriptExecutionCount,proto3" json:"numscript_execution_count,omitempty"`
-	LogCount                uint64                 `protobuf:"fixed64,8,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`
+	RevertCount             uint64                 `protobuf:"fixed64,5,opt,name=revert_count,json=revertCount,proto3" json:"revert_count,omitempty"`
+	NumscriptExecutionCount uint64                 `protobuf:"fixed64,6,opt,name=numscript_execution_count,json=numscriptExecutionCount,proto3" json:"numscript_execution_count,omitempty"`
+	LogCount                uint64                 `protobuf:"fixed64,7,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
 
 func (x *LedgerStats) Reset() {
 	*x = LedgerStats{}
-	mi := &file_common_proto_msgTypes[303]
+	mi := &file_common_proto_msgTypes[302]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21605,7 +21463,7 @@ func (x *LedgerStats) String() string {
 func (*LedgerStats) ProtoMessage() {}
 
 func (x *LedgerStats) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[303]
+	mi := &file_common_proto_msgTypes[302]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21618,7 +21476,7 @@ func (x *LedgerStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerStats.ProtoReflect.Descriptor instead.
 func (*LedgerStats) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{303}
+	return file_common_proto_rawDescGZIP(), []int{302}
 }
 
 func (x *LedgerStats) GetTransactionCount() uint64 {
@@ -21645,13 +21503,6 @@ func (x *LedgerStats) GetReferenceCount() uint64 {
 func (x *LedgerStats) GetPostingCount() uint64 {
 	if x != nil {
 		return x.PostingCount
-	}
-	return 0
-}
-
-func (x *LedgerStats) GetTransientUsedCount() uint64 {
-	if x != nil {
-		return x.TransientUsedCount
 	}
 	return 0
 }
@@ -21692,7 +21543,7 @@ type PersistedConfig struct {
 
 func (x *PersistedConfig) Reset() {
 	*x = PersistedConfig{}
-	mi := &file_common_proto_msgTypes[304]
+	mi := &file_common_proto_msgTypes[303]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21704,7 +21555,7 @@ func (x *PersistedConfig) String() string {
 func (*PersistedConfig) ProtoMessage() {}
 
 func (x *PersistedConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[304]
+	mi := &file_common_proto_msgTypes[303]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21717,7 +21568,7 @@ func (x *PersistedConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PersistedConfig.ProtoReflect.Descriptor instead.
 func (*PersistedConfig) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{304}
+	return file_common_proto_rawDescGZIP(), []int{303}
 }
 
 func (x *PersistedConfig) GetNodeId() uint64 {
@@ -21769,7 +21620,7 @@ type CallerIdentity struct {
 
 func (x *CallerIdentity) Reset() {
 	*x = CallerIdentity{}
-	mi := &file_common_proto_msgTypes[305]
+	mi := &file_common_proto_msgTypes[304]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21781,7 +21632,7 @@ func (x *CallerIdentity) String() string {
 func (*CallerIdentity) ProtoMessage() {}
 
 func (x *CallerIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[305]
+	mi := &file_common_proto_msgTypes[304]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21794,7 +21645,7 @@ func (x *CallerIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallerIdentity.ProtoReflect.Descriptor instead.
 func (*CallerIdentity) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{305}
+	return file_common_proto_rawDescGZIP(), []int{304}
 }
 
 func (x *CallerIdentity) GetSubject() string {
@@ -21856,7 +21707,7 @@ type AuthenticatedCaller struct {
 
 func (x *AuthenticatedCaller) Reset() {
 	*x = AuthenticatedCaller{}
-	mi := &file_common_proto_msgTypes[306]
+	mi := &file_common_proto_msgTypes[305]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21868,7 +21719,7 @@ func (x *AuthenticatedCaller) String() string {
 func (*AuthenticatedCaller) ProtoMessage() {}
 
 func (x *AuthenticatedCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[306]
+	mi := &file_common_proto_msgTypes[305]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21881,7 +21732,7 @@ func (x *AuthenticatedCaller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticatedCaller.ProtoReflect.Descriptor instead.
 func (*AuthenticatedCaller) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{306}
+	return file_common_proto_rawDescGZIP(), []int{305}
 }
 
 func (x *AuthenticatedCaller) GetIdentity() *CallerIdentity {
@@ -21914,7 +21765,7 @@ type AnonymousCaller struct {
 
 func (x *AnonymousCaller) Reset() {
 	*x = AnonymousCaller{}
-	mi := &file_common_proto_msgTypes[307]
+	mi := &file_common_proto_msgTypes[306]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21926,7 +21777,7 @@ func (x *AnonymousCaller) String() string {
 func (*AnonymousCaller) ProtoMessage() {}
 
 func (x *AnonymousCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[307]
+	mi := &file_common_proto_msgTypes[306]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21939,7 +21790,7 @@ func (x *AnonymousCaller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnonymousCaller.ProtoReflect.Descriptor instead.
 func (*AnonymousCaller) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{307}
+	return file_common_proto_rawDescGZIP(), []int{306}
 }
 
 func (x *AnonymousCaller) GetScopes() []string {
@@ -21958,7 +21809,7 @@ type SystemCaller struct {
 
 func (x *SystemCaller) Reset() {
 	*x = SystemCaller{}
-	mi := &file_common_proto_msgTypes[308]
+	mi := &file_common_proto_msgTypes[307]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21970,7 +21821,7 @@ func (x *SystemCaller) String() string {
 func (*SystemCaller) ProtoMessage() {}
 
 func (x *SystemCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[308]
+	mi := &file_common_proto_msgTypes[307]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21983,7 +21834,7 @@ func (x *SystemCaller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemCaller.ProtoReflect.Descriptor instead.
 func (*SystemCaller) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{308}
+	return file_common_proto_rawDescGZIP(), []int{307}
 }
 
 func (x *SystemCaller) GetComponent() string {
@@ -22001,7 +21852,7 @@ type AuthDisabledCaller struct {
 
 func (x *AuthDisabledCaller) Reset() {
 	*x = AuthDisabledCaller{}
-	mi := &file_common_proto_msgTypes[309]
+	mi := &file_common_proto_msgTypes[308]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22013,7 +21864,7 @@ func (x *AuthDisabledCaller) String() string {
 func (*AuthDisabledCaller) ProtoMessage() {}
 
 func (x *AuthDisabledCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[309]
+	mi := &file_common_proto_msgTypes[308]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22026,7 +21877,7 @@ func (x *AuthDisabledCaller) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthDisabledCaller.ProtoReflect.Descriptor instead.
 func (*AuthDisabledCaller) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{309}
+	return file_common_proto_rawDescGZIP(), []int{308}
 }
 
 // CallerSnapshot is the *admission-time* record of who initiated an action.
@@ -22052,7 +21903,7 @@ type CallerSnapshot struct {
 
 func (x *CallerSnapshot) Reset() {
 	*x = CallerSnapshot{}
-	mi := &file_common_proto_msgTypes[310]
+	mi := &file_common_proto_msgTypes[309]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22064,7 +21915,7 @@ func (x *CallerSnapshot) String() string {
 func (*CallerSnapshot) ProtoMessage() {}
 
 func (x *CallerSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[310]
+	mi := &file_common_proto_msgTypes[309]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22077,7 +21928,7 @@ func (x *CallerSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallerSnapshot.ProtoReflect.Descriptor instead.
 func (*CallerSnapshot) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{310}
+	return file_common_proto_rawDescGZIP(), []int{309}
 }
 
 func (x *CallerSnapshot) GetPrincipal() isCallerSnapshot_Principal {
@@ -22165,7 +22016,7 @@ type S3StorageConfig struct {
 
 func (x *S3StorageConfig) Reset() {
 	*x = S3StorageConfig{}
-	mi := &file_common_proto_msgTypes[311]
+	mi := &file_common_proto_msgTypes[310]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22177,7 +22028,7 @@ func (x *S3StorageConfig) String() string {
 func (*S3StorageConfig) ProtoMessage() {}
 
 func (x *S3StorageConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[311]
+	mi := &file_common_proto_msgTypes[310]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22190,7 +22041,7 @@ func (x *S3StorageConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use S3StorageConfig.ProtoReflect.Descriptor instead.
 func (*S3StorageConfig) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{311}
+	return file_common_proto_rawDescGZIP(), []int{310}
 }
 
 func (x *S3StorageConfig) GetBucket() string {
@@ -22241,7 +22092,7 @@ type AzureStorageConfig struct {
 
 func (x *AzureStorageConfig) Reset() {
 	*x = AzureStorageConfig{}
-	mi := &file_common_proto_msgTypes[312]
+	mi := &file_common_proto_msgTypes[311]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22253,7 +22104,7 @@ func (x *AzureStorageConfig) String() string {
 func (*AzureStorageConfig) ProtoMessage() {}
 
 func (x *AzureStorageConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[312]
+	mi := &file_common_proto_msgTypes[311]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22266,7 +22117,7 @@ func (x *AzureStorageConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AzureStorageConfig.ProtoReflect.Descriptor instead.
 func (*AzureStorageConfig) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{312}
+	return file_common_proto_rawDescGZIP(), []int{311}
 }
 
 func (x *AzureStorageConfig) GetAccountName() string {
@@ -22313,7 +22164,7 @@ type BackupStorage struct {
 
 func (x *BackupStorage) Reset() {
 	*x = BackupStorage{}
-	mi := &file_common_proto_msgTypes[313]
+	mi := &file_common_proto_msgTypes[312]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22325,7 +22176,7 @@ func (x *BackupStorage) String() string {
 func (*BackupStorage) ProtoMessage() {}
 
 func (x *BackupStorage) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[313]
+	mi := &file_common_proto_msgTypes[312]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22338,7 +22189,7 @@ func (x *BackupStorage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupStorage.ProtoReflect.Descriptor instead.
 func (*BackupStorage) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{313}
+	return file_common_proto_rawDescGZIP(), []int{312}
 }
 
 func (x *BackupStorage) GetProvider() isBackupStorage_Provider {
@@ -22397,7 +22248,7 @@ type ReadOptions struct {
 
 func (x *ReadOptions) Reset() {
 	*x = ReadOptions{}
-	mi := &file_common_proto_msgTypes[314]
+	mi := &file_common_proto_msgTypes[313]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22409,7 +22260,7 @@ func (x *ReadOptions) String() string {
 func (*ReadOptions) ProtoMessage() {}
 
 func (x *ReadOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[314]
+	mi := &file_common_proto_msgTypes[313]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22422,7 +22273,7 @@ func (x *ReadOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadOptions.ProtoReflect.Descriptor instead.
 func (*ReadOptions) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{314}
+	return file_common_proto_rawDescGZIP(), []int{313}
 }
 
 func (x *ReadOptions) GetCheckpointId() uint64 {
@@ -22470,7 +22321,7 @@ type ListOptions struct {
 
 func (x *ListOptions) Reset() {
 	*x = ListOptions{}
-	mi := &file_common_proto_msgTypes[315]
+	mi := &file_common_proto_msgTypes[314]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22482,7 +22333,7 @@ func (x *ListOptions) String() string {
 func (*ListOptions) ProtoMessage() {}
 
 func (x *ListOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[315]
+	mi := &file_common_proto_msgTypes[314]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22495,7 +22346,7 @@ func (x *ListOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOptions.ProtoReflect.Descriptor instead.
 func (*ListOptions) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{315}
+	return file_common_proto_rawDescGZIP(), []int{314}
 }
 
 func (x *ListOptions) GetRead() *ReadOptions {
@@ -22544,7 +22395,7 @@ type CapabilityState struct {
 
 func (x *CapabilityState) Reset() {
 	*x = CapabilityState{}
-	mi := &file_common_proto_msgTypes[316]
+	mi := &file_common_proto_msgTypes[315]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22556,7 +22407,7 @@ func (x *CapabilityState) String() string {
 func (*CapabilityState) ProtoMessage() {}
 
 func (x *CapabilityState) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[316]
+	mi := &file_common_proto_msgTypes[315]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22569,7 +22420,7 @@ func (x *CapabilityState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilityState.ProtoReflect.Descriptor instead.
 func (*CapabilityState) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{316}
+	return file_common_proto_rawDescGZIP(), []int{315}
 }
 
 func (x *CapabilityState) GetActivations() []*CapabilityActivation {
@@ -22589,7 +22440,7 @@ type CapabilityActivation struct {
 
 func (x *CapabilityActivation) Reset() {
 	*x = CapabilityActivation{}
-	mi := &file_common_proto_msgTypes[317]
+	mi := &file_common_proto_msgTypes[316]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22601,7 +22452,7 @@ func (x *CapabilityActivation) String() string {
 func (*CapabilityActivation) ProtoMessage() {}
 
 func (x *CapabilityActivation) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[317]
+	mi := &file_common_proto_msgTypes[316]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22614,7 +22465,7 @@ func (x *CapabilityActivation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilityActivation.ProtoReflect.Descriptor instead.
 func (*CapabilityActivation) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{317}
+	return file_common_proto_rawDescGZIP(), []int{316}
 }
 
 func (x *CapabilityActivation) GetId() uint32 {
@@ -22643,7 +22494,7 @@ type AccountMetadataUpdated struct {
 
 func (x *AccountMetadataUpdated) Reset() {
 	*x = AccountMetadataUpdated{}
-	mi := &file_common_proto_msgTypes[318]
+	mi := &file_common_proto_msgTypes[317]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22655,7 +22506,7 @@ func (x *AccountMetadataUpdated) String() string {
 func (*AccountMetadataUpdated) ProtoMessage() {}
 
 func (x *AccountMetadataUpdated) ProtoReflect() protoreflect.Message {
-	mi := &file_common_proto_msgTypes[318]
+	mi := &file_common_proto_msgTypes[317]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22668,7 +22519,7 @@ func (x *AccountMetadataUpdated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountMetadataUpdated.ProtoReflect.Descriptor instead.
 func (*AccountMetadataUpdated) Descriptor() ([]byte, []int) {
-	return file_common_proto_rawDescGZIP(), []int{318}
+	return file_common_proto_rawDescGZIP(), []int{317}
 }
 
 func (x *AccountMetadataUpdated) GetAccountMetadata() map[string]*MetadataMap {
@@ -23216,13 +23067,12 @@ const file_common_proto_rawDesc = "" +
 	"\x0eApplyLedgerLog\x12\x1f\n" +
 	"\vledger_name\x18\x01 \x01(\tR\n" +
 	"ledgerName\x12#\n" +
-	"\x03log\x18\x02 \x01(\v2\x11.common.LedgerLogR\x03log\"\xef\x01\n" +
+	"\x03log\x18\x02 \x01(\v2\x11.common.LedgerLogR\x03log\"\xb1\x01\n" +
 	"\tLedgerLog\x12,\n" +
 	"\x04data\x18\x01 \x01(\v2\x18.common.LedgerLogPayloadR\x04data\x12%\n" +
 	"\x04date\x18\x02 \x01(\v2\x11.common.TimestampR\x04date\x12\x0e\n" +
-	"\x02id\x18\x03 \x01(\x06R\x02id\x12<\n" +
-	"\x0epurged_volumes\x18\x04 \x03(\v2\x15.common.TouchedVolumeR\rpurgedVolumes\x12?\n" +
-	"\x10new_kept_volumes\x18\x05 \x03(\v2\x15.common.TouchedVolumeR\x0enewKeptVolumes\"U\n" +
+	"\x02id\x18\x03 \x01(\x06R\x02id\x12?\n" +
+	"\x10new_kept_volumes\x18\x04 \x03(\v2\x15.common.TouchedVolumeR\x0enewKeptVolumes\"U\n" +
 	"\rTouchedVolume\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12\x14\n" +
 	"\x05asset\x18\x02 \x01(\tR\x05asset\x12\x14\n" +
@@ -23244,7 +23094,7 @@ const file_common_proto_rawDesc = "" +
 	" updated_default_enforcement_mode\x18\f \x01(\v2(.common.UpdatedDefaultEnforcementModeLogB\x04\xe8\xbc\x18\x00H\x00R\x1dupdatedDefaultEnforcementMode\x12D\n" +
 	"\rorder_skipped\x18\r \x01(\v2\x17.common.OrderSkippedLogB\x04\xe8\xbc\x18\x01H\x00R\forderSkipped\x12`\n" +
 	"\x18account_metadata_updated\x18\x0e \x01(\v2\x1e.common.AccountMetadataUpdatedB\x04\xe8\xbc\x18\x01H\x00R\x16accountMetadataUpdatedB\t\n" +
-	"\apayload\"\xbb\x86\x01\n" +
+	"\apayload\"ͅ\x01\n" +
 	"\x0eFailureDetails\x12^\n" +
 	"\x15account_address_empty\x18\x01 \x01(\v2\".common.AccountAddressEmptyDetailsB\x04\x80\xbd\x18\rH\x00R\x13accountAddressEmpty\x12t\n" +
 	"\x1daccount_address_empty_segment\x18\x02 \x01(\v2).common.AccountAddressEmptySegmentDetailsB\x04\x80\xbd\x18\rH\x00R\x1aaccountAddressEmptySegment\x12q\n" +
@@ -23259,17 +23109,17 @@ const file_common_proto_rawDesc = "" +
 	" \x01(\v2\".common.AccountTypeNotFoundDetailsB\x04\x80\xbd\x18\"H\x00R\x13accountTypeNotFound\x12r\n" +
 	"\x1daccount_type_pattern_too_long\x18\v \x01(\v2(.common.AccountTypePatternTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\x19accountTypePatternTooLong\x12H\n" +
 	"\rasset_invalid\x18\f \x01(\v2\x1b.common.AssetInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\fassetInvalid\x12R\n" +
-	"\x11balance_not_found\x18\r \x01(\v2\x1e.common.BalanceNotFoundDetailsB\x04\x80\xbd\x18<H\x00R\x0fbalanceNotFound\x12a\n" +
-	"\x16checkpoint_id_required\x18\x0e \x01(\v2#.common.CheckpointIdRequiredDetailsB\x04\x80\xbd\x181H\x00R\x14checkpointIdRequired\x12g\n" +
-	"\x18checkpoint_limit_reached\x18\x0f \x01(\v2%.common.CheckpointLimitReachedDetailsB\x04\x80\xbd\x18@H\x00R\x16checkpointLimitReached\x12[\n" +
-	"\x14checkpoint_not_found\x18\x10 \x01(\v2!.common.CheckpointNotFoundDetailsB\x04\x80\xbd\x18AH\x00R\x12checkpointNotFound\x12H\n" +
+	"\x11balance_not_found\x18\r \x01(\v2\x1e.common.BalanceNotFoundDetailsB\x04\x80\xbd\x18;H\x00R\x0fbalanceNotFound\x12a\n" +
+	"\x16checkpoint_id_required\x18\x0e \x01(\v2#.common.CheckpointIdRequiredDetailsB\x04\x80\xbd\x180H\x00R\x14checkpointIdRequired\x12g\n" +
+	"\x18checkpoint_limit_reached\x18\x0f \x01(\v2%.common.CheckpointLimitReachedDetailsB\x04\x80\xbd\x18?H\x00R\x16checkpointLimitReached\x12[\n" +
+	"\x14checkpoint_not_found\x18\x10 \x01(\v2!.common.CheckpointNotFoundDetailsB\x04\x80\xbd\x18@H\x00R\x12checkpointNotFound\x12H\n" +
 	"\rcolor_invalid\x18\x11 \x01(\v2\x1b.common.ColorInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\fcolorInvalid\x12I\n" +
 	"\x0ecolor_too_long\x18\x12 \x01(\v2\x1b.common.ColorTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\fcolorTooLong\x12T\n" +
 	"\x11empty_transaction\x18\x13 \x01(\v2\x1f.common.EmptyTransactionDetailsB\x04\x80\xbd\x18\rH\x00R\x10emptyTransaction\x12g\n" +
 	"\x18idempotency_key_conflict\x18\x14 \x01(\v2%.common.IdempotencyKeyConflictDetailsB\x04\x80\xbd\x18\x04H\x00R\x16idempotencyKeyConflict\x12B\n" +
 	"\vid_required\x18\x15 \x01(\v2\x19.common.IdRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\n" +
 	"idRequired\x12[\n" +
-	"\x14index_already_exists\x18\x16 \x01(\v2!.common.IndexAlreadyExistsDetailsB\x04\x80\xbd\x18CH\x00R\x12indexAlreadyExists\x12L\n" +
+	"\x14index_already_exists\x18\x16 \x01(\v2!.common.IndexAlreadyExistsDetailsB\x04\x80\xbd\x18BH\x00R\x12indexAlreadyExists\x12L\n" +
 	"\x0findex_not_found\x18\x17 \x01(\v2\x1c.common.IndexNotFoundDetailsB\x04\x80\xbd\x18\x1aH\x00R\rindexNotFound\x12g\n" +
 	"\x18index_target_unsupported\x18\x18 \x01(\v2%.common.IndexTargetUnsupportedDetailsB\x04\x80\xbd\x18\rH\x00R\x16indexTargetUnsupported\x12W\n" +
 	"\x12insufficient_funds\x18\x19 \x01(\v2 .common.InsufficientFundsDetailsB\x04\x80\xbd\x18\tH\x00R\x11insufficientFunds\x12d\n" +
@@ -23289,72 +23139,72 @@ const file_common_proto_rawDesc = "" +
 	"\x12metadata_key_empty\x18' \x01(\v2\x1f.common.MetadataKeyEmptyDetailsB\x04\x80\xbd\x18\rH\x00R\x10metadataKeyEmpty\x12h\n" +
 	"\x19metadata_key_invalid_char\x18( \x01(\v2%.common.MetadataKeyInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x16metadataKeyInvalidChar\x12^\n" +
 	"\x15metadata_key_required\x18) \x01(\v2\".common.MetadataKeyRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x13metadataKeyRequired\x12d\n" +
-	"\x17metadata_limit_exceeded\x18* \x01(\v2$.common.MetadataLimitExceededDetailsB\x04\x80\xbd\x18DH\x00R\x15metadataLimitExceeded\x12U\n" +
+	"\x17metadata_limit_exceeded\x18* \x01(\v2$.common.MetadataLimitExceededDetailsB\x04\x80\xbd\x18CH\x00R\x15metadataLimitExceeded\x12U\n" +
 	"\x12metadata_not_found\x18+ \x01(\v2\x1f.common.MetadataNotFoundDetailsB\x04\x80\xbd\x18\x12H\x00R\x10metadataNotFound\x12~\n" +
 	"!metadata_value_contains_null_byte\x18, \x01(\v2,.common.MetadataValueContainsNullByteDetailsB\x04\x80\xbd\x18\rH\x00R\x1dmetadataValueContainsNullByte\x12b\n" +
 	"\x17mirror_http_url_invalid\x18- \x01(\v2#.common.MirrorHttpUrlInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\x14mirrorHttpUrlInvalid\x12k\n" +
 	"\x1amirror_iam_region_required\x18. \x01(\v2&.common.MirrorIamRegionRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x17mirrorIamRegionRequired\x12b\n" +
 	"\x17mirror_iam_requires_tls\x18/ \x01(\v2#.common.MirrorIamRequiresTlsDetailsB\x04\x80\xbd\x18\rH\x00R\x14mirrorIamRequiresTls\x12n\n" +
 	"\x1bmirror_rewrite_rule_invalid\x180 \x01(\v2'.common.MirrorRewriteRuleInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\x18mirrorRewriteRuleInvalid\x12g\n" +
-	"\x18numscript_asset_mismatch\x181 \x01(\v2%.common.NumscriptAssetMismatchDetailsB\x04\x80\xbd\x18HH\x00R\x16numscriptAssetMismatch\x12X\n" +
-	"\x13numscript_bad_arity\x182 \x01(\v2 .common.NumscriptBadArityDetailsB\x04\x80\xbd\x18HH\x00R\x11numscriptBadArity\x12e\n" +
-	"\x18numscript_bad_meta_value\x183 \x01(\v2$.common.NumscriptBadMetaValueDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptBadMetaValue\x12^\n" +
-	"\x15numscript_bad_portion\x184 \x01(\v2\".common.NumscriptBadPortionDetailsB\x04\x80\xbd\x18HH\x00R\x13numscriptBadPortion\x12\x87\x01\n" +
-	"$numscript_cannot_cast_scoped_account\x185 \x01(\v2/.common.NumscriptCannotCastScopedAccountDetailsB\x04\x80\xbd\x18HH\x00R numscriptCannotCastScopedAccount\x12x\n" +
-	"\x1fnumscript_cannot_cast_to_string\x186 \x01(\v2*.common.NumscriptCannotCastToStringDetailsB\x04\x80\xbd\x18HH\x00R\x1bnumscriptCannotCastToString\x12\x8a\x01\n" +
-	"%numscript_cannot_store_scoped_account\x187 \x01(\v20.common.NumscriptCannotStoreScopedAccountDetailsB\x04\x80\xbd\x18HH\x00R!numscriptCannotStoreScopedAccount\x12n\n" +
-	"\x1bnumscript_compile_bad_arity\x188 \x01(\v2'.common.NumscriptCompileBadArityDetailsB\x04\x80\xbd\x18GH\x00R\x18numscriptCompileBadArity\x12\x8e\x01\n" +
-	"'numscript_compile_cannot_cast_to_string\x189 \x01(\v21.common.NumscriptCompileCannotCastToStringDetailsB\x04\x80\xbd\x18GH\x00R\"numscriptCompileCannotCastToString\x12\xa0\x01\n" +
-	"-numscript_compile_cannot_store_scoped_account\x18: \x01(\v27.common.NumscriptCompileCannotStoreScopedAccountDetailsB\x04\x80\xbd\x18GH\x00R(numscriptCompileCannotStoreScopedAccount\x12\x8c\x01\n" +
-	"%numscript_compile_duplicate_remaining\x18; \x01(\v21.common.NumscriptCompileDuplicateRemainingDetailsB\x04\x80\xbd\x18GH\x00R\"numscriptCompileDuplicateRemaining\x12\x89\x01\n" +
-	"$numscript_compile_duplicate_variable\x18< \x01(\v20.common.NumscriptCompileDuplicateVariableDetailsB\x04\x80\xbd\x18GH\x00R!numscriptCompileDuplicateVariable\x12\x8f\x01\n" +
-	"&numscript_compile_experimental_feature\x18= \x01(\v22.common.NumscriptCompileExperimentalFeatureDetailsB\x04\x80\xbd\x18GH\x00R#numscriptCompileExperimentalFeature\x12\x80\x01\n" +
-	"!numscript_compile_invalid_feature\x18> \x01(\v2-.common.NumscriptCompileInvalidFeatureDetailsB\x04\x80\xbd\x18GH\x00R\x1enumscriptCompileInvalidFeature\x12\x90\x01\n" +
-	"'numscript_compile_invalid_meta_position\x18? \x01(\v22.common.NumscriptCompileInvalidMetaPositionDetailsB\x04\x80\xbd\x18GH\x00R#numscriptCompileInvalidMetaPosition\x12w\n" +
-	"\x1enumscript_compile_invalid_type\x18@ \x01(\v2*.common.NumscriptCompileInvalidTypeDetailsB\x04\x80\xbd\x18GH\x00R\x1bnumscriptCompileInvalidType\x12\x96\x01\n" +
-	")numscript_compile_invalid_uncapped_source\x18A \x01(\v24.common.NumscriptCompileInvalidUncappedSourceDetailsB\x04\x80\xbd\x18GH\x00R%numscriptCompileInvalidUncappedSource\x12\x93\x01\n" +
-	"(numscript_compile_invalid_variable_value\x18B \x01(\v23.common.NumscriptCompileInvalidVariableValueDetailsB\x04\x80\xbd\x18GH\x00R$numscriptCompileInvalidVariableValue\x12\x83\x01\n" +
-	"\"numscript_compile_missing_variable\x18C \x01(\v2..common.NumscriptCompileMissingVariableDetailsB\x04\x80\xbd\x18GH\x00R\x1fnumscriptCompileMissingVariable\x12z\n" +
-	"\x1fnumscript_compile_type_mismatch\x18D \x01(\v2+.common.NumscriptCompileTypeMismatchDetailsB\x04\x80\xbd\x18GH\x00R\x1cnumscriptCompileTypeMismatch\x12\x83\x01\n" +
-	"\"numscript_compile_unbound_variable\x18E \x01(\v2..common.NumscriptCompileUnboundVariableDetailsB\x04\x80\xbd\x18GH\x00R\x1fnumscriptCompileUnboundVariable\x12\x83\x01\n" +
-	"\"numscript_compile_unknown_function\x18F \x01(\v2..common.NumscriptCompileUnknownFunctionDetailsB\x04\x80\xbd\x18GH\x00R\x1fnumscriptCompileUnknownFunction\x12m\n" +
+	"\x18numscript_asset_mismatch\x181 \x01(\v2%.common.NumscriptAssetMismatchDetailsB\x04\x80\xbd\x18GH\x00R\x16numscriptAssetMismatch\x12X\n" +
+	"\x13numscript_bad_arity\x182 \x01(\v2 .common.NumscriptBadArityDetailsB\x04\x80\xbd\x18GH\x00R\x11numscriptBadArity\x12e\n" +
+	"\x18numscript_bad_meta_value\x183 \x01(\v2$.common.NumscriptBadMetaValueDetailsB\x04\x80\xbd\x18GH\x00R\x15numscriptBadMetaValue\x12^\n" +
+	"\x15numscript_bad_portion\x184 \x01(\v2\".common.NumscriptBadPortionDetailsB\x04\x80\xbd\x18GH\x00R\x13numscriptBadPortion\x12\x87\x01\n" +
+	"$numscript_cannot_cast_scoped_account\x185 \x01(\v2/.common.NumscriptCannotCastScopedAccountDetailsB\x04\x80\xbd\x18GH\x00R numscriptCannotCastScopedAccount\x12x\n" +
+	"\x1fnumscript_cannot_cast_to_string\x186 \x01(\v2*.common.NumscriptCannotCastToStringDetailsB\x04\x80\xbd\x18GH\x00R\x1bnumscriptCannotCastToString\x12\x8a\x01\n" +
+	"%numscript_cannot_store_scoped_account\x187 \x01(\v20.common.NumscriptCannotStoreScopedAccountDetailsB\x04\x80\xbd\x18GH\x00R!numscriptCannotStoreScopedAccount\x12n\n" +
+	"\x1bnumscript_compile_bad_arity\x188 \x01(\v2'.common.NumscriptCompileBadArityDetailsB\x04\x80\xbd\x18FH\x00R\x18numscriptCompileBadArity\x12\x8e\x01\n" +
+	"'numscript_compile_cannot_cast_to_string\x189 \x01(\v21.common.NumscriptCompileCannotCastToStringDetailsB\x04\x80\xbd\x18FH\x00R\"numscriptCompileCannotCastToString\x12\xa0\x01\n" +
+	"-numscript_compile_cannot_store_scoped_account\x18: \x01(\v27.common.NumscriptCompileCannotStoreScopedAccountDetailsB\x04\x80\xbd\x18FH\x00R(numscriptCompileCannotStoreScopedAccount\x12\x8c\x01\n" +
+	"%numscript_compile_duplicate_remaining\x18; \x01(\v21.common.NumscriptCompileDuplicateRemainingDetailsB\x04\x80\xbd\x18FH\x00R\"numscriptCompileDuplicateRemaining\x12\x89\x01\n" +
+	"$numscript_compile_duplicate_variable\x18< \x01(\v20.common.NumscriptCompileDuplicateVariableDetailsB\x04\x80\xbd\x18FH\x00R!numscriptCompileDuplicateVariable\x12\x8f\x01\n" +
+	"&numscript_compile_experimental_feature\x18= \x01(\v22.common.NumscriptCompileExperimentalFeatureDetailsB\x04\x80\xbd\x18FH\x00R#numscriptCompileExperimentalFeature\x12\x80\x01\n" +
+	"!numscript_compile_invalid_feature\x18> \x01(\v2-.common.NumscriptCompileInvalidFeatureDetailsB\x04\x80\xbd\x18FH\x00R\x1enumscriptCompileInvalidFeature\x12\x90\x01\n" +
+	"'numscript_compile_invalid_meta_position\x18? \x01(\v22.common.NumscriptCompileInvalidMetaPositionDetailsB\x04\x80\xbd\x18FH\x00R#numscriptCompileInvalidMetaPosition\x12w\n" +
+	"\x1enumscript_compile_invalid_type\x18@ \x01(\v2*.common.NumscriptCompileInvalidTypeDetailsB\x04\x80\xbd\x18FH\x00R\x1bnumscriptCompileInvalidType\x12\x96\x01\n" +
+	")numscript_compile_invalid_uncapped_source\x18A \x01(\v24.common.NumscriptCompileInvalidUncappedSourceDetailsB\x04\x80\xbd\x18FH\x00R%numscriptCompileInvalidUncappedSource\x12\x93\x01\n" +
+	"(numscript_compile_invalid_variable_value\x18B \x01(\v23.common.NumscriptCompileInvalidVariableValueDetailsB\x04\x80\xbd\x18FH\x00R$numscriptCompileInvalidVariableValue\x12\x83\x01\n" +
+	"\"numscript_compile_missing_variable\x18C \x01(\v2..common.NumscriptCompileMissingVariableDetailsB\x04\x80\xbd\x18FH\x00R\x1fnumscriptCompileMissingVariable\x12z\n" +
+	"\x1fnumscript_compile_type_mismatch\x18D \x01(\v2+.common.NumscriptCompileTypeMismatchDetailsB\x04\x80\xbd\x18FH\x00R\x1cnumscriptCompileTypeMismatch\x12\x83\x01\n" +
+	"\"numscript_compile_unbound_variable\x18E \x01(\v2..common.NumscriptCompileUnboundVariableDetailsB\x04\x80\xbd\x18FH\x00R\x1fnumscriptCompileUnboundVariable\x12\x83\x01\n" +
+	"\"numscript_compile_unknown_function\x18F \x01(\v2..common.NumscriptCompileUnknownFunctionDetailsB\x04\x80\xbd\x18FH\x00R\x1fnumscriptCompileUnknownFunction\x12m\n" +
 	"\x1anumscript_content_required\x18G \x01(\v2'.common.NumscriptContentRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x18numscriptContentRequired\x12p\n" +
-	"\x1bnumscript_currency_mismatch\x18H \x01(\v2(.common.NumscriptCurrencyMismatchDetailsB\x04\x80\xbd\x18HH\x00R\x19numscriptCurrencyMismatch\x12e\n" +
-	"\x18numscript_divide_by_zero\x18I \x01(\v2$.common.NumscriptDivideByZeroDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptDivideByZero\x12y\n" +
-	"\x1enumscript_experimental_feature\x18J \x01(\v2+.common.NumscriptExperimentalFeatureDetailsB\x04\x80\xbd\x18HH\x00R\x1cnumscriptExperimentalFeature\x12w\n" +
-	"\x1enumscript_invalid_account_name\x18K \x01(\v2*.common.NumscriptInvalidAccountNameDetailsB\x04\x80\xbd\x18HH\x00R\x1bnumscriptInvalidAccountName\x12\x8e\x01\n" +
-	"'numscript_invalid_allotment_in_send_all\x18L \x01(\v21.common.NumscriptInvalidAllotmentInSendAllDetailsB\x04\x80\xbd\x18HH\x00R\"numscriptInvalidAllotmentInSendAll\x12z\n" +
-	"\x1fnumscript_invalid_allotment_sum\x18M \x01(\v2+.common.NumscriptInvalidAllotmentSumDetailsB\x04\x80\xbd\x18HH\x00R\x1cnumscriptInvalidAllotmentSum\x12d\n" +
-	"\x17numscript_invalid_asset\x18N \x01(\v2$.common.NumscriptInvalidAssetDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptInvalidAsset\x12d\n" +
-	"\x17numscript_invalid_color\x18O \x01(\v2$.common.NumscriptInvalidColorDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptInvalidColor\x12j\n" +
-	"\x19numscript_invalid_feature\x18P \x01(\v2&.common.NumscriptInvalidFeatureDetailsB\x04\x80\xbd\x18HH\x00R\x17numscriptInvalidFeature\x12\x83\x01\n" +
-	"\"numscript_invalid_monetary_literal\x18Q \x01(\v2..common.NumscriptInvalidMonetaryLiteralDetailsB\x04\x80\xbd\x18HH\x00R\x1fnumscriptInvalidMonetaryLiteral\x12t\n" +
-	"\x1dnumscript_invalid_nested_meta\x18R \x01(\v2).common.NumscriptInvalidNestedMetaDetailsB\x04\x80\xbd\x18HH\x00R\x1anumscriptInvalidNestedMeta\x12}\n" +
-	" numscript_invalid_number_literal\x18S \x01(\v2,.common.NumscriptInvalidNumberLiteralDetailsB\x04\x80\xbd\x18HH\x00R\x1dnumscriptInvalidNumberLiteral\x12\x8c\x01\n" +
-	"%numscript_invalid_remaining_allotment\x18T \x01(\v21.common.NumscriptInvalidRemainingAllotmentDetailsB\x04\x80\xbd\x18HH\x00R\"numscriptInvalidRemainingAllotment\x12d\n" +
-	"\x17numscript_invalid_scope\x18U \x01(\v2$.common.NumscriptInvalidScopeDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptInvalidScope\x12a\n" +
-	"\x16numscript_invalid_type\x18V \x01(\v2#.common.NumscriptInvalidTypeDetailsB\x04\x80\xbd\x18HH\x00R\x14numscriptInvalidType\x12\x9c\x01\n" +
-	"+numscript_invalid_unbounded_scaling_address\x18W \x01(\v26.common.NumscriptInvalidUnboundedScalingAddressDetailsB\x04\x80\xbd\x18HH\x00R'numscriptInvalidUnboundedScalingAddress\x12\x87\x01\n" +
-	"$numscript_invalid_unbounded_send_all\x18X \x01(\v2/.common.NumscriptInvalidUnboundedSendAllDetailsB\x04\x80\xbd\x18HH\x00R numscriptInvalidUnboundedSendAll\x12\x80\x01\n" +
-	"!numscript_invalid_uncapped_source\x18Y \x01(\v2-.common.NumscriptInvalidUncappedSourceDetailsB\x04\x80\xbd\x18HH\x00R\x1enumscriptInvalidUncappedSource\x12j\n" +
+	"\x1bnumscript_currency_mismatch\x18H \x01(\v2(.common.NumscriptCurrencyMismatchDetailsB\x04\x80\xbd\x18GH\x00R\x19numscriptCurrencyMismatch\x12e\n" +
+	"\x18numscript_divide_by_zero\x18I \x01(\v2$.common.NumscriptDivideByZeroDetailsB\x04\x80\xbd\x18GH\x00R\x15numscriptDivideByZero\x12y\n" +
+	"\x1enumscript_experimental_feature\x18J \x01(\v2+.common.NumscriptExperimentalFeatureDetailsB\x04\x80\xbd\x18GH\x00R\x1cnumscriptExperimentalFeature\x12w\n" +
+	"\x1enumscript_invalid_account_name\x18K \x01(\v2*.common.NumscriptInvalidAccountNameDetailsB\x04\x80\xbd\x18GH\x00R\x1bnumscriptInvalidAccountName\x12\x8e\x01\n" +
+	"'numscript_invalid_allotment_in_send_all\x18L \x01(\v21.common.NumscriptInvalidAllotmentInSendAllDetailsB\x04\x80\xbd\x18GH\x00R\"numscriptInvalidAllotmentInSendAll\x12z\n" +
+	"\x1fnumscript_invalid_allotment_sum\x18M \x01(\v2+.common.NumscriptInvalidAllotmentSumDetailsB\x04\x80\xbd\x18GH\x00R\x1cnumscriptInvalidAllotmentSum\x12d\n" +
+	"\x17numscript_invalid_asset\x18N \x01(\v2$.common.NumscriptInvalidAssetDetailsB\x04\x80\xbd\x18GH\x00R\x15numscriptInvalidAsset\x12d\n" +
+	"\x17numscript_invalid_color\x18O \x01(\v2$.common.NumscriptInvalidColorDetailsB\x04\x80\xbd\x18GH\x00R\x15numscriptInvalidColor\x12j\n" +
+	"\x19numscript_invalid_feature\x18P \x01(\v2&.common.NumscriptInvalidFeatureDetailsB\x04\x80\xbd\x18GH\x00R\x17numscriptInvalidFeature\x12\x83\x01\n" +
+	"\"numscript_invalid_monetary_literal\x18Q \x01(\v2..common.NumscriptInvalidMonetaryLiteralDetailsB\x04\x80\xbd\x18GH\x00R\x1fnumscriptInvalidMonetaryLiteral\x12t\n" +
+	"\x1dnumscript_invalid_nested_meta\x18R \x01(\v2).common.NumscriptInvalidNestedMetaDetailsB\x04\x80\xbd\x18GH\x00R\x1anumscriptInvalidNestedMeta\x12}\n" +
+	" numscript_invalid_number_literal\x18S \x01(\v2,.common.NumscriptInvalidNumberLiteralDetailsB\x04\x80\xbd\x18GH\x00R\x1dnumscriptInvalidNumberLiteral\x12\x8c\x01\n" +
+	"%numscript_invalid_remaining_allotment\x18T \x01(\v21.common.NumscriptInvalidRemainingAllotmentDetailsB\x04\x80\xbd\x18GH\x00R\"numscriptInvalidRemainingAllotment\x12d\n" +
+	"\x17numscript_invalid_scope\x18U \x01(\v2$.common.NumscriptInvalidScopeDetailsB\x04\x80\xbd\x18GH\x00R\x15numscriptInvalidScope\x12a\n" +
+	"\x16numscript_invalid_type\x18V \x01(\v2#.common.NumscriptInvalidTypeDetailsB\x04\x80\xbd\x18GH\x00R\x14numscriptInvalidType\x12\x9c\x01\n" +
+	"+numscript_invalid_unbounded_scaling_address\x18W \x01(\v26.common.NumscriptInvalidUnboundedScalingAddressDetailsB\x04\x80\xbd\x18GH\x00R'numscriptInvalidUnboundedScalingAddress\x12\x87\x01\n" +
+	"$numscript_invalid_unbounded_send_all\x18X \x01(\v2/.common.NumscriptInvalidUnboundedSendAllDetailsB\x04\x80\xbd\x18GH\x00R numscriptInvalidUnboundedSendAll\x12\x80\x01\n" +
+	"!numscript_invalid_uncapped_source\x18Y \x01(\v2-.common.NumscriptInvalidUncappedSourceDetailsB\x04\x80\xbd\x18GH\x00R\x1enumscriptInvalidUncappedSource\x12j\n" +
 	"\x19numscript_invalid_version\x18Z \x01(\v2&.common.NumscriptInvalidVersionDetailsB\x04\x80\xbd\x18 H\x00R\x17numscriptInvalidVersion\x12q\n" +
-	"\x1cnumscript_metadata_not_found\x18[ \x01(\v2(.common.NumscriptMetadataNotFoundDetailsB\x04\x80\xbd\x18HH\x00R\x19numscriptMetadataNotFound\x12d\n" +
-	"\x17numscript_missing_funds\x18\\ \x01(\v2$.common.NumscriptMissingFundsDetailsB\x04\x80\xbd\x18HH\x00R\x15numscriptMissingFunds\x12m\n" +
-	"\x1anumscript_missing_variable\x18] \x01(\v2'.common.NumscriptMissingVariableDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptMissingVariable\x12n\n" +
+	"\x1cnumscript_metadata_not_found\x18[ \x01(\v2(.common.NumscriptMetadataNotFoundDetailsB\x04\x80\xbd\x18GH\x00R\x19numscriptMetadataNotFound\x12d\n" +
+	"\x17numscript_missing_funds\x18\\ \x01(\v2$.common.NumscriptMissingFundsDetailsB\x04\x80\xbd\x18GH\x00R\x15numscriptMissingFunds\x12m\n" +
+	"\x1anumscript_missing_variable\x18] \x01(\v2'.common.NumscriptMissingVariableDetailsB\x04\x80\xbd\x18GH\x00R\x18numscriptMissingVariable\x12n\n" +
 	"\x1bnumscript_name_invalid_char\x18^ \x01(\v2'.common.NumscriptNameInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x18numscriptNameInvalidChar\x12d\n" +
 	"\x17numscript_name_required\x18_ \x01(\v2$.common.NumscriptNameRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x15numscriptNameRequired\x12b\n" +
 	"\x17numscript_name_too_long\x18` \x01(\v2#.common.NumscriptNameTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\x14numscriptNameTooLong\x12j\n" +
-	"\x19numscript_negative_amount\x18a \x01(\v2&.common.NumscriptNegativeAmountDetailsB\x04\x80\xbd\x18HH\x00R\x17numscriptNegativeAmount\x12m\n" +
-	"\x1anumscript_negative_balance\x18b \x01(\v2'.common.NumscriptNegativeBalanceDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptNegativeBalance\x12m\n" +
-	"\x1anumscript_negative_portion\x18c \x01(\v2'.common.NumscriptNegativePortionDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptNegativePortion\x12X\n" +
+	"\x19numscript_negative_amount\x18a \x01(\v2&.common.NumscriptNegativeAmountDetailsB\x04\x80\xbd\x18GH\x00R\x17numscriptNegativeAmount\x12m\n" +
+	"\x1anumscript_negative_balance\x18b \x01(\v2'.common.NumscriptNegativeBalanceDetailsB\x04\x80\xbd\x18GH\x00R\x18numscriptNegativeBalance\x12m\n" +
+	"\x1anumscript_negative_portion\x18c \x01(\v2'.common.NumscriptNegativePortionDetailsB\x04\x80\xbd\x18GH\x00R\x18numscriptNegativePortion\x12X\n" +
 	"\x13numscript_not_found\x18d \x01(\v2 .common.NumscriptNotFoundDetailsB\x04\x80\xbd\x18\x1eH\x00R\x11numscriptNotFound\x12^\n" +
 	"\x15numscript_parse_error\x18e \x01(\v2\".common.NumscriptParseErrorDetailsB\x04\x80\xbd\x18\fH\x00R\x13numscriptParseError\x12\x80\x01\n" +
-	"!numscript_posting_amount_overflow\x18f \x01(\v2-.common.NumscriptPostingAmountOverflowDetailsB\x04\x80\xbd\x18HH\x00R\x1enumscriptPostingAmountOverflow\x12\x80\x01\n" +
-	"!numscript_posting_negative_amount\x18g \x01(\v2-.common.NumscriptPostingNegativeAmountDetailsB\x04\x80\xbd\x18HH\x00R\x1enumscriptPostingNegativeAmount\x12v\n" +
+	"!numscript_posting_amount_overflow\x18f \x01(\v2-.common.NumscriptPostingAmountOverflowDetailsB\x04\x80\xbd\x18GH\x00R\x1enumscriptPostingAmountOverflow\x12\x80\x01\n" +
+	"!numscript_posting_negative_amount\x18g \x01(\v2-.common.NumscriptPostingNegativeAmountDetailsB\x04\x80\xbd\x18GH\x00R\x1enumscriptPostingNegativeAmount\x12v\n" +
 	"\x1dnumscript_scaling_unsupported\x18h \x01(\v2*.common.NumscriptScalingUnsupportedDetailsB\x04\x80\xbd\x18\rH\x00R\x1bnumscriptScalingUnsupported\x12[\n" +
-	"\x14numscript_type_error\x18i \x01(\v2!.common.NumscriptTypeErrorDetailsB\x04\x80\xbd\x18HH\x00R\x12numscriptTypeError\x12m\n" +
-	"\x1anumscript_unbound_function\x18j \x01(\v2'.common.NumscriptUnboundFunctionDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptUnboundFunction\x12m\n" +
-	"\x1anumscript_unbound_variable\x18k \x01(\v2'.common.NumscriptUnboundVariableDetailsB\x04\x80\xbd\x18HH\x00R\x18numscriptUnboundVariable\x12}\n" +
+	"\x14numscript_type_error\x18i \x01(\v2!.common.NumscriptTypeErrorDetailsB\x04\x80\xbd\x18GH\x00R\x12numscriptTypeError\x12m\n" +
+	"\x1anumscript_unbound_function\x18j \x01(\v2'.common.NumscriptUnboundFunctionDetailsB\x04\x80\xbd\x18GH\x00R\x18numscriptUnboundFunction\x12m\n" +
+	"\x1anumscript_unbound_variable\x18k \x01(\v2'.common.NumscriptUnboundVariableDetailsB\x04\x80\xbd\x18GH\x00R\x18numscriptUnboundVariable\x12}\n" +
 	" numscript_version_already_exists\x18l \x01(\v2,.common.NumscriptVersionAlreadyExistsDetailsB\x04\x80\xbd\x18\x1fH\x00R\x1dnumscriptVersionAlreadyExists\x12q\n" +
 	"\x1cpostings_and_script_conflict\x18m \x01(\v2(.common.PostingsAndScriptConflictDetailsB\x04\x80\xbd\x18\rH\x00R\x19postingsAndScriptConflict\x12t\n" +
 	"\x1dprepared_query_already_exists\x18n \x01(\v2).common.PreparedQueryAlreadyExistsDetailsB\x04\x80\xbd\x18\x18H\x00R\x1apreparedQueryAlreadyExists\x12{\n" +
@@ -23364,7 +23214,7 @@ const file_common_proto_rawDesc = "" +
 	"\x18prepared_query_not_found\x18r \x01(\v2$.common.PreparedQueryNotFoundDetailsB\x04\x80\xbd\x18\x19H\x00R\x15preparedQueryNotFound\x12d\n" +
 	"\x17prepared_query_required\x18s \x01(\v2$.common.PreparedQueryRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x15preparedQueryRequired\x12\x80\x01\n" +
 	"!prepared_query_target_unsupported\x18t \x01(\v2-.common.PreparedQueryTargetUnsupportedDetailsB\x04\x80\xbd\x18\rH\x00R\x1epreparedQueryTargetUnsupported\x12u\n" +
-	"\x1erevert_target_created_in_batch\x18u \x01(\v2).common.RevertTargetCreatedInBatchDetailsB\x04\x80\xbd\x18EH\x00R\x1arevertTargetCreatedInBatch\x12m\n" +
+	"\x1erevert_target_created_in_batch\x18u \x01(\v2).common.RevertTargetCreatedInBatchDetailsB\x04\x80\xbd\x18DH\x00R\x1arevertTargetCreatedInBatch\x12m\n" +
 	"\x1ascoped_balance_unsupported\x18v \x01(\v2'.common.ScopedBalanceUnsupportedDetailsB\x04\x80\xbd\x18\rH\x00R\x18scopedBalanceUnsupported\x12t\n" +
 	"\x1dscript_and_reference_conflict\x18w \x01(\v2).common.ScriptAndReferenceConflictDetailsB\x04\x80\xbd\x18\rH\x00R\x1ascriptAndReferenceConflict\x12N\n" +
 	"\x0fscript_required\x18x \x01(\v2\x1d.common.ScriptRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x0escriptRequired\x12l\n" +
@@ -23374,7 +23224,7 @@ const file_common_proto_rawDesc = "" +
 	"\x1asigning_key_invalid_length\x18| \x01(\v2&.common.SigningKeyInvalidLengthDetailsB\x04\x80\xbd\x18\rH\x00R\x17signingKeyInvalidLength\x12X\n" +
 	"\x13sink_already_exists\x18} \x01(\v2 .common.SinkAlreadyExistsDetailsB\x04\x80\xbd\x18\x0fH\x00R\x11sinkAlreadyExists\x12f\n" +
 	"\x19sink_batch_size_too_large\x18~ \x01(\v2$.common.SinkBatchSizeTooLargeDetailsB\x04\x80\xbd\x18\x11H\x00R\x15sinkBatchSizeTooLarge\x12g\n" +
-	"\x18sink_controller_mismatch\x18\x7f \x01(\v2%.common.SinkControllerMismatchDetailsB\x04\x80\xbd\x18FH\x00R\x16sinkControllerMismatch\x12J\n" +
+	"\x18sink_controller_mismatch\x18\x7f \x01(\v2%.common.SinkControllerMismatchDetailsB\x04\x80\xbd\x18EH\x00R\x16sinkControllerMismatch\x12J\n" +
 	"\x0esink_not_found\x18\x80\x01 \x01(\v2\x1b.common.SinkNotFoundDetailsB\x04\x80\xbd\x18\x10H\x00R\fsinkNotFound\x12O\n" +
 	"\x0ftarget_required\x18\x81\x01 \x01(\v2\x1d.common.TargetRequiredDetailsB\x04\x80\xbd\x18\rH\x00R\x0etargetRequired\x12t\n" +
 	"\x1ctransaction_already_reverted\x18\x82\x01 \x01(\v2).common.TransactionAlreadyRevertedDetailsB\x04\x80\xbd\x18\bH\x00R\x1atransactionAlreadyReverted\x12_\n" +
@@ -23382,27 +23232,26 @@ const file_common_proto_rawDesc = "" +
 	"\x1etransaction_reference_conflict\x18\x84\x01 \x01(\v2+.common.TransactionReferenceConflictDetailsB\x04\x80\xbd\x18\x05H\x00R\x1ctransactionReferenceConflict\x12{\n" +
 	"\x1ftransaction_reference_not_found\x18\x85\x01 \x01(\v2+.common.TransactionReferenceNotFoundDetailsB\x04\x80\xbd\x18\x06H\x00R\x1ctransactionReferenceNotFound\x12x\n" +
 	"\x1etransaction_reference_too_long\x18\x86\x01 \x01(\v2*.common.TransactionReferenceTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\x1btransactionReferenceTooLong\x12n\n" +
-	"\x1atransaction_target_missing\x18\x87\x01 \x01(\v2'.common.TransactionTargetMissingDetailsB\x04\x80\xbd\x18\rH\x00R\x18transactionTargetMissing\x12l\n" +
-	"\x1atransient_account_non_zero\x18\x88\x01 \x01(\v2&.common.TransientAccountNonZeroDetailsB\x04\x80\xbd\x18'H\x00R\x17transientAccountNonZero\x12O\n" +
-	"\x0fvolume_overflow\x18\x89\x01 \x01(\v2\x1d.common.VolumeOverflowDetailsB\x04\x80\xbd\x18\n" +
+	"\x1atransaction_target_missing\x18\x87\x01 \x01(\v2'.common.TransactionTargetMissingDetailsB\x04\x80\xbd\x18\rH\x00R\x18transactionTargetMissing\x12O\n" +
+	"\x0fvolume_overflow\x18\x88\x01 \x01(\v2\x1d.common.VolumeOverflowDetailsB\x04\x80\xbd\x18\n" +
 	"H\x00R\x0evolumeOverflow\x12l\n" +
-	"\x1aaccount_metadata_key_empty\x18\x8a\x01 \x01(\v2&.common.AccountMetadataKeyEmptyDetailsB\x04\x80\xbd\x18\rH\x00R\x17accountMetadataKeyEmpty\x12\x7f\n" +
-	"!account_metadata_key_invalid_char\x18\x8b\x01 \x01(\v2,.common.AccountMetadataKeyInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x1daccountMetadataKeyInvalidChar\x12\x95\x01\n" +
-	")account_metadata_value_contains_null_byte\x18\x8c\x01 \x01(\v23.common.AccountMetadataValueContainsNullByteDetailsB\x04\x80\xbd\x18\rH\x00R$accountMetadataValueContainsNullByte\x12{\n" +
-	"\x1faccount_metadata_limit_exceeded\x18\x8d\x01 \x01(\v2+.common.AccountMetadataLimitExceededDetailsB\x04\x80\xbd\x18DH\x00R\x1caccountMetadataLimitExceeded\x12o\n" +
-	"\x1bmetadata_key_limit_exceeded\x18\x8e\x01 \x01(\v2'.common.MetadataKeyLimitExceededDetailsB\x04\x80\xbd\x18DH\x00R\x18metadataKeyLimitExceeded\x12\x85\x01\n" +
-	"#account_metadata_key_limit_exceeded\x18\x8f\x01 \x01(\v2..common.AccountMetadataKeyLimitExceededDetailsB\x04\x80\xbd\x18DH\x00R\x1faccountMetadataKeyLimitExceeded\x12t\n" +
-	"\x1cnumscript_insufficient_funds\x18\x90\x01 \x01(\v2).common.NumscriptInsufficientFundsDetailsB\x04\x80\xbd\x18\tH\x00R\x1anumscriptInsufficientFunds\x12\x8f\x01\n" +
-	"'numscript_divide_by_zero_with_numerator\x18\x91\x01 \x01(\v21.common.NumscriptDivideByZeroWithNumeratorDetailsB\x04\x80\xbd\x18HH\x00R\"numscriptDivideByZeroWithNumerator\x12\x85\x01\n" +
-	"#numscript_scoped_metadata_not_found\x18\x92\x01 \x01(\v2..common.NumscriptScopedMetadataNotFoundDetailsB\x04\x80\xbd\x18HH\x00R\x1fnumscriptScopedMetadataNotFound\x12\x81\x01\n" +
-	"!numscript_scoped_negative_balance\x18\x93\x01 \x01(\v2-.common.NumscriptScopedNegativeBalanceDetailsB\x04\x80\xbd\x18HH\x00R\x1enumscriptScopedNegativeBalance\x12o\n" +
-	"\x1bnumscript_version_not_found\x18\x94\x01 \x01(\v2'.common.NumscriptVersionNotFoundDetailsB\x04\x80\xbd\x18\x1eH\x00R\x18numscriptVersionNotFound\x12r\n" +
-	"\x1cmirror_asset_mapping_invalid\x18\x95\x01 \x01(\v2(.common.MirrorAssetMappingInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\x19mirrorAssetMappingInvalid\x12\x84\x01\n" +
-	"\"metadata_only_transaction_metadata\x18\x96\x01 \x01(\v2..common.MetadataOnlyTransactionMetadataDetailsB\x04\x80\xbd\x18\rH\x00R\x1fmetadataOnlyTransactionMetadata\x12e\n" +
-	"\x17metadata_only_reference\x18\x97\x01 \x01(\v2$.common.MetadataOnlyReferenceDetailsB\x04\x80\xbd\x18\rH\x00R\x15metadataOnlyReference\x12l\n" +
-	"\x1asigning_key_already_exists\x18\x9a\x01 \x01(\v2&.common.SigningKeyAlreadyExistsDetailsB\x04\x80\xbd\x18IH\x00R\x17signingKeyAlreadyExists\x12x\n" +
-	"\x1enumscript_description_too_long\x18\x98\x01 \x01(\v2*.common.NumscriptDescriptionTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\x1bnumscriptDescriptionTooLong\x12\x84\x01\n" +
-	"\"numscript_description_invalid_char\x18\x99\x01 \x01(\v2..common.NumscriptDescriptionInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x1fnumscriptDescriptionInvalidCharB\x06\n" +
+	"\x1aaccount_metadata_key_empty\x18\x89\x01 \x01(\v2&.common.AccountMetadataKeyEmptyDetailsB\x04\x80\xbd\x18\rH\x00R\x17accountMetadataKeyEmpty\x12\x7f\n" +
+	"!account_metadata_key_invalid_char\x18\x8a\x01 \x01(\v2,.common.AccountMetadataKeyInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x1daccountMetadataKeyInvalidChar\x12\x95\x01\n" +
+	")account_metadata_value_contains_null_byte\x18\x8b\x01 \x01(\v23.common.AccountMetadataValueContainsNullByteDetailsB\x04\x80\xbd\x18\rH\x00R$accountMetadataValueContainsNullByte\x12{\n" +
+	"\x1faccount_metadata_limit_exceeded\x18\x8c\x01 \x01(\v2+.common.AccountMetadataLimitExceededDetailsB\x04\x80\xbd\x18CH\x00R\x1caccountMetadataLimitExceeded\x12o\n" +
+	"\x1bmetadata_key_limit_exceeded\x18\x8d\x01 \x01(\v2'.common.MetadataKeyLimitExceededDetailsB\x04\x80\xbd\x18CH\x00R\x18metadataKeyLimitExceeded\x12\x85\x01\n" +
+	"#account_metadata_key_limit_exceeded\x18\x8e\x01 \x01(\v2..common.AccountMetadataKeyLimitExceededDetailsB\x04\x80\xbd\x18CH\x00R\x1faccountMetadataKeyLimitExceeded\x12t\n" +
+	"\x1cnumscript_insufficient_funds\x18\x8f\x01 \x01(\v2).common.NumscriptInsufficientFundsDetailsB\x04\x80\xbd\x18\tH\x00R\x1anumscriptInsufficientFunds\x12\x8f\x01\n" +
+	"'numscript_divide_by_zero_with_numerator\x18\x90\x01 \x01(\v21.common.NumscriptDivideByZeroWithNumeratorDetailsB\x04\x80\xbd\x18GH\x00R\"numscriptDivideByZeroWithNumerator\x12\x85\x01\n" +
+	"#numscript_scoped_metadata_not_found\x18\x91\x01 \x01(\v2..common.NumscriptScopedMetadataNotFoundDetailsB\x04\x80\xbd\x18GH\x00R\x1fnumscriptScopedMetadataNotFound\x12\x81\x01\n" +
+	"!numscript_scoped_negative_balance\x18\x92\x01 \x01(\v2-.common.NumscriptScopedNegativeBalanceDetailsB\x04\x80\xbd\x18GH\x00R\x1enumscriptScopedNegativeBalance\x12o\n" +
+	"\x1bnumscript_version_not_found\x18\x93\x01 \x01(\v2'.common.NumscriptVersionNotFoundDetailsB\x04\x80\xbd\x18\x1eH\x00R\x18numscriptVersionNotFound\x12r\n" +
+	"\x1cmirror_asset_mapping_invalid\x18\x94\x01 \x01(\v2(.common.MirrorAssetMappingInvalidDetailsB\x04\x80\xbd\x18\rH\x00R\x19mirrorAssetMappingInvalid\x12\x84\x01\n" +
+	"\"metadata_only_transaction_metadata\x18\x95\x01 \x01(\v2..common.MetadataOnlyTransactionMetadataDetailsB\x04\x80\xbd\x18\rH\x00R\x1fmetadataOnlyTransactionMetadata\x12e\n" +
+	"\x17metadata_only_reference\x18\x96\x01 \x01(\v2$.common.MetadataOnlyReferenceDetailsB\x04\x80\xbd\x18\rH\x00R\x15metadataOnlyReference\x12l\n" +
+	"\x1asigning_key_already_exists\x18\x99\x01 \x01(\v2&.common.SigningKeyAlreadyExistsDetailsB\x04\x80\xbd\x18HH\x00R\x17signingKeyAlreadyExists\x12x\n" +
+	"\x1enumscript_description_too_long\x18\x97\x01 \x01(\v2*.common.NumscriptDescriptionTooLongDetailsB\x04\x80\xbd\x18\rH\x00R\x1bnumscriptDescriptionTooLong\x12\x84\x01\n" +
+	"\"numscript_description_invalid_char\x18\x98\x01 \x01(\v2..common.NumscriptDescriptionInvalidCharDetailsB\x04\x80\xbd\x18\rH\x00R\x1fnumscriptDescriptionInvalidCharB\x06\n" +
 	"\x04kind\"\x1c\n" +
 	"\x1aAccountAddressEmptyDetails\"#\n" +
 	"!AccountAddressEmptySegmentDetails\"\"\n" +
@@ -23893,10 +23742,7 @@ const file_common_proto_rawDesc = "" +
 	"\n" +
 	"_reference\"$\n" +
 	"\"TransactionReferenceTooLongDetails\"!\n" +
-	"\x1fTransactionTargetMissingDetails\"N\n" +
-	"\x1eTransientAccountNonZeroDetails\x12\x1f\n" +
-	"\baccounts\x18\x01 \x01(\tH\x00R\baccounts\x88\x01\x01B\v\n" +
-	"\t_accounts\"\x81\x02\n" +
+	"\x1fTransactionTargetMissingDetails\"\x81\x02\n" +
 	"\x15VolumeOverflowDetails\x12\x1d\n" +
 	"\aaccount\x18\x01 \x01(\tH\x00R\aaccount\x88\x01\x01\x12\x19\n" +
 	"\x05asset\x18\x02 \x01(\tH\x01R\x05asset\x88\x01\x01\x12\x19\n" +
@@ -24145,12 +23991,11 @@ const file_common_proto_rawDesc = "" +
 	"constraint\"\x16\n" +
 	"\x0eUUIDConstraint:\x04\xd8\xd5\"\x01\"\x18\n" +
 	"\x10Uint64Constraint:\x04\xd8\xd5\"\x01\"\x17\n" +
-	"\x0fBytesConstraint:\x04\xd8\xd5\"\x01\"\xa5\x02\n" +
+	"\x0fBytesConstraint:\x04\xd8\xd5\"\x01\"\xe3\x01\n" +
 	"\vAccountType\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\apattern\x18\x02 \x01(\tR\apattern\x12@\n" +
-	"\vpersistence\x18\x03 \x01(\x0e2\x1e.common.AccountTypePersistenceR\vpersistence\x12J\n" +
-	"\rsegment_types\x18\x04 \x03(\v2%.common.AccountType.SegmentTypesEntryR\fsegmentTypes\x1aT\n" +
+	"\apattern\x18\x02 \x01(\tR\apattern\x12J\n" +
+	"\rsegment_types\x18\x03 \x03(\v2%.common.AccountType.SegmentTypesEntryR\fsegmentTypes\x1aT\n" +
 	"\x11SegmentTypesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12)\n" +
 	"\x05value\x18\x02 \x01(\v2\x13.common.SegmentTypeR\x05value:\x028\x01:\x04\xd8\xd5\"\x01\"S\n" +
@@ -24277,16 +24122,15 @@ const file_common_proto_rawDesc = "" +
 	"\bprevious\x18\x04 \x01(\tR\bprevious\x122\n" +
 	"\faccount_data\x18\x05 \x03(\v2\x0f.common.AccountR\vaccountData\x12>\n" +
 	"\x10transaction_data\x18\x06 \x03(\v2\x13.common.TransactionR\x0ftransactionData\x12&\n" +
-	"\blog_data\x18\a \x03(\v2\v.common.LogR\alogData\"\xdf\x02\n" +
+	"\blog_data\x18\a \x03(\v2\v.common.LogR\alogData\"\xad\x02\n" +
 	"\vLedgerStats\x12+\n" +
 	"\x11transaction_count\x18\x01 \x01(\x06R\x10transactionCount\x12!\n" +
 	"\fvolume_count\x18\x02 \x01(\x06R\vvolumeCount\x12'\n" +
 	"\x0freference_count\x18\x03 \x01(\x06R\x0ereferenceCount\x12#\n" +
-	"\rposting_count\x18\x04 \x01(\x06R\fpostingCount\x120\n" +
-	"\x14transient_used_count\x18\x05 \x01(\x06R\x12transientUsedCount\x12!\n" +
-	"\frevert_count\x18\x06 \x01(\x06R\vrevertCount\x12:\n" +
-	"\x19numscript_execution_count\x18\a \x01(\x06R\x17numscriptExecutionCount\x12\x1b\n" +
-	"\tlog_count\x18\b \x01(\x06R\blogCount:\x04\xd8\xd5\"\x01\"\x7f\n" +
+	"\rposting_count\x18\x04 \x01(\x06R\fpostingCount\x12!\n" +
+	"\frevert_count\x18\x05 \x01(\x06R\vrevertCount\x12:\n" +
+	"\x19numscript_execution_count\x18\x06 \x01(\x06R\x17numscriptExecutionCount\x12\x1b\n" +
+	"\tlog_count\x18\a \x01(\x06R\blogCount:\x04\xd8\xd5\"\x01\"\x7f\n" +
 	"\x0fPersistedConfig\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -24422,7 +24266,7 @@ const file_common_proto_rawDesc = "" +
 	"\x12LEDGER_MODE_MIRROR\x10\x01*Q\n" +
 	"\x0fMirrorSyncState\x12\x1d\n" +
 	"\x19MIRROR_SYNC_STATE_SYNCING\x10\x00\x12\x1f\n" +
-	"\x1bMIRROR_SYNC_STATE_FOLLOWING\x10\x01*\xc1\x17\n" +
+	"\x1bMIRROR_SYNC_STATE_FOLLOWING\x10\x01*\x94\x17\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"ERROR_REASON_LEDGER_ALREADY_EXISTS\x10\x01\x12!\n" +
@@ -24463,48 +24307,44 @@ const file_common_proto_rawDesc = "" +
 	"(ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS\x10#\x12 \n" +
 	"\x1cERROR_REASON_INVALID_PATTERN\x10$\x12*\n" +
 	"&ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS\x10%\x12&\n" +
-	"\"ERROR_REASON_ACCOUNT_TYPE_CONFLICT\x10&\x12+\n" +
-	"'ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO\x10'\x12)\n" +
-	"%ERROR_REASON_FILTER_COMPILATION_ERROR\x10(\x12#\n" +
-	"\x1fERROR_REASON_INVALID_ORDER_TYPE\x10)\x12#\n" +
-	"\x1fERROR_REASON_INVALID_APPLY_TYPE\x10*\x12'\n" +
-	"#ERROR_REASON_INVALID_EXECUTION_PLAN\x10+\x12)\n" +
-	"%ERROR_REASON_EXECUTION_PLAN_TOO_LARGE\x10,\x12\x1e\n" +
-	"\x1aERROR_REASON_COVERAGE_MISS\x10-\x12)\n" +
-	"%ERROR_REASON_IDEMPOTENCY_CHECK_FAILED\x10.\x12)\n" +
-	"%ERROR_REASON_STORAGE_OPERATION_FAILED\x10/\x12/\n" +
-	"+ERROR_REASON_TRANSACTION_STATE_INCONSISTENT\x100\x12'\n" +
-	"#ERROR_REASON_CHECKPOINT_ID_REQUIRED\x101\x12\"\n" +
-	"\x1eERROR_REASON_NUMSCRIPT_RUNTIME\x102\x12(\n" +
-	"$ERROR_REASON_VOLUME_NOT_MATERIALIZED\x103\x12\"\n" +
-	"\x1eERROR_REASON_CLUSTER_UNHEALTHY\x104\x12)\n" +
-	"%ERROR_REASON_WRITES_BLOCKED_DISK_FULL\x105\x12*\n" +
-	"&ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW\x106\x12%\n" +
-	"!ERROR_REASON_CHECKPOINT_NOT_READY\x107\x12%\n" +
-	"!ERROR_REASON_MIRROR_V2_LOG_ID_GAP\x108\x12)\n" +
-	"%ERROR_REASON_MIRROR_V2_LOG_ID_INVALID\x109\x12(\n" +
-	"$ERROR_REASON_STALE_INPUTS_RESOLUTION\x10:\x12$\n" +
-	" ERROR_REASON_PRELOAD_UNAVAILABLE\x10;\x12\"\n" +
-	"\x1eERROR_REASON_BALANCE_NOT_FOUND\x10<\x12%\n" +
-	"!ERROR_REASON_STALE_CLUSTER_POLICY\x10=\x121\n" +
-	"-ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT\x10>\x12'\n" +
-	"#ERROR_REASON_CLUSTER_POLICY_INVALID\x10?\x12)\n" +
-	"%ERROR_REASON_CHECKPOINT_LIMIT_REACHED\x10@\x12%\n" +
-	"!ERROR_REASON_CHECKPOINT_NOT_FOUND\x10A\x12#\n" +
-	"\x1fERROR_REASON_SEQUENCE_EXHAUSTED\x10B\x12%\n" +
-	"!ERROR_REASON_INDEX_ALREADY_EXISTS\x10C\x12(\n" +
-	"$ERROR_REASON_METADATA_LIMIT_EXCEEDED\x10D\x12/\n" +
-	"+ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH\x10E\x12)\n" +
-	"%ERROR_REASON_SINK_CONTROLLER_MISMATCH\x10F\x12(\n" +
-	"$ERROR_REASON_NUMSCRIPT_COMPILE_ERROR\x10G\x12*\n" +
-	"&ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR\x10H\x12+\n" +
-	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10I*Q\n" +
+	"\"ERROR_REASON_ACCOUNT_TYPE_CONFLICT\x10&\x12)\n" +
+	"%ERROR_REASON_FILTER_COMPILATION_ERROR\x10'\x12#\n" +
+	"\x1fERROR_REASON_INVALID_ORDER_TYPE\x10(\x12#\n" +
+	"\x1fERROR_REASON_INVALID_APPLY_TYPE\x10)\x12'\n" +
+	"#ERROR_REASON_INVALID_EXECUTION_PLAN\x10*\x12)\n" +
+	"%ERROR_REASON_EXECUTION_PLAN_TOO_LARGE\x10+\x12\x1e\n" +
+	"\x1aERROR_REASON_COVERAGE_MISS\x10,\x12)\n" +
+	"%ERROR_REASON_IDEMPOTENCY_CHECK_FAILED\x10-\x12)\n" +
+	"%ERROR_REASON_STORAGE_OPERATION_FAILED\x10.\x12/\n" +
+	"+ERROR_REASON_TRANSACTION_STATE_INCONSISTENT\x10/\x12'\n" +
+	"#ERROR_REASON_CHECKPOINT_ID_REQUIRED\x100\x12\"\n" +
+	"\x1eERROR_REASON_NUMSCRIPT_RUNTIME\x101\x12(\n" +
+	"$ERROR_REASON_VOLUME_NOT_MATERIALIZED\x102\x12\"\n" +
+	"\x1eERROR_REASON_CLUSTER_UNHEALTHY\x103\x12)\n" +
+	"%ERROR_REASON_WRITES_BLOCKED_DISK_FULL\x104\x12*\n" +
+	"&ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW\x105\x12%\n" +
+	"!ERROR_REASON_CHECKPOINT_NOT_READY\x106\x12%\n" +
+	"!ERROR_REASON_MIRROR_V2_LOG_ID_GAP\x107\x12)\n" +
+	"%ERROR_REASON_MIRROR_V2_LOG_ID_INVALID\x108\x12(\n" +
+	"$ERROR_REASON_STALE_INPUTS_RESOLUTION\x109\x12$\n" +
+	" ERROR_REASON_PRELOAD_UNAVAILABLE\x10:\x12\"\n" +
+	"\x1eERROR_REASON_BALANCE_NOT_FOUND\x10;\x12%\n" +
+	"!ERROR_REASON_STALE_CLUSTER_POLICY\x10<\x121\n" +
+	"-ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT\x10=\x12'\n" +
+	"#ERROR_REASON_CLUSTER_POLICY_INVALID\x10>\x12)\n" +
+	"%ERROR_REASON_CHECKPOINT_LIMIT_REACHED\x10?\x12%\n" +
+	"!ERROR_REASON_CHECKPOINT_NOT_FOUND\x10@\x12#\n" +
+	"\x1fERROR_REASON_SEQUENCE_EXHAUSTED\x10A\x12%\n" +
+	"!ERROR_REASON_INDEX_ALREADY_EXISTS\x10B\x12(\n" +
+	"$ERROR_REASON_METADATA_LIMIT_EXCEEDED\x10C\x12/\n" +
+	"+ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH\x10D\x12)\n" +
+	"%ERROR_REASON_SINK_CONTROLLER_MISMATCH\x10E\x12(\n" +
+	"$ERROR_REASON_NUMSCRIPT_COMPILE_ERROR\x10F\x12*\n" +
+	"&ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR\x10G\x12+\n" +
+	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10H*Q\n" +
 	"\x14ChartEnforcementMode\x12\x1c\n" +
 	"\x18CHART_ENFORCEMENT_STRICT\x10\x00\x12\x1b\n" +
-	"\x17CHART_ENFORCEMENT_AUDIT\x10\x01*M\n" +
-	"\x16AccountTypePersistence\x12\x17\n" +
-	"\x13ACCOUNT_TYPE_NORMAL\x10\x00\x12\x1a\n" +
-	"\x16ACCOUNT_TYPE_TRANSIENT\x10\x01*\xa7\x02\n" +
+	"\x17CHART_ENFORCEMENT_AUDIT\x10\x01*\xa7\x02\n" +
 	"\n" +
 	"AuditField\x12\x1b\n" +
 	"\x17AUDIT_FIELD_UNSPECIFIED\x10\x00\x12\x18\n" +
@@ -24554,8 +24394,8 @@ func file_common_proto_rawDescGZIP() []byte {
 	return file_common_proto_rawDescData
 }
 
-var file_common_proto_enumTypes = make([]protoimpl.EnumInfo, 18)
-var file_common_proto_msgTypes = make([]protoimpl.MessageInfo, 338)
+var file_common_proto_enumTypes = make([]protoimpl.EnumInfo, 17)
+var file_common_proto_msgTypes = make([]protoimpl.MessageInfo, 337)
 var file_common_proto_goTypes = []any{
 	(AuthScope)(0),                                          // 0: common.AuthScope
 	(DynamicAuthResolver)(0),                                // 1: common.DynamicAuthResolver
@@ -24570,821 +24410,816 @@ var file_common_proto_goTypes = []any{
 	(MirrorSyncState)(0),                                    // 10: common.MirrorSyncState
 	(ErrorReason)(0),                                        // 11: common.ErrorReason
 	(ChartEnforcementMode)(0),                               // 12: common.ChartEnforcementMode
-	(AccountTypePersistence)(0),                             // 13: common.AccountTypePersistence
-	(AuditField)(0),                                         // 14: common.AuditField
-	(AddressRole)(0),                                        // 15: common.AddressRole
-	(QueryTarget)(0),                                        // 16: common.QueryTarget
-	(QueryMode)(0),                                          // 17: common.QueryMode
-	(*MethodAuthPolicy)(nil),                                // 18: common.MethodAuthPolicy
-	(*Timestamp)(nil),                                       // 19: common.Timestamp
-	(*NullValue)(nil),                                       // 20: common.NullValue
-	(*MetadataValue)(nil),                                   // 21: common.MetadataValue
-	(*MetadataMap)(nil),                                     // 22: common.MetadataMap
-	(*ParameterValue)(nil),                                  // 23: common.ParameterValue
-	(*Uint256)(nil),                                         // 24: common.Uint256
-	(*Posting)(nil),                                         // 25: common.Posting
-	(*Transaction)(nil),                                     // 26: common.Transaction
-	(*Script)(nil),                                          // 27: common.Script
-	(*BigUint)(nil),                                         // 28: common.BigUint
-	(*SignedBigInt)(nil),                                    // 29: common.SignedBigInt
-	(*Volumes)(nil),                                         // 30: common.Volumes
-	(*VolumesWithBalance)(nil),                              // 31: common.VolumesWithBalance
-	(*VolumesByAssets)(nil),                                 // 32: common.VolumesByAssets
-	(*VolumeEntry)(nil),                                     // 33: common.VolumeEntry
-	(*PostCommitVolumes)(nil),                               // 34: common.PostCommitVolumes
-	(*AccountVolume)(nil),                                   // 35: common.AccountVolume
-	(*Account)(nil),                                         // 36: common.Account
-	(*TargetAccount)(nil),                                   // 37: common.TargetAccount
-	(*Target)(nil),                                          // 38: common.Target
-	(*MetadataFieldSchema)(nil),                             // 39: common.MetadataFieldSchema
-	(*MetadataSchema)(nil),                                  // 40: common.MetadataSchema
-	(*SetMetadataFieldTypeCommand)(nil),                     // 41: common.SetMetadataFieldTypeCommand
-	(*MetadataIndexID)(nil),                                 // 42: common.MetadataIndexID
-	(*IndexID)(nil),                                         // 43: common.IndexID
-	(*Index)(nil),                                           // 44: common.Index
-	(*Idempotency)(nil),                                     // 45: common.Idempotency
-	(*Log)(nil),                                             // 46: common.Log
-	(*LogPayload)(nil),                                      // 47: common.LogPayload
-	(*PromotedLedgerLog)(nil),                               // 48: common.PromotedLedgerLog
-	(*RegisteredSigningKeyLog)(nil),                         // 49: common.RegisteredSigningKeyLog
-	(*RevokedSigningKeyLog)(nil),                            // 50: common.RevokedSigningKeyLog
-	(*SigningKey)(nil),                                      // 51: common.SigningKey
-	(*SetSigningConfigLog)(nil),                             // 52: common.SetSigningConfigLog
-	(*AddedEventsSinkLog)(nil),                              // 53: common.AddedEventsSinkLog
-	(*RemovedEventsSinkLog)(nil),                            // 54: common.RemovedEventsSinkLog
-	(*SetMaintenanceModeLog)(nil),                           // 55: common.SetMaintenanceModeLog
-	(*BloomTypeConfig)(nil),                                 // 56: common.BloomTypeConfig
-	(*ClusterConfig)(nil),                                   // 57: common.ClusterConfig
-	(*PersistedClusterState)(nil),                           // 58: common.PersistedClusterState
-	(*ClusterPolicy)(nil),                                   // 59: common.ClusterPolicy
-	(*CreatedPreparedQueryLog)(nil),                         // 60: common.CreatedPreparedQueryLog
-	(*UpdatedPreparedQueryLog)(nil),                         // 61: common.UpdatedPreparedQueryLog
-	(*DeletedPreparedQueryLog)(nil),                         // 62: common.DeletedPreparedQueryLog
-	(*SavedLedgerMetadataLog)(nil),                          // 63: common.SavedLedgerMetadataLog
-	(*DeletedLedgerMetadataLog)(nil),                        // 64: common.DeletedLedgerMetadataLog
-	(*NumscriptInfo)(nil),                                   // 65: common.NumscriptInfo
-	(*SavedNumscriptLog)(nil),                               // 66: common.SavedNumscriptLog
-	(*NumscriptVersionEntry)(nil),                           // 67: common.NumscriptVersionEntry
-	(*TemplateUsage)(nil),                                   // 68: common.TemplateUsage
-	(*SetQueryCheckpointScheduleLog)(nil),                   // 69: common.SetQueryCheckpointScheduleLog
-	(*DeletedQueryCheckpointScheduleLog)(nil),               // 70: common.DeletedQueryCheckpointScheduleLog
-	(*CreatedQueryCheckpointLog)(nil),                       // 71: common.CreatedQueryCheckpointLog
-	(*DeletedQueryCheckpointLog)(nil),                       // 72: common.DeletedQueryCheckpointLog
-	(*SinkConfig)(nil),                                      // 73: common.SinkConfig
-	(*SinkStatus)(nil),                                      // 74: common.SinkStatus
-	(*SinkError)(nil),                                       // 75: common.SinkError
-	(*NatsSinkConfig)(nil),                                  // 76: common.NatsSinkConfig
-	(*ClickHouseSinkConfig)(nil),                            // 77: common.ClickHouseSinkConfig
-	(*KafkaSinkConfig)(nil),                                 // 78: common.KafkaSinkConfig
-	(*HttpSinkConfig)(nil),                                  // 79: common.HttpSinkConfig
-	(*DatabricksSinkConfig)(nil),                            // 80: common.DatabricksSinkConfig
-	(*DatabricksOAuthM2M)(nil),                              // 81: common.DatabricksOAuthM2M
-	(*CreatedLedgerLog)(nil),                                // 82: common.CreatedLedgerLog
-	(*DeletedLedgerLog)(nil),                                // 83: common.DeletedLedgerLog
-	(*ApplyLedgerLog)(nil),                                  // 84: common.ApplyLedgerLog
-	(*LedgerLog)(nil),                                       // 85: common.LedgerLog
-	(*TouchedVolume)(nil),                                   // 86: common.TouchedVolume
-	(*LedgerLogPayload)(nil),                                // 87: common.LedgerLogPayload
-	(*FailureDetails)(nil),                                  // 88: common.FailureDetails
-	(*AccountAddressEmptyDetails)(nil),                      // 89: common.AccountAddressEmptyDetails
-	(*AccountAddressEmptySegmentDetails)(nil),               // 90: common.AccountAddressEmptySegmentDetails
-	(*AccountAddressInvalidCharDetails)(nil),                // 91: common.AccountAddressInvalidCharDetails
-	(*AccountAddressTooLongDetails)(nil),                    // 92: common.AccountAddressTooLongDetails
-	(*AccountNotMatchingTypeDetails)(nil),                   // 93: common.AccountNotMatchingTypeDetails
-	(*AccountTypeAlreadyExistsDetails)(nil),                 // 94: common.AccountTypeAlreadyExistsDetails
-	(*AccountTypeConflictDetails)(nil),                      // 95: common.AccountTypeConflictDetails
-	(*AccountTypeHasAccountsDetails)(nil),                   // 96: common.AccountTypeHasAccountsDetails
-	(*AccountTypeNameTooLongDetails)(nil),                   // 97: common.AccountTypeNameTooLongDetails
-	(*AccountTypeNotFoundDetails)(nil),                      // 98: common.AccountTypeNotFoundDetails
-	(*AccountTypePatternTooLongDetails)(nil),                // 99: common.AccountTypePatternTooLongDetails
-	(*AssetInvalidDetails)(nil),                             // 100: common.AssetInvalidDetails
-	(*BalanceNotFoundDetails)(nil),                          // 101: common.BalanceNotFoundDetails
-	(*CheckpointIdRequiredDetails)(nil),                     // 102: common.CheckpointIdRequiredDetails
-	(*CheckpointLimitReachedDetails)(nil),                   // 103: common.CheckpointLimitReachedDetails
-	(*CheckpointNotFoundDetails)(nil),                       // 104: common.CheckpointNotFoundDetails
-	(*ColorInvalidDetails)(nil),                             // 105: common.ColorInvalidDetails
-	(*ColorTooLongDetails)(nil),                             // 106: common.ColorTooLongDetails
-	(*EmptyTransactionDetails)(nil),                         // 107: common.EmptyTransactionDetails
-	(*MetadataOnlyTransactionMetadataDetails)(nil),          // 108: common.MetadataOnlyTransactionMetadataDetails
-	(*MetadataOnlyReferenceDetails)(nil),                    // 109: common.MetadataOnlyReferenceDetails
-	(*IdempotencyKeyConflictDetails)(nil),                   // 110: common.IdempotencyKeyConflictDetails
-	(*IdRequiredDetails)(nil),                               // 111: common.IdRequiredDetails
-	(*IndexAlreadyExistsDetails)(nil),                       // 112: common.IndexAlreadyExistsDetails
-	(*SigningKeyAlreadyExistsDetails)(nil),                  // 113: common.SigningKeyAlreadyExistsDetails
-	(*IndexNotFoundDetails)(nil),                            // 114: common.IndexNotFoundDetails
-	(*IndexTargetUnsupportedDetails)(nil),                   // 115: common.IndexTargetUnsupportedDetails
-	(*InsufficientFundsDetails)(nil),                        // 116: common.InsufficientFundsDetails
-	(*NumscriptInsufficientFundsDetails)(nil),               // 117: common.NumscriptInsufficientFundsDetails
-	(*InvalidCronExpressionDetails)(nil),                    // 118: common.InvalidCronExpressionDetails
-	(*InvalidPatternDetails)(nil),                           // 119: common.InvalidPatternDetails
-	(*InvalidSkippableReasonDetails)(nil),                   // 120: common.InvalidSkippableReasonDetails
-	(*LedgerAlreadyExistsDetails)(nil),                      // 121: common.LedgerAlreadyExistsDetails
-	(*LedgerDeletedDetails)(nil),                            // 122: common.LedgerDeletedDetails
-	(*LedgerInMirrorModeDetails)(nil),                       // 123: common.LedgerInMirrorModeDetails
-	(*LedgerNameInvalidCharDetails)(nil),                    // 124: common.LedgerNameInvalidCharDetails
-	(*LedgerNameRequiredDetails)(nil),                       // 125: common.LedgerNameRequiredDetails
-	(*LedgerNameReservedPrefixDetails)(nil),                 // 126: common.LedgerNameReservedPrefixDetails
-	(*LedgerNameTooLongDetails)(nil),                        // 127: common.LedgerNameTooLongDetails
-	(*LedgerNotFoundDetails)(nil),                           // 128: common.LedgerNotFoundDetails
-	(*LedgerNotInMirrorModeDetails)(nil),                    // 129: common.LedgerNotInMirrorModeDetails
-	(*MetadataFieldNotInSchemaDetails)(nil),                 // 130: common.MetadataFieldNotInSchemaDetails
-	(*MetadataKeyEmptyDetails)(nil),                         // 131: common.MetadataKeyEmptyDetails
-	(*AccountMetadataKeyEmptyDetails)(nil),                  // 132: common.AccountMetadataKeyEmptyDetails
-	(*MetadataKeyInvalidCharDetails)(nil),                   // 133: common.MetadataKeyInvalidCharDetails
-	(*AccountMetadataKeyInvalidCharDetails)(nil),            // 134: common.AccountMetadataKeyInvalidCharDetails
-	(*MetadataKeyRequiredDetails)(nil),                      // 135: common.MetadataKeyRequiredDetails
-	(*MetadataLimitExceededDetails)(nil),                    // 136: common.MetadataLimitExceededDetails
-	(*AccountMetadataLimitExceededDetails)(nil),             // 137: common.AccountMetadataLimitExceededDetails
-	(*MetadataKeyLimitExceededDetails)(nil),                 // 138: common.MetadataKeyLimitExceededDetails
-	(*AccountMetadataKeyLimitExceededDetails)(nil),          // 139: common.AccountMetadataKeyLimitExceededDetails
-	(*MetadataNotFoundDetails)(nil),                         // 140: common.MetadataNotFoundDetails
-	(*MetadataValueContainsNullByteDetails)(nil),            // 141: common.MetadataValueContainsNullByteDetails
-	(*AccountMetadataValueContainsNullByteDetails)(nil),     // 142: common.AccountMetadataValueContainsNullByteDetails
-	(*MirrorHttpUrlInvalidDetails)(nil),                     // 143: common.MirrorHttpUrlInvalidDetails
-	(*MirrorIamRegionRequiredDetails)(nil),                  // 144: common.MirrorIamRegionRequiredDetails
-	(*MirrorIamRequiresTlsDetails)(nil),                     // 145: common.MirrorIamRequiresTlsDetails
-	(*MirrorRewriteRuleInvalidDetails)(nil),                 // 146: common.MirrorRewriteRuleInvalidDetails
-	(*MirrorAssetMappingInvalidDetails)(nil),                // 147: common.MirrorAssetMappingInvalidDetails
-	(*NumscriptAssetMismatchDetails)(nil),                   // 148: common.NumscriptAssetMismatchDetails
-	(*NumscriptBadArityDetails)(nil),                        // 149: common.NumscriptBadArityDetails
-	(*NumscriptBadMetaValueDetails)(nil),                    // 150: common.NumscriptBadMetaValueDetails
-	(*NumscriptBadPortionDetails)(nil),                      // 151: common.NumscriptBadPortionDetails
-	(*NumscriptCannotCastScopedAccountDetails)(nil),         // 152: common.NumscriptCannotCastScopedAccountDetails
-	(*NumscriptCannotCastToStringDetails)(nil),              // 153: common.NumscriptCannotCastToStringDetails
-	(*NumscriptCannotStoreScopedAccountDetails)(nil),        // 154: common.NumscriptCannotStoreScopedAccountDetails
-	(*NumscriptCompileBadArityDetails)(nil),                 // 155: common.NumscriptCompileBadArityDetails
-	(*NumscriptCompileCannotCastToStringDetails)(nil),       // 156: common.NumscriptCompileCannotCastToStringDetails
-	(*NumscriptCompileCannotStoreScopedAccountDetails)(nil), // 157: common.NumscriptCompileCannotStoreScopedAccountDetails
-	(*NumscriptCompileDuplicateRemainingDetails)(nil),       // 158: common.NumscriptCompileDuplicateRemainingDetails
-	(*NumscriptCompileDuplicateVariableDetails)(nil),        // 159: common.NumscriptCompileDuplicateVariableDetails
-	(*NumscriptCompileExperimentalFeatureDetails)(nil),      // 160: common.NumscriptCompileExperimentalFeatureDetails
-	(*NumscriptCompileInvalidFeatureDetails)(nil),           // 161: common.NumscriptCompileInvalidFeatureDetails
-	(*NumscriptCompileInvalidMetaPositionDetails)(nil),      // 162: common.NumscriptCompileInvalidMetaPositionDetails
-	(*NumscriptCompileInvalidTypeDetails)(nil),              // 163: common.NumscriptCompileInvalidTypeDetails
-	(*NumscriptCompileInvalidUncappedSourceDetails)(nil),    // 164: common.NumscriptCompileInvalidUncappedSourceDetails
-	(*NumscriptCompileInvalidVariableValueDetails)(nil),     // 165: common.NumscriptCompileInvalidVariableValueDetails
-	(*NumscriptCompileMissingVariableDetails)(nil),          // 166: common.NumscriptCompileMissingVariableDetails
-	(*NumscriptCompileTypeMismatchDetails)(nil),             // 167: common.NumscriptCompileTypeMismatchDetails
-	(*NumscriptCompileUnboundVariableDetails)(nil),          // 168: common.NumscriptCompileUnboundVariableDetails
-	(*NumscriptCompileUnknownFunctionDetails)(nil),          // 169: common.NumscriptCompileUnknownFunctionDetails
-	(*NumscriptContentRequiredDetails)(nil),                 // 170: common.NumscriptContentRequiredDetails
-	(*NumscriptCurrencyMismatchDetails)(nil),                // 171: common.NumscriptCurrencyMismatchDetails
-	(*NumscriptDescriptionInvalidCharDetails)(nil),          // 172: common.NumscriptDescriptionInvalidCharDetails
-	(*NumscriptDescriptionTooLongDetails)(nil),              // 173: common.NumscriptDescriptionTooLongDetails
-	(*NumscriptDivideByZeroDetails)(nil),                    // 174: common.NumscriptDivideByZeroDetails
-	(*NumscriptDivideByZeroWithNumeratorDetails)(nil),       // 175: common.NumscriptDivideByZeroWithNumeratorDetails
-	(*NumscriptExperimentalFeatureDetails)(nil),             // 176: common.NumscriptExperimentalFeatureDetails
-	(*NumscriptInvalidAccountNameDetails)(nil),              // 177: common.NumscriptInvalidAccountNameDetails
-	(*NumscriptInvalidAllotmentInSendAllDetails)(nil),       // 178: common.NumscriptInvalidAllotmentInSendAllDetails
-	(*NumscriptInvalidAllotmentSumDetails)(nil),             // 179: common.NumscriptInvalidAllotmentSumDetails
-	(*NumscriptInvalidAssetDetails)(nil),                    // 180: common.NumscriptInvalidAssetDetails
-	(*NumscriptInvalidColorDetails)(nil),                    // 181: common.NumscriptInvalidColorDetails
-	(*NumscriptInvalidFeatureDetails)(nil),                  // 182: common.NumscriptInvalidFeatureDetails
-	(*NumscriptInvalidMonetaryLiteralDetails)(nil),          // 183: common.NumscriptInvalidMonetaryLiteralDetails
-	(*NumscriptInvalidNestedMetaDetails)(nil),               // 184: common.NumscriptInvalidNestedMetaDetails
-	(*NumscriptInvalidNumberLiteralDetails)(nil),            // 185: common.NumscriptInvalidNumberLiteralDetails
-	(*NumscriptInvalidRemainingAllotmentDetails)(nil),       // 186: common.NumscriptInvalidRemainingAllotmentDetails
-	(*NumscriptInvalidScopeDetails)(nil),                    // 187: common.NumscriptInvalidScopeDetails
-	(*NumscriptInvalidTypeDetails)(nil),                     // 188: common.NumscriptInvalidTypeDetails
-	(*NumscriptInvalidUnboundedScalingAddressDetails)(nil),  // 189: common.NumscriptInvalidUnboundedScalingAddressDetails
-	(*NumscriptInvalidUnboundedSendAllDetails)(nil),         // 190: common.NumscriptInvalidUnboundedSendAllDetails
-	(*NumscriptInvalidUncappedSourceDetails)(nil),           // 191: common.NumscriptInvalidUncappedSourceDetails
-	(*NumscriptInvalidVersionDetails)(nil),                  // 192: common.NumscriptInvalidVersionDetails
-	(*NumscriptMetadataNotFoundDetails)(nil),                // 193: common.NumscriptMetadataNotFoundDetails
-	(*NumscriptScopedMetadataNotFoundDetails)(nil),          // 194: common.NumscriptScopedMetadataNotFoundDetails
-	(*NumscriptMissingFundsDetails)(nil),                    // 195: common.NumscriptMissingFundsDetails
-	(*NumscriptMissingVariableDetails)(nil),                 // 196: common.NumscriptMissingVariableDetails
-	(*NumscriptNameInvalidCharDetails)(nil),                 // 197: common.NumscriptNameInvalidCharDetails
-	(*NumscriptNameRequiredDetails)(nil),                    // 198: common.NumscriptNameRequiredDetails
-	(*NumscriptNameTooLongDetails)(nil),                     // 199: common.NumscriptNameTooLongDetails
-	(*NumscriptNegativeAmountDetails)(nil),                  // 200: common.NumscriptNegativeAmountDetails
-	(*NumscriptNegativeBalanceDetails)(nil),                 // 201: common.NumscriptNegativeBalanceDetails
-	(*NumscriptScopedNegativeBalanceDetails)(nil),           // 202: common.NumscriptScopedNegativeBalanceDetails
-	(*NumscriptNegativePortionDetails)(nil),                 // 203: common.NumscriptNegativePortionDetails
-	(*NumscriptNotFoundDetails)(nil),                        // 204: common.NumscriptNotFoundDetails
-	(*NumscriptVersionNotFoundDetails)(nil),                 // 205: common.NumscriptVersionNotFoundDetails
-	(*NumscriptParseErrorDetails)(nil),                      // 206: common.NumscriptParseErrorDetails
-	(*NumscriptPostingAmountOverflowDetails)(nil),           // 207: common.NumscriptPostingAmountOverflowDetails
-	(*NumscriptPostingNegativeAmountDetails)(nil),           // 208: common.NumscriptPostingNegativeAmountDetails
-	(*NumscriptScalingUnsupportedDetails)(nil),              // 209: common.NumscriptScalingUnsupportedDetails
-	(*NumscriptTypeErrorDetails)(nil),                       // 210: common.NumscriptTypeErrorDetails
-	(*NumscriptUnboundFunctionDetails)(nil),                 // 211: common.NumscriptUnboundFunctionDetails
-	(*NumscriptUnboundVariableDetails)(nil),                 // 212: common.NumscriptUnboundVariableDetails
-	(*NumscriptVersionAlreadyExistsDetails)(nil),            // 213: common.NumscriptVersionAlreadyExistsDetails
-	(*PostingsAndScriptConflictDetails)(nil),                // 214: common.PostingsAndScriptConflictDetails
-	(*PreparedQueryAlreadyExistsDetails)(nil),               // 215: common.PreparedQueryAlreadyExistsDetails
-	(*PreparedQueryNameInvalidCharDetails)(nil),             // 216: common.PreparedQueryNameInvalidCharDetails
-	(*PreparedQueryNameRequiredDetails)(nil),                // 217: common.PreparedQueryNameRequiredDetails
-	(*PreparedQueryNameTooLongDetails)(nil),                 // 218: common.PreparedQueryNameTooLongDetails
-	(*PreparedQueryNotFoundDetails)(nil),                    // 219: common.PreparedQueryNotFoundDetails
-	(*PreparedQueryRequiredDetails)(nil),                    // 220: common.PreparedQueryRequiredDetails
-	(*PreparedQueryTargetUnsupportedDetails)(nil),           // 221: common.PreparedQueryTargetUnsupportedDetails
-	(*RevertTargetCreatedInBatchDetails)(nil),               // 222: common.RevertTargetCreatedInBatchDetails
-	(*ScopedBalanceUnsupportedDetails)(nil),                 // 223: common.ScopedBalanceUnsupportedDetails
-	(*ScriptAndReferenceConflictDetails)(nil),               // 224: common.ScriptAndReferenceConflictDetails
-	(*ScriptRequiredDetails)(nil),                           // 225: common.ScriptRequiredDetails
-	(*SigningKeyIdInvalidCharDetails)(nil),                  // 226: common.SigningKeyIdInvalidCharDetails
-	(*SigningKeyIdRequiredDetails)(nil),                     // 227: common.SigningKeyIdRequiredDetails
-	(*SigningKeyIdTooLongDetails)(nil),                      // 228: common.SigningKeyIdTooLongDetails
-	(*SigningKeyInvalidLengthDetails)(nil),                  // 229: common.SigningKeyInvalidLengthDetails
-	(*SinkAlreadyExistsDetails)(nil),                        // 230: common.SinkAlreadyExistsDetails
-	(*SinkBatchSizeTooLargeDetails)(nil),                    // 231: common.SinkBatchSizeTooLargeDetails
-	(*SinkControllerMismatchDetails)(nil),                   // 232: common.SinkControllerMismatchDetails
-	(*SinkNotFoundDetails)(nil),                             // 233: common.SinkNotFoundDetails
-	(*TargetRequiredDetails)(nil),                           // 234: common.TargetRequiredDetails
-	(*TransactionAlreadyRevertedDetails)(nil),               // 235: common.TransactionAlreadyRevertedDetails
-	(*TransactionNotFoundDetails)(nil),                      // 236: common.TransactionNotFoundDetails
-	(*TransactionReferenceConflictDetails)(nil),             // 237: common.TransactionReferenceConflictDetails
-	(*TransactionReferenceNotFoundDetails)(nil),             // 238: common.TransactionReferenceNotFoundDetails
-	(*TransactionReferenceTooLongDetails)(nil),              // 239: common.TransactionReferenceTooLongDetails
-	(*TransactionTargetMissingDetails)(nil),                 // 240: common.TransactionTargetMissingDetails
-	(*TransientAccountNonZeroDetails)(nil),                  // 241: common.TransientAccountNonZeroDetails
-	(*VolumeOverflowDetails)(nil),                           // 242: common.VolumeOverflowDetails
-	(*OrderSkippedLog)(nil),                                 // 243: common.OrderSkippedLog
-	(*CreatedIndexLog)(nil),                                 // 244: common.CreatedIndexLog
-	(*DroppedIndexLog)(nil),                                 // 245: common.DroppedIndexLog
-	(*FilledGapLog)(nil),                                    // 246: common.FilledGapLog
-	(*CreatedTransaction)(nil),                              // 247: common.CreatedTransaction
-	(*RevertedTransaction)(nil),                             // 248: common.RevertedTransaction
-	(*SavedMetadata)(nil),                                   // 249: common.SavedMetadata
-	(*DeletedMetadata)(nil),                                 // 250: common.DeletedMetadata
-	(*SetMetadataFieldTypeLog)(nil),                         // 251: common.SetMetadataFieldTypeLog
-	(*RemovedMetadataFieldTypeLog)(nil),                     // 252: common.RemovedMetadataFieldTypeLog
-	(*MirrorSourceConfig)(nil),                              // 253: common.MirrorSourceConfig
-	(*MirrorAssetMapping)(nil),                              // 254: common.MirrorAssetMapping
-	(*MirrorRewriteRule)(nil),                               // 255: common.MirrorRewriteRule
-	(*CreatedTransactionRule)(nil),                          // 256: common.CreatedTransactionRule
-	(*RevertedTransactionRule)(nil),                         // 257: common.RevertedTransactionRule
-	(*SavedMetadataRule)(nil),                               // 258: common.SavedMetadataRule
-	(*DeletedMetadataRule)(nil),                             // 259: common.DeletedMetadataRule
-	(*AnyVariantRule)(nil),                                  // 260: common.AnyVariantRule
-	(*CreatedTransactionAction)(nil),                        // 261: common.CreatedTransactionAction
-	(*RevertedTransactionAction)(nil),                       // 262: common.RevertedTransactionAction
-	(*SavedMetadataAction)(nil),                             // 263: common.SavedMetadataAction
-	(*DeletedMetadataAction)(nil),                           // 264: common.DeletedMetadataAction
-	(*AnyVariantAction)(nil),                                // 265: common.AnyVariantAction
-	(*RewriteAddressAction)(nil),                            // 266: common.RewriteAddressAction
-	(*SetMetadataAction)(nil),                               // 267: common.SetMetadataAction
-	(*DeleteMetadataAction)(nil),                            // 268: common.DeleteMetadataAction
-	(*SetAccountMetadataAction)(nil),                        // 269: common.SetAccountMetadataAction
-	(*DeleteAccountMetadataAction)(nil),                     // 270: common.DeleteAccountMetadataAction
-	(*SetAccountMetadataFromAddressAction)(nil),             // 271: common.SetAccountMetadataFromAddressAction
-	(*SetAccountMetadataFromAddressReplacement)(nil),        // 272: common.SetAccountMetadataFromAddressReplacement
-	(*DropAction)(nil),                                      // 273: common.DropAction
-	(*HttpMirrorSourceConfig)(nil),                          // 274: common.HttpMirrorSourceConfig
-	(*OAuth2ClientCredentials)(nil),                         // 275: common.OAuth2ClientCredentials
-	(*PostgresMirrorSourceConfig)(nil),                      // 276: common.PostgresMirrorSourceConfig
-	(*PostgresAwsIamAuth)(nil),                              // 277: common.PostgresAwsIamAuth
-	(*MirrorSyncError)(nil),                                 // 278: common.MirrorSyncError
-	(*MirrorSyncProgress)(nil),                              // 279: common.MirrorSyncProgress
-	(*LedgerInfo)(nil),                                      // 280: common.LedgerInfo
-	(*SaveMetadataCommand)(nil),                             // 281: common.SaveMetadataCommand
-	(*DeleteMetadataCommand)(nil),                           // 282: common.DeleteMetadataCommand
-	(*TransactionState)(nil),                                // 283: common.TransactionState
-	(*IdempotencyKeyValue)(nil),                             // 284: common.IdempotencyKeyValue
-	(*IdempotencyFailure)(nil),                              // 285: common.IdempotencyFailure
-	(*TransactionReferenceValue)(nil),                       // 286: common.TransactionReferenceValue
-	(*NumscriptVersionValue)(nil),                           // 287: common.NumscriptVersionValue
-	(*SegmentType)(nil),                                     // 288: common.SegmentType
-	(*UUIDConstraint)(nil),                                  // 289: common.UUIDConstraint
-	(*Uint64Constraint)(nil),                                // 290: common.Uint64Constraint
-	(*BytesConstraint)(nil),                                 // 291: common.BytesConstraint
-	(*AccountType)(nil),                                     // 292: common.AccountType
-	(*AddedAccountTypeLog)(nil),                             // 293: common.AddedAccountTypeLog
-	(*RemovedAccountTypeLog)(nil),                           // 294: common.RemovedAccountTypeLog
-	(*UpdatedDefaultEnforcementModeLog)(nil),                // 295: common.UpdatedDefaultEnforcementModeLog
-	(*QueryFilter)(nil),                                     // 296: common.QueryFilter
-	(*ReferenceCondition)(nil),                              // 297: common.ReferenceCondition
-	(*RevertedCondition)(nil),                               // 298: common.RevertedCondition
-	(*AuditCondition)(nil),                                  // 299: common.AuditCondition
-	(*LedgerCondition)(nil),                                 // 300: common.LedgerCondition
-	(*LogIdCondition)(nil),                                  // 301: common.LogIdCondition
-	(*BuiltinUintCondition)(nil),                            // 302: common.BuiltinUintCondition
-	(*LogBuiltinUintCondition)(nil),                         // 303: common.LogBuiltinUintCondition
-	(*AccountHasAssetCondition)(nil),                        // 304: common.AccountHasAssetCondition
-	(*AndFilter)(nil),                                       // 305: common.AndFilter
-	(*OrFilter)(nil),                                        // 306: common.OrFilter
-	(*NotFilter)(nil),                                       // 307: common.NotFilter
-	(*FieldRef)(nil),                                        // 308: common.FieldRef
-	(*FieldCondition)(nil),                                  // 309: common.FieldCondition
-	(*StringCondition)(nil),                                 // 310: common.StringCondition
-	(*IntCondition)(nil),                                    // 311: common.IntCondition
-	(*UintCondition)(nil),                                   // 312: common.UintCondition
-	(*BoolCondition)(nil),                                   // 313: common.BoolCondition
-	(*ExistsCondition)(nil),                                 // 314: common.ExistsCondition
-	(*AddressMatch)(nil),                                    // 315: common.AddressMatch
-	(*PreparedQuery)(nil),                                   // 316: common.PreparedQuery
-	(*AggregatedVolume)(nil),                                // 317: common.AggregatedVolume
-	(*AggregateResult)(nil),                                 // 318: common.AggregateResult
-	(*GroupedAggregateResult)(nil),                          // 319: common.GroupedAggregateResult
-	(*PreparedQueryCursor)(nil),                             // 320: common.PreparedQueryCursor
-	(*LedgerStats)(nil),                                     // 321: common.LedgerStats
-	(*PersistedConfig)(nil),                                 // 322: common.PersistedConfig
-	(*CallerIdentity)(nil),                                  // 323: common.CallerIdentity
-	(*AuthenticatedCaller)(nil),                             // 324: common.AuthenticatedCaller
-	(*AnonymousCaller)(nil),                                 // 325: common.AnonymousCaller
-	(*SystemCaller)(nil),                                    // 326: common.SystemCaller
-	(*AuthDisabledCaller)(nil),                              // 327: common.AuthDisabledCaller
-	(*CallerSnapshot)(nil),                                  // 328: common.CallerSnapshot
-	(*S3StorageConfig)(nil),                                 // 329: common.S3StorageConfig
-	(*AzureStorageConfig)(nil),                              // 330: common.AzureStorageConfig
-	(*BackupStorage)(nil),                                   // 331: common.BackupStorage
-	(*ReadOptions)(nil),                                     // 332: common.ReadOptions
-	(*ListOptions)(nil),                                     // 333: common.ListOptions
-	(*CapabilityState)(nil),                                 // 334: common.CapabilityState
-	(*CapabilityActivation)(nil),                            // 335: common.CapabilityActivation
-	(*AccountMetadataUpdated)(nil),                          // 336: common.AccountMetadataUpdated
-	nil,                                                     // 337: common.MetadataMap.ValuesEntry
-	nil,                                                     // 338: common.Transaction.MetadataEntry
-	nil,                                                     // 339: common.Script.VarsEntry
-	nil,                                                     // 340: common.PostCommitVolumes.VolumesByAccountEntry
-	nil,                                                     // 341: common.Account.MetadataEntry
-	nil,                                                     // 342: common.MetadataSchema.AccountFieldsEntry
-	nil,                                                     // 343: common.MetadataSchema.TransactionFieldsEntry
-	nil,                                                     // 344: common.MetadataSchema.LedgerFieldsEntry
-	nil,                                                     // 345: common.SavedLedgerMetadataLog.MetadataEntry
-	nil,                                                     // 346: common.CreatedLedgerLog.AccountTypesEntry
-	nil,                                                     // 347: common.CreatedLedgerLog.MetadataEntry
-	nil,                                                     // 348: common.CreatedTransaction.AccountMetadataEntry
-	nil,                                                     // 349: common.SavedMetadata.MetadataEntry
-	nil,                                                     // 350: common.LedgerInfo.AccountTypesEntry
-	nil,                                                     // 351: common.LedgerInfo.MetadataEntry
-	nil,                                                     // 352: common.SaveMetadataCommand.MetadataEntry
-	nil,                                                     // 353: common.TransactionState.MetadataEntry
-	nil,                                                     // 354: common.AccountType.SegmentTypesEntry
-	nil,                                                     // 355: common.AccountMetadataUpdated.AccountMetadataEntry
-	(*signaturepb.SignedLog)(nil),                           // 356: signature.SignedLog
-	(signaturepb.Algorithm)(0),                              // 357: signature.Algorithm
-	(*descriptorpb.MethodOptions)(nil),                      // 358: google.protobuf.MethodOptions
-	(*descriptorpb.MessageOptions)(nil),                     // 359: google.protobuf.MessageOptions
-	(*descriptorpb.FileOptions)(nil),                        // 360: google.protobuf.FileOptions
-	(*descriptorpb.FieldOptions)(nil),                       // 361: google.protobuf.FieldOptions
+	(AuditField)(0),                                         // 13: common.AuditField
+	(AddressRole)(0),                                        // 14: common.AddressRole
+	(QueryTarget)(0),                                        // 15: common.QueryTarget
+	(QueryMode)(0),                                          // 16: common.QueryMode
+	(*MethodAuthPolicy)(nil),                                // 17: common.MethodAuthPolicy
+	(*Timestamp)(nil),                                       // 18: common.Timestamp
+	(*NullValue)(nil),                                       // 19: common.NullValue
+	(*MetadataValue)(nil),                                   // 20: common.MetadataValue
+	(*MetadataMap)(nil),                                     // 21: common.MetadataMap
+	(*ParameterValue)(nil),                                  // 22: common.ParameterValue
+	(*Uint256)(nil),                                         // 23: common.Uint256
+	(*Posting)(nil),                                         // 24: common.Posting
+	(*Transaction)(nil),                                     // 25: common.Transaction
+	(*Script)(nil),                                          // 26: common.Script
+	(*BigUint)(nil),                                         // 27: common.BigUint
+	(*SignedBigInt)(nil),                                    // 28: common.SignedBigInt
+	(*Volumes)(nil),                                         // 29: common.Volumes
+	(*VolumesWithBalance)(nil),                              // 30: common.VolumesWithBalance
+	(*VolumesByAssets)(nil),                                 // 31: common.VolumesByAssets
+	(*VolumeEntry)(nil),                                     // 32: common.VolumeEntry
+	(*PostCommitVolumes)(nil),                               // 33: common.PostCommitVolumes
+	(*AccountVolume)(nil),                                   // 34: common.AccountVolume
+	(*Account)(nil),                                         // 35: common.Account
+	(*TargetAccount)(nil),                                   // 36: common.TargetAccount
+	(*Target)(nil),                                          // 37: common.Target
+	(*MetadataFieldSchema)(nil),                             // 38: common.MetadataFieldSchema
+	(*MetadataSchema)(nil),                                  // 39: common.MetadataSchema
+	(*SetMetadataFieldTypeCommand)(nil),                     // 40: common.SetMetadataFieldTypeCommand
+	(*MetadataIndexID)(nil),                                 // 41: common.MetadataIndexID
+	(*IndexID)(nil),                                         // 42: common.IndexID
+	(*Index)(nil),                                           // 43: common.Index
+	(*Idempotency)(nil),                                     // 44: common.Idempotency
+	(*Log)(nil),                                             // 45: common.Log
+	(*LogPayload)(nil),                                      // 46: common.LogPayload
+	(*PromotedLedgerLog)(nil),                               // 47: common.PromotedLedgerLog
+	(*RegisteredSigningKeyLog)(nil),                         // 48: common.RegisteredSigningKeyLog
+	(*RevokedSigningKeyLog)(nil),                            // 49: common.RevokedSigningKeyLog
+	(*SigningKey)(nil),                                      // 50: common.SigningKey
+	(*SetSigningConfigLog)(nil),                             // 51: common.SetSigningConfigLog
+	(*AddedEventsSinkLog)(nil),                              // 52: common.AddedEventsSinkLog
+	(*RemovedEventsSinkLog)(nil),                            // 53: common.RemovedEventsSinkLog
+	(*SetMaintenanceModeLog)(nil),                           // 54: common.SetMaintenanceModeLog
+	(*BloomTypeConfig)(nil),                                 // 55: common.BloomTypeConfig
+	(*ClusterConfig)(nil),                                   // 56: common.ClusterConfig
+	(*PersistedClusterState)(nil),                           // 57: common.PersistedClusterState
+	(*ClusterPolicy)(nil),                                   // 58: common.ClusterPolicy
+	(*CreatedPreparedQueryLog)(nil),                         // 59: common.CreatedPreparedQueryLog
+	(*UpdatedPreparedQueryLog)(nil),                         // 60: common.UpdatedPreparedQueryLog
+	(*DeletedPreparedQueryLog)(nil),                         // 61: common.DeletedPreparedQueryLog
+	(*SavedLedgerMetadataLog)(nil),                          // 62: common.SavedLedgerMetadataLog
+	(*DeletedLedgerMetadataLog)(nil),                        // 63: common.DeletedLedgerMetadataLog
+	(*NumscriptInfo)(nil),                                   // 64: common.NumscriptInfo
+	(*SavedNumscriptLog)(nil),                               // 65: common.SavedNumscriptLog
+	(*NumscriptVersionEntry)(nil),                           // 66: common.NumscriptVersionEntry
+	(*TemplateUsage)(nil),                                   // 67: common.TemplateUsage
+	(*SetQueryCheckpointScheduleLog)(nil),                   // 68: common.SetQueryCheckpointScheduleLog
+	(*DeletedQueryCheckpointScheduleLog)(nil),               // 69: common.DeletedQueryCheckpointScheduleLog
+	(*CreatedQueryCheckpointLog)(nil),                       // 70: common.CreatedQueryCheckpointLog
+	(*DeletedQueryCheckpointLog)(nil),                       // 71: common.DeletedQueryCheckpointLog
+	(*SinkConfig)(nil),                                      // 72: common.SinkConfig
+	(*SinkStatus)(nil),                                      // 73: common.SinkStatus
+	(*SinkError)(nil),                                       // 74: common.SinkError
+	(*NatsSinkConfig)(nil),                                  // 75: common.NatsSinkConfig
+	(*ClickHouseSinkConfig)(nil),                            // 76: common.ClickHouseSinkConfig
+	(*KafkaSinkConfig)(nil),                                 // 77: common.KafkaSinkConfig
+	(*HttpSinkConfig)(nil),                                  // 78: common.HttpSinkConfig
+	(*DatabricksSinkConfig)(nil),                            // 79: common.DatabricksSinkConfig
+	(*DatabricksOAuthM2M)(nil),                              // 80: common.DatabricksOAuthM2M
+	(*CreatedLedgerLog)(nil),                                // 81: common.CreatedLedgerLog
+	(*DeletedLedgerLog)(nil),                                // 82: common.DeletedLedgerLog
+	(*ApplyLedgerLog)(nil),                                  // 83: common.ApplyLedgerLog
+	(*LedgerLog)(nil),                                       // 84: common.LedgerLog
+	(*TouchedVolume)(nil),                                   // 85: common.TouchedVolume
+	(*LedgerLogPayload)(nil),                                // 86: common.LedgerLogPayload
+	(*FailureDetails)(nil),                                  // 87: common.FailureDetails
+	(*AccountAddressEmptyDetails)(nil),                      // 88: common.AccountAddressEmptyDetails
+	(*AccountAddressEmptySegmentDetails)(nil),               // 89: common.AccountAddressEmptySegmentDetails
+	(*AccountAddressInvalidCharDetails)(nil),                // 90: common.AccountAddressInvalidCharDetails
+	(*AccountAddressTooLongDetails)(nil),                    // 91: common.AccountAddressTooLongDetails
+	(*AccountNotMatchingTypeDetails)(nil),                   // 92: common.AccountNotMatchingTypeDetails
+	(*AccountTypeAlreadyExistsDetails)(nil),                 // 93: common.AccountTypeAlreadyExistsDetails
+	(*AccountTypeConflictDetails)(nil),                      // 94: common.AccountTypeConflictDetails
+	(*AccountTypeHasAccountsDetails)(nil),                   // 95: common.AccountTypeHasAccountsDetails
+	(*AccountTypeNameTooLongDetails)(nil),                   // 96: common.AccountTypeNameTooLongDetails
+	(*AccountTypeNotFoundDetails)(nil),                      // 97: common.AccountTypeNotFoundDetails
+	(*AccountTypePatternTooLongDetails)(nil),                // 98: common.AccountTypePatternTooLongDetails
+	(*AssetInvalidDetails)(nil),                             // 99: common.AssetInvalidDetails
+	(*BalanceNotFoundDetails)(nil),                          // 100: common.BalanceNotFoundDetails
+	(*CheckpointIdRequiredDetails)(nil),                     // 101: common.CheckpointIdRequiredDetails
+	(*CheckpointLimitReachedDetails)(nil),                   // 102: common.CheckpointLimitReachedDetails
+	(*CheckpointNotFoundDetails)(nil),                       // 103: common.CheckpointNotFoundDetails
+	(*ColorInvalidDetails)(nil),                             // 104: common.ColorInvalidDetails
+	(*ColorTooLongDetails)(nil),                             // 105: common.ColorTooLongDetails
+	(*EmptyTransactionDetails)(nil),                         // 106: common.EmptyTransactionDetails
+	(*MetadataOnlyTransactionMetadataDetails)(nil),          // 107: common.MetadataOnlyTransactionMetadataDetails
+	(*MetadataOnlyReferenceDetails)(nil),                    // 108: common.MetadataOnlyReferenceDetails
+	(*IdempotencyKeyConflictDetails)(nil),                   // 109: common.IdempotencyKeyConflictDetails
+	(*IdRequiredDetails)(nil),                               // 110: common.IdRequiredDetails
+	(*IndexAlreadyExistsDetails)(nil),                       // 111: common.IndexAlreadyExistsDetails
+	(*SigningKeyAlreadyExistsDetails)(nil),                  // 112: common.SigningKeyAlreadyExistsDetails
+	(*IndexNotFoundDetails)(nil),                            // 113: common.IndexNotFoundDetails
+	(*IndexTargetUnsupportedDetails)(nil),                   // 114: common.IndexTargetUnsupportedDetails
+	(*InsufficientFundsDetails)(nil),                        // 115: common.InsufficientFundsDetails
+	(*NumscriptInsufficientFundsDetails)(nil),               // 116: common.NumscriptInsufficientFundsDetails
+	(*InvalidCronExpressionDetails)(nil),                    // 117: common.InvalidCronExpressionDetails
+	(*InvalidPatternDetails)(nil),                           // 118: common.InvalidPatternDetails
+	(*InvalidSkippableReasonDetails)(nil),                   // 119: common.InvalidSkippableReasonDetails
+	(*LedgerAlreadyExistsDetails)(nil),                      // 120: common.LedgerAlreadyExistsDetails
+	(*LedgerDeletedDetails)(nil),                            // 121: common.LedgerDeletedDetails
+	(*LedgerInMirrorModeDetails)(nil),                       // 122: common.LedgerInMirrorModeDetails
+	(*LedgerNameInvalidCharDetails)(nil),                    // 123: common.LedgerNameInvalidCharDetails
+	(*LedgerNameRequiredDetails)(nil),                       // 124: common.LedgerNameRequiredDetails
+	(*LedgerNameReservedPrefixDetails)(nil),                 // 125: common.LedgerNameReservedPrefixDetails
+	(*LedgerNameTooLongDetails)(nil),                        // 126: common.LedgerNameTooLongDetails
+	(*LedgerNotFoundDetails)(nil),                           // 127: common.LedgerNotFoundDetails
+	(*LedgerNotInMirrorModeDetails)(nil),                    // 128: common.LedgerNotInMirrorModeDetails
+	(*MetadataFieldNotInSchemaDetails)(nil),                 // 129: common.MetadataFieldNotInSchemaDetails
+	(*MetadataKeyEmptyDetails)(nil),                         // 130: common.MetadataKeyEmptyDetails
+	(*AccountMetadataKeyEmptyDetails)(nil),                  // 131: common.AccountMetadataKeyEmptyDetails
+	(*MetadataKeyInvalidCharDetails)(nil),                   // 132: common.MetadataKeyInvalidCharDetails
+	(*AccountMetadataKeyInvalidCharDetails)(nil),            // 133: common.AccountMetadataKeyInvalidCharDetails
+	(*MetadataKeyRequiredDetails)(nil),                      // 134: common.MetadataKeyRequiredDetails
+	(*MetadataLimitExceededDetails)(nil),                    // 135: common.MetadataLimitExceededDetails
+	(*AccountMetadataLimitExceededDetails)(nil),             // 136: common.AccountMetadataLimitExceededDetails
+	(*MetadataKeyLimitExceededDetails)(nil),                 // 137: common.MetadataKeyLimitExceededDetails
+	(*AccountMetadataKeyLimitExceededDetails)(nil),          // 138: common.AccountMetadataKeyLimitExceededDetails
+	(*MetadataNotFoundDetails)(nil),                         // 139: common.MetadataNotFoundDetails
+	(*MetadataValueContainsNullByteDetails)(nil),            // 140: common.MetadataValueContainsNullByteDetails
+	(*AccountMetadataValueContainsNullByteDetails)(nil),     // 141: common.AccountMetadataValueContainsNullByteDetails
+	(*MirrorHttpUrlInvalidDetails)(nil),                     // 142: common.MirrorHttpUrlInvalidDetails
+	(*MirrorIamRegionRequiredDetails)(nil),                  // 143: common.MirrorIamRegionRequiredDetails
+	(*MirrorIamRequiresTlsDetails)(nil),                     // 144: common.MirrorIamRequiresTlsDetails
+	(*MirrorRewriteRuleInvalidDetails)(nil),                 // 145: common.MirrorRewriteRuleInvalidDetails
+	(*MirrorAssetMappingInvalidDetails)(nil),                // 146: common.MirrorAssetMappingInvalidDetails
+	(*NumscriptAssetMismatchDetails)(nil),                   // 147: common.NumscriptAssetMismatchDetails
+	(*NumscriptBadArityDetails)(nil),                        // 148: common.NumscriptBadArityDetails
+	(*NumscriptBadMetaValueDetails)(nil),                    // 149: common.NumscriptBadMetaValueDetails
+	(*NumscriptBadPortionDetails)(nil),                      // 150: common.NumscriptBadPortionDetails
+	(*NumscriptCannotCastScopedAccountDetails)(nil),         // 151: common.NumscriptCannotCastScopedAccountDetails
+	(*NumscriptCannotCastToStringDetails)(nil),              // 152: common.NumscriptCannotCastToStringDetails
+	(*NumscriptCannotStoreScopedAccountDetails)(nil),        // 153: common.NumscriptCannotStoreScopedAccountDetails
+	(*NumscriptCompileBadArityDetails)(nil),                 // 154: common.NumscriptCompileBadArityDetails
+	(*NumscriptCompileCannotCastToStringDetails)(nil),       // 155: common.NumscriptCompileCannotCastToStringDetails
+	(*NumscriptCompileCannotStoreScopedAccountDetails)(nil), // 156: common.NumscriptCompileCannotStoreScopedAccountDetails
+	(*NumscriptCompileDuplicateRemainingDetails)(nil),       // 157: common.NumscriptCompileDuplicateRemainingDetails
+	(*NumscriptCompileDuplicateVariableDetails)(nil),        // 158: common.NumscriptCompileDuplicateVariableDetails
+	(*NumscriptCompileExperimentalFeatureDetails)(nil),      // 159: common.NumscriptCompileExperimentalFeatureDetails
+	(*NumscriptCompileInvalidFeatureDetails)(nil),           // 160: common.NumscriptCompileInvalidFeatureDetails
+	(*NumscriptCompileInvalidMetaPositionDetails)(nil),      // 161: common.NumscriptCompileInvalidMetaPositionDetails
+	(*NumscriptCompileInvalidTypeDetails)(nil),              // 162: common.NumscriptCompileInvalidTypeDetails
+	(*NumscriptCompileInvalidUncappedSourceDetails)(nil),    // 163: common.NumscriptCompileInvalidUncappedSourceDetails
+	(*NumscriptCompileInvalidVariableValueDetails)(nil),     // 164: common.NumscriptCompileInvalidVariableValueDetails
+	(*NumscriptCompileMissingVariableDetails)(nil),          // 165: common.NumscriptCompileMissingVariableDetails
+	(*NumscriptCompileTypeMismatchDetails)(nil),             // 166: common.NumscriptCompileTypeMismatchDetails
+	(*NumscriptCompileUnboundVariableDetails)(nil),          // 167: common.NumscriptCompileUnboundVariableDetails
+	(*NumscriptCompileUnknownFunctionDetails)(nil),          // 168: common.NumscriptCompileUnknownFunctionDetails
+	(*NumscriptContentRequiredDetails)(nil),                 // 169: common.NumscriptContentRequiredDetails
+	(*NumscriptCurrencyMismatchDetails)(nil),                // 170: common.NumscriptCurrencyMismatchDetails
+	(*NumscriptDescriptionInvalidCharDetails)(nil),          // 171: common.NumscriptDescriptionInvalidCharDetails
+	(*NumscriptDescriptionTooLongDetails)(nil),              // 172: common.NumscriptDescriptionTooLongDetails
+	(*NumscriptDivideByZeroDetails)(nil),                    // 173: common.NumscriptDivideByZeroDetails
+	(*NumscriptDivideByZeroWithNumeratorDetails)(nil),       // 174: common.NumscriptDivideByZeroWithNumeratorDetails
+	(*NumscriptExperimentalFeatureDetails)(nil),             // 175: common.NumscriptExperimentalFeatureDetails
+	(*NumscriptInvalidAccountNameDetails)(nil),              // 176: common.NumscriptInvalidAccountNameDetails
+	(*NumscriptInvalidAllotmentInSendAllDetails)(nil),       // 177: common.NumscriptInvalidAllotmentInSendAllDetails
+	(*NumscriptInvalidAllotmentSumDetails)(nil),             // 178: common.NumscriptInvalidAllotmentSumDetails
+	(*NumscriptInvalidAssetDetails)(nil),                    // 179: common.NumscriptInvalidAssetDetails
+	(*NumscriptInvalidColorDetails)(nil),                    // 180: common.NumscriptInvalidColorDetails
+	(*NumscriptInvalidFeatureDetails)(nil),                  // 181: common.NumscriptInvalidFeatureDetails
+	(*NumscriptInvalidMonetaryLiteralDetails)(nil),          // 182: common.NumscriptInvalidMonetaryLiteralDetails
+	(*NumscriptInvalidNestedMetaDetails)(nil),               // 183: common.NumscriptInvalidNestedMetaDetails
+	(*NumscriptInvalidNumberLiteralDetails)(nil),            // 184: common.NumscriptInvalidNumberLiteralDetails
+	(*NumscriptInvalidRemainingAllotmentDetails)(nil),       // 185: common.NumscriptInvalidRemainingAllotmentDetails
+	(*NumscriptInvalidScopeDetails)(nil),                    // 186: common.NumscriptInvalidScopeDetails
+	(*NumscriptInvalidTypeDetails)(nil),                     // 187: common.NumscriptInvalidTypeDetails
+	(*NumscriptInvalidUnboundedScalingAddressDetails)(nil),  // 188: common.NumscriptInvalidUnboundedScalingAddressDetails
+	(*NumscriptInvalidUnboundedSendAllDetails)(nil),         // 189: common.NumscriptInvalidUnboundedSendAllDetails
+	(*NumscriptInvalidUncappedSourceDetails)(nil),           // 190: common.NumscriptInvalidUncappedSourceDetails
+	(*NumscriptInvalidVersionDetails)(nil),                  // 191: common.NumscriptInvalidVersionDetails
+	(*NumscriptMetadataNotFoundDetails)(nil),                // 192: common.NumscriptMetadataNotFoundDetails
+	(*NumscriptScopedMetadataNotFoundDetails)(nil),          // 193: common.NumscriptScopedMetadataNotFoundDetails
+	(*NumscriptMissingFundsDetails)(nil),                    // 194: common.NumscriptMissingFundsDetails
+	(*NumscriptMissingVariableDetails)(nil),                 // 195: common.NumscriptMissingVariableDetails
+	(*NumscriptNameInvalidCharDetails)(nil),                 // 196: common.NumscriptNameInvalidCharDetails
+	(*NumscriptNameRequiredDetails)(nil),                    // 197: common.NumscriptNameRequiredDetails
+	(*NumscriptNameTooLongDetails)(nil),                     // 198: common.NumscriptNameTooLongDetails
+	(*NumscriptNegativeAmountDetails)(nil),                  // 199: common.NumscriptNegativeAmountDetails
+	(*NumscriptNegativeBalanceDetails)(nil),                 // 200: common.NumscriptNegativeBalanceDetails
+	(*NumscriptScopedNegativeBalanceDetails)(nil),           // 201: common.NumscriptScopedNegativeBalanceDetails
+	(*NumscriptNegativePortionDetails)(nil),                 // 202: common.NumscriptNegativePortionDetails
+	(*NumscriptNotFoundDetails)(nil),                        // 203: common.NumscriptNotFoundDetails
+	(*NumscriptVersionNotFoundDetails)(nil),                 // 204: common.NumscriptVersionNotFoundDetails
+	(*NumscriptParseErrorDetails)(nil),                      // 205: common.NumscriptParseErrorDetails
+	(*NumscriptPostingAmountOverflowDetails)(nil),           // 206: common.NumscriptPostingAmountOverflowDetails
+	(*NumscriptPostingNegativeAmountDetails)(nil),           // 207: common.NumscriptPostingNegativeAmountDetails
+	(*NumscriptScalingUnsupportedDetails)(nil),              // 208: common.NumscriptScalingUnsupportedDetails
+	(*NumscriptTypeErrorDetails)(nil),                       // 209: common.NumscriptTypeErrorDetails
+	(*NumscriptUnboundFunctionDetails)(nil),                 // 210: common.NumscriptUnboundFunctionDetails
+	(*NumscriptUnboundVariableDetails)(nil),                 // 211: common.NumscriptUnboundVariableDetails
+	(*NumscriptVersionAlreadyExistsDetails)(nil),            // 212: common.NumscriptVersionAlreadyExistsDetails
+	(*PostingsAndScriptConflictDetails)(nil),                // 213: common.PostingsAndScriptConflictDetails
+	(*PreparedQueryAlreadyExistsDetails)(nil),               // 214: common.PreparedQueryAlreadyExistsDetails
+	(*PreparedQueryNameInvalidCharDetails)(nil),             // 215: common.PreparedQueryNameInvalidCharDetails
+	(*PreparedQueryNameRequiredDetails)(nil),                // 216: common.PreparedQueryNameRequiredDetails
+	(*PreparedQueryNameTooLongDetails)(nil),                 // 217: common.PreparedQueryNameTooLongDetails
+	(*PreparedQueryNotFoundDetails)(nil),                    // 218: common.PreparedQueryNotFoundDetails
+	(*PreparedQueryRequiredDetails)(nil),                    // 219: common.PreparedQueryRequiredDetails
+	(*PreparedQueryTargetUnsupportedDetails)(nil),           // 220: common.PreparedQueryTargetUnsupportedDetails
+	(*RevertTargetCreatedInBatchDetails)(nil),               // 221: common.RevertTargetCreatedInBatchDetails
+	(*ScopedBalanceUnsupportedDetails)(nil),                 // 222: common.ScopedBalanceUnsupportedDetails
+	(*ScriptAndReferenceConflictDetails)(nil),               // 223: common.ScriptAndReferenceConflictDetails
+	(*ScriptRequiredDetails)(nil),                           // 224: common.ScriptRequiredDetails
+	(*SigningKeyIdInvalidCharDetails)(nil),                  // 225: common.SigningKeyIdInvalidCharDetails
+	(*SigningKeyIdRequiredDetails)(nil),                     // 226: common.SigningKeyIdRequiredDetails
+	(*SigningKeyIdTooLongDetails)(nil),                      // 227: common.SigningKeyIdTooLongDetails
+	(*SigningKeyInvalidLengthDetails)(nil),                  // 228: common.SigningKeyInvalidLengthDetails
+	(*SinkAlreadyExistsDetails)(nil),                        // 229: common.SinkAlreadyExistsDetails
+	(*SinkBatchSizeTooLargeDetails)(nil),                    // 230: common.SinkBatchSizeTooLargeDetails
+	(*SinkControllerMismatchDetails)(nil),                   // 231: common.SinkControllerMismatchDetails
+	(*SinkNotFoundDetails)(nil),                             // 232: common.SinkNotFoundDetails
+	(*TargetRequiredDetails)(nil),                           // 233: common.TargetRequiredDetails
+	(*TransactionAlreadyRevertedDetails)(nil),               // 234: common.TransactionAlreadyRevertedDetails
+	(*TransactionNotFoundDetails)(nil),                      // 235: common.TransactionNotFoundDetails
+	(*TransactionReferenceConflictDetails)(nil),             // 236: common.TransactionReferenceConflictDetails
+	(*TransactionReferenceNotFoundDetails)(nil),             // 237: common.TransactionReferenceNotFoundDetails
+	(*TransactionReferenceTooLongDetails)(nil),              // 238: common.TransactionReferenceTooLongDetails
+	(*TransactionTargetMissingDetails)(nil),                 // 239: common.TransactionTargetMissingDetails
+	(*VolumeOverflowDetails)(nil),                           // 240: common.VolumeOverflowDetails
+	(*OrderSkippedLog)(nil),                                 // 241: common.OrderSkippedLog
+	(*CreatedIndexLog)(nil),                                 // 242: common.CreatedIndexLog
+	(*DroppedIndexLog)(nil),                                 // 243: common.DroppedIndexLog
+	(*FilledGapLog)(nil),                                    // 244: common.FilledGapLog
+	(*CreatedTransaction)(nil),                              // 245: common.CreatedTransaction
+	(*RevertedTransaction)(nil),                             // 246: common.RevertedTransaction
+	(*SavedMetadata)(nil),                                   // 247: common.SavedMetadata
+	(*DeletedMetadata)(nil),                                 // 248: common.DeletedMetadata
+	(*SetMetadataFieldTypeLog)(nil),                         // 249: common.SetMetadataFieldTypeLog
+	(*RemovedMetadataFieldTypeLog)(nil),                     // 250: common.RemovedMetadataFieldTypeLog
+	(*MirrorSourceConfig)(nil),                              // 251: common.MirrorSourceConfig
+	(*MirrorAssetMapping)(nil),                              // 252: common.MirrorAssetMapping
+	(*MirrorRewriteRule)(nil),                               // 253: common.MirrorRewriteRule
+	(*CreatedTransactionRule)(nil),                          // 254: common.CreatedTransactionRule
+	(*RevertedTransactionRule)(nil),                         // 255: common.RevertedTransactionRule
+	(*SavedMetadataRule)(nil),                               // 256: common.SavedMetadataRule
+	(*DeletedMetadataRule)(nil),                             // 257: common.DeletedMetadataRule
+	(*AnyVariantRule)(nil),                                  // 258: common.AnyVariantRule
+	(*CreatedTransactionAction)(nil),                        // 259: common.CreatedTransactionAction
+	(*RevertedTransactionAction)(nil),                       // 260: common.RevertedTransactionAction
+	(*SavedMetadataAction)(nil),                             // 261: common.SavedMetadataAction
+	(*DeletedMetadataAction)(nil),                           // 262: common.DeletedMetadataAction
+	(*AnyVariantAction)(nil),                                // 263: common.AnyVariantAction
+	(*RewriteAddressAction)(nil),                            // 264: common.RewriteAddressAction
+	(*SetMetadataAction)(nil),                               // 265: common.SetMetadataAction
+	(*DeleteMetadataAction)(nil),                            // 266: common.DeleteMetadataAction
+	(*SetAccountMetadataAction)(nil),                        // 267: common.SetAccountMetadataAction
+	(*DeleteAccountMetadataAction)(nil),                     // 268: common.DeleteAccountMetadataAction
+	(*SetAccountMetadataFromAddressAction)(nil),             // 269: common.SetAccountMetadataFromAddressAction
+	(*SetAccountMetadataFromAddressReplacement)(nil),        // 270: common.SetAccountMetadataFromAddressReplacement
+	(*DropAction)(nil),                                      // 271: common.DropAction
+	(*HttpMirrorSourceConfig)(nil),                          // 272: common.HttpMirrorSourceConfig
+	(*OAuth2ClientCredentials)(nil),                         // 273: common.OAuth2ClientCredentials
+	(*PostgresMirrorSourceConfig)(nil),                      // 274: common.PostgresMirrorSourceConfig
+	(*PostgresAwsIamAuth)(nil),                              // 275: common.PostgresAwsIamAuth
+	(*MirrorSyncError)(nil),                                 // 276: common.MirrorSyncError
+	(*MirrorSyncProgress)(nil),                              // 277: common.MirrorSyncProgress
+	(*LedgerInfo)(nil),                                      // 278: common.LedgerInfo
+	(*SaveMetadataCommand)(nil),                             // 279: common.SaveMetadataCommand
+	(*DeleteMetadataCommand)(nil),                           // 280: common.DeleteMetadataCommand
+	(*TransactionState)(nil),                                // 281: common.TransactionState
+	(*IdempotencyKeyValue)(nil),                             // 282: common.IdempotencyKeyValue
+	(*IdempotencyFailure)(nil),                              // 283: common.IdempotencyFailure
+	(*TransactionReferenceValue)(nil),                       // 284: common.TransactionReferenceValue
+	(*NumscriptVersionValue)(nil),                           // 285: common.NumscriptVersionValue
+	(*SegmentType)(nil),                                     // 286: common.SegmentType
+	(*UUIDConstraint)(nil),                                  // 287: common.UUIDConstraint
+	(*Uint64Constraint)(nil),                                // 288: common.Uint64Constraint
+	(*BytesConstraint)(nil),                                 // 289: common.BytesConstraint
+	(*AccountType)(nil),                                     // 290: common.AccountType
+	(*AddedAccountTypeLog)(nil),                             // 291: common.AddedAccountTypeLog
+	(*RemovedAccountTypeLog)(nil),                           // 292: common.RemovedAccountTypeLog
+	(*UpdatedDefaultEnforcementModeLog)(nil),                // 293: common.UpdatedDefaultEnforcementModeLog
+	(*QueryFilter)(nil),                                     // 294: common.QueryFilter
+	(*ReferenceCondition)(nil),                              // 295: common.ReferenceCondition
+	(*RevertedCondition)(nil),                               // 296: common.RevertedCondition
+	(*AuditCondition)(nil),                                  // 297: common.AuditCondition
+	(*LedgerCondition)(nil),                                 // 298: common.LedgerCondition
+	(*LogIdCondition)(nil),                                  // 299: common.LogIdCondition
+	(*BuiltinUintCondition)(nil),                            // 300: common.BuiltinUintCondition
+	(*LogBuiltinUintCondition)(nil),                         // 301: common.LogBuiltinUintCondition
+	(*AccountHasAssetCondition)(nil),                        // 302: common.AccountHasAssetCondition
+	(*AndFilter)(nil),                                       // 303: common.AndFilter
+	(*OrFilter)(nil),                                        // 304: common.OrFilter
+	(*NotFilter)(nil),                                       // 305: common.NotFilter
+	(*FieldRef)(nil),                                        // 306: common.FieldRef
+	(*FieldCondition)(nil),                                  // 307: common.FieldCondition
+	(*StringCondition)(nil),                                 // 308: common.StringCondition
+	(*IntCondition)(nil),                                    // 309: common.IntCondition
+	(*UintCondition)(nil),                                   // 310: common.UintCondition
+	(*BoolCondition)(nil),                                   // 311: common.BoolCondition
+	(*ExistsCondition)(nil),                                 // 312: common.ExistsCondition
+	(*AddressMatch)(nil),                                    // 313: common.AddressMatch
+	(*PreparedQuery)(nil),                                   // 314: common.PreparedQuery
+	(*AggregatedVolume)(nil),                                // 315: common.AggregatedVolume
+	(*AggregateResult)(nil),                                 // 316: common.AggregateResult
+	(*GroupedAggregateResult)(nil),                          // 317: common.GroupedAggregateResult
+	(*PreparedQueryCursor)(nil),                             // 318: common.PreparedQueryCursor
+	(*LedgerStats)(nil),                                     // 319: common.LedgerStats
+	(*PersistedConfig)(nil),                                 // 320: common.PersistedConfig
+	(*CallerIdentity)(nil),                                  // 321: common.CallerIdentity
+	(*AuthenticatedCaller)(nil),                             // 322: common.AuthenticatedCaller
+	(*AnonymousCaller)(nil),                                 // 323: common.AnonymousCaller
+	(*SystemCaller)(nil),                                    // 324: common.SystemCaller
+	(*AuthDisabledCaller)(nil),                              // 325: common.AuthDisabledCaller
+	(*CallerSnapshot)(nil),                                  // 326: common.CallerSnapshot
+	(*S3StorageConfig)(nil),                                 // 327: common.S3StorageConfig
+	(*AzureStorageConfig)(nil),                              // 328: common.AzureStorageConfig
+	(*BackupStorage)(nil),                                   // 329: common.BackupStorage
+	(*ReadOptions)(nil),                                     // 330: common.ReadOptions
+	(*ListOptions)(nil),                                     // 331: common.ListOptions
+	(*CapabilityState)(nil),                                 // 332: common.CapabilityState
+	(*CapabilityActivation)(nil),                            // 333: common.CapabilityActivation
+	(*AccountMetadataUpdated)(nil),                          // 334: common.AccountMetadataUpdated
+	nil,                                                     // 335: common.MetadataMap.ValuesEntry
+	nil,                                                     // 336: common.Transaction.MetadataEntry
+	nil,                                                     // 337: common.Script.VarsEntry
+	nil,                                                     // 338: common.PostCommitVolumes.VolumesByAccountEntry
+	nil,                                                     // 339: common.Account.MetadataEntry
+	nil,                                                     // 340: common.MetadataSchema.AccountFieldsEntry
+	nil,                                                     // 341: common.MetadataSchema.TransactionFieldsEntry
+	nil,                                                     // 342: common.MetadataSchema.LedgerFieldsEntry
+	nil,                                                     // 343: common.SavedLedgerMetadataLog.MetadataEntry
+	nil,                                                     // 344: common.CreatedLedgerLog.AccountTypesEntry
+	nil,                                                     // 345: common.CreatedLedgerLog.MetadataEntry
+	nil,                                                     // 346: common.CreatedTransaction.AccountMetadataEntry
+	nil,                                                     // 347: common.SavedMetadata.MetadataEntry
+	nil,                                                     // 348: common.LedgerInfo.AccountTypesEntry
+	nil,                                                     // 349: common.LedgerInfo.MetadataEntry
+	nil,                                                     // 350: common.SaveMetadataCommand.MetadataEntry
+	nil,                                                     // 351: common.TransactionState.MetadataEntry
+	nil,                                                     // 352: common.AccountType.SegmentTypesEntry
+	nil,                                                     // 353: common.AccountMetadataUpdated.AccountMetadataEntry
+	(*signaturepb.SignedLog)(nil),                           // 354: signature.SignedLog
+	(signaturepb.Algorithm)(0),                              // 355: signature.Algorithm
+	(*descriptorpb.MethodOptions)(nil),                      // 356: google.protobuf.MethodOptions
+	(*descriptorpb.MessageOptions)(nil),                     // 357: google.protobuf.MessageOptions
+	(*descriptorpb.FileOptions)(nil),                        // 358: google.protobuf.FileOptions
+	(*descriptorpb.FieldOptions)(nil),                       // 359: google.protobuf.FieldOptions
 }
 var file_common_proto_depIdxs = []int32{
 	0,   // 0: common.MethodAuthPolicy.fixed_scope:type_name -> common.AuthScope
 	1,   // 1: common.MethodAuthPolicy.dynamic_resolver:type_name -> common.DynamicAuthResolver
-	20,  // 2: common.MetadataValue.null_value:type_name -> common.NullValue
-	337, // 3: common.MetadataMap.values:type_name -> common.MetadataMap.ValuesEntry
-	24,  // 4: common.Posting.amount:type_name -> common.Uint256
-	25,  // 5: common.Transaction.postings:type_name -> common.Posting
-	338, // 6: common.Transaction.metadata:type_name -> common.Transaction.MetadataEntry
-	19,  // 7: common.Transaction.timestamp:type_name -> common.Timestamp
-	19,  // 8: common.Transaction.inserted_at:type_name -> common.Timestamp
-	19,  // 9: common.Transaction.updated_at:type_name -> common.Timestamp
-	19,  // 10: common.Transaction.reverted_at:type_name -> common.Timestamp
-	34,  // 11: common.Transaction.post_commit_volumes:type_name -> common.PostCommitVolumes
-	339, // 12: common.Script.vars:type_name -> common.Script.VarsEntry
-	28,  // 13: common.SignedBigInt.magnitude:type_name -> common.BigUint
-	28,  // 14: common.Volumes.input:type_name -> common.BigUint
-	28,  // 15: common.Volumes.output:type_name -> common.BigUint
-	28,  // 16: common.VolumesWithBalance.input:type_name -> common.BigUint
-	28,  // 17: common.VolumesWithBalance.output:type_name -> common.BigUint
-	29,  // 18: common.VolumesWithBalance.balance:type_name -> common.SignedBigInt
-	33,  // 19: common.VolumesByAssets.volumes:type_name -> common.VolumeEntry
-	30,  // 20: common.VolumeEntry.volumes:type_name -> common.Volumes
-	340, // 21: common.PostCommitVolumes.volumes_by_account:type_name -> common.PostCommitVolumes.VolumesByAccountEntry
-	31,  // 22: common.AccountVolume.volumes:type_name -> common.VolumesWithBalance
-	341, // 23: common.Account.metadata:type_name -> common.Account.MetadataEntry
-	19,  // 24: common.Account.first_usage:type_name -> common.Timestamp
-	19,  // 25: common.Account.insertion_date:type_name -> common.Timestamp
-	19,  // 26: common.Account.updated_at:type_name -> common.Timestamp
-	35,  // 27: common.Account.volumes:type_name -> common.AccountVolume
-	37,  // 28: common.Target.account:type_name -> common.TargetAccount
+	19,  // 2: common.MetadataValue.null_value:type_name -> common.NullValue
+	335, // 3: common.MetadataMap.values:type_name -> common.MetadataMap.ValuesEntry
+	23,  // 4: common.Posting.amount:type_name -> common.Uint256
+	24,  // 5: common.Transaction.postings:type_name -> common.Posting
+	336, // 6: common.Transaction.metadata:type_name -> common.Transaction.MetadataEntry
+	18,  // 7: common.Transaction.timestamp:type_name -> common.Timestamp
+	18,  // 8: common.Transaction.inserted_at:type_name -> common.Timestamp
+	18,  // 9: common.Transaction.updated_at:type_name -> common.Timestamp
+	18,  // 10: common.Transaction.reverted_at:type_name -> common.Timestamp
+	33,  // 11: common.Transaction.post_commit_volumes:type_name -> common.PostCommitVolumes
+	337, // 12: common.Script.vars:type_name -> common.Script.VarsEntry
+	27,  // 13: common.SignedBigInt.magnitude:type_name -> common.BigUint
+	27,  // 14: common.Volumes.input:type_name -> common.BigUint
+	27,  // 15: common.Volumes.output:type_name -> common.BigUint
+	27,  // 16: common.VolumesWithBalance.input:type_name -> common.BigUint
+	27,  // 17: common.VolumesWithBalance.output:type_name -> common.BigUint
+	28,  // 18: common.VolumesWithBalance.balance:type_name -> common.SignedBigInt
+	32,  // 19: common.VolumesByAssets.volumes:type_name -> common.VolumeEntry
+	29,  // 20: common.VolumeEntry.volumes:type_name -> common.Volumes
+	338, // 21: common.PostCommitVolumes.volumes_by_account:type_name -> common.PostCommitVolumes.VolumesByAccountEntry
+	30,  // 22: common.AccountVolume.volumes:type_name -> common.VolumesWithBalance
+	339, // 23: common.Account.metadata:type_name -> common.Account.MetadataEntry
+	18,  // 24: common.Account.first_usage:type_name -> common.Timestamp
+	18,  // 25: common.Account.insertion_date:type_name -> common.Timestamp
+	18,  // 26: common.Account.updated_at:type_name -> common.Timestamp
+	34,  // 27: common.Account.volumes:type_name -> common.AccountVolume
+	36,  // 28: common.Target.account:type_name -> common.TargetAccount
 	3,   // 29: common.MetadataFieldSchema.type:type_name -> common.MetadataType
-	342, // 30: common.MetadataSchema.account_fields:type_name -> common.MetadataSchema.AccountFieldsEntry
-	343, // 31: common.MetadataSchema.transaction_fields:type_name -> common.MetadataSchema.TransactionFieldsEntry
-	344, // 32: common.MetadataSchema.ledger_fields:type_name -> common.MetadataSchema.LedgerFieldsEntry
+	340, // 30: common.MetadataSchema.account_fields:type_name -> common.MetadataSchema.AccountFieldsEntry
+	341, // 31: common.MetadataSchema.transaction_fields:type_name -> common.MetadataSchema.TransactionFieldsEntry
+	342, // 32: common.MetadataSchema.ledger_fields:type_name -> common.MetadataSchema.LedgerFieldsEntry
 	2,   // 33: common.SetMetadataFieldTypeCommand.target_type:type_name -> common.TargetType
 	3,   // 34: common.SetMetadataFieldTypeCommand.type:type_name -> common.MetadataType
 	2,   // 35: common.MetadataIndexID.target:type_name -> common.TargetType
 	4,   // 36: common.IndexID.tx_builtin:type_name -> common.TransactionBuiltinIndex
 	6,   // 37: common.IndexID.log_builtin:type_name -> common.LogBuiltinIndex
 	5,   // 38: common.IndexID.account_builtin:type_name -> common.AccountBuiltinIndex
-	42,  // 39: common.IndexID.metadata:type_name -> common.MetadataIndexID
-	43,  // 40: common.Index.id:type_name -> common.IndexID
-	19,  // 41: common.Index.created_at:type_name -> common.Timestamp
-	47,  // 42: common.Log.payload:type_name -> common.LogPayload
-	356, // 43: common.Log.response_signature:type_name -> signature.SignedLog
-	82,  // 44: common.LogPayload.create_ledger:type_name -> common.CreatedLedgerLog
-	83,  // 45: common.LogPayload.delete_ledger:type_name -> common.DeletedLedgerLog
-	84,  // 46: common.LogPayload.apply:type_name -> common.ApplyLedgerLog
-	49,  // 47: common.LogPayload.register_signing_key:type_name -> common.RegisteredSigningKeyLog
-	50,  // 48: common.LogPayload.revoke_signing_key:type_name -> common.RevokedSigningKeyLog
-	52,  // 49: common.LogPayload.set_signing_config:type_name -> common.SetSigningConfigLog
-	53,  // 50: common.LogPayload.added_events_sink:type_name -> common.AddedEventsSinkLog
-	54,  // 51: common.LogPayload.removed_events_sink:type_name -> common.RemovedEventsSinkLog
-	55,  // 52: common.LogPayload.set_maintenance_mode:type_name -> common.SetMaintenanceModeLog
-	48,  // 53: common.LogPayload.promote_ledger:type_name -> common.PromotedLedgerLog
-	60,  // 54: common.LogPayload.created_prepared_query:type_name -> common.CreatedPreparedQueryLog
-	61,  // 55: common.LogPayload.updated_prepared_query:type_name -> common.UpdatedPreparedQueryLog
-	62,  // 56: common.LogPayload.deleted_prepared_query:type_name -> common.DeletedPreparedQueryLog
-	66,  // 57: common.LogPayload.saved_numscript:type_name -> common.SavedNumscriptLog
-	71,  // 58: common.LogPayload.created_query_checkpoint:type_name -> common.CreatedQueryCheckpointLog
-	72,  // 59: common.LogPayload.deleted_query_checkpoint:type_name -> common.DeletedQueryCheckpointLog
-	69,  // 60: common.LogPayload.set_query_checkpoint_schedule:type_name -> common.SetQueryCheckpointScheduleLog
-	70,  // 61: common.LogPayload.delete_query_checkpoint_schedule:type_name -> common.DeletedQueryCheckpointScheduleLog
-	63,  // 62: common.LogPayload.saved_ledger_metadata:type_name -> common.SavedLedgerMetadataLog
-	64,  // 63: common.LogPayload.deleted_ledger_metadata:type_name -> common.DeletedLedgerMetadataLog
-	357, // 64: common.RegisteredSigningKeyLog.algorithm:type_name -> signature.Algorithm
-	357, // 65: common.SigningKey.algorithm:type_name -> signature.Algorithm
-	73,  // 66: common.AddedEventsSinkLog.config:type_name -> common.SinkConfig
-	56,  // 67: common.ClusterConfig.bloom_volumes:type_name -> common.BloomTypeConfig
-	56,  // 68: common.ClusterConfig.bloom_metadata:type_name -> common.BloomTypeConfig
-	56,  // 69: common.ClusterConfig.bloom_references:type_name -> common.BloomTypeConfig
-	56,  // 70: common.ClusterConfig.bloom_ledgers:type_name -> common.BloomTypeConfig
-	56,  // 71: common.ClusterConfig.bloom_boundaries:type_name -> common.BloomTypeConfig
-	56,  // 72: common.ClusterConfig.bloom_transactions:type_name -> common.BloomTypeConfig
-	56,  // 73: common.ClusterConfig.bloom_sink_configs:type_name -> common.BloomTypeConfig
-	56,  // 74: common.ClusterConfig.bloom_numscript_versions:type_name -> common.BloomTypeConfig
-	56,  // 75: common.ClusterConfig.bloom_numscript_contents:type_name -> common.BloomTypeConfig
+	41,  // 39: common.IndexID.metadata:type_name -> common.MetadataIndexID
+	42,  // 40: common.Index.id:type_name -> common.IndexID
+	18,  // 41: common.Index.created_at:type_name -> common.Timestamp
+	46,  // 42: common.Log.payload:type_name -> common.LogPayload
+	354, // 43: common.Log.response_signature:type_name -> signature.SignedLog
+	81,  // 44: common.LogPayload.create_ledger:type_name -> common.CreatedLedgerLog
+	82,  // 45: common.LogPayload.delete_ledger:type_name -> common.DeletedLedgerLog
+	83,  // 46: common.LogPayload.apply:type_name -> common.ApplyLedgerLog
+	48,  // 47: common.LogPayload.register_signing_key:type_name -> common.RegisteredSigningKeyLog
+	49,  // 48: common.LogPayload.revoke_signing_key:type_name -> common.RevokedSigningKeyLog
+	51,  // 49: common.LogPayload.set_signing_config:type_name -> common.SetSigningConfigLog
+	52,  // 50: common.LogPayload.added_events_sink:type_name -> common.AddedEventsSinkLog
+	53,  // 51: common.LogPayload.removed_events_sink:type_name -> common.RemovedEventsSinkLog
+	54,  // 52: common.LogPayload.set_maintenance_mode:type_name -> common.SetMaintenanceModeLog
+	47,  // 53: common.LogPayload.promote_ledger:type_name -> common.PromotedLedgerLog
+	59,  // 54: common.LogPayload.created_prepared_query:type_name -> common.CreatedPreparedQueryLog
+	60,  // 55: common.LogPayload.updated_prepared_query:type_name -> common.UpdatedPreparedQueryLog
+	61,  // 56: common.LogPayload.deleted_prepared_query:type_name -> common.DeletedPreparedQueryLog
+	65,  // 57: common.LogPayload.saved_numscript:type_name -> common.SavedNumscriptLog
+	70,  // 58: common.LogPayload.created_query_checkpoint:type_name -> common.CreatedQueryCheckpointLog
+	71,  // 59: common.LogPayload.deleted_query_checkpoint:type_name -> common.DeletedQueryCheckpointLog
+	68,  // 60: common.LogPayload.set_query_checkpoint_schedule:type_name -> common.SetQueryCheckpointScheduleLog
+	69,  // 61: common.LogPayload.delete_query_checkpoint_schedule:type_name -> common.DeletedQueryCheckpointScheduleLog
+	62,  // 62: common.LogPayload.saved_ledger_metadata:type_name -> common.SavedLedgerMetadataLog
+	63,  // 63: common.LogPayload.deleted_ledger_metadata:type_name -> common.DeletedLedgerMetadataLog
+	355, // 64: common.RegisteredSigningKeyLog.algorithm:type_name -> signature.Algorithm
+	355, // 65: common.SigningKey.algorithm:type_name -> signature.Algorithm
+	72,  // 66: common.AddedEventsSinkLog.config:type_name -> common.SinkConfig
+	55,  // 67: common.ClusterConfig.bloom_volumes:type_name -> common.BloomTypeConfig
+	55,  // 68: common.ClusterConfig.bloom_metadata:type_name -> common.BloomTypeConfig
+	55,  // 69: common.ClusterConfig.bloom_references:type_name -> common.BloomTypeConfig
+	55,  // 70: common.ClusterConfig.bloom_ledgers:type_name -> common.BloomTypeConfig
+	55,  // 71: common.ClusterConfig.bloom_boundaries:type_name -> common.BloomTypeConfig
+	55,  // 72: common.ClusterConfig.bloom_transactions:type_name -> common.BloomTypeConfig
+	55,  // 73: common.ClusterConfig.bloom_sink_configs:type_name -> common.BloomTypeConfig
+	55,  // 74: common.ClusterConfig.bloom_numscript_versions:type_name -> common.BloomTypeConfig
+	55,  // 75: common.ClusterConfig.bloom_numscript_contents:type_name -> common.BloomTypeConfig
 	7,   // 76: common.ClusterConfig.hash_algorithm:type_name -> common.HashAlgorithm
-	56,  // 77: common.ClusterConfig.bloom_ledger_metadata:type_name -> common.BloomTypeConfig
-	56,  // 78: common.ClusterConfig.bloom_prepared_queries:type_name -> common.BloomTypeConfig
-	56,  // 79: common.ClusterConfig.bloom_indexes:type_name -> common.BloomTypeConfig
-	57,  // 80: common.PersistedClusterState.config:type_name -> common.ClusterConfig
-	56,  // 81: common.ClusterPolicy.bloom_volumes:type_name -> common.BloomTypeConfig
-	56,  // 82: common.ClusterPolicy.bloom_metadata:type_name -> common.BloomTypeConfig
-	56,  // 83: common.ClusterPolicy.bloom_references:type_name -> common.BloomTypeConfig
-	56,  // 84: common.ClusterPolicy.bloom_ledgers:type_name -> common.BloomTypeConfig
-	56,  // 85: common.ClusterPolicy.bloom_boundaries:type_name -> common.BloomTypeConfig
-	56,  // 86: common.ClusterPolicy.bloom_transactions:type_name -> common.BloomTypeConfig
-	56,  // 87: common.ClusterPolicy.bloom_sink_configs:type_name -> common.BloomTypeConfig
-	56,  // 88: common.ClusterPolicy.bloom_numscript_versions:type_name -> common.BloomTypeConfig
-	56,  // 89: common.ClusterPolicy.bloom_numscript_contents:type_name -> common.BloomTypeConfig
+	55,  // 77: common.ClusterConfig.bloom_ledger_metadata:type_name -> common.BloomTypeConfig
+	55,  // 78: common.ClusterConfig.bloom_prepared_queries:type_name -> common.BloomTypeConfig
+	55,  // 79: common.ClusterConfig.bloom_indexes:type_name -> common.BloomTypeConfig
+	56,  // 80: common.PersistedClusterState.config:type_name -> common.ClusterConfig
+	55,  // 81: common.ClusterPolicy.bloom_volumes:type_name -> common.BloomTypeConfig
+	55,  // 82: common.ClusterPolicy.bloom_metadata:type_name -> common.BloomTypeConfig
+	55,  // 83: common.ClusterPolicy.bloom_references:type_name -> common.BloomTypeConfig
+	55,  // 84: common.ClusterPolicy.bloom_ledgers:type_name -> common.BloomTypeConfig
+	55,  // 85: common.ClusterPolicy.bloom_boundaries:type_name -> common.BloomTypeConfig
+	55,  // 86: common.ClusterPolicy.bloom_transactions:type_name -> common.BloomTypeConfig
+	55,  // 87: common.ClusterPolicy.bloom_sink_configs:type_name -> common.BloomTypeConfig
+	55,  // 88: common.ClusterPolicy.bloom_numscript_versions:type_name -> common.BloomTypeConfig
+	55,  // 89: common.ClusterPolicy.bloom_numscript_contents:type_name -> common.BloomTypeConfig
 	7,   // 90: common.ClusterPolicy.hash_algorithm:type_name -> common.HashAlgorithm
-	56,  // 91: common.ClusterPolicy.bloom_ledger_metadata:type_name -> common.BloomTypeConfig
-	56,  // 92: common.ClusterPolicy.bloom_prepared_queries:type_name -> common.BloomTypeConfig
-	56,  // 93: common.ClusterPolicy.bloom_indexes:type_name -> common.BloomTypeConfig
-	316, // 94: common.CreatedPreparedQueryLog.query:type_name -> common.PreparedQuery
-	296, // 95: common.UpdatedPreparedQueryLog.previous_filter:type_name -> common.QueryFilter
-	296, // 96: common.UpdatedPreparedQueryLog.new_filter:type_name -> common.QueryFilter
-	16,  // 97: common.UpdatedPreparedQueryLog.previous_target:type_name -> common.QueryTarget
-	16,  // 98: common.UpdatedPreparedQueryLog.new_target:type_name -> common.QueryTarget
-	345, // 99: common.SavedLedgerMetadataLog.metadata:type_name -> common.SavedLedgerMetadataLog.MetadataEntry
-	19,  // 100: common.NumscriptInfo.created_at:type_name -> common.Timestamp
-	65,  // 101: common.SavedNumscriptLog.info:type_name -> common.NumscriptInfo
-	19,  // 102: common.NumscriptVersionEntry.created_at:type_name -> common.Timestamp
-	19,  // 103: common.TemplateUsage.last_used:type_name -> common.Timestamp
-	19,  // 104: common.CreatedQueryCheckpointLog.created_at:type_name -> common.Timestamp
-	76,  // 105: common.SinkConfig.nats:type_name -> common.NatsSinkConfig
-	77,  // 106: common.SinkConfig.clickhouse:type_name -> common.ClickHouseSinkConfig
-	78,  // 107: common.SinkConfig.kafka:type_name -> common.KafkaSinkConfig
-	79,  // 108: common.SinkConfig.http:type_name -> common.HttpSinkConfig
-	80,  // 109: common.SinkConfig.databricks:type_name -> common.DatabricksSinkConfig
+	55,  // 91: common.ClusterPolicy.bloom_ledger_metadata:type_name -> common.BloomTypeConfig
+	55,  // 92: common.ClusterPolicy.bloom_prepared_queries:type_name -> common.BloomTypeConfig
+	55,  // 93: common.ClusterPolicy.bloom_indexes:type_name -> common.BloomTypeConfig
+	314, // 94: common.CreatedPreparedQueryLog.query:type_name -> common.PreparedQuery
+	294, // 95: common.UpdatedPreparedQueryLog.previous_filter:type_name -> common.QueryFilter
+	294, // 96: common.UpdatedPreparedQueryLog.new_filter:type_name -> common.QueryFilter
+	15,  // 97: common.UpdatedPreparedQueryLog.previous_target:type_name -> common.QueryTarget
+	15,  // 98: common.UpdatedPreparedQueryLog.new_target:type_name -> common.QueryTarget
+	343, // 99: common.SavedLedgerMetadataLog.metadata:type_name -> common.SavedLedgerMetadataLog.MetadataEntry
+	18,  // 100: common.NumscriptInfo.created_at:type_name -> common.Timestamp
+	64,  // 101: common.SavedNumscriptLog.info:type_name -> common.NumscriptInfo
+	18,  // 102: common.NumscriptVersionEntry.created_at:type_name -> common.Timestamp
+	18,  // 103: common.TemplateUsage.last_used:type_name -> common.Timestamp
+	18,  // 104: common.CreatedQueryCheckpointLog.created_at:type_name -> common.Timestamp
+	75,  // 105: common.SinkConfig.nats:type_name -> common.NatsSinkConfig
+	76,  // 106: common.SinkConfig.clickhouse:type_name -> common.ClickHouseSinkConfig
+	77,  // 107: common.SinkConfig.kafka:type_name -> common.KafkaSinkConfig
+	78,  // 108: common.SinkConfig.http:type_name -> common.HttpSinkConfig
+	79,  // 109: common.SinkConfig.databricks:type_name -> common.DatabricksSinkConfig
 	8,   // 110: common.SinkConfig.event_types:type_name -> common.EventType
-	75,  // 111: common.SinkStatus.error:type_name -> common.SinkError
-	19,  // 112: common.SinkError.occurred_at:type_name -> common.Timestamp
-	81,  // 113: common.DatabricksSinkConfig.oauth_m2m:type_name -> common.DatabricksOAuthM2M
-	19,  // 114: common.CreatedLedgerLog.created_at:type_name -> common.Timestamp
-	40,  // 115: common.CreatedLedgerLog.metadata_schema:type_name -> common.MetadataSchema
+	74,  // 111: common.SinkStatus.error:type_name -> common.SinkError
+	18,  // 112: common.SinkError.occurred_at:type_name -> common.Timestamp
+	80,  // 113: common.DatabricksSinkConfig.oauth_m2m:type_name -> common.DatabricksOAuthM2M
+	18,  // 114: common.CreatedLedgerLog.created_at:type_name -> common.Timestamp
+	39,  // 115: common.CreatedLedgerLog.metadata_schema:type_name -> common.MetadataSchema
 	9,   // 116: common.CreatedLedgerLog.mode:type_name -> common.LedgerMode
-	253, // 117: common.CreatedLedgerLog.mirror_source:type_name -> common.MirrorSourceConfig
-	346, // 118: common.CreatedLedgerLog.account_types:type_name -> common.CreatedLedgerLog.AccountTypesEntry
+	251, // 117: common.CreatedLedgerLog.mirror_source:type_name -> common.MirrorSourceConfig
+	344, // 118: common.CreatedLedgerLog.account_types:type_name -> common.CreatedLedgerLog.AccountTypesEntry
 	12,  // 119: common.CreatedLedgerLog.default_enforcement_mode:type_name -> common.ChartEnforcementMode
-	347, // 120: common.CreatedLedgerLog.metadata:type_name -> common.CreatedLedgerLog.MetadataEntry
-	19,  // 121: common.DeletedLedgerLog.deleted_at:type_name -> common.Timestamp
-	85,  // 122: common.ApplyLedgerLog.log:type_name -> common.LedgerLog
-	87,  // 123: common.LedgerLog.data:type_name -> common.LedgerLogPayload
-	19,  // 124: common.LedgerLog.date:type_name -> common.Timestamp
-	86,  // 125: common.LedgerLog.purged_volumes:type_name -> common.TouchedVolume
-	86,  // 126: common.LedgerLog.new_kept_volumes:type_name -> common.TouchedVolume
-	247, // 127: common.LedgerLogPayload.created_transaction:type_name -> common.CreatedTransaction
-	248, // 128: common.LedgerLogPayload.reverted_transaction:type_name -> common.RevertedTransaction
-	249, // 129: common.LedgerLogPayload.saved_metadata:type_name -> common.SavedMetadata
-	250, // 130: common.LedgerLogPayload.deleted_metadata:type_name -> common.DeletedMetadata
-	251, // 131: common.LedgerLogPayload.set_metadata_field_type:type_name -> common.SetMetadataFieldTypeLog
-	252, // 132: common.LedgerLogPayload.removed_metadata_field_type:type_name -> common.RemovedMetadataFieldTypeLog
-	246, // 133: common.LedgerLogPayload.fill_gap:type_name -> common.FilledGapLog
-	244, // 134: common.LedgerLogPayload.create_index:type_name -> common.CreatedIndexLog
-	245, // 135: common.LedgerLogPayload.drop_index:type_name -> common.DroppedIndexLog
-	293, // 136: common.LedgerLogPayload.added_account_type:type_name -> common.AddedAccountTypeLog
-	294, // 137: common.LedgerLogPayload.removed_account_type:type_name -> common.RemovedAccountTypeLog
-	295, // 138: common.LedgerLogPayload.updated_default_enforcement_mode:type_name -> common.UpdatedDefaultEnforcementModeLog
-	243, // 139: common.LedgerLogPayload.order_skipped:type_name -> common.OrderSkippedLog
-	336, // 140: common.LedgerLogPayload.account_metadata_updated:type_name -> common.AccountMetadataUpdated
-	89,  // 141: common.FailureDetails.account_address_empty:type_name -> common.AccountAddressEmptyDetails
-	90,  // 142: common.FailureDetails.account_address_empty_segment:type_name -> common.AccountAddressEmptySegmentDetails
-	91,  // 143: common.FailureDetails.account_address_invalid_char:type_name -> common.AccountAddressInvalidCharDetails
-	92,  // 144: common.FailureDetails.account_address_too_long:type_name -> common.AccountAddressTooLongDetails
-	93,  // 145: common.FailureDetails.account_not_matching_type:type_name -> common.AccountNotMatchingTypeDetails
-	94,  // 146: common.FailureDetails.account_type_already_exists:type_name -> common.AccountTypeAlreadyExistsDetails
-	95,  // 147: common.FailureDetails.account_type_conflict:type_name -> common.AccountTypeConflictDetails
-	96,  // 148: common.FailureDetails.account_type_has_accounts:type_name -> common.AccountTypeHasAccountsDetails
-	97,  // 149: common.FailureDetails.account_type_name_too_long:type_name -> common.AccountTypeNameTooLongDetails
-	98,  // 150: common.FailureDetails.account_type_not_found:type_name -> common.AccountTypeNotFoundDetails
-	99,  // 151: common.FailureDetails.account_type_pattern_too_long:type_name -> common.AccountTypePatternTooLongDetails
-	100, // 152: common.FailureDetails.asset_invalid:type_name -> common.AssetInvalidDetails
-	101, // 153: common.FailureDetails.balance_not_found:type_name -> common.BalanceNotFoundDetails
-	102, // 154: common.FailureDetails.checkpoint_id_required:type_name -> common.CheckpointIdRequiredDetails
-	103, // 155: common.FailureDetails.checkpoint_limit_reached:type_name -> common.CheckpointLimitReachedDetails
-	104, // 156: common.FailureDetails.checkpoint_not_found:type_name -> common.CheckpointNotFoundDetails
-	105, // 157: common.FailureDetails.color_invalid:type_name -> common.ColorInvalidDetails
-	106, // 158: common.FailureDetails.color_too_long:type_name -> common.ColorTooLongDetails
-	107, // 159: common.FailureDetails.empty_transaction:type_name -> common.EmptyTransactionDetails
-	110, // 160: common.FailureDetails.idempotency_key_conflict:type_name -> common.IdempotencyKeyConflictDetails
-	111, // 161: common.FailureDetails.id_required:type_name -> common.IdRequiredDetails
-	112, // 162: common.FailureDetails.index_already_exists:type_name -> common.IndexAlreadyExistsDetails
-	114, // 163: common.FailureDetails.index_not_found:type_name -> common.IndexNotFoundDetails
-	115, // 164: common.FailureDetails.index_target_unsupported:type_name -> common.IndexTargetUnsupportedDetails
-	116, // 165: common.FailureDetails.insufficient_funds:type_name -> common.InsufficientFundsDetails
-	118, // 166: common.FailureDetails.invalid_cron_expression:type_name -> common.InvalidCronExpressionDetails
-	119, // 167: common.FailureDetails.invalid_pattern:type_name -> common.InvalidPatternDetails
-	120, // 168: common.FailureDetails.invalid_skippable_reason:type_name -> common.InvalidSkippableReasonDetails
-	121, // 169: common.FailureDetails.ledger_already_exists:type_name -> common.LedgerAlreadyExistsDetails
-	122, // 170: common.FailureDetails.ledger_deleted:type_name -> common.LedgerDeletedDetails
-	123, // 171: common.FailureDetails.ledger_in_mirror_mode:type_name -> common.LedgerInMirrorModeDetails
-	124, // 172: common.FailureDetails.ledger_name_invalid_char:type_name -> common.LedgerNameInvalidCharDetails
-	125, // 173: common.FailureDetails.ledger_name_required:type_name -> common.LedgerNameRequiredDetails
-	126, // 174: common.FailureDetails.ledger_name_reserved_prefix:type_name -> common.LedgerNameReservedPrefixDetails
-	127, // 175: common.FailureDetails.ledger_name_too_long:type_name -> common.LedgerNameTooLongDetails
-	128, // 176: common.FailureDetails.ledger_not_found:type_name -> common.LedgerNotFoundDetails
-	129, // 177: common.FailureDetails.ledger_not_in_mirror_mode:type_name -> common.LedgerNotInMirrorModeDetails
-	130, // 178: common.FailureDetails.metadata_field_not_in_schema:type_name -> common.MetadataFieldNotInSchemaDetails
-	131, // 179: common.FailureDetails.metadata_key_empty:type_name -> common.MetadataKeyEmptyDetails
-	133, // 180: common.FailureDetails.metadata_key_invalid_char:type_name -> common.MetadataKeyInvalidCharDetails
-	135, // 181: common.FailureDetails.metadata_key_required:type_name -> common.MetadataKeyRequiredDetails
-	136, // 182: common.FailureDetails.metadata_limit_exceeded:type_name -> common.MetadataLimitExceededDetails
-	140, // 183: common.FailureDetails.metadata_not_found:type_name -> common.MetadataNotFoundDetails
-	141, // 184: common.FailureDetails.metadata_value_contains_null_byte:type_name -> common.MetadataValueContainsNullByteDetails
-	143, // 185: common.FailureDetails.mirror_http_url_invalid:type_name -> common.MirrorHttpUrlInvalidDetails
-	144, // 186: common.FailureDetails.mirror_iam_region_required:type_name -> common.MirrorIamRegionRequiredDetails
-	145, // 187: common.FailureDetails.mirror_iam_requires_tls:type_name -> common.MirrorIamRequiresTlsDetails
-	146, // 188: common.FailureDetails.mirror_rewrite_rule_invalid:type_name -> common.MirrorRewriteRuleInvalidDetails
-	148, // 189: common.FailureDetails.numscript_asset_mismatch:type_name -> common.NumscriptAssetMismatchDetails
-	149, // 190: common.FailureDetails.numscript_bad_arity:type_name -> common.NumscriptBadArityDetails
-	150, // 191: common.FailureDetails.numscript_bad_meta_value:type_name -> common.NumscriptBadMetaValueDetails
-	151, // 192: common.FailureDetails.numscript_bad_portion:type_name -> common.NumscriptBadPortionDetails
-	152, // 193: common.FailureDetails.numscript_cannot_cast_scoped_account:type_name -> common.NumscriptCannotCastScopedAccountDetails
-	153, // 194: common.FailureDetails.numscript_cannot_cast_to_string:type_name -> common.NumscriptCannotCastToStringDetails
-	154, // 195: common.FailureDetails.numscript_cannot_store_scoped_account:type_name -> common.NumscriptCannotStoreScopedAccountDetails
-	155, // 196: common.FailureDetails.numscript_compile_bad_arity:type_name -> common.NumscriptCompileBadArityDetails
-	156, // 197: common.FailureDetails.numscript_compile_cannot_cast_to_string:type_name -> common.NumscriptCompileCannotCastToStringDetails
-	157, // 198: common.FailureDetails.numscript_compile_cannot_store_scoped_account:type_name -> common.NumscriptCompileCannotStoreScopedAccountDetails
-	158, // 199: common.FailureDetails.numscript_compile_duplicate_remaining:type_name -> common.NumscriptCompileDuplicateRemainingDetails
-	159, // 200: common.FailureDetails.numscript_compile_duplicate_variable:type_name -> common.NumscriptCompileDuplicateVariableDetails
-	160, // 201: common.FailureDetails.numscript_compile_experimental_feature:type_name -> common.NumscriptCompileExperimentalFeatureDetails
-	161, // 202: common.FailureDetails.numscript_compile_invalid_feature:type_name -> common.NumscriptCompileInvalidFeatureDetails
-	162, // 203: common.FailureDetails.numscript_compile_invalid_meta_position:type_name -> common.NumscriptCompileInvalidMetaPositionDetails
-	163, // 204: common.FailureDetails.numscript_compile_invalid_type:type_name -> common.NumscriptCompileInvalidTypeDetails
-	164, // 205: common.FailureDetails.numscript_compile_invalid_uncapped_source:type_name -> common.NumscriptCompileInvalidUncappedSourceDetails
-	165, // 206: common.FailureDetails.numscript_compile_invalid_variable_value:type_name -> common.NumscriptCompileInvalidVariableValueDetails
-	166, // 207: common.FailureDetails.numscript_compile_missing_variable:type_name -> common.NumscriptCompileMissingVariableDetails
-	167, // 208: common.FailureDetails.numscript_compile_type_mismatch:type_name -> common.NumscriptCompileTypeMismatchDetails
-	168, // 209: common.FailureDetails.numscript_compile_unbound_variable:type_name -> common.NumscriptCompileUnboundVariableDetails
-	169, // 210: common.FailureDetails.numscript_compile_unknown_function:type_name -> common.NumscriptCompileUnknownFunctionDetails
-	170, // 211: common.FailureDetails.numscript_content_required:type_name -> common.NumscriptContentRequiredDetails
-	171, // 212: common.FailureDetails.numscript_currency_mismatch:type_name -> common.NumscriptCurrencyMismatchDetails
-	174, // 213: common.FailureDetails.numscript_divide_by_zero:type_name -> common.NumscriptDivideByZeroDetails
-	176, // 214: common.FailureDetails.numscript_experimental_feature:type_name -> common.NumscriptExperimentalFeatureDetails
-	177, // 215: common.FailureDetails.numscript_invalid_account_name:type_name -> common.NumscriptInvalidAccountNameDetails
-	178, // 216: common.FailureDetails.numscript_invalid_allotment_in_send_all:type_name -> common.NumscriptInvalidAllotmentInSendAllDetails
-	179, // 217: common.FailureDetails.numscript_invalid_allotment_sum:type_name -> common.NumscriptInvalidAllotmentSumDetails
-	180, // 218: common.FailureDetails.numscript_invalid_asset:type_name -> common.NumscriptInvalidAssetDetails
-	181, // 219: common.FailureDetails.numscript_invalid_color:type_name -> common.NumscriptInvalidColorDetails
-	182, // 220: common.FailureDetails.numscript_invalid_feature:type_name -> common.NumscriptInvalidFeatureDetails
-	183, // 221: common.FailureDetails.numscript_invalid_monetary_literal:type_name -> common.NumscriptInvalidMonetaryLiteralDetails
-	184, // 222: common.FailureDetails.numscript_invalid_nested_meta:type_name -> common.NumscriptInvalidNestedMetaDetails
-	185, // 223: common.FailureDetails.numscript_invalid_number_literal:type_name -> common.NumscriptInvalidNumberLiteralDetails
-	186, // 224: common.FailureDetails.numscript_invalid_remaining_allotment:type_name -> common.NumscriptInvalidRemainingAllotmentDetails
-	187, // 225: common.FailureDetails.numscript_invalid_scope:type_name -> common.NumscriptInvalidScopeDetails
-	188, // 226: common.FailureDetails.numscript_invalid_type:type_name -> common.NumscriptInvalidTypeDetails
-	189, // 227: common.FailureDetails.numscript_invalid_unbounded_scaling_address:type_name -> common.NumscriptInvalidUnboundedScalingAddressDetails
-	190, // 228: common.FailureDetails.numscript_invalid_unbounded_send_all:type_name -> common.NumscriptInvalidUnboundedSendAllDetails
-	191, // 229: common.FailureDetails.numscript_invalid_uncapped_source:type_name -> common.NumscriptInvalidUncappedSourceDetails
-	192, // 230: common.FailureDetails.numscript_invalid_version:type_name -> common.NumscriptInvalidVersionDetails
-	193, // 231: common.FailureDetails.numscript_metadata_not_found:type_name -> common.NumscriptMetadataNotFoundDetails
-	195, // 232: common.FailureDetails.numscript_missing_funds:type_name -> common.NumscriptMissingFundsDetails
-	196, // 233: common.FailureDetails.numscript_missing_variable:type_name -> common.NumscriptMissingVariableDetails
-	197, // 234: common.FailureDetails.numscript_name_invalid_char:type_name -> common.NumscriptNameInvalidCharDetails
-	198, // 235: common.FailureDetails.numscript_name_required:type_name -> common.NumscriptNameRequiredDetails
-	199, // 236: common.FailureDetails.numscript_name_too_long:type_name -> common.NumscriptNameTooLongDetails
-	200, // 237: common.FailureDetails.numscript_negative_amount:type_name -> common.NumscriptNegativeAmountDetails
-	201, // 238: common.FailureDetails.numscript_negative_balance:type_name -> common.NumscriptNegativeBalanceDetails
-	203, // 239: common.FailureDetails.numscript_negative_portion:type_name -> common.NumscriptNegativePortionDetails
-	204, // 240: common.FailureDetails.numscript_not_found:type_name -> common.NumscriptNotFoundDetails
-	206, // 241: common.FailureDetails.numscript_parse_error:type_name -> common.NumscriptParseErrorDetails
-	207, // 242: common.FailureDetails.numscript_posting_amount_overflow:type_name -> common.NumscriptPostingAmountOverflowDetails
-	208, // 243: common.FailureDetails.numscript_posting_negative_amount:type_name -> common.NumscriptPostingNegativeAmountDetails
-	209, // 244: common.FailureDetails.numscript_scaling_unsupported:type_name -> common.NumscriptScalingUnsupportedDetails
-	210, // 245: common.FailureDetails.numscript_type_error:type_name -> common.NumscriptTypeErrorDetails
-	211, // 246: common.FailureDetails.numscript_unbound_function:type_name -> common.NumscriptUnboundFunctionDetails
-	212, // 247: common.FailureDetails.numscript_unbound_variable:type_name -> common.NumscriptUnboundVariableDetails
-	213, // 248: common.FailureDetails.numscript_version_already_exists:type_name -> common.NumscriptVersionAlreadyExistsDetails
-	214, // 249: common.FailureDetails.postings_and_script_conflict:type_name -> common.PostingsAndScriptConflictDetails
-	215, // 250: common.FailureDetails.prepared_query_already_exists:type_name -> common.PreparedQueryAlreadyExistsDetails
-	216, // 251: common.FailureDetails.prepared_query_name_invalid_char:type_name -> common.PreparedQueryNameInvalidCharDetails
-	217, // 252: common.FailureDetails.prepared_query_name_required:type_name -> common.PreparedQueryNameRequiredDetails
-	218, // 253: common.FailureDetails.prepared_query_name_too_long:type_name -> common.PreparedQueryNameTooLongDetails
-	219, // 254: common.FailureDetails.prepared_query_not_found:type_name -> common.PreparedQueryNotFoundDetails
-	220, // 255: common.FailureDetails.prepared_query_required:type_name -> common.PreparedQueryRequiredDetails
-	221, // 256: common.FailureDetails.prepared_query_target_unsupported:type_name -> common.PreparedQueryTargetUnsupportedDetails
-	222, // 257: common.FailureDetails.revert_target_created_in_batch:type_name -> common.RevertTargetCreatedInBatchDetails
-	223, // 258: common.FailureDetails.scoped_balance_unsupported:type_name -> common.ScopedBalanceUnsupportedDetails
-	224, // 259: common.FailureDetails.script_and_reference_conflict:type_name -> common.ScriptAndReferenceConflictDetails
-	225, // 260: common.FailureDetails.script_required:type_name -> common.ScriptRequiredDetails
-	226, // 261: common.FailureDetails.signing_key_id_invalid_char:type_name -> common.SigningKeyIdInvalidCharDetails
-	227, // 262: common.FailureDetails.signing_key_id_required:type_name -> common.SigningKeyIdRequiredDetails
-	228, // 263: common.FailureDetails.signing_key_id_too_long:type_name -> common.SigningKeyIdTooLongDetails
-	229, // 264: common.FailureDetails.signing_key_invalid_length:type_name -> common.SigningKeyInvalidLengthDetails
-	230, // 265: common.FailureDetails.sink_already_exists:type_name -> common.SinkAlreadyExistsDetails
-	231, // 266: common.FailureDetails.sink_batch_size_too_large:type_name -> common.SinkBatchSizeTooLargeDetails
-	232, // 267: common.FailureDetails.sink_controller_mismatch:type_name -> common.SinkControllerMismatchDetails
-	233, // 268: common.FailureDetails.sink_not_found:type_name -> common.SinkNotFoundDetails
-	234, // 269: common.FailureDetails.target_required:type_name -> common.TargetRequiredDetails
-	235, // 270: common.FailureDetails.transaction_already_reverted:type_name -> common.TransactionAlreadyRevertedDetails
-	236, // 271: common.FailureDetails.transaction_not_found:type_name -> common.TransactionNotFoundDetails
-	237, // 272: common.FailureDetails.transaction_reference_conflict:type_name -> common.TransactionReferenceConflictDetails
-	238, // 273: common.FailureDetails.transaction_reference_not_found:type_name -> common.TransactionReferenceNotFoundDetails
-	239, // 274: common.FailureDetails.transaction_reference_too_long:type_name -> common.TransactionReferenceTooLongDetails
-	240, // 275: common.FailureDetails.transaction_target_missing:type_name -> common.TransactionTargetMissingDetails
-	241, // 276: common.FailureDetails.transient_account_non_zero:type_name -> common.TransientAccountNonZeroDetails
-	242, // 277: common.FailureDetails.volume_overflow:type_name -> common.VolumeOverflowDetails
-	132, // 278: common.FailureDetails.account_metadata_key_empty:type_name -> common.AccountMetadataKeyEmptyDetails
-	134, // 279: common.FailureDetails.account_metadata_key_invalid_char:type_name -> common.AccountMetadataKeyInvalidCharDetails
-	142, // 280: common.FailureDetails.account_metadata_value_contains_null_byte:type_name -> common.AccountMetadataValueContainsNullByteDetails
-	137, // 281: common.FailureDetails.account_metadata_limit_exceeded:type_name -> common.AccountMetadataLimitExceededDetails
-	138, // 282: common.FailureDetails.metadata_key_limit_exceeded:type_name -> common.MetadataKeyLimitExceededDetails
-	139, // 283: common.FailureDetails.account_metadata_key_limit_exceeded:type_name -> common.AccountMetadataKeyLimitExceededDetails
-	117, // 284: common.FailureDetails.numscript_insufficient_funds:type_name -> common.NumscriptInsufficientFundsDetails
-	175, // 285: common.FailureDetails.numscript_divide_by_zero_with_numerator:type_name -> common.NumscriptDivideByZeroWithNumeratorDetails
-	194, // 286: common.FailureDetails.numscript_scoped_metadata_not_found:type_name -> common.NumscriptScopedMetadataNotFoundDetails
-	202, // 287: common.FailureDetails.numscript_scoped_negative_balance:type_name -> common.NumscriptScopedNegativeBalanceDetails
-	205, // 288: common.FailureDetails.numscript_version_not_found:type_name -> common.NumscriptVersionNotFoundDetails
-	147, // 289: common.FailureDetails.mirror_asset_mapping_invalid:type_name -> common.MirrorAssetMappingInvalidDetails
-	108, // 290: common.FailureDetails.metadata_only_transaction_metadata:type_name -> common.MetadataOnlyTransactionMetadataDetails
-	109, // 291: common.FailureDetails.metadata_only_reference:type_name -> common.MetadataOnlyReferenceDetails
-	113, // 292: common.FailureDetails.signing_key_already_exists:type_name -> common.SigningKeyAlreadyExistsDetails
-	173, // 293: common.FailureDetails.numscript_description_too_long:type_name -> common.NumscriptDescriptionTooLongDetails
-	172, // 294: common.FailureDetails.numscript_description_invalid_char:type_name -> common.NumscriptDescriptionInvalidCharDetails
-	88,  // 295: common.OrderSkippedLog.details:type_name -> common.FailureDetails
-	43,  // 296: common.CreatedIndexLog.id:type_name -> common.IndexID
-	3,   // 297: common.CreatedIndexLog.bound_type:type_name -> common.MetadataType
-	43,  // 298: common.DroppedIndexLog.id:type_name -> common.IndexID
-	26,  // 299: common.CreatedTransaction.transaction:type_name -> common.Transaction
-	348, // 300: common.CreatedTransaction.account_metadata:type_name -> common.CreatedTransaction.AccountMetadataEntry
-	26,  // 301: common.RevertedTransaction.revert_transaction:type_name -> common.Transaction
-	38,  // 302: common.SavedMetadata.target:type_name -> common.Target
-	349, // 303: common.SavedMetadata.metadata:type_name -> common.SavedMetadata.MetadataEntry
-	38,  // 304: common.DeletedMetadata.target:type_name -> common.Target
-	2,   // 305: common.SetMetadataFieldTypeLog.target_type:type_name -> common.TargetType
-	3,   // 306: common.SetMetadataFieldTypeLog.type:type_name -> common.MetadataType
-	2,   // 307: common.RemovedMetadataFieldTypeLog.target_type:type_name -> common.TargetType
-	43,  // 308: common.RemovedMetadataFieldTypeLog.dropped_index:type_name -> common.IndexID
-	274, // 309: common.MirrorSourceConfig.http:type_name -> common.HttpMirrorSourceConfig
-	276, // 310: common.MirrorSourceConfig.postgres:type_name -> common.PostgresMirrorSourceConfig
-	255, // 311: common.MirrorSourceConfig.rewrite_rules:type_name -> common.MirrorRewriteRule
-	254, // 312: common.MirrorSourceConfig.asset_mappings:type_name -> common.MirrorAssetMapping
-	256, // 313: common.MirrorRewriteRule.created_transaction:type_name -> common.CreatedTransactionRule
-	257, // 314: common.MirrorRewriteRule.reverted_transaction:type_name -> common.RevertedTransactionRule
-	258, // 315: common.MirrorRewriteRule.saved_metadata:type_name -> common.SavedMetadataRule
-	259, // 316: common.MirrorRewriteRule.deleted_metadata:type_name -> common.DeletedMetadataRule
-	260, // 317: common.MirrorRewriteRule.any_variant:type_name -> common.AnyVariantRule
-	261, // 318: common.CreatedTransactionRule.actions:type_name -> common.CreatedTransactionAction
-	262, // 319: common.RevertedTransactionRule.actions:type_name -> common.RevertedTransactionAction
-	263, // 320: common.SavedMetadataRule.actions:type_name -> common.SavedMetadataAction
-	264, // 321: common.DeletedMetadataRule.actions:type_name -> common.DeletedMetadataAction
-	265, // 322: common.AnyVariantRule.actions:type_name -> common.AnyVariantAction
-	266, // 323: common.CreatedTransactionAction.rewrite_address:type_name -> common.RewriteAddressAction
-	267, // 324: common.CreatedTransactionAction.set_metadata:type_name -> common.SetMetadataAction
-	268, // 325: common.CreatedTransactionAction.delete_metadata:type_name -> common.DeleteMetadataAction
-	269, // 326: common.CreatedTransactionAction.set_account_metadata:type_name -> common.SetAccountMetadataAction
-	270, // 327: common.CreatedTransactionAction.delete_account_metadata:type_name -> common.DeleteAccountMetadataAction
-	271, // 328: common.CreatedTransactionAction.set_account_metadata_from_address:type_name -> common.SetAccountMetadataFromAddressAction
-	273, // 329: common.CreatedTransactionAction.drop:type_name -> common.DropAction
-	266, // 330: common.RevertedTransactionAction.rewrite_address:type_name -> common.RewriteAddressAction
-	267, // 331: common.RevertedTransactionAction.set_metadata:type_name -> common.SetMetadataAction
-	268, // 332: common.RevertedTransactionAction.delete_metadata:type_name -> common.DeleteMetadataAction
-	273, // 333: common.RevertedTransactionAction.drop:type_name -> common.DropAction
-	266, // 334: common.SavedMetadataAction.rewrite_address:type_name -> common.RewriteAddressAction
-	267, // 335: common.SavedMetadataAction.set_metadata:type_name -> common.SetMetadataAction
-	268, // 336: common.SavedMetadataAction.delete_metadata:type_name -> common.DeleteMetadataAction
-	273, // 337: common.SavedMetadataAction.drop:type_name -> common.DropAction
-	266, // 338: common.DeletedMetadataAction.rewrite_address:type_name -> common.RewriteAddressAction
-	273, // 339: common.DeletedMetadataAction.drop:type_name -> common.DropAction
-	266, // 340: common.AnyVariantAction.rewrite_address:type_name -> common.RewriteAddressAction
-	273, // 341: common.AnyVariantAction.drop:type_name -> common.DropAction
-	272, // 342: common.SetAccountMetadataFromAddressAction.replacements:type_name -> common.SetAccountMetadataFromAddressReplacement
-	275, // 343: common.HttpMirrorSourceConfig.oauth2_client_credentials:type_name -> common.OAuth2ClientCredentials
-	277, // 344: common.PostgresMirrorSourceConfig.aws_iam_auth:type_name -> common.PostgresAwsIamAuth
-	19,  // 345: common.MirrorSyncError.occurred_at:type_name -> common.Timestamp
-	10,  // 346: common.MirrorSyncProgress.state:type_name -> common.MirrorSyncState
-	278, // 347: common.MirrorSyncProgress.error:type_name -> common.MirrorSyncError
-	19,  // 348: common.LedgerInfo.created_at:type_name -> common.Timestamp
-	19,  // 349: common.LedgerInfo.deleted_at:type_name -> common.Timestamp
-	40,  // 350: common.LedgerInfo.metadata_schema:type_name -> common.MetadataSchema
-	9,   // 351: common.LedgerInfo.mode:type_name -> common.LedgerMode
-	253, // 352: common.LedgerInfo.mirror_source:type_name -> common.MirrorSourceConfig
-	279, // 353: common.LedgerInfo.mirror_sync_progress:type_name -> common.MirrorSyncProgress
-	350, // 354: common.LedgerInfo.account_types:type_name -> common.LedgerInfo.AccountTypesEntry
-	12,  // 355: common.LedgerInfo.default_enforcement_mode:type_name -> common.ChartEnforcementMode
-	351, // 356: common.LedgerInfo.metadata:type_name -> common.LedgerInfo.MetadataEntry
-	38,  // 357: common.SaveMetadataCommand.target:type_name -> common.Target
-	352, // 358: common.SaveMetadataCommand.metadata:type_name -> common.SaveMetadataCommand.MetadataEntry
-	38,  // 359: common.DeleteMetadataCommand.target:type_name -> common.Target
-	353, // 360: common.TransactionState.metadata:type_name -> common.TransactionState.MetadataEntry
-	19,  // 361: common.TransactionState.timestamp:type_name -> common.Timestamp
-	25,  // 362: common.TransactionState.postings:type_name -> common.Posting
-	19,  // 363: common.TransactionState.reverted_at:type_name -> common.Timestamp
-	19,  // 364: common.TransactionState.updated_at:type_name -> common.Timestamp
-	285, // 365: common.IdempotencyKeyValue.failure:type_name -> common.IdempotencyFailure
-	88,  // 366: common.IdempotencyFailure.details:type_name -> common.FailureDetails
-	289, // 367: common.SegmentType.uuid:type_name -> common.UUIDConstraint
-	290, // 368: common.SegmentType.uint64:type_name -> common.Uint64Constraint
-	291, // 369: common.SegmentType.bytes:type_name -> common.BytesConstraint
-	13,  // 370: common.AccountType.persistence:type_name -> common.AccountTypePersistence
-	354, // 371: common.AccountType.segment_types:type_name -> common.AccountType.SegmentTypesEntry
-	292, // 372: common.AddedAccountTypeLog.account_type:type_name -> common.AccountType
-	12,  // 373: common.UpdatedDefaultEnforcementModeLog.enforcement_mode:type_name -> common.ChartEnforcementMode
-	309, // 374: common.QueryFilter.field:type_name -> common.FieldCondition
-	315, // 375: common.QueryFilter.address:type_name -> common.AddressMatch
-	305, // 376: common.QueryFilter.and:type_name -> common.AndFilter
-	306, // 377: common.QueryFilter.or:type_name -> common.OrFilter
-	307, // 378: common.QueryFilter.not:type_name -> common.NotFilter
-	297, // 379: common.QueryFilter.reference:type_name -> common.ReferenceCondition
-	302, // 380: common.QueryFilter.builtin_uint:type_name -> common.BuiltinUintCondition
-	300, // 381: common.QueryFilter.ledger:type_name -> common.LedgerCondition
-	301, // 382: common.QueryFilter.log_id:type_name -> common.LogIdCondition
-	303, // 383: common.QueryFilter.log_builtin_uint:type_name -> common.LogBuiltinUintCondition
-	304, // 384: common.QueryFilter.account_has_asset:type_name -> common.AccountHasAssetCondition
-	298, // 385: common.QueryFilter.reverted:type_name -> common.RevertedCondition
-	299, // 386: common.QueryFilter.audit:type_name -> common.AuditCondition
-	310, // 387: common.ReferenceCondition.cond:type_name -> common.StringCondition
-	14,  // 388: common.AuditCondition.field:type_name -> common.AuditField
-	310, // 389: common.AuditCondition.string_cond:type_name -> common.StringCondition
-	312, // 390: common.AuditCondition.uint_cond:type_name -> common.UintCondition
-	310, // 391: common.LedgerCondition.cond:type_name -> common.StringCondition
-	312, // 392: common.LogIdCondition.cond:type_name -> common.UintCondition
-	4,   // 393: common.BuiltinUintCondition.field:type_name -> common.TransactionBuiltinIndex
-	312, // 394: common.BuiltinUintCondition.cond:type_name -> common.UintCondition
-	6,   // 395: common.LogBuiltinUintCondition.field:type_name -> common.LogBuiltinIndex
-	312, // 396: common.LogBuiltinUintCondition.cond:type_name -> common.UintCondition
-	296, // 397: common.AndFilter.filters:type_name -> common.QueryFilter
-	296, // 398: common.OrFilter.filters:type_name -> common.QueryFilter
-	296, // 399: common.NotFilter.filter:type_name -> common.QueryFilter
-	308, // 400: common.FieldCondition.field:type_name -> common.FieldRef
-	310, // 401: common.FieldCondition.string_cond:type_name -> common.StringCondition
-	311, // 402: common.FieldCondition.int_cond:type_name -> common.IntCondition
-	312, // 403: common.FieldCondition.uint_cond:type_name -> common.UintCondition
-	313, // 404: common.FieldCondition.bool_cond:type_name -> common.BoolCondition
-	314, // 405: common.FieldCondition.exists_cond:type_name -> common.ExistsCondition
-	15,  // 406: common.AddressMatch.role:type_name -> common.AddressRole
-	296, // 407: common.PreparedQuery.filter:type_name -> common.QueryFilter
-	16,  // 408: common.PreparedQuery.target:type_name -> common.QueryTarget
-	28,  // 409: common.AggregatedVolume.input:type_name -> common.BigUint
-	28,  // 410: common.AggregatedVolume.output:type_name -> common.BigUint
-	317, // 411: common.AggregateResult.volumes:type_name -> common.AggregatedVolume
-	319, // 412: common.AggregateResult.groups:type_name -> common.GroupedAggregateResult
-	317, // 413: common.GroupedAggregateResult.volumes:type_name -> common.AggregatedVolume
-	36,  // 414: common.PreparedQueryCursor.account_data:type_name -> common.Account
-	26,  // 415: common.PreparedQueryCursor.transaction_data:type_name -> common.Transaction
-	46,  // 416: common.PreparedQueryCursor.log_data:type_name -> common.Log
-	323, // 417: common.AuthenticatedCaller.identity:type_name -> common.CallerIdentity
-	324, // 418: common.CallerSnapshot.authenticated:type_name -> common.AuthenticatedCaller
-	325, // 419: common.CallerSnapshot.anonymous:type_name -> common.AnonymousCaller
-	326, // 420: common.CallerSnapshot.system:type_name -> common.SystemCaller
-	327, // 421: common.CallerSnapshot.auth_disabled:type_name -> common.AuthDisabledCaller
-	329, // 422: common.BackupStorage.s3:type_name -> common.S3StorageConfig
-	330, // 423: common.BackupStorage.azure:type_name -> common.AzureStorageConfig
-	332, // 424: common.ListOptions.read:type_name -> common.ReadOptions
-	296, // 425: common.ListOptions.filter:type_name -> common.QueryFilter
-	335, // 426: common.CapabilityState.activations:type_name -> common.CapabilityActivation
-	355, // 427: common.AccountMetadataUpdated.account_metadata:type_name -> common.AccountMetadataUpdated.AccountMetadataEntry
-	21,  // 428: common.MetadataMap.ValuesEntry.value:type_name -> common.MetadataValue
-	21,  // 429: common.Transaction.MetadataEntry.value:type_name -> common.MetadataValue
-	32,  // 430: common.PostCommitVolumes.VolumesByAccountEntry.value:type_name -> common.VolumesByAssets
-	21,  // 431: common.Account.MetadataEntry.value:type_name -> common.MetadataValue
-	39,  // 432: common.MetadataSchema.AccountFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	39,  // 433: common.MetadataSchema.TransactionFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	39,  // 434: common.MetadataSchema.LedgerFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	21,  // 435: common.SavedLedgerMetadataLog.MetadataEntry.value:type_name -> common.MetadataValue
-	292, // 436: common.CreatedLedgerLog.AccountTypesEntry.value:type_name -> common.AccountType
-	21,  // 437: common.CreatedLedgerLog.MetadataEntry.value:type_name -> common.MetadataValue
-	22,  // 438: common.CreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	21,  // 439: common.SavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
-	292, // 440: common.LedgerInfo.AccountTypesEntry.value:type_name -> common.AccountType
-	21,  // 441: common.LedgerInfo.MetadataEntry.value:type_name -> common.MetadataValue
-	21,  // 442: common.SaveMetadataCommand.MetadataEntry.value:type_name -> common.MetadataValue
-	21,  // 443: common.TransactionState.MetadataEntry.value:type_name -> common.MetadataValue
-	288, // 444: common.AccountType.SegmentTypesEntry.value:type_name -> common.SegmentType
-	22,  // 445: common.AccountMetadataUpdated.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	358, // 446: common.auth_policy:extendee -> google.protobuf.MethodOptions
-	359, // 447: common.ledger_json:extendee -> google.protobuf.MessageOptions
-	360, // 448: common.ledger_json_default:extendee -> google.protobuf.FileOptions
-	359, // 449: common.ledger_json_manual:extendee -> google.protobuf.MessageOptions
-	361, // 450: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
-	361, // 451: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
-	361, // 452: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
-	361, // 453: common.sensitive:extendee -> google.protobuf.FieldOptions
-	361, // 454: common.sensitive_url:extendee -> google.protobuf.FieldOptions
-	361, // 455: common.failure_reason:extendee -> google.protobuf.FieldOptions
-	18,  // 456: common.auth_policy:type_name -> common.MethodAuthPolicy
-	16,  // 457: common.allowed_query_targets:type_name -> common.QueryTarget
-	11,  // 458: common.failure_reason:type_name -> common.ErrorReason
-	459, // [459:459] is the sub-list for method output_type
-	459, // [459:459] is the sub-list for method input_type
-	456, // [456:459] is the sub-list for extension type_name
-	446, // [446:456] is the sub-list for extension extendee
-	0,   // [0:446] is the sub-list for field type_name
+	345, // 120: common.CreatedLedgerLog.metadata:type_name -> common.CreatedLedgerLog.MetadataEntry
+	18,  // 121: common.DeletedLedgerLog.deleted_at:type_name -> common.Timestamp
+	84,  // 122: common.ApplyLedgerLog.log:type_name -> common.LedgerLog
+	86,  // 123: common.LedgerLog.data:type_name -> common.LedgerLogPayload
+	18,  // 124: common.LedgerLog.date:type_name -> common.Timestamp
+	85,  // 125: common.LedgerLog.new_kept_volumes:type_name -> common.TouchedVolume
+	245, // 126: common.LedgerLogPayload.created_transaction:type_name -> common.CreatedTransaction
+	246, // 127: common.LedgerLogPayload.reverted_transaction:type_name -> common.RevertedTransaction
+	247, // 128: common.LedgerLogPayload.saved_metadata:type_name -> common.SavedMetadata
+	248, // 129: common.LedgerLogPayload.deleted_metadata:type_name -> common.DeletedMetadata
+	249, // 130: common.LedgerLogPayload.set_metadata_field_type:type_name -> common.SetMetadataFieldTypeLog
+	250, // 131: common.LedgerLogPayload.removed_metadata_field_type:type_name -> common.RemovedMetadataFieldTypeLog
+	244, // 132: common.LedgerLogPayload.fill_gap:type_name -> common.FilledGapLog
+	242, // 133: common.LedgerLogPayload.create_index:type_name -> common.CreatedIndexLog
+	243, // 134: common.LedgerLogPayload.drop_index:type_name -> common.DroppedIndexLog
+	291, // 135: common.LedgerLogPayload.added_account_type:type_name -> common.AddedAccountTypeLog
+	292, // 136: common.LedgerLogPayload.removed_account_type:type_name -> common.RemovedAccountTypeLog
+	293, // 137: common.LedgerLogPayload.updated_default_enforcement_mode:type_name -> common.UpdatedDefaultEnforcementModeLog
+	241, // 138: common.LedgerLogPayload.order_skipped:type_name -> common.OrderSkippedLog
+	334, // 139: common.LedgerLogPayload.account_metadata_updated:type_name -> common.AccountMetadataUpdated
+	88,  // 140: common.FailureDetails.account_address_empty:type_name -> common.AccountAddressEmptyDetails
+	89,  // 141: common.FailureDetails.account_address_empty_segment:type_name -> common.AccountAddressEmptySegmentDetails
+	90,  // 142: common.FailureDetails.account_address_invalid_char:type_name -> common.AccountAddressInvalidCharDetails
+	91,  // 143: common.FailureDetails.account_address_too_long:type_name -> common.AccountAddressTooLongDetails
+	92,  // 144: common.FailureDetails.account_not_matching_type:type_name -> common.AccountNotMatchingTypeDetails
+	93,  // 145: common.FailureDetails.account_type_already_exists:type_name -> common.AccountTypeAlreadyExistsDetails
+	94,  // 146: common.FailureDetails.account_type_conflict:type_name -> common.AccountTypeConflictDetails
+	95,  // 147: common.FailureDetails.account_type_has_accounts:type_name -> common.AccountTypeHasAccountsDetails
+	96,  // 148: common.FailureDetails.account_type_name_too_long:type_name -> common.AccountTypeNameTooLongDetails
+	97,  // 149: common.FailureDetails.account_type_not_found:type_name -> common.AccountTypeNotFoundDetails
+	98,  // 150: common.FailureDetails.account_type_pattern_too_long:type_name -> common.AccountTypePatternTooLongDetails
+	99,  // 151: common.FailureDetails.asset_invalid:type_name -> common.AssetInvalidDetails
+	100, // 152: common.FailureDetails.balance_not_found:type_name -> common.BalanceNotFoundDetails
+	101, // 153: common.FailureDetails.checkpoint_id_required:type_name -> common.CheckpointIdRequiredDetails
+	102, // 154: common.FailureDetails.checkpoint_limit_reached:type_name -> common.CheckpointLimitReachedDetails
+	103, // 155: common.FailureDetails.checkpoint_not_found:type_name -> common.CheckpointNotFoundDetails
+	104, // 156: common.FailureDetails.color_invalid:type_name -> common.ColorInvalidDetails
+	105, // 157: common.FailureDetails.color_too_long:type_name -> common.ColorTooLongDetails
+	106, // 158: common.FailureDetails.empty_transaction:type_name -> common.EmptyTransactionDetails
+	109, // 159: common.FailureDetails.idempotency_key_conflict:type_name -> common.IdempotencyKeyConflictDetails
+	110, // 160: common.FailureDetails.id_required:type_name -> common.IdRequiredDetails
+	111, // 161: common.FailureDetails.index_already_exists:type_name -> common.IndexAlreadyExistsDetails
+	113, // 162: common.FailureDetails.index_not_found:type_name -> common.IndexNotFoundDetails
+	114, // 163: common.FailureDetails.index_target_unsupported:type_name -> common.IndexTargetUnsupportedDetails
+	115, // 164: common.FailureDetails.insufficient_funds:type_name -> common.InsufficientFundsDetails
+	117, // 165: common.FailureDetails.invalid_cron_expression:type_name -> common.InvalidCronExpressionDetails
+	118, // 166: common.FailureDetails.invalid_pattern:type_name -> common.InvalidPatternDetails
+	119, // 167: common.FailureDetails.invalid_skippable_reason:type_name -> common.InvalidSkippableReasonDetails
+	120, // 168: common.FailureDetails.ledger_already_exists:type_name -> common.LedgerAlreadyExistsDetails
+	121, // 169: common.FailureDetails.ledger_deleted:type_name -> common.LedgerDeletedDetails
+	122, // 170: common.FailureDetails.ledger_in_mirror_mode:type_name -> common.LedgerInMirrorModeDetails
+	123, // 171: common.FailureDetails.ledger_name_invalid_char:type_name -> common.LedgerNameInvalidCharDetails
+	124, // 172: common.FailureDetails.ledger_name_required:type_name -> common.LedgerNameRequiredDetails
+	125, // 173: common.FailureDetails.ledger_name_reserved_prefix:type_name -> common.LedgerNameReservedPrefixDetails
+	126, // 174: common.FailureDetails.ledger_name_too_long:type_name -> common.LedgerNameTooLongDetails
+	127, // 175: common.FailureDetails.ledger_not_found:type_name -> common.LedgerNotFoundDetails
+	128, // 176: common.FailureDetails.ledger_not_in_mirror_mode:type_name -> common.LedgerNotInMirrorModeDetails
+	129, // 177: common.FailureDetails.metadata_field_not_in_schema:type_name -> common.MetadataFieldNotInSchemaDetails
+	130, // 178: common.FailureDetails.metadata_key_empty:type_name -> common.MetadataKeyEmptyDetails
+	132, // 179: common.FailureDetails.metadata_key_invalid_char:type_name -> common.MetadataKeyInvalidCharDetails
+	134, // 180: common.FailureDetails.metadata_key_required:type_name -> common.MetadataKeyRequiredDetails
+	135, // 181: common.FailureDetails.metadata_limit_exceeded:type_name -> common.MetadataLimitExceededDetails
+	139, // 182: common.FailureDetails.metadata_not_found:type_name -> common.MetadataNotFoundDetails
+	140, // 183: common.FailureDetails.metadata_value_contains_null_byte:type_name -> common.MetadataValueContainsNullByteDetails
+	142, // 184: common.FailureDetails.mirror_http_url_invalid:type_name -> common.MirrorHttpUrlInvalidDetails
+	143, // 185: common.FailureDetails.mirror_iam_region_required:type_name -> common.MirrorIamRegionRequiredDetails
+	144, // 186: common.FailureDetails.mirror_iam_requires_tls:type_name -> common.MirrorIamRequiresTlsDetails
+	145, // 187: common.FailureDetails.mirror_rewrite_rule_invalid:type_name -> common.MirrorRewriteRuleInvalidDetails
+	147, // 188: common.FailureDetails.numscript_asset_mismatch:type_name -> common.NumscriptAssetMismatchDetails
+	148, // 189: common.FailureDetails.numscript_bad_arity:type_name -> common.NumscriptBadArityDetails
+	149, // 190: common.FailureDetails.numscript_bad_meta_value:type_name -> common.NumscriptBadMetaValueDetails
+	150, // 191: common.FailureDetails.numscript_bad_portion:type_name -> common.NumscriptBadPortionDetails
+	151, // 192: common.FailureDetails.numscript_cannot_cast_scoped_account:type_name -> common.NumscriptCannotCastScopedAccountDetails
+	152, // 193: common.FailureDetails.numscript_cannot_cast_to_string:type_name -> common.NumscriptCannotCastToStringDetails
+	153, // 194: common.FailureDetails.numscript_cannot_store_scoped_account:type_name -> common.NumscriptCannotStoreScopedAccountDetails
+	154, // 195: common.FailureDetails.numscript_compile_bad_arity:type_name -> common.NumscriptCompileBadArityDetails
+	155, // 196: common.FailureDetails.numscript_compile_cannot_cast_to_string:type_name -> common.NumscriptCompileCannotCastToStringDetails
+	156, // 197: common.FailureDetails.numscript_compile_cannot_store_scoped_account:type_name -> common.NumscriptCompileCannotStoreScopedAccountDetails
+	157, // 198: common.FailureDetails.numscript_compile_duplicate_remaining:type_name -> common.NumscriptCompileDuplicateRemainingDetails
+	158, // 199: common.FailureDetails.numscript_compile_duplicate_variable:type_name -> common.NumscriptCompileDuplicateVariableDetails
+	159, // 200: common.FailureDetails.numscript_compile_experimental_feature:type_name -> common.NumscriptCompileExperimentalFeatureDetails
+	160, // 201: common.FailureDetails.numscript_compile_invalid_feature:type_name -> common.NumscriptCompileInvalidFeatureDetails
+	161, // 202: common.FailureDetails.numscript_compile_invalid_meta_position:type_name -> common.NumscriptCompileInvalidMetaPositionDetails
+	162, // 203: common.FailureDetails.numscript_compile_invalid_type:type_name -> common.NumscriptCompileInvalidTypeDetails
+	163, // 204: common.FailureDetails.numscript_compile_invalid_uncapped_source:type_name -> common.NumscriptCompileInvalidUncappedSourceDetails
+	164, // 205: common.FailureDetails.numscript_compile_invalid_variable_value:type_name -> common.NumscriptCompileInvalidVariableValueDetails
+	165, // 206: common.FailureDetails.numscript_compile_missing_variable:type_name -> common.NumscriptCompileMissingVariableDetails
+	166, // 207: common.FailureDetails.numscript_compile_type_mismatch:type_name -> common.NumscriptCompileTypeMismatchDetails
+	167, // 208: common.FailureDetails.numscript_compile_unbound_variable:type_name -> common.NumscriptCompileUnboundVariableDetails
+	168, // 209: common.FailureDetails.numscript_compile_unknown_function:type_name -> common.NumscriptCompileUnknownFunctionDetails
+	169, // 210: common.FailureDetails.numscript_content_required:type_name -> common.NumscriptContentRequiredDetails
+	170, // 211: common.FailureDetails.numscript_currency_mismatch:type_name -> common.NumscriptCurrencyMismatchDetails
+	173, // 212: common.FailureDetails.numscript_divide_by_zero:type_name -> common.NumscriptDivideByZeroDetails
+	175, // 213: common.FailureDetails.numscript_experimental_feature:type_name -> common.NumscriptExperimentalFeatureDetails
+	176, // 214: common.FailureDetails.numscript_invalid_account_name:type_name -> common.NumscriptInvalidAccountNameDetails
+	177, // 215: common.FailureDetails.numscript_invalid_allotment_in_send_all:type_name -> common.NumscriptInvalidAllotmentInSendAllDetails
+	178, // 216: common.FailureDetails.numscript_invalid_allotment_sum:type_name -> common.NumscriptInvalidAllotmentSumDetails
+	179, // 217: common.FailureDetails.numscript_invalid_asset:type_name -> common.NumscriptInvalidAssetDetails
+	180, // 218: common.FailureDetails.numscript_invalid_color:type_name -> common.NumscriptInvalidColorDetails
+	181, // 219: common.FailureDetails.numscript_invalid_feature:type_name -> common.NumscriptInvalidFeatureDetails
+	182, // 220: common.FailureDetails.numscript_invalid_monetary_literal:type_name -> common.NumscriptInvalidMonetaryLiteralDetails
+	183, // 221: common.FailureDetails.numscript_invalid_nested_meta:type_name -> common.NumscriptInvalidNestedMetaDetails
+	184, // 222: common.FailureDetails.numscript_invalid_number_literal:type_name -> common.NumscriptInvalidNumberLiteralDetails
+	185, // 223: common.FailureDetails.numscript_invalid_remaining_allotment:type_name -> common.NumscriptInvalidRemainingAllotmentDetails
+	186, // 224: common.FailureDetails.numscript_invalid_scope:type_name -> common.NumscriptInvalidScopeDetails
+	187, // 225: common.FailureDetails.numscript_invalid_type:type_name -> common.NumscriptInvalidTypeDetails
+	188, // 226: common.FailureDetails.numscript_invalid_unbounded_scaling_address:type_name -> common.NumscriptInvalidUnboundedScalingAddressDetails
+	189, // 227: common.FailureDetails.numscript_invalid_unbounded_send_all:type_name -> common.NumscriptInvalidUnboundedSendAllDetails
+	190, // 228: common.FailureDetails.numscript_invalid_uncapped_source:type_name -> common.NumscriptInvalidUncappedSourceDetails
+	191, // 229: common.FailureDetails.numscript_invalid_version:type_name -> common.NumscriptInvalidVersionDetails
+	192, // 230: common.FailureDetails.numscript_metadata_not_found:type_name -> common.NumscriptMetadataNotFoundDetails
+	194, // 231: common.FailureDetails.numscript_missing_funds:type_name -> common.NumscriptMissingFundsDetails
+	195, // 232: common.FailureDetails.numscript_missing_variable:type_name -> common.NumscriptMissingVariableDetails
+	196, // 233: common.FailureDetails.numscript_name_invalid_char:type_name -> common.NumscriptNameInvalidCharDetails
+	197, // 234: common.FailureDetails.numscript_name_required:type_name -> common.NumscriptNameRequiredDetails
+	198, // 235: common.FailureDetails.numscript_name_too_long:type_name -> common.NumscriptNameTooLongDetails
+	199, // 236: common.FailureDetails.numscript_negative_amount:type_name -> common.NumscriptNegativeAmountDetails
+	200, // 237: common.FailureDetails.numscript_negative_balance:type_name -> common.NumscriptNegativeBalanceDetails
+	202, // 238: common.FailureDetails.numscript_negative_portion:type_name -> common.NumscriptNegativePortionDetails
+	203, // 239: common.FailureDetails.numscript_not_found:type_name -> common.NumscriptNotFoundDetails
+	205, // 240: common.FailureDetails.numscript_parse_error:type_name -> common.NumscriptParseErrorDetails
+	206, // 241: common.FailureDetails.numscript_posting_amount_overflow:type_name -> common.NumscriptPostingAmountOverflowDetails
+	207, // 242: common.FailureDetails.numscript_posting_negative_amount:type_name -> common.NumscriptPostingNegativeAmountDetails
+	208, // 243: common.FailureDetails.numscript_scaling_unsupported:type_name -> common.NumscriptScalingUnsupportedDetails
+	209, // 244: common.FailureDetails.numscript_type_error:type_name -> common.NumscriptTypeErrorDetails
+	210, // 245: common.FailureDetails.numscript_unbound_function:type_name -> common.NumscriptUnboundFunctionDetails
+	211, // 246: common.FailureDetails.numscript_unbound_variable:type_name -> common.NumscriptUnboundVariableDetails
+	212, // 247: common.FailureDetails.numscript_version_already_exists:type_name -> common.NumscriptVersionAlreadyExistsDetails
+	213, // 248: common.FailureDetails.postings_and_script_conflict:type_name -> common.PostingsAndScriptConflictDetails
+	214, // 249: common.FailureDetails.prepared_query_already_exists:type_name -> common.PreparedQueryAlreadyExistsDetails
+	215, // 250: common.FailureDetails.prepared_query_name_invalid_char:type_name -> common.PreparedQueryNameInvalidCharDetails
+	216, // 251: common.FailureDetails.prepared_query_name_required:type_name -> common.PreparedQueryNameRequiredDetails
+	217, // 252: common.FailureDetails.prepared_query_name_too_long:type_name -> common.PreparedQueryNameTooLongDetails
+	218, // 253: common.FailureDetails.prepared_query_not_found:type_name -> common.PreparedQueryNotFoundDetails
+	219, // 254: common.FailureDetails.prepared_query_required:type_name -> common.PreparedQueryRequiredDetails
+	220, // 255: common.FailureDetails.prepared_query_target_unsupported:type_name -> common.PreparedQueryTargetUnsupportedDetails
+	221, // 256: common.FailureDetails.revert_target_created_in_batch:type_name -> common.RevertTargetCreatedInBatchDetails
+	222, // 257: common.FailureDetails.scoped_balance_unsupported:type_name -> common.ScopedBalanceUnsupportedDetails
+	223, // 258: common.FailureDetails.script_and_reference_conflict:type_name -> common.ScriptAndReferenceConflictDetails
+	224, // 259: common.FailureDetails.script_required:type_name -> common.ScriptRequiredDetails
+	225, // 260: common.FailureDetails.signing_key_id_invalid_char:type_name -> common.SigningKeyIdInvalidCharDetails
+	226, // 261: common.FailureDetails.signing_key_id_required:type_name -> common.SigningKeyIdRequiredDetails
+	227, // 262: common.FailureDetails.signing_key_id_too_long:type_name -> common.SigningKeyIdTooLongDetails
+	228, // 263: common.FailureDetails.signing_key_invalid_length:type_name -> common.SigningKeyInvalidLengthDetails
+	229, // 264: common.FailureDetails.sink_already_exists:type_name -> common.SinkAlreadyExistsDetails
+	230, // 265: common.FailureDetails.sink_batch_size_too_large:type_name -> common.SinkBatchSizeTooLargeDetails
+	231, // 266: common.FailureDetails.sink_controller_mismatch:type_name -> common.SinkControllerMismatchDetails
+	232, // 267: common.FailureDetails.sink_not_found:type_name -> common.SinkNotFoundDetails
+	233, // 268: common.FailureDetails.target_required:type_name -> common.TargetRequiredDetails
+	234, // 269: common.FailureDetails.transaction_already_reverted:type_name -> common.TransactionAlreadyRevertedDetails
+	235, // 270: common.FailureDetails.transaction_not_found:type_name -> common.TransactionNotFoundDetails
+	236, // 271: common.FailureDetails.transaction_reference_conflict:type_name -> common.TransactionReferenceConflictDetails
+	237, // 272: common.FailureDetails.transaction_reference_not_found:type_name -> common.TransactionReferenceNotFoundDetails
+	238, // 273: common.FailureDetails.transaction_reference_too_long:type_name -> common.TransactionReferenceTooLongDetails
+	239, // 274: common.FailureDetails.transaction_target_missing:type_name -> common.TransactionTargetMissingDetails
+	240, // 275: common.FailureDetails.volume_overflow:type_name -> common.VolumeOverflowDetails
+	131, // 276: common.FailureDetails.account_metadata_key_empty:type_name -> common.AccountMetadataKeyEmptyDetails
+	133, // 277: common.FailureDetails.account_metadata_key_invalid_char:type_name -> common.AccountMetadataKeyInvalidCharDetails
+	141, // 278: common.FailureDetails.account_metadata_value_contains_null_byte:type_name -> common.AccountMetadataValueContainsNullByteDetails
+	136, // 279: common.FailureDetails.account_metadata_limit_exceeded:type_name -> common.AccountMetadataLimitExceededDetails
+	137, // 280: common.FailureDetails.metadata_key_limit_exceeded:type_name -> common.MetadataKeyLimitExceededDetails
+	138, // 281: common.FailureDetails.account_metadata_key_limit_exceeded:type_name -> common.AccountMetadataKeyLimitExceededDetails
+	116, // 282: common.FailureDetails.numscript_insufficient_funds:type_name -> common.NumscriptInsufficientFundsDetails
+	174, // 283: common.FailureDetails.numscript_divide_by_zero_with_numerator:type_name -> common.NumscriptDivideByZeroWithNumeratorDetails
+	193, // 284: common.FailureDetails.numscript_scoped_metadata_not_found:type_name -> common.NumscriptScopedMetadataNotFoundDetails
+	201, // 285: common.FailureDetails.numscript_scoped_negative_balance:type_name -> common.NumscriptScopedNegativeBalanceDetails
+	204, // 286: common.FailureDetails.numscript_version_not_found:type_name -> common.NumscriptVersionNotFoundDetails
+	146, // 287: common.FailureDetails.mirror_asset_mapping_invalid:type_name -> common.MirrorAssetMappingInvalidDetails
+	107, // 288: common.FailureDetails.metadata_only_transaction_metadata:type_name -> common.MetadataOnlyTransactionMetadataDetails
+	108, // 289: common.FailureDetails.metadata_only_reference:type_name -> common.MetadataOnlyReferenceDetails
+	112, // 290: common.FailureDetails.signing_key_already_exists:type_name -> common.SigningKeyAlreadyExistsDetails
+	172, // 291: common.FailureDetails.numscript_description_too_long:type_name -> common.NumscriptDescriptionTooLongDetails
+	171, // 292: common.FailureDetails.numscript_description_invalid_char:type_name -> common.NumscriptDescriptionInvalidCharDetails
+	87,  // 293: common.OrderSkippedLog.details:type_name -> common.FailureDetails
+	42,  // 294: common.CreatedIndexLog.id:type_name -> common.IndexID
+	3,   // 295: common.CreatedIndexLog.bound_type:type_name -> common.MetadataType
+	42,  // 296: common.DroppedIndexLog.id:type_name -> common.IndexID
+	25,  // 297: common.CreatedTransaction.transaction:type_name -> common.Transaction
+	346, // 298: common.CreatedTransaction.account_metadata:type_name -> common.CreatedTransaction.AccountMetadataEntry
+	25,  // 299: common.RevertedTransaction.revert_transaction:type_name -> common.Transaction
+	37,  // 300: common.SavedMetadata.target:type_name -> common.Target
+	347, // 301: common.SavedMetadata.metadata:type_name -> common.SavedMetadata.MetadataEntry
+	37,  // 302: common.DeletedMetadata.target:type_name -> common.Target
+	2,   // 303: common.SetMetadataFieldTypeLog.target_type:type_name -> common.TargetType
+	3,   // 304: common.SetMetadataFieldTypeLog.type:type_name -> common.MetadataType
+	2,   // 305: common.RemovedMetadataFieldTypeLog.target_type:type_name -> common.TargetType
+	42,  // 306: common.RemovedMetadataFieldTypeLog.dropped_index:type_name -> common.IndexID
+	272, // 307: common.MirrorSourceConfig.http:type_name -> common.HttpMirrorSourceConfig
+	274, // 308: common.MirrorSourceConfig.postgres:type_name -> common.PostgresMirrorSourceConfig
+	253, // 309: common.MirrorSourceConfig.rewrite_rules:type_name -> common.MirrorRewriteRule
+	252, // 310: common.MirrorSourceConfig.asset_mappings:type_name -> common.MirrorAssetMapping
+	254, // 311: common.MirrorRewriteRule.created_transaction:type_name -> common.CreatedTransactionRule
+	255, // 312: common.MirrorRewriteRule.reverted_transaction:type_name -> common.RevertedTransactionRule
+	256, // 313: common.MirrorRewriteRule.saved_metadata:type_name -> common.SavedMetadataRule
+	257, // 314: common.MirrorRewriteRule.deleted_metadata:type_name -> common.DeletedMetadataRule
+	258, // 315: common.MirrorRewriteRule.any_variant:type_name -> common.AnyVariantRule
+	259, // 316: common.CreatedTransactionRule.actions:type_name -> common.CreatedTransactionAction
+	260, // 317: common.RevertedTransactionRule.actions:type_name -> common.RevertedTransactionAction
+	261, // 318: common.SavedMetadataRule.actions:type_name -> common.SavedMetadataAction
+	262, // 319: common.DeletedMetadataRule.actions:type_name -> common.DeletedMetadataAction
+	263, // 320: common.AnyVariantRule.actions:type_name -> common.AnyVariantAction
+	264, // 321: common.CreatedTransactionAction.rewrite_address:type_name -> common.RewriteAddressAction
+	265, // 322: common.CreatedTransactionAction.set_metadata:type_name -> common.SetMetadataAction
+	266, // 323: common.CreatedTransactionAction.delete_metadata:type_name -> common.DeleteMetadataAction
+	267, // 324: common.CreatedTransactionAction.set_account_metadata:type_name -> common.SetAccountMetadataAction
+	268, // 325: common.CreatedTransactionAction.delete_account_metadata:type_name -> common.DeleteAccountMetadataAction
+	269, // 326: common.CreatedTransactionAction.set_account_metadata_from_address:type_name -> common.SetAccountMetadataFromAddressAction
+	271, // 327: common.CreatedTransactionAction.drop:type_name -> common.DropAction
+	264, // 328: common.RevertedTransactionAction.rewrite_address:type_name -> common.RewriteAddressAction
+	265, // 329: common.RevertedTransactionAction.set_metadata:type_name -> common.SetMetadataAction
+	266, // 330: common.RevertedTransactionAction.delete_metadata:type_name -> common.DeleteMetadataAction
+	271, // 331: common.RevertedTransactionAction.drop:type_name -> common.DropAction
+	264, // 332: common.SavedMetadataAction.rewrite_address:type_name -> common.RewriteAddressAction
+	265, // 333: common.SavedMetadataAction.set_metadata:type_name -> common.SetMetadataAction
+	266, // 334: common.SavedMetadataAction.delete_metadata:type_name -> common.DeleteMetadataAction
+	271, // 335: common.SavedMetadataAction.drop:type_name -> common.DropAction
+	264, // 336: common.DeletedMetadataAction.rewrite_address:type_name -> common.RewriteAddressAction
+	271, // 337: common.DeletedMetadataAction.drop:type_name -> common.DropAction
+	264, // 338: common.AnyVariantAction.rewrite_address:type_name -> common.RewriteAddressAction
+	271, // 339: common.AnyVariantAction.drop:type_name -> common.DropAction
+	270, // 340: common.SetAccountMetadataFromAddressAction.replacements:type_name -> common.SetAccountMetadataFromAddressReplacement
+	273, // 341: common.HttpMirrorSourceConfig.oauth2_client_credentials:type_name -> common.OAuth2ClientCredentials
+	275, // 342: common.PostgresMirrorSourceConfig.aws_iam_auth:type_name -> common.PostgresAwsIamAuth
+	18,  // 343: common.MirrorSyncError.occurred_at:type_name -> common.Timestamp
+	10,  // 344: common.MirrorSyncProgress.state:type_name -> common.MirrorSyncState
+	276, // 345: common.MirrorSyncProgress.error:type_name -> common.MirrorSyncError
+	18,  // 346: common.LedgerInfo.created_at:type_name -> common.Timestamp
+	18,  // 347: common.LedgerInfo.deleted_at:type_name -> common.Timestamp
+	39,  // 348: common.LedgerInfo.metadata_schema:type_name -> common.MetadataSchema
+	9,   // 349: common.LedgerInfo.mode:type_name -> common.LedgerMode
+	251, // 350: common.LedgerInfo.mirror_source:type_name -> common.MirrorSourceConfig
+	277, // 351: common.LedgerInfo.mirror_sync_progress:type_name -> common.MirrorSyncProgress
+	348, // 352: common.LedgerInfo.account_types:type_name -> common.LedgerInfo.AccountTypesEntry
+	12,  // 353: common.LedgerInfo.default_enforcement_mode:type_name -> common.ChartEnforcementMode
+	349, // 354: common.LedgerInfo.metadata:type_name -> common.LedgerInfo.MetadataEntry
+	37,  // 355: common.SaveMetadataCommand.target:type_name -> common.Target
+	350, // 356: common.SaveMetadataCommand.metadata:type_name -> common.SaveMetadataCommand.MetadataEntry
+	37,  // 357: common.DeleteMetadataCommand.target:type_name -> common.Target
+	351, // 358: common.TransactionState.metadata:type_name -> common.TransactionState.MetadataEntry
+	18,  // 359: common.TransactionState.timestamp:type_name -> common.Timestamp
+	24,  // 360: common.TransactionState.postings:type_name -> common.Posting
+	18,  // 361: common.TransactionState.reverted_at:type_name -> common.Timestamp
+	18,  // 362: common.TransactionState.updated_at:type_name -> common.Timestamp
+	283, // 363: common.IdempotencyKeyValue.failure:type_name -> common.IdempotencyFailure
+	87,  // 364: common.IdempotencyFailure.details:type_name -> common.FailureDetails
+	287, // 365: common.SegmentType.uuid:type_name -> common.UUIDConstraint
+	288, // 366: common.SegmentType.uint64:type_name -> common.Uint64Constraint
+	289, // 367: common.SegmentType.bytes:type_name -> common.BytesConstraint
+	352, // 368: common.AccountType.segment_types:type_name -> common.AccountType.SegmentTypesEntry
+	290, // 369: common.AddedAccountTypeLog.account_type:type_name -> common.AccountType
+	12,  // 370: common.UpdatedDefaultEnforcementModeLog.enforcement_mode:type_name -> common.ChartEnforcementMode
+	307, // 371: common.QueryFilter.field:type_name -> common.FieldCondition
+	313, // 372: common.QueryFilter.address:type_name -> common.AddressMatch
+	303, // 373: common.QueryFilter.and:type_name -> common.AndFilter
+	304, // 374: common.QueryFilter.or:type_name -> common.OrFilter
+	305, // 375: common.QueryFilter.not:type_name -> common.NotFilter
+	295, // 376: common.QueryFilter.reference:type_name -> common.ReferenceCondition
+	300, // 377: common.QueryFilter.builtin_uint:type_name -> common.BuiltinUintCondition
+	298, // 378: common.QueryFilter.ledger:type_name -> common.LedgerCondition
+	299, // 379: common.QueryFilter.log_id:type_name -> common.LogIdCondition
+	301, // 380: common.QueryFilter.log_builtin_uint:type_name -> common.LogBuiltinUintCondition
+	302, // 381: common.QueryFilter.account_has_asset:type_name -> common.AccountHasAssetCondition
+	296, // 382: common.QueryFilter.reverted:type_name -> common.RevertedCondition
+	297, // 383: common.QueryFilter.audit:type_name -> common.AuditCondition
+	308, // 384: common.ReferenceCondition.cond:type_name -> common.StringCondition
+	13,  // 385: common.AuditCondition.field:type_name -> common.AuditField
+	308, // 386: common.AuditCondition.string_cond:type_name -> common.StringCondition
+	310, // 387: common.AuditCondition.uint_cond:type_name -> common.UintCondition
+	308, // 388: common.LedgerCondition.cond:type_name -> common.StringCondition
+	310, // 389: common.LogIdCondition.cond:type_name -> common.UintCondition
+	4,   // 390: common.BuiltinUintCondition.field:type_name -> common.TransactionBuiltinIndex
+	310, // 391: common.BuiltinUintCondition.cond:type_name -> common.UintCondition
+	6,   // 392: common.LogBuiltinUintCondition.field:type_name -> common.LogBuiltinIndex
+	310, // 393: common.LogBuiltinUintCondition.cond:type_name -> common.UintCondition
+	294, // 394: common.AndFilter.filters:type_name -> common.QueryFilter
+	294, // 395: common.OrFilter.filters:type_name -> common.QueryFilter
+	294, // 396: common.NotFilter.filter:type_name -> common.QueryFilter
+	306, // 397: common.FieldCondition.field:type_name -> common.FieldRef
+	308, // 398: common.FieldCondition.string_cond:type_name -> common.StringCondition
+	309, // 399: common.FieldCondition.int_cond:type_name -> common.IntCondition
+	310, // 400: common.FieldCondition.uint_cond:type_name -> common.UintCondition
+	311, // 401: common.FieldCondition.bool_cond:type_name -> common.BoolCondition
+	312, // 402: common.FieldCondition.exists_cond:type_name -> common.ExistsCondition
+	14,  // 403: common.AddressMatch.role:type_name -> common.AddressRole
+	294, // 404: common.PreparedQuery.filter:type_name -> common.QueryFilter
+	15,  // 405: common.PreparedQuery.target:type_name -> common.QueryTarget
+	27,  // 406: common.AggregatedVolume.input:type_name -> common.BigUint
+	27,  // 407: common.AggregatedVolume.output:type_name -> common.BigUint
+	315, // 408: common.AggregateResult.volumes:type_name -> common.AggregatedVolume
+	317, // 409: common.AggregateResult.groups:type_name -> common.GroupedAggregateResult
+	315, // 410: common.GroupedAggregateResult.volumes:type_name -> common.AggregatedVolume
+	35,  // 411: common.PreparedQueryCursor.account_data:type_name -> common.Account
+	25,  // 412: common.PreparedQueryCursor.transaction_data:type_name -> common.Transaction
+	45,  // 413: common.PreparedQueryCursor.log_data:type_name -> common.Log
+	321, // 414: common.AuthenticatedCaller.identity:type_name -> common.CallerIdentity
+	322, // 415: common.CallerSnapshot.authenticated:type_name -> common.AuthenticatedCaller
+	323, // 416: common.CallerSnapshot.anonymous:type_name -> common.AnonymousCaller
+	324, // 417: common.CallerSnapshot.system:type_name -> common.SystemCaller
+	325, // 418: common.CallerSnapshot.auth_disabled:type_name -> common.AuthDisabledCaller
+	327, // 419: common.BackupStorage.s3:type_name -> common.S3StorageConfig
+	328, // 420: common.BackupStorage.azure:type_name -> common.AzureStorageConfig
+	330, // 421: common.ListOptions.read:type_name -> common.ReadOptions
+	294, // 422: common.ListOptions.filter:type_name -> common.QueryFilter
+	333, // 423: common.CapabilityState.activations:type_name -> common.CapabilityActivation
+	353, // 424: common.AccountMetadataUpdated.account_metadata:type_name -> common.AccountMetadataUpdated.AccountMetadataEntry
+	20,  // 425: common.MetadataMap.ValuesEntry.value:type_name -> common.MetadataValue
+	20,  // 426: common.Transaction.MetadataEntry.value:type_name -> common.MetadataValue
+	31,  // 427: common.PostCommitVolumes.VolumesByAccountEntry.value:type_name -> common.VolumesByAssets
+	20,  // 428: common.Account.MetadataEntry.value:type_name -> common.MetadataValue
+	38,  // 429: common.MetadataSchema.AccountFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	38,  // 430: common.MetadataSchema.TransactionFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	38,  // 431: common.MetadataSchema.LedgerFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	20,  // 432: common.SavedLedgerMetadataLog.MetadataEntry.value:type_name -> common.MetadataValue
+	290, // 433: common.CreatedLedgerLog.AccountTypesEntry.value:type_name -> common.AccountType
+	20,  // 434: common.CreatedLedgerLog.MetadataEntry.value:type_name -> common.MetadataValue
+	21,  // 435: common.CreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	20,  // 436: common.SavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
+	290, // 437: common.LedgerInfo.AccountTypesEntry.value:type_name -> common.AccountType
+	20,  // 438: common.LedgerInfo.MetadataEntry.value:type_name -> common.MetadataValue
+	20,  // 439: common.SaveMetadataCommand.MetadataEntry.value:type_name -> common.MetadataValue
+	20,  // 440: common.TransactionState.MetadataEntry.value:type_name -> common.MetadataValue
+	286, // 441: common.AccountType.SegmentTypesEntry.value:type_name -> common.SegmentType
+	21,  // 442: common.AccountMetadataUpdated.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	356, // 443: common.auth_policy:extendee -> google.protobuf.MethodOptions
+	357, // 444: common.ledger_json:extendee -> google.protobuf.MessageOptions
+	358, // 445: common.ledger_json_default:extendee -> google.protobuf.FileOptions
+	357, // 446: common.ledger_json_manual:extendee -> google.protobuf.MessageOptions
+	359, // 447: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
+	359, // 448: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
+	359, // 449: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
+	359, // 450: common.sensitive:extendee -> google.protobuf.FieldOptions
+	359, // 451: common.sensitive_url:extendee -> google.protobuf.FieldOptions
+	359, // 452: common.failure_reason:extendee -> google.protobuf.FieldOptions
+	17,  // 453: common.auth_policy:type_name -> common.MethodAuthPolicy
+	15,  // 454: common.allowed_query_targets:type_name -> common.QueryTarget
+	11,  // 455: common.failure_reason:type_name -> common.ErrorReason
+	456, // [456:456] is the sub-list for method output_type
+	456, // [456:456] is the sub-list for method input_type
+	453, // [453:456] is the sub-list for extension type_name
+	443, // [443:453] is the sub-list for extension extendee
+	0,   // [0:443] is the sub-list for field type_name
 }
 
 func init() { file_common_proto_init() }
@@ -25607,7 +25442,6 @@ func file_common_proto_init() {
 		(*FailureDetails_TransactionReferenceNotFound)(nil),
 		(*FailureDetails_TransactionReferenceTooLong)(nil),
 		(*FailureDetails_TransactionTargetMissing)(nil),
-		(*FailureDetails_TransientAccountNonZero)(nil),
 		(*FailureDetails_VolumeOverflow)(nil),
 		(*FailureDetails_AccountMetadataKeyEmpty)(nil),
 		(*FailureDetails_AccountMetadataKeyInvalidChar)(nil),
@@ -25720,19 +25554,18 @@ func file_common_proto_init() {
 	file_common_proto_msgTypes[219].OneofWrappers = []any{}
 	file_common_proto_msgTypes[220].OneofWrappers = []any{}
 	file_common_proto_msgTypes[223].OneofWrappers = []any{}
-	file_common_proto_msgTypes[224].OneofWrappers = []any{}
-	file_common_proto_msgTypes[235].OneofWrappers = []any{
+	file_common_proto_msgTypes[234].OneofWrappers = []any{
 		(*MirrorSourceConfig_Http)(nil),
 		(*MirrorSourceConfig_Postgres)(nil),
 	}
-	file_common_proto_msgTypes[237].OneofWrappers = []any{
+	file_common_proto_msgTypes[236].OneofWrappers = []any{
 		(*MirrorRewriteRule_CreatedTransaction)(nil),
 		(*MirrorRewriteRule_RevertedTransaction)(nil),
 		(*MirrorRewriteRule_SavedMetadata)(nil),
 		(*MirrorRewriteRule_DeletedMetadata)(nil),
 		(*MirrorRewriteRule_AnyVariant)(nil),
 	}
-	file_common_proto_msgTypes[243].OneofWrappers = []any{
+	file_common_proto_msgTypes[242].OneofWrappers = []any{
 		(*CreatedTransactionAction_RewriteAddress)(nil),
 		(*CreatedTransactionAction_SetMetadata)(nil),
 		(*CreatedTransactionAction_DeleteMetadata)(nil),
@@ -25741,41 +25574,41 @@ func file_common_proto_init() {
 		(*CreatedTransactionAction_SetAccountMetadataFromAddress)(nil),
 		(*CreatedTransactionAction_Drop)(nil),
 	}
-	file_common_proto_msgTypes[244].OneofWrappers = []any{
+	file_common_proto_msgTypes[243].OneofWrappers = []any{
 		(*RevertedTransactionAction_RewriteAddress)(nil),
 		(*RevertedTransactionAction_SetMetadata)(nil),
 		(*RevertedTransactionAction_DeleteMetadata)(nil),
 		(*RevertedTransactionAction_Drop)(nil),
 	}
-	file_common_proto_msgTypes[245].OneofWrappers = []any{
+	file_common_proto_msgTypes[244].OneofWrappers = []any{
 		(*SavedMetadataAction_RewriteAddress)(nil),
 		(*SavedMetadataAction_SetMetadata)(nil),
 		(*SavedMetadataAction_DeleteMetadata)(nil),
 		(*SavedMetadataAction_Drop)(nil),
 	}
-	file_common_proto_msgTypes[246].OneofWrappers = []any{
+	file_common_proto_msgTypes[245].OneofWrappers = []any{
 		(*DeletedMetadataAction_RewriteAddress)(nil),
 		(*DeletedMetadataAction_Drop)(nil),
 	}
-	file_common_proto_msgTypes[247].OneofWrappers = []any{
+	file_common_proto_msgTypes[246].OneofWrappers = []any{
 		(*AnyVariantAction_RewriteAddress)(nil),
 		(*AnyVariantAction_Drop)(nil),
 	}
-	file_common_proto_msgTypes[249].OneofWrappers = []any{
+	file_common_proto_msgTypes[248].OneofWrappers = []any{
 		(*SetMetadataAction_Value)(nil),
 		(*SetMetadataAction_ValueExpr)(nil),
 	}
-	file_common_proto_msgTypes[251].OneofWrappers = []any{
+	file_common_proto_msgTypes[250].OneofWrappers = []any{
 		(*SetAccountMetadataAction_Value)(nil),
 		(*SetAccountMetadataAction_ValueExpr)(nil),
 	}
-	file_common_proto_msgTypes[270].OneofWrappers = []any{
+	file_common_proto_msgTypes[269].OneofWrappers = []any{
 		(*SegmentType_Regex)(nil),
 		(*SegmentType_Uuid)(nil),
 		(*SegmentType_Uint64)(nil),
 		(*SegmentType_Bytes)(nil),
 	}
-	file_common_proto_msgTypes[278].OneofWrappers = []any{
+	file_common_proto_msgTypes[277].OneofWrappers = []any{
 		(*QueryFilter_Field)(nil),
 		(*QueryFilter_Address)(nil),
 		(*QueryFilter_And)(nil),
@@ -25790,45 +25623,45 @@ func file_common_proto_init() {
 		(*QueryFilter_Reverted)(nil),
 		(*QueryFilter_Audit)(nil),
 	}
-	file_common_proto_msgTypes[281].OneofWrappers = []any{
+	file_common_proto_msgTypes[280].OneofWrappers = []any{
 		(*AuditCondition_StringCond)(nil),
 		(*AuditCondition_UintCond)(nil),
 		(*AuditCondition_StringPrefix)(nil),
 	}
-	file_common_proto_msgTypes[291].OneofWrappers = []any{
+	file_common_proto_msgTypes[290].OneofWrappers = []any{
 		(*FieldCondition_StringCond)(nil),
 		(*FieldCondition_IntCond)(nil),
 		(*FieldCondition_UintCond)(nil),
 		(*FieldCondition_BoolCond)(nil),
 		(*FieldCondition_ExistsCond)(nil),
 	}
-	file_common_proto_msgTypes[292].OneofWrappers = []any{
+	file_common_proto_msgTypes[291].OneofWrappers = []any{
 		(*StringCondition_Hardcoded)(nil),
 		(*StringCondition_Param)(nil),
 	}
+	file_common_proto_msgTypes[292].OneofWrappers = []any{}
 	file_common_proto_msgTypes[293].OneofWrappers = []any{}
-	file_common_proto_msgTypes[294].OneofWrappers = []any{}
-	file_common_proto_msgTypes[295].OneofWrappers = []any{
+	file_common_proto_msgTypes[294].OneofWrappers = []any{
 		(*BoolCondition_Hardcoded)(nil),
 		(*BoolCondition_Param)(nil),
 	}
-	file_common_proto_msgTypes[297].OneofWrappers = []any{
+	file_common_proto_msgTypes[296].OneofWrappers = []any{
 		(*AddressMatch_HardcodedPrefix)(nil),
 		(*AddressMatch_HardcodedExact)(nil),
 		(*AddressMatch_ParamPrefix)(nil),
 		(*AddressMatch_ParamExact)(nil),
 	}
-	file_common_proto_msgTypes[305].OneofWrappers = []any{
+	file_common_proto_msgTypes[304].OneofWrappers = []any{
 		(*CallerIdentity_Issuer)(nil),
 		(*CallerIdentity_KeyId)(nil),
 	}
-	file_common_proto_msgTypes[310].OneofWrappers = []any{
+	file_common_proto_msgTypes[309].OneofWrappers = []any{
 		(*CallerSnapshot_Authenticated)(nil),
 		(*CallerSnapshot_Anonymous)(nil),
 		(*CallerSnapshot_System)(nil),
 		(*CallerSnapshot_AuthDisabled)(nil),
 	}
-	file_common_proto_msgTypes[313].OneofWrappers = []any{
+	file_common_proto_msgTypes[312].OneofWrappers = []any{
 		(*BackupStorage_S3)(nil),
 		(*BackupStorage_Azure)(nil),
 	}
@@ -25837,8 +25670,8 @@ func file_common_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_common_proto_rawDesc), len(file_common_proto_rawDesc)),
-			NumEnums:      18,
-			NumMessages:   338,
+			NumEnums:      17,
+			NumMessages:   337,
 			NumExtensions: 10,
 			NumServices:   0,
 		},

@@ -275,12 +275,6 @@ outcome covers unresolved library selectors and revert targets. See the
 
 ### Account-by-asset index in RC.7
 
-`has asset` lists accounts with a persisted volume cell in any color. NORMAL
-accounts retain zero-balance cells; TRANSIENT accounts match only while a cell
-persisted before the type change remains. RC.7 uses per-cell read-index events
-on fresh volumes; RC.6 read stores remain with their matching binary. See the
-[read-index format](../technical/architecture/subsystems/read-path/readstore-event-keys.md).
-
 **Maintainer-approved backup artifact exception (PR #2600):** the
 checkpoint-only backup release does not restore incremental export manifests
 published by earlier RCs. This exception applies only to object-store backup

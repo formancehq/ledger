@@ -815,27 +815,15 @@ message LedgerLog {
   LedgerLogPayload data = 1;
   Timestamp date = 2;
   fixed64 id = 3;
-  // Volumes (account+asset) DRAINED to zero by THIS log — the entry had a
-  // pre-existing non-zero balance in Pebble and this log brought it back to
-  // zero, causing the volume to be evicted from the attribute store at
-  // commit. Purged is DISJOINT from new_kept_volumes.
-  // The index builder records purged cells as no longer held
-  // for has-asset, but preserves their historical transaction address
-  // mappings. Only TRANSIENT cells are excluded from history. The usagebuilder
-  // subtracts len(purged_volumes) from VolumeCount — a draining eviction
-  // decreases the live cardinality by one.
-  repeated TouchedVolume purged_volumes = 4;
   // Volumes (account+asset) whose PERSISTENT entry was newly created by
-  // THIS log AND SURVIVED past commit. New + kept — disjoint from
-  // purged_volumes. The usagebuilder increments
+  // THIS log. The usagebuilder increments
   // VolumeCount by len(new_kept_volumes) — a newly-persisted key raises
   // the live cardinality by one.
-  repeated TouchedVolume new_kept_volumes = 5;
+  repeated TouchedVolume new_kept_volumes = 4;
 }
 
 // TouchedVolume identifies a (ledger-local) volume cell — an account paired
-// with an asset and a color. Used in transient/purged volume exclusion sets
-// where the indexer must distinguish per-(asset, color) state inside a
+// with an asset and a color. The indexer distinguishes per-(asset, color) state inside a
 // multi-bucket account. The empty color is the uncolored bucket and is itself
 // just another segregated cell.
 message TouchedVolume {
@@ -1006,25 +994,24 @@ message FailureDetails {
     TransactionReferenceNotFoundDetails transaction_reference_not_found = 133 [(failure_reason) = ERROR_REASON_TRANSACTION_REFERENCE_NOT_FOUND];
     TransactionReferenceTooLongDetails transaction_reference_too_long = 134 [(failure_reason) = ERROR_REASON_VALIDATION];
     TransactionTargetMissingDetails transaction_target_missing = 135 [(failure_reason) = ERROR_REASON_VALIDATION];
-    TransientAccountNonZeroDetails transient_account_non_zero = 136 [(failure_reason) = ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO];
-    VolumeOverflowDetails volume_overflow = 137 [(failure_reason) = ERROR_REASON_VOLUME_OVERFLOW];
-    AccountMetadataKeyEmptyDetails account_metadata_key_empty = 138 [(failure_reason) = ERROR_REASON_VALIDATION];
-    AccountMetadataKeyInvalidCharDetails account_metadata_key_invalid_char = 139 [(failure_reason) = ERROR_REASON_VALIDATION];
-    AccountMetadataValueContainsNullByteDetails account_metadata_value_contains_null_byte = 140 [(failure_reason) = ERROR_REASON_VALIDATION];
-    AccountMetadataLimitExceededDetails account_metadata_limit_exceeded = 141 [(failure_reason) = ERROR_REASON_METADATA_LIMIT_EXCEEDED];
-    MetadataKeyLimitExceededDetails metadata_key_limit_exceeded = 142 [(failure_reason) = ERROR_REASON_METADATA_LIMIT_EXCEEDED];
-    AccountMetadataKeyLimitExceededDetails account_metadata_key_limit_exceeded = 143 [(failure_reason) = ERROR_REASON_METADATA_LIMIT_EXCEEDED];
-    NumscriptInsufficientFundsDetails numscript_insufficient_funds = 144 [(failure_reason) = ERROR_REASON_INSUFFICIENT_FUNDS];
-    NumscriptDivideByZeroWithNumeratorDetails numscript_divide_by_zero_with_numerator = 145 [(failure_reason) = ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR];
-    NumscriptScopedMetadataNotFoundDetails numscript_scoped_metadata_not_found = 146 [(failure_reason) = ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR];
-    NumscriptScopedNegativeBalanceDetails numscript_scoped_negative_balance = 147 [(failure_reason) = ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR];
-    NumscriptVersionNotFoundDetails numscript_version_not_found = 148 [(failure_reason) = ERROR_REASON_NUMSCRIPT_NOT_FOUND];
-    MirrorAssetMappingInvalidDetails mirror_asset_mapping_invalid = 149 [(failure_reason) = ERROR_REASON_VALIDATION];
-    MetadataOnlyTransactionMetadataDetails metadata_only_transaction_metadata = 150 [(failure_reason) = ERROR_REASON_VALIDATION];
-    MetadataOnlyReferenceDetails metadata_only_reference = 151 [(failure_reason) = ERROR_REASON_VALIDATION];
-    SigningKeyAlreadyExistsDetails signing_key_already_exists = 154 [(failure_reason) = ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS];
-    NumscriptDescriptionTooLongDetails numscript_description_too_long = 152 [(failure_reason) = ERROR_REASON_VALIDATION];
-    NumscriptDescriptionInvalidCharDetails numscript_description_invalid_char = 153 [(failure_reason) = ERROR_REASON_VALIDATION];
+    VolumeOverflowDetails volume_overflow = 136 [(failure_reason) = ERROR_REASON_VOLUME_OVERFLOW];
+    AccountMetadataKeyEmptyDetails account_metadata_key_empty = 137 [(failure_reason) = ERROR_REASON_VALIDATION];
+    AccountMetadataKeyInvalidCharDetails account_metadata_key_invalid_char = 138 [(failure_reason) = ERROR_REASON_VALIDATION];
+    AccountMetadataValueContainsNullByteDetails account_metadata_value_contains_null_byte = 139 [(failure_reason) = ERROR_REASON_VALIDATION];
+    AccountMetadataLimitExceededDetails account_metadata_limit_exceeded = 140 [(failure_reason) = ERROR_REASON_METADATA_LIMIT_EXCEEDED];
+    MetadataKeyLimitExceededDetails metadata_key_limit_exceeded = 141 [(failure_reason) = ERROR_REASON_METADATA_LIMIT_EXCEEDED];
+    AccountMetadataKeyLimitExceededDetails account_metadata_key_limit_exceeded = 142 [(failure_reason) = ERROR_REASON_METADATA_LIMIT_EXCEEDED];
+    NumscriptInsufficientFundsDetails numscript_insufficient_funds = 143 [(failure_reason) = ERROR_REASON_INSUFFICIENT_FUNDS];
+    NumscriptDivideByZeroWithNumeratorDetails numscript_divide_by_zero_with_numerator = 144 [(failure_reason) = ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR];
+    NumscriptScopedMetadataNotFoundDetails numscript_scoped_metadata_not_found = 145 [(failure_reason) = ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR];
+    NumscriptScopedNegativeBalanceDetails numscript_scoped_negative_balance = 146 [(failure_reason) = ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR];
+    NumscriptVersionNotFoundDetails numscript_version_not_found = 147 [(failure_reason) = ERROR_REASON_NUMSCRIPT_NOT_FOUND];
+    MirrorAssetMappingInvalidDetails mirror_asset_mapping_invalid = 148 [(failure_reason) = ERROR_REASON_VALIDATION];
+    MetadataOnlyTransactionMetadataDetails metadata_only_transaction_metadata = 149 [(failure_reason) = ERROR_REASON_VALIDATION];
+    MetadataOnlyReferenceDetails metadata_only_reference = 150 [(failure_reason) = ERROR_REASON_VALIDATION];
+    SigningKeyAlreadyExistsDetails signing_key_already_exists = 153 [(failure_reason) = ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS];
+    NumscriptDescriptionTooLongDetails numscript_description_too_long = 151 [(failure_reason) = ERROR_REASON_VALIDATION];
+    NumscriptDescriptionInvalidCharDetails numscript_description_invalid_char = 152 [(failure_reason) = ERROR_REASON_VALIDATION];
   }
 }
 
@@ -1655,9 +1642,6 @@ message TransactionReferenceTooLongDetails {
 message TransactionTargetMissingDetails {
 }
 
-message TransientAccountNonZeroDetails {
-  optional string accounts = 1;
-}
 
 
 message VolumeOverflowDetails {
@@ -2181,32 +2165,31 @@ enum ErrorReason {
   ERROR_REASON_INVALID_PATTERN = 36;
   ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS = 37;
   ERROR_REASON_ACCOUNT_TYPE_CONFLICT = 38;
-  ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO = 39;
-  ERROR_REASON_FILTER_COMPILATION_ERROR = 40;
-  ERROR_REASON_INVALID_ORDER_TYPE = 41;
-  ERROR_REASON_INVALID_APPLY_TYPE = 42;
-  ERROR_REASON_INVALID_EXECUTION_PLAN = 43;
-  ERROR_REASON_EXECUTION_PLAN_TOO_LARGE = 44;
-  ERROR_REASON_COVERAGE_MISS = 45;
-  ERROR_REASON_IDEMPOTENCY_CHECK_FAILED = 46;
-  ERROR_REASON_STORAGE_OPERATION_FAILED = 47;
-  ERROR_REASON_TRANSACTION_STATE_INCONSISTENT = 48;
-  ERROR_REASON_CHECKPOINT_ID_REQUIRED = 49;
-  ERROR_REASON_NUMSCRIPT_RUNTIME = 50;
-  ERROR_REASON_VOLUME_NOT_MATERIALIZED = 51;
-  ERROR_REASON_CLUSTER_UNHEALTHY = 52;
-  ERROR_REASON_WRITES_BLOCKED_DISK_FULL = 53;
-  ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW = 54;
-  ERROR_REASON_CHECKPOINT_NOT_READY = 55;
-  ERROR_REASON_MIRROR_V2_LOG_ID_GAP = 56;
-  ERROR_REASON_MIRROR_V2_LOG_ID_INVALID = 57;
+  ERROR_REASON_FILTER_COMPILATION_ERROR = 39;
+  ERROR_REASON_INVALID_ORDER_TYPE = 40;
+  ERROR_REASON_INVALID_APPLY_TYPE = 41;
+  ERROR_REASON_INVALID_EXECUTION_PLAN = 42;
+  ERROR_REASON_EXECUTION_PLAN_TOO_LARGE = 43;
+  ERROR_REASON_COVERAGE_MISS = 44;
+  ERROR_REASON_IDEMPOTENCY_CHECK_FAILED = 45;
+  ERROR_REASON_STORAGE_OPERATION_FAILED = 46;
+  ERROR_REASON_TRANSACTION_STATE_INCONSISTENT = 47;
+  ERROR_REASON_CHECKPOINT_ID_REQUIRED = 48;
+  ERROR_REASON_NUMSCRIPT_RUNTIME = 49;
+  ERROR_REASON_VOLUME_NOT_MATERIALIZED = 50;
+  ERROR_REASON_CLUSTER_UNHEALTHY = 51;
+  ERROR_REASON_WRITES_BLOCKED_DISK_FULL = 52;
+  ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW = 53;
+  ERROR_REASON_CHECKPOINT_NOT_READY = 54;
+  ERROR_REASON_MIRROR_V2_LOG_ID_GAP = 55;
+  ERROR_REASON_MIRROR_V2_LOG_ID_INVALID = 56;
   // ERROR_REASON_STALE_INPUTS_RESOLUTION: the state admission read to compute
   // the order's preload set changed before the FSM applied it, so the preloaded
   // key set may be wrong. Raised by Numscript dependency resolution when the
   // balances or metadata it read changed (see EN-1406), and by a revert whose
   // target read as absent at admission and is present at apply. Retryable
   // (Kind=Unavailable) — a second admission resolves against the current state.
-  ERROR_REASON_STALE_INPUTS_RESOLUTION = 58;
+  ERROR_REASON_STALE_INPUTS_RESOLUTION = 57;
   // ERROR_REASON_PRELOAD_UNAVAILABLE: admission could not build the preload set
   // for an order (e.g. Numscript dependency discovery failed against current
   // state). When the batch carries an idempotency key, admission forwards the
@@ -2214,44 +2197,44 @@ enum ErrorReason {
   // failing fast, so the FSM can replay a frozen outcome. If no frozen outcome
   // exists the FSM emits THIS reason: retryable (Kind=Unavailable), NOT frozen —
   // a preparation gap, never an authoritative business verdict. See EN-1406.
-  ERROR_REASON_PRELOAD_UNAVAILABLE = 59;
-  ERROR_REASON_BALANCE_NOT_FOUND = 60;
+  ERROR_REASON_PRELOAD_UNAVAILABLE = 58;
+  ERROR_REASON_BALANCE_NOT_FOUND = 59;
   // ERROR_REASON_STALE_CLUSTER_POLICY: a cluster-policy update carried a
   // revision lower than the applied one. Deterministic rejection — a newer
   // policy already won; the leader-side reconciler re-evaluates on the next
   // tick. See EN-1827.
-  ERROR_REASON_STALE_CLUSTER_POLICY = 61;
+  ERROR_REASON_STALE_CLUSTER_POLICY = 60;
   // ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT: two cluster-policy updates
   // carried the same revision with different payloads. The control plane must
   // assign a fresh revision per distinct policy, so this is a contract
   // violation surfaced deterministically on every node. See EN-1827.
-  ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT = 62;
+  ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT = 61;
   // ERROR_REASON_CLUSTER_POLICY_INVALID: a cluster-policy update carried a
   // structurally invalid payload (missing policy, or query_checkpoint_limit
   // below 1). See EN-1827.
-  ERROR_REASON_CLUSTER_POLICY_INVALID = 63;
+  ERROR_REASON_CLUSTER_POLICY_INVALID = 62;
   // ERROR_REASON_CHECKPOINT_LIMIT_REACHED: a CreateQueryCheckpoint was rejected
   // because the live query-checkpoint count is at the replicated policy limit.
   // Creation never evicts; an existing checkpoint must be deleted first. See
   // EN-1501.
-  ERROR_REASON_CHECKPOINT_LIMIT_REACHED = 64;
+  ERROR_REASON_CHECKPOINT_LIMIT_REACHED = 63;
   // ERROR_REASON_CHECKPOINT_NOT_FOUND: a DeleteQueryCheckpoint targeted an id
   // that is not live (never created, or already deleted). See EN-1501.
-  ERROR_REASON_CHECKPOINT_NOT_FOUND = 65;
+  ERROR_REASON_CHECKPOINT_NOT_FOUND = 64;
   // ERROR_REASON_SEQUENCE_EXHAUSTED: an authoritative transaction, ledger-log,
   // global-log, or audit sequence reached its final allocatable value. The
   // operation is rejected before uint64 wrap can publish a zero/reused key.
   // Permanent (Kind=ResourceExhausted): retrying cannot create another ID.
   // See EN-1860.
-  ERROR_REASON_SEQUENCE_EXHAUSTED = 66;
+  ERROR_REASON_SEQUENCE_EXHAUSTED = 65;
   // A fresh CreateIndex targets an existing ledger/canonical IndexID.
-  ERROR_REASON_INDEX_ALREADY_EXISTS = 67;
+  ERROR_REASON_INDEX_ALREADY_EXISTS = 66;
   // ERROR_REASON_METADATA_LIMIT_EXCEEDED: a command carried — or a Numscript
   // program produced — metadata beyond a ceiling of the canonical metadata size
   // contract (entry count, key bytes, value bytes, per-entity bytes, or
   // per-command bytes). Permanent (Kind=Validation): the caller must send less
   // metadata, so a retry of the same payload cannot succeed. See EN-1829.
-  ERROR_REASON_METADATA_LIMIT_EXCEEDED = 68;
+  ERROR_REASON_METADATA_LIMIT_EXCEEDED = 67;
   // ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH: a revert targeted a
   // transaction created by an earlier order in the same atomic batch. Admission
   // resolves a revert's original postings from the local store only, and the
@@ -2260,15 +2243,15 @@ enum ErrorReason {
   // (Kind=Validation): the whole batch is rejected, so the create never lands
   // and re-admitting the identical batch reproduces the same observation.
   // Submit the revert in a later batch.
-  ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH = 69;
-  ERROR_REASON_SINK_CONTROLLER_MISMATCH = 70;
+  ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH = 68;
+  ERROR_REASON_SINK_CONTROLLER_MISMATCH = 69;
   // ERROR_REASON_NUMSCRIPT_COMPILE_ERROR: a script that parsed and resolved
   // cannot run on the Numscript VM — a static-semantics error the compiler's
   // typechecker catches, a feature used without its flag, an unsupported
   // construct, exceeded VM capacity, or a var value that does not bind.
   // Deterministic for a given script and vars (Kind=Validation); rejected at
   // admission, never proposed.
-  ERROR_REASON_NUMSCRIPT_COMPILE_ERROR = 71;
+  ERROR_REASON_NUMSCRIPT_COMPILE_ERROR = 70;
   // ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR: the script failed on its own
   // terms, during dependency resolution or execution — an invalid account
   // name, a missing or mistyped var, a negative amount, an allotment that does
@@ -2276,9 +2259,9 @@ enum ErrorReason {
   // amount wider than 256 bits, and the like. Values can come from balance() or
   // meta(), so the same script may succeed against other state
   // (Kind=Precondition).
-  ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 72;
+  ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 71;
   // A fresh signing-key registration targets an existing ID.
-  ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 73;
+  ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 72;
 }
 
 // IdempotencyFailure captures a definitive business rejection so a retried key
@@ -2309,12 +2292,6 @@ enum ChartEnforcementMode {
 // Account Types
 // ============================================================================
 
-// AccountTypePersistence controls how account volumes are stored and managed.
-enum AccountTypePersistence {
-  ACCOUNT_TYPE_NORMAL = 0;     // Default: fully persisted
-  ACCOUNT_TYPE_TRANSIENT = 1;  // Never persisted, must be zero at end of batch
-}
-
 // SegmentType defines the constraint for a variable segment in an account type pattern.
 // When no constraint is set, the segment accepts any non-empty string.
 message SegmentType {
@@ -2342,8 +2319,7 @@ message AccountType {
 	option (ledger_json) = true;
   string name = 1;                           // Unique identifier: "user-checking"
   string pattern = 2;                        // Address pattern: "users:{id}:checking"
-  AccountTypePersistence persistence = 3;    // How volumes are stored
-  map<string, SegmentType> segment_types = 4;  // variable_name -> type constraint
+  map<string, SegmentType> segment_types = 3;  // variable_name -> type constraint
 }
 
 // AddedAccountTypeLog records the addition of an account type.
@@ -2579,12 +2555,8 @@ message LogBuiltinUintCondition {
   UintCondition cond = 2;
 }
 
-// AccountHasAssetCondition matches accounts that hold a volume cell for the
-// given asset (base + precision) in any color. Volume-cell presence semantics,
-// not balance: a NORMAL account drained to zero keeps its cell, and a TRANSIENT account
-// holds one only if it was persisted before the account type became TRANSIENT,
-// until it is drained. Resolved exclusively via the ACCT_BUILTIN_INDEX_ASSET
-// readstore index; there is no on-scan fallback.
+// AccountHasAssetCondition matches accounts holding a persisted volume cell for
+// the given asset in any color, including zero-balance cells.
 message AccountHasAssetCondition {
   string asset_base = 1;
   uint32 precision = 2;
@@ -2749,10 +2721,9 @@ message LedgerStats {
   fixed64 volume_count = 2;
   fixed64 reference_count = 3;
   fixed64 posting_count = 4;
-  fixed64 transient_used_count = 5;
-  fixed64 revert_count = 6;
-  fixed64 numscript_execution_count = 7;
-  fixed64 log_count = 8;
+  fixed64 revert_count = 5;
+  fixed64 numscript_execution_count = 6;
+  fixed64 log_count = 7;
 }
 
 // PersistedConfig stores critical configuration parameters that must not change

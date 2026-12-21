@@ -5,15 +5,8 @@ import (
 	"fmt"
 
 	"google.golang.org/protobuf/encoding/protowire"
-
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
-// rawPosting holds the source, destination, asset, and color extracted from
-// a Posting message. Asset and color are both kept so per-bucket exclusion
-// lookups against purged/transient volume sets stay precise: two color
-// buckets of the same (account, asset) can have different purge fates and
-// must not be collapsed.
 type rawPosting struct {
 	Source      string
 	Destination string
@@ -23,20 +16,16 @@ type rawPosting struct {
 
 // parsedLog holds the fields extracted by the protowire fast path.
 type parsedLog struct {
-	Sequence      uint64
-	Ledger        string
-	TxID          uint64
-	Postings      []rawPosting              // reused across iterations via truncate-to-zero
-	LogType       int32                     // LedgerLogPayload oneof tag: 1=created, 2=reverted, 0=skip
-	PurgedVolumes []*commonpb.TouchedVolume // LedgerLog.purged_volumes    (field 4) — draining evictions, reused
+	Sequence uint64
+	Ledger   string
+	TxID     uint64
+	Postings []rawPosting // reused across iterations via truncate-to-zero
+	LogType  int32        // LedgerLogPayload oneof tag: 1=created, 2=reverted, 0=skip
 	// DeletedLedger is the name carried by a DeleteLedger log (LogPayload
 	// field 2); empty for every other log. It lets the backfill replay wipe
 	// the deleted ledger's readstore rows, mirroring the live processLogs path.
 	DeletedLedger string
 }
-
-// GetPurgedVolumes exposes eviction annotations from the fast parser.
-func (p *parsedLog) GetPurgedVolumes() []*commonpb.TouchedVolume { return p.PurgedVolumes }
 
 // parsePostingsFromLog extracts only the fields needed for posting indexation
 // from the raw bytes of a serialized Log message. It skips ~70% of the payload
@@ -48,7 +37,7 @@ func (p *parsedLog) GetPurgedVolumes() []*commonpb.TouchedVolume { return p.Purg
 //	Log[1:sequence, 2:payload]
 //	  → LogPayload[oneof: 3=apply]
 //	    → ApplyLedgerLog[1:ledger_name, 2:log]
-//	      → LedgerLog[1:data, 4:purged_volumes(repeated)]
+//	      → LedgerLog[1:data]
 //	        → LedgerLogPayload[oneof: 1=created_tx, 2=reverted_tx]
 //	          → CreatedTransaction[1:transaction] / RevertedTransaction[2:revert_transaction]
 //	            → Transaction[1:postings(repeated), 5:id]
@@ -59,7 +48,6 @@ func parsePostingsFromLog(data []byte, out *parsedLog) error {
 	out.Sequence = 0
 	out.Ledger = ""
 	out.TxID = 0
-	out.PurgedVolumes = out.PurgedVolumes[:0]
 	out.DeletedLedger = ""
 
 	// --- Log level: extract sequence (field 1) and payload (field 2) ---
@@ -177,7 +165,7 @@ func parsePostingsFromLog(data []byte, out *parsedLog) error {
 		return nil
 	}
 
-	// --- LedgerLog level: extract data and on-log purge annotations. ---
+	// --- LedgerLog level: extract the payload. ---
 	var dataBytes []byte
 
 	for len(ledgerLogBytes) > 0 {
@@ -196,18 +184,6 @@ func parsePostingsFromLog(data []byte, out *parsedLog) error {
 			}
 
 			dataBytes = b
-			ledgerLogBytes = ledgerLogBytes[bn:]
-		case num == 4 && typ == protowire.BytesType:
-			b, bn := protowire.ConsumeBytes(ledgerLogBytes)
-			if bn < 0 {
-				return errors.New("protowire: invalid bytes for LedgerLog.purged_volumes")
-			}
-
-			vol, perr := parseTouchedVolume(b)
-			if perr != nil {
-				return fmt.Errorf("TouchedVolume: %w", perr)
-			}
-			out.PurgedVolumes = append(out.PurgedVolumes, vol)
 			ledgerLogBytes = ledgerLogBytes[bn:]
 		default:
 			n := protowire.ConsumeFieldValue(num, typ, ledgerLogBytes)
@@ -337,62 +313,6 @@ func parseTransaction(data []byte, postings []rawPosting) (txID uint64, result [
 	return txID, result, nil
 }
 
-// parseTouchedVolume extracts account (field 1), asset (field 2), and color
-// (field 3) from a commonpb.TouchedVolume sub-message embedded in
-// LedgerLog.purged_volumes. Color is part of the volume identity so
-// indexer exclusions don't over-collapse colored buckets sharing
-// (account, asset).
-func parseTouchedVolume(data []byte) (*commonpb.TouchedVolume, error) {
-	out := &commonpb.TouchedVolume{}
-	for len(data) > 0 {
-		num, typ, n := protowire.ConsumeTag(data)
-		if n < 0 {
-			return nil, errors.New("protowire: invalid tag in TouchedVolume")
-		}
-
-		data = data[n:]
-
-		switch {
-		case num == 1 && typ == protowire.BytesType:
-			b, bn := protowire.ConsumeBytes(data)
-			if bn < 0 {
-				return nil, errors.New("protowire: invalid bytes for TouchedVolume.account")
-			}
-
-			out.Account = string(b)
-			data = data[bn:]
-		case num == 2 && typ == protowire.BytesType:
-			b, bn := protowire.ConsumeBytes(data)
-			if bn < 0 {
-				return nil, errors.New("protowire: invalid bytes for TouchedVolume.asset")
-			}
-
-			out.Asset = string(b)
-			data = data[bn:]
-		case num == 3 && typ == protowire.BytesType:
-			b, bn := protowire.ConsumeBytes(data)
-			if bn < 0 {
-				return nil, errors.New("protowire: invalid bytes for TouchedVolume.color")
-			}
-
-			out.Color = string(b)
-			data = data[bn:]
-		default:
-			n := protowire.ConsumeFieldValue(num, typ, data)
-			if n < 0 {
-				return nil, errors.New("protowire: invalid field in TouchedVolume")
-			}
-
-			data = data[n:]
-		}
-	}
-
-	return out, nil
-}
-
-// parsePosting extracts source, destination, asset, and color from Posting
-// bytes. Color (field 5) is part of the volume identity so per-bucket
-// exclusion lookups can distinguish colored buckets sharing (account, asset).
 func parsePosting(data []byte) (source, destination, asset, color string, err error) {
 	for len(data) > 0 {
 		num, typ, n := protowire.ConsumeTag(data)

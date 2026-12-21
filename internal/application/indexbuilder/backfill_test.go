@@ -220,7 +220,7 @@ func TestBuildBackfillConfig_LogBuiltin(t *testing.T) {
 	assert.True(t, cfg.isIndexed(id))
 }
 
-func TestIndexLogEntryUsesReplayAuditSyncForExcludedAccounts(t *testing.T) {
+func TestIndexLogEntryIndexesAllPostingAccounts(t *testing.T) {
 	t.Parallel()
 
 	store, err := readstore.New(t.TempDir(), noopLogger{}, readstore.DefaultConfig())
@@ -243,26 +243,26 @@ func TestIndexLogEntryUsesReplayAuditSyncForExcludedAccounts(t *testing.T) {
 	cfg.byCanonical[indexes.Canonical(id)] = &commonpb.Index{Id: id}
 
 	proposals := newTestAppliedProposalSync(
-		testAppliedProposal(1, 1, 10, "ledger-a", "stale:account"),
-		testAppliedProposal(2, 20, 20, "ledger-b", "transient:source"),
+		testAppliedProposal(1, 1, 10),
+		testAppliedProposal(2, 20, 20),
 	)
 
 	log := makeCreatedTxLog(20, "ledger-b", 99, []*commonpb.Posting{
-		{Source: "transient:source", Destination: "kept:dest", Asset: "USD"},
+		{Source: "accounts:source", Destination: "kept:dest", Asset: "USD"},
 	})
 
 	require.NoError(t, b.indexLogEntry(cfg, log, proposals))
 	require.NoError(t, b.wb.Flush())
 
-	assert.False(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
-		dal.NewKeyBuilder(), readstore.PrefixAccountTx, "ledger-b", "transient:source", 99,
+	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
+		dal.NewKeyBuilder(), readstore.PrefixAccountTx, "ledger-b", "accounts:source", 99,
 	)))
 	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
 		dal.NewKeyBuilder(), readstore.PrefixAccountTx, "ledger-b", "kept:dest", 99,
 	)))
 }
 
-func TestIndexPostingAddressMappingsSkipsExcludedAccounts(t *testing.T) {
+func TestIndexPostingAddressMappingsIndexesAllAccounts(t *testing.T) {
 	t.Parallel()
 
 	store, err := readstore.New(t.TempDir(), noopLogger{}, readstore.DefaultConfig())
@@ -282,39 +282,25 @@ func TestIndexPostingAddressMappingsSkipsExcludedAccounts(t *testing.T) {
 	// the address mappings under test.
 	cfg := newLedgerIndexConfig()
 
-	// Multi-asset TRANSIENT case: shared:account has USD excluded but EUR
-	// kept. transient:source / transient:dest are excluded on USD only;
-	// shared:account on USD is excluded but shared:account on EUR must be
-	// indexed normally.
-	excludedVolumes := map[domain.AccountAssetKey]struct{}{
-		{Account: "transient:source", Asset: "USD"}: {},
-		{Account: "transient:dest", Asset: "USD"}:   {},
-		{Account: "shared:account", Asset: "USD"}:   {},
-	}
-
 	require.NoError(t, b.indexPostingAddressMappings(
-		b.kb, cfg, "test", 42, "transient:source", "kept:dest", "USD", "",
-		true, true, true, &postingExclusions{transient: excludedVolumes},
-	))
+		b.kb, cfg, "test", 42, "accounts:source", "kept:dest", "USD", "",
+		true, true, true))
 	require.NoError(t, b.indexPostingAddressMappings(
-		b.kb, cfg, "test", 43, "kept:source", "transient:dest", "USD", "",
-		true, true, true, &postingExclusions{transient: excludedVolumes},
-	))
+		b.kb, cfg, "test", 43, "kept:source", "accounts:dest", "USD", "",
+		true, true, true))
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 44, "shared:account", "kept:dest", "USD", "",
-		true, true, true, &postingExclusions{transient: excludedVolumes},
-	))
+		true, true, true))
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 45, "shared:account", "kept:dest", "EUR", "",
-		true, true, true, &postingExclusions{transient: excludedVolumes},
-	))
+		true, true, true))
 	require.NoError(t, b.wb.Flush())
 
-	assert.False(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
-		dal.NewKeyBuilder(), readstore.PrefixAccountTx, "test", "transient:source", 42,
+	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
+		dal.NewKeyBuilder(), readstore.PrefixAccountTx, "test", "accounts:source", 42,
 	)))
-	assert.False(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
-		dal.NewKeyBuilder(), readstore.PrefixSourceAccountTx, "test", "transient:source", 42,
+	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
+		dal.NewKeyBuilder(), readstore.PrefixSourceAccountTx, "test", "accounts:source", 42,
 	)))
 	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
 		dal.NewKeyBuilder(), readstore.PrefixAccountTx, "test", "kept:dest", 42,
@@ -328,18 +314,18 @@ func TestIndexPostingAddressMappingsSkipsExcludedAccounts(t *testing.T) {
 	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
 		dal.NewKeyBuilder(), readstore.PrefixSourceAccountTx, "test", "kept:source", 43,
 	)))
-	assert.False(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
-		dal.NewKeyBuilder(), readstore.PrefixAccountTx, "test", "transient:dest", 43,
+	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
+		dal.NewKeyBuilder(), readstore.PrefixAccountTx, "test", "accounts:dest", 43,
 	)))
-	assert.False(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
-		dal.NewKeyBuilder(), readstore.PrefixDestinationAccountTx, "test", "transient:dest", 43,
+	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
+		dal.NewKeyBuilder(), readstore.PrefixDestinationAccountTx, "test", "accounts:dest", 43,
 	)))
 
 	// Multi-asset: shared:account USD (tx 44) is excluded, EUR (tx 45) is not.
-	assert.False(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
+	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
 		dal.NewKeyBuilder(), readstore.PrefixAccountTx, "test", "shared:account", 44,
 	)))
-	assert.False(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
+	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
 		dal.NewKeyBuilder(), readstore.PrefixSourceAccountTx, "test", "shared:account", 44,
 	)))
 	assert.True(t, readStoreKeyExists(t, store, readstore.AccountTxKey(
@@ -417,8 +403,7 @@ func TestIndexPostingAddressMappingsWritesAccountByAsset(t *testing.T) {
 	// source=accounts:alice destination=accounts:bob asset="USD/2".
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 1, "accounts:alice", "accounts:bob", "USD/2", "",
-		false, false, false, nil,
-	))
+		false, false, false))
 	require.NoError(t, b.wb.Flush())
 
 	got := scanAccountByAsset(t, store, "test", "USD", 2)
@@ -451,12 +436,10 @@ func TestIndexPostingAddressMappingsAccountByAssetDedup(t *testing.T) {
 	// Feed the same posting twice within the same batch.
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 1, "accounts:alice", "accounts:bob", "USD/2", "",
-		false, false, false, nil,
-	))
+		false, false, false))
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 2, "accounts:alice", "accounts:bob", "USD/2", "",
-		false, false, false, nil,
-	))
+		false, false, false))
 	require.NoError(t, b.wb.Flush())
 
 	got := scanAccountByAsset(t, store, "test", "USD", 2)
@@ -490,8 +473,7 @@ func TestAccountAssetBackfillRepairsLaterLiveFirstTouch(t *testing.T) {
 	b.wb.SetEventSequence(10)
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 10, "accounts:alice", "accounts:bank", "USD/2", "",
-		false, false, false, nil,
-	))
+		false, false, false))
 	require.NoError(t, b.wb.Flush())
 
 	// Interleaving step 2: historical backfill reaches the true first touch.
@@ -500,8 +482,7 @@ func TestAccountAssetBackfillRepairsLaterLiveFirstTouch(t *testing.T) {
 	b.wb.SetEventSequence(5)
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 5, "accounts:alice", "accounts:bank", "USD/2", "",
-		false, false, false, nil,
-	))
+		false, false, false))
 	require.NoError(t, b.wb.Flush())
 
 	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), "test", "USD", 2)
@@ -536,8 +517,7 @@ func TestIndexPostingAddressMappingsAccountByAssetSurvivesInBatchDelete(t *testi
 		b.wb.SetEventSequence(1)
 		require.NoError(t, b.indexPostingAddressMappings(
 			b.kb, cfg, "test", 1, "accounts:alice", "accounts:bob", "USD/2", "",
-			false, false, false, nil,
-		))
+			false, false, false))
 		require.NoError(t, b.wb.Flush())
 		require.Len(t, scanAccountByAsset(t, store, "test", "USD", 2), 2)
 
@@ -551,8 +531,7 @@ func TestIndexPostingAddressMappingsAccountByAssetSurvivesInBatchDelete(t *testi
 		b.clearAccountAssetDedupAfterLedgerDelete()
 		require.NoError(t, b.indexPostingAddressMappings(
 			b.kb, cfg, "test", 2, "accounts:alice", "accounts:carol", "USD/2", "",
-			false, false, false, nil,
-		))
+			false, false, false))
 		require.NoError(t, b.wb.Flush())
 
 		// alice (re-touched) and carol (new) survive; bob existed only in the
@@ -587,8 +566,7 @@ func TestIndexPostingAddressMappingsAccountByAssetSurvivesInBatchDelete(t *testi
 		// Old generation writes (queued, uncommitted) populate seenAcctAsset ...
 		require.NoError(t, b.indexPostingAddressMappings(
 			b.kb, cfg, "test", 1, "accounts:alice", "accounts:bob", "USD/2", "",
-			false, false, false, nil,
-		))
+			false, false, false))
 		// ... the ledger is deleted in the same batch (range delete queued,
 		// seenAcctAsset invalidated) ...
 		require.NoError(t, readstore.DeleteLedgerIndexes(b.wb.Batch(), "test"))
@@ -597,8 +575,7 @@ func TestIndexPostingAddressMappingsAccountByAssetSurvivesInBatchDelete(t *testi
 		// seenAcctAsset on delete, this Put would be skipped and lost.
 		require.NoError(t, b.indexPostingAddressMappings(
 			b.kb, cfg, "test", 2, "accounts:alice", "accounts:carol", "USD/2", "",
-			false, false, false, nil,
-		))
+			false, false, false))
 		require.NoError(t, b.wb.Flush())
 
 		got := scanAccountByAsset(t, store, "test", "USD", 2)
@@ -609,7 +586,7 @@ func TestIndexPostingAddressMappingsAccountByAssetSurvivesInBatchDelete(t *testi
 	})
 }
 
-func TestIndexPostingAddressMappingsAccountByAssetExcludesTransient(t *testing.T) {
+func TestIndexPostingAddressMappingsAccountByAssetIncludesBothSides(t *testing.T) {
 	t.Parallel()
 
 	store, err := readstore.New(t.TempDir(), noopLogger{}, readstore.DefaultConfig())
@@ -629,19 +606,15 @@ func TestIndexPostingAddressMappingsAccountByAssetExcludesTransient(t *testing.T
 
 	cfg := acctAssetConfig()
 
-	excludedVolumes := map[domain.AccountAssetKey]struct{}{
-		{Account: "accounts:alice", Asset: "USD/2"}: {},
-	}
-
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 1, "accounts:alice", "accounts:bob", "USD/2", "",
-		false, false, false, &postingExclusions{transient: excludedVolumes},
-	))
+		false, false, false))
 	require.NoError(t, b.wb.Flush())
 
 	got := scanAccountByAsset(t, store, "test", "USD", 2)
 	assert.Equal(t, map[string]struct{}{
-		"accounts:bob": {},
+		"accounts:alice": {},
+		"accounts:bob":   {},
 	}, got)
 }
 
@@ -668,127 +641,11 @@ func TestIndexPostingAddressMappingsAccountByAssetDisabled(t *testing.T) {
 
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 1, "accounts:alice", "accounts:bob", "USD/2", "",
-		false, false, false, nil,
-	))
+		false, false, false))
 	require.NoError(t, b.wb.Flush())
 
 	got := scanAccountByAsset(t, store, "test", "USD", 2)
 	assert.Empty(t, got)
-}
-
-func TestAppliedProposalSyncResumeSequenceOnlySkipsFullyConsumedRanges(t *testing.T) {
-	t.Parallel()
-
-	proposals := newTestAppliedProposalSync(
-		testAppliedProposal(1, 1, 10, "ledger", "old:account"),
-		testAppliedProposal(2, 20, 30, "ledger", "current:account"),
-	)
-
-	excluded := proposals.transientForLedger(25, "ledger")
-	require.Contains(t, excluded, domain.AccountAssetKey{Account: "current:account", Asset: "USD"})
-	assert.Equal(t, uint64(1), proposals.resumeSequence())
-
-	proposals.advanceBefore(31)
-	assert.Equal(t, uint64(2), proposals.resumeSequence())
-}
-
-func TestAppliedProposalSyncResumeSequenceKeepsInitialResumeFloor(t *testing.T) {
-	t.Parallel()
-
-	proposals := newTestAppliedProposalSyncAfter(1,
-		testAppliedProposal(2, 20, 30, "ledger", "current:account"),
-	)
-
-	excluded := proposals.transientForLedger(25, "ledger")
-	require.Contains(t, excluded, domain.AccountAssetKey{Account: "current:account", Asset: "USD"})
-	assert.Equal(t, uint64(1), proposals.resumeSequence())
-}
-
-// TestAppliedProposalSyncSkipsAllIdempotentEntries guards the resume-advance
-// path for AppliedProposal entries with MaxLogSequence == 0 (all-idempotent
-// proposals: every order was a replay, no new log produced). The branch is
-// load-bearing for cursor correctness across gaps — if it regressed and
-// stopped advancing resumeAfterSeq on idempotent entries, a restart would
-// replay already-consumed proposals.
-func TestAppliedProposalSyncSkipsAllIdempotentEntries(t *testing.T) {
-	t.Parallel()
-
-	idempotent := &proposalpb.AppliedProposal{Sequence: 1, MinLogSequence: 0, MaxLogSequence: 0}
-
-	proposals := newTestAppliedProposalSync(
-		idempotent,
-		testAppliedProposal(2, 20, 30, "ledger", "current:account"),
-	)
-
-	// Hitting a log inside the second (real) entry must still resolve
-	// correctly even though the cursor advanced through an all-idempotent
-	// entry on the way.
-	excluded := proposals.transientForLedger(25, "ledger")
-	require.Contains(t, excluded, domain.AccountAssetKey{Account: "current:account", Asset: "USD"})
-
-	// The idempotent entry must have advanced the resume floor to its
-	// sequence so a restart skips it instead of replaying.
-	assert.GreaterOrEqual(t, proposals.resumeSequence(), uint64(1))
-}
-
-// TestAppliedProposalSyncFailsLoudlyWhenStreamExhaustedBeforeLog asserts
-// the coverage invariant: a transientForLedger call for a log seq that
-// falls beyond every entry in the stream stashes an error rather than
-// returning nil silently. Otherwise the indexer would persist
-// account->tx mappings on volumes that should have been excluded — a
-// corruption-tolerated path.
-func TestAppliedProposalSyncFailsLoudlyWhenStreamExhaustedBeforeLog(t *testing.T) {
-	t.Parallel()
-
-	proposals := newTestAppliedProposalSync(
-		testAppliedProposal(1, 10, 15, "ledger", "transient:a"),
-	)
-
-	// Drain the only entry by asking about a log inside its range.
-	_ = proposals.transientForLedger(12, "ledger")
-	require.NoError(t, proposals.err(), "in-range query must not stash an error")
-
-	// Now ask about a log past the end of the stream. There is no
-	// AppliedProposal entry covering it — should-not-happen, must fail.
-	excluded := proposals.transientForLedger(99, "ledger")
-	require.Nil(t, excluded, "transient set must be nil on coverage error")
-	require.Error(t, proposals.err())
-	require.Contains(t, proposals.err().Error(), "applied proposal stream exhausted")
-	require.Contains(t, proposals.err().Error(), "log 99")
-}
-
-// TestAppliedProposalSyncFailsLoudlyOnEmptyStream guards the empty-stream
-// edge of the coverage invariant: if a log is being indexed but no
-// AppliedProposal exists at all (corrupted/missing projection), the
-// silent nil would mask the missing coverage.
-func TestAppliedProposalSyncFailsLoudlyOnEmptyStream(t *testing.T) {
-	t.Parallel()
-
-	proposals := newTestAppliedProposalSync()
-
-	excluded := proposals.transientForLedger(5, "ledger")
-	require.Nil(t, excluded)
-	require.Error(t, proposals.err())
-	require.Contains(t, proposals.err().Error(), "applied proposal stream exhausted")
-}
-
-// TestAppliedProposalSyncFailsLoudlyWhenLogPrecedesCurrentRange asserts
-// the second branch of the coverage invariant: if a logSeq lands in a
-// gap *before* the current proposal's native minimum log sequence (after
-// advanceBefore), it means the log has no covering proposal, which
-// every successful proposal is supposed to provide. Fail loudly.
-func TestAppliedProposalSyncFailsLoudlyWhenLogPrecedesCurrentRange(t *testing.T) {
-	t.Parallel()
-
-	// Single entry covering [10, 15]. Query for seq 5 — below the range.
-	proposals := newTestAppliedProposalSync(
-		testAppliedProposal(1, 10, 15, "ledger", "transient:a"),
-	)
-
-	excluded := proposals.transientForLedger(5, "ledger")
-	require.Nil(t, excluded)
-	require.Error(t, proposals.err())
-	require.Contains(t, proposals.err().Error(), "falls in a gap before applied proposal range")
 }
 
 func newTestAppliedProposalSync(entries ...*proposalpb.AppliedProposal) *appliedProposalSync {
@@ -803,23 +660,8 @@ func newTestAppliedProposalSyncAfter(afterSeq uint64, entries ...*proposalpb.App
 	return s
 }
 
-func testAppliedProposal(sequence, minLogSeq, maxLogSeq uint64, ledger string, accounts ...string) *proposalpb.AppliedProposal {
-	// Test fixture: each "account" is paired with a default asset so the
-	// (account, asset) granularity is exercised without requiring callers
-	// to thread the asset everywhere.
-	volumes := make([]*commonpb.TouchedVolume, len(accounts))
-	for i, a := range accounts {
-		volumes[i] = &commonpb.TouchedVolume{Account: a, Asset: "USD"}
-	}
-
-	return &proposalpb.AppliedProposal{
-		Sequence:       sequence,
-		MinLogSequence: minLogSeq,
-		MaxLogSequence: maxLogSeq,
-		TransientVolumes: map[string]*proposalpb.TouchedVolumeList{
-			ledger: {Volumes: volumes},
-		},
-	}
+func testAppliedProposal(sequence, minLogSeq, maxLogSeq uint64) *proposalpb.AppliedProposal {
+	return &proposalpb.AppliedProposal{Sequence: sequence, MinLogSequence: minLogSeq, MaxLogSequence: maxLogSeq}
 }
 
 func readStoreKeyExists(t *testing.T, store *readstore.Store, key []byte) bool {
@@ -1123,7 +965,7 @@ func TestIndexCreatedThenOverwrittenTxMetadataSameBatch(t *testing.T) {
 			Metadata: map[string]*commonpb.MetadataValue{key: v1},
 		},
 	}
-	require.NoError(t, b.indexCreatedTransaction(kb, cfg, ledger, ct, nil))
+	require.NoError(t, b.indexCreatedTransaction(kb, cfg, ledger, ct))
 
 	// 2. Same batch: overwrite the same key to v2 before the batch commits.
 	b.wb.SetEventSequence(2)
@@ -1170,7 +1012,7 @@ func TestNewTransactionMetadataUsesKnownAbsentInsert(t *testing.T) {
 						Id:       11,
 						Metadata: map[string]*commonpb.MetadataValue{key: value},
 					},
-				}, nil)
+				})
 			},
 		},
 		{
@@ -1182,7 +1024,7 @@ func TestNewTransactionMetadataUsesKnownAbsentInsert(t *testing.T) {
 						Id:       12,
 						Metadata: map[string]*commonpb.MetadataValue{key: value},
 					},
-				}, nil)
+				})
 			},
 		},
 	}
@@ -2139,9 +1981,6 @@ func writeLogToFSM(t *testing.T, b *Builder, log *commonpb.Log) {
 	require.NoError(t, session.Commit())
 }
 
-// writeAppliedProposalToFSM persists an AppliedProposal covering [min,max] log
-// sequences with no transient volumes — the backfill posting walk consults the
-// AppliedProposal stream for exclusions and fails loudly on coverage gaps.
 func writeAppliedProposalToFSM(t *testing.T, b *Builder, seq, minLog, maxLog uint64) {
 	t.Helper()
 
@@ -2629,4 +2468,110 @@ func TestPurgeBackfillTaskGenerationRejectsInvalidTasks(t *testing.T) {
 			b.rollbackFoldBatch()
 		})
 	}
+}
+
+func TestAppliedProposalSyncResumeSequenceOnlySkipsFullyConsumedRanges(t *testing.T) {
+	t.Parallel()
+
+	proposals := newTestAppliedProposalSync(
+		testAppliedProposal(1, 1, 10),
+		testAppliedProposal(2, 20, 30),
+	)
+
+	proposals.coverLog(25)
+	assert.Equal(t, uint64(1), proposals.resumeSequence())
+
+	proposals.advanceBefore(31)
+	assert.Equal(t, uint64(2), proposals.resumeSequence())
+}
+
+func TestAppliedProposalSyncResumeSequenceKeepsInitialResumeFloor(t *testing.T) {
+	t.Parallel()
+
+	proposals := newTestAppliedProposalSyncAfter(1,
+		testAppliedProposal(2, 20, 30),
+	)
+
+	proposals.coverLog(25)
+	assert.Equal(t, uint64(1), proposals.resumeSequence())
+}
+
+// TestAppliedProposalSyncSkipsAllIdempotentEntries guards the resume-advance
+// path for AppliedProposal entries with MaxLogSequence == 0 (all-idempotent
+// proposals: every order was a replay, no new log produced). The branch is
+// load-bearing for cursor correctness across gaps — if it regressed and
+// stopped advancing resumeAfterSeq on idempotent entries, a restart would
+// replay already-consumed proposals.
+
+func TestAppliedProposalSyncSkipsAllIdempotentEntries(t *testing.T) {
+	t.Parallel()
+
+	idempotent := &proposalpb.AppliedProposal{Sequence: 1, MinLogSequence: 0, MaxLogSequence: 0}
+
+	proposals := newTestAppliedProposalSync(
+		idempotent,
+		testAppliedProposal(2, 20, 30),
+	)
+
+	// Hitting a log inside the second (real) entry must still resolve
+	// correctly even though the cursor advanced through an all-idempotent
+	// entry on the way.
+	proposals.coverLog(25)
+
+	// The idempotent entry must have advanced the resume floor to its
+	// sequence so a restart skips it instead of replaying.
+	assert.GreaterOrEqual(t, proposals.resumeSequence(), uint64(1))
+}
+
+func TestAppliedProposalSyncFailsLoudlyWhenStreamExhaustedBeforeLog(t *testing.T) {
+	t.Parallel()
+
+	proposals := newTestAppliedProposalSync(
+		testAppliedProposal(1, 10, 15),
+	)
+
+	// Drain the only entry by asking about a log inside its range.
+	proposals.coverLog(12)
+	require.NoError(t, proposals.err(), "in-range query must not stash an error")
+
+	// Now ask about a log past the end of the stream. There is no
+	// AppliedProposal entry covering it — should-not-happen, must fail.
+	proposals.coverLog(99)
+	require.Error(t, proposals.err())
+	require.Contains(t, proposals.err().Error(), "applied proposal stream exhausted")
+	require.Contains(t, proposals.err().Error(), "log 99")
+}
+
+// TestAppliedProposalSyncFailsLoudlyOnEmptyStream guards the empty-stream
+// edge of the coverage invariant: if a log is being indexed but no
+// AppliedProposal exists at all (corrupted/missing projection), the
+// silent nil would mask the missing coverage.
+
+func TestAppliedProposalSyncFailsLoudlyOnEmptyStream(t *testing.T) {
+	t.Parallel()
+
+	proposals := newTestAppliedProposalSync()
+
+	proposals.coverLog(5)
+	require.Error(t, proposals.err())
+	require.Contains(t, proposals.err().Error(), "applied proposal stream exhausted")
+}
+
+// TestAppliedProposalSyncFailsLoudlyWhenLogPrecedesCurrentRange asserts
+// the second branch of the coverage invariant: if a logSeq lands in a
+// gap *before* the current proposal's native minimum log sequence (after
+// advanceBefore), it means the log has no covering proposal, which
+// every successful proposal is supposed to provide. Fail loudly.
+
+func TestAppliedProposalSyncFailsLoudlyWhenLogPrecedesCurrentRange(t *testing.T) {
+	t.Parallel()
+
+	// Single entry covering [10, 15]. Query for seq 5 — below the range.
+	proposals := newTestAppliedProposalSync(
+		testAppliedProposal(1, 10, 15),
+	)
+
+	proposals.coverLog(5)
+	require.Error(t, proposals.err())
+	require.Contains(t, proposals.err().Error(), "falls in a gap before applied proposal range")
 }

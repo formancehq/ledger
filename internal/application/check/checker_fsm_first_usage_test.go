@@ -37,7 +37,7 @@ func setupFirstUsageLedger(t *testing.T) (*dal.Store, *attributes.Attributes) {
 	t.Helper()
 	machine, store, attrs := newFSMPurgeMachine(t)
 	applyFSMPurgeProposal(t, machine, store, attrs, 1,
-		fsmPurgeCreateLedgerOrder(commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL))
+		fsmPurgeCreateLedgerOrder())
 	applyFSMPurgeProposal(t, machine, store, attrs, 2,
 		fsmDatedTransactionOrder("world", "t-13:a", "backdated", 1000))
 	applyFSMPurgeProposal(t, machine, store, attrs, 3,

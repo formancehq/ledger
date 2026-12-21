@@ -831,8 +831,7 @@ func mistypedParam(kind paramKind) *commonpb.ParameterValue {
 }
 
 // sampleCommittedAddress picks a committed account address, falling back to the
-// address pool on an empty ledger. Distinct from actions.go's sampleAddress,
-// which renders a fresh address from a chart pattern.
+// address pool on an empty ledger.
 func sampleCommittedAddress(src *generation.Source, ls oracle.LedgerState) string {
 	universe := accountUniverse(ls)
 	if len(universe) == 0 {

@@ -18,13 +18,12 @@ func (b *Builder) indexPayload(
 	cfg *ledgerIndexConfig,
 	ledgerName string,
 	payload any,
-	excludedVolumes *postingExclusions,
 ) error {
 	switch p := payload.(type) {
 	case *commonpb.LedgerLogPayload_CreatedTransaction:
-		return b.indexCreatedTransaction(kb, cfg, ledgerName, p.CreatedTransaction, excludedVolumes)
+		return b.indexCreatedTransaction(kb, cfg, ledgerName, p.CreatedTransaction)
 	case *commonpb.LedgerLogPayload_RevertedTransaction:
-		return b.indexRevertedTransaction(kb, cfg, ledgerName, p.RevertedTransaction, excludedVolumes)
+		return b.indexRevertedTransaction(kb, cfg, ledgerName, p.RevertedTransaction)
 	case *commonpb.LedgerLogPayload_SavedMetadata:
 
 		return b.indexSavedMetadata(kb, cfg, ledgerName, p.SavedMetadata)
@@ -126,7 +125,10 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 		return nil
 	}
 
-	excludedVolumes := proposals.excludedForLog(log.GetSequence(), ledgerName, ledgerLog)
+	// Metadata-only backfills do not open an applied-proposal cursor.
+	if proposals != nil {
+		proposals.coverLog(log.GetSequence())
+	}
 
 	b.wb.SetEventSequence(log.GetSequence())
 
@@ -151,7 +153,7 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 	// for CONTROL payloads without also changing their protobuf category
 	// annotation: an unreachable second implementation of the schema rewrite is
 	// what this replaced.
-	if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload(), excludedVolumes); err != nil {
+	if err := b.indexPayload(b.kb, cfg, ledgerName, ledgerLog.GetData().GetPayload()); err != nil {
 		return err
 	}
 
@@ -169,7 +171,6 @@ func (b *Builder) indexCreatedTransaction(
 	cfg *ledgerIndexConfig,
 	ledger string,
 	ct *commonpb.CreatedTransaction,
-	excludedVolumes *postingExclusions,
 ) error {
 	if ct.GetTransaction() == nil {
 		return nil
@@ -192,8 +193,7 @@ func (b *Builder) indexCreatedTransaction(
 
 		if err := b.indexPostingAddressMappings(
 			kb, cfg, ledger, txn.GetId(), posting.GetSource(), posting.GetDestination(), posting.GetAsset(), posting.GetColor(),
-			indexAny, indexSource, indexDestination, excludedVolumes,
-		); err != nil {
+			indexAny, indexSource, indexDestination); err != nil {
 			return err
 		}
 	}
@@ -284,7 +284,6 @@ func (b *Builder) indexRevertedTransaction(
 	cfg *ledgerIndexConfig,
 	ledger string,
 	rt *commonpb.RevertedTransaction,
-	excludedVolumes *postingExclusions,
 ) error {
 	if rt.GetRevertTransaction() == nil {
 		return nil
@@ -306,8 +305,7 @@ func (b *Builder) indexRevertedTransaction(
 
 		if err := b.indexPostingAddressMappings(
 			kb, cfg, ledger, revertTxn.GetId(), posting.GetSource(), posting.GetDestination(), posting.GetAsset(), posting.GetColor(),
-			indexAny, indexSource, indexDestination, excludedVolumes,
-		); err != nil {
+			indexAny, indexSource, indexDestination); err != nil {
 			return err
 		}
 	}
@@ -376,76 +374,46 @@ func (b *Builder) indexPostingAddressMappings(
 	indexAny bool,
 	indexSource bool,
 	indexDestination bool,
-	excludedVolumes *postingExclusions,
 ) error {
 	wb := b.wb
-	var transient, evicted map[domain.AccountAssetKey]struct{}
-	if excludedVolumes != nil {
-		transient, evicted = excludedVolumes.transient, excludedVolumes.evicted
-	}
-	sourceExcluded := isExcluded(transient, source, asset, color)
-	destinationExcluded := isExcluded(transient, destination, asset, color)
-
-	// Account has-asset index: record whether each (account, asset, color)
-	// cell a posting touches is held (ADD) or evicted (DEL) once its proposal
-	// commits, for both source and destination. Routed through the shared
-	// posting walk so created and reverted transactions are both covered.
+	// Account has-asset membership retains every cell touched by a posting.
+	// The shared walk covers both created and reverted transactions.
 	if cfg.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET) {
 		assetBase, precision := domain.ParseAssetPrecision(asset)
 
-		if !sourceExcluded {
-			op := cellEventOp(evicted, source, asset, color)
-			if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision, op); err != nil {
-				return err
-			}
+		if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision, readstore.IndexEventAdd); err != nil {
+			return err
 		}
 
-		if !destinationExcluded {
-			op := cellEventOp(evicted, destination, asset, color)
-			if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision, op); err != nil {
-				return err
-			}
+		if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision, readstore.IndexEventAdd); err != nil {
+			return err
 		}
 	}
 
 	if indexAny {
-		if !sourceExcluded {
-			if err := wb.WriteAccountTxMapping(kb, ledger, source, txID); err != nil {
-				return err
-			}
+		if err := wb.WriteAccountTxMapping(kb, ledger, source, txID); err != nil {
+			return err
 		}
 
-		if !destinationExcluded {
-			if err := wb.WriteAccountTxMapping(kb, ledger, destination, txID); err != nil {
-				return err
-			}
+		if err := wb.WriteAccountTxMapping(kb, ledger, destination, txID); err != nil {
+			return err
 		}
 	}
 
-	// Historical role mappings skip only TRANSIENT cells. Purging an
-	if indexSource && !sourceExcluded {
+	// Record source and destination roles for every posting.
+	if indexSource {
 		if err := wb.WriteSourceAccountTxMapping(kb, ledger, source, txID); err != nil {
 			return err
 		}
 	}
 
-	if indexDestination && !destinationExcluded {
+	if indexDestination {
 		if err := wb.WriteDestinationAccountTxMapping(kb, ledger, destination, txID); err != nil {
 			return err
 		}
 	}
 
 	return nil
-}
-
-// cellEventOp is the has-asset event for a touched cell: DEL when its
-// proposal evicted it, ADD otherwise.
-func cellEventOp(evicted map[domain.AccountAssetKey]struct{}, account, asset, color string) byte {
-	if isExcluded(evicted, account, asset, color) {
-		return readstore.IndexEventDel
-	}
-
-	return readstore.IndexEventAdd
 }
 
 // writeAccountByAssetDedup appends each cell event once per sequence in this
@@ -626,17 +594,4 @@ func cloneBytes(b []byte) []byte {
 	copy(c, b)
 
 	return c
-}
-
-// isExcluded returns true if the (account, asset, color) tuple is in the set.
-// All three dimensions matter: one color of an asset can be transient or
-// evicted while another color of the same asset stays kept.
-func isExcluded(excluded map[domain.AccountAssetKey]struct{}, account, asset, color string) bool {
-	if excluded == nil {
-		return false
-	}
-
-	_, ok := excluded[domain.AccountAssetKey{Account: account, Asset: asset, Color: color}]
-
-	return ok
 }

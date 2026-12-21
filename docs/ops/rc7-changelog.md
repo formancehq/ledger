@@ -10,17 +10,18 @@
   incarnation. This change adds response fields. Existing gRPC clients can
   still call the account RPCs and decode their responses.
 - The service gRPC protocol revision stays at 40 for this change.
-- Ephemeral account persistence is removed. HTTP and CLI persistence inputs now
-  accept only NORMAL or TRANSIENT; EPHEMERAL inputs are rejected. Zero-balance
-  NORMAL accounts retain their volumes, metadata and dates.
-- Protobuf account persistence now uses NORMAL=0 and TRANSIENT=1. The ephemeral
-  volume/closed-account log annotations and eviction statistic are removed;
-  LedgerStats tags are compacted. AccountIncarnation removes its volume counts
-  and birth sequence, compacts first-usage to tag 4, and removes seed birth provenance. Existing gRPC clients must regenerate their
-  bindings to avoid misinterpreting TRANSIENT or statistics. HTTP stats omit
-  `ephemeralEvictedCount`. Service methods remain callable and protocol revision
-  stays at 40. Use the existing RC.7 fresh-storage cutover; do not reuse earlier
-  development-build storage with this layout.
+- Account persistence modes are removed. Every account retains its volumes,
+  metadata and dates at zero balance. Account types now define address patterns
+  and segment constraints only; HTTP/configuration account-type objects omit
+  `persistence`, and `ledgerctl account-types add` no longer accepts `--persistence`.
+- Protobuf removes AccountTypePersistence, AccountType.persistence and ephemeral/
+  transient account annotations and errors. Remaining field and enum tags are
+  compacted: AccountType.segment_types is 3; AccountIncarnation dates are 1–3;
+  LedgerLog.new_kept_volumes is 4; LedgerStats has seven fields. Existing gRPC
+  clients must regenerate bindings to decode the new layouts and error values.
+  HTTP stats omit ephemeralEvictedCount and transientUsedCount. Service methods
+  remain callable and protocol revision stays 40. Use the existing fresh-storage
+  RC.7 cutover and never reuse earlier development-build storage.
 
 ## Backup and restore compatibility
 

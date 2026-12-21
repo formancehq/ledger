@@ -549,8 +549,7 @@ func (ctrl *DefaultController) GetAccount(ctx context.Context, ledgerName string
 // TransactionCount and LogCount come from the LedgerBoundaries attribute —
 // they are ID-generator state used by the FSM itself. Every projected
 // counter (PostingCount, RevertCount, NumscriptExecutionCount, ReferenceCount,
-// TransientUsedCount and VolumeCount)
-// is derived from the audit chain by the usagebuilder and read from the
+// VolumeCount) is derived from the audit chain by the usagebuilder and read from the
 // usagestore side-store through a single Pebble snapshot. The projection may
 // lag the live FSM while the usagebuilder drains pending batches. See EN-1420
 // and EN-1422.
@@ -626,10 +625,6 @@ func (ctrl *DefaultController) GetLedgerStats(ctx context.Context, ledgerName st
 
 	if stats.ReferenceCount, err = usageSnap.GetCounter(ledgerName, usagestore.CounterReference); err != nil {
 		return nil, fmt.Errorf("reading reference counter: %w", err)
-	}
-
-	if stats.TransientUsedCount, err = usageSnap.GetCounter(ledgerName, usagestore.CounterTransientUsed); err != nil {
-		return nil, fmt.Errorf("reading transient used counter: %w", err)
 	}
 
 	if stats.VolumeCount, err = usageSnap.GetCounter(ledgerName, usagestore.CounterVolume); err != nil {

@@ -114,7 +114,6 @@ func TestHandleAddAccountType_FullModel(t *testing.T) {
 	body := `{
 		"name": "user-checking",
 		"pattern": "users:{id}:checking",
-		"persistence": "TRANSIENT",
 		"segmentTypes": {
 			"id": {"type": "uuid"}
 		}
@@ -131,7 +130,6 @@ func TestHandleAddAccountType_FullModel(t *testing.T) {
 	require.NotNil(t, captured)
 	require.Equal(t, "user-checking", captured.GetName())
 	require.Equal(t, "users:{id}:checking", captured.GetPattern())
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, captured.GetPersistence())
 
 	seg, ok := captured.GetSegmentTypes()["id"]
 	require.True(t, ok)
@@ -169,29 +167,11 @@ func TestHandleAddAccountType_RegexSegmentConstraint(t *testing.T) {
 
 	require.Equal(t, http.StatusCreated, w.Code)
 	require.NotNil(t, captured)
-	// Persistence defaults to NORMAL when omitted.
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, captured.GetPersistence())
 
 	seg := captured.GetSegmentTypes()["iban"]
 	regex, ok := seg.GetConstraint().(*commonpb.SegmentType_Regex)
 	require.True(t, ok)
 	require.Equal(t, "[A-Z]{2}[0-9]{14}", regex.Regex)
-}
-
-func TestHandleAddAccountType_InvalidPersistence(t *testing.T) {
-	t.Parallel()
-
-	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
-
-	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodPost, "/ledger1/account-types",
-		strings.NewReader(`{"name":"users","pattern":"users:*","persistence":"BOGUS"}`), map[string]string{
-			"ledgerName": "ledger1",
-		})
-
-	srv.handleAddAccountType(w, r)
-
-	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestHandleAddAccountType_InvalidSegmentType(t *testing.T) {

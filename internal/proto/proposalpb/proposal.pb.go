@@ -7,7 +7,6 @@
 package proposalpb
 
 import (
-	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -25,12 +24,7 @@ const (
 // AppliedProposal records batch-level side effects produced by a successful
 // FSM proposal apply. Stored under [ZoneHistory][SubHistoryAppliedProposal][sequence BE 8].
 //
-// Carries only the information needed by the index builder to decide which
-// (account, asset) volumes to exclude from account->transaction mappings. The
-// audit log (see audit.proto) remains the source of truth for integrity
-// (hash chain, caller, outcome); this message is a pure side-effect
-// projection consumed by the index builder so it does not need to read the
-// audit zone.
+// Records the successful proposal log range.
 //
 // One AppliedProposal per successful proposal. Failed proposals do not emit
 // an entry — the sequence space has gaps on failures and readers must tolerate
@@ -45,14 +39,8 @@ type AppliedProposal struct {
 	// Inclusive [min, max] range of log sequences produced by this proposal.
 	MinLogSequence uint64 `protobuf:"fixed64,2,opt,name=min_log_sequence,json=minLogSequence,proto3" json:"min_log_sequence,omitempty"`
 	MaxLogSequence uint64 `protobuf:"fixed64,3,opt,name=max_log_sequence,json=maxLogSequence,proto3" json:"max_log_sequence,omitempty"`
-	// Volumes (account+asset) whose values were transient (never persisted)
-	// in this proposal, keyed by ledger. Batch-level because transientness
-	// depends on the WriteSet's final aggregate state and cannot be split per
-	// log. Carrying the asset dimension lets the indexer distinguish per-asset
-	// state inside a multi-asset account.
-	TransientVolumes map[string]*TouchedVolumeList `protobuf:"bytes,4,rep,name=transient_volumes,json=transientVolumes,proto3" json:"transient_volumes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *AppliedProposal) Reset() {
@@ -106,74 +94,15 @@ func (x *AppliedProposal) GetMaxLogSequence() uint64 {
 	return 0
 }
 
-func (x *AppliedProposal) GetTransientVolumes() map[string]*TouchedVolumeList {
-	if x != nil {
-		return x.TransientVolumes
-	}
-	return nil
-}
-
-// TouchedVolumeList wraps a list of common.TouchedVolume entries (proto3 does
-// not allow map<string, repeated common.TouchedVolume>).
-type TouchedVolumeList struct {
-	state         protoimpl.MessageState    `protogen:"open.v1"`
-	Volumes       []*commonpb.TouchedVolume `protobuf:"bytes,1,rep,name=volumes,proto3" json:"volumes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *TouchedVolumeList) Reset() {
-	*x = TouchedVolumeList{}
-	mi := &file_proposal_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *TouchedVolumeList) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*TouchedVolumeList) ProtoMessage() {}
-
-func (x *TouchedVolumeList) ProtoReflect() protoreflect.Message {
-	mi := &file_proposal_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use TouchedVolumeList.ProtoReflect.Descriptor instead.
-func (*TouchedVolumeList) Descriptor() ([]byte, []int) {
-	return file_proposal_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *TouchedVolumeList) GetVolumes() []*commonpb.TouchedVolume {
-	if x != nil {
-		return x.Volumes
-	}
-	return nil
-}
-
 var File_proposal_proto protoreflect.FileDescriptor
 
 const file_proposal_proto_rawDesc = "" +
 	"\n" +
-	"\x0eproposal.proto\x12\bproposal\x1a\fcommon.proto\"\xc1\x02\n" +
+	"\x0eproposal.proto\x12\bproposal\"\x81\x01\n" +
 	"\x0fAppliedProposal\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x06R\bsequence\x12(\n" +
 	"\x10min_log_sequence\x18\x02 \x01(\x06R\x0eminLogSequence\x12(\n" +
-	"\x10max_log_sequence\x18\x03 \x01(\x06R\x0emaxLogSequence\x12\\\n" +
-	"\x11transient_volumes\x18\x04 \x03(\v2/.proposal.AppliedProposal.TransientVolumesEntryR\x10transientVolumes\x1a`\n" +
-	"\x15TransientVolumesEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
-	"\x05value\x18\x02 \x01(\v2\x1b.proposal.TouchedVolumeListR\x05value:\x028\x01\"D\n" +
-	"\x11TouchedVolumeList\x12/\n" +
-	"\avolumes\x18\x01 \x03(\v2\x15.common.TouchedVolumeR\avolumesB;Z9github.com/formancehq/ledger/v3/internal/proto/proposalpbb\x06proto3"
+	"\x10max_log_sequence\x18\x03 \x01(\x06R\x0emaxLogSequenceB;Z9github.com/formancehq/ledger/v3/internal/proto/proposalpbb\x06proto3"
 
 var (
 	file_proposal_proto_rawDescOnce sync.Once
@@ -187,22 +116,16 @@ func file_proposal_proto_rawDescGZIP() []byte {
 	return file_proposal_proto_rawDescData
 }
 
-var file_proposal_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_proposal_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_proposal_proto_goTypes = []any{
-	(*AppliedProposal)(nil),        // 0: proposal.AppliedProposal
-	(*TouchedVolumeList)(nil),      // 1: proposal.TouchedVolumeList
-	nil,                            // 2: proposal.AppliedProposal.TransientVolumesEntry
-	(*commonpb.TouchedVolume)(nil), // 3: common.TouchedVolume
+	(*AppliedProposal)(nil), // 0: proposal.AppliedProposal
 }
 var file_proposal_proto_depIdxs = []int32{
-	2, // 0: proposal.AppliedProposal.transient_volumes:type_name -> proposal.AppliedProposal.TransientVolumesEntry
-	3, // 1: proposal.TouchedVolumeList.volumes:type_name -> common.TouchedVolume
-	1, // 2: proposal.AppliedProposal.TransientVolumesEntry.value:type_name -> proposal.TouchedVolumeList
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	0, // [0:0] is the sub-list for method output_type
+	0, // [0:0] is the sub-list for method input_type
+	0, // [0:0] is the sub-list for extension type_name
+	0, // [0:0] is the sub-list for extension extendee
+	0, // [0:0] is the sub-list for field type_name
 }
 
 func init() { file_proposal_proto_init() }
@@ -216,7 +139,7 @@ func file_proposal_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proposal_proto_rawDesc), len(file_proposal_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   1,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

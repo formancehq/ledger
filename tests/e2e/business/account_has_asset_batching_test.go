@@ -42,7 +42,7 @@ var _ = Describe("AccountHasAssetBatching", func() {
 	DescribeTable("fund and drain",
 		func(ledger string, indexFirst bool) {
 			apply(actions.CreateLedgerAction(ledger, nil))
-			apply(actions.AddAccountTypeAction(ledger, "bank", "bank:{id}"), actions.AddAccountTypeAction(ledger, "staging", "staging:{id}"))
+			apply(actions.AddAccountTypeAction(ledger, "bank", "bank:{id}"))
 			if indexFirst {
 				createIndex(ledger)
 			}
@@ -50,24 +50,11 @@ var _ = Describe("AccountHasAssetBatching", func() {
 			// NORMAL: a drained cell is kept at zero balance.
 			apply(move(ledger, "world", "bank:drained", ""))
 			apply(move(ledger, "bank:drained", "world", ""))
-			// Cells persisted before their type became TRANSIENT are kept until
-			// drained, then purged; a purged or never-persisted TRANSIENT cell
-			// is not held.
-			apply(
-				move(ledger, "world", "staging:kept", ""), move(ledger, "world", "staging:kept", ""),
-				move(ledger, "world", "staging:drained", ""),
-				move(ledger, "world", "staging:reused", ""),
-			)
-			apply(actions.RemoveAccountTypeAction(ledger, "staging"),
-				actions.AddAccountTypeWithPersistenceAction(ledger, "staging", "staging:{id}",
-					commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT))
-			apply(
-				move(ledger, "staging:kept", "world", ""),
-				move(ledger, "staging:drained", "world", ""),
-				move(ledger, "staging:reused", "world", ""),
-			)
-			apply(move(ledger, "world", "staging:reused", ""), move(ledger, "staging:reused", "world", ""))
-			apply(move(ledger, "world", "staging:fresh", ""), move(ledger, "staging:fresh", "world", ""))
+			// A cell created and drained within one bulk is retained too.
+			apply(move(ledger, "world", "bank:wash", ""), move(ledger, "bank:wash", "world", ""))
+			// Membership covers every color, including a drained color.
+			apply(move(ledger, "world", "bank:colors", "RED"), move(ledger, "world", "bank:colors", ""))
+			apply(move(ledger, "bank:colors", "world", "RED"))
 			// Touched last, it tells when the index has caught up.
 			apply(move(ledger, "world", "bank:marker", ""))
 
@@ -82,7 +69,7 @@ var _ = Describe("AccountHasAssetBatching", func() {
 				for i, a := range accounts {
 					addresses[i] = a.Address
 				}
-				g.Expect(addresses).To(ConsistOf("world", "bank:drained", "staging:kept", "bank:marker"))
+				g.Expect(addresses).To(ConsistOf("world", "bank:drained", "bank:wash", "bank:colors", "bank:marker"))
 			}).Within(10 * time.Second).ProbeEvery(200 * time.Millisecond).Should(Succeed())
 		},
 		Entry("index READY before the transactions (live fold)", "has-asset-batching-live", true),

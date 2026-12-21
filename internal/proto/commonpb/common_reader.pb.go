@@ -6400,7 +6400,6 @@ type LedgerLogReader interface {
 	GetData() LedgerLogPayloadReader
 	GetDate() TimestampReader
 	GetId() uint64
-	GetPurgedVolumes() TouchedVolumeListReader
 	GetNewKeptVolumes() TouchedVolumeListReader
 	Mutate() *LedgerLog
 }
@@ -6425,10 +6424,6 @@ func (r *ledgerLogReadonly) GetDate() TimestampReader {
 
 func (r *ledgerLogReadonly) GetId() uint64 {
 	return (*LedgerLog)(r).GetId()
-}
-
-func (r *ledgerLogReadonly) GetPurgedVolumes() TouchedVolumeListReader {
-	return NewTouchedVolumeListReader((*LedgerLog)(r).GetPurgedVolumes())
 }
 
 func (r *ledgerLogReadonly) GetNewKeptVolumes() TouchedVolumeListReader {
@@ -6947,7 +6942,6 @@ type FailureDetailsReader interface {
 	GetTransactionReferenceNotFound() TransactionReferenceNotFoundDetailsReader
 	GetTransactionReferenceTooLong() TransactionReferenceTooLongDetailsReader
 	GetTransactionTargetMissing() TransactionTargetMissingDetailsReader
-	GetTransientAccountNonZero() TransientAccountNonZeroDetailsReader
 	GetVolumeOverflow() VolumeOverflowDetailsReader
 	GetAccountMetadataKeyEmpty() AccountMetadataKeyEmptyDetailsReader
 	GetAccountMetadataKeyInvalidChar() AccountMetadataKeyInvalidCharDetailsReader
@@ -8052,14 +8046,6 @@ func (r *failureDetailsReadonly) GetTransactionTargetMissing() TransactionTarget
 	return v.TransactionTargetMissing.AsReader()
 }
 
-func (r *failureDetailsReadonly) GetTransientAccountNonZero() TransientAccountNonZeroDetailsReader {
-	v, ok := (*FailureDetails)(r).GetKind().(*FailureDetails_TransientAccountNonZero)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.TransientAccountNonZero.AsReader()
-}
-
 func (r *failureDetailsReadonly) GetVolumeOverflow() VolumeOverflowDetailsReader {
 	v, ok := (*FailureDetails)(r).GetKind().(*FailureDetails_VolumeOverflow)
 	if !ok || v == nil {
@@ -8344,25 +8330,24 @@ const (
 	FailureDetails_KindReaderCase_TransactionReferenceNotFound             FailureDetails_KindReaderCase = 133
 	FailureDetails_KindReaderCase_TransactionReferenceTooLong              FailureDetails_KindReaderCase = 134
 	FailureDetails_KindReaderCase_TransactionTargetMissing                 FailureDetails_KindReaderCase = 135
-	FailureDetails_KindReaderCase_TransientAccountNonZero                  FailureDetails_KindReaderCase = 136
-	FailureDetails_KindReaderCase_VolumeOverflow                           FailureDetails_KindReaderCase = 137
-	FailureDetails_KindReaderCase_AccountMetadataKeyEmpty                  FailureDetails_KindReaderCase = 138
-	FailureDetails_KindReaderCase_AccountMetadataKeyInvalidChar            FailureDetails_KindReaderCase = 139
-	FailureDetails_KindReaderCase_AccountMetadataValueContainsNullByte     FailureDetails_KindReaderCase = 140
-	FailureDetails_KindReaderCase_AccountMetadataLimitExceeded             FailureDetails_KindReaderCase = 141
-	FailureDetails_KindReaderCase_MetadataKeyLimitExceeded                 FailureDetails_KindReaderCase = 142
-	FailureDetails_KindReaderCase_AccountMetadataKeyLimitExceeded          FailureDetails_KindReaderCase = 143
-	FailureDetails_KindReaderCase_NumscriptInsufficientFunds               FailureDetails_KindReaderCase = 144
-	FailureDetails_KindReaderCase_NumscriptDivideByZeroWithNumerator       FailureDetails_KindReaderCase = 145
-	FailureDetails_KindReaderCase_NumscriptScopedMetadataNotFound          FailureDetails_KindReaderCase = 146
-	FailureDetails_KindReaderCase_NumscriptScopedNegativeBalance           FailureDetails_KindReaderCase = 147
-	FailureDetails_KindReaderCase_NumscriptVersionNotFound                 FailureDetails_KindReaderCase = 148
-	FailureDetails_KindReaderCase_MirrorAssetMappingInvalid                FailureDetails_KindReaderCase = 149
-	FailureDetails_KindReaderCase_MetadataOnlyTransactionMetadata          FailureDetails_KindReaderCase = 150
-	FailureDetails_KindReaderCase_MetadataOnlyReference                    FailureDetails_KindReaderCase = 151
-	FailureDetails_KindReaderCase_SigningKeyAlreadyExists                  FailureDetails_KindReaderCase = 154
-	FailureDetails_KindReaderCase_NumscriptDescriptionTooLong              FailureDetails_KindReaderCase = 152
-	FailureDetails_KindReaderCase_NumscriptDescriptionInvalidChar          FailureDetails_KindReaderCase = 153
+	FailureDetails_KindReaderCase_VolumeOverflow                           FailureDetails_KindReaderCase = 136
+	FailureDetails_KindReaderCase_AccountMetadataKeyEmpty                  FailureDetails_KindReaderCase = 137
+	FailureDetails_KindReaderCase_AccountMetadataKeyInvalidChar            FailureDetails_KindReaderCase = 138
+	FailureDetails_KindReaderCase_AccountMetadataValueContainsNullByte     FailureDetails_KindReaderCase = 139
+	FailureDetails_KindReaderCase_AccountMetadataLimitExceeded             FailureDetails_KindReaderCase = 140
+	FailureDetails_KindReaderCase_MetadataKeyLimitExceeded                 FailureDetails_KindReaderCase = 141
+	FailureDetails_KindReaderCase_AccountMetadataKeyLimitExceeded          FailureDetails_KindReaderCase = 142
+	FailureDetails_KindReaderCase_NumscriptInsufficientFunds               FailureDetails_KindReaderCase = 143
+	FailureDetails_KindReaderCase_NumscriptDivideByZeroWithNumerator       FailureDetails_KindReaderCase = 144
+	FailureDetails_KindReaderCase_NumscriptScopedMetadataNotFound          FailureDetails_KindReaderCase = 145
+	FailureDetails_KindReaderCase_NumscriptScopedNegativeBalance           FailureDetails_KindReaderCase = 146
+	FailureDetails_KindReaderCase_NumscriptVersionNotFound                 FailureDetails_KindReaderCase = 147
+	FailureDetails_KindReaderCase_MirrorAssetMappingInvalid                FailureDetails_KindReaderCase = 148
+	FailureDetails_KindReaderCase_MetadataOnlyTransactionMetadata          FailureDetails_KindReaderCase = 149
+	FailureDetails_KindReaderCase_MetadataOnlyReference                    FailureDetails_KindReaderCase = 150
+	FailureDetails_KindReaderCase_SigningKeyAlreadyExists                  FailureDetails_KindReaderCase = 153
+	FailureDetails_KindReaderCase_NumscriptDescriptionTooLong              FailureDetails_KindReaderCase = 151
+	FailureDetails_KindReaderCase_NumscriptDescriptionInvalidChar          FailureDetails_KindReaderCase = 152
 )
 
 func (r *failureDetailsReadonly) WhichKind() FailureDetails_KindReaderCase {
@@ -8637,8 +8622,6 @@ func (r *failureDetailsReadonly) WhichKind() FailureDetails_KindReaderCase {
 		return FailureDetails_KindReaderCase_TransactionReferenceTooLong
 	case *FailureDetails_TransactionTargetMissing:
 		return FailureDetails_KindReaderCase_TransactionTargetMissing
-	case *FailureDetails_TransientAccountNonZero:
-		return FailureDetails_KindReaderCase_TransientAccountNonZero
 	case *FailureDetails_VolumeOverflow:
 		return FailureDetails_KindReaderCase_VolumeOverflow
 	case *FailureDetails_AccountMetadataKeyEmpty:
@@ -18903,73 +18886,6 @@ func NewTransactionTargetMissingDetailsListReader(s []*TransactionTargetMissingD
 	return transactionTargetMissingDetailsListReadonly(s)
 }
 
-// TransientAccountNonZeroDetailsReader provides read-only access to TransientAccountNonZeroDetails.
-// Call Mutate() to obtain a mutable clone.
-type TransientAccountNonZeroDetailsReader interface {
-	GetAccounts() string
-	Mutate() *TransientAccountNonZeroDetails
-}
-
-type transientAccountNonZeroDetailsReadonly TransientAccountNonZeroDetails
-
-func (r *transientAccountNonZeroDetailsReadonly) GetAccounts() string {
-	return (*TransientAccountNonZeroDetails)(r).GetAccounts()
-}
-
-func (r *transientAccountNonZeroDetailsReadonly) Mutate() *TransientAccountNonZeroDetails {
-	return (*TransientAccountNonZeroDetails)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this TransientAccountNonZeroDetails.
-func (m *TransientAccountNonZeroDetails) AsReader() TransientAccountNonZeroDetailsReader {
-	if m == nil {
-		return nil
-	}
-	return (*transientAccountNonZeroDetailsReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this TransientAccountNonZeroDetails.
-func (m *TransientAccountNonZeroDetails) Mutate() *TransientAccountNonZeroDetails {
-	return m.CloneVT()
-}
-
-// TransientAccountNonZeroDetailsListReader provides read-only iteration over []*TransientAccountNonZeroDetails.
-type TransientAccountNonZeroDetailsListReader interface {
-	Len() int
-	Get(i int) TransientAccountNonZeroDetailsReader
-	Range(yield func(int, TransientAccountNonZeroDetailsReader) bool)
-}
-
-type transientAccountNonZeroDetailsListReadonly []*TransientAccountNonZeroDetails
-
-func (l transientAccountNonZeroDetailsListReadonly) Len() int { return len(l) }
-
-func (l transientAccountNonZeroDetailsListReadonly) Get(i int) TransientAccountNonZeroDetailsReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l transientAccountNonZeroDetailsListReadonly) Range(yield func(int, TransientAccountNonZeroDetailsReader) bool) {
-	for i, v := range l {
-		var r TransientAccountNonZeroDetailsReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewTransientAccountNonZeroDetailsListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewTransientAccountNonZeroDetailsListReader(s []*TransientAccountNonZeroDetails) TransientAccountNonZeroDetailsListReader {
-	return transientAccountNonZeroDetailsListReadonly(s)
-}
-
 // VolumeOverflowDetailsReader provides read-only access to VolumeOverflowDetails.
 // Call Mutate() to obtain a mutable clone.
 type VolumeOverflowDetailsReader interface {
@@ -23451,7 +23367,6 @@ func NewBytesConstraintListReader(s []*BytesConstraint) BytesConstraintListReade
 type AccountTypeReader interface {
 	GetName() string
 	GetPattern() string
-	GetPersistence() AccountTypePersistence
 	GetSegmentTypes() AccountType_SegmentTypesMapReader
 	Mutate() *AccountType
 }
@@ -23464,10 +23379,6 @@ func (r *accountTypeReadonly) GetName() string {
 
 func (r *accountTypeReadonly) GetPattern() string {
 	return (*AccountType)(r).GetPattern()
-}
-
-func (r *accountTypeReadonly) GetPersistence() AccountTypePersistence {
-	return (*AccountType)(r).GetPersistence()
 }
 
 func (r *accountTypeReadonly) GetSegmentTypes() AccountType_SegmentTypesMapReader {
@@ -26031,7 +25942,6 @@ type LedgerStatsReader interface {
 	GetVolumeCount() uint64
 	GetReferenceCount() uint64
 	GetPostingCount() uint64
-	GetTransientUsedCount() uint64
 	GetRevertCount() uint64
 	GetNumscriptExecutionCount() uint64
 	GetLogCount() uint64
@@ -26054,10 +25964,6 @@ func (r *ledgerStatsReadonly) GetReferenceCount() uint64 {
 
 func (r *ledgerStatsReadonly) GetPostingCount() uint64 {
 	return (*LedgerStats)(r).GetPostingCount()
-}
-
-func (r *ledgerStatsReadonly) GetTransientUsedCount() uint64 {
-	return (*LedgerStats)(r).GetTransientUsedCount()
 }
 
 func (r *ledgerStatsReadonly) GetRevertCount() uint64 {

@@ -207,7 +207,6 @@ type logWindowRow struct {
 	revertsID uint64
 	date      *commonpb.Timestamp
 	sequence  uint64
-	purged    string
 	newKept   string
 	required  bool
 }
@@ -226,7 +225,6 @@ type serverLogRow struct {
 	date      uint64
 	hasDate   bool
 	sequence  uint64
-	purged    string
 	newKept   string
 	signed    bool
 }
@@ -250,7 +248,6 @@ func serverLogRows(logs []*commonpb.Log) []serverLogRow {
 			date:      entry.GetDate().GetData(),
 			hasDate:   entry.GetDate() != nil,
 			sequence:  l.GetSequence(),
-			purged:    renderServedVolumes(entry.GetPurgedVolumes()),
 			newKept:   renderServedVolumes(entry.GetNewKeptVolumes()),
 			signed:    l.GetResponseSignature() != nil,
 		})
@@ -364,7 +361,7 @@ func logWindowRowOf(ls oracle.LedgerState, row oracle.LogRow, required bool) log
 		id: row.ID, kind: row.Kind, payload: row.Payload,
 		tx: modelTxForLog(ls, row.TxID), revertsID: revertedIDForLog(ls, row),
 		date: row.Date, sequence: row.Sequence,
-		purged: row.PurgedVolumes, newKept: row.NewKeptVolumes,
+		newKept:  row.NewKeptVolumes,
 		required: required,
 	}
 }
@@ -508,7 +505,7 @@ func logRowMatches(ledger string, row logWindowRow, got serverLogRow) bool {
 	// The volume annotations are derived, never learned: the
 	// model runs the same end-of-bulk partition, so all are pinned exactly — an
 	// empty list included.
-	if got.purged != row.purged || got.newKept != row.newKept {
+	if got.newKept != row.newKept {
 		return false
 	}
 
@@ -877,7 +874,7 @@ func describeServerLogRows(page []serverLogRow) string {
 
 		parts = append(parts, strconv.FormatUint(row.id, 10)+":"+row.kind+"@"+date+
 			"/seq"+strconv.FormatUint(row.sequence, 10)+"["+row.payload+"]"+
-			"{purged="+row.purged+";newKept="+row.newKept+"}")
+			"{newKept="+row.newKept+"}")
 	}
 
 	return strings.Join(parts, ",")

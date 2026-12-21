@@ -48,7 +48,6 @@ func servedRows(ls oracle.LedgerState, ledger string, ids ...uint64) []serverLog
 			date:      row.Date.GetData(),
 			hasDate:   row.Date != nil,
 			sequence:  row.Sequence,
-			purged:    row.PurgedVolumes,
 			newKept:   row.NewKeptVolumes,
 		})
 	}
