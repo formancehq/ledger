@@ -46,6 +46,30 @@ func TestKeyBuilder_PutByte(t *testing.T) {
 	require.Equal(t, []byte{0xFF}, key)
 }
 
+func TestKeyBuilder_InitialBucketPreservesHistoryKey(t *testing.T) {
+	t.Parallel()
+
+	key := NewKeyBuilder().PutBucketPrefix(InitialBucketID).PutZonePrefix(ZoneHistory, SubHistoryLog).PutUint64(42).Build()
+	require.Equal(t, []byte{0x04, 0x01, 0, 0, 0, 0, 0, 0, 0, 42}, key)
+}
+
+func TestKeyBuilder_BucketKeyRangesAreDisjoint(t *testing.T) {
+	t.Parallel()
+
+	const firstID, secondID = 255, 256
+	firstPrefix := NewKeyBuilder().PutBucketPrefix(firstID).Build()
+	firstUpperBound := PrefixUpperBound(firstPrefix)
+	secondPrefix := NewKeyBuilder().PutBucketPrefix(secondID).Build()
+	firstKey := NewKeyBuilder().PutBucketPrefix(firstID).PutZonePrefix(ZoneHistory, SubHistoryLog).PutUint64(42).Build()
+	secondKey := NewKeyBuilder().PutBucketPrefix(secondID).PutZonePrefix(ZoneHistory, SubHistoryLog).PutUint64(42).Build()
+
+	require.Equal(t, []byte{0x09, 0, 0, 0, 0, 0, 0, 0, 255}, firstPrefix)
+	require.True(t, bytes.HasPrefix(firstKey, firstPrefix))
+	require.True(t, bytes.HasPrefix(secondKey, secondPrefix))
+	require.Negative(t, bytes.Compare(firstKey, firstUpperBound))
+	require.Negative(t, bytes.Compare(firstUpperBound, secondKey))
+}
+
 func TestKeyBuilder_PutBytes(t *testing.T) {
 	t.Parallel()
 

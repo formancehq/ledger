@@ -2,7 +2,10 @@ package dal
 
 import "encoding/binary"
 
-// KeyBuilder constructs Pebble and Pebble keys by appending typed components
+// InitialBucketID selects the unprefixed main-store key layout.
+const InitialBucketID uint64 = 0
+
+// KeyBuilder constructs Pebble keys by appending typed components
 // into a reusable byte slice. All write methods return *KeyBuilder for chaining.
 type KeyBuilder struct {
 	buf []byte
@@ -25,6 +28,17 @@ func (kb *KeyBuilder) PutByte(value byte) *KeyBuilder {
 	kb.buf = append(kb.buf, value)
 
 	return kb
+}
+
+// PutBucketPrefix starts a bucket-owned main-store key. The initial bucket
+// keeps its original key bytes. Other buckets prepend [ZoneBucket][bucketID BE8]
+// to the same zone and type-specific fields.
+func (kb *KeyBuilder) PutBucketPrefix(bucketID uint64) *KeyBuilder {
+	if bucketID == InitialBucketID {
+		return kb
+	}
+
+	return kb.PutByte(ZoneBucket).PutUint64(bucketID)
 }
 
 // PutZonePrefix appends a 2-byte zone-prefixed key header [zone][sub].

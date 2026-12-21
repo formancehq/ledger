@@ -223,7 +223,8 @@ func (s *Store) IsWriteStalled() bool {
 //	0x06  Global             — state retained across a cross-cluster restore.
 //	0x07  ClusterTransient   — FSM-tracked state that has no meaning after restore (backup jobs, future ephemeral state).
 //	0x08  ClusterPersistent  — durable node/cluster-local state, discarded on cross-cluster restore.
-//	0x09..0xFF                — reserved for future zones.
+//	0x09  Bucket             — reserved for bucket-prefixed keys.
+//	0x0A..0xFF               — reserved for future zones.
 
 // Zone bytes — first byte of every Pebble key.
 const (
@@ -249,6 +250,7 @@ const (
 	// ZoneClusterPersistent survives ordinary restarts and in-cluster snapshot
 	// installation, but is discarded as a whole on cross-cluster restore.
 	ZoneClusterPersistent byte = 0x08
+	ZoneBucket            byte = 0x09
 )
 
 // Attribute sub-prefixes (zone 0x01) reuse the canonical attribute codes.
@@ -1956,16 +1958,13 @@ func CollectZone[T proto.Message](reader PebbleReader, zone, sub byte) ([]T, err
 func ReadLastEntry[T proto.Message](reader PebbleReader, zone, sub byte) (T, error) {
 	var zero T
 
-	kb := NewKeyBuilder()
-	kb.PutZonePrefix(zone, sub)
-	lowerBound := kb.Snapshot()
-	kb.Reset()
+	lowerBound := NewKeyBuilder().PutBucketPrefix(InitialBucketID).PutZonePrefix(zone, sub).Build()
 
 	// Bound by the next sub-prefix, not by a synthetic MaxUint64 key. Pebble's
 	// upper bound is exclusive, so [zone][sub][MaxUint64] must remain visible:
 	// recovery uses it to detect and reject an exhausted persisted sequence
 	// instead of falling back to a lower/reusable next value (EN-1860).
-	upperBound := ZonePrefixUpperBound(zone, sub)
+	upperBound := PrefixUpperBound(lowerBound)
 
 	iter, err := NewBoundedIter(reader, lowerBound, upperBound)
 	if err != nil {
