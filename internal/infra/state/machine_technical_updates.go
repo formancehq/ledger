@@ -216,7 +216,7 @@ func (fsm *Machine) applyClusterConfig(batch *dal.WriteSession, raftIndex uint64
 		}
 
 		// Rebuild filters with new dimensions (sets IsReady=false).
-		fsm.BloomFilters.Rebuild(cfg)
+		fsm.rebuildBloomFilters(cfg)
 
 		// Signal the bloom-rebuild dispatcher (owned by Recovery, which holds
 		// the Pebble reader) to launch async repopulation from an attribute

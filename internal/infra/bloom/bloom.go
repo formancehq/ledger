@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"iter"
 	"math/bits"
-	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -396,10 +395,6 @@ type FilterSet struct {
 	readyMu sync.Mutex
 	epoch   uint64
 
-	// pendingAccounts retains canonical hashes that a store scan cannot yet see.
-	// Protected by readyMu; entries follow the FSM's increasing Raft indexes.
-	pendingAccounts []pendingAccountKeys
-
 	meter metric.Meter
 
 	readyGauge metric.Int64Gauge
@@ -557,52 +552,6 @@ func (u *BloomUpdates) Reset() {
 	u.PreparedQueries = u.PreparedQueries[:0]
 	u.LedgerMetadata = u.LedgerMetadata[:0]
 	u.Indexes = u.Indexes[:0]
-}
-
-// pendingAccountKeys owns the hashes from one successful proposal until its
-// Pebble batch commits. Birth-scoped cache keys cannot recover these hashes.
-type pendingAccountKeys struct {
-	index    uint64
-	volumes  []attributes.U128
-	metadata []attributes.U128
-}
-
-// AddPendingCanonicalKeys adds a successful proposal's membership and retains
-// its canonical account hashes across rebuilds until CommitCanonicalKeys. The
-// FSM calls it in increasing Raft-index order, even while filters are disabled:
-// a configuration in the same or a pipelined batch may enable those types.
-func (fs *FilterSet) AddPendingCanonicalKeys(index uint64, updates *BloomUpdates) {
-	if len(updates.Volumes) == 0 && len(updates.Metadata) == 0 {
-		fs.AddCanonicalKeys(updates)
-
-		return
-	}
-	fs.readyMu.Lock()
-	defer fs.readyMu.Unlock()
-	fs.pendingAccounts = append(fs.pendingAccounts, pendingAccountKeys{
-		index:    index,
-		volumes:  slices.Clone(updates.Volumes),
-		metadata: slices.Clone(updates.Metadata),
-	})
-	fs.AddCanonicalKeys(updates)
-}
-
-// CommitCanonicalKeys retires hashes only after their attribute rows are
-// visible in Pebble. Sharing readyMu with Rebuild ensures either the replacement
-// inherits the hashes or its subsequent scan can see their committed rows.
-// A failed/cancelled batch must not call this method; apply failures are fatal.
-func (fs *FilterSet) CommitCanonicalKeys(appliedIndex uint64) {
-	fs.readyMu.Lock()
-	defer fs.readyMu.Unlock()
-	n := 0
-	for n < len(fs.pendingAccounts) && fs.pendingAccounts[n].index <= appliedIndex {
-		n++
-	}
-	clear(fs.pendingAccounts[:n])
-	fs.pendingAccounts = fs.pendingAccounts[n:]
-	if len(fs.pendingAccounts) == 0 {
-		fs.pendingAccounts = nil
-	}
 }
 
 // AddCanonicalKeys inserts pre-hashed U128 IDs into the corresponding bloom filters.
@@ -889,7 +838,9 @@ func (fs *FilterSet) PopulateFromStore(ctx context.Context, store dal.PebbleRead
 }
 
 // Rebuild recreates all bloom filters with new dimensions from the given
-// ClusterConfig. Existing filter data is discarded. The caller must purge
+// ClusterConfig, seeding account membership supplied by the caller before
+// publication. Seeds are consumed synchronously and never retained. Existing
+// filter data is discarded. The caller must purge
 // persisted blocks (0xE7) and trigger a full attribute scan to repopulate.
 //
 // The new snapshot is published as not-ready, so any reader that observes
@@ -897,7 +848,7 @@ func (fs *FilterSet) PopulateFromStore(ctx context.Context, store dal.PebbleRead
 // path. Without that coupling, a reader could observe ready=true from an
 // earlier snapshot and then load the new, still-empty one in a separate
 // atomic read, treating present keys as absent (#317).
-func (fs *FilterSet) Rebuild(cfg *commonpb.ClusterConfig) {
+func (fs *FilterSet) Rebuild(cfg *commonpb.ClusterConfig, seeds ...*BloomUpdates) {
 	snap := &filterSnapshot{}
 	for _, bt := range bloomTypes(cfg) {
 		bt.rebuild(snap, fs.meter)
@@ -912,12 +863,12 @@ func (fs *FilterSet) Rebuild(cfg *commonpb.ClusterConfig) {
 	// Carry forward all outstanding account writes before exposing the new
 	// snapshot: they may precede this configuration in the same prepared batch
 	// or belong to an earlier batch whose commit is still in flight.
-	for _, pending := range fs.pendingAccounts {
+	for _, seed := range seeds {
 		if snap.Volume != nil {
-			snap.Volume.addBatch(pending.volumes)
+			snap.Volume.addBatch(seed.Volumes)
 		}
 		if snap.Metadata != nil {
-			snap.Metadata.addBatch(pending.metadata)
+			snap.Metadata.addBatch(seed.Metadata)
 		}
 	}
 	fs.filters.Store(snap)

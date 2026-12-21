@@ -148,14 +148,15 @@ filters must therefore preserve canonical volume and account-metadata membership
 from every uncommitted proposal, including preceding pipelined batches. Cache
 replay cannot recover those canonical hashes from birth-scoped cache IDs.
 
-The FSM retains owned copies of those two kinds of hashes, indexed by proposal
-Raft index, before adding membership. Rebuild replays the retained hashes into
-the replacement filters under the readiness mutex before publishing their
-not-ready snapshot. The subsequent store scan covers committed rows. Only after
-a successful Pebble commit does the committer retire hashes through that batch's
-last applied index. Retirement and rebuild use the same mutex: either the
-replacement receives a pending key, or the key is already visible to its scan.
-Hashes are retained even for disabled types so a later enable can include pending
+The FSM Machine owns the pending-write queue and retains owned copies of those
+two kinds of hashes, indexed by proposal Raft index, before adding membership.
+The FSM supplies the retained hashes to Rebuild, which seeds the replacement
+filters under the readiness mutex before publishing their not-ready snapshot.
+The subsequent store scan covers committed rows. Only after a successful Pebble
+commit does the committer retire hashes through that batch's
+last applied index. Retirement and the rebuild handoff use the same FSM-owned
+mutex: either the replacement receives a pending key, or the key is already
+visible to its scan. Hashes are retained even for disabled types so a later enable can include pending
 writes. Preparation and commit failures remain fatal; retained memory is not a
 rollback mechanism, and no new projection seal is acknowledged on failure.
 
@@ -163,7 +164,10 @@ Retention and copying are proportional to canonical account keys in outstanding
 proposals, independent of stored account count and filter capacity. Commit
 retirement visits only completed proposals; rebuild replays outstanding keys
 once per configuration change. Ordinary adds retain their existing key-sized
-work, with one short mutex acquisition per proposal carrying account keys.
+work, with one short FSM mutex acquisition per proposal. FilterSet retains no
+pending writes or Raft indexes and receives seeds only for the rebuild call.
+A configuration rebuild holds the FSM mutex for this queue through replacement
+allocation, seeding and publication; commit retirement may wait for that work.
 No extra Pebble reads, writes, proposal bytes, or WAL fields are introduced.
 The existing complete replacement and seal persist the rebuilt filter at a
 subsequent rotation; recovery uses the existing sealed restore or full scan.

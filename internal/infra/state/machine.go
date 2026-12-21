@@ -103,6 +103,11 @@ type Machine struct {
 	// Updated during FSM apply, read during preload building.
 	BloomFilters *bloom.FilterSet
 
+	// pendingBloomMu serializes pending membership retention, rebuild, and
+	// retirement across the prepare and commit goroutines.
+	pendingBloomMu       sync.Mutex
+	pendingBloomAccounts []pendingBloomAccountKeys
+
 	// Metrics
 	logsAppendedCounter       metric.Int64Counter
 	rotationDurationHistogram metric.Float64Histogram
@@ -834,8 +839,9 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 // all post-commit side effects (sentinel checks, notifications, dispatches).
 //
 // This is the second half of the pipelining split. It does NOT hold fsm.mu
-// and only uses atomic fields, captured data from PreparedBatch, and
-// thread-safe notifier/channel operations.
+// and uses atomic fields, captured data from PreparedBatch, and thread-safe
+// notifier/channel operations. Pending Bloom retirement uses pendingBloomMu
+// to serialize with preparation and rebuild without acquiring fsm.mu.
 func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) error {
 	commitStart := time.Now()
 
@@ -846,7 +852,7 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	// A rebuild can now recover this batch's canonical account keys from
 	// Pebble. Retire only this committed prefix, preserving pipelined writes.
 	if fsm.BloomFilters != nil {
-		fsm.BloomFilters.CommitCanonicalKeys(pb.lastAppliedIndex)
+		fsm.commitBloomKeys(pb.lastAppliedIndex)
 	}
 	// Terminal backup history is durable now. Until this point status readers
 	// use the in-memory precommit projection left by BackupJobsState.terminate.
@@ -1765,7 +1771,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Update bloom filters with newly written keys (before batch.Commit).
 	if fsm.BloomFilters != nil {
-		fsm.BloomFilters.AddPendingCanonicalKeys(raftIndex, buffer.BloomUpdates())
+		fsm.addPendingBloomKeys(raftIndex, buffer.BloomUpdates())
 		if err := fsm.BloomFilters.PersistAccountBlocks(batch, buffer.BloomUpdates()); err != nil {
 			return nil, fmt.Errorf("persisting canonical account Bloom blocks: %w", err)
 		}
@@ -2181,4 +2187,54 @@ type ApplyEntriesResult struct {
 	// store checkpoint. The read index checkpoint is created separately by
 	// the index builder when it processes the log.
 	QueryCheckpointID uint64
+}
+
+// pendingBloomAccountKeys owns canonical hashes until their Pebble batch commits.
+// Birth-scoped cache keys cannot recover these hashes for a filter rebuild.
+type pendingBloomAccountKeys struct {
+	index   uint64
+	updates bloom.BloomUpdates
+}
+
+// addPendingBloomKeys retains account membership even while filters are disabled.
+// The prepare goroutine calls this in increasing Raft-index order.
+func (fsm *Machine) addPendingBloomKeys(index uint64, updates *bloom.BloomUpdates) {
+	fsm.pendingBloomMu.Lock()
+	defer fsm.pendingBloomMu.Unlock()
+	if len(updates.Volumes) != 0 || len(updates.Metadata) != 0 {
+		fsm.pendingBloomAccounts = append(fsm.pendingBloomAccounts, pendingBloomAccountKeys{
+			index:   index,
+			updates: bloom.BloomUpdates{Volumes: slices.Clone(updates.Volumes), Metadata: slices.Clone(updates.Metadata)},
+		})
+	}
+	fsm.BloomFilters.AddCanonicalKeys(updates)
+}
+
+// commitBloomKeys retires only the committed prefix. A failed batch must not
+// retire keys: memory may be ahead of Pebble and apply failures remain fatal.
+func (fsm *Machine) commitBloomKeys(appliedIndex uint64) {
+	fsm.pendingBloomMu.Lock()
+	defer fsm.pendingBloomMu.Unlock()
+	n := 0
+	for n < len(fsm.pendingBloomAccounts) && fsm.pendingBloomAccounts[n].index <= appliedIndex {
+		n++
+	}
+	clear(fsm.pendingBloomAccounts[:n])
+	fsm.pendingBloomAccounts = fsm.pendingBloomAccounts[n:]
+	if len(fsm.pendingBloomAccounts) == 0 {
+		fsm.pendingBloomAccounts = nil
+	}
+}
+
+// rebuildBloomFilters hands pending membership to the replacement before it is
+// published. Retirement shares this lock, so the subsequent scan either sees
+// committed rows or the replacement already contains their canonical hashes.
+func (fsm *Machine) rebuildBloomFilters(cfg *commonpb.ClusterConfig) {
+	fsm.pendingBloomMu.Lock()
+	defer fsm.pendingBloomMu.Unlock()
+	seeds := make([]*bloom.BloomUpdates, len(fsm.pendingBloomAccounts))
+	for i := range fsm.pendingBloomAccounts {
+		seeds[i] = &fsm.pendingBloomAccounts[i].updates
+	}
+	fsm.BloomFilters.Rebuild(cfg, seeds...)
 }
