@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/binary"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,49 @@ func TestPreparationFingerprintEncoding(t *testing.T) {
 	require.Equal(t, append(readKey[:16:16], absent[:16]...), journal.Reads()[0])
 	require.Equal(t, append(readKey[:16:16], presentEmpty[:16]...), journal.Reads()[1])
 	require.Equal(t, outputKey[:16], PreparationOutputFingerprint(0x01, key))
+}
+
+func TestReadPreparationAttribute(t *testing.T) {
+	t.Parallel()
+
+	const kind = attrcode.NumscriptVersion
+	key := NumscriptVersionKey{LedgerName: "ledger", Name: "script"}
+	projectAbsent := func(string) (string, bool) { return "", false }
+	loadEmpty := func() (string, error) { return "", nil }
+	failed := errors.New("attribute read failed")
+	var recorder PreparationReadJournal
+
+	_, journalErr, readErr := ReadPreparationAttribute(&recorder, kind, key,
+		func() (string, error) { return "", failed }, projectAbsent)
+	require.ErrorIs(t, readErr, failed)
+	require.NoError(t, journalErr)
+	require.Empty(t, recorder.Reads())
+
+	_, journalErr, readErr = ReadPreparationAttribute(&recorder, kind, key, loadEmpty, projectAbsent)
+	require.NoError(t, readErr)
+	require.NoError(t, journalErr)
+	require.Len(t, recorder.Reads(), 1)
+
+	verifier := VerifyPreparationReadsStrictly(recorder.Reads())
+	_, journalErr, readErr = ReadPreparationAttribute(verifier, kind, NumscriptVersionKey{LedgerName: "ledger", Name: "other"},
+		func() (string, error) {
+			t.Fatal("a mismatched key must be rejected before the read")
+
+			return "", nil
+		}, projectAbsent)
+	require.NoError(t, readErr)
+	require.ErrorContains(t, journalErr, "read differs from the declared call")
+
+	_, journalErr, readErr = ReadPreparationAttribute(verifier, kind, key, loadEmpty, func(value string) (string, bool) {
+		return value, true
+	})
+	require.NoError(t, readErr)
+	require.ErrorIs(t, journalErr, ErrStaleInputsResolution)
+
+	_, journalErr, readErr = ReadPreparationAttribute(verifier, kind, key, loadEmpty, projectAbsent)
+	require.NoError(t, readErr)
+	require.NoError(t, journalErr)
+	require.NoError(t, verifier.Complete())
 }
 
 func TestPreparationReadJournalDistinguishesAttributesWithSameKey(t *testing.T) {

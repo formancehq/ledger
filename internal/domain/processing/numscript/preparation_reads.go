@@ -26,43 +26,54 @@ type preparationValueSource struct {
 
 func (s *preparationValueSource) Balance(account, asset, color string) (*big.Int, error) {
 	key := domain.NewVolumeKey(s.ledger, account, asset, color)
-	read, readErr := s.journal.Begin(attrcode.Volume, key)
+	balance, journalErr, readErr := domain.ReadPreparationAttribute(s.journal, attrcode.Volume, key,
+		func() (*big.Int, error) { return s.source.Balance(account, asset, color) },
+		func(balance *big.Int) (string, bool) {
+			if balance == nil {
+				return "0", true
+			}
+
+			return balance.String(), true
+		})
 	if readErr != nil {
+		s.readError = readErr
+
 		return nil, readErr
 	}
-	balance, err := s.source.Balance(account, asset, color)
-	if err != nil {
-		s.readError = err
-
-		return nil, err
+	if journalErr != nil {
+		return balance, journalErr
 	}
 	if s.discovery != nil {
 		s.discovery.ReadVolumes[key] = struct{}{}
 	}
-	value := "0"
-	if balance != nil {
-		value = balance.String()
-	}
 
-	return balance, read.Observe(value, true)
+	return balance, nil
 }
 
 func (s *preparationValueSource) Metadata(account, key string) (string, bool, error) {
 	canonical := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: s.ledger, Account: account}, Key: key}
-	read, readErr := s.journal.Begin(attrcode.Metadata, canonical)
+	type observation struct {
+		value   string
+		present bool
+	}
+	metadata, journalErr, readErr := domain.ReadPreparationAttribute(s.journal, attrcode.Metadata, canonical,
+		func() (observation, error) {
+			value, present, err := s.source.Metadata(account, key)
+
+			return observation{value: value, present: present}, err
+		},
+		func(metadata observation) (string, bool) { return metadata.value, metadata.present })
 	if readErr != nil {
+		s.readError = readErr
+
 		return "", false, readErr
 	}
-	value, present, err := s.source.Metadata(account, key)
-	if err != nil {
-		s.readError = err
-
-		return "", false, err
+	if journalErr != nil {
+		return metadata.value, metadata.present, journalErr
 	}
-
 	if s.discovery != nil {
 		s.discovery.ReadMetadata[canonical] = struct{}{}
 	}
 
-	return value, present, read.Observe(value, present)
+	return metadata.value, metadata.present, nil
 }

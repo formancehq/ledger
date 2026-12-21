@@ -258,13 +258,13 @@ func checkRevertTargetObservation(
 		}
 	}
 
-	read, err := journal.Begin(attrcode.Transaction, key)
-	if err != nil {
-		return err
-	}
-	observed := read.ObserveRevertTarget(originalPostings, true)
+	// The guarded state read and metadata validation already succeeded.
+	observed := journal.ObserveAttribute(attrcode.Transaction, key, string(domain.RevertTargetDigest(originalPostings, true)), true)
 	if observed == nil {
 		return journal.Complete()
+	}
+	if !errors.Is(observed, domain.ErrStaleInputsResolution) {
+		return observed
 	}
 
 	initial, ok := ctx.batchInitialNextTxID[key.LedgerName]
