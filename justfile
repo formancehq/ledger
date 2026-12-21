@@ -329,7 +329,7 @@ test-e2e-local processes="2" seed="":
 
 # Check local Cluster orchestration without starting Ledger
 test-e2e-cluster-runner:
-    python3 -B -m unittest discover -s scripts -p test_e2e_cluster_local.py
+    python3 -B -m unittest discover -s scripts -p 'test_e2e_cluster_*.py'
 
 # Run end-to-end tests with all optional features
 test-e2e-full:
