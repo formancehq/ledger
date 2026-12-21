@@ -63,8 +63,10 @@ var errGateNotReady domain.Classifiable = errWriteGateNotReady{}
 // nil when none is available.
 type peerConnections interface {
 	GetConnection(peerID uint64) *grpc.ClientConn
-	// RestartConnection tears down and re-dials the peer's connection.
-	RestartConnection(peerID uint64) error
+	// RestartConnectionIfCurrent tears down and re-dials the peer's connection
+	// only when conn is still the one the pool holds. It reports whether a
+	// restart was attempted.
+	RestartConnectionIfCurrent(peerID uint64, conn *grpc.ClientConn) (bool, error)
 }
 
 // peerRestartAfterFailures is the number of consecutive failed disk usage polls
@@ -73,6 +75,13 @@ type peerConnections interface {
 // an address that no longer belongs to the peer after a restart), and nothing
 // else replaces it when the pool runs without TLS.
 const peerRestartAfterFailures = 3
+
+// peerFailureCount is the number of consecutive failed polls on one specific
+// connection. A different connection for the same peer starts from zero.
+type peerFailureCount struct {
+	conn  *grpc.ClientConn
+	count int
+}
 
 // HealthChecker periodically samples disk usage and clock skew across cluster
 // nodes and maintains the write-gate state (gateState). It runs on every node
@@ -97,9 +106,9 @@ type HealthChecker struct {
 	pollFailures    metric.Int64Counter
 	checkNow        chan struct{}
 
-	// peerFailures counts consecutive failed polls per peer. Only the check
-	// goroutine touches it.
-	peerFailures map[uint64]int
+	// peerFailures counts consecutive failed polls per peer connection. Only
+	// the check goroutine touches it.
+	peerFailures map[uint64]peerFailureCount
 
 	w worker.Worker
 }
@@ -339,7 +348,7 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 			}).Errorf("Failed to get disk usage from peer")
 
 			hc.pollFailures.Add(context.Background(), 1, metric.WithAttributes(attribute.String("peer", strconv.FormatUint(peerID, 10))))
-			hc.restartStuckPeer(peerID)
+			hc.restartStuckPeer(peerID, conn)
 
 			reports = append(reports, nodeUsageReport{
 				nodeID:   peerID,
@@ -600,26 +609,41 @@ func (hc *HealthChecker) logIfAtBlock(nodeID uint64, walUsed, walTotal uint64, w
 	}
 }
 
-// restartStuckPeer re-dials the connection to a peer once its polls have failed
-// peerRestartAfterFailures times in a row, then starts counting again.
-func (hc *HealthChecker) restartStuckPeer(peerID uint64) {
+// restartStuckPeer re-dials the connection to a peer once polls on that same
+// connection have failed peerRestartAfterFailures times in a row, then starts
+// counting again. The pool only restarts the connection if it is still the one
+// that failed, so a replacement made in the meantime (for example by the TLS
+// monitor) is never torn down because of failures on the old one.
+func (hc *HealthChecker) restartStuckPeer(peerID uint64, conn *grpc.ClientConn) {
 	if hc.peerFailures == nil {
-		hc.peerFailures = make(map[uint64]int)
+		hc.peerFailures = make(map[uint64]peerFailureCount)
 	}
 
-	hc.peerFailures[peerID]++
-	if hc.peerFailures[peerID] < peerRestartAfterFailures {
+	failures := hc.peerFailures[peerID]
+	if failures.conn != conn {
+		failures = peerFailureCount{conn: conn}
+	}
+
+	failures.count++
+	if failures.count < peerRestartAfterFailures {
+		hc.peerFailures[peerID] = failures
+
 		return
 	}
 
 	delete(hc.peerFailures, peerID)
 
-	if err := hc.servicePool.RestartConnection(peerID); err != nil {
+	restarted, err := hc.servicePool.RestartConnectionIfCurrent(peerID, conn)
+	if err != nil {
 		hc.logger.WithFields(map[string]any{
 			"node_id": peerID,
 			"error":   err,
 		}).Errorf("Failed to restart connection to peer")
 
+		return
+	}
+
+	if !restarted {
 		return
 	}
 
