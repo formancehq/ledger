@@ -67,6 +67,8 @@ otherwise audit a verdict with unhandled evidence. Exercise a committed
 proposal carrying unrelated preparation evidence on a direct order that
 would fail or skip. A clean retry with the same key must evaluate the
 order and audit the new outcome.
+A confirmed `REVERT_TARGET_CREATED_IN_BATCH` is a definitive failure
+and must replay under the same key without writing a second audit entry.
 
 Static Numscript validation runs over the whole batch before state-dependent
 script preparation. Test an earlier order that exceeds the read limit when

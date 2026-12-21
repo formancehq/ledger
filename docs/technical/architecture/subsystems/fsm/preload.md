@@ -106,7 +106,11 @@ use current values while its accesses stay covered. A change that leads to
 a new uncovered key triggers a retry before lookup. Library selectors and
 deferred planning verify observations strictly. Revert verification binds
 the target ID and ordered postings before any volume read. Audit replay
-derives the postings from replayed business state.
+derives the postings from replayed business state. If the bound target
+observation differs because an earlier order in the same proposal created
+the target, apply audits `REVERT_TARGET_CREATED_IN_BATCH`. If the target
+predates the proposal, a changed observation requests re-admission
+without writing audit.
 
 That is a different thing from the `attrCode` → resolver registry described in the next section, which **is** central. Conflating the two is what made the older wording confusing:
 

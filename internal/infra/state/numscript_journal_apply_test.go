@@ -212,3 +212,38 @@ func TestFSMApplyRejectsUnconsumedPreparationEvidenceBeforeAudit(t *testing.T) {
 		})
 	}
 }
+
+func TestFSMApplyAuditsRevertTargetCreatedInBatch(t *testing.T) {
+	t.Parallel()
+
+	machine, store, _ := newTestMachine(t)
+	const ledger = "same-batch-revert"
+	setup, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
+	require.NoError(t, err)
+	require.NoError(t, setup.Results[0].Error)
+	before := machine.State.NextAuditSequenceID
+
+	batch := func(id uint64) *raftcmdpb.Proposal {
+		create := createTransactionOrder(ledger, false, newPosting("world", "alice", "USD/2", 5))
+		proposal := makeProposal(id, create, revertTransactionOrder(ledger, 1))
+		proposal.Idempotency = &commonpb.Idempotency{Key: "create-and-revert"}
+
+		return proposal
+	}
+	result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, batch(2)))
+	require.NoError(t, err)
+	var sameBatch *domain.ErrRevertTargetCreatedInBatch
+	require.ErrorAs(t, result.Results[0].Error, &sameBatch)
+	require.EqualValues(t, 1, sameBatch.TransactionID)
+	require.Empty(t, result.Results[0].Logs)
+	require.True(t, result.Results[0].AuditEntryWritten)
+	require.Equal(t, before+1, machine.State.NextAuditSequenceID)
+
+	replay, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, batch(3)))
+	require.NoError(t, err)
+	var replayed *domain.ReplayedFailure
+	require.ErrorAs(t, replay.Results[0].Error, &replayed)
+	require.Equal(t, domain.ErrReasonRevertTargetCreatedInBatch, replayed.Reason())
+	require.True(t, replay.Results[0].Replayed)
+	require.False(t, replay.Results[0].AuditEntryWritten)
+}
