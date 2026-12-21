@@ -173,8 +173,16 @@ map directly, without an auxiliary candidate-key index or unrelated scans. State
 by candidate accounts and touched keys in the request, independent of retained
 assets/colors. Successfully read base balances and charts are memoized for that
 admission attempt. NORMAL-only charts need no pattern compilation; mixed charts
-reuse an ephemeral-only candidate list until the chart changes. Chart loading
-still performs one ledger read per ledger in a scripted batch; no lifecycle locks cross proposal submission. Posting-only
+reuse an ephemeral-only candidate list until the chart changes. Chart observation
+uses the preload builder's current immutable ledger-cache entry, checking its
+collision tag. A missing, tombstoned or nil cache entry falls back to Pebble.
+Hot scripted batches perform no primary ledger read or ledger decode for this
+observation. Each admission attempt gets a fresh chart view; successful in-batch
+chart edits remain local to the predictor. These speculative observations do
+not seed preload, grant coverage, or bypass apply-time chart selection. The
+cache can already contain a prepared write before Pebble commit; a failed
+merge or commit is fatal, and ordinary concurrent changes retain admission
+retry semantics. No cache lock or lifecycle lock crosses proposal submission. Posting-only
 batches skip this additional admission work. Audit replay, the independent
 incarnation verifier, and the log-replay checker apply the same order boundaries;
 checkpoint restore retains the final committed lifetime. Admission and apply

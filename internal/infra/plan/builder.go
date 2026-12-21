@@ -142,6 +142,34 @@ func (p *Builder) Loaders() *preload.Loaders {
 	return p.loaders
 }
 
+// ReadLedger observes the latest available ledger configuration for speculative
+// admission planning. Live cache values are immutable; callers must clone the
+// reader before mutation. This is neither a read barrier nor a preload seed:
+// apply still uses its covered scope. A cache value may precede the corresponding
+// Pebble commit. Merge or commit failure is fatal; normal concurrent changes
+// remain speculative observations.
+func (p *Builder) ReadLedger(ledgerName string) (commonpb.LedgerInfoReader, error) {
+	canonical := (domain.LedgerKey{Name: ledgerName}).Bytes()
+	id, tag := attributes.MakeKey(canonical)
+	if entry, found := p.cache.Ledgers.Get(id); found {
+		if entry.Tag != tag {
+			return nil, &attributes.ErrCollisionDetected{Bytes: canonical, OriginalTag: entry.Tag, NewTag: tag}
+		}
+		if !entry.Deleted && entry.Data != nil {
+			return entry.Data.AsReader(), nil
+		}
+	}
+	info, err := p.attrs.Ledger.Get(p.store, canonical)
+	if err != nil {
+		return nil, err
+	}
+	if info == nil {
+		return nil, nil
+	}
+
+	return info.AsReader(), nil
+}
+
 // ReadBoundaries reads the current LedgerBoundaries for the given ledger
 // directly from Pebble (not from the cache overlay).
 func (p *Builder) ReadBoundaries(ledgerName string) (*raftcmdpb.LedgerBoundaries, error) {

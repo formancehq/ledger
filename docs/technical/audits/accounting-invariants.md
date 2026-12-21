@@ -204,6 +204,13 @@ Ordinary NORMAL and TRANSIENT addresses retain pre-existing proposal-boundary fi
 
 For script dependency discovery, admission predicts metadata invalidation only for current or proposed EPHEMERAL address patterns, including hidden fallbacks and future chart conversions. Ordinary mixed-batch addresses get no predictor incarnation or balance reads. Candidate live-cell state reuses balance overlays and tracks zero/nonzero flags; closure clears only indexed candidate metadata. Preserve skipped-order parity and all-asset/color closure without enumerating retained state or creating incarnations in admission. Exercise `TestEphemeralMetadataIgnoresNormalCellsInMixedChart`, `TestEphemeralMetadataWaitsForAllAssetsAndColors`, and the admission chart-conversion and skipped-addition controls.
 
+Admission observes the ledger chart through the preload builder's immutable
+ledger-cache reader with collision-tag validation and a Pebble fallback for
+missing, tombstoned or nil entries. This speculative observation never grants
+coverage or supplies a preload seed. Exercise hot-cache primary-read avoidance,
+cache replacement between attempts, cold fallback, and unchanged in-batch
+conversion/skip parity. Predictor edits must not mutate cached account types.
+
 ## Explicit account effects
 
 Processors own order-local first/final volume snapshots and touched metadata

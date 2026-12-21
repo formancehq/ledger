@@ -245,6 +245,23 @@ the normal hash, expiry and conflict checks. A key miss returns
 outcome. The reduced batch must also fit the transport envelope. An unkeyed
 oversized batch fails at admission.
 
+## Speculative ledger observations during admission
+
+Before script dependency discovery, `Builder.ReadLedger` observes the current
+immutable ledger attribute-cache entry with collision-tag validation. Hot
+ledgers require no Pebble read or protobuf decode. A missing, tombstoned or nil
+entry falls back to the primary store. The reader is borrowed and immutable;
+the admission predictor owns its mutable chart copy and in-batch chart edits.
+Each new admission attempt observes the cache again rather than retaining a
+separate configuration cache.
+
+This observation does not fabricate a preload seed, grant coverage, or change
+`Build` and proposal-guard validation. Discovery remains speculative and apply
+uses its covered chart. Published cache state may precede the corresponding
+Pebble commit: Merge and commit failures are fatal, while normal concurrent
+changes retain existing admission retry behavior. No cache lock is held while
+using the reader or submitting the proposal.
+
 ## Layers 2 and 3 — resolution and loading (typed)
 
 `internal/infra/plan/attribute_resolvers.go` holds a `map[byte]attrResolver`, with **13** registered `dal.SubAttr*` codes:

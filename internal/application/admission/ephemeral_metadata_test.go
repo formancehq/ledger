@@ -251,3 +251,40 @@ func TestEphemeralMetadataRemovedPatternRetainsTrackedAccountPolicy(t *testing.T
 	require.True(t, predictor.tracks(key), "removing EPHEMERAL must retain an already tracked account")
 	require.Len(t, chart.compiled, 1, "tracked accounts still need the active TRANSIENT policy")
 }
+
+func TestEphemeralMetadataHotChartDoesNotReadPrimaryLedger(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	ledger := domain.LedgerKey{Name: "metadata-replay"}
+	// The harness created the ledger through committed FSM apply, so its
+	// immutable configuration is hot. Poison only the primary row to detect
+	// a redundant read without adding a production read hook.
+	batch := h.admission.store.OpenWriteSession()
+	primary := append([]byte{dal.ZoneAttributes, dal.SubAttrLedger}, ledger.Bytes()...)
+	require.NoError(t, batch.SetBytes(primary, []byte{0xff}))
+	require.NoError(t, batch.Commit())
+	_, err := h.admission.attrs.Ledger.Get(h.admission.store, ledger.Bytes())
+	require.Error(t, err, "poison must detect a primary ledger read")
+	for range 2 {
+		effects := ephemeralMetadataEffects(t, h)
+		require.Empty(t, effects.ephemeral.charts[ledger.Name].types)
+		require.Nil(t, effects.ephemeral.accounts)
+	}
+}
+
+func TestEphemeralMetadataChartObservesLatestCachedAccountTypes(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	ledger := domain.LedgerKey{Name: "metadata-replay"}
+	initial := ephemeralMetadataEffects(t, h)
+	require.Empty(t, initial.ephemeral.charts[ledger.Name].types)
+	_, err := h.admission.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", actions.AddEphemeralAccountTypeAction(ledger.Name, "ephemeral", "ephemeral:{id}")))
+	require.NoError(t, err)
+	after := ephemeralMetadataEffects(t, h)
+	require.Contains(t, after.ephemeral.charts[ledger.Name].types, "ephemeral")
+	// In-batch changes to the predictor must never mutate the cached ledger.
+	delete(after.ephemeral.charts[ledger.Name].types, "ephemeral")
+	current, found := h.machine.Registry.Ledgers.KeyStore().GetEntry(ledger.Bytes())
+	require.True(t, found)
+	require.Contains(t, current.Data.GetAccountTypes(), "ephemeral")
+}

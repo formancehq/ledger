@@ -83,13 +83,17 @@ func (p *ephemeralMetadata) chart(a *Admission, order *raftcmdpb.Order) (*epheme
 		}
 		p.charts[ls.GetLedger()] = chart
 	} else if chart == nil {
-		info, err := a.attrs.Ledger.Get(a.store, (domain.LedgerKey{Name: ls.GetLedger()}).Bytes())
+		info, err := a.builder.ReadLedger(ls.GetLedger())
 		if err != nil {
 			return nil, err
 		}
 		chart = &ephemeralMetadataChart{types: make(map[string]*commonpb.AccountType)}
 		if info != nil {
-			maps.Copy(chart.types, info.GetAccountTypes())
+			info.GetAccountTypes().Range(func(name string, typ commonpb.AccountTypeReader) bool {
+				chart.types[name] = typ.Mutate()
+
+				return true
+			})
 		}
 		p.charts[ls.GetLedger()] = chart
 		p.compileChart(ls.GetLedger(), chart)
