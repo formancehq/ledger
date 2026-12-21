@@ -49,3 +49,21 @@ func ProjectPosting(ledger string, posting *commonpb.Posting, cache AssetPrecisi
 
 	return effect
 }
+
+// ReversePostings builds compensating postings in reverse execution order.
+// A later hop must return funds to an intermediate account before that
+// account can return funds along the earlier hop.
+func ReversePostings(postings []*commonpb.Posting) []*commonpb.Posting {
+	reversed := make([]*commonpb.Posting, len(postings))
+	for i, posting := range postings {
+		reversed[len(postings)-1-i] = &commonpb.Posting{
+			Source:      posting.GetDestination(),
+			Destination: posting.GetSource(),
+			Asset:       posting.GetAsset(),
+			Color:       posting.GetColor(),
+			Amount:      posting.GetAmount(),
+		}
+	}
+
+	return reversed
+}

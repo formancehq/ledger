@@ -83,6 +83,9 @@ Use `TestExplicitPostingEffectsFeedLaterNumscript` to check a later
 Numscript observes earlier explicit postings. Include colored and
 uncolored volumes and a self-posting. Assert the resulting cumulative
 input and output independently of the shared posting projection.
+Use `TestRevertPostingEffectsFeedLaterNumscript` to check a chained,
+multi-color revert. Compare the journal's original postings, the
+compensating posting order and the actual balance observed by the next order.
 
 ## Projection and replay boundaries
 

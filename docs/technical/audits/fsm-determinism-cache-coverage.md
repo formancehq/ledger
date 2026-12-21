@@ -267,6 +267,10 @@ For explicit postings, trace `ProjectPosting` through admission coverage,
 its batch balance view and the FSM debit and credit reads. Check that the
 canonical asset and color select the same volumes in all three paths,
 including two legs on the same volume key.
+For reverts, trace the journaled original postings separately from the
+shared projection of compensating postings. Check that the coverage
+and balance view reflect the compensation, while the journal still
+identifies the observed target in its stored order.
 
 ## Post-commit lifecycle expectations
 

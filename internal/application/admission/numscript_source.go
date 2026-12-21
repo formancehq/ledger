@@ -131,6 +131,16 @@ func (b *batchEffects) addBalanceDelta(key domain.VolumeKey, delta *big.Int) {
 	b.balanceDeltas[key] = new(big.Int).Set(delta)
 }
 
+// addPostings accumulates the net balance effects visible to later orders.
+func (b *batchEffects) addPostings(ledger string, postings []*commonpb.Posting) {
+	for _, posting := range postings {
+		effect := domain.ProjectPosting(ledger, posting, nil)
+		amount := effect.Amount.ToBig()
+		b.addBalanceDelta(effect.Debit, new(big.Int).Neg(amount))
+		b.addBalanceDelta(effect.Credit, amount)
+	}
+}
+
 // mergeDiscovery folds a resolved order's effects into the batch accumulator.
 func (b *batchEffects) mergeDiscovery(deltas map[domain.VolumeKey]*big.Int, metaWrites map[domain.MetadataKey]string) {
 	for key, delta := range deltas {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -1513,34 +1512,16 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 					len(applyData.CreateTransaction.GetPostings()) == 0)
 
 			if !scriptBacked {
-				for _, posting := range applyData.CreateTransaction.GetPostings() {
-					effect := domain.ProjectPosting(ledgerName, posting, nil)
-					coverage.AddVolumeKey(p, effect.Debit)
-					coverage.AddVolumeKey(p, effect.Credit)
-				}
+				coverage.AddPostingNeeds(p, ledgerName, applyData.CreateTransaction.GetPostings())
 			}
 
 		case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
 			addTransactionTargetNeeds(p, ledgerName, applyData.RevertTransaction.GetTransactionId())
 
-			// The reversed postings touch the same accounts as the original;
-			// admission resolved them at order-build time into the overlay
-			// sidecar (the order itself carries only caller intent).
-			//
-			// When the target was observed absent there is nothing to declare.
-			// That observation is bound into the order's preparation_read_journal,
-			// so if apply finds the transaction after all it rejects the order
-			// before reading an undeclared volume instead of tripping the
-			// coverage gate.
-			// No state test: the loop declares one need per stored posting, and
-			// only a present observation ever carries any, so unobserved and
-			// absent both fall through declaring nothing. bindRevertTargetRead
-			// refuses the unobserved case before the order can reach Raft.
+			// A missing target contributes no volume needs. Its journal
+			// lets apply detect a newly present target before reading volumes.
 			observation := overlay.revertTarget(ledgerName, applyData.RevertTransaction)
-			for _, posting := range observation.postings {
-				addVolumeNeed(p, ledgerName, posting.GetDestination(), posting.GetAsset(), posting.GetColor())
-				addVolumeNeed(p, ledgerName, posting.GetSource(), posting.GetAsset(), posting.GetColor())
-			}
+			coverage.AddPostingNeeds(p, ledgerName, observation.compensatingPostings)
 
 		case *raftcmdpb.LedgerApplyOrder_AddMetadata:
 			if target, ok := applyData.AddMetadata.GetTarget().GetTarget().(*commonpb.Target_Account); ok {
@@ -1894,35 +1875,14 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 				continue
 			}
 
-			// A revert applies each original posting reversed (original
-			// destination becomes source, original source becomes
-			// destination — see processRevertTransaction), so the net balance
-			// delta is the inverse of the original: source +amount, dest
-			// −amount relative to the original posting. The postings come from
-			// the sidecar admission filled at order-build time, not the order.
-			//
-			// A target admission observed as absent contributes nothing: apply
-			// will reject this order — as not-found, as a stale observation, or
-			// as a target this batch creates — so it neither moves balances nor
-			// marks the transaction reverted. Folding it as a zero-delta revert
-			// would leave the effect accumulator claiming a reversion that never
-			// happens, and mispredict a later order in the same batch.
+			// An absent target contributes neither balance changes nor a
+			// reversion marker to the predicted view.
 			observation := overlay.revertTarget(ledgerName, applyData.RevertTransaction)
 			if !observation.found() {
 				continue
 			}
 
-			for _, posting := range observation.postings {
-				amount := posting.GetAmount().ToBigInt()
-				effects.addBalanceDelta(
-					domain.NewVolumeKey(ledgerName, posting.GetSource(), posting.GetAsset(), posting.GetColor()),
-					amount,
-				)
-				effects.addBalanceDelta(
-					domain.NewVolumeKey(ledgerName, posting.GetDestination(), posting.GetAsset(), posting.GetColor()),
-					new(big.Int).Neg(amount),
-				)
-			}
+			effects.addPostings(ledgerName, observation.compensatingPostings)
 
 			// Record the reverted tx so a later same-batch revert of it is
 			// predicted to skip (TRANSACTION_ALREADY_REVERTED), matching the
@@ -2052,12 +2012,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// but its balance effects still feed later orders' resolution in this
 			// batch (EN-1406 P1-1), so fold them into the accumulator before moving
 			// on. balance = input − output: source −amount, destination +amount.
-			for _, posting := range createTx.CreateTransaction.GetPostings() {
-				effect := domain.ProjectPosting(ledgerName, posting, nil)
-				amount := effect.Amount.ToBig()
-				effects.addBalanceDelta(effect.Debit, new(big.Int).Neg(amount))
-				effects.addBalanceDelta(effect.Credit, amount)
-			}
+			effects.addPostings(ledgerName, createTx.CreateTransaction.GetPostings())
 
 			// Caller-supplied account metadata on a postings-only order is also a
 			// write a later meta() could read.
@@ -2857,35 +2812,32 @@ func (a *Admission) resolveRevertTarget(_ context.Context, _ string, payload *se
 // `txID >= boundaries.GetNextTransactionId()` check audits
 // ErrTransactionNotFound.
 //
-// It returns the observation rather than (postings, found) so no call site can
-// keep the postings and drop the presence bit: the two are one fact, and an
-// absent target must stay distinguishable from a present one for the digest
-// bound into the order (see domain.RevertTargetDigest).
+// The journal binds the original postings and their presence. The sidecar
+// carries the compensating postings used for coverage and the batch balance view.
 func (a *Admission) observeRevertTarget(ledgerName string, transactionID uint64) (revertTargetObservation, error) {
 	key := domain.TransactionKey{LedgerName: ledgerName, ID: transactionID}
 	var journal domain.PreparationReadJournal
-	observation, journalErr, readErr := domain.ReadPreparationAttribute(&journal, dal.SubAttrTransaction, key,
-		func() (revertTargetObservation, error) {
-			state, err := a.attrs.Transaction.Get(a.store, key.Bytes())
-			if errors.Is(err, domain.ErrNotFound) || (err == nil && state == nil) {
-				return absentRevertTarget(), nil
-			}
-			if err != nil {
-				return revertTargetObservation{}, err
-			}
+	state, journalErr, readErr := domain.ReadPreparationAttribute(&journal, dal.SubAttrTransaction, key,
+		func() (*commonpb.TransactionState, error) {
+			state, _, err := domain.ReadOptionalAttribute(key, func(key domain.TransactionKey) (*commonpb.TransactionState, error) {
+				return a.attrs.Transaction.Get(a.store, key.Bytes())
+			})
 
-			return presentRevertTarget(state.GetPostings()), nil
+			return state, err
 		},
-		func(observation revertTargetObservation) (string, bool) {
-			found := observation.found()
-
-			return string(domain.RevertTargetDigest(observation.postings, found)), found
+		func(state *commonpb.TransactionState) (string, bool) {
+			return string(domain.RevertTargetDigest(state.GetPostings(), state != nil)), state != nil
 		})
 	if readErr != nil {
 		return revertTargetObservation{}, fmt.Errorf("reading transaction state: %w", readErr)
 	}
 	if journalErr != nil {
 		return revertTargetObservation{}, journalErr
+	}
+
+	observation := absentRevertTarget()
+	if state != nil {
+		observation = presentRevertTarget(state.GetPostings())
 	}
 	observation.reads = journal.Reads()
 

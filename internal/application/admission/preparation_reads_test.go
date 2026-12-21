@@ -649,3 +649,76 @@ send $available (source = @alice destination = @merchant)`)
 		require.Equal(t, tc.output, volume.GetOutput().GetV0())
 	}
 }
+
+func TestRevertPostingEffectsFeedLaterNumscript(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "metadata-replay"
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	posting := func(source, destination, color string, amount uint64) *commonpb.Posting {
+		return &commonpb.Posting{
+			Source: source, Destination: destination, Asset: "USD/2", Color: color,
+			Amount: commonpb.NewUint256FromUint64(amount),
+		}
+	}
+	original := []*commonpb.Posting{
+		posting("world", "alice", "RED", 75),
+		posting("alice", "bob", "RED", 75),
+		posting("world", "alice", "", 100),
+		posting("alice", "bob", "", 100),
+	}
+	created, err := h.admission.Admit(ctx, numscriptReplayBatch("",
+		skipReplayCreate("", false, &servicepb.CreateTransactionPayload{Postings: []*commonpb.Posting{posting("world", "bob", "", 30)}}),
+		skipReplayCreate("", false, &servicepb.CreateTransactionPayload{Postings: original}),
+	))
+	require.NoError(t, err)
+	require.Len(t, created.Logs, 2)
+	target := created.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.NotZero(t, target.GetId())
+
+	revert := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: ledger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_RevertTransaction{
+			RevertTransaction: &servicepb.RevertTransactionPayload{TransactionId: target.GetId()},
+		}},
+	}}}
+	script := stateReadInline(`vars { monetary $available = balance(@bob, USD/2) }
+send $available (source = @bob destination = @merchant)`)
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("", revert, script))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 2)
+
+	batch := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
+	require.Len(t, batch, 2)
+	targetReads := domain.VerifyPreparationReadsStrictly(batch[0].GetTechnical().GetPreparationReadJournal().GetReads())
+	targetKey := domain.TransactionKey{LedgerName: ledger, ID: target.GetId()}
+	require.NoError(t, targetReads.ObserveAttribute(dal.SubAttrTransaction, targetKey, string(domain.RevertTargetDigest(original, true)), true))
+	require.NoError(t, targetReads.Complete())
+
+	reverted := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction()
+	want := []*commonpb.Posting{
+		posting("bob", "alice", "", 100),
+		posting("alice", "world", "", 100),
+		posting("bob", "alice", "RED", 75),
+		posting("alice", "world", "RED", 75),
+	}
+	require.Len(t, reverted.GetPostings(), len(want))
+	for i, expected := range want {
+		require.True(t, expected.EqualVT(reverted.GetPostings()[i]), "revert posting %d", i)
+	}
+
+	scriptReads := domain.VerifyPreparationReadsStrictly(batch[1].GetTechnical().GetPreparationReadJournal().GetReads())
+	bobKey := domain.NewVolumeKey(ledger, "bob", "USD/2", "")
+	require.NoError(t, scriptReads.ObserveAttribute(dal.SubAttrVolume, bobKey, "30", true))
+	later := result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, later.GetPostings(), 1)
+	require.True(t, posting("bob", "merchant", "", 30).EqualVT(later.GetPostings()[0]))
+
+	redKey := domain.NewVolumeKey(ledger, "bob", "USD/2", "RED")
+	volume, err := h.admission.attrs.Volume.Get(h.admission.store, redKey.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, volume)
+	require.EqualValues(t, 75, volume.GetInput().GetV0())
+	require.EqualValues(t, 75, volume.GetOutput().GetV0())
+}

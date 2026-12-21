@@ -102,15 +102,11 @@ type bulkOverlay struct {
 //     observation in its own right: it is bound into preparation_read_journal so
 //     apply rejects a stale view before reading an undeclared volume.
 //   - revertTargetPresent — admission read the target and declares volume
-//     coverage from its postings, exactly as stored.
+//     coverage from its compensating postings.
 //
-// Present carries the stored posting set verbatim, including an empty one. That
-// is not folded into absent on purpose: the two must stay distinguishable in the
-// digest, and a stored transaction with no postings is a broken projection that
-// processRevertTransaction rejects as ErrTransactionStateInconsistent before the
-// observation check ever runs (invariant #7). Create refuses an empty
-// transaction, so the case does not arise; reporting it as absent would classify
-// a broken projection as a stale or same-batch mismatch instead.
+// A present target with an empty posting set is distinct from an absent
+// target. The journal binds that presence and the FSM reports the inconsistent
+// target before it verifies the observation.
 type revertTargetState uint8
 
 const (
@@ -123,9 +119,9 @@ const (
 // target in the local store. Its zero value is the unobserved state, so a miss
 // on the overlay map reads correctly without a second return value.
 type revertTargetObservation struct {
-	state    revertTargetState
-	postings []*commonpb.Posting
-	reads    [][]byte
+	state                revertTargetState
+	compensatingPostings []*commonpb.Posting
+	reads                [][]byte
 }
 
 // absentRevertTarget records that admission looked and the transaction was not
@@ -134,9 +130,9 @@ func absentRevertTarget() revertTargetObservation {
 	return revertTargetObservation{state: revertTargetAbsent}
 }
 
-// presentRevertTarget records the postings admission read for the target.
+// presentRevertTarget stores the compensating postings for an observed target.
 func presentRevertTarget(postings []*commonpb.Posting) revertTargetObservation {
-	return revertTargetObservation{state: revertTargetPresent, postings: postings}
+	return revertTargetObservation{state: revertTargetPresent, compensatingPostings: domain.ReversePostings(postings)}
 }
 
 // observed reports whether a lookup happened at all, as opposed to finding
