@@ -628,11 +628,6 @@ func TestProcessOrder_RejectsInvalidPreparationJournalOutcome(t *testing.T) {
 			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, ExpectedOutputs: [][]byte{{1}}},
 			reason:  "preload-unavailable journal carries expected outputs",
 		},
-		{
-			name:    "re-plan without script",
-			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_REPLAN},
-			reason:  "only scripted orders can request re-planning",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

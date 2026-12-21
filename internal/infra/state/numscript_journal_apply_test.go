@@ -70,3 +70,65 @@ func TestFSMApplyAllowsDirectOrdersWithOrWithoutEmptyJournal(t *testing.T) {
 	require.NoError(t, result.Results[0].Error)
 	require.True(t, result.Results[0].AuditEntryWritten)
 }
+
+func TestFSMApplyRejectsUnconsumedPreparationEvidence(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		journal *raftcmdpb.PreparationReadJournal
+		reason  string
+	}{
+		{
+			name:    "unconsumed read",
+			journal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{make([]byte, 32)}},
+			reason:  "preparation journal read 0: unconsumed reads",
+		},
+		{
+			name:    "unconsumed expected output",
+			journal: &raftcmdpb.PreparationReadJournal{ExpectedOutputs: [][]byte{make([]byte, 16)}},
+			reason:  "expected outputs require covered execution reads",
+		},
+		{
+			name:    "unhandled replan",
+			journal: &raftcmdpb.PreparationReadJournal{Outcome: raftcmdpb.PreparationReadJournal_REPLAN},
+			reason:  "preparation failure requires re-planning",
+		},
+		{
+			name: "unhandled limit",
+			journal: &raftcmdpb.PreparationReadJournal{
+				Outcome:       raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED,
+				LimitExceeded: &raftcmdpb.ExecutionPlanLimit{Size: 2, Limit: 1},
+			},
+			reason: "unhandled preparation read limit",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			machine, store, _ := newTestMachine(t)
+			const ledger = "unconsumed"
+			order := createLedgerOrder(ledger)
+			order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: tc.journal}
+			proposal := makeProposal(1, order)
+			proposal.Idempotency = &commonpb.Idempotency{Key: "create"}
+			before := machine.State.NextAuditSequenceID
+			result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, proposal))
+			require.NoError(t, err)
+			var invalid *domain.ErrInvalidExecutionPlan
+			require.ErrorAs(t, result.Results[0].Error, &invalid)
+			require.Equal(t, tc.reason, invalid.Reason_)
+			require.Empty(t, result.Results[0].Logs)
+			require.False(t, result.Results[0].AuditEntryWritten)
+			require.Equal(t, before, machine.State.NextAuditSequenceID)
+
+			retry := makeProposal(2, createLedgerOrder(ledger))
+			retry.Idempotency = proposal.GetIdempotency()
+			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, retry))
+			require.NoError(t, err)
+			require.NoError(t, result.Results[0].Error)
+			require.False(t, result.Results[0].Replayed)
+			require.True(t, result.Results[0].AuditEntryWritten)
+		})
+	}
+}
