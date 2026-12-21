@@ -569,6 +569,8 @@ func (c *Checker) bulksOutstandingAt(maxTicket uint64) bool {
 func (c *Checker) rejectionExplains(e auditEntry) bool {
 	shape := rejectedBulk{ledgers: strings.Join(e.ledgers, ","), orders: e.orderCount, reason: e.reason, details: e.details}
 	if _, ok := c.rejections[shape]; ok {
+		emitCoverage(e.details != "", coverageAuditDetailsMessage, internal.Details{"reason": e.reason})
+
 		return true
 	}
 

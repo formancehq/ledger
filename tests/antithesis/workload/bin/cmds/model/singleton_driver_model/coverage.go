@@ -85,6 +85,8 @@ const (
 	coverageDescriptionMessage    = coveragePrefix + "a numscript description was read back"
 	coverageMetadataOnlyMessage   = coveragePrefix + "a metadata-only numscript execution committed"
 	coverageBackPageMessage       = coveragePrefix + "a back page was served"
+	coverageFailureFactsMessage   = coveragePrefix + "a rejection's failure facts matched the model"
+	coverageAuditDetailsMessage   = coveragePrefix + "an audit failure entry's details matched the model"
 )
 
 // Query probes are evaluated by served pages; lifecycle probes are evaluated
@@ -115,7 +117,7 @@ func coverageMessages() []string {
 
 	return append(out, coverageDeletionMessage, coveragePromotionMessage, coverageDatesMovedMessage, coverageDatesReopenedMessage,
 		coveragePurgedAccountsMessage, coverageDescriptionMessage, coverageMetadataOnlyMessage,
-		coverageBackPageMessage)
+		coverageBackPageMessage, coverageFailureFactsMessage, coverageAuditDetailsMessage)
 }
 
 // registerCoverage declares every probe before the run loop starts, so one that
