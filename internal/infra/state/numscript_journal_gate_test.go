@@ -43,7 +43,7 @@ func TestPreparationExecutionJournal_MatchingCallHitsRealCoverageGate(t *testing
 	missing := domain.NewVolumeKey("test", "treasury", "USD/2", "")
 	assertNumscriptReadHitsCoverageGate(t, journalGateScript, "treasury", "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
 		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_READY,
 		},
 	})
 }
@@ -67,7 +67,7 @@ send [USD/2 1] (source = @world destination = $dest)
 			t.Parallel()
 			assertNumscriptReadHitsCoverageGate(t, script, currentDestination, "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
 				PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-					Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+					Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_READY,
 					ExpectedOutputs: [][]byte{domain.PreparationOutputFingerprint(dal.SubAttrVolume, missing)},
 				},
 			})
@@ -101,7 +101,7 @@ set_account_meta($dest, "note", "second")
 			t.Parallel()
 			assertNumscriptReadHitsCoverageGate(t, script, currentDestination, "account_metadata", missing.Bytes(), &raftcmdpb.OrderTechnical{
 				PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-					Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY, ExpectedOutputs: outputs,
+					Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_READY, ExpectedOutputs: outputs,
 				},
 			})
 		})

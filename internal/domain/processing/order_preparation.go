@@ -32,26 +32,24 @@ func decodeOrderPreparation(order *raftcmdpb.Order, auditReplay bool) (orderPrep
 	if journal.GetLimitExceeded() != nil && preparation.outcome != raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED {
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal carries an unexpected read limit"}
 	}
-	if len(journal.GetExpectedOutputs()) != 0 && preparation.outcome != raftcmdpb.PreparationReadJournal_EXECUTION_READY &&
-		preparation.outcome != raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+	if len(journal.GetExpectedOutputs()) != 0 && preparation.outcome != raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE &&
+		(preparation.outcome != raftcmdpb.PreparationReadJournal_READY || !scripted) {
 		return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "only a VM execution journal can carry expected outputs"}
 	}
 	switch preparation.outcome {
 	case raftcmdpb.PreparationReadJournal_READY:
+		if scripted {
+			preparation.expectedOutputs = journal.GetExpectedOutputs()
+			if !preparation.expectedOutputs.IsCanonical() {
+				return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "invalid expected output fingerprints"}
+			}
+		}
+
 		if scripted || apply.GetRevertTransaction() != nil {
 			preparation.reads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
 		} else if len(journal.GetReads()) != 0 {
 			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "direct order carries unexpected preparation reads"}
 		}
-	case raftcmdpb.PreparationReadJournal_EXECUTION_READY:
-		if !scripted {
-			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can carry a VM execution journal"}
-		}
-		preparation.expectedOutputs = journal.GetExpectedOutputs()
-		if !preparation.expectedOutputs.IsCanonical() {
-			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "invalid expected output fingerprints"}
-		}
-		preparation.reads = domain.VerifyPreparationReadsStrictly(journal.GetReads())
 	case raftcmdpb.PreparationReadJournal_REPLAN:
 		if !scripted {
 			return orderPreparation{}, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can request re-planning"}
@@ -71,10 +69,6 @@ func decodeOrderPreparation(order *raftcmdpb.Order, auditReplay bool) (orderPrep
 	}
 
 	return preparation, nil
-}
-
-func (p orderPreparation) verifiesExecution() bool {
-	return p.outcome == raftcmdpb.PreparationReadJournal_EXECUTION_READY
 }
 
 func (p orderPreparation) replans() bool {

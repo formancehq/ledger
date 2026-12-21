@@ -550,7 +550,7 @@ On a retry of a successful keyed batch, a read of `meta(@cfg, "dest")` can
 fail because the storage lookup returns an error. Admission cannot complete
 preparation, and the FSM still needs to check the retained outcome. If the
 lookup completes and finds the metadata missing or invalid, admission
-forwards `EXECUTION_READY` with the covered reads, with or without a key.
+forwards `READY` with the covered reads, with or without a key.
 After idempotency lookup, the FSM runs the VM on current inputs. It audits
 a definitive business refusal and retains it when the batch has a key.
 

@@ -235,7 +235,7 @@ send $amount (source = @world destination = @merchant)`
 			planned := h.proposals[1].CloneVT()
 			planned.PredictedIndex = 0
 			journal := planned.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
-			require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, journal.GetOutcome())
+			require.Equal(t, raftcmdpb.PreparationReadJournal_READY, journal.GetOutcome())
 			require.NotEmpty(t, journal.GetReads())
 
 			_, err = h.admission.Admit(ctx, deposit)
@@ -277,7 +277,7 @@ func TestPreparationReadBudgetCountsReadsInsteadOfRepeatedPostings(t *testing.T)
 	require.Equal(t, "alice", tx.GetPostings()[sends-1].GetDestination())
 	proposal := h.proposals[len(h.proposals)-1]
 	journal := proposal.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
-	require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, journal.GetOutcome())
+	require.Equal(t, raftcmdpb.PreparationReadJournal_READY, journal.GetOutcome())
 	require.Len(t, journal.GetReads(), 1)
 	outputs := domain.PreparedExecutionOutputs(journal.GetExpectedOutputs())
 	require.True(t, outputs.IsCanonical())

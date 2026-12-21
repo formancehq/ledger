@@ -421,7 +421,7 @@ send [USD/2 1] (source = @world destination = $dst)
 	err = admission.resolveScriptsAndEnrichNeeds(context.Background(), delBatch, delOverlay, needs, perOrder, false)
 	require.NoError(t, err)
 	wire := delBatch[1].GetTechnical().GetPreparationReadJournal()
-	require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, wire.GetOutcome())
+	require.Equal(t, raftcmdpb.PreparationReadJournal_READY, wire.GetOutcome())
 	journal := domain.VerifyPreparationReadsStrictly(wire.GetReads())
 	read, err := journal.Begin(dal.SubAttrMetadata, domain.MetadataKey{
 		AccountKey: domain.AccountKey{LedgerName: testLedgerName, Account: "dm:cfg"},

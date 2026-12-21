@@ -229,7 +229,9 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 			applyReference := <-h.pendingApplies
 			missing := h.proposals[1]
 			require.Empty(t, missing.GetRequiredCapabilities())
-			require.Len(t, missing.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+			missingJournal := missing.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
+			require.Len(t, missingJournal.GetReads(), 1)
+			require.Equal(t, raftcmdpb.PreparationReadJournal_READY, missingJournal.GetOutcome())
 
 			applySave()
 			require.NoError(t, <-saveDone)
@@ -247,7 +249,14 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 			require.NoError(t, err, "the key was not frozen and the retry plans the saved script")
 			require.False(t, result.Replayed)
 			require.Len(t, result.Logs, 1)
-			require.NotNil(t, h.proposals[2].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal())
+			readyJournal := h.proposals[2].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
+			require.NotNil(t, readyJournal)
+			require.Equal(t, missingJournal.GetOutcome(), readyJournal.GetOutcome())
+			selectorReads := 1
+			if version == "latest" {
+				selectorReads++
+			}
+			require.Len(t, readyJournal.GetReads(), selectorReads, "the prepared script needs no VM reads")
 		})
 	}
 }

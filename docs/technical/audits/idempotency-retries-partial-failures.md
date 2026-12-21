@@ -204,7 +204,7 @@ otherwise refuse the failure. Unkeyed inline parse, compile, and argument-bindin
 failures stay at admission.
 
 A completed storage lookup can yield a missing or invalid `meta()` value. The
-covered order reaches apply as `EXECUTION_READY` with or without a key. Prove
+covered order reaches apply as `READY` with or without a key. Prove
 that a fresh attempt uses current inputs and audits a definitive VM refusal.
 For a keyed refusal, repair the metadata and verify that the identical retry
 returns the retained refusal without another audit entry. Inject a storage

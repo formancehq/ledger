@@ -76,7 +76,7 @@ func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.
 				Boundaries:     &raftcmdpb.LedgerBoundaries{NextTransactionId: 1},
 				LedgerInfo:     (&commonpb.LedgerInfo{Name: ledger, Id: 1}).AsReader(),
 				NumscriptCache: processor.numscriptCache,
-				preparation:    orderPreparation{reads: referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true), outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY},
+				preparation:    orderPreparation{reads: referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true), outcome: raftcmdpb.PreparationReadJournal_READY},
 			})
 			require.NoError(t, processErr)
 			require.NotNil(t, payload)

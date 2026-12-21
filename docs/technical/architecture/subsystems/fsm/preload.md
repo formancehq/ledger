@@ -141,8 +141,8 @@ Audit replay derives preparation from business intent.
 Admission compiles the script and runs a single VM simulation against the
 state predicted at this order's position in the batch. The preloads cover
 the VM's reads and the existing volumes needed to apply postings.
-`EXECUTION_READY` journals the library selector reads and the VM's balance
-and metadata reads. Admission also declares predicted account-metadata
+`READY` journals the library selector observations, including absences,
+followed by any VM balance and metadata reads. Admission also declares predicted account-metadata
 destinations. Coverage declarations use one entry per distinct key.
 The journal preserves the completed reads leading to a simulated business
 failure. A completed `meta()` lookup with an absent or invalid value is
@@ -166,9 +166,10 @@ in the batch. A changed pointer or content observation yields
 `STALE_INPUTS_RESOLUTION` before following it.
 
 The journal verifier starts in strict mode. A handler can switch to covered
-verification after consuming its strict prefix. For `EXECUTION_READY`,
-Numscript switches after verifying any library selectors and verifies the
-remaining trace during a single VM execution. The VM uses the current covered
+verification after consuming its strict prefix. For a live `READY` Numscript,
+the FSM switches when the script is available after verifying any library
+selectors. It verifies the remaining trace during a single VM execution.
+The remaining trace can be empty. The VM uses the current covered
 values. If an observation changed, the VM may
 take a different path using keys already covered for that order. A newly
 reached key outside both the trace and coverage yields
@@ -216,10 +217,8 @@ A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
 reads. A retained outcome takes precedence. Otherwise apply reaches the
 order in batch order, checks any eligible transaction-reference skip, and
 returns a retryable preparation error if the order cannot skip. The
-`READY` outcome covers strict selector verification for a missing reference,
-and the revert target check. `REPLAN` selects the failure path above. The
-`EXECUTION_READY` outcome adds a Raft enum value to the same journal field.
-It ships at the RC.7 stopped cutover. RC.6 voters cannot apply it.
+`READY` outcome also covers strict revert target verification. `REPLAN`
+selects the failure path above.
 
 Admission records at most 16,384 reads in one scripted order and 524,288
 across the scripted orders in a batch. Each completed call takes 34 wire

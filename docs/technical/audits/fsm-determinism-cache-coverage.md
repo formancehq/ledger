@@ -345,7 +345,10 @@ or falsely successful result. Assertions must uniquely identify the intended
 failure branch.
 
 A completed `meta()` lookup can produce an audited VM refusal when the
-value is absent or invalid for the declared type.
+value is absent or invalid for the declared type. `READY` covers both
+selector-only observations of absence and executable scripts. Verify that
+confirmed absence does not reach the VM, a newly present selector requests
+re-admission, and a matching script executes even with an empty VM trace.
 
 A forwarded order carries `PRELOAD_UNAVAILABLE` in its journal. The FSM first
 checks for a retained idempotency outcome. If order processing reaches the

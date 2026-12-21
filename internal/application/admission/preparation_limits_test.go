@@ -186,7 +186,7 @@ func TestPreparationReadLimitIsBoundToAdmissionAttempt(t *testing.T) {
 
 			var limit *domain.ErrExecutionPlanTooLarge
 			if !initiallyPresent {
-				require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, outcome)
+				require.Equal(t, raftcmdpb.PreparationReadJournal_READY, outcome)
 				require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
 				require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 				_, err = h.admission.Admit(ctx, request)

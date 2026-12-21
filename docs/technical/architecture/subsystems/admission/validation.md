@@ -64,7 +64,7 @@ not move any validator or change client behavior.
 | Idempotency key (UTF-8, ≤ 256 bytes) | ✅ | — | The *uniqueness* of the key is checked at FSM time against `SubIdempKeys`; the *shape* is checked at admission. |
 | Numscript library reference exists | — | ✅ | `processCreateTransaction` resolves the selector after idempotency lookup. Admission forwards an unresolved reference with its resolution coverage, so a fresh `NUMSCRIPT_NOT_FOUND` is audited and a retained outcome replays after the library changes. |
 | Numscript parsing, compilation, and preparation | ✅ | ✅ for deferred planning | Admission can forward `REPLAN` for a keyed library reference or an order whose reference can skip execution. A storage read error can leave a retryable `PRELOAD_UNAVAILABLE` gap under a key or when admission predicts a reference skip. See [the preparation failure rules](idempotency.md#numscript-dependency-resolution-failures). |
-| Numscript runtime verdict | — | ✅ | Admission forwards completed-read VM business failures as `EXECUTION_READY`. The FSM executes on current covered inputs, audits definitive refusals, and retains them under an idempotency key when present. |
+| Numscript runtime verdict | — | ✅ | Admission forwards completed-read VM business failures as `READY`. The FSM executes on current covered inputs, audits definitive refusals, and retains them under an idempotency key when present. |
 | Account balance sufficient for posting | — | ✅ | Requires committed state — admission can't know. `processPosting`. |
 | Account-type constraints (SOURCE_ONLY, DEST_ONLY) | — | ✅ | Per-ledger account-type schema. |
 | Uint256 overflow on posting deltas | — | ✅ | `calculateAmountDelta`. |

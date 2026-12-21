@@ -495,9 +495,11 @@ RC.6 rejects that coverage miss as fatal. RC.7 uses
 `OrderTechnical.preparation_read_journal` at tag 2 as its Raft marker.
 Each completed call adds a 16-byte typed call fingerprint and a 16-byte
 observation fingerprint, including repeated calls. Selectors and re-execution
-of deferred preparation failures compare observations strictly. The `EXECUTION_READY` outcome
-verifies the VM trace during execution and permits changed values while the
-order's coverage still authorizes each access. Audit stores the business
+of deferred preparation failures compare observations strictly. For `READY`,
+a verified executable script continues with covered VM trace verification.
+Values may change while the order's coverage still authorizes each access.
+The RC.7 fresh-storage cutover removes the development-only
+`EXECUTION_READY` outcome. Audit stores the business
 intent independently of this marker.
 The [preparation journal contract](../fsm/preload.md#ordered-preparation-reads)
 defines the verdicts and byte limits. The RC.7 schema 5
