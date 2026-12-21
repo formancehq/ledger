@@ -657,6 +657,7 @@ Common tunables (full list in the script header):
 | `RESTART_INTERVAL` / `DEAD_TIME` | Cluster restart cadence and the mean time a killed node stays down. |
 | `COMPACTION_MARGIN` | Raft entries between snapshots; low values force snapshot recovery. |
 | `RESTORE_INTERVAL` | Seconds between backup/restore cycles with `--restore`. |
+| `BLOOM_INTERVAL` | Seconds between Bloom policy changes (default 60); `0` disables them. |
 
 #### Coverage probes
 
@@ -725,6 +726,30 @@ exposes both `checkpoints/0` and a valid `RESTORED` marker. The marker is the
 server's durable commit point and is written after checkpoint publication; when
 the marker is absent, including after a restart that forgot in-memory staging
 state, the sidecar tears the attempt down and retries the complete restore.
+
+#### Bloom policy changes
+
+The driver also asks its orchestrator, over a second rendezvous
+(`MODEL_BLOOM_REQ` / `MODEL_BLOOM_RESP`, cadence `MODEL_BLOOM_INTERVAL`, lease
+`MODEL_BLOOM_TIMEOUT`), to change one Bloom filter setting: enable, resize or
+disable the volumes, metadata, references or transactions filter. The
+orchestrator applies it with the next cluster policy revision and restarts
+every node onto it, so the leader commits the new policy and every node
+rebuilds its filters while the driver keeps writing. A rebuild that loses an
+account write still awaiting commit then surfaces as a volume or metadata read
+the oracle refutes. The driver does not quiesce for this cycle.
+
+`run_model_test.sh` starts its nodes with the Antithesis cluster's filters and
+restarts them one at a time with the new flags. On Antithesis the
+`restore-orchestrator` sidecar patches `spec.bloom` and
+`spec.clusterPolicyRevision` on the Cluster, waits for the operator's rolling
+restart, and re-captures the spec a later restore re-creates the Cluster from.
+It serves both rendezvous from one loop, so a Bloom change never overlaps a
+restore. After an `ok <revision>` answer the driver waits for Discovery to
+report that revision: the
+`singleton_driver_model: coverage a bloom policy change was committed` probe
+proves the path ran, and a committed revision with other settings is an
+Unreachable finding.
 
 #### Maintaining the model
 
