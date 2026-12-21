@@ -44,6 +44,9 @@ STS="ledger-$CLUSTER"
 POD_PREFIX="ledger-$CLUSTER"
 NORMAL_SPEC=/tmp/cluster-normal.json
 RESTORE_SPEC=/tmp/cluster-restore.json
+# Set while the live Cluster may differ from the cached specs; a restore then
+# re-captures them before tearing anything down.
+SPECS_STALE=0
 
 S3_ARGS=(
 	--s3-bucket backups --s3-endpoint "http://minio.$NS.svc:9000"
@@ -114,12 +117,15 @@ wait_pod_running() {
 # capture_specs -- snapshots the live Cluster CR as the normal-mode spec and
 # derives the restore-mode variant. Runs at startup and after every Bloom
 # change; the CR is deleted and re-created from these on every restore cycle.
+# The cached pair is replaced only once both specs are complete.
 capture_specs() {
 	k get cluster "$CLUSTER" -o json \
 		| jq 'del(.status, .metadata.resourceVersion, .metadata.uid,
 		          .metadata.generation, .metadata.creationTimestamp,
-		          .metadata.managedFields)' > "$NORMAL_SPEC" || return 1
-	jq '.spec.restore = true | .spec.replicas = 1' "$NORMAL_SPEC" > "$RESTORE_SPEC"
+		          .metadata.managedFields)' > "$NORMAL_SPEC.tmp" || return 1
+	jq -e '.spec | objects' "$NORMAL_SPEC.tmp" >/dev/null || return 1
+	jq '.spec.restore = true | .spec.replicas = 1' "$NORMAL_SPEC.tmp" > "$RESTORE_SPEC.tmp" || return 1
+	mv "$NORMAL_SPEC.tmp" "$NORMAL_SPEC" && mv "$RESTORE_SPEC.tmp" "$RESTORE_SPEC"
 }
 
 # teardown_cluster is idempotent and succeeds only once the CR, pods, and
@@ -228,6 +234,11 @@ restore_from_backup() {
 # retried until it lands, however long that takes (the run's duration bounds
 # it; the driver's lease expiry just parks it on transient retries meanwhile).
 do_one_restore() {
+	if [ "$SPECS_STALE" = 1 ]; then
+		retry 10 capture_specs || { log "cached cluster spec is stale; not tearing down"; return 1; }
+		SPECS_STALE=0
+	fi
+
 	# The model is quiesced, so this checkpoint captures its committed state.
 	retry 3 backup_exec "store backup" || { log "checkpoint backup failed"; return 1; }
 
@@ -291,8 +302,10 @@ do_one_bloom() {
 	gen=$(k get statefulset "$STS" -o jsonpath='{.metadata.generation}') || return 1
 	patch=$(jq -nc --arg c "$category" --argjson k "$keys" --arg r "$rate" --argjson v "$BLOOM_REVISION" \
 		'{spec: {clusterPolicyRevision: $v, bloom: {($c): {expectedKeys: $k, fpRate: $r}}}}') || return 1
+	SPECS_STALE=1
 	k patch cluster "$CLUSTER" --type merge -p "$patch" || { log "bloom: patch refused"; return 1; }
 	retry 10 capture_specs || { log "bloom: cannot re-capture the cluster spec"; return 1; }
+	SPECS_STALE=0
 	wait_sts_generation_above "$gen" || { log "bloom: operator never rolled the StatefulSet"; return 1; }
 	k rollout status "statefulset/$STS" --timeout=900s || { log "bloom: rolling restart did not finish"; return 1; }
 }

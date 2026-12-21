@@ -323,7 +323,8 @@ service_bloom_request() {
 		kill -9 "${SERVER_PIDS[$i]}" 2>/dev/null; wait "${SERVER_PIDS[$i]}" 2>/dev/null; SERVER_PIDS[$i]=""
 		start_node "$i" rejoin
 		if [ "$NODES" -gt 1 ]; then
-			wait_healthy "$RECOVER_TIMEOUT" || { ok=0; RECOVERY_FAILED=1; break; }
+			{ wait_node_replicating "$i" "$RECOVER_TIMEOUT" && wait_healthy "$RECOVER_TIMEOUT"; } ||
+				{ ok=0; RECOVERY_FAILED=1; break; }
 		else
 			wait_leader 0 "$log_offset" || { ok=0; break; }
 		fi
@@ -434,6 +435,23 @@ wait_healthy() {
 	while [ "$(date +%s)" -lt "$deadline" ]; do
 		read -r leader voters < <(cluster_health)
 		if [ "${leader:-0}" != "0" ] && [ "${voters:-0}" -eq "$NODES" ]; then return 0; fi
+		sleep 1
+	done
+	return 1
+}
+
+# Wait until node $1 serves requests and the leader replicates to it in
+# steady state, bounded by $2 seconds. A killed node stays a voter, so
+# wait_healthy alone can pass before its replacement has rejoined.
+wait_node_replicating() {
+	local i="$1" timeout="${2:-$RECOVER_TIMEOUT}" deadline out
+	deadline=$(( $(date +%s) + timeout ))
+	while [ "$(date +%s)" -lt "$deadline" ]; do
+		out="$("$LEDGERCTL_BIN" cluster status --insecure \
+			--server "127.0.0.1:${GRPC_PORTS[$i]}" --json --timeout 3s 2>/dev/null)" &&
+			printf '%s' "$out" | jq -e --argjson id "$(( i + 1 ))" \
+				'.nodes[]? | select(.id == $id) | .progress | .state == "Replicate" and .recentActive' \
+				>/dev/null 2>&1 && return 0
 		sleep 1
 	done
 	return 1
